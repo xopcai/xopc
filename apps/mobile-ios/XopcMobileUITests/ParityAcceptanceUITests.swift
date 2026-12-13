@@ -3295,7 +3295,7 @@ final class MobileLayoutParityUITests: XCTestCase {
         XCTAssertTrue(app.buttons["settings-models"].waitForExistence(timeout: 5))
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(workshop.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.tapMoreEntry("more-capabilities"))
+        XCTAssertFalse(app.buttons["more-capabilities"].exists)
         XCTAssertTrue(app.tapMoreEntry("more-capability-skills"))
         XCTAssertTrue(app.buttons["capability-add-skills"].waitForExistence(timeout: 5))
         capture("more-skills-destination")
@@ -4553,9 +4553,6 @@ extension XCUIApplication {
         if !buttons["more-spaces"].exists {
             XCTAssertTrue(openHomeSidebar(), "Could not open navigation")
             buttons["chat-sidebar-more"].tap()
-        }
-        if !descendants(matching: .any).matching(identifier: entry).firstMatch.exists {
-            XCTAssertTrue(tapMoreEntry("more-capabilities"))
         }
         XCTAssertTrue(tapMoreEntry(entry))
     }

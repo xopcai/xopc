@@ -105,6 +105,7 @@ internal class SpaceNativeBridge(
   private val mainHandler = Handler(Looper.getMainLooper())
   private val prefs = context.applicationContext.getSharedPreferences("xopc_space_storage", Context.MODE_PRIVATE)
   @Volatile var webView: WebView? = null
+  @Volatile var accentPreset: String? = space.accentPreset
   @Volatile private var cachedGrant: SpaceUiGrant? = loadPersistedGrant()
 
   private fun grantCacheKey(): String = "grant.$accountScope.${space.extensionId}"
@@ -527,6 +528,13 @@ internal class SpaceNativeBridge(
   private fun storagePrefix() = "$accountScope|${space.extensionId}|"
   private fun storageKey(key: String) = storagePrefix() + key
 
+  private fun resolvedAccentHex(): String = when (accentPreset ?: space.accentPreset) {
+    "emerald" -> if (isDarkMode) "#52C98A" else "#1D8053"
+    "clay" -> if (isDarkMode) "#E59A6E" else "#C46332"
+    "slate" -> if (isDarkMode) "#94A3B8" else "#475569"
+    else -> if (isDarkMode) "#6F91FF" else "#2F5EF6"
+  }
+
   private fun themeJson(): JSONObject = JSONObject()
     .put("mode", if (isDarkMode) "dark" else "light")
     .put(
@@ -536,7 +544,7 @@ internal class SpaceNativeBridge(
         .put("panel", if (isDarkMode) "#1A1C20" else "#FFFFFF")
         .put("text", if (isDarkMode) "#F4F4F5" else "#18181B")
         .put("muted", if (isDarkMode) "#A1A1AA" else "#71717A")
-        .put("accent", "#4B63D9")
+        .put("accent", resolvedAccentHex())
         .put("onAccent", "#FFFFFF"),
     )
 

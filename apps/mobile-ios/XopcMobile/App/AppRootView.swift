@@ -37,7 +37,6 @@ struct AppRootView: View {
     @State private var sidebarMutatingIDs: Set<String> = []
     @State private var sidebarHiddenConversationIDs: Set<String> = []
     @State private var sidebarActionError: String?
-    @State private var moreCapabilitiesExpanded = false
     @State private var dockSearchOpen = false
     @State private var dockSearchQuery = ""
     @State private var notesSearchOpen = false
@@ -709,26 +708,46 @@ struct AppRootView: View {
         case automations = "more-automations"
         case notes = "more-notes"
         case library = "more-library"
-        case capabilities = "more-capabilities"
+        case plugins = "more-capability-plugins"
+        case skills = "more-capability-skills"
+        case connections = "more-capability-connections"
+        case devices = "more-capability-devices"
+        case agents = "more-capability-agents"
+        case channels = "more-capability-channels"
         case progress = "more-progress"
         case about = "more-about-you"
         case goals = "more-goals"
         case share = "more-share-center"
         case editTabs = "more-edit-tabs"
 
-        var searchTitle: LocalizedStringResource {
+        var capabilityCategory: CapabilityCategory? {
             switch self {
-            case .workshop: "应用工坊"
-            case .projects: "项目"
-            case .automations: "自动化"
-            case .notes: "笔记"
-            case .library: "资料库"
-            case .capabilities: "capability_title"
-            case .progress: "进展"
-            case .about: "关于我"
-            case .goals: "目标"
-            case .share: "分享中心"
-            case .editTabs: "编辑底栏"
+            case .plugins: .plugins
+            case .skills: .skills
+            case .connections: .connections
+            case .devices: .devices
+            case .agents: .agents
+            case .channels: .channels
+            default: nil
+            }
+        }
+
+        var searchTitle: LocalizedStringResource {
+            if let category = capabilityCategory {
+                return category.title
+            }
+            switch self {
+            case .workshop: return "应用工坊"
+            case .projects: return "项目"
+            case .automations: return "自动化"
+            case .notes: return "笔记"
+            case .library: return "资料库"
+            case .progress: return "进展"
+            case .about: return "关于我"
+            case .goals: return "目标"
+            case .share: return "分享中心"
+            case .editTabs: return "编辑底栏"
+            default: return ""
             }
         }
 
@@ -858,7 +877,6 @@ struct AppRootView: View {
         let moreEditing = moreEditingPage == page
         let features = moreVisibleEntries(profile: false, query: query)
         let profile = moreVisibleEntries(profile: true, query: query)
-        let categories = CapabilityCategory.allCases.filter { moreMatches(LocalizedStringResource(stringLiteral: $0.titleKey), query: query) }
         let columns = Array(repeating: GridItem(.flexible(), spacing: 12),
                             count: dynamicTypeSize.isAccessibilitySize ? 1 : 2)
         return VStack(alignment: .leading, spacing: 16) {
@@ -867,15 +885,7 @@ struct AppRootView: View {
                     moreEntry(entry, in: tab, page: page)
                 }
             }
-            if !moreEditing, moreCapabilitiesExpanded || !query.isEmpty, !categories.isEmpty {
-                moreGroup {
-                    ForEach(categories) { category in
-                        moreRow(LocalizedStringKey(category.titleKey),
-                                .capabilities(initialCategory: category.rawValue), "more-capability-\(category.rawValue)", in: tab)
-                    }
-                }
-            }
-            if !query.isEmpty, features.isEmpty, profile.isEmpty, categories.isEmpty {
+            if !query.isEmpty, features.isEmpty, profile.isEmpty {
                 ContentUnavailableView("没有匹配的结果", systemImage: "magnifyingglass")
             }
             if !profile.isEmpty {
@@ -965,43 +975,62 @@ struct AppRootView: View {
         let purple = colorScheme == .dark ? Color(red: 0.80, green: 0.71, blue: 1) : Color(red: 0.36, green: 0.25, blue: 0.64)
         let purpleFill = colorScheme == .dark ? Color(red: 0.17, green: 0.14, blue: 0.25) : Color(red: 0.95, green: 0.92, blue: 1)
         let placement = (entry: entry, page: page)
-        switch entry {
-        case .workshop:
-            moreCard("应用工坊", icon: "MoreWorkshop", placement: placement, colors: (mobileTheme.action, mobileTheme.accentSoft)) {
-                appState.push(.spacesHub, in: tab)
+        if let category = entry.capabilityCategory {
+            moreCapabilityEntry(category, placement: placement, in: tab)
+        } else {
+            switch entry {
+            case .workshop:
+                moreCard("应用工坊", icon: "MoreWorkshop", placement: placement, colors: (mobileTheme.action, mobileTheme.accentSoft)) {
+                    appState.push(.spacesHub, in: tab)
+                }
+            case .projects:
+                moreCard("项目", icon: "MoreProjects", placement: placement, colors: (mobileTheme.warningForeground, mobileTheme.warningFill)) {
+                    appState.push(.projects, in: tab)
+                }
+            case .automations:
+                moreCard("自动化", icon: "MoreAutomations", placement: placement, colors: (purple, purpleFill)) {
+                    appState.push(.automations, in: tab)
+                }
+            case .notes:
+                moreCard("笔记", icon: "MoreNotes", placement: placement, colors: (mobileTheme.success, mobileTheme.successSoft), pinTab: .notes) {
+                    appState.push(.notes, in: tab)
+                }
+            case .library:
+                moreCard("资料库", icon: "MoreLibrary", placement: placement, colors: (mobileTheme.secondary, mobileTheme.input), pinTab: .library) {
+                    appState.push(.library, in: tab)
+                }
+            case .progress:
+                moreCard("进展", icon: "ChatDockProgress", placement: placement, colors: (mobileTheme.action, mobileTheme.accentSoft), pinTab: .workbench) {
+                    appState.push(.progress, in: tab)
+                }
+            case .about, .goals, .share:
+                moreProfileEntry(entry, in: tab, page: page)
+            case .editTabs:
+                moreCard("编辑底栏", icon: "MoreTabLayout", placement: placement, colors: (purple, purpleFill)) {
+                    tabEditorRequest = BottomTabEditorRequest()
+                }
+            default:
+                EmptyView()
             }
-        case .projects:
-            moreCard("项目", icon: "MoreProjects", placement: placement, colors: (mobileTheme.warningForeground, mobileTheme.warningFill)) {
-                appState.push(.projects, in: tab)
-            }
-        case .automations:
-            moreCard("自动化", icon: "MoreAutomations", placement: placement, colors: (purple, purpleFill)) {
-                appState.push(.automations, in: tab)
-            }
-        case .notes:
-            moreCard("笔记", icon: "MoreNotes", placement: placement, colors: (mobileTheme.success, mobileTheme.successSoft), pinTab: .notes) {
-                appState.push(.notes, in: tab)
-            }
-        case .library:
-            moreCard("资料库", icon: "MoreLibrary", placement: placement, colors: (mobileTheme.secondary, mobileTheme.input), pinTab: .library) {
-                appState.push(.library, in: tab)
-            }
-        case .capabilities:
-            moreCard("capability_title", icon: "MoreCapabilities", placement: placement, colors: (mobileTheme.action, mobileTheme.accentSoft),
-                     indicator: moreEditingPage == page ? nil : (moreCapabilitiesExpanded ? "chevron.up" : "chevron.down"))
-            {
-                moreCapabilitiesExpanded.toggle()
-            }
-        case .progress:
-            moreCard("进展", icon: "ChatDockProgress", placement: placement, colors: (mobileTheme.action, mobileTheme.accentSoft), pinTab: .workbench) {
-                appState.push(.progress, in: tab)
-            }
-        case .about, .goals, .share:
-            moreProfileEntry(entry, in: tab, page: page)
-        case .editTabs:
-            moreCard("编辑底栏", icon: "MoreTabLayout", placement: placement, colors: (purple, purpleFill)) {
-                tabEditorRequest = BottomTabEditorRequest()
-            }
+        }
+    }
+
+    @ViewBuilder
+    private func moreCapabilityEntry(
+        _ category: CapabilityCategory, placement: (entry: MoreEntry, page: String), in tab: MobileTab
+    ) -> some View {
+        let purple = colorScheme == .dark ? Color(red: 0.80, green: 0.71, blue: 1) : Color(red: 0.36, green: 0.25, blue: 0.64)
+        let purpleFill = colorScheme == .dark ? Color(red: 0.17, green: 0.14, blue: 0.25) : Color(red: 0.95, green: 0.92, blue: 1)
+        let presentation: (icon: String, colors: (Color, Color)) = switch category {
+        case .plugins: ("MorePlugins", (mobileTheme.action, mobileTheme.accentSoft))
+        case .skills: ("MoreSkills", (mobileTheme.warningForeground, mobileTheme.warningFill))
+        case .connections: ("MoreConnections", (mobileTheme.success, mobileTheme.successSoft))
+        case .devices: ("MoreDevices", (mobileTheme.secondary, mobileTheme.input))
+        case .agents: ("MoreAgents", (purple, purpleFill))
+        case .channels: ("MoreChannels", (mobileTheme.success, mobileTheme.successSoft))
+        }
+        moreCard(LocalizedStringKey(category.titleKey), icon: presentation.icon, placement: placement, colors: presentation.colors) {
+            appState.push(.capabilities(initialCategory: category.rawValue), in: tab)
         }
     }
 
@@ -1021,20 +1050,20 @@ struct AppRootView: View {
             moreCard("分享中心", icon: "MoreShare", placement: placement, colors: (mobileTheme.success, mobileTheme.successSoft)) {
                 appState.push(.shareCenter, in: tab)
             }
-        case .workshop, .projects, .automations, .notes, .library, .capabilities, .progress, .editTabs:
+        default:
             EmptyView()
         }
     }
 
     private func moreCard(_ title: LocalizedStringKey, icon: String, placement: (entry: MoreEntry, page: String), colors: (tint: Color, fill: Color),
-                          indicator: String? = nil, pinTab: ReplaceableMobileTab? = nil,
+                          pinTab: ReplaceableMobileTab? = nil,
                           action: @escaping () -> Void) -> some View
     {
         let (entry, page) = placement
         let moreEditing = moreEditingPage == page
         let menu = MoreCardMenuSelection(page: page, id: entry.rawValue, pinTab: pinTab)
         let shape = RoundedRectangle(cornerRadius: mobileTheme.corner(20))
-        let face = moreCardFace(title, icon: icon, colors: colors, indicator: indicator)
+        let face = moreCardFace(title, icon: icon, colors: colors)
             .padding(14)
             .frame(maxWidth: .infinity, minHeight: 108, alignment: .topLeading)
             .background(moreDropTarget == entry ? mobileTheme.accentSoft : mobileTheme.panel, in: shape)
@@ -1068,7 +1097,7 @@ struct AppRootView: View {
     }
 
     private func moreCardFace(
-        _ title: LocalizedStringKey, icon: String, colors: (tint: Color, fill: Color), indicator: String?
+        _ title: LocalizedStringKey, icon: String, colors: (tint: Color, fill: Color)
     ) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top) {
@@ -1081,13 +1110,6 @@ struct AppRootView: View {
                     .background(colors.fill, in: .rect(cornerRadius: mobileTheme.corner(12)))
                     .accessibilityHidden(true)
                 Spacer(minLength: 0)
-                if let indicator {
-                    Image(systemName: indicator)
-                        .font(.footnote.weight(.medium))
-                        .foregroundStyle(mobileTheme.secondary)
-                        .padding(.top, 5)
-                        .accessibilityHidden(true)
-                }
             }
             Text(title)
                 .font(.callout.weight(.semibold))
@@ -1221,34 +1243,6 @@ struct AppRootView: View {
                 morePinFailed = true
             }
         }
-    }
-
-    private func moreGroup(@ViewBuilder content: () -> some View) -> some View {
-        VStack(spacing: 0, content: content)
-            .background(mobileTheme.panel, in: .rect(cornerRadius: mobileTheme.corner(16)))
-    }
-
-    private func moreRow(_ title: LocalizedStringKey, _ route: HomeDestination, _ identifier: String, in tab: MobileTab) -> some View {
-        moreLink(title, identifier: identifier) { appState.push(route, in: tab) }
-    }
-
-    private func moreLink(_ title: LocalizedStringKey, identifier: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                Text(title)
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.forward")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(mobileTheme.secondary)
-                    .accessibilityHidden(true)
-            }
-            .padding(.horizontal, 16)
-            .frame(minHeight: 48)
-            .foregroundStyle(mobileTheme.foreground)
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier(identifier)
     }
 
     private var workbenchRoot: some View {

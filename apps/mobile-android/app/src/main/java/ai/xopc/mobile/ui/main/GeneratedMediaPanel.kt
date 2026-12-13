@@ -588,7 +588,7 @@ internal fun GeneratedMediaRows(items: List<GeneratedMediaItem>, submitting: Boo
         val music = activeMusic?.takeIf { item.kind == GeneratedMediaKind.Music && it.id == item.id && it.conversationId == conversationId }
         val trackBounds = if (music == null) Modifier else {
           DisposableEffect(music.key) { onDispose { onMusicBounds(null) } }
-          Modifier.onGloballyPositioned { onMusicBounds(it.boundsInWindow()) }
+          Modifier.onGloballyPositioned { if (it.isAttached) onMusicBounds(it.boundsInWindow()) }
         }
         Box(Modifier.fillMaxWidth(CHAT_MESSAGE_WIDTH).align(Alignment.Start),
           contentAlignment = Alignment.TopStart) {

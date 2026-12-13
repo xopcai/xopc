@@ -112,15 +112,13 @@
     <string name="pairing_error_link">这不是有效的 xopc 配对链接，请从电脑端重新复制邀请。</string>
     <string name="pairing_scan">扫码连接</string>
     <string name="pairing_scanning">正在打开扫码器…</string>
-    <string name="pairing_scan_image">从本地图片扫码</string>
-    <string name="pairing_scanning_image">正在识别二维码图片…</string>
     <string name="pairing_scan_error">无法读取有效的 xopc 配对二维码，请重试或改用配对链接。</string>
     <string name="pairing_scanner_title">扫描网关二维码</string>
     <string name="pairing_scanner_hint">将二维码放入取景框内，识别成功后会自动连接。</string>
-    <string name="pairing_scanner_pick_image">本地图片</string>
+    <string name="pairing_scanner_pick_image">选择图片</string>
     <string name="pairing_scanner_image_decoding">正在识别图片中的二维码…</string>
     <string name="pairing_scanner_image_error">未在所选图片中识别到二维码，请重新选择或使用相机扫码。</string>
-    <string name="pairing_scanner_camera_unavailable">相机暂不可用，可点击下方按钮从本地图片扫码。</string>
+    <string name="pairing_scanner_camera_unavailable">相机暂不可用，可点击下方按钮选择本地图片扫码。</string>
     <string name="pairing_camera_permission_title">允许使用相机？</string>
     <string name="pairing_camera_permission_message">相机仅在扫描网关二维码时使用，不会保存照片。</string>
     <string name="pairing_camera_permission_continue">继续</string>

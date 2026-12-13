@@ -49,8 +49,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -110,6 +108,7 @@ internal fun SpaceContainerScreen(
   isPinnedToBottomBar: Boolean = false,
   onToggleBottomPin: (() -> Unit)? = null,
   onEditBottomTabs: (() -> Unit)? = null,
+  onRefreshSpaces: (suspend () -> Unit)? = null,
   modifier: Modifier = Modifier,
   findInPage: String = "",
 ) {
@@ -130,12 +129,14 @@ internal fun SpaceContainerScreen(
   var conflicts by remember { mutableStateOf<List<SpaceRecordConflictItem>>(emptyList()) }
   var showConflicts by remember { mutableStateOf(false) }
   var showRefineBar by remember { mutableStateOf(false) }
+  var showQuickSettings by remember { mutableStateOf(false) }
   var refineText by remember { mutableStateOf("") }
   var refineBusy by remember { mutableStateOf(false) }
   var refineNotice by remember { mutableStateOf<String?>(null) }
   var pendingApproval by remember { mutableStateOf<Pair<SpacePendingApproval, (Boolean) -> Unit>?>(null) }
   var pendingImagePick by remember { mutableStateOf<((SpacePickedImage?) -> Unit)?>(null) }
   var reloadToken by remember { mutableIntStateOf(0) }
+  var prepareToken by remember { mutableIntStateOf(0) }
 
   val imagePickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
     val callback = pendingImagePick
@@ -199,7 +200,7 @@ internal fun SpaceContainerScreen(
     )
   }
 
-  LaunchedEffect(space.id, space.activeReleaseId, accountScope) {
+  LaunchedEffect(space.id, space.activeReleaseId, accountScope, prepareToken) {
     loading = true
     loadError = null
     val releaseId = space.activeReleaseId ?: "v${space.activeVersion ?: 1}"
@@ -286,49 +287,24 @@ internal fun SpaceContainerScreen(
           }
         }
 
-        XopcHeaderIconButton(onClick = { showRefineBar = !showRefineBar }, accent = true) {
-          Icon(painterResource(R.drawable.action_capabilities), "微调应用", Modifier.size(18.dp), tint = scheme.primary)
+        XopcHeaderIconButton(
+          onClick = {
+            if (entryUrl == null) {
+              prepareToken += 1
+            } else {
+              reloadToken += 1
+              coroutineScope.launch(Dispatchers.IO) { bridge.flushPendingMutations() }
+            }
+          },
+          modifier = Modifier.testTag("space-reload"),
+        ) {
+          Icon(painterResource(R.drawable.action_refresh), "刷新应用", Modifier.size(18.dp), tint = scheme.onSurface)
         }
-        var showSpaceMenu by remember { mutableStateOf(false) }
-        Box {
-          XopcHeaderIconButton(onClick = { showSpaceMenu = true }) {
-            Icon(painterResource(R.drawable.action_more_horizontal), "更多操作", Modifier.size(18.dp), tint = scheme.onSurfaceVariant)
-          }
-          DropdownMenu(expanded = showSpaceMenu, onDismissRequest = { showSpaceMenu = false }) {
-            if (onToggleBottomPin != null) {
-              DropdownMenuItem(
-                text = { Text(if (isPinnedToBottomBar) "取消底栏固定" else "固定到底栏") },
-                onClick = {
-                  showSpaceMenu = false
-                  onToggleBottomPin()
-                },
-              )
-            }
-            if (onEditBottomTabs != null) {
-              DropdownMenuItem(
-                text = { Text("编辑底部导航") },
-                onClick = {
-                  showSpaceMenu = false
-                  onEditBottomTabs()
-                },
-              )
-            }
-            DropdownMenuItem(
-              text = { Text("刷新应用") },
-              onClick = {
-                showSpaceMenu = false
-                reloadToken += 1
-                coroutineScope.launch(Dispatchers.IO) { bridge.flushPendingMutations() }
-              },
-            )
-            DropdownMenuItem(
-              text = { Text("管理全部应用") },
-              onClick = {
-                showSpaceMenu = false
-                onOpenHub()
-              },
-            )
-          }
+        XopcHeaderIconButton(
+          onClick = { showQuickSettings = true },
+          modifier = Modifier.testTag("space-settings"),
+        ) {
+          Icon(painterResource(R.drawable.action_settings), "应用设置", Modifier.size(18.dp), tint = scheme.onSurface)
         }
       }
 
@@ -377,7 +353,7 @@ internal fun SpaceContainerScreen(
               color = scheme.onSurfaceVariant,
             )
             Spacer(Modifier.height(12.dp))
-            Button(onClick = { reloadToken += 1 }) { Text("重试") }
+            Button(onClick = { prepareToken += 1 }) { Text("重试") }
           }
         }
       }
@@ -446,6 +422,35 @@ internal fun SpaceContainerScreen(
         }
       }
     }
+  }
+
+  if (showQuickSettings) {
+    SpaceQuickSettingsSheet(
+      space = space,
+      profile = profile,
+      spacesAccess = spacesAccess,
+      isPinnedToBottomBar = isPinnedToBottomBar,
+      onToggleBottomPin = onToggleBottomPin,
+      onEditBottomTabs = onEditBottomTabs,
+      onRefine = { showRefineBar = true },
+      onOpenHub = onOpenHub,
+      onAppearanceApplied = { updated ->
+        bridge.accentPreset = updated.accentPreset
+        bridge.pushEnvironmentUpdate()
+        coroutineScope.launch { onRefreshSpaces?.invoke() }
+      },
+      onRolledBack = {
+        coroutineScope.launch {
+          onRefreshSpaces?.invoke()
+          reloadToken += 1
+        }
+      },
+      onSeedCleared = {
+        reloadToken += 1
+        coroutineScope.launch { onRefreshSpaces?.invoke() }
+      },
+      onClose = { showQuickSettings = false },
+    )
   }
 
   pendingApproval?.let { (approval, callback) ->

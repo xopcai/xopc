@@ -5,14 +5,18 @@ import {
   XopcReplaceableMobileTab,
   XopcSpaceBundleFile,
   XopcSpaceBundleManifest,
+  XopcSpaceClearSeedResponse,
+  XopcSpaceDetailWithReleases,
   XopcSpaceMobilePinEntry,
   XopcSpaceMobileRefineResponse,
+  XopcSpaceQuickSettingsPatch,
   XopcSpaceRecordConflictItem,
   XopcSpaceRecordDTO,
   XopcSpaceRecordMutationItem,
   XopcSpaceRecordsListDTO,
   XopcSpaceRecordsSyncApplied,
   XopcSpaceRecordsSyncResponse,
+  XopcSpaceReleaseSummary,
   XopcSpacesLayout,
   XopcSpaceSummary,
   XopcSpaceVisibilitySchedule,
@@ -59,6 +63,7 @@ interface RawSpaceItem {
   description?: string;
   status?: string;
   activeReleaseId?: string;
+  activeVersion?: number;
   activeRelease?: RawAppRelease;
   conversationId?: string;
   updatedAt?: string | number;
@@ -68,6 +73,39 @@ interface RawSpaceItem {
   customized?: boolean;
   icon?: string;
   iconUrl?: string;
+  accentPreset?: string;
+  seedRecordCount?: number;
+  suggestedRefinements?: string[];
+}
+
+interface RawReleaseItem {
+  id?: string;
+  version?: number;
+  healthStatus?: string;
+  createdAt?: number;
+  isActive?: boolean;
+}
+
+interface RawSpaceDetailWithReleases {
+  id?: string;
+  extensionId?: string;
+  name?: string;
+  permissions?: string[];
+  releases?: RawReleaseItem[];
+}
+
+interface RawSpaceDetailWithReleasesResponse {
+  app?: RawSpaceDetailWithReleases;
+}
+
+interface RawClearSeedResponse {
+  appId?: string;
+  extensionId?: string;
+  clearedCount?: number;
+}
+
+interface RollbackPayload {
+  releaseId?: string;
 }
 
 interface RawStoreAppItem {
@@ -174,7 +212,7 @@ function parseSpaceSummary(raw: RawSpaceItem): XopcSpaceSummary {
     description: raw.description ?? '',
     status: raw.status ?? 'draft',
     activeReleaseId: raw.activeReleaseId ?? raw.activeRelease?.id,
-    activeReleaseVersion: raw.activeRelease?.version,
+    activeReleaseVersion: raw.activeRelease?.version ?? raw.activeVersion,
     conversationId: raw.conversationId,
     updatedAt: raw.updatedAt !== undefined ? String(raw.updatedAt) : '',
     sourceKind: raw.sourceKind,
@@ -183,6 +221,9 @@ function parseSpaceSummary(raw: RawSpaceItem): XopcSpaceSummary {
     customized: raw.customized,
     icon: raw.icon,
     iconUrl: raw.iconUrl,
+    accentPreset: raw.accentPreset,
+    seedRecordCount: typeof raw.seedRecordCount === 'number' ? raw.seedRecordCount : undefined,
+    suggestedRefinements: Array.isArray(raw.suggestedRefinements) ? raw.suggestedRefinements.slice() : undefined,
   };
 }
 
@@ -458,6 +499,58 @@ export class XopcSpacesRepository {
       runId: raw.runId,
       accepted: raw.accepted !== false,
     };
+  }
+
+  async fetchSpaceDetailWithReleases(appId: string): Promise<XopcSpaceDetailWithReleases> {
+    const path = '/api/local-apps/' + encodeURIComponent(appId);
+    const raw = JSON.parse(await gatewaySession.request(path)) as RawSpaceDetailWithReleasesResponse;
+    const app = raw.app;
+    if (!app) throw new Error('INVALID_SPACE_DETAIL_RESPONSE');
+    const releases: XopcSpaceReleaseSummary[] = Array.isArray(app.releases)
+      ? app.releases.map((rel: RawReleaseItem, index: number): XopcSpaceReleaseSummary => ({
+        id: rel.id ?? '',
+        version: typeof rel.version === 'number' ? rel.version : index + 1,
+        healthStatus: rel.healthStatus ?? 'healthy',
+        createdAt: typeof rel.createdAt === 'number' ? rel.createdAt : 0,
+        isActive: rel.isActive === true,
+      })).filter((rel: XopcSpaceReleaseSummary): boolean => rel.id.length > 0)
+      : [];
+    return {
+      id: app.id ?? appId,
+      extensionId: app.extensionId ?? app.id ?? appId,
+      name: app.name ?? '',
+      permissions: Array.isArray(app.permissions) ? app.permissions.slice() : [],
+      releases,
+    };
+  }
+
+  async updateSpaceQuickSettings(appId: string, patch: XopcSpaceQuickSettingsPatch): Promise<XopcSpaceSummary> {
+    const path = '/api/local-apps/' + encodeURIComponent(appId) + '/quick-settings';
+    const raw = JSON.parse(
+      await gatewaySession.request(path, 'PATCH', JSON.stringify(patch)),
+    ) as RawCreateSpaceResponse;
+    if (!raw.app) throw new Error('INVALID_QUICK_SETTINGS_RESPONSE');
+    return parseSpaceSummary(raw.app);
+  }
+
+  async clearSpaceSeedRecords(appId: string): Promise<XopcSpaceClearSeedResponse> {
+    const path = '/api/local-apps/' + encodeURIComponent(appId) + '/records/seed';
+    const raw = JSON.parse(await gatewaySession.request(path, 'DELETE')) as RawClearSeedResponse;
+    return {
+      appId: raw.appId ?? appId,
+      extensionId: raw.extensionId ?? '',
+      clearedCount: typeof raw.clearedCount === 'number' ? raw.clearedCount : 0,
+    };
+  }
+
+  async rollbackSpace(appId: string, releaseId?: string): Promise<XopcSpaceSummary> {
+    const path = '/api/local-apps/' + encodeURIComponent(appId) + '/rollback';
+    const payload: RollbackPayload = releaseId ? { releaseId } : {};
+    const raw = JSON.parse(
+      await gatewaySession.request(path, 'POST', JSON.stringify(payload)),
+    ) as RawCreateSpaceResponse;
+    if (!raw.app) throw new Error('INVALID_ROLLBACK_RESPONSE');
+    return parseSpaceSummary(raw.app);
   }
 
   async fetchUiGrant(extensionId: string): Promise<XopcSpaceUiGrant> {

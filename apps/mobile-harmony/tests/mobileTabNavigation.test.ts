@@ -384,9 +384,25 @@ describe('HarmonyOS multi-stack mobile tab navigation', () => {
     expect(sidebar).toContain('this.recentConversations');
     expect(sidebar).toContain("this.go('sessions')");
     expect(sidebar).toContain('.onReachEnd(');
+    const moreCardsBlock = home.slice(home.indexOf('const MORE_CARDS:'), home.indexOf('export struct XopcHomeView'));
     for (const route of ['capabilities', 'automations', 'sharing', 'about-you', 'user-goals']) {
       expect(sidebar).not.toContain(`'${route}'`);
-      expect(home.slice(home.indexOf('const MORE_CARDS:'), home.indexOf('export struct XopcHomeView'))).toContain(`'${route}'`);
+      expect(moreCardsBlock).toContain(`'${route}'`);
+    }
+    expect(home).not.toContain('more-capabilities');
+    expect(home).not.toContain('more_capabilities');
+    const mediaDir = new URL('../entry/src/main/resources/base/media/', import.meta.url);
+    for (const [id, icon] of [
+      ['more-capability-plugins', 'more_plugins'],
+      ['more-capability-skills', 'more_skills'],
+      ['more-capability-connections', 'more_connections'],
+      ['more-capability-devices', 'more_devices'],
+      ['more-capability-agents', 'more_agents'],
+      ['more-capability-channels', 'more_channels'],
+    ]) {
+      expect(moreCardsBlock).toContain(`'${id}'`);
+      expect(moreCardsBlock).toContain(`app.media.${icon}`);
+      expect(readFileSync(new URL(`${icon}.svg`, mediaDir), 'utf8')).toContain('<path fill="#000000"');
     }
 
     expect(home).toContain("visibleTabs: this.visibleBottomTabs");

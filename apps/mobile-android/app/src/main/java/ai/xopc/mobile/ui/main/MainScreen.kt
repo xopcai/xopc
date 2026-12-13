@@ -24,7 +24,6 @@ import ai.xopc.mobile.gateway.ProgressTaskEdit
 
 import android.Manifest
 import android.app.Activity
-import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -155,7 +154,6 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.rememberCoroutineScope
@@ -690,9 +688,7 @@ internal fun MainScreen(
   val copyLabel = stringResource(R.string.assistant_copy)
   val activity = context as? Activity
   val latestPair by rememberUpdatedState(onPair)
-  val pairingScope = rememberCoroutineScope()
   var pairingScannerOpen by remember { mutableStateOf(false) }
-  var pairingImageDecoding by remember { mutableStateOf(false) }
   var pairingPermissionRequesting by remember { mutableStateOf(false) }
   var pairingPermissionRationale by remember { mutableStateOf(false) }
   var pairingPermissionPermanentlyDenied by remember { mutableStateOf(false) }
@@ -711,46 +707,6 @@ internal fun MainScreen(
     withContext(Dispatchers.IO) {
       PairingQrScanner.decode(ctx, uri) { candidate ->
         runCatching { PairingProtocol.readInvitation(candidate.trim()) }.isSuccess
-      }
-    }
-  }
-  val handlePickedPairingImage: (Uri?) -> Unit = { uri ->
-    if (uri != null && !pairingImageDecoding && !connection.pairing && !connection.restoring) {
-      pairingScanError = false
-      pairingImageDecoding = true
-      pairingScope.launch {
-        val decoded = try {
-          decodePairingImageUri(context, uri)
-        } catch (cancelled: CancellationException) {
-          throw cancelled
-        } catch (_: Throwable) {
-          null
-        } finally {
-          pairingImageDecoding = false
-        }
-        if (decoded.isNullOrBlank()) {
-          pairingScanError = true
-        } else {
-          handlePairingInvitation(decoded)
-        }
-      }
-    }
-  }
-  val pairingImageDocumentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-    handlePickedPairingImage(uri)
-  }
-  val pairingImageContentPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-    handlePickedPairingImage(uri)
-  }
-  val scanPairingImage: () -> Unit = {
-    if (!pairingScannerOpen && !pairingPermissionRequesting && !pairingImageDecoding &&
-      !connection.pairing && !connection.restoring) {
-      pairingScanError = false
-      try {
-        pairingImageDocumentPicker.launch(arrayOf("image/*"))
-      } catch (_: ActivityNotFoundException) {
-        runCatching { pairingImageContentPicker.launch("image/*") }
-          .onFailure { pairingScanError = true }
       }
     }
   }
@@ -787,8 +743,7 @@ internal fun MainScreen(
     else pairingPermissionPermanentlyDenied = true
   }
   val scanPairingCode: () -> Unit = {
-    if (!pairingScannerOpen && !pairingPermissionRequesting && !pairingImageDecoding &&
-      !connection.pairing && !connection.restoring) {
+    if (!pairingScannerOpen && !pairingPermissionRequesting && !connection.pairing && !connection.restoring) {
       pairingScanError = false
       pairingPermissionPermanentlyDenied = false
       when {
@@ -905,14 +860,10 @@ internal fun MainScreen(
   androidx.compose.runtime.CompositionLocalProvider(
     LocalSideChatController provides gatewayVm?.sideChats,
     LocalChatStartersController provides gatewayVm?.chatStarters,
-    LocalPairingImageScanAction provides PairingImageScanAction(
-      onScanImage = scanPairingImage,
-      imageScanning = pairingImageDecoding,
-    ),
   ) {
   MainContent(navState = navState, mobilePush = mobilePush, connection = connection,
     onPair = onPair, onCancelPairing = onCancelPairing, onScanPairing = scanPairingCode,
-    pairingScanning = pairingScannerOpen || pairingPermissionRequesting || pairingImageDecoding,
+    pairingScanning = pairingScannerOpen || pairingPermissionRequesting,
     pairingScanError = pairingScanError, onConversationSearchChange = onConversationSearchChange,
     onConversationScope = onConversationScope,
     onRefreshConversations = onRefreshConversations,
@@ -2966,6 +2917,7 @@ internal fun MainContent(
                 onOpenHub = { navState.openSidebarTool(MobileRoute.SpacesHub) },
                 onToggleBottomPin = ::toggleSpaceBottomPin,
                 onEditBottomTabs = { tabEditorRequest = BottomTabEditorRequest(initialSelectedTab = target.tab) },
+                onRefreshSpaces = refreshSpaces,
               )
             }
           } else {
@@ -3284,6 +3236,7 @@ internal fun MainContent(
                         initialSelectedTab = if (isPinned) MobileTab.PinnedSpace(detailSpace.extensionId) else null,
                       )
                     },
+                    onRefreshSpaces = refreshSpaces,
                   )
                 }
               }
@@ -4087,6 +4040,7 @@ private fun MainPinnedSpaceTabHost(
   onOpenHub: () -> Unit,
   onToggleBottomPin: (ai.xopc.mobile.gateway.SpaceSummary) -> Unit,
   onEditBottomTabs: () -> Unit,
+  onRefreshSpaces: suspend () -> Unit,
 ) {
   val pinnedSpace = spaces.firstOrNull {
     it.extensionId == spaceTab.spaceId || it.id == spaceTab.spaceId
@@ -4105,6 +4059,7 @@ private fun MainPinnedSpaceTabHost(
     isPinnedToBottomBar = true,
     onToggleBottomPin = { onToggleBottomPin(pinnedSpace) },
     onEditBottomTabs = onEditBottomTabs,
+    onRefreshSpaces = onRefreshSpaces,
     modifier = sidebarGesture,
   )
 }
@@ -5128,7 +5083,7 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
     }
   }
   Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(insets)
-    .onGloballyPositioned { chatContentBounds = it.boundsInWindow() }
+    .onGloballyPositioned { if (it.isAttached) chatContentBounds = it.boundsInWindow() }
     .pointerInput(focusManager, keyboardController) {
       awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
@@ -7824,13 +7779,6 @@ internal fun ContextRow(title: String, subtitle: String, tag: String, enabled: B
   }
 }
 
-internal data class PairingImageScanAction(
-  val onScanImage: () -> Unit = {},
-  val imageScanning: Boolean = false,
-)
-
-internal val LocalPairingImageScanAction = compositionLocalOf { PairingImageScanAction() }
-
 @Composable
 private fun PairingScreen(
   title: String,
@@ -7844,9 +7792,6 @@ private fun PairingScreen(
   onBack: (() -> Unit)? = null,
   onSettings: (() -> Unit)? = null,
 ) {
-  val imageScanAction = LocalPairingImageScanAction.current
-  val onScanPairingImage = imageScanAction.onScanImage
-  val imageScanning = imageScanAction.imageScanning
   // The invitation carries a secret. Keep the draft in memory, not saved instance state.
   var invitation by remember { mutableStateOf("") }
   var manualEntry by rememberSaveable { mutableStateOf(false) }
@@ -7962,15 +7907,8 @@ private fun PairingScreen(
         else -> {
           Button(onClick = { dismissedError = connection.error; onScanPairing() }, enabled = !scanning,
             modifier = Modifier.fillMaxWidth().height(52.dp).testTag("pairing-scan")) {
-            Text(if (scanning && !imageScanning) stringResource(R.string.pairing_scanning)
+            Text(if (scanning) stringResource(R.string.pairing_scanning)
               else stringResource(R.string.pairing_scan))
-          }
-          OutlinedButton(onClick = { dismissedError = connection.error; onScanPairingImage() }, enabled = !scanning,
-            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("pairing-scan-image")) {
-            Icon(painterResource(R.drawable.action_photo), contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(if (imageScanning) stringResource(R.string.pairing_scanning_image)
-              else stringResource(R.string.pairing_scan_image))
           }
           TextButton(onClick = { manualEntry = true; dismissedError = connection.error }, enabled = !scanning,
             modifier = Modifier.fillMaxWidth().height(48.dp).testTag("pairing-manual")) {
@@ -7997,7 +7935,12 @@ private enum class MoreEntry(val id: String, val label: Int, val profile: Boolea
   Automations("more-automations", R.string.progress_automations),
   Notes("more-notes", R.string.tab_notes),
   Library("more-library", R.string.library_title),
-  Capabilities("more-capabilities", R.string.capability_title),
+  Plugins("more-capability-plugins", R.string.capability_plugins),
+  Skills("more-capability-skills", R.string.capability_skills),
+  Connections("more-capability-connections", R.string.capability_connections),
+  Devices("more-capability-devices", R.string.capability_devices),
+  Agents("more-capability-agents", R.string.capability_agents),
+  Channels("more-capability-channels", R.string.capability_channels),
   Progress("more-progress", R.string.tab_progress),
   About("more-about-you", R.string.about_you_title, true),
   Goals("more-goals", R.string.me_goals, true),
@@ -8048,14 +7991,10 @@ private fun MobileMoreScreen(
   val matchingEntries = order.filter { stringResource(it.label).contains(keyword, ignoreCase = true) }
   val functionEntries = matchingEntries.filter { !it.profile && (it != MoreEntry.Progress || onOpenProgress != null) }
   val profileEntries = matchingEntries.filter { it.profile }
-  val matchingCategories = CapabilityCategory.entries.filter {
-    stringResource(it.title).contains(keyword, ignoreCase = true)
-  }
   LaunchedEffect(editing) { onReorderingChange(editing) }
   val frames = remember { mutableMapOf<MoreEntry, Rect>() }
   var drag by remember { mutableStateOf<MoreCardDrag?>(null) }
   var dropTarget by remember { mutableStateOf<MoreEntry?>(null) }
-  var capabilitiesExpanded by rememberSaveable { mutableStateOf(false) }
   val palette = LocalNoteSemanticColors.current
   val scheme = MaterialTheme.colorScheme
   val motionAllowed = rememberMotionAllowed()
@@ -8098,7 +8037,12 @@ private fun MobileMoreScreen(
       MoreEntry.Automations -> R.drawable.more_automations to MobileRoute.Automations
       MoreEntry.Notes -> R.drawable.more_notes to MobileRoute.NotesBrowse
       MoreEntry.Library -> R.drawable.more_library to MobileRoute.LibraryBrowse
-      MoreEntry.Capabilities -> R.drawable.more_capabilities to null
+      MoreEntry.Plugins -> R.drawable.more_plugins to MobileRoute.Capabilities("plugins")
+      MoreEntry.Skills -> R.drawable.more_skills to MobileRoute.Capabilities("skills")
+      MoreEntry.Connections -> R.drawable.more_connections to MobileRoute.Capabilities("connections")
+      MoreEntry.Devices -> R.drawable.more_devices to MobileRoute.Capabilities("devices")
+      MoreEntry.Agents -> R.drawable.more_agents to MobileRoute.Capabilities("agents")
+      MoreEntry.Channels -> R.drawable.more_channels to MobileRoute.Capabilities("channels")
       MoreEntry.Progress -> R.drawable.chat_dock_progress to null
       MoreEntry.About -> R.drawable.more_profile to MobileRoute.AboutYou()
       MoreEntry.Goals -> R.drawable.more_goals to MobileRoute.UserGoals
@@ -8106,10 +8050,10 @@ private fun MobileMoreScreen(
       MoreEntry.EditTabs -> R.drawable.more_tablayout to null
     }
     val (fill, tint) = when (entry) {
-      MoreEntry.Projects, MoreEntry.Goals -> palette.amberBg to palette.amberFg
-      MoreEntry.Automations, MoreEntry.EditTabs -> palette.purpleBg to palette.purpleFg
-      MoreEntry.Notes, MoreEntry.Share -> palette.mintBg to palette.mintFg
-      MoreEntry.Library -> scheme.surfaceContainer to scheme.onSurfaceVariant
+      MoreEntry.Projects, MoreEntry.Skills, MoreEntry.Goals -> palette.amberBg to palette.amberFg
+      MoreEntry.Automations, MoreEntry.Agents, MoreEntry.EditTabs -> palette.purpleBg to palette.purpleFg
+      MoreEntry.Notes, MoreEntry.Connections, MoreEntry.Channels, MoreEntry.Share -> palette.mintBg to palette.mintFg
+      MoreEntry.Library, MoreEntry.Devices -> scheme.surfaceContainer to scheme.onSurfaceVariant
       else -> palette.blueBg to palette.blueFg
     }
     val pinTab = entry.pinTab
@@ -8166,7 +8110,6 @@ private fun MobileMoreScreen(
     ) {
       MoreCard(
         label = entry.label, icon = icon, tag = entry.id, fill = fill, tint = tint,
-        expanded = capabilitiesExpanded.takeIf { entry == MoreEntry.Capabilities && !editing },
         pinTargets = if (pinTab != null) BottomTabLayoutEditor.shortcutReplacementTargets(visibleTabs, pinTab) else emptyList(),
         onPin = { target -> pinTab?.let { onReplaceShortcut(it, target) } },
         editing = editing,
@@ -8181,7 +8124,6 @@ private fun MobileMoreScreen(
         onReorder = { draftOrder = savedOrder },
         onClick = {
           when (entry) {
-            MoreEntry.Capabilities -> capabilitiesExpanded = !capabilitiesExpanded
             MoreEntry.Progress -> onOpenProgress?.invoke()
             MoreEntry.EditTabs -> onEditTabs()
             else -> if (route != null) onOpen(route)
@@ -8225,20 +8167,11 @@ private fun MobileMoreScreen(
       items(functionEntries, key = { it.id }) { entry ->
         renderCard(entry, if (keyword.isEmpty()) Modifier.animateItem() else Modifier)
       }
-      if (!editing && (capabilitiesExpanded || keyword.isNotEmpty()) && matchingCategories.isNotEmpty()) {
-        item("capability-categories", span = { GridItemSpan(maxLineSpan) }) {
-          MoreLinks {
-            matchingCategories.forEach { category ->
-              MoreLink(category.title, "more-capability-${category.key}") { onOpen(MobileRoute.Capabilities(category.key)) }
-            }
-          }
-        }
-      }
       if (profileEntries.isNotEmpty()) item("profile-heading", span = { GridItemSpan(maxLineSpan) }) {
         Text(stringResource(R.string.tab_me), Modifier.padding(start = 4.dp, top = 4.dp),
           style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant)
       }
-      if (keyword.isNotEmpty() && functionEntries.isEmpty() && profileEntries.isEmpty() && matchingCategories.isEmpty()) {
+      if (keyword.isNotEmpty() && functionEntries.isEmpty() && profileEntries.isEmpty()) {
         item("no-results", span = { GridItemSpan(maxLineSpan) }) {
           XopcEmptyState(message = stringResource(R.string.dock_search_no_results))
         }
@@ -8277,7 +8210,6 @@ private fun MoreCard(
   tag: String,
   fill: Color,
   tint: Color,
-  expanded: Boolean? = null,
   pinTargets: List<ReplaceableMobileTab> = emptyList(),
   onPin: (ReplaceableMobileTab) -> Unit = {},
   editing: Boolean,
@@ -8326,10 +8258,6 @@ private fun MoreCard(
           Box(Modifier.size(40.dp).background(fill, MaterialTheme.shapes.medium), contentAlignment = Alignment.Center) {
             Icon(painterResource(icon), null, Modifier.size(24.dp), tint = tint)
           }
-          if (expanded != null) {
-            Icon(painterResource(R.drawable.action_chevron_down), null,
-              Modifier.size(16.dp).rotate(if (expanded) 180f else 0f), tint = scheme.onSurfaceVariant)
-          }
         }
         Text(stringResource(label), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
       }
@@ -8371,26 +8299,6 @@ private fun MoreCard(
         )
       }
     }
-  }
-}
-
-@Composable
-private fun MoreLinks(content: @Composable ColumnScope.() -> Unit) {
-  Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surface) {
-    Column(Modifier.fillMaxWidth(), content = content)
-  }
-}
-
-@Composable
-private fun MoreLink(@androidx.annotation.StringRes label: Int, tag: String, onClick: () -> Unit) {
-  Row(
-    Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClick = onClick)
-      .padding(horizontal = 16.dp).testTag(tag),
-    verticalAlignment = Alignment.CenterVertically,
-  ) {
-    Text(stringResource(label), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-    Icon(painterResource(R.drawable.action_chevron_right), null, Modifier.size(16.dp),
-      tint = MaterialTheme.colorScheme.onSurfaceVariant)
   }
 }
 
