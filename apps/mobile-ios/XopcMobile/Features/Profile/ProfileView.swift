@@ -1024,11 +1024,7 @@ private struct MemoryRawMarkdownSheet: View {
 private struct MemorySkeletonRows: View {
     var body: some View {
         Section {
-            ForEach(0 ..< 3, id: \.self) { _ in
-                RoundedRectangle(cornerRadius: 8)
-                    .fill(Color.secondary.opacity(0.14))
-                    .frame(height: 56)
-            }
+            MobileListSkeleton(rows: 3)
         }
     }
 }
