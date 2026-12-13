@@ -170,6 +170,7 @@
 		77A02540F071B9AFD5C26DE9 /* FileTransferIntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A611D3A4CE2F811623AE065E /* FileTransferIntegrationTests.swift */; };
 		7847C2B6B10EBD0E42D1AC72 /* SpaceCreatorSheet+Actions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 26D6F8CB3391027EED135F46 /* SpaceCreatorSheet+Actions.swift */; };
 		78AD9B92DE266DB6299585CB /* SpacesHubView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 58660DA1810758DA9E8F93B3 /* SpacesHubView.swift */; };
+		78D958C50AEDF68BFDEF6E00 /* SpaceNativeBridge+LivingSpaces.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1FE5247C8C019A73020E59FE /* SpaceNativeBridge+LivingSpaces.swift */; };
 		799E5FFE50B7D1EF549A4F21 /* AssistantView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B5399156DB80FDFA0CC9CDF /* AssistantView.swift */; };
 		7A4B6E5C2E4EB691FCC872B0 /* MarkdownPartView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 96CDD7D605E3CFFC78F9EE7A /* MarkdownPartView.swift */; };
 		7BF5B89A25FC0E33F680B136 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = 71C0ADACAAFD4164DA744926 /* Localizable.strings */; };
@@ -461,6 +462,7 @@
 		1E8108DF863EB6495DB8D4F7 /* ProjectDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectDetailView.swift; sourceTree = "<group>"; };
 		1FA15AF21E57582585672669 /* ConnectionSupervisor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionSupervisor.swift; sourceTree = "<group>"; };
 		1FC117EC86A36C635A1735DC /* AssistantActivityView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssistantActivityView.swift; sourceTree = "<group>"; };
+		1FE5247C8C019A73020E59FE /* SpaceNativeBridge+LivingSpaces.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SpaceNativeBridge+LivingSpaces.swift"; sourceTree = "<group>"; };
 		20FB76E0D6D3CEB098CAA57D /* ChatSelectableText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatSelectableText.swift; sourceTree = "<group>"; };
 		2153D7C421CEF552C176B848 /* BottomTabEditorSheet+Drag.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "BottomTabEditorSheet+Drag.swift"; sourceTree = "<group>"; };
 		2229471EE567A3FCE47D36FA /* GeneratedMediaView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeneratedMediaView.swift; sourceTree = "<group>"; };
@@ -1329,6 +1331,7 @@
 				2CCA19FF7DE463D6D9FC90A2 /* SpaceCreatorSheet+Form.swift */,
 				8DED7D3D08FA7B9422E1EDB8 /* SpaceDragDropDock.swift */,
 				69285CF7E1AE830317E3C5DE /* SpaceNativeBridge.swift */,
+				1FE5247C8C019A73020E59FE /* SpaceNativeBridge+LivingSpaces.swift */,
 				10A8DA3708D637DB6A489294 /* SpaceNativeBridge+Records.swift */,
 				9C0A648E8B309CF13DB17677 /* SpaceNativeBridge+Storage.swift */,
 				7B7B7252E0A4659D6F965615 /* SpaceOfflineRecordsStore.swift */,
@@ -1759,6 +1762,7 @@
 				7C7214C47BBA13238A32385E /* SpaceCreatorSheet.swift in Sources */,
 				58DA37822237B2DFEB83E9D9 /* SpaceDragDropDock.swift in Sources */,
 				59AC8F7389E761D99E1D78F9 /* SpaceLibraryView.swift in Sources */,
+				78D958C50AEDF68BFDEF6E00 /* SpaceNativeBridge+LivingSpaces.swift in Sources */,
 				9C84D69DABF50BAEE1DEBF94 /* SpaceNativeBridge+Records.swift in Sources */,
 				E443492CAD20DC7BD5D4DA8D /* SpaceNativeBridge+Storage.swift in Sources */,
 				EC5894640D61E3F637FEC246 /* SpaceNativeBridge.swift in Sources */,

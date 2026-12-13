@@ -1007,7 +1007,11 @@ final class BrowserLiveStore {
         guard inlineThumbnailConversationID != conversationID || inlineThumbnailTask == nil else { return }
         inlineThumbnailTask?.cancel()
         inlineThumbnailConversationID = conversationID
-        inlineThumbnailTask = Task { [weak self] in
+        inlineThumbnailTask = makeInlineThumbnailTask(for: conversationID)
+    }
+
+    private func makeInlineThumbnailTask(for conversationID: String) -> Task<Void, Never> {
+        Task { [weak self] in
             var afterSeq = 0
             while !Task.isCancelled {
                 guard let self,

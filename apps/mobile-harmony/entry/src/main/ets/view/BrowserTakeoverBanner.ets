@@ -76,7 +76,7 @@ export struct XopcChatBrowserActivityCard {
             .width('100%')
             .height(this.status.viewport.preset === 'mobile' ? 210 : 170)
             .objectFit(ImageFit.Cover)
-            .backgroundColor('#0b0d10')
+            .backgroundColor(this.colors.browserPreviewBackground)
             .onClick((): void => {
               if (this.isWaiting()) this.onTakeover();
               else this.onOpen();

@@ -41,12 +41,7 @@ extension SpaceNativeBridge {
                 sendError(requestId: requestId, code: 4002, message: "collection is required")
                 return
             }
-            let recordId = params["recordId"] as? String
-            let dataObj = params["data"] as? [String: Any] ?? [:]
-            let rawJSON = (try? JSONSerialization.data(withJSONObject: dataObj, options: [.sortedKeys]))
-                .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
-            onUserRecordInteraction?()
-            await handleRecordsUpsert(requestId: requestId, collection: collection, recordId: recordId, dataJSON: rawJSON)
+            await handleRecordsUpsert(requestId: requestId, collection: collection, params: params)
 
         case "records.delete":
             guard let collection = params["collection"] as? String,
@@ -147,7 +142,12 @@ extension SpaceNativeBridge {
         }
     }
 
-    private func handleRecordsUpsert(requestId: String, collection: String, recordId: String?, dataJSON: String) async {
+    private func handleRecordsUpsert(requestId: String, collection: String, params: [String: Any]) async {
+        let recordId = params["recordId"] as? String
+        let dataObj = params["data"] as? [String: Any] ?? [:]
+        let dataJSON = (try? JSONSerialization.data(withJSONObject: dataObj, options: [.sortedKeys]))
+            .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+        onUserRecordInteraction?()
         let optimistic = await recordsStore.enqueueUpsert(
             scope: accountScope,
             extensionID: space.extensionId,

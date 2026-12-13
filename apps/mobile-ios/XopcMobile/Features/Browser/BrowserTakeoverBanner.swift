@@ -109,8 +109,12 @@ struct ChatBrowserActivityCard: View {
     }
 
     private var dotColor: Color {
-        if waiting { return mobileTheme.onAttention }
-        if status.resolvedStatus == .human { return mobileTheme.action }
+        if waiting {
+            return mobileTheme.onAttention
+        }
+        if status.resolvedStatus == .human {
+            return mobileTheme.action
+        }
         return mobileTheme.success
     }
 
