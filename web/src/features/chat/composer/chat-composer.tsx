@@ -25,6 +25,7 @@ import { ComposerContextBar, type ComposerContextBarProps } from '@/features/cha
 import { takeComposerAttachmentHandoff } from '@/features/chat/composer/composer-attachment-handoff';
 import type { ComposerAddActions } from './composer-add-menu';
 import { ComposerToolbar } from '@/features/chat/composer/composer-toolbar';
+import type { PreparedApprovalPolicy } from '@/features/chat/composer/composer-approval-tier-control';
 import { AssistantComposerActions, AssistantComposerAttachButton } from '@/features/chat/composer/assistant-composer-controls';
 import { readLocalSessionDraft } from '../session/local-session-drafts';
 import { wireFollowUpAttachmentsToComposer } from '@/features/chat/composer/follow-up-attachments-wire';
@@ -159,6 +160,7 @@ export const ChatComposer = memo(function ChatComposer({
   externalAgentId,
   serviceTier,
   onServiceTierChange,
+  preparedApprovalPolicy,
   onChatAgentChange,
   currentAgentId,
   voiceAgentName,
@@ -203,6 +205,7 @@ export const ChatComposer = memo(function ChatComposer({
   externalAgentId?: string;
   serviceTier?: string;
   onServiceTierChange?: (tier: string) => void | Promise<void>;
+  preparedApprovalPolicy?: PreparedApprovalPolicy;
   thinkingLevel: string;
   modelSupportsThinking: boolean;
   onThinkingChange: (level: string) => void | Promise<void>;
@@ -954,7 +957,7 @@ export const ChatComposer = memo(function ChatComposer({
         />}
 
         <div
-          className={personal ? 'relative min-w-0 flex-1 px-1' : cn('relative px-3 pb-0 pt-1 sm:px-4', att.attachments.length > 0 && 'pt-2')}
+          className={personal ? 'relative min-w-0 flex-1 px-1' : cn('relative px-4 pb-0 pt-1 @max-[30rem]/composer:px-3', att.attachments.length > 0 && 'pt-2')}
         >
           <AtMentionPicker
             open={pickers.atPicker.open}
@@ -1104,6 +1107,7 @@ export const ChatComposer = memo(function ChatComposer({
           scheduleAvailable={Boolean(scheduleAvailable && conversationId)}
           schedule={schedule}
           conversationId={conversationId ?? undefined}
+          preparedApprovalPolicy={preparedApprovalPolicy}
           onApprovePlan={conversationId && !sendDisabled ? async () => {
             await onSend(
               language === 'zh'

@@ -1328,7 +1328,7 @@ export function SideChatConversation({
               </span>
             </div>
           ) : null}
-          <div className={cn('relative', view?.context.selections.length ? 'px-3 sm:px-4' : 'px-3 pt-1 sm:px-4')}>
+          <div className={cn('relative px-4 @max-[30rem]/composer:px-3', !view?.context.selections.length && 'pt-1')}>
             <AtMentionPicker
               open={pickers.atPicker.open}
               anchorRef={editor.editorRef}
@@ -1409,16 +1409,16 @@ export function SideChatConversation({
             <Button
               type="button"
               variant="ghost"
-              className="h-8 shrink-0 px-2 text-xs"
+              className="h-8 shrink-0 px-2 text-xs @max-[30rem]/composer:w-8 @max-[30rem]/composer:px-0 @max-[22rem]/composer:size-7"
               aria-label={sideChatMessages.saveAsChat}
               title={running ? sideChatMessages.saveBusy : sideChatMessages.saveAsChat}
               disabled={promoting || running || connectionUnavailable || messages.length === 0}
               onClick={requestSaveAsChat}
             >
-              <Save className="size-3.5" />
-              <span className="max-sm:hidden">{promoting ? sideChatMessages.savingChat : sideChatMessages.saveAsChat}</span>
+              <Save className="size-3.5 @max-[30rem]/composer:size-4" />
+              <span className="@max-[30rem]/composer:hidden">{promoting ? sideChatMessages.savingChat : sideChatMessages.saveAsChat}</span>
             </Button>
-            <div className="ml-auto flex min-w-0 items-center gap-1.5">
+            <div className="flex min-w-0 flex-1 items-center justify-end gap-1.5 @max-[30rem]/composer:gap-1 @max-[26rem]/composer:[&:has([data-chat-agent-selector-trigger])_[data-composer-effort]]:hidden">
               {view && selectableAgents.length > 1 ? (
                 <ChatAgentSelector
                   items={selectableAgents}
