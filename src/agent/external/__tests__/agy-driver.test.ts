@@ -333,6 +333,7 @@ it('registers agy driver and runs multi-turn ACP session with resume across SQLi
   openXopcDatabase({ path: dbPath });
   const project = new ProjectStore().create({ name: 'AGY project', workspaceRoot: root });
   const session = createConversation({ agentId: 'agy-coder', projectId: project.id }, root);
+  setSessionInteractionPolicy(session.key, { mode: 'default', access: 'configured', approvalTier: 'full' }, { updateDefaultTier: false });
   expect(hasExternalSessionBinding(session.key)).toBe(false);
 
   const receivedTitles: string[] = [];

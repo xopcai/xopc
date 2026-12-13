@@ -17,12 +17,13 @@ import {
   isTranscriptSideChatOriginEntry,
   type TranscriptStoredRow,
 } from '../../session/session-context-for-llm.js';
-import { getSessionInteractionPolicy, sessionInteractionPolicies } from '../session/interaction-policy-state.js';
+import { getSessionInteractionPolicy } from '../session/interaction-policy-state.js';
 import { injectSourceContextsIntoUserMessage } from '../source-context/injector.js';
 import { summarizeSourceContext, type AgentSourceContext } from '../source-context/types.js';
 import { AsyncQueue } from '../service/async-queue.js';
 import { activeRuns, type SteerExternalTurnOptions } from './active-turns.js';
 import { clearExternalSessionApprovals } from './approval-memory.js';
+import { resolveExternalPermissionMode } from './permission-mode.js';
 import { prepareExternalAttachments } from './attachments.js';
 import { captureTurnCheckpoint, computeTurnCheckpointDiff } from './checkpoint.js';
 import { buildExternalWarmContextBrief } from './context-brief.js';
@@ -207,20 +208,11 @@ export async function* runExternalProjectTurn(
   if (getExternalTurnReplacement(conversationId)) throw new Error('External turn replacement is pending recovery.');
 
   const sessionPolicy = getSessionInteractionPolicy(conversationId);
-  const explicitSessionTier = isXopcDatabaseOpen()
-    ? sessionInteractionPolicies().get(conversationId)?.approvalTier
-    : undefined;
-  const mappedTierPermissionMode = explicitSessionTier === 'ask'
-    ? 'ask'
-    : explicitSessionTier === 'auto'
-      ? 'auto_edit'
-      : explicitSessionTier === 'full'
-        ? 'full_access'
-        : undefined;
-  const permissionMode =
-    sessionPolicy.mode === 'plan' || sessionPolicy.access === 'read-only'
-      ? 'ask'
-      : (mappedTierPermissionMode ?? execution.permissionMode ?? 'full_access');
+  const permissionMode = resolveExternalPermissionMode({
+    conversationId,
+    sessionPolicy,
+    execution,
+  });
 
   const identity = { conversationId, transcriptId, runtimeKind, agentId, cwd };
   let attemptSeq = 0;

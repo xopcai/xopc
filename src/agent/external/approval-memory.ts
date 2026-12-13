@@ -1,53 +1,60 @@
+import { createHash } from 'node:crypto';
+import { realpathSync } from 'node:fs';
+import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
+
+import {
+  buildCommandRememberScope,
+  isDangerousCommand,
+  isSessionApprovalRemembered,
+  rememberSessionApproval,
+  revokeSessionApprovalGrantsByPrefix,
+  type ApprovalRememberScope,
+} from '../authorization/approval-memory.js';
 import type { ExternalInteractionRequest } from './types.js';
 
-const DANGEROUS_COMMAND_PATTERNS: ReadonlyArray<RegExp> = [
-  /\brm\s+-[a-zA-Z]*r[a-zA-Z]*f[a-zA-Z]*\s+(?:\/|~|\$HOME|\.\.)(?:\s|$)/,
-  /\brm\s+-[a-zA-Z]*f[a-zA-Z]*r[a-zA-Z]*\s+(?:\/|~|\$HOME|\.\.)(?:\s|$)/,
-  /\bgit\s+push\s+(?:--force|-f|--force-with-lease)\b/,
-  /\bgit\s+reset\s+--hard\b/,
-  /\bgit\s+clean\s+-[a-zA-Z]*f[a-zA-Z]*d/,
-  /\b(?:mkfs|dd\s+if=|shutdown|reboot|halt)\b/,
-  /\bchmod\s+-R\s+777\s+\//,
-  /:\(\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:/,
-];
-
-const sessionApprovals = new Map<string, Set<string>>();
-
-function sessionKey(conversationId: string, transcriptId: string, principalId = ''): string {
-  return `${conversationId}::${transcriptId}::${principalId}`;
-}
+const EXTERNAL_GRANT_PREFIX = 'external:';
 
 /** Detect high-risk shell commands that must never be silently auto-approved by session memory. */
 export function isDangerousExternalCommand(command: string): boolean {
-  const trimmed = command.trim();
-  if (!trimmed) return false;
-  return DANGEROUS_COMMAND_PATTERNS.some((pattern) => pattern.test(trimmed));
+  return isDangerousCommand(command);
 }
 
-/** Compute a stable, coarse-grained signature for remembering session-scoped approvals. */
-export function approvalSignatureForRequest(request: ExternalInteractionRequest): string | null {
-  if (request.kind !== 'approval') return null;
-  if (request.actionKind === 'file_change') {
-    return 'file_change';
-  }
-  if (request.actionKind === 'command') {
-    if (isDangerousExternalCommand(request.question)) return null;
-    // Strip leading env assignments (`FOO=1 bar`) and capture the executable token.
-    const tokens = request.question
-      .trim()
-      .split(/\s+/)
-      .filter((t) => t && !/^[A-Za-z_][A-Za-z0-9_]*=/.test(t));
-    const bin = tokens[0]?.replace(/^.*\//, '').toLowerCase();
-    if (!bin) return null;
-    // Subcommand-aware scope for common package/git CLIs so approving `git status` doesn't approve `git push`.
-    if ((bin === 'git' || bin === 'pnpm' || bin === 'npm' || bin === 'yarn' || bin === 'cargo' || bin === 'docker') && tokens[1]) {
-      const sub = tokens[1].toLowerCase();
-      if (/^[a-z0-9_-]+$/.test(sub)) return `command:${bin}:${sub}`;
+/** Use only concrete driver operations. MCP elicitations and unscoped prompts are one-shot. */
+export function buildExternalRememberScope(request: ExternalInteractionRequest): ApprovalRememberScope | undefined {
+  if (request.kind !== 'approval' || !request.operation) return undefined;
+  const op = request.operation;
+  if (op.kind !== request.actionKind || !op.runtime || !isAbsolute(op.workspace)) return undefined;
+  try {
+    const root = realpathSync(op.workspace);
+    const scoped = (value: string) => {
+      const path = relative(root, value);
+      return path !== '..' && !path.startsWith(`..${sep}`) && !isAbsolute(path);
+    };
+    if (op.kind === 'command') {
+      if (!op.cwd || isDangerousCommand(request.question)) return undefined;
+      const cwd = realpathSync(resolve(root, op.cwd));
+      if (!scoped(cwd)) return undefined;
+      const scope = buildCommandRememberScope(op.command, cwd, JSON.stringify([op.runtime, root]));
+      return scope && { ...scope, signature: EXTERNAL_GRANT_PREFIX + scope.signature };
     }
-    return `command:${bin}`;
+    if (!op.file || !op.action) return undefined;
+    const target = resolve(root, op.file);
+    if (!scoped(target) || !scoped(realpathSync(dirname(target)))) return undefined;
+    // Only remember existing, unambiguous files. New files and symlinks need fresh approval.
+    const file = realpathSync(target);
+    if (file !== target || file === root) return undefined;
+    const key = createHash('sha256').update(JSON.stringify([op.runtime, root, op.action, file])).digest('hex');
+    return {
+      signature: `${EXTERNAL_GRANT_PREFIX}file:${key}`,
+      label: `Allow ${op.action} on ${relative(root, file)} this session`.slice(0, 200),
+    };
+  } catch {
+    return undefined;
   }
-  const title = request.title?.trim().toLowerCase();
-  return title ? `other:${title}` : null;
+}
+
+export function approvalSignatureForRequest(request: ExternalInteractionRequest): string | null {
+  return buildExternalRememberScope(request)?.signature ?? null;
 }
 
 /** Check whether an external approval request was already approved for this session. */
@@ -59,32 +66,35 @@ export function isExternalApprovalRemembered(
 ): boolean {
   const sig = approvalSignatureForRequest(request);
   if (!sig) return false;
-  return sessionApprovals.get(sessionKey(conversationId, transcriptId, principalId))?.has(sig) ?? false;
+  return isSessionApprovalRemembered({
+    conversationId,
+    transcriptId,
+    signature: sig,
+    principalId,
+  });
 }
 
-/** Remember a user's "Approve for session" choice for the active transcript. */
+/** Remember a user's "Approve for session" choice for the active transcript in the unified grants store. */
 export function rememberExternalSessionApproval(
   conversationId: string,
   transcriptId: string,
   request: ExternalInteractionRequest,
   principalId?: string,
 ): boolean {
-  const sig = approvalSignatureForRequest(request);
-  if (!sig) return false;
-  const key = sessionKey(conversationId, transcriptId, principalId);
-  let set = sessionApprovals.get(key);
-  if (!set) {
-    set = new Set<string>();
-    sessionApprovals.set(key, set);
-  }
-  set.add(sig);
+  const scope = buildExternalRememberScope(request);
+  if (!scope) return false;
+  rememberSessionApproval({
+    conversationId,
+    transcriptId,
+    signature: scope.signature,
+    label: scope.label,
+    principalId,
+    toolName: request.kind === 'approval' ? request.actionKind : undefined,
+  });
   return true;
 }
 
-/** Clear all remembered session approvals for a conversation (called on reset/delete). */
+/** Clear all remembered external session approvals for a conversation (called on reset/delete). */
 export function clearExternalSessionApprovals(conversationId: string): void {
-  const prefix = `${conversationId}::`;
-  for (const key of sessionApprovals.keys()) {
-    if (key.startsWith(prefix)) sessionApprovals.delete(key);
-  }
+  revokeSessionApprovalGrantsByPrefix(conversationId, EXTERNAL_GRANT_PREFIX);
 }

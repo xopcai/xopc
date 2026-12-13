@@ -13,6 +13,10 @@ import { ProjectStore } from '../../../projects/project-store.js';
 import { closeXopcDatabase, openXopcDatabase } from '../../../storage/sqlite/connection.js';
 import { createConversation } from '../../../storage/sqlite/conversation-repository.js';
 import {
+  listSessionApprovalGrants,
+  revokeSessionApprovalGrant,
+} from '../../authorization/approval-memory.js';
+import {
   approvalSignatureForRequest,
   canAccessExternalInteraction,
   captureTurnCheckpoint,
@@ -280,6 +284,21 @@ it('remembers session-scoped approvals while never auto-approving dangerous comm
     emitClarifyEvent: (ev) => emitted.push(ev),
   });
   expect(emitted).toHaveLength(2);
+  // Tier 3 dangerous command must not advertise rememberScope and must reject decision: 'approve_session'.
+  expect((emitted[1] as { approval?: { riskTier?: string; allowedDecisions?: string[]; rememberScope?: unknown } }).approval).toMatchObject({
+    riskTier: 'tier3',
+    allowedDecisions: ['approve', 'deny'],
+  });
+  expect((emitted[1] as { approval?: { rememberScope?: unknown } }).approval?.rememberScope).toBeUndefined();
+  expect(
+    resolveExternalInteraction({
+      id: String(emitted[1]!.requestId),
+      expectedVersion: 1,
+      action: 'answer',
+      decision: 'approve_session',
+    }),
+  ).toMatchObject({ ok: false, code: 'INVALID' });
+
   resolveExternalInteraction({
     id: String(emitted[1]!.requestId),
     expectedVersion: 1,
@@ -287,7 +306,65 @@ it('remembers session-scoped approvals while never auto-approving dangerous comm
     decision: 'deny',
   });
   expect(await dangerPromise).toEqual({ kind: 'approval', decision: 'deny' });
+
+  // Unified session grants store exposes the remembered external approval and supports single-grant revocation.
+  const grants = listSessionApprovalGrants(convId, transcriptId);
+  expect(grants).toHaveLength(1);
+  expect(grants[0]).toMatchObject({
+    signature: 'external:command:pnpm:test',
+    label: 'Allow `pnpm test *` this session',
+  });
+
+  // Approving via ClarifyPrompt's native `{ decision: 'approve_session' }` payload also persists and returns decision: 'approve_session'.
+  const fileChangePromise = waitForExternalInteraction({
+    conversationId: convId,
+    transcriptId,
+    runId: 'run-2',
+    request: { kind: 'approval', title: 'Approve file changes', question: 'Allow editing src/app.ts?', actionKind: 'file_change' },
+    signal,
+    emitClarifyEvent: (ev) => emitted.push(ev),
+  });
+  expect(emitted).toHaveLength(3);
+  expect((emitted[2] as { approval?: { riskTier?: string; allowedDecisions?: string[]; rememberScope?: { signature: string } } }).approval).toMatchObject({
+    riskTier: 'tier2',
+    allowedDecisions: ['approve', 'approve_session', 'deny'],
+    rememberScope: { signature: 'external:file_change' },
+  });
+  const fileChangeResult = resolveExternalInteraction({
+    id: String(emitted[2]!.requestId),
+    expectedVersion: 1,
+    action: 'answer',
+    decision: 'approve_session',
+  });
+  expect(fileChangeResult).toMatchObject({
+    ok: true,
+    clarification: { decision: 'approve_session' },
+  });
+  expect(await fileChangePromise).toEqual({ kind: 'approval', decision: 'approve' });
+  expect(listSessionApprovalGrants(convId, transcriptId)).toHaveLength(2);
+
+  // Revoking one grant by id re-enables prompting for that scope while keeping the other grant.
+  expect(revokeSessionApprovalGrant(convId, grants[0]!.id)).toBe(true);
+  expect(listSessionApprovalGrants(convId, transcriptId)).toHaveLength(1);
+  const afterRevokePromise = waitForExternalInteraction({
+    conversationId: convId,
+    transcriptId,
+    runId: 'run-3',
+    request: { kind: 'approval', question: 'pnpm test', actionKind: 'command' },
+    signal,
+    emitClarifyEvent: (ev) => emitted.push(ev),
+  });
+  expect(emitted).toHaveLength(4);
+  resolveExternalInteraction({
+    id: String(emitted[3]!.requestId),
+    expectedVersion: 1,
+    action: 'answer',
+    decision: 'approve',
+  });
+  expect(await afterRevokePromise).toEqual({ kind: 'approval', decision: 'approve' });
+
   clearExternalSessionApprovals(convId);
+  expect(listSessionApprovalGrants(convId, transcriptId)).toHaveLength(0);
 });
 
 it('evicts pooled external runtime processes when the host CLI binary is upgraded on disk', async () => {

@@ -14,6 +14,7 @@ import type { GatewayPrincipal } from '../../gateway/security/gateway-principal.
 import { hasGatewayScope } from '../../gateway/security/gateway-scopes.js';
 import type { ResolveClarificationResult } from '../../storage/sqlite/clarification-wait-repository.js';
 import {
+  buildExternalRememberScope,
   isDangerousExternalCommand,
   isExternalApprovalRemembered,
   rememberExternalSessionApproval,
@@ -58,7 +59,10 @@ function buildClarificationWait(input: {
 } {
   const now = Date.now();
   const req = input.request;
-  const dangerousCommand = req.kind === 'approval' && req.actionKind === 'command' && isDangerousExternalCommand(req.question);
+  const dangerousCommand = req.kind === 'approval' && req.actionKind === 'command' && isDangerousExternalCommand(req.operation?.kind === 'command' ? req.operation.command : req.question);
+  const rememberScope = req.kind === 'approval' && !dangerousCommand
+    ? buildExternalRememberScope(req)
+    : undefined;
   const approvalDetail = req.kind === 'approval'
     ? [dangerousCommand ? '⚠️ High-risk command — review carefully before approving' : '', req.detail ?? '']
         .filter(Boolean)
@@ -76,6 +80,11 @@ function buildClarificationWait(input: {
                 ? 'Modify files'
                 : 'Approve action'),
           ...(approvalDetail ? { target: approvalDetail.slice(0, 2_000) } : {}),
+          riskTier: (dangerousCommand ? 'tier3' : 'tier2') as 'tier2' | 'tier3',
+          allowedDecisions: rememberScope
+            ? (['approve', 'approve_session', 'deny'] as Array<'approve' | 'approve_session' | 'deny'>)
+            : (['approve', 'deny'] as Array<'approve' | 'approve_session' | 'deny'>),
+          ...(rememberScope ? { rememberScope } : {}),
         },
       }
     : {
@@ -300,25 +309,49 @@ export function resolveExternalInteraction(
   }
 
   if (pending.request.kind === 'approval') {
-    const rememberForSession = input.response?.choiceId === 'approve_session';
     const choice = input.response?.choiceId;
-    const decision = input.decision ?? (choice === 'deny' ? 'deny' : choice === 'approve' || choice === 'approve_session' ? 'approve' : undefined);
-    if (decision !== 'approve' && decision !== 'deny') {
+    const rawDecision = input.decision
+      ?? (choice === 'deny'
+        ? 'deny'
+        : choice === 'approve_session'
+          ? 'approve_session'
+          : choice === 'approve'
+            ? 'approve'
+            : undefined);
+    const rememberForSession = rawDecision === 'approve_session' || choice === 'approve_session';
+    if (rawDecision !== 'approve' && rawDecision !== 'approve_session' && rawDecision !== 'deny') {
       return { ok: false, code: 'INVALID', clarification: pending.wait };
     }
-    if (decision === 'approve' && rememberForSession) {
-      rememberExternalSessionApproval(pending.conversationId, pending.wait.transcriptId, pending.request, pending.actor?.principalId);
+    if (rememberForSession && (!pending.wait.approval?.rememberScope
+      || pending.wait.approval.rememberScope.signature !== buildExternalRememberScope(pending.request)?.signature)) {
+      return { ok: false, code: 'INVALID', clarification: pending.wait };
     }
+    const driverDecision: 'approve' | 'deny' = rawDecision === 'deny' ? 'deny' : 'approve';
+    let remembered = false;
+    if (driverDecision === 'approve' && rememberForSession) {
+      remembered = rememberExternalSessionApproval(
+        pending.conversationId,
+        pending.wait.transcriptId,
+        pending.request,
+        pending.actor?.principalId,
+      );
+    }
+    const recordedDecision: 'approve' | 'approve_session' | 'deny' =
+      driverDecision === 'deny'
+        ? 'deny'
+        : remembered
+          ? 'approve_session'
+          : 'approve';
     const answeredWait: ClarificationWait = {
       ...pending.wait,
       status: 'resolved',
       resolution: 'answered',
-      decision,
+      decision: recordedDecision,
       version: pending.wait.version + 1,
       updatedAt: Date.now(),
       resolvedAt: Date.now(),
     };
-    settleEntry(pending, { kind: 'approval', decision });
+    settleEntry(pending, { kind: 'approval', decision: driverDecision });
     return { ok: true, clarification: answeredWait, idempotent: false, queued: false };
   }
 
