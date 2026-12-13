@@ -211,12 +211,16 @@ export function ComposerModelConfigControl({ chat: m, sessionModel, modelDisable
     <Popover.Root onOpenChange={(open) => { if (!open) { setView('config'); setError(''); } }}>
       <Popover.Trigger asChild>
         <button ref={setTriggerElement} type="button" aria-label={`${m.modelConfigLabel}: ${modelIdentity}${effort ? ` · ${effort}` : ''}${isFastActive ? ` · ${fastTier?.label ?? 'Fast'}` : ''}`} title={modelIdentity}
-          className={cn('inline-flex h-8 min-w-0 max-w-[min(18rem,calc(100vw-10rem))] items-center gap-1.5 rounded-lg bg-surface-hover/70 px-2.5 text-[13px] text-fg hover:bg-surface-hover', interaction.focusRingPanel, interaction.transition)}>
+          className={cn(
+            'inline-flex h-8 min-w-0 max-w-[min(18rem,calc(100vw-10rem))] items-center gap-1.5 rounded-lg bg-surface-hover/70 px-2.5 text-[13px] text-fg hover:bg-surface-hover @max-[30rem]/composer:max-w-full @max-[30rem]/composer:gap-1 @max-[30rem]/composer:px-2 @max-[30rem]/composer:text-xs @max-[22rem]/composer:h-7',
+            interaction.focusRingPanel,
+            interaction.transition,
+          )}>
           {registryLoading || (!activeModelId && models.length > 0) ? <Skeleton className="h-4 w-28" /> : <>
             {isFastActive && <Zap className="size-3.5 shrink-0 fill-current text-fg-muted" aria-hidden />}
             <span className="min-w-0 truncate font-medium">{title}</span>
             {unavailable ? <span className="shrink-0 text-fg-muted">{m.modelUnavailable}</span>
-              : effort && <span className="shrink-0 text-fg-muted">· {effort}</span>}
+              : effort && <span data-composer-effort className="shrink-0 text-fg-muted @max-[18.5rem]/composer:hidden">· {effort}</span>}
           </>}
           <ChevronDown className="size-3.5 shrink-0 text-fg-subtle" aria-hidden />
         </button>

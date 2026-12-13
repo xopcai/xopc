@@ -549,6 +549,7 @@ export function useChatSession(options?: { fixedConversationId?: string; taskId?
       onSessionWorkingDirectoryChange,
       serviceTier: projectPreparation ? preparedModel.serviceTier : serviceTier,
       onSessionServiceTierChange: projectPreparation ? preparedModel.onServiceTierChange : onSessionServiceTierChange,
+      preparedApprovalPolicy: projectPreparation ? preparedModel.preparedApprovalPolicy : undefined,
       reasoningLevel,
       modelSupportsThinking: projectPreparation ? preparedModel.modelSupportsThinking : modelSupportsThinking,
       effectiveWorkspacePath,
