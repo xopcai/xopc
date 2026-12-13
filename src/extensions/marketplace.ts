@@ -11,6 +11,9 @@ const log = createLogger('ExtensionMarketplace');
 
 const DEFAULT_STORE_BASE = 'https://store.xopc.ai';
 const CACHE_TTL_MS = 5 * 60 * 1000;
+const STORE_PAGE_SIZE = 50;
+const STORE_PACKAGE_TYPES = ['plugin', 'extension'] as const;
+type StorePackageType = typeof STORE_PACKAGE_TYPES[number];
 
 export interface RegistryEntry {
   id: string;
@@ -33,16 +36,14 @@ export interface ExtensionRegistryFile {
   extensions: RegistryEntry[];
 }
 
-let cache: { at: number; data: ExtensionRegistryFile } | null = null;
-let lastStale: ExtensionRegistryFile | null = null;
+let cache: {
+  storeBase: string;
+  catalogs: Partial<Record<StorePackageType, { at: number; entries: RegistryEntry[] }>>;
+} | undefined;
 
 /** Resolved xopc-store base (same order as skills marketplace). */
 export function getExtensionMarketplaceStoreBaseUrl(): string {
   return normalizeStoreBaseUrl();
-}
-
-function emptyRegistry(): ExtensionRegistryFile {
-  return { version: 1, extensions: [] };
 }
 
 function normalizeStoreBaseUrl(): string {
@@ -79,87 +80,91 @@ function titleCaseSlug(slug: string): string {
     .join(' ');
 }
 
-async function fetchPackageCatalogFromStore(packageType: 'plugin' | 'extension'): Promise<RegistryEntry[] | null> {
-  const base = normalizeStoreBaseUrl();
-  const listUrl = `${base}/api/v1/packages?type=${packageType}&pageSize=200`;
+interface StoreCatalogPage {
+  items?: Array<{
+    name?: string;
+    description?: string | null;
+    latestVersion?: string;
+    author?: { username?: string | null };
+    publisher?: { verification?: 'community' | 'verified' };
+    branding?: { iconUrl?: string; iconSha256?: string };
+    localizations?: Partial<Record<'en' | 'zh-CN', { displayName: string; description?: string }>>;
+  }>;
+  meta?: { totalPages?: number };
+}
+
+async function fetchPackageCatalogFromStore(
+  storeBase: string,
+  packageType: StorePackageType,
+): Promise<RegistryEntry[] | undefined> {
+  const listUrl = new URL(`${storeBase}/api/v1/packages`);
+  listUrl.searchParams.set('type', packageType);
+  listUrl.searchParams.set('pageSize', String(STORE_PAGE_SIZE));
+  const signal = AbortSignal.timeout(20_000);
+  const entries = new Map<string, RegistryEntry>();
+  let totalPages = 1;
   try {
-    const res = await fetch(listUrl, { signal: AbortSignal.timeout(20_000) });
-    if (!res.ok) {
-      log.warn({ status: res.status, url: listUrl }, 'Store extension catalog request failed');
-      return null;
+    for (let page = 1; page <= totalPages; page++) {
+      listUrl.searchParams.set('page', String(page));
+      const res = await fetch(listUrl, { signal });
+      if (!res.ok) {
+        log.warn({ status: res.status, url: listUrl.href }, 'Store extension catalog request failed');
+        return undefined;
+      }
+      const raw = await res.json() as StoreCatalogPage;
+      if (!Array.isArray(raw.items)) throw new Error('Store extension catalog is missing items');
+      const pages = raw.meta?.totalPages;
+      if (pages !== undefined && Number.isSafeInteger(pages) && pages >= 1) totalPages = pages;
+      for (const it of raw.items) {
+        const name = typeof it.name === 'string' ? it.name.trim() : '';
+        if (!name) continue;
+        const author = it.author?.username ?? undefined;
+        const localizations = Object.fromEntries(
+          (['en', 'zh-CN'] as const).flatMap(locale => {
+            const value = it.localizations?.[locale];
+            return typeof value?.displayName === 'string' && value.displayName.trim()
+              ? [[locale, { displayName: value.displayName.trim(), ...(typeof value.description === 'string' && value.description.trim() ? { description: value.description.trim() } : {}) }]]
+              : [];
+          }),
+        ) as RegistryEntry['localizations'];
+        entries.set(name, {
+          id: name,
+          name: localizations?.en?.displayName ?? titleCaseSlug(name),
+          description: typeof it.description === 'string' ? it.description : undefined,
+          npmPackage: name,
+          version: typeof it.latestVersion === 'string' ? it.latestVersion : undefined,
+          author,
+          ...(typeof it.branding?.iconUrl === 'string' && typeof it.branding.iconSha256 === 'string'
+            ? { branding: { iconUrl: it.branding.iconUrl, iconSha256: it.branding.iconSha256 } }
+            : {}),
+          ...(localizations && Object.keys(localizations).length ? { localizations } : {}),
+          verified: it.publisher?.verification === 'verified' || author === 'xopcai',
+          packageType,
+        });
+      }
     }
-    const raw = (await res.json()) as {
-      items?: Array<{
-        name?: string;
-        description?: string | null;
-        latestVersion?: string;
-        author?: { username?: string | null };
-        publisher?: { verification?: 'community' | 'verified' };
-        branding?: { iconUrl?: string; iconSha256?: string };
-        localizations?: Partial<Record<'en' | 'zh-CN', { displayName?: string; description?: string }>>;
-      }>;
-    };
-    const items = Array.isArray(raw.items) ? raw.items : [];
-    const extensions: RegistryEntry[] = [];
-    for (const it of items) {
-      const name = typeof it.name === 'string' ? it.name.trim() : '';
-      if (!name) continue;
-      const author = it.author?.username ?? undefined;
-      const localizations = Object.fromEntries(
-        (['en', 'zh-CN'] as const).flatMap(locale => {
-          const value = it.localizations?.[locale];
-          return typeof value?.displayName === 'string' && value.displayName.trim()
-            ? [[locale, { displayName: value.displayName.trim(), ...(typeof value.description === 'string' && value.description.trim() ? { description: value.description.trim() } : {}) }]]
-            : [];
-        }),
-      ) as RegistryEntry['localizations'];
-      extensions.push({
-        id: name,
-        name: localizations?.en?.displayName ?? titleCaseSlug(name),
-        description: typeof it.description === 'string' ? it.description : undefined,
-        npmPackage: name,
-        version: typeof it.latestVersion === 'string' ? it.latestVersion : undefined,
-        author,
-        ...(typeof it.branding?.iconUrl === 'string' && typeof it.branding.iconSha256 === 'string'
-          ? { branding: { iconUrl: it.branding.iconUrl, iconSha256: it.branding.iconSha256 } }
-          : {}),
-        ...(localizations && Object.keys(localizations).length ? { localizations } : {}),
-        verified: it.publisher?.verification === 'verified' || author === 'xopcai',
-        packageType,
-      });
-    }
-    return extensions.length > 0 ? extensions : null;
+    return [...entries.values()];
   } catch (err) {
-    log.warn({ err, url: listUrl }, 'Store extension catalog fetch failed');
-    return null;
+    log.warn({ err, url: listUrl.href }, 'Store extension catalog fetch failed');
+    return undefined;
   }
 }
 
 export async function fetchRegistry(forceRefresh = false): Promise<ExtensionRegistryFile> {
   const now = Date.now();
-  if (!forceRefresh && cache && now - cache.at < CACHE_TTL_MS) {
-    return cache.data;
-  }
-
   const storeBase = normalizeStoreBaseUrl();
-  const catalogs = await Promise.all([
-    fetchPackageCatalogFromStore('plugin'),
-    fetchPackageCatalogFromStore('extension'),
-  ]);
-  const fromStore = catalogs.flatMap(items => items ?? []);
-  if (fromStore && fromStore.length > 0) {
-    const data: ExtensionRegistryFile = { version: 1, extensions: fromStore };
-    lastStale = data;
-    cache = { at: now, data };
-    log.debug({ count: fromStore.length, storeBase }, 'Loaded extension catalog from xopc-store');
-    return data;
-  }
+  if (cache?.storeBase !== storeBase) cache = { storeBase, catalogs: {} };
+  const { catalogs } = cache;
 
-  log.warn({ storeBase }, 'Extension catalog from xopc-store was empty or unreachable');
-  if (lastStale) {
-    return lastStale;
-  }
-  return emptyRegistry();
+  const results = await Promise.all(STORE_PACKAGE_TYPES.map(async (packageType) => {
+    const previous = catalogs[packageType];
+    if (!forceRefresh && previous && now - previous.at < CACHE_TTL_MS) return previous.entries;
+    const entries = await fetchPackageCatalogFromStore(storeBase, packageType);
+    if (!entries) return catalogs[packageType]?.entries ?? [];
+    catalogs[packageType] = { at: Date.now(), entries };
+    return entries;
+  }));
+  return { version: 1, extensions: results.flat() };
 }
 
 function matchesKeyword(entry: RegistryEntry, keyword: string): boolean {

@@ -1,8 +1,9 @@
-import { CheckCircle2, ListChecks, Search } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { CheckCircle2, ListChecks, Loader2, Search } from 'lucide-react';
+import { useMemo, useState, type Dispatch, type SetStateAction } from 'react';
 import useSWR from 'swr';
 
 import { Skeleton } from '@/components/ui/skeleton';
+import { installMarketplaceSkill } from '@/features/skills/skill-api';
 import { getSkills } from '@/features/skills/skill-list-api';
 import type { SkillCatalogEntry } from '@/features/skills/skill.types';
 import type { AgentDefaults } from '@/features/settings/types/agent-gateway';
@@ -14,6 +15,21 @@ function unique(values: string[]): string[] {
 
 const CORE_SKILL_NAMES = ['chat-charts', 'configure-xopc', 'define-task', 'doc-coauthoring', 'find-skills'] as const;
 
+const OFFICE_SKILLS = [
+  { bundled: 'docx', store: 'document-authoring' },
+  { bundled: 'pdf', store: 'pdf-workbench' },
+  { bundled: 'pptx', store: 'presentation-deck' },
+  { bundled: 'xlsx', store: 'spreadsheet-workbench' },
+] as const;
+
+function resolveOfficeSkills(catalog: SkillCatalogEntry[]) {
+  const byName = new Map(catalog.map((skill) => [skill.name, skill]));
+  return OFFICE_SKILLS.map(({ bundled, store }) => {
+    const installed = byName.get(bundled) ?? byName.get(store);
+    return { name: installed?.name ?? store, installed };
+  });
+}
+
 const SKILL_PRESETS = [
   {
     id: 'core',
@@ -23,7 +39,7 @@ const SKILL_PRESETS = [
   },
   {
     id: 'office',
-    names: [...CORE_SKILL_NAMES, 'docx', 'pdf', 'pptx', 'xlsx'],
+    names: CORE_SKILL_NAMES,
     en: 'Office',
     zh: '办公成果',
   },
@@ -47,11 +63,14 @@ export function AgentDefaultsSkillsPanel({
   zh,
 }: {
   draft: AgentDefaults;
-  setDraft: (draft: AgentDefaults) => void;
+  setDraft: Dispatch<SetStateAction<AgentDefaults>>;
   zh: boolean;
 }) {
-  const { data, error, isLoading } = useSWR('agent-defaults-skills-catalog', getSkills, { revalidateOnFocus: false });
+  const { data, error, isLoading, mutate } = useSWR('agent-defaults-skills-catalog', getSkills, { revalidateOnFocus: false });
   const [query, setQuery] = useState('');
+  const [installingOffice, setInstallingOffice] = useState(false);
+  const [officeError, setOfficeError] = useState<string>();
+  const officeNeedsInstall = data && resolveOfficeSkills(data.catalog).some(({ installed }) => !installed);
   const configuredIds = draft.skills.mode === 'selected' ? draft.skills.include : draft.skills.exclude;
   const skills = useMemo(() => {
     const catalog = [...(data?.catalog ?? [])];
@@ -85,12 +104,65 @@ export function AgentDefaultsSkillsPanel({
 
   const selectedCount = (data?.catalog ?? []).filter((skill) => skill.enabled && isIncluded(skill.name)).length;
 
-  const applyPreset = (names: readonly string[]) => {
-    const available = new Set((data?.catalog ?? []).filter((skill) => skill.enabled).map((skill) => skill.name));
-    setDraft({
-      ...draft,
-      skills: { mode: 'selected', include: unique(names.filter((name) => available.has(name))) },
-    });
+  const selectPreset = async (preset: (typeof SKILL_PRESETS)[number]) => {
+    if (!data || installingOffice) return;
+    setOfficeError(undefined);
+    const previousPolicy = JSON.stringify(draft.skills);
+    let catalog = data.catalog;
+    let names: readonly string[] = preset.names;
+
+    if (preset.id === 'office') {
+      let office = resolveOfficeSkills(catalog);
+      const missing = office.filter(({ installed }) => !installed);
+      const disabled = office.filter(({ installed }) => installed?.enabled === false).map(({ name }) => name);
+      const enableMessage = (skills: string[]) => zh
+        ? `请先在技能页面启用 ${skills.join(', ')}，再应用办公成果预设。`
+        : `Enable ${skills.join(', ')} on the Skills page before applying the Office preset.`;
+      if (disabled.length > 0) {
+        setOfficeError(enableMessage(disabled));
+        return;
+      }
+
+      if (missing.length > 0) {
+        setInstallingOffice(true);
+        try {
+          const results = await Promise.allSettled(missing.map(({ name }) =>
+            installMarketplaceSkill({ name, provider: 'store', target: 'global', overwrite: false }),
+          ));
+          const refreshed = await getSkills();
+          await mutate(refreshed, { revalidate: false });
+          catalog = refreshed.catalog;
+          office = resolveOfficeSkills(catalog);
+          const unavailable = office.filter(({ installed }) => !installed).map(({ name }) => {
+            const result = results[missing.findIndex((skill) => skill.name === name)];
+            return result?.status === 'rejected' && result.reason instanceof Error
+              ? `${name} · ${result.reason.message}`
+              : name;
+          });
+          if (unavailable.length > 0) {
+            setOfficeError(zh ? `未能安装办公技能。${unavailable.join('；')}` : `Could not install Office skills. ${unavailable.join(', ')}`);
+            return;
+          }
+          const newlyDisabled = office.filter(({ installed }) => installed?.enabled === false).map(({ name }) => name);
+          if (newlyDisabled.length > 0) {
+            setOfficeError(enableMessage(newlyDisabled));
+            return;
+          }
+        } catch (error) {
+          setOfficeError(error instanceof Error ? error.message : String(error));
+          return;
+        } finally {
+          setInstallingOffice(false);
+        }
+      }
+      names = [...names, ...office.map(({ name }) => name)];
+    }
+
+    const enabled = new Set(catalog.filter((skill) => skill.enabled).map((skill) => skill.name));
+    const include = unique(names.filter((name) => enabled.has(name)));
+    setDraft((current) => JSON.stringify(current.skills) === previousPolicy
+      ? { ...current, skills: { mode: 'selected', include } }
+      : current);
   };
 
   return (
@@ -115,14 +187,20 @@ export function AgentDefaultsSkillsPanel({
               <button
                 key={preset.id}
                 type="button"
-                onClick={() => applyPreset(preset.names)}
-                disabled={!data}
-                className="rounded-lg border border-edge bg-surface-panel px-3 py-1.5 text-xs font-medium text-fg transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-50"
+                onClick={() => void selectPreset(preset)}
+                disabled={!data || installingOffice}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-edge bg-surface-panel px-3 py-1.5 text-xs font-medium text-fg transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-50"
               >
-                {zh ? preset.zh : preset.en}
+                {preset.id === 'office' && installingOffice ? <Loader2 className="size-3.5 animate-spin" aria-hidden="true" /> : null}
+                {preset.id === 'office' && installingOffice
+                  ? (zh ? '正在安装办公技能' : 'Installing Office skills')
+                  : preset.id === 'office' && officeNeedsInstall
+                    ? (zh ? '安装并应用办公成果' : 'Install and apply Office')
+                    : (zh ? preset.zh : preset.en)}
               </button>
             ))}
           </div>
+          {officeError ? <p className="mt-2 text-sm text-danger-fg" role="alert">{officeError}</p> : null}
         </div>
       </section>
 

@@ -200,9 +200,13 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
         (longestLine.dp + textWidthAllowance).coerceIn(minimumWidth, 360.dp)
       }
       else -> {
-        val measured = rememberTextMeasurer().measure(displayText, MaterialTheme.typography.bodyLarge,
-          maxLines = 1, softWrap = false).size.width
-        (with(LocalDensity.current) { measured.toDp() } + textWidthAllowance).coerceAtLeast(minimumWidth)
+        if (displayText.length > 80) {
+          maxBubbleWidth
+        } else {
+          val measured = rememberTextMeasurer().measure(displayText, MaterialTheme.typography.bodyLarge,
+            maxLines = 1, softWrap = false).size.width
+          (with(LocalDensity.current) { measured.toDp() } + textWidthAllowance).coerceAtLeast(minimumWidth)
+        }
       }
     }.coerceAtMost(maxBubbleWidth)
     LaunchedEffect(activeStreaming, rawBubbleWidth) {
@@ -426,9 +430,12 @@ internal fun MessageImageGrid(images: List<ConversationMedia>, load: (suspend (C
   BoxWithConstraints(Modifier.fillMaxWidth().testTag("message-image-grid")) {
     val tileSize = ((maxWidth - 6.dp * (columns - 1)) / columns).value.toInt().coerceAtLeast(1)
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-      images.chunked(columns).forEach { row ->
+      images.chunked(columns).forEachIndexed { rowIndex, row ->
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-          row.forEach { image -> key(image.id) { MessageImageThumbnail(image, tileSize, load) { onOpen(image) } } }
+          row.forEachIndexed { colIndex, image ->
+            val tileKey = "${image.id.ifBlank { image.uri }}#$rowIndex:$colIndex"
+            key(tileKey) { MessageImageThumbnail(image, tileSize, load) { onOpen(image) } }
+          }
         }
       }
     }
@@ -466,16 +473,14 @@ private fun MessageReadingImage(item: ConversationMedia, load: (suspend (Convers
 @Composable
 private fun MessageImageThumbnail(item: ConversationMedia, size: Int,
   load: (suspend (ConversationMedia) -> ByteArray)?, onOpen: () -> Unit) {
-  val result by produceState<Result<ByteArray>?>(initialValue = null, item, load) {
-    value = if (load == null) Result.failure(IllegalStateException("MEDIA_UNAVAILABLE"))
-    else runCatching { load(item) }
-  }
-  val payload = result?.getOrNull()
-  val bitmapState = produceState<android.graphics.Bitmap?>(null, payload, size) {
+  val result by produceState<Result<android.graphics.Bitmap>?>(initialValue = null, item, load, size) {
     value = null
-    value = payload?.let { bytes -> withContext(Dispatchers.Default) { decodeChatThumbnail(bytes, size * 3) } }
+    value = runCatching {
+      val bytes = load?.invoke(item) ?: error("MEDIA_UNAVAILABLE")
+      withContext(Dispatchers.Default) { decodeChatThumbnail(bytes, size * 3) ?: error("INVALID_IMAGE") }
+    }.onFailure { if (it is CancellationException) throw it }
   }
-  val bitmap = bitmapState.value
+  val bitmap = result?.getOrNull()
   Card(onClick = onOpen, modifier = Modifier.size(size.dp).testTag("message-image-${item.id}"),
     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
     if (bitmap != null) androidx.compose.foundation.Image(bitmap.asImageBitmap(), item.name,
@@ -679,7 +684,7 @@ private fun MessageImageGallery(request: MessagePreviewRequest,
   val scope = rememberCoroutineScope()
   var zoomed by remember(request) { mutableStateOf(false) }
   LaunchedEffect(pager.currentPage) { zoomed = false }
-  val selectedImage = gallery[pager.currentPage]
+  val selectedImage = gallery[pager.currentPage.coerceIn(0, gallery.lastIndex)]
   val export = rememberPreviewExport(selectedImage.mimeType.ifBlank { "image/*" })
   PreviewHeader(selectedImage.name, onClose, "message-media-preview-close") { dismiss ->
     DropdownMenuItem(text = { Text(stringResource(R.string.preview_download)) }, onClick = {
@@ -690,14 +695,15 @@ private fun MessageImageGallery(request: MessagePreviewRequest,
   Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp)
     .testTag("message-media-preview"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
     HorizontalPager(pager, modifier = Modifier.fillMaxWidth().weight(1f).testTag("message-image-pager"),
-      beyondViewportPageCount = 1, userScrollEnabled = !zoomed, key = { gallery[it].id }) { page ->
+      beyondViewportPageCount = 1, userScrollEnabled = !zoomed,
+      key = { index -> "${gallery[index].id.ifBlank { gallery[index].uri }}#$index" }) { page ->
       val media = gallery[page]
       val bitmap by produceState<Result<android.graphics.Bitmap>?>(null, media, request.conversationId) {
         value = null
         value = runCatching {
           val bytes = load(request.conversationId, media)
           withContext(Dispatchers.Default) { requireNotNull(decodeChatThumbnail(bytes, 2560)) }
-        }
+        }.onFailure { if (it is CancellationException) throw it }
       }
       Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         val image = bitmap?.getOrNull()
@@ -938,11 +944,12 @@ private fun mediaPreviewKind(media: ConversationMedia): String {
 private fun mediaExtension(name: String): String = name.substringAfterLast('.', "tmp")
   .take(8).filter { it.isLetterOrDigit() }.ifBlank { "tmp" }.let { ".$it" }
 
-internal fun decodeChatThumbnail(bytes: ByteArray, maxPixel: Int): android.graphics.Bitmap? {
+internal fun decodeChatThumbnail(bytes: ByteArray, maxPixel: Int): android.graphics.Bitmap? = runCatching {
   val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
   BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-  if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+  if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
+  val limit = maxPixel.coerceAtLeast(1)
   var sample = 1
-  while (maxOf(bounds.outWidth, bounds.outHeight) / sample > maxPixel.coerceAtLeast(1) * 2) sample *= 2
-  return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
-}
+  while (maxOf(bounds.outWidth, bounds.outHeight) / sample > limit) sample *= 2
+  BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+}.getOrNull()

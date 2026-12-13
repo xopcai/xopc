@@ -2280,7 +2280,24 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
           )
         }
       }
-      return grouped
+      val usedRenderIds = HashSet<String>(grouped.size)
+      return grouped.mapIndexed { index, message ->
+        val candidate = message.renderId.ifBlank { message.id.ifBlank { "parsed-$index" } }
+        if (usedRenderIds.add(candidate)) {
+          if (candidate == message.renderId) message else message.copy(renderId = candidate)
+        } else {
+          val fallback = message.id.takeIf { it.isNotBlank() && usedRenderIds.add(it) } ?: run {
+            var suffix = 1
+            var next = "$candidate#$suffix"
+            while (!usedRenderIds.add(next)) {
+              suffix++
+              next = "$candidate#$suffix"
+            }
+            next
+          }
+          message.copy(renderId = fallback)
+        }
+      }
     }
 
     internal fun parseMessageTimestamp(raw: Any?): Long? {

@@ -310,4 +310,43 @@ class ChatRenderingTest {
     assertEquals(40L, AdaptiveStreamPacer.commitIntervalMs("```kotlin\nval x = 1"))
     assertEquals(56L, AdaptiveStreamPacer.commitIntervalMs("| a | b |\n| --- | --- |\n| 1 | 2 |"))
   }
+
+  @Test fun chatPresentationAndHistoryParsingGuaranteeUniqueRenderIds() {
+    val dupClientJson = """
+      {"session":{"key":"c1","messages":[
+        {"id":"u1","role":"user","content":"hi","metadata":{"clientMessageId":"dup-client"}},
+        {"id":"u2","role":"user","content":"hi again","metadata":{"clientMessageId":"dup-client"}}
+      ]}}
+    """.trimIndent()
+    val parsed = ConversationRepository.parseHistory("c1", dupClientJson).messages
+    assertEquals(2, parsed.map { it.renderId }.toSet().size)
+
+    val history = listOf(
+      ConversationMessage("row-5", "assistant", "Answer", turnId = "r1", sourceIds = setOf("row-5"), renderId = "live-1"),
+      ConversationMessage("u2", "user", "Follow up", renderId = "u2"),
+    )
+    val live = listOf(
+      ConversationMessage("live-1", "assistant", "Answer", turnId = "r1", sourceIds = setOf("live-1"), renderId = "live-1", answerConfirmed = true),
+    )
+    val presented = chatPresentationMessages(history, live)
+    assertEquals(presented.size, presented.map { it.renderId }.toSet().size)
+
+    val splitCollision = ensureUniqueRenderIds(listOf(
+      ConversationMessage("m1", "assistant", "Part 1", renderId = "shared"),
+      ConversationMessage("m2", "assistant", "Part 2", renderId = "shared"),
+      ConversationMessage("m3", "assistant", "Part 3", renderId = "shared"),
+    ))
+    assertEquals(3, splitCollision.map { it.renderId }.toSet().size)
+  }
+
+  @Test fun markdownSelectableTextRetainsMathHtmlAndTables() {
+    val math = markdownSelectableText("\$\$\nE = mc^2\n\$\$").text
+    assertTrue("Expected math fallback text, got '$math'", math.contains("E = mc^2"))
+
+    val html = markdownSelectableText("<div>Important block</div>").text
+    assertTrue("Expected html block text, got '$html'", html.contains("Important block"))
+
+    val table = markdownSelectableText("| A | B |\n| --- | --- |\n| 1 | 2 |").text
+    assertTrue("Expected table cells, got '$table'", table.contains("A") && table.contains("2"))
+  }
 }

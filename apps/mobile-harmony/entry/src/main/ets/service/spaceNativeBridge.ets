@@ -213,6 +213,7 @@ export class XopcSpaceNativeBridge {
   private readonly callbacks: XopcSpaceBridgeCallbacks;
   private offline: boolean = false;
   private cachedGrant: XopcSpaceUiGrant | null = null;
+  accentPreset?: string;
 
   readonly jsProxy: XopcSpaceJsProxy;
 
@@ -236,20 +237,30 @@ export class XopcSpaceNativeBridge {
     this.isDarkMode = isDarkMode;
     this.callbacks = callbacks;
     this.repo = repo;
+    this.accentPreset = space.accentPreset;
     this.cachedGrant = readCachedSpaceGrantSync(context, accountScope, space.extensionId);
     this.jsProxy = new XopcSpaceJsProxy((raw: string): void => {
       void this.handleMessage(raw);
     });
   }
 
+  private resolvedAccentHex(): string {
+    const preset = this.accentPreset ?? this.space.accentPreset;
+    if (preset === 'emerald') return this.isDarkMode ? '#52C98A' : '#1D8053';
+    if (preset === 'clay') return this.isDarkMode ? '#E59A6E' : '#C46332';
+    if (preset === 'slate') return this.isDarkMode ? '#94A3B8' : '#475569';
+    return this.isDarkMode ? '#6F91FF' : '#2F5EF6';
+  }
+
   private buildThemeTokens(): Record<string, string> {
+    const accent = this.resolvedAccentHex();
     if (this.isDarkMode) {
       return {
         'canvas': '#111214',
         'panel': '#1A1C20',
         'text': '#F4F4F5',
         'muted': '#A1A1AA',
-        'accent': '#4B63D9',
+        'accent': accent,
         'onAccent': '#FFFFFF',
       };
     }
@@ -258,9 +269,36 @@ export class XopcSpaceNativeBridge {
       'panel': '#FFFFFF',
       'text': '#18181B',
       'muted': '#71717A',
-      'accent': '#4B63D9',
+      'accent': accent,
       'onAccent': '#FFFFFF',
     };
+  }
+
+  private buildEnvironmentInfo(): BridgeEnvironmentInfo {
+    return {
+      platform: 'harmony',
+      surface: this.surface,
+      safeArea: { top: 0, bottom: 0 },
+      tabBarInset: this.tabBarInsetVp,
+      connectivity: this.offline ? 'offline' : 'online',
+    };
+  }
+
+  pushEnvironmentUpdate(): void {
+    const themeEvent: BridgeEventEnvelope = {
+      source: 'xopc-host',
+      type: 'event',
+      event: 'theme.changed',
+      data: this.buildThemeInfo(),
+    };
+    this.callbacks.dispatchToWeb(JSON.stringify(themeEvent));
+    const envEvent: BridgeEventEnvelope = {
+      source: 'xopc-host',
+      type: 'event',
+      event: 'environment.changed',
+      data: this.buildEnvironmentInfo(),
+    };
+    this.callbacks.dispatchToWeb(JSON.stringify(envEvent));
   }
 
   private buildThemeInfo(): BridgeThemeInfo {

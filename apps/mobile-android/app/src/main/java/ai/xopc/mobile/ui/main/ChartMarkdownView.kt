@@ -106,7 +106,7 @@ internal fun ChartMarkdownView(source: String, closed: Boolean, modifier: Modifi
       Row {
         TextButton(onClick = {
           if (onCopy != null) onCopy(source) else context.getSystemService(ClipboardManager::class.java)
-            .setPrimaryClip(ClipData.newPlainText("Chart JSON", source))
+            ?.setPrimaryClip(ClipData.newPlainText("Chart JSON", source))
         }) { Text(stringResource(R.string.chart_copy_data)) }
         TextButton(onClick = { expanded = !fullscreen }) {
           Text(stringResource(if (fullscreen) R.string.chart_close else R.string.chart_expand))
@@ -127,6 +127,7 @@ internal fun ChartMarkdownView(source: String, closed: Boolean, modifier: Modifi
     }
   }
   Card(modifier.fillMaxWidth().testTag("markdown-chart").onGloballyPositioned { coordinates ->
+    if (!coordinates.isAttached) return@onGloballyPositioned
     val bounds = coordinates.boundsInWindow()
     visible = bounds.bottom > 0 && bounds.top < window.height && bounds.width > 0
   }) {
@@ -157,74 +158,88 @@ private fun ChartWebContent(source: String, id: String, expanded: Boolean, handl
       override fun handle(path: String): WebResourceResponse? {
         if (path !in setOf("index.html", "host.js", "host.css")) return null
         val mime = when (path) { "index.html" -> "text/html"; "host.js" -> "application/javascript"; else -> "text/css" }
-        return WebResourceResponse(mime, "UTF-8", context.assets.open("charts/$path"))
+        return runCatching { WebResourceResponse(mime, "UTF-8", context.assets.open("charts/$path")) }.getOrNull()
       }
     }).build()
-    WebView(context).apply {
-      handle.view = this
-      setBackgroundColor(android.graphics.Color.TRANSPARENT)
-      settings.javaScriptEnabled = true
-      settings.domStorageEnabled = false
-      settings.allowFileAccess = false
-      settings.allowContentAccess = false
-      settings.blockNetworkLoads = true
-      settings.setSupportMultipleWindows(false)
-      isVerticalScrollBarEnabled = false
-      addJavascriptInterface(ChartBridge { message -> post {
-        if (handle.view !== this || message.length > 12 * 1024 * 1024) return@post
-        val data = runCatching { JSONObject(message) }.getOrNull() ?: return@post
-        val current = tag as? JSONObject ?: return@post
-        if (data.optString("id") != id || data.optInt("revision", -1) != current.optInt("revision")) return@post
-        when (data.optString("type")) {
-          "height" -> { val measured = data.optDouble("height"); if (measured.isFinite()) { height = measured.toFloat().coerceIn(100f, 1600f); onHeight(height) } }
-          "rendered" -> latestRendered(true)
-          "error" -> latestRendered(false)
-          "image" -> if (handle.shareRequested) {
-            handle.shareRequested = false
-            runCatching {
-              val image = data.optString("data")
-              require(image.startsWith("data:image/png;base64,"))
-              val bytes = Base64.decode(image.substringAfter(','), Base64.DEFAULT)
-              require(bytes.size <= 8 * 1024 * 1024)
-              val directory = File(context.cacheDir, "charts").apply { mkdirs() }
-              directory.listFiles()?.sortedByDescending { it.lastModified() }?.drop(9)?.forEach { it.delete() }
-              val file = File(directory, "$id.png").apply { writeBytes(bytes) }
-              val uri = FileProvider.getUriForFile(context, "${context.packageName}.camera-capture", file)
-              val intent = Intent(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_STREAM, uri)
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-              context.startActivity(Intent.createChooser(intent, shareTitle))
-            }.onFailure { latestRendered(false) }
+    runCatching {
+      WebView(context).apply {
+        handle.view = this
+        setBackgroundColor(android.graphics.Color.TRANSPARENT)
+        settings.javaScriptEnabled = true
+        settings.domStorageEnabled = false
+        settings.allowFileAccess = false
+        settings.allowContentAccess = false
+        settings.setSupportMultipleWindows(false)
+        isVerticalScrollBarEnabled = false
+        addJavascriptInterface(ChartBridge { message -> post {
+          if (handle.view !== this || message.length > 12 * 1024 * 1024) return@post
+          val data = runCatching { JSONObject(message) }.getOrNull() ?: return@post
+          val current = tag as? JSONObject ?: return@post
+          if (data.optString("id") != id || data.optInt("revision", -1) != current.optInt("revision")) return@post
+          when (data.optString("type")) {
+            "height" -> { val measured = data.optDouble("height"); if (measured.isFinite()) { height = measured.toFloat().coerceIn(100f, 1600f); onHeight(height) } }
+            "rendered" -> latestRendered(true)
+            "error" -> latestRendered(false)
+            "image" -> if (handle.shareRequested) {
+              handle.shareRequested = false
+              runCatching {
+                val image = data.optString("data")
+                require(image.startsWith("data:image/png;base64,"))
+                val bytes = Base64.decode(image.substringAfter(','), Base64.DEFAULT)
+                require(bytes.size <= 8 * 1024 * 1024)
+                val directory = File(context.cacheDir, "charts").apply { mkdirs() }
+                directory.listFiles()?.sortedByDescending { it.lastModified() }?.drop(9)?.forEach { it.delete() }
+                val file = File(directory, "$id.png").apply { writeBytes(bytes) }
+                val uri = FileProvider.getUriForFile(context, "${context.packageName}.camera-capture", file)
+                val intent = Intent(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_STREAM, uri)
+                  .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                context.startActivity(Intent.createChooser(intent, shareTitle))
+              }.onFailure { latestRendered(false) }
+            }
+          }
+        } }, "XopcChartBridge")
+        webViewClient = object : WebViewClient() {
+          override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
+          override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+            failed = true; latestRendered(false); return true
+          }
+          override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+            if (request.isForMainFrame) { failed = true; latestRendered(false) }
+          }
+          override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse) {
+            if (request.isForMainFrame && errorResponse.statusCode >= 400) { failed = true; latestRendered(false) }
+          }
+          override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse =
+            loader.shouldInterceptRequest(request.url) ?: WebResourceResponse("text/plain", "UTF-8", 403,
+              "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+          override fun onPageFinished(view: WebView, url: String) {
+            (view.tag as? JSONObject)?.let { view.evaluateJavascript("window.xopcChart?.update($it)", null) }
           }
         }
-      } }, "XopcChartBridge")
-      webViewClient = object : WebViewClient() {
-        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
-        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
-          failed = true; latestRendered(false); return true
-        }
-        override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-          if (request.isForMainFrame) { failed = true; latestRendered(false) }
-        }
-        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse =
-          loader.shouldInterceptRequest(request.url) ?: WebResourceResponse("text/plain", "UTF-8", 403,
-            "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0)))
-        override fun onPageFinished(view: WebView, url: String) {
-          (view.tag as? JSONObject)?.let { view.evaluateJavascript("window.xopcChart?.update($it)", null) }
-        }
+        loadUrl("https://appassets.androidplatform.net/assets/charts/index.html")
       }
-      loadUrl("https://appassets.androidplatform.net/assets/charts/index.html")
+    }.getOrElse {
+      failed = true
+      latestRendered(false)
+      android.view.View(context)
     }
-  }, update = { view ->
+  }, update = { rawView ->
+    val view = rawView as? WebView ?: return@AndroidView
     val previous = view.tag as? JSONObject
-    if (previous?.optString("source") != source || previous.optBoolean("dark") != dark || previous.optBoolean("expanded") != expanded || previous.optDouble("fontSize") != (14 * density.fontScale).toDouble()) {
+    val scaledFontSize = (14f * density.fontScale).takeIf { it.isFinite() && it > 0f }?.toDouble() ?: 14.0
+    if (previous?.optString("source") != source || previous.optBoolean("dark") != dark || previous.optBoolean("expanded") != expanded || previous.optDouble("fontSize") != scaledFontSize) {
       val payload = JSONObject().put("id", id).put("revision", (previous?.optInt("revision") ?: 0) + 1)
-        .put("source", source).put("dark", dark).put("expanded", expanded).put("fontSize", 14 * density.fontScale)
+        .put("source", source).put("dark", dark).put("expanded", expanded).put("fontSize", scaledFontSize)
       handle.shareRequested = false
       view.tag = payload
       view.evaluateJavascript("window.xopcChart?.update($payload)", null)
     }
-  }, onRelease = { view ->
+  }, onRelease = { rawView ->
+    val view = rawView as? WebView ?: return@AndroidView
     if (handle.view === view) { handle.view = null; handle.shareRequested = false }
-    view.removeJavascriptInterface("XopcChartBridge"); view.stopLoading(); view.destroy()
+    view.removeJavascriptInterface("XopcChartBridge")
+    view.stopLoading()
+    view.loadUrl("about:blank")
+    view.destroy()
   })
 }

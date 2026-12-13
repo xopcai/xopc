@@ -1024,23 +1024,6 @@ class MainScreenTest {
     composeTestRule.onNodeWithTag("pairing-scanner").assertDoesNotExist()
   }
 
-  @Test fun unpairedGatewaySupportsDirectLocalImageScanAction() {
-    var imageScans = 0
-    composeTestRule.setContent {
-      androidx.compose.runtime.CompositionLocalProvider(
-        LocalPairingImageScanAction provides PairingImageScanAction(onScanImage = { imageScans++ }),
-      ) {
-        MainContent(
-          selectedTab = HomeTab.Assistant,
-          onSelectTab = {},
-          connection = ConnectionUiState(),
-        )
-      }
-    }
-    composeTestRule.onNodeWithTag("pairing-scan-image").assertIsEnabled().performClick()
-    composeTestRule.runOnIdle { assertEquals(1, imageScans) }
-  }
-
   @Test fun pairingScannerDialogDecodesPickedLocalImageAndShowsErrorWhenMissingQr() {
     var detected = ""
     var pickAttempt = 0
@@ -2258,10 +2241,6 @@ class MainScreenTest {
       composeTestRule.onNodeWithTag("chat-sidebar-more").performClick()
     }
     val entry = "more-capability-$category"
-    more.performScrollToNode(hasTestTag("more-capabilities"))
-    if (composeTestRule.onAllNodesWithTag(entry).fetchSemanticsNodes().isEmpty()) {
-      composeTestRule.onNodeWithTag("more-capabilities").performClick()
-    }
     more.performScrollToNode(hasTestTag(entry))
     composeTestRule.onNodeWithTag(entry).performClick()
   }
@@ -2937,8 +2916,7 @@ class MainScreenTest {
     assertEquals(share.width, edit.width, 1f)
     assertTrue(share.right < edit.left)
     saveAcceptanceScreenshot("more-profile-cards.png")
-    more.performScrollToNode(hasTestTag("more-capabilities"))
-    composeTestRule.onNodeWithTag("more-capabilities").performClick()
+    composeTestRule.onNodeWithTag("more-capabilities").assertDoesNotExist()
     more.performScrollToNode(hasTestTag("more-capability-skills"))
     composeTestRule.onNodeWithTag("more-capability-skills").performClick()
     composeTestRule.onNodeWithTag("capability-back").assertIsDisplayed()

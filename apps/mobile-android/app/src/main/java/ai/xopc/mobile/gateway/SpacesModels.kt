@@ -69,6 +69,50 @@ data class SpaceSummary(
   val updatedAt: Long,
   val icon: String? = null,
   val iconUrl: String? = null,
+  val accentPreset: String? = null,
+  val seedRecordCount: Int? = null,
+  val suggestedRefinements: List<String> = emptyList(),
+)
+
+enum class SpaceAccentPreset(val wireValue: String, val label: String) {
+  Default("default", "默认蓝"),
+  Emerald("emerald", "翡翠绿"),
+  Clay("clay", "暖陶橙"),
+  Slate("slate", "沉静灰");
+
+  companion object {
+    fun fromWireValue(raw: String?): SpaceAccentPreset =
+      entries.firstOrNull { it.wireValue == raw } ?: Default
+  }
+}
+
+data class SpaceQuickSettingsPatch(
+  val name: String? = null,
+  val description: String? = null,
+  val icon: String? = null,
+  val accentPreset: SpaceAccentPreset? = null,
+)
+
+data class SpaceClearSeedResponse(
+  val appId: String,
+  val extensionId: String,
+  val clearedCount: Int,
+)
+
+data class SpaceReleaseSummary(
+  val id: String,
+  val version: Int,
+  val healthStatus: String,
+  val createdAt: Long,
+  val isActive: Boolean,
+)
+
+data class SpaceDetailWithReleases(
+  val id: String,
+  val extensionId: String,
+  val name: String,
+  val permissions: List<String>,
+  val releases: List<SpaceReleaseSummary>,
 )
 
 data class StoreAppItem(

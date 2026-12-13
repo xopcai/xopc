@@ -402,5 +402,36 @@ internal fun chatPresentationMessages(history: List<ConversationMessage>, live: 
         executionStepCount = maxOf(previous.executionStepCount, part.executionStepCount))
     } else rows += part
   }
-  return rows
+  return ensureUniqueRenderIds(rows)
+}
+
+/** Guarantees every LazyColumn item receives a distinct renderId even across split/overlap merges. */
+internal fun ensureUniqueRenderIds(messages: List<ConversationMessage>): List<ConversationMessage> {
+  if (messages.size <= 1) return messages
+  val used = HashSet<String>(messages.size)
+  var changed = false
+  val result = ArrayList<ConversationMessage>(messages.size)
+  messages.forEachIndexed { index, message ->
+    val base = message.renderId.ifBlank { message.id.ifBlank { "msg-$index" } }
+    if (used.add(base)) {
+      if (base == message.renderId) result.add(message)
+      else {
+        changed = true
+        result.add(message.copy(renderId = base))
+      }
+    } else {
+      changed = true
+      val unique = message.id.takeIf { it.isNotBlank() && used.add(it) } ?: run {
+        var suffix = 1
+        var candidate = "$base#$suffix"
+        while (!used.add(candidate)) {
+          suffix++
+          candidate = "$base#$suffix"
+        }
+        candidate
+      }
+      result.add(message.copy(renderId = unique))
+    }
+  }
+  return if (changed) result else messages
 }

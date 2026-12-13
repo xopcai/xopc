@@ -8,7 +8,7 @@ struct SpaceQuickSettingsSheet: View {
     let isPinnedToBottomBar: Bool
     let onToggleBottomPin: (() -> Void)?
     let onEditBottomTabs: (() -> Void)?
-    let onRefreshApp: () -> Void
+    let onRefine: () -> Void
     let onOpenHub: () -> Void
     let onAppearanceApplied: (SpaceSummary) -> Void
     let onRolledBack: (SpaceSummary) -> Void
@@ -112,6 +112,12 @@ struct SpaceQuickSettingsSheet: View {
 
                     // Navigation & Data Actions
                     VStack(spacing: 0) {
+                        actionRow(icon: "sparkles", title: "微调这个应用", value: nil) {
+                            onClose()
+                            onRefine()
+                        }
+                        Divider().padding(.leading, 44)
+
                         if let onToggleBottomPin {
                             actionRow(
                                 icon: isPinnedToBottomBar ? "pin.slash" : "pin",
@@ -142,12 +148,6 @@ struct SpaceQuickSettingsSheet: View {
                             }
                             Divider().padding(.leading, 44)
                         }
-
-                        actionRow(icon: "arrow.clockwise", title: "重新载入应用", value: nil) {
-                            onClose()
-                            onRefreshApp()
-                        }
-                        Divider().padding(.leading, 44)
 
                         actionRow(icon: "square.stack", title: "管理全部应用", value: nil) {
                             onClose()
