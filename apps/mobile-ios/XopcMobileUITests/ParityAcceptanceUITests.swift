@@ -2298,7 +2298,7 @@ final class MobileLayoutParityUITests: XCTestCase {
         }
     }
 
-    func testNextTurnSuggestionFillsDraftWithoutSending() {
+    func testNextTurnSuggestionRendersBelowReplyAndSendsDirectly() {
         app.terminate()
         app.launchEnvironment["XOPC_E2E_GATEWAY_URL"] = fixtureBase + "/next-turn"
         app.launchEnvironment["XOPC_E2E_GATEWAY_TOKEN"] = "next-turn-fixture-\(UUID().uuidString)"
@@ -2308,14 +2308,14 @@ final class MobileLayoutParityUITests: XCTestCase {
         let suggestion = app.buttons["assistant-next-turn-suggestion"]
         XCTAssertTrue(suggestion.waitForExistence(timeout: 8))
         let composer = app.descendants(matching: .any)["assistant-chat-composer"].firstMatch
-        XCTAssertTrue(composer.frame.contains(CGPoint(x: suggestion.frame.midX, y: suggestion.frame.midY)))
+        XCTAssertFalse(composer.frame.contains(CGPoint(x: suggestion.frame.midX, y: suggestion.frame.midY)))
+        XCTAssertLessThanOrEqual(suggestion.frame.maxY, composer.frame.minY)
         XCTAssertFalse(app.buttons["assistant-chat-send"].exists)
         XCTAssertTrue(suggestion.label.contains("把刚才的结果拆成三个步骤"))
         suggestion.tap()
 
-        XCTAssertEqual(composer.value as? String, "把刚才的结果拆成三个步骤")
         XCTAssertFalse(suggestion.exists)
-        XCTAssertTrue(app.buttons["assistant-chat-send"].isHittable)
+        XCTAssertEqual((composer.value as? String) ?? "", "")
         XCTAssertFalse(app.keyboards.firstMatch.exists)
     }
 

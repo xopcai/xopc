@@ -5559,6 +5559,17 @@ class GatewayViewModel internal constructor(application: Application, private va
     }
   }
 
+  fun sendNextTurnSuggestion(id: String): Boolean {
+    val current = mutableState.value
+    val conversationId = current.selectedConversationId ?: return false
+    if (current.draftText.isNotEmpty() || current.draftRefs.isNotEmpty() || current.draftAttachments.isNotEmpty() ||
+      current.pendingInput != null || !current.canSuggestNextTurn() || current.sending ||
+      current.attachmentLoading || current.isConversationDeleting(conversationId) ||
+      current.taskScopeLoading || !current.draftModelReady || current.realtimeStatus != "connected") return false
+    val prompt = acceptNextTurnSuggestion(id) ?: return false
+    return sendContent(conversationId, prompt, refsOverride = emptyList(), attachmentsOverride = emptyList(), preserveDraft = false)
+  }
+
   fun acceptNextTurnSuggestion(id: String): String? {
     val impression = suggestionImpression ?: return null
     val current = mutableState.value

@@ -1163,28 +1163,43 @@ class MainScreenTest {
     composeTestRule.onNodeWithTag("assistant-stop").assertDoesNotExist()
   }
 
-  @Test fun nextTurnSuggestionFillsDraftWithoutSending() {
+  @Test fun nextTurnSuggestionRendersBelowReplyAndSendsDirectly() {
     val profile = GatewayProfile("gateway", "Test", "key", "device", emptyList(), "")
     val prompt = "Turn the previous response into three steps"
     val suggestion = NextTurnSuggestion("suggestion", "test", "transcript", "main", "en", prompt, Long.MAX_VALUE)
-    val state = mutableStateOf(ConnectionUiState(profile = profile, selectedConversationId = "test",
-      historyTranscriptId = "transcript", realtimeStatus = "connected", nextTurnSuggestion = suggestion))
+    val state = mutableStateOf(ConnectionUiState(
+      profile = profile,
+      selectedConversationId = "test",
+      historyTranscriptId = "transcript",
+      realtimeStatus = "connected",
+      draftModelReady = true,
+      messages = listOf(ConversationMessage("reply-1", "assistant", "Here is the summary.")),
+      nextTurnSuggestion = suggestion,
+    ))
     val sent = AtomicReference<String?>(null)
     composeTestRule.setContent {
       MainContent(selectedTab = HomeTab.Assistant, onSelectTab = {}, connection = state.value,
-        onAcceptSuggestion = { id -> state.value.nextTurnSuggestion?.takeIf { it.id == id }?.prompt },
+        onSendSuggestion = { id ->
+          val matched = state.value.nextTurnSuggestion?.takeIf { it.id == id }?.prompt ?: return@MainContent false
+          state.value = state.value.copy(nextTurnSuggestion = null)
+          sent.set(matched)
+          true
+        },
         onDraftChange = { state.value = state.value.copy(draftText = it) },
         onSendMessage = { sent.set(state.value.draftText) })
     }
     composeTestRule.onNodeWithTag("assistant-send").assertDoesNotExist()
     val suggestionNode = composeTestRule.onNodeWithTag("assistant-next-turn-suggestion", useUnmergedTree = true)
+    val suggestionBounds = suggestionNode.fetchSemanticsNode().boundsInRoot
     val inputBounds = composeTestRule.onNodeWithTag("assistant-input").fetchSemanticsNode().boundsInRoot
-    assertTrue(inputBounds.contains(suggestionNode.fetchSemanticsNode().boundsInRoot.center))
+    assertFalse(inputBounds.contains(suggestionBounds.center))
+    assertTrue(suggestionBounds.bottom <= inputBounds.top)
+    composeTestRule.onNodeWithTag("assistant-input").performClick()
+    assertEquals("", state.value.draftText)
+    assertEquals(null, sent.get())
     suggestionNode.performTouchInput { click() }
     composeTestRule.onNodeWithTag("assistant-next-turn-suggestion").assertDoesNotExist()
-    composeTestRule.onNodeWithTag("assistant-input").assertTextContains(prompt)
-    assertEquals(null, sent.get())
-    composeTestRule.onNodeWithTag("assistant-send").assertIsEnabled().performClick()
+    assertEquals("", state.value.draftText)
     assertEquals(prompt, sent.get())
   }
 

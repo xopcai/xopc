@@ -1584,6 +1584,9 @@ struct AssistantView<Dock: View>: View {
             SecretRequestAnsweredRow(request: secretRequest)
         }
         handoffOutgoingBanner
+        if let suggestion = activeNextTurnSuggestion(for: visibleMessages) {
+            nextTurnSuggestionRow(suggestion, maximumWidth: maximumMessageWidth)
+        }
         timelineBottomMarker(scroller: scroller, viewportHeight: viewportHeight)
     }
 
@@ -2265,13 +2268,64 @@ struct AssistantView<Dock: View>: View {
         scheduleSheetPresentation = ChatScheduleSheetPresentation()
     }
 
-    private func makeComposer() -> AssistantComposer {
+    private func activeNextTurnSuggestion(for visibleMessages: [TimelineMessage]) -> NextTurnSuggestion? {
+        guard visibleMessages.last?.role == "assistant" else { return nil }
         let key = suggestionKey
-        let suggestion = state.visibleNextTurnSuggestion(using: configuration).flatMap { item in
+        return state.visibleNextTurnSuggestion(using: configuration).flatMap { item in
             item.conversationId == key.conversationID && item.transcriptId == key.transcriptID &&
                 item.locale == key.locale && item.isCurrent ? item : nil
         }
-        return AssistantComposer(
+    }
+
+    @ViewBuilder
+    private func nextTurnSuggestionRow(_ suggestion: NextTurnSuggestion, maximumWidth: CGFloat) -> some View {
+        HStack {
+            Button {
+                sendNextTurnSuggestion(suggestion)
+            } label: {
+                HStack(spacing: 8) {
+                    Text(suggestion.prompt)
+                        .font(.subheadline)
+                        .foregroundStyle(mobileTheme.foreground)
+                        .multilineTextAlignment(.leading)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Image(systemName: "arrow.up.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(mobileTheme.action)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .frame(minHeight: 44, alignment: .leading)
+                .background(mobileTheme.card, in: .rect(cornerRadius: mobileTheme.corner(16)))
+                .overlay(
+                    RoundedRectangle(cornerRadius: mobileTheme.corner(16))
+                        .strokeBorder(mobileTheme.secondary.opacity(0.18), lineWidth: 1)
+                )
+                .contentShape(.rect(cornerRadius: mobileTheme.corner(16)))
+            }
+            .buttonStyle(.plain)
+            .disabled(!canSendOnChatConnection || importingChatPhotos)
+            .frame(maxWidth: maximumWidth, alignment: .leading)
+            .accessibilityLabel(String(format: AppLocalization.string("发送建议：%@", locale: locale), suggestion.prompt))
+            .accessibilityIdentifier("assistant-next-turn-suggestion")
+            Spacer(minLength: 0)
+        }
+    }
+
+    private func sendNextTurnSuggestion(_ item: NextTurnSuggestion) {
+        let visibleMessages = state.messages.filter(\.isVisibleInTimeline)
+        guard canSendOnChatConnection, !importingChatPhotos,
+              draft.isEmpty, attachments.isEmpty, references.isEmpty,
+              item == activeNextTurnSuggestion(for: visibleMessages),
+              let text = state.acceptNextTurnSuggestion(item, using: configuration) else { return }
+        composerFocused = false
+        isActionPanelExpanded = false
+        send(overrideText: text)
+    }
+
+    private func makeComposer() -> AssistantComposer {
+        AssistantComposer(
             configuration: configuration,
             isActive: isActive,
             rootChat: rootChat,
@@ -2279,12 +2333,6 @@ struct AssistantView<Dock: View>: View {
             connectionReady: canSendOnChatConnection,
             importingPhotos: importingChatPhotos,
             assistantName: isAssistantConversation ? assistantRecord?.displayName : nil,
-            suggestion: suggestion,
-            onAcceptSuggestion: { item in
-                guard draft.isEmpty, suggestionKey == key, item == suggestion,
-                      let text = state.acceptNextTurnSuggestion(item, using: configuration) else { return }
-                draft = text
-            },
             draft: $draft,
             attachments: $attachments,
             references: $references,
