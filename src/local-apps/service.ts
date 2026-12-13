@@ -22,6 +22,7 @@ import {
   type LocalAppPreviewSnapshot,
   type MobileAppAccentPreset,
   type SpaceRecord,
+  type SpacesGlancesResponse,
   type StoreAppCatalogResponse,
   type StoreAppDetail,
   type StoreAppRemoveResult,
@@ -72,6 +73,14 @@ import {
 import { readLocalAppPermissions, scaffoldLocalApp } from './scaffold.js';
 import { buildLocalAppBundleManifest } from './bundle-archive.js';
 import { SpacesLayoutStore } from './layout-store.js';
+import { SpaceFeedStore } from './feed-store.js';
+import { SpaceFeedIngestionService } from './feed-ingestion-service.js';
+import { SpacePromotionService } from './promotion-service.js';
+import { SpaceRecipeStore } from './recipe-store.js';
+import { SpaceRecipeExecutor } from './recipe-executor.js';
+import { SpaceBlueprintService } from './blueprint-service.js';
+import { SpaceShareService } from './share-service.js';
+import { evaluateSpaceGlances } from './surfacing-evaluator.js';
 import { readCollectionsFromWorkspace, SpaceRecordsStore } from './records-store.js';
 import { LocalAppStore } from './store.js';
 import { LocalAppSnapshotStore } from './snapshot-store.js';
@@ -245,6 +254,13 @@ function validateLocalAppPackage(root: string, extensionId: string): {
 export class LocalAppService {
   readonly records = new SpaceRecordsStore();
   readonly layout = new SpacesLayoutStore();
+  readonly feeds = new SpaceFeedStore();
+  readonly feedIngestion: SpaceFeedIngestionService;
+  readonly recipes = new SpaceRecipeStore();
+  readonly recipeExecutor: SpaceRecipeExecutor;
+  readonly blueprints: SpaceBlueprintService;
+  readonly shares: SpaceShareService;
+  readonly promotion: SpacePromotionService;
   readonly previews = new LocalAppPreviewSessions(() => resolveStateDir(),
     (appId, hash) => this.previewSource(appId, hash), (appId, hash) => {
       if (this.validate(appId).sourceHash !== hash) throw new CapabilityError('CONTRACT_CHANGED', 'Draft changed; refresh the preview');
@@ -253,7 +269,59 @@ export class LocalAppService {
     private readonly options: LocalAppServiceOptions,
     private readonly store = new LocalAppStore(),
     private readonly snapshots = new LocalAppSnapshotStore(),
-  ) {}
+  ) {
+    this.feedIngestion = new SpaceFeedIngestionService({
+      feeds: this.feeds,
+      records: this.records,
+      emit: (event, payload) => this.options.emit(event, payload),
+      getConfig: () => this.options.getConfig(),
+    });
+    this.recipeExecutor = new SpaceRecipeExecutor({
+      recipes: this.recipes,
+      records: this.records,
+      emit: (event, payload) => this.options.emit(event, payload),
+      getConfig: () => this.options.getConfig(),
+    });
+    this.blueprints = new SpaceBlueprintService({
+      localApps: {
+        create: (input) => this.create(input),
+        install: (appId) => this.install(appId),
+        records: this.records,
+        layout: this.layout,
+        feeds: this.feeds,
+        recipes: this.recipes,
+      },
+      emit: (event, payload) => this.options.emit(event, payload),
+    });
+    this.shares = new SpaceShareService({
+      records: this.records,
+      getAppById: (appId) => this.get(appId),
+      emit: (event, payload) => this.options.emit(event, payload),
+    });
+    this.promotion = new SpacePromotionService({
+      localApps: {
+        list: () => this.list(),
+        get: (appId) => this.get(appId),
+        findByExtensionId: (extensionId) => this.findByExtensionId(extensionId),
+        create: (input) => this.create(input),
+        install: (appId) => this.install(appId),
+        installFromStore: async (input) => (await this.installFromStore(input)).app,
+        records: this.records,
+        layout: this.layout,
+        feeds: this.feeds,
+      },
+      emit: (event, payload) => this.options.emit(event, payload),
+    });
+  }
+
+  getGlances(nowMs?: number): SpacesGlancesResponse {
+    return evaluateSpaceGlances({
+      apps: this.list(),
+      layoutStore: this.layout,
+      recordsStore: this.records,
+      nowMs,
+    });
+  }
 
   private recoveryRoot(): string {
     return join(resolveStateDir(), 'local-apps', 'pending-releases');

@@ -12,6 +12,7 @@ import {
   Smartphone,
   Sparkles,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 import {
@@ -33,6 +34,7 @@ import { createComposerAttachmentHandoff } from '@/features/chat/composer/compos
 import {
   createLocalApp,
   getSpacesLayout,
+  importSpaceBlueprint,
   installStoreApp,
   listLocalApps,
   listStoreAppDirectory,
@@ -157,9 +159,11 @@ export function LocalAppsPage() {
   const [removingApp, setRemovingApp] = useState<LocalApp | null>(null);
   const [removeDeleteRecords, setRemoveDeleteRecords] = useState(false);
   const [removeBusy, setRemoveBusy] = useState(false);
+  const [importingBlueprint, setImportingBlueprint] = useState(false);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const blueprintInputRef = useRef<HTMLInputElement>(null);
 
   const { data, isLoading, error } = useSWR('local-apps-list', listLocalApps);
   const { data: storeCatalog, isLoading: storeLoading } = useSWR('local-apps-store', listStoreAppDirectory);
@@ -200,21 +204,43 @@ export function LocalAppsPage() {
       startExtra: null,
       main: <h1 className="truncate text-base font-semibold tracking-tight text-fg">{zh ? '应用' : 'Apps'}</h1>,
       end: (
-        <Button
-          variant="primary"
-          className="h-8 rounded-full px-3.5 text-xs"
-          onClick={() => {
-            textareaRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-            textareaRef.current?.focus();
-          }}
-        >
-          <Sparkles className="size-3.5" />
-          {zh ? '新建应用' : 'New app'}
-        </Button>
+        <div className="flex items-center gap-2">
+          <input
+            ref={blueprintInputRef}
+            type="file"
+            accept=".json,.xopc-space.json,application/json"
+            className="hidden"
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              event.target.value = '';
+              if (file) void handleImportBlueprintFile(file);
+            }}
+          />
+          <Button
+            variant="secondary"
+            className="h-8 rounded-full px-3 text-xs"
+            disabled={importingBlueprint}
+            onClick={() => blueprintInputRef.current?.click()}
+          >
+            {importingBlueprint ? <Loader2 className="size-3.5 animate-spin" /> : <Upload className="size-3.5" />}
+            {zh ? '导入蓝图' : 'Import blueprint'}
+          </Button>
+          <Button
+            variant="primary"
+            className="h-8 rounded-full px-3.5 text-xs"
+            onClick={() => {
+              textareaRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              textareaRef.current?.focus();
+            }}
+          >
+            <Sparkles className="size-3.5" />
+            {zh ? '新建应用' : 'New app'}
+          </Button>
+        </div>
       ),
     });
     return () => clearPageHeader();
-  }, [clearPageHeader, setPageHeader, zh]);
+  }, [clearPageHeader, importingBlueprint, setPageHeader, zh]);
 
   const storeItems = useMemo(() => storeCatalog ?? [], [storeCatalog]);
 
@@ -340,6 +366,38 @@ export function LocalAppsPage() {
       setStoreError(err instanceof Error ? err.message : (zh ? '卸载应用失败' : 'Failed to uninstall app'));
     } finally {
       setRemoveBusy(false);
+    }
+  }
+
+  async function handleImportBlueprintFile(file: File) {
+    if (importingBlueprint) return;
+    setImportingBlueprint(true);
+    setCreateError(null);
+    try {
+      const rawText = await file.text();
+      const parsed = JSON.parse(rawText) as unknown;
+      if (!parsed || typeof parsed !== 'object' || (parsed as { schemaVersion?: unknown }).schemaVersion !== 'xopc.space.blueprint.v1') {
+        throw new Error(
+          zh
+            ? '无效的 Space 蓝图文件（需要 schemaVersion = xopc.space.blueprint.v1）'
+            : 'Invalid Space blueprint file (expected schemaVersion = xopc.space.blueprint.v1)',
+        );
+      }
+      const imported = await importSpaceBlueprint({
+        blueprint: parsed as Parameters<typeof importSpaceBlueprint>[0]['blueprint'],
+        seedSampleRecords: true,
+        autoPinDesktop: true,
+      });
+      await Promise.all([
+        mutate('local-apps-list'),
+        mutate('spaces-layout'),
+        mutate('gateway-extensions-list'),
+      ]);
+      navigate(imported.openRoute);
+    } catch (cause) {
+      setCreateError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setImportingBlueprint(false);
     }
   }
 

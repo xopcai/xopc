@@ -2,6 +2,7 @@ export {
   dispatchHostEffect,
   dispatchHostEffects,
   UI_SURFACE_PERMISSION_REVIEW_EVENT,
+  UI_SURFACE_PROMOTE_TO_SPACE_EVENT,
   UI_SURFACE_TOAST_EVENT,
   type HostEffectDispatchContext,
 } from './host-effects';

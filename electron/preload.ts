@@ -168,8 +168,8 @@ const electronApi = {
     navigate: (id: string, url: string) => ipcRenderer.invoke('browser:navigate', id, url),
     command: (id: string, command: 'back' | 'forward' | 'reload' | 'stop') =>
       ipcRenderer.invoke('browser:command', id, command),
-    present: (id: string, bounds: BrowserBounds | null) =>
-      ipcRenderer.invoke('browser:present', id, bounds),
+    present: (id: string, bounds: BrowserBounds | null, options?: { readOnly?: boolean }) =>
+      ipcRenderer.invoke('browser:present', id, bounds, options),
     close: (id: string) => ipcRenderer.invoke('browser:close', id),
     release: () => ipcRenderer.invoke('browser:release'),
     availability: () => ipcRenderer.invoke('browser:availability'),
@@ -616,6 +616,10 @@ const electronApi = {
       ipcRenderer.on('window:fullscreen-changed', handler);
       return () => ipcRenderer.removeListener('window:fullscreen-changed', handler);
     },
+  },
+  spacePopout: {
+    open: (input: { extensionId: string; title?: string; alwaysOnTop?: boolean }) =>
+      ipcRenderer.invoke('window:open-space-popout', input) as Promise<{ ok: true } | { ok: false; error: string }>,
   },
   pet: {
     onPointerChanged: (callback: (point: { x: number; y: number }) => void) => {

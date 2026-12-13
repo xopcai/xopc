@@ -11,6 +11,44 @@ export {
   readCollectionsFromWorkspace,
 } from './records-store.js';
 export { SpacesLayoutStore } from './layout-store.js';
+export {
+  SpaceFeedStore,
+  readDeclaredFeedsFromManifestJson,
+  readDeclaredFeedsFromWorkspace,
+} from './feed-store.js';
+export {
+  SpaceFeedIngestionService,
+  mapSignalToCollectionData,
+  type SpaceFeedCandidateItem,
+  type SpaceFeedIngestionDeps,
+} from './feed-ingestion-service.js';
+export {
+  SpacePromotionService,
+  type SpacePromotionDeps,
+  type SpacePromotionLocalAppAdapter,
+} from './promotion-service.js';
+export {
+  SpaceRecipeStore,
+  SpaceDecisionPackConflictError,
+  computeDecisionPackDigest,
+  readDeclaredRecipesFromManifestJson,
+  readDeclaredRecipesFromWorkspace,
+} from './recipe-store.js';
+export {
+  SpaceRecipeExecutor,
+  type SpaceRecipeExecutorDeps,
+} from './recipe-executor.js';
+export { readScopedSpaceMemorySlices } from './memory-slice.js';
+export {
+  SpaceBlueprintService,
+  type SpaceBlueprintLocalAppAdapter,
+  type SpaceBlueprintServiceDeps,
+} from './blueprint-service.js';
+export {
+  SpaceShareService,
+  type SpaceShareServiceDeps,
+} from './share-service.js';
+export { evaluateSpaceGlances } from './surfacing-evaluator.js';
 export { buildLocalAppBundleManifest } from './bundle-archive.js';
 export {
   encodeLocalAppAcceptanceConfig,

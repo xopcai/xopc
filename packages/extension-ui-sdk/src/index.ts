@@ -1,4 +1,6 @@
 export { createExtensionClient, type CreateExtensionClientOptions } from './client.js';
+export { registerInboxBannerElement, type InboxBannerElementOptions } from './blocks/inbox-banner.js';
+export { registerStandardSpaceBlocks } from './blocks/standard-blocks.js';
 export type { ProductReferenceLocator } from '@xopcai/gateway-contract';
 export { Transport, type TransportOptions } from './transport.js';
 export {

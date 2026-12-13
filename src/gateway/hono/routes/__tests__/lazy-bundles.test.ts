@@ -172,13 +172,31 @@ describe('lazy route bundles', () => {
   it('loads custom spaces bundle, records, layout, and mobile-refine routes without overlapping space library or local-app development routes', () => {
     for (const path of [
       '/api/spaces/layout',
+      '/api/spaces/glances',
+      '/api/local-apps/promote',
+      '/api/local-apps/capture',
+      '/api/local-apps/blueprint/import',
       '/api/local-apps/mobile-jobs',
       '/api/local-apps/mobile-create',
       '/api/local-apps/app-1/bundle/rel-1',
       '/api/local-apps/app-1/records/expenses',
       '/api/local-apps/app-1/records/expenses/rec-1',
+      '/api/local-apps/app-1/records/expenses/rec-1/review',
       '/api/local-apps/app-1/records/sync',
       '/api/local-apps/app-1/records/seed',
+      '/api/local-apps/app-1/feeds',
+      '/api/local-apps/app-1/feeds/flight-watch',
+      '/api/local-apps/app-1/feeds/flight-watch/sync',
+      '/api/local-apps/app-1/recipes',
+      '/api/local-apps/app-1/recipes/draft-price-match',
+      '/api/local-apps/app-1/recipes/draft-price-match/runs',
+      '/api/local-apps/app-1/recipe-runs',
+      '/api/local-apps/app-1/decision-packs',
+      '/api/local-apps/app-1/decision-packs/dpack-1/review',
+      '/api/local-apps/app-1/memory-slices',
+      '/api/local-apps/app-1/blueprint/export',
+      '/api/local-apps/app-1/shares',
+      '/api/local-apps/app-1/shares/sh-1',
       '/api/local-apps/app-1/mobile-refine',
       '/api/local-apps/app-1/blueprint/confirm',
       '/api/local-apps/app-1/mobile-publish',
@@ -189,8 +207,13 @@ describe('lazy route bundles', () => {
       expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('local-app-spaces');
     }
     expect(findAuthenticatedLazyRouteBundle('/api/spaces/items')?.id).toBe('space');
+    expect(findAuthenticatedLazyRouteBundle('/api/shares')?.id).toBe('shares');
     expect(findAuthenticatedLazyRouteBundle('/api/local-apps/app-1/development-conversation')?.id).toBe('local-app-development');
     expect(findAuthenticatedLazyRouteBundle('/api/local-apps/app-1/records/expenses/rec-1/extra')?.id).not.toBe('local-app-spaces');
+    expect(findAuthenticatedLazyRouteBundle('/api/local-apps/app-1/feeds/flight-watch/unknown')?.id).not.toBe('local-app-spaces');
+    expect(findAuthenticatedLazyRouteBundle('/api/local-apps/app-1/recipes/r1/extra')?.id).not.toBe('local-app-spaces');
+    expect(findAuthenticatedLazyRouteBundle('/api/local-apps/app-1/decision-packs/d1/extra')?.id).not.toBe('local-app-spaces');
+    expect(findAuthenticatedLazyRouteBundle('/api/local-apps/app-1/shares/sh-1/extra')?.id).not.toBe('local-app-spaces');
     expect(findAuthenticatedLazyRouteBundle('/api/local-apps/app-1/blueprint/extra')?.id).not.toBe('local-app-spaces');
   });
 

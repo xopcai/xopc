@@ -12,6 +12,7 @@ import { useUiSurfaceStore, type UiSurfaceHostKind } from './ui-surface-store';
 
 export const UI_SURFACE_TOAST_EVENT = 'xopc-ui-surface-toast';
 export const UI_SURFACE_PERMISSION_REVIEW_EVENT = 'xopc-ui-surface-permission-review';
+export const UI_SURFACE_PROMOTE_TO_SPACE_EVENT = 'xopc-ui-surface-promote-to-space';
 
 export interface HostEffectDispatchContext {
   scope?: string;
@@ -21,6 +22,7 @@ export interface HostEffectDispatchContext {
   navigate?: (route: string) => void;
   onToast?: (toast: { level: 'info' | 'success' | 'warning' | 'error'; title: string; message?: string }) => void;
   onOpenPermissionReview?: (requestId?: string) => void;
+  onPromoteToSpace?: (payload: { surfaceId: string; suggestedTitle?: string; conversationId?: string }) => void;
 }
 
 export function dispatchHostEffect(
@@ -125,6 +127,22 @@ export function dispatchHostEffect(
           new CustomEvent(UI_SURFACE_PERMISSION_REVIEW_EVENT, {
             detail: { requestId: effect.requestId },
           }),
+        );
+      }
+      return true;
+    }
+
+    case 'promote_to_space': {
+      const detail = {
+        surfaceId: effect.surfaceId,
+        suggestedTitle: effect.suggestedTitle ?? context.defaultTitle,
+        conversationId: context.conversationId,
+      };
+      if (context.onPromoteToSpace) {
+        context.onPromoteToSpace(detail);
+      } else {
+        window.dispatchEvent(
+          new CustomEvent(UI_SURFACE_PROMOTE_TO_SPACE_EVENT, { detail }),
         );
       }
       return true;

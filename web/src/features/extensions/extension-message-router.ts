@@ -37,6 +37,15 @@ const METHOD_PERMISSION_MAP: Record<string, string | null> = {
   'records.list': 'storage',
   'records.upsert': 'storage',
   'records.delete': 'storage',
+  'records.review': 'storage',
+  'feeds.list': 'storage',
+  'feeds.syncNow': 'storage',
+  'recipes.list': 'storage',
+  'recipes.run': 'storage',
+  'recipes.listRuns': 'storage',
+  'decisions.list': 'storage',
+  'decisions.openReview': null,
+  'context.getMemorySlice': 'storage',
   'connectivity.getState': null,
   'device.haptics': null,
   'media.pickImage': null,
@@ -907,6 +916,7 @@ export function registerBuiltinMethods(router: ExtensionMessageRouter): void {
       collection?: string;
       sinceMs?: number;
       includeDeleted?: boolean;
+      reviewState?: 'accepted' | 'pending' | 'dismissed' | 'all';
       limit?: number;
       offset?: number;
     };
@@ -918,6 +928,7 @@ export function registerBuiltinMethods(router: ExtensionMessageRouter): void {
     const query = new URLSearchParams();
     if (raw.sinceMs !== undefined) query.set('sinceMs', String(raw.sinceMs));
     if (raw.includeDeleted) query.set('includeDeleted', '1');
+    if (raw.reviewState) query.set('reviewState', raw.reviewState);
     if (raw.limit !== undefined) query.set('limit', String(raw.limit));
     if (raw.offset !== undefined) query.set('offset', String(raw.offset));
     const qs = query.toString();
@@ -977,6 +988,122 @@ export function registerBuiltinMethods(router: ExtensionMessageRouter): void {
       apiUrl(`/api/local-apps/${encodeURIComponent(extensionId)}/records/${encodeURIComponent(collection)}/${encodeURIComponent(recordId)}${qs ? `?${qs}` : ''}`),
       { method: 'DELETE' },
     );
+  });
+
+  router.registerMethod('records.review', async (extensionId, params) => {
+    const raw = (params && typeof params === 'object' ? params : {}) as {
+      collection?: string;
+      recordId?: string;
+      decision?: 'accept' | 'dismiss';
+      patchData?: Record<string, unknown>;
+      expectedVersion?: number;
+      clientMutationId?: string;
+    };
+    const collection = String(raw.collection ?? '');
+    const recordId = String(raw.recordId ?? '');
+    if (!collection || !recordId || !raw.decision) {
+      throw new Error('collection, recordId, and decision are required');
+    }
+    if (router.isPreview(extensionId)) {
+      throw new Error('Inbox review is unavailable in preview mode');
+    }
+    return fetchJson(
+      apiUrl(`/api/local-apps/${encodeURIComponent(extensionId)}/records/${encodeURIComponent(collection)}/${encodeURIComponent(recordId)}/review`),
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          decision: raw.decision,
+          patchData: raw.patchData,
+          expectedVersion: raw.expectedVersion,
+          clientMutationId: raw.clientMutationId,
+        }),
+      },
+    );
+  });
+
+  router.registerMethod('feeds.list', async (extensionId) => {
+    if (router.isPreview(extensionId)) {
+      return { appId: extensionId, extensionId, feeds: [], declaredOnly: [] };
+    }
+    return fetchJson(apiUrl(`/api/local-apps/${encodeURIComponent(extensionId)}/feeds`));
+  });
+
+  router.registerMethod('feeds.syncNow', async (extensionId, params) => {
+    const raw = (params && typeof params === 'object' ? params : {}) as { feedId?: string };
+    const feedId = String(raw.feedId ?? '');
+    if (!feedId) throw new Error('feedId is required');
+    if (router.isPreview(extensionId)) {
+      throw new Error('Feed sync is unavailable in preview mode');
+    }
+    return fetchJson(
+      apiUrl(`/api/local-apps/${encodeURIComponent(extensionId)}/feeds/${encodeURIComponent(feedId)}/sync`),
+      { method: 'POST' },
+    );
+  });
+
+  router.registerMethod('recipes.list', async (extensionId) => {
+    if (router.isPreview(extensionId)) {
+      return { appId: extensionId, extensionId, recipes: [], declaredOnly: [] };
+    }
+    return fetchJson(apiUrl(`/api/local-apps/${encodeURIComponent(extensionId)}/recipes`));
+  });
+
+  router.registerMethod('recipes.run', async (extensionId, params) => {
+    const raw = (params && typeof params === 'object' ? params : {}) as {
+      recipeId?: string;
+      input?: Record<string, unknown>;
+      triggerKind?: string;
+      idempotencyKey?: string;
+    };
+    const recipeId = String(raw.recipeId ?? '');
+    if (!recipeId) throw new Error('recipeId is required');
+    if (router.isPreview(extensionId)) {
+      throw new Error('Recipe execution is unavailable in preview mode');
+    }
+    return fetchJson(
+      apiUrl(`/api/local-apps/${encodeURIComponent(extensionId)}/recipes/${encodeURIComponent(recipeId)}/runs`),
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          input: raw.input ?? {},
+          triggerKind: raw.triggerKind ?? 'manual',
+          idempotencyKey: raw.idempotencyKey,
+        }),
+      },
+    );
+  });
+
+  router.registerMethod('recipes.listRuns', async (extensionId, params) => {
+    if (router.isPreview(extensionId)) return { runs: [] };
+    const raw = (params && typeof params === 'object' ? params : {}) as { limit?: number };
+    const qs = raw.limit !== undefined ? `?limit=${encodeURIComponent(String(raw.limit))}` : '';
+    return fetchJson(apiUrl(`/api/local-apps/${encodeURIComponent(extensionId)}/recipe-runs${qs}`));
+  });
+
+  router.registerMethod('decisions.list', async (extensionId, params) => {
+    if (router.isPreview(extensionId)) {
+      return { appId: extensionId, extensionId, packs: [], pendingCount: 0 };
+    }
+    const raw = (params && typeof params === 'object' ? params : {}) as { status?: string };
+    const qs = raw.status ? `?status=${encodeURIComponent(raw.status)}` : '';
+    return fetchJson(apiUrl(`/api/local-apps/${encodeURIComponent(extensionId)}/decision-packs${qs}`));
+  });
+
+  router.registerMethod('decisions.openReview', async (extensionId, params) => {
+    const raw = (params && typeof params === 'object' ? params : {}) as { packId?: string };
+    const packId = String(raw.packId ?? '');
+    if (!packId) throw new Error('packId is required');
+    window.dispatchEvent(new CustomEvent('xopc-space-decision-review', { detail: { extensionId, packId } }));
+  });
+
+  router.registerMethod('context.getMemorySlice', async (extensionId, params) => {
+    if (router.isPreview(extensionId)) {
+      return { appId: extensionId, extensionId, grantedSlices: [], slices: {} };
+    }
+    const raw = (params && typeof params === 'object' ? params : {}) as { slices?: string[] };
+    const list = Array.isArray(raw.slices) ? raw.slices.filter((s) => typeof s === 'string') : [];
+    const qs = list.length ? `?slices=${encodeURIComponent(list.join(','))}` : '';
+    return fetchJson(apiUrl(`/api/local-apps/${encodeURIComponent(extensionId)}/memory-slices${qs}`));
   });
 
   router.registerMethod('connectivity.getState', async () => ({
