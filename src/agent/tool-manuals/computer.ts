@@ -81,3 +81,43 @@ report {} reads metadata for this conversation's active or most recent computer 
 
 Example: "Read the current page in Feishu, no clicks": discover(query="飞书"), open(appRef=returnedRef,mode="observe",prepare=false), observe(question="Describe the page and main buttons"), close. Answer in the user's language. If the task says "open Feishu and read it", prepare may be true but mode stays observe.
 `;
+
+export const computerUseManualTopics = {
+  basic: `# Computer Use — Core Workflow (HCU Three-Channel)
+
+1. \`discover { query: "app name" }\` (empty query lists available apps; never guess bundle IDs).
+2. \`open { appRef, mode: "observe"|"control", prepare: false, inspect: true }\`. Use \`observe\` for read-only tasks; set \`prepare: true\` only when launching/restoring the app is authorized.
+3. Prefer the fastest channel:
+   - **Programmatic**: workspace file tools / \`browser_use\` when applicable.
+   - **Semantic (AX)**: \`ax_query\` + \`ax_batch\` (up to 64 native steps returning AX Diff + receipts).
+   - **Visual**: \`gui_zoom\` (1:1 Retina crop), \`ocr_read\`, \`locate\` (visual grounding).
+4. For small guided goals with a native completion condition, use \`run { goal, expect, maxActions: 6 }\`; for single actions use \`step\`.
+5. \`close {}\` when finished and wait for \`status: "stopped"\` before switching targets or tools.
+- Multi-window: \`add_window\` and \`switch_window { targetKey }\`.
+- Default \`deliveryMode\` is \`"background"\`; switch to \`"managed_foreground"\` only if \`COMPUTER_BACKGROUND_INPUT_UNSUPPORTED\` is returned and authorized.`,
+  exec: `# Computer Use — Programmable UI (planner:"agent" + exec)
+
+Open with \`{ appRef, mode: "control", planner: "agent", inspect: true }\` to drive QuickJS \`exec\` directly with the visual main model.
+- Available async \`ui.*\` methods (ALWAYS \`await\` sequentially; parallel calls are refused):
+  \`observe\`, \`resolve\`, \`axQuery\`, \`axBatch\`, \`zoom\`, \`ocr\`, \`locate\`, \`switchWindow\`, \`remember\`, \`act\`, \`batch\`, \`selectOption\`, \`waitFor\`, \`verify\`, \`emitScreenshot\`.
+- Always start an acting \`exec\` with \`const view = await ui.observe({});\`. Snapshot IDs expire after 5 seconds and cannot be reused across \`exec\` calls.
+- Batch predictable same-window inputs via \`ui.batch({ snapshotId, steps })\` and verify with a checkpoint \`{ kind: "observe", expect }\`.
+- Use \`ui.selectOption({ snapshotId, ref, label })\` on native popups when \`truncated: false\`.
+- Use \`ui.emitScreenshot({ snapshotId, region })\` (max 512x512) or \`visualTransition: true\` on \`ui.act\` when visual inspection is needed, then end the script.
+- On failure, inspect returned receipts—never replay completed or uncertain inputs. \`text(value)\` emits bounded output; \`store/load\` keeps up to 64 keys / 64 KiB until close.`,
+  flows: `# Computer Use — Verified Navigation Flows
+
+- Save only when explicitly asked: \`close { saveFlowAs: "short non-sensitive title" }\` releases control first, then saves up to 12 verified native \`activate\`/\`showMenu\` actions ending in a verified \`selected\` state or positive page-specific text (>=8 chars). No input values, screenshots, or refs are stored.
+- \`flows {}\` lists locally saved flows for the current Agent and workspace (titles are untrusted metadata).
+- \`step { goal, flowId, expect }\` uses a flow strictly as historical planning data on the same app/device; it still observes, grounds, and checks authorization fresh.
+- \`forget_flow { flowId }\` deletes a saved flow without desktop/model access.`,
+  diagnostics: `# Computer Use — Diagnostics & Recovery
+
+- \`report {}\` reads local metadata-only failure diagnostics for the current or most recent computer session without contacting the desktop or model.
+- Follow structured \`nextAction\` and \`errorCode\` on failure; never repeat an identical failing call without a state change.
+- \`COMPUTER_OBSERVATION_CHANGED\` without dispatch allows bounded rescue (default 1 per session). Never replay inputs whose dispatch is \`unknown\` or \`completed\`.
+- For \`COMPUTER_UI_UNSTABLE\`, inspect \`failure.stability\` (\`stage\`, \`changes\`, \`changedElementIndices\`).
+- Windows uses \`ctrl\` shortcuts (never macOS \`cmd\`), requires \`inputAllowed=true\` for text entry, and \`keyboardFocused=true\` before editing keys.`,
+} as const;
+
+export type ComputerUseManualTopic = keyof typeof computerUseManualTopics;

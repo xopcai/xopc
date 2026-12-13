@@ -56,4 +56,28 @@ describe('tool_manual tool', () => {
     expect(text).toContain('browser_use');
     expect(text).toContain('xopc_use');
   });
+
+  it('supports focused computer_use topics and direct tool-to-topic lookup for mcp_setup, skill_manage, and browser_use', async () => {
+    const tool = createToolManualTool();
+
+    const compExec = textOf(await tool.execute('c-exec', { tool: 'computer_use', topic: 'exec' }));
+    expect(compExec).toContain('Programmable UI');
+    expect(compExec).toContain('ui.observe');
+    expect(compExec.length).toBeLessThan(2_500);
+
+    const mcpDirect = textOf(await tool.execute('mcp-direct', { tool: 'mcp_setup' }));
+    expect(mcpDirect).toContain('# HTTP MCP configuration');
+
+    const skillDirect = textOf(await tool.execute('skill-direct', { tool: 'skill_manage' }));
+    expect(skillDirect).toContain('# Skill configuration');
+
+    const browserSetup = textOf(await tool.execute('b-setup', { tool: 'browser_use', topic: 'browser_setup' }));
+    expect(browserSetup).toContain('# Browser setup');
+
+    const browserManual = textOf(await tool.execute('b-full', { tool: 'browser_use' }));
+    expect(browserManual).toContain('query_dom');
+    expect(browserManual).toContain('run_script');
+    expect(browserManual).toContain('network');
+    expect(browserManual).not.toContain('does not accept CSS, XPath, JavaScript');
+  });
 });

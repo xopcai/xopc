@@ -1,0 +1,121 @@
+import type { AgentToolResult } from '@earendil-works/pi-agent-core';
+import { Type, type Static } from '@sinclair/typebox';
+
+import type { AgentToolWithMetadata } from './metadata.js';
+import { createXopcUseTool } from './xopc-use-tool.js';
+import type { XopcUseDetails, XopcUseToolDeps } from './xopc-use-shared.js';
+
+const XopcSettingsSchema = Type.Object({
+  command: Type.Union([
+    Type.Literal('inspect'),
+    Type.Literal('patch'),
+    Type.Literal('rollback'),
+    Type.Literal('changes'),
+    Type.Literal('open'),
+    Type.Literal('set_avatar'),
+    Type.Literal('delete_avatar'),
+  ], {
+    description:
+      'inspect (readiness snapshot across models/voice/web_search/channels/browser/computer/profile/appearance/compaction), '
+      + 'patch (Tier 1 immediate apply; Tier 2 dryRun preview then confirm:true), rollback (undo by changeId), '
+      + 'changes (recent audit entries), open (navigation link to a settings section), set_avatar, delete_avatar.',
+  }),
+  domain: Type.Optional(Type.String({
+    description: 'For inspect: optional domain filter (models, voice, web_search, channels, browser, computer, profile, appearance, compaction).',
+  })),
+  target: Type.Optional(Type.String({
+    description:
+      'For patch: target path (e.g. appearance.activity_detail, voice.tts, voice.stt, personal_agent.profile, compaction, defaults.models, web_search, browser, computer, channels.telegram, channels.weixin). '
+      + 'For set_avatar/delete_avatar: "user" | "agent" | "personal_agent".',
+  })),
+  patch: Type.Optional(Type.Record(Type.String(), Type.Unknown(), {
+    description: 'For patch: typed settings fields to update (never pass secrets/API keys/tokens).',
+  })),
+  confirm: Type.Optional(Type.Boolean({
+    description: 'For Tier 2 patch: set true after previewing with dryRun:true.',
+  })),
+  dryRun: Type.Optional(Type.Boolean({
+    description: 'Validate and preview a patch without writing.',
+  })),
+  changeId: Type.Optional(Type.String({ description: 'For rollback: changeId returned by a previous settings patch.' })),
+  limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 50, description: 'For changes: max entries to list.' })),
+  section: Type.Optional(Type.String({
+    description: 'For open: settings section path (e.g. "capabilities/models", "capabilities/search", "capabilities/voice", "agent-browser", "computer-use").',
+  })),
+  agentId: Type.Optional(Type.String({ description: 'For set_avatar/delete_avatar when target="agent".' })),
+  source: Type.Optional(Type.String({ description: 'For set_avatar: media:// URI or workspace image path.' })),
+  preset: Type.Optional(Type.String({ description: 'For set_avatar: built-in avatar preset id.' })),
+}, { additionalProperties: false });
+
+const XopcAgentSchema = Type.Object({
+  command: Type.Union([
+    Type.Literal('list'),
+    Type.Literal('get'),
+    Type.Literal('patch_profile'),
+    Type.Literal('create'),
+    Type.Literal('update'),
+    Type.Literal('set_default'),
+    Type.Literal('disable'),
+    Type.Literal('delete'),
+  ], {
+    description:
+      'list (discover agents + catalogRevision), get (inspect one agent + revision), '
+      + 'patch_profile (atomic partial identity update preserving omitted fields), create, update, set_default (uses catalog revision from list), disable, delete.',
+  }),
+  id: Type.Optional(Type.String({ description: 'Target Agent ID. For "you/this assistant", use the current runtime agentId.' })),
+  expectedRevision: Type.Optional(Type.Union([Type.Number(), Type.String()], {
+    description: 'Concurrency revision from get (or catalog revision from list for set_default). Required for mutations other than create.',
+  })),
+  idempotencyKey: Type.Optional(Type.String({ description: 'Optional stable key for safe retries after uncertain writes.' })),
+  profile: Type.Optional(Type.Object({
+    name: Type.String(),
+    description: Type.Optional(Type.String()),
+    creature: Type.Optional(Type.String()),
+    style: Type.Optional(Type.String()),
+    language: Type.Optional(Type.String()),
+    emoji: Type.Optional(Type.String()),
+    instructions: Type.Optional(Type.String()),
+  }, { additionalProperties: true, description: 'For create: new Agent profile.' })),
+  patch: Type.Optional(Type.Record(Type.String(), Type.Unknown(), {
+    description: 'For patch_profile or update: fields to change (patch_profile preserves omitted profile fields atomically).',
+  })),
+  dryRun: Type.Optional(Type.Boolean({ description: 'Validate without writing.' })),
+}, { additionalProperties: false });
+
+/** Strongly typed self-configuration tool delegating to the unified xopc_use settings handler. */
+export function createXopcSettingsTool(deps: XopcUseToolDeps): AgentToolWithMetadata<typeof XopcSettingsSchema, XopcUseDetails> {
+  const xopcUse = createXopcUseTool(deps);
+  return {
+    name: 'xopc_settings',
+    label: 'XOPC Settings',
+    description:
+      'Inspect and safely configure xopc settings (models, voice, web_search, channels, browser, computer, appearance, compaction, avatars) with typed parameters, 3-tier risk controls, rollback receipts, and clickable settingsPath links for secrets/OAuth/QR setup.',
+    parameters: XopcSettingsSchema,
+    mutatesWorkspace: true,
+    mutationScope: 'external',
+    async execute(toolCallId, rawInput, signal, onUpdate): Promise<AgentToolResult<XopcUseDetails>> {
+      const input = rawInput as Static<typeof XopcSettingsSchema>;
+      const { command, dryRun, ...rest } = input;
+      return xopcUse.execute(toolCallId, { mode: 'settings', command, args: rest, dryRun }, signal, onUpdate);
+    },
+  };
+}
+
+/** Strongly typed Agent catalog/profile management tool delegating to the unified xopc_use agent handler. */
+export function createXopcAgentTool(deps: XopcUseToolDeps): AgentToolWithMetadata<typeof XopcAgentSchema, XopcUseDetails> {
+  const xopcUse = createXopcUseTool(deps);
+  return {
+    name: 'xopc_agent',
+    label: 'XOPC Agent',
+    description:
+      'List, inspect, create, or update xopc Agents with typed parameters. Use get first to read revision; use patch_profile { id, expectedRevision, patch } for atomic identity/style/language updates preserving omitted fields.',
+    parameters: XopcAgentSchema,
+    mutatesWorkspace: true,
+    mutationScope: 'external',
+    async execute(toolCallId, rawInput, signal, onUpdate): Promise<AgentToolResult<XopcUseDetails>> {
+      const input = rawInput as Static<typeof XopcAgentSchema>;
+      const { command, dryRun, ...rest } = input;
+      return xopcUse.execute(toolCallId, { mode: 'agent', command, args: rest, dryRun }, signal, onUpdate);
+    },
+  };
+}
