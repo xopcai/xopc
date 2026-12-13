@@ -8,7 +8,33 @@ extension SpaceNativeBridge {
                 sendError(requestId: requestId, code: 4002, message: "collection is required")
                 return
             }
-            await handleRecordsList(requestId: requestId, collection: collection)
+            let reviewState = params["reviewState"] as? String
+            let limit = params["limit"] as? Int
+            let offset = params["offset"] as? Int
+            await handleRecordsList(
+                requestId: requestId,
+                collection: collection,
+                reviewState: reviewState,
+                limit: limit,
+                offset: offset
+            )
+
+        case "records.review":
+            guard let collection = params["collection"] as? String,
+                  let recordId = params["recordId"] as? String,
+                  let decision = params["decision"] as? String,
+                  !collection.isEmpty, !recordId.isEmpty, !decision.isEmpty
+            else {
+                sendError(requestId: requestId, code: 4002, message: "collection, recordId, and decision are required")
+                return
+            }
+            await handleRecordsReview(
+                requestId: requestId,
+                collection: collection,
+                recordId: recordId,
+                decision: decision,
+                params: params
+            )
 
         case "records.upsert":
             guard let collection = params["collection"] as? String, !collection.isEmpty else {
@@ -37,10 +63,36 @@ extension SpaceNativeBridge {
         }
     }
 
-    private func handleRecordsList(requestId: String, collection: String) async {
+    private func handleRecordsList(
+        requestId: String,
+        collection: String,
+        reviewState: String? = nil,
+        limit: Int? = nil,
+        offset: Int? = nil
+    ) async {
         let client = GatewayClient(configuration: configuration)
+        if let reviewState, !reviewState.isEmpty, reviewState != "accepted" {
+            do {
+                let raw = try await client.fetchSpaceRecordsRaw(
+                    appOrExtensionID: space.extensionId,
+                    collection: collection,
+                    reviewState: reviewState,
+                    limit: limit,
+                    offset: offset
+                )
+                markConnectivity(offline: false)
+                sendSuccess(requestId: requestId, result: raw.foundationObject)
+            } catch {
+                sendError(requestId: requestId, code: 4004, message: error.localizedDescription)
+            }
+            return
+        }
         do {
-            let remote = try await client.fetchSpaceRecords(appOrExtensionID: space.extensionId, collection: collection)
+            let remote = try await client.fetchSpaceRecords(
+                appOrExtensionID: space.extensionId,
+                collection: collection,
+                reviewState: reviewState
+            )
             await recordsStore.saveServerRecords(scope: accountScope, records: remote.records)
             markConnectivity(offline: false)
             let merged = await recordsStore.listRecords(scope: accountScope, extensionID: space.extensionId, collection: collection)
@@ -59,6 +111,39 @@ extension SpaceNativeBridge {
                 "cursorMs": Int64(Date().timeIntervalSince1970 * 1000),
                 "offline": true
             ])
+        }
+    }
+
+    private func handleRecordsReview(
+        requestId: String,
+        collection: String,
+        recordId: String,
+        decision: String,
+        params: [String: Any]
+    ) async {
+        var payload: [String: Any] = ["decision": decision]
+        if let patchData = params["patchData"] as? [String: Any] {
+            payload["patchData"] = patchData
+        }
+        if let expectedVersion = params["expectedVersion"] as? Int {
+            payload["expectedVersion"] = expectedVersion
+        }
+        if let clientMutationId = params["clientMutationId"] as? String {
+            payload["clientMutationId"] = clientMutationId
+        }
+        do {
+            let body = try JSONSerialization.data(withJSONObject: payload)
+            let client = GatewayClient(configuration: configuration)
+            let result = try await client.reviewSpaceRecord(
+                appOrExtensionID: space.extensionId,
+                collection: collection,
+                recordID: recordId,
+                body: body
+            )
+            markConnectivity(offline: false)
+            sendSuccess(requestId: requestId, result: result.foundationObject)
+        } catch {
+            sendError(requestId: requestId, code: 4004, message: error.localizedDescription)
         }
     }
 

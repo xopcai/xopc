@@ -9,6 +9,8 @@ export interface AppStarterTemplate {
   ideaEn: string;
   badgeZh: string;
   badgeEn: string;
+  recommendedFeeds?: string[];
+  recommendedRecipes?: string[];
   previewHtml: string;
 }
 
@@ -121,6 +123,8 @@ export const APP_STARTER_TEMPLATES: AppStarterTemplate[] = [
     ideaEn: 'Build a Subscriptions & Bills tracker showing monthly/annual total, renewal dates, categories, 7-day renewal highlights, and add/toggle actions backed by records.',
     badgeZh: '财务提醒',
     badgeEn: 'Finance',
+    recommendedFeeds: ['gmail-receipts'],
+    recommendedRecipes: ['analyze-spend', 'draft-renewal-reminder'],
     previewHtml: buildInteractivePreviewHtml(
       '订阅与账单管家',
       `<div class="card"><div class="row"><div><p class="muted">本月固定订阅</p><p class="title" id="sum">¥166 / 月</p></div><span class="chip">1 项即将续费</span></div></div>
@@ -161,6 +165,8 @@ export const APP_STARTER_TEMPLATES: AppStarterTemplate[] = [
     ideaEn: 'Build a Trip Planner app grouped by Day 1 / Day 2 / Day 3 with booking toggles, item costs, total budget summary, and records storage.',
     badgeZh: '出行规划',
     badgeEn: 'Travel',
+    recommendedFeeds: ['flight-price-watch', 'gmail-itinerary'],
+    recommendedRecipes: ['check-price', 'draft-trip-checklist'],
     previewHtml: buildInteractivePreviewHtml(
       '旅行行程与预算',
       `<div class="card"><div class="row"><div><p class="title">京都 3 日自由行</p><p class="muted" id="budget">预算汇总 ¥4,280</p></div><span class="chip">试玩模式</span></div></div>

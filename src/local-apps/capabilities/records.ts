@@ -4,7 +4,11 @@ import {
   SpaceCollectionNameSchema,
   SpaceCollectionSchema,
   SpaceRecordIdSchema,
+  SpaceRecordReviewInputSchema,
+  SpaceRecordReviewResponseSchema,
+  SpaceRecordReviewStateSchema,
   SpaceRecordSchema,
+  SpaceRecordSourceOriginSchema,
   SpaceRecordsListResponseSchema,
   type SpaceRecord,
 } from '@xopcai/gateway-contract';
@@ -42,6 +46,7 @@ const RecordsListInputSchema = z.strictObject({
   collection: SpaceCollectionNameSchema,
   sinceMs: z.number().int().nonnegative().optional(),
   includeDeleted: z.boolean().optional(),
+  reviewState: z.union([SpaceRecordReviewStateSchema, z.literal('all')]).optional(),
   limit: z.number().int().min(1).max(500).optional(),
   offset: z.number().int().nonnegative().optional(),
 });
@@ -54,6 +59,20 @@ const RecordsUpsertInputSchema = z.strictObject({
   data: z.record(z.string(), z.json()),
   expectedVersion: z.number().int().nonnegative().optional(),
   clientMutationId: z.string().trim().min(1).max(128).optional(),
+  reviewState: SpaceRecordReviewStateSchema.optional(),
+  sourceOrigin: SpaceRecordSourceOriginSchema.optional(),
+  feedDedupeKey: z.string().trim().min(1).max(160).optional(),
+});
+
+const RecordsReviewInputSchema = z.strictObject({
+  appId: z.string().min(1).optional(),
+  extensionId: z.string().min(1).optional(),
+  collection: SpaceCollectionNameSchema,
+  recordId: SpaceRecordIdSchema,
+  decision: SpaceRecordReviewInputSchema.shape.decision,
+  patchData: SpaceRecordReviewInputSchema.shape.patchData,
+  expectedVersion: SpaceRecordReviewInputSchema.shape.expectedVersion,
+  clientMutationId: SpaceRecordReviewInputSchema.shape.clientMutationId,
 });
 
 const RecordsDeleteInputSchema = z.strictObject({
@@ -157,6 +176,7 @@ export function registerLocalAppRecordCapabilities(
       return store.list(app.extensionId, input.collection, {
         sinceMs: input.sinceMs,
         includeDeleted: input.includeDeleted,
+        reviewState: input.reviewState,
         limit: input.limit,
         offset: input.offset,
       });
@@ -186,6 +206,9 @@ export function registerLocalAppRecordCapabilities(
             data: input.data,
             expectedVersion: input.expectedVersion,
             clientMutationId: input.clientMutationId,
+            reviewState: input.reviewState,
+            sourceOrigin: input.sourceOrigin,
+            feedDedupeKey: input.feedDedupeKey,
           },
           actor,
           schema,
@@ -241,6 +264,35 @@ export function registerLocalAppRecordCapabilities(
           });
         }
         return outcome;
+      } catch (error) {
+        rethrowRecordError(error);
+      }
+    },
+  }));
+
+  dispatcher.register(defineAtomicCapability({
+    id: 'xopc.local_apps.records_review',
+    majorVersion: 1,
+    description: 'Accept or dismiss a pending inbox record in a Space collection.',
+    effect: 'local-write',
+    surfaces: ['agent', 'extension', 'http'],
+    scopes: ['workspace.write'],
+    input: RecordsReviewInputSchema,
+    output: SpaceRecordReviewResponseSchema,
+    execute(input, context) {
+      const app = resolveTargetApp(getLocalApps, input, context.localApp?.extensionId);
+      try {
+        return getLocalApps().feedIngestion.reviewInboxRecord({
+          app,
+          collection: input.collection,
+          recordId: input.recordId,
+          input: {
+            decision: input.decision,
+            patchData: input.patchData,
+            expectedVersion: input.expectedVersion,
+            clientMutationId: input.clientMutationId,
+          },
+        });
       } catch (error) {
         rethrowRecordError(error);
       }

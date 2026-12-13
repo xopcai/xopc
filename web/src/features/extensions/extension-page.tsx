@@ -5,7 +5,7 @@ import { ResourceUnavailable } from '@/components/ui/resource-unavailable';
  * Mounted at /extensions/:extensionId (or /extensions/:extensionId/:pageId for multi-page extensions).
  */
 
-import { Sparkles } from 'lucide-react';
+import { ExternalLink, Sparkles } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import useSWR from 'swr';
@@ -77,12 +77,30 @@ export function ExtensionPage() {
         </h1>
       ),
       end: matchingLocalApp ? (
-        <Button asChild variant="ghost" className="h-9 px-3 text-xs">
-          <Link to={`/apps/${encodeURIComponent(matchingLocalApp.id)}`}>
-            <Sparkles className="size-3.5 text-accent" />
-            {zh ? '在应用工坊微调' : 'Edit in App Studio'}
-          </Link>
-        </Button>
+        <div className="flex items-center gap-1.5">
+          {typeof window !== 'undefined' && window.electronAPI?.spacePopout?.open ? (
+            <Button
+              variant="ghost"
+              className="h-9 px-2.5 text-xs"
+              onClick={() => {
+                void window.electronAPI?.spacePopout?.open({
+                  extensionId,
+                  title: headline,
+                  alwaysOnTop: false,
+                });
+              }}
+            >
+              <ExternalLink className="size-3.5 text-fg-muted" />
+              {zh ? '独立窗口' : 'Pop out'}
+            </Button>
+          ) : null}
+          <Button asChild variant="ghost" className="h-9 px-3 text-xs">
+            <Link to={`/apps/${encodeURIComponent(matchingLocalApp.id)}`}>
+              <Sparkles className="size-3.5 text-accent" />
+              {zh ? '在应用工坊微调' : 'Edit in App Studio'}
+            </Link>
+          </Button>
+        </div>
       ) : null,
     });
     return () => clearPageHeader();

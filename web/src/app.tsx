@@ -77,6 +77,7 @@ const ExtensionSettingsPage = lazy(() =>
   loadExtensionSettingsPage().then((m) => ({ default: m.ExtensionSettingsPage })),
 );
 const SharePreviewPage = lazy(() => loadSharePreviewPage().then((m) => ({ default: m.SharePreviewPage })));
+const SpaceSharePage = lazy(() => import('@/pages/space-share-page').then((m) => ({ default: m.SpaceSharePage })));
 const DesktopPetPage = lazy(() => import('@/pages/desktop-pet').then((m) => ({ default: m.DesktopPetPage })));
 const LocalAppsPage = lazy(() => loadLocalAppsPage().then((m) => ({ default: m.LocalAppsPage })));
 const LocalAppWorkbenchPage = lazy(() => loadLocalAppWorkbenchPage().then((m) => ({ default: m.LocalAppWorkbenchPage })));
@@ -174,6 +175,17 @@ const router = createHashRouter([
     element: (
       <Suspense fallback={<SecondaryRouteFallback className="bg-surface-panel" />}>
         <SharePreviewPage />
+      </Suspense>
+    ),
+  },
+  {
+    // Public Living Space guest view / scoped contribute — bypasses AppShell's
+    // gateway-token gate and talks only to /api/public/space-shares/:token.
+    path: '/space-share/:token',
+    errorElement: <RouteErrorFallback />,
+    element: (
+      <Suspense fallback={<SecondaryRouteFallback className="bg-surface-base" />}>
+        <SpaceSharePage />
       </Suspense>
     ),
   },

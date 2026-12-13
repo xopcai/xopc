@@ -102,4 +102,62 @@ describe('extension client product navigation', () => {
       ['ui.share', { title: 'Tracker', text: 'Done' }],
     ]);
   });
+
+  it('forwards inbox review and feed sync methods', async () => {
+    const request = vi.fn(async () => ({ ok: true }));
+    const handlers = new Map<string, (data: unknown) => void>();
+    const on = vi.fn((event: string, handler: (data: unknown) => void) => {
+      handlers.set(event, handler);
+      return () => handlers.delete(event);
+    });
+    const client = createExtensionClient({
+      transport: { ready: Promise.resolve(), request, emit: vi.fn(), on } as never,
+    });
+
+    await client.records.list('watches', { reviewState: 'pending', limit: 20 });
+    await client.records.review('watches', 'rec-1', { decision: 'accept', patchData: { note: 'verified' } });
+    await client.feeds.list();
+    await client.feeds.syncNow('flight-watch');
+
+    const onStatus = vi.fn();
+    const unsub = client.feeds.onStatus(onStatus);
+    handlers.get('feeds.status')?.({ feedId: 'flight-watch', status: 'ok' });
+    expect(onStatus).toHaveBeenCalledWith({ feedId: 'flight-watch', status: 'ok' });
+    unsub();
+
+    expect(request.mock.calls).toEqual([
+      ['records.list', { collection: 'watches', reviewState: 'pending', limit: 20 }],
+      ['records.review', { collection: 'watches', recordId: 'rec-1', decision: 'accept', patchData: { note: 'verified' } }],
+      ['feeds.list'],
+      ['feeds.syncNow', { feedId: 'flight-watch' }],
+    ]);
+  });
+
+  it('forwards M2 recipe, decision pack, and scoped memory slice methods', async () => {
+    const request = vi.fn(async () => ({ ok: true }));
+    const handlers = new Map<string, (data: unknown) => void>();
+    const on = vi.fn((event: string, handler: (data: unknown) => void) => {
+      handlers.set(event, handler);
+      return () => handlers.delete(event);
+    });
+    const client = createExtensionClient({
+      transport: { ready: Promise.resolve(), request, emit: vi.fn(), on } as never,
+    });
+
+    await client.recipes.list();
+    await client.recipes.run('draft-price-match', { input: { recordId: 'rec-1' } });
+    await client.recipes.listRuns(10);
+    await client.decisions.list('pending');
+    await client.decisions.openReview('dpack-1');
+    await client.context.getMemorySlice(['preferences.diet', 'finance.currency']);
+
+    expect(request.mock.calls).toEqual([
+      ['recipes.list'],
+      ['recipes.run', { recipeId: 'draft-price-match', input: { recordId: 'rec-1' } }],
+      ['recipes.listRuns', { limit: 10 }],
+      ['decisions.list', { status: 'pending' }],
+      ['decisions.openReview', { packId: 'dpack-1' }],
+      ['context.getMemorySlice', { slices: ['preferences.diet', 'finance.currency'] }],
+    ]);
+  });
 });

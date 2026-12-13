@@ -78,6 +78,7 @@ import {
 } from '@/features/local-apps/runtime-health';
 import { SpaceRecordsInspector } from '@/features/local-apps/space-records-inspector';
 import { SpaceSchedulePinPanel } from '@/features/local-apps/space-schedule-pin-panel';
+import { SpaceWiringPanel } from '@/features/local-apps/space-wiring-panel';
 import { formatShortMonthDateTime } from '@/lib/date-formatters';
 import type { LocalAppStudioNavigationState } from '@/pages/local-apps-page';
 import { useGatewayStore } from '@/stores/gateway-store';
@@ -148,7 +149,7 @@ export function LocalAppWorkbenchPage() {
   const [draftName, setDraftName] = useState('');
   const [renaming, setRenaming] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(() => (typeof window !== 'undefined' ? window.innerWidth >= 1280 : true));
-  const [inspectorTab, setInspectorTab] = useState<'status' | 'records' | 'layout'>('status');
+  const [inspectorTab, setInspectorTab] = useState<'status' | 'records' | 'wiring' | 'layout'>('status');
 
   const [previewKey, setPreviewKey] = useState(0);
   const [previewMode, setPreviewMode] = useState<LocalAppPreviewMode>('sample');
@@ -1234,11 +1235,12 @@ export function LocalAppWorkbenchPage() {
                 <X className="size-4" />
               </button>
             </div>
-            <div className="mb-4 grid grid-cols-3 gap-1 rounded-lg border border-edge-subtle bg-surface-base p-1 text-[11px]">
+            <div className="mb-4 grid grid-cols-4 gap-1 rounded-lg border border-edge-subtle bg-surface-base p-1 text-[11px]">
             {([
               ['status', zh ? '发布' : 'Release'],
               ['records', zh ? '数据表' : 'Records'],
-              ['layout', zh ? '固定/调度' : 'Pin & Sched'],
+              ['wiring', zh ? '连线' : 'Wiring'],
+              ['layout', zh ? '固定' : 'Pin'],
             ] as const).map(([key, label]) => (
               <button
                 key={key}
@@ -1255,6 +1257,8 @@ export function LocalAppWorkbenchPage() {
 
           {inspectorTab === 'records' ? (
             <SpaceRecordsInspector appId={app.id} zh={zh} />
+          ) : inspectorTab === 'wiring' ? (
+            <SpaceWiringPanel appId={app.id} zh={zh} />
           ) : inspectorTab === 'layout' ? (
             <SpaceSchedulePinPanel extensionId={app.extensionId} zh={zh} />
           ) : (

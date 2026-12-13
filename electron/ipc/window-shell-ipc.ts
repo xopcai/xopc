@@ -1,3 +1,5 @@
+import { join } from 'node:path';
+
 import {
   BrowserWindow,
   clipboard,
@@ -252,5 +254,62 @@ export function registerWindowShellIpc(ipcMain: IpcMain, deps: WindowShellIpcDep
     assertTrustedRenderer(event);
     const win = resolveFullscreenTargetWindow(event);
     return win ? win.isFullScreen() : false;
+  });
+
+  const spacePopoutWindows = new Map<string, BrowserWindow>();
+
+  ipcMain.handle('window:open-space-popout', async (event, rawInput: unknown) => {
+    assertTrustedRenderer(event);
+    const input = rawInput && typeof rawInput === 'object' ? (rawInput as Record<string, unknown>) : null;
+    const extensionId = typeof input?.extensionId === 'string' ? input.extensionId.trim() : '';
+    if (!extensionId || !/^[a-zA-Z0-9._-]{1,128}$/.test(extensionId)) {
+      return { ok: false as const, error: 'Invalid extensionId' };
+    }
+    const existing = spacePopoutWindows.get(extensionId);
+    if (existing && !existing.isDestroyed()) {
+      if (typeof input?.alwaysOnTop === 'boolean') {
+        existing.setAlwaysOnTop(input.alwaysOnTop);
+      }
+      if (existing.isMinimized()) existing.restore();
+      existing.focus();
+      return { ok: true as const };
+    }
+
+    const senderUrl = event.sender.getURL();
+    if (!isTrustedElectronRendererUrl(senderUrl)) {
+      return { ok: false as const, error: 'Untrusted renderer origin' };
+    }
+    const targetUrl = new URL(senderUrl);
+    targetUrl.hash = `/extensions/${encodeURIComponent(extensionId)}?chrome=compact`;
+
+    const title = typeof input?.title === 'string' && input.title.trim()
+      ? input.title.trim().slice(0, 80)
+      : extensionId;
+    const alwaysOnTop = input?.alwaysOnTop === true;
+    const preloadPath = join(import.meta.dirname, '../preload/index.cjs');
+
+    const popout = new BrowserWindow({
+      width: 440,
+      height: 680,
+      minWidth: 360,
+      minHeight: 480,
+      title,
+      alwaysOnTop,
+      autoHideMenuBar: true,
+      webPreferences: {
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+        preload: preloadPath,
+      },
+    });
+    spacePopoutWindows.set(extensionId, popout);
+    popout.on('closed', () => {
+      if (spacePopoutWindows.get(extensionId) === popout) {
+        spacePopoutWindows.delete(extensionId);
+      }
+    });
+    await popout.loadURL(targetUrl.toString());
+    return { ok: true as const };
   });
 }

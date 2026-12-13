@@ -125,7 +125,7 @@ export type EmbeddedBrowserAPI = {
   ensure(input: { workspaceTabId: string; scope: string; identity: string }): Promise<EmbeddedBrowserState>;
   navigate(id: string, url: string): Promise<void>;
   command(id: string, command: 'back' | 'forward' | 'reload' | 'stop'): Promise<void>;
-  present(id: string, bounds: BrowserBounds | null): Promise<void>;
+  present(id: string, bounds: BrowserBounds | null, options?: { readOnly?: boolean }): Promise<void>;
   close(id: string): Promise<boolean>;
   release(): Promise<void>;
   availability?(): Promise<EmbeddedBrowserAvailability>;
@@ -602,6 +602,14 @@ export interface ElectronFullscreenAPI {
   onChange(callback: (isFullscreen: boolean) => void): () => void;
 }
 
+export interface ElectronSpacePopoutAPI {
+  open(input: {
+    extensionId: string;
+    title?: string;
+    alwaysOnTop?: boolean;
+  }): Promise<{ ok: true } | { ok: false; error: string }>;
+}
+
 export type DesktopPetAction =
   | 'idle'
   | 'sleep'
@@ -1000,6 +1008,7 @@ export interface ElectronAPI {
   theme?: ElectronThemeAPI;
   cron?: ElectronCronDisplayWakeAPI;
   fullscreen?: ElectronFullscreenAPI;
+  spacePopout?: ElectronSpacePopoutAPI;
   pet?: ElectronDesktopPetAPI;
   system?: ElectronSystemSettingsAPI;
 }
