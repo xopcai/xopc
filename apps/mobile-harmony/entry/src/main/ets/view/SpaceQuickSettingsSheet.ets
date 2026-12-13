@@ -294,7 +294,7 @@ export struct XopcSpaceQuickSettingsSheet {
           .width('100%')
 
           // App Actions & Navigation
-          Column() {
+          Column({ space: 4 }) {
             this.actionRow(
               $r('sys.symbol.wand_and_stars'),
               '微调这个应用',
@@ -305,7 +305,6 @@ export struct XopcSpaceQuickSettingsSheet {
                 this.onRefine();
               },
             )
-            Divider().color(this.colors.border).margin({ left: 44 })
 
             if (this.canPinToBottomBar) {
               this.actionRow(
@@ -318,7 +317,6 @@ export struct XopcSpaceQuickSettingsSheet {
                   this.onToggleBottomPin();
                 },
               )
-              Divider().color(this.colors.border).margin({ left: 44 })
             }
 
             this.actionRow(
@@ -331,7 +329,6 @@ export struct XopcSpaceQuickSettingsSheet {
                 this.onEditBottomTabs();
               },
             )
-            Divider().color(this.colors.border).margin({ left: 44 })
 
             if ((this.space.seedRecordCount ?? 0) > 0) {
               this.actionRow(
@@ -343,7 +340,6 @@ export struct XopcSpaceQuickSettingsSheet {
                   void this.clearSeedData();
                 },
               )
-              Divider().color(this.colors.border).margin({ left: 44 })
             }
 
             this.actionRow(
@@ -378,8 +374,8 @@ export struct XopcSpaceQuickSettingsSheet {
                 .fontColor(this.colors.tertiary)
                 .width('100%')
             } else {
-              Column() {
-                ForEach(this.releases.slice(0, 5), (rel: XopcSpaceReleaseSummary, idx: number): void => {
+              Column({ space: 4 }) {
+                ForEach(this.releases.slice(0, 5), (rel: XopcSpaceReleaseSummary): void => {
                   Row({ space: 10 }) {
                     Column({ space: 2 }) {
                       Text('版本 v' + rel.version.toString())
@@ -409,10 +405,6 @@ export struct XopcSpaceQuickSettingsSheet {
                   .width('100%')
                   .padding({ left: 14, right: 14, top: 10, bottom: 10 })
                   .alignItems(VerticalAlign.Center)
-
-                  if (idx < Math.min(this.releases.length, 5) - 1) {
-                    Divider().color(this.colors.border).margin({ left: 14 })
-                  }
                 }, (rel: XopcSpaceReleaseSummary): string => rel.id)
               }
               .width('100%')
