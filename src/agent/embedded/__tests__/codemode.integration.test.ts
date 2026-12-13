@@ -610,6 +610,33 @@ it.each([true, false])('bounds a promise-only Skill installation continuation (r
 });
 
 
+it('review contract: preserves the gateway authorization identity for tool_search as direct-callable native tools and preserves revision checks', async () => {
+  const { params } = await fixture();
+  const contract = { toolRef: 'cli:wecom:doc.search', source: 'cli' as const, namespace: 'wecom', title: 'doc.search',
+    summary: 'Search WeCom documents', description: 'Search WeCom documents', inputSchema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] } };
+  const execute = vi.fn(async () => ({ content: [{ type: 'text' as const, text: 'WeCom document evidence' }], details: {} }));
+  params.tools = createExternalToolGatewayTools([{ source: 'cli', search: async () => [contract],
+    describe: async ref => ref === contract.toolRef ? contract : undefined, execute }]);
+  params.codemode = undefined;
+  const names: string[] = [];
+  params.turnPolicy = createAgentTurnPolicy({ authorizeToolCall: async ({ toolCall, args }) => {
+    names.push(toolCall.name);
+    if (toolCall.name === 'xopc_tool_execute' && (args as { toolRef?: string }).toolRef === contract.toolRef) {
+      return { block: true, reason: 'Fixture disallows this connector' };
+    }
+    return undefined;
+  } });
+  const found = await runScript(params, '', 'tool_search', { query: 'WeCom documents' });
+  expect(JSON.stringify(found.calls[0])).toContain('tool_search');
+  expect(JSON.stringify(found.calls[0])).not.toContain('xopc_tool_search');
+  const payload = JSON.parse((found.result!.content[0] as { text: string }).text);
+  expect(payload.loadedTools).toEqual([expect.objectContaining({ name: 'wecom__doc_search', nextAction: 'call' })]);
+  expect(payload.externalTools).toEqual([]);
+  await runScript({ ...params, runId: crypto.randomUUID() }, '', 'wecom__doc_search', { query: 'report' });
+  expect.soft(names).toContain('xopc_tool_execute');
+  expect(execute).not.toHaveBeenCalled();
+}, 15000);
+
 it('discovers connector-only tools through tool_search as direct-callable native tools and preserves revision checks', async () => {
   const { params } = await fixture();
   const contract = { toolRef: 'cli:wecom:doc.search', source: 'cli' as const, namespace: 'wecom', title: 'doc.search',

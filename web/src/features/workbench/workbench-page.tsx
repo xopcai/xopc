@@ -22,7 +22,7 @@ import {
   Square,
   Wrench,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import useSWR from 'swr';
 
@@ -35,6 +35,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { SlidingSegmented } from '@/components/ui/sliding-segmented';
 import { cn } from '@/lib/cn';
 import { useLocaleStore } from '@/stores/locale-store';
+import { usePageHeaderStore } from '@/stores/page-header-store';
 import { ContextXRayPanel } from './context-xray-panel';
 import { DispatchedAgentsPanel } from './dispatched-agents-panel';
 import { ExecutionTimeline, type TimelineViewMode } from './execution-timeline';
@@ -99,7 +100,9 @@ function formatClockTime(timestamp: number): string {
 
 export function WorkbenchPage() {
   const zh = useLocaleStore((s) => s.language) === 'zh';
-  const t = (en: string, cn: string) => (zh ? cn : en);
+  const t = useCallback((en: string, cn: string) => (zh ? cn : en), [zh]);
+  const setPageHeader = usePageHeaderStore((s) => s.setPageHeader);
+  const clearPageHeader = usePageHeaderStore((s) => s.clearPageHeader);
   const [searchParams, setSearchParams] = useSearchParams();
 
   const initialMode: WorkbenchMode = searchParams.get('mode') === 'live' ? 'live' : 'inspect';
@@ -399,19 +402,19 @@ export function WorkbenchPage() {
     }
   }, [dispatchedAgents]);
 
-  const handleModeChange = (nextMode: WorkbenchMode) => {
+  const handleModeChange = useCallback((nextMode: WorkbenchMode) => {
     setMode(nextMode);
     const next = new URLSearchParams(searchParams);
     if (nextMode === 'live') next.set('mode', 'live');
     else next.delete('mode');
     setSearchParams(next, { replace: true });
-  };
+  }, [searchParams, setSearchParams]);
 
   const handleOpenChat = (conversationId: string) => {
     window.dispatchEvent(new CustomEvent('navigate-to-chat', { detail: { conversationId } }));
   };
 
-  const handleExport = () => {
+  const handleExport = useCallback(() => {
     if (!activePayload) return;
     const blob = new Blob([JSON.stringify({ ...activePayload, blobs: mergedBlobs }, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -420,7 +423,16 @@ export function WorkbenchPage() {
     a.download = `xopc-workbench-${activePayload.trace.traceId.slice(0, 12)}.json`;
     a.click();
     URL.revokeObjectURL(url);
-  };
+  }, [activePayload, mergedBlobs]);
+
+  const handleRefreshAll = useCallback(async () => {
+    await Promise.all([
+      runs.mutate(),
+      conversationRuns.mutate(),
+      dispatchedAgents.mutate(),
+      selectedTraceId ? detail.mutate() : Promise.resolve(),
+    ]);
+  }, [runs, conversationRuns, dispatchedAgents, detail, selectedTraceId]);
 
   const handleLiveConversationChange = useCallback((convId: string) => {
     setTraceBreadcrumbs([]);
@@ -465,30 +477,32 @@ export function WorkbenchPage() {
   ];
 
   const showLeftPane = mode === 'live' || sidebarOpen;
+  const captureEnabled = runs.data?.workbenchCaptureEnabled;
+  const isRefreshing = runs.isValidating || detail.isValidating || conversationRuns.isValidating || dispatchedAgents.isValidating;
+  const hasActivePayload = Boolean(activePayload);
 
-  return (
-    <div className={cn(
-      'flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-surface-grouped text-fg',
-      (leftPanelResize.dragging || timelineResize.dragging) && 'select-none cursor-col-resize',
-    )}>
-      {/* Calm Top Header */}
-      <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-edge-subtle bg-surface-panel px-5 py-2.5">
-        <div className="flex items-center gap-3">
-          {mode === 'inspect' && (
-            <Button
-              variant="ghost"
-              className="size-8 rounded-lg p-0"
-              onClick={() => setSidebarOpen((v) => !v)}
-              title={sidebarOpen ? t('Collapse runs sidebar', '收起运行列表') : t('Expand runs sidebar', '展开运行列表')}
-            >
-              {sidebarOpen ? <PanelLeftClose className="size-4" /> : <PanelLeftOpen className="size-4" />}
-            </Button>
-          )}
+  // Mount workbench title, mode switcher, and actions directly into the AppShell PrimaryAppHeader.
+  useLayoutEffect(() => {
+    setPageHeader({
+      startExtra: mode === 'inspect' ? (
+        <Button
+          variant="ghost"
+          className="size-8 rounded-lg p-0"
+          onClick={() => setSidebarOpen((v) => !v)}
+          title={sidebarOpen ? t('Collapse runs sidebar', '收起运行列表') : t('Expand runs sidebar', '展开运行列表')}
+          aria-label={sidebarOpen ? t('Collapse runs sidebar', '收起运行列表') : t('Expand runs sidebar', '展开运行列表')}
+        >
+          {sidebarOpen ? <PanelLeftClose className="size-4" /> : <PanelLeftOpen className="size-4" />}
+        </Button>
+      ) : null,
+      main: (
+        <div className="flex min-w-0 items-center gap-3">
           <div className="flex shrink-0 items-center gap-2">
             <Bug className="size-4 shrink-0 text-accent-fg" aria-hidden />
-            <h1 className="whitespace-nowrap text-sm font-semibold tracking-tight">{t('Agent Debug Workbench', '智能体调试工作台')}</h1>
+            <h1 className="whitespace-nowrap text-sm font-semibold tracking-tight text-fg">
+              {t('Agent Debug Workbench', '智能体调试工作台')}
+            </h1>
           </div>
-
           <SlidingSegmented<WorkbenchMode>
             aria-label={t('Workbench mode', '工作台模式')}
             value={mode}
@@ -499,50 +513,65 @@ export function WorkbenchPage() {
             ]}
           />
         </div>
-
+      ),
+      end: (
         <div className="flex items-center gap-1.5 text-xs">
-          {runs.data && (
+          {captureEnabled !== undefined && (
             <span
-              className="hidden items-center gap-1.5 px-2 text-fg-muted sm:inline-flex"
-              title={runs.data.workbenchCaptureEnabled
+              className="hidden items-center gap-1.5 px-2 text-fg-muted lg:inline-flex"
+              title={captureEnabled
                 ? t('Lossless local blob capture active', '本地无损去重采集已开启')
                 : t('Lossless local blob capture paused', '本地无损采集已关闭')}
             >
-              <span className={cn('size-2 rounded-full', runs.data.workbenchCaptureEnabled ? 'bg-success-solid' : 'bg-warning-solid')} aria-hidden />
-              <span>{runs.data.workbenchCaptureEnabled ? t('Lossless capture', '无损采集') : t('Capture off', '采集关闭')}</span>
+              <span className={cn('size-2 rounded-full', captureEnabled ? 'bg-success-solid' : 'bg-warning-solid')} aria-hidden />
+              <span>{captureEnabled ? t('Lossless capture', '无损采集') : t('Capture off', '采集关闭')}</span>
             </span>
           )}
           <RefreshButton
             label={t('Refresh', '刷新')}
-            loading={runs.isValidating || detail.isValidating || conversationRuns.isValidating || dispatchedAgents.isValidating}
+            loading={isRefreshing}
             className="h-8 rounded-lg px-2.5 text-xs"
-            onClick={async () => {
-              await Promise.all([
-                runs.mutate(),
-                conversationRuns.mutate(),
-                dispatchedAgents.mutate(),
-                selectedTraceId ? detail.mutate() : Promise.resolve(),
-              ]);
-            }}
+            onClick={handleRefreshAll}
           />
           <Button
             variant="ghost"
-            disabled={!activePayload}
+            disabled={!hasActivePayload}
             onClick={handleExport}
             className="h-8 rounded-lg px-2.5 py-0 text-xs"
           >
             <Download className="size-3.5" aria-hidden />
-            {t('Export', '导出')}
+            <span className="hidden sm:inline">{t('Export', '导出')}</span>
           </Button>
           <Button variant="ghost" asChild className="h-8 rounded-lg px-2.5 py-0 text-xs">
             <Link to="/settings/tracing">
               <Settings className="size-3.5" aria-hidden />
-              {t('Settings', '设置')}
+              <span className="hidden sm:inline">{t('Settings', '设置')}</span>
             </Link>
           </Button>
         </div>
-      </header>
+      ),
+      className: 'border-b border-edge-subtle',
+    });
+  }, [
+    captureEnabled,
+    handleExport,
+    handleModeChange,
+    handleRefreshAll,
+    hasActivePayload,
+    isRefreshing,
+    mode,
+    setPageHeader,
+    sidebarOpen,
+    t,
+  ]);
 
+  useLayoutEffect(() => () => clearPageHeader(), [clearPageHeader]);
+
+  return (
+    <div className={cn(
+      'flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-surface-grouped text-fg',
+      (leftPanelResize.dragging || timelineResize.dragging) && 'select-none cursor-col-resize',
+    )}>
       {/* Main Resizable Split Body */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {showLeftPane && (
