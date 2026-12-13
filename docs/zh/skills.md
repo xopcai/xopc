@@ -2,7 +2,9 @@
 
 Skill 是一组可复用指令和可选资源，用来教 Agent 如何完成某类工作。Skill 决定工作方法，工具提供执行这些方法所需的动作。
 
-新安装默认只为 Agent 启用精简的核心集合：`chat-charts`、`configure-xopc`、`define-task`、`doc-coauthoring` 和 `find-skills`。Gateway 的 Agent 默认配置页同时提供办公成果、本地应用和桌面宠物能力组合，开发者与更多垂直领域技能可在技能商店按需安装。能力组合只是便捷的 Agent allowlist，不是新的安装格式；已安装 Skill 仍会显示在 Skill 目录中，也可以单独分配给某个 Agent。
+Gateway 的 Agent 默认配置页提供核心、办公成果、本地应用和桌面宠物预设。核心预设包括 `chat-charts`、`configure-xopc`、`define-task`、`doc-coauthoring` 和 `find-skills`。
+
+办公成果预设会使用已有的 Word、PDF、PowerPoint 和电子表格技能。如果缺少其中一项，可以在同一入口从 XOPC Store 补齐后应用预设。安装失败时，已选的技能策略会保留，重试只需补齐仍缺少的技能。已安装 Skill 也可以单独分配给某个 Agent。
 
 已有配置会被保留。选择“使用所有已启用技能”表示该 Agent 使用完整目录，之后安装的 Skill 也会自动加入。
 

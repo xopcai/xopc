@@ -327,5 +327,16 @@ describe('HarmonyOS Spaces runtime', () => {
     expect(bridgeSource).toContain("method === 'apps.reviewRequest'");
     expect(bridgeSource).toContain('pendingMutations:');
     expect(container).toContain('onShowNotification');
+    expect(container).toContain(".id('space-reload')");
+    expect(container).toContain(".id('space-settings')");
+    expect(container).not.toContain(".id('space-toggle-refine')");
+    expect(container).not.toContain(".id('space-open-hub')");
+    expect(container).not.toContain('spaceMoreMenu');
+    expect(container).toContain('XopcSpaceQuickSettingsSheet');
+    const settingsSheet = readFileSync(new URL('../entry/src/main/ets/view/SpaceQuickSettingsSheet.ets', import.meta.url), 'utf8');
+    expect(settingsSheet).toContain('微调这个应用');
+    expect(settingsSheet).toContain('固定到底部导航栏');
+    expect(settingsSheet).toContain('编辑底部导航');
+    expect(settingsSheet).toContain('管理全部应用');
   });
 });

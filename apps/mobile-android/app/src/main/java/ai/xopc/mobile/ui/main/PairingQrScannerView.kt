@@ -17,11 +17,11 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -29,9 +29,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -47,13 +46,15 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
@@ -249,8 +250,8 @@ internal fun PairingQrScannerDialog(
           if (imageDecoding) {
             Row(
               modifier = Modifier
-                .padding(horizontal = 20.dp, vertical = 12.dp)
-                .background(Color.Black.copy(alpha = 0.78f), themedCorners(16))
+                .padding(horizontal = 20.dp, vertical = 10.dp)
+                .background(Color.Black.copy(alpha = 0.72f), themedCorners(16))
                 .padding(horizontal = 16.dp, vertical = 10.dp)
                 .testTag("pairing-scanner-image-decoding"),
               verticalAlignment = Alignment.CenterVertically,
@@ -274,46 +275,54 @@ internal fun PairingQrScannerDialog(
               color = MaterialTheme.colorScheme.onErrorContainer,
               textAlign = TextAlign.Center,
               modifier = Modifier
-                .padding(horizontal = 20.dp, vertical = 12.dp)
+                .padding(horizontal = 20.dp, vertical = 10.dp)
                 .background(MaterialTheme.colorScheme.errorContainer, themedCorners(14))
                 .padding(horizontal = 16.dp, vertical = 10.dp)
                 .testTag("pairing-scanner-image-error"),
             )
           }
-          Row(
-            modifier = Modifier
-              .fillMaxWidth()
-              .background(Color.Black.copy(alpha = 0.72f))
-              .navigationBarsPadding()
-              .padding(horizontal = 16.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            TextButton(
-              onClick = onClose,
-              modifier = Modifier.weight(1f).height(48.dp).testTag("pairing-scanner-close"),
+          if (allowImageImport) {
+            Column(
+              modifier = Modifier
+                .padding(bottom = 18.dp)
+                .clip(themedCorners(16))
+                .clickable(enabled = !imageDecoding, role = Role.Button, onClick = launchImagePicker)
+                .padding(horizontal = 16.dp, vertical = 8.dp)
+                .alpha(if (imageDecoding) 0.5f else 1f)
+                .testTag("pairing-scanner-pick-image"),
+              horizontalAlignment = Alignment.CenterHorizontally,
+              verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-              Text(stringResource(R.string.assistant_close), color = Color.White)
-            }
-            if (allowImageImport) {
-              FilledTonalButton(
-                onClick = launchImagePicker,
-                enabled = !imageDecoding,
-                modifier = Modifier.weight(1f).height(48.dp).testTag("pairing-scanner-pick-image"),
+              Box(
+                modifier = Modifier
+                  .size(48.dp)
+                  .background(Color.Black.copy(alpha = 0.48f), CircleShape),
+                contentAlignment = Alignment.Center,
               ) {
                 Icon(
                   painterResource(R.drawable.action_photo),
                   contentDescription = null,
-                  modifier = Modifier.size(18.dp),
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                  stringResource(R.string.pairing_scanner_pick_image),
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
+                  tint = Color.White,
+                  modifier = Modifier.size(22.dp),
                 )
               }
+              Text(
+                text = stringResource(R.string.pairing_scanner_pick_image),
+                style = MaterialTheme.typography.labelMedium,
+                color = Color.White.copy(alpha = 0.9f),
+              )
             }
+          }
+          TextButton(
+            onClick = onClose,
+            modifier = Modifier
+              .fillMaxWidth()
+              .background(Color.Black.copy(alpha = 0.62f))
+              .navigationBarsPadding()
+              .height(56.dp)
+              .testTag("pairing-scanner-close"),
+          ) {
+            Text(stringResource(R.string.assistant_close), color = Color.White)
           }
         }
       }

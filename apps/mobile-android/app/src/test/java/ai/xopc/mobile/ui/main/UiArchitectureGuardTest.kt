@@ -186,6 +186,22 @@ class UiArchitectureGuardTest {
     assertTrue("CapabilitiesScreen must not use HorizontalPager", !capabilities.contains("HorizontalPager("))
     assertTrue("CapabilitiesScreen skill market button must use action_capabilities icon",
       capabilities.contains("R.drawable.action_capabilities"))
+
+    assertTrue("More screen must not collapse capabilities into a single card",
+      !mainScreen.contains("more-capabilities") && !mainScreen.contains("more_capabilities"))
+    val drawableDir = File(uiMainDir().parentFile.parentFile.parentFile.parentFile.parentFile, "res/drawable")
+    for ((entryId, drawable) in listOf(
+      "more-capability-plugins" to "more_plugins",
+      "more-capability-skills" to "more_skills",
+      "more-capability-connections" to "more_connections",
+      "more-capability-devices" to "more_devices",
+      "more-capability-agents" to "more_agents",
+      "more-capability-channels" to "more_channels",
+    )) {
+      assertTrue("More screen must flatten $entryId", mainScreen.contains(entryId))
+      assertTrue("More screen must reference R.drawable.$drawable", mainScreen.contains("R.drawable.$drawable"))
+      assertTrue("Drawable $drawable.xml must exist", File(drawableDir, "$drawable.xml").isFile)
+    }
   }
 
   @Test

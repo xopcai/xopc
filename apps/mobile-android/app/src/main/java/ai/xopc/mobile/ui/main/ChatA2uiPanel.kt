@@ -100,7 +100,15 @@ internal fun ChatA2uiPanel(surface: ChatA2uiSurface) {
   val rendered by processor.activeSurfaces.collectAsState()
   LaunchedEffect(processor) {
     val parser = A2uiMessageParser()
-    launch(Dispatchers.Default) { processor.collectMessages() }
+    launch(Dispatchers.Default) {
+      try {
+        processor.collectMessages()
+      } catch (error: CancellationException) {
+        throw error
+      } catch (_: Throwable) {
+        renderFailed = true
+      }
+    }
     launch(start = CoroutineStart.UNDISPATCHED) {
       processor.outboundEvents.collect { event ->
         when (event) {
@@ -125,12 +133,18 @@ internal fun ChatA2uiPanel(surface: ChatA2uiSurface) {
         }
       }
     }
-    packets.forEach { processor.processInput(parser, it) }
+    try {
+      packets.forEach { processor.processInput(parser, it) }
+    } catch (error: CancellationException) {
+      throw error
+    } catch (_: Throwable) {
+      renderFailed = true
+    }
   }
   ChatA2uiCard("chat-a2ui-${surface.id}") {
     val model = rendered.firstOrNull { it.id == surface.id }
     if (status != "closed" && !renderFailed && model != null) A2uiSurface(surfaceModel = model)
-    else if (surface.fallback.isNotBlank()) Text(surface.fallback)
+    else if (surface.fallback.isNotBlank()) MarkdownContent(surface.fallback, selectable = false)
     if (actionFailed) Text(stringResource(R.string.chat_a2ui_action_failed), color = MaterialTheme.colorScheme.error)
   }
 }

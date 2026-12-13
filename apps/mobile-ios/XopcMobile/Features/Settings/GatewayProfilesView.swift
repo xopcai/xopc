@@ -588,10 +588,6 @@ struct GatewayProfileEditor: View {
     @State private var link = ""
     @State private var showingScanner = false
     @State private var showingManualEntry = false
-    @State private var showingPairingFileImporter = false
-    @State private var showingPairingPhotoPicker = false
-    @State private var pairingPhotoItem: PhotosPickerItem?
-    @State private var isDecodingPairingImage = false
     @State private var isPairing = false
     @State private var confirmationCode = ""
     @State private var errorMessage: String?
@@ -668,39 +664,9 @@ struct GatewayProfileEditor: View {
                                 .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.borderedProminent)
-                        .disabled(isDecodingPairingImage)
                         .accessibilityIdentifier("gateway-pairing-scan")
-
-                        Menu {
-                            Button {
-                                errorMessage = nil
-                                showingPairingFileImporter = true
-                            } label: {
-                                Label("选择本地文件", systemImage: "doc")
-                            }
-                            .accessibilityIdentifier("gateway-pairing-pick-file")
-
-                            Button {
-                                errorMessage = nil
-                                showingPairingPhotoPicker = true
-                            } label: {
-                                Label("从相册选择", systemImage: "photo")
-                            }
-                            .accessibilityIdentifier("gateway-pairing-pick-photo")
-                        } label: {
-                            Label(
-                                isDecodingPairingImage ? "正在识别二维码图片…" : "从本地图片扫码",
-                                systemImage: "photo.on.rectangle"
-                            )
-                            .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.bordered)
-                        .disabled(isDecodingPairingImage)
-                        .accessibilityIdentifier("gateway-pairing-scan-image")
-
                         Button("粘贴连接链接") { showingManualEntry = true }
                             .frame(maxWidth: .infinity)
-                            .disabled(isDecodingPairingImage)
                             .accessibilityIdentifier("gateway-pairing-manual")
                     }
                 }
@@ -731,35 +697,6 @@ struct GatewayProfileEditor: View {
                     showingManualEntry = true
                 }
             }
-            .fileImporter(
-                isPresented: $showingPairingFileImporter,
-                allowedContentTypes: [.image]
-            ) { result in
-                switch result {
-                case let .success(url):
-                    decodePairingImage {
-                        GatewayQRImageDecoder.decode(
-                            fileURL: url,
-                            prefer: GatewayQRImageDecoder.isValidPairingInvitation
-                        )
-                    }
-                case .failure:
-                    errorMessage = AppLocalization.string(
-                        "无法读取所选图片，请重试或粘贴连接链接。",
-                        locale: AppLocalization.selectedLocale
-                    )
-                }
-            }
-            .photosPicker(
-                isPresented: $showingPairingPhotoPicker,
-                selection: $pairingPhotoItem,
-                matching: .images
-            )
-            .onChange(of: pairingPhotoItem) { _, item in
-                guard let item else { return }
-                pairingPhotoItem = nil
-                decodePairingPhotoItem(item)
-            }
             .sheet(isPresented: $showingScanner) {
                 GatewayQRScannerSheet(
                     onScan: { value in
@@ -772,52 +709,6 @@ struct GatewayProfileEditor: View {
                 .mobileSheetPreset(.large)
             }
         }
-    }
-
-    private func decodePairingPhotoItem(_ item: PhotosPickerItem) {
-        guard !isDecodingPairingImage, !isPairing else { return }
-        isDecodingPairingImage = true
-        errorMessage = nil
-        Task {
-            let data = try? await item.loadTransferable(type: Data.self)
-            let decoded: String? = if let data {
-                await Task.detached(priority: .userInitiated) {
-                    GatewayQRImageDecoder.decode(
-                        imageData: data,
-                        prefer: GatewayQRImageDecoder.isValidPairingInvitation
-                    )
-                }.value
-            } else {
-                nil
-            }
-            isDecodingPairingImage = false
-            handleDecodedPairingImage(decoded)
-        }
-    }
-
-    private func decodePairingImage(_ decode: @escaping @Sendable () -> String?) {
-        guard !isDecodingPairingImage, !isPairing else { return }
-        isDecodingPairingImage = true
-        errorMessage = nil
-        Task {
-            let decoded = await Task.detached(priority: .userInitiated) {
-                decode()
-            }.value
-            isDecodingPairingImage = false
-            handleDecodedPairingImage(decoded)
-        }
-    }
-
-    private func handleDecodedPairingImage(_ decoded: String?) {
-        guard let decoded, !decoded.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            errorMessage = AppLocalization.string(
-                "未在所选图片中识别到有效的 xopc 配对二维码，请重试或粘贴连接链接。",
-                locale: AppLocalization.selectedLocale
-            )
-            return
-        }
-        link = decoded
-        connect()
     }
 
     private func connect() {
@@ -883,33 +774,26 @@ private struct GatewayQRScannerSheet: View {
                             .accessibilityIdentifier("gateway-scanner-image-error")
                     }
 
-                    HStack(spacing: 12) {
+                    HStack(spacing: 40) {
+                        PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
+                            GatewayScannerCircleAction(title: "相册", systemImage: "photo")
+                        }
+                        .disabled(isDecodingImage)
+                        .opacity(isDecodingImage ? 0.5 : 1)
+                        .accessibilityIdentifier("gateway-scanner-pick-photo")
+
                         Button {
                             imageError = nil
                             showingFileImporter = true
                         } label: {
-                            Label("本地文件", systemImage: "doc")
-                                .frame(maxWidth: .infinity)
+                            GatewayScannerCircleAction(title: "本地文件", systemImage: "doc")
                         }
-                        .buttonStyle(.borderedProminent)
-                        .tint(.white.opacity(0.22))
-                        .foregroundStyle(.white)
+                        .buttonStyle(.plain)
                         .disabled(isDecodingImage)
+                        .opacity(isDecodingImage ? 0.5 : 1)
                         .accessibilityIdentifier("gateway-scanner-pick-file")
-
-                        PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
-                            Label("相册", systemImage: "photo")
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(.white.opacity(0.22))
-                        .foregroundStyle(.white)
-                        .disabled(isDecodingImage)
-                        .accessibilityIdentifier("gateway-scanner-pick-photo")
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 14)
-                    .background(.black.opacity(0.72))
+                    .padding(.bottom, 28)
                 }
             }
             .navigationTitle("扫描连接二维码")
@@ -989,6 +873,24 @@ private struct GatewayQRScannerSheet: View {
             return
         }
         onScan(decoded)
+    }
+}
+
+private struct GatewayScannerCircleAction: View {
+    let title: LocalizedStringKey
+    let systemImage: String
+
+    var body: some View {
+        VStack(spacing: 6) {
+            Image(systemName: systemImage)
+                .font(.title3.weight(.medium))
+                .foregroundStyle(.white)
+                .frame(width: 48, height: 48)
+                .background(.black.opacity(0.48), in: Circle())
+            Text(title)
+                .font(.caption)
+                .foregroundStyle(.white.opacity(0.9))
+        }
     }
 }
 

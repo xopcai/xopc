@@ -27,6 +27,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -85,10 +86,14 @@ internal fun ChatSelectableText(source: String, pressInWindow: Offset?,
     markdownSelectableText(source).takeIf { it.isNotBlank() }
       ?: AnnotatedString(source)
   }
+  key(document.text) {
   val state = rememberTextFieldState(document.text)
   val formatting = remember(document) {
     OutputTransformation {
-      document.spanStyles.forEach { addStyle(it.item, it.start, it.end) }
+      val maxLen = length
+      document.spanStyles.forEach {
+        if (it.start in 0..maxLen && it.end in it.start..maxLen) addStyle(it.item, it.start, it.end)
+      }
     }
   }
   val focus = remember { FocusRequester() }
@@ -97,16 +102,25 @@ internal fun ChatSelectableText(source: String, pressInWindow: Offset?,
   var initialSelection by remember { mutableStateOf<TextRange?>(null) }
   var initialized by remember { mutableStateOf(false) }
   var receivedFocus by remember { mutableStateOf(false) }
-  val selectedText = { state.text.subSequence(state.selection.min, state.selection.max).toString() }
+  val selectedText = {
+    val len = state.text.length
+    val start = state.selection.min.coerceIn(0, len)
+    val end = state.selection.max.coerceIn(start, len)
+    state.text.subSequence(start, end).toString()
+  }
 
   LaunchedEffect(layout != null, coordinates != null) {
     val textLayout = layout ?: return@LaunchedEffect
     val field = coordinates?.takeIf { it.isAttached } ?: return@LaunchedEffect
-    if (initialized || document.isEmpty()) return@LaunchedEffect
+    val textLen = minOf(document.length, textLayout.layoutInput.text.length, state.text.length)
+    if (initialized || textLen <= 0) return@LaunchedEffect
     val point = pressInWindow?.let(field::windowToLocal) ?: Offset.Zero
-    val offset = textLayout.getOffsetForPosition(point).coerceIn(0, document.lastIndex)
+    val offset = textLayout.getOffsetForPosition(point).coerceIn(0, textLen - 1)
     val word = textLayout.getWordBoundary(offset)
-    val selection = if (word.collapsed) TextRange(0, document.length) else word
+    val selection = if (word.collapsed) TextRange(0, textLen) else TextRange(
+      word.min.coerceIn(0, textLen),
+      word.max.coerceIn(0, textLen),
+    )
     initialized = true
     focus.requestFocus()
     state.edit { this.selection = selection }
@@ -138,7 +152,8 @@ internal fun ChatSelectableText(source: String, pressInWindow: Offset?,
 
   val textLayout = layout
   val field = coordinates
-  if (initialSelection == state.selection && !state.selection.collapsed && textLayout != null && field?.isAttached == true) {
+  if (initialSelection == state.selection && !state.selection.collapsed && textLayout != null &&
+    field?.isAttached == true && state.selection.min in 0 until textLayout.layoutInput.text.length) {
     val selectionBounds = textLayout.getBoundingBox(state.selection.min)
     val origin = field.localToWindow(selectionBounds.topLeft)
     val bounds = Rect(origin, selectionBounds.size)
@@ -161,9 +176,9 @@ internal fun ChatSelectableText(source: String, pressInWindow: Offset?,
             onCopy(selectedText())
             onDone()
           }
-          if (state.selection.length < document.length) {
+          if (state.selection.length < state.text.length) {
             SelectionToolbarButton(android.R.string.selectAll, R.drawable.message_select_text, "select-all") {
-              val all = TextRange(0, document.length)
+              val all = TextRange(0, state.text.length)
               state.edit { selection = all }
               initialSelection = all
             }
@@ -182,6 +197,7 @@ internal fun ChatSelectableText(source: String, pressInWindow: Offset?,
         }
       }
     }
+  }
   }
 }
 
