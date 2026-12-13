@@ -67,6 +67,7 @@ struct AssistantComposer: View {
     let onSend: () -> Void
     let onVoiceStart: () -> Void
     let onVoiceAttachment: (MessageAttachment) -> Void
+    var externalCaretRequest: ComposerCaretRequest?
 
     @FocusState.Binding var isComposerFocused: Bool
     @State private var previewAttachment: MessageAttachment?
@@ -154,6 +155,11 @@ struct AssistantComposer: View {
             }
         }
         .onChange(of: voiceMode) { onInputFocusChanged(isComposerFocused || voiceMode) }
+        .onChange(of: externalCaretRequest, initial: true) {
+            if let externalCaretRequest {
+                caretRequest = externalCaretRequest
+            }
+        }
         .task(id: activePaletteSource) {
             guard let source = activePaletteSource, paletteSource != source else { return }
             await loadPalette(source)
@@ -633,7 +639,7 @@ private struct ComposerPaletteSource: Equatable {
     let language: String
 }
 
-private struct ComposerCaretRequest: Equatable {
+struct ComposerCaretRequest: Equatable, Sendable {
     let id = UUID()
     let offset: Int
 }
@@ -667,12 +673,17 @@ private struct ComposerCaretField: View {
                 }
                 caretOffset = range.upperBound.utf16Offset(in: draft)
             }
-            .onChange(of: request) {
+            .onChange(of: request, initial: true) {
                 guard let request else { return }
-                let clamped = min(max(0, request.offset), draft.utf16.count)
-                let utf16Index = draft.utf16.index(draft.utf16.startIndex, offsetBy: clamped)
-                let index = utf16Index.samePosition(in: draft) ?? draft.endIndex
-                selection = .init(insertionPoint: index)
+                applyCaretRequest(request)
             }
+    }
+
+    private func applyCaretRequest(_ request: ComposerCaretRequest) {
+        let clamped = min(max(0, request.offset), draft.utf16.count)
+        let utf16Index = draft.utf16.index(draft.utf16.startIndex, offsetBy: clamped)
+        let index = utf16Index.samePosition(in: draft) ?? draft.endIndex
+        selection = .init(insertionPoint: index)
+        caretOffset = clamped
     }
 }

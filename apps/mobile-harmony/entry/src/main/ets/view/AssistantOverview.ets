@@ -453,15 +453,15 @@ export struct XopcAssistantOverview {
 
   @Builder tasks() {
     Column({ space: 20 }) {
-      Row() {
-        Blank().layoutWeight(1)
+      Row({ space: 10 }) {
         Button({ type: ButtonType.Normal }) {
-          Row({ space: 5 }) {
+          Row({ space: 6 }) {
+            SymbolGlyph($r('sys.symbol.checkmark_circle')).fontSize(15).fontColor([this.colors.accent]).accessibilityLevel('no')
             Text($r('app.string.assistant_overview_new_task')).fontSize(14).fontWeight(FontWeight.Medium)
-              .fontColor(this.colors.accent)
-          }.padding({ left: 14, right: 14, top: 8, bottom: 8 })
-        }.id('assistant-overview-new-task').constraintSize({ minHeight: 38 }).padding(0)
-          .borderRadius(this.colors.corner(19)).backgroundColor(this.colors.accentSoft)
+              .fontColor(this.colors.foreground).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          }.padding({ left: 14, right: 14, top: 10, bottom: 10 }).justifyContent(FlexAlign.Center)
+        }.id('assistant-overview-new-task').constraintSize({ minHeight: 42 }).padding(0)
+          .borderRadius(this.colors.corner(21)).backgroundColor(this.colors.panel)
           .onClick((): void => { this.draftInChat(assistantNewTaskPrompt(this.language())); }, SEGMENTED_PAGE_TAP_SLOP_VP)
       }.width('100%').alignItems(VerticalAlign.Center)
       if (this.model.workLoading && !this.model.workLoaded) { XopcListSkeleton() }

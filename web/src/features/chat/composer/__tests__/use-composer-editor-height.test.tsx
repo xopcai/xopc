@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { dispatchHostEffect } from '@/features/chat/ui-surface/host-effects';
+import { getWireCaretOffset } from '../composer-editor-wire';
 import { dispatchFillChatComposer } from '../fill-composer-dispatch';
 import { useComposerEditor } from '../use-composer-editor';
 
@@ -124,6 +125,25 @@ describe('composer height scheduling', () => {
     act(() => dispatchFillChatComposer('Legacy replacement'));
     expect(editor.value).toBe('Legacy replacement');
     expect(onReplace).toHaveBeenCalledTimes(2);
+  });
+
+  it('positions the DOM caret at caretOffset on fill-chat-composer events', () => {
+    const prompt = '帮我持续跟进一下「」，有进展或到时间再提醒我';
+    const expectedOffset = '帮我持续跟进一下「'.length;
+
+    act(() => dispatchFillChatComposer(prompt, undefined, undefined, { caretOffset: expectedOffset, replace: true }));
+    expect(editor.value).toBe(prompt);
+    expect(editor.cursor).toBe(expectedOffset);
+    expect(document.activeElement).toBe(editor.editorRef.current);
+    expect(getWireCaretOffset(editor.editorRef.current!)).toBe(expectedOffset);
+
+    const appendedPrompt = '以后重点帮我盯着「」相关的动态';
+    const appendedInnerOffset = '以后重点帮我盯着「'.length;
+    act(() => dispatchFillChatComposer(appendedPrompt, undefined, undefined, { caretOffset: appendedInnerOffset, replace: false }));
+    const expectedAppendedOffset = prompt.length + 2 + appendedInnerOffset;
+    expect(editor.cursor).toBe(expectedAppendedOffset);
+    expect(getWireCaretOffset(editor.editorRef.current!)).toBe(expectedAppendedOffset);
+    flush();
   });
 
 });

@@ -69,4 +69,54 @@ describe('chat entry handoff', () => {
     expect(view.focusMountedComposer).toHaveBeenCalledOnce();
     expect(view.send).not.toHaveBeenCalled();
   });
+
+  it('applies staged caretOffset inside empty quotes when focusing the composer', () => {
+    vi.useFakeTimers();
+    try {
+      const intake = new XopcChatDraftIntake();
+      const applyView = handler('ChatView', '  applyDraftHandoff(', '  private async send(', {
+        gatewaySession: { currentProfile: () => ({ gatewayId: 'gateway', deviceId: 'device' }) },
+      });
+      const focusView = handler('ChatView', '  private focusMountedComposer(', '  private hasConnectionIssue(', {
+        capabilityDisplayOffset: (_presentation: { text: string }, offset: number) => offset,
+      });
+      const prompt = '帮我持续跟进一下「」，有进展或到时间再提醒我';
+      const expectedOffset = '帮我持续跟进一下「'.length;
+      const caretPosition = vi.fn();
+      const requestFocus = vi.fn();
+
+      Object.assign(applyView, {
+        activePage: true, embedded: false, restoringDraft: false, requestedId: 'conversation',
+        chat: { selectedId: 'conversation', connection: 'connected', sending: false, loading: false },
+        draftScope: JSON.stringify(['gateway', 'device', 'conversation']), draftIntake: intake,
+        pendingCaretOffset: -1, saveDraft: vi.fn(), focusMountedComposer: vi.fn(),
+      });
+
+      intake.stage('conversation', prompt, [], expectedOffset);
+      applyView.applyDraftHandoff();
+      expect(applyView.draft).toBe(prompt);
+      expect(applyView.cursor).toBe(expectedOffset);
+      expect(applyView.pendingCaretOffset).toBe(expectedOffset);
+
+      Object.assign(focusView, {
+        focusComposerOnMount: true, composerFocusTimer: -1, composerFocusAttempts: 0,
+        visible: true, disposed: false, showVoice: false, sheetOpen: false, panelOpen: false,
+        composerFocused: true,
+        draft: prompt,
+        draftPresentation: { text: prompt },
+        pendingCaretOffset: applyView.pendingCaretOffset,
+        editor: { caretPosition },
+        getUIContext: () => ({ getFocusController: () => ({ requestFocus }) }),
+      });
+
+      focusView.focusMountedComposer();
+      vi.advanceTimersByTime(50);
+
+      expect(requestFocus).toHaveBeenCalledWith('chat-composer');
+      expect(caretPosition).toHaveBeenCalledWith(expectedOffset);
+      expect(focusView.pendingCaretOffset).toBe(-1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
