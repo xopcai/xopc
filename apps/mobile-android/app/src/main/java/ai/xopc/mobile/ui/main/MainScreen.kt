@@ -83,6 +83,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.ScrollState
@@ -515,7 +516,7 @@ internal fun MainScreen(
   onChatNavigationHandled: (String) -> Unit = {},
   onDraftChange: (String) -> Unit = {},
   onObserveSuggestion: (String?) -> Unit = {},
-  onAcceptSuggestion: (String) -> String? = { null },
+  onSendSuggestion: (String) -> Boolean = { false },
   onLoadComposerPalette: suspend (String) -> List<ComposerPaletteItem> = { emptyList() },
   onAddDraftAttachments: (String, String, List<Uri>) -> Unit = { _, _, _ -> },
   onAddCapturedDraftAttachment: (String, String, Uri) -> Unit = { _, _, _ -> },
@@ -903,7 +904,7 @@ internal fun MainScreen(
     onScheduleDelete = onScheduleDelete, onUndoDelete = onUndoDelete,
     onDismissComposerErrors = onDismissComposerErrors,
     onDraftChange = onDraftChange, onObserveSuggestion = onObserveSuggestion,
-    onAcceptSuggestion = onAcceptSuggestion, onLoadComposerPalette = onLoadComposerPalette, onRemoveDraftRef = onRemoveDraftRef,
+    onSendSuggestion = onSendSuggestion, onLoadComposerPalette = onLoadComposerPalette, onRemoveDraftRef = onRemoveDraftRef,
     onPickDraftAttachment = { kind, conversationId, availableSlots ->
       val gatewayId = connection.profile?.gatewayId
       if (gatewayId != null && connection.selectedConversationId == conversationId && availableSlots > 0) {
@@ -1137,7 +1138,7 @@ internal fun MainContent(
   onDismissComposerErrors: (String?, String?) -> Unit = { _, _ -> },
   onDraftChange: (String) -> Unit = {},
   onObserveSuggestion: (String?) -> Unit = {},
-  onAcceptSuggestion: (String) -> String? = { null },
+  onSendSuggestion: (String) -> Boolean = { false },
   onLoadComposerPalette: suspend (String) -> List<ComposerPaletteItem> = { emptyList() },
   onPickDraftAttachment: (String, String, Int) -> Unit = { _, _, _ -> },
   onRemoveDraftAttachment: (String) -> Unit = {},
@@ -2441,7 +2442,7 @@ internal fun MainContent(
                     }, onVoiceRetry = { deliverInputVoice(inputVoiceRetryDestination) },
                     onDismissVoiceError = inputVoiceNotice::clear,
                     onDismissError = { onDismissComposerErrors(gatewayId, conversationId) },
-                    onObserveSuggestion = onObserveSuggestion, onAcceptSuggestion = onAcceptSuggestion,
+                    onObserveSuggestion = onObserveSuggestion,
                     onLoadComposerPalette = onLoadComposerPalette, rootChat = rootChatComposer,
                     onFocusChange = { assistantComposerFocused = it })
                   val panelMotionAllowed = rememberMotionAllowed()
@@ -2648,6 +2649,10 @@ internal fun MainContent(
                   assistantComposerValue = value
                   onDraftChange(value.text)
                 },
+                canShowNextTurnSuggestion = assistantComposerValue.text.isEmpty() &&
+                  assistantComposerValue.composition == null &&
+                  !inputVoiceMode && !assistantActionsOpen,
+                onSendSuggestion = onSendSuggestion,
                 onFocusDraft = { assistantFocusRevision++ },
                 composerHasText = assistantComposerValue.text.isNotBlank(),
                 composerFocused = assistantComposerFocused,
@@ -4188,7 +4193,7 @@ private fun AssistantComposer(connection: ConnectionUiState, composerValue: Text
   onVoiceMove: (Float, Float) -> Unit, onVoiceFinish: (String) -> Unit,
   onVoiceCancel: () -> Unit, onVoiceRetry: () -> Unit,
   onDismissVoiceError: () -> Unit, onDismissError: () -> Unit,
-  onObserveSuggestion: (String?) -> Unit, onAcceptSuggestion: (String) -> String?,
+  onObserveSuggestion: (String?) -> Unit,
   onLoadComposerPalette: suspend (String) -> List<ComposerPaletteItem>, rootChat: Boolean,
   onFocusChange: (Boolean) -> Unit = {}) {
   val focusManager = LocalFocusManager.current
@@ -4220,32 +4225,12 @@ private fun AssistantComposer(connection: ConnectionUiState, composerValue: Text
     if (canSuggest) onObserveSuggestion(locale)
     onDispose { if (canSuggest) onObserveSuggestion(null) }
   }
-  val suggestion = connection.nextTurnSuggestion?.takeIf {
-    canSuggest && !composerFocused && it.conversationId == connection.selectedConversationId &&
-      it.transcriptId == connection.historyTranscriptId && it.locale == locale
-  }
   val toggleActions: () -> Unit = {
     if (!actionsOpen) {
       focusManager.clearFocus(force = true)
       keyboardController?.hide()
     }
     onActionsOpenChange(!actionsOpen)
-  }
-  val suggestionContent: @Composable (Modifier) -> Unit = { modifier ->
-    if (suggestion != null) {
-      val label = stringResource(R.string.assistant_fill_suggestion, suggestion.prompt)
-      Row(modifier
-        .clickable(role = Role.Button) {
-          onAcceptSuggestion(suggestion.id)?.let { onComposerValueChange(TextFieldValue(it, TextRange(it.length))) }
-        }
-        .semantics { contentDescription = label }
-        .testTag("assistant-next-turn-suggestion"), verticalAlignment = Alignment.CenterVertically) {
-        Text(suggestion.prompt, Modifier.weight(1f, fill = false).clearAndSetSemantics {},
-          style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
-          maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(" ↳", Modifier.clearAndSetSemantics {}, color = MaterialTheme.colorScheme.onSurfaceVariant)
-      }
-    }
   }
   Column(modifier = Modifier.fillMaxWidth()) {
     val feedback = when {
@@ -4326,7 +4311,7 @@ private fun AssistantComposer(connection: ConnectionUiState, composerValue: Text
             !connection.isConversationDeleting(connection.selectedConversationId),
           decorationBox = { innerTextField ->
             Box {
-              if (composerValue.text.isEmpty() && suggestion == null) Text(
+              if (composerValue.text.isEmpty()) Text(
                 when {
                   assistant != null -> stringResource(R.string.chat_ask_assistant, assistant.displayName)
                   else -> stringResource(R.string.assistant_input_hint)
@@ -4334,7 +4319,6 @@ private fun AssistantComposer(connection: ConnectionUiState, composerValue: Text
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
               innerTextField()
-              suggestionContent(Modifier.align(Alignment.CenterStart).padding(end = 12.dp))
             }
           })
         if (!expandedComposer) {
@@ -4613,6 +4597,8 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
   reader: ReadAloudController,
   onOpenMessageTarget: (ConversationTarget) -> Unit,
   onComposerValueChange: (TextFieldValue) -> Unit,
+  canShowNextTurnSuggestion: Boolean = false,
+  onSendSuggestion: (String) -> Boolean = { false },
   onFocusDraft: () -> Unit,
   composerHasText: Boolean = false,
   composerFocused: Boolean = false,
@@ -4897,10 +4883,20 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
   val hasUnanchoredMedia = generatedCards.containsKey("")
   val hasHandoffIncoming = !isAssistantChat && connection.handoffFrom != null
   val hasHandoffOutgoing = !isAssistantChat && connection.handoffs.isNotEmpty()
+  val suggestionLocale = if (modelLanguage == "zh") "zh" else "en"
+  val activeNextTurnSuggestion = connection.nextTurnSuggestion?.takeIf {
+    canShowNextTurnSuggestion && connection.canSuggestNextTurn() &&
+      displayMessages.lastOrNull()?.role == "assistant" &&
+      it.conversationId == connection.selectedConversationId &&
+      it.transcriptId == connection.historyTranscriptId &&
+      it.locale == suggestionLocale &&
+      it.expiresAt > System.currentTimeMillis()
+  }
   val leadingRows = (if (hasHandoffIncoming) 1 else 0) + (if (connection.historyBefore != null) 1 else 0)
   val latestRowIndex = leadingRows + displayMessages.size + (if (hasUnanchoredMedia) 1 else 0) +
     (if (showStagedProgress || showAssistantWaiting) 1 else 0) + answeredSecrets.size +
-    (if (hasHandoffOutgoing) 1 else 0) + (if (showUnanchoredBrowserActivity) 1 else 0)
+    (if (hasHandoffOutgoing) 1 else 0) + (if (showUnanchoredBrowserActivity) 1 else 0) +
+    (if (activeNextTurnSuggestion != null) 1 else 0)
   var lastTranscript by readingPosition.transcriptId
   LaunchedEffect(connection.historyTranscriptId) {
     val transcript = connection.historyTranscriptId ?: return@LaunchedEffect
@@ -5613,6 +5609,54 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
                   modifier = Modifier.testTag("assistant-handoff-open-target"),
                 ) {
                   Text(if (isZh) "打开会话" else "Open session", style = MaterialTheme.typography.labelMedium)
+                }
+              }
+            }
+          }
+        }
+        activeNextTurnSuggestion?.let { suggestion ->
+          item(key = "assistant-next-turn-suggestion") {
+            val sendLabel = stringResource(R.string.assistant_send_suggestion, suggestion.prompt)
+            val sendEnabled = !connection.sending && !connection.attachmentLoading &&
+              !connection.taskScopeLoading && connection.draftModelReady &&
+              connection.realtimeStatus == "connected" &&
+              !connection.isConversationDeleting(connection.selectedConversationId)
+            Row(modifier = Modifier.fillMaxWidth()) {
+              Surface(
+                onClick = {
+                  focusManager.clearFocus(force = true)
+                  keyboardController?.hide()
+                  onSendSuggestion(suggestion.id)
+                },
+                enabled = sendEnabled,
+                shape = themedCorners(16),
+                color = LocalChatColors.current.card,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                modifier = Modifier
+                  .widthIn(max = 320.dp)
+                  .heightIn(min = 44.dp)
+                  .semantics { contentDescription = sendLabel }
+                  .testTag("assistant-next-turn-suggestion"),
+              ) {
+                Row(
+                  modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                  Text(
+                    suggestion.prompt,
+                    modifier = Modifier.weight(1f, fill = false).clearAndSetSemantics {},
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                  Text(
+                    "↗",
+                    modifier = Modifier.clearAndSetSemantics {},
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                  )
                 }
               }
             }

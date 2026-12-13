@@ -1316,6 +1316,7 @@
 "工作台" = "Workbench";
 
 "填入建议：%@" = "Fill suggestion: %@";
+"发送建议：%@" = "Send suggestion: %@";
 
 "device_connection_services" = "Services";
 "device_connection_devices" = "Devices";
