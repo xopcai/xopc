@@ -1,7 +1,7 @@
 import Foundation
 
 enum MobileSettingsSection: String, Hashable {
-    case language, appearance, notifications, about
+    case language, appearance, notifications, storage, about
 }
 
 enum ChatMessageLink: Equatable, Identifiable {

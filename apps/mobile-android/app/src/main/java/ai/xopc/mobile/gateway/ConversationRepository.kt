@@ -290,6 +290,16 @@ internal class ChatModelSelectionCache(
     runCatching { removeRaw(storageKey(gw)) }
   }
 
+  @Synchronized
+  fun clearAll() {
+    buckets.clear()
+    loadedGateways.clear()
+  }
+
+  @Synchronized
+  fun hasMemoryEntries(): Boolean =
+    buckets.values.any { it.agents.isNotEmpty() || it.conversations.isNotEmpty() }
+
   private fun storageKey(gatewayId: String): String = "model-cache.$gatewayId"
 
   private fun isFresh(savedAt: Long): Boolean {
@@ -404,7 +414,7 @@ internal class ChatModelSelectionCache(
           .put("savedAt", entry.savedAt))
       }
       val encoded = JSONObject().put("agents", agentsJson).put("conversations", convJson).toString()
-      if (encoded.toByteArray(Charsets.UTF_8).size <= 256 * 1024) {
+      if (encoded.toByteArray(Charsets.UTF_8).size <= 120 * 1024) {
         writeRaw(storageKey(gatewayId), encoded)
       }
     }
@@ -496,6 +506,35 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
     store.remove("recent-sessions.$gatewayId")
     attachmentStore?.removeGateway(gatewayId)
     historyCache?.removeGateway(gatewayId)
+  }
+
+  @Synchronized
+  fun historyCacheDiskUsageBytes(): Long = historyCache?.diskUsageBytes() ?: 0L
+
+  @Synchronized
+  fun clearHistoryCache() {
+    historyCache?.clearAll()
+  }
+
+  /**
+   * Clears ONLY regenerable cache keys (`model-cache.*`, `recent-sessions.*`) and in-memory model buckets.
+   * Never clears auth credentials, gateway profiles, pairing state, new-session preferences, or unsent drafts.
+   */
+  @Synchronized
+  fun clearMetadataCaches() {
+    modelCache.clearAll()
+    val store = pendingStore ?: return
+    store.removeMatchingPrefix("model-cache.")
+    store.removeMatchingPrefix("recent-sessions.")
+  }
+
+  @Synchronized
+  fun hasMetadataCacheEntries(): Boolean {
+    if (modelCache.hasMemoryEntries()) return true
+    val store = pendingStore ?: return false
+    return runCatching {
+      store.hasMatchingPrefix("model-cache.") || store.hasMatchingPrefix("recent-sessions.")
+    }.getOrDefault(false)
   }
 
   @Synchronized
@@ -976,13 +1015,28 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
 
     val cachedHeadRaw = if (gatewayId != null) historyCache?.readHead(gatewayId, conversationId) else null
     val cachedToken = cachedHeadRaw?.let { extractWireSyncToken(it) }
-    val path = "/api/sessions/$conversationId/history?view=compact&limit=20" +
-      (cachedToken?.let { "&syncToken=${encode(it)}" } ?: "")
+    val basePath = "/api/sessions/$conversationId/history?view=compact&limit=20"
+    val path = basePath + (cachedToken?.let { "&syncToken=${encode(it)}" } ?: "")
     val raw = gateway.request(path)
-    val effectiveRaw = if (cachedHeadRaw != null) mergeIncrementalHistoryWire(cachedHeadRaw, raw) else raw
-    val parsed = parseHistory(conversationId, effectiveRaw)
+    val mergedRaw = if (cachedHeadRaw != null) mergeIncrementalHistoryWireOrNull(cachedHeadRaw, raw) else raw
+    val (finalRaw, parsed) = if (mergedRaw != null) {
+      val attempt = runCatching { parseHistory(conversationId, mergedRaw) }
+      if (attempt.isSuccess) {
+        mergedRaw to attempt.getOrThrow()
+      } else if (cachedToken != null) {
+        if (gatewayId != null) historyCache?.removeConversation(gatewayId, conversationId)
+        val freshRaw = gateway.request(basePath)
+        freshRaw to parseHistory(conversationId, freshRaw)
+      } else {
+        throw attempt.exceptionOrNull()!!
+      }
+    } else {
+      if (gatewayId != null) historyCache?.removeConversation(gatewayId, conversationId)
+      val freshRaw = gateway.request(basePath)
+      freshRaw to parseHistory(conversationId, freshRaw)
+    }
     if (gatewayId != null && parsed.transcriptId != null) {
-      historyCache?.writeHead(gatewayId, conversationId, effectiveRaw)
+      historyCache?.writeHead(gatewayId, conversationId, finalRaw)
     }
     return parsed
   }
@@ -1536,7 +1590,7 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
   }
 
   fun nextTurnSuggestion(conversationId: String, locale: String): Pair<String, NextTurnSuggestion?> {
-    val response = JSONObject(gateway.request("/api/sessions/${encode(conversationId)}/next-turn-suggestion?locale=$locale"))
+    val response = JSONObject(gateway.request("/api/sessions/${encode(conversationId)}/next-turn-suggestion?locale=${encode(locale)}"))
     val status = response.getString("status")
     val item = response.optJSONObject("suggestion")
     return status to item?.let {
@@ -1742,8 +1796,12 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
         ConversationAgent(id, item.optString("name").ifBlank { id }, item.optString("description"), item.optString("avatar"),
           overrideObj?.optString("purpose"), externalKind)
       }
-      val defaultId = payload.getString("defaultId")
-      require(agents.any { it.id == defaultId }) { "INVALID_AGENTS" }
+      val rawDefaultId = payload.optString("defaultId").trim()
+      val defaultId = when {
+        rawDefaultId.isNotEmpty() && agents.any { it.id == rawDefaultId } -> rawDefaultId
+        agents.isNotEmpty() -> agents.first().id
+        else -> throw IllegalArgumentException("INVALID_AGENTS")
+      }
       return AgentCatalog(agents, defaultId)
     }
 
@@ -1917,8 +1975,9 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
         taskGroups[id] = ConversationTaskGroup(total, activeCount, children)
       }
       val mobileView = root.optString("view") == "mobile"
-      val nextCursor = (root.opt("nextCursor") as? String)?.takeIf(String::isNotBlank)
+      val rawNextCursor = (root.opt("nextCursor") as? String)?.takeIf(String::isNotBlank)
       val hasMore = root.getBoolean("hasMore") && parsed.isNotEmpty()
+      val nextCursor = if (hasMore) rawNextCursor else null
       require(!mobileView || hasMore == (nextCursor != null)) { "INVALID_SESSION_LIST" }
       return ConversationPage(parsed, parsed.size, hasMore, taskGroups, mobileView, nextCursor)
     }
@@ -1998,10 +2057,11 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
           it.optString("branch").takeIf(String::isNotBlank))
       }
       val sourceRows = summary.getJSONArray("sources")
-      require(sourceRows.length() <= 20) { "INVALID_CONTEXT" }
-      val sources = (0 until sourceRows.length()).map { index ->
-        val item = sourceRows.getJSONObject(index)
-        ContextSource(item.getString("id"), item.optString("title"), item.optBoolean("unavailable"))
+      val cappedSources = minOf(sourceRows.length(), 200)
+      val sources = (0 until cappedSources).mapNotNull { index ->
+        val item = sourceRows.optJSONObject(index) ?: return@mapNotNull null
+        val sourceId = item.optString("id").takeIf(String::isNotBlank) ?: return@mapNotNull null
+        ContextSource(sourceId, item.optString("title"), item.optBoolean("unavailable"))
       }
       val sections = summary.getJSONArray("unavailableSections")
       val unavailable = (0 until sections.length()).map { sections.getString(it) }
@@ -2060,12 +2120,15 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
         recentFailure?.take(240), digest.optString("recommendedAction").takeIf(String::isNotBlank)?.take(240))
     }
 
+    private const val MAX_HISTORY_MESSAGES = 2_000
+    private const val MAX_CACHED_HEAD_MESSAGES = 500
+
     fun parseHistory(conversationId: String, raw: String): ConversationHistory {
       val root = JSONObject(raw)
       val session = root.getJSONObject("session")
       require(session.getString("key") == conversationId) { "INVALID_SESSION_HISTORY" }
       val messages = session.getJSONArray("messages")
-      require(messages.length() <= 100) { "INVALID_SESSION_HISTORY" }
+      require(messages.length() <= MAX_HISTORY_MESSAGES) { "INVALID_SESSION_HISTORY" }
       val pagination = root.optJSONObject("pagination")
       val hasMore = pagination?.optBoolean("hasMore") == true
       val cursor = pagination?.optString("nextBeforeCursor")?.takeIf(String::isNotBlank)
@@ -2122,24 +2185,27 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
       root.optJSONObject("pagination")?.optString("syncToken")?.takeIf(String::isNotBlank)
     }.getOrNull()
 
-    internal fun mergeIncrementalHistoryWire(cachedRaw: String, incomingRaw: String): String = runCatching {
+    internal fun mergeIncrementalHistoryWire(cachedRaw: String, incomingRaw: String): String =
+      mergeIncrementalHistoryWireOrNull(cachedRaw, incomingRaw) ?: incomingRaw
+
+    internal fun mergeIncrementalHistoryWireOrNull(cachedRaw: String, incomingRaw: String): String? = runCatching {
       val incoming = JSONObject(incomingRaw)
       val incomingPagination = incoming.optJSONObject("pagination") ?: return incomingRaw
       val syncMode = incomingPagination.optString("syncMode")
       if (syncMode != "unchanged" && syncMode != "delta") return incomingRaw
-      val incomingSession = incoming.optJSONObject("session") ?: return incomingRaw
+      val incomingSession = incoming.optJSONObject("session") ?: return null
       val cached = JSONObject(cachedRaw)
-      val cachedSession = cached.optJSONObject("session") ?: return incomingRaw
+      val cachedSession = cached.optJSONObject("session") ?: return null
       val cachedPagination = cached.optJSONObject("pagination")
       val cachedTranscript = cachedSession.optString("transcriptId")
       val incomingTranscript = incomingSession.optString("transcriptId")
-      if (cachedTranscript.isBlank() || cachedTranscript != incomingTranscript) return incomingRaw
+      if (cachedTranscript.isBlank() || cachedTranscript != incomingTranscript) return null
 
-      val cachedMessages = cachedSession.optJSONArray("messages") ?: JSONArray()
+      val cachedMessages = cachedSession.optJSONArray("messages") ?: return null
       val mergedMessages = JSONArray()
       val indexById = HashMap<String, Int>(cachedMessages.length())
       for (i in 0 until cachedMessages.length()) {
-        val item = cachedMessages.getJSONObject(i)
+        val item = cachedMessages.optJSONObject(i) ?: continue
         val id = item.optString("id").ifBlank { item.optString("messageId") }
         if (id.isNotBlank()) indexById[id] = mergedMessages.length()
         mergedMessages.put(item)
@@ -2147,7 +2213,7 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
       if (syncMode == "delta") {
         val deltaMessages = incomingSession.optJSONArray("messages") ?: JSONArray()
         for (i in 0 until deltaMessages.length()) {
-          val item = deltaMessages.getJSONObject(i)
+          val item = deltaMessages.optJSONObject(i) ?: continue
           val id = item.optString("id").ifBlank { item.optString("messageId") }
           val existingIndex = if (id.isNotBlank()) indexById[id] else null
           if (existingIndex != null) {
@@ -2158,6 +2224,7 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
           }
         }
       }
+      if (mergedMessages.length() > MAX_CACHED_HEAD_MESSAGES) return null
 
       val mergedSession = JSONObject(incomingSession.toString())
       mergedSession.put("messages", mergedMessages)
@@ -2173,11 +2240,13 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
         .put("session", mergedSession)
         .put("pagination", mergedPagination)
         .toString()
-    }.getOrDefault(incomingRaw)
+    }.getOrNull()
 
     private fun parseMessages(messages: JSONArray): List<ConversationMessage> {
+      val startsNewBubbleFlags = mutableListOf<Boolean>()
       val parsed = (0 until messages.length()).mapNotNull { index ->
-        val item = messages.getJSONObject(index)
+        runCatching {
+        val item = messages.optJSONObject(index) ?: return@mapNotNull null
         if (item.optBoolean("display", true) == false || item.optJSONObject("metadata")?.optBoolean("hiddenFromClient") == true) return@mapNotNull null
         val role = when (val wireRole = item.optString("role")) {
           "user-with-attachments" -> "user"
@@ -2201,7 +2270,7 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
             textContent.optJSONObject(part)?.takeIf { block ->
               val presentation = block.optString("presentation")
               block.optString("type") == "text" && (presentation == "answer" || presentation == "final" ||
-                (block.isNull("presentation") && !hasToolCall))
+                ((block.isNull("presentation") || presentation.isEmpty()) && !hasToolCall))
             }?.optString("text")
           }.joinToString("\n")
           role == "assistant" && hasToolCall -> ""
@@ -2236,7 +2305,8 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
           }?.let { block -> ConversationNarration(block.optString("segmentId").ifBlank { messageId },
             block.optString("text").replace(Regex("\\s+"), " ").trim().take(160)) }?.takeIf { it.text.isNotBlank() }
         }
-        if (text.isBlank() && !hasNonTextContent) null else
+        if (text.isBlank() && !hasNonTextContent) null else {
+          startsNewBubbleFlags += item.optBoolean("startsNewBubble", false)
           ConversationMessage(messageId, role, text,
             item.optString("turnId").takeIf(String::isNotBlank), hasNonTextContent, media, references, targets, outcome,
             renderId = metadata?.optString("clientMessageId")?.takeIf { role == "user" && it.isNotBlank() } ?: messageId,
@@ -2251,11 +2321,14 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
             timestampMs = parseMessageTimestamp(item.opt("timestamp")),
             executionStepCount = if (role == "assistant") toolCallCount else 0,
             scheduleProposals = scheduleProposals)
+        }
+        }.getOrNull()
       }
       val grouped = mutableListOf<ConversationMessage>()
-      parsed.forEach { message ->
+      parsed.forEachIndexed { idx, message ->
         val previous = grouped.lastOrNull()
-        if (message.role != "assistant" || previous?.role != "assistant" ||
+        val startsNew = startsNewBubbleFlags.getOrElse(idx) { false }
+        if (startsNew || message.role != "assistant" || previous?.role != "assistant" ||
           (message.turnId != null && previous.turnId != null && message.turnId != previous.turnId)) {
           grouped += message
         } else {
@@ -2326,16 +2399,18 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
       if (rows == null) return emptyList()
       return (0 until minOf(rows.length(), 20)).mapNotNull { index ->
         val row = rows.optJSONObject(index) ?: return@mapNotNull null
-        val name = row.optString("name").take(240)
+        val name = row.optString("name").ifBlank { row.optString("fileName") }.take(240)
         val uri = row.optString("uri").take(16_384)
-        if (name.isBlank() || uri.isBlank()) return@mapNotNull null
+        val workspaceRelativePath = row.optString("workspaceRelativePath").takeIf(String::isNotBlank)?.take(2_048)
+        val fileId = row.optString("fileId").takeIf(String::isNotBlank)?.take(512)
+        if (name.isBlank() || (uri.isBlank() && fileId == null && workspaceRelativePath == null)) return@mapNotNull null
         ConversationMedia(row.optString("id").ifBlank { "media-$index" }.take(256), name,
           row.optString("type", "file").take(40), row.optString("mimeType").take(160),
           row.optLong("size").coerceAtLeast(0), uri,
-          row.optString("workspaceRelativePath").takeIf(String::isNotBlank)?.take(2_048),
+          workspaceRelativePath,
           row.optDouble("duration", row.optDouble("durationSeconds", Double.NaN))
             .takeIf { it.isFinite() && it > 0 },
-          row.optString("fileId").takeIf(String::isNotBlank)?.take(512))
+          fileId)
       }
     }
 
@@ -2422,6 +2497,6 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
       return ConversationOutcome(status, row.optString("summary").takeIf(String::isNotBlank)?.take(1_000), artifacts)
     }
 
-    private fun encode(value: String) = URLEncoder.encode(value, "UTF-8").replace("+", "%20")
+    private fun encode(value: String) = URLEncoder.encode(value, "UTF-8").replace("+", "%20").replace("*", "%2A")
   }
 }

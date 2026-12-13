@@ -109,7 +109,7 @@ export function registerSessionSidebarRoutes(authenticated: Hono, deps: Authenti
           offset: 0,
           sidebarContainerId: layout.itemIds.length ? layout.containerId : undefined,
           updatedAfter,
-          includePinned: true,
+          excludePinned: true,
           includeConversationId,
           rootConversationsOnly: true,
           excludeAutomationRuns: true,

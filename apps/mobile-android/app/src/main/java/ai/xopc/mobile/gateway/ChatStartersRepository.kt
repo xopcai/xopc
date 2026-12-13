@@ -481,6 +481,8 @@ interface ChatStartersCacheStore {
   fun readDismissedReadinessIds(gatewayId: String): Set<String>
   fun addDismissedReadinessId(gatewayId: String, id: String)
   fun clearGateway(gatewayId: String)
+  fun clearAllSnapshots() {}
+  fun hasSnapshotEntries(): Boolean = false
 }
 
 internal class SharedPreferencesChatStartersCacheStore(context: Context) : ChatStartersCacheStore {
@@ -535,13 +537,26 @@ internal class SharedPreferencesChatStartersCacheStore(context: Context) : ChatS
     editor.apply()
   }
 
+  override fun clearAllSnapshots() {
+    snapshotMemory.clear()
+    val keysToRemove = prefs.all.keys.filter { it.startsWith(SNAPSHOT_PREFIX) }
+    if (keysToRemove.isEmpty()) return
+    val editor = prefs.edit()
+    keysToRemove.forEach { editor.remove(it) }
+    editor.commit()
+  }
+
+  override fun hasSnapshotEntries(): Boolean =
+    snapshotMemory.isNotEmpty() || prefs.all.keys.any { it.startsWith(SNAPSHOT_PREFIX) }
+
   private fun snapshotKey(gatewayId: String, projectId: String?): String =
-    "snap:$gatewayId:${projectId?.trim().orEmpty().ifEmpty { "__global__" }}"
+    "$SNAPSHOT_PREFIX$gatewayId:${projectId?.trim().orEmpty().ifEmpty { "__global__" }}"
 
   private fun dismissedKey(gatewayId: String): String = "dismissed_readiness:$gatewayId"
 
   companion object {
-    private const val PREFS_NAME = "xopc_chat_starters_v1"
+    internal const val PREFS_NAME = "xopc_chat_starters_v1"
+    internal const val SNAPSHOT_PREFIX = "snap:"
   }
 }
 
@@ -653,6 +668,12 @@ class ChatStartersRepository internal constructor(
   fun clearGateway(gatewayId: String) {
     cache.clearGateway(gatewayId)
   }
+
+  fun clearAllSnapshots() {
+    cache.clearAllSnapshots()
+  }
+
+  fun hasCachedSnapshots(): Boolean = cache.hasSnapshotEntries()
 }
 
 private fun JSONObject.optCleanString(key: String): String? =

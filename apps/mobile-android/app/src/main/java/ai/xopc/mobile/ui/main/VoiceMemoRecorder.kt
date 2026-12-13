@@ -1,5 +1,6 @@
 package ai.xopc.mobile.ui.main
 
+import ai.xopc.mobile.gateway.MobileCacheManager
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
@@ -41,6 +42,7 @@ internal class VoiceMemoRecorder(private val context: Context) {
       require(ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
         PackageManager.PERMISSION_GRANTED) { "MICROPHONE_PERMISSION_REQUIRED" }
       val output = File(context.cacheDir, "voice-${UUID.randomUUID()}.m4a")
+      MobileCacheManager.registerActiveTempFile(output)
       @Suppress("DEPRECATION")
       val capture = if (android.os.Build.VERSION.SDK_INT >= 31) MediaRecorder(context)
         else MediaRecorder()
@@ -144,6 +146,10 @@ internal class VoiceMemoRecorder(private val context: Context) {
   private fun cancelResources() {
     stopPlayback()
     runCatching { recorder?.stop() }; recorder?.release(); recorder = null
-    file?.delete(); file = null
+    val saved = file; file = null
+    if (saved != null) {
+      MobileCacheManager.unregisterActiveTempFile(saved)
+      saved.delete()
+    }
   }
 }

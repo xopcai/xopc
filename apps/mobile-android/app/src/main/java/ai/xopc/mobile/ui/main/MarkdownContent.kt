@@ -131,8 +131,21 @@ internal fun sliceSourceSpans(raw: String, node: Node): String {
 
 internal fun projectMarkdown(source: String, previous: List<MarkdownRenderBlock> = emptyList()): List<MarkdownRenderBlock> {
   val retained = previous.associateBy { it.id }
-  return markdownParser.parse(source).children().mapIndexed { index, node ->
-    val id = node.sourceSpans.firstOrNull()?.inputIndex?.let { "source:$it" } ?: "unpositioned:$index"
+  val root = runCatching { markdownParser.parse(source) }.getOrElse {
+    Paragraph().apply { appendChild(MarkdownTextNode(source)) }
+  }
+  val usedIds = HashSet<String>()
+  return root.children().mapIndexed { index, node ->
+    val baseId = node.sourceSpans.firstOrNull()?.inputIndex?.let { "source:$it" } ?: "unpositioned:$index"
+    val id = if (usedIds.add(baseId)) baseId else {
+      var suffix = 1
+      var candidate = "$baseId#$suffix"
+      while (!usedIds.add(candidate)) {
+        suffix++
+        candidate = "$baseId#$suffix"
+      }
+      candidate
+    }
     val fingerprint = buildString { appendMarkdownFingerprint(node) }
     retained[id]?.takeIf { it.fingerprint == fingerprint } ?: MarkdownRenderBlock(id, node, fingerprint)
   }
@@ -318,7 +331,10 @@ private fun MarkdownDocument(
   var asyncParsed by remember { mutableStateOf<ParsedMarkdown?>(null) }
   val latestMarkdown by rememberUpdatedState(markdown)
   LaunchedEffect(markdown.length > MARKDOWN_SYNC_PARSE_LIMIT) {
-    if (latestMarkdown.length <= MARKDOWN_SYNC_PARSE_LIMIT) return@LaunchedEffect
+    if (latestMarkdown.length <= MARKDOWN_SYNC_PARSE_LIMIT) {
+      asyncParsed = null
+      return@LaunchedEffect
+    }
     // Single-flight conflated loop prevents cancellation starvation on large streaming docs.
     snapshotFlow { latestMarkdown }.conflate().collect { source ->
       if (source.length > MARKDOWN_SYNC_PARSE_LIMIT) {
@@ -326,6 +342,8 @@ private fun MarkdownDocument(
         val projected = withContext(Dispatchers.Default) { projectMarkdown(source, previous) }
         retainedRef.blocks = projected
         asyncParsed = ParsedMarkdown(source, projected)
+      } else {
+        asyncParsed = null
       }
     }
   }
@@ -678,18 +696,13 @@ private fun MarkdownInlineText(
     if (!hasMath) NativeMathMode.NONE
     else classifyNativeInlineMath(node, readingText)
   }
-  if (hasMath && nativeMathMode == NativeMathMode.WEBVIEW) {
-    MathMarkdownView(prefix + readingText, LocalStreamingMarkdown.current, modifier, fontSize = style.fontSize.value,
-      enabled = LocalMathEnabled.current, onOpenLink = onOpenLink)
-    return
-  }
   val content = remember(node, linkColor, semanticColors, onOpenLink, prefix, taskMarker, nativeMathMode, readingText) {
     buildAnnotatedString {
       append(prefix)
       if (nativeMathMode == NativeMathMode.RAW_TEXT) {
         appendTextWithSimpleMath(readingText, semanticColors)
       } else {
-        val renderSimpleMath = nativeMathMode == NativeMathMode.INLINE_NODES
+        val renderSimpleMath = nativeMathMode == NativeMathMode.INLINE_NODES || nativeMathMode == NativeMathMode.WEBVIEW
         node.children().forEachIndexed { index, child ->
           if (index == 0 && taskMarker != null && child is MarkdownTextNode) {
             val cleaned = child.literal.removePrefix(taskMarker)
@@ -710,6 +723,23 @@ private fun MarkdownInlineText(
     }
     style.copy(textIndent = TextIndent(firstLine = 0.sp, restLine = markerWidth))
   } else style
+  if (hasMath && nativeMathMode == NativeMathMode.WEBVIEW) {
+    MathMarkdownView(
+      source = prefix + readingText,
+      streaming = LocalStreamingMarkdown.current,
+      modifier = modifier,
+      fontSize = style.fontSize.value,
+      enabled = LocalMathEnabled.current,
+      onOpenLink = onOpenLink,
+      fallbackContent = {
+        MarkdownSelection {
+          StreamingMarkdownText(content, LocalStreamingMarkdown.current, Modifier.fillMaxWidth(), readingStyle,
+            if (bold) FontWeight.SemiBold else null)
+        }
+      },
+    )
+    return
+  }
   MarkdownSelection {
     StreamingMarkdownText(content, LocalStreamingMarkdown.current, modifier, readingStyle,
       if (bold) FontWeight.SemiBold else null)
@@ -855,7 +885,9 @@ private fun MarkdownTable(
   val visibleRows = remember(rows, expanded, linkColor, semanticColors, onOpenLink) {
     (if (expanded) rows else rows.take(40)).map { row ->
       row.children().filterIsInstance<TableCell>().map { cell ->
-        val content = buildAnnotatedString { cell.children().forEach { appendInline(it, linkColor, semanticColors, onOpenLink) } }
+        val content = buildAnnotatedString {
+          cell.children().forEach { appendInline(it, linkColor, semanticColors, onOpenLink, renderSimpleMath = true) }
+        }
         val alignment = when (cell.alignment) {
           TableCell.Alignment.CENTER -> TextAlign.Center
           TableCell.Alignment.RIGHT -> TextAlign.End

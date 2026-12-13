@@ -141,9 +141,10 @@ internal fun ChatA2uiPanel(surface: ChatA2uiSurface) {
       renderFailed = true
     }
   }
+  val model = rendered.firstOrNull { it.id == surface.id }?.takeIf { status != "closed" && !renderFailed }
+  if (model == null && surface.fallback.isBlank() && !actionFailed) return
   ChatA2uiCard("chat-a2ui-${surface.id}") {
-    val model = rendered.firstOrNull { it.id == surface.id }
-    if (status != "closed" && !renderFailed && model != null) A2uiSurface(surfaceModel = model)
+    if (model != null) A2uiSurface(surfaceModel = model)
     else if (surface.fallback.isNotBlank()) MarkdownContent(surface.fallback, selectable = false)
     if (actionFailed) Text(stringResource(R.string.chat_a2ui_action_failed), color = MaterialTheme.colorScheme.error)
   }

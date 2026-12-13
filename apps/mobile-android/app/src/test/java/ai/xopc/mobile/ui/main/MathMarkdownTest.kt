@@ -89,4 +89,25 @@ class MathMarkdownTest {
     assertEquals("", sliceSourceSpans("short", mathFence))
     assertEquals("```math\nx^2 + y^2 = z^2\n```", sliceSourceSpans(longDoc, mathFence))
   }
+
+  @Test fun chineseCurrencyAndProseDollarSignsDoNotTriggerMath() {
+    val cases = listOf(
+      "费用是 \$50/月，升级后 \$100/月",
+      "预算从 \$10万 到 \$20万",
+      "支持 \$10k 到 \$50k 的额度",
+      "套餐 \$99美元 和 \$199美元 区别",
+      "请检查 \$HOME 和 \$PATH 环境变量",
+    )
+    cases.forEach { text ->
+      assertFalse("Should not trigger math for prose/currency: $text", MathMarkdownSyntax.mayContain(text))
+    }
+    assertTrue(MathMarkdownSyntax.mayContain("计算 \$\\frac{1}{2} + \\frac{1}{3}\$ 的结果"))
+    assertTrue(MathMarkdownSyntax.mayContain("公式 \$P(\\text{成功}) = 0.8\$"))
+  }
+
+  @Test fun projectMarkdownAlwaysProducesUniqueBlockIds() {
+    val doc = "# Title\n\nParagraph 1\n\n\$\$\nx^2 + y^2 = z^2\n\$\$\n\n- item 1\n- item 2\n\n| A | B |\n| --- | --- |\n| 1 | 2 |"
+    val blocks = projectMarkdown(doc)
+    assertEquals(blocks.size, blocks.map { it.id }.toSet().size)
+  }
 }

@@ -26,6 +26,7 @@ import { assistantAudioAutoplay } from '../service/assistantAudioAutoplay';
 import { noteRecordingCapture } from '../service/noteRecordingCapture';
 import { MUSIC_OPEN_URI } from '../model/musicPlayback';
 import { browserLiveController } from '../service/browserLiveAccess';
+import { mobileCacheService } from '../service/mobileCacheService';
 
 const P2P_FOREGROUND_REPROBE_AFTER_MS: number = 5000;
 
@@ -154,6 +155,7 @@ export default class EntryAbility extends UIAbility {
   }
   onDestroy(): void {
     this.cancelSuspendDelay();
+    mobileCacheService.cancelStartupHygiene();
     void generatedMusicPlayback.shutdown();
     browserLiveController.close();
     voiceCall.end(); realtimeClient.reset(); voiceCapture.cancel(); chatReadAloud.stop();
@@ -210,6 +212,7 @@ export default class EntryAbility extends UIAbility {
           this.updateWindowAppearance(appSettings.isDark(this.context));
         } catch (_error) { hilog.warn(0x0000, 'XopcApp', 'Keyboard layout initialization failed'); }
         pushNotifications.onWindowReady();
+        mobileCacheService.scheduleStartupHygiene(this.context);
       }
     });
   }

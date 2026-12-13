@@ -33,7 +33,7 @@ fun MainNavigation(appearanceMode: String, onAppearanceModeChange: (String) -> U
 
   NavDisplay(
     backStack = backStack,
-    onBack = { backStack.removeLastOrNull() },
+    onBack = { if (backStack.size > 1) backStack.removeLastOrNull() },
     entryProvider =
       entryProvider {
         entry<Main> {
@@ -237,6 +237,7 @@ fun MainNavigation(appearanceMode: String, onAppearanceModeChange: (String) -> U
             modelSettingsAccess = gateway.modelSettingsAccess,
             spaceLibraryAccess = gateway.spaceLibraryAccess,
             spacesAccess = gateway.spacesAccess,
+            cacheManager = gateway.cacheManager,
             onUseLibraryFile = gateway::useLibraryFile,
             onSpeechChunk = gateway::speechChunk,
             onTranscribeAudio = gateway::transcribeAudio,

@@ -1,5 +1,6 @@
 package ai.xopc.mobile.gateway
 
+import android.content.Context
 import java.io.File
 import java.security.MessageDigest
 import java.util.Base64
@@ -125,6 +126,23 @@ class SpaceBundleCache(private val rootDir: File) {
     File(rootDir, safeSegment(scope)).deleteRecursively()
   }
 
+  fun diskUsageBytes(): Long {
+    if (!rootDir.exists()) return 0L
+    return rootDir.walkTopDown()
+      .filter { it.isFile }
+      .sumOf { it.length().coerceAtLeast(0L) }
+  }
+
+  fun clearAll() {
+    mimeIndexCache.clear()
+    entrypointCache.clear()
+    if (rootDir.exists()) {
+      rootDir.deleteRecursively()
+    }
+  }
+
+  fun hasMemoryEntries(): Boolean = mimeIndexCache.isNotEmpty() || entrypointCache.isNotEmpty()
+
   private fun cacheKey(scope: String, extensionId: String, releaseId: String): String =
     "${safeSegment(scope)}|${safeSegment(extensionId)}|${safeSegment(releaseId)}"
 
@@ -157,5 +175,21 @@ class SpaceBundleCache(private val rootDir: File) {
     "png" -> "image/png"
     "jpg", "jpeg" -> "image/jpeg"
     else -> "application/octet-stream"
+  }
+
+  companion object {
+    const val DIR_NAME = "xopc-space-bundles"
+
+    @Volatile
+    private var sharedInstance: SpaceBundleCache? = null
+
+    fun shared(context: Context): SpaceBundleCache {
+      sharedInstance?.let { return it }
+      return synchronized(this) {
+        sharedInstance ?: SpaceBundleCache(File(context.applicationContext.filesDir, DIR_NAME)).also {
+          sharedInstance = it
+        }
+      }
+    }
   }
 }

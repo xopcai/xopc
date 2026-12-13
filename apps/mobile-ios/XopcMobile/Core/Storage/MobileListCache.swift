@@ -12,6 +12,7 @@ actor RecentConversationsStore {
     private let baseDirectory: URL?
     private var records: [String: Record] = [:]
     private var removedAt: [String: Date] = [:]
+    private var clearedAt: Date = .distantPast
 
     init(baseDirectory: URL? = nil) {
         self.baseDirectory = baseDirectory
@@ -22,7 +23,8 @@ actor RecentConversationsStore {
     }
 
     func write(_ rows: [ConversationSummary], scope: String, requestedAt: Date) {
-        guard !Task.isCancelled, (removedAt[scope] ?? .distantPast) < requestedAt,
+        let floorDate = max(removedAt[scope] ?? .distantPast, clearedAt)
+        guard !Task.isCancelled, floorDate < requestedAt,
               (record(scope)?.requestedAt ?? .distantPast) <= requestedAt else { return }
         let record = Record(requestedAt: requestedAt, rows: Array(rows.prefix(20)))
         records[scope] = record
@@ -46,14 +48,44 @@ actor RecentConversationsStore {
         }
     }
 
+    func removeAll() {
+        clearedAt = .now
+        removedAt.removeAll()
+        records.removeAll()
+        if let directory = existingDirectoryURL() {
+            try? FileManager.default.removeItem(at: directory)
+        }
+    }
+
+    func diskUsageBytes() -> Int64 {
+        guard let directory = existingDirectoryURL(),
+              FileManager.default.fileExists(atPath: directory.path) else { return 0 }
+        let keys: Set<URLResourceKey> = [.fileSizeKey, .isRegularFileKey]
+        guard let enumerator = FileManager.default.enumerator(
+            at: directory, includingPropertiesForKeys: Array(keys), options: [.skipsHiddenFiles]
+        ) else { return 0 }
+        var total: Int64 = 0
+        for case let fileURL as URL in enumerator {
+            guard let values = try? fileURL.resourceValues(forKeys: keys),
+                  values.isRegularFile == true else { continue }
+            total += Int64(values.fileSize ?? 0)
+        }
+        return total
+    }
+
+    func hasMemoryEntries() -> Bool {
+        !records.isEmpty
+    }
+
     private func record(_ scope: String) -> Record? {
         if let record = records[scope], fresh(record.requestedAt) {
             return record
         }
+        let floorDate = max(removedAt[scope] ?? .distantPast, clearedAt)
         guard let url = try? url(scope), let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
               size <= 64 * 1024, let data = try? Data(contentsOf: url),
               let record = try? JSONDecoder().decode(Record.self, from: data), fresh(record.requestedAt),
-              (removedAt[scope] ?? .distantPast) < record.requestedAt else { return nil }
+              floorDate < record.requestedAt else { return nil }
         records[scope] = record
         pruneMemory()
         return record
@@ -61,6 +93,13 @@ actor RecentConversationsStore {
 
     private func fresh(_ date: Date) -> Bool {
         (0 ... maximumAge).contains(Date.now.timeIntervalSince(date))
+    }
+
+    private func existingDirectoryURL() -> URL? {
+        guard let parent = baseDirectory ?? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else {
+            return nil
+        }
+        return parent.appendingPathComponent("recent-conversations-v1", isDirectory: true)
     }
 
     private func url(_ scope: String) throws -> URL {
@@ -133,6 +172,14 @@ final class MobileListCache {
 
     func remove(scope: String) {
         entries = entries.filter { $0.key.scope != scope }
+    }
+
+    func removeAll() {
+        entries.removeAll()
+    }
+
+    var hasEntries: Bool {
+        !entries.isEmpty
     }
 }
 
@@ -208,6 +255,33 @@ actor ConversationHistoryCacheStore {
         if let dir = try? scopeDirectory(scope: scope) {
             try? FileManager.default.removeItem(at: dir)
         }
+    }
+
+    func removeAll() {
+        memory.removeAll()
+        if let root = existingRootDirectoryURL() {
+            try? FileManager.default.removeItem(at: root)
+        }
+    }
+
+    func diskUsageBytes() -> Int64 {
+        guard let root = existingRootDirectoryURL(),
+              FileManager.default.fileExists(atPath: root.path) else { return 0 }
+        let keys: Set<URLResourceKey> = [.fileSizeKey, .isRegularFileKey]
+        guard let enumerator = FileManager.default.enumerator(
+            at: root, includingPropertiesForKeys: Array(keys), options: [.skipsHiddenFiles]
+        ) else { return 0 }
+        var total: Int64 = 0
+        for case let fileURL as URL in enumerator {
+            guard let values = try? fileURL.resourceValues(forKeys: keys),
+                  values.isRegularFile == true else { continue }
+            total += Int64(values.fileSize ?? 0)
+        }
+        return total
+    }
+
+    func hasMemoryEntries() -> Bool {
+        !memory.isEmpty
     }
 
     static func extractSyncToken(from data: Data) -> String? {
@@ -299,6 +373,13 @@ actor ConversationHistoryCacheStore {
         {
             memory.removeValue(forKey: oldest.key)
         }
+    }
+
+    private func existingRootDirectoryURL() -> URL? {
+        guard let parent = baseDirectory ?? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else {
+            return nil
+        }
+        return parent.appendingPathComponent("chat-history-v1", isDirectory: true)
     }
 
     private func rootDirectory() throws -> URL {

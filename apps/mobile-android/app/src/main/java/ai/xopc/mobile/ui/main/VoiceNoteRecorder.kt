@@ -1,5 +1,6 @@
 package ai.xopc.mobile.ui.main
 
+import ai.xopc.mobile.gateway.MobileCacheManager
 import ai.xopc.mobile.gateway.NOTE_RECORDING_BYTES_PER_MS
 import ai.xopc.mobile.gateway.NOTE_RECORDING_MAX_PCM_BYTES
 import ai.xopc.mobile.gateway.NOTE_RECORDING_SAMPLE_RATE
@@ -99,6 +100,7 @@ internal class VoiceNoteRecorder(private val scope: CoroutineScope) {
             maxOf(min, 2560),
           )
           val outputFile = File.createTempFile("note-recording-", ".wav", cacheDir)
+          MobileCacheManager.registerActiveTempFile(outputFile)
           val writer = WavCaptureWriter(outputFile)
           val frame = ByteArray(640)
           var completed: FinishedAudioClip? = null
@@ -139,9 +141,11 @@ internal class VoiceNoteRecorder(private val scope: CoroutineScope) {
               completed = FinishedAudioClip(outputFile, finalDurationMs)
             } else {
               writer.abort()
+              MobileCacheManager.unregisterActiveTempFile(outputFile)
             }
           } catch (error: Throwable) {
             writer.abort()
+            MobileCacheManager.unregisterActiveTempFile(outputFile)
             throw error
           } finally {
             try {
@@ -184,26 +188,36 @@ internal class VoiceNoteRecorder(private val scope: CoroutineScope) {
     if (phase == "recording" || phase == "paused" || phase == "starting") {
       transitionTo("discarding")
     }
-    finishedClip?.file?.delete()
+    finishedClip?.file?.let {
+      MobileCacheManager.unregisterActiveTempFile(it)
+      it.delete()
+    }
     finishedClip = null
   }
 
   fun takeFinishedClip(): FinishedAudioClip? {
     val clip = finishedClip
     finishedClip = null
+    clip?.file?.let(MobileCacheManager::unregisterActiveTempFile)
     return clip
   }
 
   suspend fun discard() {
     transitionTo("discarding")
     job?.join()
-    finishedClip?.file?.delete()
+    finishedClip?.file?.let {
+      MobileCacheManager.unregisterActiveTempFile(it)
+      it.delete()
+    }
     finishedClip = null
     transitionTo("idle")
   }
 
   fun reset() {
-    finishedClip?.file?.delete()
+    finishedClip?.file?.let {
+      MobileCacheManager.unregisterActiveTempFile(it)
+      it.delete()
+    }
     finishedClip = null
     transitionTo("idle")
   }

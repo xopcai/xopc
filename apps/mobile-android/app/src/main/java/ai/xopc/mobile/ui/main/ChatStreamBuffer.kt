@@ -380,7 +380,7 @@ internal fun chatPresentationMessages(history: List<ConversationMessage>, live: 
   val saved = history.flatMapTo(hashSetOf()) { it.sourceIds }
   val rows = history.filter { it.role != "assistant" || it.text.isNotBlank() || it.media.isNotEmpty() ||
     it.references.isNotEmpty() || it.targets.isNotEmpty() || it.generatedMediaIds.isNotEmpty() || it.outcome != null ||
-    it.projectComparisons.isNotEmpty() || it.a2uiSurfaces.isNotEmpty() }.toMutableList()
+    it.scheduleProposals.isNotEmpty() || it.projectComparisons.isNotEmpty() || it.a2uiSurfaces.isNotEmpty() }.toMutableList()
   live.filter { it.isVisibleInTimeline() }.filterNot { it.id in saved }.forEach { part ->
     val previous = rows.lastOrNull()
     if (previous?.role == "assistant" && part.turnId != null && part.turnId == previous.turnId) {

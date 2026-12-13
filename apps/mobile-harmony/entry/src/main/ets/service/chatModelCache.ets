@@ -235,6 +235,18 @@ export class XopcChatModelCache {
     this.hot.clear();
     this.hydratedGateways.clear();
   }
+
+  hasMemoryEntries(): boolean {
+    return this.hot.size > 0 || this.hydratedGateways.size > 0;
+  }
+
+  clearAll(): Promise<void> {
+    this.clearMemory();
+    return this.serialize(async (): Promise<void> => {
+      this.clearMemory();
+      await this.store.remove(MODEL_CACHE_KEY);
+    });
+  }
 }
 
 export const chatModelCache: XopcChatModelCache = new XopcChatModelCache();
