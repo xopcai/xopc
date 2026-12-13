@@ -305,6 +305,14 @@ export function revokeSessionApprovalGrant(conversationId: string, grantId: stri
   return true;
 }
 
+export function revokeSessionApprovalGrantsByPrefix(conversationId: string, signaturePrefix: string): boolean {
+  const current = readRawGrants(conversationId);
+  const next = current.filter((grant) => !grant.signature.startsWith(signaturePrefix));
+  if (next.length === current.length) return false;
+  writeRawGrants(conversationId, next);
+  return true;
+}
+
 export function clearSessionApprovalGrants(conversationId: string): void {
   writeRawGrants(conversationId, []);
 }

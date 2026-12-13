@@ -10,6 +10,7 @@ import {
   ensureExternalSessionWorkspaceCwd,
   getExternalAgentDriver,
   normalizeExternalPlanSteps,
+  resolveExternalPermissionMode,
   resolveExternalTurnMcpContext,
   resolveValidExternalSessionModel,
   waitForExternalInteraction,
@@ -185,10 +186,11 @@ export async function runSideChatExternalTurn(
 
   const project = isXopcDatabaseOpen() ? getProjectForSession(parentConversationId) : null;
   const sessionPolicy = getSessionInteractionPolicy(parentConversationId);
-  const permissionMode =
-    sessionPolicy.mode === 'plan' || sessionPolicy.access === 'read-only'
-      ? 'ask'
-      : (execution.permissionMode ?? 'full_access');
+  const permissionMode = resolveExternalPermissionMode({
+    conversationId: parentConversationId,
+    sessionPolicy,
+    execution,
+  });
 
   const resolvedOverride = input.modelRef?.trim()
     ? resolveValidExternalSessionModel(execution, input.modelRef)
