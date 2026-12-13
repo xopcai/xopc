@@ -2,7 +2,14 @@ import type { BrowserActionInput } from '@xopcai/browser-control-contract';
 import { Type, type Static, type TSchema } from '@sinclair/typebox';
 import { Value } from '@sinclair/typebox/value';
 
+export type BrowserPreferredTarget = 'auto' | 'builtin' | 'chrome';
+
 const SessionId = Type.Optional(Type.String());
+const BrowserPreferredTargetSchema = Type.Optional(Type.Union([
+  Type.Literal('auto'),
+  Type.Literal('builtin'),
+  Type.Literal('chrome'),
+], { description: 'Optional browser routing preference: "auto" (default), "builtin" (Electron built-in / managed browser), or "chrome" (user\'s connected Chrome extension).' }));
 const Revision = Type.Number({ description: 'Latest observation revision (required on element/page actions).' });
 const Ref = Type.String({ minLength: 1 });
 const ExtractMaxChars = Type.Optional(Type.Integer({ minimum: 500, maximum: 16_000,
@@ -228,6 +235,7 @@ export const BrowserUseSchema = Type.Object({
     Type.Literal('close'),
   ]),
   sessionId: SessionId,
+  browserTarget: BrowserPreferredTargetSchema,
   revision: Type.Optional(Revision),
   ref: Type.Optional(Ref),
   expect: Type.Optional(ExpectationSchema),

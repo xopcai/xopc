@@ -2,6 +2,7 @@ import type { BrowserActionInput, BrowserControlResult, BrowserObservation } fro
 import type { Config } from '../../config/schema.js';
 import type { EndpointToolRuntime } from '../../endpoint-tools/runtime.js';
 import { BrowserRuntime } from '../runtime/browser-runtime.js';
+import { resolveBrowserRuntimeProfile, type BrowserRuntimeProfile } from '../runtime/browser-profile.js';
 import { EmbeddedTabBrowserDriver } from './driver.js';
 import type { EmbeddedBrowserGrantRegistry } from './grant-registry.js';
 
@@ -99,6 +100,16 @@ export class EmbeddedTabBrowserRuntime extends BrowserRuntime {
     const grant = this.embeddedOptions.grants.getActiveForRun(this.embeddedOptions.conversationId, this.embeddedOptions.runId);
     if (grant?.grantId !== this.embeddedOptions.grantId) return undefined;
     return { tabId: grant.tabId, origin: grant.origin, grantId: grant.grantId };
+  }
+
+  override describeProfile(): BrowserRuntimeProfile {
+    const grant = this.embeddedOptions.grants.getActiveForRun(this.embeddedOptions.conversationId, this.embeddedOptions.runId);
+    return resolveBrowserRuntimeProfile({
+      driverKind: 'desktop',
+      target: { kind: 'embedded_tab', grantId: this.embeddedOptions.grantId },
+      embeddedMode: grant?.mode,
+      embeddedOrigin: grant?.origin ?? this.embeddedOptions.origin,
+    });
   }
 
   override async execute(taskKey: string, input: BrowserActionInput, signal?: AbortSignal): Promise<BrowserControlResult> {

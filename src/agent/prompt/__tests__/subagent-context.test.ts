@@ -35,4 +35,40 @@ describe('buildSubagentSystemPrompt', () => {
     expect(prompt).toContain('Summarize README');
     expect(prompt).toContain('Write all user-facing prose in Simplified Chinese.');
   });
+
+  it('adapts browser subagent prompt to active browser runtime capabilities', () => {
+    const embeddedPrompt = buildSubagentSystemPrompt({
+      goal: 'Check the active side tab',
+      mode: 'browser',
+      browserProfile: {
+        driver: 'electron_embedded_tab',
+        label: 'Electron built-in side tab (granted)',
+        capabilities: ['dom', 'takeover'],
+        constraints: ['same_origin_only', 'no_screenshots', 'no_uploads', 'no_tabs', 'consequential_denied'],
+        origin: 'https://example.com',
+      },
+    });
+    expect(embeddedPrompt).toContain('## Active Browser Runtime');
+    expect(embeddedPrompt).toContain('electron_embedded_tab');
+    expect(embeddedPrompt).toContain('constraints=[same_origin_only');
+    expect(embeddedPrompt).not.toContain('action="webmcp_call"');
+    expect(embeddedPrompt).not.toContain('click_visual');
+    expect(embeddedPrompt).not.toContain('`run_script`');
+
+    const managedPrompt = buildSubagentSystemPrompt({
+      goal: 'Compare flight prices',
+      mode: 'browser',
+      browserProfile: {
+        driver: 'electron_managed',
+        label: 'Electron built-in browser',
+        capabilities: ['dom', 'extract', 'query_dom', 'history', 'script', 'network', 'visual', 'visual_grounding', 'tabs', 'upload', 'webmcp', 'takeover'],
+        constraints: [],
+      },
+    });
+    expect(managedPrompt).toContain('electron_managed');
+    expect(managedPrompt).toContain('`query_dom');
+    expect(managedPrompt).toContain('`network');
+    expect(managedPrompt).toContain('click_visual');
+    expect(managedPrompt).toContain('action="webmcp_call"');
+  });
 });

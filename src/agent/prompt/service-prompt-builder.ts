@@ -47,6 +47,8 @@ export interface SystemPromptBuildOptions {
   agentId?: string;
   thinkingLevel?: string;
   extraSystemPrompt?: string;
+  conversationContext?: string;
+  browserRuntimeContext?: string;
   activeProjectContext?: string;
   silentReplyPromptMode?: SilentReplyPromptMode;
   promptContribution?: ProviderSystemPromptContribution;
@@ -97,6 +99,13 @@ export class SystemPromptBuilder {
     const agentSetup = sessionMeta?.customData?.agentSetup === true;
 
     const configGuide = getConversationalConfigurationGuide(reg);
+    const conversationContext = [
+      options.conversationContext,
+      agentSetup
+        ? 'This conversation is for creating a new expert. Treat the user’s description of responsibilities and expected deliverables as requirements. Ask about missing details when needed, and give the expert a short profile description of its responsibilities. Unless the user explicitly asks for a formal or template-heavy style, set the new expert’s style and instructions to sound natural, human-like, and easy to read—plain everyday phrasing rather than stiff bureaucratic prose, scattered bolding, or mandatory bullet walls. Follow Response Language for every question and reply. A language requested for the new Agent configures that Agent only. Keep the current conversation language unless the user asks to switch it.'
+        : undefined,
+      interactionPrompt,
+    ].filter(Boolean).join('\n\n');
     const resolved = resolveSystemPromptBuildParams(this.config, {
       workspaceDir: ws,
       conversationId: options.conversationId,
@@ -104,13 +113,7 @@ export class SystemPromptBuilder {
       toolSummaries: options.toolSummaries,
       userTimezone,
       ttsSystemHint,
-      extraSystemPrompt: [
-        options.extraSystemPrompt,
-        agentSetup
-          ? 'This conversation is for creating a new expert. Treat the user’s description of responsibilities and expected deliverables as requirements. Ask about missing details when needed, and give the expert a short profile description of its responsibilities. Unless the user explicitly asks for a formal or template-heavy style, set the new expert’s style and instructions to sound natural, human-like, and easy to read—plain everyday phrasing rather than stiff bureaucratic prose, scattered bolding, or mandatory bullet walls. Follow Response Language for every question and reply. A language requested for the new Agent configures that Agent only. Keep the current conversation language unless the user asks to switch it.'
-          : undefined,
-        interactionPrompt,
-      ].filter(Boolean).join('\n\n'),
+      extraSystemPrompt: options.extraSystemPrompt,
       activeProjectContext: options.activeProjectContext,
       modelRef: options.modelRef,
       agentId: options.agentId,
@@ -134,6 +137,8 @@ export class SystemPromptBuilder {
       channels: resolved.channels,
       ttsSystemHint: resolved.ttsSystemHint,
       extraSystemPrompt: resolved.extraSystemPrompt,
+      conversationContext: conversationContext || undefined,
+      browserRuntimeContext: options.browserRuntimeContext,
       activeProjectContext: resolved.activeProjectContext,
       silentReplyPromptMode: resolved.silentReplyPromptMode,
       promptContribution: resolved.promptContribution,

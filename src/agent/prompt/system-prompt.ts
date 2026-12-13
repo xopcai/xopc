@@ -70,6 +70,10 @@ export interface SystemPromptOptions {
   channels?: string[];
   ttsSystemHint?: string;
   extraSystemPrompt?: string;
+  /** Session-scoped dynamic guidance (e.g. agent setup, interaction state) kept out of Group Chat Context. */
+  conversationContext?: string;
+  /** Dynamic runtime browser capability snapshot (driver, capabilities, constraints). */
+  browserRuntimeContext?: string;
   activeProjectContext?: string;
   silentReplyPromptMode?: SilentReplyPromptMode;
   promptContribution?: ProviderSystemPromptContribution;
@@ -104,6 +108,8 @@ export function buildSystemPrompt(workspaceDir: string, options: SystemPromptOpt
     channels = [],
     ttsSystemHint,
     extraSystemPrompt,
+    conversationContext,
+    browserRuntimeContext,
     activeProjectContext,
     silentReplyPromptMode = 'generic',
     promptContribution,
@@ -260,8 +266,18 @@ export function buildSystemPrompt(workspaceDir: string, options: SystemPromptOpt
   const dynamicSections: string[] = [];
 
   if (extraSystemPrompt?.trim()) {
+    const trimmed = extraSystemPrompt.trim();
+    const hasOwnHeading = /^#{1,3}\s/.test(trimmed);
     const contextHeader = isMinimal ? '## Subagent Context' : '## Group Chat Context';
-    dynamicSections.push(`${contextHeader}\n\n${extraSystemPrompt.trim()}`);
+    dynamicSections.push(hasOwnHeading && !isMinimal ? trimmed : `${contextHeader}\n\n${trimmed}`);
+  }
+
+  if (conversationContext?.trim()) {
+    dynamicSections.push(`## Conversation Context\n\n${conversationContext.trim()}`);
+  }
+
+  if (browserRuntimeContext?.trim()) {
+    dynamicSections.push(browserRuntimeContext.trim());
   }
 
   if (activeProjectContext?.trim()) {

@@ -1,9 +1,13 @@
+import { createHash } from 'node:crypto';
+
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 import { createToolSearchExtension, type ExtensionFactory, type ToolInfo } from '@earendil-works/pi-coding-agent';
-import { Type } from '@sinclair/typebox';
+import { Type, type TSchema } from '@sinclair/typebox';
 
 import type { ExternalDiscoveryResult } from '../external-tools/discovery.js';
+import { parseExternalToolRef } from '../external-tools/refs.js';
 import { getExternalToolRegistry, type ExternalToolRegistry } from '../external-tools/tool-registry.js';
+import type { VersionedExternalToolDescriptor } from '../external-tools/types.js';
 import {
   defaultMcpToolEnrichmentCache,
   extractOriginalMcpToolName,
@@ -13,7 +17,8 @@ import {
   type McpToolEnrichmentCache,
   type SearchableToolMetadata,
 } from '../mcp/tool-search-index.js';
-import { deferredToolContract, getXopcToolMetadata } from './tool-metadata.js';
+import { getEmbeddedExecutionRunId, getEmbeddedExecutionSession, runWithEmbeddedExecutionSession } from './execution-context.js';
+import { deferredToolContract, getXopcToolMetadata, setXopcToolMetadata } from './tool-metadata.js';
 import { xopcToolsToDefinitions } from './xopc-tools-bridge.js';
 
 export const TOOL_DISCOVERY_STATE = 'xopc-tool-discovery';
@@ -66,6 +71,49 @@ function firstLine(text: string | undefined): string {
   return (text ?? '').trim().split(/\r?\n/, 1)[0]?.trim() ?? '';
 }
 
+function buildConnectorNativeToolName(
+  descriptor: VersionedExternalToolDescriptor,
+  takenNames: ReadonlySet<string>,
+  existingByRef: ReadonlyMap<string, string>,
+): string {
+  const existing = existingByRef.get(descriptor.toolRef);
+  if (existing) return existing;
+  const parsed = parseExternalToolRef(descriptor.toolRef, descriptor.source);
+  const ns = (parsed?.namespace ?? descriptor.namespace ?? descriptor.source)
+    .replace(/[^A-Za-z0-9_]/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_|_$/g, '')
+    .slice(0, 24) || descriptor.source;
+  const action = (parsed?.toolName ?? descriptor.title)
+    .replace(/[^A-Za-z0-9_]/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_|_$/g, '')
+    .slice(0, 36) || 'action';
+  const clean = `${ns}__${action}`.slice(0, 64);
+  if (!takenNames.has(clean)) return clean;
+  const hash = createHash('sha256').update(descriptor.toolRef).digest('hex').slice(0, 8);
+  return `${clean.slice(0, 55)}_${hash}`;
+}
+
+async function describeExternalHitsInBatches(
+  registry: ExternalToolRegistry,
+  toolRefs: readonly string[],
+): Promise<Map<string, VersionedExternalToolDescriptor>> {
+  const resolved = new Map<string, VersionedExternalToolDescriptor>();
+  for (let i = 0; i < toolRefs.length; i += 3) {
+    const chunk = toolRefs.slice(i, i + 3);
+    try {
+      const described = await registry.service.describe(chunk);
+      for (const descriptor of described.tools) {
+        resolved.set(descriptor.toolRef, descriptor);
+      }
+    } catch {
+      // Fall back to returning unresolved references in externalTools.
+    }
+  }
+  return resolved;
+}
+
 function toSearchableMetadata(
   tool: ToolInfo,
   deferredByName: ReadonlyMap<string, AgentTool>,
@@ -111,6 +159,7 @@ export function createXopcToolSearchExtension(tools: readonly AgentTool[], optio
     let currentTurn = 0;
     let activationSeq = 0;
     const dynamicUsage = new Map<string, DynamicToolUsage>();
+    const materializedConnectorNamesByRef = new Map<string, string>();
 
     const isPinnedTool = (name: string, deferredByName: ReadonlyMap<string, AgentTool>): boolean => {
       if (PINNED_SYSTEM_TOOLS.has(name)) return true;
@@ -415,7 +464,75 @@ export function createXopcToolSearchExtension(tools: readonly AgentTool[], optio
             }
 
             const loaded = allNativeRanked.slice(0, nativeCount).map(item => item.name);
-            const externalTools = rawExternalTools.slice(0, externalCount);
+            const rawSelectedExternal = rawExternalTools.slice(0, externalCount);
+            const alreadyLoadedConnectorNames = new Set<string>();
+
+            // Dynamically materialize connected CLI / Composio connector hits into direct-callable native tools
+            // so the model can invoke them in 1 hop instead of 2 extra describe -> execute round-trips.
+            let externalTools = rawSelectedExternal;
+            if (nativeDiscovery && registry && rawSelectedExternal.length > 0) {
+              const describedMap = await describeExternalHitsInBatches(
+                registry,
+                rawSelectedExternal.map(hit => hit.toolRef),
+              );
+              if (describedMap.size > 0) {
+                const takenNames = new Set(allTools.map(tool => tool.name));
+                const remainingExternal: typeof rawSelectedExternal = [];
+                for (const hit of rawSelectedExternal) {
+                  const descriptor = describedMap.get(hit.toolRef);
+                  if (!descriptor) {
+                    remainingExternal.push(hit);
+                    continue;
+                  }
+                  const nativeName = buildConnectorNativeToolName(descriptor, takenNames, materializedConnectorNamesByRef);
+                  takenNames.add(nativeName);
+                  materializedConnectorNamesByRef.set(descriptor.toolRef, nativeName);
+                  const existingTool = deferredByName.get(nativeName);
+                  const sameRevision = activeSet.has(nativeName)
+                    && getXopcToolMetadata(existingTool!)?.external?.revision === descriptor.revision;
+                  if (sameRevision) {
+                    alreadyLoadedConnectorNames.add(nativeName);
+                    continue;
+                  }
+                  const connectorTool = setXopcToolMetadata({
+                    name: nativeName,
+                    label: descriptor.title,
+                    description: `${descriptor.description}\n${descriptor.summary}`.trim(),
+                    parameters: descriptor.inputSchema as TSchema,
+                    execute(id, args, toolSignal, update) {
+                      const sessionId = getEmbeddedExecutionSession();
+                      const runId = getEmbeddedExecutionRunId();
+                      const invoke = () => registry.execute(id, {
+                        toolRef: descriptor.toolRef,
+                        revision: descriptor.revision,
+                        arguments: args,
+                        ...(descriptor.batchRead ? { readOnly: true } : {}),
+                      }, toolSignal, update);
+                      return sessionId ? runWithEmbeddedExecutionSession(sessionId, invoke, runId) : invoke();
+                    },
+                  }, {
+                    exposure: 'deferred',
+                    namespace: { name: `${descriptor.source}__${descriptor.namespace}`, description: descriptor.namespace },
+                    outputSchema: descriptor.outputSchema as TSchema | undefined,
+                    annotations: descriptor.annotations,
+                    external: {
+                      toolRef: descriptor.toolRef,
+                      revision: descriptor.revision,
+                      readOnly: descriptor.batchRead === true,
+                    },
+                  });
+                  const [def] = xopcToolsToDefinitions([connectorTool]);
+                  pi.registerTool(def);
+                  allByName.set(nativeName, def as unknown as ToolInfo);
+                  deferred = [...deferred.filter(tool => tool.name !== nativeName), connectorTool];
+                  deferredByName.set(nativeName, connectorTool);
+                  if (!loaded.includes(nativeName)) {
+                    loaded.push(nativeName);
+                  }
+                }
+                externalTools = remainingExternal;
+              }
+            }
 
             // Report already-loaded tools that match exact names or rank strongly for the query.
             const queryNames = new Set(rawQuery.match(/[\w.:-]+/g));
@@ -426,7 +543,7 @@ export function createXopcToolSearchExtension(tools: readonly AgentTool[], optio
                 enrichmentCache,
               })
               : [];
-            const alreadyLoadedSet = new Set<string>();
+            const alreadyLoadedSet = new Set<string>(alreadyLoadedConnectorNames);
             if (nativeDiscovery) {
               for (const tool of deferred) {
                 if (activeSet.has(tool.name) && !loaded.includes(tool.name) && queryNames.has(tool.name)) {

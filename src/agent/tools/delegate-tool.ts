@@ -17,6 +17,8 @@ import { SessionEnvironmentService } from '../../execution-environments/session-
 import { runGit } from '../../execution-environments/git.js';
 import { DELEGATION_CAPABILITIES, DELEGATION_TOOL_CAPABILITIES, resolveDelegationTools, protectDelegatedTool, type DelegationMode } from './delegation-policy.js';
 import { formatBrowserHostFacts, type BrowserHostFacts } from '../../browser/host-facts.js';
+import type { BrowserRuntimeProfile } from '../../browser/runtime/browser-profile.js';
+import type { BrowserPreferredTarget } from './browser/tool/schemas.js';
 import { browserSubagentRegistry } from '../../browser/subagent-registry.js';
 import type { AgentTurnPolicy } from '../orchestration/agent-turn-policy.js';
 import { getDelegationScope } from '../orchestration/delegation-scope.js';
@@ -98,8 +100,9 @@ export interface DelegateToolDeps {
   createParentPolicy?: () => AgentTurnPolicy;
   workspace: string;
   getSubagentModel: (mode?: DelegationMode) => import('@earendil-works/pi-ai').Model<import('@earendil-works/pi-ai').Api>;
-  beginBrowserHostAudit?: (conversationId: string) => void;
-  getBrowserHostFacts?: (conversationId: string) => BrowserHostFacts | undefined;
+  beginBrowserHostAudit?: (conversationId: string, preferredTarget?: BrowserPreferredTarget) => void;
+  getBrowserHostFacts?: (conversationId: string, preferredTarget?: BrowserPreferredTarget) => BrowserHostFacts | undefined;
+  getBrowserProfile?: (conversationId: string, preferredTarget?: BrowserPreferredTarget) => BrowserRuntimeProfile | undefined;
   bus: import('../../infra/bus/index.js').MessageBus;
   getConfig: () => import('../../config/schema.js').Config | undefined;
   getCurrentContext?: () => { conversationId?: string; channel?: string; accountId?: string; to?: string; threadId?: string | number } | null;
@@ -119,6 +122,9 @@ const DelegateTaskSchema = Type.Object({
   maxAttempts: Type.Optional(Type.Integer({ minimum: 1, maximum: 3, description: 'Research attempts in this call, including bounded automatic continuation after budget exhaustion. Default 2; cancellation, permissions and provider failures are not automatically retried.' })),
   context: Type.Optional(Type.String()),
   mode: Type.Optional(Type.Union(['inspect', 'read', 'research', 'review', 'implement', 'browser', 'custom'].map(mode => Type.Literal(mode)))),
+  browserTarget: Type.Optional(Type.Union([Type.Literal('auto'), Type.Literal('builtin'), Type.Literal('chrome')], {
+    description: 'For mode="browser": optional browser preference ("auto", "builtin" for Electron/managed browser, or "chrome" for the user\'s connected Chrome extension).',
+  })),
   capabilities: Type.Optional(Type.Array(Type.Union(DELEGATION_CAPABILITIES.map(capability => Type.Literal(capability))), { description: 'Optional capability subset. custom requires explicit capabilities; browser mode grants isolated browser_use only (no shell or workspace access). Writes and commands require implement.' })),
   toolset: Type.Optional(Type.Array(Type.String())),
   maxIterations: Type.Optional(Type.Integer({ minimum: 1, maximum: 60 })),
@@ -203,9 +209,10 @@ export function createDelegateTool(deps: DelegateToolDeps): AgentTool {
       if (mode === 'browser') lockKeys.push(`browser:${owner}`);
       if (input.resumeId) lockKeys.push(`resume:${input.resumeId}`);
 
+      const browserTarget = mode === 'browser' ? input.browserTarget : undefined;
       const executeLifecycle = async (childSignal: AbortSignal) => runWithKeyedLocks(lockKeys, async () => {
         if (mode === 'browser' && parentConversationId && !resumedBrowser) {
-          deps.beginBrowserHostAudit?.(parentConversationId);
+          deps.beginBrowserHostAudit?.(parentConversationId, browserTarget);
         }
         const { createDelegateChildHandle } = await loadChildAgentFactory();
         let attempt = 0;
@@ -228,6 +235,9 @@ export function createDelegateTool(deps: DelegateToolDeps): AgentTool {
             child = createDelegateChildHandle({
               isWorkspaceTrusted: deps.isWorkspaceTrusted,
               mode,
+              browserProfile: mode === 'browser' && parentConversationId
+                ? deps.getBrowserProfile?.(parentConversationId, browserTarget)
+                : undefined,
               conversationId: browserChildId,
               transcriptRuntime: browserTranscriptRuntime,
               workspace, goal: mode === 'review'
@@ -246,8 +256,12 @@ export function createDelegateTool(deps: DelegateToolDeps): AgentTool {
                   if (!candidate) return [];
                   if (candidate.name === 'browser_use' && parentConversationId && browserParentRunId) {
                     // Preview and durable assistance belong to the user's run, not the isolated model session.
-                    return [{ ...candidate, execute: (id, args, toolSignal, onUpdate) =>
-                      runWithEmbeddedExecutionSession(parentConversationId, () => candidate.execute(id, args, toolSignal, onUpdate), browserParentRunId) }];
+                    return [{ ...candidate, execute: (id, args, toolSignal, onUpdate) => {
+                      const effectiveArgs = browserTarget && args && typeof args === 'object' && !('browserTarget' in args)
+                        ? { ...(args as Record<string, unknown>), browserTarget }
+                        : args;
+                      return runWithEmbeddedExecutionSession(parentConversationId, () => candidate.execute(id, effectiveArgs, toolSignal, onUpdate), browserParentRunId);
+                    } }];
                   }
                   return [protectDelegatedTool(candidate)];
                 });
@@ -290,7 +304,7 @@ export function createDelegateTool(deps: DelegateToolDeps): AgentTool {
         const stale = mode === 'review' && (!revision || revision !== currentRevision);
         const patch = mode === 'implement' ? await runGit(workspace, ['diff', '--no-ext-diff', '--no-textconv', '--binary', 'HEAD']).catch(() => '') : undefined;
         const hostFacts = mode === 'browser' && parentConversationId
-          ? deps.getBrowserHostFacts?.(parentConversationId)
+          ? deps.getBrowserHostFacts?.(parentConversationId, browserTarget)
           : undefined;
         const browserDetails = mode === 'browser' ? result.messages.flatMap(message => {
           if (message.role !== 'toolResult' || message.toolName !== 'browser_use') return [];

@@ -72,6 +72,8 @@ import {
   createAutomationTool,
   createChatScheduleTool,
   createXopcUseTool,
+  createXopcSettingsTool,
+  createXopcAgentTool,
   createEmitA2uiSurfaceTool,
   createUpdateA2uiSurfaceTool,
   createMcpSetupTool,
@@ -118,6 +120,7 @@ import type { EmbeddedBrowserGrantRegistry } from '../../browser/embedded/grant-
 import { EmbeddedTabBrowserRuntime } from '../../browser/embedded/runtime.js';
 import { getBrowserTabBinding } from '../../storage/sqlite/browser-tab-binding-repository.js';
 import { createBrowserUseTool } from './browser/tool/browser-use-tool.js';
+import type { BrowserPreferredTarget } from './browser/tool/schemas.js';
 import { createBrowserActionApproval, createBrowserNavigationApproval } from './browser/tool/navigation-approval.js';
 import { defaultBrowserProfilePath } from '../../browser/profile-storage.js';
 import { activeBrowserApproval } from '../../browser/browser-approval.js';
@@ -211,7 +214,7 @@ export interface ToolFactoryDeps {
   embeddedBrowserGrants?: EmbeddedBrowserGrantRegistry;
   /** Shared parent BrowserRuntime for delegated browser subagents (preserves live preview, host facts, and takeover). */
   sharedBrowserRuntime?: {
-    getRuntime: () => BrowserRuntime;
+    getRuntime: (preferredTarget?: BrowserPreferredTarget) => BrowserRuntime;
     taskKey: string;
     hasEmbeddedGrant?: () => boolean;
   };
@@ -612,9 +615,21 @@ export class AgentToolsFactory {
     for (const [key] of entries) this.embeddedTabRuntimes.delete(key);
   }
 
-  private browserRuntimeForTurn(owner: string | undefined): BrowserRuntime {
+  private browserRuntimeForTurn(owner: string | undefined, preferredTarget?: BrowserPreferredTarget): BrowserRuntime {
     const embeddedRuntime = this.embeddedTabRuntimeForCurrentRun(owner);
     if (embeddedRuntime) return embeddedRuntime;
+    if (preferredTarget === 'chrome') {
+      if (!this.deps.endpointTools || !this.hasBrowserEndpoint()) {
+        throw new Error('Chrome extension is not connected. Ask the user to connect the xopc Chrome extension, or confirm switching to the built-in browser.');
+      }
+      if (owner && [...this.deviceBrowserRuntimes.values()].some(entry => entry.owner === owner && entry.runtime.hasSessions())) {
+        throw new Error('BROWSER_REMOTE_PREVIOUS_SESSION_UNRELEASED');
+      }
+      return this.ensureAttachedExtensionRuntime();
+    }
+    if (preferredTarget === 'builtin') {
+      return this.ensureBrowserRuntime();
+    }
     if (owner && this.deps.endpointTools && this.hasExplicitExtensionBinding(owner)) {
       if ([...this.deviceBrowserRuntimes.values()].some(entry => entry.owner === owner && entry.runtime.hasSessions())) {
         throw new Error('BROWSER_REMOTE_PREVIOUS_SESSION_UNRELEASED');
@@ -1213,6 +1228,8 @@ export class AgentToolsFactory {
         || this.deps.dispatchTaskRuns
         ? [
             createXopcUseTool(productToolDeps),
+            createXopcSettingsTool(productToolDeps),
+            createXopcAgentTool(productToolDeps),
             createEmitA2uiSurfaceTool({
               getConversationId: currentConversationId,
               emitStreamEvent: emitEmbeddedUiSurfaceUpdate,
@@ -1282,9 +1299,9 @@ export class AgentToolsFactory {
       ...((browserEnabled || this.deps.getBrowserSetupService)
         ? [
             createBrowserUseTool({
-              getRuntime: () => this.deps.sharedBrowserRuntime
-                ? this.deps.sharedBrowserRuntime.getRuntime()
-                : this.browserRuntimeForTurn(currentConversationId()),
+              getRuntime: (preferredTarget) => this.deps.sharedBrowserRuntime
+                ? this.deps.sharedBrowserRuntime.getRuntime(preferredTarget)
+                : this.browserRuntimeForTurn(currentConversationId(), preferredTarget),
               getSetupService: () => (
                 this.deps.sharedBrowserRuntime
                 || this.embeddedBrowserGrantForCurrentRun(currentConversationId())
@@ -1297,15 +1314,18 @@ export class AgentToolsFactory {
                 ?? options?.conversationId
                 ?? this.deps.getCurrentContext()?.conversationId
                 ?? 'default',
-              getReadiness: async () => {
+              getReadiness: async (preferredTarget) => {
                 if (this.deps.sharedBrowserRuntime?.hasEmbeddedGrant?.()) return null;
                 if (this.embeddedBrowserGrantForCurrentRun(currentConversationId())) return null;
-                if (this.hasExplicitExtensionBinding(this.deps.sharedBrowserRuntime?.taskKey ?? currentConversationId())) {
+                if (preferredTarget === 'chrome' || this.hasExplicitExtensionBinding(this.deps.sharedBrowserRuntime?.taskKey ?? currentConversationId())) {
                   const cfg = this.deps.getConfig?.();
                   return checkBrowserReadiness(
                     cfg ? { ...cfg, browser: { ...cfg.browser, driver: { kind: 'extension' } } } : cfg,
                     { extensionConnected: this.hasBrowserEndpoint(), checkExtensionInstall: false },
                   );
+                }
+                if (preferredTarget === 'builtin') {
+                  return this.checkBrowserReadinessCached();
                 }
                 await this.reconcileStoppedDeviceBrowsers(currentConversationId());
                 if (this.deviceBrowserTarget(currentConversationId())) return null;
@@ -1340,16 +1360,23 @@ export class AgentToolsFactory {
                 }
                 return m;
               },
-              beginBrowserHostAudit: (conversationId) => {
+              beginBrowserHostAudit: (conversationId, preferredTarget) => {
                 try {
-                  this.browserRuntimeForTurn(conversationId).beginHostAudit(conversationId);
+                  this.browserRuntimeForTurn(conversationId, preferredTarget).beginHostAudit(conversationId);
                 } catch {
                   // Ignore if browser config is unavailable when starting audit.
                 }
               },
-              getBrowserHostFacts: (conversationId) => {
+              getBrowserHostFacts: (conversationId, preferredTarget) => {
                 try {
-                  return this.browserRuntimeForTurn(conversationId).getHostFacts(conversationId);
+                  return this.browserRuntimeForTurn(conversationId, preferredTarget).getHostFacts(conversationId);
+                } catch {
+                  return undefined;
+                }
+              },
+              getBrowserProfile: (conversationId, preferredTarget) => {
+                try {
+                  return this.browserRuntimeForTurn(conversationId, preferredTarget).describeProfile(conversationId);
                 } catch {
                   return undefined;
                 }
@@ -1381,7 +1408,7 @@ export class AgentToolsFactory {
                   ...(parentConversationId
                     ? {
                         sharedBrowserRuntime: {
-                          getRuntime: () => this.browserRuntimeForTurn(parentConversationId),
+                          getRuntime: (preferredTarget) => this.browserRuntimeForTurn(parentConversationId, preferredTarget),
                           taskKey: parentConversationId,
                           hasEmbeddedGrant: () => Boolean(this.embeddedBrowserGrantForCurrentRun(parentConversationId)),
                         },

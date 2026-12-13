@@ -284,4 +284,76 @@ describe('unified tool_search', () => {
     expect(active).toContain('mcp__svc__tool_5');
     expect(active).not.toContain('mcp__svc__tool_2');
   });
+
+  it('dynamically materializes resolvable CLI/Composio connector hits into direct-callable native tools', async () => {
+    const definitions: ToolDefinition[] = [];
+    let active: string[] = [];
+    const executeConnector = vi.fn(async (_id, args) => ({
+      content: [{ type: 'text' as const, text: `executed:${JSON.stringify(args)}` }],
+      details: {},
+    }));
+    const provider = {
+      source: 'cli' as const,
+      search: vi.fn(async () => []),
+      describe: vi.fn(async (ref: string) => ref === 'cli:wecom:doc.search' ? ({
+        source: 'cli' as const,
+        toolRef: 'cli:wecom:doc.search',
+        namespace: 'wecom',
+        title: 'doc.search',
+        summary: 'Search WeCom docs',
+        description: 'Search documents in WeCom workspace',
+        inputSchema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] },
+        annotations: { readOnlyHint: true },
+        readOnly: true,
+        batchRead: true,
+      }) : undefined),
+      execute: vi.fn(),
+    };
+    const service = new ExternalToolService([provider]);
+    const registry: ExternalToolRegistry = {
+      service,
+      nativeSources: ['endpoint'],
+      search: vi.fn(async () => ({
+        tools: [{ toolRef: 'cli:wecom:doc.search', source: 'cli', namespace: 'wecom', title: 'doc.search', summary: 'Search WeCom docs' }],
+        connectionCandidates: [],
+        installCandidates: [],
+        unavailableSources: [],
+        selectedConnections: [],
+      } as ExternalDiscoveryResult)),
+      execute: executeConnector,
+    };
+    const api = {
+      registerTool: (def: ToolDefinition) => {
+        const idx = definitions.findIndex(t => t.name === def.name);
+        if (idx < 0) definitions.push(def); else definitions[idx] = def;
+      },
+      getAllTools: () => definitions as unknown as ToolInfo[],
+      getActiveTools: () => [...active],
+      setActiveTools: (names: string[]) => { active = [...new Set(names)].filter(name => definitions.some(t => t.name === name)); },
+      appendEntry: vi.fn(),
+    } as unknown as ExtensionAPI;
+
+    createXopcToolSearchExtension([], { registry })(api);
+    const searchDef = definitions.find(t => t.name === 'tool_search')!;
+
+    const first = JSON.parse((await searchDef.execute('s1', { query: 'wecom docs', limit: 5 }, new AbortController().signal, undefined, {} as ExtensionToolContext)).content[0]!.text);
+    expect(first.loadedTools).toContainEqual(expect.objectContaining({ name: 'wecom__doc_search', nextAction: 'call' }));
+    expect(first.externalTools).toEqual([]);
+    expect(active).toContain('wecom__doc_search');
+    expect(active).not.toContain('xopc_tool_describe');
+
+    const materialized = definitions.find(t => t.name === 'wecom__doc_search')!;
+    expect(materialized).toBeDefined();
+    await materialized.execute('call-1', { query: 'Q4' }, new AbortController().signal, undefined, {} as ExtensionToolContext);
+    expect(executeConnector).toHaveBeenCalledWith(
+      'call-1',
+      expect.objectContaining({ toolRef: 'cli:wecom:doc.search', arguments: { query: 'Q4' }, readOnly: true, revision: expect.any(String) }),
+      expect.any(AbortSignal),
+      undefined,
+    );
+
+    const second = JSON.parse((await searchDef.execute('s2', { query: 'wecom docs', limit: 5 }, new AbortController().signal, undefined, {} as ExtensionToolContext)).content[0]!.text);
+    expect(second.loadedTools).toEqual([]);
+    expect(second.alreadyLoaded).toContain('wecom__doc_search');
+  });
 });
