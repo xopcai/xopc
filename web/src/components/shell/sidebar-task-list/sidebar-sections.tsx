@@ -35,6 +35,7 @@ import {
   PROJECT_PREVIEW_LIMIT,
   type ProjectSidebarGroup,
   readSidebarDragPayload,
+  resolvePinnedVisibility,
   SidebarDragContext,
   sidebarSectionButtonClass,
   SidebarSortableItem,
@@ -650,7 +651,15 @@ export function SidebarPinnedSection({
   projectNames?: ReadonlyMap<string, string>;
   headerAction?: ReactNode;
 }) {
+  const [isExpanded, setIsExpanded] = useState(false);
+
   if (sessions.length === 0) return null;
+
+  const { visibleSessions, remainingCount, canToggle, showLess } = resolvePinnedVisibility(
+    sessions,
+    activeConversationId,
+    isExpanded,
+  );
 
   return (
     <section
@@ -664,7 +673,7 @@ export function SidebarPinnedSection({
         {headerAction}
       </div>
       <div className="flex flex-col gap-0.5">
-        {sessions.map((session) => (
+        {visibleSessions.map((session) => (
           <SidebarTaskRow
             key={session.key}
             session={session}
@@ -689,6 +698,26 @@ export function SidebarPinnedSection({
             }}
           />
         ))}
+        {canToggle ? (
+          <button
+            type="button"
+            className="flex h-7 w-full items-center gap-1 rounded-lg px-2 text-xs font-medium text-fg-subtle transition-colors hover:bg-surface-hover hover:text-fg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-1 focus-visible:ring-offset-surface-base"
+            onClick={() => setIsExpanded((prev) => !prev)}
+            aria-expanded={showLess}
+          >
+            <ChevronDown
+              className={cn(
+                'size-3 transition-transform duration-150 ease-out',
+                showLess && 'rotate-180',
+              )}
+              strokeWidth={1.75}
+              aria-hidden
+            />
+            {showLess
+              ? sb.projectShowLess
+              : interpolate(sb.projectShowMoreCount, { count: remainingCount })}
+          </button>
+        ) : null}
       </div>
     </section>
   );

@@ -83,6 +83,7 @@ enum SidebarPreferencesStore {
     static let defaultExpandedProjectCount = 2
     static let defaultProjectPreviewLimit = 3
     static let activeProjectPreviewLimit = 5
+    static let defaultPinnedPreviewLimit = 5
 
     private struct StoredCollapse: Codable {
         let collapsed: [String]
@@ -145,6 +146,34 @@ enum SidebarPreferencesStore {
         }
         return index >= defaultExpandedProjectCount
     }
+
+    static func resolvePinnedVisibility<Item>(
+        _ items: [Item],
+        activeID: String?,
+        isExpanded: Bool,
+        defaultLimit: Int = defaultPinnedPreviewLimit,
+        idOf: (Item) -> String
+    ) -> SidebarPinnedVisibility<Item> {
+        let activeIndex = activeID.flatMap { target in items.firstIndex(where: { idOf($0) == target }) }
+        let previewLimit = activeIndex.map { max(defaultLimit, $0 + 1) } ?? defaultLimit
+        let visibleItems = isExpanded ? items : Array(items.prefix(previewLimit))
+        let remainingCount = max(0, items.count - visibleItems.count)
+        let canToggle = items.count > previewLimit
+        let showLess = isExpanded && canToggle
+        return SidebarPinnedVisibility(
+            visibleItems: visibleItems,
+            remainingCount: remainingCount,
+            canToggle: canToggle,
+            showLess: showLess
+        )
+    }
+}
+
+struct SidebarPinnedVisibility<Item> {
+    let visibleItems: [Item]
+    let remainingCount: Int
+    let canToggle: Bool
+    let showLess: Bool
 }
 
 enum SidebarOrdering {
