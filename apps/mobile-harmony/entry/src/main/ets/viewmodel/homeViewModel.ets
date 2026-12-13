@@ -4,22 +4,6 @@ import { XopcHomeAction, XopcHomeDelivery, XopcHomeItem } from '../model/home';
 import { XopcWorkspaceRepository } from '../repository/workspaceRepository';
 import { XopcAutomationMetrics } from '../model/workspace';
 import { mobileRoute, parseHome, homeCommand } from '../common/homeProtocol';
-import { XopcUnderstandingSummary, XopcUserGoal } from '../model/userUnderstanding';
-
-interface XopcGoalPatchRequest {
-  title: string;
-  desiredOutcome: string;
-  status: string;
-  targetAt?: number | null;
-}
-
-interface XopcGoalCreateScope { type: string; }
-interface XopcGoalCreateRequest {
-  title: string;
-  desiredOutcome: string;
-  scope: XopcGoalCreateScope;
-  targetAt?: number;
-}
 
 @ObservedV2
 export class XopcProgressViewModel {
@@ -91,58 +75,5 @@ export class XopcProgressViewModel {
       await this.refresh();
     } catch (error) { this.actionError = (error as Error).message; }
     finally { this.pending = false; }
-  }
-}
-
-@ObservedV2
-export class XopcUserGoalsViewModel {
-  @Trace goals: XopcUserGoal[] = [];
-  @Trace loading: boolean = true;
-  @Trace error: string = '';
-  @Trace savingGoal: boolean = false;
-  private generation: number = 0;
-
-  dispose(): void { this.generation++; }
-  async refresh(): Promise<void> {
-    const generation = ++this.generation;
-    this.loading = true;
-    try {
-      const result = JSON.parse(await gatewaySession.request('/api/user-model/mobile-summary')) as XopcUnderstandingSummary;
-      if (generation !== this.generation) return;
-      this.goals = result.goals ?? [];
-      this.error = '';
-    } catch (error) { if (generation === this.generation) this.error = (error as Error).message; }
-    finally { if (generation === this.generation) this.loading = false; }
-  }
-
-  async saveGoal(id: string, title: string, desiredOutcome: string, status: string, targetAt?: number): Promise<boolean> {
-    if (this.savingGoal) return false;
-    this.savingGoal = true;
-    try {
-      if (id) {
-        const body: XopcGoalPatchRequest = {
-          title: title,
-          desiredOutcome: desiredOutcome,
-          status: status,
-          targetAt: targetAt ?? null
-        };
-        await gatewaySession.request('/api/user-model/goals/' + encodeURIComponent(id), 'PATCH', JSON.stringify(body));
-      } else {
-        const body: XopcGoalCreateRequest = {
-          title: title,
-          desiredOutcome: desiredOutcome,
-          scope: { type: 'global' }
-        };
-        if (targetAt !== undefined) body.targetAt = targetAt;
-        await gatewaySession.request('/api/user-model/goals', 'POST', JSON.stringify(body));
-      }
-      await this.refresh();
-      return true;
-    } catch (error) {
-      this.error = (error as Error).message;
-      return false;
-    } finally {
-      this.savingGoal = false;
-    }
   }
 }

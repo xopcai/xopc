@@ -57,10 +57,6 @@ import ai.xopc.mobile.gateway.AutomationMetrics
 import ai.xopc.mobile.gateway.AutomationMetricsNext
 import ai.xopc.mobile.gateway.NoteSummary
 import ai.xopc.mobile.gateway.NoteDetail
-import ai.xopc.mobile.gateway.UserModelSummary
-import ai.xopc.mobile.gateway.UserModelCounts
-import ai.xopc.mobile.gateway.UserGoal
-import ai.xopc.mobile.gateway.UserAssertion
 import ai.xopc.mobile.gateway.ConversationContextRef
 import ai.xopc.mobile.gateway.ChatAttachment
 import ai.xopc.mobile.gateway.ChatAttachmentStore
@@ -1097,69 +1093,16 @@ class MainScreenTest {
     composeTestRule.runOnIdle { assert(closes == 1) }
   }
 
-  @Test fun settingsOpensGatewayBackedGoalsDirectly() {
+  @Test fun settingsOpensPrivacyMemoryAndAppAboutDirectly() {
     val profile = GatewayProfile("gateway", "Test", "key", "device", emptyList(), "")
-    val summary = UserModelSummary("Mia", "Designer", UserModelCounts(4, 2, 2, 1, 3),
-      "Ship app", "Launch", listOf(UserGoal("g1", "Ship app", "Launch", "active", null, true)),
-      emptyList(), emptyList())
-    var loads = 0
     composeTestRule.setContent {
       MainContent(selectedTab = HomeTab.Me, onSelectTab = {}, connection = ConnectionUiState(
-        profile = profile, realtimeStatus = "connected",
-        me = MeUiState("gateway", summary)), onLoadUserModel = { loads++ })
-    }
-    composeTestRule.onNodeWithTag("settings-screen").assertExists()
-    composeTestRule.onNodeWithTag("settings-goals").performScrollTo().performClick()
-    composeTestRule.onNodeWithTag("user-goals-screen").assertExists()
-    composeTestRule.onNodeWithText("Ship app").assertExists()
-    composeTestRule.onNodeWithTag("user-goals-back").performClick()
-    composeTestRule.onNodeWithTag("settings-screen").assertExists()
-    assert(loads == 1)
-  }
-
-  @Test fun goalListAndCapsulesSwipeBetweenOngoingAndAchieved() {
-    val summary = UserModelSummary("Mia", "", UserModelCounts(0, 0, 0, 0, 0), "", "",
-      listOf(UserGoal("ongoing", "In progress", "Keep going", "active", null, false),
-        UserGoal("achieved", "Done already", "Delivered", "achieved", null, false)),
-      emptyList(), emptyList())
-    composeTestRule.setContent {
-      UserGoalsScreen(MeUiState("gateway", summary),
-        androidx.compose.foundation.layout.PaddingValues(), onRefresh = {}, onSaveGoal = { _, _, _, _, _ -> })
-    }
-    val ongoing = composeTestRule.onNodeWithTag("user-goals-ongoing")
-    val achieved = composeTestRule.onNodeWithTag("user-goals-achieved")
-    ongoing.assertIsSelected()
-    composeTestRule.onNodeWithTag("goal-ongoing").performTouchInput { swipeLeft() }
-    achieved.assertIsSelected()
-    composeTestRule.onNodeWithTag("goal-achieved").assertExists()
-    composeTestRule.onNodeWithTag("user-goal-sheet").assertDoesNotExist()
-
-    achieved.performTouchInput { swipeRight() }
-    ongoing.assertIsSelected()
-    composeTestRule.onNodeWithTag("goal-ongoing").assertExists()
-    achieved.performClick()
-    achieved.assertIsSelected()
-    composeTestRule.onNodeWithTag("goal-achieved").performClick()
-    composeTestRule.onNodeWithTag("user-goal-sheet").assertExists()
-  }
-
-  @Test fun settingsOpensPrivacyMenuAndAppAboutDirectly() {
-    val profile = GatewayProfile("gateway", "Test", "key", "device", emptyList(), "")
-    val summary = UserModelSummary("Mia", "Designer", UserModelCounts(0, 0, 0, 0, 0),
-      "", "", emptyList(), emptyList(), emptyList())
-    composeTestRule.setContent {
-      MainContent(selectedTab = HomeTab.Me, onSelectTab = {}, connection = ConnectionUiState(
-        profile = profile, me = MeUiState("gateway", summary)))
+        profile = profile, me = MeUiState("gateway")))
     }
     composeTestRule.onNodeWithTag("settings-privacy-memory").performScrollTo().performClick()
     composeTestRule.onNodeWithTag("about-you-screen").assertExists()
-    composeTestRule.onNodeWithTag("about-you-search-toggle").assertDoesNotExist()
-    composeTestRule.onNodeWithTag("about-you-menu").performClick()
-    composeTestRule.onNodeWithTag("about-you-tab-overview").assertIsSelected()
-    composeTestRule.onNodeWithTag("about-you-tab-understanding").performClick()
     composeTestRule.onNodeWithTag("about-you-search-toggle").performClick()
     composeTestRule.onNodeWithTag("about-you-search").assertExists()
-    composeTestRule.onNodeWithTag("about-you-search-toggle-close").performClick()
     composeTestRule.onNodeWithTag("about-you-back").performClick()
     composeTestRule.onNodeWithTag("settings-about").performScrollTo().performClick()
     composeTestRule.onNodeWithTag("settings-about-version").assertExists()
@@ -1335,30 +1278,6 @@ class MainScreenTest {
     composeTestRule.onNodeWithTag("gateway-profiles-screen").assertDoesNotExist()
   }
 
-  @Test fun understandingChatActionsPreserveSelectedAssertionAndDoNotSend() {
-    val item = UserAssertion("assertion-1", "Prefers concise answers", "user_explicit", recordedAt = 123)
-    val summary = UserModelSummary("Mia", "Designer", UserModelCounts(1, 1, 0, 0, 0),
-      "", "", emptyList(), listOf(item), emptyList())
-    val meState = MeUiState("gateway", summary, assertions = listOf(item), selectedAssertion = item,
-      selectedAssertionId = item.id)
-    var staged: UserAssertion? = item
-    var starts = 0
-    composeTestRule.setContent {
-      MainContent(selectedTab = HomeTab.Me, onSelectTab = {},
-        connection = ConnectionUiState(profile = GatewayProfile("gateway", "Test", "key", "device", emptyList(), ""),
-          me = meState),
-        onStartUnderstandingChat = { staged = it; starts++ })
-    }
-    composeTestRule.onNodeWithTag("settings-privacy-memory").performScrollTo().performClick()
-    composeTestRule.onNodeWithTag("about-you-menu").performClick()
-    composeTestRule.onNodeWithTag("about-you-tab-understanding").performClick()
-    composeTestRule.onNodeWithTag("about-you-chat-modify").performClick()
-    assert(staged == null && starts == 1)
-    composeTestRule.onNodeWithTag("assertion-assertion-1").performClick()
-    composeTestRule.onNodeWithTag("about-you-detail-chat").performClick()
-    assert(staged == item && starts == 2)
-  }
-
   @Test fun assistantShowsRemovableVersionedUnderstandingReference() {
     val id = "11111111-2222-3333-4444-555555555555"
     var removed = ""
@@ -1471,83 +1390,6 @@ class MainScreenTest {
     composeTestRule.onNodeWithTag("assistant-input").assertDoesNotExist()
     composeTestRule.runOnIdle { tab = HomeTab.Assistant }
     composeTestRule.onNodeWithTag("assistant-input").assertTextContains("A longer draft")
-  }
-
-  @Test fun goalEditorPicksOptionalDateAndKeepsDraftAfterSaveFailure() {
-    val summary = UserModelSummary("Mia", "Designer", UserModelCounts(0, 0, 0, 0, 0),
-      "", "", emptyList(), emptyList(), emptyList())
-    val state = mutableStateOf(MeUiState("gateway", summary))
-    var saved = ""
-    var attempts = 0
-    composeTestRule.setContent {
-      UserGoalsScreen(state.value, androidx.compose.foundation.layout.PaddingValues(),
-        onRefresh = {}, onSaveGoal = { id, title, outcome, _, target ->
-          assert(id == null)
-          saved = "$title|$outcome|$target"
-          attempts++
-          state.value = if (attempts == 1) state.value.copy(goalError = true)
-          else state.value.copy(goalError = false, savedGoalRevision = state.value.savedGoalRevision + 1)
-        })
-    }
-    composeTestRule.onNodeWithTag("goal-add").performClick()
-    composeTestRule.onNodeWithTag("goal-save").assertIsNotEnabled()
-    composeTestRule.onNodeWithTag("goal-title").performTextInput("Ship app")
-    composeTestRule.onNodeWithTag("goal-outcome").performTextInput("Launch")
-    Espresso.closeSoftKeyboard()
-    fun captureGoal(name: String, tag: String) {
-      val screenshotValues = android.content.ContentValues().apply {
-        put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, name)
-        put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/png")
-        put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, "Pictures/xopc-test")
-      }
-      val resolver = composeTestRule.activity.contentResolver
-      val screenshotUri = requireNotNull(resolver.insert(
-        android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, screenshotValues))
-      resolver.openOutputStream(screenshotUri)!!.use {
-        composeTestRule.onNodeWithTag(tag).captureToImage().asAndroidBitmap()
-          .compress(Bitmap.CompressFormat.PNG, 100, it)
-      }
-    }
-    captureGoal("goal-editor.png", "user-goal-sheet")
-    composeTestRule.onNodeWithTag("goal-date").performScrollTo().performClick()
-    composeTestRule.onNodeWithTag("goal-date-picker").assertExists()
-    captureGoal("goal-calendar.png", "goal-date-picker")
-    composeTestRule.onNodeWithContentDescription("Switch to text input mode").performClick()
-    val chosenDate = java.time.LocalDate.now().withDayOfMonth(15)
-    composeTestRule.onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag("goal-date-picker")))
-      .performTextInput(chosenDate.format(java.time.format.DateTimeFormatter.ofPattern("MMddyyyy")))
-    composeTestRule.onNodeWithTag("goal-date-confirm").performClick()
-    val date = java.time.LocalDate.now().withDayOfMonth(15).toString()
-    composeTestRule.onNodeWithText(date).assertExists()
-    composeTestRule.onNodeWithTag("goal-save").performClick()
-    assert(saved == "Ship app|Launch|${goalDateTimestamp(date)}")
-    composeTestRule.onNodeWithTag("user-goal-sheet").assertExists()
-    composeTestRule.onNodeWithTag("goal-save-error").performScrollTo().assertExists()
-    composeTestRule.onNodeWithTag("goal-title").performScrollTo().assertTextContains("Ship app")
-    composeTestRule.onNodeWithTag("goal-date-clear").performScrollTo().performClick()
-    composeTestRule.onNodeWithTag("goal-save").performClick()
-    composeTestRule.waitForIdle()
-    assert(saved == "Ship app|Launch|null")
-    composeTestRule.onNodeWithTag("user-goal-sheet").assertDoesNotExist()
-  }
-
-  @Test fun editingGoalPrefillsFieldsAndSendsChangedStatus() {
-    val summary = UserModelSummary("Mia", "", UserModelCounts(0, 0, 0, 0, 0), "", "",
-      listOf(UserGoal("goal-1", "Ship app", "Launch", "active", null, false)),
-      emptyList(), emptyList())
-    var received = ""
-    composeTestRule.setContent {
-      UserGoalsScreen(MeUiState("gateway", summary),
-        androidx.compose.foundation.layout.PaddingValues(), onRefresh = {},
-        onSaveGoal = { id, title, outcome, status, target ->
-          received = "$id|$title|$outcome|$status|$target"
-        })
-    }
-    composeTestRule.onNodeWithTag("goal-goal-1").performClick()
-    composeTestRule.onNodeWithTag("goal-title").assertTextContains("Ship app")
-    composeTestRule.onNodeWithText("Paused").performClick()
-    composeTestRule.onNodeWithTag("goal-save").performClick()
-    assert(received == "goal-1|Ship app|Launch|paused|null")
   }
 
   @Test fun librarySearchKeepsQueryAcrossScopesAndClearsOnBack() {

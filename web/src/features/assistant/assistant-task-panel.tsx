@@ -1,7 +1,8 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { CircleCheck, Clock3, Files, ListTodo, Paperclip, Pencil, ShieldCheck } from 'lucide-react';
+import { CalendarClock, CircleCheck, Clock3, Compass, Files, ListTodo, Paperclip, Pencil, Plus, ShieldCheck } from 'lucide-react';
 import { Link, useLocation } from 'react-router-dom';
 
+import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { SlidingTabList } from '@/components/ui/sliding-tab-list';
 import { attachmentFromDeliverable } from '@/features/chat/attachments/attachment-utils-core';
@@ -17,9 +18,22 @@ import {
   registerAssistantAvatarAnchor,
   useAssistantAvatarFlightStore,
 } from './assistant-avatar-flight';
+import {
+  assistantFollowUpCreatePrompt,
+  assistantFollowingStarterChips,
+  assistantScheduleCreatePrompt,
+  assistantTaskCreatePrompt,
+  assistantTaskStarterChips,
+  handoffToAssistantChat,
+} from './assistant-chat-handoff';
 import { DeliverablesPanel } from './assistant-deliverables-panel';
-import { ProactiveFollowingSection } from '../proactive/proactive-following';
-import { AssistantSchedules } from './assistant-schedules';
+import {
+  ProactiveFocusRulesSection,
+  ProactiveFollowingSection,
+  usePendingAutonomyPromotions,
+  useProactiveFocusRules,
+} from '../proactive/proactive-following';
+import { AssistantSchedules, useAssistantSchedules } from './assistant-schedules';
 import { formatAssistantTaskTime } from './assistant-task-time';
 import { AssistantAvatar } from './assistant-avatar';
 import { AssistantWorkStatusTicker } from './assistant-work-status-ticker';
@@ -31,7 +45,7 @@ import {
 
 const rowClass = 'flex min-w-0 items-start gap-2.5 rounded-xl px-2 py-2 text-left transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent';
 const rowIconClass = 'mt-0.5 grid size-5 shrink-0 place-items-center text-fg-muted';
-type PersonalTab = 'tasks' | 'deliverables';
+type PersonalTab = 'tasks' | 'following' | 'deliverables';
 
 function groupTasksByDate(items: AssistantWorkItem[], zh: boolean) {
   const today = new Date();
@@ -112,6 +126,7 @@ export function AssistantTaskPanel({ scope, zh, closeOnNavigate = false, visible
   scope: string; zh: boolean; closeOnNavigate?: boolean; visible?: boolean; flightReady?: boolean; onNavigate?: () => void;
 }) {
   const [tab, setTab] = useState<PersonalTab>('tasks');
+  const [followingVisited, setFollowingVisited] = useState(false);
   const [deliverablesVisited, setDeliverablesVisited] = useState(false);
   const avatarAnchorRef = useRef<HTMLDivElement>(null);
   const avatarHidden = useAssistantAvatarFlightStore(state => isAssistantAvatarAnchorHidden(state, 'panel'));
@@ -125,8 +140,25 @@ export function AssistantTaskPanel({ scope, zh, closeOnNavigate = false, visible
   if (closeOnNavigate) search.delete('workspaceTab');
   const query = search.toString();
   const personalHref = query ? `${location.pathname}?${query}` : location.pathname;
-  const { work: data, workError: error, prompt, following, refreshWork: mutate, avatarState, summary, statusItems, attentionCount } = useAssistantWorkOverview(scope, zh);
+  const {
+    work: data,
+    workError: error,
+    prompt,
+    following,
+    refreshWork: mutate,
+    avatarState,
+    summary,
+    statusItems,
+    taskAttentionCount,
+    activeFollowingCount,
+  } = useAssistantWorkOverview(scope, zh);
   const tasksVisible = tab === 'tasks';
+  const followingVisible = tab === 'following';
+  const deliverablesVisible = tab === 'deliverables';
+  const followingDataActive = visible && (followingVisible || followingVisited);
+  const { data: schedulesData, error: schedulesError } = useAssistantSchedules(scope, visible);
+  const { data: focusRulesData, error: focusRulesError } = useProactiveFocusRules(followingDataActive && scope !== 'new');
+  const { data: pendingPromotionsData } = usePendingAutonomyPromotions(visible && scope !== 'new');
   const { items: historyItems, error: historyError, loading, hasMore, loadMore, retry } = useAssistantWorkHistory(scope, data, tasksVisible);
   const { listRef, loadMoreRef } = useAssistantListPagination(visible && hasMore && !loading && !historyError, loadMore);
   const { profile, displayName } = useAssistantProfile();
@@ -169,21 +201,40 @@ export function AssistantTaskPanel({ scope, zh, closeOnNavigate = false, visible
   const groups = groupTasksByDate([...pending.filter(ended), ...historyItems.filter(item => !currentIds.has(item.id))], zh);
   const mainPrompt = isOpenAssistantPrompt(prompt) && !attention.some(item => item.prompt?.id === prompt.id) ? prompt : null;
   const closePanel = onNavigate ?? (closeOnNavigate ? () => useRightWorkspaceStore.getState().setOpen(false, scope) : undefined);
+  const handleChatPrompt = (text: string) => handoffToAssistantChat(text, scope, closePanel);
   const row = (item: AssistantWorkItem, dateInHeading = false) => <li key={item.id}><WorkRow item={item} zh={zh} scope={scope} personalHref={personalHref} dateInHeading={dateInHeading} onNavigate={closePanel} /></li>;
   const spaceLabel = messages(zh ? 'zh' : 'en').productNavigation.domains.space;
-  const tabs = [
-    { id: 'tasks', label: zh ? '任务' : 'Tasks', Icon: ListTodo },
-    { id: 'deliverables', label: spaceLabel, Icon: Files },
-  ] as const;
-  const hasFollowing = Boolean(
+  const schedules = schedulesData?.payload ?? [];
+  const enabledSchedulesCount = schedules.filter(item => item.enabled).length;
+  const focusRules = Array.isArray(focusRulesData) ? focusRulesData : [];
+  const pendingPromotionsCount = Array.isArray(pendingPromotionsData)
+    ? pendingPromotionsData.filter(item => item.status === 'pending').length
+    : 0;
+  const hasFollowingItems = Boolean(
     following && (
       (following.matters?.length ?? 0) > 0
       || (following.oneShot?.length ?? 0) > 0
       || (following.recurring?.length ?? 0) > 0
       || (following.inboxPendingCount ?? 0) > 0
     ),
-  );
-  const empty = !current.length && !data?.total && !mainPrompt && !hasFollowing;
+  ) || pendingPromotionsCount > 0;
+  const followingBadgeCount = activeFollowingCount
+    + (following?.inboxPendingCount ?? 0)
+    + pendingPromotionsCount
+    + enabledSchedulesCount;
+  const followingLoaded = Boolean(following || schedulesData || focusRulesData);
+  const followingEmpty = followingLoaded
+    && !hasFollowingItems
+    && schedules.length === 0
+    && focusRules.length === 0
+    && !schedulesError
+    && !focusRulesError;
+  const tabs = [
+    { id: 'tasks', label: zh ? '任务' : 'Tasks', Icon: ListTodo, badge: taskAttentionCount },
+    { id: 'following', label: zh ? '跟进' : 'Following', Icon: Compass, badge: followingBadgeCount },
+    { id: 'deliverables', label: spaceLabel, Icon: Files, badge: 0 },
+  ] as const;
+  const tasksEmpty = !current.length && !data?.total && !mainPrompt;
   return <div className="flex min-h-0 flex-1 flex-col overflow-hidden" aria-label={zh ? '派发的任务' : 'Delegated tasks'}>
     <header data-personal-task-identity className="flex shrink-0 flex-col items-center px-4 pb-7 pt-1 text-center sm:px-6">
       <div className="relative size-[7.5rem] sm:size-32">
@@ -223,25 +274,56 @@ export function AssistantTaskPanel({ scope, zh, closeOnNavigate = false, visible
         ) : null}
       </div>
     </header>
-    <SlidingTabList role="tablist" aria-label={zh ? `任务与${spaceLabel}` : `Tasks and ${spaceLabel}`} className="personal-panel-stagger personal-panel-stagger-3 mx-4 mb-3 grid shrink-0 grid-cols-2 gap-1 rounded-full bg-surface-inset p-1 sm:mx-6"
+    <SlidingTabList role="tablist" aria-label={zh ? `任务、跟进与${spaceLabel}` : `Tasks, Following and ${spaceLabel}`} className="personal-panel-stagger personal-panel-stagger-3 mx-4 mb-3 grid shrink-0 grid-cols-3 gap-1 rounded-full bg-surface-inset p-1 sm:mx-6"
       indicatorClassName="rounded-full bg-surface-base shadow-sm dark:bg-surface-active dark:shadow-none">
-      {tabs.map(({ id, label, Icon }) => <button key={id} type="button" role="tab" id={`${panelId}-${id}-tab`} aria-controls={`${panelId}-${id}`}
+      {tabs.map(({ id, label, Icon, badge }) => <button key={id} type="button" role="tab" id={`${panelId}-${id}-tab`} aria-controls={`${panelId}-${id}`}
         aria-selected={tab === id} tabIndex={tab === id ? 0 : -1} onClick={() => {
           setTab(id);
+          if (id === 'following') setFollowingVisited(true);
           if (id === 'deliverables') setDeliverablesVisited(true);
         }}
-        className={cn('flex min-h-9 min-w-0 items-center justify-center gap-1.5 rounded-full px-1 text-xs font-medium whitespace-nowrap text-fg-muted transition-[color,transform] duration-150 hover:text-fg active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent motion-reduce:active:scale-100', tab === id && 'text-fg')}>
-        <Icon className="size-4 shrink-0" strokeWidth={1.7} aria-hidden />
-        {label}{id === 'tasks' && attentionCount > 0 ? <span className="text-fg-muted" aria-label={zh ? `${attentionCount} 项待处理` : `${attentionCount} need attention`}>{attentionCount}</span> : null}
+        className={cn('flex min-h-9 min-w-0 items-center justify-center gap-1 rounded-full px-1 text-xs font-medium whitespace-nowrap text-fg-muted transition-[color,transform] duration-150 hover:text-fg active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent motion-reduce:active:scale-100', tab === id && 'text-fg')}>
+        <Icon className="size-3.5 shrink-0" strokeWidth={1.7} aria-hidden />
+        <span className="truncate">{label}</span>
+        {badge > 0 ? <span className="tabular-nums text-[11px] text-fg-muted" aria-label={id === 'tasks' ? (zh ? `${badge} 项待处理` : `${badge} need attention`) : (zh ? `${badge} 项跟进中` : `${badge} active`)}>{badge}</span> : null}
       </button>)}
     </SlidingTabList>
     <div ref={listRef} hidden={!tasksVisible} role="tabpanel" id={`${panelId}-tasks`} aria-labelledby={`${panelId}-tasks-tab`}
-      className="personal-panel-stagger personal-panel-stagger-4 min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-6 pt-3 [scrollbar-gutter:stable] sm:px-6">
+      className="personal-panel-stagger personal-panel-stagger-4 min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-6 pt-2 [scrollbar-gutter:stable] sm:px-6">
+      <div className="mb-3 flex items-center justify-end">
+        <Button
+          type="button"
+          variant="ghost"
+          className="h-8 gap-1 rounded-full px-3 text-xs text-fg-muted hover:text-fg"
+          disabled={scope === 'new'}
+          onClick={() => handleChatPrompt(assistantTaskCreatePrompt(zh))}
+        >
+          <Plus className="size-3.5" aria-hidden />
+          {zh ? '新建任务' : 'New task'}
+        </Button>
+      </div>
       {!data && !error && !mainPrompt ? <div className="space-y-2" aria-label={zh ? '正在读取任务' : 'Loading tasks'}>{[0, 1, 2].map(key => <Skeleton key={key} className="h-14 rounded-xl" />)}</div> : null}
       {error ? <p role="alert" className="px-3 pb-3 text-sm text-fg-muted">{zh ? '暂时无法更新任务。' : 'Could not update tasks.'} <button type="button" className="text-accent-fg underline" onClick={() => void mutate()}>{zh ? '重试' : 'Try again'}</button></p> : null}
-      {data && empty ? <p className="px-2 py-6 text-center text-sm text-fg-muted">
-        {zh ? '可以在对话里交代你想推进的事。' : 'Delegate work from the conversation.'}
-      </p> : null}
+      {data && tasksEmpty ? (
+        <div className="space-y-3 px-2 py-6 text-center">
+          <p className="text-sm text-fg-muted">
+            {zh ? '在对话里交代想推进的事，Ada 会帮你拆解并跟进完成。' : 'Tell Ada what you want to move forward right in chat.'}
+          </p>
+          <div className="flex flex-col gap-1.5">
+            {assistantTaskStarterChips(zh).map(chip => (
+              <button
+                key={chip}
+                type="button"
+                disabled={scope === 'new'}
+                onClick={() => handleChatPrompt(chip)}
+                className="rounded-xl bg-surface-inset px-3 py-2 text-left text-xs leading-5 text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              >
+                {chip}
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : null}
       <div className="space-y-5">
         {mainPrompt || attention.length ? <WorkGroup title={zh ? '待你处理' : 'Needs your attention'}>
           {mainPrompt ? <li><Link to={personalHref} state={{ focusClarification: mainPrompt.id }} className={rowClass} onClick={closePanel}>
@@ -252,8 +334,6 @@ export function AssistantTaskPanel({ scope, zh, closeOnNavigate = false, visible
           {attention.map(item => row(item))}
         </WorkGroup> : null}
         {active.length ? <WorkGroup title={zh ? '当前任务' : 'Current tasks'}>{active.map(item => row(item))}</WorkGroup> : null}
-        <ProactiveFollowingSection scope={scope} visible={visible && tasksVisible} zh={zh} onNavigate={closePanel} />
-        <AssistantSchedules scope={scope} visible={visible && tasksVisible} zh={zh} />
         {groups.map(({ title, items, dateInHeading }) => <WorkGroup key={title} title={title}>{items.map(item => row(item, dateInHeading))}</WorkGroup>)}
         {historyError ? <p role="alert" className="px-2 text-sm text-fg-muted">
           <button type="button" className="min-h-9 text-accent-fg underline" onClick={retry}>{zh ? '加载失败，重试' : 'Loading failed. Try again'}</button>
@@ -262,7 +342,56 @@ export function AssistantTaskPanel({ scope, zh, closeOnNavigate = false, visible
       </div>
       {hasMore ? <div ref={loadMoreRef} className="h-px" aria-hidden /> : null}
     </div>
-    <DeliverablesPanel scope={scope} zh={zh} enabled={deliverablesVisited} active={visible && !tasksVisible}
+    <div hidden={!followingVisible} role="tabpanel" id={`${panelId}-following`} aria-labelledby={`${panelId}-following-tab`}
+      className="personal-panel-stagger personal-panel-stagger-4 min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-6 pt-2 [scrollbar-gutter:stable] sm:px-6">
+      <div className="mb-3 flex flex-wrap items-center gap-1.5 px-1">
+        <button
+          type="button"
+          disabled={scope === 'new'}
+          onClick={() => handleChatPrompt(assistantFollowUpCreatePrompt(zh))}
+          className="inline-flex min-h-8 items-center gap-1.5 rounded-full bg-surface-inset px-3 text-xs font-medium text-fg transition-colors hover:bg-surface-hover disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        >
+          <Plus className="size-3.5 text-fg-muted" aria-hidden />
+          {zh ? '新增跟进' : 'New follow-up'}
+        </button>
+        <button
+          type="button"
+          disabled={scope === 'new'}
+          onClick={() => handleChatPrompt(assistantScheduleCreatePrompt(zh))}
+          className="inline-flex min-h-8 items-center gap-1.5 rounded-full bg-surface-inset px-3 text-xs font-medium text-fg transition-colors hover:bg-surface-hover disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        >
+          <CalendarClock className="size-3.5 text-fg-muted" aria-hidden />
+          {zh ? '新增定时' : 'New schedule'}
+        </button>
+      </div>
+      {followingEmpty ? (
+        <div className="space-y-3 px-2 py-6 text-center">
+          <p className="text-sm text-fg-muted">
+            {zh ? '在对话里告诉 Ada 需要盯着的进展、定时提醒或关注主题。' : 'Tell Ada in chat what to keep watching, schedule, or follow up on.'}
+          </p>
+          <div className="flex flex-col gap-1.5">
+            {assistantFollowingStarterChips(zh).map(chip => (
+              <button
+                key={chip}
+                type="button"
+                disabled={scope === 'new'}
+                onClick={() => handleChatPrompt(chip)}
+                className="rounded-xl bg-surface-inset px-3 py-2 text-left text-xs leading-5 text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              >
+                {chip}
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-5">
+          <ProactiveFollowingSection scope={scope} visible={visible && followingVisible} zh={zh} onNavigate={closePanel} onChatPrompt={handleChatPrompt} />
+          <AssistantSchedules scope={scope} visible={visible && followingVisible} zh={zh} onChatPrompt={handleChatPrompt} hideWhenEmpty={followingEmpty} />
+          <ProactiveFocusRulesSection scope={scope} visible={visible && followingVisible} zh={zh} onChatPrompt={handleChatPrompt} hideWhenEmpty />
+        </div>
+      )}
+    </div>
+    <DeliverablesPanel scope={scope} zh={zh} enabled={deliverablesVisited} active={visible && deliverablesVisible}
       id={`${panelId}-deliverables`} labelledBy={`${panelId}-deliverables-tab`} sourceHref={personalHref} onSource={closePanel} />
   </div>;
 }

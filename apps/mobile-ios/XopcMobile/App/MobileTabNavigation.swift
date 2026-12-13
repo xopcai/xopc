@@ -321,6 +321,18 @@ extension AppState {
         }
     }
 
+    func handoffAssistantDraft(_ text: String) {
+        assistantDraftHandoff = AssistantDraftHandoff(text: text)
+        selectedTab = .ada
+        popToRoot(in: .ada)
+    }
+
+    func consumeAssistantDraftHandoff(id: UUID) {
+        if assistantDraftHandoff?.id == id {
+            assistantDraftHandoff = nil
+        }
+    }
+
     func clearAllStacksForGatewaySwitch() {
         tabPaths.removeAll()
         sessionConversations = [ordinaryRootRoute.slotID: makeInitialRootDraft()]
@@ -328,5 +340,6 @@ extension AppState {
         selectedTab = .conversations
         externalIntake = nil
         externalIntakeError = nil
+        assistantDraftHandoff = nil
     }
 }

@@ -1,15 +1,29 @@
 import { layoutState, XopcLayoutState } from '../service/layoutState';
 import { appSettings } from '../service/settings';
-import { SEGMENTED_PAGE_TAP_SLOP_VP, XopcSegmentedTabs } from './SegmentedTabs';
+import { XopcSegmentedTabs } from './SegmentedTabs';
 import { xopcConfirmDialog, xopcSheetOptions } from '../common/dialogActions';
 import { xopcPagerAnimated, xopcPagerDuration } from '../common/motionTokens';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
 import { XopcMobileRoute } from '../model/home';
-import { XopcUnderstandingItem, XopcUnderstandingProfile, XopcUnderstandingRule, XopcWorkMemoryItem } from '../model/userUnderstanding';
+import {
+  XopcMemoryDocMeta,
+  XopcMemoryParsedDoc,
+  XopcMemoryParsedEntry,
+  XopcMemoryParsedSection,
+  XopcMemoryRevision,
+  XopcMemorySearchHit
+} from '../model/userUnderstanding';
 import { XopcUserUnderstandingViewModel } from '../viewmodel/userUnderstandingViewModel';
-import { XOPC_PAGE_HEADER_HEIGHT_VP, XopcBrandLoading, XopcListSkeleton, XopcPageHeader, XopcPageSearchField, XopcPaginationFooter, XopcSectionLabel } from './MobileComponents';
+import {
+  XOPC_PAGE_HEADER_HEIGHT_VP,
+  XopcBrandLoading,
+  XopcListSkeleton,
+  XopcPageHeader,
+  XopcPageSearchField,
+  XopcSectionLabel,
+  XopcSheetHeader
+} from './MobileComponents';
 import { userErrorMessage } from '../common/userError';
-import { XopcLoopi } from './Loopi';
 
 @ComponentV2
 export struct XopcAboutYouView {
@@ -19,20 +33,28 @@ export struct XopcAboutYouView {
   @Local section: number = 0;
   @Local layout: XopcLayoutState = layoutState;
   private pager: SwiperController = new SwiperController();
-  private sections: string[] = ['overview', 'understanding', 'work'];
-  @Local expandedWorkId: string = '';
-  @Local pageVisible: boolean = false;
+  private sections: string[] = ['about', 'timeline', 'settings'];
+
   @Local searchOpen: boolean = false;
-  @Local editProfileOpen: boolean = false;
-  @Local editingStatement: boolean = false;
-  @Local sourcesOpen: boolean = false;
-  @Local callName: string = '';
-  @Local role: string = '';
-  @Local pronouns: string = '';
-  @Local timezone: string = '';
-  @Local locale: string = '';
-  @Local customPronouns: boolean = false;
-  @Local statement: string = '';
+  @Local quickInput: string = '';
+  @Local showRawMarkdown: boolean = false;
+  @Local rawDraft: string = '';
+
+  // Entry editor sheet state
+  @Local entrySheetOpen: boolean = false;
+  @Local entryDocId: string = 'profile';
+  @Local entrySection: string = '';
+  @Local entryKey: string = '';
+  @Local entryText: string = '';
+  @Local entryPinned: boolean = false;
+  @Local entryHardRule: boolean = false;
+
+  // Create notebook sheet state
+  @Local createDocSheetOpen: boolean = false;
+  @Local createDocKind: string = 'project';
+  @Local createDocTitle: string = '';
+  @Local createDocSummary: string = '';
+
   @Event onExit: () => void = (): void => {};
   @Event onNavigate: (route: XopcMobileRoute) => void = (_route: XopcMobileRoute): void => {};
 
@@ -40,159 +62,12 @@ export struct XopcAboutYouView {
   aboutToDisappear(): void { this.model.dispose(); }
 
   private async loadInitial(): Promise<void> {
-    if (this.initialId) {
-      this.section = 1;
-      void this.model.refresh();
-      await this.model.open(this.initialId);
-      return;
-    }
-    const key = appSettings.pageSelection('privacy-memory', this.sections, 'overview');
+    const key = appSettings.pageSelection('privacy-memory-v2', this.sections, 'about');
     this.section = Math.max(0, this.sections.indexOf(key));
-    if (this.section === 2) void this.model.loadWork();
-    await this.model.refresh();
-    if (this.section === 1 && !this.model.items.length && !this.model.loadingMore) await this.model.load('all');
-  }
-
-  private openProfileEditor(): void {
-    const profile = this.model.summary?.profile;
-    if (!profile) return;
-    this.callName = profile.callName;
-    this.role = profile.role;
-    this.pronouns = profile.pronouns;
-    this.timezone = profile.timezone;
-    this.locale = profile.locale.toLowerCase().startsWith('zh') ? 'zh' : 'en';
-    this.customPronouns = this.pronouns !== '' && !this.pronounValues().includes(this.pronouns);
-    this.editProfileOpen = true;
-  }
-
-  private pronounValues(): string[] {
-    return ['', this.text($r('app.string.about_you_pronouns_they')),
-      this.text($r('app.string.about_you_pronouns_she')), this.text($r('app.string.about_you_pronouns_he'))];
-  }
-
-  private pronounOptions(): SelectOption[] {
-    const options: SelectOption[] = [];
-    const values: string[] = this.pronounValues();
-    values.forEach((item: string, index: number): void => {
-      options.push({ value: index === 0 ? this.text($r('app.string.about_you_not_set')) : item });
-    });
-    options.push({ value: this.text($r('app.string.about_you_custom')) });
-    return options;
-  }
-
-  private pronounIndex(): number {
-    if (this.customPronouns) return this.pronounValues().length;
-    const index: number = this.pronounValues().indexOf(this.pronouns);
-    return index < 0 ? 0 : index;
-  }
-
-  private pronounLabel(): string {
-    if (this.customPronouns) return this.text($r('app.string.about_you_custom'));
-    return this.pronouns || this.text($r('app.string.about_you_not_set'));
-  }
-
-  private timezoneValues(): string[] {
-    const values: string[] = ['Asia/Shanghai', 'Asia/Hong_Kong', 'Asia/Tokyo', 'Asia/Singapore',
-      'Europe/London', 'Europe/Berlin', 'America/New_York', 'America/Los_Angeles', 'UTC'];
-    if (this.timezone && !values.includes(this.timezone)) values.unshift(this.timezone);
-    return values;
-  }
-
-  private timezoneOptions(): SelectOption[] {
-    const options: SelectOption[] = [];
-    this.timezoneValues().forEach((item: string): void => { options.push({ value: item }); });
-    return options;
-  }
-
-  private timezoneIndex(): number {
-    const index: number = this.timezoneValues().indexOf(this.timezone);
-    return index < 0 ? 0 : index;
-  }
-
-  private localeOptions(): SelectOption[] {
-    return [{ value: this.text($r('app.string.about_you_language_zh')) },
-      { value: this.text($r('app.string.about_you_language_en')) }];
-  }
-
-  private localeLabel(): ResourceStr {
-    return this.locale === 'zh' ? $r('app.string.about_you_language_zh') : $r('app.string.about_you_language_en');
-  }
-
-  private emptyTitle(): ResourceStr {
-    if (this.model.query.trim()) return $r('app.string.about_you_empty_search_title');
-    if (this.model.filter === 'explicit') return $r('app.string.about_you_empty_explicit_title');
-    if (this.model.filter === 'learned') return $r('app.string.about_you_empty_learned_title');
-    if (this.model.filter === 'review') return $r('app.string.about_you_empty_review_title');
-    return $r('app.string.about_you_empty_all_title');
-  }
-
-  private async saveProfile(): Promise<void> {
-    const profile: XopcUnderstandingProfile = {
-      callName: this.callName, role: this.role, pronouns: this.pronouns,
-      timezone: this.timezone, locale: this.locale
-    };
-    await this.model.saveProfile(profile);
-    if (!this.model.error) this.editProfileOpen = false;
-  }
-
-  private openItem(item: XopcUnderstandingItem): void {
-    this.statement = item.statement;
-    this.editingStatement = false;
-    this.sourcesOpen = false;
-    this.model.open(item.id);
-  }
-
-  private async saveStatement(): Promise<void> {
-    const value = this.statement.trim();
-    if (!value) return;
-    await this.model.saveStatement(value);
-    if (!this.model.error) this.editingStatement = false;
-  }
-
-  private async confirmDelete(): Promise<void> {
-    const confirmed = await xopcConfirmDialog(this.getUIContext(), {
-      title: $r('app.string.about_you_delete_title'),
-      message: $r('app.string.about_you_delete_help'),
-      confirmLabel: $r('app.string.delete'),
-      destructive: true,
-    });
-    if (confirmed) void this.model.removeSelected();
-  }
-
-  private sourceLabel(item: XopcUnderstandingItem): Resource {
-    if (['candidate', 'needs_review', 'conflicted'].includes(item.status)) return $r('app.string.about_you_needs_review');
-    if (item.authority === 'user_explicit') return $r('app.string.about_you_explicit');
-    if (item.authority === 'system_inferred') return $r('app.string.about_you_system_inference');
-    if (item.authority === 'external_untrusted') return $r('app.string.about_you_connected');
-    return $r('app.string.about_you_learned');
-  }
-
-  private scopeLabel(scope: string): Resource {
-    if (scope === 'global') return $r('app.string.about_you_scope_global');
-    if (scope === 'agent') return $r('app.string.about_you_scope_agent');
-    if (scope === 'project') return $r('app.string.about_you_scope_project');
-    if (scope === 'workspace') return $r('app.string.about_you_scope_workspace');
-    if (scope === 'session') return $r('app.string.about_you_scope_session');
-    return $r('app.string.about_you_scope_other');
-  }
-
-  private sourceText(item: XopcUnderstandingItem): string {
-    if (!item.sources.length) return this.text(this.sourceLabel(item));
-    return item.sources.map((source): string => source.label ?? this.text($r('app.string.about_you_system_inference'))).join(' · ');
-  }
-
-  private text(resource: Resource): string {
-    return this.getUIContext().getHostContext()?.resourceManager.getStringSync(resource.id) ?? '';
-  }
-
-  private openConversation(item?: XopcUnderstandingItem): void {
-    this.onNavigate({
-      page: 'understanding-chat',
-      itemId: item?.id ?? '',
-      prompt: this.text(item ? $r('app.string.about_you_chat_item_prompt') : $r('app.string.about_you_chat_general_prompt')),
-      title: item?.statement ?? '',
-      version: item?.recordedAt.toString() ?? ''
-    });
+    await this.model.refreshAll();
+    if (this.initialId && this.initialId !== 'profile') {
+      await this.model.openDoc(this.initialId);
+    }
   }
 
   private closeSearch(): void {
@@ -202,473 +77,635 @@ export struct XopcAboutYouView {
   }
 
   private selectSection(key: string): void {
-    const section = this.sections.indexOf(key);
-    if (section < 0 || section === this.section) return;
-    this.pager.changeIndex(section, xopcPagerAnimated(this.layout.reduceMotion, this.section - section));
+    const target = this.sections.indexOf(key);
+    if (target < 0 || target === this.section) return;
+    this.pager.changeIndex(target, xopcPagerAnimated(this.layout.reduceMotion, this.section - target));
   }
 
-  private commitSection(section: number): void {
-    const key = this.sections[section];
-    if (!key || section === this.section) return;
-    this.closeSearch();
-    this.section = section;
-    appSettings.rememberPageSelection('privacy-memory', key);
-    if (section === 1 && !this.model.items.length) void this.model.load('all');
-    if (section === 2) void this.model.loadWork();
+  private commitSection(index: number): void {
+    const key = this.sections[index];
+    if (!key || index === this.section) return;
+    this.section = index;
+    appSettings.rememberPageSelection('privacy-memory-v2', key);
+  }
+
+  private originLabel(origin: string): string {
+    switch (origin) {
+      case 'explicit': return '明确告知';
+      case 'learned': return '对话习得';
+      case 'verified': return '验证通过';
+      case 'manual': return '手动编辑';
+      case 'migrated': return '已迁移';
+      default: return origin;
+    }
+  }
+
+  private actorLabel(actor: string): string {
+    switch (actor) {
+      case 'user': return '你的修改';
+      case 'agent_tool': return '对话中记住';
+      case 'background_learn': return '自动学习';
+      case 'dreaming': return '记忆整理';
+      case 'external_edit': return '外部编辑器';
+      case 'migration': return '迁移';
+      default: return actor;
+    }
+  }
+
+  private diffLines(diff: string): string[] {
+    return diff
+      .split('\n')
+      .filter((line: string): boolean => !line.startsWith('--- ') && !line.startsWith('+++ ') && !line.startsWith('@@ '))
+      .filter((line: string): boolean => line.startsWith('+') || line.startsWith('-'));
+  }
+
+  private openAddEntry(docId: string, sectionTitle: string): void {
+    this.entryDocId = docId;
+    this.entrySection = sectionTitle;
+    this.entryKey = '';
+    this.entryText = '';
+    this.entryPinned = false;
+    this.entryHardRule = false;
+    this.entrySheetOpen = true;
+  }
+
+  private openEditEntry(docId: string, entry: XopcMemoryParsedEntry): void {
+    this.entryDocId = docId;
+    this.entrySection = entry.sectionTitle;
+    this.entryKey = entry.entryKey;
+    this.entryText = entry.cleanText;
+    this.entryPinned = entry.pinned;
+    this.entryHardRule = entry.isHardRule;
+    this.entrySheetOpen = true;
+  }
+
+  private async submitEntrySheet(): Promise<void> {
+    const content = this.entryText.trim();
+    if (!content) return;
+    const isTodo = this.entrySection.includes('待办') || this.entrySection.includes('承诺');
+    const ok = this.entryKey
+      ? await this.model.patchDoc(this.entryDocId, {
+        action: 'update',
+        entryKey: this.entryKey,
+        content: content,
+        pinned: this.entryPinned,
+        isHardRule: this.entryHardRule,
+      })
+      : await this.model.patchDoc(this.entryDocId, {
+        action: 'add',
+        section: this.entrySection,
+        content: content,
+        pinned: this.entryPinned,
+        isHardRule: this.entryHardRule,
+        checked: isTodo ? false : undefined,
+      });
+    if (ok) this.entrySheetOpen = false;
+  }
+
+  private async confirmDeleteEntry(): Promise<void> {
+    if (!this.entryKey) return;
+    const confirmed = await xopcConfirmDialog(this.getUIContext(), {
+      title: '删除这条记忆？',
+      message: '删除后可在「动态」中一键还原。',
+      confirmLabel: $r('app.string.delete'),
+      destructive: true,
+    });
+    if (!confirmed) return;
+    const ok = await this.model.patchDoc(this.entryDocId, { action: 'delete', entryKey: this.entryKey });
+    if (ok) this.entrySheetOpen = false;
+  }
+
+  private async confirmDeleteDoc(doc: XopcMemoryParsedDoc): Promise<void> {
+    const confirmed = await xopcConfirmDialog(this.getUIContext(), {
+      title: '删除记忆本「' + doc.frontmatter.title + '」？',
+      message: '文件将被移入回收归档，可在动态中查看记录。',
+      confirmLabel: $r('app.string.delete'),
+      destructive: true,
+    });
+    if (!confirmed) return;
+    await this.model.deleteDoc(doc.docId);
+  }
+
+  private openCreateDoc(kind: string): void {
+    this.createDocKind = kind;
+    this.createDocTitle = '';
+    this.createDocSummary = '';
+    this.createDocSheetOpen = true;
+  }
+
+  private async submitCreateDoc(): Promise<void> {
+    const created = await this.model.createDoc(this.createDocKind, this.createDocTitle, this.createDocSummary);
+    if (created) {
+      this.createDocSheetOpen = false;
+      this.showRawMarkdown = false;
+    }
   }
 
   @Builder
   private mainHeader() {
     XopcPageHeader({
-      heading: this.section === 0 ? $r('app.string.about_you_overview') : this.section === 1
-        ? $r('app.string.about_you_understanding') : $r('app.string.about_you_work_memory'),
+      heading: this.section === 0 ? '关于你' : this.section === 1 ? '记忆动态' : '隐私与设置',
       titleOptions: [
-        { key: 'overview', label: $r('app.string.about_you_overview'), id: 'about-you-tab-overview' },
-        { key: 'understanding', label: $r('app.string.about_you_understanding'), id: 'about-you-tab-understanding' },
-        { key: 'work', label: $r('app.string.about_you_work_memory'), id: 'about-you-tab-work' }
+        { key: 'about', label: '关于你', id: 'about-you-tab-about' },
+        { key: 'timeline', label: '动态', id: 'about-you-tab-timeline' },
+        { key: 'settings', label: '设置', id: 'about-you-tab-settings' }
       ],
-      selectedTitle: this.sections[this.section], titleMenuId: 'about-you-menu',
+      selectedTitle: this.sections[this.section],
+      titleMenuId: 'about-you-menu',
       onSelectTitle: (key: string): void => { this.selectSection(key); },
-      backVisible: true, onBack: (): void => { if (this.searchOpen) this.closeSearch(); else this.onExit(); },
-      searchId: this.section === 1 ? 'about-you-search-open' : '', searchOpen: this.searchOpen,
+      backVisible: true,
+      onBack: (): void => { if (this.searchOpen) this.closeSearch(); else this.onExit(); },
+      searchId: 'about-you-search-open',
+      searchOpen: this.searchOpen,
       onSearch: (): void => { if (this.searchOpen) this.closeSearch(); else this.searchOpen = true; }
     })
   }
 
   @Builder
-  private cardTitle(title: ResourceStr) {
-    Text(title).fontSize(16).fontWeight(FontWeight.Bold).fontColor(this.colors.foreground)
-  }
-
-  private memoryWritePolicy(): Resource {
-    switch (this.model.summary?.settings?.sensitiveWritePolicy) {
-      case 'allow': return $r('app.string.about_you_memory_allowed');
-      case 'deny': return $r('app.string.about_you_memory_denied');
-      case 'confirm': return $r('app.string.about_you_memory_confirm');
-      default: return $r('app.string.about_you_not_set');
+  private noticeBanner() {
+    if (this.model.noticeText) {
+      Row({ space: 10 }) {
+        Text(this.model.noticeText).fontSize(13).fontColor(this.colors.foreground).layoutWeight(1)
+        if (this.model.noticeRevertId) {
+          Button('撤销').height(32).fontSize(12).fontColor(this.colors.accent).backgroundColor(this.colors.accentSoft)
+            .borderRadius(this.colors.corner(16))
+            .onClick((): void => { void this.model.revertRevision(this.model.noticeRevertId); })
+        }
+        Button('关闭').height(32).fontSize(12).fontColor(this.colors.secondary).backgroundColor(Color.Transparent)
+          .onClick((): void => { this.model.clearNotice(); })
+      }.width('100%').padding({ left: 14, right: 10, top: 8, bottom: 8 })
+        .borderRadius(this.colors.corner(14)).backgroundColor(this.colors.panel)
     }
   }
 
   @Builder
-  private summaryValue(label: Resource, detail: ResourceStr) {
-    Row({ space: 16 }) {
-      Text(label).fontSize(14).fontColor(this.colors.foreground).layoutWeight(1)
-      Text(detail).fontSize(13).fontColor(this.colors.secondary).textAlign(TextAlign.End)
-    }.width('100%').padding({ top: 6, bottom: 6 })
-  }
-
-  @Builder
-  private overview() {
-    Column() {
+  private searchOverlay() {
+    Scroll() {
       Column({ space: 10 }) {
-        Row() {
-          XopcLoopi({ extent: 40, activePage: this.pageVisible && !this.editProfileOpen && !this.searchOpen,
-            mood: this.model.error ? 'care' : this.model.loading || this.model.saving ? 'work' : 'listen' })
-            .id('about-you-loopi')
-          Text($r('app.string.about_you_basics')).fontSize(14).fontColor(this.colors.secondary).layoutWeight(1)
-          Button($r('app.string.edit')).height(44).enabled(!!this.model.summary).fontSize(13).fontColor(this.colors.accent).backgroundColor(Color.Transparent)
-            .onClick((): void => { this.openProfileEditor(); })
-        }.width('100%')
-        Text(this.model.summary?.profile.callName || this.model.summary?.suggestedCallName || $r('app.string.user_default_name'))
-          .fontSize(18).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground).width('100%')
-        if (this.model.summary?.profile.role) {
-          Text(this.model.summary?.profile.role ?? '').fontSize(13).fontColor(this.colors.secondary).width('100%')
+        if (this.model.searching) {
+          XopcListSkeleton()
+        } else if (!this.model.query.trim()) {
+          Text('输入关键词，跨所有记忆本全文搜索。').fontSize(14).fontColor(this.colors.secondary)
+            .width('100%').padding(16).borderRadius(this.colors.corner(16)).backgroundColor(this.colors.panel)
+        } else if (!this.model.searchHits.length) {
+          Text('没有找到相关记忆').fontSize(14).fontColor(this.colors.secondary)
+            .width('100%').padding(16).borderRadius(this.colors.corner(16)).backgroundColor(this.colors.panel)
+        } else {
+          ForEach(this.model.searchHits, (hit: XopcMemorySearchHit) => {
+            Button({ type: ButtonType.Normal }) {
+              Column({ space: 6 }) {
+                Row({ space: 8 }) {
+                  Text(hit.docTitle).fontSize(12).fontWeight(FontWeight.Medium).fontColor(this.colors.accent)
+                  Text(hit.sectionTitle).fontSize(12).fontColor(this.colors.secondary).layoutWeight(1)
+                    .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                }.width('100%')
+                Text(hit.cleanText).fontSize(15).lineHeight(22).fontColor(this.colors.foreground)
+                  .width('100%').textAlign(TextAlign.Start).maxLines(3).textOverflow({ overflow: TextOverflow.Ellipsis })
+              }.width('100%').padding(14).alignItems(HorizontalAlign.Start)
+            }.width('100%').padding(0).borderRadius(this.colors.corner(16)).clipShape(this.colors.cornerClip(16))
+              .backgroundColor(this.colors.panel)
+              .onClick((): void => {
+                this.closeSearch();
+                if (hit.docId === 'profile') this.selectSection('about');
+                else void this.model.openDoc(hit.docId);
+              })
+          }, (hit: XopcMemorySearchHit): string => hit.docId + ':' + hit.entryKey)
         }
-        if (this.model.summary?.profile.timezone) {
-          Text($r('app.string.about_you_timezone')).fontSize(12).fontColor(this.colors.secondary).width('100%')
-          Text(this.model.summary?.profile.timezone ?? '').fontSize(14).fontColor(this.colors.foreground).width('100%')
-        }
-      }.width('100%').padding(16).borderRadius(this.colors.corner(18)).backgroundColor(this.colors.panel).margin({ top: 14 })
-
-      Button({ type: ButtonType.Normal }) {
-        Row({ space: 12 }) {
-          SymbolGlyph($r('sys.symbol.doc_text')).fontSize(20).fontColor([this.colors.accent])
-          Text($r('app.string.about_you_work_memory')).fontSize(16).fontWeight(FontWeight.Medium)
-            .fontColor(this.colors.foreground).layoutWeight(1)
-          if (this.model.summary) {
-            Text((this.model.summary?.counts.workMemory ?? 0).toString()).fontSize(14)
-              .fontColor(this.colors.secondary)
-          }
-          SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(14).fontColor([this.colors.tertiary])
-        }.width('100%').padding(16)
-      }.id('about-you-work-memory').width('100%').padding(0).margin({ top: 12 })
-        .borderRadius(this.colors.corner(16)).clipShape(this.colors.cornerClip(16)).backgroundColor(this.colors.panel)
-        .onClick((): void => { this.selectSection('work'); })
-
-      XopcSectionLabel({ heading: $r('app.string.about_you_recent') })
-      if ((this.model.summary?.recent.length ?? 0) > 0) {
-        ForEach(this.model.summary?.recent.slice(0, 3) ?? [], (item: XopcUnderstandingItem) => {
-          this.understandingRow(item)
-        }, (item: XopcUnderstandingItem): string => item.id)
-      } else {
-        Text($r('app.string.about_you_empty_all_title')).fontSize(15).lineHeight(23)
-          .fontColor(this.colors.secondary).width('100%').padding(16)
-          .backgroundColor(this.colors.panel).borderRadius(this.colors.corner(16))
-      }
-      Button($r('app.string.about_you_view_all')).width('100%').height(48)
-        .fontSize(15).fontColor(this.colors.accent).backgroundColor(Color.Transparent)
-        .onClick((): void => { this.selectSection('understanding'); })
-      if (this.model.summary?.primaryFocus?.title) {
-        Column({ space: 10 }) {
-          this.cardTitle($r('app.string.about_you_focus'))
-          Text(this.model.summary?.primaryFocus?.title ?? '').fontSize(16).lineHeight(24)
-            .fontColor(this.colors.foreground).width('100%')
-          if (this.model.summary?.primaryFocus?.desiredOutcome) {
-            Text(this.model.summary?.primaryFocus?.desiredOutcome ?? '').fontSize(14).lineHeight(21)
-              .fontColor(this.colors.secondary).width('100%')
-          }
-        }.width('100%').padding(18).borderRadius(this.colors.corner(18)).backgroundColor(this.colors.panel).margin({ top: 12 })
-      }
-      if ((this.model.summary?.rules.length ?? 0) > 0) {
-        XopcSectionLabel({ heading: $r('app.string.about_you_rules') })
-        Column() {
-          ForEach(this.model.summary?.rules ?? [], (rule: XopcUnderstandingRule) => {
-            Row({ space: 10 }) {
-              SymbolGlyph($r('sys.symbol.info_circle')).fontSize(18).fontColor([this.colors.accent])
-              Text(rule.statement).fontSize(15).lineHeight(21).fontColor(this.colors.foreground).layoutWeight(1)
-            }.width('100%').padding({ top: 10, bottom: 10 })
-          }, (rule: XopcUnderstandingRule): string => rule.id)
-        }.width('100%').padding({ left: 18, right: 18 }).borderRadius(this.colors.corner(18)).backgroundColor(this.colors.panel)
-      }
-      if (this.model.summary?.settings) {
-        XopcSectionLabel({ heading: $r('app.string.about_you_memory_settings') })
-        Column() {
-          this.summaryValue($r('app.string.about_you_memory_enabled'), this.model.summary?.settings?.memoryEnabled
-            ? $r('app.string.about_you_memory_on') : $r('app.string.about_you_memory_off'))
-          this.summaryValue($r('app.string.about_you_memory_references'), this.model.summary?.settings?.showMemoryReferences
-            ? $r('app.string.about_you_memory_on') : $r('app.string.about_you_memory_off'))
-          this.summaryValue($r('app.string.about_you_memory_sensitive'), this.memoryWritePolicy())
-        }.width('100%').padding(16).borderRadius(this.colors.corner(16)).backgroundColor(this.colors.panel)
-      }
-    }.width('100%').padding({ left: 20, right: 20, bottom: 32 }).alignItems(HorizontalAlign.Start)
-  }
-
-  private workKind(kind: string): Resource {
-    switch (kind) {
-      case 'decision': return $r('app.string.work_memory_decision');
-      case 'task_lesson': return $r('app.string.work_memory_lesson');
-      case 'work_thread': return $r('app.string.work_memory_thread');
-      case 'project_fact':
-      case 'workspace_fact': return $r('app.string.work_memory_fact');
-      case 'commitment': return $r('app.string.work_memory_commitment');
-      case 'open_question': return $r('app.string.work_memory_question');
-      default: return $r('app.string.work_memory_record');
-    }
-  }
-
-  @Builder
-  private workRow(item: XopcWorkMemoryItem) {
-    Button({ type: ButtonType.Normal }) {
-      Column({ space: 8 }) {
-        Row({ space: 8 }) {
-          Text(this.workKind(item.kind)).fontSize(13).fontWeight(FontWeight.Medium).fontColor(this.colors.accent)
-          Text(this.scopeLabel(item.scope.type)).fontSize(12).fontColor(this.colors.secondary).layoutWeight(1)
-          SymbolGlyph(this.expandedWorkId === item.id ? $r('sys.symbol.chevron_up') : $r('sys.symbol.chevron_down'))
-            .fontSize(14).fontColor([this.colors.tertiary])
-        }.width('100%')
-        Text(item.content).fontSize(15).lineHeight(23).fontColor(this.colors.foreground)
-          .width('100%').textAlign(TextAlign.Start)
-          .maxLines(this.expandedWorkId === item.id ? undefined : 3).textOverflow({ overflow: TextOverflow.Ellipsis })
-        Row({ space: 8 }) {
-          Text(new Date(item.updatedAt).toLocaleDateString()).fontSize(12).fontColor(this.colors.secondary)
-          if (item.status !== 'active') {
-            Text(item.status === 'stale' ? $r('app.string.work_memory_stale') : $r('app.string.about_you_needs_review'))
-              .fontSize(12).fontColor(this.colors.secondary)
-          }
-        }
-      }.width('100%').alignItems(HorizontalAlign.Start).padding(16)
-    }.id('work-memory-' + item.id).width('100%').padding(0).borderRadius(this.colors.corner(16)).clipShape(this.colors.cornerClip(16))
-      .backgroundColor(this.colors.panel)
-      .onClick((): void => { this.expandedWorkId = this.expandedWorkId === item.id ? '' : item.id; })
-  }
-
-  @Builder
-  private workMemory() {
-    Refresh({ refreshing: this.model.workLoading && this.model.workItems.length > 0 && !this.model.workCursor }) {
-      List({ space: 10 }) {
-        if (this.model.workLoading && !this.model.workItems.length) {
-          ListItem() { XopcListSkeleton() }
-        } else if (this.model.workError) {
-          ListItem() {
-            Row({ space: 8 }) {
-              Text($r('app.string.work_memory_load_error')).fontSize(14).fontColor(this.colors.secondary).layoutWeight(1)
-              Button($r('app.string.refresh')).height(44).onClick((): void => { void this.model.loadWork(); })
-            }.width('100%')
-          }
-        } else if (!this.model.workItems.length) {
-          ListItem() {
-            Text($r('app.string.work_memory_empty')).fontSize(15).fontColor(this.colors.secondary).width('100%')
-              .textAlign(TextAlign.Start).padding(16).borderRadius(this.colors.corner(16)).backgroundColor(this.colors.panel)
-          }
-        }
-        ForEach(this.model.workItems, (item: XopcWorkMemoryItem) => {
-          ListItem() { this.workRow(item) }
-        }, (item: XopcWorkMemoryItem): string => item.id)
-        if (this.model.workCursor && !this.model.workError) {
-          ListItem() {
-            XopcPaginationFooter({ loadingPage: this.model.workLoading,
-              onLoad: (): void => { void this.model.loadWork(this.model.workCursor); } })
-          }
-        }
-      }.id('work-memory-list').width('100%').height('100%')
-        .padding({ left: 20, right: 20, top: 8, bottom: 24 }).scrollBar(BarState.Off)
-    }.layoutWeight(1).width('100%').onRefreshing((): void => { void this.model.loadWork(); })
-  }
-
-  @Builder
-  private understandingRow(item: XopcUnderstandingItem) {
-    Button({ type: ButtonType.Normal }) {
-      Row({ space: 12 }) {
-        Column({ space: 5 }) {
-          Text(item.statement).fontSize(16).lineHeight(24).fontColor(this.colors.foreground).maxLines(3)
-            .textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
-          Text(this.sourceLabel(item))
-            .fontSize(12).fontColor(item.status === 'needs_review' || item.status === 'conflicted' ? this.colors.accent : this.colors.secondary).width('100%')
-          if (this.model.query.trim()) {
-            Text(this.sourceText(item)).fontSize(12).fontColor(this.colors.tertiary).maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
-          }
-        }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-        SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(16).fontColor([this.colors.tertiary])
-      }.width('100%').padding(16)
-    }.width('100%').padding(0).borderRadius(this.colors.corner(16)).clipShape(this.colors.cornerClip(16)).backgroundColor(this.colors.panel).margin({ bottom: 8 })
-      .onClick((): void => { this.openItem(item); }, SEGMENTED_PAGE_TAP_SLOP_VP)
-  }
-
-  @Builder
-  private understandingFilters() {
-    Column() {
-      XopcSegmentedTabs({ options: [
-        { key: 'all', label: $r('app.string.about_you_all') },
-        { key: 'explicit', label: $r('app.string.about_you_explicit') },
-        { key: 'learned', label: $r('app.string.about_you_learned') },
-        { key: 'review', label: $r('app.string.about_you_review') }
-      ], selectedKey: this.model.filter, swipeToSelect: true,
-        onSelect: (key: string): void => { void this.model.load(key); } })
-    }.width('100%').padding({ left: 20, right: 20 })
-  }
-
-  @Builder
-  private understandingConversationAction() {
-    Column() {
-      Button({ type: ButtonType.Normal }) {
-        Row({ space: 9 }) {
-          SymbolGlyph($r('sys.symbol.ellipsis_bubble')).fontSize(18).fontColor([this.colors.accent])
-          Text($r('app.string.about_you_chat_modify')).fontSize(14).fontWeight(FontWeight.Medium).fontColor(this.colors.accent)
-          Blank().layoutWeight(1)
-          SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(14).fontColor([this.colors.accent])
-        }.width('100%').height('100%').padding({ left: 14, right: 12 })
-      }.id('about-you-chat-modify').width('100%').height(48).padding(0)
-        .borderRadius(this.colors.corner(24)).clipShape(this.colors.cornerClip(24)).backgroundColor(this.colors.accentSoft)
-        .onClick((): void => { this.openConversation(); })
-    }.width('100%').padding({ left: 20, right: 20, top: 8, bottom: 16 })
+      }.width('100%').padding({ left: 20, right: 20, top: XOPC_PAGE_HEADER_HEIGHT_VP + 60, bottom: 28 })
+    }.width('100%').height('100%').align(Alignment.TopStart).scrollBar(BarState.Off)
       .backgroundColor(this.colors.surface)
   }
 
   @Builder
-  private understandingList() {
-    Column() {
-      if (this.model.loadingMore && !this.model.items.length) { XopcListSkeleton() }
-      else if (!this.model.items.length) {
-        Column({ space: 10 }) {
-          Row({ space: 8 }) {
-            SymbolGlyph($r('sys.symbol.ellipsis_bubble')).fontSize(20).fontColor([this.colors.accent])
-            Text(this.emptyTitle()).fontSize(16).fontWeight(FontWeight.Medium)
-              .fontColor(this.colors.foreground).layoutWeight(1)
-          }.width('100%')
-        }.width('100%').padding(18).borderRadius(this.colors.corner(16)).backgroundColor(this.colors.panel)
-      } else {
-        ForEach(this.model.items, (item: XopcUnderstandingItem) => { this.understandingRow(item) },
-          (item: XopcUnderstandingItem): string => item.id)
-        if (this.model.nextCursor) {
-          XopcPaginationFooter({ loadingPage: this.model.loadingMore, failedPage: !!this.model.error,
-            onLoad: (): void => { void this.model.loadMore(); } })
-        }
+  private entryRow(docId: string, entry: XopcMemoryParsedEntry) {
+    Row({ space: 10 }) {
+      if (entry.checked !== undefined) {
+        Checkbox()
+          .select(entry.checked)
+          .onChange((checked: boolean): void => {
+            void this.model.patchDoc(docId, { action: 'toggle', entryKey: entry.entryKey, checked: checked });
+          })
       }
-    }.width('100%').padding({ left: 20, right: 20, top: 16, bottom: 32 }).alignItems(HorizontalAlign.Start)
+      Column({ space: 4 }) {
+        Text(entry.cleanText)
+          .fontSize(15)
+          .lineHeight(22)
+          .fontColor(entry.checked ? this.colors.secondary : this.colors.foreground)
+          .decoration({ type: entry.checked ? TextDecorationType.LineThrough : TextDecorationType.None })
+          .width('100%')
+        Row({ space: 8 }) {
+          if (entry.pinned) {
+            Text('置顶').fontSize(11).fontColor(this.colors.accent)
+          }
+          if (entry.isHardRule) {
+            Text('铁律').fontSize(11).fontColor(this.colors.danger)
+          }
+          Text(this.originLabel(entry.origin)).fontSize(11).fontColor(this.colors.secondary)
+          if (entry.entryDate) {
+            Text(entry.entryDate).fontSize(11).fontColor(this.colors.tertiary)
+          }
+        }.width('100%')
+      }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+        .onClick((): void => { this.openEditEntry(docId, entry); })
+    }.width('100%').padding({ top: 10, bottom: 10 })
   }
 
   @Builder
-  private detail(item: XopcUnderstandingItem) {
-    Stack({ alignContent: Alignment.Top }) {
-      Column() {
-        Scroll() {
-          Column({ space: 12 }) {
-            Column({ space: 12 }) {
-              Text($r('app.string.about_you_statement')).fontSize(13).fontWeight(FontWeight.Medium)
-                .fontColor(this.colors.secondary).width('100%')
-              if (this.editingStatement) {
-                Text($r('app.string.about_you_edit_help')).fontSize(13).lineHeight(19)
-                  .fontColor(this.colors.secondary).width('100%')
-                TextArea({ text: this.statement }).fontSize(17).lineHeight(25).fontColor(this.colors.foreground)
-                  .height(220).padding(14).borderRadius(this.colors.corner(14)).backgroundColor(this.colors.input)
-                  .caretColor(this.colors.accent).barState(BarState.Auto)
-                  .onChange((value: string): void => { this.statement = value; })
-              } else {
-                Text(item.statement).fontSize(19).lineHeight(28).fontWeight(FontWeight.Medium)
-                  .fontColor(this.colors.foreground).width('100%')
-              }
-            }.width('100%').padding(20).borderRadius(this.colors.corner(18)).backgroundColor(this.colors.panel)
-
-            Column({ space: 16 }) {
-              Text(this.sourceLabel(item)).fontSize(14).fontColor(this.colors.secondary).width('100%')
-              Button($r('app.string.about_you_metadata')).fontSize(15).height(44).width('100%')
-                .fontColor(this.colors.accent).backgroundColor(Color.Transparent)
-                .accessibilityText($r('app.string.about_you_metadata'))
-                .onClick((): void => { this.sourcesOpen = !this.sourcesOpen; })
-              if (this.sourcesOpen) {
-                this.detailRow($r('app.string.about_you_source'), this.sourceText(item))
-                this.detailRow($r('app.string.about_you_scope'), this.text(this.scopeLabel(item.scope.type)))
-              }
-            }.width('100%').padding(20).borderRadius(this.colors.corner(18)).backgroundColor(this.colors.panel)
-          }.width('100%').constraintSize({ minHeight: '100%' })
-            .padding({ left: 20, right: 20, top: XOPC_PAGE_HEADER_HEIGHT_VP + 4, bottom: 16 }).alignItems(HorizontalAlign.Start)
-        }.layoutWeight(1).width('100%').scrollBar(BarState.Off)
-      if (this.editingStatement) {
-        Row({ space: 10 }) {
-          Button($r('app.string.cancel')).layoutWeight(1).height(48).borderRadius(this.colors.corner(24)).clipShape(this.colors.cornerClip(24))
-            .backgroundColor(this.colors.input).fontColor(this.colors.foreground)
-            .onClick((): void => { this.statement = item.statement; this.editingStatement = false; })
-          Button($r('app.string.save')).layoutWeight(1).height(48).borderRadius(this.colors.corner(24)).clipShape(this.colors.cornerClip(24))
-            .backgroundColor(this.colors.accent).fontColor(this.colors.onAccent)
-            .enabled(!this.model.saving && !!this.statement.trim()).onClick((): void => { this.saveStatement(); })
-        }.width('100%').padding({ left: 20, right: 20, top: 8, bottom: 20 })
+  private sectionCard(docId: string, sec: XopcMemoryParsedSection) {
+    Column({ space: 6 }) {
+      Row() {
+        Text(sec.title).fontSize(15).fontWeight(FontWeight.Bold).fontColor(this.colors.foreground).layoutWeight(1)
+        Button('+ 添加').height(32).fontSize(12).fontColor(this.colors.accent).backgroundColor(Color.Transparent)
+          .onClick((): void => { this.openAddEntry(docId, sec.title); })
+      }.width('100%')
+      if (sec.entries.length === 0) {
+        Text('暂无记录，点击右上角添加。').fontSize(13).fontColor(this.colors.secondary).width('100%').padding({ top: 4, bottom: 4 })
       } else {
-        Column({ space: 8 }) {
-          Button({ type: ButtonType.Normal }) {
-            Row({ space: 8 }) {
-              SymbolGlyph($r('sys.symbol.ellipsis_bubble')).fontSize(18).fontColor([this.colors.accent])
-              Text($r('app.string.about_you_chat_modify')).fontSize(15).fontWeight(FontWeight.Medium).fontColor(this.colors.accent)
-            }.width('100%').height('100%').justifyContent(FlexAlign.Center)
-          }.id('about-you-detail-chat').width('100%').height(48).padding(0).borderRadius(this.colors.corner(24)).clipShape(this.colors.cornerClip(24))
-            .backgroundColor(this.colors.accentSoft).onClick((): void => { this.openConversation(item); })
-          Row({ space: 10 }) {
-            Button($r('app.string.edit')).layoutWeight(1).height(48).borderRadius(this.colors.corner(24)).clipShape(this.colors.cornerClip(24))
-              .backgroundColor(this.colors.foreground).fontColor(this.colors.surface)
-              .onClick((): void => { this.editingStatement = true; })
-            Button($r('app.string.delete')).layoutWeight(1).height(48).borderRadius(this.colors.corner(24)).clipShape(this.colors.cornerClip(24))
-              .backgroundColor(this.colors.panel).fontColor(this.colors.danger)
-              .enabled(!this.model.saving).onClick((): void => { this.confirmDelete(); })
-          }.width('100%')
-        }.width('100%').padding({ left: 20, right: 20, top: 8, bottom: 20 })
+        ForEach(sec.entries, (entry: XopcMemoryParsedEntry) => {
+          this.entryRow(docId, entry)
+        }, (entry: XopcMemoryParsedEntry): string => entry.entryKey)
       }
-      }.width('100%').height('100%')
-      XopcPageHeader({ heading: $r('app.string.about_you_understanding'), showStaticTitle: true, backVisible: true, onBack: (): void => { this.model.close(); } })
+    }.width('100%').padding(16).borderRadius(this.colors.corner(16)).backgroundColor(this.colors.panel)
+  }
+
+  @Builder
+  private notebookRow(meta: XopcMemoryDocMeta) {
+    Button({ type: ButtonType.Normal }) {
+      Row({ space: 12 }) {
+        Column({ space: 3 }) {
+          Text(meta.title).fontSize(15).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
+            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
+          if (meta.summary) {
+            Text(meta.summary).fontSize(12).fontColor(this.colors.secondary)
+              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
+          }
+        }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+        Text(meta.entryCount.toString() + ' 条').fontSize(12).fontColor(this.colors.secondary)
+        SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(14).fontColor([this.colors.tertiary])
+      }.width('100%').padding(14)
+    }.width('100%').padding(0).borderRadius(this.colors.corner(16)).clipShape(this.colors.cornerClip(16))
+      .backgroundColor(this.colors.panel)
+      .onClick((): void => {
+        this.showRawMarkdown = false;
+        void this.model.openDoc(meta.docId);
+      })
+  }
+
+  @Builder
+  private aboutPage() {
+    Scroll() {
+      Column({ space: 12 }) {
+        this.noticeBanner()
+        if (this.model.loading && !this.model.profileDoc) {
+          XopcListSkeleton()
+        } else {
+          // "AI 眼中的你" natural portrait + one-line correction
+          Column({ space: 10 }) {
+            Text('AI 眼中的你').fontSize(14).fontWeight(FontWeight.Bold).fontColor(this.colors.accent).width('100%')
+            Text(this.model.profileDoc?.narrativeSummary || '我还在逐步了解你。你可以在下方用一句话告诉我你的偏好、工作重点或约束。')
+              .fontSize(15).lineHeight(23).fontColor(this.colors.foreground).width('100%')
+            Row({ space: 8 }) {
+              TextInput({ text: this.quickInput, placeholder: '一句话告诉 AI 记住或纠正，如“回答先给结论”' })
+                .layoutWeight(1).height(44).backgroundColor(this.colors.input)
+                .borderRadius(this.colors.corner(14)).fontColor(this.colors.foreground)
+                .onChange((val: string): void => { this.quickInput = val; })
+              Button(this.model.saving ? '更新中' : '更新').height(44)
+                .backgroundColor(this.colors.accent).fontColor(this.colors.onAccent)
+                .borderRadius(this.colors.corner(14))
+                .enabled(!this.model.saving && !!this.quickInput.trim())
+                .onClick((): void => {
+                  const text = this.quickInput.trim();
+                  if (!text) return;
+                  void this.model.quickCorrect(text).then((ok: boolean): void => {
+                    if (ok) this.quickInput = '';
+                  });
+                })
+            }.width('100%')
+          }.width('100%').padding(16).borderRadius(this.colors.corner(18)).backgroundColor(this.colors.panel)
+
+          // Core profile sections (with Markdown toggle)
+          Row() {
+            Text('核心记忆').fontSize(15).fontWeight(FontWeight.Bold).fontColor(this.colors.foreground).layoutWeight(1)
+            Button(this.showRawMarkdown ? '卡片视图' : 'Markdown 源码').height(34).fontSize(12)
+              .fontColor(this.colors.accent).backgroundColor(this.colors.accentSoft).borderRadius(this.colors.corner(16))
+              .onClick((): void => {
+                if (!this.showRawMarkdown && this.model.profileDoc) {
+                  this.rawDraft = this.model.profileDoc.rawMarkdown;
+                }
+                this.showRawMarkdown = !this.showRawMarkdown;
+              })
+          }.width('100%').padding({ top: 4 })
+
+          if (this.showRawMarkdown && this.model.profileDoc) {
+            Column({ space: 10 }) {
+              TextArea({ text: this.rawDraft }).fontSize(13).lineHeight(20).fontColor(this.colors.foreground)
+                .height(260).width('100%').padding(12).borderRadius(this.colors.corner(14))
+                .backgroundColor(this.colors.input)
+                .onChange((val: string): void => { this.rawDraft = val; })
+              Button('保存源码').width('100%').height(44).borderRadius(this.colors.corner(22))
+                .backgroundColor(this.colors.accent).fontColor(this.colors.onAccent)
+                .enabled(!this.model.saving)
+                .onClick((): void => { void this.model.saveRaw('profile', this.rawDraft); })
+            }.width('100%').padding(14).borderRadius(this.colors.corner(16)).backgroundColor(this.colors.panel)
+          } else if (this.model.profileDoc) {
+            ForEach(this.model.profileDoc.sections, (sec: XopcMemoryParsedSection) => {
+              this.sectionCard('profile', sec)
+            }, (sec: XopcMemoryParsedSection): string => sec.title)
+          }
+
+          // My notebooks (1-tap drill-down)
+          Row() {
+            Text('我的记忆本').fontSize(15).fontWeight(FontWeight.Bold).fontColor(this.colors.foreground).layoutWeight(1)
+            Button('+ 项目').height(32).fontSize(12).fontColor(this.colors.accent).backgroundColor(Color.Transparent)
+              .onClick((): void => { this.openCreateDoc('project'); })
+            Button('+ 主题').height(32).fontSize(12).fontColor(this.colors.accent).backgroundColor(Color.Transparent)
+              .onClick((): void => { this.openCreateDoc('topic'); })
+          }.width('100%').padding({ top: 8 })
+
+          if (this.model.tree && this.model.tree.projects.length > 0) {
+            XopcSectionLabel({ heading: '项目记忆' })
+            ForEach(this.model.tree.projects, (doc: XopcMemoryDocMeta) => {
+              this.notebookRow(doc)
+            }, (doc: XopcMemoryDocMeta): string => doc.docId)
+          }
+          if (this.model.tree && this.model.tree.topics.length > 0) {
+            XopcSectionLabel({ heading: '主题笔记' })
+            ForEach(this.model.tree.topics, (doc: XopcMemoryDocMeta) => {
+              this.notebookRow(doc)
+            }, (doc: XopcMemoryDocMeta): string => doc.docId)
+          }
+          if (this.model.tree && this.model.tree.agents.length > 0) {
+            XopcSectionLabel({ heading: '助手专属记忆' })
+            ForEach(this.model.tree.agents, (doc: XopcMemoryDocMeta) => {
+              this.notebookRow(doc)
+            }, (doc: XopcMemoryDocMeta): string => doc.docId)
+          }
+          if (this.model.tree && this.model.tree.journals.length > 0) {
+            XopcSectionLabel({ heading: '近期日志' })
+            ForEach(this.model.tree.journals, (doc: XopcMemoryDocMeta) => {
+              this.notebookRow(doc)
+            }, (doc: XopcMemoryDocMeta): string => doc.docId)
+          }
+        }
+      }.width('100%').padding({ left: 20, right: 20, top: XOPC_PAGE_HEADER_HEIGHT_VP + 8, bottom: 32 })
+        .alignItems(HorizontalAlign.Start)
+    }.id('privacy-memory-overview').width('100%').height('100%').align(Alignment.TopStart).scrollBar(BarState.Off)
+  }
+
+  @Builder
+  private timelinePage() {
+    Scroll() {
+      Column({ space: 10 }) {
+        this.noticeBanner()
+        if (this.model.loading && !this.model.revisions.length) {
+          XopcListSkeleton()
+        } else if (!this.model.revisions.length) {
+          Text('还没有记忆变更记录。当你对话、手动编辑或运行记忆整理后，变更会出现在这里。')
+            .fontSize(14).lineHeight(22).fontColor(this.colors.secondary)
+            .width('100%').padding(16).borderRadius(this.colors.corner(16)).backgroundColor(this.colors.panel)
+        } else {
+          ForEach(this.model.revisions, (rev: XopcMemoryRevision) => {
+            Column({ space: 8 }) {
+              Row({ space: 8 }) {
+                Text(this.actorLabel(rev.actor)).fontSize(12).fontWeight(FontWeight.Medium).fontColor(this.colors.accent)
+                Text(rev.docTitle).fontSize(12).fontColor(this.colors.secondary).layoutWeight(1)
+                  .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                if (!rev.revertedAt) {
+                  Button('还原').height(30).fontSize(12).fontColor(this.colors.accent)
+                    .backgroundColor(this.colors.accentSoft).borderRadius(this.colors.corner(14))
+                    .enabled(!this.model.saving)
+                    .onClick((): void => { void this.model.revertRevision(rev.revisionId); })
+                } else {
+                  Text('已还原').fontSize(11).fontColor(this.colors.tertiary)
+                }
+              }.width('100%')
+              Text(rev.summary).fontSize(14).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground).width('100%')
+              Column({ space: 4 }) {
+                ForEach(this.diffLines(rev.diffUnified), (line: string, idx: number) => {
+                  Text(line)
+                    .fontSize(12)
+                    .lineHeight(18)
+                    .fontColor(line.startsWith('+') ? this.colors.success : this.colors.danger)
+                    .width('100%')
+                    .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+                    .borderRadius(this.colors.corner(8))
+                    .backgroundColor(line.startsWith('+') ? this.colors.successSoft : this.colors.dangerSoft)
+                }, (line: string, idx: number): string => rev.revisionId + '-' + idx.toString())
+              }.width('100%')
+              Text(new Date(rev.createdAt).toLocaleString()).fontSize(11).fontColor(this.colors.tertiary).width('100%')
+            }.width('100%').padding(14).borderRadius(this.colors.corner(16)).backgroundColor(this.colors.panel)
+          }, (rev: XopcMemoryRevision): string => rev.revisionId)
+        }
+      }.width('100%').padding({ left: 20, right: 20, top: XOPC_PAGE_HEADER_HEIGHT_VP + 8, bottom: 32 })
+        .alignItems(HorizontalAlign.Start)
+    }.width('100%').height('100%').align(Alignment.TopStart).scrollBar(BarState.Off)
+  }
+
+  @Builder
+  private settingsPage() {
+    Scroll() {
+      Column({ space: 12 }) {
+        this.noticeBanner()
+        Column({ space: 14 }) {
+          Row({ space: 12 }) {
+            Column({ space: 2 }) {
+              Text('启用记忆').fontSize(15).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
+              Text('允许 AI 记住你的长期偏好与项目上下文').fontSize(12).fontColor(this.colors.secondary)
+            }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+            Toggle({ type: ToggleType.Switch, isOn: this.model.settings.memoryEnabled })
+              .onChange((isOn: boolean): void => {
+                void this.model.updateSettings({
+                  memoryEnabled: isOn,
+                  showMemoryReferences: this.model.settings.showMemoryReferences,
+                  sensitiveWritePolicy: this.model.settings.sensitiveWritePolicy,
+                });
+              })
+          }.width('100%')
+
+          Row({ space: 12 }) {
+            Column({ space: 2 }) {
+              Text('显示记忆引用').fontSize(15).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
+              Text('在对话回复下方展示参考过的记忆条目').fontSize(12).fontColor(this.colors.secondary)
+            }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+            Toggle({ type: ToggleType.Switch, isOn: this.model.settings.showMemoryReferences })
+              .onChange((isOn: boolean): void => {
+                void this.model.updateSettings({
+                  memoryEnabled: this.model.settings.memoryEnabled,
+                  showMemoryReferences: isOn,
+                  sensitiveWritePolicy: this.model.settings.sensitiveWritePolicy,
+                });
+              })
+          }.width('100%')
+
+          Column({ space: 8 }) {
+            Text('敏感信息写入策略').fontSize(14).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground).width('100%')
+            XopcSegmentedTabs({
+              options: [
+                { key: 'confirm', label: '先问我' },
+                { key: 'allow', label: '允许' },
+                { key: 'deny', label: '禁止' }
+              ],
+              selectedKey: this.model.settings.sensitiveWritePolicy,
+              onSelect: (key: string): void => {
+                void this.model.updateSettings({
+                  memoryEnabled: this.model.settings.memoryEnabled,
+                  showMemoryReferences: this.model.settings.showMemoryReferences,
+                  sensitiveWritePolicy: key,
+                });
+              }
+            })
+          }.width('100%')
+        }.width('100%').padding(16).borderRadius(this.colors.corner(16)).backgroundColor(this.colors.panel)
+
+        // Dreaming consolidation
+        Column({ space: 10 }) {
+          Text('记忆整理（Dreaming）').fontSize(15).fontWeight(FontWeight.Bold).fontColor(this.colors.foreground).width('100%')
+          Text(this.model.tree?.lastDreamingSummary || '自动去重、归档陈旧条目并刷新核心画像。')
+            .fontSize(13).lineHeight(20).fontColor(this.colors.secondary).width('100%')
+          Button(this.model.consolidating ? '整理中…' : '立即整理').width('100%').height(44)
+            .borderRadius(this.colors.corner(22))
+            .backgroundColor(this.colors.accent).fontColor(this.colors.onAccent)
+            .enabled(!this.model.consolidating)
+            .onClick((): void => { void this.model.consolidate(); })
+        }.width('100%').padding(16).borderRadius(this.colors.corner(16)).backgroundColor(this.colors.panel)
+
+        if (this.model.tree) {
+          Column({ space: 4 }) {
+            Text('本地 Markdown 存储').fontSize(13).fontWeight(FontWeight.Medium).fontColor(this.colors.secondary)
+            Text(this.model.tree.memoryDir).fontSize(12).fontColor(this.colors.tertiary)
+            Text('共 ' + this.model.tree.totalEntries.toString() + ' 条记忆 · 近期变更 ' + this.model.tree.recentRevisionCount.toString() + ' 次')
+              .fontSize(12).fontColor(this.colors.secondary)
+          }.width('100%').padding(16).borderRadius(this.colors.corner(16)).backgroundColor(this.colors.panel)
+            .alignItems(HorizontalAlign.Start)
+        }
+      }.width('100%').padding({ left: 20, right: 20, top: XOPC_PAGE_HEADER_HEIGHT_VP + 8, bottom: 32 })
+        .alignItems(HorizontalAlign.Start)
+    }.width('100%').height('100%').align(Alignment.TopStart).scrollBar(BarState.Off)
+  }
+
+  @Builder
+  private docDetail(doc: XopcMemoryParsedDoc) {
+    Stack({ alignContent: Alignment.Top }) {
+      Scroll() {
+        Column({ space: 12 }) {
+          this.noticeBanner()
+          Row({ space: 8 }) {
+            Text(doc.frontmatter.summary || doc.relPath).fontSize(13).fontColor(this.colors.secondary).layoutWeight(1)
+            Button(this.showRawMarkdown ? '卡片视图' : 'Markdown').height(32).fontSize(12)
+              .fontColor(this.colors.accent).backgroundColor(this.colors.accentSoft).borderRadius(this.colors.corner(16))
+              .onClick((): void => {
+                if (!this.showRawMarkdown) this.rawDraft = doc.rawMarkdown;
+                this.showRawMarkdown = !this.showRawMarkdown;
+              })
+          }.width('100%')
+
+          if (this.showRawMarkdown) {
+            Column({ space: 10 }) {
+              TextArea({ text: this.rawDraft }).fontSize(13).lineHeight(20).fontColor(this.colors.foreground)
+                .height(300).width('100%').padding(12).borderRadius(this.colors.corner(14))
+                .backgroundColor(this.colors.input)
+                .onChange((val: string): void => { this.rawDraft = val; })
+              Button('保存源码').width('100%').height(44).borderRadius(this.colors.corner(22))
+                .backgroundColor(this.colors.accent).fontColor(this.colors.onAccent)
+                .enabled(!this.model.saving)
+                .onClick((): void => { void this.model.saveRaw(doc.docId, this.rawDraft); })
+            }.width('100%').padding(14).borderRadius(this.colors.corner(16)).backgroundColor(this.colors.panel)
+          } else {
+            ForEach(doc.sections, (sec: XopcMemoryParsedSection) => {
+              this.sectionCard(doc.docId, sec)
+            }, (sec: XopcMemoryParsedSection): string => sec.title)
+          }
+
+          Button('删除此记忆本').width('100%').height(46).borderRadius(this.colors.corner(22))
+            .backgroundColor(this.colors.dangerSoft).fontColor(this.colors.danger)
+            .enabled(!this.model.saving)
+            .onClick((): void => { void this.confirmDeleteDoc(doc); })
+        }.width('100%').padding({ left: 20, right: 20, top: XOPC_PAGE_HEADER_HEIGHT_VP + 8, bottom: 32 })
+          .alignItems(HorizontalAlign.Start)
+      }.width('100%').height('100%').align(Alignment.TopStart).scrollBar(BarState.Off)
+
+      XopcPageHeader({
+        heading: doc.frontmatter.title,
+        showStaticTitle: true,
+        backVisible: true,
+        onBack: (): void => { this.showRawMarkdown = false; this.model.closeDoc(); }
+      })
     }.width('100%').height('100%')
   }
 
   @Builder
-  private detailRow(label: ResourceStr, value: string) {
-    Column({ space: 4 }) {
-      Text(label).fontSize(12).fontColor(this.colors.secondary).width('100%')
-      Text(value).fontSize(15).fontColor(this.colors.foreground).width('100%')
-    }.width('100%')
-  }
-
-  @Builder
-  private profileFieldLabel(label: ResourceStr) {
-    Text(label).fontSize(13).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground).width('100%')
-  }
-
-  @Builder
-  private profileEditor() {
-    Column({ space: 16 }) {
-      Text($r('app.string.about_you_edit_profile')).fontSize(21).fontWeight(FontWeight.Bold)
-        .fontColor(this.colors.foreground).width('100%')
-      Scroll() {
-        Column({ space: 16 }) {
-          Column({ space: 7 }) {
-            this.profileFieldLabel($r('app.string.about_you_call_name'))
-            TextInput({ text: this.callName, placeholder: $r('app.string.about_you_call_name_placeholder') })
-              .height(48).backgroundColor(this.colors.input).borderRadius(this.colors.corner(14))
-              .onChange((input: string): void => { this.callName = input; })
-          }.width('100%')
-          Column({ space: 7 }) {
-            this.profileFieldLabel($r('app.string.about_you_role'))
-            TextInput({ text: this.role, placeholder: $r('app.string.about_you_role_placeholder') })
-              .height(48).backgroundColor(this.colors.input).borderRadius(this.colors.corner(14))
-              .onChange((input: string): void => { this.role = input; })
-          }.width('100%')
-          Column({ space: 7 }) {
-            this.profileFieldLabel($r('app.string.about_you_pronouns'))
-            Select(this.pronounOptions()).selected(this.pronounIndex()).value(this.pronounLabel())
-              .width('100%').height(48).backgroundColor(this.colors.input).borderRadius(this.colors.corner(14))
-              .fontColor(this.colors.foreground).selectedOptionBgColor(this.colors.accentSoft)
-              .selectedOptionFontColor(this.colors.foreground).optionBgColor(this.colors.panel)
-              .optionFontColor(this.colors.foreground)
-              .onSelect((index: number, _selected?: string): void => {
-                const values: string[] = this.pronounValues();
-                this.customPronouns = index === values.length;
-                if (!this.customPronouns) this.pronouns = values[index] ?? '';
-              })
-            if (this.customPronouns) {
-              TextInput({ text: this.pronouns, placeholder: $r('app.string.about_you_pronouns_custom_placeholder') })
-                .height(48).backgroundColor(this.colors.input).borderRadius(this.colors.corner(14))
-                .onChange((input: string): void => { this.pronouns = input; })
-            }
-          }.width('100%')
-          Column({ space: 7 }) {
-            this.profileFieldLabel($r('app.string.about_you_timezone'))
-            Select(this.timezoneOptions()).selected(this.timezoneIndex())
-              .value(this.timezone || 'Asia/Shanghai').width('100%').height(48)
-              .backgroundColor(this.colors.input).borderRadius(this.colors.corner(14)).fontColor(this.colors.foreground)
-              .selectedOptionBgColor(this.colors.accentSoft).selectedOptionFontColor(this.colors.foreground)
-              .optionBgColor(this.colors.panel).optionFontColor(this.colors.foreground)
-              .onSelect((index: number, _selected?: string): void => {
-                this.timezone = this.timezoneValues()[index] ?? 'Asia/Shanghai';
-              })
-          }.width('100%')
-          Column({ space: 7 }) {
-            this.profileFieldLabel($r('app.string.about_you_locale'))
-            Select(this.localeOptions()).selected(this.locale === 'zh' ? 0 : 1).value(this.localeLabel())
-              .width('100%').height(48).backgroundColor(this.colors.input).borderRadius(this.colors.corner(14))
-              .fontColor(this.colors.foreground).selectedOptionBgColor(this.colors.accentSoft)
-              .selectedOptionFontColor(this.colors.foreground).optionBgColor(this.colors.panel)
-              .optionFontColor(this.colors.foreground)
-              .onSelect((index: number, _selected?: string): void => { this.locale = index === 0 ? 'zh' : 'en'; })
-          }.width('100%')
-        }.width('100%').alignItems(HorizontalAlign.Start).padding({ bottom: 8 })
-      }.layoutWeight(1).width('100%').scrollBar(BarState.Auto)
-      Row({ space: 10 }) {
-        Button($r('app.string.cancel')).layoutWeight(1).height(48).backgroundColor(this.colors.input).fontColor(this.colors.foreground)
-          .onClick((): void => { this.editProfileOpen = false; })
-        Button($r('app.string.save')).layoutWeight(1).height(48).backgroundColor(this.colors.accent).fontColor(this.colors.onAccent)
-          .enabled(!this.model.saving).onClick((): void => { this.saveProfile(); })
+  private entryEditorSheet() {
+    Column({ space: 14 }) {
+      XopcSheetHeader({
+        heading: this.entryKey ? '编辑记忆' : '添加到「' + this.entrySection + '」',
+        onClose: (): void => { this.entrySheetOpen = false; }
+      })
+      TextArea({ text: this.entryText, placeholder: '输入记忆内容…' })
+        .height(140).width('100%').padding(12).borderRadius(this.colors.corner(14))
+        .backgroundColor(this.colors.input).fontColor(this.colors.foreground)
+        .onChange((val: string): void => { this.entryText = val; })
+      Row({ space: 12 }) {
+        Text('置顶（永不衰减）').fontSize(14).fontColor(this.colors.foreground).layoutWeight(1)
+        Toggle({ type: ToggleType.Switch, isOn: this.entryPinned })
+          .onChange((val: boolean): void => { this.entryPinned = val; })
       }.width('100%')
+      Row({ space: 12 }) {
+        Text('标记为硬规则').fontSize(14).fontColor(this.colors.foreground).layoutWeight(1)
+        Toggle({ type: ToggleType.Switch, isOn: this.entryHardRule })
+          .onChange((val: boolean): void => { this.entryHardRule = val; })
+      }.width('100%')
+      Blank().layoutWeight(1)
+      Row({ space: 10 }) {
+        if (this.entryKey) {
+          Button($r('app.string.delete')).layoutWeight(1).height(46).borderRadius(this.colors.corner(22))
+            .backgroundColor(this.colors.dangerSoft).fontColor(this.colors.danger)
+            .enabled(!this.model.saving)
+            .onClick((): void => { void this.confirmDeleteEntry(); })
+        }
+        Button($r('app.string.save')).layoutWeight(2).height(46).borderRadius(this.colors.corner(22))
+          .backgroundColor(this.colors.accent).fontColor(this.colors.onAccent)
+          .enabled(!this.model.saving && !!this.entryText.trim())
+          .onClick((): void => { void this.submitEntrySheet(); })
+      }.width('100%')
+    }.width('100%').height('100%').padding({ left: 20, right: 20, top: 12, bottom: 24 }).backgroundColor(this.colors.panel)
+  }
+
+  @Builder
+  private createDocSheet() {
+    Column({ space: 14 }) {
+      XopcSheetHeader({
+        heading: this.createDocKind === 'project' ? '新建项目记忆' : '新建主题笔记',
+        onClose: (): void => { this.createDocSheetOpen = false; }
+      })
+      TextInput({ text: this.createDocTitle, placeholder: this.createDocKind === 'project' ? '项目名称' : '主题名称' })
+        .height(48).width('100%').backgroundColor(this.colors.input).borderRadius(this.colors.corner(14))
+        .onChange((val: string): void => { this.createDocTitle = val; })
+      TextInput({ text: this.createDocSummary, placeholder: '一句话摘要（可选）' })
+        .height(48).width('100%').backgroundColor(this.colors.input).borderRadius(this.colors.corner(14))
+        .onChange((val: string): void => { this.createDocSummary = val; })
+      Blank().layoutWeight(1)
+      Button('创建').width('100%').height(46).borderRadius(this.colors.corner(22))
+        .backgroundColor(this.colors.accent).fontColor(this.colors.onAccent)
+        .enabled(!this.model.saving && !!this.createDocTitle.trim())
+        .onClick((): void => { void this.submitCreateDoc(); })
     }.width('100%').height('100%').padding({ left: 20, right: 20, top: 12, bottom: 24 }).backgroundColor(this.colors.panel)
   }
 
   @Builder
   private sectionPage(section: string) {
     Column() {
-      if (section !== 'work' && this.model.error) {
+      if (this.model.error) {
         Row({ space: 8 }) {
-          Text(userErrorMessage(this.model.error, 'collection')).fontSize(13)
-            .fontColor(this.colors.secondary).layoutWeight(1)
-          Button($r('app.string.refresh')).height(44).onClick((): void => {
-            if (section === 'overview') void this.model.refresh();
-            else void this.model.load(this.model.filter);
-          })
-        }.width('100%').padding({ left: 20, right: 20 })
+          Text(userErrorMessage(this.model.error, 'collection')).fontSize(13).fontColor(this.colors.secondary).layoutWeight(1)
+          Button($r('app.string.refresh')).height(40).onClick((): void => { void this.model.refreshAll(); })
+        }.width('100%').padding({ left: 20, right: 20, top: XOPC_PAGE_HEADER_HEIGHT_VP + 4 })
       }
-      if (section === 'understanding') {
-        Column() { this.understandingFilters() }.width('100%').padding({ top: XOPC_PAGE_HEADER_HEIGHT_VP + (this.searchOpen ? 54 : 0) })
-        if (this.model.loading) {
-          Column() { XopcListSkeleton() }.layoutWeight(1).width('100%').padding({ left: 20, right: 20, top: 8 })
-        } else {
-          Scroll() {
-            this.understandingList()
-          }.layoutWeight(1).width('100%').align(Alignment.TopStart).scrollBar(BarState.Off)
-        }
-        this.understandingConversationAction()
-      } else if (section === 'work') {
-        Column() { this.workMemory() }.width('100%').height('100%').padding({ top: XOPC_PAGE_HEADER_HEIGHT_VP })
-      } else if (this.model.loading && !this.model.summary) {
-        Column() { XopcListSkeleton() }.width('100%').padding({ left: 20, right: 20, top: XOPC_PAGE_HEADER_HEIGHT_VP })
-      } else if (this.model.summary) {
-        Scroll() {
-          Column() { this.overview() }.width('100%').padding({ top: XOPC_PAGE_HEADER_HEIGHT_VP })
-        }.id('privacy-memory-overview').layoutWeight(1).width('100%').align(Alignment.TopStart).scrollBar(BarState.Off)
+      if (section === 'timeline') {
+        this.timelinePage()
+      } else if (section === 'settings') {
+        this.settingsPage()
+      } else {
+        this.aboutPage()
       }
     }.width('100%').height('100%')
       .accessibilityLevel(section === this.sections[this.section] ? 'auto' : 'no-hide-descendants')
@@ -676,38 +713,54 @@ export struct XopcAboutYouView {
 
   build() {
     NavDestination() {
-      if (this.model.selected) { this.detail(this.model.selected) }
-      else if (this.model.openingId) { XopcBrandLoading() }
-      else {
+      if (this.model.openedDoc) {
+        this.docDetail(this.model.openedDoc)
+      } else if (this.model.openingDocId) {
+        XopcBrandLoading()
+      } else {
         Stack({ alignContent: Alignment.Top }) {
           Swiper(this.pager) {
             ForEach(this.sections, (section: string) => {
               this.sectionPage(section)
             }, (section: string): string => section)
           }.id('about-you-pager').index(this.section).loop(false).indicator(false).cachedCount(2)
-            .duration(xopcPagerDuration(this.layout.reduceMotion)).disableSwipe(this.editProfileOpen)
+            .duration(xopcPagerDuration(this.layout.reduceMotion))
+            .disableSwipe(this.entrySheetOpen || this.createDocSheetOpen || this.searchOpen)
             .onChange((index: number): void => { this.commitSection(index); })
             .width('100%').height('100%')
+
+          if (this.searchOpen) {
+            this.searchOverlay()
+          }
+
           Column() {
             this.mainHeader()
-            if (this.section === 1 && this.searchOpen) {
-              XopcPageSearchField({ text: this.model.query, placeholder: $r('app.string.about_you_search_placeholder'),
-                searchId: 'about-you-search', onChange: (query: string): void => { this.model.search(query); },
-                onSubmit: (): void => { this.getUIContext().getFocusController().clearFocus(); } })
-                .margin({ left: 20, right: 20, bottom: 8 })
-                .hitTestBehavior(HitTestMode.Default)
+            if (this.searchOpen) {
+              XopcPageSearchField({
+                text: this.model.query,
+                placeholder: '搜索所有记忆本…',
+                searchId: 'about-you-search',
+                onChange: (query: string): void => { this.model.search(query); },
+                onSubmit: (): void => { this.getUIContext().getFocusController().clearFocus(); }
+              }).margin({ left: 20, right: 20, bottom: 8 }).hitTestBehavior(HitTestMode.Default)
             }
           }.width('100%').backgroundColor(Color.Transparent).hitTestBehavior(HitTestMode.None)
         }.width('100%').height('100%')
       }
     }.hideTitleBar(true).backgroundColor(this.colors.surface)
-      .onShown((): void => { this.pageVisible = true; })
-      .onHidden((): void => { this.pageVisible = false; })
       .onBackPressed((): boolean => {
-      if (this.model.selected) { this.model.close(); return true; }
-      if (this.model.openingId) { this.model.close(); return true; }
-      if (this.searchOpen) { this.closeSearch(); return true; }
-      return false;
-    }).bindSheet($$this.editProfileOpen, this.profileEditor, xopcSheetOptions('large'))
+        if (this.model.openedDoc || this.model.openingDocId) {
+          this.showRawMarkdown = false;
+          this.model.closeDoc();
+          return true;
+        }
+        if (this.searchOpen) {
+          this.closeSearch();
+          return true;
+        }
+        return false;
+      })
+      .bindSheet($$this.entrySheetOpen, this.entryEditorSheet, xopcSheetOptions('medium'))
+      .bindSheet($$this.createDocSheetOpen, this.createDocSheet, xopcSheetOptions('medium'))
   }
 }

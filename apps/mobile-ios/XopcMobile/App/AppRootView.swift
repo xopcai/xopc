@@ -661,7 +661,9 @@ struct AppRootView: View {
                 }
             },
             externalIntake: appState.externalIntake,
-            onExternalIntakeFinished: appState.externalIntakeFinished
+            onExternalIntakeFinished: appState.externalIntakeFinished,
+            pendingDraftHandoff: appState.assistantDraftHandoff,
+            onConsumeDraftHandoff: appState.consumeAssistantDraftHandoff(id:)
         ) { composer in composer }
     }
 
@@ -1482,10 +1484,8 @@ struct AppRootView: View {
         case let .libraryAutomationRun(runID):
             AutomationRunDetailView(configuration: configuration, runID: runID,
                                     initialRun: nil, onOpenConversation: appState.openConversation)
-        case .aboutYou:
+        case .aboutYou, .userGoals:
             UserUnderstandingView(configuration: configuration)
-        case .userGoals:
-            UserGoalsView(configuration: configuration)
         case .shareCenter:
             ShareCenterView(configuration: configuration)
         case let .capabilities(initialCategory):
@@ -1524,7 +1524,8 @@ struct AppRootView: View {
                                       appState.syncAssistant(updated)
                                   },
                                   onModelSaved: appState.updateAssistantConversation,
-                                  onOpenConversation: appState.openConversation)
+                                  onOpenConversation: appState.openConversation,
+                                  onPrefillChat: appState.handoffAssistantDraft)
             }
         case let .settingsSection(section):
             SettingsSectionView(configuration: configuration, section: section)
@@ -1579,7 +1580,9 @@ struct AppRootView: View {
                 updateChatActionPanel(shown, root: root, active: isTopOfActiveTab)
             },
             externalIntake: appState.externalIntake,
-            onExternalIntakeFinished: appState.externalIntakeFinished
+            onExternalIntakeFinished: appState.externalIntakeFinished,
+            pendingDraftHandoff: appState.assistantDraftHandoff,
+            onConsumeDraftHandoff: appState.consumeAssistantDraftHandoff(id:)
         ) { composer in composer }
             .toolbar(.hidden, for: .navigationBar)
     }
