@@ -36,11 +36,12 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
@@ -96,7 +97,10 @@ import org.commonmark.node.ThematicBreak
 import org.commonmark.parser.Parser
 import org.commonmark.parser.IncludeSourceSpans
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.withContext
+
+private const val MARKDOWN_SYNC_PARSE_LIMIT = 16_384
 
 private val markdownParser = Parser.builder().extensions(listOf(
   TablesExtension.create(), StrikethroughExtension.create()))
@@ -287,10 +291,30 @@ private fun MarkdownDocument(
   collapsibleHeadings: Boolean,
   onBlockTap: ((Int) -> Unit)?,
 ) {
-  val document by produceState<List<MarkdownRenderBlock>>(emptyList(), markdown) {
-    val previous = value
-    value = withContext(Dispatchers.Default) { projectMarkdown(markdown, previous) }
+  val retainedBlocks = remember { mutableStateOf<List<MarkdownRenderBlock>>(emptyList()) }
+  val syncDocument = remember(markdown) {
+    if (markdown.length <= MARKDOWN_SYNC_PARSE_LIMIT) {
+      val projected = projectMarkdown(markdown, retainedBlocks.value)
+      retainedBlocks.value = projected
+      projected
+    } else {
+      null
+    }
   }
+  var asyncDocument by remember { mutableStateOf<List<MarkdownRenderBlock>>(emptyList()) }
+  val latestMarkdown by rememberUpdatedState(markdown)
+  LaunchedEffect(markdown.length > MARKDOWN_SYNC_PARSE_LIMIT) {
+    if (latestMarkdown.length <= MARKDOWN_SYNC_PARSE_LIMIT) return@LaunchedEffect
+    // Single-flight conflated loop prevents cancellation starvation on large streaming docs.
+    snapshotFlow { latestMarkdown }.conflate().collect { source ->
+      if (source.length > MARKDOWN_SYNC_PARSE_LIMIT) {
+        val projected = withContext(Dispatchers.Default) { projectMarkdown(source, retainedBlocks.value) }
+        retainedBlocks.value = projected
+        asyncDocument = projected
+      }
+    }
+  }
+  val document = syncDocument ?: asyncDocument.ifEmpty { retainedBlocks.value }
   LaunchedEffect(noteReader, document) {
     if (noteReader != null) noteReader.entries = withContext(Dispatchers.Default) {
       document.mapNotNull { block ->

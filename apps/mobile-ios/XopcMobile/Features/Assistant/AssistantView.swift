@@ -1670,7 +1670,7 @@ struct AssistantView<Dock: View>: View {
                     ),
                     onReuseUserText: { draft = $0 },
                     maximumWidth: layout.messageWidth,
-                    animateStreaming: message.revealAnswer && followingBottom && !sidebarOpen && !userScrollingMessages,
+                    animateStreaming: followingBottom && !sidebarOpen && !userScrollingMessages,
                     onReading: {
                         followingBottom = false
                         showJumpBottom = false

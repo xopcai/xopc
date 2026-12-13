@@ -161,14 +161,22 @@ struct ChatStarterDeckOverlayView: View {
         return cards.first(where: { $0.id == cardID })
     }
 
+    private var stageTransition: AnyTransition {
+        reduceMotion
+            ? .opacity
+            : .opacity.combined(with: .scale(scale: 0.98))
+    }
+
     var body: some View {
         ZStack(alignment: .topLeading) {
+            mobileTheme.canvas
+                .ignoresSafeArea(.container, edges: .top)
             if let focusedCard {
                 focusedLayer(card: focusedCard)
-                    .transition(.opacity)
+                    .transition(stageTransition)
             } else {
                 expandedLayer
-                    .transition(.opacity)
+                    .transition(stageTransition)
             }
             floatingCloseButton
                 .padding(.top, topInset + 8)
@@ -178,43 +186,47 @@ struct ChatStarterDeckOverlayView: View {
     }
 
     private var expandedLayer: some View {
-        ScrollView {
-            VStack(spacing: MobileDesignTokens.groupGap) {
-                ForEach(cards) { card in
-                    ChatStarterCardView(
-                        card: card,
-                        isFocused: false,
-                        isRunningBackgroundAction: runningBackgroundCardID == card.id,
-                        onSelectCitation: onSelectCitation,
-                        onPrimaryAction: { onFocusCard(card) },
-                        onFeedback: { onFeedback($0, card) },
-                        onBackgroundAction: { onBackgroundAction(card) }
-                    )
+        GeometryReader { proxy in
+            ScrollView {
+                VStack(spacing: MobileDesignTokens.groupGap) {
+                    ForEach(cards) { card in
+                        ChatStarterCardView(
+                            card: card,
+                            isFocused: false,
+                            isRunningBackgroundAction: runningBackgroundCardID == card.id,
+                            onSelectCitation: onSelectCitation,
+                            onPrimaryAction: { onFocusCard(card) },
+                            onFeedback: { onFeedback($0, card) },
+                            onBackgroundAction: { onBackgroundAction(card) }
+                        )
+                    }
+                    hardStopFooter
                 }
-                hardStopFooter
+                .padding(.horizontal, MobileDesignTokens.pagePaddingX)
+                .frame(maxWidth: 720)
+                .frame(
+                    maxWidth: .infinity,
+                    minHeight: max(0, proxy.size.height - topInset - 64 - 24),
+                    alignment: .center
+                )
             }
-            .padding(.horizontal, MobileDesignTokens.pagePaddingX)
-            .frame(maxWidth: 720)
-            .frame(maxWidth: .infinity)
+            .contentMargins(.top, topInset + 64, for: .scrollContent)
+            .contentMargins(.bottom, 24, for: .scrollContent)
         }
-        .contentMargins(.top, topInset + 64, for: .scrollContent)
-        .contentMargins(.bottom, 24, for: .scrollContent)
-        .background(mobileTheme.canvas.ignoresSafeArea(.container, edges: .top))
         .accessibilityIdentifier("chat-starter-expanded-deck")
     }
 
     private func focusedLayer(card: MobileChatStarterCard) -> some View {
-        ZStack {
-            mobileTheme.scrim
-                .ignoresSafeArea(.container, edges: .top)
-                .contentShape(Rectangle())
-                .onTapGesture(perform: onClose)
-                .accessibilityAddTraits(.isButton)
-                .accessibilityLabel(isChinese ? "返回线索列表" : "Back to starter leads")
-                .accessibilityIdentifier("chat-starter-focused-scrim")
-
+        GeometryReader { proxy in
             ScrollView {
-                VStack(spacing: 0) {
+                ZStack {
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .onTapGesture(perform: onClose)
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityLabel(isChinese ? "返回线索列表" : "Back to starter leads")
+                        .accessibilityIdentifier("chat-starter-focused-scrim")
+
                     ChatStarterCardView(
                         card: card,
                         isFocused: true,
@@ -224,10 +236,14 @@ struct ChatStarterDeckOverlayView: View {
                         onFeedback: { onFeedback($0, card) },
                         onBackgroundAction: { onBackgroundAction(card) }
                     )
+                    .padding(.horizontal, MobileDesignTokens.pagePaddingX)
+                    .frame(maxWidth: 720)
                 }
-                .padding(.horizontal, MobileDesignTokens.pagePaddingX)
-                .frame(maxWidth: 720)
-                .frame(maxWidth: .infinity)
+                .frame(
+                    maxWidth: .infinity,
+                    minHeight: max(0, proxy.size.height - topInset - 64 - 16),
+                    alignment: .center
+                )
             }
             .scrollBounceBehavior(.basedOnSize)
             .contentMargins(.top, topInset + 64, for: .scrollContent)

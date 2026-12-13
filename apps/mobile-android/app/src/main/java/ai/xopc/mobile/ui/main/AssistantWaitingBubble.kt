@@ -2,6 +2,7 @@ package ai.xopc.mobile.ui.main
 
 import ai.xopc.mobile.R
 import android.graphics.Bitmap
+import android.os.SystemClock
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -28,7 +29,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -43,6 +46,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 
 private const val LIVE_STATUS_MIN_DWELL_MS = 650L
 private const val LIVE_STATUS_CAROUSEL_MS = 3200L
@@ -246,20 +250,102 @@ private fun LiveStatusShimmerMarqueeText(
   )
 }
 
-/** Reveal only newly confirmed answers; transport drafts never reach the Markdown surface. */
+internal data class PacedAssistantText(val text: String, val streaming: Boolean)
+
+/** Pace live conversation-surface deltas and confirmed answer reveals smoothly at grapheme boundaries. */
 @Composable
-internal fun rememberAnswerText(text: String, reveal: Boolean): String {
-  var displayed by remember { mutableStateOf(if (reveal) "" else text) }
-  LaunchedEffect(text) {
-    if (!reveal || !android.animation.ValueAnimator.areAnimatorsEnabled()) { displayed = text; return@LaunchedEffect }
-    var end = 0
-    val step = maxOf(12, (text.length + 31) / 32)
-    while (end < text.length) {
-      end = minOf(text.length, end + step)
-      if (end < text.length && text[end - 1].isHighSurrogate()) end++
-      displayed = text.substring(0, end)
-      delay(24)
+internal fun rememberPacedAssistantText(
+  messageId: String,
+  text: String,
+  streaming: Boolean,
+  reveal: Boolean,
+  conversationSurface: Boolean,
+): PacedAssistantText {
+  val motionAllowed = rememberMotionAllowed()
+  val pacer = remember(messageId) { AdaptiveStreamPacer() }
+  var displayed by remember(messageId) {
+    val liveConversation = streaming && conversationSurface
+    val opening = if (motionAllowed) {
+      AdaptiveStreamPacer.initialDisplayLength(text, isLiveConversation = liveConversation, revealAnswer = reveal)
+    } else text.length
+    pacer.reset(text.length)
+    mutableStateOf(if (opening >= text.length) text else text.substring(0, opening))
+  }
+  var engaged by remember(messageId) {
+    mutableStateOf(motionAllowed && ((streaming && conversationSurface) || reveal))
+  }
+  val latestText by rememberUpdatedState(text)
+  val latestStreaming by rememberUpdatedState(streaming)
+  val latestReveal by rememberUpdatedState(reveal)
+  val latestConversationSurface by rememberUpdatedState(conversationSurface)
+
+  LaunchedEffect(messageId, motionAllowed) {
+    if (!motionAllowed) {
+      pacer.reset(latestText.length)
+      displayed = latestText
+      engaged = false
+      return@LaunchedEffect
+    }
+    while (true) {
+      val target = latestText
+      val live = latestStreaming && latestConversationSurface
+      if (live || latestReveal) engaged = true
+
+      if (!engaged) {
+        if (displayed != target) {
+          pacer.reset(target.length)
+          displayed = target
+        }
+      } else if (!target.startsWith(displayed)) {
+        pacer.reset(target.length)
+        displayed = target
+      } else if (displayed.length < target.length) {
+        pacer.observe(target.length, SystemClock.uptimeMillis())
+        delay(AdaptiveStreamPacer.commitIntervalMs(target))
+        val updated = latestText
+        if (!updated.startsWith(displayed)) {
+          pacer.reset(updated.length)
+          displayed = updated
+        } else {
+          pacer.observe(updated.length, SystemClock.uptimeMillis())
+          val ended = !(latestStreaming && latestConversationSurface)
+          val next = pacer.nextLength(displayed.length, updated, SystemClock.uptimeMillis(), streamEnded = ended)
+          if (next != displayed.length) {
+            displayed = if (next >= updated.length) updated else updated.substring(0, next)
+          }
+        }
+        continue
+      } else if (!live && !latestReveal) {
+        engaged = false
+      }
+
+      val snapshotLen = target.length
+      val snapshotStreaming = latestStreaming
+      val snapshotReveal = latestReveal
+      snapshotFlow {
+        Triple(latestText.length, latestStreaming, latestReveal)
+      }.first { (len, nextStream, nextReveal) ->
+        len != snapshotLen || nextStream != snapshotStreaming || nextReveal != snapshotReveal || !latestText.startsWith(displayed)
+      }
+      pacer.observe(latestText.length, SystemClock.uptimeMillis())
     }
   }
-  return displayed
+
+  val activeText = if (!motionAllowed || !text.startsWith(displayed)) text else displayed
+  val catchingUp = motionAllowed && activeText.length < text.length
+  return PacedAssistantText(
+    text = activeText,
+    streaming = (streaming && conversationSurface) || catchingUp || (reveal && activeText.length < text.length),
+  )
 }
+
+/** Reveal only newly confirmed answers; transport drafts never reach the Markdown surface. */
+@Composable
+internal fun rememberAnswerText(text: String, reveal: Boolean): String =
+  rememberPacedAssistantText(
+    messageId = "reveal",
+    text = text,
+    streaming = false,
+    reveal = reveal,
+    conversationSurface = false,
+  ).text

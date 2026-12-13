@@ -153,6 +153,20 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
   val voiceOnly = isUser && message.text.isBlank() && message.references.isEmpty() &&
     message.media.size == 1 && mediaPreviewKind(message.media.first()) == "audio"
   val horizontalPadding = if (voiceOnly) 4.dp else 14.dp
+  val pacedAssistant = if (isUser) {
+    PacedAssistantText(message.text, streaming = false)
+  } else {
+    rememberPacedAssistantText(
+      messageId = message.renderId,
+      text = message.text,
+      streaming = streaming,
+      reveal = revealAnswer,
+      conversationSurface = message.conversationSurface,
+    )
+  }
+  val displayText = if (isUser || showPreview || selectingText) message.text else pacedAssistant.text
+  val activeStreaming = !isUser && pacedAssistant.streaming
+  var peakStreamingWidth by remember(message.renderId) { mutableStateOf(0.dp) }
   BoxWithConstraints(modifier = Modifier.fillMaxWidth().pointerInput(Unit) {
     awaitPointerEventScope {
       while (true) {
@@ -167,7 +181,7 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
     val contentCount = message.media.size + message.references.size + message.targets.size +
       message.scheduleProposals.size + message.projectComparisons.size + message.a2uiSurfaces.size +
       message.outcome?.artifacts.orEmpty().size
-    val hasWideSyntax = remember(isUser, message.text) { !isUser && assistantWideText.containsMatchIn(message.text) }
+    val hasWideSyntax = remember(isUser, displayText) { !isUser && assistantWideText.containsMatchIn(displayText) }
     val wideAssistant = !isUser && (showPreview || contentCount > 0 || message.outcome?.status == "failed" || hasWideSyntax)
     val minimumWidth = if (isUser) when {
       voiceOnly -> 132.dp
@@ -177,7 +191,7 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
       contentCount == 1 -> 220.dp
       else -> 44.dp
     } else 44.dp
-    val bubbleWidth = when {
+    val rawBubbleWidth = when {
       wideAssistant -> maxBubbleWidth
       isUser -> {
         val longestLine = message.text.lineSequence().maxOfOrNull { line ->
@@ -186,11 +200,19 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
         (longestLine.dp + textWidthAllowance).coerceIn(minimumWidth, 360.dp)
       }
       else -> {
-        val measured = rememberTextMeasurer().measure(message.text, MaterialTheme.typography.bodyLarge,
+        val measured = rememberTextMeasurer().measure(displayText, MaterialTheme.typography.bodyLarge,
           maxLines = 1, softWrap = false).size.width
         (with(LocalDensity.current) { measured.toDp() } + textWidthAllowance).coerceAtLeast(minimumWidth)
       }
     }.coerceAtMost(maxBubbleWidth)
+    LaunchedEffect(activeStreaming, rawBubbleWidth) {
+      if (activeStreaming) {
+        if (rawBubbleWidth > peakStreamingWidth) peakStreamingWidth = rawBubbleWidth
+      } else {
+        peakStreamingWidth = 0.dp
+      }
+    }
+    val bubbleWidth = if (activeStreaming) maxOf(rawBubbleWidth, peakStreamingWidth).coerceAtMost(maxBubbleWidth) else rawBubbleWidth
     Column(modifier = Modifier.fillMaxWidth()
       .padding(top = if (isUser && message.agentReaction != null) 14.dp else 0.dp),
       horizontalAlignment =
@@ -223,9 +245,9 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
             onCopy = onCopy, onDone = onEndSelection)
         } else if (showPreview) MessageTextPreview(message.id, message.text,
           messagePreviewLineLimit(message.role), bubbleColor)
-        else MarkdownContent(if (isUser) message.text else rememberAnswerText(message.text, revealAnswer),
+        else MarkdownContent(displayText,
           modifier = Modifier.fillMaxWidth(),
-          onOpenLink = onOpenLink, onCopyCode = onCopy, streaming = streaming, selectable = textSelectable,
+          onOpenLink = onOpenLink, onCopyCode = onCopy, streaming = activeStreaming, selectable = textSelectable,
           renderImage = { source, alt ->
             val target = remember(source) { messageLinkTarget(source) }
             val media = remember(source, alt) { ConversationMedia(source, alt.ifBlank { target?.title ?: "Image" },

@@ -278,4 +278,36 @@ class ChatRenderingTest {
     assertEquals(R.string.agent_live_responding, progress.agentStatusResId)
     assertEquals(2, progress.completedToolCount)
   }
+
+  @Test fun adaptiveStreamPacerSmoothsSingleCharBurstAndRespectsGraphemeBoundaries() {
+    val text = "好" + "这是一段模拟突发返回的长回复内容。".repeat(8)
+    val pacer = AdaptiveStreamPacer(initialLength = 1)
+    pacer.observe(text.length, nowMs = 250L)
+
+    var displayed = 1
+    var now = 274L
+    val steps = mutableListOf<Int>()
+    while (displayed < text.length && steps.size < 40) {
+      val next = pacer.nextLength(displayed, text, nowMs = now, streamEnded = false)
+      assertTrue(next > displayed)
+      steps += next - displayed
+      displayed = next
+      now += 24L
+    }
+
+    assertEquals(text.length, displayed)
+    assertTrue("Expected multi-step smooth drain, got $steps", steps.size >= 8)
+    assertTrue("First step after burst should ease in gently, got ${steps.first()}", steps.first() <= 4)
+
+    val emojiText = "你😀好👨‍👩‍👧‍👦结束"
+    val boundary = AdaptiveStreamPacer.graphemeBoundary(emojiText, 2, 0)
+    assertFalse(Character.isLowSurrogate(emojiText[boundary]))
+    assertEquals(1, AdaptiveStreamPacer.initialDisplayLength("好", isLiveConversation = true, revealAnswer = false))
+    assertEquals(4, AdaptiveStreamPacer.initialDisplayLength("好的，我来帮你整理一下", isLiveConversation = true, revealAnswer = false))
+    assertEquals(300, AdaptiveStreamPacer.initialDisplayLength("字".repeat(300), isLiveConversation = true, revealAnswer = false))
+    assertEquals(10, AdaptiveStreamPacer.initialDisplayLength("历史消息已经完整完成", isLiveConversation = false, revealAnswer = false))
+    assertEquals(24L, AdaptiveStreamPacer.commitIntervalMs("普通文本"))
+    assertEquals(40L, AdaptiveStreamPacer.commitIntervalMs("```kotlin\nval x = 1"))
+    assertEquals(56L, AdaptiveStreamPacer.commitIntervalMs("| a | b |\n| --- | --- |\n| 1 | 2 |"))
+  }
 }
