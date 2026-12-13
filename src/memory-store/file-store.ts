@@ -70,6 +70,22 @@ const log = createLogger('MemoryFileStore');
 
 const MANAGED_SUBDIRS = ['projects', 'topics', 'agents', 'journal', '.archive'] as const;
 
+let singleton: { rootDir: string; store: MemoryFileStore } | undefined;
+
+export function getMemoryFileStore(overrideRootDir?: string): MemoryFileStore {
+  const rootDir = overrideRootDir ?? resolveMemoryDir();
+  if (!singleton || singleton.rootDir !== rootDir) {
+    singleton?.store.stopWatcher();
+    singleton = { rootDir, store: new MemoryFileStore(rootDir) };
+  }
+  return singleton.store;
+}
+
+export function resetMemoryFileStoreForTest(): void {
+  singleton?.store.stopWatcher();
+  singleton = undefined;
+}
+
 export class MemoryFileStore {
   private readonly locks = new Map<string, Promise<unknown>>();
   private watcher?: FSWatcher;
