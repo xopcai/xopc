@@ -9,6 +9,7 @@
     {"name":"dock_search_files","value":"搜索资料"},
     {"name":"dock_search_no_results","value":"没有匹配的结果"},
     {"name":"chat_fill_suggestion","value":"填入建议：%s"},
+    {"name":"chat_send_suggestion","value":"发送建议：%s"},
     {"name":"agent_assistant_description","value":"了解你的交流偏好，为你提供贴合需求的回应，并协调各项工作。"},
     {"name":"agent_builtin_assistant_name","value":"通用助手"},
     {"name":"agent_builtin_assistant_description","value":"解答常见问题，协助处理日常事务。"},

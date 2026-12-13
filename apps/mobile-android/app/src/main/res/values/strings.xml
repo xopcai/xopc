@@ -1210,6 +1210,7 @@
     <string name="session_share_revoke_help">People with this link will lose access.</string>
     <string name="session_share_error">Unable to complete the share action.</string>
     <string name="assistant_fill_suggestion">Fill suggestion: %1$s</string>
+    <string name="assistant_send_suggestion">Send suggestion: %1$s</string>
     <string name="device_execution_target">Execution device · %1$s</string>
     <string name="device_execution_offline">Offline</string>
     <string name="device_execution_authorization">Needs authorization</string>

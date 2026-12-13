@@ -1207,6 +1207,7 @@
     <string name="session_share_revoke_help">撤销后，持有此链接的人将无法打开分享。</string>
     <string name="session_share_error">暂时无法完成分享操作。</string>
     <string name="assistant_fill_suggestion">填入建议：%1$s</string>
+    <string name="assistant_send_suggestion">发送建议：%1$s</string>
     <string name="device_execution_target">执行设备 · %1$s</string>
     <string name="device_execution_offline">离线</string>
     <string name="device_execution_authorization">需授权</string>

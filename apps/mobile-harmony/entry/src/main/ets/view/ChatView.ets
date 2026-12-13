@@ -544,7 +544,9 @@ export struct XopcChatView {
   @Computed get nextTurnLocale(): string { return appSettings.effectiveLanguage().startsWith('zh') ? 'zh' : 'en'; }
   @Computed get nextTurnPrompt(): string {
     const item = this.chat.nextTurnSuggestion;
-    return !this.composerFocused && this.nextTurnEligible && item && item.conversationId === this.chat.selectedId
+    const latest = this.presentationRows.length > 0 ? this.presentationRows[this.presentationRows.length - 1] : undefined;
+    return !!latest && latest.role === 'assistant' && this.nextTurnEligible && !!item
+      && item.conversationId === this.chat.selectedId
       && item.transcriptId === this.chat.transcriptId && item.locale === this.nextTurnLocale ? item.prompt : '';
   }
   @Computed get hasPayload(): boolean { return composerHasPayload(this.draft, this.attachments.length, this.refs.length); }
@@ -898,14 +900,23 @@ export struct XopcChatView {
     'chat.suggestionRevision', 'options.modelId')
   onNextTurnTarget(): void { this.chat.observeNextTurnSuggestion(this.nextTurnEligible ? this.nextTurnLocale : ''); }
 
-  private fillNextTurnSuggestion(): void {
+  private async sendNextTurnSuggestion(): Promise<void> {
     const item = this.chat.nextTurnSuggestion;
-    if (!this.nextTurnPrompt || !item) return;
+    if (!this.nextTurnPrompt || !item || this.restoringDraft || this.pickingAttachment
+      || this.chat.connection !== 'connected' || this.chat.cachedHistory
+      || this.options.loading || this.options.saving || !this.options.modelId
+      || this.draft.length > 0 || this.attachments.length > 0 || this.refs.length > 0 || !!this.editingTurnId) return;
     const text = this.chat.acceptNextTurnSuggestion(item.id);
     if (!text) return;
-    this.draft = text;
-    this.cursor = text.length;
-    this.editor.caretPosition(capabilityDisplayOffset(this.draftPresentation, this.cursor));
+    const id = this.chat.selectedId;
+    this.editor.stopEditing();
+    this.composerFocused = false;
+    const sent = await this.chat.send(text, [], [], (): void => {
+      if (this.focusedStarterCard) this.completeFocusedStarterOnSend();
+      this.followAfterSend();
+      this.palette.close(); this.setPanel(false);
+    });
+    if (sent && this.visible && id === this.chat.selectedId) this.options.refreshPreparation();
   }
 
   @Monitor('draft', 'refs', 'attachments')
@@ -2009,16 +2020,22 @@ export struct XopcChatView {
 
   @Builder
   nextTurnSuggestionButton() {
-    Button({ type: ButtonType.Normal }) {
-      Row({ space: 4 }) {
-        Text(this.nextTurnPrompt).layoutWeight(1).fontSize(16).fontColor(this.colors.secondary)
-          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-        Text('↳').fontSize(14).fontColor(this.colors.secondary)
-      }
-    }.id('chat-next-turn-suggestion').width('87%').height(COMPOSER_INPUT_MIN)
-      .padding({ left: 4, right: 4 }).backgroundColor(Color.Transparent)
-      .accessibilityText($r('app.string.chat_fill_suggestion', this.nextTurnPrompt))
-      .onClick((): void => { this.fillNextTurnSuggestion(); })
+    Row() {
+      Button({ type: ButtonType.Normal }) {
+        Row({ space: 8 }) {
+          Text(this.nextTurnPrompt).layoutWeight(1).fontSize(15).fontColor(this.colors.foreground)
+            .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis }).textAlign(TextAlign.Start)
+          Text('↗').fontSize(14).fontWeight(FontWeight.Medium).fontColor(this.colors.accent)
+        }.width('100%').alignItems(VerticalAlign.Center)
+      }.id('chat-next-turn-suggestion').constraintSize({ minHeight: 44, maxWidth: 640 }).width('92%')
+        .padding({ left: 14, right: 14, top: 10, bottom: 10 })
+        .backgroundColor(this.colors.assistantBubble).borderRadius(this.colors.corner(16))
+        .border({ width: 1, color: this.colors.border })
+        .enabled(!this.options.loading && !this.options.saving && !!this.options.modelId
+          && this.chat.connection === 'connected' && !this.chat.sending)
+        .accessibilityText($r('app.string.chat_send_suggestion', this.nextTurnPrompt))
+        .onClick((): void => { void this.sendNextTurnSuggestion(); })
+    }.width('100%').justifyContent(FlexAlign.Start).padding({ top: 4 })
   }
 
   @Builder
@@ -2548,6 +2565,9 @@ export struct XopcChatView {
             && (!this.activeBrowserStatus.runId || !this.chat.runId || this.activeBrowserStatus.runId === this.chat.runId)) {
             this.browserActivityCard()
           }
+          if (this.nextTurnPrompt) {
+            this.nextTurnSuggestionButton()
+          }
           Column().id('chat-bottom-clearance').width('100%')
             .height(this.bottomRegionHeight + 12)
         }.width('100%')
@@ -2894,7 +2914,7 @@ export struct XopcChatView {
         } else {
           // Keep one editor node across compact/expanded states so the IME and caret survive the first keystroke.
           Stack({ alignContent: Alignment.Start }) {
-            TextArea({ text: this.draftPresentation.text, placeholder: this.nextTurnPrompt ? '' : this.assistantConversation
+            TextArea({ text: this.draftPresentation.text, placeholder: this.assistantConversation
               ? $r('app.string.chat_ask_assistant', this.assistant?.displayName ?? '') : $r('app.string.message_hint'),
               controller: this.editor })
               .id('chat-composer').width('100%').constraintSize({ minHeight: COMPOSER_INPUT_MIN, maxHeight: this.expandedComposer ? COMPOSER_INPUT_MAX : COMPOSER_INPUT_MIN })
@@ -2927,9 +2947,6 @@ export struct XopcChatView {
                 this.cursor = capabilityWireOffset(this.draftPresentation, end);
                 if (start === end) this.palette.update(this.draft, this.cursor, this.chat.selectedId, appSettings.effectiveLanguage()); else this.palette.close();
               })
-            if (this.nextTurnPrompt) {
-              this.nextTurnSuggestionButton()
-            }
           }.layoutWeight(1)
         }
         if (!this.expandedComposer) { this.composerRightActions() }

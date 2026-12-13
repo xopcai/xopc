@@ -38,8 +38,6 @@ struct AssistantComposer: View {
     var connectionReady = true
     var importingPhotos = false
     var assistantName: String?
-    var suggestion: NextTurnSuggestion?
-    var onAcceptSuggestion: (NextTurnSuggestion) -> Void = { _ in }
     @Environment(\.locale) private var locale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -392,24 +390,6 @@ struct AssistantComposer: View {
         .accessibilityIdentifier(isActive ? "assistant-chat-send" : "inactive-assistant-chat-send")
     }
 
-    private func suggestionButton(_ suggestion: NextTurnSuggestion) -> some View {
-        Button {
-            onAcceptSuggestion(suggestion)
-        } label: {
-            HStack(spacing: 4) {
-                Text(suggestion.prompt).lineLimit(1)
-                Image(systemName: "arrow.turn.down.right").font(.caption)
-            }
-            .foregroundStyle(.secondary)
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(String(format: AppLocalization.string("填入建议：%@", locale: locale), suggestion.prompt))
-        .accessibilityIdentifier("assistant-next-turn-suggestion")
-        .padding(.trailing, 12)
-    }
-
     private var messageField: some View {
         composerInput
             .foregroundStyle(.primary)
@@ -422,20 +402,14 @@ struct AssistantComposer: View {
             }
             .accessibilityHidden(!isActive)
             .accessibilityIdentifier(isActive ? "assistant-chat-composer" : "inactive-chat-composer")
-            .overlay(alignment: .leading) {
-                if !isComposerFocused, let suggestion {
-                    suggestionButton(suggestion)
-                }
-            }
     }
 
     @ViewBuilder private var composerInput: some View {
-        let prompt: Text? = isComposerFocused || suggestion == nil ? nil : Text("")
         if #available(iOS 18, *) {
-            ComposerCaretField(placeholder: placeholder, prompt: prompt, draft: $draft, caretOffset: $caretOffset,
+            ComposerCaretField(placeholder: placeholder, prompt: nil, draft: $draft, caretOffset: $caretOffset,
                                request: caretRequest, focused: $isComposerFocused)
         } else {
-            TextField(placeholder, text: $draft, prompt: prompt, axis: .vertical)
+            TextField(placeholder, text: $draft, prompt: nil, axis: .vertical)
                 .focused($isComposerFocused)
         }
     }
