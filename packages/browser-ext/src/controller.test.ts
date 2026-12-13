@@ -97,6 +97,22 @@ describe('browser-ext controller', () => {
     expect(cdpMocks.evaluate).toHaveBeenCalledWith(42, expect.stringContaining('globalThis.scrollBy(0, deltaY)'));
   });
 
+  it('review contract: hover cannot verify a missing visible target', async () => {
+    cdpMocks.evaluate.mockResolvedValue({
+      marker: 'fixture|1', nodes: [{ ref: 'xopc-e1', role: 'link', name: 'Menu', states: [] }], hasVisualSurface: false,
+    });
+    const { executeBrowserCommand } = await import('./controller');
+    const { BROWSER_EXTENSION_PROTOCOL_VERSION } = await import('./protocol');
+    const base = { protocolVersion: BROWSER_EXTENSION_PROTOCOL_VERSION, connectionId: 'conn', timeoutMs: 1000, visualFallback: false } as const;
+    const first = await executeBrowserCommand({ ...base, id: 'observe', input: { action: 'observe', sessionId: 's' } });
+    if (!first.result.ok || !first.result.receipt.observation) throw new Error('Missing initial observation');
+    const next = await executeBrowserCommand({ ...base, id: 'hover', input: {
+      action: 'hover', sessionId: 's', revision: first.result.receipt.observation.revision,
+      ref: 'xopc-e1', expect: { ref: 'missing', state: 'visible' },
+    } });
+    expect(next.result.ok).toBe(false);
+  });
+
   it('classifies "Timed out" errors as TIMEOUT instead of DRIVER_UNAVAILABLE', async () => {
     cdpMocks.evaluate.mockRejectedValueOnce(new Error('Timed out waiting for text'));
 
@@ -124,6 +140,23 @@ describe('browser-ext controller', () => {
     });
   });
 
+  it('review contract: missing extract ref must not return the whole page', async () => {
+    cdpMocks.evaluate.mockImplementation(async (_tabId: number, expression: string) => {
+      if (expression.includes('__xopcRefCounter')) {
+        return { marker: 'fixture|1', nodes: [], hasVisualSurface: false };
+      }
+      const doc = { body: { innerText: 'outside requested scope' }, documentElement: { scrollHeight: 10 }, querySelector: () => null };
+      return new Function('document', 'return ' + expression)(doc);
+    });
+    const { executeBrowserCommand } = await import('./controller');
+    const { BROWSER_EXTENSION_PROTOCOL_VERSION } = await import('./protocol');
+    const result = await executeBrowserCommand({
+      id: 'scope', protocolVersion: BROWSER_EXTENSION_PROTOCOL_VERSION, connectionId: 'conn',
+      input: { action: 'extract', sessionId: 'fixture', ref: 'missing' },
+      timeoutMs: 1000, visualFallback: false,
+    });
+    expect(result.result).toMatchObject({ ok: false, error: { code: 'TARGET_NOT_FOUND' } });
+  });
   it('supports extract, query_dom, history, hover, and click_at, and explicitly fails unsupported actions', async () => {
     cdpMocks.evaluate.mockImplementation(async (_tabId: number, expression: string) => {
       if (expression.includes('__xopcRefCounter')) {

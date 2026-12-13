@@ -41,6 +41,16 @@ function parseToolJson(result: Awaited<ReturnType<ReturnType<typeof createXopcUs
   return JSON.parse(text.split('\nOpen in xopc:')[0].split('\nxopc-product-delivery:')[0]) as Record<string, any>;
 }
 
+it('review contract: previewing a rollback never dispatches the mutation', async () => {
+  const rollback = vi.fn(async () => ({ ok: true }));
+  const tool = createXopcUseTool({
+    canConfigureFromConversation: () => true,
+    getSelfConfigService: () => ({ rollback } as never),
+  });
+  await tool.execute('preview', { mode: 'settings', command: 'rollback', args: { changeId: 'fixture' }, dryRun: true });
+  expect(rollback).not.toHaveBeenCalled();
+});
+
 describe('xopc_use tool', () => {
   let stateDir: string;
   let projects: ProjectService;

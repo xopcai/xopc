@@ -10,6 +10,7 @@ import {
   useNavDragStore,
   type NavDragSource,
   type NavDropZone,
+  type NavGridSlot,
   type NavRect,
 } from './nav-drag-store';
 
@@ -21,6 +22,8 @@ const MORE_HOVER_OPEN_MS = 240;
 const MORE_HOVER_CLOSE_MS = 300;
 const SETTLE_DURATION_MS = 180;
 const CLICK_SUPPRESS_MS = 260;
+const DEFAULT_GRID_COLUMNS = 3;
+const GRID_GAP_FALLBACK_PX = 6;
 
 type SlotMetric = {
   id: string;
@@ -43,6 +46,10 @@ type ActiveDragSession = {
   rowPitch: number;
   sidebarRowWidth: number;
   sourceIndex: number | null;
+  overflowSlots: NavGridSlot[];
+  overflowAppendSlot: NavGridSlot | null;
+  overflowColumns: number;
+  sourceOverflowIndex: number | null;
   activeZone: NavDropZone;
   previewIndex: number | null;
   moreAutoOpened: boolean;
@@ -100,6 +107,158 @@ function computeRowPitch(slots: SlotMetric[]): number {
   return 38;
 }
 
+function measureOverflowGrid(container: HTMLElement | null): {
+  slots: NavGridSlot[];
+  appendSlot: NavGridSlot | null;
+  columns: number;
+} {
+  if (!container) {
+    return { slots: [], appendSlot: null, columns: DEFAULT_GRID_COLUMNS };
+  }
+  const gridRect = container.getBoundingClientRect();
+  const slots: NavGridSlot[] = Array.from(container.querySelectorAll<HTMLElement>('[data-nav-slot-id]'))
+    .map((el) => {
+      const rect = el.getBoundingClientRect();
+      const width = rect.width || 88;
+      const height = rect.height || 74;
+      const left = rect.left;
+      const top = rect.top;
+      return {
+        id: el.dataset.navSlotId!,
+        left,
+        top,
+        width,
+        height,
+        right: left + width,
+        bottom: top + height,
+        relLeft: left - gridRect.left,
+        relTop: top - gridRect.top,
+        centerX: left + width / 2,
+        centerY: top + height / 2,
+      };
+    });
+
+  if (slots.length === 0) {
+    return { slots: [], appendSlot: null, columns: DEFAULT_GRID_COLUMNS };
+  }
+
+  const firstRowTop = slots[0].relTop;
+  let firstRowCount = 0;
+  for (const slot of slots) {
+    if (Math.abs(slot.relTop - firstRowTop) <= 4) {
+      firstRowCount += 1;
+    } else {
+      break;
+    }
+  }
+  const columns = slots.length > firstRowCount
+    ? Math.max(1, firstRowCount)
+    : DEFAULT_GRID_COLUMNS;
+
+  const baseWidth = slots[0].width;
+  const baseHeight = slots[0].height;
+  const colPitch = slots.length >= 2 && Math.abs(slots[1].relTop - firstRowTop) <= 4
+    ? Math.max(baseWidth, slots[1].relLeft - slots[0].relLeft)
+    : baseWidth + GRID_GAP_FALLBACK_PX;
+  const rowPitch = slots.length > columns
+    ? Math.max(baseHeight, slots[columns].relTop - slots[0].relTop)
+    : baseHeight + GRID_GAP_FALLBACK_PX;
+
+  const appendIndex = slots.length;
+  const appendRow = Math.floor(appendIndex / columns);
+  const appendCol = appendIndex % columns;
+  const relLeft = slots[0].relLeft + appendCol * colPitch;
+  const relTop = slots[0].relTop + appendRow * rowPitch;
+  const left = gridRect.left + relLeft;
+  const top = gridRect.top + relTop;
+
+  const appendSlot: NavGridSlot = {
+    id: '__append__',
+    left,
+    top,
+    width: baseWidth,
+    height: baseHeight,
+    right: left + baseWidth,
+    bottom: top + baseHeight,
+    relLeft,
+    relTop,
+    centerX: left + baseWidth / 2,
+    centerY: top + baseHeight / 2,
+  };
+
+  return { slots, appendSlot, columns };
+}
+
+function ensureOverflowGridMeasured(session: ActiveDragSession): void {
+  if (session.overflowSlots.length > 0) return;
+  const measured = measureOverflowGrid(navDragRegistry.sidebarPopoverGridEl);
+  if (measured.slots.length === 0) return;
+  session.overflowSlots = measured.slots;
+  session.overflowAppendSlot = measured.appendSlot;
+  session.overflowColumns = measured.columns;
+  useNavDragStore.getState().setDragView({
+    overflowSlots: measured.slots,
+    overflowAppendSlot: measured.appendSlot,
+    overflowColumns: measured.columns,
+  });
+}
+
+/**
+ * Compute target slot index inside a 2D grid with border hysteresis
+ * so hovering near cell gaps never oscillates between adjacent tiles.
+ */
+function computeGridIndexWithHysteresis(
+  pointerX: number,
+  pointerY: number,
+  slots: NavGridSlot[],
+  currentIndex: number | null,
+): number {
+  if (slots.length === 0) return 0;
+
+  let bestIdx = -1;
+  let bestDistSq = Number.POSITIVE_INFINITY;
+
+  for (let i = 0; i < slots.length; i++) {
+    const slot = slots[i];
+    if (
+      pointerX >= slot.left
+      && pointerX <= slot.right
+      && pointerY >= slot.top
+      && pointerY <= slot.bottom
+    ) {
+      bestIdx = i;
+      break;
+    }
+    const dx = pointerX - slot.centerX;
+    const dy = pointerY - slot.centerY;
+    const distSq = dx * dx + dy * dy;
+    if (distSq < bestDistSq) {
+      bestDistSq = distSq;
+      bestIdx = i;
+    }
+  }
+
+  if (bestIdx < 0) return 0;
+  if (currentIndex === null || currentIndex === bestIdx || currentIndex < 0 || currentIndex >= slots.length) {
+    return bestIdx;
+  }
+
+  const candidate = slots[bestIdx];
+  const current = slots[currentIndex];
+  const insideCandidateInner =
+    pointerX >= candidate.left + HYSTERESIS_PX
+    && pointerX <= candidate.right - HYSTERESIS_PX
+    && pointerY >= candidate.top + HYSTERESIS_PX
+    && pointerY <= candidate.bottom - HYSTERESIS_PX;
+  if (insideCandidateInner) {
+    return bestIdx;
+  }
+
+  const candDist = Math.hypot(pointerX - candidate.centerX, pointerY - candidate.centerY);
+  const currDist = Math.hypot(pointerX - current.centerX, pointerY - current.centerY);
+  return candDist + HYSTERESIS_PX < currDist ? bestIdx : currentIndex;
+}
+
 /**
  * Compute target slot index with a ±4px hysteresis deadzone around slot midpoints
  * so hovering near a row boundary never flickers between adjacent positions.
@@ -136,9 +295,35 @@ function formatCopy(template: string, vars: Record<string, string | number>): st
 function applyOverlayTransform(session: ActiveDragSession): void {
   const overlay = navDragRegistry.overlayEl;
   if (!overlay) return;
-  const targetWidth = Math.max(session.sidebarRowWidth, session.source.originRect.width, 140);
-  const clampedOffsetX = Math.max(18, Math.min(session.offsetX, targetWidth - 20));
-  const clampedOffsetY = Math.max(12, Math.min(session.offsetY, Math.max(session.source.originRect.height, 36) - 10));
+  const isTileVisual =
+    (session.source.kind === 'overflow' && session.activeZone !== 'sidebar-visible')
+    || (session.source.kind === 'visible' && session.activeZone === 'sidebar-popover');
+
+  let clampedOffsetX: number;
+  let clampedOffsetY: number;
+
+  if (isTileVisual) {
+    const tileWidth = session.overflowSlots[0]?.width ?? session.source.originRect.width ?? 88;
+    const tileHeight = session.overflowSlots[0]?.height ?? session.source.originRect.height ?? 74;
+    if (session.source.kind === 'overflow') {
+      clampedOffsetX = Math.max(12, Math.min(session.offsetX, tileWidth - 12));
+      clampedOffsetY = Math.max(12, Math.min(session.offsetY, tileHeight - 12));
+    } else {
+      clampedOffsetX = tileWidth / 2;
+      clampedOffsetY = tileHeight / 2;
+    }
+  } else {
+    const targetWidth = Math.max(session.sidebarRowWidth, 140);
+    const targetHeight = Math.max(session.rowPitch - 2, 36);
+    if (session.source.kind === 'visible') {
+      clampedOffsetX = Math.max(18, Math.min(session.offsetX, targetWidth - 20));
+      clampedOffsetY = Math.max(12, Math.min(session.offsetY, targetHeight - 10));
+    } else {
+      clampedOffsetX = Math.max(24, Math.min(session.offsetX, targetWidth - 24));
+      clampedOffsetY = targetHeight / 2;
+    }
+  }
+
   const x = session.x - clampedOffsetX;
   const y = session.y - clampedOffsetY;
   overlay.style.transition = 'none';
@@ -221,19 +406,43 @@ function evaluatePointerTarget(session: ActiveDragSession): void {
     nextIndex = null;
     scheduleMoreOpen(session);
   }
-  // 2. Open "More" popover (accepts visible items to demote into More).
+  // 2. Open "More" popover (supports 2D grid reordering for overflow items and targeted demotion from visible sidebar).
   else if (
-    source.kind === 'visible'
-    && canDemoteFromVisible()
-    && popoverRect
+    popoverRect
     && pointInRect(x, y, popoverRect, 12, 12)
+    && (source.kind === 'overflow' || (source.kind === 'visible' && canDemoteFromVisible()))
   ) {
     if (session.moreCloseTimer) {
       clearTimeout(session.moreCloseTimer);
       session.moreCloseTimer = null;
     }
-    nextZone = 'sidebar-popover';
-    nextIndex = null;
+    ensureOverflowGridMeasured(session);
+    const filtered = Boolean(bridge?.isMoreFiltered());
+
+    if (source.kind === 'overflow') {
+      if (!filtered && session.overflowSlots.length > 0) {
+        nextZone = 'sidebar-popover';
+        const prevIdx =
+          session.activeZone === 'sidebar-popover'
+            ? session.previewIndex
+            : session.sourceOverflowIndex;
+        nextIndex = computeGridIndexWithHysteresis(x, y, session.overflowSlots, prevIdx);
+      } else {
+        nextZone = null;
+        nextIndex = null;
+      }
+    } else {
+      nextZone = 'sidebar-popover';
+      if (!filtered && session.overflowSlots.length > 0) {
+        const candidates = session.overflowAppendSlot
+          ? [...session.overflowSlots, session.overflowAppendSlot]
+          : session.overflowSlots;
+        const prevIdx = session.activeZone === 'sidebar-popover' ? session.previewIndex : null;
+        nextIndex = computeGridIndexWithHysteresis(x, y, candidates, prevIdx);
+      } else {
+        nextIndex = null;
+      }
+    }
   }
   // 3. Visible sidebar list (generous top/side hit padding; tight bottom edge when More sits right below).
   else if (
@@ -341,6 +550,7 @@ function settleOntoSlot(itemId: string, tuckIntoMore: boolean, settleMs: number)
     activeZone: null,
     previewIndex: null,
     settlingHiddenId: tuckIntoMore ? null : itemId,
+    settlingHiddenZone: tuckIntoMore ? null : 'visible',
   });
 
   requestAnimationFrame(() => {
@@ -355,6 +565,36 @@ function settleOntoSlot(itemId: string, tuckIntoMore: boolean, settleMs: number)
         fadeOut: tuckIntoMore,
         scale: tuckIntoMore ? 0.92 : 1,
       });
+    }
+  });
+
+  settleTimer = setTimeout(() => {
+    settleTimer = null;
+    useNavDragStore.getState().resetDragView();
+  }, settleMs + 15);
+}
+
+function settleOntoOverflowSlot(itemId: string, settleMs: number): void {
+  const dragStore = useNavDragStore.getState();
+  if (settleMs === 0) {
+    dragStore.resetDragView();
+    return;
+  }
+  dragStore.setDragView({
+    phase: 'settling',
+    activeZone: 'sidebar-popover',
+    previewIndex: null,
+    settlingHiddenId: itemId,
+    settlingHiddenZone: 'overflow',
+  });
+
+  requestAnimationFrame(() => {
+    const slotEl =
+      Array.from(navDragRegistry.sidebarPopoverGridEl?.querySelectorAll<HTMLElement>('[data-nav-slot-id]') ?? [])
+        .find((el) => el.dataset.navSlotId === itemId) ?? null;
+    if (slotEl) {
+      const targetRect = toNavRect(slotEl.getBoundingClientRect());
+      animateOverlayToRect(targetRect, settleMs, { scale: 1 });
     }
   });
 
@@ -403,7 +643,33 @@ function finishDrag(commit: boolean): void {
     return;
   }
 
-  // Case 2: Drop a visible item onto "More" trigger or open "More" popover.
+  // Case 2a: Reorder an overflow tile inside the open "More" 2D grid (live persistence, keep popover open).
+  if (
+    commit
+    && bridge
+    && source.kind === 'overflow'
+    && activeZone === 'sidebar-popover'
+    && previewIndex !== null
+    && previewIndex !== session.sourceOverflowIndex
+  ) {
+    const orderedIds = bridge.getOrderedIds();
+    const visibleLimit = bridge.getVisibleLimit();
+
+    cleanupSession(session, false);
+    navStore.moveToOverflow(source.id, orderedIds, {
+      fromVisible: false,
+      visibleLimit,
+      overflowInsertIndex: previewIndex,
+    });
+    dragStore.announce(formatCopy(copy.navReorderedAria, {
+      label: source.label,
+      position: previewIndex + 1,
+    }));
+    settleOntoOverflowSlot(source.id, settleMs);
+    return;
+  }
+
+  // Case 2b: Drop a visible item onto "More" trigger or open "More" grid.
   if (
     commit
     && bridge
@@ -413,11 +679,16 @@ function finishDrag(commit: boolean): void {
   ) {
     const orderedIds = bridge.getOrderedIds();
     const visibleLimit = bridge.getVisibleLimit();
+    const targetOverflowIndex =
+      activeZone === 'sidebar-popover' && previewIndex !== null
+        ? previewIndex
+        : undefined;
 
     cleanupSession(session, true);
     navStore.moveToOverflow(source.id, orderedIds, {
       fromVisible: true,
       visibleLimit,
+      overflowInsertIndex: targetOverflowIndex,
     });
     dragStore.announce(formatCopy(copy.navMovedToMoreAria, { label: source.label }));
     settleOntoSlot(source.id, true, settleMs);
@@ -431,6 +702,7 @@ function finishDrag(commit: boolean): void {
     activeZone: null,
     previewIndex: null,
     settlingHiddenId: null,
+    settlingHiddenZone: null,
   });
   if (settleMs === 0) {
     dragStore.resetDragView();
@@ -474,13 +746,25 @@ function handleWindowPointerMove(event: PointerEvent): void {
     const visibleIdx = session.visibleSlots.findIndex((slot) => slot.id === session.source.id);
     session.sourceIndex = session.source.kind === 'visible' && visibleIdx >= 0 ? visibleIdx : null;
 
+    const overflowMeasured = measureOverflowGrid(navDragRegistry.sidebarPopoverGridEl);
+    session.overflowSlots = overflowMeasured.slots;
+    session.overflowAppendSlot = overflowMeasured.appendSlot;
+    session.overflowColumns = overflowMeasured.columns;
+    const overflowIdx = overflowMeasured.slots.findIndex((slot) => slot.id === session.source.id);
+    session.sourceOverflowIndex = session.source.kind === 'overflow' && overflowIdx >= 0 ? overflowIdx : null;
+
     useNavDragStore.getState().setDragView({
       phase: 'dragging',
       source: session.source,
       sourceIndex: session.sourceIndex,
+      sourceOverflowIndex: session.sourceOverflowIndex,
       rowPitch: session.rowPitch,
       sidebarRowWidth: session.sidebarRowWidth,
+      overflowSlots: session.overflowSlots,
+      overflowAppendSlot: session.overflowAppendSlot,
+      overflowColumns: session.overflowColumns,
       settlingHiddenId: null,
+      settlingHiddenZone: null,
     });
 
     evaluatePointerTarget(session);
@@ -584,6 +868,10 @@ export function beginNavPointerDrag(
     rowPitch: 38,
     sidebarRowWidth: 208,
     sourceIndex: null,
+    overflowSlots: [],
+    overflowAppendSlot: null,
+    overflowColumns: DEFAULT_GRID_COLUMNS,
+    sourceOverflowIndex: null,
     activeZone: null,
     previewIndex: null,
     moreAutoOpened: false,
@@ -612,9 +900,14 @@ export function resetNavDragForTests(): void {
     activeZone: null,
     previewIndex: null,
     sourceIndex: null,
+    sourceOverflowIndex: null,
     rowPitch: 38,
     sidebarRowWidth: 208,
+    overflowSlots: [],
+    overflowAppendSlot: null,
+    overflowColumns: DEFAULT_GRID_COLUMNS,
     settlingHiddenId: null,
+    settlingHiddenZone: null,
     announcement: '',
   });
 }

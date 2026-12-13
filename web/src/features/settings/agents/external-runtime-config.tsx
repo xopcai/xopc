@@ -571,13 +571,13 @@ export function ExternalRuntimeCatalogSection({
       </div>
 
       {loading && !runtimes ? (
-        <div className="grid grid-cols-1 gap-2.5 @min-[42rem]/agent-directory:grid-cols-2 @min-[68rem]/agent-directory:grid-cols-3">
+        <div className="grid grid-cols-1 gap-3.5 @min-[42rem]/agent-directory:grid-cols-2 @min-[68rem]/agent-directory:grid-cols-3">
           <Skeleton className="h-32 rounded-xl" />
           <Skeleton className="h-32 rounded-xl" />
           <Skeleton className="h-32 rounded-xl" />
         </div>
       ) : (
-        <ul className="grid grid-cols-1 gap-2.5 @min-[42rem]/agent-directory:grid-cols-2 @min-[68rem]/agent-directory:grid-cols-3">
+        <ul className="grid grid-cols-1 gap-3.5 @min-[42rem]/agent-directory:grid-cols-2 @min-[68rem]/agent-directory:grid-cols-3">
           {visibleKinds.map((kind) => {
             const probe = runtimes?.find((entry) => entry.kind === kind);
             const configured = agents.filter((agent) => agent.override.execution?.kind === kind);

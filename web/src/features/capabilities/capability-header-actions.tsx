@@ -52,10 +52,10 @@ export function CapabilityHeaderActions({ contribution }: { contribution: Capabi
   const showInlineSearch = useMediaQuery('(min-width: 768px)');
 
   return (
-    <div className="flex min-w-0 items-center justify-end gap-2 xl:w-[27rem] 2xl:w-[31rem]">
+    <div className="flex min-w-0 items-center justify-end gap-2">
       {contribution?.search ? (
         showInlineSearch ? (
-          <div className="min-w-0 max-w-60 flex-1">{contribution.search}</div>
+          <div className="w-44 min-w-0 shrink lg:w-56 xl:w-64">{contribution.search}</div>
         ) : (
           <Popover.Root>
             <Popover.Trigger asChild>

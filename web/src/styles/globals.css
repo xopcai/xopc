@@ -18,6 +18,12 @@
   overflow: visible !important;
 }
 
+/* Prevent embedded iframes (local apps, extensions, previews) from swallowing
+ * outside clicks or pointer drags while the sidebar "More" menu is open. */
+html[data-nav-more-open="true"] iframe {
+  pointer-events: none;
+}
+
 /* Codex-style sidebar hover overlay: text uses full width at rest and softly
  * fades underneath floating right-edge action icons on hover / focus / open. */
 .sidebar-hover-row:is(:hover, :focus-within, [data-actions-visible="true"]) .sidebar-hover-fade {
