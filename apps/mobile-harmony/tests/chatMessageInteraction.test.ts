@@ -97,7 +97,7 @@ describe('chat message interactions', () => {
     expect(fill).toContain('this.editor.stopEditing();');
     expect(fill).toContain('this.getUIContext().getFocusController().clearFocus();');
     expect(fill).toContain('this.focusComposerOnMount = true; this.focusMountedComposer();');
-    const composer = chat.slice(chat.indexOf(".id('chat-composer')"), chat.indexOf('if (this.nextTurnPrompt)'));
+    const composer = chat.slice(chat.indexOf(".id('chat-composer')"), chat.indexOf(".id('chat-composer-shell')"));
     expect(composer).toContain('.enableKeyboardOnFocus(true)');
   });
 

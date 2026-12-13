@@ -96,11 +96,10 @@ describe('chat bottom region composition', () => {
   });
   it('keeps the composer inside the chat safe-area surface', () => {
     const suggestion = chat.indexOf('this.nextTurnSuggestionButton()');
-    const composer = chat.indexOf("id('chat-composer')");
-    expect(suggestion).toBeGreaterThan(composer);
-    expect(suggestion).toBeLessThan(chat.indexOf("id('chat-composer-shell')"));
+    expect(suggestion).toBeGreaterThan(chat.indexOf('this.handoffOutgoingBanner()'));
+    expect(suggestion).toBeLessThan(chat.indexOf("id('chat-bottom-clearance')"));
     expect(chat.match(/this\.nextTurnSuggestionButton\(\)/g)).toHaveLength(1);
-    expect(chat).toContain("placeholder: this.nextTurnPrompt ? ''");
+    expect(chat).toContain('placeholder: this.assistantConversation');
 
     expect(chat.match(/TextArea\(\{ text: this.draft/g)).toHaveLength(1);
     expect(chat).not.toContain("id('chat-dock-corner-mask')");
