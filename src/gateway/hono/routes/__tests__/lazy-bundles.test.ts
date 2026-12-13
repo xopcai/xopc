@@ -860,6 +860,8 @@ describe('lazy route bundles', () => {
     expect(findAuthenticatedLazyRouteBundle('/api/browser/tabs')?.id).toBe('browser');
     expect(findAuthenticatedLazyRouteBundle('/api/browser/preview/request-1/snapshot')?.id).toBe('browser');
     expect(findAuthenticatedLazyRouteBundle('/api/browser/preview/session-1')?.id).toBe('browser');
+    expect(findAuthenticatedLazyRouteBundle('/api/browser/preview/session-1/outcome-thumbnail')?.id).toBe('browser');
+    expect(findAuthenticatedLazyRouteBundle('/api/browserish/preview/session-1/outcome-thumbnail')).toBeUndefined();
     expect(findAuthenticatedLazyRouteBundle('/api/browser/managed/session-1/frame')?.id).toBe('browser');
     expect(findAuthenticatedLazyRouteBundle('/api/browser/managed/session-1/takeover')?.id).toBe('browser');
     expect(findAuthenticatedLazyRouteBundle('/api/browser/managed/session-1/heartbeat')?.id).toBe('browser');

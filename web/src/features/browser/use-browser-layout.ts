@@ -1,7 +1,12 @@
 import { useLayoutEffect, type RefObject } from 'react';
 
 /** Native guests must yield to DOM overlays; CSS z-index cannot cover a WebContentsView. */
-export function useBrowserLayout(ref: RefObject<HTMLDivElement | null>, id: string | undefined, visible: boolean) {
+export function useBrowserLayout(
+  ref: RefObject<HTMLDivElement | null>,
+  id: string | undefined,
+  visible: boolean,
+  readOnly = false,
+) {
   useLayoutEffect(() => {
     const api = window.electronAPI?.browser;
     const node = ref.current;
@@ -18,8 +23,8 @@ export function useBrowserLayout(ref: RefObject<HTMLDivElement | null>, id: stri
       const rect = node.getBoundingClientRect();
       const shown = visible && !overlay && !moving && node.getClientRects().length > 0 && document.visibilityState === 'visible';
       const bounds = shown ? { x: rect.x, y: rect.y, width: rect.width, height: rect.height } : null;
-      const key = JSON.stringify(bounds);
-      if (key !== previous) { previous = key; void api.present(id, bounds).catch(() => {}); }
+      const key = JSON.stringify({ bounds, readOnly });
+      if (key !== previous) { previous = key; void api.present(id, bounds, { readOnly }).catch(() => {}); }
       if (moving) frame = requestAnimationFrame(sync);
     };
     const schedule = () => { if (!frame) frame = requestAnimationFrame(sync); };
@@ -33,6 +38,6 @@ export function useBrowserLayout(ref: RefObject<HTMLDivElement | null>, id: stri
     window.addEventListener('scroll', schedule, true);
     document.addEventListener('visibilitychange', schedule);
     schedule();
-    return () => { disposed = true; cancelAnimationFrame(frame); resize.disconnect(); mutations.disconnect(); window.removeEventListener('focus', focus); window.removeEventListener('resize', schedule); window.removeEventListener('scroll', schedule, true); document.removeEventListener('visibilitychange', schedule); void api.present(id, null).catch(() => {}); };
-  }, [id, ref, visible]);
+    return () => { disposed = true; cancelAnimationFrame(frame); resize.disconnect(); mutations.disconnect(); window.removeEventListener('focus', focus); window.removeEventListener('resize', schedule); window.removeEventListener('scroll', schedule, true); document.removeEventListener('visibilitychange', schedule); void api.present(id, null, { readOnly: false }).catch(() => {}); };
+  }, [id, readOnly, ref, visible]);
 }

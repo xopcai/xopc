@@ -34,6 +34,7 @@ internal data class BrowserPreviewStatus(
   val assistanceId: String? = null,
   val handoffBrowser: String? = null,
   val reason: String? = null,
+  val actionLabel: String? = null,
   val url: String = "",
   val title: String = "",
   val viewportWidth: Int = 1280,
@@ -90,6 +91,7 @@ internal fun parseBrowserPreviewStatus(json: JSONObject): BrowserPreviewStatus {
     assistanceId = json.optString("assistanceId").takeIf { it.isNotBlank() && it != "null" },
     handoffBrowser = json.optString("handoffBrowser").takeIf { it == "embedded" },
     reason = json.optString("reason").takeIf { it.isNotBlank() && it != "null" },
+    actionLabel = json.optString("actionLabel").takeIf { it.isNotBlank() && it != "null" },
     url = json.optString("url"),
     title = json.optString("title"),
     viewportWidth = width,
@@ -264,11 +266,18 @@ internal class BrowserPreviewAccess(private val gateway: GatewaySession, private
     }
   }
 
-  suspend fun managedFrame(gatewayId: String, conversationId: String, clientId: String, after: Long): ManagedBrowserFrameResult =
+  suspend fun managedFrame(
+    gatewayId: String,
+    conversationId: String,
+    clientId: String,
+    after: Long,
+    thumbnail: Boolean = false,
+  ): ManagedBrowserFrameResult =
     runInterruptible(Dispatchers.IO) {
       val auth = gateway.withActiveGateway(gatewayId) { gateway.voiceAuth() }
       val encodedClient = URLEncoder.encode(clientId, "UTF-8")
-      val connection = openGatewayConnection(auth.origin, "/api/browser/managed/$conversationId/frame?after=$after&clientId=$encodedClient")
+      val thumbParam = if (thumbnail) "&thumbnail=1" else ""
+      val connection = openGatewayConnection(auth.origin, "/api/browser/managed/$conversationId/frame?after=$after&clientId=$encodedClient$thumbParam")
       try {
         connection.instanceFollowRedirects = false
         connection.useCaches = false

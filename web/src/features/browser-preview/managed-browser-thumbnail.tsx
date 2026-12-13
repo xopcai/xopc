@@ -4,65 +4,108 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { apiFetch } from '@/lib/fetch';
 import { apiUrl } from '@/lib/url';
 
-export function ManagedBrowserThumbnail({ conversationId, sessionId, zh }: {
+export function ManagedBrowserThumbnail({ conversationId, sessionId, zh, className }: {
   conversationId: string;
   sessionId: string;
   zh: boolean;
+  className?: string;
 }) {
   const [image, setImage] = useState('');
   const [paused, setPaused] = useState(false);
+
   useEffect(() => {
     const controller = new AbortController();
     let url = '';
     let after = '0';
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    let lastFrameAt = 0;
     const path = `/api/browser/managed/${encodeURIComponent(conversationId)}/frame`;
+
     const clear = () => {
       if (url) URL.revokeObjectURL(url);
       url = '';
+      lastFrameAt = 0;
       setImage('');
     };
-    const load = async () => {
-      if (document.hidden) { clear(); return; }
-      try {
-        const query = new URLSearchParams({ thumbnail: '1', browserSessionId: sessionId, after });
-        const response = await apiFetch(apiUrl(`${path}?${query}`), { signal: controller.signal });
-        if (controller.signal.aborted || document.hidden) return;
-        if (response.ok && response.status === 200) {
-          const blob = await response.blob();
-          if (controller.signal.aborted || document.hidden) return;
-          if (url) URL.revokeObjectURL(url);
-          url = URL.createObjectURL(blob);
-          after = response.headers.get('X-Xopc-Preview-Frame') ?? after;
-          setImage(url);
-          setPaused(false);
-        } else if (response.status !== 204) {
+
+    const sleep = (ms: number) => new Promise<void>(resolve => {
+      const id = setTimeout(resolve, ms);
+      controller.signal.addEventListener('abort', () => { clearTimeout(id); resolve(); }, { once: true });
+    });
+
+    const loop = async () => {
+      while (!controller.signal.aborted) {
+        if (document.hidden) {
+          clear();
+          await sleep(400);
+          continue;
+        }
+        try {
+          const query = new URLSearchParams({ thumbnail: '1', browserSessionId: sessionId, after });
+          const response = await apiFetch(apiUrl(`${path}?${query}`), {
+            signal: AbortSignal.any([controller.signal, AbortSignal.timeout(4000)]),
+          });
+          if (controller.signal.aborted) return;
+          if (document.hidden) {
+            clear();
+            continue;
+          }
+          if (response.ok && response.status === 200) {
+            const blob = await response.blob();
+            if (controller.signal.aborted || document.hidden) return;
+            const nextUrl = URL.createObjectURL(blob);
+            if (url) URL.revokeObjectURL(url);
+            url = nextUrl;
+            after = response.headers.get('X-Xopc-Preview-Frame') ?? after;
+            lastFrameAt = Date.now();
+            setImage(url);
+            setPaused(false);
+            // Gentle throttle for inline chat thumbnails so high-FPS video doesn't thrash chat layout.
+            await sleep(160);
+            continue;
+          }
+          if (response.status === 204) {
+            // Immediate-wakeup long-poll timed out without a new frame; keep last valid frame and re-arm.
+            continue;
+          }
           clear();
           setPaused(true);
           if (response.status === 404 || response.status === 403) return;
+          await sleep(700);
+        } catch {
+          if (controller.signal.aborted) return;
+          if (url && Date.now() - lastFrameAt > 2000) clear();
+          await sleep(600);
         }
-      } catch {
-        if (controller.signal.aborted) return;
-        clear();
       }
-      timer = setTimeout(() => void load(), 500);
     };
+
     const onVisibility = () => {
-      if (timer) clearTimeout(timer);
       if (document.hidden) clear();
-      else void load();
     };
     document.addEventListener('visibilitychange', onVisibility);
-    void load();
+    void loop();
     return () => {
       controller.abort();
-      if (timer) clearTimeout(timer);
       document.removeEventListener('visibilitychange', onVisibility);
       if (url) URL.revokeObjectURL(url);
     };
   }, [conversationId, sessionId]);
-  if (paused) return <p className="text-xs text-fg-muted" role="status">{zh ? '预览已暂停' : 'Preview paused'}</p>;
+
+  if (paused) {
+    return (
+      <div className="flex aspect-[16/10] w-full items-center justify-center bg-surface-inset px-4 text-center text-xs text-fg-muted" role="status">
+        {zh ? '画面已暂停以保护隐私' : 'Preview paused for privacy'}
+      </div>
+    );
+  }
   return image
-    ? <img className="aspect-video w-full rounded-lg object-contain" src={image} alt={zh ? '浏览器实时缩略图' : 'Live browser thumbnail'} />
-    : <Skeleton className="aspect-video w-full rounded-lg" />;
+    ? (
+        <img
+          className={className ?? 'aspect-[16/10] w-full bg-surface-inset object-cover object-top'}
+          src={image}
+          alt={zh ? '浏览器实时画面' : 'Live browser view'}
+          draggable={false}
+        />
+      )
+    : <Skeleton className={className ?? 'aspect-[16/10] w-full rounded-none'} />;
 }

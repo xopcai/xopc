@@ -236,6 +236,15 @@
     takeoverFramePending = false;
     document.body.style.cursor = takeoverId ? 'pointer' : '';
     setPrivacy(false);
+    if (typeof RTCPeerConnection === 'undefined') {
+      if (takeoverId) {
+        cleanup();
+        sendToHost({ type: 'failed' });
+      } else {
+        quality('snapshot');
+      }
+      return;
+    }
     const currentPeer = new RTCPeerConnection(ice || { iceServers: [] });
     peer = currentPeer;
     const transceiver = currentPeer.addTransceiver('video', { direction: 'recvonly' });
@@ -358,6 +367,7 @@
   function enqueueHostMessage(raw) {
     messageQueue = messageQueue.then(() => handleHostMessage(raw)).catch(() => {
       if (peer || takeoverId) failed(sessionToken);
+      else if (mode !== 'snapshot') quality('snapshot');
     });
   }
 

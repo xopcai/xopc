@@ -52,6 +52,7 @@ struct ChatBrowserActivityCard: View {
 
     let status: BrowserPreviewStatus
     let isBusy: Bool
+    var thumbnail: UIImage?
     let onOpen: () -> Void
     let onTakeover: () -> Void
     let onStop: () -> Void
@@ -64,15 +65,15 @@ struct ChatBrowserActivityCard: View {
         waiting && status.mode == .extension
     }
 
-    private var title: LocalizedStringKey {
+    private var headerTitle: String {
         switch status.outcome {
-        case "stopped": return "Browser task stopped"
-        case "completed": return "Browser task finished"
-        case "incomplete": return "Browser task incomplete"
+        case "stopped": return String(localized: "Browser task stopped")
+        case "completed": return String(localized: "Browser task finished")
+        case "incomplete": return String(localized: "Browser task incomplete")
         default: break
         }
         if waiting {
-            return "浏览器需要你接管"
+            return "需要你操作网页"
         }
         if status.resolvedStatus == .human {
             return "人工操作中"
@@ -80,7 +81,10 @@ struct ChatBrowserActivityCard: View {
         if status.assistanceId != nil {
             return "正在恢复浏览器操作"
         }
-        return "正在使用浏览器"
+        if let label = status.actionLabel?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty {
+            return label
+        }
+        return "正在浏览网页"
     }
 
     private var detailText: String {
@@ -104,21 +108,35 @@ struct ChatBrowserActivityCard: View {
         return waiting ? "需要你在浏览器中完成登录或验证操作" : ""
     }
 
+    private var dotColor: Color {
+        if waiting { return mobileTheme.onAttention }
+        if status.resolvedStatus == .human { return mobileTheme.action }
+        return mobileTheme.success
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
                 Image(systemName: waiting ? "hand.raised" : "globe")
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(mobileTheme.onAttention)
-                    .frame(width: 32, height: 32)
-                    .background(mobileTheme.onAttention.opacity(0.14), in: Circle())
+                    .foregroundStyle(waiting ? mobileTheme.onAttention : mobileTheme.secondary)
+                    .frame(width: 30, height: 30)
+                    .background((waiting ? mobileTheme.onAttention : mobileTheme.secondary).opacity(0.14), in: Circle())
                     .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(mobileTheme.foreground)
-                        .lineLimit(1)
+                    HStack(spacing: 6) {
+                        if status.available, status.resolvedStatus != .ended {
+                            Circle()
+                                .fill(dotColor)
+                                .frame(width: 7, height: 7)
+                                .accessibilityHidden(true)
+                        }
+                        Text(verbatim: headerTitle)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(mobileTheme.foreground)
+                            .lineLimit(1)
+                    }
                     if !detailText.isEmpty {
                         Text(verbatim: detailText)
                             .font(.caption)
@@ -128,11 +146,37 @@ struct ChatBrowserActivityCard: View {
                 }
                 Spacer(minLength: 0)
             }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+
+            if status.available, status.isManaged, !status.isPrivacyPaused,
+               let thumbnail
+            {
+                Button(action: waiting ? onTakeover : onOpen) {
+                    ZStack(alignment: .topTrailing) {
+                        Image(uiImage: thumbnail)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(maxWidth: .infinity)
+                            .frame(height: status.resolvedPreset == .mobile ? 220 : 176, alignment: .top)
+                            .clipped()
+
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(.white)
+                            .padding(6)
+                            .background(Color.black.opacity(0.52), in: Circle())
+                            .padding(8)
+                    }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("放大查看实时浏览器")
+            }
 
             if status.available, !needsSourceDevice, !status.isPrivacyPaused {
                 HStack(spacing: 8) {
                     Button(action: waiting ? onTakeover : onOpen) {
-                        Text(waiting ? "接管浏览器" : "查看实时浏览器")
+                        Text(waiting ? "我来操作" : "打开浏览器")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(mobileTheme.onAction)
                             .padding(.horizontal, 14)
@@ -143,30 +187,44 @@ struct ChatBrowserActivityCard: View {
                     .disabled(isBusy)
                     .accessibilityIdentifier("browser-banner-takeover")
 
-                    if status.isManaged {
-                        Button(action: onStop) {
-                            Text("终止任务")
+                    if !waiting, status.isManaged, status.resolvedStatus == .running {
+                        Button(action: onTakeover) {
+                            Text("我来操作")
                                 .font(.caption.weight(.semibold))
-                                .foregroundStyle(mobileTheme.onAttention)
+                                .foregroundStyle(mobileTheme.foreground)
                                 .padding(.horizontal, 12)
                                 .frame(minHeight: MobileDesignTokens.buttonHeightSm)
-                                .background(mobileTheme.onAttention.opacity(0.14), in: Capsule())
+                                .background(mobileTheme.foreground.opacity(0.08), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(isBusy)
+                    }
+
+                    Spacer(minLength: 0)
+
+                    if status.isManaged {
+                        Button(action: onStop) {
+                            Text("停止")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(mobileTheme.onAttention)
+                                .padding(.horizontal, 10)
+                                .frame(minHeight: MobileDesignTokens.buttonHeightSm)
+                                .background(mobileTheme.onAttention.opacity(0.12), in: Capsule())
                         }
                         .buttonStyle(.plain)
                         .disabled(isBusy)
                         .accessibilityIdentifier("browser-banner-stop")
                     }
-
-                    Spacer(minLength: 0)
                 }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
         .background(
             mobileTheme.panel,
             in: RoundedRectangle(cornerRadius: mobileTheme.corner(MobileDesignTokens.radiusMd), style: .continuous)
         )
+        .clipShape(RoundedRectangle(cornerRadius: mobileTheme.corner(MobileDesignTokens.radiusMd), style: .continuous))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(waiting ? "browser-takeover-banner" : "browser-activity-card")
     }

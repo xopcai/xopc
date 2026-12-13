@@ -56,6 +56,9 @@ function buildPublisherHtml(wsUrl: string, token: string, ice: BrowserPreviewIce
   let remoteCandidates = [];
   let ws = null;
   let quality = 'normal';
+  let hasPaintedFrame = false;
+  let lastPaintAt = 0;
+  let keepaliveTimer = null;
 
   function sendWs(payload) {
     if (ws && ws.readyState === WebSocket.OPEN) {
@@ -100,6 +103,9 @@ function buildPublisherHtml(wsUrl: string, token: string, ice: BrowserPreviewIce
           canvas.height = bitmap.height;
         }
         ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+        hasPaintedFrame = true;
+        lastPaintAt = performance.now();
+        track.requestFrame?.();
       }
       bitmap.close();
     } catch {}
@@ -158,8 +164,24 @@ function buildPublisherHtml(wsUrl: string, token: string, ice: BrowserPreviewIce
       if (!peer) return;
       if (peer.connectionState === 'connected' && !privacyPaused) {
         // A static page may have finished painting before the receiver joined.
-        track.requestFrame?.();
-        ctx.drawImage(canvas, 0, 0);
+        // Repaint immediately and keep a lightweight refresh heartbeat so decoders always receive an IDR/frame.
+        if (hasPaintedFrame) {
+          ctx.drawImage(canvas, 0, 0);
+          track.requestFrame?.();
+        }
+        if (!keepaliveTimer) {
+          keepaliveTimer = setInterval(() => {
+            if (!peer || peer.connectionState !== 'connected' || privacyPaused || !hasPaintedFrame) return;
+            if (performance.now() - lastPaintAt >= 450) {
+              ctx.drawImage(canvas, 0, 0);
+              track.requestFrame?.();
+              lastPaintAt = performance.now();
+            }
+          }, 500);
+        }
+      } else if (keepaliveTimer) {
+        clearInterval(keepaliveTimer);
+        keepaliveTimer = null;
       }
       if (peer.connectionState === 'closed' || peer.connectionState === 'failed') {
         sendWs({ type: 'closed', reason: 'ended' });
@@ -217,6 +239,7 @@ function buildPublisherHtml(wsUrl: string, token: string, ice: BrowserPreviewIce
             dc.send(JSON.stringify(msg.payload));
           }
         } else if (msg.type === 'close') {
+          if (keepaliveTimer) { clearInterval(keepaliveTimer); keepaliveTimer = null; }
           try { dc?.close(); } catch {}
           try { peer?.close(); } catch {}
           try { track?.stop(); } catch {}
@@ -234,13 +257,14 @@ function buildPublisherHtml(wsUrl: string, token: string, ice: BrowserPreviewIce
 }
 
 /**
- * Isolated per-viewer Chromium-native H.264 WebRTC publisher.
- * Uses a dedicated ephemeral BrowserContext (zero shared cookies/storage) and a token-authenticated
- * 127.0.0.1 loopback WebSocket to feed single-page CDP screencast frames into Chromium's native
- * libwebrtc H.264 encoder and RTCDataChannel.
+ * Generic loopback-bridged Chromium H.264 WebRTC publisher.
+ * Spins up an ephemeral token-authenticated 127.0.0.1 HTTP + WebSocket server and delegates
+ * opening a sandboxed Chromium page (`openPage`) to the host driver (Playwright Browser or
+ * Electron hidden BrowserWindow). Frames, SDP/ICE signaling, and DataChannel controls stream
+ * over the authenticated loopback WebSocket.
  */
-export async function createChromiumWebRtcPublisher(
-  browser: Browser,
+export async function createLoopbackWebRtcPublisher(
+  openPage: (pageUrl: string) => Promise<() => Promise<void>>,
   ice: BrowserPreviewIce,
   callbacks: ManagedWebRtcPublisherCallbacks,
 ): Promise<ManagedWebRtcPublisherSession> {
@@ -248,8 +272,7 @@ export async function createChromiumWebRtcPublisher(
   const tokenBuf = Buffer.from(token, 'utf8');
   let closed = false;
   let socket: WebSocket | undefined;
-  let context: BrowserContext | undefined;
-  let page: Page | undefined;
+  let closePage: (() => Promise<void>) | undefined;
   let latestPendingFrame: Uint8Array | undefined;
   let privacyPaused = false;
   let readyResolve: (() => void) | undefined;
@@ -374,24 +397,13 @@ export async function createChromiumWebRtcPublisher(
     socket = undefined;
     await new Promise<void>((resolve) => wss.close(() => resolve()));
     await new Promise<void>((resolve) => httpServer.close(() => resolve()));
-    await page?.close().catch(() => {});
-    await context?.close().catch(() => {});
-    page = undefined;
-    context = undefined;
+    const closer = closePage;
+    closePage = undefined;
+    await closer?.().catch(() => {});
   };
 
   try {
-    // Serving the ephemeral publisher from http://127.0.0.1 (a secure context) with microphone
-    // permission lets Chromium enumerate LAN/IPv6 ICE host interfaces even when a VPN/TUN default
-    // route is active. The publisher page never calls getUserMedia or accesses any audio device.
-    context = await browser.newContext({
-      viewport: { width: 390, height: 844 },
-      permissions: ['microphone'],
-      ignoreHTTPSErrors: false,
-      javaScriptEnabled: true,
-    });
-    page = await context.newPage();
-    await page.goto(pageUrl, { waitUntil: 'domcontentloaded' });
+    closePage = await openPage(pageUrl);
     await Promise.race([
       readyPromise,
       new Promise<never>((_, reject) =>
@@ -428,4 +440,40 @@ export async function createChromiumWebRtcPublisher(
     },
     close,
   };
+}
+
+/**
+ * Isolated per-viewer Chromium-native H.264 WebRTC publisher backed by Playwright Browser.
+ */
+export async function createChromiumWebRtcPublisher(
+  browser: Browser,
+  ice: BrowserPreviewIce,
+  callbacks: ManagedWebRtcPublisherCallbacks,
+): Promise<ManagedWebRtcPublisherSession> {
+  return createLoopbackWebRtcPublisher(async (pageUrl) => {
+    // Serving the ephemeral publisher from http://127.0.0.1 (a secure context) with microphone
+    // permission lets Chromium enumerate LAN/IPv6 ICE host interfaces even when a VPN/TUN default
+    // route is active. The publisher page never calls getUserMedia or accesses any audio device.
+    let context: BrowserContext | undefined = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      permissions: ['microphone'],
+      ignoreHTTPSErrors: false,
+      javaScriptEnabled: true,
+    });
+    let page: Page | undefined;
+    try {
+      page = await context.newPage();
+      await page.goto(pageUrl, { waitUntil: 'domcontentloaded' });
+    } catch (error) {
+      await page?.close().catch(() => {});
+      await context.close().catch(() => {});
+      throw error;
+    }
+    return async () => {
+      await page?.close().catch(() => {});
+      await context?.close().catch(() => {});
+      page = undefined;
+      context = undefined;
+    };
+  }, ice, callbacks);
 }

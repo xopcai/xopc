@@ -357,7 +357,8 @@ export class BrowserLiveAccess {
     clientId: string,
     afterSeq: number,
     extensionRequestId?: string,
-    extensionToken?: string
+    extensionToken?: string,
+    thumbnail: boolean = false
   ): Promise<BrowserSnapshotFrameResult> {
     const revision = gatewaySession.connectionRevision();
     const auth = await gatewaySession.transferAuth();
@@ -369,7 +370,7 @@ export class BrowserLiveAccess {
     };
     const safeAfter = Number.isFinite(afterSeq) && afterSeq >= 0 ? Math.floor(afterSeq) : 0;
     let path = '/api/browser/managed/' + encodeURIComponent(conversationId) + '/frame?after=' + safeAfter
-      + '&clientId=' + encodeURIComponent(clientId);
+      + '&clientId=' + encodeURIComponent(clientId) + (thumbnail ? '&thumbnail=1' : '');
     if (extensionRequestId && extensionToken) {
       path = '/api/browser/preview/' + encodeURIComponent(extensionRequestId) + '/snapshot?after=' + safeAfter;
       headers['X-Xopc-Preview'] = extensionToken;
@@ -434,6 +435,8 @@ export class XopcBrowserLiveController implements XopcLiveWebBridge {
   @Trace videoWidth: number = 0;
   @Trace videoHeight: number = 0;
   @Trace snapshotPixelMap?: image.PixelMap = undefined;
+  @Trace inlineThumbnailPixelMap?: image.PixelMap = undefined;
+  @Trace inlineThumbnailConversationId: string = '';
   @Trace errorMessage: string = '';
   @Trace busyAction: string = '';
   @Trace dragSliderMode: boolean = false;
@@ -459,6 +462,8 @@ export class XopcBrowserLiveController implements XopcLiveWebBridge {
   private observedRunActive: boolean = false;
   private dismissedSessionKeys: Set<string> = new Set<string>();
   private snapshotLoopToken: number = 0;
+  private inlineThumbnailLoopToken: number = 0;
+  private inlineThumbnailPolling: boolean = false;
   private dismissedFocusKey: string = '';
   private snapshotPolling: boolean = false;
   private snapshotSeq: number = 0;
@@ -553,11 +558,88 @@ export class XopcBrowserLiveController implements XopcLiveWebBridge {
   }
 
   private maybeAutoOpenMini(conversationId: string, st: BrowserLiveStatus | undefined): void {
-    if (!this.observedChatVisible || !conversationId || conversationId !== this.observedConversationId) return;
-    if (!st || !st.available || st.status !== 'running' || st.assistanceId) return;
-    if (this.displayMode !== 'closed') return;
-    if (this.dismissedSessionKeys.has(this.sessionAutoKey(conversationId, st))) return;
-    void this.openMini(conversationId);
+    // Muse-aligned UX: show inline mini-browser preview in chat instead of auto-popping floating PiP over messages.
+    this.syncInlineThumbnail(conversationId, st);
+  }
+
+  private stopInlineThumbnailLoop(clearImage: boolean = false): void {
+    this.inlineThumbnailLoopToken++;
+    this.inlineThumbnailPolling = false;
+    if (clearImage) {
+      const old = this.inlineThumbnailPixelMap;
+      this.inlineThumbnailPixelMap = undefined;
+      this.inlineThumbnailConversationId = '';
+      if (old) {
+        try { void old.release(); } catch (_) {}
+      }
+    }
+  }
+
+  private syncInlineThumbnail(conversationId: string, st: BrowserLiveStatus | undefined): void {
+    const eligible = this.observedChatVisible
+      && conversationId !== ''
+      && conversationId === this.observedConversationId
+      && this.displayMode === 'closed'
+      && !!st
+      && st.available
+      && st.mode === 'managed'
+      && (st.status === 'running' || st.status === 'needs_user')
+      && !st.privacyPaused;
+    if (!eligible) {
+      this.stopInlineThumbnailLoop(!st || !st.available || st.status === 'ended' || st.privacyPaused);
+      return;
+    }
+    if (this.inlineThumbnailPolling && this.inlineThumbnailConversationId === conversationId) return;
+    this.stopInlineThumbnailLoop(this.inlineThumbnailConversationId !== conversationId);
+    this.inlineThumbnailConversationId = conversationId;
+    this.inlineThumbnailPolling = true;
+    const token = ++this.inlineThumbnailLoopToken;
+    void this.runInlineThumbnailLoop(token, conversationId);
+  }
+
+  private async runInlineThumbnailLoop(token: number, conversationId: string): Promise<void> {
+    let afterSeq = 0;
+    while (this.inlineThumbnailLoopToken === token && this.displayMode === 'closed' && this.observedChatVisible) {
+      try {
+        const res = await this.access.fetchSnapshotFrame(conversationId, this.clientId(), afterSeq, undefined, undefined, true);
+        if (this.inlineThumbnailLoopToken !== token || this.displayMode !== 'closed') return;
+        if (res.kind === 'frame' && res.bytes) {
+          afterSeq = Math.max(afterSeq, res.seq);
+          const source = image.createImageSource(res.bytes);
+          try {
+            const nextMap = await source.createPixelMap();
+            if (this.inlineThumbnailLoopToken !== token) {
+              try { void nextMap.release(); } catch (_) {}
+              return;
+            }
+            const prev = this.inlineThumbnailPixelMap;
+            this.inlineThumbnailPixelMap = nextMap;
+            if (prev) {
+              try { void prev.release(); } catch (_) {}
+            }
+          } finally {
+            try { void source.release(); } catch (_) {}
+          }
+          await new Promise<void>((resolve) => { setTimeout(resolve, 180); });
+          continue;
+        }
+        if (res.kind === 'privacy_paused') {
+          this.stopInlineThumbnailLoop(true);
+          return;
+        }
+        if (res.kind === 'unavailable') {
+          this.stopInlineThumbnailLoop(true);
+          return;
+        }
+        await new Promise<void>((resolve) => { setTimeout(resolve, 150); });
+      } catch (_) {
+        if (this.inlineThumbnailLoopToken !== token) return;
+        await new Promise<void>((resolve) => { setTimeout(resolve, 600); });
+      }
+    }
+    if (this.inlineThumbnailLoopToken === token) {
+      this.inlineThumbnailPolling = false;
+    }
   }
 
   private startRunPollLoop(): void {
@@ -707,6 +789,7 @@ export class XopcBrowserLiveController implements XopcLiveWebBridge {
     }
     this.conversationId = conversationId;
     this.displayMode = mode;
+    this.stopInlineThumbnailLoop(false);
     this.errorMessage = '';
     this.resetZoom();
     this.applyPrivacyMode(mode === 'takeover');
@@ -732,6 +815,7 @@ export class XopcBrowserLiveController implements XopcLiveWebBridge {
     }
     this.conversationId = conversationId;
     this.displayMode = 'takeover';
+    this.stopInlineThumbnailLoop(true);
     this.busyAction = 'takeover';
     this.errorMessage = '';
     this.dragSliderMode = false;
