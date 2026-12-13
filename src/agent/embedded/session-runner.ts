@@ -23,7 +23,7 @@ import { xopcToolsToDefinitions } from './xopc-tools-bridge.js';
 import type { CodemodePolicy } from './codemode-extension.js';
 import { isCodemodeCoreRead } from '../tools/codemode-permissions.js';
 import { deferredToolContract, getXopcToolMetadata } from './tool-metadata.js';
-import { resolveDiscovery } from './tool-availability.js';
+import { resolveDiscovery, resolveLoadedMcpAvailability } from './tool-availability.js';
 import { getExternalToolRegistry } from '../external-tools/tool-registry.js';
 import { materializeNativeExternalTools } from './external-tool-discovery.js';
 import { type NativeMcpConfig, getNativePiAgentDir } from '../mcp/native-mcp.js';
@@ -417,9 +417,7 @@ export class EmbeddedSessionRunnerPool {
     }
     let boundSession: AgentSession | undefined;
     const mcp = params.mcp;
-    const hasMcp = Boolean(mcp?.servers.length);
-    const usesMcpCodemode = mcp?.servers.some(server => server.config.enabled !== false
-      && [server.config.exposure ?? 'codemode', ...Object.values(server.config.toolExposure ?? {})].includes('codemode'));
+    const { hasMcp, usesMcpCodemode } = resolveLoadedMcpAvailability(mcp?.servers);
     const codemode = params.executionToolPolicy?.codemode === false ? undefined
       : params.codemode?.enabled ? params.codemode : usesMcpCodemode
       ? { enabled: true, timeoutMs: 60_000, maxConcurrentCalls: 4, maxCalls: 32, maxOutputTokens: 4000 } : undefined;

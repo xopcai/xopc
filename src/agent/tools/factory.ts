@@ -675,21 +675,27 @@ export class AgentToolsFactory {
       return embeddedRuntime;
     }
     const bound = this.hasExplicitExtensionBinding(owner);
+    const defaultSessionDriver = owner && this.browserRuntime?.getSessionId(owner)
+      ? this.browserRuntime.getActivityDriver()
+      : undefined;
+    const defaultBuiltinActive = Boolean(owner && this.browserRuntime?.getSessionId(owner) && defaultSessionDriver !== 'extension');
+    const defaultChromeActive = Boolean(owner && this.browserRuntime?.getSessionId(owner) && defaultSessionDriver === 'extension');
     if (preferredTarget !== 'auto' || bound) {
       if (owner && [...this.deviceBrowserRuntimes.values()].some(entry => entry.owner === owner && entry.runtime.hasSessions())) {
         throw new Error('BROWSER_REMOTE_PREVIOUS_SESSION_UNRELEASED');
       }
       if (preferredTarget === 'builtin') {
-        if (bound || (owner && this.attachedExtensionRuntime?.getSessionId(owner))) {
+        if (bound || defaultChromeActive || (owner && this.attachedExtensionRuntime?.getSessionId(owner))) {
           throw new Error('Release the active Chrome binding or session before switching to the built-in browser.');
         }
+        if (defaultBuiltinActive) return this.browserRuntime!;
         return this.builtinRuntime ??= this.createManagedRuntime(true);
       }
-      if (owner && this.builtinRuntime?.getSessionId(owner)) {
+      if (defaultBuiltinActive || (owner && this.builtinRuntime?.getSessionId(owner))) {
         throw new Error('Close the built-in session before switching to Chrome.');
       }
-      if (!bound && owner && this.browserRuntime?.getSessionId(owner) && this.browserRuntime.getActivityDriver() === 'extension') {
-        return this.browserRuntime;
+      if (!bound && defaultChromeActive) {
+        return this.browserRuntime!;
       }
       if (!bound && (!this.deps.endpointTools || !this.hasBrowserEndpoint())) {
         throw new Error('Chrome extension is not connected. Reconnect Chrome before continuing this task.');
