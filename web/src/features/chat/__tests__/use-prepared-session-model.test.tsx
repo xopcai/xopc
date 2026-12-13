@@ -175,4 +175,51 @@ describe('prepared session model', () => {
       undefined,
     );
   });
+
+  it('tracks and applies pre-selected approval policy when creating a prepared project session', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({ ok: true, payload: { approvalTier: 'ask', policy: { mode: 'plan' } } }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const updatedEvents: Array<{ conversationId?: string; approvalTier?: string }> = [];
+    const onUpdated = (event: Event) => {
+      updatedEvents.push((event as CustomEvent<{ conversationId?: string; approvalTier?: string }>).detail);
+    };
+    window.addEventListener('session-interaction-policy-updated', onUpdated);
+
+    try {
+      await render();
+      const identity = value.preparation;
+      expect(value.preparedApprovalPolicy?.mode).toBe('default');
+      expect(value.preparedApprovalPolicy?.approvalTier).toBeUndefined();
+
+      await act(async () => {
+        value.preparedApprovalPolicy?.onChange({ approvalTier: 'ask' });
+        value.preparedApprovalPolicy?.onChange({ mode: 'plan' });
+      });
+
+      expect(value.preparation).toBe(identity);
+      expect(value.preparedApprovalPolicy?.approvalTier).toBe('ask');
+      expect(value.preparedApprovalPolicy?.mode).toBe('plan');
+
+      await act(async () => {
+        await identity!.create('local_checkout');
+      });
+
+      expect(fetchMock).toHaveBeenCalledWith(
+        expect.stringContaining('/api/sessions/created/interaction-policy'),
+        expect.objectContaining({
+          method: 'PATCH',
+          body: JSON.stringify({ approvalTier: 'ask', mode: 'plan' }),
+        }),
+      );
+      expect(updatedEvents).toEqual([{ conversationId: 'created', approvalTier: 'ask' }]);
+    } finally {
+      window.removeEventListener('session-interaction-policy-updated', onUpdated);
+      vi.unstubAllGlobals();
+    }
+  });
 });

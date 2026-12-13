@@ -162,7 +162,7 @@ export function ChatAgentSelector({
           className={cn(
             isComposer
               ? [
-                  'inline-flex h-8 min-w-0 max-w-[min(11.5rem,38vw)] items-center gap-1.5 rounded-lg bg-surface-hover/70 px-2 text-[13px] text-fg hover:bg-surface-hover sm:max-w-[13rem]',
+                  'inline-flex h-8 min-w-0 max-w-[min(11.5rem,38vw)] items-center gap-1.5 rounded-lg bg-surface-hover/70 px-2 text-[13px] text-fg hover:bg-surface-hover sm:max-w-[13rem] @max-[30rem]/composer:max-w-[9rem] @max-[30rem]/composer:gap-1 @max-[30rem]/composer:px-1.5 @max-[30rem]/composer:text-xs @max-[22rem]/composer:h-7',
                   interaction.focusRingPanel,
                   interaction.transition,
                   'disabled:cursor-not-allowed disabled:opacity-50',
@@ -194,7 +194,7 @@ export function ChatAgentSelector({
           <span
             className={cn(
               'min-w-0 truncate text-left',
-              isComposer ? 'font-medium' : compact ? 'max-w-[15ch] shrink' : 'flex-1',
+              isComposer ? cn('font-medium', value && '@max-[26rem]/composer:hidden') : compact ? 'max-w-[15ch] shrink' : 'flex-1',
             )}
           >
             {label}
