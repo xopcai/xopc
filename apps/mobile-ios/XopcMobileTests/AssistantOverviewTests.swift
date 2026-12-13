@@ -106,8 +106,8 @@ struct AssistantOverviewTests {
         #expect(AssistantOverviewDrafts.followingStarterChips(locale: english).count == 3)
     }
 
-    @Test @MainActor func handoffAssistantDraftPopsOverviewAndConsumesCleanly() {
-        let defaults = UserDefaults(suiteName: "test-\(UUID().uuidString)")!
+    @Test @MainActor func handoffAssistantDraftPopsOverviewAndConsumesCleanly() throws {
+        let defaults = try #require(UserDefaults(suiteName: "test-\(UUID().uuidString)"))
         let state = AppState(configurationStore: GatewayConfigurationStore(defaults: defaults))
         state.selectedTab = .ada
         state.push(.assistantOverview(allowsConversationSharing: true), in: .ada)

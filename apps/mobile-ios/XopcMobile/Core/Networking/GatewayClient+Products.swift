@@ -23,6 +23,7 @@ private struct MemoryCreateDocBody: Encodable {
     let title: String
     let summary: String?
 }
+
 private struct MemoryRawSaveBody: Encodable { let rawMarkdown: String }
 private struct MemoryQuickCorrectBody: Encodable { let instruction: String }
 private struct MemorySettingsPatchBody: Encodable {
@@ -30,6 +31,7 @@ private struct MemorySettingsPatchBody: Encodable {
     let showMemoryReferences: Bool?
     let sensitiveWritePolicy: String?
 }
+
 struct MemoryPatchRequest: Encodable {
     let action: String
     let section: String?
@@ -60,6 +62,7 @@ struct MemoryPatchRequest: Encodable {
         self.recordHistory = recordHistory
     }
 }
+
 private struct UserMutationResult: Decodable {}
 private struct ShareExtension: Encodable { let extendTtlMs: Int64 }
 

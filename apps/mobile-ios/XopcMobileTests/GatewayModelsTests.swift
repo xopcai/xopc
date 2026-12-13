@@ -92,7 +92,8 @@ struct GatewayModelsTests {
         let tree = try JSONDecoder().decode(MemoryTreeResponse.self, from: Data(#"""
         {"memoryDir":"/Users/tester/.xopc/memory",
          "profile":{"docId":"profile","relPath":"PROFILE.md","kind":"profile","title":"关于你","scopeType":"global","scopeId":"","summary":"核心画像","lineCount":16,"charCount":320,"entryCount":2,"updatedAt":1791168000000},
-         "projects":[{"docId":"project-xopc","relPath":"projects/xopc.md","kind":"project","title":"xopc 项目","scopeType":"project","scopeId":"xopc","summary":"架构决策","lineCount":10,"charCount":200,"entryCount":1,"updatedAt":1791168000000}],
+         "projects":[{"docId":"project-xopc","relPath":"projects/xopc.md","kind":"project","title":"xopc 项目",
+           "scopeType":"project","scopeId":"xopc","summary":"架构决策","lineCount":10,"charCount":200,"entryCount":1,"updatedAt":1791168000000}],
          "topics":[],"agents":[],"journals":[],"recentRevisionCount":3,"totalEntries":3,"profileCharLimit":2500}
         """#.utf8))
         #expect(tree.profile?.title == "关于你")
@@ -102,7 +103,9 @@ struct GatewayModelsTests {
         {"docId":"profile","relPath":"PROFILE.md",
          "frontmatter":{"id":"profile","title":"关于你","kind":"profile","scope":"global","scopeType":"global","scopeId":"","summary":"核心画像","updated":"2026-12-13"},
          "narrativeSummary":"你是 Alex，喜欢简洁直接的中文风格。",
-         "sections":[{"title":"协作偏好与规则","bodyText":"","entries":[{"entryKey":"e1","docId":"profile","sectionTitle":"协作偏好与规则","entryDate":"2026-12-10","pinned":true,"isHardRule":false,"checked":null,"origin":"explicit","rawText":"- 先给结论","cleanText":"先给结论"}]}],
+         "sections":[{"title":"协作偏好与规则","bodyText":"",
+           "entries":[{"entryKey":"e1","docId":"profile","sectionTitle":"协作偏好与规则","entryDate":"2026-12-10","pinned":true,
+             "isHardRule":false,"checked":null,"origin":"explicit","rawText":"- 先给结论","cleanText":"先给结论"}]}],
          "rawMarkdown":"---\nid: profile\n---","lineCount":10,"charCount":120,"updatedAt":1791168000000}
         """#.utf8))
         #expect(doc.narrativeSummary?.contains("Alex") == true)

@@ -177,7 +177,9 @@ struct AssistantMatterCard: View {
     }
 
     private var statusTone: MobileBannerTone {
-        if matter.isWaitingUser { return .warning }
+        if matter.isWaitingUser {
+            return .warning
+        }
         return matter.isPaused ? .info : .success
     }
 
