@@ -126,10 +126,10 @@ it('records native items once and resumes the same external session after reopen
   ]);
   expect(hasExternalSessionBinding(session.key)).toBe(true);
   expect(requests).toHaveBeenCalledWith('thread/start', expect.objectContaining({
-    approvalPolicy: 'never', sandbox: 'workspace-write', model: 'test-codex-model',
+    approvalPolicy: 'on-request', sandbox: 'workspace-write', model: 'test-codex-model',
   }));
   expect(requests).toHaveBeenCalledWith('turn/start', expect.objectContaining({
-    approvalPolicy: 'never', sandboxPolicy: {
+    approvalPolicy: 'on-request', sandboxPolicy: {
       type: 'workspaceWrite', writableRoots: [expect.any(String)], networkAccess: false,
       excludeTmpdirEnvVar: true, excludeSlashTmp: true,
     },
@@ -139,7 +139,7 @@ it('records native items once and resumes the same external session after reopen
 
   await run('follow-up');
   expect(requests).toHaveBeenCalledWith('thread/resume', expect.objectContaining({
-    threadId: 'native-thread', approvalPolicy: 'never', sandbox: 'workspace-write',
+    threadId: 'native-thread', approvalPolicy: 'on-request', sandbox: 'workspace-write',
   }));
   const rows = getSqliteDatabase().prepare('SELECT role FROM transcript_entries WHERE transcript_id = ? ORDER BY seq').all(session.transcriptId!);
   expect(rows.map(row => row.role)).toEqual([

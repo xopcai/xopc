@@ -563,7 +563,12 @@ export class GatewayAgentRunner {
     }
     const external = resolveExternalInteraction(input);
     if (external) {
-      if (external.ok) this.opts.emit('clarification.updated', external.clarification);
+      if (external.ok) {
+        this.opts.emit('clarification.updated', external.clarification);
+        if (external.clarification.kind === 'approval' && external.clarification.decision === 'approve_session') {
+          this.opts.emit('session.approvals.updated', { conversationId: external.clarification.conversationId });
+        }
+      }
       return external;
     }
     const wait = getClarification(input.id);
