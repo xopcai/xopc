@@ -3,7 +3,7 @@ import { AudioLines, Loader2, Plus, Send, Square } from 'lucide-react';
 import { memo, useMemo, type HTMLAttributes, type ReactNode } from 'react';
 
 import { ComposerAddMenu, type ComposerAddActions } from './composer-add-menu';
-import { ComposerApprovalTierControl } from './composer-approval-tier-control';
+import { ComposerApprovalTierControl, type PreparedApprovalPolicy } from './composer-approval-tier-control';
 import { ComposerModelConfigControl } from '@/features/chat/model/composer-model-config-control';
 import { ComposerVoiceInputButton } from '@/features/chat/composer/composer-voice-input-button';
 import { interpolate } from '@/features/chat/composer/composer.types';
@@ -54,6 +54,7 @@ export interface ComposerToolbarProps {
   schedule?: Pick<ChatSchedule, 'mode' | 'status'>;
   onOpenSchedule?: () => void;
   conversationId?: string;
+  preparedApprovalPolicy?: PreparedApprovalPolicy;
   onApprovePlan?: () => void | Promise<void>;
 }
 
@@ -75,7 +76,7 @@ export function ComposerAttachButton({
     <button
       type="button"
       className={cn(
-        'inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-fg-muted hover:bg-surface-hover hover:text-fg',
+        'inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-fg-muted hover:bg-surface-hover hover:text-fg @max-[22rem]/composer:size-7',
         interaction.transition,
         interaction.press,
         interaction.focusRingPanel,
@@ -106,14 +107,14 @@ export function ComposerRunControl({
   onInterrupt,
 }: Pick<ComposerToolbarProps, 'disabled' | 'voiceActive' | 'runBusy' | 'stopping' | 'hasDraft' | 'showSteeringInterrupt' | 'chat' | 'onSend' | 'onAbort' | 'onInterrupt'>) {
   return (
-    <div className="flex shrink-0 items-center gap-1">
+    <div className="flex shrink-0 items-center gap-1 @max-[30rem]/composer:gap-0.5">
       {runBusy ? (
         <>
           {showSteeringInterrupt && onInterrupt && !stopping ? (
             <button
               type="button"
               className={cn(
-                'inline-flex size-8 shrink-0 items-center justify-center rounded-lg border border-transparent text-accent-fg hover:bg-accent-soft dark:hover:bg-accent-soft',
+                'inline-flex size-8 shrink-0 items-center justify-center rounded-lg border border-transparent text-accent-fg hover:bg-accent-soft dark:hover:bg-accent-soft @max-[22rem]/composer:size-7',
                 interaction.transition,
                 interaction.press,
                 interaction.focusRingPanel,
@@ -130,7 +131,7 @@ export function ComposerRunControl({
             disabled={stopping}
             aria-busy={stopping || undefined}
             className={cn(
-              'inline-flex size-8 shrink-0 items-center justify-center rounded-lg bg-surface-hover/70 text-fg-muted hover:bg-surface-hover hover:text-fg dark:bg-surface-hover/50',
+              'inline-flex size-8 shrink-0 items-center justify-center rounded-lg bg-surface-hover/70 text-fg-muted hover:bg-surface-hover hover:text-fg dark:bg-surface-hover/50 @max-[22rem]/composer:size-7',
               interaction.transition,
               interaction.press,
               interaction.focusRingPanel,
@@ -151,7 +152,7 @@ export function ComposerRunControl({
         <button
           type="button"
           className={cn(
-            'inline-flex size-8 shrink-0 items-center justify-center rounded-lg border transition-colors duration-150 ease-out',
+            'inline-flex size-8 shrink-0 items-center justify-center rounded-lg border transition-colors duration-150 ease-out @max-[22rem]/composer:size-7',
             interaction.press,
             interaction.focusRingPanel,
             hasDraft
@@ -173,7 +174,10 @@ export function ComposerRunControl({
 export function ComposerToolbarRow({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
   return (
     <div
-      className={cn('flex flex-wrap items-center gap-2 px-3 py-1.5 sm:px-4 sm:py-2.5', className)}
+      className={cn(
+        'flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 px-4 py-2.5 @max-[30rem]/composer:gap-x-1 @max-[30rem]/composer:px-2 @max-[30rem]/composer:py-1.5',
+        className,
+      )}
       {...props}
     />
   );
@@ -212,6 +216,7 @@ export const ComposerToolbar = memo(function ComposerToolbar({
   schedule,
   onOpenSchedule,
   conversationId,
+  preparedApprovalPolicy,
   onApprovePlan,
 }: ComposerToolbarProps) {
   const scheduleStatus = schedule?.status ?? 'idle';
@@ -230,7 +235,7 @@ export const ComposerToolbar = memo(function ComposerToolbar({
   if (voiceActive) return null;
   return (
     <ComposerToolbarRow>
-      <div className="flex shrink-0 items-center gap-1">
+      <div className="flex shrink-0 items-center gap-1 @max-[30rem]/composer:gap-0.5">
         <ComposerAttachButton
           disabled={disabled}
           runBusy={runBusy}
@@ -240,9 +245,10 @@ export const ComposerToolbar = memo(function ComposerToolbar({
           onPickFiles={onPickFiles}
           addActions={mergedAddActions}
         />
-        {conversationId ? (
+        {conversationId || preparedApprovalPolicy ? (
           <ComposerApprovalTierControl
             conversationId={conversationId}
+            preparedPolicy={conversationId ? undefined : preparedApprovalPolicy}
             disabled={disabled}
             runBusy={runBusy}
             onApprovePlan={onApprovePlan}
@@ -250,7 +256,7 @@ export const ComposerToolbar = memo(function ComposerToolbar({
         ) : null}
       </div>
 
-      <div className="ml-auto flex min-w-0 items-center gap-1.5">
+      <div className="flex min-w-[min(100%,10.5rem)] flex-1 items-center justify-end gap-1.5 @max-[30rem]/composer:gap-1 @max-[26rem]/composer:[&:has([data-chat-agent-selector-trigger])_[data-composer-effort]]:hidden">
         {agentSelector}
         {showModelSelector ? (
           <ComposerModelConfigControl
@@ -266,7 +272,7 @@ export const ComposerToolbar = memo(function ComposerToolbar({
             onServiceTierChange={onServiceTierChange}
           />
         ) : null}
-        <div className="ml-0.5 flex shrink-0 items-center gap-1">
+        <div className="ml-0.5 flex shrink-0 items-center gap-1 @max-[30rem]/composer:ml-0 @max-[30rem]/composer:gap-0.5">
           {!voiceActive ? (
             <>
               <ComposerVoiceInputButton
@@ -277,7 +283,7 @@ export const ComposerToolbar = memo(function ComposerToolbar({
               <button
                 type="button"
                 className={cn(
-                  'inline-flex size-8 shrink-0 items-center justify-center rounded-lg border border-transparent text-fg-subtle hover:bg-surface-hover hover:text-fg',
+                  'inline-flex size-8 shrink-0 items-center justify-center rounded-lg border border-transparent text-fg-subtle hover:bg-surface-hover hover:text-fg @max-[22rem]/composer:size-7',
                   interaction.transition,
                   interaction.press,
                   interaction.focusRingPanel,

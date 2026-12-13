@@ -1,10 +1,17 @@
 import { chooseModelThinking, modelPreferenceForAgent } from '@xopcai/gateway-contract';
-import { useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import useSWR from 'swr';
 
 import { fetchAgentRuntimeModelsCached, fetchConfiguredModelsCached } from '@/features/chat/api/registry-api';
+import {
+  writeStickyApprovalTier,
+  type ApprovalTier,
+  type PreparedApprovalPolicy,
+} from '@/features/chat/composer/composer-approval-tier-control';
 import { fetchGatewayAgentEffectiveConfig } from '@/features/settings/agents-admin-api';
 import type { ExternalAgentKind } from '@/features/settings/types/agent-gateway';
+import { fetchJson } from '@/lib/fetch';
+import { apiUrl } from '@/lib/url';
 import { useGatewayStore } from '@/stores/gateway-store';
 
 import { DEFAULT_THINKING } from './chat-session-defaults';
@@ -22,6 +29,11 @@ export function usePreparedSessionModel(
   const token = useGatewayStore((state) => state.conversationId);
   const baseUrl = useGatewayStore((state) => state.baseUrl);
   const [edited, setEdited] = useState<{ preparation: ProjectSessionPreparation; selection: Selection } | null>(null);
+  const [approvalEdited, setApprovalEdited] = useState<{
+    preparation: ProjectSessionPreparation;
+    approvalTier?: ApprovalTier;
+    mode: 'default' | 'plan';
+  } | null>(null);
   const { data, error } = useSWR(
     preparation && agentsReady
       ? ['prepared-session-model', baseUrl, token, preparation.agentId, preparation.create, externalRuntime ?? 'builtin']
@@ -70,8 +82,8 @@ export function usePreparedSessionModel(
   const selected = data?.models.find((model) => model.id === selection?.model);
   const ready = Boolean(externalRuntime) || Boolean(selection?.model && selected);
   const explicitlySelected = edited?.preparation === preparation;
-  const latest = useRef({ preparation, selection, ready, explicitlySelected });
-  latest.current = { preparation, selection, ready, explicitlySelected };
+  const latest = useRef({ preparation, selection, ready, explicitlySelected, approvalEdited });
+  latest.current = { preparation, selection, ready, explicitlySelected, approvalEdited };
 
   // Keep preparation identity stable when editing the model, so the environment choice survives.
   const prepared = useMemo<ProjectSessionPreparation | null>(() => preparation && ({
@@ -86,13 +98,66 @@ export function usePreparedSessionModel(
         thinkingLevel: current.selection.thinkingLevel,
         ...(current.selection.serviceTier ? { serviceTier: current.selection.serviceTier } : {}),
       };
+      const pendingApproval = current.approvalEdited?.preparation === preparation ? current.approvalEdited : null;
+      if (pendingApproval?.approvalTier) {
+        writeStickyApprovalTier(pendingApproval.approvalTier);
+      }
       const key = await preparation.create(mode, config, onOpened);
       if (current.explicitlySelected) {
         rememberAgentModel(preparation.agentId, { modelRef: config.model, thinkingLevel: config.thinkingLevel });
       }
+      if (pendingApproval && (pendingApproval.approvalTier !== undefined || pendingApproval.mode !== 'default')) {
+        const res = await fetchJson<{
+          ok: boolean;
+          payload?: { approvalTier?: ApprovalTier };
+        }>(apiUrl(`/api/sessions/${encodeURIComponent(key)}/interaction-policy`), {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            ...(pendingApproval.approvalTier !== undefined ? { approvalTier: pendingApproval.approvalTier } : {}),
+            ...(pendingApproval.mode !== 'default' ? { mode: pendingApproval.mode } : {}),
+          }),
+        });
+        if (!res.ok) {
+          throw new Error('Failed to apply approval policy');
+        }
+        const resolvedTier = res.payload?.approvalTier ?? pendingApproval.approvalTier;
+        if (resolvedTier) {
+          writeStickyApprovalTier(resolvedTier);
+        }
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('session-interaction-policy-updated', {
+            detail: { conversationId: key, approvalTier: resolvedTier },
+          }));
+        }
+      }
       return key;
     },
   } satisfies ProjectSessionPreparation), [preparation]);
+
+  const changeApprovalPolicy = useCallback((patch: { approvalTier?: ApprovalTier; mode?: 'default' | 'plan' }) => {
+    if (!preparation) return;
+    setApprovalEdited((prev) => {
+      const base = prev?.preparation === preparation
+        ? prev
+        : { preparation, approvalTier: undefined, mode: 'default' as const };
+      return {
+        preparation,
+        approvalTier: patch.approvalTier !== undefined ? patch.approvalTier : base.approvalTier,
+        mode: patch.mode !== undefined ? patch.mode : base.mode,
+      };
+    });
+  }, [preparation]);
+
+  const preparedApprovalPolicy = useMemo<PreparedApprovalPolicy | undefined>(() => {
+    if (!preparation) return undefined;
+    const active = approvalEdited?.preparation === preparation ? approvalEdited : null;
+    return {
+      approvalTier: active?.approvalTier,
+      mode: active?.mode ?? 'default',
+      onChange: changeApprovalPolicy,
+    };
+  }, [preparation, approvalEdited, changeApprovalPolicy]);
 
   const change = async (modelId: string, level?: string) => {
     if (!preparation || !data) throw new Error('Model configuration is not ready');
@@ -139,5 +204,6 @@ export function usePreparedSessionModel(
     onModelChange: (model: string, level?: string) => change(model, level),
     onThinkingChange: (level: string) => change(selection?.model ?? '', level),
     onServiceTierChange: changeServiceTier,
+    preparedApprovalPolicy,
   };
 }

@@ -1283,6 +1283,7 @@ export function ChatPage({
                   !personal && (session.projectPreparation || session.conversationId) && welcomeAgent.execution
                     ? session.onSessionServiceTierChange
                     : undefined,
+                preparedApprovalPolicy: session.preparedApprovalPolicy,
                 modelDisabled:
                   (isSessionTransitioning && !session.projectPreparation) || projectComposer.busy || session.modelConfigSaving,
                 onChatAgentChange:

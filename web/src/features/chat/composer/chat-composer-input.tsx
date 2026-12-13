@@ -100,7 +100,9 @@ export const ChatComposerInput = memo(function ChatComposerInput({
       spellCheck
       className={cn(
         'composer-input box-border m-0 w-full overflow-y-auto border-0 bg-transparent px-0 text-[0.9375rem] leading-6 text-fg focus:outline-none focus:ring-0 disabled:opacity-50',
-        compact ? 'max-h-32 min-h-10 py-2' : 'max-h-24 min-h-12 py-1.5 sm:max-h-32 sm:min-h-16 sm:py-2',
+        compact
+          ? 'max-h-32 min-h-10 py-2'
+          : 'max-h-32 min-h-16 py-2 @max-[30rem]/composer:max-h-28 @max-[30rem]/composer:min-h-11 @max-[30rem]/composer:py-1.5 @max-[30rem]/composer:text-sm @max-[30rem]/composer:leading-5',
         'composer-input-empty',
       )}
       data-placeholder={placeholder}

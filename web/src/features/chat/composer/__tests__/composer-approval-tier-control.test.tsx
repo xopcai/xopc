@@ -253,4 +253,61 @@ describe('ComposerApprovalTierControl', () => {
     });
     expect(container.textContent).not.toMatch(/Approve & run|批准并执行/i);
   });
+
+  it('loads default approval tier and allows pre-selecting tier and plan mode before a conversation exists', async () => {
+    const onChange = vi.fn();
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({ ok: true, payload: { defaultApprovalTier: 'ask' } }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    await act(async () => {
+      root.render(
+        <ComposerApprovalTierControl
+          preparedPolicy={{ mode: 'default', onChange }}
+          onApprovePlan={vi.fn()}
+        />,
+      );
+    });
+    await flush();
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining('/api/settings/trust-policy'),
+      expect.any(Object),
+    );
+    expect(container.textContent).toMatch(/Ask for approval|谨慎确认/i);
+
+    const trigger = container.querySelector('button')!;
+    await act(async () => {
+      trigger.click();
+    });
+    await flush();
+
+    const radios = Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="radio"]'));
+    const fullOption = radios.find((el) => /Full access|完全放行/i.test(el.textContent ?? ''));
+    expect(fullOption).toBeTruthy();
+
+    await act(async () => {
+      fullOption!.click();
+    });
+    await flush();
+
+    expect(onChange).toHaveBeenCalledWith({ approvalTier: 'full' });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      root.render(
+        <ComposerApprovalTierControl
+          preparedPolicy={{ approvalTier: 'full', mode: 'plan', onChange }}
+          onApprovePlan={vi.fn()}
+        />,
+      );
+    });
+    await flush();
+
+    expect(container.textContent).toMatch(/Plan|只读规划/i);
+    expect(container.textContent).not.toMatch(/Approve & run|批准并执行/i);
+  });
 });
