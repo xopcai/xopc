@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, Info, Lock, Maximize2, RotateCw, ShieldAlert } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Info, Keyboard, Lock, Maximize2, Monitor, RotateCw, ShieldAlert, Smartphone } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -50,9 +50,11 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
   embedded?: boolean;
 }) {
   const zh = useLocaleStore(state => state.language === 'zh');
-  const { status, statusRef, clientId, refresh, release, changeControl, stopTask, busy, error } = control;
+  const { status, statusRef, clientId, refresh, release, changeControl, setViewportPreset, stopTask, busy, error } = control;
   const liveSessionId = status?.available ? status.browserSessionId : undefined;
   const stageRef = useRef<HTMLDivElement>(null);
+  const imeInputRef = useRef<HTMLInputElement>(null);
+  const imeComposingRef = useRef(false);
   const imgRef = useRef<HTMLImageElement>(null);
   const seqRef = useRef(0);
   const draggingRef = useRef(false);
@@ -63,7 +65,9 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
   const showVideo = media.playing;
   const privacyPaused = media.privacy || (!showVideo && framePrivacyPaused) || status?.privacyPaused === true;
   const [frameEnded, setEnded] = useState(false);
+  const [frameReconnecting, setFrameReconnecting] = useState(false);
   const ended = frameEnded || status?.status === 'ended';
+  const [showTextHelper, setShowTextHelper] = useState(false);
   const [textDraft, setTextDraft] = useState('');
 
   const sendInput = useCallback(async (event: Record<string, unknown>) => {
@@ -94,6 +98,7 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
     const controller = new AbortController();
     let currentUrl = '';
     let after = 0;
+    let transientErrors = 0;
 
     const clearFrame = () => {
       if (currentUrl) URL.revokeObjectURL(currentUrl);
@@ -114,39 +119,63 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
             if (controller.signal.aborted) break;
             const nextSeq = Number(res.headers.get('X-Xopc-Preview-Frame')) || after;
             after = nextSeq;
+            transientErrors = 0;
             const nextUrl = URL.createObjectURL(blob);
             if (currentUrl) URL.revokeObjectURL(currentUrl);
             currentUrl = nextUrl;
             setFrameUrl(nextUrl);
             setPrivacyPaused(false);
+            setFrameReconnecting(false);
             setEnded(false);
           } else if (res.status === 423) {
+            transientErrors = 0;
             clearFrame();
             setPrivacyPaused(true);
+            setFrameReconnecting(false);
             await new Promise(resolve => setTimeout(resolve, 800));
           } else if (res.status === 404 || res.status === 403) {
+            transientErrors = 0;
             clearFrame();
+            setFrameReconnecting(false);
             setEnded(true);
             break;
+          } else if (res.status === 204) {
+            transientErrors = 0;
+            setFrameReconnecting(false);
           }
           // 204 loops immediately for the next frame
         } catch {
           if (controller.signal.aborted) break;
-          await new Promise(resolve => setTimeout(resolve, 600));
+          transientErrors += 1;
+          setFrameReconnecting(true);
+          // Retain the last frame across brief transient blips (~2s) before clearing.
+          if (transientErrors >= 4) clearFrame();
+          await new Promise(resolve => setTimeout(resolve, 500));
         }
       }
     })();
 
     return () => {
       controller.abort();
+      setFrameReconnecting(false);
       clearFrame();
     };
   }, [clientId, conversationId, liveSessionId, showVideo]);
 
   useEffect(() => {
-    if (status?.ownControl) stageRef.current?.focus();
-    else setTextDraft('');
+    if (status?.ownControl) {
+      imeInputRef.current?.focus({ preventScroll: true });
+    } else {
+      imeComposingRef.current = false;
+      setTextDraft('');
+      setShowTextHelper(false);
+    }
   }, [status?.ownControl]);
+
+  const focusStageInput = useCallback(() => {
+    if (!statusRef.current?.ownControl) return;
+    imeInputRef.current?.focus({ preventScroll: true });
+  }, [statusRef]);
 
   const handleSendText = async () => {
     const value = textDraft;
@@ -166,6 +195,8 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
   const ownControl = Boolean(status?.ownControl);
   const needsUser = status?.status === 'needs_user';
   const resuming = status?.assistanceStatus === 'queued' || status?.assistanceStatus === 'resuming';
+  const isMobileViewport = status?.viewport?.preset === 'mobile'
+    || (status?.viewport ? status.viewport.width <= 500 && status.viewport.height > status.viewport.width : false);
 
   const compactUrl = useMemo(() => {
     if (!status?.url) return '';
@@ -178,6 +209,42 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
     }
   }, [status?.url]);
   const isSecure = Boolean(status?.url?.startsWith('https://'));
+  const transportBadge = useMemo(() => {
+    if (ended || privacyPaused || (!showVideo && !frameUrl)) return null;
+    if (showVideo) {
+      if (media.telemetry.quality === 'reconnecting') {
+        return { label: zh ? '重连中' : 'Reconnecting', tone: 'warn' as const, title: 'WebRTC reconnecting' };
+      }
+      if (media.telemetry.quality === 'low') {
+        const detail = [
+          media.telemetry.fps !== undefined ? `${media.telemetry.fps}fps` : '',
+          media.telemetry.rttMs !== undefined ? `${media.telemetry.rttMs}ms` : '',
+        ].filter(Boolean).join(' · ');
+        return {
+          label: zh ? '弱网降档' : 'Low bandwidth',
+          tone: 'warn' as const,
+          title: detail ? `WebRTC (${detail})` : 'WebRTC low bandwidth',
+        };
+      }
+      const detail = [
+        media.telemetry.fps !== undefined ? `${media.telemetry.fps}fps` : '',
+        media.telemetry.rttMs !== undefined ? `${media.telemetry.rttMs}ms` : '',
+      ].filter(Boolean).join(' · ');
+      return {
+        label: zh ? '实时' : 'Live',
+        tone: 'ok' as const,
+        title: detail ? `WebRTC (${detail})` : 'WebRTC live',
+      };
+    }
+    if (frameReconnecting) {
+      return { label: zh ? '重连中' : 'Reconnecting', tone: 'warn' as const, title: 'Snapshot stream reconnecting' };
+    }
+    return {
+      label: zh ? '低帧率预览' : 'Snapshot',
+      tone: 'muted' as const,
+      title: zh ? '当前使用低帧率快照预览' : 'Fallback snapshot preview',
+    };
+  }, [ended, frameReconnecting, frameUrl, media.telemetry.fps, media.telemetry.quality, media.telemetry.rttMs, privacyPaused, showVideo, zh]);
 
   return (
     <section className="flex min-h-0 flex-1 flex-col overflow-hidden bg-surface-base">
@@ -204,6 +271,32 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
           <span className="truncate text-fg" title={status?.url || ''}>{compactUrl || (zh ? '内置浏览器' : 'Built-in browser')}</span>
         </div>
         <div className="flex shrink-0 items-center gap-1">
+          {transportBadge ? (
+            <span
+              title={transportBadge.title}
+              className={`inline-flex h-5 items-center rounded-full px-2 text-[10px] font-medium ${
+                transportBadge.tone === 'ok'
+                  ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                  : transportBadge.tone === 'warn'
+                    ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                    : 'bg-surface-hover text-fg-muted'
+              }`}
+            >
+              {transportBadge.label}
+            </span>
+          ) : null}
+          {ownControl && liveSessionId ? (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => { void setViewportPreset(isMobileViewport ? 'desktop' : 'mobile'); }}
+              className="inline-flex size-7 items-center justify-center rounded-md hover:bg-surface-hover hover:text-fg disabled:opacity-50"
+              aria-label={isMobileViewport ? (zh ? '切换桌面视口' : 'Switch to desktop viewport') : (zh ? '切换移动视口' : 'Switch to mobile viewport')}
+              title={isMobileViewport ? (zh ? '切换桌面视口' : 'Switch to desktop viewport') : (zh ? '切换移动视口' : 'Switch to mobile viewport')}
+            >
+              {isMobileViewport ? <Monitor className="size-3.5" aria-hidden /> : <Smartphone className="size-3.5" aria-hidden />}
+            </button>
+          ) : null}
           {canFullscreen ? (
             <button type="button" onClick={toggleFullscreen}
               className="inline-flex size-7 items-center justify-center rounded-md hover:bg-surface-hover hover:text-fg" aria-label={zh ? '全屏查看' : 'Fullscreen'} title={zh ? '全屏查看' : 'Fullscreen'}>
@@ -247,6 +340,48 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
         }}
         className="relative flex min-h-0 flex-1 flex-col items-center justify-center overflow-hidden bg-surface-base outline-none"
       >
+        {ownControl ? (
+          <input
+            ref={imeInputRef}
+            type="text"
+            aria-label={zh ? '远程浏览器键盘输入' : 'Remote browser keyboard input'}
+            autoComplete="off"
+            autoCorrect="off"
+            autoCapitalize="off"
+            spellCheck={false}
+            className="pointer-events-none fixed left-0 top-0 h-px w-px opacity-0"
+            onCompositionStart={() => { imeComposingRef.current = true; }}
+            onCompositionEnd={(event) => {
+              imeComposingRef.current = false;
+              const committed = event.currentTarget.value;
+              event.currentTarget.value = '';
+              if (committed) void sendInput({ kind: 'text', text: committed.slice(0, 1024) });
+            }}
+            onChange={(event) => {
+              if (imeComposingRef.current) return;
+              const value = event.currentTarget.value;
+              event.currentTarget.value = '';
+              if (value) void sendInput({ kind: 'text', text: value.slice(0, 1024) });
+            }}
+            onKeyDown={(event) => {
+              if (imeComposingRef.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
+              if (event.ctrlKey || event.metaKey || event.altKey || (event.shiftKey && event.key === 'Tab')) return;
+              if (ALLOWED_SPECIAL_KEYS.has(event.key)) {
+                event.preventDefault();
+                void sendInput({ kind: 'key', key: event.key });
+              } else if (event.key === ' ') {
+                event.preventDefault();
+                void sendInput({ kind: 'key', key: 'Space' });
+              }
+            }}
+            onPaste={(event) => {
+              const text = event.clipboardData.getData('text/plain');
+              if (!text) return;
+              event.preventDefault();
+              void sendInput({ kind: 'text', text: text.slice(0, 1024) });
+            }}
+          />
+        ) : null}
         <video ref={media.videoRef} muted playsInline autoPlay
           aria-hidden={!showVideo || privacyPaused}
           aria-label={zh ? '托管浏览器实时画面' : 'Managed browser live view'}
@@ -256,7 +391,7 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
             if (!ownControl || !showVideo || !el) return;
             const coords = normalizedCoords(el, event.clientX, event.clientY);
             if (!coords) return;
-            stageRef.current?.focus();
+            focusStageInput();
             draggingRef.current = true;
             event.currentTarget.setPointerCapture(event.pointerId);
             const button = event.button === 2 ? 'right' : event.button === 1 ? 'middle' : 'left';
@@ -314,7 +449,7 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
               if (!ownControl || !imgRef.current) return;
               const coords = normalizedCoords(imgRef.current, event.clientX, event.clientY);
               if (!coords) return;
-              stageRef.current?.focus();
+              focusStageInput();
               draggingRef.current = true;
               event.currentTarget.setPointerCapture(event.pointerId);
               const button = event.button === 2 ? 'right' : event.button === 1 ? 'middle' : 'left';
@@ -361,35 +496,56 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-edge bg-surface-panel px-3 py-2">
           {ownControl ? (
             <>
-              <form className="flex min-w-0 flex-1 items-center gap-1.5" onSubmit={(event) => { event.preventDefault(); void handleSendText(); }}>
-                <input
-                  type="text"
-                  value={textDraft}
-                  onChange={(event) => setTextDraft(event.target.value)}
-                  placeholder={zh ? '输入文字发送到焦点输入框（支持中文）' : 'Type text to send to focused input'}
-                  className="h-7 min-w-0 flex-1 rounded-md border border-edge bg-surface-base px-2 text-xs text-fg placeholder:text-fg-subtle focus:outline-none focus:ring-1 focus:ring-accent"
-                />
-                <Button type="submit" variant="secondary" className="h-7 px-2.5 text-xs" disabled={!textDraft}>
-                  {zh ? '发送' : 'Send'}
-                </Button>
-              </form>
+              <div className="flex min-w-0 flex-1 items-center gap-2">
+                {showTextHelper ? (
+                  <form className="flex min-w-0 flex-1 items-center gap-1.5" onSubmit={(event) => { event.preventDefault(); void handleSendText(); }}>
+                    <input
+                      type="text"
+                      value={textDraft}
+                      onChange={(event) => setTextDraft(event.target.value)}
+                      placeholder={zh ? '粘贴或发送文本到页面输入框' : 'Paste or send text to focused field'}
+                      className="h-7 min-w-0 flex-1 rounded-md border border-edge bg-surface-base px-2 text-xs text-fg placeholder:text-fg-subtle focus:outline-none focus:ring-1 focus:ring-accent"
+                    />
+                    <Button type="submit" variant="secondary" className="h-7 px-2.5 text-xs" disabled={!textDraft}>
+                      {zh ? '发送' : 'Send'}
+                    </Button>
+                  </form>
+                ) : (
+                  <span className="inline-flex min-w-0 items-center gap-1.5 text-xs text-fg-muted">
+                    <span className="size-1.5 shrink-0 rounded-full bg-accent" aria-hidden />
+                    <span className="truncate">{zh ? '你正在操作 · 点击页面可直接输入中文或按键' : 'In control · Click page to type directly'}</span>
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowTextHelper((prev) => !prev)}
+                  className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-fg-muted hover:bg-surface-hover hover:text-fg"
+                  aria-label={zh ? '切换文本发送框' : 'Toggle text helper'}
+                  title={zh ? '切换文本发送框' : 'Toggle text helper'}
+                >
+                  <Keyboard className="size-3.5" aria-hidden />
+                </button>
+              </div>
               <div className="flex shrink-0 items-center gap-1.5">
                 <Button variant="secondary" className="h-7 px-2.5 text-xs" disabled={busy} onClick={() => { void release(); }}>
                   {zh ? '暂离' : 'Pause'}
                 </Button>
                 <Button variant="primary" className="h-7 px-3 text-xs" disabled={busy} onClick={() => { void changeControl('handback'); }}>
-                  {zh ? '交还给 Agent' : 'Return control to Agent'}
+                  {zh ? '交还给 Agent' : 'Return to Agent'}
                 </Button>
               </div>
             </>
           ) : (
             <>
-              <span className="text-xs text-fg-muted">
-                {status?.takeoverPending ? (zh ? '正在交接控制权' : 'Transferring browser control')
-                  : status?.approvalPending ? (zh ? '等待网站访问授权' : 'Waiting for website approval')
-                  : resuming ? (zh ? '正在恢复浏览器操作' : 'Resuming browser operation') : needsUser
-                  ? (zh ? '等待人工接管' : 'Waiting for manual takeover')
-                  : (zh ? 'Agent 正在操作' : 'Agent is operating the browser')}
+              <span className="inline-flex min-w-0 items-center gap-1.5 text-xs text-fg-muted">
+                <span className={`size-1.5 shrink-0 rounded-full ${needsUser ? 'bg-amber-500' : 'bg-emerald-500 animate-pulse'}`} aria-hidden />
+                <span className="truncate">
+                  {status?.takeoverPending ? (zh ? '正在交接控制权' : 'Transferring browser control')
+                    : status?.approvalPending ? (zh ? '等待网站访问授权' : 'Waiting for website approval')
+                    : resuming ? (zh ? '正在恢复浏览器操作' : 'Resuming browser operation') : needsUser
+                    ? (zh ? '等待人工接管' : 'Waiting for manual takeover')
+                    : status?.actionLabel || (zh ? 'Agent 正在操作' : 'Agent is operating the browser')}
+                </span>
               </span>
               <Button variant={needsUser ? 'primary' : 'secondary'} className="h-7 px-3 text-xs" disabled={busy || !liveSessionId || resuming || status?.takeoverPending || status?.approvalPending} onClick={() => { void changeControl('takeover'); }}>
                 {zh ? '我来操作' : 'Take over'}

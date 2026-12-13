@@ -58,6 +58,7 @@ export interface BrowserLiveStatus {
   assistanceId?: string;
   handoffBrowser?: string;
   reason?: string;
+  actionLabel?: string;
   url: string;
   title: string;
   viewport: BrowserLiveViewport;
@@ -385,6 +386,7 @@ export function parseBrowserLiveStatus(raw: Object | undefined | null): BrowserL
     assistanceId: readString(rec, 'assistanceId'),
     handoffBrowser: readString(rec, 'handoffBrowser'),
     reason: readString(rec, 'reason'),
+    actionLabel: readString(rec, 'actionLabel'),
     url: readString(rec, 'url') ?? '',
     title: readString(rec, 'title') ?? '',
     viewport: parseBrowserLiveViewport(rec['viewport']),

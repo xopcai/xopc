@@ -1653,6 +1653,7 @@ export class PlaywrightDriver implements BrowserDriver {
       try {
       switch (input.action) {
         case 'click':
+          void this.flashHandleRipple(state.page, handle);
           try {
             await handle!.click({ timeout: Math.min(8_000, this.options.actionTimeoutMs) });
           } catch (clickErr) {
@@ -1666,6 +1667,7 @@ export class PlaywrightDriver implements BrowserDriver {
           }
           break;
         case 'click_at':
+          void this.flashActionRipple(state.page, Math.round(input.x), Math.round(input.y));
           await state.page.mouse.click(Math.round(input.x), Math.round(input.y));
           break;
         case 'hover_at':
@@ -1729,6 +1731,7 @@ export class PlaywrightDriver implements BrowserDriver {
           await handle!.hover({ timeout: this.options.actionTimeoutMs });
           break;
         case 'fill': {
+          void this.flashHandleRipple(state.page, handle);
           const isAutocompleteCombobox = await handle!.evaluate((el: any) => {
             const role = String(el?.getAttribute?.('role') || '').toLowerCase();
             const ac = String(el?.getAttribute?.('aria-autocomplete') || '').toLowerCase();
@@ -1789,9 +1792,11 @@ export class PlaywrightDriver implements BrowserDriver {
           break;
         }
         case 'check':
+          void this.flashHandleRipple(state.page, handle);
           await handle!.setChecked(input.checked, { timeout: this.options.actionTimeoutMs });
           break;
         case 'select':
+          void this.flashHandleRipple(state.page, handle);
           await this.selectControl(state, handle!, input.value, signal);
           break;
         case 'press':
@@ -1912,6 +1917,50 @@ export class PlaywrightDriver implements BrowserDriver {
     } catch (error) {
       return failureFrom(error);
     }
+  }
+
+  private async flashHandleRipple(page: Page, handle: ElementHandle<any> | null | undefined): Promise<void> {
+    if (!handle) return;
+    try {
+      const box = await handle.boundingBox();
+      if (box && box.width > 0 && box.height > 0) {
+        await this.flashActionRipple(page, Math.round(box.x + box.width / 2), Math.round(box.y + box.height / 2));
+      }
+    } catch {
+      // Ignore transient ripple errors.
+    }
+  }
+
+  private async flashActionRipple(page: Page, x: number, y: number): Promise<void> {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    const px = Math.round(x);
+    const py = Math.round(y);
+    await page.evaluate(`(() => {
+      const id = 'xopc-managed-action-ripple';
+      const prev = document.getElementById(id);
+      if (prev) prev.remove();
+      const host = document.createElement('div');
+      host.id = id;
+      host.setAttribute('aria-hidden', 'true');
+      host.style.cssText = 'position:fixed;inset:0;z-index:2147483647;pointer-events:none;margin:0;padding:0;';
+      const shadow = host.attachShadow({ mode: 'open' });
+      const style = document.createElement('style');
+      style.textContent = '@keyframes xopcRipple{0%{transform:translate(-50%,-50%) scale(0.45);opacity:0.92}100%{transform:translate(-50%,-50%) scale(1.75);opacity:0}}';
+      const ring = document.createElement('div');
+      ring.style.cssText = [
+        'position:fixed;',
+        'left:${px}px;',
+        'top:${py}px;',
+        'width:24px;height:24px;border-radius:9999px;',
+        'border:2px solid #2563eb;background:rgba(37,99,235,0.16);',
+        'box-shadow:0 0 0 1px rgba(255,255,255,0.75);',
+        'animation:xopcRipple 420ms cubic-bezier(0.22,1,0.36,1) forwards;',
+      ].join('');
+      shadow.appendChild(style);
+      shadow.appendChild(ring);
+      (document.documentElement || document.body)?.appendChild(host);
+      setTimeout(() => { if (host.isConnected) host.remove(); }, 460);
+    })()`).catch(() => {});
   }
 
   private async selectControl(

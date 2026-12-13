@@ -4,22 +4,53 @@ import type { BrowserPreviewClientMessage } from '@xopcai/realtime-protocol';
 import { listenGatewayBrowserPreview, sendGatewayBrowserPreview } from '@/features/gateway/gateway-realtime';
 import { useGatewayRealtimeStore } from '@/stores/gateway-realtime-store';
 
+export type ManagedBrowserMediaQuality = 'normal' | 'low' | 'reconnecting';
+export type ManagedBrowserTransportKind = 'connecting' | 'webrtc' | 'snapshot';
+
+export interface ManagedBrowserMediaTelemetry {
+  transport: ManagedBrowserTransportKind;
+  quality: ManagedBrowserMediaQuality;
+  fps?: number;
+  rttMs?: number;
+  ttffMs?: number;
+}
+
 export function useManagedBrowserMedia(conversationId: string, clientId: string, sessionId?: string) {
   const connected = useGatewayRealtimeStore(state => state.connectionState === 'connected');
   const videoRef = useRef<HTMLVideoElement>(null);
   const channelRef = useRef<RTCDataChannel | null>(null);
   const [playing, setPlaying] = useState(false);
   const [privacy, setPrivacy] = useState(false);
+  const [telemetry, setTelemetry] = useState<ManagedBrowserMediaTelemetry>({
+    transport: sessionId ? 'connecting' : 'snapshot',
+    quality: 'normal',
+  });
 
   useEffect(() => {
     setPlaying(false);
     setPrivacy(false);
     const video = videoRef.current;
-    if (!sessionId || !connected || !video || typeof RTCPeerConnection === 'undefined') return;
+    if (!sessionId || !connected || !video || typeof RTCPeerConnection === 'undefined') {
+      setTelemetry({ transport: 'snapshot', quality: 'normal' });
+      return;
+    }
+    const startedAt = performance.now();
+    setTelemetry({ transport: 'connecting', quality: 'normal' });
     const requestId = crypto.randomUUID();
     let peer: RTCPeerConnection | undefined;
+    let disconnectTimer: number | undefined;
+    let statsTimer: number | undefined;
     let closed = false;
     let offered = false;
+    let activeQuality: 'normal' | 'low' = 'normal';
+    let poorSamples = 0;
+    let healthySamples = 0;
+    let prevFramesDecoded: number | undefined;
+    let prevFreezeCount: number | undefined;
+    let prevStatsAt: number | undefined;
+    let prevPacketsReceived = 0;
+    let prevPacketsLost = 0;
+    let ttffMs: number | undefined;
     let processing = Promise.resolve();
     const remoteCandidates: RTCIceCandidateInit[] = [];
     const localSignals: BrowserPreviewClientMessage[] = [];
@@ -31,7 +62,9 @@ export function useManagedBrowserMedia(conversationId: string, clientId: string,
       if (closed) return;
       closed = true;
       window.clearInterval(renew);
+      window.clearInterval(statsTimer);
       window.clearTimeout(deadline);
+      window.clearTimeout(disconnectTimer);
       unsubscribe();
       channelRef.current = null;
       video.onplaying = null;
@@ -40,7 +73,83 @@ export function useManagedBrowserMedia(conversationId: string, clientId: string,
       send({ type: 'close', requestId });
       setPlaying(false);
       setPrivacy(false);
+      setTelemetry({ transport: 'snapshot', quality: 'normal' });
     };
+
+    const sampleStats = async () => {
+      if (closed || !peer || typeof peer.getStats !== 'function') return;
+      try {
+        const report = await peer.getStats();
+        if (closed) return;
+        let framesDecoded: number | undefined;
+        let freezeCount = 0;
+        let packetsReceived = 0;
+        let packetsLost = 0;
+        let selectedPairId: string | undefined;
+        const pairs = new Map<string, { currentRoundTripTime?: number }>();
+        report.forEach((stat: Record<string, unknown>) => {
+          if (stat.type === 'inbound-rtp' && stat.kind === 'video') {
+            framesDecoded = typeof stat.framesDecoded === 'number' ? stat.framesDecoded : framesDecoded;
+            freezeCount = typeof stat.freezeCount === 'number' ? stat.freezeCount : freezeCount;
+            packetsReceived = typeof stat.packetsReceived === 'number' ? stat.packetsReceived : packetsReceived;
+            packetsLost = typeof stat.packetsLost === 'number' ? stat.packetsLost : packetsLost;
+          } else if (stat.type === 'transport' && typeof stat.selectedCandidatePairId === 'string') {
+            selectedPairId = stat.selectedCandidatePairId;
+          } else if (stat.type === 'candidate-pair' && typeof stat.id === 'string') {
+            pairs.set(stat.id, {
+              currentRoundTripTime: typeof stat.currentRoundTripTime === 'number' ? stat.currentRoundTripTime : undefined,
+            });
+          }
+        });
+        const now = performance.now();
+        let fps: number | undefined;
+        if (framesDecoded !== undefined && prevFramesDecoded !== undefined && prevStatsAt !== undefined && now > prevStatsAt) {
+          fps = Math.max(0, Math.round(((framesDecoded - prevFramesDecoded) * 1000) / (now - prevStatsAt)));
+        }
+        const rttSec = selectedPairId ? pairs.get(selectedPairId)?.currentRoundTripTime : undefined;
+        const rttMs = rttSec !== undefined ? Math.round(rttSec * 1000) : undefined;
+        const deltaRecv = Math.max(0, packetsReceived - prevPacketsReceived);
+        const deltaLost = Math.max(0, packetsLost - prevPacketsLost);
+        const lossRatio = deltaRecv + deltaLost > 0 ? deltaLost / (deltaRecv + deltaLost) : 0;
+        const froze = prevFreezeCount !== undefined && freezeCount > prevFreezeCount;
+
+        prevFramesDecoded = framesDecoded;
+        prevFreezeCount = freezeCount;
+        prevStatsAt = now;
+        prevPacketsReceived = packetsReceived;
+        prevPacketsLost = packetsLost;
+
+        const isPoor = (rttMs !== undefined && rttMs > 350) || lossRatio > 0.04 || froze;
+        if (isPoor) {
+          poorSamples += 1;
+          healthySamples = 0;
+          if (poorSamples >= 2 && activeQuality !== 'low') {
+            activeQuality = 'low';
+            send({ type: 'quality', requestId, quality: 'low' });
+          }
+        } else {
+          poorSamples = 0;
+          healthySamples += 1;
+          if (healthySamples >= 5 && activeQuality !== 'normal' && (rttMs === undefined || rttMs < 220) && lossRatio < 0.01) {
+            activeQuality = 'normal';
+            send({ type: 'quality', requestId, quality: 'normal' });
+          }
+        }
+
+        if (peer.connectionState !== 'disconnected') {
+          setTelemetry({
+            transport: 'webrtc',
+            quality: activeQuality,
+            ...(fps !== undefined ? { fps } : {}),
+            ...(rttMs !== undefined ? { rttMs } : {}),
+            ...(ttffMs !== undefined ? { ttffMs } : {}),
+          });
+        }
+      } catch {
+        // Ignore transient getStats() failures.
+      }
+    };
+
     const unsubscribe = listenGatewayBrowserPreview(message => {
       if (message.requestId !== requestId) return;
       processing = processing.then(async () => {
@@ -64,14 +173,29 @@ export function useManagedBrowserMedia(conversationId: string, clientId: string,
           }
           video.onplaying = () => {
             window.clearTimeout(deadline);
+            if (ttffMs === undefined) ttffMs = Math.round(performance.now() - startedAt);
             setPlaying(true);
+            setTelemetry(prev => ({ ...prev, transport: 'webrtc', quality: activeQuality, ttffMs }));
+            if (!statsTimer) {
+              statsTimer = window.setInterval(() => { void sampleStats(); }, 2000);
+            }
           };
           peer.ontrack = event => {
             video.srcObject = event.streams[0] ?? new MediaStream([event.track]);
             void video.play().catch(end);
           };
           peer.onconnectionstatechange = () => {
-            if (peer?.connectionState === 'failed' || peer?.connectionState === 'disconnected') end();
+            if (peer?.connectionState === 'failed') {
+              end();
+            } else if (peer?.connectionState === 'disconnected') {
+              setTelemetry(prev => ({ ...prev, quality: 'reconnecting' }));
+              window.clearTimeout(disconnectTimer);
+              disconnectTimer = window.setTimeout(end, 2500);
+            } else if (peer?.connectionState === 'connected') {
+              window.clearTimeout(disconnectTimer);
+              disconnectTimer = undefined;
+              setTelemetry(prev => ({ ...prev, quality: activeQuality }));
+            }
           };
           peer.onicecandidate = ({ candidate }) => {
             if (!candidate) return;
@@ -89,9 +213,11 @@ export function useManagedBrowserMedia(conversationId: string, clientId: string,
           const signal = message.signal;
           if (signal.type === 'answer') {
             await peer.setRemoteDescription(signal);
-            for (const candidate of remoteCandidates.splice(0)) await peer.addIceCandidate(candidate);
+            for (const candidate of remoteCandidates.splice(0)) {
+              await peer.addIceCandidate(candidate).catch(() => {});
+            }
           } else if (signal.type === 'candidate') {
-            if (peer.remoteDescription) await peer.addIceCandidate(signal);
+            if (peer.remoteDescription) await peer.addIceCandidate(signal).catch(() => {});
             else remoteCandidates.push(signal);
           }
         }
@@ -111,5 +237,5 @@ export function useManagedBrowserMedia(conversationId: string, clientId: string,
       return true;
     } catch { return false; }
   }, []);
-  return { videoRef, playing, privacy, sendInput };
+  return { videoRef, playing, privacy, telemetry, sendInput };
 }

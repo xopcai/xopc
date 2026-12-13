@@ -46,7 +46,7 @@ struct BrowserLiveHost: View {
             BrowserLiveWebView(bridge: store.webBridge)
                 .id(store.webViewSessionID)
 
-            if store.streamPhase == .snapshot, let image = store.fallbackFrameImage {
+            if store.streamPhase != .playing, let image = store.fallbackFrameImage {
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFit()
