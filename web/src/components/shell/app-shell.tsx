@@ -128,6 +128,8 @@ function AppShellContent() {
   const [spacePreviewHost, setSpacePreviewHost] = useState<HTMLDivElement | null>(null);
   const isSettingsRoute = pathname.startsWith('/settings');
   const isWorkDiscoveryRoute = pathname === '/onboarding/workspace';
+  const isCompactPopout =
+    pathname.startsWith('/extensions/') && new URLSearchParams(search).get('chrome') === 'compact';
   const language = useLocaleStore((s) => s.language);
   const updateReminder = useUpdateReminder();
   const workspaceOverride = useWorkspacePanelStore((s) => s.conversationIdOverride);
@@ -305,14 +307,14 @@ function AppShellContent() {
           <ExternalRuntimeHotDetectBanner />
         </TopBannerStack>
         <div className="flex min-h-0 min-w-0 flex-1 flex-row overflow-hidden">
-          <SidebarColumn />
+          {!isCompactPopout ? <SidebarColumn /> : null}
 
           {/* Main + workspace: workspace is a right rail sibling (not a dialog), like app-sidebar */}
           <div className="app-main-surface relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-surface-panel text-fg">
             <div className={cn('flex min-h-0 min-w-0 flex-1 flex-row overflow-hidden', routeKey === 'space' && '@container/space relative')}>
               <div className={cn('flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden', usesWorkbenchCanvas && 'bg-surface-base', routeKey === 'assistant' && '@container/assistant-chat',
                 routeKey === 'space' && '@container/space-list [&:has(+[data-space-preview-host]>[data-space-workbook-surface])]:invisible [&:has(+[data-space-preview-host]>[data-space-preview-expanded])]:invisible @max-[58rem]/space:[&:has(+[data-space-preview-host]>*)]:invisible')} inert={assistantDetailsOverlay} data-app-chat-shell={routeKey === 'chat' || routeKey === 'assistant' ? '' : undefined}>
-                {!isSettingsRoute ? <PrimaryAppHeader /> : null}
+                {!isSettingsRoute && !isCompactPopout ? <PrimaryAppHeader /> : null}
                 <main id="app-main-content" className="flex min-h-0 flex-1 flex-col overflow-hidden">
                   {(
                     <div
@@ -334,7 +336,7 @@ function AppShellContent() {
                   )}
                 </main>
                 <GlobalReadAloudPlayer />
-                {!isSettingsRoute && !pathname.startsWith('/chat') ? <MobilePrimaryNav /> : null}
+                {!isSettingsRoute && !isCompactPopout && !pathname.startsWith('/chat') ? <MobilePrimaryNav /> : null}
               </div>
               {routeKey === 'space' ? <div ref={setSpacePreviewHost} data-space-preview-host className="contents" /> : null}
               <RightWorkspace scope={workspaceScope}

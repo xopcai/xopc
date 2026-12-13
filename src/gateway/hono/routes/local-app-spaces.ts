@@ -4,16 +4,31 @@ import type { Hono } from 'hono';
 import {
   MobileAppBlueprintConfirmRequestSchema,
   MobileAppCreateRequestSchema,
+  SpaceBlueprintImportRequestSchema,
+  SpaceCaptureRequestSchema,
+  SpaceDecisionPackReviewRequestSchema,
+  SpaceFeedPatchSchema,
   SpaceMobileRefineRequestSchema,
+  SpacePromoteRequestSchema,
   SpaceQuickSettingsPatchSchema,
+  SpaceRecipePatchSchema,
+  SpaceRecipeRunRequestSchema,
+  SpaceRecordReviewInputSchema,
   SpaceRecordsSyncRequestSchema,
   SpaceRecordUpsertInputSchema,
   SpaceRollbackRequestSchema,
+  SpaceShareCreateRequestSchema,
   SpacesLayoutPatchSchema,
 } from '@xopcai/gateway-contract';
 
 import { capabilityHttpError } from '../../../capabilities/adapters/http.js';
 import { CapabilityError } from '../../../capabilities/runtime/errors.js';
+import { readDeclaredFeedsFromWorkspace } from '../../../local-apps/feed-store.js';
+import { readScopedSpaceMemorySlices } from '../../../local-apps/memory-slice.js';
+import {
+  readDeclaredRecipesFromWorkspace,
+  SpaceDecisionPackConflictError,
+} from '../../../local-apps/recipe-store.js';
 import {
   readCollectionsFromWorkspace,
   SpaceRecordQuotaExceededError,
@@ -57,6 +72,45 @@ export function registerLocalAppSpacesRoutes(app: Hono, deps: AuthenticatedRoute
       deps.service.emit('spaces.layout.updated', layout);
       return c.json(layout);
     } catch (error) {
+      return capabilityHttpError(c, error);
+    }
+  });
+
+  app.get('/api/spaces/glances', (c) => {
+    try {
+      return c.json(deps.service.localApps.getGlances());
+    } catch (error) {
+      return capabilityHttpError(c, error);
+    }
+  });
+
+  app.post('/api/local-apps/promote', async (c) => {
+    try {
+      const raw = await c.req.json().catch(() => null);
+      const parsed = SpacePromoteRequestSchema.safeParse(raw);
+      if (!parsed.success) {
+        return c.json({ error: 'Invalid space promote payload', issues: parsed.error.issues }, 400);
+      }
+      const result = await deps.service.localApps.promotion.promote(parsed.data);
+      return c.json(result, 201);
+    } catch (error) {
+      return capabilityHttpError(c, error);
+    }
+  });
+
+  app.post('/api/local-apps/capture', async (c) => {
+    try {
+      const raw = await c.req.json().catch(() => null);
+      const parsed = SpaceCaptureRequestSchema.safeParse(raw);
+      if (!parsed.success) {
+        return c.json({ error: 'Invalid space capture payload', issues: parsed.error.issues }, 400);
+      }
+      const result = deps.service.localApps.promotion.capture(parsed.data);
+      return c.json(result, result.deduplicated ? 200 : 201);
+    } catch (error) {
+      if (error instanceof SpaceRecordQuotaExceededError) {
+        return c.json({ error: error.message, code: 'QUOTA_EXCEEDED' }, 413);
+      }
       return capabilityHttpError(c, error);
     }
   });
@@ -134,6 +188,14 @@ export function registerLocalAppSpacesRoutes(app: Hono, deps: AuthenticatedRoute
       const sinceRaw = c.req.query('sinceMs');
       const limitRaw = c.req.query('limit');
       const offsetRaw = c.req.query('offset');
+      const reviewStateRaw = c.req.query('reviewState');
+      const reviewState =
+        reviewStateRaw === 'accepted'
+        || reviewStateRaw === 'pending'
+        || reviewStateRaw === 'dismissed'
+        || reviewStateRaw === 'all'
+          ? reviewStateRaw
+          : undefined;
       const includeDeleted = c.req.query('includeDeleted') === '1' || c.req.query('includeDeleted') === 'true';
       const sinceMs = sinceRaw !== undefined ? Number(sinceRaw) : undefined;
       const limit = limitRaw !== undefined ? Number(limitRaw) : undefined;
@@ -141,6 +203,7 @@ export function registerLocalAppSpacesRoutes(app: Hono, deps: AuthenticatedRoute
       const response = deps.service.localApps.records.list(target.extensionId, c.req.param('collection'), {
         sinceMs: Number.isFinite(sinceMs) ? sinceMs : undefined,
         includeDeleted,
+        reviewState,
         limit: Number.isFinite(limit) ? limit : undefined,
         offset: Number.isFinite(offset) ? offset : undefined,
       });
@@ -357,6 +420,293 @@ export function registerLocalAppSpacesRoutes(app: Hono, deps: AuthenticatedRoute
       const principal = getGatewayPrincipal(c);
       const isAdmin = hasGatewayScope(principal.scopes, 'gateway.admin');
       return c.json({ app: sanitizeAppForPrincipal(updated, isAdmin) });
+    } catch (error) {
+      return capabilityHttpError(c, error);
+    }
+  });
+
+  app.post('/api/local-apps/:appId/records/:collection/:recordId/review', async (c) => {
+    try {
+      const target = resolveAppOr404(deps, c.req.param('appId'));
+      if (!target) return c.json({ error: 'Space not found' }, 404);
+      const raw = await c.req.json().catch(() => null);
+      const parsed = SpaceRecordReviewInputSchema.safeParse(raw);
+      if (!parsed.success) {
+        return c.json({ error: 'Invalid record review payload', issues: parsed.error.issues }, 400);
+      }
+      const outcome = deps.service.localApps.feedIngestion.reviewInboxRecord({
+        app: target,
+        collection: c.req.param('collection'),
+        recordId: c.req.param('recordId'),
+        input: parsed.data,
+      });
+      return c.json(outcome);
+    } catch (error) {
+      if (error instanceof SpaceRecordVersionConflictError) {
+        return c.json({ error: error.message, code: 'VERSION_CONFLICT', serverRecord: error.serverRecord }, 409);
+      }
+      return capabilityHttpError(c, error);
+    }
+  });
+
+  app.get('/api/local-apps/:appId/feeds', (c) => {
+    try {
+      const target = resolveAppOr404(deps, c.req.param('appId'));
+      if (!target) return c.json({ error: 'Space not found' }, 404);
+      return c.json(deps.service.localApps.feeds.listByApp(target.id, target.extensionId, target.workspaceRoot));
+    } catch (error) {
+      return capabilityHttpError(c, error);
+    }
+  });
+
+  app.patch('/api/local-apps/:appId/feeds/:feedId', async (c) => {
+    try {
+      const principal = getGatewayPrincipal(c);
+      if (!hasGatewayScope(principal.scopes, 'gateway.admin')) {
+        return c.json({ error: 'Admin scope required to configure Space feeds' }, 403);
+      }
+      const target = resolveAppOr404(deps, c.req.param('appId'));
+      if (!target) return c.json({ error: 'Space not found' }, 404);
+      const raw = await c.req.json().catch(() => null);
+      const parsed = SpaceFeedPatchSchema.safeParse(raw);
+      if (!parsed.success) {
+        return c.json({ error: 'Invalid feed patch payload', issues: parsed.error.issues }, 400);
+      }
+      const feedId = c.req.param('feedId');
+      const declared = readDeclaredFeedsFromWorkspace(target.workspaceRoot).find((item) => item.id === feedId);
+      const updated = deps.service.localApps.feeds.patch(
+        target.id,
+        target.extensionId,
+        feedId,
+        parsed.data,
+        declared,
+      );
+      deps.service.emit('local_app.feed.status', {
+        appId: target.id,
+        extensionId: target.extensionId,
+        feedId: updated.feedId,
+        status: updated.lastStatus,
+        enabled: updated.enabled,
+        autoAccept: updated.autoAccept,
+        lastSyncedAtMs: updated.lastSyncedAtMs,
+      });
+      return c.json({ feed: updated });
+    } catch (error) {
+      return capabilityHttpError(c, error);
+    }
+  });
+
+  app.post('/api/local-apps/:appId/feeds/:feedId/sync', async (c) => {
+    try {
+      const target = resolveAppOr404(deps, c.req.param('appId'));
+      if (!target) return c.json({ error: 'Space not found' }, 404);
+      const result = await deps.service.localApps.feedIngestion.syncFeedNow({
+        app: target,
+        feedId: c.req.param('feedId'),
+      });
+      return c.json(result);
+    } catch (error) {
+      return capabilityHttpError(c, error);
+    }
+  });
+
+  app.get('/api/local-apps/:appId/recipes', (c) => {
+    try {
+      const target = resolveAppOr404(deps, c.req.param('appId'));
+      if (!target) return c.json({ error: 'Space not found' }, 404);
+      return c.json(deps.service.localApps.recipes.listByApp(target.id, target.extensionId, target.workspaceRoot));
+    } catch (error) {
+      return capabilityHttpError(c, error);
+    }
+  });
+
+  app.patch('/api/local-apps/:appId/recipes/:recipeId', async (c) => {
+    try {
+      const principal = getGatewayPrincipal(c);
+      if (!hasGatewayScope(principal.scopes, 'gateway.admin')) {
+        return c.json({ error: 'Admin scope required to configure Space recipes' }, 403);
+      }
+      const target = resolveAppOr404(deps, c.req.param('appId'));
+      if (!target) return c.json({ error: 'Space not found' }, 404);
+      const raw = await c.req.json().catch(() => null);
+      const parsed = SpaceRecipePatchSchema.safeParse(raw);
+      if (!parsed.success) {
+        return c.json({ error: 'Invalid recipe patch payload', issues: parsed.error.issues }, 400);
+      }
+      const recipeId = c.req.param('recipeId');
+      const declared = readDeclaredRecipesFromWorkspace(target.workspaceRoot).find((item) => item.id === recipeId);
+      const updated = deps.service.localApps.recipes.patch(
+        target.id,
+        target.extensionId,
+        recipeId,
+        parsed.data,
+        declared,
+      );
+      return c.json({ recipe: updated });
+    } catch (error) {
+      return capabilityHttpError(c, error);
+    }
+  });
+
+  app.post('/api/local-apps/:appId/recipes/:recipeId/runs', async (c) => {
+    try {
+      const target = resolveAppOr404(deps, c.req.param('appId'));
+      if (!target) return c.json({ error: 'Space not found' }, 404);
+      const raw = await c.req.json().catch(() => ({}));
+      const parsed = SpaceRecipeRunRequestSchema.safeParse(raw ?? {});
+      if (!parsed.success) {
+        return c.json({ error: 'Invalid recipe run payload', issues: parsed.error.issues }, 400);
+      }
+      const run = await deps.service.localApps.recipeExecutor.runRecipe({
+        app: target,
+        recipeId: c.req.param('recipeId'),
+        request: parsed.data,
+      });
+      return c.json({ run }, run.status === 'succeeded' ? 200 : 202);
+    } catch (error) {
+      return capabilityHttpError(c, error);
+    }
+  });
+
+  app.get('/api/local-apps/:appId/recipe-runs', (c) => {
+    try {
+      const target = resolveAppOr404(deps, c.req.param('appId'));
+      if (!target) return c.json({ error: 'Space not found' }, 404);
+      const limitRaw = c.req.query('limit');
+      const limit = limitRaw !== undefined && Number.isFinite(Number(limitRaw)) ? Number(limitRaw) : 20;
+      return c.json({ runs: deps.service.localApps.recipes.listRuns(target.extensionId, limit) });
+    } catch (error) {
+      return capabilityHttpError(c, error);
+    }
+  });
+
+  app.get('/api/local-apps/:appId/decision-packs', (c) => {
+    try {
+      const target = resolveAppOr404(deps, c.req.param('appId'));
+      if (!target) return c.json({ error: 'Space not found' }, 404);
+      const statusRaw = c.req.query('status');
+      const status = statusRaw === 'pending' ? 'pending' : 'all';
+      return c.json(deps.service.localApps.recipes.listDecisionPacks(target.id, target.extensionId, status));
+    } catch (error) {
+      return capabilityHttpError(c, error);
+    }
+  });
+
+  app.post('/api/local-apps/:appId/decision-packs/:packId/review', async (c) => {
+    try {
+      const principal = getGatewayPrincipal(c);
+      if (!hasGatewayScope(principal.scopes, 'gateway.admin')) {
+        return c.json({ error: 'Admin scope required to review Space decision packs' }, 403);
+      }
+      const target = resolveAppOr404(deps, c.req.param('appId'));
+      if (!target) return c.json({ error: 'Space not found' }, 404);
+      const raw = await c.req.json().catch(() => null);
+      const parsed = SpaceDecisionPackReviewRequestSchema.safeParse(raw);
+      if (!parsed.success) {
+        return c.json({ error: 'Invalid decision pack review payload', issues: parsed.error.issues }, 400);
+      }
+      const outcome = await deps.service.localApps.recipeExecutor.reviewDecisionPack({
+        app: target,
+        packId: c.req.param('packId'),
+        input: parsed.data,
+        reviewerPrincipalId: principal.principalId,
+      });
+      return c.json(outcome);
+    } catch (error) {
+      if (error instanceof SpaceDecisionPackConflictError) {
+        return c.json({ error: error.message, code: 'DECISION_CONFLICT' }, 409);
+      }
+      return capabilityHttpError(c, error);
+    }
+  });
+
+  app.get('/api/local-apps/:appId/memory-slices', (c) => {
+    try {
+      const target = resolveAppOr404(deps, c.req.param('appId'));
+      if (!target) return c.json({ error: 'Space not found' }, 404);
+      const rawSlices = (c.req.query('slices') ?? '')
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      return c.json(readScopedSpaceMemorySlices({
+        appId: target.id,
+        extensionId: target.extensionId,
+        requestedSlices: rawSlices,
+      }));
+    } catch (error) {
+      return capabilityHttpError(c, error);
+    }
+  });
+
+  app.get('/api/local-apps/:appId/blueprint/export', (c) => {
+    try {
+      const target = resolveAppOr404(deps, c.req.param('appId'));
+      if (!target) return c.json({ error: 'Space not found' }, 404);
+      return c.json({ blueprint: deps.service.localApps.blueprints.exportBlueprint(target) });
+    } catch (error) {
+      return capabilityHttpError(c, error);
+    }
+  });
+
+  app.post('/api/local-apps/blueprint/import', async (c) => {
+    try {
+      const raw = await c.req.json().catch(() => null);
+      const parsed = SpaceBlueprintImportRequestSchema.safeParse(raw);
+      if (!parsed.success) {
+        return c.json({ error: 'Invalid blueprint import payload', issues: parsed.error.issues }, 400);
+      }
+      const imported = await deps.service.localApps.blueprints.importBlueprint(parsed.data);
+      return c.json(imported, 201);
+    } catch (error) {
+      return capabilityHttpError(c, error);
+    }
+  });
+
+  app.get('/api/local-apps/:appId/shares', (c) => {
+    try {
+      const principal = getGatewayPrincipal(c);
+      if (!hasGatewayScope(principal.scopes, 'gateway.admin')) {
+        return c.json({ error: 'Admin scope required to list Space shares' }, 403);
+      }
+      const target = resolveAppOr404(deps, c.req.param('appId'));
+      if (!target) return c.json({ error: 'Space not found' }, 404);
+      return c.json(deps.service.localApps.shares.listShares(target.id));
+    } catch (error) {
+      return capabilityHttpError(c, error);
+    }
+  });
+
+  app.post('/api/local-apps/:appId/shares', async (c) => {
+    try {
+      const principal = getGatewayPrincipal(c);
+      if (!hasGatewayScope(principal.scopes, 'gateway.admin')) {
+        return c.json({ error: 'Admin scope required to create Space shares' }, 403);
+      }
+      const target = resolveAppOr404(deps, c.req.param('appId'));
+      if (!target) return c.json({ error: 'Space not found' }, 404);
+      const raw = await c.req.json().catch(() => null);
+      const parsed = SpaceShareCreateRequestSchema.safeParse(raw);
+      if (!parsed.success) {
+        return c.json({ error: 'Invalid space share payload', issues: parsed.error.issues }, 400);
+      }
+      const created = deps.service.localApps.shares.createShare(target, parsed.data);
+      return c.json(created, 201);
+    } catch (error) {
+      return capabilityHttpError(c, error);
+    }
+  });
+
+  app.delete('/api/local-apps/:appId/shares/:shareId', (c) => {
+    try {
+      const principal = getGatewayPrincipal(c);
+      if (!hasGatewayScope(principal.scopes, 'gateway.admin')) {
+        return c.json({ error: 'Admin scope required to revoke Space shares' }, 403);
+      }
+      const target = resolveAppOr404(deps, c.req.param('appId'));
+      if (!target) return c.json({ error: 'Space not found' }, 404);
+      const outcome = deps.service.localApps.shares.revokeShare(target.id, c.req.param('shareId'));
+      if (!outcome.revoked) return c.json({ error: 'Share not found or already revoked' }, 404);
+      return c.json(outcome);
     } catch (error) {
       return capabilityHttpError(c, error);
     }

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { ObservationStateSchema } from './observation.js';
 import { OneShotWorkbenchAlertSchema } from './proactivity.js';
+import { SpaceGlanceCardSchema } from './space-layout.js';
 
 export const HomeDecisionSchema = z.object({
   id: z.string(),
@@ -328,6 +329,7 @@ export const HomeResponseSchema = z.object({
   backgroundCount: z.number().int().nonnegative(),
   decisions: z.array(HomeDecisionSchema),
   unreadFollowUps: z.array(OneShotWorkbenchAlertSchema).optional(),
+  spaceGlances: z.array(SpaceGlanceCardSchema).max(6).optional(),
   advisor: HomeAdvisorSchema,
   attentionPolicy: z.object({
     visibleDecisionCount: z.number().int().nonnegative(),

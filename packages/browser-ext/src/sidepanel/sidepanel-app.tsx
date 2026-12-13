@@ -16,6 +16,7 @@ import {
   type BrowserGatewayProfile,
 } from './auth';
 import { ChatPanel } from './chat-panel';
+import { SpaceQuickActionsBar } from './space-actions';
 import {
   CheckIcon,
   ExternalLinkIcon,
@@ -453,11 +454,18 @@ export function SidePanelApp({ initialLocale, initialTheme }: SidePanelAppProps)
           ) : null}
         </section>
       ) : (
-        <ChatPanel
-          key={JSON.stringify([profile!.gatewayId, profile!.gatewayUrl, profile!.deviceId])}
-          gatewayId={profile!.gatewayId}
-          deviceId={profile!.deviceId}
-        />
+        <>
+          <SpaceQuickActionsBar
+            locale={locale}
+            profile={profile!}
+            onOpenUrl={openExternalUrl}
+          />
+          <ChatPanel
+            key={JSON.stringify([profile!.gatewayId, profile!.gatewayUrl, profile!.deviceId])}
+            gatewayId={profile!.gatewayId}
+            deviceId={profile!.deviceId}
+          />
+        </>
       )}
     </main>
   );

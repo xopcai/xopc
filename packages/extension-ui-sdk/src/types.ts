@@ -2,7 +2,18 @@ import type {
   CapabilityCall,
   CapabilityDescriptor,
   ProductReferenceLocator,
+  SpaceDecisionPackListResponse,
+  SpaceFeedListResponse,
+  SpaceFeedSyncResponse,
+  SpaceMemorySliceKey,
+  SpaceMemorySliceResponse,
+  SpaceRecipeListResponse,
+  SpaceRecipeRunRequest,
+  SpaceRecipeRunSnapshot,
   SpaceRecord,
+  SpaceRecordReviewInput,
+  SpaceRecordReviewResponse,
+  SpaceRecordReviewState,
   SpaceRecordsListResponse,
   SpaceRecordUpsertInput,
 } from '@xopcai/gateway-contract';
@@ -122,7 +133,13 @@ export interface ExtensionClient {
   records: {
     list(
       collection: string,
-      options?: { sinceMs?: number; includeDeleted?: boolean; limit?: number; offset?: number },
+      options?: {
+        sinceMs?: number;
+        includeDeleted?: boolean;
+        reviewState?: SpaceRecordReviewState | 'all';
+        limit?: number;
+        offset?: number;
+      },
     ): Promise<SpaceRecordsListResponse & { offline?: boolean }>;
     upsert(
       collection: string,
@@ -133,7 +150,31 @@ export interface ExtensionClient {
       recordId: string,
       options?: { expectedVersion?: number; clientMutationId?: string },
     ): Promise<{ record: SpaceRecord | null; deduplicated: boolean; queuedOffline?: boolean }>;
+    review(
+      collection: string,
+      recordId: string,
+      input: SpaceRecordReviewInput,
+    ): Promise<SpaceRecordReviewResponse>;
     onChange(collection: string, handler: (records: SpaceRecord[]) => void): () => void;
+  };
+  feeds: {
+    list(): Promise<SpaceFeedListResponse>;
+    syncNow(feedId: string): Promise<SpaceFeedSyncResponse>;
+    onStatus(handler: (status: Record<string, unknown>) => void): () => void;
+  };
+  recipes: {
+    list(): Promise<SpaceRecipeListResponse>;
+    run(recipeId: string, request?: Partial<SpaceRecipeRunRequest>): Promise<{ run: SpaceRecipeRunSnapshot }>;
+    listRuns(limit?: number): Promise<{ runs: SpaceRecipeRunSnapshot[] }>;
+    onRunUpdate(handler: (payload: Record<string, unknown>) => void): () => void;
+  };
+  decisions: {
+    list(status?: 'pending' | 'all'): Promise<SpaceDecisionPackListResponse>;
+    openReview(packId: string): Promise<void>;
+    onUpdate(handler: (payload: Record<string, unknown>) => void): () => void;
+  };
+  context: {
+    getMemorySlice(slices: SpaceMemorySliceKey[]): Promise<SpaceMemorySliceResponse>;
   };
   connectivity: {
     getState(): Promise<{ state: 'online' | 'offline'; pendingMutations?: number }>;

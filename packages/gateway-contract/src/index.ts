@@ -85,4 +85,5 @@ export * from './image-generation.js';
 export * from "./space.js";
 export * from './space-records.js';
 export * from './space-layout.js';
+export * from './space-living.js';
 export * from './gateway-routes-schemas.js';

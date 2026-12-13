@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
+  promoteToSpace: vi.fn(),
 }));
 
 vi.mock('react-router-dom', async (importOriginal) => {
@@ -14,6 +15,10 @@ vi.mock('react-router-dom', async (importOriginal) => {
     useNavigate: () => mocks.navigate,
   };
 });
+
+vi.mock('@/features/local-apps/api', () => ({
+  promoteToSpace: (...args: unknown[]) => mocks.promoteToSpace(...args),
+}));
 
 import { useActivityStore } from '@/stores/activity-store';
 import { useLocaleStore } from '@/stores/locale-store';
@@ -30,6 +35,7 @@ let root: ReturnType<typeof createRoot>;
 
 beforeEach(() => {
   mocks.navigate.mockReset();
+  mocks.promoteToSpace.mockReset();
   useActivityStore.setState({ items: [] });
   useLocaleStore.setState({ language: 'en' });
   useRightWorkspaceStore.getState().reset();
@@ -187,5 +193,47 @@ describe('UiSurfaceHostEffectsLayer', () => {
 
     expect(mocks.navigate).toHaveBeenCalledWith('/capabilities');
     expect(document.querySelector('[data-ui-surface-permission-dialog]')).toBeNull();
+  });
+
+  it('promotes a UI surface to a Living Space on promote_to_space and navigates to its route', async () => {
+    mocks.promoteToSpace.mockResolvedValue({
+      appId: 'app-promo-1',
+      extensionId: 'local-app-promo-1',
+      name: 'Trip Compare',
+      mode: 'generated_scaffold',
+      seededRecordCount: 4,
+      configuredFeedCount: 0,
+      openRoute: '/extensions/local-app-promo-1',
+    });
+
+    act(() => {
+      root.render(<UiSurfaceHostEffectsLayer />);
+    });
+
+    await act(async () => {
+      dispatchHostEffect(
+        {
+          kind: 'promote_to_space',
+          surfaceId: 'surf_trip_1',
+          suggestedTitle: 'Trip Compare',
+        },
+        { conversationId: 'conv-trip-1' },
+      );
+      await Promise.resolve();
+    });
+
+    expect(mocks.promoteToSpace).toHaveBeenCalledWith({
+      sourceKind: 'ui_surface',
+      title: 'Trip Compare',
+      payload: {
+        kind: 'ui_surface',
+        conversationId: 'conv-trip-1',
+        surfaceId: 'surf_trip_1',
+        title: 'Trip Compare',
+      },
+      autoPinDesktop: true,
+      preferStoreMatch: true,
+    });
+    expect(mocks.navigate).toHaveBeenCalledWith('/extensions/local-app-promo-1');
   });
 });

@@ -27,6 +27,7 @@ import useSWR from 'swr';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { TodayAgendaCard } from '@/features/calendar/today-agenda-card';
+import { HomeSpaceGlances } from '@/features/local-apps/home-space-glances';
 import { HomeStarterCapsules } from '@/features/disclosure/home-starter-capsules';
 import { MAX_CHAT_ATTACHMENTS } from '@/features/chat/attachments/attachment-utils';
 import { collectClipboardFiles } from '@/features/chat/composer/composer-clipboard';
@@ -1273,6 +1274,8 @@ export function HomePage() {
           {proactiveCompactStrip}
 
           <TodayAgendaCard />
+
+          <HomeSpaceGlances language={language} />
 
           {visibleCards.length > 0 ? (
             <HomeWorkbenchLayout cards={visibleCards} editing={editingLayout} language={language} />
