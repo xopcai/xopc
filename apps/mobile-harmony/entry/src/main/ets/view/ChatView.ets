@@ -2030,7 +2030,6 @@ export struct XopcChatView {
       }.id('chat-next-turn-suggestion').constraintSize({ minHeight: 44, maxWidth: 640 }).width('92%')
         .padding({ left: 14, right: 14, top: 10, bottom: 10 })
         .backgroundColor(this.colors.assistantBubble).borderRadius(this.colors.corner(16))
-        .border({ width: 1, color: this.colors.border })
         .enabled(!this.options.loading && !this.options.saving && !!this.options.modelId
           && this.chat.connection === 'connected' && !this.chat.sending)
         .accessibilityText($r('app.string.chat_send_suggestion', this.nextTurnPrompt))
