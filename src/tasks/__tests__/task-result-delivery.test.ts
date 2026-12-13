@@ -1139,6 +1139,11 @@ describe('background task result delivery', () => {
       ALTER TABLE local_apps DROP COLUMN source_kind;
       DROP TABLE space_layout_settings;
       DROP TABLE local_app_presentation;
+      DROP TABLE local_app_decision_packs;
+      DROP TABLE local_app_recipe_runs;
+      DROP TABLE local_app_recipes;
+      DROP TABLE local_app_feeds;
+      DROP TABLE local_app_shares;
       DROP TABLE local_app_record_mutations;
       DROP TABLE local_app_records;
       DROP TABLE IF EXISTS memory_entries_fts;
