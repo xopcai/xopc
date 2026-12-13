@@ -24,6 +24,7 @@ import ai.xopc.mobile.gateway.ProgressTaskEdit
 
 import android.Manifest
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -66,6 +67,7 @@ import ai.xopc.mobile.gateway.ManagedFile
 import ai.xopc.mobile.gateway.ManagedFileSpace
 import ai.xopc.mobile.gateway.UserAssertion
 import ai.xopc.mobile.gateway.PairingProtocol
+import ai.xopc.mobile.gateway.PairingQrScanner
 import ai.xopc.mobile.gateway.isBrowserTakeoverTarget
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -153,6 +155,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.rememberCoroutineScope
@@ -696,11 +699,70 @@ internal fun MainScreen(
   val copyLabel = stringResource(R.string.assistant_copy)
   val activity = context as? Activity
   val latestPair by rememberUpdatedState(onPair)
+  val pairingScope = rememberCoroutineScope()
   var pairingScannerOpen by remember { mutableStateOf(false) }
+  var pairingImageDecoding by remember { mutableStateOf(false) }
   var pairingPermissionRequesting by remember { mutableStateOf(false) }
   var pairingPermissionRationale by remember { mutableStateOf(false) }
   var pairingPermissionPermanentlyDenied by remember { mutableStateOf(false) }
   var pairingScanError by remember { mutableStateOf(false) }
+  val handlePairingInvitation: (String) -> Unit = { invitation ->
+    val normalizedInvitation = invitation.trim()
+    try {
+      PairingProtocol.readInvitation(normalizedInvitation)
+      pairingScanError = false
+      latestPair(normalizedInvitation)
+    } catch (_: IllegalArgumentException) {
+      pairingScanError = true
+    }
+  }
+  val decodePairingImageUri: suspend (Context, Uri) -> String? = { ctx, uri ->
+    withContext(Dispatchers.IO) {
+      PairingQrScanner.decode(ctx, uri) { candidate ->
+        runCatching { PairingProtocol.readInvitation(candidate.trim()) }.isSuccess
+      }
+    }
+  }
+  val handlePickedPairingImage: (Uri?) -> Unit = { uri ->
+    if (uri != null && !pairingImageDecoding && !connection.pairing && !connection.restoring) {
+      pairingScanError = false
+      pairingImageDecoding = true
+      pairingScope.launch {
+        val decoded = try {
+          decodePairingImageUri(context, uri)
+        } catch (cancelled: CancellationException) {
+          throw cancelled
+        } catch (_: Throwable) {
+          null
+        } finally {
+          pairingImageDecoding = false
+        }
+        if (decoded.isNullOrBlank()) {
+          pairingScanError = true
+        } else {
+          handlePairingInvitation(decoded)
+        }
+      }
+    }
+  }
+  val pairingImageDocumentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    handlePickedPairingImage(uri)
+  }
+  val pairingImageContentPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+    handlePickedPairingImage(uri)
+  }
+  val scanPairingImage: () -> Unit = {
+    if (!pairingScannerOpen && !pairingPermissionRequesting && !pairingImageDecoding &&
+      !connection.pairing && !connection.restoring) {
+      pairingScanError = false
+      try {
+        pairingImageDocumentPicker.launch(arrayOf("image/*"))
+      } catch (_: ActivityNotFoundException) {
+        runCatching { pairingImageContentPicker.launch("image/*") }
+          .onFailure { pairingScanError = true }
+      }
+    }
+  }
   val latestAddAttachments by rememberUpdatedState(onAddDraftAttachments)
   val latestAddCapturedAttachment by rememberUpdatedState(onAddCapturedDraftAttachment)
   var pickerGatewayId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -734,7 +796,8 @@ internal fun MainScreen(
     else pairingPermissionPermanentlyDenied = true
   }
   val scanPairingCode: () -> Unit = {
-    if (!pairingScannerOpen && !pairingPermissionRequesting && !connection.pairing && !connection.restoring) {
+    if (!pairingScannerOpen && !pairingPermissionRequesting && !pairingImageDecoding &&
+      !connection.pairing && !connection.restoring) {
       pairingScanError = false
       pairingPermissionPermanentlyDenied = false
       when {
@@ -851,10 +914,14 @@ internal fun MainScreen(
   androidx.compose.runtime.CompositionLocalProvider(
     LocalSideChatController provides gatewayVm?.sideChats,
     LocalChatStartersController provides gatewayVm?.chatStarters,
+    LocalPairingImageScanAction provides PairingImageScanAction(
+      onScanImage = scanPairingImage,
+      imageScanning = pairingImageDecoding,
+    ),
   ) {
   MainContent(navState = navState, mobilePush = mobilePush, connection = connection,
     onPair = onPair, onCancelPairing = onCancelPairing, onScanPairing = scanPairingCode,
-    pairingScanning = pairingScannerOpen || pairingPermissionRequesting,
+    pairingScanning = pairingScannerOpen || pairingPermissionRequesting || pairingImageDecoding,
     pairingScanError = pairingScanError, onConversationSearchChange = onConversationSearchChange,
     onConversationScope = onConversationScope,
     onRefreshConversations = onRefreshConversations,
@@ -1041,19 +1108,18 @@ internal fun MainScreen(
   }
   }
   }
-  if (pairingScannerOpen) PairingQrScannerDialog(onDetected = { invitation ->
-    pairingScannerOpen = false
-    val normalizedInvitation = invitation.trim()
-    try {
-      PairingProtocol.readInvitation(normalizedInvitation)
-      latestPair(normalizedInvitation)
-    } catch (_: IllegalArgumentException) {
+  if (pairingScannerOpen) PairingQrScannerDialog(
+    onDetected = { invitation ->
+      pairingScannerOpen = false
+      handlePairingInvitation(invitation)
+    },
+    onClose = { pairingScannerOpen = false },
+    onError = {
+      pairingScannerOpen = false
       pairingScanError = true
-    }
-  }, onClose = { pairingScannerOpen = false }, onError = {
-    pairingScannerOpen = false
-    pairingScanError = true
-  })
+    },
+    decodeImageUri = decodePairingImageUri,
+  )
   if (pairingPermissionRationale) XopcConfirmDialog(
     onDismiss = { pairingPermissionRationale = false },
     onConfirm = {
@@ -7816,6 +7882,13 @@ internal fun ContextRow(title: String, subtitle: String, tag: String, enabled: B
   }
 }
 
+internal data class PairingImageScanAction(
+  val onScanImage: () -> Unit = {},
+  val imageScanning: Boolean = false,
+)
+
+internal val LocalPairingImageScanAction = compositionLocalOf { PairingImageScanAction() }
+
 @Composable
 private fun PairingScreen(
   title: String,
@@ -7829,6 +7902,9 @@ private fun PairingScreen(
   onBack: (() -> Unit)? = null,
   onSettings: (() -> Unit)? = null,
 ) {
+  val imageScanAction = LocalPairingImageScanAction.current
+  val onScanPairingImage = imageScanAction.onScanImage
+  val imageScanning = imageScanAction.imageScanning
   // The invitation carries a secret. Keep the draft in memory, not saved instance state.
   var invitation by remember { mutableStateOf("") }
   var manualEntry by rememberSaveable { mutableStateOf(false) }
@@ -7944,8 +8020,15 @@ private fun PairingScreen(
         else -> {
           Button(onClick = { dismissedError = connection.error; onScanPairing() }, enabled = !scanning,
             modifier = Modifier.fillMaxWidth().height(52.dp).testTag("pairing-scan")) {
-            Text(if (scanning) stringResource(R.string.pairing_scanning)
+            Text(if (scanning && !imageScanning) stringResource(R.string.pairing_scanning)
               else stringResource(R.string.pairing_scan))
+          }
+          OutlinedButton(onClick = { dismissedError = connection.error; onScanPairingImage() }, enabled = !scanning,
+            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("pairing-scan-image")) {
+            Icon(painterResource(R.drawable.action_photo), contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(if (imageScanning) stringResource(R.string.pairing_scanning_image)
+              else stringResource(R.string.pairing_scan_image))
           }
           TextButton(onClick = { manualEntry = true; dismissedError = connection.error }, enabled = !scanning,
             modifier = Modifier.fillMaxWidth().height(48.dp).testTag("pairing-manual")) {

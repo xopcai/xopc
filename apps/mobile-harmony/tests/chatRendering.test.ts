@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 vi.hoisted(() => Object.assign(globalThis, { ObservedV2: (value: unknown) => value, Trace: () => undefined }));
-import { XopcChatStreamBuffer } from '../entry/src/main/ets/common/chatStreamBuffer.ets';
+import { XopcChatStreamBuffer, XopcAdaptiveStreamPacer } from '../entry/src/main/ets/common/chatStreamBuffer.ets';
 import { XopcMarkdownProjection, XopcMarkdownInlineProjection } from '../entry/src/main/ets/common/markdownProjection.ets';
 import { XopcMarkdownStreamParser, markdownCodePreview } from '../entry/src/main/ets/common/markdownStreamParser.ets';
 import { markdownBlocks } from '../entry/src/main/ets/common/markdown.ets';
@@ -98,5 +98,36 @@ describe('mobile chat rendering', () => {
     expect(projection.spans[0]).toBe(span); expect(span.text).toBe('hello world');
     projection.update('[docs](https://example.com)');
     expect(projection.spans[0]).toBe(span); expect(span.href).toBe('https://example.com');
+  });
+  it('smooths a single-character start followed by a burst without splitting graphemes', () => {
+    const text = '好' + '这是一段模拟突发返回的长回复内容。'.repeat(8);
+    const pacer = new XopcAdaptiveStreamPacer(1);
+    pacer.observe(text.length, 250);
+
+    let displayed = 1;
+    let now = 274;
+    const steps: number[] = [];
+    while (displayed < text.length && steps.length < 40) {
+      const next = pacer.nextLength(displayed, text, now, false);
+      expect(next).toBeGreaterThan(displayed);
+      steps.push(next - displayed);
+      displayed = next;
+      now += 24;
+    }
+
+    expect(displayed).toBe(text.length);
+    expect(steps.length).toBeGreaterThanOrEqual(8);
+    expect(steps[0]).toBeLessThanOrEqual(4);
+
+    const emojiText = '你😀好👨‍👩‍👧‍👦结束';
+    const boundary = XopcAdaptiveStreamPacer.graphemeBoundary(emojiText, 2, 0);
+    expect(emojiText.charCodeAt(boundary) < 0xDC00 || emojiText.charCodeAt(boundary) > 0xDFFF).toBe(true);
+    expect(XopcAdaptiveStreamPacer.initialDisplayLength('好', true, false)).toBe(1);
+    expect(XopcAdaptiveStreamPacer.initialDisplayLength('好的，我来帮你整理一下', true, false)).toBe(4);
+    expect(XopcAdaptiveStreamPacer.initialDisplayLength('字'.repeat(300), true, false)).toBe(300);
+    expect(XopcAdaptiveStreamPacer.initialDisplayLength('历史消息已经完整完成', false, false)).toBe(10);
+    expect(XopcAdaptiveStreamPacer.commitIntervalMs('普通文本')).toBe(24);
+    expect(XopcAdaptiveStreamPacer.commitIntervalMs('```ts\nconst x = 1')).toBe(40);
+    expect(XopcAdaptiveStreamPacer.commitIntervalMs('| a | b |\n| --- | --- |\n| 1 | 2 |')).toBe(56);
   });
 });

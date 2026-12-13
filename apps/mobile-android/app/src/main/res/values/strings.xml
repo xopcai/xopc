@@ -113,9 +113,15 @@
     <string name="pairing_error_link">This is not a valid xopc pairing link. Copy a new invitation from your computer.</string>
     <string name="pairing_scan">Scan to connect</string>
     <string name="pairing_scanning">Opening scanner…</string>
+    <string name="pairing_scan_image">Scan from local image</string>
+    <string name="pairing_scanning_image">Reading QR image…</string>
     <string name="pairing_scan_error">Could not read a valid xopc pairing QR code. Try again or use the pairing link.</string>
     <string name="pairing_scanner_title">Scan Gateway QR code</string>
     <string name="pairing_scanner_hint">Point the camera at the QR code. It will be recognized automatically.</string>
+    <string name="pairing_scanner_pick_image">Local image</string>
+    <string name="pairing_scanner_image_decoding">Reading QR code from image…</string>
+    <string name="pairing_scanner_image_error">No QR code found in the selected image. Try another image or use the camera.</string>
+    <string name="pairing_scanner_camera_unavailable">Camera is unavailable. Choose a local QR code image below.</string>
     <string name="pairing_camera_permission_title">Allow camera access?</string>
     <string name="pairing_camera_permission_message">The camera is used only while scanning a Gateway QR code. No photo is saved.</string>
     <string name="pairing_camera_permission_continue">Continue</string>

@@ -31,6 +31,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -645,10 +646,14 @@ internal fun ChatStarterDeckOverlay(
   ) {
     AnimatedContent(
       targetState = state.mode,
+      modifier = Modifier
+        .fillMaxSize()
+        .background(MaterialTheme.colorScheme.background),
       transitionSpec = {
         val enterMs = xopcMotionDuration(XopcMotionTokens.StandardMs, motionAllowed)
         val exitMs = xopcMotionDuration(XopcMotionTokens.ExitMs, motionAllowed)
-        fadeIn(tween(enterMs, easing = XopcMotionTokens.StandardEasing)) togetherWith
+        (fadeIn(tween(enterMs, easing = XopcMotionTokens.StandardEasing)) +
+          scaleIn(initialScale = 0.98f, animationSpec = tween(enterMs, easing = XopcMotionTokens.StandardEasing))) togetherWith
           fadeOut(tween(exitMs, easing = XopcMotionTokens.StandardEasing))
       },
       label = "starter-deck-mode-transition",
@@ -724,7 +729,8 @@ private fun ExpandedStarterDeckView(
         top = topControlClearance,
         bottom = bottomClearance + 24.dp,
       ),
-      verticalArrangement = Arrangement.spacedBy(XopcDesignTokens.GroupGap),
+      horizontalAlignment = Alignment.CenterHorizontally,
+      verticalArrangement = Arrangement.spacedBy(XopcDesignTokens.GroupGap, Alignment.CenterVertically),
     ) {
       items(state.cards, key = { it.id }) { card ->
         StarterDeckCard(
@@ -736,6 +742,7 @@ private fun ExpandedStarterDeckView(
           onFeedback = { action -> onFeedback(card, action) },
           onBackgroundAction = { bg -> onBackgroundAction(card, bg) },
           onInspectCitation = onInspectCitation,
+          modifier = Modifier.widthIn(max = 520.dp),
         )
       }
       item(key = "starter-hard-stop-footer") {
@@ -808,14 +815,13 @@ private fun FocusedStarterCardView(
   onReturnToDeck: () -> Unit,
   onInspectCitation: (ChatStarterCitation) -> Unit,
 ) {
-  val statusColors = LocalStatusColors.current
   val scheme = MaterialTheme.colorScheme
   val topControlClearance = topInset + 64.dp
 
-  Box(
+  BoxWithConstraints(
     modifier = Modifier
       .fillMaxSize()
-      .background(statusColors.scrim)
+      .background(scheme.background)
       .clickable(
         interactionSource = remember { MutableInteractionSource() },
         indication = null,
@@ -823,6 +829,7 @@ private fun FocusedStarterCardView(
       )
       .testTag("starter-focused-overlay"),
   ) {
+    val minContentHeight = (maxHeight - topControlClearance - bottomClearance - 20.dp).coerceAtLeast(0.dp)
     Column(
       modifier = Modifier
         .fillMaxSize()
@@ -832,7 +839,10 @@ private fun FocusedStarterCardView(
           end = XopcDesignTokens.PagePaddingX,
           top = topControlClearance,
           bottom = bottomClearance + 20.dp,
-        ),
+        )
+        .heightIn(min = minContentHeight),
+      horizontalAlignment = Alignment.CenterHorizontally,
+      verticalArrangement = Arrangement.Center,
     ) {
       StarterDeckCard(
         card = card,
@@ -844,6 +854,7 @@ private fun FocusedStarterCardView(
         onBackgroundAction = {},
         onInspectCitation = onInspectCitation,
         modifier = Modifier
+          .widthIn(max = 520.dp)
           .clickable(
             interactionSource = remember { MutableInteractionSource() },
             indication = null,

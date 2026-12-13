@@ -52,6 +52,8 @@ struct MessageBubble: View {
     @State private var isSavingNote = false
     @State private var isSaveFeedbackPresented = false
     @State private var saveFeedback = ""
+    @State private var displayedAssistantText: String?
+    @State private var peakStreamingBubbleWidth: CGFloat = 0
 
     var body: some View {
         if !message.text.isEmpty || !message.references.isEmpty || !message.attachments.isEmpty
@@ -143,6 +145,26 @@ struct MessageBubble: View {
                 onReading()
             }
         }
+        .onChange(of: message.id) {
+            displayedAssistantText = nil
+            peakStreamingBubbleWidth = 0
+        }
+        .onChange(of: displayedAssistantText) { _, nextText in
+            guard message.role == "assistant" else { return }
+            let activelyStreaming = message.isPending || (nextText != nil && nextText != message.text)
+            if activelyStreaming, let width = measuredAssistantBubbleWidth(for: nextText ?? message.text) {
+                if width > peakStreamingBubbleWidth {
+                    peakStreamingBubbleWidth = width
+                }
+            } else if !activelyStreaming {
+                peakStreamingBubbleWidth = 0
+            }
+        }
+        .onChange(of: message.isPending) { _, pending in
+            if !pending, displayedAssistantText == nil || displayedAssistantText == message.text {
+                peakStreamingBubbleWidth = 0
+            }
+        }
         .sheet(isPresented: $isDetailPresented) {
             MessageDetailView(
                 message: message,
@@ -186,16 +208,26 @@ struct MessageBubble: View {
             return maximumWidth
         }
         if message.role == "assistant" {
-            if message.text.range(of: #"[\r\n#`*_~\[\]<>|$\\]|^(?:[-+]\s|\d+[.)]\s)"#, options: .regularExpression) != nil {
-                return maximumWidth
-            }
-            let width = (message.text as NSString).size(withAttributes: [.font: UIFont.systemFont(ofSize: assistantTextSize)]).width
-            return min(maximumWidth, max(44, ceil(width) + 2 * ChatAppearance.bubbleHorizontalPadding + 2))
+            let activeText = (message.isPending || displayedAssistantText != nil)
+                ? (displayedAssistantText ?? message.text)
+                : message.text
+            let computed = measuredAssistantBubbleWidth(for: activeText) ?? maximumWidth
+            let activelyStreaming = message.isPending || (displayedAssistantText != nil && displayedAssistantText != message.text)
+            return activelyStreaming ? min(maximumWidth, max(computed, peakStreamingBubbleWidth)) : computed
         }
         let longest = message.text.split(separator: "\n").map { line in
             line.reduce(0.0) { $0 + ($1.isASCII ? 8.8 : 16) }
         }.max() ?? 0
         return min(maximumWidth, max(44, ceil(longest) + 2 * ChatAppearance.bubbleHorizontalPadding + 2))
+    }
+
+    private func measuredAssistantBubbleWidth(for text: String) -> CGFloat? {
+        guard let availableWidth = maximumWidth else { return nil }
+        if text.range(of: #"[\r\n#`*_~\[\]<>|$\\]|^(?:[-+]\s|\d+[.)]\s)"#, options: .regularExpression) != nil {
+            return availableWidth
+        }
+        let width = (text as NSString).size(withAttributes: [.font: UIFont.systemFont(ofSize: assistantTextSize)]).width
+        return min(availableWidth, max(44, ceil(width) + 2 * ChatAppearance.bubbleHorizontalPadding + 2))
     }
 
     private var hasMessageActions: Bool {
@@ -355,18 +387,17 @@ struct MessageBubble: View {
                         .frame(minHeight: 44)
                 }
             } else if message.role == "assistant" {
-                if message.isPending, message.conversationSurface {
-                    MarkdownBodyView(
-                        parts: [],
-                        configuration: configuration,
-                        conversationID: conversationID,
-                        markdown: message.text,
-                        streaming: true
-                    )
-                } else {
-                    ConfirmedAnswerView(message: message, configuration: configuration, conversationID: conversationID,
-                                        animate: animateStreaming)
-                }
+                ConfirmedAnswerView(
+                    message: message,
+                    configuration: configuration,
+                    conversationID: conversationID,
+                    animate: animateStreaming,
+                    onDisplayedTextChange: { text in
+                        if displayedAssistantText != text {
+                            displayedAssistantText = text
+                        }
+                    }
+                )
             } else if message.role == "user" {
                 MarkdownBodyView(
                     parts: message.markdownParts,
