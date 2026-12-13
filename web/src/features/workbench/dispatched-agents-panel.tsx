@@ -30,12 +30,12 @@ function statusDot(status?: string): string {
       return 'animate-pulse bg-accent';
     case 'success':
     case 'completed':
-      return 'bg-emerald-500';
+      return 'bg-success-solid';
     case 'failed':
     case 'error':
-      return 'bg-rose-500';
+      return 'bg-danger-solid';
     default:
-      return 'bg-amber-500';
+      return 'bg-warning-solid';
   }
 }
 
@@ -200,7 +200,7 @@ export function DispatchedAgentsPanel({
                           variant="ghost"
                           disabled={stoppingId === child.id}
                           onClick={() => void handleStopChild(child)}
-                          className="h-8 rounded-xl px-2.5 py-0 text-xs text-rose-600 hover:bg-rose-500/12 hover:text-rose-600 dark:text-rose-400"
+                          className="h-8 rounded-xl px-2.5 py-0 text-xs text-danger-fg hover:bg-danger-soft hover:text-danger-fg dark:text-danger-fg"
                         >
                           <Square className="size-3 fill-current" aria-hidden />
                           {t('Stop', '中止')}

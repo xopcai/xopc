@@ -38,9 +38,9 @@ function renderDiffLines(text: string) {
     <pre className="max-h-80 overflow-auto rounded-xl bg-surface-grouped p-3 font-mono text-xs leading-5">
       {lines.map((line, idx) => {
         const cls = line.startsWith('+') && !line.startsWith('+++')
-          ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+          ? 'bg-success-soft text-success-fg'
           : line.startsWith('-') && !line.startsWith('---')
-            ? 'bg-rose-500/12 text-rose-700 dark:text-rose-300'
+            ? 'bg-danger-soft text-danger-fg'
             : line.startsWith('@@')
               ? 'text-accent-fg'
               : 'text-fg-muted';
@@ -86,7 +86,7 @@ export function ToolCallCard({
   return (
     <div className={cn(
       'overflow-hidden rounded-2xl bg-surface-panel shadow-surface',
-      tool.status === 'error' && 'ring-1 ring-rose-500/40',
+      tool.status === 'error' && 'ring-1 ring-danger-solid/40',
     )}>
       <div className="flex items-center justify-between gap-2 px-3.5 py-2.5">
         <button
@@ -96,9 +96,9 @@ export function ToolCallCard({
         >
           {expanded ? <ChevronDown className="size-4 shrink-0 text-fg-subtle" /> : <ChevronRight className="size-4 shrink-0 text-fg-subtle" />}
           {tool.status === 'error' ? (
-            <XCircle className="size-4 shrink-0 text-rose-500" aria-hidden />
+            <XCircle className="size-4 shrink-0 text-danger-fg" aria-hidden />
           ) : (
-            <CheckCircle2 className="size-4 shrink-0 text-emerald-500" aria-hidden />
+            <CheckCircle2 className="size-4 shrink-0 text-success-fg" aria-hidden />
           )}
           {isTerminalTool ? (
             <Terminal className="size-3.5 shrink-0 text-fg-subtle" aria-hidden />
@@ -141,7 +141,7 @@ export function ToolCallCard({
             className="size-6 rounded-md p-0"
             title={t('Copy tool call', '复制工具调用')}
           >
-            {copied ? <Check className="size-3 text-emerald-500" /> : <Copy className="size-3" />}
+            {copied ? <Check className="size-3 text-success-fg" /> : <Copy className="size-3" />}
           </Button>
         </div>
       </div>
@@ -175,7 +175,7 @@ export function ToolCallCard({
                   isTerminalTool
                     ? 'border border-edge-subtle bg-surface-terminal text-fg'
                     : tool.status === 'error'
-                      ? 'bg-rose-500/8 text-rose-700 dark:text-rose-300'
+                      ? 'bg-danger-soft text-danger-fg'
                       : 'bg-surface-panel text-fg',
                 )}>
                   {textResult}
