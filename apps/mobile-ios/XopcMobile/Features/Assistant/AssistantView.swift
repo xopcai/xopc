@@ -2277,7 +2277,6 @@ struct AssistantView<Dock: View>: View {
         }
     }
 
-    @ViewBuilder
     private func nextTurnSuggestionRow(_ suggestion: NextTurnSuggestion, maximumWidth: CGFloat) -> some View {
         HStack {
             Button {
