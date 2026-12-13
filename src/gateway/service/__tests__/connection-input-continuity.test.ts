@@ -12,6 +12,7 @@ import { loadTranscriptRowsForSession } from '../../../storage/sqlite/transcript
 import { buildSessionDisplayMessages } from '../../../session/session-context-for-llm.js';
 import { connectionBindings, consumeConnectionResume, getActiveConnectionWait, getConnectionWait, interruptedConnectionMessage, queueConnectionResolution, requireSessionConnection, reviseCurrentConnectionObjective, updateConnectionWait } from '../../../storage/sqlite/connection-wait-repository.js';
 import { resolveConnectionCandidate } from '../../../connectors/connection-candidates.js';
+import { seedComposioCatalog } from '../../../connectors/__tests__/composio-catalog-fixture.js';
 import { connectionObjectiveContext } from '../../../agent/context/connection-objective-context.js';
 import { acceptSessionCommand } from '../../../storage/sqlite/session-creation-repository.js';
 import { getSqliteDatabase } from '../../../storage/sqlite/transaction.js';
@@ -31,6 +32,7 @@ describe('connection input continuity', () => {
     resetXopcDatabaseSingletonForTest();
     seedTestDatabase(join(dir, 'xopc.db'));
     openXopcDatabase({ path: join(dir, 'xopc.db') });
+    seedComposioCatalog(['slack', 'gmail']);
     ensureSessionRecord(conversationId, dir, { agentId: 'main', sourceChannel: 'webchat' });
   });
   afterEach(() => {
