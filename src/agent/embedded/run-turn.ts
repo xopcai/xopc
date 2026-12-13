@@ -6,6 +6,7 @@ import { foldOlderBrowserObservations } from '../../browser/observation/fold-his
 import { isNestedCodemodePolicy } from './codemode-extension.js';
 import { ProviderUsageScopeError } from '../../providers/model-usage.js';
 import { traceRun, traceTools, traceOperation, setTraceIdentity, recordTraceLatency } from '../../observability/runtime.js';
+import { buildGenerationDebugAttributes } from '../../observability/workbench-capture.js';
 import { getConnectionResumeInput, isConnectionSuspended } from '../../storage/sqlite/connection-wait-repository.js';
 import { isComputerControlActive, isComputerLeaseTool, stopComputerControl } from '../../computer/control-guard.js';
 import { bindComputerAgentTurn, computerImagesForRequest, computerRequestFrameCleanup,
@@ -662,6 +663,9 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
       let effectiveSystemPrompt = getCurrentSystemPrompt(effectiveContext.messages);
       let effectiveTools = getCurrentTools(effectiveContext.messages);
 
+      const contextProjectionReason = isPromptCacheExpired(conversationId, streamModel, promptCachePolicy)
+        ? 'cache_expired' as const
+        : 'normal' as const;
       const projection = projectContextForModel({
         messages: effectiveContext.messages as AgentMessage[],
         contextWindow: streamModel.contextWindow ?? 128_000,
@@ -670,9 +674,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
         reserveTokens: compactionPolicy.reserveTokens,
         minToolResultKeepChars: compactionPolicy.minToolResultKeepChars,
         canCompact: false,
-        reason: isPromptCacheExpired(conversationId, streamModel, promptCachePolicy)
-          ? 'cache_expired'
-          : 'normal',
+        reason: contextProjectionReason,
       });
       if (projection.prunedToolResults > 0 || projection.prunedImages > 0) {
         effectiveContext = {
@@ -775,11 +777,35 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
           toolCount: effectiveTools.length, toolSchemaChars: JSON.stringify(effectiveTools).length,
           estimatedContextTokens: assessed.evaluation.estimatedTokens }, 'Embedded first model request ready');
       }
+      const debugAttributes = buildGenerationDebugAttributes({
+        stepIndex: modelRequestNumber,
+        modelRef: `${streamModel.provider}/${streamModel.id}`,
+        reasoning: options?.reasoning,
+        systemPrompt: effectiveSystemPrompt,
+        tools: effectiveTools,
+        messages: recordedContext.messages as unknown as Record<string, unknown>[],
+        contextBudget: assessed.evaluation,
+        promptCacheSnapshot,
+        promptCacheChanges,
+        interventions: {
+          prunedToolResults: projection.prunedToolResults,
+          prunedImages: projection.prunedImages,
+          sharedEvidenceChars: evidenceProjection?.savedChars ?? 0,
+          sharedReviews: evidenceProjection?.sharedReviews ?? 0,
+          sharedReads: evidenceProjection?.sharedReads ?? 0,
+          loopWarningInjected: Boolean(loopGuard.injection),
+          transcriptRepaired: hygienicMessages !== sourceMessages,
+          hasExecutionGuidance: Boolean(executionGuidance),
+          hasReadAuthorization: Boolean(readAuthorization),
+          contextProjectionReason,
+        },
+      });
       const stream = trackAiUsageStream(streamModel, {
         operation: continuesAfterTool(effectiveContext.messages) ? 'agent.continue_after_tool' : 'agent.answer',
         conversationId,
         runId,
         traceId: runId,
+        debugAttributes,
       }, () => providerStreamFn(streamModel, effectiveContext, { ...options }), { context: recordedContext, reasoning: options?.reasoning });
       void Promise.resolve(stream).then(value => value.result()).finally(releaseComputerFrames).catch(() => {});
       return stream;

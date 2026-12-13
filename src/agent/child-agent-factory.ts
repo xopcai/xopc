@@ -9,6 +9,7 @@ import type { EndpointToolRuntime } from '../endpoint-tools/index.js';
 import type { MessageBus } from '../infra/bus/index.js';
 import { cloudCreditBudgetStopMessage, isCloudCreditBudgetExhausted } from '../providers/xopc-cloud-credit-budget.js';
 import { createLogger } from '../utils/logger.js';
+import { startObservation } from '../observability/runtime.js';
 import { runXopcEmbeddedTurn } from './embedded/run-turn.js';
 import { evictEmbeddedSessionRunner } from './embedded/session-runner.js';
 import { getXopcToolMetadata, setXopcToolMetadata } from './embedded/tool-metadata.js';
@@ -200,11 +201,27 @@ export function createDelegateChildHandle(options: DelegateChildHandleOptions): 
           return budget.policy.shouldStopAfterTurn(context);
         },
       };
-      const monitor = monitorChildRun({ id: conversationId, parentConversationId: options.requesterConversationId, task: options.goal, workspace: options.workspace, modelRef: `${options.model.provider}/${options.model.id}`, agentId: options.agentId ?? (isXopcDatabaseOpen() && options.requesterConversationId ? getSessionMetadata(options.requesterConversationId)?.agentId : undefined), allowedTools: [...allow], maxIterations: options.maxIterations,
+      const childRunId = randomUUID();
+      const childAgentId = options.agentId ?? (isXopcDatabaseOpen() && options.requesterConversationId ? getSessionMetadata(options.requesterConversationId)?.agentId : undefined);
+      const childModelRef = `${options.model.provider}/${options.model.id}`;
+      const monitor = monitorChildRun({ id: conversationId, parentConversationId: options.requesterConversationId, task: options.goal, workspace: options.workspace, modelRef: childModelRef, agentId: childAgentId, allowedTools: [...allow], maxIterations: options.maxIterations,
         abort: () => controller.abort(Object.assign(new Error('user_cancelled'), { code: 'user_cancelled' })) });
+      const subagentObservation = startObservation(`subagent.${options.mode ?? 'research'}`, 'span', {
+        conversationId,
+        runId: childRunId,
+        agentId: childAgentId,
+      });
+      subagentObservation.update({
+        'xopc.subagent.mode': options.mode ?? 'research',
+        'xopc.subagent.goal': options.goal.slice(0, 500),
+        'xopc.subagent.childConversationId': conversationId,
+        'xopc.subagent.modelRef': childModelRef,
+        'xopc.subagent.allowedTools': [...allow].join(','),
+        ...(options.requesterConversationId ? { 'xopc.subagent.parentConversationId': options.requesterConversationId } : {}),
+      });
       try {
         const params: Parameters<typeof runXopcEmbeddedTurn>[0] = {
-          toolPolicyConversationId: options.requesterConversationId, conversationId, runId: randomUUID(), workspaceDir: options.workspace,
+          toolPolicyConversationId: options.requesterConversationId, conversationId, runId: childRunId, workspaceDir: options.workspace,
           isWorkspaceTrusted: options.isWorkspaceTrusted,
           userMessage: { role: 'user', content: options.goal, timestamp: Date.now() },
           model: options.model, modelRef: `${options.model.provider}/${options.model.id}`,
@@ -258,11 +275,14 @@ export function createDelegateChildHandle(options: DelegateChildHandleOptions): 
             }
           },
         };
-        const runResearchTurn = (turn: Parameters<typeof runXopcEmbeddedTurn>[0]) => options.researchCheckpoint?.recordSearch
-          ? withSearchCache({
-            get: key => options.researchCheckpoint!.read().searches?.find(entry => entry.key === key),
-            set: entry => options.researchCheckpoint!.recordSearch!(entry),
-          }, () => runXopcEmbeddedTurn(turn)) : runXopcEmbeddedTurn(turn);
+        const runResearchTurn = (turn: Parameters<typeof runXopcEmbeddedTurn>[0]) => subagentObservation.run(() =>
+          options.researchCheckpoint?.recordSearch
+            ? withSearchCache({
+              get: key => options.researchCheckpoint!.read().searches?.find(entry => entry.key === key),
+              set: entry => options.researchCheckpoint!.recordSearch!(entry),
+            }, () => runXopcEmbeddedTurn(turn))
+            : runXopcEmbeddedTurn(turn),
+        );
         let result = await runResearchTurn(params);
         const phaseTimedOut = result.terminationReason === 'deadline_exceeded' || /timed out|deadline expired/i.test(result.errorMessage ?? '');
         // A settled research deadline leaves one fresh, tool-free summary attempt.
@@ -305,13 +325,25 @@ export function createDelegateChildHandle(options: DelegateChildHandleOptions): 
           : !result.ok && !budgetHandoff ? 'failed' as const : stopReason !== 'completed' ? 'partial' as const : 'success' as const;
         monitor.snapshot(messages);
         monitor.finish(status, summary);
+        subagentObservation.update({
+          'xopc.subagent.stopReason': stopReason,
+          'xopc.subagent.toolIterations': snapshot.usage.toolCalls,
+        });
+        subagentObservation.finish(status === 'failed' ? 'error' : status === 'cancelled' ? 'cancelled' : 'success', summary.slice(0, 1000));
         return { summary, finalAnswer: result.lastAssistantText, stopReason, budget: { ...snapshot, stopReason }, handoff: { requested: snapshot.handoffRequested, completed: handoffCompleted, summary },
           toolIterations: snapshot.usage.toolCalls, messages,
           status,
           ...(verification?.type === 'custom' ? { verification: verification.data as Awaited<ReturnType<RunVerification['summary']>> } : {}),
           ...(browserAssistance ? { browserAssistance } : {}),
         };
-      } finally { monitor.dispose(); evictEmbeddedSessionRunner(runtime.runtimeId, 'leaf_worker_complete'); }
+      } catch (error) {
+        subagentObservation.finish('error', error instanceof Error ? error.message : String(error));
+        throw error;
+      } finally {
+        subagentObservation.finish('cancelled');
+        monitor.dispose();
+        evictEmbeddedSessionRunner(runtime.runtimeId, 'leaf_worker_complete');
+      }
     },
   };
 }

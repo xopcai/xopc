@@ -176,6 +176,58 @@ export function getExecutionContextAudit(turnId: string): ExecutionContextAudit 
   };
 }
 
+export function listExecutionContextAuditsForConversation(params: {
+  conversationId: string;
+  fromMs?: number;
+  toMs?: number;
+  limit?: number;
+}): ExecutionContextAudit[] {
+  const db = getSqliteDatabase();
+  const limit = Math.max(1, Math.min(20, params.limit ?? 5));
+  const where = ['conversation_id = ?'];
+  const values: Array<string | number> = [params.conversationId];
+  if (typeof params.fromMs === 'number') {
+    where.push('created_at >= ?');
+    values.push(params.fromMs);
+  }
+  if (typeof params.toMs === 'number') {
+    where.push('created_at <= ?');
+    values.push(params.toMs);
+  }
+  const runs = db.prepare(`SELECT * FROM execution_context_runs
+    WHERE ${where.join(' AND ')}
+    ORDER BY created_at DESC LIMIT ?`).all(...values, limit) as Array<{
+    run_id: string; principal_id: string; turn_id: string; conversation_id: string;
+    query_hash: string; as_of: number; budget_json: string; metrics_json: string; created_at: number;
+  }>;
+  const itemQuery = db.prepare(`SELECT object_type, object_id, score, reasons_json, included
+    FROM execution_context_items WHERE run_id = ? ORDER BY rowid`);
+  return runs.map((run) => {
+    const rows = itemQuery.all(run.run_id) as Array<{
+      object_type: ExecutionContextAudit['items'][number]['objectType'];
+      object_id: string; score: number | null; reasons_json: string; included: number;
+    }>;
+    return {
+      runId: run.run_id,
+      principalId: run.principal_id,
+      turnId: run.turn_id,
+      conversationId: run.conversation_id,
+      queryHash: run.query_hash,
+      asOf: run.as_of,
+      budget: JSON.parse(run.budget_json),
+      metrics: JSON.parse(run.metrics_json),
+      items: rows.map((row) => ({
+        objectType: row.object_type,
+        objectId: row.object_id,
+        ...(row.score === null ? {} : { score: row.score }),
+        reasons: JSON.parse(row.reasons_json),
+        included: row.included === 1,
+      })),
+      createdAt: run.created_at,
+    };
+  });
+}
+
 export function recordExecutionContextFeedback(input: {
   turnId: string;
   rating: 'helpful' | 'irrelevant';

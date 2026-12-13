@@ -46,6 +46,7 @@ import { subscribeSystemTheme, syncThemeAfterHydration, useThemeStore } from '@/
 
 const SessionsPage = lazy(() => loadSessionsPage().then((m) => ({ default: m.SessionsPage })));
 const TracingSettingsPage = lazy(() => import('@/features/tracing/tracing-settings-page').then(m => ({ default: m.TracingSettingsPage })));
+const WorkbenchPage = lazy(() => import('@/features/workbench/workbench-page').then(m => ({ default: m.WorkbenchPage })));
 const UsageSettingsPage = lazy(() => loadUsagePage().then((m) => ({ default: m.UsageSettingsPage })));
 const AutomationsPage = lazy(() => loadAutomationsPage().then((m) => ({ default: m.AutomationsPage })));
 const CalendarPage = lazy(() => loadCalendarPage().then((m) => ({ default: m.CalendarPage })));
@@ -222,6 +223,14 @@ const router = createHashRouter([
           { path: 'task/:taskId', element: <Suspense fallback={<SecondaryRouteFallback />}><TaskChatPage /></Suspense> },
           { path: CHAT_SESSION_ROUTE_PATH, element: <Suspense fallback={<SecondaryRouteFallback />}><ChatPage /></Suspense> },
         ],
+      },
+      {
+        path: 'debug',
+        element: (
+          <Suspense fallback={<SecondaryRouteFallback />}>
+            <WorkbenchPage />
+          </Suspense>
+        ),
       },
       {
         path: 'automations',

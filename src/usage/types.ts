@@ -32,6 +32,7 @@ export type AiUsageContext = {
   conversationId?: string;
   runId?: string;
   agentId?: string;
+  debugAttributes?: Record<string, string | number | boolean>;
 };
 
 export type AiPricingSnapshot = {

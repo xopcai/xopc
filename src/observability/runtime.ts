@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { createHash } from 'node:crypto';
 
 import { context, trace, createContextKey, SpanStatusCode, type Context, type Span, type Attributes } from '@opentelemetry/api';
 import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-hooks';
@@ -10,8 +11,8 @@ import { runWithLogContext } from '../utils/logger/context.js';
 import { TracingConfigSchema, defaultTracingConfig, type TracingConfig } from './config.js';
 import { LangfuseTarget } from './langfuse.js';
 import { LocalTraceStore } from './store.js';
-import { boundedJson, redactString } from './sanitize.js';
-import type { TraceRecord } from './types.js';
+import { boundedJson, redactForDebugBlob, redactString } from './sanitize.js';
+import type { DebugBlobKind, DebugBlobWrite, TraceRecord } from './types.js';
 
 const log = createLogger('Observability');
 let lastStorageWarning = 0;
@@ -139,6 +140,59 @@ function attrs(identity: TraceIdentity, type: string): Attributes {
   if (identity.conversationId) result['langfuse.session.id'] = identity.conversationId;
   return result;
 }
+export function isWorkbenchCaptureEnabled(): boolean {
+  const env = process.env.XOPC_DEV_WORKBENCH?.trim().toLowerCase();
+  if (env === '0' || env === 'false' || env === 'off') return false;
+  if (env === '1' || env === 'true' || env === 'on') return true;
+  const activeConfig = scopes.getStore()?.config ?? config;
+  return activeConfig.enabled && activeConfig.local.workbenchCapture !== false;
+}
+
+export type StoredDebugBlobRef = { hash: string; rawBytes: number; truncated: boolean };
+
+/**
+ * Redacts, hashes, and asynchronously persists one or more content-addressable
+ * debug blobs locally (never uploaded to remote exporters). Returns hashes
+ * synchronously so agent hot paths incur no I/O wait.
+ */
+export function storeDebugBlobs(
+  entries: ReadonlyArray<{ kind: DebugBlobKind; value: unknown }>,
+): StoredDebugBlobRef[] {
+  if (!entries.length || !isWorkbenchCaptureEnabled()) return [];
+  const prepared: DebugBlobWrite[] = [];
+  const refs: StoredDebugBlobRef[] = [];
+  const dedupBatch = new Set<string>();
+  for (const entry of entries) {
+    const { text, truncated } = redactForDebugBlob(entry.value, secretSafe);
+    const rawBytes = Buffer.byteLength(text, 'utf8');
+    const hash = createHash('sha256').update(entry.kind).update('\0').update(text).digest('hex');
+    refs.push({ hash, rawBytes, truncated });
+    if (!dedupBatch.has(hash)) {
+      dedupBatch.add(hash);
+      prepared.push({ hash, kind: entry.kind, content: text, rawBytes });
+    }
+  }
+  const batchBytes = prepared.reduce((sum, item) => sum + item.rawBytes, 0);
+  if (prepared.length && pendingLocal.size < 2000 && pendingLocalBytes + batchBytes <= 16 * 1048576) {
+    const destination = localStore();
+    pendingLocalBytes += batchBytes;
+    const pending = destination.putBlobs(prepared)
+      .then(() => { if (destination.lastError) storageWarning(destination.lastError); })
+      .catch(() => { dropped++; })
+      .finally(() => { pendingLocal.delete(pending); pendingLocalBytes -= batchBytes; });
+    pendingLocal.add(pending);
+  }
+  return refs;
+}
+
+export function storeDebugBlob(kind: DebugBlobKind, value: unknown): StoredDebugBlobRef | undefined {
+  return storeDebugBlobs([{ kind, value }])[0];
+}
+
+export async function getDebugBlobs(hashes: string[]): Promise<Record<string, string>> {
+  return localStore().getBlobs(hashes);
+}
+
 export type Observation = { span?: Span; run: <T>(fn: () => T) => T; finish: (status?: string, output?: unknown) => void; input: (value: unknown) => void; update: (values: Attributes) => void };
 export function startObservation(name: string, type: TraceRecord['type'], identity: TraceIdentity = {}): Observation {
   const scope = scopes.getStore();
@@ -161,7 +215,13 @@ export function startObservation(name: string, type: TraceRecord['type'], identi
     span,
     run: fn => context.with(spanContext, () => runWithLogContext({ ...identity, ...traceIds() }, fn)),
     input: value => put('langfuse.observation.input', value),
-    update: values => { for (const [key, value] of Object.entries(values)) if (value !== undefined) span.setAttribute(key, typeof value === 'string' ? secretSafe(value.slice(0, 1024)) : value); },
+    update: values => {
+      for (const [key, value] of Object.entries(values)) {
+        if (value === undefined) continue;
+        const limit = key.startsWith('xopc.debug.') ? 32768 : 1024;
+        span.setAttribute(key, typeof value === 'string' ? secretSafe(value.slice(0, limit)) : value);
+      }
+    },
     finish(status = 'success', output) {
       if (ended) return; ended = true; if (standalone) active--;
       if (output !== undefined) put('langfuse.observation.output', output);
@@ -189,10 +249,31 @@ export function traceTools<T extends { name: string; execute: (...args: any[]) =
     if (tracedExecutions.has(tool.execute)) return tool;
     const execute = (...args: any[]) => {
       const observation = startObservation(`tool.${tool.name}`, 'tool');
-      observation.update({ 'xopc.toolCallId': String(args[0]) }); observation.input(args[1]);
+      const inputBlob = args[1] !== undefined ? storeDebugBlob('tool_input', args[1]) : undefined;
+      observation.update({
+        'xopc.toolCallId': String(args[0]),
+        ...(inputBlob ? { 'xopc.debug.toolInputBlobHash': inputBlob.hash, 'xopc.debug.toolInputRawBytes': inputBlob.rawBytes } : {}),
+      });
+      observation.input(args[1]);
       return observation.run(async () => {
-        try { const result = await tool.execute(...args); observation.finish(result?.isError || result?.details?.isError ? 'error' : 'success', result); return result; }
-        catch (error) { observation.finish(args[2]?.aborted ? 'cancelled' : 'error', error instanceof Error ? error.message : String(error)); throw error; }
+        try {
+          const result = await tool.execute(...args);
+          const resultBlob = storeDebugBlob('tool_result', result);
+          if (resultBlob) {
+            observation.update({
+              'xopc.debug.toolResultBlobHash': resultBlob.hash,
+              'xopc.debug.toolResultRawBytes': resultBlob.rawBytes,
+            });
+          }
+          observation.finish(result?.isError || result?.details?.isError ? 'error' : 'success', result);
+          return result;
+        } catch (error) {
+          const errorMessage = error instanceof Error ? error.message : String(error);
+          const errBlob = storeDebugBlob('tool_result', { isError: true, error: errorMessage });
+          if (errBlob) observation.update({ 'xopc.debug.toolResultBlobHash': errBlob.hash, 'xopc.debug.toolResultRawBytes': errBlob.rawBytes });
+          observation.finish(args[2]?.aborted ? 'cancelled' : 'error', errorMessage);
+          throw error;
+        }
       });
     };
     tracedExecutions.add(execute);
