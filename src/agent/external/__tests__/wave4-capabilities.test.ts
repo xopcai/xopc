@@ -2,7 +2,7 @@ import { currentDeviceExecutionActor, recordDeviceExecutionActor } from '../../.
 import { claimNextSessionInput, insertSessionInput } from '../../../storage/sqlite/session-input-repository.js';
 import type { GatewayPrincipal } from '../../../gateway/security/gateway-principal.js';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -235,8 +235,16 @@ it('remembers session-scoped approvals while never auto-approving dangerous comm
   expect(isDangerousExternalCommand('rm -rf /')).toBe(true);
   expect(isDangerousExternalCommand('git push --force origin main')).toBe(true);
   expect(isDangerousExternalCommand('pnpm test')).toBe(false);
-  expect(approvalSignatureForRequest({ kind: 'approval', question: 'git status', actionKind: 'command' }))
-    .toBe('command:git:status');
+  const workspace = makeTempDir('xopc-permission-scope-');
+  const file = join(workspace, 'app.ts');
+  writeFileSync(file, '');
+  const command = (value: string) => ({
+    kind: 'approval' as const, question: value, actionKind: 'command' as const,
+    operation: { kind: 'command' as const, workspace, runtime: 'codex', cwd: workspace, command: value },
+  });
+  expect(approvalSignatureForRequest(command('git status'))).toMatch(/^external:exec:/);
+  expect(approvalSignatureForRequest(command('pnpm test'))).not.toBe(approvalSignatureForRequest(command('pnpm test --watch=false')));
+  expect(approvalSignatureForRequest(command('pnpm test && pnpm build'))).toBeNull();
   expect(approvalSignatureForRequest({ kind: 'approval', question: 'git push --force', actionKind: 'command' }))
     .toBeNull();
 
@@ -248,7 +256,7 @@ it('remembers session-scoped approvals while never auto-approving dangerous comm
     conversationId: convId,
     transcriptId,
     runId: 'run-1',
-    request: { kind: 'approval', question: 'pnpm test', actionKind: 'command' },
+    request: command('pnpm test'),
     signal,
     emitClarifyEvent: (ev) => emitted.push(ev),
   });
@@ -267,7 +275,7 @@ it('remembers session-scoped approvals while never auto-approving dangerous comm
     conversationId: convId,
     transcriptId,
     runId: 'run-1',
-    request: { kind: 'approval', question: 'pnpm test --watch=false', actionKind: 'command' },
+    request: command('pnpm test'),
     signal,
     emitClarifyEvent: (ev) => emitted.push(ev),
   });
@@ -279,7 +287,7 @@ it('remembers session-scoped approvals while never auto-approving dangerous comm
     conversationId: convId,
     transcriptId,
     runId: 'run-1',
-    request: { kind: 'approval', question: 'git push --force', actionKind: 'command' },
+    request: { ...command('git push --force'), question: 'Update remote' },
     signal,
     emitClarifyEvent: (ev) => emitted.push(ev),
   });
@@ -311,8 +319,8 @@ it('remembers session-scoped approvals while never auto-approving dangerous comm
   const grants = listSessionApprovalGrants(convId, transcriptId);
   expect(grants).toHaveLength(1);
   expect(grants[0]).toMatchObject({
-    signature: 'external:command:pnpm:test',
-    label: 'Allow `pnpm test *` this session',
+    signature: approvalSignatureForRequest(command('pnpm test')),
+    label: expect.stringContaining('pnpm test'),
   });
 
   // Approving via ClarifyPrompt's native `{ decision: 'approve_session' }` payload also persists and returns decision: 'approve_session'.
@@ -320,7 +328,8 @@ it('remembers session-scoped approvals while never auto-approving dangerous comm
     conversationId: convId,
     transcriptId,
     runId: 'run-2',
-    request: { kind: 'approval', title: 'Approve file changes', question: 'Allow editing src/app.ts?', actionKind: 'file_change' },
+    request: { kind: 'approval', title: 'Approve file changes', question: 'Allow editing app.ts?', actionKind: 'file_change',
+      operation: { kind: 'file_change', runtime: 'claude', workspace, file, action: 'Edit' } },
     signal,
     emitClarifyEvent: (ev) => emitted.push(ev),
   });
@@ -328,7 +337,7 @@ it('remembers session-scoped approvals while never auto-approving dangerous comm
   expect((emitted[2] as { approval?: { riskTier?: string; allowedDecisions?: string[]; rememberScope?: { signature: string } } }).approval).toMatchObject({
     riskTier: 'tier2',
     allowedDecisions: ['approve', 'approve_session', 'deny'],
-    rememberScope: { signature: 'external:file_change' },
+    rememberScope: { signature: expect.stringMatching(/^external:file:/) },
   });
   const fileChangeResult = resolveExternalInteraction({
     id: String(emitted[2]!.requestId),
@@ -350,7 +359,7 @@ it('remembers session-scoped approvals while never auto-approving dangerous comm
     conversationId: convId,
     transcriptId,
     runId: 'run-3',
-    request: { kind: 'approval', question: 'pnpm test', actionKind: 'command' },
+    request: command('pnpm test'),
     signal,
     emitClarifyEvent: (ev) => emitted.push(ev),
   });
@@ -365,6 +374,55 @@ it('remembers session-scoped approvals while never auto-approving dangerous comm
 
   clearExternalSessionApprovals(convId);
   expect(listSessionApprovalGrants(convId, transcriptId)).toHaveLength(0);
+});
+
+it('isolates grants by runtime, directory, file and edit operation', () => {
+  const workspace = makeTempDir('xopc-grant-boundary-');
+  const subdir = join(workspace, 'sub');
+  mkdirSync(subdir);
+  const command = (runtime: string, cwd: string) => approvalSignatureForRequest({
+    kind: 'approval', question: 'git status', actionKind: 'command',
+    operation: { kind: 'command', command: 'git status', runtime, workspace, cwd },
+  });
+  const initial = command('codex', workspace);
+  expect(initial).toBeTruthy();
+  expect(command('codex', subdir)).not.toEqual(initial);
+  expect(command('claude', workspace)).not.toEqual(initial);
+  expect(command('codex', '..')).toBeNull();
+  const edit = (file: string, action = 'Edit') => approvalSignatureForRequest({
+    kind: 'approval', question: 'Approve changes?', actionKind: 'file_change',
+    operation: { kind: 'file_change', file, action, runtime: 'claude', workspace },
+  });
+  writeFileSync(join(workspace, 'a.ts'), '');
+  writeFileSync(join(workspace, 'b.ts'), '');
+  expect(edit('a.ts')).toBeTruthy();
+  expect(edit('b.ts')).not.toEqual(edit('a.ts'));
+  expect(edit('a.ts', 'Write')).not.toEqual(edit('a.ts'));
+  expect(edit('missing.ts')).toBeNull();
+  expect(edit(subdir)).toBeNull();
+  if (process.platform !== 'win32') {
+    symlinkSync('a.ts', join(workspace, 'link.ts'));
+    expect(edit('link.ts')).toBeNull();
+  }
+});
+
+it('keeps separate MCP confirmations one-shot even when both have the same display title', async () => {
+  const events: Array<Record<string, unknown>> = [];
+  for (const question of ['Open the document viewer?', 'Confirm the new document title?']) {
+    const response = waitForExternalInteraction({
+      conversationId: 'docs', transcriptId: 't', runId: 'run',
+      request: { kind: 'approval', title: 'MCP: docs', actionKind: 'other', question },
+      signal: new AbortController().signal, emitClarifyEvent: event => events.push(event),
+    });
+    const id = String(events.at(-1)?.requestId);
+    expect(events.at(-1)?.approval).toMatchObject({ allowedDecisions: ['approve', 'deny'] });
+    for (const answer of [{ decision: 'approve_session' as const }, { response: { choiceId: 'approve_session' } }]) {
+      expect(resolveExternalInteraction({ id, action: 'answer', ...answer })).toMatchObject({ ok: false, code: 'INVALID' });
+    }
+    resolveExternalInteraction({ id, action: 'answer', decision: 'approve' });
+    await expect(response).resolves.toEqual({ kind: 'approval', decision: 'approve' });
+  }
+  expect(events).toHaveLength(2);
 });
 
 it('evicts pooled external runtime processes when the host CLI binary is upgraded on disk', async () => {

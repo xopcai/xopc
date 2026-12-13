@@ -3,7 +3,7 @@ import type { ExtensionAPI, ExtensionToolContext, ToolDefinition, ToolInfo } fro
 import { Type } from '@sinclair/typebox';
 import { describe, expect, it, vi } from 'vitest';
 
-import type { ExternalDiscoveryParams, ExternalDiscoveryResult } from '../../external-tools/discovery.js';
+import { discoverExternalTools, type ExternalDiscoveryParams, type ExternalDiscoveryResult } from '../../external-tools/discovery.js';
 import { ExternalToolService } from '../../external-tools/service.js';
 import type { ExternalToolRegistry } from '../../external-tools/tool-registry.js';
 import { createXopcToolSearchExtension, TOOL_DISCOVERY_STATE } from '../tool-search-extension.js';
@@ -11,11 +11,12 @@ import { setXopcToolMetadata } from '../tool-metadata.js';
 import { xopcToolsToDefinitions } from '../xopc-tools-bridge.js';
 
 function fixture(options: { nativeDiscovery?: boolean; externalDiscovery?: boolean; externalTimeoutMs?: number; external?: boolean;
-  refreshNative?: () => Promise<AgentTool[]>; mcpSetup?: boolean } = {}) {
-  const tools: AgentTool[] = ['web_search', 'xopc_tool_describe', 'xopc_tool_execute', ...(options.mcpSetup ? ['mcp_setup'] : [])].map(name => setXopcToolMetadata({
+  refreshNative?: () => Promise<AgentTool[]>; mcpSetup?: boolean; connection?: boolean } = {}) {
+  const tools: AgentTool[] = ['web_search', 'xopc_tool_describe', 'xopc_tool_execute',
+    ...(options.connection === false ? [] : ['xopc_require_connection']), ...(options.mcpSetup ? ['mcp_setup'] : [])].map(name => setXopcToolMetadata({
     name, label: name, description: name === 'web_search' ? 'Search WeCom documentation on the web' : name,
     parameters: Type.Object({}), execute: vi.fn(),
-  }, { exposure: 'deferred' }));
+  }, { exposure: name === 'xopc_require_connection' ? 'model-only' : 'deferred' }));
   const definitions = xopcToolsToDefinitions(tools);
   let active: string[] = [];
   const appendEntry = vi.fn();
@@ -408,26 +409,24 @@ describe('unified tool_search', () => {
     expect(active).toContain('wecom__doc_search');
   });
 
-  it('preserves external connection recovery instruction even when a native tool also matched', async () => {
-    const f = fixture();
-    f.search.mockResolvedValueOnce({
-      tools: [],
-      connectionCandidates: [{
-        candidateRef: 'cli:wecom',
-        source: 'cli',
-        connectorId: 'wecom',
-        label: 'WeCom',
-        state: 'disconnected',
-      }],
-      installCandidates: [],
-      unavailableSources: [],
-      selectedConnections: [],
-      instruction: 'Call xopc_require_connection with an exact candidateRef from this result.',
-    } as unknown as ExternalDiscoveryResult);
-
-    const result = await f.call({ query: 'WeCom search', limit: 5 });
+  it.each([true, false])('combines native results with directory recovery when connection availability is %s', async connection => {
+    const f = fixture({ connection });
+    const service = new ExternalToolService([]);
+    vi.spyOn(service, 'search').mockResolvedValue({
+      tools: [], unavailableSources: [],
+      connectionCandidates: [{ candidateRef: 'cli:wecom', label: 'WeCom', capabilities: ['doc.search'] }],
+    } as Awaited<ReturnType<ExternalToolService['search']>>);
+    const input = { query: 'WeCom search', limit: 5 };
+    const directory = await discoverExternalTools({ service, nativeSources: [] }, input);
+    expect(directory.instruction).toContain('No executable tool matched');
+    f.search.mockResolvedValue(directory);
+    const result = await f.call(input);
     expect(result.loadedTools).toContainEqual(expect.objectContaining({ name: 'web_search' }));
-    expect(result.connectionCandidates).toHaveLength(1);
-    expect(result.instruction).toContain('xopc_require_connection');
+    expect(result.connectionCandidates).toContainEqual(expect.objectContaining({ candidateRef: 'cli:wecom' }));
+    expect(result.instruction).not.toContain('No executable tool matched');
+    expect(result.instruction.includes('xopc_require_connection')).toBe(connection);
+    const repeated = await f.call(input);
+    expect(repeated.alreadyLoaded).toContain('web_search');
+    expect(repeated.instruction).not.toContain('No executable tool matched');
   });
 });

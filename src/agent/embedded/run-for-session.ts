@@ -42,6 +42,7 @@ import { appendDynamicPromptSection, appendStablePromptSection } from '../prompt
 import { buildMediaGenerationContextPrompt } from '../../media/generation-prompt-context.js';
 import { prepareNativeMcpConfig } from '../mcp/native-mcp.js';
 import { materializeNativeExternalTools } from './external-tool-discovery.js';
+import { promptToolNames, resolveLoadedMcpAvailability } from './tool-availability.js';
 import { filterExecutionTools, resolveExecutionToolPolicy } from './execution-tool-policy.js';
 import { getTaskContinuation, getTaskExecutionDeadline } from '../../tasks/task-continuation.js';
 import { boundAutomationMcpSource, restrictAutomationMcpConfig } from '../../automations/mcp-source.js';
@@ -244,13 +245,27 @@ async function runEmbeddedTurnForSessionInner(params: RunEmbeddedForSessionParam
     } else {
       await mm.applyModelForSession(agent, conversationId);
     }
-    agentManager.setModelForSession(conversationId, modelRef);
     const source = boundAutomationMcpSource(runId, conversationId);
     const baseToolPolicy = resolveExecutionToolPolicy(conversationId);
     if (source && !baseToolPolicy.nativeMcp) throw new Error('This execution surface does not permit native MCP tools.');
     const executionToolPolicy = source ? { ...baseToolPolicy, codemode: false, externalMaterialization: false,
       revision: `${baseToolPolicy.revision}:${source.id}` } : baseToolPolicy;
     const tools = source ? [] : filterExecutionTools(executionToolPolicy, agent.state.tools);
+    const registeredToolNames = tools.map(tool => tool.name);
+    const workspaceDir = agentManager.getResolvedWorkspaceForSession(conversationId);
+    if (supervisor.signal.aborted) return await finish({ ok: false, errorMessage: 'aborted' });
+    if (executionToolPolicy.externalMaterialization) {
+      tools.push(...await materializeNativeExternalTools({ conversationId, tools }));
+      if (supervisor.signal.aborted) return await finish({ ok: false, errorMessage: 'aborted' });
+    }
+    const preparedMcp = config && executionToolPolicy.nativeMcp ? await prepareNativeMcpConfig(config, workspaceDir, resolveEffectiveAgentProfileForSession(conversationId).agentId) : undefined;
+    if (supervisor.signal.aborted) return await finish({ ok: false, errorMessage: 'aborted' });
+    if (source && !preparedMcp) throw new Error('The bound MCP source cannot be loaded.');
+    const mcp = preparedMcp ? restrictAutomationMcpConfig(runId, conversationId, preparedMcp) : undefined;
+    if (mcp && config) mcp.assertPluginCallAccess = origin => assertPluginMcpCallAccess(config, workspaceDir, origin);
+    const turnToolNames = promptToolNames(tools, registeredToolNames, executionToolPolicy,
+      effective?.runtime.codemode, resolveLoadedMcpAvailability(mcp?.servers));
+    agentManager.setModelForSession(conversationId, modelRef, turnToolNames);
     const turnPolicy = agentManager.createAgentTurnPolicy(conversationId);
     const thinkingLevel = (params.thinkingOverride as ThinkingLevel | undefined) ?? agent.state.thinkingLevel;
     const baseSystemPrompt = params.stableSystemContext
@@ -295,17 +310,6 @@ async function runEmbeddedTurnForSessionInner(params: RunEmbeddedForSessionParam
         return committed ? 'committed' : 'stale';
       };
     }
-    const workspaceDir = agentManager.getResolvedWorkspaceForSession(conversationId);
-    if (supervisor.signal.aborted) return await finish({ ok: false, errorMessage: 'aborted' });
-    if (executionToolPolicy.externalMaterialization) {
-      tools.push(...await materializeNativeExternalTools({ conversationId, tools }));
-      if (supervisor.signal.aborted) return await finish({ ok: false, errorMessage: 'aborted' });
-    }
-    const preparedMcp = config && executionToolPolicy.nativeMcp ? await prepareNativeMcpConfig(config, workspaceDir, resolveEffectiveAgentProfileForSession(conversationId).agentId) : undefined;
-    if (supervisor.signal.aborted) return await finish({ ok: false, errorMessage: 'aborted' });
-    if (source && !preparedMcp) throw new Error('The bound MCP source cannot be loaded.');
-    const mcp = preparedMcp ? restrictAutomationMcpConfig(runId, conversationId, preparedMcp) : undefined;
-    if (mcp && config) mcp.assertPluginCallAccess = origin => assertPluginMcpCallAccess(config, workspaceDir, origin);
     const promptCachePolicy = resolvePromptCachePolicy(
       config
         ? resolveEffectiveAgentProfileForSession(conversationId).config.runtime.promptCache
@@ -379,7 +383,7 @@ async function runEmbeddedTurnForSessionInner(params: RunEmbeddedForSessionParam
 
       if (isFallbackAttempt) {
         if (typeof mm.applyResolvedModel === 'function') mm.applyResolvedModel(agent, candidateModel, candidateModelRef);
-        agentManager.setModelForSession(conversationId, candidateModelRef);
+        agentManager.setModelForSession(conversationId, candidateModelRef, turnToolNames);
       }
 
       if (isFallbackAttempt) {
@@ -420,8 +424,7 @@ async function runEmbeddedTurnForSessionInner(params: RunEmbeddedForSessionParam
             tools,
             systemPrompt,
             thinkingLevel,
-            codemode: config && executionToolPolicy.codemode
-              ? resolveEffectiveAgentProfileForSession(conversationId).config.runtime.codemode : undefined,
+            codemode: executionToolPolicy.codemode ? effective?.runtime.codemode : undefined,
             mcp,
             promptCachePolicy,
             compactionPolicy: resolveCompactionPolicy(config),

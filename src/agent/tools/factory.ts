@@ -216,7 +216,7 @@ export interface ToolFactoryDeps {
   embeddedBrowserGrants?: EmbeddedBrowserGrantRegistry;
   /** Shared parent BrowserRuntime for delegated browser subagents (preserves live preview, host facts, and takeover). */
   sharedBrowserRuntime?: {
-    getRuntime: (preferredTarget?: BrowserPreferredTarget) => BrowserRuntime;
+    getRuntime: (preferredTarget?: BrowserPreferredTarget, close?: { sessionId?: string }) => BrowserRuntime;
     taskKey: string;
     hasEmbeddedGrant?: () => boolean;
     preferredTarget?: () => BrowserPreferredTarget;
@@ -667,7 +667,25 @@ export class AgentToolsFactory {
     return undefined;
   }
 
-  private browserRuntimeForTurn(owner: string | undefined, requested?: BrowserPreferredTarget): BrowserRuntime {
+  private browserRuntimeForTurn(owner: string | undefined, requested?: BrowserPreferredTarget, close?: { sessionId?: string }): BrowserRuntime {
+    // A newer binding must not redirect a close or make the prior session unreachable.
+    if (owner && close) {
+      const devices = [...this.deviceBrowserRuntimes.values()].filter(entry => entry.owner === owner);
+      const owned = [this.browserRuntime, this.builtinRuntime, this.attachedExtensionRuntime, ...devices.map(entry => entry.runtime)]
+        .filter((runtime): runtime is BrowserRuntime => Boolean(runtime?.getSessionId(owner)));
+      if (close.sessionId) {
+        const exact = owned.find(runtime => runtime.getSessionId(owner) === close.sessionId);
+        if (exact) return exact;
+      } else if (owned.length && !this.embeddedBrowserGrantForCurrentRun(owner)) {
+        const matches = owned.filter(runtime => {
+          if (!requested || requested === 'auto') return true;
+          const driver = runtime.getActivityDriver();
+          return requested === 'chrome' ? driver === 'extension' : driver === 'desktop' || driver === 'playwright';
+        });
+        if (matches.length === 1) return matches[0]!;
+        throw new Error('Specify the sessionId of the open browser session to close.');
+      }
+    }
     const preferredTarget = this.preferredBrowser(owner, requested);
     const embeddedRuntime = this.embeddedTabRuntimeForCurrentRun(owner);
     if (embeddedRuntime) {
@@ -675,12 +693,14 @@ export class AgentToolsFactory {
       return embeddedRuntime;
     }
     const bound = this.hasExplicitExtensionBinding(owner);
-    const defaultSessionDriver = owner && this.browserRuntime?.getSessionId(owner)
-      ? this.browserRuntime.getActivityDriver()
-      : undefined;
-    const defaultBuiltinActive = Boolean(owner && this.browserRuntime?.getSessionId(owner) && defaultSessionDriver !== 'extension');
-    const defaultChromeActive = Boolean(owner && this.browserRuntime?.getSessionId(owner) && defaultSessionDriver === 'extension');
+    const defaultSession = owner && this.browserRuntime?.getSessionId(owner) ? this.browserRuntime : undefined;
+    const defaultDriver = defaultSession?.getActivityDriver();
+    const defaultBuiltinActive = defaultDriver === 'desktop' || defaultDriver === 'playwright';
+    const defaultChromeActive = defaultDriver === 'extension';
     if (preferredTarget !== 'auto' || bound) {
+      if (defaultSession && !defaultBuiltinActive && !defaultChromeActive) {
+        throw new Error('Close the current remote or CDP browser session before changing browser targets.');
+      }
       if (owner && [...this.deviceBrowserRuntimes.values()].some(entry => entry.owner === owner && entry.runtime.hasSessions())) {
         throw new Error('BROWSER_REMOTE_PREVIOUS_SESSION_UNRELEASED');
       }
@@ -688,14 +708,15 @@ export class AgentToolsFactory {
         if (bound || defaultChromeActive || (owner && this.attachedExtensionRuntime?.getSessionId(owner))) {
           throw new Error('Release the active Chrome binding or session before switching to the built-in browser.');
         }
-        if (defaultBuiltinActive) return this.browserRuntime!;
+        if (defaultBuiltinActive && defaultSession) return defaultSession;
         return this.builtinRuntime ??= this.createManagedRuntime(true);
       }
       if (defaultBuiltinActive || (owner && this.builtinRuntime?.getSessionId(owner))) {
         throw new Error('Close the built-in session before switching to Chrome.');
       }
-      if (!bound && defaultChromeActive) {
-        return this.browserRuntime!;
+      if (defaultChromeActive && defaultSession) {
+        if (bound) throw new Error('Close the current Chrome session before using the new binding.');
+        return defaultSession;
       }
       if (!bound && (!this.deps.endpointTools || !this.hasBrowserEndpoint())) {
         throw new Error('Chrome extension is not connected. Reconnect Chrome before continuing this task.');
@@ -1370,9 +1391,9 @@ export class AgentToolsFactory {
       ...((browserEnabled || this.deps.getBrowserSetupService)
         ? [
             createBrowserUseTool({
-              getRuntime: (preferredTarget) => this.deps.sharedBrowserRuntime
-                ? this.deps.sharedBrowserRuntime.getRuntime(preferredTarget)
-                : this.browserRuntimeForTurn(currentConversationId(), preferredTarget),
+              getRuntime: (preferredTarget, close) => this.deps.sharedBrowserRuntime
+                ? this.deps.sharedBrowserRuntime.getRuntime(preferredTarget, close)
+                : this.browserRuntimeForTurn(currentConversationId(), preferredTarget, close),
               getSetupService: () => (
                 this.deps.sharedBrowserRuntime
                 || this.embeddedBrowserGrantForCurrentRun(currentConversationId())
@@ -1484,7 +1505,7 @@ export class AgentToolsFactory {
                   ...(parentConversationId
                     ? {
                         sharedBrowserRuntime: {
-                          getRuntime: (preferredTarget) => this.browserRuntimeForTurn(parentConversationId, preferredTarget),
+                          getRuntime: (preferredTarget, close) => this.browserRuntimeForTurn(parentConversationId, preferredTarget, close),
                           taskKey: parentConversationId,
                           preferredTarget: () => this.preferredBrowser(parentConversationId),
                           hasEmbeddedGrant: () => Boolean(this.embeddedBrowserGrantForCurrentRun(parentConversationId)),

@@ -203,8 +203,14 @@ export class BrowserRuntime {
     if (input.action !== 'close' && (this.humanControlledTasks.has(taskKey) || this.options.isHumanControlled?.(taskKey))) {
       return failure('INVALID_INPUT', 'The user currently controls this browser session. Wait for explicit handback before continuing.');
     }
-    const boundTarget = this.sessionsByTask.get(taskKey)?.boundTarget;
-    const resolvedTarget = this.options.resolveTarget?.(taskKey);
+    const current = this.sessionsByTask.get(taskKey);
+    if (input.action === 'close' && !current && !input.sessionId && !this.opening.has(taskKey)) {
+      // An idempotent close must not launch a browser or acquire a new tab.
+      return { ok: true, receipt: { action: 'close', risk: 'read', durationMs: 0, verified: true } };
+    }
+    const boundTarget = current?.boundTarget;
+    const resolvedTarget = input.action === 'close' && current
+      ? boundTarget : this.options.resolveTarget?.(taskKey);
     if (boundTarget && input.action !== 'close'
       && !isDeepStrictEqual(resolvedTarget, boundTarget)) {
       return failure('SESSION_NOT_FOUND', 'The bound browser target changed. Restore the original binding or close this session before switching.');

@@ -41,7 +41,7 @@ export interface AgentInstanceGateway {
 
   // ── Per-session runtime mutators ───────────────────────────────────────
   setThinkingLevel(conversationId: string, level: ThinkingLevel): void;
-  setModelForSession(conversationId: string, modelId: string): boolean;
+  setModelForSession(conversationId: string, modelId: string, turnToolNames?: string[]): boolean;
 
   // ── Agent instance lifecycle ───────────────────────────────────────────
   getOrCreateAgent(conversationId: string, options?: { fallbackModelRef?: string }): Agent;

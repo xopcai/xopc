@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import { realpathSync } from 'node:fs';
-import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
+import { lstatSync, realpathSync } from 'node:fs';
+import { isAbsolute, relative, resolve, sep } from 'node:path';
 
 import {
   buildCommandRememberScope,
@@ -39,10 +39,11 @@ export function buildExternalRememberScope(request: ExternalInteractionRequest):
     }
     if (!op.file || !op.action) return undefined;
     const target = resolve(root, op.file);
-    if (!scoped(target) || !scoped(realpathSync(dirname(target)))) return undefined;
-    // Only remember existing, unambiguous files. New files and symlinks need fresh approval.
+    // Canonicalize parent aliases (e.g. /var on macOS), but never grant links or new files.
+    const stat = lstatSync(target);
+    if (!stat.isFile() || stat.nlink !== 1) return undefined;
     const file = realpathSync(target);
-    if (file !== target || file === root) return undefined;
+    if (!scoped(file) || file === root) return undefined;
     const key = createHash('sha256').update(JSON.stringify([op.runtime, root, op.action, file])).digest('hex');
     return {
       signature: `${EXTERNAL_GRANT_PREFIX}file:${key}`,

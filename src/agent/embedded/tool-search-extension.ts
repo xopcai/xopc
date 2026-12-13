@@ -130,6 +130,8 @@ export function createXopcToolSearchExtension(tools: readonly AgentTool[], optio
   const nativeDiscovery = options.nativeDiscovery !== false;
   // Use the host wrapper so aliases inherit timeouts, delegation limits and secret handling.
   const gateway = tools.find(tool => tool.name === 'xopc_tool_execute');
+  const connectionAvailable = tools.some(tool => tool.name === 'xopc_require_connection'
+    && getXopcToolMetadata(tool)?.exposure !== 'hidden');
   const mcpSetupAvailable = tools.some(tool => tool.name === 'mcp_setup');
   const enrichmentCache = options.enrichmentCache ?? defaultMcpToolEnrichmentCache;
   const maxActiveDynamicTools = options.maxActiveDynamicTools ?? DEFAULT_MAX_ACTIVE_DYNAMIC_TOOLS;
@@ -366,6 +368,13 @@ export function createXopcToolSearchExtension(tools: readonly AgentTool[], optio
               unavailableSources: external?.result?.unavailableSources ?? [],
             };
 
+            const hasRecovery = Boolean(directory.connectionCandidates.length || directory.installCandidates.length);
+            const incomplete = Boolean(directory.sourceErrors.length || directory.unavailableSources.length);
+            // The external directory cannot see native matches or the turn's allowed tools.
+            const recoveryInstruction = hasRecovery && connectionAvailable
+              ? 'Prefer matching executable tools. Only if the requested service needs authorization, account selection or installation, call xopc_require_connection with an exact candidateRef from this result. The host handles authorization and resumes the task automatically.'
+              : '';
+
             // Browse never loads schemas or changes the active working set.
             if (browseMode) {
               const scoped = serverFilter
@@ -414,9 +423,9 @@ export function createXopcToolSearchExtension(tools: readonly AgentTool[], optio
                 scope: { native: nativeDiscovery, connectors: shouldQueryExternal },
                 instruction: browsedTools.length > 0
                   ? 'Call already loaded tools directly. For other entries, use tool_search with the namespace and operation name, without browse=true.'
-                  : directory.sourceErrors.length || directory.unavailableSources.length
+                  : incomplete
                     ? 'Discovery was incomplete. Retry the failed source before concluding a tool is unavailable.'
-                    : external?.result?.instruction || 'Try tool_search with specific capability keywords.',
+                    : recoveryInstruction || 'Try tool_search with specific capability keywords.',
               };
               return {
                 content: [{ type: 'text', text: JSON.stringify(payload) }],
@@ -478,7 +487,6 @@ export function createXopcToolSearchExtension(tools: readonly AgentTool[], optio
             const loaded = allNativeRanked.slice(0, nativeCount).map(item => item.name);
             const rawSelectedExternal = rawExternalTools.slice(0, externalCount);
             const alreadyLoadedConnectorNames = new Set<string>();
-            let materializedExternalCount = 0;
 
             // Dynamically materialize connected CLI / Composio connector hits into direct-callable native tools
             // so the model can invoke them in 1 hop instead of 2 extra describe -> execute round-trips.
@@ -504,6 +512,7 @@ export function createXopcToolSearchExtension(tools: readonly AgentTool[], optio
                   const nativeName = buildConnectorNativeToolName(descriptor, takenNames, materializedConnectorNamesByRef);
                   takenNames.add(nativeName);
                   materializedConnectorNamesByRef.set(descriptor.toolRef, nativeName);
+                  connectorNames.add(nativeName);
                   const existingTool = deferredByName.get(nativeName);
                   const sameRevision = existingTool && activeSet.has(nativeName)
                     && getXopcToolMetadata(existingTool)?.external?.revision === descriptor.revision;
@@ -549,7 +558,6 @@ export function createXopcToolSearchExtension(tools: readonly AgentTool[], optio
                   if (!loaded.includes(nativeName)) {
                     loaded.push(nativeName);
                   }
-                  materializedExternalCount++;
                 }
                 externalTools = remainingExternal;
               }
@@ -584,10 +592,8 @@ export function createXopcToolSearchExtension(tools: readonly AgentTool[], optio
             const evictedTools = activateWithBoundedWorkingSet(loaded, alreadyLoadedSet, extraPinned, deferredByName);
 
             const hasMatches = Boolean(loaded.length || alreadyLoaded.length || externalTools.length);
-            const hasExternalExecutable = Boolean(externalTools.length || alreadyLoadedConnectorNames.size || materializedExternalCount);
-            const hasRecovery = Boolean(external?.result?.connectionCandidates.length || external?.result?.installCandidates.length);
-            const incomplete = Boolean(external?.error || external?.result?.sourceErrors?.length
-              || external?.result?.installCatalogError || external?.result?.unavailableSources.length);
+            const hasExternalExecutable = externalTools.length > 0 || loaded.some(name => connectorNames.has(name))
+              || alreadyLoaded.some(name => connectorNames.has(name));
             const empty = !hasMatches && !hasRecovery && !incomplete;
             const nativeSummaryText = loaded.length > 0
               ? `Loaded ${loaded.length} tool${loaded.length === 1 ? '' : 's'}. They are available from your next call:\n${loaded
@@ -617,7 +623,7 @@ export function createXopcToolSearchExtension(tools: readonly AgentTool[], optio
               instruction: [
                 nativeSummaryText,
                 alreadyLoaded.length ? `Already loaded: ${alreadyLoaded.join(', ')}. Call these tools directly.` : '',
-                (!hasMatches || (hasRecovery && !hasExternalExecutable)) ? external?.result?.instruction ?? '' : '',
+                hasExternalExecutable ? '' : recoveryInstruction,
                 incomplete ? 'Discovery was incomplete. Use available matches or retry the failed source.' : '',
                 mcpSetupAvailable && nativeDiscovery && empty
                   ? 'If none of these tools or connector candidates can do the requested task on its named service, call mcp_setup discover with that service name and original purpose before asking for an address or switching to a device. For a general public lookup, use web search instead.'

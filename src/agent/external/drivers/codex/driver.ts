@@ -583,6 +583,9 @@ export const codexExternalDriver: ExternalAgentDriver = {
           question: displayCommand || rawCmd || 'Allow Codex to execute this command?',
           detail: [reason, relCwd ? `cwd: ${relCwd}` : ''].filter(Boolean).join('\n') || undefined,
           actionKind: 'command',
+          ...(rawCmd && text(params.cwd) ? { operation: {
+            kind: 'command' as const, runtime: 'codex', workspace: cwd, command: rawCmd, cwd: text(params.cwd),
+          } } : {}),
         });
         return { decision: res.kind === 'approval' && res.decision === 'approve' ? 'accept' : 'decline' };
       }
