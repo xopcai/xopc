@@ -11,11 +11,16 @@ export function createMcpSetupContinuationGuard(conversationId: string, discover
     if (discoveryAvailable) pi.on('tool_result', event => {
       if (event.isError) return;
       const content = event.content.filter(block => block.type === 'text').map(block => block.text).join('\n');
+      const details = event.details as Record<string, unknown> | undefined;
+      const searchEmpty = details && typeof details.empty === 'boolean' ? details.empty
+        : !['loadedTools', 'alreadyLoaded', 'externalTools', 'browsedTools', 'connectionCandidates', 'installCandidates', 'sourceErrors', 'unavailableSources']
+          .some(key => Array.isArray(details?.[key]) && details[key].length)
+          && /no (?:matching |relevant )?tools|0 tools/i.test(content);
       const empty = event.toolName === 'codemode' && (
         /searchTools\s*\(/.test(JSON.stringify(event.input)) && /Output:\s*\[\]\s*$/.test(content)
         || /\bapi\s*\(/.test(JSON.stringify(event.input)) && /\/\/\s*(?:nothing matches|no namespace named)\b/.test(content)
       )
-        || event.toolName === 'tool_search' && /no (?:matching |relevant )?tools|0 tools/i.test(content);
+        || event.toolName === 'tool_search' && searchEmpty;
       const runId = getEmbeddedExecutionRunId();
       const input = runId ? findSessionInputByRunId(conversationId, runId) : undefined;
       const goal = input?.clientMessageId.startsWith('mcp-setup:') ? new DurableState<{ serverId: string; phase: string }>('mcp.conversation-setup').get(input.clientMessageId.slice('mcp-setup:'.length)) : undefined;

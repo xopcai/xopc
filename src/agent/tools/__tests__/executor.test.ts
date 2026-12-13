@@ -9,9 +9,14 @@ import { runWithEmbeddedExecutionSession } from '../../embedded/execution-contex
 import { executeToolWithProtection } from '../executor.js';
 
 describe('executeToolWithProtection', () => {
-  it('uses the effective agent policy timeout before tool hints and defaults', async () => {
+  it.each([
+    ['policy_tool', {}, { policy_tool: 10 }],
+    ['xopc_settings', {}, { xopc_use: 50, xopc_settings: 10 }],
+    ['xopc_agent', {}, { xopc_use: 10, xopc_agent: 50 }],
+    ['xopc_tool_execute', { toolRef: 'cli:wecom:doc.search' }, { xopc_tool_execute: 50, 'cli:wecom:doc.search': 10 }],
+  ] as const)('respects the narrowest configured timeout for %s', async (name, args, rules) => {
     const tool = {
-      name: 'policy_tool',
+      name,
       description: 'policy timeout test',
       parameters: { type: 'object', properties: {} },
       timeoutMs: 5_000,
@@ -21,9 +26,9 @@ describe('executeToolWithProtection', () => {
       },
     } as AgentTool<any, Record<string, never>>;
 
-    await expect(executeToolWithProtection(tool, 'call-policy', {}, undefined, undefined, {
+    await expect(executeToolWithProtection(tool, 'call-policy', args, undefined, undefined, {
       defaultTimeoutMs: 10_000,
-      resolveTimeoutMs: (name) => name === 'policy_tool' ? 10 : undefined,
+      resolveTimeoutMs: id => (rules as Record<string, number>)[id],
       enableRetry: false,
     })).rejects.toThrow("timed out after 10ms");
   });

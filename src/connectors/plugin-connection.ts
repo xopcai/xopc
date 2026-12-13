@@ -28,7 +28,7 @@ export async function resolvePluginConnectionCandidate(ref: string, config?: Con
     target: { type: 'plugin', packageName, version: detail.latestVersion.version }, unavailable: true };
 }
 
-export function readPluginConnection(need: ConnectionNeed & { target: PluginConnectionTarget }, agentId: string): {
+export function readPluginConnection(need: ConnectionNeed & { target: PluginConnectionTarget }, agentId: string, workspaceDir?: string): {
   view: ConnectionNeedView; revision?: string; verified: boolean;
 } {
   const { target } = need;
@@ -48,7 +48,7 @@ export function readPluginConnection(need: ConnectionNeed & { target: PluginConn
     if (!exact || plugin.readiness === 'blocked' || store.pending(plugin.id)) {
       return blocked('The plugin has changed or is unavailable. Review it in the plugin manager.');
     }
-    const workspace = resolveAgentWorkspaceDir(agentId);
+    const workspace = workspaceDir ?? resolveAgentWorkspaceDir(agentId);
     const scope = plugin.receipt.workspacePaths;
     if (scope && !scope.includes(existsSync(workspace) ? realpathSync(workspace) : resolve(workspace))) {
       return blocked('The plugin is unavailable in this workspace. Review its workspace access in the plugin manager.');
@@ -60,8 +60,17 @@ export function readPluginConnection(need: ConnectionNeed & { target: PluginConn
     const revision = JSON.stringify([plugin.receipt.revision, plugin.receipt.enabled, setup?.id, setup?.revision]);
     const active = store.active(agentId, workspace).some(item => item.id === plugin.id && item.receipt.revision === plugin.receipt.revision);
     const access = resolvePluginCapabilityAccess(plugin, store);
-    const usable = plugin.skills.some(skill => access.skill(skill.name))
-      || Object.keys(plugin.servers).some(name => access.server(name) && (!setup || setup.connections.some(item => item.name === name && (item.toolCount ?? 0) > 0)));
+    const skills = new Set(plugin.skills.filter(skill => access.skill(skill.name)).map(skill => skill.name));
+    const servers = new Set(Object.keys(plugin.servers).filter(name => access.server(name)
+      && (!setup || setup.connections.some(item => item.name === name && item.state === 'connected' && (item.toolCount ?? 0) > 0))));
+    const usable = (skills.size > 0 || servers.size > 0) && need.capabilities.every(capability => {
+      if (capability.startsWith('skill:')) return skills.has(capability.slice(6));
+      if (capability.startsWith('server:')) return servers.has(capability.slice(7));
+      return capability === 'tools';
+    });
+    if (!usable && setup?.state === 'completed' && need.capabilities.some(value => value !== 'tools')) {
+      return blocked('The requested capability is unavailable after setup. Review the plugin capabilities before retrying.');
+    }
     // A runtime refresh can leave a healthy installed job in action_required.
     const finished = !setup || !setup.deferred && (setup.state === 'completed'
       || Boolean(need.connectionId) && setup.installed && setup.resources === 'ready' && setup.state === 'action_required');

@@ -1,6 +1,10 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import type { EmbeddedTranscriptRuntime } from '../agent/embedded/transcript-runtime.js';
 
+export const browserDelegateContext = new AsyncLocalStorage<{ resumeId: string; browserTarget?: 'builtin' | 'chrome' }>();
+
 export interface ResumableBrowserSubagentEntry {
+  browserTarget?: 'builtin' | 'chrome';
   resumeId: string;
   parentConversationId?: string;
   workspace: string;

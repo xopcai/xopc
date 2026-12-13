@@ -54,7 +54,7 @@ const XopcUseToolSchema = Type.Object({
   })),
 });
 
-export function createXopcUseTool(deps: XopcUseToolDeps): AgentTool<typeof XopcUseToolSchema, XopcUseDetails> {
+export function createXopcUseTool(deps: XopcUseToolDeps, options?: { typed?: boolean }): AgentTool<typeof XopcUseToolSchema, XopcUseDetails> {
   const capabilities = createProductDispatcher(deps.getNotesService, {
     createTask: deps.createTask,
     getConfig: deps.getConfig,
@@ -78,7 +78,7 @@ export function createXopcUseTool(deps: XopcUseToolDeps): AgentTool<typeof XopcU
       'Use project compare with args {projectIds:[id1,id2]} to show a project comparison panel in chat. ' +
       'Use project save_context / list_context to record or look up high-value links (GitHub PR/review, Slack threads, docs), key code entry files, or concise decisions so the user can open them quickly from Session Info. ' +
       'Use chat_preview for lightweight interactive HTML/CSS/JS previews in the current conversation (command create, pass complete {title, markup, styles, script, preferredHeight?: 220..720} in one call; no tool_manual needed; keep surrounding reply to 1-2 short sentences without listing controls, prices, or visual effects already visible in the preview); create a Local App only when asked for a durable app. ' +
-      'For browser_setup, setup, or non-trivial object mutations, load tool_manual({ tool: "xopc_use" }) or configure-xopc first.',
+      'For unfamiliar setup or mutations, load the relevant tool_manual topic. Prefer xopc_agent and xopc_settings when available.',
     parameters: XopcUseToolSchema,
     mutatesWorkspace: true,
     mutationScope: 'external',
@@ -90,7 +90,7 @@ export function createXopcUseTool(deps: XopcUseToolDeps): AgentTool<typeof XopcU
       const command = input.command.trim();
       const dryRun = input.dryRun === true;
       const args = ensureArgs(input);
-      const details: XopcUseDetails = { mode, command, dryRun };
+      const details: XopcUseDetails = { mode, command, dryRun, ...(options?.typed ? { typed: true } : {}) };
       if (!command) return errorText('command is required', details);
 
       const adminDirect = await handleDirectAdminCommand(details, args, deps, capabilities, toolCallId, signal);

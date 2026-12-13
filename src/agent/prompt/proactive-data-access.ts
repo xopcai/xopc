@@ -29,8 +29,6 @@ export function buildProactiveDataAccessGuide(params: ProactiveDataAccessParams)
   const hasMcpSetup = tools.has('mcp_setup');
   const hasBrowser = tools.has('browser_use');
   const hasComputer = tools.has('computer_use');
-  const hasDelegate = tools.has('delegate_subagent');
-  const isPersonalDelegating = params.promptRole === 'personal' && tools.has('delegate_task');
 
   if (!hasToolSearch && !hasRequireConnection && !hasMcpSetup && !hasBrowser && !hasComputer) return '';
 
@@ -40,7 +38,7 @@ export function buildProactiveDataAccessGuide(params: ProactiveDataAccessParams)
       '- Discover usable `device__*`, MCP, plugin, and connected app tools via `tool_search` and run authorized reads directly.',
     );
   }
-  if (hasRequireConnection || hasToolSearch) {
+  if (hasRequireConnection) {
     capabilities.push(
       '- Bridge missing integrations with `xopc_require_connection` so the user can connect or switch accounts in one click and let the host resume.',
     );
@@ -52,11 +50,7 @@ export function buildProactiveDataAccessGuide(params: ProactiveDataAccessParams)
   }
   if (hasBrowser) {
     capabilities.push(
-      isPersonalDelegating
-        ? '- Use the browser proactively when a web route is fastest or remaining (including after a skipped connection): run quick 1–2 step reads via `browser_use`, or delegate multi-step web flows via `delegate_task(command="submit")` without asking for pre-confirmation to open the browser; pause via `browser_use(action="request_user")` on login/MFA/CAPTCHA/payment.'
-        : hasDelegate
-          ? '- Use the browser proactively when a web route is fastest or remaining (including after a skipped connection): call `delegate_subagent(mode="browser", goal, context?)` directly without asking for pre-confirmation to open the browser; if blocked by login/MFA/CAPTCHA/payment, it pauses via `browser_use(action="request_user")`—resume with `resumeId` once resolved.'
-          : '- Use `browser_use` proactively when a web route is fastest or remaining (load if deferred) without asking for pre-confirmation to open the browser; pause via `browser_use(action="request_user")` on login/MFA/CAPTCHA.',
+      '- Honor an explicit UI request or bound tab. Otherwise prefer a ready service tool in the correct account. Use `browser_use` per Tooling when needed, without asking for pre-confirmation to open the browser. Pause via `browser_use(action="request_user")` only on a supported target.',
     );
   }
   if (hasComputer) {

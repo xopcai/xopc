@@ -4,6 +4,7 @@ import type { AgentTool } from '@earendil-works/pi-agent-core';
 import type { BrowserActionInput, BrowserControlResult, BrowserExtractedText, BrowserObservation } from '@xopcai/browser-control-contract';
 import { turnOutcomeKindFromFileName, type BrowserActivityStep, type TurnOutcomeDeliverable } from '@xopcai/gateway-contract';
 import { resolveStateDir } from '../../../../config/paths.js';
+import { browserDelegateContext } from '../../../../browser/subagent-registry.js';
 import { requireBrowserAssistance } from '../../../../browser/assistance.js';
 import {
   formatBrowserDomQuery,
@@ -129,13 +130,13 @@ export function createBrowserUseTool(
   }
   async function executeAction(
     input: BrowserActionInput,
+    runtime: BrowserRuntime,
     signal?: AbortSignal,
-    preferredTarget?: BrowserPreferredTarget,
   ): Promise<BrowserControlResult> {
     const taskId = deps.getTaskId();
     const setupService = deps.getSetupService?.();
     const verification = setupService?.beforeAction(taskId, deps.getAgentId?.() ?? '', input);
-    const result = await deps.getRuntime(preferredTarget).execute(verification?.taskKey ?? taskId, verification?.input ?? input, signal);
+    const result = await runtime.execute(verification?.taskKey ?? taskId, verification?.input ?? input, signal);
     if (verification) setupService!.afterAction(verification.setupId, verification.attemptId, verification.input, result);
     return result;
   }
@@ -149,7 +150,7 @@ export function createBrowserUseTool(
 
     async execute(toolCallId, rawParams, signal) {
       const params = rawParams as BrowserUseInput;
-      const preferredTarget = params.browserTarget;
+      const preferredTarget = browserDelegateContext.getStore()?.browserTarget ?? params.browserTarget;
       const resolveRuntime = () => {
         try {
           return { runtime: deps.getRuntime(preferredTarget) };
@@ -209,6 +210,9 @@ export function createBrowserUseTool(
         const url = liveHandle?.getUrl() || lastObservation?.url || '';
         const title = (liveHandle ? await liveHandle.getTitle().catch(() => '') : '') || lastObservation?.title || '';
         const wait = requireBrowserAssistance(conversationId, runId, toolCallId, {
+          resumeId: browserDelegateContext.getStore()?.resumeId,
+          browserTarget: extensionTab ? 'chrome' : embeddedTab ? undefined
+            : preferredTarget === 'builtin' ? 'builtin' : undefined,
           browserSessionId: embeddedTab?.grantId ?? browserSessionId,
           reason,
           url,
@@ -399,9 +403,9 @@ export function createBrowserUseTool(
       const resolved = resolveRuntime();
       if (resolved.error) return resolved.error;
       const runtime = resolved.runtime;
-      if (!input) return readPages(params, runtime.getLastObservationForTask(deps.getTaskId()), (step, sig) => executeAction(step, sig, preferredTarget), signal);
+      if (!input) return readPages(params, runtime.getLastObservationForTask(deps.getTaskId()), (step, sig) => executeAction(step, runtime, sig), signal);
       const taskId = deps.getTaskId();
-      const result = await executeAction(input, signal, preferredTarget);
+      const result = await executeAction(input, runtime, signal);
       const facts = runtime.getHostFacts?.(taskId);
       const observation = result.ok ? result.receipt.observation : result.error.observation;
       const sessionId = observation?.sessionId ?? facts?.browserSessionId;

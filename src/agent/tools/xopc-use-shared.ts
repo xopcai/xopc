@@ -80,6 +80,7 @@ export type XopcUseDetails = {
   mode: XopcUseMode;
   command: string;
   dryRun: boolean;
+  typed?: boolean;
   result?: unknown;
   delivery?: ProductDeliveryEnvelope;
 };
@@ -95,13 +96,13 @@ export function okText(details: XopcUseDetails): AgentToolResult<XopcUseDetails>
 function recoveryHintForXopcError(message: string, details: XopcUseDetails): string | undefined {
   const lower = message.toLowerCase();
   if (/expectedrevision|expectedversion|revision|version|conflict|stale/i.test(lower)) {
-    const readCmd = details.mode === 'agent' ? 'get (or list for set_default)'
-      : details.mode === 'task' || details.mode === 'task_run' ? 'get'
-      : 'list/get';
-    return `Read the current object with mode="${details.mode}", command="${readCmd}" to get the latest revision/version, then retry once.`;
+    const readCmd = details.mode === 'agent' && details.command === 'set_default' ? 'list'
+      : details.mode === 'settings' ? 'inspect' : 'get';
+    const tool = details.typed ? `xopc_${details.mode}` : `mode="${details.mode}",`;
+    return `Read the current object with ${tool} command="${readCmd}" to get the latest revision/version, preserve concurrent changes, then retry once.`;
   }
   if (/unknown.*command|unsupported.*command|invalid.*command/i.test(lower)) {
-    const topic = ['agent', 'settings', 'automation'].includes(details.mode) ? `, topic="${details.mode}"` : '';
+    const topic = ['agent', 'settings', 'automation'].includes(details.mode) ? `, topic: "${details.mode}"` : '';
     return `Check valid commands in tool_manual({ tool: "xopc_use"${topic} }).`;
   }
   if (/required|missing/i.test(lower) && details.mode === 'settings' && details.command === 'patch') {

@@ -610,14 +610,14 @@ it.each([true, false])('bounds a promise-only Skill installation continuation (r
 });
 
 
-it('review contract: preserves the gateway authorization identity for tool_search as direct-callable native tools and preserves revision checks', async () => {
+it.each(['direct', 'codemode'])('preserves the gateway authorization identity for %s connector calls', async mode => {
   const { params } = await fixture();
   const contract = { toolRef: 'cli:wecom:doc.search', source: 'cli' as const, namespace: 'wecom', title: 'doc.search',
     summary: 'Search WeCom documents', description: 'Search WeCom documents', inputSchema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] } };
   const execute = vi.fn(async () => ({ content: [{ type: 'text' as const, text: 'WeCom document evidence' }], details: {} }));
   params.tools = createExternalToolGatewayTools([{ source: 'cli', search: async () => [contract],
     describe: async ref => ref === contract.toolRef ? contract : undefined, execute }]);
-  params.codemode = undefined;
+  Object.assign(contract, { batchRead: true, readOnly: true });
   const names: string[] = [];
   params.turnPolicy = createAgentTurnPolicy({ authorizeToolCall: async ({ toolCall, args }) => {
     names.push(toolCall.name);
@@ -632,9 +632,31 @@ it('review contract: preserves the gateway authorization identity for tool_searc
   const payload = JSON.parse((found.result!.content[0] as { text: string }).text);
   expect(payload.loadedTools).toEqual([expect.objectContaining({ name: 'wecom__doc_search', nextAction: 'call' })]);
   expect(payload.externalTools).toEqual([]);
-  await runScript({ ...params, runId: crypto.randomUUID() }, '', 'wecom__doc_search', { query: 'report' });
-  expect.soft(names).toContain('xopc_tool_execute');
+  const next = { ...params, runId: crypto.randomUUID() };
+  if (mode === 'direct') await runScript(next, '', 'wecom__doc_search', { query: 'report' });
+  else await runScript(next, 'text(await tools.wecom__doc_search({query:"report"}));');
+  expect(names).toContain('xopc_tool_execute');
   expect(execute).not.toHaveBeenCalled();
+}, 15000);
+
+it('keeps ordinary connector account selection and requires explicit accounts in batch reads', async () => {
+  const { params } = await fixture();
+  const contract = { toolRef: 'cli:wecom:doc.search', source: 'cli' as const, namespace: 'wecom', title: 'doc.search',
+    batchRead: true, readOnly: true, summary: 'Search WeCom documents', description: 'Search WeCom documents',
+    inputSchema: { type: 'object', properties: { query: { type: 'string' }, xopcAccountId: { type: 'string' } }, required: ['query'] } };
+  const execute = vi.fn(async () => ({ content: [{ type: 'text' as const, text: 'WeCom evidence' }], details: {} }));
+  params.tools = createExternalToolGatewayTools([{ source: 'cli', search: async () => [contract],
+    describe: async ref => ref === contract.toolRef ? contract : undefined, execute }]);
+  const next = () => ({ ...params, runId: crypto.randomUUID() });
+  await runScript(params, '', 'tool_search', { query: 'WeCom documents' });
+  const direct = await runScript(next(), '', 'wecom__doc_search', { query: 'report' });
+  expect(JSON.stringify(direct.result)).toContain('WeCom evidence');
+  const missing = await runScript(next(), 'text(await tools.wecom__doc_search({query:"report"}));');
+  expect(JSON.stringify(missing.result)).toContain('explicit xopcAccountId');
+  expect(execute).toHaveBeenCalledOnce();
+  const scoped = await runScript(next(), 'text(await tools.wecom__doc_search({query:"report",xopcAccountId:"work"}));');
+  expect(JSON.stringify(scoped.result)).toContain('WeCom evidence');
+  expect(execute).toHaveBeenCalledTimes(2);
 }, 15000);
 
 it('discovers connector-only tools through tool_search as direct-callable native tools and preserves revision checks', async () => {

@@ -35,7 +35,7 @@ const XopcSettingsSchema = Type.Object({
     description: 'For Tier 2 patch: set true after previewing with dryRun:true.',
   })),
   dryRun: Type.Optional(Type.Boolean({
-    description: 'Validate and preview a patch without writing.',
+    description: 'Validate and preview a patch without writing. Rollback cannot be previewed.',
   })),
   changeId: Type.Optional(Type.String({ description: 'For rollback: changeId returned by a previous settings patch.' })),
   limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 50, description: 'For changes: max entries to list.' })),
@@ -84,7 +84,7 @@ const XopcAgentSchema = Type.Object({
 
 /** Strongly typed self-configuration tool delegating to the unified xopc_use settings handler. */
 export function createXopcSettingsTool(deps: XopcUseToolDeps): AgentToolWithMetadata<typeof XopcSettingsSchema, XopcUseDetails> {
-  const xopcUse = createXopcUseTool(deps);
+  const xopcUse = createXopcUseTool(deps, { typed: true });
   return {
     name: 'xopc_settings',
     label: 'XOPC Settings',
@@ -93,6 +93,8 @@ export function createXopcSettingsTool(deps: XopcUseToolDeps): AgentToolWithMeta
     parameters: XopcSettingsSchema,
     mutatesWorkspace: true,
     mutationScope: 'external',
+    requiresExclusiveWorkspaceLock: true,
+    finalGuardRelevant: true,
     async execute(toolCallId, rawInput, signal, onUpdate): Promise<AgentToolResult<XopcUseDetails>> {
       const input = rawInput as Static<typeof XopcSettingsSchema>;
       const { command, dryRun, ...rest } = input;
@@ -103,7 +105,7 @@ export function createXopcSettingsTool(deps: XopcUseToolDeps): AgentToolWithMeta
 
 /** Strongly typed Agent catalog/profile management tool delegating to the unified xopc_use agent handler. */
 export function createXopcAgentTool(deps: XopcUseToolDeps): AgentToolWithMetadata<typeof XopcAgentSchema, XopcUseDetails> {
-  const xopcUse = createXopcUseTool(deps);
+  const xopcUse = createXopcUseTool(deps, { typed: true });
   return {
     name: 'xopc_agent',
     label: 'XOPC Agent',
@@ -112,6 +114,8 @@ export function createXopcAgentTool(deps: XopcUseToolDeps): AgentToolWithMetadat
     parameters: XopcAgentSchema,
     mutatesWorkspace: true,
     mutationScope: 'external',
+    requiresExclusiveWorkspaceLock: true,
+    finalGuardRelevant: true,
     async execute(toolCallId, rawInput, signal, onUpdate): Promise<AgentToolResult<XopcUseDetails>> {
       const input = rawInput as Static<typeof XopcAgentSchema>;
       const { command, dryRun, ...rest } = input;

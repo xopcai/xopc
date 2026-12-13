@@ -1,5 +1,6 @@
 import {
   browserDom,
+  verifyBrowserResult,
   buildQueryDomScript,
   normalizeQueryDomOptions,
   sanitizeQueryDomItems,
@@ -110,7 +111,7 @@ export async function executeBrowserCommand(command: BrowserWireCommand, signal?
   try {
     if (signal?.aborted) return { id: command.id, connectionId: command.connectionId, result: fail('ABORTED', 'Operation was cancelled.') };
     const result = await execute(command.input, command.timeoutMs, command.visualFallback, startedAt, signal);
-    return { id: command.id, connectionId: command.connectionId, result };
+    return { id: command.id, connectionId: command.connectionId, result: verifyBrowserResult(command.input, result) };
   } catch (error) {
     return {
       id: command.id,
@@ -158,7 +159,7 @@ async function execute(
     await waitForTabLoad(tabId, timeoutMs);
     if (!attached) resetWindowIdleTimer(sessionId);
     const observation = await observe(sessionId, visualFallback ? 'auto' : 'never', attached);
-    return verified(input, observation, startedAt, 'read');
+    return success(input.action, 'read', startedAt, observation);
   }
   if (input.action === 'tabs') return tabs(sessionId, input, startedAt, timeoutMs);
   if (input.action === 'sequence') return fail('INVALID_INPUT', 'Sequences are expanded by the browser runtime.');
@@ -166,6 +167,7 @@ async function execute(
   if (input.action === 'extract') {
     const tabId = attached?.tabId ?? await getActiveTabId(sessionId);
     const extracted = await extractPageText(tabId, sessionId, input, attached);
+    if (!extracted) return fail('TARGET_NOT_FOUND', 'The extraction target is missing or ambiguous. Observe the current page and select it again.');
     return {
       ok: true,
       receipt: { action: 'extract', risk: 'read', durationMs: Date.now() - startedAt, verified: true, extracted },
@@ -196,7 +198,7 @@ async function execute(
     await waitForTabLoad(tabId, timeoutMs).catch(() => {});
     if (!attached) resetWindowIdleTimer(sessionId);
     const observation = await observe(sessionId, visualFallback ? 'auto' : 'never', attached);
-    return verified(input, observation, startedAt, 'read');
+    return success(input.action, 'read', startedAt, observation);
   }
   if (input.action === 'click_at' || input.action === 'hover_at') {
     const tabId = attached?.tabId ?? await getActiveTabId(sessionId);
@@ -210,7 +212,7 @@ async function execute(
     }
     await new Promise((resolve) => setTimeout(resolve, 200));
     const observation = await observe(sessionId, visualFallback ? 'auto' : 'never', attached);
-    return verified(input, observation, startedAt, input.action === 'hover_at' ? 'read' : 'draft');
+    return success(input.action, input.action === 'hover_at' ? 'read' : 'draft', startedAt, observation);
   }
 
   if (input.action === 'resolve') {
@@ -235,7 +237,7 @@ async function execute(
   ) {
     return fail(
       'INVALID_INPUT',
-      `Action "${input.action}" is not supported by the Chrome extension driver. Supported actions: observe, navigate, extract, query_dom, click, click_at, hover, hover_at, fill, select, check, press, scroll, wait, history, tabs, upload, sequence, close.`,
+      `Action "${(input as BrowserActionInput).action}" is not supported by the Chrome extension driver. Supported actions: observe, navigate, extract, query_dom, click, click_at, hover, hover_at, fill, select, check, press, scroll, wait, history, tabs, upload, sequence, close.`,
     );
   }
   const current = observations.get(stateKey);
@@ -337,13 +339,13 @@ async function execute(
   } else {
     return fail(
       'INVALID_INPUT',
-      `Action "${input.action}" is not supported by the Chrome extension driver. Supported actions: observe, navigate, extract, query_dom, click, click_at, hover, hover_at, fill, select, check, press, scroll, wait, history, tabs, upload, sequence, close.`,
+      `Action "${(input as BrowserActionInput).action}" is not supported by the Chrome extension driver. Supported actions: observe, navigate, extract, query_dom, click, click_at, hover, hover_at, fill, select, check, press, scroll, wait, history, tabs, upload, sequence, close.`,
     );
   }
 
   await new Promise((resolve) => setTimeout(resolve, 200));
   const observation = await observe(sessionId, visualFallback ? 'auto' : 'never', attached);
-  return verified(input, observation, startedAt, 'draft');
+  return success(input.action, 'draft', startedAt, observation);
 }
 
 async function observe(
@@ -489,26 +491,6 @@ async function pressKey(tabId: number, key: string): Promise<void> {
   await cdp.dispatchInput(tabId, 'dispatchKeyEvent', { type: 'keyUp', key });
 }
 
-function verified(
-  input: BrowserActionInput,
-  observation: BrowserObservation,
-  startedAt: number,
-  risk: 'read' | 'draft',
-): BrowserControlResult {
-  const expectation = 'expect' in input ? input.expect : undefined;
-  const pageText = observation.nodes.map((node) => `${node.name}\n${node.value ?? ''}`).join('\n');
-  const failure = expectation?.urlIncludes && !observation.url.includes(expectation.urlIncludes)
-    ? `URL does not include ${expectation.urlIncludes}`
-    : expectation?.titleIncludes && !observation.title.includes(expectation.titleIncludes)
-      ? `Title does not include ${expectation.titleIncludes}`
-      : expectation?.textIncludes && !pageText.includes(expectation.textIncludes)
-        ? `Page does not include ${expectation.textIncludes}`
-        : null;
-  return failure
-    ? fail('EXPECTATION_FAILED', failure, observation)
-    : success(input.action, risk, startedAt, observation);
-}
-
 function success(
   action: BrowserActionInput['action'],
   risk: 'read' | 'draft',
@@ -541,7 +523,7 @@ async function extractPageText(
   sessionId: string,
   input: Extract<BrowserActionInput, { action: 'extract' }>,
   attached?: AttachedTarget,
-): Promise<BrowserExtractedText> {
+): Promise<BrowserExtractedText | null> {
   const stateKey = attached?.stateKey ?? sessionId;
   const obs = observations.get(stateKey) ? undefined : await observe(sessionId, 'never', attached);
   const current = observations.get(stateKey)!;
@@ -551,8 +533,9 @@ async function extractPageText(
   const raw = await cdp.evaluate(tabId, `((opts) => {
     let root = document.body;
     if (opts.ref) {
-      const el = document.querySelector('[data-xopc-ref="' + opts.ref.replace(/"/g, '\\\\"') + '"]');
-      if (el) root = el;
+      const matches = document.querySelectorAll('[data-xopc-ref="' + CSS.escape(opts.ref) + '"]');
+      if (matches.length !== 1) return null;
+      root = matches[0];
     }
     let full = (root && root.innerText ? root.innerText : '').replace(/\\r\\n?/g, '\\n').replace(/\\n{3,}/g, '\\n\\n').trim();
     let stoppedBeforeHeading;
@@ -599,7 +582,8 @@ async function extractPageText(
     nextOffset?: number;
     stoppedBeforeHeading?: string;
     scroll?: BrowserExtractedText['scroll'];
-  };
+  } | null;
+  if (!raw) return null;
   return {
     sessionId,
     tabId: String(tabId),

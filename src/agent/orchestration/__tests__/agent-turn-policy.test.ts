@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { createAgentTurnPolicy } from '../agent-turn-policy.js';
+import { createAgentTurnPolicy, toolPolicyIds } from '../agent-turn-policy.js';
 
 function beforeContext(toolName = 'exec_command') {
   return {
@@ -20,6 +20,20 @@ function stopContext(assistantMessages: number) {
 }
 
 describe('agent turn policy', () => {
+  it('counts gateway and operation budgets independently across aliases', async () => {
+    const policy = createAgentTurnPolicy({
+      resolveToolLimit: (name, args) => toolPolicyIds(name, args).map(id => ({ id, maxCalls: id === 'xopc_settings' ? 1 : 2 })),
+    });
+    expect(await policy.beforeToolCall(beforeContext('xopc_settings'))).toBeUndefined();
+    expect(await policy.beforeToolCall(beforeContext('xopc_agent'))).toBeUndefined();
+    expect(await policy.beforeToolCall(beforeContext('xopc_use'))).toMatchObject({ block: true });
+    policy.reset();
+    expect(await policy.beforeToolCall(beforeContext('xopc_settings'))).toBeUndefined();
+    expect(await policy.beforeToolCall(beforeContext('xopc_settings'))).toMatchObject({ block: true });
+    expect(toolPolicyIds('xopc_tool_execute', { toolRef: 'cli:wecom:doc.search' }))
+      .toEqual(['xopc_tool_execute', 'cli:wecom:doc.search']);
+  });
+
   it('applies underlying tool approvals and limits to every batch access', async () => {
     const authorize = vi.fn().mockResolvedValue(undefined);
     const policy = createAgentTurnPolicy({ resolveToolLimit: name => name === 'read_file' ? { id: name, maxCalls: 1 } : undefined, authorizeToolCall: authorize });
