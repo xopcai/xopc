@@ -21,6 +21,7 @@ import {
 } from '../../../../browser/playbook/index.js';
 import type { BrowserNotReadyError } from '../../../../browser/readiness.js';
 import type { BrowserRuntime } from '../../../../browser/runtime/browser-runtime.js';
+import { formatBrowserProfileHeader } from '../../../../browser/runtime/browser-profile.js';
 import {
   getDefaultBrowserWorkflowStore,
   runBrowserWorkflow,
@@ -29,14 +30,14 @@ import {
 import { getEmbeddedExecutionRunId } from '../../../embedded/execution-context.js';
 import { publishArtifactPaths } from '../../publish-artifacts.js';
 
-import { BrowserUseSchema, browserUseInputError, decodeBrowserUseInput, type BrowserUseInput } from './schemas.js';
+import { BrowserUseSchema, browserUseInputError, decodeBrowserUseInput, type BrowserPreferredTarget, type BrowserUseInput } from './schemas.js';
 
 export interface CreateBrowserUseToolDeps {
   getSetupService?: () => import('../../../../browser/setup/service.js').BrowserSetupService | undefined;
   getAgentId?: () => string;
-  getRuntime: () => BrowserRuntime;
+  getRuntime: (preferredTarget?: BrowserPreferredTarget) => BrowserRuntime;
   getTaskId: () => string;
-  getReadiness?: () => Promise<BrowserNotReadyError | null>;
+  getReadiness?: (preferredTarget?: BrowserPreferredTarget) => Promise<BrowserNotReadyError | null>;
   getWorkflowStore?: () => BrowserWorkflowStore;
   getPlaybookStore?: () => SitePlaybookStore;
 }
@@ -48,7 +49,27 @@ export function createBrowserUseTool(
 ): AgentTool<typeof BrowserUseSchema, Record<string, unknown>> {
   const deltaStateByTask = new Map<string, { documentId: string; consecutiveDeltas: number }>();
   const hintedOriginsByTask = new Map<string, Set<string>>();
+  const lastProfileHeaderByTask = new Map<string, string>();
   const publishedDownloads = new Set<string>();
+
+  function attachProfileHeaderIfChanged<
+    T extends { content: Array<{ type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string }>; details: Record<string, unknown> },
+  >(
+    taskId: string,
+    runtime: BrowserRuntime,
+    presented: T,
+  ): T {
+    if (typeof runtime.describeProfile !== 'function') return presented;
+    const header = formatBrowserProfileHeader(runtime.describeProfile(taskId));
+    if (lastProfileHeaderByTask.get(taskId) === header) return presented;
+    lastProfileHeaderByTask.set(taskId, header);
+    const firstTextIdx = presented.content.findIndex((item) => item.type === 'text');
+    if (firstTextIdx === -1) return presented;
+    const content = [...presented.content];
+    const first = content[firstTextIdx] as { type: 'text'; text: string };
+    content[firstTextIdx] = { type: 'text', text: `${header}\n${first.text}` };
+    return { ...presented, content };
+  }
 
   function resolveObservationFormatOpts(
     taskId: string,
@@ -106,11 +127,15 @@ export function createBrowserUseTool(
       ],
     };
   }
-  async function executeAction(input: BrowserActionInput, signal?: AbortSignal): Promise<BrowserControlResult> {
+  async function executeAction(
+    input: BrowserActionInput,
+    signal?: AbortSignal,
+    preferredTarget?: BrowserPreferredTarget,
+  ): Promise<BrowserControlResult> {
     const taskId = deps.getTaskId();
     const setupService = deps.getSetupService?.();
     const verification = setupService?.beforeAction(taskId, deps.getAgentId?.() ?? '', input);
-    const result = await deps.getRuntime().execute(verification?.taskKey ?? taskId, verification?.input ?? input, signal);
+    const result = await deps.getRuntime(preferredTarget).execute(verification?.taskKey ?? taskId, verification?.input ?? input, signal);
     if (verification) setupService!.afterAction(verification.setupId, verification.attemptId, verification.input, result);
     return result;
   }
@@ -124,12 +149,28 @@ export function createBrowserUseTool(
 
     async execute(toolCallId, rawParams, signal) {
       const params = rawParams as BrowserUseInput;
+      const preferredTarget = params.browserTarget;
+      const resolveRuntime = () => {
+        try {
+          return { runtime: deps.getRuntime(preferredTarget) };
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          return {
+            error: {
+              content: [{ type: 'text' as const, text: `[DRIVER_UNAVAILABLE] ${message}` }],
+              details: { ok: false, kind: 'browser_error', error: { code: 'DRIVER_UNAVAILABLE', message } },
+            },
+          };
+        }
+      };
       if (params.action === 'request_user') {
         const reason = typeof params.reason === 'string' && params.reason.trim()
           ? params.reason.trim().slice(0, 400)
           : '需要在浏览器中完成登录或人工确认。';
         const conversationId = deps.getTaskId();
-        const runtime = deps.getRuntime();
+        const resolved = resolveRuntime();
+        if (resolved.error) return resolved.error;
+        const runtime = resolved.runtime;
         const driver = runtime.getActivityDriver?.() ?? runtime.getHostFacts?.(conversationId)?.driverKind;
         if (runtime.supportsUserTakeover === false) {
           const message = 'This remote desktop browser does not support agent-requested takeover. Tell the user which step needs manual work and do not pause the task for browser handback.';
@@ -195,14 +236,16 @@ export function createBrowserUseTool(
             details: { ok: false, kind: 'browser_error', error: { code: 'INVALID_INPUT', message } },
           };
         }
-        const readiness = await deps.getReadiness?.();
+        const readiness = await deps.getReadiness?.(preferredTarget);
         if (readiness) {
           return {
             content: [{ type: 'text', text: `Browser is not ready: ${readiness.hint.detail || readiness.hint.reason}. Open Settings → Browser.` }],
             details: { ok: false, kind: 'browser_setup_required', hint: readiness.hint },
           };
         }
-        const result = await deps.getRuntime().executeClickVisual(deps.getTaskId(), {
+        const resolved = resolveRuntime();
+        if (resolved.error) return resolved.error;
+        const result = await resolved.runtime.executeClickVisual(deps.getTaskId(), {
           target: targetDesc,
           zoom: params.zoom,
           expect: params.expect,
@@ -220,14 +263,16 @@ export function createBrowserUseTool(
             details: { ok: false, kind: 'browser_error', error: { code: 'INVALID_INPUT', message } },
           };
         }
-        const readiness = await deps.getReadiness?.();
+        const readiness = await deps.getReadiness?.(preferredTarget);
         if (readiness) {
           return {
             content: [{ type: 'text', text: `Browser is not ready: ${readiness.hint.detail || readiness.hint.reason}. Open Settings → Browser.` }],
             details: { ok: false, kind: 'browser_setup_required', hint: readiness.hint },
           };
         }
-        const result = await deps.getRuntime().executeHoverVisual(deps.getTaskId(), {
+        const resolved = resolveRuntime();
+        if (resolved.error) return resolved.error;
+        const result = await resolved.runtime.executeHoverVisual(deps.getTaskId(), {
           target: targetDesc,
           zoom: params.zoom,
           expect: params.expect,
@@ -245,14 +290,16 @@ export function createBrowserUseTool(
             details: { ok: false, kind: 'browser_error', error: { code: 'INVALID_INPUT', message } },
           };
         }
-        const readiness = await deps.getReadiness?.();
+        const readiness = await deps.getReadiness?.(preferredTarget);
         if (readiness) {
           return {
             content: [{ type: 'text', text: `Browser is not ready: ${readiness.hint.detail || readiness.hint.reason}. Open Settings → Browser.` }],
             details: { ok: false, kind: 'browser_setup_required', hint: readiness.hint },
           };
         }
-        const result = await deps.getRuntime().executeDragVisual(deps.getTaskId(), {
+        const resolved = resolveRuntime();
+        if (resolved.error) return resolved.error;
+        const result = await resolved.runtime.executeDragVisual(deps.getTaskId(), {
           fromTarget: fromDesc,
           toTarget: params.toTarget,
           deltaX: params.deltaX,
@@ -274,14 +321,16 @@ export function createBrowserUseTool(
             details: { ok: false, kind: 'browser_error', error: { code: 'INVALID_INPUT', message } },
           };
         }
-        const readiness = await deps.getReadiness?.();
+        const readiness = await deps.getReadiness?.(preferredTarget);
         if (readiness) {
           return {
             content: [{ type: 'text', text: `Browser is not ready: ${readiness.hint.detail || readiness.hint.reason}. Open Settings → Browser.` }],
             details: { ok: false, kind: 'browser_setup_required', hint: readiness.hint },
           };
         }
-        const result = await deps.getRuntime().executeVisualRead(deps.getTaskId(), {
+        const resolved = resolveRuntime();
+        if (resolved.error) return resolved.error;
+        const result = await resolved.runtime.executeVisualRead(deps.getTaskId(), {
           question,
           region: params.region,
           sessionId: params.sessionId,
@@ -308,18 +357,22 @@ export function createBrowserUseTool(
         return presentResult(result, false);
       }
       if (params.action === 'playbook') {
+        const resolved = resolveRuntime();
+        if (resolved.error) return resolved.error;
         return handlePlaybookAction(params, {
           store: deps.getPlaybookStore?.() ?? getDefaultSitePlaybookStore(),
-          runtime: deps.getRuntime(),
+          runtime: resolved.runtime,
           taskKey: deps.getTaskId(),
         });
       }
       if (params.action === 'workflow') {
+        const resolved = resolveRuntime();
+        if (resolved.error) return resolved.error;
         return handleWorkflowAction(params, {
           store: deps.getWorkflowStore?.() ?? getDefaultBrowserWorkflowStore(),
-          runtime: deps.getRuntime(),
+          runtime: resolved.runtime,
           taskKey: deps.getTaskId(),
-          getReadiness: deps.getReadiness,
+          getReadiness: () => deps.getReadiness?.(preferredTarget) ?? Promise.resolve(null),
           signal,
         });
       }
@@ -335,7 +388,7 @@ export function createBrowserUseTool(
           },
         };
       }
-      const readiness = await deps.getReadiness?.();
+      const readiness = await deps.getReadiness?.(preferredTarget);
       if (readiness && input?.action !== 'close') {
         return {
           content: [{ type: 'text', text: `Browser is not ready: ${readiness.hint.detail || readiness.hint.reason}. Open Settings → Browser.` }],
@@ -343,17 +396,19 @@ export function createBrowserUseTool(
         };
       }
 
-      if (!input) return readPages(params, deps.getRuntime().getLastObservationForTask(deps.getTaskId()), executeAction, signal);
+      const resolved = resolveRuntime();
+      if (resolved.error) return resolved.error;
+      const runtime = resolved.runtime;
+      if (!input) return readPages(params, runtime.getLastObservationForTask(deps.getTaskId()), (step, sig) => executeAction(step, sig, preferredTarget), signal);
       const taskId = deps.getTaskId();
-      const result = await executeAction(input, signal);
-      const runtime = deps.getRuntime();
+      const result = await executeAction(input, signal, preferredTarget);
       const facts = runtime.getHostFacts?.(taskId);
       const observation = result.ok ? result.receipt.observation : result.error.observation;
       const sessionId = observation?.sessionId ?? facts?.browserSessionId;
       const excerpt = observation?.textExcerpt?.slice(0, 1200) ?? '';
       const oauthError = observation?.siteIssue === 'oauth_redirect'
         || (/"error"\s*:\s*"invalid_request"/i.test(excerpt) && /"error_description"\s*:\s*"[^"\n]*redirect_uri/i.test(excerpt));
-      const response = oauthError ? {
+      const baseResponse = oauthError ? {
         content: [{ type: 'text' as const, text: 'The sign-in page rejected the callback address (invalid_request, redirect_uri). The browser remains on that page.' }],
         details: { ok: result.ok },
       } : appendPlaybookHintIfNeeded(taskId, input.action, result, presentResult(
@@ -361,6 +416,7 @@ export function createBrowserUseTool(
         input.action === 'navigate' && (input.maxChars !== undefined || Boolean(input.beforeHeading)),
         resolveObservationFormatOpts(taskId, input.action, result),
       ));
+      const response = input.action === 'close' ? baseResponse : attachProfileHeaderIfChanged(taskId, runtime, baseResponse);
       const issue = oauthError ? 'oauth_redirect' : result.ok ? undefined
         : facts?.driverKind === 'extension' && result.error.message.startsWith('BROWSER_CONTROL_REVOKED:')
           ? 'chrome_control_stopped' : result.error.code;

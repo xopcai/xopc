@@ -159,4 +159,46 @@ describe('browser_use tool', () => {
     expect(execute).not.toHaveBeenCalled();
     expect(result.details).toMatchObject({ ok: false, kind: 'browser_setup_required' });
   });
+
+  it('forwards browserTarget preference and surfaces active Browser runtime profile on first observation', async () => {
+    const execute = vi.fn().mockResolvedValue({
+      ok: true,
+      receipt: {
+        action: 'observe', risk: 'read', durationMs: 2, verified: true,
+        observation: {
+          sessionId: 'session-1', tabId: 'tab-1', revision: 1, documentId: 'doc-1',
+          url: 'https://example.com', title: 'Example', nodes: [],
+          changes: { added: [], changed: [], removed: [] },
+        },
+      },
+    });
+    const getRuntime = vi.fn((preferredTarget?: 'auto' | 'builtin' | 'chrome') => {
+      if (preferredTarget === 'chrome') {
+        throw new Error('Chrome extension is not connected.');
+      }
+      return {
+        execute,
+        describeProfile: () => ({
+          driver: 'electron_managed' as const,
+          label: 'Electron built-in browser',
+          capabilities: ['dom', 'extract', 'query_dom', 'network', 'script'] as const,
+          constraints: [] as const,
+        }),
+      } as unknown as BrowserRuntime;
+    });
+    const tool = createBrowserUseTool({
+      getRuntime,
+      getTaskId: () => 'task-1',
+    });
+
+    const chromeErr = await tool.execute('call-chrome', { action: 'observe', browserTarget: 'chrome' }, undefined as never, undefined as never);
+    expect(getRuntime).toHaveBeenCalledWith('chrome');
+    expect((chromeErr.content[0] as { text: string }).text).toContain('[DRIVER_UNAVAILABLE]');
+    expect((chromeErr.content[0] as { text: string }).text).toContain('Chrome extension is not connected');
+
+    const builtinOk = await tool.execute('call-builtin', { action: 'observe', browserTarget: 'builtin' }, undefined as never, undefined as never);
+    expect(getRuntime).toHaveBeenCalledWith('builtin');
+    expect((builtinOk.content[0] as { text: string }).text).toContain('Browser: electron_managed (Electron built-in browser)');
+    expect((builtinOk.content[0] as { text: string }).text).toContain('capabilities=[dom, extract, query_dom, network, script]');
+  });
 });

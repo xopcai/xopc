@@ -92,10 +92,32 @@ export function okText(details: XopcUseDetails): AgentToolResult<XopcUseDetails>
   };
 }
 
+function recoveryHintForXopcError(message: string, details: XopcUseDetails): string | undefined {
+  const lower = message.toLowerCase();
+  if (/expectedrevision|expectedversion|revision|version|conflict|stale/i.test(lower)) {
+    const readCmd = details.mode === 'agent' ? 'get (or list for set_default)'
+      : details.mode === 'task' || details.mode === 'task_run' ? 'get'
+      : 'list/get';
+    return `Read the current object with mode="${details.mode}", command="${readCmd}" to get the latest revision/version, then retry once.`;
+  }
+  if (/unknown.*command|unsupported.*command|invalid.*command/i.test(lower)) {
+    const topic = ['agent', 'settings', 'automation'].includes(details.mode) ? `, topic="${details.mode}"` : '';
+    return `Check valid commands in tool_manual({ tool: "xopc_use"${topic} }).`;
+  }
+  if (/required|missing/i.test(lower) && details.mode === 'settings' && details.command === 'patch') {
+    return 'Run settings inspect first, pass { target, patch }, and set confirm:true after a Tier 2 dryRun preview.';
+  }
+  if (/required|missing/i.test(lower) && details.mode === 'agent' && details.command === 'patch_profile') {
+    return 'Read the current agent with command="get", then pass { id, expectedRevision, patch: { name?, description?, style?, language? } }.';
+  }
+  return undefined;
+}
+
 export function errorText(message: string, details: XopcUseDetails): AgentToolResult<XopcUseDetails> {
+  const nextAction = recoveryHintForXopcError(message, details);
   return {
-    content: [{ type: 'text', text: `Error: ${message}` }],
-    details: { ...details, result: { ok: false, error: message } },
+    content: [{ type: 'text', text: nextAction ? `Error: ${message}\nNext action: ${nextAction}` : `Error: ${message}` }],
+    details: { ...details, result: { ok: false, error: message, ...(nextAction ? { nextAction } : {}) } },
   };
 }
 

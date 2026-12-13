@@ -45,4 +45,21 @@ describe('browser subagent routing guidance', () => {
     expect(configGuide).toContain('`delegate_subagent(mode="browser")`');
     expect(configGuide).toContain('resumeId');
   });
+
+  it('aligns Personal Agent browser delegation with delegate_task instead of conflicting delegate_subagent instructions', () => {
+    const section = buildToolingSection({
+      promptRole: 'personal',
+      toolNames: ['read_file', 'browser_use', 'delegate_task', 'delegate_subagent'],
+    });
+    expect(section).toContain('delegate_task(command="submit")');
+    expect(section).not.toContain('call `delegate_subagent(mode="browser"');
+
+    const proactive = buildProactiveDataAccessGuide({
+      agentId: 'personal-1',
+      promptRole: 'personal',
+      toolNames: ['tool_search', 'browser_use', 'delegate_task', 'delegate_subagent'],
+    });
+    expect(proactive).toContain('delegate_task(command="submit")');
+    expect(proactive).not.toContain('call `delegate_subagent(mode="browser"');
+  });
 });

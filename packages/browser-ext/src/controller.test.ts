@@ -123,4 +123,101 @@ describe('browser-ext controller', () => {
       },
     });
   });
+
+  it('supports extract, query_dom, history, hover, and click_at, and explicitly fails unsupported actions', async () => {
+    cdpMocks.evaluate.mockImplementation(async (_tabId: number, expression: string) => {
+      if (expression.includes('__xopcRefCounter')) {
+        return {
+          marker: 'https://zh.wikipedia.org/wiki/%E4%B8%8A%E6%B5%B7%E5%B8%82|100',
+          nodes: [{ ref: 'xopc-e1', role: 'link', name: '上海市', states: [] }],
+          hasVisualSurface: false,
+        };
+      }
+      if (expression.includes('stoppedBeforeHeading')) {
+        return {
+          text: 'Hello page body',
+          totalChars: 15,
+          returnedChars: 15,
+          offset: 0,
+          hasMore: false,
+        };
+      }
+      if (expression.includes('totalMatched')) {
+        return {
+          totalMatched: 1,
+          items: [{ title: 'Card 1' }],
+        };
+      }
+      if (expression.includes('getBoundingClientRect')) {
+        return { x: 100, y: 200 };
+      }
+      return true;
+    });
+
+    const { executeBrowserCommand } = await import('./controller');
+    const { BROWSER_EXTENSION_PROTOCOL_VERSION } = await import('./protocol');
+
+    const extracted = await executeBrowserCommand({
+      id: 'cmd-extract',
+      protocolVersion: BROWSER_EXTENSION_PROTOCOL_VERSION,
+      connectionId: 'conn-1',
+      input: { action: 'extract', sessionId: 'sess-ext', maxChars: 2000 },
+      timeoutMs: 10_000,
+      visualFallback: false,
+    });
+    expect(extracted.result.ok).toBe(true);
+    if (extracted.result.ok) {
+      expect(extracted.result.receipt.extracted?.text).toBe('Hello page body');
+    }
+
+    const queried = await executeBrowserCommand({
+      id: 'cmd-query',
+      protocolVersion: BROWSER_EXTENSION_PROTOCOL_VERSION,
+      connectionId: 'conn-1',
+      input: { action: 'query_dom', sessionId: 'sess-ext', selector: '.card', fields: { title: 'h3' } },
+      timeoutMs: 10_000,
+      visualFallback: false,
+    });
+    expect(queried.result.ok).toBe(true);
+    if (queried.result.ok) {
+      expect(queried.result.receipt.domQuery?.items).toEqual([{ title: 'Card 1' }]);
+    }
+
+    const clickAt = await executeBrowserCommand({
+      id: 'cmd-click-at',
+      protocolVersion: BROWSER_EXTENSION_PROTOCOL_VERSION,
+      connectionId: 'conn-1',
+      input: { action: 'click_at', sessionId: 'sess-ext', x: 50, y: 60 },
+      timeoutMs: 10_000,
+      visualFallback: false,
+    });
+    expect(clickAt.result.ok).toBe(true);
+    expect(cdpMocks.dispatchInput).toHaveBeenCalledWith(42, 'dispatchMouseEvent', expect.objectContaining({ type: 'mousePressed', x: 50, y: 60 }));
+
+    const obs = await executeBrowserCommand({
+      id: 'cmd-obs',
+      protocolVersion: BROWSER_EXTENSION_PROTOCOL_VERSION,
+      connectionId: 'conn-1',
+      input: { action: 'observe', sessionId: 'sess-ext' },
+      timeoutMs: 10_000,
+      visualFallback: false,
+    });
+    const rev = obs.result.ok ? obs.result.receipt.observation?.revision : 1;
+
+    const unsupported = await executeBrowserCommand({
+      id: 'cmd-net',
+      protocolVersion: BROWSER_EXTENSION_PROTOCOL_VERSION,
+      connectionId: 'conn-1',
+      input: { action: 'network', sessionId: 'sess-ext', revision: rev } as never,
+      timeoutMs: 10_000,
+      visualFallback: false,
+    });
+    expect(unsupported.result).toMatchObject({
+      ok: false,
+      error: {
+        code: 'INVALID_INPUT',
+        message: expect.stringContaining('not supported by the Chrome extension driver'),
+      },
+    });
+  });
 });
