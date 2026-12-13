@@ -9,10 +9,10 @@ import { formatDuration, formatTokens, type StorylineNode, type WaterfallRow } f
 export type TimelineViewMode = 'storyline' | 'waterfall';
 
 function waterfallBarColor(span: WorkbenchSpanRecord): string {
-  if (span.status === 'error') return 'bg-rose-500/80';
-  if (span.name === 'context.compaction' || span.name === 'model.fallback') return 'bg-amber-500/80';
+  if (span.status === 'error') return 'bg-danger-solid/80';
+  if (span.name === 'context.compaction' || span.name === 'model.fallback') return 'bg-warning-solid/80';
   if (span.type === 'generation') return 'bg-accent/85';
-  if (span.type === 'tool') return 'bg-emerald-500/80';
+  if (span.type === 'tool') return 'bg-success-solid/80';
   return 'bg-fg-subtle/40';
 }
 
@@ -72,13 +72,13 @@ export function ExecutionTimeline({
                     type="button"
                     onClick={() => onSelectNode(node.id)}
                     className={cn(
-                      'flex w-full items-center gap-2 rounded-xl bg-amber-500/10 px-3 py-2.5 text-left text-xs transition-colors hover:bg-amber-500/15',
+                      'flex w-full items-center gap-2 rounded-xl bg-warning-soft px-3 py-2.5 text-left text-xs transition-colors hover:bg-warning-solid/20',
                       selected && 'ring-1 ring-accent',
                     )}
                   >
-                    <RefreshCw className="size-3.5 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden />
+                    <RefreshCw className="size-3.5 shrink-0 text-warning-fg" aria-hidden />
                     <div className="min-w-0 flex-1">
-                      <div className="font-medium text-amber-700 dark:text-amber-300">{node.title}</div>
+                      <div className="font-medium text-warning-fg">{node.title}</div>
                       {node.subtitle && <div className="truncate text-fg-muted">{node.subtitle}</div>}
                     </div>
                     <span className="shrink-0 font-mono text-[11px] text-fg-muted">{formatDuration(node.durationMs)}</span>
@@ -93,7 +93,7 @@ export function ExecutionTimeline({
                     type="button"
                     onClick={() => onSelectNode(node.id)}
                     className={cn(
-                      'w-full rounded-xl p-3 text-left transition-all',
+                      'w-full rounded-xl p-3 text-left transition-[background-color,box-shadow]',
                       selected
                         ? 'bg-surface-panel shadow-surface ring-1 ring-accent/40'
                         : 'bg-surface-panel/70 hover:bg-surface-panel',
@@ -118,7 +118,7 @@ export function ExecutionTimeline({
                   <div
                     key={node.id}
                     className={cn(
-                      'overflow-hidden rounded-xl transition-all',
+                      'overflow-hidden rounded-xl transition-[background-color,box-shadow]',
                       isSubagent && 'ml-3 border-l-2 border-accent/40',
                       selected
                         ? 'bg-surface-panel shadow-surface ring-1 ring-accent/45'
@@ -145,7 +145,7 @@ export function ExecutionTimeline({
                       <div className="mt-1.5 flex flex-wrap items-center gap-2 font-mono text-[11px] text-fg-muted">
                         <span>{formatTokens(step.tokens.totalInput)} → {formatTokens(step.tokens.output)}</span>
                         {step.tokens.cacheRead > 0 && (
-                          <span className="inline-flex items-center gap-0.5 text-emerald-600 dark:text-emerald-400">
+                          <span className="inline-flex items-center gap-0.5 text-success-fg">
                             <Zap className="size-2.5" aria-hidden />
                             {step.tokens.cacheHitRate}%
                           </span>
@@ -166,7 +166,7 @@ export function ExecutionTimeline({
                           {step.interventionLabels.map((lbl) => (
                             <span
                               key={lbl}
-                              className="inline-flex items-center gap-1 rounded-full bg-amber-500/12 px-2 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300"
+                              className="inline-flex items-center gap-1 rounded-full bg-warning-soft px-2 py-0.5 text-[10px] font-medium text-warning-fg"
                             >
                               <AlertTriangle className="size-2.5" aria-hidden />
                               {lbl}
@@ -187,9 +187,9 @@ export function ExecutionTimeline({
                           >
                             <span className="inline-flex min-w-0 items-center gap-1.5">
                               {tool.status === 'error' ? (
-                                <XCircle className="size-3 shrink-0 text-rose-500" aria-hidden />
+                                <XCircle className="size-3 shrink-0 text-danger-fg" aria-hidden />
                               ) : (
-                                <CheckCircle2 className="size-3 shrink-0 text-emerald-500" aria-hidden />
+                                <CheckCircle2 className="size-3 shrink-0 text-success-fg" aria-hidden />
                               )}
                               <Wrench className="size-3 shrink-0 text-fg-subtle" aria-hidden />
                               <span className="truncate font-mono text-[11px] text-fg">{tool.toolName}</span>

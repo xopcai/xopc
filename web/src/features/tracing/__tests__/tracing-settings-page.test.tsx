@@ -2,6 +2,7 @@
 
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { queries, request, credentialState, copy, loadState, retryLoad } = vi.hoisted(() => ({ queries: [] as URLSearchParams[], request: vi.fn(), credentialState: { configured: false }, copy: vi.fn(async () => true), loadState: { failed: false, lastError: '' }, retryLoad: vi.fn(async () => {}) }));
@@ -33,6 +34,9 @@ import { TracingSettingsPage } from '../tracing-settings-page';
 
 let container: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
+function renderPage() {
+  act(() => root.render(<MemoryRouter><TracingSettingsPage /></MemoryRouter>));
+}
 function button(label: string) {
   const result = [...container.querySelectorAll<HTMLButtonElement>('button')].find(item => item.textContent === label);
   if (!result) throw new Error(`Missing button: ${label}`);
@@ -51,14 +55,14 @@ beforeEach(() => {
   request.mockReset();
   request.mockImplementation(async (_path: string, method: string, body: unknown) => method === 'PATCH' ? { config: body } : { ok: true });
   container = document.createElement('div'); document.body.append(container); root = createRoot(container);
-  act(() => root.render(<TracingSettingsPage />));
+  renderPage();
 });
 afterEach(() => { act(() => root.unmount()); container.remove(); vi.restoreAllMocks(); vi.useRealTimers(); });
 
 describe('tracing records navigation', () => {
   it('keeps a recorder failure distinct from task results and retains diagnostics behind details', () => {
     loadState.lastError = 'Trace worker stopped';
-    act(() => root.render(<TracingSettingsPage />));
+    renderPage();
     act(() => button('Capture settings').click());
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('Trace recording is unavailable');
     const diagnostic = [...container.querySelectorAll('details')].find(item => item.textContent?.includes('Trace worker stopped'))!;
@@ -68,7 +72,7 @@ describe('tracing records navigation', () => {
   });
   it('explains a failed load without calling it an empty result and retries the same list', () => {
     loadState.failed = true;
-    act(() => root.render(<TracingSettingsPage />));
+    renderPage();
     expect(results().textContent).toContain('Unable to load execution records');
     expect(results().textContent).not.toContain('Tracing service unavailable');
     expect(results().textContent).not.toContain('No traces in this range');
@@ -105,6 +109,7 @@ describe('tracing records navigation', () => {
     expect(queries.at(-1)!.get('cursor')).toBeNull();
   });
   it('separates execution records from editable capture settings', () => {
+    expect(container.querySelector('a[href="/debug"]')?.textContent).toBe('Open Debug Workbench');
     expect(container.textContent).not.toContain('Storage budget (MiB)');
     act(() => button('Capture settings').click());
     expect(container.textContent).toContain('Storage budget (MiB)');

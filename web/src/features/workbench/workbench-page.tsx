@@ -508,7 +508,7 @@ export function WorkbenchPage() {
                 ? t('Lossless local blob capture active', '本地无损去重采集已开启')
                 : t('Lossless local blob capture paused', '本地无损采集已关闭')}
             >
-              <span className={cn('size-2 rounded-full', runs.data.workbenchCaptureEnabled ? 'bg-emerald-500' : 'bg-amber-500')} aria-hidden />
+              <span className={cn('size-2 rounded-full', runs.data.workbenchCaptureEnabled ? 'bg-success-solid' : 'bg-warning-solid')} aria-hidden />
               <span>{runs.data.workbenchCaptureEnabled ? t('Lossless capture', '无损采集') : t('Capture off', '采集关闭')}</span>
             </span>
           )}
@@ -648,7 +648,7 @@ export function WorkbenchPage() {
                               <span
                                 className={cn(
                                   'size-2 shrink-0 rounded-full',
-                                  row.status === 'error' ? 'bg-rose-500' : row.status === 'running' ? 'animate-pulse bg-accent' : 'bg-emerald-500',
+                                  row.status === 'error' ? 'bg-danger-solid' : row.status === 'running' ? 'animate-pulse bg-accent' : 'bg-success-solid',
                                 )}
                                 aria-hidden
                               />
@@ -665,8 +665,8 @@ export function WorkbenchPage() {
                               {row.stats ? `${row.stats.generations}s · ${row.stats.toolCalls}t · ${formatTokens(row.stats.tokens)} tok` : row.traceId.slice(0, 10)}
                             </span>
                             <span className="inline-flex items-center gap-1">
-                              {cacheHitPct > 0 && <span className="text-emerald-600 dark:text-emerald-400">⚡{cacheHitPct}%</span>}
-                              {row.stats?.hasIntervention && <AlertTriangle className="size-3 text-amber-500" aria-hidden />}
+                              {cacheHitPct > 0 && <span className="text-success-fg">⚡{cacheHitPct}%</span>}
+                              {row.stats?.hasIntervention && <AlertTriangle className="size-3 text-warning-fg" aria-hidden />}
                             </span>
                           </div>
 
@@ -752,7 +752,7 @@ export function WorkbenchPage() {
                       <span
                         className={cn(
                           'size-1.5 rounded-full',
-                          runRow.status === 'error' ? 'bg-rose-500' : runRow.status === 'running' ? 'animate-pulse bg-accent' : 'bg-emerald-500',
+                          runRow.status === 'error' ? 'bg-danger-solid' : runRow.status === 'running' ? 'animate-pulse bg-accent' : 'bg-success-solid',
                         )}
                         aria-hidden
                       />
@@ -802,7 +802,7 @@ export function WorkbenchPage() {
                           variant="ghost"
                           disabled={stoppingLiveChildId === child.id}
                           onClick={() => void handleStopLiveChild(parentConv, child.id)}
-                          className="h-6 rounded-md px-2 py-0 text-[11px] text-rose-600 hover:bg-rose-500/12 hover:text-rose-600 dark:text-rose-400"
+                          className="h-6 rounded-md px-2 py-0 text-[11px] text-danger-fg hover:bg-danger-soft hover:text-danger-fg dark:text-danger-fg"
                         >
                           <Square className="size-2.5 fill-current" aria-hidden />
                           {t('Stop', '中止')}
@@ -939,7 +939,7 @@ export function WorkbenchPage() {
                                 <span
                                   className={cn(
                                     'size-1.5 rounded-full',
-                                    group.status === 'error' ? 'bg-rose-500' : group.status === 'running' ? 'animate-pulse bg-accent' : 'bg-emerald-500',
+                                    group.status === 'error' ? 'bg-danger-solid' : group.status === 'running' ? 'animate-pulse bg-accent' : 'bg-success-solid',
                                   )}
                                   aria-hidden
                                 />
@@ -1007,9 +1007,9 @@ export function WorkbenchPage() {
                                     </span>
                                   )}
                                   {hasError ? (
-                                    <span className="size-1.5 rounded-full bg-rose-400" aria-hidden />
+                                    <span className="size-1.5 rounded-full bg-danger-solid" aria-hidden />
                                   ) : hasIntervention ? (
-                                    <span className="size-1.5 rounded-full bg-amber-400" aria-hidden />
+                                    <span className="size-1.5 rounded-full bg-warning-solid" aria-hidden />
                                   ) : null}
                                 </button>
                               );
@@ -1082,7 +1082,7 @@ export function WorkbenchPage() {
                               <div className="flex flex-wrap items-center gap-3 font-mono text-[11px] text-fg-muted">
                                 <span>In <strong className="font-medium text-fg">{formatTokens(activeStep.tokens.input)}</strong></span>
                                 {activeStep.tokens.cacheRead > 0 && (
-                                  <span className="text-emerald-600 dark:text-emerald-400">
+                                  <span className="text-success-fg">
                                     Cached <strong>{formatTokens(activeStep.tokens.cacheRead)}</strong> ({activeStep.tokens.cacheHitRate}%)
                                   </span>
                                 )}
