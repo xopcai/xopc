@@ -79,20 +79,20 @@ export function TurnDiffPanel({
       <div className="grid gap-3 sm:grid-cols-4">
         <div className="rounded-2xl bg-surface-panel p-3.5 text-xs shadow-surface">
           <div className="text-fg-subtle">{t('Stable Prompt', '稳定区 Prompt')}</div>
-          <div className={cn('mt-1.5 flex items-center gap-1.5 font-medium', stableChanged ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400')}>
+          <div className={cn('mt-1.5 flex items-center gap-1.5 font-medium', stableChanged ? 'text-warning-fg' : 'text-success-fg')}>
             {stableChanged ? <AlertTriangle className="size-3.5" /> : <CheckCircle2 className="size-3.5" />}
             {stableChanged ? t('Changed', '有变化（缓存失效）') : t('Identical', '完全一致')}
           </div>
         </div>
         <div className="rounded-2xl bg-surface-panel p-3.5 text-xs shadow-surface">
           <div className="text-fg-subtle">{t('Dynamic Suffix', '动态区 Prompt')}</div>
-          <div className={cn('mt-1.5 font-medium', dynamicChanged ? 'text-accent-fg' : 'text-emerald-600 dark:text-emerald-400')}>
+          <div className={cn('mt-1.5 font-medium', dynamicChanged ? 'text-accent-fg' : 'text-success-fg')}>
             {dynamicChanged ? t('Updated', '有更新') : t('Unchanged', '无变化')}
           </div>
         </div>
         <div className="rounded-2xl bg-surface-panel p-3.5 text-xs shadow-surface">
           <div className="text-fg-subtle">{t('Tool Schemas', '工具定义集')}</div>
-          <div className={cn('mt-1.5 font-medium', toolsChanged ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400')}>
+          <div className={cn('mt-1.5 font-medium', toolsChanged ? 'text-warning-fg' : 'text-success-fg')}>
             {toolsChanged ? t('Changed', '有变更') : t('Unchanged', '完全一致')}
           </div>
         </div>
@@ -113,7 +113,7 @@ export function TurnDiffPanel({
           <div className="space-y-1.5">
             {addedMessages.map((msg) => (
               <div key={`${msg.index}-${msg.hash}`} className="flex items-center gap-2 rounded-xl bg-surface-grouped px-3 py-2 text-xs">
-                <span className="shrink-0 rounded-md bg-emerald-500/12 px-1.5 py-0.5 font-mono text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
+                <span className="shrink-0 rounded-md bg-success-soft px-1.5 py-0.5 font-mono text-[10px] font-medium text-success-fg">
                   + {msg.role}{msg.toolName ? `:${msg.toolName}` : ''}
                 </span>
                 <span className="min-w-0 flex-1 truncate text-fg-muted">{msg.preview || '(structured)'}</span>
@@ -126,10 +126,10 @@ export function TurnDiffPanel({
 
       {stableDiff.length > 0 && (
         <section className="space-y-1.5">
-          <h3 className="px-1 text-xs font-medium text-amber-700 dark:text-amber-300">{t('Stable Prefix Line Diff', '稳定区 Prompt 行级差异')}</h3>
+          <h3 className="px-1 text-xs font-medium text-warning-fg">{t('Stable Prefix Line Diff', '稳定区 Prompt 行级差异')}</h3>
           <pre className="max-h-72 overflow-auto rounded-2xl bg-surface-panel p-3.5 font-mono text-xs leading-5 shadow-surface">
             {stableDiff.filter((line) => line.kind !== 'same').map((line, idx) => (
-              <div key={idx} className={cn('rounded-sm px-1.5', line.kind === 'add' ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300' : 'bg-rose-500/12 text-rose-700 dark:text-rose-300')}>
+              <div key={idx} className={cn('rounded-sm px-1.5', line.kind === 'add' ? 'bg-success-soft text-success-fg' : 'bg-danger-soft text-danger-fg')}>
                 {line.kind === 'add' ? '+ ' : '- '}{line.text}
               </div>
             ))}
@@ -142,7 +142,7 @@ export function TurnDiffPanel({
           <h3 className="px-1 text-xs font-medium text-accent-fg">{t('Dynamic Suffix Line Diff', '动态区 Prompt 行级差异')}</h3>
           <pre className="max-h-72 overflow-auto rounded-2xl bg-surface-panel p-3.5 font-mono text-xs leading-5 shadow-surface">
             {dynamicDiff.filter((line) => line.kind !== 'same').map((line, idx) => (
-              <div key={idx} className={cn('rounded-sm px-1.5', line.kind === 'add' ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300' : 'bg-rose-500/12 text-rose-700 dark:text-rose-300')}>
+              <div key={idx} className={cn('rounded-sm px-1.5', line.kind === 'add' ? 'bg-success-soft text-success-fg' : 'bg-danger-soft text-danger-fg')}>
                 {line.kind === 'add' ? '+ ' : '- '}{line.text}
               </div>
             ))}

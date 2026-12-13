@@ -36,10 +36,10 @@ export function ContextXRayPanel({
   const hardLimit = budget?.hardLimitTokens || 1;
   const segments = budget ? [
     { key: 'system', label: 'System Prompt', tokens: budget.systemPromptTokens, color: 'bg-accent/80' },
-    { key: 'tools', label: t('Tool Schemas', '工具定义'), tokens: budget.toolSchemaTokens, color: 'bg-violet-500/75' },
-    { key: 'history', label: t('Transcript', '历史对话'), tokens: budget.transcriptTokens, color: 'bg-amber-500/75' },
-    { key: 'current', label: t('Current User', '本轮输入'), tokens: budget.currentUserTokens, color: 'bg-emerald-500/75' },
-    { key: 'images', label: t('Images', '图片'), tokens: budget.imageTokens, color: 'bg-pink-500/75' },
+    { key: 'tools', label: t('Tool Schemas', '工具定义'), tokens: budget.toolSchemaTokens, color: 'bg-fg-subtle/75' },
+    { key: 'history', label: t('Transcript', '历史对话'), tokens: budget.transcriptTokens, color: 'bg-warning-solid/75' },
+    { key: 'current', label: t('Current User', '本轮输入'), tokens: budget.currentUserTokens, color: 'bg-success-solid/75' },
+    { key: 'images', label: t('Images', '图片'), tokens: budget.imageTokens, color: 'bg-fg/75' },
   ].filter((s) => s.tokens > 0) : [];
 
   const parsedTools = useMemo<ToolSchemaItem[]>(() => {
@@ -102,7 +102,7 @@ export function ContextXRayPanel({
                 <div
                   key={seg.key}
                   style={{ width: `${Math.min(100, (seg.tokens / hardLimit) * 100)}%` }}
-                  className={cn('h-full transition-all', seg.color)}
+                  className={cn('h-full transition-[width]', seg.color)}
                   title={`${seg.label}: ${formatTokens(seg.tokens)} tokens`}
                 />
               ))}
@@ -110,7 +110,7 @@ export function ContextXRayPanel({
             {budget.triggerTokens > 0 && budget.triggerTokens < hardLimit && (
               <div
                 style={{ left: `${(budget.triggerTokens / hardLimit) * 100}%` }}
-                className="pointer-events-none absolute top-0 h-full w-0.5 bg-amber-500"
+                className="pointer-events-none absolute top-0 h-full w-0.5 bg-warning-solid"
                 title={t('Compaction trigger threshold', '上下文压缩触发线')}
               />
             )}
@@ -125,7 +125,7 @@ export function ContextXRayPanel({
               </div>
             ))}
             {budget.reducibleToolResultTokens > 0 && (
-              <div className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-300">
+              <div className="inline-flex items-center gap-1 text-warning-fg">
                 <AlertTriangle className="size-3" aria-hidden />
                 {t('Reducible', '可裁剪')}: <span className="font-mono">{formatTokens(budget.reducibleToolResultTokens)}</span>
               </div>
@@ -147,7 +147,7 @@ export function ContextXRayPanel({
                         <div
                           style={{ height: `${hPct}%` }}
                           className={cn(
-                            'w-full rounded-t-md transition-all',
+                            'w-full rounded-t-md transition-[height,background-color]',
                             isCurrent ? 'bg-accent' : 'bg-surface-inset',
                           )}
                           title={`Step #${s.stepIndex}: ${formatTokens(est)} tokens`}
@@ -166,7 +166,7 @@ export function ContextXRayPanel({
       )}
 
       {step.interventionLabels.length > 0 && (
-        <div className="rounded-2xl bg-amber-500/10 px-4 py-3 text-xs text-amber-800 dark:text-amber-200">
+        <div className="rounded-2xl bg-warning-soft px-4 py-3 text-xs text-warning-fg">
           <div className="font-semibold">{t('Runtime Interventions Before This Call', '本轮模型调用前的运行时干预')}</div>
           <ul className="mt-1 list-inside list-disc space-y-0.5">
             {step.interventionLabels.map((lbl) => <li key={lbl}>{lbl}</li>)}
@@ -199,12 +199,12 @@ export function ContextXRayPanel({
             const roleStyle = msg.role === 'user'
               ? 'bg-accent-soft text-accent-fg'
               : msg.role === 'assistant'
-                ? 'bg-violet-500/12 text-violet-700 dark:text-violet-300'
+                ? 'bg-surface-hover text-fg'
                 : msg.role === 'toolResult'
                   ? msg.isError
-                    ? 'bg-rose-500/12 text-rose-700 dark:text-rose-300'
-                    : 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
-                  : 'bg-amber-500/12 text-amber-700 dark:text-amber-300';
+                    ? 'bg-danger-soft text-danger-fg'
+                    : 'bg-success-soft text-success-fg'
+                  : 'bg-warning-soft text-warning-fg';
 
             return (
               <div key={`${msg.index}-${msg.hash}`} className="overflow-hidden rounded-xl bg-surface-panel shadow-surface">

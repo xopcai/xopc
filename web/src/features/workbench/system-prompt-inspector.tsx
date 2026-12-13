@@ -73,7 +73,7 @@ export function SystemPromptInspector({
         <div className="space-y-1.5">
           <div className="flex flex-wrap items-center gap-3 text-xs">
             <span className="inline-flex items-center gap-1.5 font-medium text-fg">
-              <Lock className="size-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden />
+              <Lock className="size-3.5 text-success-fg" aria-hidden />
               {t('Stable Prefix', '稳定缓存区')}
               <span className="font-mono text-fg-muted">
                 ~{formatTokens(Math.ceil(step.stablePromptChars / 4))} tok ({Math.round((step.stablePromptChars / totalChars) * 100)}%)
@@ -87,13 +87,13 @@ export function SystemPromptInspector({
               </span>
             </span>
             {step.tokens.cacheRead > 0 && (
-              <span className="font-mono text-emerald-600 dark:text-emerald-400">
+              <span className="font-mono text-success-fg">
                 KV Read {formatTokens(step.tokens.cacheRead)} ({step.tokens.cacheHitRate}%)
               </span>
             )}
           </div>
           {cacheChanges.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2 text-xs text-amber-700 dark:text-amber-300">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-warning-fg">
               <AlertTriangle className="size-3.5 shrink-0" aria-hidden />
               <span>
                 {t('Cache invalidated:', '缓存失效原因：')} <code className="font-mono">{cacheChanges.join(', ')}</code>
@@ -118,7 +118,7 @@ export function SystemPromptInspector({
             ]}
           />
           <Button variant="ghost" onClick={() => void handleCopy()} className="h-8 rounded-lg px-2.5 py-0 text-xs">
-            {copied ? <Check className="size-3.5 text-emerald-500" /> : <Copy className="size-3.5" />}
+            {copied ? <Check className="size-3.5 text-success-fg" /> : <Copy className="size-3.5" />}
             {copied ? t('Copied', '已复制') : t('Copy', '复制')}
           </Button>
         </div>
@@ -141,7 +141,7 @@ export function SystemPromptInspector({
           <section className="space-y-2">
             <div className="flex items-center justify-between px-1 text-xs font-medium text-fg-muted">
               <span className="inline-flex items-center gap-1.5">
-                <Lock className="size-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden />
+                <Lock className="size-3.5 text-success-fg" aria-hidden />
                 {t('Stable Prefix (KV-Cached Across Turns)', '稳定缓存区（跨轮复用 KV Cache）')}
               </span>
               <span className="font-mono text-[11px] text-fg-subtle">
@@ -162,7 +162,7 @@ export function SystemPromptInspector({
                       {isOpen ? <ChevronDown className="size-3.5 shrink-0 text-fg-subtle" /> : <ChevronRight className="size-3.5 shrink-0 text-fg-subtle" />}
                       <span className="min-w-0 flex-1 truncate font-medium text-fg">{sec.title}</span>
                       <div className="hidden h-1.5 w-24 overflow-hidden rounded-full bg-surface-inset sm:block">
-                        <div className="h-full rounded-full bg-emerald-500/75" style={{ width: `${Math.min(100, pct)}%` }} />
+                        <div className="h-full rounded-full bg-success-solid/75" style={{ width: `${Math.min(100, pct)}%` }} />
                       </div>
                       <span className="w-24 shrink-0 text-right font-mono text-[11px] text-fg-subtle">
                         ~{formatTokens(sec.estimatedTokens)} ({pct}%)

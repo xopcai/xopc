@@ -588,7 +588,7 @@ export function LiveDebugPane({
       <div className="shrink-0 space-y-2.5 border-b border-edge-subtle bg-surface-panel px-4 py-3">
         <div className="flex items-center justify-between gap-2">
           <span className="inline-flex items-center gap-2 text-xs font-semibold text-fg">
-            <span className={cn('size-2 rounded-full', isRunning ? 'animate-pulse bg-emerald-500' : 'bg-fg-subtle/50')} aria-hidden />
+            <span className={cn('size-2 rounded-full', isRunning ? 'animate-pulse bg-success-solid' : 'bg-fg-subtle/50')} aria-hidden />
             {t('Live Console', '实时交互台')}
           </span>
           <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-fg-muted">
@@ -638,7 +638,7 @@ export function LiveDebugPane({
             <Button
               variant="ghost"
               onClick={() => void handleAbort()}
-              className="h-6 shrink-0 rounded-lg px-2 py-0 text-[11px] text-rose-600 hover:bg-rose-500/15 hover:text-rose-600 dark:text-rose-400"
+              className="h-6 shrink-0 rounded-lg px-2 py-0 text-[11px] text-danger-fg hover:bg-danger-soft hover:text-danger-fg dark:text-danger-fg"
             >
               <Square className="size-2.5 fill-current" aria-hidden />
               {t('Stop', '中止')}
@@ -703,9 +703,9 @@ export function LiveDebugPane({
                     {item.tool.status === 'running' ? (
                       <Loader2 className="size-3.5 animate-spin text-accent-fg" aria-hidden />
                     ) : item.tool.status === 'error' ? (
-                      <XCircle className="size-3.5 text-rose-500" aria-hidden />
+                      <XCircle className="size-3.5 text-danger-fg" aria-hidden />
                     ) : (
-                      <CheckCircle2 className="size-3.5 text-emerald-500" aria-hidden />
+                      <CheckCircle2 className="size-3.5 text-success-fg" aria-hidden />
                     )}
                     <Wrench className="size-3 text-fg-subtle" aria-hidden />
                     {item.tool.toolName}
@@ -736,7 +736,7 @@ export function LiveDebugPane({
           }
           if (item.kind === 'error') {
             return (
-              <div key={item.id} className="rounded-2xl bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-600 dark:text-rose-400">
+              <div key={item.id} className="rounded-2xl bg-danger-soft px-3.5 py-2.5 text-xs text-danger-fg">
                 {item.text}
               </div>
             );
@@ -752,7 +752,7 @@ export function LiveDebugPane({
 
       {/* Elevated Composer Card */}
       <div className="shrink-0 p-3 pt-1">
-        {errorMsg && <p role="alert" className="mb-2 px-1 text-xs text-rose-600 dark:text-rose-400">{errorMsg}</p>}
+        {errorMsg && <p role="alert" className="mb-2 px-1 text-xs text-danger-fg">{errorMsg}</p>}
         <div className="flex items-end gap-2 rounded-2xl border border-edge bg-surface-panel p-2 shadow-surface focus-within:border-accent/60">
           <textarea
             rows={2}
