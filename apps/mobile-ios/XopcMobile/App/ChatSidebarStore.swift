@@ -7,6 +7,7 @@ final class ChatSidebarStore: ObservableObject {
     @Published var archivedOnly = false
     @Published var collapseState = SidebarProjectCollapseState()
     @Published var inboxCollapsed = false
+    @Published var pinnedExpanded = false
 
     @Published var projectGroups: [SidebarProjectGroup] = []
     @Published var inboxSessions: [ConversationSummary] = []
@@ -51,6 +52,7 @@ final class ChatSidebarStore: ObservableObject {
         archivedLoading = false
         archivedError = false
         archivedOnly = false
+        pinnedExpanded = false
     }
 
     func setGroupBy(_ next: SidebarGroupBy) {

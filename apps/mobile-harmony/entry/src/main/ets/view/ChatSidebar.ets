@@ -7,7 +7,9 @@ import {
   DEFAULT_PROJECT_PREVIEW_LIMIT,
   formatCompactSidebarTime,
   groupSidebarRecentByPeriod,
+  resolveSidebarPinnedVisibility,
   XopcSidebarGroupBy,
+  XopcSidebarPinnedVisibility,
   XopcSidebarProjectGroup,
   XopcSidebarRecentBucket,
   XopcSidebarRecentPeriod,
@@ -182,6 +184,15 @@ export struct XopcChatSidebar {
       return this.visibleItems(this.display.pinnedSessions);
     }
     return this.visibleItems(this.recentConversations).filter((item: XopcSessionItem): boolean => item.status === 'pinned');
+  }
+
+  private pinnedVisibility(): XopcSidebarPinnedVisibility<XopcSessionItem> {
+    return resolveSidebarPinnedVisibility(
+      this.activePinnedItems(),
+      this.selectedConversationId,
+      this.display.pinnedExpanded,
+      (item: XopcSessionItem): string => item.key,
+    );
   }
 
   private unpinnedRecentItems(): XopcSessionItem[] {
@@ -709,6 +720,22 @@ export struct XopcChatSidebar {
   }
 
   @Builder
+  pinnedToggleButton() {
+    Button({ type: ButtonType.Normal }) {
+      Row({ space: 6 }) {
+        SymbolGlyph(this.pinnedVisibility().showLess ? $r('sys.symbol.chevron_up') : $r('sys.symbol.chevron_down'))
+          .fontSize(11).fontColor([this.colors.secondary]).accessibilityLevel('no')
+        Text(this.pinnedVisibility().showLess
+          ? $r('app.string.sidebar_show_less')
+          : $r('app.string.sidebar_show_more_count', this.pinnedVisibility().remainingCount))
+          .fontSize(12.5).fontColor(this.colors.secondary).layoutWeight(1).textAlign(TextAlign.Start)
+      }.width('100%').alignItems(VerticalAlign.Center)
+    }.id('chat-sidebar-pinned-toggle').width('100%').height(32).padding({ left: 10, right: 10 })
+      .backgroundColor(Color.Transparent)
+      .onClick((): void => { this.display.togglePinnedExpanded(); }, SIDEBAR_TAP_SLOP_VP)
+  }
+
+  @Builder
   sidebarIcon(icon: Resource, label: Resource, id: string, action: () => void) {
     Button({ type: ButtonType.Circle }) {
       Image(icon).width(22).height(22)
@@ -771,9 +798,12 @@ export struct XopcChatSidebar {
           } else if (this.display.groupBy === 'projects') {
             if (this.activePinnedItems().length > 0) {
               ListItem() { this.sectionHeading($r('app.string.sessions_pinned'), true, false) }
-              ForEach(this.activePinnedItems(),
+              ForEach(this.pinnedVisibility().visibleItems,
                 (item: XopcSessionItem): void => { ListItem() { this.historyEntry(item, true) } },
                 (item: XopcSessionItem): string => 'pinned:' + item.key)
+              if (this.pinnedVisibility().canToggle) {
+                ListItem() { this.pinnedToggleButton() }
+              }
             }
 
             ListItem() {
@@ -854,9 +884,12 @@ export struct XopcChatSidebar {
             // Recent view (grouped by time periods)
             if (this.activePinnedItems().length > 0) {
               ListItem() { this.sectionHeading($r('app.string.sessions_pinned'), true, false) }
-              ForEach(this.activePinnedItems(),
+              ForEach(this.pinnedVisibility().visibleItems,
                 (item: XopcSessionItem): void => { ListItem() { this.historyEntry(item, true) } },
                 (item: XopcSessionItem): string => 'pinned:' + item.key)
+              if (this.pinnedVisibility().canToggle) {
+                ListItem() { this.pinnedToggleButton() }
+              }
             }
 
             if (this.unpinnedRecentItems().length > 0 || this.activePinnedItems().length === 0) {

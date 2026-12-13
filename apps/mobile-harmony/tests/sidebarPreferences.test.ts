@@ -8,6 +8,7 @@ import {
   parseSidebarCollapseState,
   parseSidebarGroupBy,
   parseSidebarSortBy,
+  resolveSidebarPinnedVisibility,
   serializeSidebarCollapseState,
   type XopcSidebarProjectGroup,
 } from '../entry/src/main/ets/common/sidebarPreferences.ets';
@@ -134,5 +135,40 @@ describe('sidebarPreferences', () => {
     expect(formatCompactSidebarTime(fourDaysIso, 'now', 'Yesterday', false, now)).toBe('4d');
     expect(formatCompactSidebarTime(sameYearIso, 'now', 'Yesterday', false, now)).toBe('10/5');
     expect(formatCompactSidebarTime(prevYearIso, 'now', 'Yesterday', false, now)).toBe('2025/5');
+  });
+
+  it('caps pinned sessions at 5 by default, expands/collapses, and keeps active pinned session visible', () => {
+    const items = Array.from({ length: 8 }, (_, idx) => makeSession(`pin-${idx + 1}`, '2026-12-07T10:00:00Z'));
+    const five = items.slice(0, 5);
+
+    const atLimit = resolveSidebarPinnedVisibility(five, '', false, (item) => item.key);
+    expect(atLimit.visibleItems.map((i) => i.key)).toEqual(['pin-1', 'pin-2', 'pin-3', 'pin-4', 'pin-5']);
+    expect(atLimit.remainingCount).toBe(0);
+    expect(atLimit.canToggle).toBe(false);
+    expect(atLimit.showLess).toBe(false);
+
+    const collapsed = resolveSidebarPinnedVisibility(items, '', false, (item) => item.key);
+    expect(collapsed.visibleItems.map((i) => i.key)).toEqual(['pin-1', 'pin-2', 'pin-3', 'pin-4', 'pin-5']);
+    expect(collapsed.remainingCount).toBe(3);
+    expect(collapsed.canToggle).toBe(true);
+    expect(collapsed.showLess).toBe(false);
+
+    const expanded = resolveSidebarPinnedVisibility(items, '', true, (item) => item.key);
+    expect(expanded.visibleItems).toHaveLength(8);
+    expect(expanded.remainingCount).toBe(0);
+    expect(expanded.canToggle).toBe(true);
+    expect(expanded.showLess).toBe(true);
+
+    const activeBeyond = resolveSidebarPinnedVisibility(items, 'pin-6', false, (item) => item.key);
+    expect(activeBeyond.visibleItems.map((i) => i.key)).toEqual(['pin-1', 'pin-2', 'pin-3', 'pin-4', 'pin-5', 'pin-6']);
+    expect(activeBeyond.remainingCount).toBe(2);
+    expect(activeBeyond.canToggle).toBe(true);
+    expect(activeBeyond.showLess).toBe(false);
+
+    const activeLast = resolveSidebarPinnedVisibility(items, 'pin-8', false, (item) => item.key);
+    expect(activeLast.visibleItems).toHaveLength(8);
+    expect(activeLast.remainingCount).toBe(0);
+    expect(activeLast.canToggle).toBe(false);
+    expect(activeLast.showLess).toBe(false);
   });
 });
