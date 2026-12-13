@@ -41,6 +41,7 @@ export interface HomeQuickComposerProps {
   attachmentsFull: boolean;
   voice: UseRealtimeVoiceReturn;
   chat: ChatMessages;
+  agentSelector?: ReactNode;
   cancelAction?: ReactNode;
   onIntentChange: (value: string) => void;
   onPickFiles: () => void;
@@ -64,6 +65,7 @@ export function HomeQuickComposer({
   attachmentsFull,
   voice,
   chat,
+  agentSelector,
   cancelAction,
   onIntentChange,
   onPickFiles,
@@ -204,6 +206,7 @@ export function HomeQuickComposer({
               onStart={voice.startVoiceInput}
             />
           ) : null}
+          {agentSelector}
         </div>
         {inline ? (
           <span className="hidden text-[11px] text-fg-subtle sm:inline">{labels.shortcut}</span>

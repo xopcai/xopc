@@ -1,15 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
-import { getConnectorDefinition, listConnectorCatalog, listConnectorProviders } from '../catalog.js';
+import { getConnectorDefinition, listLocalConnectors } from '../catalog.js';
 import { isExcludedStoreConnector } from '../excluded-connectors.js';
 
 describe('China connectors move to Store', () => {
-  it('removes the China provider and keeps only generic built-ins and Composio', () => {
-    expect(listConnectorProviders().map(provider => provider.id)).toEqual(['builtin', 'composio']);
-    const ids = listConnectorCatalog().map(definition => definition.id);
+  it('keeps local sources separate from the Store and Composio', () => {
+    const ids = listLocalConnectors().map(definition => definition.id);
     expect(ids).toContain('filesystem');
     expect(ids).toContain('local-files');
-    expect(ids).toContain('composio-gmail');
+    expect(ids).not.toContain('composio-gmail');
     for (const id of ['tencent-meeting', 'tencent-docs', 'amap-maps', 'bailian-web-search', 'dida365', 'flomo', 'railway-12306', 'antv-chart']) {
       expect(ids).not.toContain(id);
       expect(getConnectorDefinition(id)).toBeUndefined();

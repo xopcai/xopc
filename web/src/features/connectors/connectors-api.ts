@@ -379,6 +379,8 @@ export async function fetchComposioConnectorCatalog(params?: {
   pageSize?: number;
   refresh?: boolean;
   verification?: 'verified' | 'experimental' | 'all';
+  understanding?: boolean;
+  signal?: AbortSignal;
 }): Promise<{ connectors: ConnectorDefinition[]; meta: { page: number; pageSize: number; total: number; totalPages: number } }> {
   const search = new URLSearchParams();
   if (params?.q?.trim()) search.set('q', params.q.trim());
@@ -386,12 +388,14 @@ export async function fetchComposioConnectorCatalog(params?: {
   if (params?.pageSize) search.set('pageSize', String(params.pageSize));
   if (params?.refresh) search.set('refresh', '1');
   if (params?.verification) search.set('verification', params.verification);
+  if (params?.understanding) search.set('understanding', '1');
   const suffix = search.size ? `?${search.toString()}` : '';
   const response = await fetchJson<ApiEnvelope<{
     connectors: ConnectorDefinition[];
     meta: { page: number; pageSize: number; total: number; totalPages: number };
   }>>(
     apiUrl(`/api/connectors/composio/catalog${suffix}`),
+    { signal: params?.signal },
   );
   return requirePayload(response, 'Could not load Composio catalog.');
 }
@@ -402,6 +406,7 @@ export async function fetchStoreConnectorCatalog(params?: {
   pageSize?: number;
   category?: string;
   sort?: 'downloads' | 'newest';
+  signal?: AbortSignal;
 }): Promise<{ items: StoreConnectorCatalogItem[]; meta: { page: number; pageSize: number; total: number; totalPages: number } }> {
   const search = new URLSearchParams();
   if (params?.q?.trim()) search.set('q', params.q.trim());
@@ -412,8 +417,25 @@ export async function fetchStoreConnectorCatalog(params?: {
   const suffix = search.size ? `?${search.toString()}` : '';
   const response = await fetchJson<ApiEnvelope<{ items: StoreConnectorCatalogItem[]; meta: { page: number; pageSize: number; total: number; totalPages: number } }>>(
     apiUrl(`/api/capabilities/connectors${suffix}`),
+    { signal: params?.signal },
   );
   return requirePayload(response, 'Could not load Store connector capabilities.');
+}
+
+export type RecommendedStoreConnection = {
+  name: string;
+  type: 'connector' | 'plugin';
+  displayName: string;
+  description: string;
+  iconUrl?: string;
+};
+
+export async function fetchRecommendedStoreConnections(locale: string): Promise<RecommendedStoreConnection[]> {
+  const query = new URLSearchParams({ locale });
+  const response = await fetchJson<ApiEnvelope<{ items: RecommendedStoreConnection[] }>>(
+    apiUrl(`/api/capabilities/connectors/recommended?${query}`),
+  );
+  return requirePayload(response, 'Could not load recommended Store connections.').items;
 }
 
 export async function fetchStoreConnectorInstallPlan(

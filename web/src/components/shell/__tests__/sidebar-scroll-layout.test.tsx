@@ -57,6 +57,7 @@ describe('sidebar scroll layout', () => {
     const sessionList = scrollRegion?.querySelector<HTMLElement>('[data-testid="session-list"]');
 
     expect(scrollRegion).not.toBeNull();
+    expect(scrollRegion?.parentElement?.className).toContain('app-sidebar-scroll-fade');
     expect(newChat?.parentElement?.className).toContain('sticky');
     expect(newChat?.parentElement?.className).toContain('app-sidebar-sticky-surface');
     expect(newChat?.parentElement?.className).not.toContain('bg-surface-rail');

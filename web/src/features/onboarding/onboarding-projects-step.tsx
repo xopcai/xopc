@@ -311,6 +311,17 @@ export function OnboardingProjectsStep({
               </div>
             </div>
           ) : null}
+
+          {!loadingExternalFast && !externalFast.some((entry) => entry.installed) && !externalProbes.some((entry) => entry.installed) ? (
+            <p
+              data-onboarding-external-runtimes-footnote
+              className="px-1 text-center text-xs leading-5 text-fg-subtle"
+            >
+              {zh
+                ? '稍后也可以在「智能体 → 外部编程」中随时接入本机 Claude Code、Codex 或 Antigravity。'
+                : 'You can also connect local Claude Code, Codex, or Antigravity anytime in Agents → External coding.'}
+            </p>
+          ) : null}
         </>
       ) : null}
 

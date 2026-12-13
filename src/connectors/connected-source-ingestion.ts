@@ -379,7 +379,7 @@ export async function ingestComposioConnectedSource(input: {
   sourceItemIds: string[];
   recordIds: string[];
 }> {
-  const definition = getConnectorDefinition(input.connectorId);
+  const definition = getConnectorDefinition(input.connectorId, input.config);
   if (definition?.runtime.type !== 'composio' || definition.runtime.role !== 'toolkit') {
     throw new Error('Connected source ingestion requires a Composio toolkit connector.');
   }
@@ -453,7 +453,7 @@ export async function ingestLocalFolderSource(input: {
   connectorId: string;
   agentId: string;
 }): Promise<{ connectorId: string; sourceInstanceId: string; recordIds: string[] }> {
-  const definition = getConnectorDefinition(input.connectorId);
+  const definition = getConnectorDefinition(input.connectorId, input.config);
   if (definition?.runtime.type !== 'memorySource' || definition.runtime.sourceKind !== 'local-folder') {
     throw new Error('Local folder sync requires a local-folder memory source connector.');
   }

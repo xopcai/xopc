@@ -31,6 +31,7 @@ import {
 import { AgentStorePanel } from '@/features/settings/agents/agent-store-panel';
 import { CreateAgentDialog, type ManualAgentDraft } from '@/features/settings/agents/create-agent-dialog';
 import { SettingsPageFrame } from '@/features/settings/settings-page-layout';
+import { useQuickConnectExternalRuntime } from '@/features/settings/agents/use-external-runtimes-discovery';
 import {
   createGatewayAgent,
   deleteGatewayAgent,
@@ -38,7 +39,7 @@ import {
   fetchGatewayAgents,
   uploadGatewayAgentAvatar,
 } from '@/features/settings/agents-admin-api';
-import type { ExternalAgentKind, GatewayAgentRow } from '@/features/settings/types/agent-gateway';
+import type { ExternalAgentKind, ExternalRuntimeProbeResult, GatewayAgentRow } from '@/features/settings/types/agent-gateway';
 import { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
 import { interaction } from '@/lib/interaction';
@@ -101,16 +102,40 @@ export function AgentsSettingsPanel({
   const [searchParams, setSearchParams] = useSearchParams();
   const storeInstallParam = searchParams.get('storeInstall')?.trim() || null;
   const storeVersionParam = searchParams.get('storeVersion')?.trim() || null;
+  const tabParam = searchParams.get('tab')?.trim() || null;
+  const resolveTabParam = (raw: string | null): AgentDirectoryTab | null => {
+    if (raw === 'all' || raw === 'standard' || raw === 'external' || raw === 'store') return raw;
+    return null;
+  };
   const [activeTab, setActiveTab] = useState<AgentDirectoryTab>(() =>
-    storeInstallParam || searchParams.get('tab') === 'store' ? 'store' : 'all',
+    storeInstallParam ? 'store' : (resolveTabParam(tabParam) ?? 'all'),
   );
   const [search, setSearch] = useState('');
 
   useEffect(() => {
     if (storeInstallParam) {
       setActiveTab('store');
+      return;
     }
-  }, [storeInstallParam]);
+    const nextTab = resolveTabParam(tabParam);
+    if (nextTab) {
+      setActiveTab(nextTab);
+    }
+  }, [storeInstallParam, tabParam]);
+
+  const handleTabChange = useCallback((nextTab: AgentDirectoryTab) => {
+    setActiveTab(nextTab);
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      if (nextTab === 'all') next.delete('tab');
+      else next.set('tab', nextTab);
+      if (nextTab !== 'store') {
+        next.delete('storeInstall');
+        next.delete('storeVersion');
+      }
+      return next.toString() === prev.toString() ? prev : next;
+    }, { replace: true });
+  }, [setSearchParams]);
 
   const clearStoreInstallParams = useCallback(() => {
     if (!searchParams.has('storeInstall') && !searchParams.has('storeVersion')) return;
@@ -186,6 +211,33 @@ export function AgentsSettingsPanel({
     }
   }, [busy, manualDraft, mutate, navigate]);
 
+  const {
+    connectingKind: connectingRuntimeKind,
+    connect: quickConnectRuntime,
+  } = useQuickConnectExternalRuntime();
+
+  const handleQuickConnectRuntime = useCallback(async (kind: ExternalAgentKind) => {
+    setActionError(null);
+    try {
+      const result = await quickConnectRuntime(kind);
+      void mutate(result.payload.agents, { revalidate: false });
+      void mutateExternalRuntimes();
+    } catch (cause) {
+      setActionError(cause instanceof Error ? cause.message : String(cause));
+    }
+  }, [mutate, mutateExternalRuntimes, quickConnectRuntime]);
+
+  const handleRuntimeSignedIn = useCallback(async (kind: ExternalAgentKind, _probe?: ExternalRuntimeProbeResult) => {
+    setActionError(null);
+    void mutateExternalRuntimes(() => fetchExternalAgentRuntimes({ refresh: true }), { revalidate: false });
+    const alreadyConfigured = data?.agents.some(
+      (agent) => agent.override.enabled !== false && agent.override.execution?.kind === kind,
+    );
+    if (!alreadyConfigured) {
+      await handleQuickConnectRuntime(kind);
+    }
+  }, [data?.agents, handleQuickConnectRuntime, mutateExternalRuntimes]);
+
   const openQuickAddRuntime = useCallback((kind: ExternalAgentKind) => {
     setManualError(null);
     setManualDraft({
@@ -250,12 +302,23 @@ export function AgentsSettingsPanel({
       </DropdownMenu.Root>
     ),
     primary: (
-      <Button variant="primary" className="shrink-0" aria-label={agentsMessages.listNewAgentCard} onClick={startAgentCreation}>
-        <Plus className="size-4" aria-hidden />
-        <span className="hidden sm:inline">{agentsMessages.listNewAgentCard}</span>
-      </Button>
+      <div className="flex shrink-0 items-center gap-2">
+        <Button
+          variant="secondary"
+          className="shrink-0"
+          aria-label={zh ? '接入外部 Agent' : 'Connect external agent'}
+          onClick={() => handleTabChange('external')}
+        >
+          <Terminal className="size-4" aria-hidden />
+          <span className="hidden md:inline">{zh ? '接入外部 Agent' : 'External agents'}</span>
+        </Button>
+        <Button variant="primary" className="shrink-0" aria-label={agentsMessages.listNewAgentCard} onClick={startAgentCreation}>
+          <Plus className="size-4" aria-hidden />
+          <span className="hidden sm:inline">{agentsMessages.listNewAgentCard}</span>
+        </Button>
+      </div>
     ),
-  }), [agentsMessages.listNewAgentCard, agentsMessages.listSearchPlaceholder, agentsMessages.manualCreateMenu, externalRuntimes, messageBundle.capabilitiesHub.moreActions, messageBundle.nav.settingsAgentDefaults, navigate, openQuickAddRuntime, search, startAgentCreation, zh]);
+  }), [agentsMessages.listNewAgentCard, agentsMessages.listSearchPlaceholder, agentsMessages.manualCreateMenu, externalRuntimes, handleTabChange, messageBundle.capabilitiesHub.moreActions, messageBundle.nav.settingsAgentDefaults, navigate, openQuickAddRuntime, search, startAgentCreation, zh]);
 
   useLayoutEffect(() => {
     onHeaderActionChange?.(headerContribution);
@@ -355,16 +418,19 @@ export function AgentsSettingsPanel({
         externalRuntimes={externalRuntimes}
         externalRuntimesLoading={externalRuntimesLoading}
         refreshingRuntimes={refreshingRuntimes}
+        connectingRuntimeKind={connectingRuntimeKind}
         activeTab={activeTab}
         search={search}
         tuiDefaultAgentId={tuiDefaultAgentId}
         busy={busy}
         zh={zh}
         messages={agentsMessages}
-        onTabChange={setActiveTab}
+        onTabChange={handleTabChange}
         onOpen={openAgent}
         onChat={startChat}
         onAddRuntime={openQuickAddRuntime}
+        onQuickConnectRuntime={(kind) => void handleQuickConnectRuntime(kind)}
+        onRuntimeSignedIn={(kind, probe) => void handleRuntimeSignedIn(kind, probe)}
         onRefreshRuntimes={() => void refreshExternalRuntimes()}
         storeContent={(
           <AgentStorePanel

@@ -22,6 +22,7 @@ import { EndpointToolBridge } from '@/features/endpoint-tools/endpoint-tool-brid
 import { ElectronMenuListener } from '@/features/electron/electron-menu-listener';
 import { GatewayRestartBanner } from '@/features/gateway/gateway-restart-banner';
 import { UpdateReminderBar } from '@/features/updater/update-reminder-bar';
+import { ExternalRuntimeHotDetectBanner } from '@/features/settings/agents/external-runtime-hot-detect-banner';
 import { useUpdateReminder } from '@/features/updater/use-update-reminder';
 import { GlobalCommandPaletteHost } from '@/features/search/global-command-palette/global-command-palette-host';
 import { closeNotePreviewModalHref, NOTE_PREVIEW_MODAL_PARAM } from '@/features/notes/note-detail-route';
@@ -301,6 +302,7 @@ function AppShellContent() {
           <ElectronGatewayExitBanner />
           <UpdateReminderBar reminder={updateReminder} />
           <GatewayRestartBanner />
+          <ExternalRuntimeHotDetectBanner />
         </TopBannerStack>
         <div className="flex min-h-0 min-w-0 flex-1 flex-row overflow-hidden">
           <SidebarColumn />
