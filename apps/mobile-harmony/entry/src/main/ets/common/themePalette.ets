@@ -127,6 +127,10 @@ export class XopcThemeColors {
     return this.light ? $r('app.color.theme_scrim_light') : $r('app.color.theme_scrim_dark');
   }
 
+  get browserPreviewBackground(): Resource {
+    return $r('app.color.theme_browser_preview_background');
+  }
+
   get warningFill(): Resource {
     return this.light ? $r('app.color.theme_warning_fill_light') : $r('app.color.theme_warning_fill_dark');
   }
