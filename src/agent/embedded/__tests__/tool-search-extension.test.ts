@@ -407,4 +407,27 @@ describe('unified tool_search', () => {
     await searchDef.execute('s3', { query: 'calendar', limit: 5 }, new AbortController().signal, undefined, {} as ExtensionToolContext);
     expect(active).toContain('wecom__doc_search');
   });
+
+  it('preserves external connection recovery instruction even when a native tool also matched', async () => {
+    const f = fixture();
+    f.search.mockResolvedValueOnce({
+      tools: [],
+      connectionCandidates: [{
+        candidateRef: 'cli:wecom',
+        source: 'cli',
+        connectorId: 'wecom',
+        label: 'WeCom',
+        state: 'disconnected',
+      }],
+      installCandidates: [],
+      unavailableSources: [],
+      selectedConnections: [],
+      instruction: 'Call xopc_require_connection with an exact candidateRef from this result.',
+    } as unknown as ExternalDiscoveryResult);
+
+    const result = await f.call({ query: 'WeCom search', limit: 5 });
+    expect(result.loadedTools).toContainEqual(expect.objectContaining({ name: 'web_search' }));
+    expect(result.connectionCandidates).toHaveLength(1);
+    expect(result.instruction).toContain('xopc_require_connection');
+  });
 });
