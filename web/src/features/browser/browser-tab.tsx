@@ -63,6 +63,8 @@ export function BrowserTabView({ tab, scope, active }: { tab: Tab; scope: string
   const managed = useManagedBrowserControl(scope, tab.id, active && managedAttached, managedState?.sessionId);
   const managedStatus = managed.status;
   const managedActive = managedAttached && (!managed.resolved || Boolean(managedStatus));
+  const nativeReadOnly = managedActive && managedStatus?.ownControl !== true;
+  const canShowNativePage = !managedActive || (!managedStatus?.privacyPaused && !managedStatus?.stopped);
   const canUseNativePage = !managedActive || managedStatus?.ownControl === true;
 
   useEffect(() => {
@@ -94,7 +96,12 @@ export function BrowserTabView({ tab, scope, active }: { tab: Tab; scope: string
   }, [active, api]);
 
   useEffect(() => { if (!editing && state?.url) setAddress(state.url); }, [editing, state?.url]);
-  useBrowserLayout(content, state?.id, active && canUseNativePage && Boolean(state?.url) && !state?.error && !state?.crashed && !chooseSearch);
+  useBrowserLayout(
+    content,
+    state?.id,
+    active && canShowNativePage && Boolean(state?.url) && !state?.error && !state?.crashed && !chooseSearch,
+    nativeReadOnly,
+  );
 
   useEffect(() => {
     if (!active) return;
@@ -347,34 +354,55 @@ export function BrowserTabView({ tab, scope, active }: { tab: Tab; scope: string
         tabId={state.id} origin={loginOrigin} send={api.siteLogin} zh={zh} /> : null}
 
       {managedActive ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-edge bg-surface-inset px-3 py-2 text-xs text-fg">
-          <span role="status" className="min-w-0">
-            {managedStatus?.ownControl
-              ? (zh ? '由你操作' : 'You have control')
-              : managedStatus?.privacyPaused
-                ? (zh ? '另一台设备正在操作' : 'Another device has control')
-                : managedStatus?.assistanceStatus === 'queued' || managedStatus?.assistanceStatus === 'resuming'
-                  ? (zh ? '正在恢复' : 'Resuming')
-                  : managedStatus?.status === 'needs_user' || managedState?.status === 'needs_user'
-                    ? (zh ? '等待你操作网页' : 'Waiting for you to use the page')
-                    : (zh ? 'Agent 正在操作' : 'Agent is operating the browser')}
-          </span>
-          {managedStatus && !managedStatus.privacyPaused ? (
-            <button type="button" className="rounded-md border border-edge px-2 py-1 disabled:opacity-50"
-              disabled={managed.busy || managedStatus.takeoverPending || managedStatus.assistanceStatus === 'queued' || managedStatus.assistanceStatus === 'resuming'}
-              onClick={() => void managed.changeControl(managedStatus.ownControl ? 'handback' : 'takeover')}>
-              {managedStatus.ownControl
-                ? (zh ? '交还给 Agent' : 'Return control to Agent')
-                : (zh ? '我来操作' : 'Take over')}
-            </button>
-          ) : null}
-          {managedStatus ? (
-            <button type="button" className="rounded-md border border-edge px-2 py-1 disabled:opacity-50" disabled={managed.busy}
-              onClick={() => void managed.stopTask()}>
-              {zh ? '停止任务' : 'Stop task'}
-            </button>
-          ) : null}
-          {managed.error ? <p role="alert" className="w-full text-fg-muted">{managed.error}</p> : null}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-edge bg-surface-panel px-3 py-2 text-xs text-fg">
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            <span
+              className={`size-2 shrink-0 rounded-full ${
+                managedStatus?.ownControl
+                  ? 'bg-accent'
+                  : managedStatus?.privacyPaused
+                    ? 'bg-fg-subtle'
+                    : managedStatus?.status === 'needs_user' || managedState?.status === 'needs_user'
+                      ? 'animate-pulse bg-amber-500'
+                      : 'animate-pulse bg-emerald-500'
+              }`}
+              aria-hidden
+            />
+            <span role="status" className="min-w-0 truncate font-medium">
+              {managedStatus?.ownControl
+                ? (zh ? '由你接管操作' : 'You have control')
+                : managedStatus?.privacyPaused
+                  ? (zh ? `${managedStatus.controlOwner || '另一台设备'} 正在操作` : `${managedStatus.controlOwner || 'Another device'} has control`)
+                  : managedStatus?.assistanceStatus === 'queued' || managedStatus?.assistanceStatus === 'resuming'
+                    ? (zh ? '正在交还并恢复操作' : 'Resuming agent control')
+                    : managedStatus?.status === 'needs_user' || managedState?.status === 'needs_user'
+                      ? (managedStatus?.reason || (zh ? '等待你操作网页' : 'Waiting for your action'))
+                      : (managedStatus?.actionLabel || managedState?.actionLabel || (zh ? 'Agent 正在操作浏览器' : 'Agent is operating the browser'))}
+            </span>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {managedStatus && !managedStatus.privacyPaused ? (
+              <button type="button"
+                className={`inline-flex h-7 items-center gap-1 rounded-md px-2.5 text-xs font-medium disabled:opacity-50 ${
+                  managedStatus.ownControl || managedStatus.status === 'needs_user'
+                    ? 'bg-accent text-white hover:opacity-90'
+                    : 'border border-edge bg-surface-base text-fg hover:bg-surface-hover'
+                }`}
+                disabled={managed.busy || managedStatus.takeoverPending || managedStatus.assistanceStatus === 'queued' || managedStatus.assistanceStatus === 'resuming'}
+                onClick={() => void managed.changeControl(managedStatus.ownControl ? 'handback' : 'takeover')}>
+                {managedStatus.ownControl
+                  ? (zh ? '完成，交还 Agent' : 'Done, resume Agent')
+                  : (zh ? '我来操作' : 'Take control')}
+              </button>
+            ) : null}
+            {managedStatus ? (
+              <button type="button" className="inline-flex h-7 items-center rounded-md border border-edge bg-surface-base px-2 text-xs text-fg-muted hover:bg-surface-hover hover:text-fg disabled:opacity-50" disabled={managed.busy}
+                onClick={() => void managed.stopTask()}>
+                {zh ? '停止任务' : 'Stop task'}
+              </button>
+            ) : null}
+          </div>
+          {managed.error ? <p role="alert" className="w-full text-red-500">{managed.error}</p> : null}
         </div>
       ) : null}
 
@@ -467,7 +495,7 @@ export function BrowserTabView({ tab, scope, active }: { tab: Tab; scope: string
       {state?.notice ? <p role="status" className="border-b border-edge px-3 py-2 text-xs text-fg-muted">{state.notice}</p> : null}
       {chooseSearch ? <div role="dialog" aria-label={zh ? '选择搜索引擎' : 'Choose a search engine'} className="border-b border-edge p-4 text-sm"><p>{zh ? '选择搜索引擎后才会提交这次搜索。' : 'Choose where to send this search.'}</p><div className="mt-3 flex gap-3">{(['duckduckgo', 'google', 'bing'] as const).map((value) => <button key={value} type="button" className="rounded-lg border border-edge px-3 py-2 hover:bg-surface-hover" onClick={() => { setEngine(value); void navigate(value); }}>{value === 'duckduckgo' ? 'DuckDuckGo' : value === 'google' ? 'Google' : 'Bing'}</button>)}<button type="button" onClick={() => setChooseSearch(false)}>{zh ? '取消' : 'Cancel'}</button></div></div> : null}
       <div ref={content} className="relative min-h-0 flex-1 overflow-hidden bg-surface-base" data-browser-surface>
-        {!canUseNativePage ? (
+        {!canShowNativePage ? (
           <div className="flex h-full min-h-0 flex-col">
             {active ? <ManagedBrowserSurface conversationId={scope} control={managed} embedded /> : null}
           </div>
@@ -487,9 +515,8 @@ export function useBrowserEvents() {
     } else if (event.kind === 'open-managed-tab') {
       const workspace = useRightWorkspaceStore.getState();
       const pane = workspace.panes[event.scope];
-      const editing = document.activeElement?.closest('input, textarea, [contenteditable="true"]');
       const reveal = useChatSessionStore.getState().focusedConversationId === event.scope
-        && !pane?.open && !pane?.tabs.some(tab => tab.kind === 'browser') && !editing;
+        && !pane?.open && !pane?.tabs.some(tab => tab.kind === 'browser');
       workspace.openManagedBrowserTab(event.workspaceTabId, event.scope, event.title, event.url, reveal);
     } else {
       const store = useRightWorkspaceStore.getState();

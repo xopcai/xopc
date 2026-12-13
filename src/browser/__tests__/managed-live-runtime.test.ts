@@ -269,4 +269,26 @@ describe('ManagedBrowserLiveRuntime', () => {
       f.runtime.close();
     }
   });
+
+  it('propagates live actionLabel updates and clears actionLabel when waiting for user', () => {
+    const f = createFixture();
+    try {
+      f.runtime.setSource(f.conversationId, {
+        browserSessionId: 'browser-sess-1',
+        handle: f.handle,
+        url: 'https://app.example.test/search',
+        title: 'Search',
+        actionLabel: 'Opening app.example.test',
+      });
+      expect(f.runtime.status(f.conversationId)?.actionLabel).toBe('Opening app.example.test');
+
+      f.runtime.setActionLabel(f.conversationId, 'Clicking element');
+      expect(f.runtime.status(f.conversationId)?.actionLabel).toBe('Clicking element');
+
+      f.runtime.notifyNeedsUser(f.conversationId);
+      expect(f.runtime.status(f.conversationId)?.actionLabel).toBeUndefined();
+    } finally {
+      f.runtime.close();
+    }
+  });
 });

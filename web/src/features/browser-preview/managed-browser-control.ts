@@ -22,6 +22,7 @@ export interface BrowserPreviewStatus {
   assistanceId?: string;
   assistanceStatus?: 'open' | 'queued' | 'resuming';
   reason?: string;
+  actionLabel?: string;
   url?: string;
   title?: string;
   controlOwner?: string;
@@ -30,6 +31,7 @@ export interface BrowserPreviewStatus {
   privacyPaused?: boolean;
   stopped?: boolean;
   outcome?: 'completed' | 'stopped' | 'incomplete';
+  hasThumbnail?: boolean;
   takeoverPending?: boolean;
   approvalPending?: boolean;
 }
@@ -40,7 +42,7 @@ export interface ManagedBrowserStatus extends BrowserPreviewStatus {
   webrtcAvailable?: boolean;
   url: string;
   title: string;
-  viewport: { width: number; height: number; version: number };
+  viewport: { width: number; height: number; version: number; dpr?: number; preset?: 'mobile' | 'desktop' };
   ownControl: boolean;
   controlEpoch: number;
   privacyPaused: boolean;
@@ -252,5 +254,28 @@ export function useManagedBrowserControl(conversationId: string, workspaceTabId:
     void changeControl('takeover', request);
   }, [changeControl, conversationId, enabled, expectedSession, request, workspaceTabId]);
 
-  return { status, resolved, clientId, statusRef, refresh, release, changeControl, stopTask, busy, error };
+  const setViewportPreset = useCallback(async (preset: 'mobile' | 'desktop') => {
+    const current = statusRef.current;
+    if (inFlight.current || !current?.ownControl || !current.browserSessionId) return;
+    inFlight.current = true;
+    setBusy(true);
+    setError('');
+    try {
+      const { payload } = await fetchJson<{ payload: ManagedBrowserStatus }>(apiUrl(`${path}/viewport`), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ clientId, preset, epoch: current.controlEpoch }),
+      });
+      ++revision.current;
+      applyStatus(payload);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      void refresh();
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
+    }
+  }, [applyStatus, clientId, path, refresh]);
+
+  return { status, resolved, clientId, statusRef, refresh, release, changeControl, setViewportPreset, stopTask, busy, error };
 }

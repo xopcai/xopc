@@ -274,4 +274,102 @@ describe('DesktopManagedBrowserDriver & Electron native WebContentsView routing'
     });
     expect(scrolled.ok).toBe(true);
   });
+
+  it('skips empty captureFrame payloads and emits the first non-empty JPEG frame', async () => {
+    let calls = 0;
+    const invoke = vi.fn(async ({ arguments: req }: { arguments: Record<string, unknown> }) => {
+      if (req.op === 'createSession' || req.op === 'closeSession') {
+        return { content: [{ type: 'json', value: { version: EMBEDDED_BROWSER_PROTOCOL_VERSION, ok: true } }] };
+      }
+      if (req.op === 'captureFrame') {
+        calls += 1;
+        return {
+          content: [{
+            type: 'json',
+            value: {
+              version: EMBEDDED_BROWSER_PROTOCOL_VERSION,
+              ok: true,
+              frame: {
+                data: calls === 1 ? '' : Buffer.from('valid-jpeg').toString('base64'),
+                mimeType: 'image/jpeg',
+                width: 1280,
+                height: 720,
+                url: 'https://example.test/',
+                title: 'Example',
+              },
+            },
+          }],
+        };
+      }
+      throw new Error(`Unexpected op ${String(req.op)}`);
+    });
+
+    const driver = new DesktopManagedBrowserDriver({
+      endpointTools: makeEndpointTools(invoke),
+      endpointId: 'ep-electron-local',
+      getConfig: () => BrowserConfigSchema.parse(undefined),
+    });
+    await driver.createSession('sess-empty');
+    const frames: Uint8Array[] = [];
+    const stop = await driver.getLiveHandle('sess-empty')!.startScreencast((frame) => {
+      frames.push(frame.bytes);
+    });
+    try {
+      await vi.waitFor(() => expect(frames).toHaveLength(1));
+      expect(Buffer.from(frames[0]!).toString('utf8')).toBe('valid-jpeg');
+    } finally {
+      await stop();
+      await driver.closeSession('sess-empty');
+    }
+  });
+
+  it('supports setViewportPreset and validates new viewport/publisher ops against DESKTOP_MANAGED_BROWSER_DESCRIPTOR', async () => {
+    const ajv = new Ajv2020({ strict: false, validateFormats: false });
+    const validateInput = ajv.compile(DESKTOP_MANAGED_BROWSER_DESCRIPTOR.inputSchema);
+    const validateOutput = ajv.compile(DESKTOP_MANAGED_BROWSER_DESCRIPTOR.outputSchema);
+
+    const invoke = vi.fn(async ({ arguments: req }: { arguments: Record<string, unknown> }) => {
+      expect(validateInput(req)).toBe(true);
+      const value = req.op === 'setViewportPreset'
+        ? {
+            version: EMBEDDED_BROWSER_PROTOCOL_VERSION,
+            ok: true,
+            viewport: req.preset === 'mobile'
+              ? { width: 390, height: 844, dpr: 2, preset: 'mobile' }
+              : { width: 1280, height: 720, dpr: 1, preset: 'desktop' },
+          }
+        : { version: EMBEDDED_BROWSER_PROTOCOL_VERSION, ok: true };
+      const content = [{ type: 'json' as const, value }];
+      expect(validateOutput(content)).toBe(true);
+      return { content };
+    });
+
+    const driver = new DesktopManagedBrowserDriver({
+      endpointTools: makeEndpointTools(invoke),
+      endpointId: 'ep-electron-local',
+      getConfig: () => BrowserConfigSchema.parse(undefined),
+    });
+
+    await driver.createSession('sess-vp', { viewportPreset: 'mobile' });
+    const handle = driver.getLiveHandle('sess-vp')!;
+    expect(handle.getViewport()).toMatchObject({ width: 390, height: 844, dpr: 2, preset: 'mobile', version: 1 });
+    expect(typeof handle.createWebRtcPublisher).toBe('function');
+
+    const next = await handle.setViewportPreset!('desktop');
+    expect(next).toMatchObject({ width: 1280, height: 720, dpr: 1, preset: 'desktop', version: 2 });
+
+    expect(validateInput({
+      version: EMBEDDED_BROWSER_PROTOCOL_VERSION,
+      op: 'openPublisherPage',
+      sessionId: 'sess-vp',
+      publisherId: 'pub-1',
+      url: 'http://127.0.0.1:45678/?token=0123456789abcdef',
+    })).toBe(true);
+    expect(validateInput({
+      version: EMBEDDED_BROWSER_PROTOCOL_VERSION,
+      op: 'closePublisherPage',
+      sessionId: 'sess-vp',
+      publisherId: 'pub-1',
+    })).toBe(true);
+  });
 });

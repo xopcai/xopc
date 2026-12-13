@@ -8,6 +8,7 @@ import {
   type BrowserObserveInput,
   type BrowserTabsInput,
   type BrowserTarget,
+  type ManagedViewportPreset,
   type RemoteFocusInfo,
 } from '@xopcai/browser-control-contract';
 import {
@@ -20,13 +21,17 @@ import {
 
 import type { Config } from '../../config/schema.js';
 import type { EndpointToolRuntime } from '../../endpoint-tools/runtime.js';
+import { createLoopbackWebRtcPublisher } from '../media/chromium-webrtc-publisher.js';
 import type {
+  BrowserCreateSessionOptions,
   BrowserDriver,
   BrowserInteractiveInput,
   BrowserPrimitiveInput,
   ManagedBrowserFrame,
   ManagedBrowserLiveHandle,
   ManagedBrowserViewport,
+  ManagedWebRtcPublisherCallbacks,
+  ManagedWebRtcPublisherSession,
 } from './browser-driver.js';
 
 const DESKTOP_FRAME_ACTIVE_INTERVAL_MS = 66;
@@ -63,7 +68,15 @@ export function findDesktopManagedBrowserEndpoint(endpointTools: EndpointToolRun
 export class DesktopManagedBrowserDriver implements BrowserDriver {
   readonly kind = 'desktop' as const;
   private readonly sessions = new Map<string, {
-    url: string; title: string; width: number; height: number; tabId?: string; liveHandle?: ManagedBrowserLiveHandle;
+    url: string;
+    title: string;
+    width: number;
+    height: number;
+    dpr: number;
+    viewportPreset: ManagedViewportPreset;
+    viewportVersion: number;
+    tabId?: string;
+    liveHandle?: ManagedBrowserLiveHandle;
   }>();
 
   constructor(private readonly options: DesktopManagedBrowserDriverOptions) {}
@@ -77,7 +90,7 @@ export class DesktopManagedBrowserDriver implements BrowserDriver {
     this.sessions.clear();
   }
 
-  async createSession(sessionId: string): Promise<void> {
+  async createSession(sessionId: string, options?: BrowserCreateSessionOptions): Promise<void> {
     if (this.sessions.has(sessionId)) return;
     const conversationId = this.options.getConversationId?.(sessionId);
     const reply = await this.invoke({
@@ -89,7 +102,30 @@ export class DesktopManagedBrowserDriver implements BrowserDriver {
     if (!reply.ok) {
       throw new Error(reply.error?.message || 'Failed to create desktop built-in browser session.');
     }
-    this.sessions.set(sessionId, { url: '', title: 'Browser', width: 1280, height: 720 });
+    const preset: ManagedViewportPreset = options?.viewportPreset === 'mobile' ? 'mobile' : 'desktop';
+    const session = {
+      url: '',
+      title: 'Browser',
+      width: preset === 'mobile' ? 390 : 1280,
+      height: preset === 'mobile' ? 844 : 720,
+      dpr: preset === 'mobile' ? 2 : 1,
+      viewportPreset: preset,
+      viewportVersion: 1,
+    };
+    this.sessions.set(sessionId, session);
+    if (preset === 'mobile') {
+      const vpReply = await this.invoke({
+        version: EMBEDDED_BROWSER_PROTOCOL_VERSION,
+        op: 'setViewportPreset',
+        sessionId,
+        preset,
+      }).catch(() => undefined);
+      if (vpReply?.ok && vpReply.viewport) {
+        session.width = vpReply.viewport.width;
+        session.height = vpReply.viewport.height;
+        session.dpr = vpReply.viewport.dpr ?? 2;
+      }
+    }
   }
 
   async closeSession(sessionId: string, _target?: BrowserTarget): Promise<void> {
@@ -127,7 +163,13 @@ export class DesktopManagedBrowserDriver implements BrowserDriver {
     if (session.liveHandle) return session.liveHandle;
     const getViewport = (): ManagedBrowserViewport => {
       const state = this.sessions.get(sessionId);
-      return { width: state?.width ?? 1280, height: state?.height ?? 720, version: 1 };
+      return {
+        width: state?.width ?? 1280,
+        height: state?.height ?? 720,
+        dpr: state?.dpr ?? 1,
+        preset: state?.viewportPreset ?? 'desktop',
+        version: state?.viewportVersion ?? 1,
+      };
     };
     const focusSubscriptions = new Set<{ listener: (focus: RemoteFocusInfo) => void; signature?: string }>();
     const capture = async () => {
@@ -171,7 +213,7 @@ export class DesktopManagedBrowserDriver implements BrowserDriver {
             try {
               const reply = await capture();
               if (stopped || this.sessions.get(sessionId) !== session) break;
-              if (reply.ok && reply.frame && reply.frame.data !== lastFrameData) {
+              if (reply.ok && reply.frame && reply.frame.data && reply.frame.data !== lastFrameData) {
                 lastFrameData = reply.frame.data;
                 activeUntil = Date.now() + DESKTOP_FRAME_ACTIVE_WINDOW_MS;
                 onFrame({
@@ -217,6 +259,60 @@ export class DesktopManagedBrowserDriver implements BrowserDriver {
           sessionId,
           event: input as unknown as Record<string, unknown>,
         });
+      },
+      setViewportPreset: async (preset: ManagedViewportPreset): Promise<ManagedBrowserViewport> => {
+        const state = this.sessions.get(sessionId);
+        if (!state) throw new Error('The desktop managed browser session is closed.');
+        const reply = await this.invoke({
+          version: EMBEDDED_BROWSER_PROTOCOL_VERSION,
+          op: 'setViewportPreset',
+          sessionId,
+          preset,
+        });
+        if (!reply.ok) {
+          throw new Error(reply.error?.message || 'Failed to switch desktop browser viewport preset.');
+        }
+        state.viewportPreset = preset;
+        state.viewportVersion += 1;
+        if (reply.viewport) {
+          state.width = reply.viewport.width;
+          state.height = reply.viewport.height;
+          state.dpr = reply.viewport.dpr ?? (preset === 'mobile' ? 2 : 1);
+        } else {
+          state.width = preset === 'mobile' ? 390 : 1280;
+          state.height = preset === 'mobile' ? 844 : 720;
+          state.dpr = preset === 'mobile' ? 2 : 1;
+        }
+        lastFrameData = '';
+        activeUntil = Date.now() + DESKTOP_FRAME_ACTIVE_WINDOW_MS;
+        return getViewport();
+      },
+      createWebRtcPublisher: async (
+        ice,
+        callbacks: ManagedWebRtcPublisherCallbacks,
+      ): Promise<ManagedWebRtcPublisherSession | undefined> => {
+        if (!this.sessions.has(sessionId)) return undefined;
+        const publisherId = randomUUID();
+        return createLoopbackWebRtcPublisher(async (pageUrl) => {
+          const opened = await this.invoke({
+            version: EMBEDDED_BROWSER_PROTOCOL_VERSION,
+            op: 'openPublisherPage',
+            sessionId,
+            publisherId,
+            url: pageUrl,
+          });
+          if (!opened.ok) {
+            throw new Error(opened.error?.message || 'Desktop failed to open ephemeral WebRTC publisher page.');
+          }
+          return async () => {
+            await this.invoke({
+              version: EMBEDDED_BROWSER_PROTOCOL_VERSION,
+              op: 'closePublisherPage',
+              sessionId,
+              publisherId,
+            }).catch(() => {});
+          };
+        }, ice, callbacks);
       },
       invalidateRefs: () => {
         // Native WebContentsView refreshes refs on next observe automatically.

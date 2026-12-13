@@ -1,14 +1,16 @@
-import { ArrowUpRight, Globe, Hand, PanelsTopLeft } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { ArrowUpRight, ChevronDown, ChevronUp, Globe, Hand, Lock, Maximize2, Square } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { projectBrowserActivityDetails, toolActivityId, type BrowserActivityDriver, type BrowserActivityStep, type TurnOutcomeDeliverable } from '@xopcai/gateway-contract';
 
 import { Button } from '@/components/ui/button';
-import { isChromePreviewPaused, openBrowserActivity, useBrowserPreviewStatus, type BrowserPreviewStatus } from '@/features/browser-preview/managed-browser-control';
+import { isChromePreviewPaused, openBrowserActivity, stopManagedBrowserTask, useBrowserPreviewStatus, type BrowserPreviewStatus } from '@/features/browser-preview/managed-browser-control';
 import { ManagedBrowserThumbnail } from '@/features/browser-preview/managed-browser-thumbnail';
 import { parseToolResult } from '@/features/chat/tool-results/parse-tool-result';
 import { AttachmentRenderer } from '@/features/chat/attachments/attachment-renderer';
 import { attachmentFromDeliverable } from '@/features/chat/attachments/attachment-utils-core';
+import { apiFetch } from '@/lib/fetch';
+import { apiUrl } from '@/lib/url';
 import { useLocaleStore } from '@/stores/locale-store';
 
 import type { MessageContent } from './messages.types';
@@ -62,7 +64,13 @@ const emptyBrowserActivity: BrowserActivity = {
 export function browserTargetForTurn(data: BrowserPreviewStatus | undefined, activity: BrowserActivity | undefined, streaming: boolean, runId?: string) {
   if (!data?.available || !data.browserSessionId || data.status === 'ended') return;
   if (activity?.waitId && activity.waitId === data.assistanceId && activity.sessionId === data.browserSessionId) return data;
-  if (!streaming || (data.runId && data.runId !== runId)) return;
+  if (!streaming) {
+    if ((data.status === 'human' || data.status === 'needs_user') && runId && data.runId === runId && !activity?.waitId) {
+      return data;
+    }
+    return;
+  }
+  if (data.runId && data.runId !== runId) return;
   if (activity?.sessionId === data.browserSessionId || (runId && data.runId === runId)) return data;
 }
 
@@ -80,6 +88,86 @@ const issueLabels: Record<string, [string, string]> = {
   UNSUPPORTED_PAGE: ['此页面不支持浏览器操作', 'This page does not support browser operations'],
 };
 
+function localizeActionLabel(raw: string | undefined, zh: boolean): string | undefined {
+  if (!raw?.trim()) return undefined;
+  const label = raw.trim();
+  if (!zh) return label;
+  if (label.startsWith('Opening ')) return `正在打开 ${label.slice(8)}`;
+  if (label.startsWith('Searching ')) return `正在搜索 ${label.slice(10)}`;
+  if (label.startsWith('Running ')) return `正在调用 ${label.slice(8)}`;
+  if (label.startsWith('Pressing ')) return `正在按键 ${label.slice(9)}`;
+  const map: Record<string, string> = {
+    'Opening page': '正在打开网页',
+    'Inspecting page': '正在查看页面',
+    'Reading page': '正在读取页面内容',
+    'Reading page data': '正在提取页面数据',
+    'Inspecting network': '正在查看网络响应',
+    'Working on page': '正在操作网页',
+    'Clicking element': '正在点击元素',
+    'Hovering element': '正在悬停查看',
+    'Filling field': '正在填写表单',
+    'Choosing option': '正在选择选项',
+    'Unchecking option': '正在取消勾选',
+    'Checking option': '正在勾选选项',
+    'Scrolling up': '正在向上滚动',
+    'Scrolling down': '正在向下滚动',
+    'Waiting for page': '正在等待页面加载',
+    'Going back': '正在返回上一页',
+    'Going forward': '正在前往下一页',
+    'Reloading page': '正在刷新页面',
+    'Uploading file': '正在上传文件',
+    'Opening new tab': '正在打开新标签页',
+    'Switching tab': '正在切换标签页',
+    'Managing tabs': '正在管理标签页',
+  };
+  return map[label] ?? label;
+}
+
+function OutcomeReceiptThumbnail({ conversationId, runId, zh }: {
+  conversationId: string;
+  runId?: string;
+  zh: boolean;
+}) {
+  const [src, setSrc] = useState('');
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let objectUrl = '';
+    const query = runId ? `?runId=${encodeURIComponent(runId)}` : '';
+    void (async () => {
+      try {
+        const res = await apiFetch(
+          apiUrl(`/api/browser/preview/${encodeURIComponent(conversationId)}/outcome-thumbnail${query}`),
+          { signal: controller.signal },
+        );
+        if (!res.ok || controller.signal.aborted) return;
+        const blob = await res.blob();
+        if (controller.signal.aborted || blob.size === 0) return;
+        objectUrl = URL.createObjectURL(blob);
+        setSrc(objectUrl);
+      } catch {
+        // Silently omit receipt thumbnail when unavailable or expired.
+      }
+    })();
+    return () => {
+      controller.abort();
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [conversationId, runId]);
+
+  if (!src) return null;
+  return (
+    <div className="border-t border-edge-subtle bg-surface-inset">
+      <img
+        src={src}
+        alt={zh ? '任务完成时的页面快照' : 'Page snapshot at task completion'}
+        draggable={false}
+        className="block aspect-[16/9] max-h-36 w-full select-none object-cover object-top"
+      />
+    </div>
+  );
+}
+
 export function BrowserActivityCard({ activity: recordedActivity, authToken, conversationId, streaming, readonly, runId }: {
   activity?: BrowserActivity;
   authToken?: string;
@@ -91,7 +179,9 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
   const zh = useLocaleStore(state => state.language === 'zh');
   const { search } = useLocation();
   const card = useRef<HTMLElement>(null);
-  const [thumbnailSession, setThumbnailSession] = useState<string>();
+  const clientId = useMemo(() => crypto.randomUUID(), []);
+  const [thumbnailHiddenFor, setThumbnailHiddenFor] = useState<string>();
+  const [stopping, setStopping] = useState(false);
   const activity = recordedActivity ?? emptyBrowserActivity;
   const trackLive = Boolean(streaming || activity.waitId);
   const { data } = useBrowserPreviewStatus(
@@ -105,13 +195,20 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
     }
   }, [search, target?.assistanceId, target?.status]);
   if (!recordedActivity && !target) return null;
+
   const needsUser = target?.status === 'needs_user';
   const human = target?.status === 'human';
   const chromePreviewPaused = isChromePreviewPaused(target);
   const resuming = target?.assistanceStatus === 'queued' || target?.assistanceStatus === 'resuming';
   const stopped = data?.stopped && (Boolean(data.runId && data.runId === runId) || Boolean(activity.waitId && activity.sessionId === data.browserSessionId));
-  const thumbnail = target?.mode === 'managed' && target.status === 'running'
-    && !target.takeoverPending && !target.approvalPending && !target.privacyPaused ? target.browserSessionId : undefined;
+  const canShowThumbnail = target?.mode === 'managed'
+    && (target.status === 'running' || target.status === 'needs_user')
+    && !target.takeoverPending
+    && !target.approvalPending
+    && !target.privacyPaused
+    ? target.browserSessionId
+    : undefined;
+  const showInlineViewport = Boolean(canShowThumbnail && conversationId && thumbnailHiddenFor !== canShowThumbnail);
   const availableFiles = activity.files.filter(file => file.availability === 'available' && file.uri?.startsWith('media://outbound/'));
   const failedFiles = activity.files.filter(file => file.availability !== 'available');
   const driver = target?.handoffBrowser === 'embedded' ? 'desktop'
@@ -120,7 +217,10 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
     : browserSourceLabels[driver ?? 'unknown'][zh ? 0 : 1];
   const issue = activity.issue ? issueLabels[activity.issue]?.[zh ? 0 : 1] ?? (zh ? '浏览器操作未完成' : 'Browser operation did not complete') : undefined;
   const site = (target?.url ? URL.parse(target.url)?.hostname : undefined) || activity.site;
+  const isSecure = Boolean(target?.url?.startsWith('https://'));
+  const liveNarration = localizeActionLabel(target?.actionLabel, zh);
   const expanded = needsUser || human || resuming || (!issue && !activity.files.length && (activity.running || Boolean(target)));
+
   const title = stopped ? (zh ? '浏览器任务已停止' : 'Browser task stopped')
     : target?.approvalPending ? (zh ? '等你确认网站访问' : 'Website approval needed')
     : human ? (zh ? '人工操作中' : 'Manual control active')
@@ -129,89 +229,200 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
         : availableFiles.length ? (zh ? `已下载 ${availableFiles.length} 个文件` : `Downloaded ${availableFiles.length} ${availableFiles.length === 1 ? 'file' : 'files'}`)
           : failedFiles.length ? (zh ? '文件未能交付' : 'Files could not be delivered')
             : chromePreviewPaused ? (zh ? 'Chrome 预览已暂停' : 'Chrome preview paused')
-              : issue ?? (activity.running || target ? (zh ? '正在浏览网页' : 'Browsing the web')
-                : activity.verified ? (zh ? '已浏览网页' : 'Browsed the web')
-                  : activity.waitId ? (zh ? '曾请求人工操作' : 'Manual browser input was requested')
-                    : (zh ? '已使用浏览器' : 'Used the browser'));
-  const action = needsUser && target.handoffBrowser === 'embedded' ? (zh ? '前往原标签' : 'Open original tab')
+              : issue ?? (liveNarration && (activity.running || target) ? liveNarration
+                : activity.running || target ? (zh ? '正在浏览网页' : 'Browsing the web')
+                  : activity.verified ? (zh ? '已浏览网页' : 'Browsed the web')
+                    : activity.waitId ? (zh ? '曾请求人工操作' : 'Manual browser input was requested')
+                      : (zh ? '已使用浏览器' : 'Used the browser'));
+
+  const openAction = needsUser && target.handoffBrowser === 'embedded' ? (zh ? '前往原标签' : 'Open original tab')
     : needsUser && target.mode === 'extension' ? (zh ? '在 Chrome 中继续' : 'Continue in Chrome')
-      : needsUser ? (zh ? '我来操作' : 'Take over')
+      : needsUser ? (zh ? '我来操作' : 'Take control')
         : human ? (zh ? '返回浏览器' : 'Return to browser')
           : chromePreviewPaused ? (zh ? '查看操作指引' : 'View instructions')
             : target?.mode === 'extension' ? (zh ? '查看 Chrome' : 'View Chrome')
-              : (zh ? '查看浏览器' : 'View browser');
-  const open = target && conversationId ? () => openBrowserActivity(conversationId, target, needsUser && target.mode === 'managed') : undefined;
+              : (zh ? '打开浏览器' : 'Open browser');
+
+  const openWatch = target && conversationId
+    ? () => openBrowserActivity(conversationId, target, needsUser && target.mode === 'managed')
+    : undefined;
+  const openTakeover = target && conversationId && target.mode === 'managed' && !human && !target.takeoverPending && !target.approvalPending && !resuming
+    ? () => openBrowserActivity(conversationId, target, true)
+    : undefined;
+  const canStopTask = Boolean(target && conversationId && target.mode === 'managed' && !stopped && target.status !== 'ended');
+
+  const handleStop = async () => {
+    if (!target || !conversationId || stopping) return;
+    setStopping(true);
+    try {
+      await stopManagedBrowserTask(conversationId, clientId, target);
+    } catch {
+      /* Status poll reconciles terminal state. */
+    } finally {
+      setStopping(false);
+    }
+  };
 
   return (
     <section ref={card} data-browser-activity data-browser-wait-id={needsUser ? target.assistanceId : undefined}
       data-browser-activity-state={stopped ? 'stopped' : needsUser ? 'needs-user' : expanded ? 'active' : 'summary'}
-      className="w-full max-w-sm self-start rounded-xl border border-edge bg-surface-panel p-3 text-sm">
-      <div className="flex items-center gap-3">
-        <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-surface-base text-fg-muted" aria-hidden>
-          {needsUser ? <Hand className="size-4" /> : <Globe className="size-4" />}
+      className={`w-full max-w-md self-start overflow-hidden rounded-2xl border bg-surface-panel text-sm ${
+        needsUser ? 'border-amber-500/45' : 'border-edge'
+      }`}>
+      {/* Muse-style compact mini-browser header */}
+      <div className="flex items-center gap-2.5 px-3 py-2.5">
+        <span className={`flex size-7 shrink-0 items-center justify-center rounded-lg ${
+          needsUser ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400' : 'bg-surface-base text-fg-muted'
+        }`} aria-hidden>
+          {needsUser ? <Hand className="size-3.5" /> : <Globe className="size-3.5" />}
         </span>
         <div className="min-w-0 flex-1" role="status">
-          <p className="font-medium text-fg">{title}</p>
-          <p className="truncate text-xs text-fg-muted">{[source, site].filter(Boolean).join(' · ')}</p>
+          <div className="flex items-center gap-1.5">
+            {expanded && !stopped ? (
+              <span className={`size-1.5 shrink-0 rounded-full ${
+                needsUser ? 'animate-pulse bg-amber-500'
+                  : human ? 'bg-accent'
+                    : 'animate-pulse bg-emerald-500'
+              }`} aria-hidden />
+            ) : null}
+            <p className="truncate text-[13px] font-medium text-fg">{title}</p>
+          </div>
+          <p className="flex items-center gap-1 truncate text-xs text-fg-muted">
+            {isSecure ? <Lock className="size-2.5 shrink-0 opacity-75" aria-hidden /> : null}
+            <span className="truncate">{[site, source].filter(Boolean).join(' · ')}</span>
+          </p>
         </div>
-        {!expanded && open ? (
-          <Button type="button" variant={needsUser ? 'primary' : 'secondary'} className="h-8 gap-1.5 px-2 text-xs"
-            onClick={open}>
-            {action}
+        {canShowThumbnail && conversationId && expanded && !stopped ? (
+          <button
+            type="button"
+            onClick={() => setThumbnailHiddenFor(showInlineViewport ? canShowThumbnail : undefined)}
+            className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-fg-muted hover:bg-surface-hover hover:text-fg"
+            aria-label={showInlineViewport ? (zh ? '收起实时画面' : 'Collapse live preview') : (zh ? '展开实时画面' : 'Expand live preview')}
+            title={showInlineViewport ? (zh ? '收起实时画面' : 'Collapse live preview') : (zh ? '展开实时画面' : 'Expand live preview')}
+          >
+            {showInlineViewport ? <ChevronUp className="size-4" aria-hidden /> : <ChevronDown className="size-4" aria-hidden />}
+          </button>
+        ) : !expanded && openWatch ? (
+          <Button type="button" variant={needsUser ? 'primary' : 'secondary'} className="h-7 gap-1 px-2 text-xs"
+            onClick={openWatch}>
+            {openAction}
             <ArrowUpRight className="size-3" aria-hidden />
           </Button>
         ) : null}
       </div>
+
+      {/* Inline Live Mini-Browser Viewport */}
+      {expanded && !stopped && showInlineViewport && canShowThumbnail && conversationId ? (
+        <div className="group/viewport relative border-y border-edge-subtle bg-surface-inset">
+          {openWatch ? (
+            <button
+              type="button"
+              onClick={openWatch}
+              className="relative block w-full text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
+              aria-label={openAction}
+            >
+              <ManagedBrowserThumbnail key={canShowThumbnail} conversationId={conversationId} sessionId={canShowThumbnail} zh={zh} />
+              <span className="pointer-events-none absolute right-2 top-2 inline-flex items-center gap-1 rounded-full bg-black/60 px-2 py-0.5 text-[11px] font-medium text-white opacity-0 backdrop-blur-xs transition-opacity group-hover/viewport:opacity-100">
+                <Maximize2 className="size-3" aria-hidden />
+                {zh ? '放大' : 'Expand'}
+              </span>
+            </button>
+          ) : (
+            <ManagedBrowserThumbnail key={canShowThumbnail} conversationId={conversationId} sessionId={canShowThumbnail} zh={zh} />
+          )}
+        </div>
+      ) : null}
+
+      {/* Sentinel reason banner when user assistance is needed */}
+      {expanded && !stopped && needsUser && target.reason ? (
+        <p className="border-t border-edge-subtle bg-amber-500/5 px-3 py-2 text-xs text-fg">
+          {target.reason}
+        </p>
+      ) : null}
+
+      {/* Muse 3-primitive footer bar: Open browser / Take control / Stop task */}
       {expanded && !stopped ? (
-        <div className="mt-3 flex min-h-28 flex-col items-center justify-center gap-3 rounded-lg bg-surface-base px-4 py-3 text-center">
-          {!needsUser ? <PanelsTopLeft className="size-5 text-fg-muted" aria-hidden /> : null}
-          {needsUser && target.reason ? <p className="max-w-prose break-words text-xs text-fg-muted">{target.reason}</p> : null}
-          {open ? (
-            <Button type="button" variant={needsUser ? 'primary' : 'secondary'} onClick={open}
-              className={needsUser ? 'min-h-9 w-full' : 'min-h-8 gap-1.5 px-3 text-xs'}>
-              {action}
-              {!needsUser ? <ArrowUpRight className="size-3" aria-hidden /> : null}
-            </Button>
-          ) : !needsUser ? <p className="text-xs text-fg-muted">{resuming
-            ? (zh ? '即将继续处理网页' : 'Continuing on the page')
-            : (zh ? '正在打开页面' : 'Opening the page')}</p> : null}
-          {thumbnail && conversationId ? (
-            thumbnailSession === thumbnail
-              ? <ManagedBrowserThumbnail key={thumbnail} conversationId={conversationId} sessionId={thumbnail} zh={zh} />
-              : <Button type="button" variant="ghost" className="h-7 px-2 text-xs" onClick={() => setThumbnailSession(thumbnail)}>
-                {zh ? '在聊天中预览' : 'Preview in chat'}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-edge-subtle bg-surface-base/60 px-3 py-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {openWatch ? (
+              <Button
+                type="button"
+                variant={needsUser ? 'primary' : 'secondary'}
+                onClick={openWatch}
+                className="h-7 gap-1 px-2.5 text-xs"
+              >
+                {openAction}
+                {!needsUser ? <ArrowUpRight className="size-3" aria-hidden /> : null}
               </Button>
+            ) : !needsUser ? (
+              <span className="text-xs text-fg-muted">
+                {resuming ? (zh ? '即将继续处理网页' : 'Continuing on the page') : (zh ? '正在打开页面' : 'Opening the page')}
+              </span>
+            ) : null}
+            {!needsUser && openTakeover ? (
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={openTakeover}
+                className="h-7 gap-1 px-2 text-xs text-fg-muted hover:text-fg"
+              >
+                <Hand className="size-3" aria-hidden />
+                {zh ? '我来操作' : 'Take control'}
+              </Button>
+            ) : null}
+          </div>
+          {canStopTask ? (
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={stopping}
+              onClick={() => { void handleStop(); }}
+              className="h-7 gap-1 px-2 text-xs text-fg-muted hover:text-red-500"
+            >
+              <Square className="size-2.5 fill-current" aria-hidden />
+              {zh ? '停止任务' : 'Stop task'}
+            </Button>
           ) : null}
         </div>
       ) : null}
-      {activity.issue === 'oauth_redirect' ? (
-        <p className="mt-2 text-xs text-fg-muted">{zh ? '可从站点原入口重新发起登录。' : 'You can start sign-in again from the original site.'}</p>
-      ) : null}
-      {activity.issue === 'chrome_control_stopped' ? (
-        <p className="mt-2 text-xs text-fg-muted">{zh ? '请在源设备的 xopc 扩展中恢复浏览器控制。' : 'Resume browser control in the xopc extension on the source device.'}</p>
-      ) : null}
-      {availableFiles.length ? (
-        <div className="mt-2">
-          <AttachmentRenderer attachments={availableFiles.map(attachmentFromDeliverable)} authToken={authToken} conversationId={conversationId} />
+
+      {/* Post-run visual receipt thumbnail (only clean Agent-completed snapshots) */}
+      {!expanded && !stopped && conversationId && data?.status === 'ended' && data.outcome === 'completed'
+        && data.hasThumbnail && (!runId || !data.runId || data.runId === runId) ? (
+          <OutcomeReceiptThumbnail conversationId={conversationId} runId={data.runId} zh={zh} />
+        ) : null}
+
+      {/* Post-run receipt details / issues / downloaded files / collapsible steps */}
+      {(activity.issue === 'oauth_redirect' || activity.issue === 'chrome_control_stopped' || availableFiles.length > 0 || failedFiles.length > 0 || activity.steps.length > 0) ? (
+        <div className="space-y-2 border-t border-edge-subtle px-3 py-2.5">
+          {activity.issue === 'oauth_redirect' ? (
+            <p className="text-xs text-fg-muted">{zh ? '可从站点原入口重新发起登录。' : 'You can start sign-in again from the original site.'}</p>
+          ) : null}
+          {activity.issue === 'chrome_control_stopped' ? (
+            <p className="text-xs text-fg-muted">{zh ? '请在源设备的 xopc 扩展中恢复浏览器控制。' : 'Resume browser control in the xopc extension on the source device.'}</p>
+          ) : null}
+          {availableFiles.length ? (
+            <AttachmentRenderer attachments={availableFiles.map(attachmentFromDeliverable)} authToken={authToken} conversationId={conversationId} />
+          ) : null}
+          {failedFiles.length ? (
+            <p className="break-all text-xs text-fg-muted">
+              {zh ? '未能交付' : 'Unavailable'} · {failedFiles.map(file => file.title).join(', ')}
+            </p>
+          ) : null}
+          {activity.steps.length ? (
+            <details className="text-xs text-fg-muted">
+              <summary className="cursor-pointer py-0.5 select-none">{zh ? `浏览步骤（${activity.steps.length}）` : `Browser steps (${activity.steps.length})`}</summary>
+              <ol className="ms-4 mt-1 list-decimal space-y-1">
+                {activity.steps.map((step, index) => (
+                  <li key={index}>{[
+                    stepLabels[step.action][zh ? 0 : 1], step.site,
+                    step.result === 'incomplete' ? (zh ? '未完成' : 'Incomplete') : undefined,
+                  ].filter(Boolean).join(' · ')}</li>
+                ))}
+              </ol>
+            </details>
+          ) : null}
         </div>
-      ) : null}
-      {failedFiles.length ? (
-        <p className="mt-2 break-all text-xs text-fg-muted">
-          {zh ? '未能交付' : 'Unavailable'} · {failedFiles.map(file => file.title).join(', ')}
-        </p>
-      ) : null}
-      {activity.steps.length ? (
-        <details className="mt-2 text-xs text-fg-muted">
-          <summary className="cursor-pointer py-1">{zh ? '浏览步骤' : 'Browser activity'}</summary>
-          <ol className="ms-4 list-decimal space-y-1">
-            {activity.steps.map((step, index) => (
-              <li key={index}>{[
-                stepLabels[step.action][zh ? 0 : 1], step.site,
-                step.result === 'incomplete' ? (zh ? '未完成' : 'Incomplete') : undefined,
-              ].filter(Boolean).join(' · ')}</li>
-            ))}
-          </ol>
-        </details>
       ) : null}
     </section>
   );

@@ -229,15 +229,20 @@ extension GatewayClient {
     func fetchManagedBrowserFrame(
         conversationID: String,
         after: Int,
-        clientID: String
+        clientID: String,
+        thumbnail: Bool = false
     ) async throws -> BrowserManagedFrameResponse {
         let segment = try pathSegment(conversationID)
+        var queryItems = [
+            URLQueryItem(name: "after", value: String(max(0, after))),
+            URLQueryItem(name: "clientId", value: clientID)
+        ]
+        if thumbnail {
+            queryItems.append(URLQueryItem(name: "thumbnail", value: "1"))
+        }
         let url = try makeURL(
             path: "/api/browser/managed/\(segment)/frame",
-            queryItems: [
-                URLQueryItem(name: "after", value: String(max(0, after))),
-                URLQueryItem(name: "clientId", value: clientID)
-            ]
+            queryItems: queryItems
         )
         var request = URLRequest(url: url)
         request.timeoutInterval = 8

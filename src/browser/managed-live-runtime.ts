@@ -61,6 +61,7 @@ export interface ManagedBrowserLiveSnapshot {
   assistanceId?: string;
   assistanceStatus?: 'open' | 'queued' | 'resuming';
   reason?: string;
+  actionLabel?: string;
   url: string;
   title: string;
   viewport: ManagedBrowserViewport;
@@ -126,6 +127,7 @@ interface ManagedLiveEntry {
   handle: ManagedBrowserLiveHandle;
   url: string;
   title: string;
+  actionLabel?: string;
   controlEpoch: number;
   controlOwner?: ControlLease;
   takeoverPending?: boolean;
@@ -139,6 +141,8 @@ interface ManagedLiveEntry {
   lastFramePollAt: number;
   frameSeq: number;
   latestFrame?: ManagedBrowserStoredFrame;
+  /** Last non-sensitive Agent-driven JPEG frame kept for post-run visual receipt (cleared on human takeover). */
+  lastCleanFrame?: Uint8Array;
   frameWaiters: Set<FrameWaiter>;
   webrtcViewers: Map<string, WebRtcViewerSession>;
   inputQueue: Promise<unknown>;
@@ -226,18 +230,21 @@ export class ManagedBrowserLiveRuntime {
 
   setSource(
     conversationId: string,
-    source: { browserSessionId: string; handle: ManagedBrowserLiveHandle; url: string; title: string; driver?: BrowserActivityDriver },
+    source: { browserSessionId: string; handle: ManagedBrowserLiveHandle; url: string; title: string; driver?: BrowserActivityDriver; actionLabel?: string },
   ): void {
     const existing = this.entries.get(conversationId);
     const runId = this.deps.getActiveRunId?.(conversationId);
     if (existing && existing.browserSessionId === source.browserSessionId && !existing.closed
       && (!existing.stopped || runId === existing.runId)) {
+      const nextLabel = source.actionLabel !== undefined ? source.actionLabel : existing.actionLabel;
       const changed = existing.url !== source.url || existing.title !== source.title
+        || existing.actionLabel !== nextLabel
         || Boolean(runId && existing.runId !== runId);
       if (runId) existing.runId = runId;
       existing.handle = source.handle;
       existing.url = source.url;
       existing.title = source.title;
+      existing.actionLabel = nextLabel;
       if (changed) this.emitStatusChanged(conversationId);
       return;
     }
@@ -250,6 +257,7 @@ export class ManagedBrowserLiveRuntime {
       handle: source.handle,
       url: source.url,
       title: source.title,
+      actionLabel: source.actionLabel,
       controlEpoch: 0,
       screencastGeneration: 0,
       lastFramePollAt: 0,
@@ -265,6 +273,17 @@ export class ManagedBrowserLiveRuntime {
   }
 
   notifyNeedsUser(conversationId: string): void {
+    const entry = this.entries.get(conversationId);
+    if (entry) entry.actionLabel = undefined;
+    this.emitStatusChanged(conversationId);
+  }
+
+  setActionLabel(conversationId: string, actionLabel?: string): void {
+    const entry = this.entries.get(conversationId);
+    if (!entry || entry.closed) return;
+    const normalized = actionLabel?.trim() || undefined;
+    if (entry.actionLabel === normalized) return;
+    entry.actionLabel = normalized;
     this.emitStatusChanged(conversationId);
   }
 
@@ -277,8 +296,16 @@ export class ManagedBrowserLiveRuntime {
   }
 
   private recordOutcome(entry: ManagedLiveEntry, outcome: 'completed' | 'stopped' | 'incomplete'): void {
+    const cleanThumbnail = outcome === 'completed' && !entry.controlOwner && !entry.takeoverPending && !entry.stopped
+      ? entry.lastCleanFrame
+      : undefined;
     if (entry.runId) saveBrowserOutcome(entry.conversationId, {
-      runId: entry.runId, browserSessionId: entry.browserSessionId, url: entry.url, outcome,
+      runId: entry.runId,
+      browserSessionId: entry.browserSessionId,
+      url: entry.url,
+      ...(entry.title ? { title: entry.title } : {}),
+      outcome,
+      ...(cleanThumbnail ? { thumbnail: cleanThumbnail } : {}),
     });
   }
 
@@ -371,6 +398,7 @@ export class ManagedBrowserLiveRuntime {
       assistanceId: openWait?.id,
       assistanceStatus: openWait?.status as ManagedBrowserLiveSnapshot['assistanceStatus'],
       reason: openWait?.checkpoint.reason,
+      ...(entry.actionLabel && state === 'running' ? { actionLabel: entry.actionLabel } : {}),
       url: entry.handle.getUrl() || entry.url,
       title: entry.title,
       viewport: entry.handle.getViewport(),
@@ -511,6 +539,7 @@ export class ManagedBrowserLiveRuntime {
     }
     if (entry.takeoverPending) throw new ManagedBrowserLiveError('BROWSER_CONTROL_BUSY', 'Browser control is being transferred.', 409);
     entry.takeoverPending = true;
+    entry.lastCleanFrame = undefined;
     this.deps.pinSession(conversationId);
     this.deps.setHumanControlled?.(conversationId, true);
     this.emitStatusChanged(conversationId);
@@ -935,6 +964,10 @@ export class ManagedBrowserLiveRuntime {
       entry.frameSeq += 1;
       const stored: ManagedBrowserStoredFrame = { ...frame, seq: entry.frameSeq };
       entry.latestFrame = stored;
+      if (!entry.controlOwner && !entry.takeoverPending && !entry.stopped
+        && frame.bytes.byteLength > 0 && frame.bytes.byteLength <= 180 * 1024) {
+        entry.lastCleanFrame = frame.bytes;
+      }
       for (const waiter of [...entry.frameWaiters]) {
         if (ownerKey && waiter.actorKey !== ownerKey) {
           waiter.resolve({ kind: 'privacy_paused' });

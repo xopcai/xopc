@@ -25,4 +25,10 @@ describe('browser activity targets', () => {
     expect(browserTargetForTurn({ ...waiting, assistanceId: 'wait-2' }, activity, false)).toBeUndefined();
     expect(browserTargetForTurn({ ...waiting, browserSessionId: 'browser-2' }, activity, false)).toBeUndefined();
   });
+
+  it('keeps manual takeover targets attached to their owning turn while streaming is paused', () => {
+    const manual = { ...live, status: 'human' as const, mode: 'managed' as const };
+    expect(browserTargetForTurn(manual, undefined, false, 'run-1')).toBe(manual);
+    expect(browserTargetForTurn(manual, undefined, false, 'run-2')).toBeUndefined();
+  });
 });
