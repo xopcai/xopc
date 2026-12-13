@@ -90,14 +90,11 @@ import ai.xopc.mobile.gateway.NoteDraft
 import ai.xopc.mobile.gateway.NoteDraftStore
 import ai.xopc.mobile.gateway.ShareRepository
 import ai.xopc.mobile.gateway.ShareItem
-import ai.xopc.mobile.gateway.UserModelRepository
+import ai.xopc.mobile.gateway.MemoryRepository
 import ai.xopc.mobile.gateway.AssistantRepository
 import ai.xopc.mobile.gateway.AssistantRecord
 import ai.xopc.mobile.gateway.AssistantVoiceChoices
 import ai.xopc.mobile.gateway.AssistantVoicePreference
-import ai.xopc.mobile.gateway.UserModelSummary
-import ai.xopc.mobile.gateway.UserAssertion
-import ai.xopc.mobile.gateway.UserProfile
 import ai.xopc.mobile.gateway.BackoffPolicy
 import ai.xopc.mobile.gateway.BlockedReason
 import ai.xopc.mobile.gateway.NetworkStatus
@@ -275,25 +272,20 @@ data class NotesUiState(
   val draftSyncedVersion: Long = 0,
   val createdNoteId: String? = null,
 )
-data class MeUiState(val gatewayId: String? = null, val summary: UserModelSummary? = null,
-  val agent: AssistantRecord? = null, val agentLoading: Boolean = false,
-  val agentCreating: Boolean = false, val agentError: Boolean = false,
+data class MeUiState(
+  val gatewayId: String? = null,
+  val agent: AssistantRecord? = null,
+  val agentLoading: Boolean = false,
+  val agentCreating: Boolean = false,
+  val agentError: Boolean = false,
   val unreadCount: Int = 0,
-  val agentProfileSaving: Boolean = false, val agentProfileError: Boolean = false,
+  val agentProfileSaving: Boolean = false,
+  val agentProfileError: Boolean = false,
   val agentVoiceChoices: AssistantVoiceChoices? = null,
   val agentAvatar: Bitmap? = null,
-  val loading: Boolean = false, val error: Boolean = false, val savingGoal: Boolean = false,
-  val goalError: Boolean = false, val savedGoalRevision: Int = 0,
-  val savingProfile: Boolean = false, val profileError: Boolean = false,
-  val savedProfileRevision: Int = 0,
-  val assertions: List<UserAssertion> = emptyList(), val assertionFilter: String = "all",
-  val assertionQuery: String = "", val assertionCursor: String? = null,
-  val assertionsLoading: Boolean = false, val assertionsMoreLoading: Boolean = false,
-  val assertionsError: Boolean = false, val selectedAssertion: UserAssertion? = null,
-  val selectedAssertionId: String? = null, val assertionDetailLoading: Boolean = false,
-  val assertionDetailError: Boolean = false, val assertionSaving: Boolean = false,
-  val assertionSaveError: Boolean = false, val assertionSavedRevision: Int = 0,
-  val assertionDeletedRevision: Int = 0, val understandingChatError: Boolean = false)
+  val loading: Boolean = false,
+  val error: Boolean = false,
+)
 
 enum class GatewayChange { Switch, Pair }
 
@@ -689,7 +681,7 @@ class GatewayViewModel internal constructor(application: Application, private va
   private val fileRepository = FileRepository(session)
   internal val noteRecordings = ai.xopc.mobile.gateway.NoteRecordingsAccess(session)
   private val shareRepository = ShareRepository(session)
-  private val userModelRepository = UserModelRepository(session)
+  val memoryRepository = MemoryRepository(session)
   private val assistantRepository = AssistantRepository(session)
   private val noteDraftStore = NoteDraftStore(application)
   private val realtime = RealtimeClient(session, ai.xopc.mobile.gateway.DeviceTools(application, session))
@@ -742,17 +734,11 @@ class GatewayViewModel internal constructor(application: Application, private va
   private var notesJob: Job? = null
   private var sharesJob: Job? = null
   private var sharesRevision = 0
-  private var userModelJob: Job? = null
   private var assistantJob: Job? = null
   @Volatile private var viewedAdaConversationId: String? = null
   @Volatile private var viewedAdaTranscriptId: String? = null
   @Volatile private var viewedSessionConversationId: String? = null
   @Volatile private var viewedSessionTranscriptId: String? = null
-  private var userModelRevision = 0
-  private var userModelListJob: Job? = null
-  private var userModelListRevision = 0
-  private var userModelDetailJob: Job? = null
-  private var userModelDetailRevision = 0
   private var noteDetailJob: Job? = null
   private var noteHistoryJob: Job? = null
   private var noteSnapshotJob: Job? = null
@@ -851,29 +837,6 @@ class GatewayViewModel internal constructor(application: Application, private va
   private var refWriteJob: Job? = null
   private var deleteJob: Job? = null
   private val draftWriteLock = Mutex()
-
-  fun loadUserModel() {
-    val gatewayId = mutableState.value.profile?.gatewayId ?: return
-    userModelJob?.cancel()
-    val revision = ++userModelRevision
-    mutableState.update { state ->
-      val previous = state.me.takeIf { it.gatewayId == gatewayId } ?: MeUiState(gatewayId)
-      state.copy(me = previous.copy(loading = true, error = false))
-    }
-    userModelJob = viewModelScope.launch {
-      try {
-        val summary = runInterruptible(Dispatchers.IO) { userModelRepository.summary() }
-        if (revision == userModelRevision && mutableState.value.profile?.gatewayId == gatewayId) mutableState.update {
-          it.copy(me = it.me.copy(summary = summary, loading = false))
-        }
-      } catch (error: CancellationException) { throw error }
-      catch (_: Exception) {
-        if (revision == userModelRevision && mutableState.value.profile?.gatewayId == gatewayId) mutableState.update {
-          it.copy(me = it.me.copy(loading = false, error = true))
-        }
-      }
-    }
-  }
 
   fun loadAssistant() {
     val gatewayId = mutableState.value.profile?.gatewayId ?: return
@@ -1341,180 +1304,6 @@ class GatewayViewModel internal constructor(application: Application, private va
     require(bounds.outWidth in 1..1024 && bounds.outHeight in 1..1024) { "INVALID_ASSISTANT_AVATAR" }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
   }.getOrNull()
-
-  suspend fun loadWorkMemory(gatewayId: String, cursor: String?): ai.xopc.mobile.gateway.WorkMemoryPage {
-    check(mutableState.value.profile?.gatewayId == gatewayId)
-    val page = runInterruptible(Dispatchers.IO) { userModelRepository.workMemory(gatewayId, cursor) }
-    check(mutableState.value.profile?.gatewayId == gatewayId)
-    return page
-  }
-
-  fun loadUserAssertions(filter: String, query: String, append: Boolean = false) {
-    val gatewayId = mutableState.value.profile?.gatewayId ?: return
-    val current = mutableState.value.me
-    if (append && (current.assertionCursor == null || current.assertionsMoreLoading ||
-        current.assertionFilter != filter || current.assertionQuery != query)) return
-    userModelListJob?.cancel()
-    val revision = ++userModelListRevision
-    val cursor = if (append) current.assertionCursor else null
-    mutableState.update { state -> state.copy(me = state.me.copy(
-      assertionFilter = filter, assertionQuery = query,
-      assertions = if (append) state.me.assertions else emptyList(),
-      assertionCursor = if (append) state.me.assertionCursor else null,
-      assertionsLoading = !append, assertionsMoreLoading = append, assertionsError = false)) }
-    userModelListJob = viewModelScope.launch {
-      try {
-        val page = runInterruptible(Dispatchers.IO) { userModelRepository.assertions(filter, query, cursor) }
-        if (revision == userModelListRevision && mutableState.value.profile?.gatewayId == gatewayId) mutableState.update {
-          it.copy(me = it.me.copy(
-            assertions = if (append) it.me.assertions + page.items else page.items,
-            assertionCursor = page.nextCursor, assertionsLoading = false,
-            assertionsMoreLoading = false))
-        }
-      } catch (error: CancellationException) { throw error }
-      catch (_: Exception) {
-        if (revision == userModelListRevision && mutableState.value.profile?.gatewayId == gatewayId) mutableState.update {
-          it.copy(me = it.me.copy(assertionsLoading = false,
-            assertionsMoreLoading = false, assertionsError = true))
-        }
-      }
-    }
-  }
-
-  fun openUserAssertion(id: String) {
-    val gatewayId = mutableState.value.profile?.gatewayId ?: return
-    userModelDetailJob?.cancel()
-    val revision = ++userModelDetailRevision
-    mutableState.update { it.copy(me = it.me.copy(selectedAssertionId = id,
-      selectedAssertion = null, assertionDetailLoading = true, assertionDetailError = false)) }
-    userModelDetailJob = viewModelScope.launch {
-      try {
-        val assertion = runInterruptible(Dispatchers.IO) { userModelRepository.assertion(id) }
-        if (revision == userModelDetailRevision && mutableState.value.profile?.gatewayId == gatewayId &&
-          mutableState.value.me.selectedAssertionId == id) mutableState.update {
-          it.copy(me = it.me.copy(selectedAssertion = assertion, assertionDetailLoading = false))
-        }
-      } catch (error: CancellationException) { throw error }
-      catch (_: Exception) {
-        if (revision == userModelDetailRevision && mutableState.value.profile?.gatewayId == gatewayId &&
-          mutableState.value.me.selectedAssertionId == id) mutableState.update {
-          it.copy(me = it.me.copy(assertionDetailLoading = false, assertionDetailError = true))
-        }
-      }
-    }
-  }
-
-  fun closeUserAssertion() {
-    userModelDetailJob?.cancel()
-    userModelDetailRevision++
-    mutableState.update { it.copy(me = it.me.copy(selectedAssertionId = null,
-      selectedAssertion = null, assertionDetailLoading = false, assertionDetailError = false)) }
-  }
-
-  fun saveUserProfile(profile: UserProfile) {
-    val gatewayId = mutableState.value.profile?.gatewayId ?: return
-    if (mutableState.value.me.savingProfile) return
-    mutableState.update { it.copy(me = it.me.copy(savingProfile = true,
-      profileError = false)) }
-    viewModelScope.launch {
-      try {
-        runInterruptible(Dispatchers.IO) { userModelRepository.updateProfile(profile) }
-        val refreshed = try {
-          runInterruptible(Dispatchers.IO) { userModelRepository.summary() }
-        } catch (error: CancellationException) { throw error }
-        catch (_: Exception) { null }
-        if (mutableState.value.profile?.gatewayId == gatewayId) mutableState.update {
-          it.copy(me = it.me.copy(savingProfile = false,
-            summary = refreshed ?: it.me.summary, error = refreshed == null,
-            savedProfileRevision = it.me.savedProfileRevision + 1))
-        }
-      } catch (error: CancellationException) { throw error }
-      catch (_: Exception) {
-        if (mutableState.value.profile?.gatewayId == gatewayId) mutableState.update {
-          it.copy(me = it.me.copy(savingProfile = false, profileError = true))
-        }
-      }
-    }
-  }
-
-  fun saveUserStatement(statement: String) {
-    val gatewayId = mutableState.value.profile?.gatewayId ?: return
-    val id = mutableState.value.me.selectedAssertionId ?: return
-    if (mutableState.value.me.assertionSaving) return
-    mutableState.update { it.copy(me = it.me.copy(assertionSaving = true,
-      assertionSaveError = false)) }
-    viewModelScope.launch {
-      try {
-        val updated = runInterruptible(Dispatchers.IO) { userModelRepository.updateStatement(id, statement) }
-        if (mutableState.value.profile?.gatewayId == gatewayId &&
-          mutableState.value.me.selectedAssertionId == id) {
-          mutableState.update { it.copy(me = it.me.copy(selectedAssertionId = updated.id,
-            selectedAssertion = updated, assertionSaving = false,
-            assertionSavedRevision = it.me.assertionSavedRevision + 1)) }
-          loadUserModel()
-          val current = mutableState.value.me
-          loadUserAssertions(current.assertionFilter, current.assertionQuery)
-        }
-      } catch (error: CancellationException) { throw error }
-      catch (_: Exception) {
-        if (mutableState.value.profile?.gatewayId == gatewayId) mutableState.update {
-          it.copy(me = it.me.copy(assertionSaving = false, assertionSaveError = true))
-        }
-      }
-    }
-  }
-
-  fun deleteUserAssertion() {
-    val gatewayId = mutableState.value.profile?.gatewayId ?: return
-    val id = mutableState.value.me.selectedAssertionId ?: return
-    if (mutableState.value.me.assertionSaving) return
-    mutableState.update { it.copy(me = it.me.copy(assertionSaving = true,
-      assertionSaveError = false)) }
-    viewModelScope.launch {
-      try {
-        runInterruptible(Dispatchers.IO) { userModelRepository.deleteAssertion(id) }
-        if (mutableState.value.profile?.gatewayId == gatewayId &&
-          mutableState.value.me.selectedAssertionId == id) {
-          mutableState.update { it.copy(me = it.me.copy(selectedAssertionId = null,
-            selectedAssertion = null, assertionSaving = false,
-            assertionDeletedRevision = it.me.assertionDeletedRevision + 1)) }
-          loadUserModel()
-          val current = mutableState.value.me
-          loadUserAssertions(current.assertionFilter, current.assertionQuery)
-        }
-      } catch (error: CancellationException) { throw error }
-      catch (_: Exception) {
-        if (mutableState.value.profile?.gatewayId == gatewayId) mutableState.update {
-          it.copy(me = it.me.copy(assertionSaving = false, assertionSaveError = true))
-        }
-      }
-    }
-  }
-
-  fun saveUserGoal(id: String?, title: String, outcome: String, status: String, targetAt: Long?) {
-    val gatewayId = mutableState.value.profile?.gatewayId ?: return
-    if (mutableState.value.me.savingGoal) return
-    mutableState.update { it.copy(me = it.me.copy(savingGoal = true, goalError = false)) }
-    viewModelScope.launch {
-      try {
-        runInterruptible(Dispatchers.IO) { userModelRepository.saveGoal(id, title, outcome, status, targetAt) }
-        val refreshed = try {
-          runInterruptible(Dispatchers.IO) { userModelRepository.summary() }
-        } catch (error: CancellationException) { throw error }
-        catch (_: Exception) { null }
-        if (mutableState.value.profile?.gatewayId == gatewayId) {
-          mutableState.update { it.copy(me = it.me.copy(savingGoal = false,
-            summary = refreshed ?: it.me.summary, error = refreshed == null,
-            savedGoalRevision = it.me.savedGoalRevision + 1)) }
-        }
-      } catch (error: CancellationException) { throw error }
-      catch (_: Exception) {
-        if (mutableState.value.profile?.gatewayId == gatewayId) mutableState.update {
-          it.copy(me = it.me.copy(savingGoal = false, goalError = true))
-        }
-      }
-    }
-  }
 
   suspend fun noteFileSpaces(): List<ManagedFileSpace> = withContext(Dispatchers.IO) {
     fileRepository.spaces()
@@ -3588,8 +3377,7 @@ class GatewayViewModel internal constructor(application: Application, private va
     return current.gatewayBusy || current.pairing || current.sending || current.attachmentLoading ||
       current.creatingConversation || current.modelSaving || current.deleteCommitting ||
       current.batchConversationBusy ||
-      current.me.savingGoal || current.me.savingProfile ||
-      current.me.assertionSaving || current.notes.draftSaving ||
+      current.notes.draftSaving ||
       current.shares.busyId != null ||
       current.progress.commandBusy || current.progress.editBusy || current.progress.createBusy ||
       current.progress.automations.actionBusy ||
@@ -3620,7 +3408,7 @@ class GatewayViewModel internal constructor(application: Application, private va
       contextJob, contextPanelJob, connectionWaitJob, clarificationJob, secretRequestJob, secretRequestPollJob, referenceJob, suggestionJob,
       progressJob, progressHomeJob, progressMetricsJob, progressMoreJob, progressDetailJob, progressCommandJob, progressEditJob,
       projectsJob, projectDetailJob, automationJob, notesJob, sharesJob, noteDetailJob, noteHistoryJob,
-      noteSnapshotJob, noteRestoreJob, userModelJob, assistantJob, userModelListJob, userModelDetailJob, deleteJob)
+      noteSnapshotJob, noteRestoreJob, assistantJob, deleteJob)
     clarificationAttempt = null
     secretRequestRevision++
     readers.forEach { it?.cancel() }
@@ -3634,7 +3422,7 @@ class GatewayViewModel internal constructor(application: Application, private va
     connectionWaitRevision++; referenceRevision++
     progressRevision++; progressHomeRevision++; progressDetailRevision++
     projectsRevision++; projectDetailRevision++; automationRevision++
-    notesRevision++; noteDetailRevision++; userModelRevision++; userModelListRevision++; userModelDetailRevision++
+    notesRevision++; noteDetailRevision++
     sharesRevision++
     listSearch = ""
     conversationHistoryScope = null
@@ -6049,41 +5837,6 @@ class GatewayViewModel internal constructor(application: Application, private va
       } catch (error: CancellationException) { throw error }
       catch (_: Exception) { if (mutableState.value.selectedConversationId == id)
         mutableState.update { it.copy(chatError = true, draftRefs = previous) } }
-    }
-  }
-
-  fun startUnderstandingChat(item: UserAssertion?) {
-    val current = mutableState.value
-    val gatewayId = current.profile?.gatewayId ?: return
-    if (current.creatingConversation) return
-    val prompt = getApplication<Application>().getString(if (item == null)
-      R.string.about_you_chat_general_prompt else R.string.about_you_chat_item_prompt)
-    val refs = item?.let { listOf(ConversationContextRef("user_assertion", it.id,
-      it.recordedAt.toString(), it.statement.take(300))) } ?: emptyList()
-    mutableState.update { it.copy(creatingConversation = true,
-      me = it.me.copy(understandingChatError = false)) }
-    viewModelScope.launch {
-      try {
-        draftWriteJob?.join()
-        val draft = runInterruptible(Dispatchers.IO) {
-          conversations.createDraft(current.defaultAgentId).also {
-            conversations.saveComposerDraft(it.conversationId, prompt)
-            conversations.saveComposerRefs(it.conversationId, refs)
-          }
-        }
-        if (mutableState.value.profile?.gatewayId == gatewayId) {
-          mutableState.update { it.copy(creatingConversation = false) }
-          selectConversation(draft.conversationId)
-          mutableState.update { it.copy(chatNavigationId = draft.conversationId) }
-          loadConversations()
-        }
-      } catch (error: CancellationException) { throw error }
-      catch (_: Exception) {
-        if (mutableState.value.profile?.gatewayId == gatewayId) mutableState.update {
-          it.copy(creatingConversation = false,
-            me = it.me.copy(understandingChatError = true))
-        }
-      }
     }
   }
 

@@ -171,7 +171,8 @@ export function useAssistantWorkOverview(conversationId: string | undefined, zh:
   const inboxPendingCount = typeof following?.inboxPendingCount === 'number' ? following.inboxPendingCount : 0;
   const waitingMatterCount = typeof following?.waitingMatterCount === 'number' ? following.waitingMatterCount : 0;
   const activeFollowingCount = typeof following?.activeCount === 'number' ? following.activeCount : 0;
-  const attentionCount = taskAttentionCount + inboxPendingCount + waitingMatterCount;
+  const followingAttentionCount = inboxPendingCount + waitingMatterCount;
+  const attentionCount = taskAttentionCount + followingAttentionCount;
   const running = current.filter(item => item.operationalState === 'running' || item.operationalState === 'verifying');
   const queued = current.filter(item => item.operationalState === 'queued' || item.operationalState === 'allocating');
   const recentDeliveryAt = work?.items.find(item => item.resolution === 'done')?.updatedAt;
@@ -237,5 +238,19 @@ export function useAssistantWorkOverview(conversationId: string | undefined, zh:
   const statusItemsKey = nextStatusItems.map(item => `${item.id}\0${item.tone}\0${item.text}`).join('\n');
   const statusItems = useMemo(() => nextStatusItems, [statusItemsKey]);
 
-  return { work, workError, prompt, following, avatarState, summary, statusItems, attentionCount, activeFollowingCount, refreshWork, refreshPrompt };
+  return {
+    work,
+    workError,
+    prompt,
+    following,
+    avatarState,
+    summary,
+    statusItems,
+    attentionCount,
+    taskAttentionCount,
+    followingAttentionCount,
+    activeFollowingCount,
+    refreshWork,
+    refreshPrompt,
+  };
 }

@@ -1,8 +1,8 @@
 import { cn } from '@/lib/cn';
 
-export function MemoryDiffView({ diff, zh = false }: { diff: string; zh?: boolean }) {
+export function MemoryDiffView({ diff, zh = true }: { diff: string; zh?: boolean }) {
   if (!diff.trim()) {
-    return <p className="text-xs text-fg-subtle">{zh ? '无文本差异' : 'No text differences'}</p>;
+    return <p className="text-xs text-fg-subtle">{zh ? '无文本差异' : 'No textual diff'}</p>;
   }
   const lines = diff.split('\n');
   return (
@@ -16,10 +16,10 @@ export function MemoryDiffView({ diff, zh = false }: { diff: string; zh?: boolea
             key={`${index}-${line.slice(0, 16)}`}
             className={cn(
               'whitespace-pre-wrap break-all px-3 py-0.5',
-              isHeader && 'bg-surface-panel text-fg-subtle',
-              isAdded && 'bg-success-soft text-success-fg',
-              isRemoved && 'bg-danger-soft text-danger-fg',
-              !isHeader && !isAdded && !isRemoved && 'text-fg-muted',
+              isHeader && 'hidden bg-surface-panel text-fg-subtle sm:block',
+              isAdded && 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
+              isRemoved && 'bg-rose-500/10 text-rose-700 dark:text-rose-300',
+              !isHeader && !isAdded && !isRemoved && 'hidden text-fg-muted sm:block',
             )}
           >
             {line || ' '}

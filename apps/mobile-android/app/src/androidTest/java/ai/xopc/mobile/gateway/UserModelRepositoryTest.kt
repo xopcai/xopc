@@ -1,49 +1,72 @@
 package ai.xopc.mobile.gateway
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertThrows
 import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class UserModelRepositoryTest {
-  @Test fun parsesHarmonyMobileSummaryAndLimitsLists() {
-    val summary = UserModelRepository.parseSummary("""{
-      "profile":{"callName":"","role":"Designer"},"suggestedCallName":"Mia",
-      "counts":{"total":4,"explicit":2,"learned":2,"review":1,"workMemory":3},
-      "primaryFocus":{"title":"Ship app","desiredOutcome":"Launch"},
-      "goals":[{"id":"g1","title":"Ship app","desiredOutcome":"Launch","status":"active",
-        "targetAt":1735689600000,"isPrimary":true}],
-      "recent":[{"id":"a1","statement":"Prefers concise answers","authority":"user_explicit"}],
-      "rules":[{"id":"r1","statement":"Ask before publishing"}]
+  @Test fun parsesMemoryTreeAndDocuments() {
+    val tree = MemoryRepository.parseTree("""{
+      "memoryDir":"/Users/demo/.xopc/memory",
+      "profile":{"docId":"profile","relPath":"PROFILE.md","kind":"profile","title":"关于你","scopeType":"global","scopeId":"","summary":"核心画像","lineCount":10,"charCount":200,"entryCount":3,"updatedAt":1735689600000},
+      "projects":[{"docId":"projects/xopc","relPath":"projects/xopc.md","kind":"project","title":"xopc","scopeType":"project","scopeId":"xopc","summary":"个人助手","lineCount":8,"charCount":150,"entryCount":2,"updatedAt":1735689600000}],
+      "topics":[],
+      "agents":[],
+      "journals":[],
+      "recentRevisionCount":1,
+      "totalEntries":5,
+      "profileCharLimit":2500
     }""")
-    assertEquals("Mia", summary.name)
-    assertEquals("Designer", summary.role)
-    assertEquals(1, summary.counts.review)
-    assertEquals("Launch", summary.goals.single().outcome)
-    assertEquals(1735689600000L, summary.goals.single().targetAt)
-    assertEquals("Ask before publishing", summary.rules.single().statement)
+    assertEquals("/Users/demo/.xopc/memory", tree.memoryDir)
+    assertEquals("profile", tree.profile?.docId)
+    assertEquals(1, tree.projects.size)
+    assertEquals("xopc", tree.projects[0].title)
+    assertEquals(5, tree.totalEntries)
   }
 
-  @Test fun rejectsUnexpectedlyLongProjection() {
-    val rules = (1..4).joinToString(",") { """{"id":"$it","statement":"rule"}""" }
-    assertThrows(IllegalArgumentException::class.java) {
-      UserModelRepository.parseSummary("""{"profile":{},"counts":{"total":0,"explicit":0,
-        "learned":0,"review":0,"workMemory":0},"recent":[],"rules":[$rules]}""")
-    }
-  }
-
-  @Test fun parsesMobileAssertionPageWithCursorAndPublicSource() {
-    val page = UserModelRepository.parseAssertions("""{"items":[{"id":"a-1",
-      "statement":"Prefers concise answers","authority":"user_explicit","status":"needs_review",
-      "scope":{"type":"global"},"confidence":0.92,"recordedAt":123,
-      "sources":[{"id":"s-1","kind":"conversation","label":"Project chat"}]}],
-      "nextCursor":"next+page"}""")
-    assertEquals("next+page", page.nextCursor)
-    assertEquals("needs_review", page.items.single().status)
-    assertEquals("global", page.items.single().scope)
-    assertEquals(0.92, page.items.single().confidence, 0.001)
-    assertEquals(listOf("Project chat"), page.items.single().sources)
+  @Test fun parsesMemoryDocWithSectionsAndEntries() {
+    val doc = MemoryRepository.parseDoc(JSONObject("""{
+      "docId":"profile",
+      "relPath":"PROFILE.md",
+      "frontmatter":{"id":"profile","title":"关于你","kind":"profile","scope":"global","scopeType":"global","scopeId":"","summary":"","updated":"2026-12-13"},
+      "narrativeSummary":"你是全栈工程师，偏好简洁直接的中文回复。",
+      "rawMarkdown":"# 关于你\n\n## 沟通与表达\n- 回答简洁直接\n",
+      "lineCount":4,
+      "charCount":40,
+      "updatedAt":1735689600000,
+      "sections":[
+        {
+          "title":"沟通与表达",
+          "bodyText":"",
+          "entries":[
+            {
+              "entryKey":"k1",
+              "docId":"profile",
+              "sectionTitle":"沟通与表达",
+              "entryDate":null,
+              "pinned":true,
+              "isHardRule":false,
+              "checked":null,
+              "origin":"explicit",
+              "sourceRef":"xopc://chat/c1",
+              "rawText":"- 📌 回答简洁直接",
+              "cleanText":"回答简洁直接"
+            }
+          ]
+        }
+      ]
+    }"""))
+    assertEquals("profile", doc.docId)
+    assertEquals("你是全栈工程师，偏好简洁直接的中文回复。", doc.narrativeSummary)
+    assertEquals(1, doc.sections.size)
+    assertEquals("沟通与表达", doc.sections[0].title)
+    val entry = doc.sections[0].entries.single()
+    assertEquals("k1", entry.entryKey)
+    assertEquals("回答简洁直接", entry.cleanText)
+    assertEquals("explicit", entry.origin)
+    assertEquals(true, entry.pinned)
   }
 }

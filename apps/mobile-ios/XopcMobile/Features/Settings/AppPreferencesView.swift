@@ -20,15 +20,9 @@ struct AppSettingsView: View {
                 NavigationLink {
                     UserUnderstandingView(configuration: configuration)
                 } label: {
-                    Label("隐私与记忆", systemImage: "lock")
+                    Label("记忆", systemImage: "brain")
                 }
                 .accessibilityIdentifier("settings-privacy-memory")
-                NavigationLink {
-                    UserGoalsView(configuration: configuration)
-                } label: {
-                    Label("目标", systemImage: "flag")
-                }
-                .accessibilityIdentifier("settings-goals")
             }
             Section("连接与通知") {
                 Button {

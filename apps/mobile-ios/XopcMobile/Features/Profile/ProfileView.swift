@@ -51,121 +51,43 @@ struct AssistantSettingsRow: View {
     }
 }
 
-struct UserGoalsView: View {
-    let configuration: GatewayConfiguration
-    @State private var summary: MobileUserSummary?
-    @State private var error = false
-    @State private var selectedGoal: MobileUserGoal?
-    @State private var editing = false
-    @State private var completed = false
-    @State private var pagerProgress = PageScrollProgress()
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.mobileTheme) private var theme
-
-    private let goalTabs = [
-        SegmentOption(id: false, title: "进行中", accessibilityID: "user-goals-ongoing"),
-        SegmentOption(id: true, title: "已达成", accessibilityID: "user-goals-achieved")
-    ]
-
-    var body: some View {
-        VStack(spacing: 0) {
-            SegmentedTabs(options: goalTabs, selected: completed, label: "状态", swipeToSelect: !editing, pagerProgress: pagerProgress) { next in
-                MobileMotion.perform(MobileMotion.pagerDuration, reduceMotion: reduceMotion) { completed = next }
-            }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 8)
-            MobilePagePager(pages: goalTabs.map(\.id), selection: $completed, progress: pagerProgress) { page in
-                goalList(completed: page)
-            }
-            .accessibilityIdentifier("user-goals-pager")
-        }
-        .background(theme.canvas.ignoresSafeArea())
-        .mobilePageTitle(Text("目标"))
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                MobileHeaderIconButton("添加", systemImage: "plus", tone: .accent) { selectedGoal = nil; editing = true }
-                    .disabled(summary == nil)
-                    .accessibilityIdentifier("settings-goal-add")
-            }
-            .mobileTransparentToolbarItem()
-        }
-        .task(id: configuration) { await load() }
-        .sheet(isPresented: $editing) {
-            GoalEditorView(configuration: configuration, goal: selectedGoal) { await load() }
-                .mobileSheetPreset(.medium)
-        }
-    }
-
-    private func goalList(completed: Bool) -> some View {
-        List {
-            if let summary {
-                let goals = summary.goals.filter { ($0.status == "achieved") == completed }
-                ForEach(goals) { goal in
-                    Button {
-                        selectedGoal = goal
-                        editing = true
-                    } label: {
-                        goalRow(goal.title, outcome: goal.desiredOutcome)
-                    }
-                    .accessibilityIdentifier("goal-\(goal.id)")
-                }
-                if goals.isEmpty {
-                    if !completed, summary.goals.isEmpty, let focus = summary.primaryFocus {
-                        goalRow(focus.title, outcome: focus.desiredOutcome)
-                    } else {
-                        Text("暂无目标").foregroundStyle(.secondary)
-                    }
-                }
-            } else if error {
-                Button("重试") { Task { await load() } }
-            } else {
-                ProfileSkeleton()
-            }
-        }
-        .scrollContentBackground(.hidden)
-        .accessibilityIdentifier("user-goals-list")
-        .refreshable { await load() }
-    }
-
-    private func goalRow(_ title: String, outcome: String?) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title).mobileTextStyle(.rowTitle).foregroundStyle(.primary)
-            if let outcome, !outcome.isEmpty {
-                Text(outcome).mobileTextStyle(.secondary).foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    @MainActor private func load() async {
-        do {
-            summary = try await GatewayClient(configuration: configuration).fetchMobileUserSummary()
-            error = false
-        } catch is CancellationError {} catch { self.error = true }
-    }
-}
-
 struct UserUnderstandingView: View {
     let configuration: GatewayConfiguration
-    @State private var summary: MobileUserSummary?
-    @AppStorage("navigation.privacy-memory") private var savedSection = 0
+    @Environment(\.mobileTheme) private var theme
+    @AppStorage("navigation.memory-v2") private var savedSection = 0
     private var section: Int {
         (0 ... 2).contains(savedSection) ? savedSection : 0
     }
 
-    @State private var filter = "all"
-    @State private var query = ""
+    @State private var tree: MemoryTreeResponse?
+    @State private var profileDoc: MemoryParsedDoc?
+    @State private var revisions: [MemoryRevision] = []
+    @State private var settings: MobileUserSettings?
+    @State private var loading = true
+    @State private var loadError = false
+
+    // Quick correction ("AI 眼中的你" 一句话修正)
+    @State private var quickInput = ""
+    @State private var quickBusy = false
+    @State private var toastText: String?
+    @State private var toastRevertId: String?
+
+    // Global Search
     @State private var searchOpen = false
+    @State private var searchQuery = ""
+    @State private var searchHits: [MemorySearchHit] = []
+    @State private var searching = false
     @FocusState private var searchFocused: Bool
-    @Environment(\.mobileTheme) private var theme
-    @State private var assertions: [MobileUserAssertion] = []
-    @State private var nextCursor: String?
-    @State private var workItems: [MobileWorkMemory] = []
-    @State private var workCursor: String?
-    @State private var workLoading = true
-    @State private var workFailed = false
-    @State private var expandedWorkID: String?
-    @State private var editingProfile = false
-    @State private var error: String?
+
+    // Sheets
+    @State private var createKind: String?
+    @State private var editingEntry: MemoryParsedEntry?
+    @State private var addingSection: String?
+    @State private var rawEditorOpen = false
+    @State private var consolidating = false
+    @State private var savingSettings = false
+    @State private var expandedRevisionIDs: Set<String> = []
+    @State private var revertingID: String?
 
     var body: some View {
         TabView(selection: Binding(get: { section }, set: { selectSection($0) })) {
@@ -176,572 +98,931 @@ struct UserUnderstandingView: View {
         .tabViewStyle(.page(indexDisplayMode: .never))
         .background(theme.canvas.ignoresSafeArea())
         .accessibilityIdentifier("about-you-pager")
-        .mobilePageTitle(Text("隐私与记忆")) {
+        .mobilePageTitle(Text("记忆")) {
             MobilePageTitleMenu(options: [
-                SegmentOption(id: 0, title: "概览", accessibilityID: "about-you-tab-overview"),
-                SegmentOption(id: 1, title: "记住的你", accessibilityID: "about-you-tab-understanding"),
-                SegmentOption(id: 2, title: "工作记忆", accessibilityID: "about-you-tab-work")
+                SegmentOption(id: 0, title: "关于你", accessibilityID: "about-you-tab-overview"),
+                SegmentOption(id: 1, title: "动态", accessibilityID: "about-you-tab-timeline"),
+                SegmentOption(id: 2, title: "设置", accessibilityID: "about-you-tab-settings")
             ], selected: section, identifier: "about-you-menu", onSelect: selectSection)
         }
         .toolbar {
-            if section == 1 {
-                ToolbarItem(placement: .topBarTrailing) {
-                    PageSearchButton("搜索记忆", isOpen: $searchOpen, query: $query,
-                                     accessibilityID: "about-you-search-toggle")
-                }
-                .mobileTransparentToolbarItem()
+            ToolbarItem(placement: .topBarTrailing) {
+                PageSearchButton("搜索全部记忆", isOpen: $searchOpen, query: $searchQuery,
+                                 accessibilityID: "about-you-search-toggle")
             }
+            .mobileTransparentToolbarItem()
         }
         .safeAreaInset(edge: .top, spacing: 0) {
-            if section == 1, searchOpen {
-                PageSearchField("搜索记忆", text: $query, focused: $searchFocused, accessibilityID: "about-you-search")
+            if searchOpen {
+                PageSearchField("搜索全部记忆本", text: $searchQuery, focused: $searchFocused,
+                                accessibilityID: "about-you-search")
                     .padding(.horizontal, 20).padding(.bottom, 8)
             }
         }
-        .task(id: configuration) { await refreshSummary() }
-        .task(id: "\(section):\(filter):\(query)") {
-            guard section == 1 else { return }
-            if !query.isEmpty {
-                try? await Task.sleep(for: .milliseconds(300))
+        .task(id: configuration) { await refreshAll() }
+        .task(id: searchQuery) {
+            let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else {
+                searchHits = []
+                return
             }
-            if !Task.isCancelled {
-                await loadAssertions()
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled else { return }
+            await performSearch(trimmed)
+        }
+        .sheet(isPresented: Binding(get: { createKind != nil }, set: { if !$0 { createKind = nil } })) {
+            if let kind = createKind {
+                MemoryCreateDocSheet(configuration: configuration, kind: kind) {
+                    await refreshAll()
+                }
+                .mobileSheetPreset(.medium)
             }
         }
-        .task(id: section) {
-            if section == 2 {
-                await loadWork()
+        .sheet(item: $editingEntry) { entry in
+            MemoryEntryEditSheet(configuration: configuration, docId: "profile", entry: entry) {
+                await refreshAll()
+            }
+            .mobileSheetPreset(.medium)
+        }
+        .sheet(isPresented: Binding(get: { addingSection != nil }, set: { if !$0 { addingSection = nil } })) {
+            if let sec = addingSection {
+                MemoryEntryAddSheet(configuration: configuration, docId: "profile", sectionTitle: sec, allowHardRule: true) {
+                    await refreshAll()
+                }
+                .mobileSheetPreset(.medium)
             }
         }
-        .sheet(isPresented: $editingProfile) {
-            if let summary {
-                ProfileEditorView(configuration: configuration, profile: summary.profile) { await refreshSummary() }
-                    .mobileSheetPreset(.medium)
+        .sheet(isPresented: $rawEditorOpen) {
+            if let profileDoc {
+                MemoryRawMarkdownSheet(configuration: configuration, doc: profileDoc) {
+                    await refreshAll()
+                }
+                .mobileSheetPreset(.large)
             }
         }
     }
 
+    @ViewBuilder
     private func memoryPage(_ page: Int) -> some View {
         List {
-            if page == 0 {
-                if let summary {
-                    overview(summary)
-                } else if error == nil {
-                    ProfileSkeleton()
-                }
-            } else if page == 2 {
-                workMemory
+            if searchOpen && !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                searchResultsSection
             } else {
-                userMemory
-            }
-            if page != 2, error != nil {
-                Section {
-                    Text("内容暂时无法读取，请下拉重试").foregroundStyle(.secondary)
-                    Button("重试") { Task { await refreshSection(page) } }
+                if let toastText {
+                    Section {
+                        HStack(spacing: 10) {
+                            Text(toastText).font(.subheadline)
+                            Spacer()
+                            if let revId = toastRevertId {
+                                Button("撤销") { Task { await revert(revId) } }
+                                    .font(.subheadline.weight(.medium))
+                            }
+                        }
+                    }
+                }
+                if page == 0 {
+                    aboutYouPage
+                } else if page == 1 {
+                    timelinePage
+                } else {
+                    settingsPage
+                }
+                if loadError {
+                    Section {
+                        Text("内容暂时无法读取，请下拉重试").foregroundStyle(.secondary)
+                        Button("重试") { Task { await refreshAll() } }
+                    }
                 }
             }
         }
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         .listSectionSpacing(12)
-        .refreshable { await refreshSection(page) }
+        .refreshable { await refreshAll() }
     }
 
     @ViewBuilder
-    private func overview(_ summary: MobileUserSummary) -> some View {
-        Section("基本信息") {
-            LabeledContent("称呼", value: summary.profile.callName.flatMap { $0.isEmpty ? nil : $0 } ?? summary.suggestedCallName ?? "你")
-            if let role = summary.profile.role, !role.isEmpty {
-                LabeledContent("角色", value: role)
+    private var searchResultsSection: some View {
+        Section(searching ? "正在检索…" : "匹配结果（\(searchHits.count)）") {
+            if searching {
+                ProgressView()
+            } else if searchHits.isEmpty {
+                Text("未找到相关记忆").foregroundStyle(.secondary)
+            } else {
+                ForEach(searchHits) { hit in
+                    NavigationLink {
+                        MemoryDocumentDetailView(configuration: configuration, docId: hit.docId, initialTitle: hit.docTitle)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("\(hit.docTitle) · \(hit.sectionTitle)")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.secondary)
+                            Text(hit.cleanText)
+                                .font(.body)
+                                .lineLimit(3)
+                        }
+                        .padding(.vertical, 2)
+                    }
+                }
             }
-            if let timezone = summary.profile.timezone, !timezone.isEmpty {
-                LabeledContent("时区", value: timezone)
-            }
-            Button("编辑基本信息") { editingProfile = true }
         }
-        Section {
-            Button {
-                selectSection(2)
-            } label: {
-                HStack(spacing: 12) {
-                    Image(systemName: "doc.text").foregroundStyle(theme.action)
-                    Text("工作记忆").mobileTextStyle(.rowTitle).foregroundStyle(.primary)
-                    Spacer(minLength: 8)
-                    Text(summary.counts.workMemory.formatted()).foregroundStyle(.secondary)
-                    Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.secondary)
+    }
+
+    @ViewBuilder
+    private var aboutYouPage: some View {
+        if loading && profileDoc == nil {
+            MemorySkeletonRows()
+        } else if let profileDoc {
+            Section {
+                VStack(alignment: .leading, spacing: 10) {
+                    Label("AI 眼中的你", systemImage: "sparkles")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(theme.action)
+                    Text(profileDoc.narrativeSummary ?? "还没有足够的了解，可以在下方直接用一句话介绍自己或修正偏好。")
+                        .font(.body)
+                        .lineSpacing(4)
+                    Divider()
+                    HStack(spacing: 8) {
+                        TextField("一句话修正，如“叫我 Alex，回答先给结论”", text: $quickInput)
+                            .textFieldStyle(.plain)
+                            .font(.subheadline)
+                            .submitLabel(.send)
+                            .onSubmit { Task { await submitQuickCorrect() } }
+                        Button {
+                            Task { await submitQuickCorrect() }
+                        } label: {
+                            if quickBusy {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Text("修正").font(.subheadline.weight(.medium))
+                            }
+                        }
+                        .disabled(quickBusy || quickInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
                 }
                 .padding(.vertical, 4)
             }
-            .accessibilityIdentifier("about-you-work-memory")
-        }
-        overviewMemorySummary(summary)
-        Section("记忆设置") {
-            LabeledContent("使用记忆") { Text(summary.settings.memoryEnabled ? "已开启" : "toggle_off") }
-            LabeledContent("显示记忆引用") { Text(summary.settings.showMemoryReferences ? "已开启" : "toggle_off") }
-            LabeledContent("保存敏感记忆") { Text(memoryWritePolicy(summary.settings.sensitiveWritePolicy)) }
+
+            let visibleSections = profileDoc.sections.filter { $0.title != "AI 眼中的你" }
+            ForEach(visibleSections) { sec in
+                Section {
+                    if sec.entries.isEmpty {
+                        Text("暂无条目").font(.subheadline).foregroundStyle(.secondary)
+                    } else {
+                        ForEach(sec.entries) { entry in
+                            MemoryEntryCardRow(entry: entry) {
+                                editingEntry = entry
+                            }
+                            .swipeActions(edge: .trailing) {
+                                Button("遗忘", role: .destructive) {
+                                    Task { await removeEntry(docId: "profile", entry: entry) }
+                                }
+                                Button(entry.pinned ? "取消置顶" : "置顶") {
+                                    Task { await togglePin(docId: "profile", entry: entry) }
+                                }
+                                .tint(.blue)
+                            }
+                        }
+                    }
+                    Button {
+                        addingSection = sec.title
+                    } label: {
+                        Label("添加到「\(sec.title)」", systemImage: "plus")
+                            .font(.subheadline)
+                    }
+                } header: {
+                    Text(sec.title)
+                }
+            }
+
+            if let tree {
+                notebooksSection(tree)
+            }
+
+            Section {
+                Button {
+                    rawEditorOpen = true
+                } label: {
+                    Label("查看 / 编辑 Markdown 原文", systemImage: "doc.plaintext")
+                }
+            }
         }
     }
 
     @ViewBuilder
-    private func overviewMemorySummary(_ summary: MobileUserSummary) -> some View {
-        Section("xopc 记住的你") {
-            if summary.recent.isEmpty {
-                Text("暂无相关记忆").foregroundStyle(.secondary)
-            }
-            ForEach(summary.recent.prefix(3)) { item in
-                UserMemoryRow(configuration: configuration, item: item, onUpdated: memoryUpdated)
-            }
-            Button("查看全部记忆") { selectSection(1) }
-        }
+    private func notebooksSection(_ tree: MemoryTreeResponse) -> some View {
+        let allDocs: [(MemoryDocMeta, String, String)] =
+            tree.projects.map { ($0, "folder", "项目") }
+            + tree.topics.map { ($0, "tag", "主题") }
+            + tree.agents.map { ($0, "cpu", "助手") }
+            + tree.journals.prefix(3).map { ($0, "calendar", "日志") }
+
         Section {
-            NavigationLink {
-                UserGoalsView(configuration: configuration)
+            if allDocs.isEmpty {
+                Text("还没有项目或主题记忆本").font(.subheadline).foregroundStyle(.secondary)
+            } else {
+                ForEach(allDocs, id: \.0.docId) { item in
+                    let (doc, icon, badge) = item
+                    NavigationLink {
+                        MemoryDocumentDetailView(configuration: configuration, docId: doc.docId, initialTitle: doc.title)
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: icon)
+                                .foregroundStyle(theme.action)
+                                .frame(width: 22)
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 6) {
+                                    Text(doc.title).font(.body.weight(.medium))
+                                    Text(badge)
+                                        .font(.caption2)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(Color.secondary.opacity(0.12), in: Capsule())
+                                        .foregroundStyle(.secondary)
+                                }
+                                if !doc.summary.isEmpty {
+                                    Text(doc.summary).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                }
+                            }
+                            Spacer()
+                            Text("\(doc.entryCount)").font(.caption).foregroundStyle(.secondary)
+                        }
+                        .padding(.vertical, 2)
+                    }
+                }
+            }
+            HStack {
+                Button { createKind = "project" } label: {
+                    Label("新建项目记忆", systemImage: "folder.badge.plus").font(.subheadline)
+                }
+                Spacer()
+                Button { createKind = "topic" } label: {
+                    Label("新建主题", systemImage: "plus").font(.subheadline)
+                }
+            }
+            .buttonStyle(.borderless)
+        } header: {
+            Text("我的记忆本")
+        }
+    }
+
+    @ViewBuilder
+    private var timelinePage: some View {
+        if let summary = tree?.lastDreamingSummary, !summary.isEmpty {
+            Section("最近整理") {
+                Text(summary).font(.subheadline).foregroundStyle(.secondary)
+            }
+        }
+        if revisions.isEmpty {
+            Section {
+                ContentUnavailableView("暂无记忆变更动态", systemImage: "clock")
+            }
+        } else {
+            Section("变更记录") {
+                ForEach(revisions) { rev in
+                    let expanded = expandedRevisionIDs.contains(rev.revisionId)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Button {
+                            if expanded { expandedRevisionIDs.remove(rev.revisionId) }
+                            else { expandedRevisionIDs.insert(rev.revisionId) }
+                        } label: {
+                            HStack(alignment: .top, spacing: 8) {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(rev.summary).font(.subheadline.weight(.medium)).foregroundStyle(.primary)
+                                    Text("\(rev.docTitle) · \(actorDisplayName(rev.actor))")
+                                        .font(.caption).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                        .buttonStyle(.plain)
+
+                        if expanded {
+                            MemoryDiffLinesView(diff: rev.diffUnified)
+                            if rev.revertedAt == nil && rev.action != "revert" {
+                                Button {
+                                    Task { await revert(rev.revisionId) }
+                                } label: {
+                                    if revertingID == rev.revisionId {
+                                        ProgressView().controlSize(.small)
+                                    } else {
+                                        Label("还原此更改", systemImage: "arrow.uturn.backward")
+                                            .font(.caption.weight(.medium))
+                                    }
+                                }
+                                .buttonStyle(.bordered)
+                            }
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var settingsPage: some View {
+        Section("记忆开关") {
+            Toggle("启用长期记忆", isOn: Binding(
+                get: { settings?.memoryEnabled ?? true },
+                set: { next in Task { await updateSettings(memoryEnabled: next) } }
+            ))
+            .disabled(savingSettings)
+
+            Toggle("在回答底部显示参考记忆", isOn: Binding(
+                get: { settings?.showMemoryReferences ?? true },
+                set: { next in Task { await updateSettings(showMemoryReferences: next) } }
+            ))
+            .disabled(savingSettings)
+
+            Picker("个人敏感信息", selection: Binding(
+                get: { settings?.sensitiveWritePolicy ?? "confirm" },
+                set: { next in Task { await updateSettings(sensitiveWritePolicy: next) } }
+            )) {
+                Text("写入前询问").tag("confirm")
+                Text("永不自动保存").tag("deny")
+                Text("允许保存").tag("allow")
+            }
+            .disabled(savingSettings)
+        }
+
+        Section("维护与整理") {
+            Button {
+                Task { await runConsolidate() }
             } label: {
-                Label("目标", systemImage: "flag")
-            }
-            .accessibilityIdentifier("about-you-goals")
-        }
-        if let focus = summary.primaryFocus {
-            Section("最近在关注") {
-                Text(focus.title)
-                if let outcome = focus.desiredOutcome, !outcome.isEmpty {
-                    Text(outcome).foregroundStyle(.secondary)
-                }
-            }
-        }
-        if let rules = summary.rules, !rules.isEmpty {
-            Section("我们如何协作") { ForEach(rules) { Text($0.statement) } }
-        }
-    }
-
-    @ViewBuilder
-    private var userMemory: some View {
-        SegmentedTabs(options: [
-            SegmentOption(id: "all", title: "全部", accessibilityID: "about-you-filter-all"),
-            SegmentOption(id: "explicit", title: "你说过的", accessibilityID: "about-you-filter-explicit"),
-            SegmentOption(id: "learned", title: "协作中发现", accessibilityID: "about-you-filter-learned"),
-            SegmentOption(id: "review", title: "待确认", accessibilityID: "about-you-filter-review")
-        ], selected: filter, label: "筛选", swipeToSelect: true) { filter = $0 }
-            .accessibilityIdentifier("about-you-filter-tabs")
-            .listRowBackground(Color.clear)
-        ForEach(assertions) { item in
-            UserMemoryRow(configuration: configuration, item: item, onUpdated: memoryUpdated)
-        }
-        if let nextCursor {
-            Button("加载更多") { Task { await loadAssertions(cursor: nextCursor) } }
-        } else if assertions.isEmpty, error == nil {
-            ContentUnavailableView("暂无相关记忆", systemImage: "text.bubble")
-        }
-    }
-
-    @ViewBuilder
-    private var workMemory: some View {
-        if workFailed {
-            Section {
-                Text("暂时无法读取工作记忆。").foregroundStyle(.secondary)
-                Button("重试") { Task { await loadWork() } }
-            }
-        } else if workLoading, workItems.isEmpty {
-            ProfileSkeleton()
-        } else if workItems.isEmpty {
-            ContentUnavailableView("还没有工作记忆", systemImage: "doc.text")
-        }
-        if !workItems.isEmpty {
-            Section {
-                ForEach(workItems) { item in
-                    WorkMemoryRow(item: item, expandedWorkID: $expandedWorkID)
-                }
-                if let workCursor, !workFailed {
-                    Button("加载更多") { Task { await loadWork(cursor: workCursor) } }
-                        .disabled(workLoading)
-                }
-            }
-        }
-    }
-}
-
-@MainActor
-extension UserUnderstandingView {
-    private func refreshSection(_ page: Int) async {
-        switch page {
-        case 1: await loadAssertions()
-        case 2: await loadWork()
-        default: await refreshSummary()
-        }
-    }
-
-    private func memoryWritePolicy(_ policy: String) -> LocalizedStringKey {
-        switch policy {
-        case "allow": "允许"
-        case "deny": "禁止"
-        case "confirm": "先确认"
-        default: "未设置"
-        }
-    }
-
-    private func loadWork(cursor: String? = nil) async {
-        if cursor != nil, workLoading || cursor != workCursor {
-            return
-        }
-        workLoading = true
-        workFailed = false
-        defer { workLoading = false }
-        do {
-            let page = try await GatewayClient(configuration: configuration).fetchWorkMemory(cursor: cursor)
-            try Task.checkCancellation()
-            workItems = cursor == nil ? page.items : workItems + page.items
-            workCursor = page.nextCursor == cursor ? nil : page.nextCursor
-        } catch is CancellationError {
-            return
-        } catch {
-            if !Task.isCancelled {
-                workFailed = true
-            }
-        }
-    }
-
-    private func selectSection(_ selection: Int) {
-        guard section != selection else { return }
-        searchFocused = false
-        searchOpen = false
-        query = ""
-        savedSection = selection
-    }
-
-    private func memoryUpdated() {
-        Task {
-            await refreshSummary()
-            if section == 1 {
-                await loadAssertions()
-            }
-        }
-    }
-
-    private func refreshSummary() async {
-        do {
-            summary = try await GatewayClient(configuration: configuration).fetchMobileUserSummary()
-            error = nil
-        } catch is CancellationError {} catch { self.error = error.localizedDescription }
-    }
-
-    private func loadAssertions(cursor: String? = nil) async {
-        do {
-            let page = try await GatewayClient(configuration: configuration)
-                .fetchUserAssertions(filter: filter, query: query, cursor: cursor)
-            assertions = cursor == nil ? page.items : assertions + page.items
-            nextCursor = page.nextCursor
-            error = nil
-        } catch is CancellationError {} catch { self.error = error.localizedDescription }
-    }
-}
-
-private struct WorkMemoryRow: View {
-    let item: MobileWorkMemory
-    @Binding var expandedWorkID: String?
-    @Environment(\.mobileTheme) private var theme
-
-    var body: some View {
-        DisclosureGroup(isExpanded: Binding(get: { expandedWorkID == item.id }, set: { expanded in
-            expandedWorkID = expanded ? item.id : nil
-        })) {
-            Text(item.content).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
-        } label: {
-            VStack(alignment: .leading, spacing: 6) {
                 HStack {
-                    Text(workMemoryKind(item.kind)).fontWeight(.semibold).foregroundStyle(theme.action)
-                    Text(userMemoryScope(item.scope.type)).foregroundStyle(.secondary)
-                }
-                .font(.footnote)
-                if expandedWorkID != item.id {
-                    Text(item.content).lineLimit(3)
-                }
-                Text(item.updatedAt.millisecondsDate, format: .dateTime.year().month().day())
-                    .font(.caption).foregroundStyle(.secondary)
-                if item.status != "active" {
-                    Text(item.status == "stale" ? "已过时" : "待你确认")
-                        .font(.caption).foregroundStyle(.secondary)
+                    Label("立即整理记忆", systemImage: "sparkles")
+                    Spacer()
+                    if consolidating { ProgressView().controlSize(.small) }
                 }
             }
-            .padding(.vertical, 6)
-        }
-        .accessibilityIdentifier("work-memory-\(item.id)")
-    }
+            .disabled(consolidating)
 
-    private func workMemoryKind(_ kind: String) -> LocalizedStringKey {
-        switch kind {
-        case "decision": "决定"
-        case "task_lesson": "经验"
-        case "work_thread": "工作线索"
-        case "project_fact", "workspace_fact": "事实"
-        case "commitment": "承诺"
-        case "open_question": "待解决问题"
-        default: "记忆"
-        }
-    }
-}
-
-private struct UserMemoryRow: View {
-    let configuration: GatewayConfiguration
-    let item: MobileUserAssertion
-    let onUpdated: () -> Void
-
-    var body: some View {
-        NavigationLink {
-            UserAssertionDetailView(configuration: configuration, id: item.id, onChanged: onUpdated)
-        } label: {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(item.statement).lineLimit(3)
-                Text(userMemorySource(item))
-                    .mobileTextStyle(.caption).foregroundStyle(.secondary)
+            if let tree {
+                LabeledContent("记忆条目", value: "\(tree.totalEntries) 条")
+                LabeledContent("本地目录", value: "~/.xopc/memory")
             }
-            .padding(.vertical, 4)
         }
     }
-}
 
-private struct ProfileSkeleton: View {
-    var body: some View {
-        MobileListSkeleton(rows: 3)
+    private func selectSection(_ value: Int) {
+        savedSection = value
+        if value == 1 {
+            Task { await loadRevisions() }
+        } else if value == 2 {
+            Task { await loadSettings() }
+        }
+    }
+
+    private func refreshAll() async {
+        loading = true
+        defer { loading = false }
+        let client = GatewayClient(configuration: configuration)
+        do {
+            async let treeReq = client.fetchMemoryTree()
+            async let profileReq = client.fetchMemoryDoc(docId: "profile")
+            async let revReq = client.fetchMemoryRevisions(limit: 40)
+            async let settingsReq = client.fetchMemorySettings()
+            let (fetchedTree, fetchedProfile, fetchedRevs, fetchedSettings) = try await (treeReq, profileReq, revReq, settingsReq)
+            tree = fetchedTree
+            profileDoc = fetchedProfile
+            revisions = fetchedRevs
+            settings = fetchedSettings
+            loadError = false
+        } catch is CancellationError {
+        } catch {
+            loadError = true
+        }
+    }
+
+    private func loadRevisions() async {
+        do {
+            revisions = try await GatewayClient(configuration: configuration).fetchMemoryRevisions(limit: 40)
+        } catch {}
+    }
+
+    private func loadSettings() async {
+        do {
+            settings = try await GatewayClient(configuration: configuration).fetchMemorySettings()
+        } catch {}
+    }
+
+    private func performSearch(_ query: String) async {
+        searching = true
+        defer { searching = false }
+        do {
+            searchHits = try await GatewayClient(configuration: configuration).searchMemory(query: query)
+        } catch {}
+    }
+
+    private func submitQuickCorrect() async {
+        let trimmed = quickInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !quickBusy else { return }
+        quickBusy = true
+        defer { quickBusy = false }
+        do {
+            let res = try await GatewayClient(configuration: configuration).quickCorrectMemory(instruction: trimmed)
+            quickInput = ""
+            profileDoc = res.doc
+            toastText = "已更新画像（\(res.receipts.count) 项变更）"
+            toastRevertId = res.receipts.first?.revisionId
+            await refreshAll()
+        } catch {
+            toastText = "修正失败，请重试"
+            toastRevertId = nil
+        }
+    }
+
+    private func removeEntry(docId: String, entry: MemoryParsedEntry) async {
+        do {
+            let res = try await GatewayClient(configuration: configuration)
+                .patchMemoryDoc(docId: docId, patch: MemoryPatchRequest(action: "remove", entryKey: entry.entryKey))
+            toastText = "已遗忘该条记忆"
+            toastRevertId = res.receipt.revisionId
+            await refreshAll()
+        } catch {}
+    }
+
+    private func togglePin(docId: String, entry: MemoryParsedEntry) async {
+        do {
+            _ = try await GatewayClient(configuration: configuration)
+                .patchMemoryDoc(docId: docId, patch: MemoryPatchRequest(action: "toggle_pin", entryKey: entry.entryKey))
+            await refreshAll()
+        } catch {}
+    }
+
+    private func revert(_ revisionId: String) async {
+        guard revertingID == nil else { return }
+        revertingID = revisionId
+        defer { revertingID = nil }
+        do {
+            try await GatewayClient(configuration: configuration).revertMemoryRevision(revisionId: revisionId)
+            toastText = "已还原到先前版本"
+            toastRevertId = nil
+            await refreshAll()
+        } catch {}
+    }
+
+    private func runConsolidate() async {
+        guard !consolidating else { return }
+        consolidating = true
+        defer { consolidating = false }
+        do {
+            let res = try await GatewayClient(configuration: configuration).consolidateMemory()
+            toastText = res.summary
+            toastRevertId = nil
+            await refreshAll()
+        } catch {}
+    }
+
+    private func updateSettings(memoryEnabled: Bool? = nil, showMemoryReferences: Bool? = nil, sensitiveWritePolicy: String? = nil) async {
+        savingSettings = true
+        defer { savingSettings = false }
+        do {
+            try await GatewayClient(configuration: configuration).updateMemorySettings(
+                memoryEnabled: memoryEnabled,
+                showMemoryReferences: showMemoryReferences,
+                sensitiveWritePolicy: sensitiveWritePolicy
+            )
+            settings = try await GatewayClient(configuration: configuration).fetchMemorySettings()
+        } catch {}
     }
 }
 
-private struct GoalEditorView: View {
+private struct MemoryDocumentDetailView: View {
     let configuration: GatewayConfiguration
-    let goal: MobileUserGoal?
-    let onSaved: () async -> Void
+    let docId: String
+    let initialTitle: String
+
     @Environment(\.dismiss) private var dismiss
-    @State private var title = ""
-    @State private var outcome = ""
-    @State private var status = "active"
-    @State private var dueDate = Date()
-    @State private var hasDueDate = false
-    @State private var busy = false
-    @State private var error: String?
+    @State private var doc: MemoryParsedDoc?
+    @State private var loading = true
+    @State private var editingEntry: MemoryParsedEntry?
+    @State private var addingSection: String?
+    @State private var rawEditorOpen = false
+
+    var body: some View {
+        List {
+            if loading && doc == nil {
+                MemorySkeletonRows()
+            } else if let doc {
+                if !doc.frontmatter.summary.isEmpty {
+                    Section {
+                        Text(doc.frontmatter.summary).font(.subheadline).foregroundStyle(.secondary)
+                    }
+                }
+                ForEach(doc.sections) { sec in
+                    Section {
+                        if sec.entries.isEmpty {
+                            Text("暂无记录").font(.subheadline).foregroundStyle(.secondary)
+                        } else {
+                            ForEach(sec.entries) { entry in
+                                MemoryEntryCardRow(entry: entry, onToggleCheck: entry.checked == nil ? nil : {
+                                    Task { await toggleCheck(entry) }
+                                }) {
+                                    editingEntry = entry
+                                }
+                                .swipeActions(edge: .trailing) {
+                                    Button("遗忘", role: .destructive) { Task { await removeEntry(entry) } }
+                                    Button(entry.pinned ? "取消置顶" : "置顶") { Task { await togglePin(entry) } }.tint(.blue)
+                                }
+                            }
+                        }
+                        if sec.title != "历史变更" {
+                            Button { addingSection = sec.title } label: {
+                                Label("添加到「\(sec.title)」", systemImage: "plus").font(.subheadline)
+                            }
+                        }
+                    } header: {
+                        Text(sec.title)
+                    }
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .navigationTitle(doc?.frontmatter.title ?? initialTitle)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Button { rawEditorOpen = true } label: {
+                        Label("查看 / 编辑 Markdown 原文", systemImage: "doc.plaintext")
+                    }
+                    if doc?.frontmatter.kind != "profile" {
+                        Button(role: .destructive) {
+                            Task { await deleteDoc() }
+                        } label: {
+                            Label("删除此记忆本", systemImage: "trash")
+                        }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+            }
+        }
+        .task(id: docId) { await reload() }
+        .refreshable { await reload() }
+        .sheet(item: $editingEntry) { entry in
+            MemoryEntryEditSheet(configuration: configuration, docId: docId, entry: entry) { await reload() }
+                .mobileSheetPreset(.medium)
+        }
+        .sheet(isPresented: Binding(get: { addingSection != nil }, set: { if !$0 { addingSection = nil } })) {
+            if let sec = addingSection {
+                MemoryEntryAddSheet(configuration: configuration, docId: docId, sectionTitle: sec, allowHardRule: false) { await reload() }
+                    .mobileSheetPreset(.medium)
+            }
+        }
+        .sheet(isPresented: $rawEditorOpen) {
+            if let doc {
+                MemoryRawMarkdownSheet(configuration: configuration, doc: doc) { await reload() }
+                    .mobileSheetPreset(.large)
+            }
+        }
+    }
+
+    private func reload() async {
+        loading = true
+        defer { loading = false }
+        do { doc = try await GatewayClient(configuration: configuration).fetchMemoryDoc(docId: docId) } catch {}
+    }
+
+    private func toggleCheck(_ entry: MemoryParsedEntry) async {
+        do {
+            let res = try await GatewayClient(configuration: configuration)
+                .patchMemoryDoc(docId: docId, patch: MemoryPatchRequest(action: "toggle_check", entryKey: entry.entryKey))
+            doc = res.doc
+        } catch {}
+    }
+
+    private func togglePin(_ entry: MemoryParsedEntry) async {
+        do {
+            let res = try await GatewayClient(configuration: configuration)
+                .patchMemoryDoc(docId: docId, patch: MemoryPatchRequest(action: "toggle_pin", entryKey: entry.entryKey))
+            doc = res.doc
+        } catch {}
+    }
+
+    private func removeEntry(_ entry: MemoryParsedEntry) async {
+        do {
+            let res = try await GatewayClient(configuration: configuration)
+                .patchMemoryDoc(docId: docId, patch: MemoryPatchRequest(action: "remove", entryKey: entry.entryKey))
+            doc = res.doc
+        } catch {}
+    }
+
+    private func deleteDoc() async {
+        do {
+            try await GatewayClient(configuration: configuration).deleteMemoryDoc(docId: docId)
+            dismiss()
+        } catch {}
+    }
+}
+
+private struct MemoryEntryCardRow: View {
+    let entry: MemoryParsedEntry
+    var onToggleCheck: (() -> Void)?
+    let onTap: () -> Void
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            if let checked = entry.checked, let onToggleCheck {
+                Button(action: onToggleCheck) {
+                    Image(systemName: checked ? "checkmark.square.fill" : "square")
+                        .foregroundStyle(checked ? Color.accentColor : Color.secondary)
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 2)
+            }
+            Button(action: onTap) {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        if entry.pinned {
+                            Text("置顶")
+                                .font(.caption2.weight(.medium))
+                                .padding(.horizontal, 6).padding(.vertical, 2)
+                                .background(Color.accentColor.opacity(0.14), in: Capsule())
+                                .foregroundStyle(Color.accentColor)
+                        }
+                        if entry.isHardRule {
+                            Text("硬规则")
+                                .font(.caption2.weight(.medium))
+                                .padding(.horizontal, 6).padding(.vertical, 2)
+                                .background(Color.orange.opacity(0.16), in: Capsule())
+                                .foregroundStyle(.orange)
+                        }
+                    }
+                    Text(entry.cleanText)
+                        .font(.body)
+                        .strikethrough(entry.checked == true)
+                        .foregroundStyle(entry.checked == true ? .secondary : .primary)
+                    HStack(spacing: 6) {
+                        Text(originDisplayName(entry.origin))
+                        if let date = entry.entryDate { Text("· \(date)") }
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+private struct MemoryDiffLinesView: View {
+    let diff: String
+
+    var body: some View {
+        let lines = diff.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+            .filter { !$0.hasPrefix("--- ") && !$0.hasPrefix("+++ ") && !$0.hasPrefix("@@ ") }
+            .filter { $0.hasPrefix("+") || $0.hasPrefix("-") }
+        VStack(alignment: .leading, spacing: 4) {
+            if lines.isEmpty {
+                Text("无显著文本变更").font(.caption).foregroundStyle(.secondary)
+            } else {
+                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                    let added = line.hasPrefix("+")
+                    Text(line)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(added ? Color.green : Color.red)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background((added ? Color.green : Color.red).opacity(0.1), in: RoundedRectangle(cornerRadius: 6))
+                }
+            }
+        }
+    }
+}
+
+private struct MemoryEntryEditSheet: View {
+    let configuration: GatewayConfiguration
+    let docId: String
+    let entry: MemoryParsedEntry
+    let onSaved: () async -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var text: String
+    @State private var saving = false
+
+    init(configuration: GatewayConfiguration, docId: String, entry: MemoryParsedEntry, onSaved: @escaping () async -> Void) {
+        self.configuration = configuration
+        self.docId = docId
+        self.entry = entry
+        self.onSaved = onSaved
+        _text = State(initialValue: entry.cleanText)
+    }
 
     var body: some View {
         NavigationStack {
             Form {
-                Section {
-                    TextField("目标", text: $title)
-                    TextField("期望结果", text: $outcome, axis: .vertical).lineLimit(3 ... 6)
-                    Toggle("设置完成日期", isOn: $hasDueDate)
-                    if hasDueDate {
-                        DatePicker("日期", selection: $dueDate, displayedComponents: .date)
-                    }
-                    if goal != nil {
-                        Picker("状态", selection: $status) {
-                            Text("进行中").tag("active")
-                            Text("已暂停").tag("paused")
-                            Text("已完成").tag("achieved")
-                        }
-                    }
-                }
-                if let error {
-                    Text(error).foregroundStyle(.red)
+                Section("修改内容") {
+                    TextEditor(text: $text).frame(minHeight: 100)
                 }
             }
-            .navigationTitle(goal == nil ? "添加目标" : "编辑目标")
+            .navigationTitle("编辑记忆")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("保存") {
                         Task {
-                            busy = true
-                            do {
-                                try await GatewayClient(configuration: configuration).saveUserGoal(
-                                    id: goal?.id, title: title.trimmingCharacters(in: .whitespacesAndNewlines),
-                                    desiredOutcome: outcome.trimmingCharacters(in: .whitespacesAndNewlines),
-                                    status: status,
-                                    targetAt: hasDueDate ? Int64(dueDate.timeIntervalSince1970 * 1000) : nil
-                                )
-                                await onSaved()
-                                dismiss()
-                            } catch { self.error = error.localizedDescription }
-                            busy = false
+                            saving = true
+                            defer { saving = false }
+                            _ = try? await GatewayClient(configuration: configuration).patchMemoryDoc(
+                                docId: docId,
+                                patch: MemoryPatchRequest(action: "replace", content: text.trimmingCharacters(in: .whitespacesAndNewlines), entryKey: entry.entryKey, recordHistory: true)
+                            )
+                            await onSaved()
+                            dismiss()
                         }
                     }
-                    .disabled(busy || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                        || outcome.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-            }
-            .onAppear {
-                title = goal?.title ?? ""
-                outcome = goal?.desiredOutcome ?? ""
-                status = goal?.status ?? "active"
-                if let targetAt = goal?.targetAt {
-                    hasDueDate = true
-                    dueDate = Date(timeIntervalSince1970: Double(targetAt) / 1000)
+                    .disabled(saving || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
         }
     }
 }
 
-private struct ProfileEditorView: View {
+private struct MemoryEntryAddSheet: View {
     let configuration: GatewayConfiguration
-    let profile: MobileUserProfile
+    let docId: String
+    let sectionTitle: String
+    let allowHardRule: Bool
     let onSaved: () async -> Void
+
     @Environment(\.dismiss) private var dismiss
-    @State private var name = ""
-    @State private var role = ""
-    @State private var pronouns = ""
-    @State private var timezone = ""
-    @State private var language = "zh"
-    @State private var error: String?
+    @State private var text = ""
+    @State private var pinned = false
+    @State private var isHardRule = false
+    @State private var saving = false
 
     var body: some View {
         NavigationStack {
             Form {
-                Section("基本信息") {
-                    TextField("希望 xopc 如何称呼你", text: $name)
-                    TextField("角色", text: $role)
-                    TextField("称谓", text: $pronouns)
-                    TextField("时区", text: $timezone)
-                    Picker("回复语言", selection: $language) {
-                        Text("中文").tag("zh")
-                        Text("English").tag("en")
+                Section("添加到「\(sectionTitle)」") {
+                    TextEditor(text: $text).frame(minHeight: 90)
+                }
+                Section {
+                    Toggle("置顶（永不衰减）", isOn: $pinned)
+                    if allowHardRule {
+                        Toggle("标记为硬规则", isOn: $isHardRule)
                     }
                 }
-                if let error {
-                    Text(error).foregroundStyle(.red)
-                }
             }
-            .navigationTitle("编辑基本信息")
+            .navigationTitle("新增记忆")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("保存") {
                         Task {
-                            do {
-                                try await GatewayClient(configuration: configuration).updateUserProfile(
-                                    callName: name, role: role, pronouns: pronouns, timezone: timezone, locale: language
+                            saving = true
+                            defer { saving = false }
+                            let isTodo = sectionTitle.contains("待办") || sectionTitle.contains("承诺")
+                            _ = try? await GatewayClient(configuration: configuration).patchMemoryDoc(
+                                docId: docId,
+                                patch: MemoryPatchRequest(
+                                    action: "add",
+                                    section: sectionTitle,
+                                    content: text.trimmingCharacters(in: .whitespacesAndNewlines),
+                                    pinned: pinned,
+                                    isHardRule: isHardRule,
+                                    checked: isTodo ? false : nil
                                 )
-                                await onSaved()
-                                dismiss()
-                            } catch { self.error = error.localizedDescription }
+                            )
+                            await onSaved()
+                            dismiss()
                         }
                     }
+                    .disabled(saving || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
-            }
-            .onAppear {
-                name = profile.callName ?? ""
-                role = profile.role ?? ""
-                pronouns = profile.pronouns ?? ""
-                timezone = profile.timezone ?? TimeZone.current.identifier
-                language = profile.locale?.hasPrefix("en") == true ? "en" : "zh"
             }
         }
     }
 }
 
-private struct UserAssertionDetailView: View {
+private struct MemoryCreateDocSheet: View {
     let configuration: GatewayConfiguration
-    let id: String
-    var onChanged: () -> Void = {}
+    let kind: String
+    let onCreated: () async -> Void
+
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.mobileTheme) private var theme
-    @State private var item: MobileUserAssertion?
-    @State private var statement = ""
-    @State private var editing = false
-    @State private var error: String?
-    @State private var showDelete = false
+    @State private var title = ""
+    @State private var summary = ""
+    @State private var saving = false
 
     var body: some View {
-        Form {
-            if let item {
-                Section("记住的内容") {
-                    if editing {
-                        TextEditor(text: $statement).frame(minHeight: 160)
-                    } else {
-                        Text(item.statement).mobileTextStyle(.sectionTitle)
-                    }
+        NavigationStack {
+            Form {
+                Section(kind == "project" ? "项目名称" : "主题名称") {
+                    TextField(kind == "project" ? "例如：xopc" : "例如：工程习惯", text: $title)
                 }
-                Section {
-                    Text(userMemorySource(item)).foregroundStyle(.secondary)
-                    DisclosureGroup("来源与使用") {
-                        if let sources = item.sources?.compactMap(\.label), !sources.isEmpty {
-                            Text(sources.joined(separator: " · "))
-                        } else {
-                            Text("暂无更详细的来源记录")
-                        }
-                        LabeledContent {
-                            Text(userMemoryScope(item.scope?.type))
-                        } label: {
-                            Text("在哪里使用")
-                        }
-                    }
+                Section("一句话摘要（帮助助手自动路由）") {
+                    TextField("例如：架构决策、发布规范与踩坑", text: $summary)
                 }
-                Section {
-                    if editing {
-                        Button("保存修改") { Task { await save() } }
-                            .disabled(statement.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                        Button("取消") { editing = false }
-                    } else {
-                        Button("编辑") { statement = item.statement; editing = true }
-                        Button("删除这条记忆", role: .destructive) { showDelete = true }
-                    }
-                }
-            } else if error == nil {
-                ProgressView()
             }
-            if let error {
-                Text(error).foregroundStyle(.red)
+            .navigationTitle(kind == "project" ? "新建项目记忆" : "新建主题笔记")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("创建") {
+                        Task {
+                            saving = true
+                            defer { saving = false }
+                            _ = try? await GatewayClient(configuration: configuration).createMemoryDoc(
+                                kind: kind,
+                                title: title.trimmingCharacters(in: .whitespacesAndNewlines),
+                                summary: summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : summary
+                            )
+                            await onCreated()
+                            dismiss()
+                        }
+                    }
+                    .disabled(saving || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
             }
         }
-        .scrollContentBackground(.hidden)
-        .background(theme.canvas.ignoresSafeArea())
-        .mobilePageTitle(Text("记忆详情"))
-        .task { await load() }
-        .confirmationDialog("删除这条记忆？", isPresented: $showDelete) {
-            Button("删除", role: .destructive) { Task { await remove() } }
-        } message: { Text("原始对话和文件不会删除。") }
-    }
-
-    @MainActor private func load() async {
-        do { item = try await GatewayClient(configuration: configuration).fetchUserAssertion(id: id) }
-        catch { self.error = error.localizedDescription }
-    }
-
-    @MainActor private func save() async {
-        do {
-            try await GatewayClient(configuration: configuration).updateUserAssertion(id: id, statement: statement)
-            editing = false
-            onChanged()
-            await load()
-        } catch { self.error = error.localizedDescription }
-    }
-
-    @MainActor private func remove() async {
-        do {
-            try await GatewayClient(configuration: configuration).deleteUserAssertion(id: id)
-            onChanged()
-            dismiss()
-        } catch { self.error = error.localizedDescription }
     }
 }
 
-private func userMemorySource(_ item: MobileUserAssertion) -> LocalizedStringKey {
-    if ["candidate", "needs_review", "conflicted"].contains(item.status) {
-        return "待你确认"
+private struct MemoryRawMarkdownSheet: View {
+    let configuration: GatewayConfiguration
+    let doc: MemoryParsedDoc
+    let onSaved: () async -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var raw: String
+    @State private var saving = false
+
+    init(configuration: GatewayConfiguration, doc: MemoryParsedDoc, onSaved: @escaping () async -> Void) {
+        self.configuration = configuration
+        self.doc = doc
+        self.onSaved = onSaved
+        _raw = State(initialValue: doc.rawMarkdown)
     }
-    switch item.authority {
-    case "user_explicit": return "你说过的"
-    case "system_inferred": return "xopc 的推测"
-    case "external_untrusted": return "来自关联资料"
-    case "user_observed": return "协作中发现"
-    default: return "来源未记录"
+
+    var body: some View {
+        NavigationStack {
+            TextEditor(text: $raw)
+                .font(.caption.monospaced())
+                .padding(12)
+                .navigationTitle(doc.relPath)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("保存") {
+                            Task {
+                                saving = true
+                                defer { saving = false }
+                                _ = try? await GatewayClient(configuration: configuration).saveMemoryDocRaw(docId: doc.docId, rawMarkdown: raw)
+                                await onSaved()
+                                dismiss()
+                            }
+                        }
+                        .disabled(saving)
+                    }
+                }
+        }
     }
 }
 
-private func userMemoryScope(_ scope: String?) -> LocalizedStringKey {
-    switch scope {
-    case "global": "所有对话"
-    case "agent": "当前助手"
-    case "project": "当前项目"
-    case "workspace": "当前工作区"
-    case "session": "当前对话"
-    default: "指定范围"
+private struct MemorySkeletonRows: View {
+    var body: some View {
+        Section {
+            ForEach(0 ..< 3, id: \.self) { _ in
+                RoundedRectangle(cornerRadius: 8)
+                    .fill(Color.secondary.opacity(0.14))
+                    .frame(height: 56)
+            }
+        }
+    }
+}
+
+private func originDisplayName(_ origin: String) -> String {
+    switch origin {
+    case "explicit": return "明确告知"
+    case "learned": return "对话习得"
+    case "verified": return "验证通过"
+    case "manual": return "手动编辑"
+    case "migrated": return "已迁移"
+    default: return origin
+    }
+}
+
+private func actorDisplayName(_ actor: String) -> String {
+    switch actor {
+    case "user": return "你的修改"
+    case "agent_tool": return "对话中记住"
+    case "background_learn": return "自动学习"
+    case "dreaming": return "记忆整理"
+    case "external_edit": return "外部编辑器"
+    case "migration": return "迁移"
+    default: return actor
     }
 }
 

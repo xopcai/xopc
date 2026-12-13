@@ -84,7 +84,6 @@ import { XopcFilesView } from './FilesView';
 import { XopcSettingsView } from './SettingsView';
 import { XopcModelSettingsView } from './ModelSettingsView';
 import { WORK_PAGE_OPTIONS, XopcProgressView } from './HomeHubs';
-import { XopcUserGoalsView } from './MeView';
 import { XopcAutomationRunView } from './AutomationRunView';
 import { XopcShareCenterView } from './ShareCenterView';
 import { XopcAboutYouView } from './AboutYouView';
@@ -953,6 +952,15 @@ export struct XopcHomeView {
     this.adaStack.clear();
   }
 
+  private draftInAdaChat(prompt: string): void {
+    const conversationId = this.assistant.record?.conversationId || this.adaConversationId;
+    if (conversationId && prompt) {
+      chatDraftIntake.stage(conversationId, prompt, []);
+    }
+    this.switchToAdaRoot();
+    this.adaFocusRevision++;
+  }
+
   private applyNotificationRoute(route: XopcNotificationRoute): void {
     this.navigationRevision++;
     this.closeSidebar();
@@ -1645,15 +1653,15 @@ export struct XopcHomeView {
       }.hideTitleBar(true).backgroundColor(this.colors.surface)
         .onBackPressed((): boolean => this.notesListBackHandler?.() ?? false)
     } else if (page === 'user-goals') {
-      NavDestination() {
-        XopcUserGoalsView({ onExit: (): void => { this.popActiveStack(); } })
-      }.hideTitleBar(true).backgroundColor(this.colors.surface)
+      XopcAboutYouView({ initialId: '', onExit: (): void => { this.popActiveStack(); },
+        onNavigate: (route: XopcMobileRoute): void => { this.navigate(route); } })
     } else if (page === 'assistant-overview') {
       NavDestination() {
         XopcAssistantOverview({ record: this.assistant.record,
           activePage: this.detailRoute === 'assistant-overview' && this.layout.foreground,
           canShareConversation: (param as XopcMobileRoute).canShareConversation ?? false,
           onClose: (): void => { this.popActiveStack(); },
+          onDraftInChat: (prompt: string): void => { this.draftInAdaChat(prompt); },
           onNavigate: (route: XopcMobileRoute): void => { this.navigate(route); } })
       }.hideTitleBar(true).backgroundColor(this.colors.surface)
     } else if (page === 'assistant-profile') {

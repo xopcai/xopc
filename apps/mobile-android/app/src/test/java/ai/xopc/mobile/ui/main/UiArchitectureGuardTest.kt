@@ -208,12 +208,12 @@ class UiArchitectureGuardTest {
     val segmentedTabs = File(uiMainDir(), "SegmentedTabs.kt").readText()
     assertTrue("SegmentedTabs must trigger haptic feedback on tab switch", segmentedTabs.contains("LocalHapticFeedback"))
 
-    for (file in listOf("NotesScreen.kt", "MainScreen.kt", "AboutYouScreen.kt", "AutomationScreens.kt", "MeScreen.kt", "ProgressScreen.kt")) {
+    for (file in listOf("NotesScreen.kt", "MainScreen.kt", "AboutYouScreen.kt", "AutomationScreens.kt", "ProgressScreen.kt")) {
       val text = File(uiMainDir(), file).readText()
       assertTrue("$file must adopt XopcListSkeleton for list loading", text.contains("XopcListSkeleton("))
     }
 
-    for (file in listOf("ChatOptionsPanel.kt", "ConversationShareSheet.kt", "AssistantProfileSheet.kt", "ModelSettingsScreen.kt", "MainScreen.kt", "MeScreen.kt")) {
+    for (file in listOf("ChatOptionsPanel.kt", "ConversationShareSheet.kt", "AssistantProfileSheet.kt", "ModelSettingsScreen.kt", "MainScreen.kt")) {
       val text = File(uiMainDir(), file).readText()
       assertTrue("$file must adopt XopcSheetHeader", text.contains("XopcSheetHeader("))
     }
@@ -239,7 +239,7 @@ class UiArchitectureGuardTest {
 
     for (file in listOf(
       "MainScreen.kt", "NotesScreen.kt", "ProgressScreen.kt", "SpaceLibraryScreen.kt",
-      "CapabilitiesScreen.kt", "AboutYouScreen.kt", "SettingsScreen.kt", "MeScreen.kt",
+      "CapabilitiesScreen.kt", "AboutYouScreen.kt", "SettingsScreen.kt",
       "ShareCenterScreen.kt", "GatewayProfilesScreen.kt", "ModelSettingsScreen.kt", "VoiceNoteScreen.kt",
     )) {
       val text = File(uiMainDir(), file).readText()

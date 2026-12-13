@@ -239,8 +239,6 @@ export struct XopcSettingsView {
         .onClick((): void => { this.onNavigate({ page: 'assistant-profile', itemId: '' }); })
       XopcHubRow({ heading: $r('app.string.settings_privacy_memory'), symbol: $r('sys.symbol.lock'),
         onOpen: (): void => { this.onNavigate({ page: 'about-you', itemId: '' }); } }).id('settings-privacy-memory')
-      XopcHubRow({ heading: $r('app.string.user_goals'), symbol: $r('sys.symbol.flag'),
-        onOpen: (): void => { this.onNavigate({ page: 'user-goals', itemId: '' }); } }).id('settings-goals')
     }
     XopcSectionLabel({ heading: $r('app.string.settings_connection_notifications') })
     XopcHubRow({ heading: $r('app.string.gateways_title'), trailingValue: gatewaySession.currentProfile()?.name ?? '',
