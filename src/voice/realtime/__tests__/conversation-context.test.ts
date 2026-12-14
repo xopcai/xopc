@@ -1,7 +1,7 @@
 import type { AgentMessage } from '@earendil-works/pi-agent-core';
 import { describe, expect, it } from 'vitest';
 
-import { buildVoiceHistory, buildVoiceResumeHistory, voiceConversationInstructions, voiceMemoryBudget, voicePersonaBudget } from '../conversation-context.js';
+import { buildVoiceHistory, buildVoiceResumeHistory, formatVoiceReferenceText, voiceConversationInstructions, voiceMemoryBudget, voicePersonaBudget } from '../conversation-context.js';
 import { voiceMemoryQuery } from '../memory-context.js';
 
 const message = (role: string, text: string) => ({ role, content: [{ type: 'text', text }], timestamp: 1 }) as AgentMessage;
@@ -111,6 +111,63 @@ describe('persistent voice context', () => {
       identity: 'p'.repeat(personaBudget),
       history: [],
     })).not.toThrow();
+  });
+
+  it('injects current date, time, timezone and authoritative-result grounding into voice instructions', () => {
+    const instructions = voiceConversationInstructions('You are Ada.', {
+      identity: 'Ada',
+      history: [],
+      actions: true,
+      now: new Date('2026-12-15T01:02:00+08:00'),
+      timezone: 'Asia/Shanghai',
+    });
+    expect(instructions).toContain('Current date and time: 2026-12-15 01:02');
+    expect(instructions).toContain('(Asia/Shanghai)');
+    expect(instructions).toContain('training knowledge may be outdated');
+    expect(instructions).toContain('authoritative over your internal training memory');
+    expect(instructions).toContain('agent_task_status');
+  });
+
+  it('strips noisy markdown URLs and preserves full table entities without middle-truncating recent research results', () => {
+    const researchReply = [
+      '截至 2026 年 12 月 15 日，全双工 (Full-duplex) 语音大模型最值得关注的变化是：不只是能边听边说，还能在后台办事时继续对话，让你随时补充或纠正。',
+      '',
+      '| 近期更新 | 关键信息 |',
+      '| --- | --- |',
+      '| **12月8日 · AmphionLive** | 公开模型、数据和语音 Agent 运行框架。后台执行工具时，用户仍能听进度、打断或调整任务。[论文](https://arxiv.org/abs/2612.01234) · [代码](https://github.com/example/amphion-live-very-long-repository-path) |',
+      '| **12月7日 · Qwen-Audio-3.1-Live 官方文档更新** | 阿里云百炼提供实时双工接口，把语音对话和后台推理解耦。[官方文档](https://help.aliyun.com/zh/model-studio/qwen-audio-3-1-live-realtime-api-reference) |',
+      '| **11月19日 · GPT-Live-1.1 API 官方系统卡更新** | OpenAI 确认模型能在说话时继续听，也可把复杂请求交给开发者选定的后端模型。[官方系统卡](https://openai.com/index/gpt-live-1-1-system-card-and-safety-report) |',
+      '',
+      '判断是不是全双工，别只看「能不能打断」。',
+    ].join('\n');
+
+    const cleaned = formatVoiceReferenceText(researchReply);
+    expect(cleaned).not.toContain('https://');
+    expect(cleaned).not.toContain('| --- |');
+    expect(cleaned).not.toContain('**');
+    expect(cleaned).toContain('12月8日 · AmphionLive: 公开模型');
+    expect(cleaned).toContain('12月7日 · Qwen-Audio-3.1-Live 官方文档更新: 阿里云百炼');
+    expect(cleaned).toContain('11月19日 · GPT-Live-1.1 API 官方系统卡更新: OpenAI');
+
+    const longTz = 'America/Argentina/Buenos_Aires';
+    const base = 'x'.repeat(4_800);
+    const personaBudget = voicePersonaBudget(base, undefined, false, undefined, longTz);
+    expect(() => voiceConversationInstructions(base, {
+      identity: 'p'.repeat(personaBudget),
+      history: [],
+      timezone: longTz,
+    })).not.toThrow();
+
+    const history = JSON.parse(buildVoiceHistory([
+      message('user', '最近全双工语音模型有什么核心进展？'),
+      message('assistant', researchReply),
+    ], 6_000));
+    const latest = history.recentTurns.at(-1).text as string;
+    expect(latest).not.toContain('[truncated]');
+    expect(latest).not.toContain('https://');
+    expect(latest).toContain('AmphionLive');
+    expect(latest).toContain('Qwen-Audio-3.1-Live');
+    expect(latest).toContain('GPT-Live-1.1');
   });
 
 });

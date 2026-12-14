@@ -468,11 +468,18 @@ export class VoiceRealtimeRuntime {
         try {
           if (await this.options.getSessionIdentity?.(current.request.conversationId!) !== current.conversationSessionId) { invalidateContext(); return; }
           if (!checkMemoryContext()) return;
-          const next = await this.options.getConversationContext!(current.request.conversationId!, current.conversationSessionId!, current.omni!.instructions, current.omni!.tools === true);
+          const next = await this.options.getConversationContext!(
+            current.request.conversationId!,
+            current.conversationSessionId!,
+            current.omni!.instructions,
+            current.omni!.tools === true,
+            engine?.ownedTaskRunIds?.(),
+          );
           if (!checkMemoryContext()) return;
           if (next.isCurrent?.() === false || next.memory?.isCurrent() === false || (context?.user && !next.user)) { invalidateContext(); return; }
           if (next.sharedChat !== context?.sharedChat || context?.isCurrent?.() === false) {
-            if (!engine!.updateContext!(voiceConversationInstructions(current.omni!.instructions, { ...next, history: [] }), next.sharedChat ?? '')) return;
+            const now = new Date(current.createdAt);
+            if (!engine!.updateContext!(voiceConversationInstructions(current.omni!.instructions, { ...next, history: [], now }), next.sharedChat ?? '')) return;
             unsubscribeMemory?.();
             context = next;
             unsubscribeMemory = next.memory?.subscribe(checkMemoryContext);
@@ -535,7 +542,7 @@ export class VoiceRealtimeRuntime {
             invalidateContext();
             throw new Error('Conversation context changed while dialing');
           }
-          const instructions = voiceConversationInstructions(omni.instructions, { ...snapshot, history: [], actions: omni.tools === true });
+          const instructions = voiceConversationInstructions(omni.instructions, { ...snapshot, history: [], actions: omni.tools === true, now: new Date(consumed.createdAt) });
           log.info({ conversationId, sessionId: consumed.sessionId, contextChars: instructions.length,
             identityChars: snapshot.identity.length, historyTurns: snapshot.history.length }, 'Voice conversation context prepared');
           return instructions;

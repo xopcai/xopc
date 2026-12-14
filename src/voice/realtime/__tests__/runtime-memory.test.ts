@@ -12,7 +12,7 @@ import type { VoiceConversationContext } from '../conversation-context.js';
 
 vi.mock('../../../gateway/security/device-request-proof.js', () => ({ verifyDeviceConnectionProof: () => true }));
 
-const engine = vi.hoisted(() => ({ start: vi.fn(async () => {}), close: vi.fn(async () => {}), appendAudio: vi.fn(), setInputMuted: vi.fn(), cancel: vi.fn(), acknowledge: vi.fn(), commit: vi.fn(), updateContext: vi.fn(() => true), restoreTasks: vi.fn() }));
+const engine = vi.hoisted(() => ({ start: vi.fn(async () => {}), close: vi.fn(async () => {}), appendAudio: vi.fn(), setInputMuted: vi.fn(), cancel: vi.fn(), acknowledge: vi.fn(), commit: vi.fn(), updateContext: vi.fn(() => true), restoreTasks: vi.fn(), ownedTaskRunIds: vi.fn(() => new Set<string>()) }));
 const create = vi.hoisted(() => vi.fn());
 vi.mock('../omniEngine.js', () => ({ createOmniVoiceEngine: (options: unknown) => { create(options); return engine; } }));
 
@@ -152,5 +152,42 @@ describe('native voice memory lifecycle', () => {
       type: 'session.error',
       payload: expect.objectContaining({ code: 'CONTEXT_CHANGED' }),
     }));
+  });
+
+  it('passes owned task run IDs during refreshContext so owned agent results are not duplicated into sharedChat', async () => {
+    const owned = new Set(['run-owned-1']);
+    engine.ownedTaskRunIds.mockReturnValue(owned);
+    const getContext = vi.fn(async (
+      _conversationId: string,
+      _expectedTranscriptId: string,
+      _base: string,
+      _actions?: boolean,
+      excludeRunIds?: ReadonlySet<string>,
+    ) => ({
+      identity: 'Ada',
+      history: [],
+      sharedChat: excludeRunIds?.has('run-owned-1') ? 'initial' : 'duplicate-agent-result',
+    }));
+    const config = ConfigSchema.parse({ voice: { realtime: { enabled: true, omni: { provider: 'alibaba', apiKey: 'test', model: 'qwen3-omni-flash-realtime', voice: 'Cherry', instructions: '' } } } });
+    runtime = new VoiceRealtimeRuntime({
+      getConfig: () => config,
+      sessionExists: async () => true,
+      sessionBusy: () => false,
+      getSessionIdentity: async () => 'stored',
+      getConversationContext: getContext,
+      recordOmniTranscript: async () => {},
+      agentBroker: { delegate: vi.fn(), cancel: vi.fn(async () => true) },
+    });
+    server = createServer();
+    server.on('upgrade', (request, client, head) => runtime.handleUpgrade(request, client as Socket, head));
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    await dial(true);
+    // Initial dial has no exclusion set yet; pretend baseline sharedChat was 'initial'.
+    getContext.mockClear();
+    runtime.refreshConversation(conversationId);
+    await vi.waitFor(() => expect(getContext).toHaveBeenCalledOnce());
+    expect(getContext.mock.calls[0]?.[4]).toBe(owned);
+    engine.ownedTaskRunIds.mockReturnValue(new Set());
   });
 });

@@ -33,7 +33,7 @@ export const heuristicTurnPolicy: TurnPolicy = {
   },
 };
 
-type TurnPart = { text?: string; stopped: boolean };
+type TurnPart = { text?: string; stopped: boolean; startedAt: number; stoppedAt?: number };
 
 /** Accumulates provider utterances and commits only after the selected policy settles. */
 export class TurnCoordinator {
@@ -50,22 +50,24 @@ export class TurnCoordinator {
   start(id: string): void {
     if (this.parts.has(id)) return;
     this.invalidatePendingDecision();
-    this.parts.set(id, { stopped: false });
+    this.parts.set(id, { stopped: false, startedAt: Date.now() });
   }
 
   stop(id: string): void {
     const part = this.parts.get(id);
     if (part?.stopped) return;
-    this.parts.set(id, { ...part, stopped: true });
-    this.stoppedAt = Date.now();
+    const now = Date.now();
+    this.parts.set(id, { startedAt: part?.startedAt ?? now, ...part, stopped: true, stoppedAt: now });
+    this.stoppedAt = now;
     this.evaluate();
   }
 
   final(id: string, text: string): void {
     const part = this.parts.get(id);
     if (part?.text !== undefined) return;
-    if (!part?.stopped) this.stoppedAt = Date.now();
-    this.parts.set(id, { text: text.trim(), stopped: true });
+    const now = Date.now();
+    if (!part?.stopped) this.stoppedAt = now;
+    this.parts.set(id, { startedAt: part?.startedAt ?? now, stoppedAt: part?.stoppedAt ?? now, text: text.trim(), stopped: true });
     if (this.parts.size > MAX_UTTERANCES || this.text().length > MAX_TRANSCRIPT_CHARACTERS) {
       this.reset();
       throw new Error('Voice turn input limit reached');
@@ -73,8 +75,28 @@ export class TurnCoordinator {
     this.evaluate();
   }
 
+  pruneStale(now = Date.now(), maxStoppedWaitMs = 10_000, maxActiveWaitMs = 30_000): boolean {
+    let pruned = false;
+    for (const [id, part] of this.parts) {
+      if (part.text !== undefined) continue;
+      const expired = part.stopped
+        ? part.stoppedAt !== undefined && now - part.stoppedAt >= maxStoppedWaitMs
+        : now - part.startedAt >= maxActiveWaitMs;
+      if (expired) {
+        this.parts.delete(id);
+        pruned = true;
+      }
+    }
+    if (pruned && this.parts.size > 0) this.evaluate();
+    return pruned;
+  }
+
   reset(): void { this.invalidatePendingDecision(); this.parts.clear(); }
-  restore(id: string, text: string): void { this.invalidatePendingDecision(); this.parts.set(id, { text, stopped: true }); }
+  restore(id: string, text: string): void {
+    this.invalidatePendingDecision();
+    const now = Date.now();
+    this.parts.set(id, { text, stopped: true, startedAt: now, stoppedAt: now });
+  }
 
   isIdle(): boolean { return this.parts.size === 0 && this.timer === undefined; }
 

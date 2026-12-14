@@ -1642,8 +1642,10 @@ export class GatewayService {
 
   emit(type: string, payload: unknown): void {
     if (type === 'session.transcript_updated' && payload && typeof payload === 'object' && typeof (payload as { key?: unknown }).key === 'string') {
-      const event = payload as { key: string; outreachId?: unknown; deliveryId?: unknown };
-      this.voiceRealtime.refreshConversation(event.key);
+      const event = payload as { key: string; outreachId?: unknown; deliveryId?: unknown; source?: unknown };
+      if (event.source !== 'voice_omni_transcript') {
+        this.voiceRealtime.refreshConversation(event.key);
+      }
       const reason: ConversationUnreadReason = event.outreachId
         ? 'proactive'
         : event.deliveryId

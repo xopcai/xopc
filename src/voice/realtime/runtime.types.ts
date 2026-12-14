@@ -42,7 +42,13 @@ export interface VoiceRealtimeRuntimeOptions {
   onConversationInput?: (conversationId: string) => void;
   isPrincipalActive?: (principalId: string) => boolean;
   recordOmniTranscript?: (conversationId: string, callId: string, entry: OmniTranscript, expectedTranscriptId: string) => Promise<void>;
-  getConversationContext?: (conversationId: string, expectedTranscriptId: string, baseInstructions: string, actions?: boolean) => Promise<VoiceConversationContext>;
+  getConversationContext?: (
+    conversationId: string,
+    expectedTranscriptId: string,
+    baseInstructions: string,
+    actions?: boolean,
+    excludeVoiceResultTurnIds?: ReadonlySet<string>,
+  ) => Promise<VoiceConversationContext>;
   getSessionIdentity?: (conversationId: string) => Promise<string | undefined>;
   getConfig: () => Config;
   sessionExists: (conversationId: string) => Promise<boolean>;
