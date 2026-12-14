@@ -1326,8 +1326,28 @@ describe('bounded small-goal execution', () => {
   });
   it('stops on a model success claim without upgrading it to verification', async () => {
     const f = goalFixture(); await f.open(await f.discover());
+    const finish = { choices: [{ message: { content: '<tool_call>{"name":"computer_use","arguments":{"action":"terminate","status":"success"}}</tool_call>' } }] };
+    f.fetch.mockResolvedValueOnce(Response.json(finish)).mockResolvedValueOnce(Response.json(finish));
+    expect(await f.runtime.execute('owner', goal)).toMatchObject({ status: 'model_finished', verified: false,
+      verification: { status: 'not_met' }, run: { actionsExecuted: 0, modelRequests: 2, stopReason: 'handoff' } });
+    expect(f.driver.perform).not.toHaveBeenCalled();
+  });
+  it('uses a fresh observation to recover from a premature completion claim', async () => {
+    const f = goalFixture(); await f.open(await f.discover());
     f.fetch.mockResolvedValueOnce(Response.json({ choices: [{ message: { content: '<tool_call>{"name":"computer_use","arguments":{"action":"terminate","status":"success"}}</tool_call>' } }] }));
-    expect(await f.runtime.execute('owner', goal)).toMatchObject({ status: 'model_finished', verified: false, run: { actionsExecuted: 0, stopReason: 'handoff' } });
+    expect(await f.runtime.execute('owner', goal)).toMatchObject({ status: 'goal_satisfied', verified: true,
+      run: { actionsExecuted: 3, modelRequests: 4, stopReason: 'condition_satisfied' } });
+    expect(f.driver.perform).toHaveBeenCalledTimes(3);
+    expect(f.driver.observe).toHaveBeenCalledTimes(8);
+    expect(f.images.every(image => image.every(byte => byte === 0))).toBe(true);
+  });
+  it('hands off a completion claim when native verification is unavailable', async () => {
+    const f = goalFixture(); await f.open(await f.discover());
+    const observe = f.driver.observe.getMockImplementation()!;
+    f.driver.observe.mockImplementation(async () => ({ ...await observe(), summary: '{"elements":[{"role":"AXWindow"}],"truncated":true}' }));
+    f.fetch.mockResolvedValueOnce(Response.json({ choices: [{ message: { content: '<tool_call>{"name":"computer_use","arguments":{"action":"terminate","status":"success"}}</tool_call>' } }] }));
+    expect(await f.runtime.execute('owner', goal)).toMatchObject({ status: 'model_finished', verified: false,
+      verification: { status: 'unavailable' }, run: { actionsExecuted: 0, modelRequests: 1, stopReason: 'handoff' } });
     expect(f.driver.perform).not.toHaveBeenCalled();
   });
   it('never replays uncertain dispatch and clears all frames on failure', async () => {
@@ -1475,6 +1495,43 @@ it('overlays a coordinate grid and numbered OCR anchors on ui.emitScreenshot whe
   expect(parsed.gridStep).toBe(100);
   expect(parsed.anchors).toEqual([{ id: 1, text: 'Publish', bounds: { x: 120, y: 80, width: 80, height: 24 }, center: { x: 160, y: 92 } }]);
   expect(computerImagesForRequest('owner', 'agent-run', 'overlay-1')).toHaveLength(1);
+});
+
+it('bounds grid attachments from ui.emitScreenshot and keeps crop coordinates and the encoded MIME type', async () => {
+  const f = fixture();
+  const width = 1280, height = 960, channels = 3;
+  const pixels = Buffer.alloc(width * height * channels);
+  let seed = 123456789;
+  for (let i = 0; i < pixels.length; i++) {
+    seed ^= seed << 13;
+    seed ^= seed >>> 17;
+    seed ^= seed << 5;
+    pixels[i] = seed & 255;
+  }
+  const png = await sharp(pixels, { raw: { width, height, channels } }).png().toBuffer();
+  const baseObserve = f.driver.observe.getMockImplementation()!;
+  f.driver.observe.mockImplementation(async () => ({
+    ...await baseObserve(), image: new Uint8Array(png), mimeType: 'image/png', imageWidth: width, imageHeight: height,
+  }));
+  bindComputerAgentTurn('owner', 'agent-run', { id: 'visual-main', provider: 'custom', baseUrl: 'https://main.test/v1', input: ['text', 'image'] } as any);
+  await f.runtime.execute('owner', { op: 'open', appRef: await f.discover(), mode: 'observe', prepare: false, planner: 'agent' });
+  const region = { x: 20, y: 30, width: 512, height: 512 };
+  for (const selectedRegion of [undefined, region]) {
+    const toolCallId = selectedRegion ? 'overlay-crop' : 'overlay-full';
+    const result = await f.runtime.execute('owner', { op: 'exec', code: `
+      const s = await ui.observe({});
+      text(await ui.emitScreenshot({ snapshotId: s.snapshotId, grid: true, region: ${JSON.stringify(selectedRegion)} }));
+    ` }, undefined, { toolCallId });
+    expect(result).toMatchObject({ status: 'program_completed' });
+    expect(JSON.parse(result.output!)).toMatchObject({ gridStep: selectedRegion ? 100 : 200, gridCoordinateSpace: 'window_pixels' });
+    const [frame] = computerImagesForRequest('owner', 'agent-run', toolCallId);
+    expect(frame.mimeType).toBe('image/jpeg');
+    const bytes = Buffer.from(frame.data, 'base64');
+    expect(bytes.length).toBeLessThanOrEqual(512 * 1024);
+    expect(await sharp(bytes).metadata()).toMatchObject({
+      format: 'jpeg', width: selectedRegion?.width ?? width, height: selectedRegion?.height ?? height,
+    });
+  }
 });
 
 it('saves verified navigation flows from planner:agent exec sessions via ui.act + ui.waitFor', async () => {

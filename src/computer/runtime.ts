@@ -32,7 +32,8 @@ import { ComputerStabilityTracker } from './stability-diagnostics.js';
 import { computerTransitionImage } from './transition-image.js';
 import { ComputerScreenshotRegionSchema, cropComputerScreenshot, type ComputerScreenshotRegion } from './screenshot-region.js';
 import { locateVisualElement, type GrounderLocateResult } from './grounder.js';
-import { renderVisualOverlay, type VisualOverlayBox } from './visual-overlay.js';
+import { compressComputerFrameWithinBudget } from './frame-compression.js';
+import { renderVisualOverlayWithinBudget, type VisualOverlayBox, type VisualOverlayOptions } from './visual-overlay.js';
 import { invokeComputerCommand } from './endpoint-transport.js';
 import { createLogger } from '../utils/logger.js';
 import { computerTakeoverResumeTarget } from './assistance.js';
@@ -40,6 +41,15 @@ import { ComputerExpectationSchema, ComputerTaskState, verifyComputerExpectation
   type ComputerExpectation, type ComputerVerification } from './task-state.js';
 
 const log = createLogger('ComputerRuntime');
+
+async function prepareVisualAttachment(image: Uint8Array, mimeType: 'image/png' | 'image/jpeg',
+  width: number, height: number, options: VisualOverlayOptions) {
+  const overlaid = await renderVisualOverlayWithinBudget(image, width, height, options);
+  if (overlaid) return overlaid;
+  const clean = await compressComputerFrameWithinBudget(image, mimeType);
+  if (!clean) throw new Error('COMPUTER_FRAME_LIMIT');
+  return { ...clean, gridStep: undefined };
+}
 
 const Reply = z.object({
   status: z.enum(['pending_authorization', 'ready', 'running', 'pending_action', 'paused', 'stopped']),
@@ -65,7 +75,8 @@ const Reply = z.object({
   receipt: z.object({ actionId: z.string(), inputCount: z.number().int().min(1).max(64).optional(), steps: z.array(z.object({ index: z.number().int().min(0).max(63), dispatch: z.enum(['notStarted', 'started', 'completed', 'unknown']), errorCode: z.string().optional() }).strict()).max(64).optional(), dispatch: z.enum(['notStarted', 'started', 'completed', 'unknown']), outcome: z.enum(['applied', 'notApplied', 'unknown']), verification: z.enum(['semantic', 'artifact', 'visual', 'none']), errorCode: z.string().optional() }).optional(),
 }).strict();
 type ObservationReply = { value: z.infer<typeof Reply>; frame?: Uint8Array; mimeType?: 'image/png' | 'image/jpeg' };
-type GoalContext = { observation?: ObservationReply; observationsReused: number; stabilityObservations: number; actionsRemaining: number; nativeMs: ComputerNativeTiming };
+type GoalContext = { observation?: ObservationReply; observationsReused: number; stabilityObservations: number; actionsRemaining: number;
+  replanCompletion?: boolean; nativeMs: ComputerNativeTiming };
 type Session = {
   id: string; owner: string; endpointId: string; connectionId: string; appRef: string; mode: 'observe' | 'control'; prepare: boolean; windowRef?: string; binding: ComputerModelBinding;
   adapter?: ComputerStepAdapter; programStore?: Record<string, unknown>; createdAt: number; modelRequests: number; actions: number;
@@ -304,7 +315,7 @@ export class ComputerRuntime {
         if (method === 'zoom') {
           const value = parse(z.object({ region: ComputerBoundsSchema, grid: z.boolean().optional() }).strict());
           const reply = await this.send(s, { op: 'gui_zoom', sessionId: s.id, owner, region: value.region }, callSignal);
-          let overlaid: Awaited<ReturnType<typeof renderVisualOverlay>> | undefined;
+          let overlaid: Awaited<ReturnType<typeof prepareVisualAttachment>> | undefined;
           try {
             if (reply.frame && reply.mimeType) {
               let bytes: Uint8Array = reply.frame;
@@ -313,7 +324,7 @@ export class ComputerRuntime {
               let gridCoordinateSpace: 'window_pixels' | 'crop_pixels' | undefined;
               if (value.grid && reply.value.zoom) {
                 const isNativeOneToOne = reply.value.zoom.scaleFactor === 1;
-                overlaid = await renderVisualOverlay(reply.frame, reply.value.zoom.width, reply.value.zoom.height, {
+                overlaid = await prepareVisualAttachment(reply.frame, reply.mimeType, reply.value.zoom.width, reply.value.zoom.height, {
                   grid: true,
                   ...(isNativeOneToOne ? { originOffset: { x: Math.round(value.region.x), y: Math.round(value.region.y) } } : {}),
                 });
@@ -441,7 +452,8 @@ export class ComputerRuntime {
               const ref = retainFrame(current.frame, current.mimeType);
               return { ...ref, ...(anchors ? { anchors } : {}) };
             }
-            const overlaid = await renderVisualOverlay(current.frame, observation.imageWidth, observation.imageHeight, {
+            const sourceFrame = current.frame;
+            const overlaid = await prepareVisualAttachment(sourceFrame, current.mimeType, observation.imageWidth, observation.imageHeight, {
               grid: value.grid,
               boxes,
             });
@@ -454,23 +466,23 @@ export class ComputerRuntime {
                 ...(overlaid.gridStep ? { gridStep: overlaid.gridStep, gridCoordinateSpace: 'window_pixels' as const } : {}),
                 ...(anchors ? { anchors } : {}),
               };
-            } finally { overlaid.bytes.fill(0); }
+            } finally { if (overlaid.bytes !== sourceFrame) overlaid.bytes.fill(0); }
           }
           const crop = await cropComputerScreenshot(current.frame, observation.imageWidth, observation.imageHeight, value.region);
-          let overlaid: Awaited<ReturnType<typeof renderVisualOverlay>> | undefined;
+          let overlaid: Awaited<ReturnType<typeof prepareVisualAttachment>> | undefined;
           try {
             callSignal.throwIfAborted();
             snapshot(value.snapshotId);
             let bytes: Uint8Array = crop;
             if (value.grid || boxes?.length) {
-              overlaid = await renderVisualOverlay(crop, value.region.width, value.region.height, {
+              overlaid = await prepareVisualAttachment(crop, 'image/png', value.region.width, value.region.height, {
                 grid: value.grid,
                 originOffset: { x: value.region.x, y: value.region.y },
                 boxes,
               });
               bytes = overlaid.bytes;
             }
-            const ref = retainFrame(bytes, 'image/png', { imageKind: 'region', imageRegion: value.region });
+            const ref = retainFrame(bytes, overlaid?.mimeType ?? 'image/png', { imageKind: 'region', imageRegion: value.region });
             return {
               ...ref,
               ...(overlaid?.gridStep ? { gridStep: overlaid.gridStep, gridCoordinateSpace: 'window_pixels' as const } : {}),
@@ -621,6 +633,7 @@ export class ComputerRuntime {
     const requestsBefore = diagnostics?.snapshot().counters.modelRequests ?? 0;
     const context: GoalContext = { observationsReused: 0, stabilityObservations: 0, actionsRemaining: input.maxActions ?? 6, nativeMs: { precheckMs: 0, inputMs: 0, postObserveMs: 0 } };
     let actionsExecuted = 0;
+    let completionReplanned = false;
     const finish = (result: ComputerPublicResult, stopReason: NonNullable<ComputerPublicResult['run']>['stopReason']) => ({
       ...result, run: { actionsExecuted, modelRequests: (diagnostics?.snapshot().counters.modelRequests ?? 0) - requestsBefore,
         observationsReused: context.observationsReused, stabilityObservations: context.stabilityObservations, nativeMs: context.nativeMs,
@@ -638,6 +651,13 @@ export class ComputerRuntime {
         if (result.errorCode || result.pending || result.receipt && result.receipt.dispatch !== 'completed') return finish(result, 'handoff');
         if (result.verified) return finish({ ...result, status: 'goal_satisfied' }, 'condition_satisfied');
         if (result.status === 'condition_present') return finish(result, 'condition_present');
+        if (!completionReplanned && result.status === 'model_finished' && result.claimedSuccess
+          && result.verification?.status === 'not_met' && (result.budget?.modelRequestsRemaining ?? 0) > 0
+          && context.actionsRemaining > 0 && Date.now() - startedAt < 120_000) {
+          completionReplanned = true;
+          context.replanCompletion = true;
+          continue;
+        }
         if (!result.receipt || result.status !== 'ready') return finish(result, 'handoff');
         const stopReason = actionsExecuted >= (input.maxActions ?? 6) ? 'action_limit' : Date.now() - startedAt >= 120_000 ? 'time_limit' : undefined;
         if (stopReason) return finish({ ...result, status: 'goal_limit', verified: false,
@@ -967,6 +987,11 @@ export class ComputerRuntime {
             if (!flow) throw new Error('COMPUTER_FLOW_NOT_FOUND');
             if ((flow.principalId ? flow.principalId !== s.flowPrincipalId : flow.endpointId !== s.endpointId) || flow.appId !== o.target.appId) throw new Error('COMPUTER_FLOW_TARGET_MISMATCH');
             flowHint = computerFlowHint(flow);
+          }
+          if (goalContext?.replanCompletion) {
+            goalContext.replanCompletion = false;
+            const recovery = 'The previous completion claim did not satisfy the requested condition. Use this fresh observation to check the actual result and choose the next still-needed action. Do not repeat an already completed change.';
+            flowHint = flowHint ? `${flowHint}\n${recovery}` : recovery;
           }
           phase = 'model';
           const predictionInput = input;

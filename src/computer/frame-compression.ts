@@ -47,3 +47,16 @@ export async function compressComputerFrameIfNeeded(
     .toBuffer();
   return { bytes: lowest, mimeType: 'image/jpeg', compressed: true };
 }
+
+/** Reject frames that cannot fit without resizing the coordinate space. */
+export async function compressComputerFrameWithinBudget(
+  bytes: Uint8Array,
+  mimeType: 'image/png' | 'image/jpeg',
+  maxBytes = DEFAULT_MAX_BYTES,
+): Promise<CompressedFrame | undefined> {
+  if (maxBytes <= 0) return undefined;
+  const encoded = await compressComputerFrameIfNeeded(bytes, mimeType, maxBytes);
+  if (encoded.bytes.byteLength <= maxBytes) return encoded;
+  encoded.bytes.fill(0);
+  return undefined;
+}

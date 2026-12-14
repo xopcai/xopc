@@ -2,8 +2,8 @@ import sharp from 'sharp';
 import { z } from 'zod';
 import { completeWithResolvedCredentials } from '../providers/model-call.js';
 import { resolveModel } from '../providers/index.js';
-import { compressComputerFrameIfNeeded } from './frame-compression.js';
-import { formatVisualOverlayHint, renderVisualOverlay } from './visual-overlay.js';
+import { compressComputerFrameWithinBudget } from './frame-compression.js';
+import { formatVisualOverlayHint, renderVisualOverlayWithinBudget } from './visual-overlay.js';
 import { COMPUTER_FRAME_MAX_PIXELS, type ComputerBounds } from '@xopcai/computer-control-contract';
 
 const HIGH_RES_REFINE_THRESHOLD_PX = 1280;
@@ -78,21 +78,17 @@ async function locateSinglePass(params: {
   maxTokens: number;
   signal?: AbortSignal;
 }): Promise<{ point: { x: number; y: number }; confidence: number } | undefined> {
-  let overlaid: Awaited<ReturnType<typeof renderVisualOverlay>> | undefined;
-  let sourceBytes = params.image;
-  let sourceMime = params.mimeType;
-  let overlayHint = '';
+  let overlaid: Awaited<ReturnType<typeof renderVisualOverlayWithinBudget>>;
   if (params.overlayGrid && !params.normalized1000) {
     try {
-      overlaid = await renderVisualOverlay(params.image, params.width, params.height, { grid: true });
-      sourceBytes = overlaid.bytes;
-      sourceMime = overlaid.mimeType;
-      overlayHint = formatVisualOverlayHint({ gridStep: overlaid.gridStep });
+      overlaid = await renderVisualOverlayWithinBudget(params.image, params.width, params.height, { grid: true });
     } catch {
       // Fall back to the clean frame if overlay rendering fails.
     }
   }
-  const encoded = await compressComputerFrameIfNeeded(sourceBytes, sourceMime);
+  const encoded = overlaid ?? await compressComputerFrameWithinBudget(params.image, params.mimeType);
+  if (!encoded) return undefined;
+  const overlayHint = overlaid ? formatVisualOverlayHint({ gridStep: overlaid.gridStep }) : '';
   try {
     const prompt = params.normalized1000
       ? [
@@ -167,8 +163,7 @@ async function locateSinglePass(params: {
       confidence: parsed.data.confidence ?? 0.85,
     };
   } finally {
-    if (encoded.compressed) encoded.bytes.fill(0);
-    overlaid?.bytes.fill(0);
+    if (overlaid || encoded.compressed) encoded.bytes.fill(0);
   }
 }
 

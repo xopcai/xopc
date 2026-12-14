@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>xopc Computer Use · 修复前后对比</title>
+<style>
+:root{font-family:system-ui,sans-serif;color:#172b39;background:#f3f6f7;--edge:#d7e0e3;--sub:#435a67;--accent:#10776b;--prior:#567798;--bg:#fff}
+*{box-sizing:border-box}
+body{margin:0;line-height:1.55}
+a{color:#076b63;text-underline-offset:3px}
+header{background:#132b39;color:#fff;padding:2.1rem 1rem 2.9rem}
+main,footer,.wrap{max-width:1040px;margin:auto}
+main,footer{padding:0 1rem}
+header h1{max-width:22ch;margin:.2rem 0;font-size:clamp(1.95rem,5vw,3.4rem);line-height:1.13;letter-spacing:-.025em}
+header p{color:#d7e5e9;margin:.9rem 0}
+header a{color:#e2faf5}
+nav{display:flex;flex-wrap:wrap;gap:.45rem 1.25rem;margin-top:1.1rem}
+section,article{border:1px solid var(--edge);background:var(--bg);border-radius:12px;padding:clamp(.85rem,3vw,1.55rem);margin:1rem 0}
+h2,h3{margin:.25rem 0 .6rem;line-height:1.3}
+h3{margin-top:1.25rem}
+p{margin:.5rem 0 .75rem}
+.summary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem}
+.summary article{margin-bottom:0}
+.change{display:flex;align-items:center;gap:.6rem;font-size:clamp(1.65rem,4vw,2.7rem);font-variant-numeric:tabular-nums;color:var(--sub)}
+.change strong{color:var(--accent)}
+.muted,small{color:var(--sub)}
+.small{font-size:.9rem}
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th,td{padding:.58rem .68rem;border-bottom:1px solid var(--edge);text-align:left;vertical-align:top}
+thead{background:#edf3f5}
+tbody th{font-weight:600}
+.metric-table th,.metric-table td{white-space:nowrap}
+td small,th small{display:block}
+.status{font-size:.83rem;display:inline-block;padding:.05rem .45rem;border-radius:5px}
+.pass{color:#14584e;background:#e1f3ee}
+.fail{color:#8b3036;background:#f8ebed}
+.unknown{color:#5e4a27;background:#f3ebd9}
+.diagnostic{font-size:.76rem;overflow-wrap:anywhere;max-width:20rem}
+.buttons{display:flex;gap:.45rem;flex-wrap:wrap;margin:.9rem 0}
+button{border:1px solid var(--edge);border-radius:7px;padding:.35rem .62rem;color:inherit;background:#fff;cursor:pointer;font:inherit}
+button[aria-pressed=true]{background:#e1f3ee;border-color:#10776b;color:#10463f}
+.chart-row{display:grid;grid-template-columns:minmax(7.25rem,1.1fr) minmax(0,2.8fr);gap:.5rem;align-items:center;border-bottom:1px solid var(--edge);padding:.52rem 0;font-size:.87rem}
+.series{display:grid;grid-template-columns:minmax(0,1fr) 6.7rem;gap:.25rem;align-items:center}
+.series output{text-align:right;font-variant-numeric:tabular-nums}
+.track{background:#edf2f4;height:.56rem;border-radius:.3rem}
+.fill{display:block;border-radius:inherit;height:100%}
+.prior{background:var(--prior)}
+.after{background:var(--accent)}
+.dot{display:inline-block;width:.8em;height:.8em;border-radius:50%;margin-right:.28rem}
+code{overflow-wrap:anywhere;font-size:.9em}
+footer{color:var(--sub);padding-bottom:1rem}
+@media(max-width:560px){.summary{grid-template-columns:1fr;gap:0}.series{grid-template-columns:minmax(0,1fr) 4.7rem}.chart-row{grid-template-columns:minmax(6rem,.8fr) minmax(0,2fr)}}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+<time datetime="2026-12-15">2026 年 12 月 15 日</time>
+<h1>Computer Use 修复前后对比</h1>
+<p>同一套 OSWorld V1 五项真实 GUI 任务，分别复跑 GPT‑6.1 Sol 与 DeepSeek Flash 1214。</p>
+<nav aria-label="目录"><a href="#tasks">逐任务</a><a href="#efficiency">耗时与 Token</a><a href="#findings">故障复核</a><a href="#public">公开成绩</a><a href="#protocol">评测口径</a></nav>
+</div></header>
+<main>
+<div class="summary"><article><h2>GPT‑6.1 Sol</h2><div class="change"><span>3/5</span><span aria-hidden="true">→</span><strong>4/5</strong></div><p>严格通过率 60% → 80%　已判分 4 → 5</p><p>自报完成但未获满分 1 → 0</p></article><article><h2>DeepSeek Flash 1214</h2><div class="change"><span>3/5</span><span aria-hidden="true">→</span><strong>4/5</strong></div><p>严格通过率 60% → 80%　已判分 4 → 5</p><p>自报完成但未获满分 0 → 0</p></article></div>
+<section aria-labelledby="chart-heading"><h2 id="chart-heading">任务指标对照</h2>
+<div class="buttons" aria-label="指标"><button type="button" data-metric="score" aria-pressed="false">任务得分</button><button type="button" data-metric="steps" aria-pressed="false">执行步数</button><button type="button" data-metric="seconds" aria-pressed="false">任务耗时</button><button type="button" data-metric="tokens" aria-pressed="false">总 Token</button></div>
+<div class="muted small"><i class="dot prior"></i>修复前　<i class="dot after"></i>修复后</div>
+<div id="chart" aria-live="polite"></div>
+</section>
+<section id="tasks"><h2>逐任务结果</h2><p class="muted">通过指独立评分器给出满分。未判分仍占五项尝试的分母；有记录的耗时和用量保留。</p>
+<div class="scroll" tabindex="0"><table><thead><tr><th>任务与模型</th><th>修复前</th><th>修复后</th></tr></thead><tbody><tr><th scope="row">Calc · 逐行补全公式并合并列<small>GPT‑6.1 Sol</small></th><td><b class="status pass">通过</b><small>21 步 · 195.1 s</small><small>128,705 Token · 15 请求</small></td><td><b class="status pass">通过</b><small>19 步 · 186.5 s</small><small>117,202 Token · 14 请求</small></td></tr><tr><th scope="row">Calc · 逐行补全公式并合并列<small>DeepSeek Flash 1214</small></th><td><b class="status unknown">未判分</b><small>27 步 · 255.0 s</small><small>206,141 Token · 23 请求</small><small class="diagnostic">COMPUTER_INVALID_MODEL_OUTPUT</small></td><td><b class="status fail">失败</b><small>30 步 · 234.8 s</small><small>209,703 Token · 25 请求</small></td></tr><tr><th scope="row">Writer · 全文转为小写<small>GPT‑6.1 Sol</small></th><td><b class="status pass">通过</b><small>8 步 · 133.8 s</small><small>41,861 Token · 9 请求</small></td><td><b class="status pass">通过</b><small>8 步 · 129.8 s</small><small>37,376 Token · 8 请求</small></td></tr><tr><th scope="row">Writer · 全文转为小写<small>DeepSeek Flash 1214</small></th><td><b class="status pass">通过</b><small>20 步 · 193.7 s</small><small>89,050 Token · 20 请求</small></td><td><b class="status pass">通过</b><small>30 步 · 270.9 s</small><small>145,239 Token · 31 请求</small></td></tr><tr><th scope="row">VLC · 关闭播放结束自动退出<small>GPT‑6.1 Sol</small></th><td><b class="status fail">失败</b><small>6 步 · 116.1 s</small><small>28,351 Token · 6 请求</small><small class="diagnostic">模型自报完成但未获满分</small></td><td><b class="status fail">失败</b><small>14 步 · 156.1 s</small><small>87,294 Token · 15 请求</small></td></tr><tr><th scope="row">VLC · 关闭播放结束自动退出<small>DeepSeek Flash 1214</small></th><td><b class="status pass">通过</b><small>40 步 · 373.8 s</small><small>234,121 Token · 41 请求</small></td><td><b class="status pass">通过</b><small>40 步 · 320.3 s</small><small>228,434 Token · 40 请求</small></td></tr><tr><th scope="row">VS Code · 替换文本<small>GPT‑6.1 Sol</small></th><td><b class="status pass">通过</b><small>7 步 · 120.5 s</small><small>40,425 Token · 7 请求</small></td><td><b class="status pass">通过</b><small>7 步 · 125.5 s</small><small>40,411 Token · 7 请求</small></td></tr><tr><th scope="row">VS Code · 替换文本<small>DeepSeek Flash 1214</small></th><td><b class="status pass">通过</b><small>12 步 · 133.9 s</small><small>67,162 Token · 12 请求</small></td><td><b class="status pass">通过</b><small>10 步 · 122.0 s</small><small>55,155 Token · 10 请求</small></td></tr><tr><th scope="row">GIMP · 水平翻转图像<small>GPT‑6.1 Sol</small></th><td><b class="status unknown">未判分</b><small>0 步 · 72.4 s</small><small>— · 1 请求</small><small class="diagnostic">OSWORLD_MODEL_HTTP_413</small></td><td><b class="status pass">通过</b><small>8 步 · 137.1 s</small><small>35,875 Token · 8 请求</small></td></tr><tr><th scope="row">GIMP · 水平翻转图像<small>DeepSeek Flash 1214</small></th><td><b class="status fail">失败</b><small>40 步 · 326.7 s</small><small>184,145 Token · 40 请求</small></td><td><b class="status pass">通过</b><small>40 步 · 261.1 s</small><small>171,625 Token · 40 请求</small></td></tr></tbody></table></div>
+</section>
+<section id="efficiency"><h2>耗时、步数与 Token</h2>
+<p class="muted">变化率按每个指标前后都有记录的任务计算。耗时含客体设置、动作等待和判分；Token 含缓存读取。步数按评测器定义计算，模型纠正请求单独计入请求数。</p>
+<h3>全部有记录的配对</h3><div class="scroll" tabindex="0"><table class="metric-table"><thead><tr><th>模型</th><th>指标</th><th>前 · 均值</th><th>后 · 均值</th><th>变化</th><th>有效配对</th></tr></thead><tbody><tr><th scope="row">GPT‑6.1 Sol</th><td>执行步数</td><td>8.4 步</td><td>11.2 步</td><td>+33.3%</td><td>5</td></tr><tr><th scope="row">GPT‑6.1 Sol</th><td>任务耗时</td><td>127.6 s</td><td>147.0 s</td><td>+15.2%</td><td>5</td></tr><tr><th scope="row">GPT‑6.1 Sol</th><td>总 Token</td><td>59,836</td><td>70,571</td><td>+17.9%</td><td>4</td></tr><tr><th scope="row">DeepSeek Flash 1214</th><td>执行步数</td><td>27.8 步</td><td>30.0 步</td><td>+7.9%</td><td>5</td></tr><tr><th scope="row">DeepSeek Flash 1214</th><td>任务耗时</td><td>256.6 s</td><td>241.8 s</td><td>-5.8%</td><td>5</td></tr><tr><th scope="row">DeepSeek Flash 1214</th><td>总 Token</td><td>156,124</td><td>162,031</td><td>+3.8%</td><td>5</td></tr></tbody></table></div>
+<h3>前后均通过的配对</h3><div class="scroll" tabindex="0"><table class="metric-table"><thead><tr><th>模型</th><th>指标</th><th>前 · 均值</th><th>后 · 均值</th><th>变化</th><th>有效配对</th></tr></thead><tbody><tr><th scope="row">GPT‑6.1 Sol</th><td>执行步数</td><td>12.0 步</td><td>11.3 步</td><td>-5.6%</td><td>3</td></tr><tr><th scope="row">GPT‑6.1 Sol</th><td>任务耗时</td><td>149.8 s</td><td>147.3 s</td><td>-1.7%</td><td>3</td></tr><tr><th scope="row">GPT‑6.1 Sol</th><td>总 Token</td><td>70,330</td><td>64,996</td><td>-7.6%</td><td>3</td></tr><tr><th scope="row">DeepSeek Flash 1214</th><td>执行步数</td><td>24.0 步</td><td>26.7 步</td><td>+11.1%</td><td>3</td></tr><tr><th scope="row">DeepSeek Flash 1214</th><td>任务耗时</td><td>233.8 s</td><td>237.7 s</td><td>+1.7%</td><td>3</td></tr><tr><th scope="row">DeepSeek Flash 1214</th><td>总 Token</td><td>130,111</td><td>142,943</td><td>+9.9%</td><td>3</td></tr></tbody></table></div>
+</section>
+<section id="findings"><h2>故障复核</h2><h3>截图和网格</h3><p>用首轮 GIMP 的同一张画面复核，旧路径叠加网格后的文件为 1,509,207 B，新路径为 313,235 B，分辨率仍是 1920 × 1080。计入 32 KiB 反馈图后合计 346,003 B。超过预算时先降编码质量，必要时退回受同一限额约束的原图。首轮 Sol GIMP 被 HTTP 413 中断，本轮通过。Flash 的 GIMP 得分从 0 提升到 1。</p><h3>批动作校验后的恢复</h3><p>首轮 Flash Calc 的批提案被当前动作集合拒绝并中断。修复后，纠正只允许一次原子动作；若再次被拒绝为批动作，最多再纠正一次，所有请求计入预算，被拒绝的提案不会部分执行。本轮 Flash Calc 得到 0 分，执行 30 步。已保存成品的核对范围里有 2 / 87 个公式，合并列匹配 0 / 29 行。</p><h3>完成前回读</h3><p>首轮 Sol VLC 从会话菜单调整选项并自报完成，保存配置仍为 play-and-exit=1。本轮设置任务在成功声明时要求回到持久设置界面读取结果，最终判分沿用独立评分器。Sol 本轮得到 0 分，评分器未取得保存的配置文件。本轮未接受未确认的成功声明。</p><h3>VLC 同配置补充诊断</h3><p>Sol 补跑得到 0 分，执行 13 步。评分后配置探针未取得独立结果。该次结果单独记录，首轮五项统计保留。</p></section>
+<section id="public"><h2>外部基准参考</h2>
+<p>历史 Codex 在相同五项任务上通过 5/5。归档包含人工浏览器交互等待，且缺少模型身份和 Token，适合参照任务结果。</p>
+<p class="muted">沿用首轮归档的公榜成绩。公开评测的任务规模、版本、框架和分数定义各异。</p>
+<h3>OSWorld‑Verified V1 官方榜单选列</h3>
+<div class="scroll" tabindex="0"><table><thead><tr><th>模型或框架</th><th>公布得分</th><th>总计 / 任务量</th><th>类型</th></tr></thead><tbody><tr><th scope="row">Intelligence‑Indeed Agent</th><td>90.19%</td><td>325.59 / 361</td><td>Agentic framework</td></tr><tr><th scope="row">Claude Fable 5</th><td>85.96%</td><td>307.73 / 358</td><td>General model</td></tr><tr><th scope="row">Holo3‑35B‑A3B</th><td>82.56%</td><td>296.41/359</td><td>Specialized model</td></tr><tr><th scope="row">OpenAPA + Gemini 3.1 Pro</th><td>78.34%</td><td>282.8/361</td><td>Agentic framework</td></tr><tr><th scope="row">Qwen 3.7 Plus</th><td>73.30%</td><td>264 / 360</td><td>General model</td></tr><tr><th scope="row">UI‑TARS 2‑2509</th><td>53.10%</td><td>191.69/361</td><td>Specialized model</td></tr></tbody></table></div>
+<p><a href="https://osworld-v1.xlang.ai/static/data/osworld_verified_results.xlsx">V1 官方结果</a></p>
+<h3>OSWorld 2.x 公开参考</h3>
+<div class="scroll" tabindex="0"><table><thead><tr><th>模型</th><th>公布得分</th><th>任务集</th><th>评分口径</th></tr></thead><tbody><tr><th scope="row"><a href="https://api-docs.deepseek.com/updates/#deepseek-v41-flash-1214-update">DeepSeek V4.1 Flash 1214</a></th><td>83.3%</td><td>V2.1 · 离线 82 项</td><td>厂商发布分数 · 未注明二元或部分得分</td></tr><tr><th scope="row"><a href="https://www.anthropic.com/claude-sonnet-5-5">Claude Opus 5.5</a></th><td>81.8%</td><td>V2.1 · 全集</td><td>Anthropic 部分得分</td></tr><tr><th scope="row"><a href="https://www.anthropic.com/claude-sonnet-5-5">Claude Sonnet 5.5</a></th><td>80.1%</td><td>V2.1 · 全集</td><td>Anthropic 部分得分</td></tr><tr><th scope="row"><a href="https://osworld-v2.xlang.ai/#leaderboard">Claude Opus 5</a></th><td>79.2%</td><td>V2.1 · 离线集</td><td>官方榜单 · Max · 二元 48.65%</td></tr><tr><th scope="row"><a href="https://community.openai.com/t/gpt-6-1-sol-in-the-api-a-meaningful-step-up-in-cost-performance/1402388/1">GPT‑6 Astra</a></th><td>73.5%</td><td>V2 · v2026.08.08 离线集</td><td>OpenAI 部分得分 · Max</td></tr><tr><th scope="row"><a href="https://openai.com/index/introducing-gpt-6-1-sol/#computer-use">GPT‑6.1 Sol</a></th><td>71.4%</td><td>V2 · v2026.08.08 离线集</td><td>OpenAI 部分得分 · Max</td></tr></tbody></table></div>
+<p><a href="https://osworld-v2.xlang.ai/#leaderboard">2.x 官方榜单</a></p>
+</section>
+<section id="protocol"><h2>评测口径</h2><ul>
+<li>修复前提交 <code>b4672272a</code>；修复后使用 <code>a1723defc</code> 加修复代码，实测源码树 <code>dc14532a49718f36fd902b587cda24e78466a7cb</code>。评测快照另加等效的用量记录。提交前代码树 <code>047405ce3811dee8aa3fdd1759618bd264a48e2e</code> 在该快照之外补充了原生附件限额和测试调整，Linux 客体的运行路径一致。</li>
+<li>OSWorld V1 desktop-env 1.0.3，提交 <code>9d6f711d234b</code>。固定 Debian 12 ARM64 镜像、1920 × 1080、任务数据、观测和 30–40 步预算均逐项核对。</li>
+<li>两轮都使用自动网格、视觉反馈和观测记忆，Sol 沿用 XOPC Cloud 网关默认推理设置，Flash 使用 low。每项每模型每轮一次，使用干净客体，最多四个客体并行。</li>
+<li>本轮覆盖 Linux 客体上的 xopc 模型适配器和 GUI 路径。Electron 原生驱动未纳入这五项测试。小样本用于检查这三项变更。本地通过 TypeScript、Electron 和测试类型检查、585 项 Vitest 以及 126 项 OSWorld 离线检查；9 项 Vitest 按既有配置跳过。</li>
+</ul>
+<div class="scroll" tabindex="0"><table><thead><tr><th>任务</th><th>OSWorld ID</th><th>镜像 SHA‑256 前缀</th><th>步数上限</th><th>任务参数</th></tr></thead><tbody><tr><th scope="row">Calc</th><td><code>4de54231-e4b5-49e3-b2ba-61a0bec721c0</code></td><td><code>58fa1b52dd1436b4</code></td><td>30</td><td><code>--worksheet-address-batch --document-text --worksheet-navigation --worksheet-name-box</code></td></tr><tr><th scope="row">Writer</th><td><code>d53ff5ee-3b1a-431e-b2be-30ed2673079b</code></td><td><code>86f979208e137e39</code></td><td>30</td><td><code>--observation screenshot --refresh-unchanged</code></td></tr><tr><th scope="row">VLC</th><td><code>5ac2891a-eacd-4954-b339-98abba077adb</code></td><td><code>36108df916780b6c</code></td><td>40</td><td><code>--save-receipt-guidance</code></td></tr><tr><th scope="row">VS Code</th><td><code>0ed39f63-6049-43d4-ba4d-5fa2fe04a951</code></td><td><code>f6d1c8bda9e75c21</code></td><td>40</td><td><code>--in-place-edit-guidance</code></td></tr><tr><th scope="row">GIMP</th><td><code>72f83cdc-bf76-4531-9a1b-eb893a13f8aa</code></td><td><code>61815fcfacc2279d</code></td><td>40</td><td><code>--observation screenshot --refresh-unchanged</code></td></tr></tbody></table></div>
+</section>
+</main><footer>任务由 OSWorld 独立评分器评分。用量来自模型接口的返回数据。</footer>
+<script type="application/json" id="dataset">[{"label":"Calc · Sol","values":[{"score":100.0,"steps":21,"seconds":195.1054677910288,"tokens":128705},{"score":100.0,"steps":19,"seconds":186.5422700420022,"tokens":117202}]},{"label":"Calc · Flash","values":[{"score":null,"steps":27,"seconds":254.99259816599078,"tokens":206141},{"score":0.0,"steps":30,"seconds":234.836787541979,"tokens":209703}]},{"label":"Writer · Sol","values":[{"score":100,"steps":8,"seconds":133.76079337502597,"tokens":41861},{"score":100,"steps":8,"seconds":129.7739432079834,"tokens":37376}]},{"label":"Writer · Flash","values":[{"score":100,"steps":20,"seconds":193.7321202919702,"tokens":89050},{"score":100,"steps":30,"seconds":270.8510156670236,"tokens":145239}]},{"label":"VLC · Sol","values":[{"score":0,"steps":6,"seconds":116.07257075002417,"tokens":28351},{"score":0,"steps":14,"seconds":156.1139107500203,"tokens":87294}]},{"label":"VLC · Flash","values":[{"score":100,"steps":40,"seconds":373.82077699998626,"tokens":234121},{"score":100,"steps":40,"seconds":320.2826013750164,"tokens":228434}]},{"label":"VS Code · Sol","values":[{"score":100.0,"steps":7,"seconds":120.50367741700029,"tokens":40425},{"score":100.0,"steps":7,"seconds":125.54978875000961,"tokens":40411}]},{"label":"VS Code · Flash","values":[{"score":100.0,"steps":12,"seconds":133.90927291696426,"tokens":67162},{"score":100.0,"steps":10,"seconds":122.02790266700322,"tokens":55155}]},{"label":"GIMP · Sol","values":[{"score":null,"steps":0,"seconds":72.4391510830028,"tokens":null},{"score":100.0,"steps":8,"seconds":137.14619379199576,"tokens":35875}]},{"label":"GIMP · Flash","values":[{"score":0.0,"steps":40,"seconds":326.67551487497985,"tokens":184145},{"score":100.0,"steps":40,"seconds":261.1487657080288,"tokens":171625}]}]</script>
+<script>
+const data=JSON.parse(document.getElementById('dataset').textContent);
+const buttons=[...document.querySelectorAll('button[data-metric]')];
+const suffix={score:'%',steps:' 步',seconds:' s',tokens:''};
+const node=(tag,cls,value)=>{ const el=document.createElement(tag); if(cls)el.className=cls; if(value!==undefined)el.textContent=value; return el; };
+const chart=document.getElementById('chart');
+const render=(key)=>{
+ const scale=key==='score'?100:Math.max(1,...data.flatMap(r=>r.values.map(v=>v[key]??0)));
+ const number=new Intl.NumberFormat('zh-CN',{maximumFractionDigits:key==='seconds'?1:0});
+ buttons.forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.metric===key)));
+ chart.replaceChildren();
+ for(const {label,values} of data){
+  const row=node('div','chart-row'); row.append(node('span','',label)); const bars=node('div');
+  values.forEach((record,i)=>{
+   const value=record[key]; const series=node('div','series'); const track=node('div','track');
+   const amount=node('output','',value===null?'—':number.format(value)+suffix[key]);
+   amount.setAttribute('aria-label',(i===0?'修复前 ':'修复后 ')+amount.textContent);
+   if(value!==null){ const bar=node('span',i===0?'fill prior':'fill after'); bar.style.width=(100*value/scale)+'%'; track.append(bar); }
+   series.append(track,amount); bars.append(series);
+  });
+  row.append(bars); chart.append(row);
+ }
+};
+buttons.forEach(b=>b.addEventListener('click',()=>render(b.dataset.metric)));
+render('score');
+</script>
+</body></html>
