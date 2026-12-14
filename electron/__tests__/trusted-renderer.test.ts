@@ -232,7 +232,6 @@ describe('registerWindowShellIpc authorization checks', () => {
       getMainWindow: () => mainWindow,
       debugWindowLifecycle: false,
       getMenuMessages: () => getElectronMenuMessages('en'),
-      onGatewaySettings: vi.fn(),
       onScreenshot: vi.fn(),
     });
     return handlers;

@@ -155,7 +155,6 @@ export interface WindowShellIpcDeps {
   getMainWindow: () => BrowserWindow | null;
   debugWindowLifecycle: boolean;
   getMenuMessages: () => ReturnType<typeof getElectronMenuMessages>;
-  onGatewaySettings: () => void;
   onScreenshot: () => void;
 }
 
@@ -220,7 +219,6 @@ export function registerWindowShellIpc(ipcMain: IpcMain, deps: WindowShellIpcDep
       return { ok: false as const, error: 'UNKNOWN_MENU_ACTION' as const };
     }
     return invokeAppMenuAction(win, actionId, {
-      gatewaySettings: deps.onGatewaySettings,
       screenshot: deps.onScreenshot,
     });
   });

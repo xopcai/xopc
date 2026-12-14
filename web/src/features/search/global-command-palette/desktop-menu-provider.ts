@@ -2,8 +2,22 @@ import type { GlobalHit } from '@/features/search/global-command-palette/types';
 import { messages } from '@/i18n/messages';
 import type { StoredLanguage } from '@/lib/storage';
 
+const PALETTE_EXCLUDED_MENU_GROUPS = new Set(['edit', 'window']);
+
 function formatAccelerator(accelerator: string | undefined): string | undefined {
   if (!accelerator) return undefined;
+  const isMac = window.electronAPI?.platform === 'darwin';
+  if (isMac) {
+    return accelerator
+      .replace(/CmdOrCtrl/g, '⌘')
+      .replace(/Command/g, '⌘')
+      .replace(/Cmd/g, '⌘')
+      .replace(/Control/g, '⌃')
+      .replace(/Ctrl/g, '⌃')
+      .replace(/Shift/g, '⇧')
+      .replace(/Alt/g, '⌥')
+      .replace(/\+/g, '');
+  }
   return accelerator
     .replace(/CmdOrCtrl/g, 'Ctrl')
     .replace(/Command/g, 'Ctrl')
@@ -25,8 +39,9 @@ export async function buildDesktopMenuActionHits(
     const groups = await menu.getModel();
     const groupLabel = messages(language).commandPalette.groups.actions;
 
-    return groups.flatMap((group) =>
-      group.items.flatMap((item) => {
+    return groups.flatMap((group) => {
+      if (PALETTE_EXCLUDED_MENU_GROUPS.has(group.id)) return [];
+      return group.items.flatMap((item) => {
         if (item.type !== 'item' || item.id.startsWith('role.')) return [];
         const accelerator = formatAccelerator(item.accelerator);
         return [
@@ -43,8 +58,8 @@ export async function buildDesktopMenuActionHits(
             },
           },
         ];
-      }),
-    );
+      });
+    });
   } catch {
     return [];
   }

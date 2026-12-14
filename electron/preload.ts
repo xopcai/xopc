@@ -129,6 +129,8 @@ const computerPreview: ElectronComputerPreviewAPI = {
 
 const menuNavigationListeners = new Set<(path: string) => void>();
 let pendingMenuNavigation: string | null = null;
+const menuQuickCaptureListeners = new Set<() => void>();
+let pendingMenuQuickCapture = false;
 
 ipcRenderer.on('menu:navigate', (_event, path: unknown) => {
   if (typeof path !== 'string' || !path.startsWith('/')) return;
@@ -137,6 +139,14 @@ ipcRenderer.on('menu:navigate', (_event, path: unknown) => {
     return;
   }
   for (const listener of menuNavigationListeners) listener(path);
+});
+
+ipcRenderer.on('menu:quick-capture', () => {
+  if (menuQuickCaptureListeners.size === 0) {
+    pendingMenuQuickCapture = true;
+    return;
+  }
+  for (const listener of menuQuickCaptureListeners) listener();
 });
 
 function notifyPreload(channel: 'preload:ready' | 'preload:dom-content-loaded'): void {
@@ -555,9 +565,14 @@ const electronApi = {
       return () => ipcRenderer.removeListener('menu:toggle-palette', handler);
     },
     onQuickCapture: (callback: () => void) => {
-      const handler = () => callback();
-      ipcRenderer.on('menu:quick-capture', handler);
-      return () => ipcRenderer.removeListener('menu:quick-capture', handler);
+      menuQuickCaptureListeners.add(callback);
+      if (pendingMenuQuickCapture) {
+        pendingMenuQuickCapture = false;
+        callback();
+      }
+      return () => {
+        menuQuickCaptureListeners.delete(callback);
+      };
     },
     onToggleSidebar: (callback: () => void) => {
       const handler = () => callback();

@@ -77,6 +77,14 @@ export class DesktopEndpointHost {
   private readonly embeddedBridge?: DesktopEmbeddedBrowserControlBridge;
   private readonly accessPolicy = new ComputerAccessPolicy();
   private readonly workspaceVisibility = new ComputerWorkspaceVisibility();
+  private lastComputerActive = false;
+  private syncComputerActive(): void {
+    const status = this.broker.snapshot().status;
+    const active = status !== 'idle' && status !== 'stopped';
+    if (active === this.lastComputerActive) return;
+    this.lastComputerActive = active;
+    this.options.onComputerActiveChange?.(active);
+  }
   private stopBrokerInBackground(errorCode?: 'COMPUTER_LOCAL_UI_REQUIRED'): void {
     this.takeovers.close();
     void this.broker.stop(errorCode).catch(() => {
@@ -90,6 +98,7 @@ export class DesktopEndpointHost {
     embeddedBrowser?: EmbeddedBrowserService;
     launchSecret?: () => string | undefined;
     developmentComputerDriverPath?: string;
+    onComputerActiveChange?: (active: boolean) => void;
   }) {
     if (options.embeddedBrowser) {
       this.embeddedBridge = new DesktopEmbeddedBrowserControlBridge({
@@ -108,7 +117,10 @@ export class DesktopEndpointHost {
     this.broker = new ComputerBroker(driver, {
       isVisible: () => this.visible(),
       requestApproval: (request, signal) => this.approve(request, signal),
-      onStateChange: () => this.preview?.sync(),
+      onStateChange: () => {
+        this.preview?.sync();
+        this.syncComputerActive();
+      },
     }, { enabled: true });
     this.takeovers = new ComputerTakeoverHost({ broker: this.broker, driver, window: options.window,
       available: () => !this.stopped && !this.screenLocked && !this.reenrollmentRequired && this.visible() && Boolean(this.claim),
@@ -646,6 +658,12 @@ export class DesktopEndpointHost {
     this.client?.disconnect();
     this.controller?.disconnect();
     this.preview.dispose();
-    try { await this.broker.dispose(); } finally { this.workspaceVisibility.close(); }
+    try { await this.broker.dispose(); } finally {
+      this.workspaceVisibility.close();
+      if (this.lastComputerActive) {
+        this.lastComputerActive = false;
+        this.options.onComputerActiveChange?.(false);
+      }
+    }
   }
 }

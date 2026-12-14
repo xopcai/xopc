@@ -39,6 +39,7 @@ type DesktopPetRuntime = {
   resolveUrl: () => string | null;
   openMainWindow: (hashPath?: string) => void;
   disableSandbox: boolean;
+  onStateChanged?: (state: { enabled: boolean; visible: boolean }) => void;
 };
 
 let runtime: DesktopPetRuntime | null = null;
@@ -121,6 +122,10 @@ async function getInitialAnchor(): Promise<DesktopPetAnchor> {
 
 function emitStateChanged(): void {
   void getDesktopPetState().then((state) => {
+    runtime?.onStateChanged?.({
+      enabled: state.prefs.enabled,
+      visible: state.visible,
+    });
     for (const win of BrowserWindow.getAllWindows()) {
       if (!win.isDestroyed()) {
         win.webContents.send("desktop-pet:state-changed", state);
@@ -210,7 +215,12 @@ export async function maybeShowDesktopPetOnStartup(): Promise<void> {
   const prefs = await readDesktopPetPrefs();
   if (prefs.enabled && prefs.showOnStartup) {
     await showDesktopPet();
+    return;
   }
+  runtime?.onStateChanged?.({
+    enabled: prefs.enabled,
+    visible: Boolean(petWindow && !petWindow.isDestroyed() && petWindow.isVisible()),
+  });
 }
 
 export async function showDesktopPet(): Promise<void> {

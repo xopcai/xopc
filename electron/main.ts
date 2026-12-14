@@ -22,6 +22,7 @@ import { xopcDeepLinkTarget } from './deep-link.js';
 import { registerDesktopPetIpc } from './desktop-pet/ipc.js';
 import {
   destroyDesktopPetWindow,
+  getDesktopPetState,
   getDesktopPetWindow,
   initDesktopPetWindow,
   maybeShowDesktopPetOnStartup,
@@ -35,7 +36,7 @@ import {
   toggleMainWindowDevTools,
 } from './devtools.js';
 import { ExternalIntakeQueue, intakePaths } from './external-intake.js';
-import { stopGatewayProcessAndWait } from './gateway-process.js';
+import { markNextGatewayStopAsRestart, stopGatewayProcessAndWait } from './gateway-process.js';
 import { getElectronMenuMessages, type ElectronUiLanguage } from './i18n.js';
 import { finishQuitCleanup, isInstallerQuitRequest } from './installer-quit.js';
 import { registerAgentIpc } from './ipc/agent-ipc.js';
@@ -98,7 +99,14 @@ import {
 } from './quit-confirmation.js';
 import { registerScreenshotShortcut } from './screenshot-shortcut.js';
 import { ScreenshotManager } from './screenshot/screenshot-manager.js';
-import { createTray, destroyTray, updateTrayLanguage } from './tray.js';
+import {
+  createTray,
+  destroyTray,
+  updateTrayComputerControlActive,
+  updateTrayDesktopPetState,
+  updateTrayLanguage,
+  updateTrayShortcuts,
+} from './tray.js';
 import {
   registerTunnelPowerMonitor,
   stopTunnelStatusPolling,
@@ -125,6 +133,7 @@ let stopScreenshotShortcut: (() => void) | undefined;
 let screenshotManager: ScreenshotManager | undefined;
 let mainWindowNavigationReady = false;
 let pendingMainWindowNavigation: string | null = null;
+let pendingMainWindowQuickCapture = false;
 
 let crashReporterStarted = false;
 let lastGatewayConsoleHref: string | null = null;
@@ -143,7 +152,6 @@ function refreshElectronMenus(language?: ElectronUiLanguage): void {
   if (mainWindow && !mainWindow.isDestroyed()) {
     Menu.setApplicationMenu(
       buildAppMenu(mainWindow, messages, {
-        gatewaySettings: () => navigateMainWindow('/settings/gateway'),
         screenshot: () => {
           void screenshotManager?.startCapture();
         },
@@ -193,8 +201,8 @@ function browserWindowChromeOptions(isDark: boolean): Pick<
       autoHideMenuBar: true,
     };
   }
-  // Linux keeps the native frame so menu bar and caption buttons follow the window manager.
-  return {};
+  // Linux keeps the native frame with an auto-hidden menu bar (Alt reveals it; shortcuts stay active).
+  return { autoHideMenuBar: true };
 }
 
 function syncMainWindowNativeTheme(): void {
@@ -380,6 +388,7 @@ if (process.platform === 'darwin') {
 if (gotTheLock) {
   app.on('second-instance', (_event, commandLine, workingDirectory) => {
     if (isInstallerQuitRequest(commandLine, process.platform, app.isPackaged)) {
+      markNextGatewayStopAsRestart('update');
       void app.whenReady().then(() => {
         if (mainWindow && !mainWindow.isDestroyed()) {
           if (mainWindow.isMinimized()) mainWindow.restore();
@@ -430,6 +439,9 @@ const gatewayCoordinator = createDesktopGatewayCoordinator({
   get embeddedBrowser() {
     return embeddedBrowserService;
   },
+  onComputerActiveChange: (active) => {
+    updateTrayComputerControlActive(active);
+  },
 });
 
 const startupRecovery = createStartupRecoveryController({
@@ -468,13 +480,35 @@ function navigateMainWindow(hashPath: string): void {
   win.webContents.send('menu:navigate', path);
 }
 
+/** Send quick-capture IPC once the window can receive it (handles tray actions after window was closed). */
+function triggerMainWindowQuickCapture(): void {
+  pendingMainWindowQuickCapture = true;
+  const needNew = !mainWindow || mainWindow.isDestroyed();
+  if (needNew) {
+    createWindow();
+  }
+  const win = mainWindow;
+  if (!win || win.isDestroyed()) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+  if (!mainWindowNavigationReady) return;
+  pendingMainWindowQuickCapture = false;
+  win.webContents.send('menu:quick-capture');
+}
+
 function markMainWindowNavigationReady(win: BrowserWindow): void {
   if (win.isDestroyed() || win !== mainWindow) return;
   mainWindowNavigationReady = true;
-  if (!pendingMainWindowNavigation) return;
-  const path = pendingMainWindowNavigation;
-  pendingMainWindowNavigation = null;
-  win.webContents.send('menu:navigate', path);
+  if (pendingMainWindowNavigation) {
+    const path = pendingMainWindowNavigation;
+    pendingMainWindowNavigation = null;
+    win.webContents.send('menu:navigate', path);
+  }
+  if (pendingMainWindowQuickCapture) {
+    pendingMainWindowQuickCapture = false;
+    win.webContents.send('menu:quick-capture');
+  }
 }
 
 function focusOrCreateMainWindow(): void {
@@ -587,7 +621,6 @@ function createWindow(): void {
   const menuMessages = currentMenuMessages();
   Menu.setApplicationMenu(
     buildAppMenu(win, menuMessages, {
-      gatewaySettings: () => navigateMainWindow('/settings/gateway'),
       screenshot: () => {
         void screenshotManager?.startCapture();
       },
@@ -609,6 +642,9 @@ function createWindow(): void {
       navigate: (hashPath) => {
         navigateMainWindow(hashPath);
       },
+      quickCapture: () => {
+        triggerMainWindowQuickCapture();
+      },
       screenshot: () => {
         void screenshotManager?.startCapture();
       },
@@ -619,9 +655,6 @@ function createWindow(): void {
       toggleDesktopPet: () => {
         void toggleDesktopPet();
       },
-      openDesktopPetSettings: () => {
-        navigateMainWindow('/settings/desktop-pet');
-      },
       quit: () => {
         app.quit();
       },
@@ -631,6 +664,11 @@ function createWindow(): void {
     },
     menuMessages,
   );
+  void getDesktopPetState()
+    .then((state) => {
+      updateTrayDesktopPetState({ enabled: state.prefs.enabled, visible: state.visible });
+    })
+    .catch(() => {});
 
   void import('./update-preferences.js').then(async ({ automaticDesktopUpdatesEnabled }) => {
     const automaticUpdates = await automaticDesktopUpdatesEnabled();
@@ -785,6 +823,9 @@ app.whenReady().then(async () => {
       }
     },
     disableSandbox: win32DisableSandbox,
+    onStateChanged: (state) => {
+      updateTrayDesktopPetState(state);
+    },
   });
   registerDesktopPetIpc(ipcMain);
   registerCronDisplayWakeIpc(ipcMain);
@@ -794,7 +835,6 @@ app.whenReady().then(async () => {
     getMainWindow: () => mainWindow,
     debugWindowLifecycle,
     getMenuMessages: currentMenuMessages,
-    onGatewaySettings: () => navigateMainWindow('/settings/gateway'),
     onScreenshot: () => {
       void screenshotManager?.startCapture();
     },
@@ -805,6 +845,7 @@ app.whenReady().then(async () => {
   startVoiceInputHotkey(handleVoiceInputSystemHotkey);
 
   const hotkey = process.platform === 'darwin' ? 'Command+Shift+Space' : 'Control+Shift+Space';
+  updateTrayShortcuts({ toggleWindowAccelerator: hotkey });
   const registered = globalShortcut.register(hotkey, () => {
     if (!mainWindow || mainWindow.isDestroyed()) {
       createWindow();
@@ -843,6 +884,9 @@ app.whenReady().then(async () => {
     () => mainWindow,
     assertMainRenderer,
     () => screenshotManager?.startCapture(),
+    (accelerator) => {
+      updateTrayShortcuts({ screenshotAccelerator: accelerator });
+    },
   );
 
   appendElectronStartupLog(

@@ -29,6 +29,7 @@ export function registerScreenshotShortcut(
   mainWindow: () => BrowserWindow | null,
   assertMainRenderer: (event: IpcMainInvokeEvent) => void,
   onTrigger?: () => Promise<unknown> | void,
+  onShortcutChange?: (accelerator: string) => void,
 ): () => void {
   const platform = process.platform;
   if (platform !== 'darwin' && platform !== 'win32' && platform !== 'linux') return () => {};
@@ -87,9 +88,11 @@ export function registerScreenshotShortcut(
     recordingWindow.removeListener('close', stopRecording);
     recordingWindow = undefined;
     registerCurrent();
+  onShortcutChange?.(current.accelerator);
   };
 
   registerCurrent();
+  onShortcutChange?.(current.accelerator);
 
   const channels = { get: 'screenshot-shortcut:get', record: 'screenshot-shortcut:record', set: 'screenshot-shortcut:set' };
   ipcMain.handle(channels.get, (event) => {
@@ -132,6 +135,7 @@ export function registerScreenshotShortcut(
     if (registered && !sameBinding) globalShortcut.unregister(current.accelerator);
     current = next;
     registered = true;
+    onShortcutChange?.(current.accelerator);
     return 'ok';
   });
 
