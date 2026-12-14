@@ -138,7 +138,7 @@ class ChatHeaderChromeTest {
   }
 
   @Test
-  fun splitsModelSubtitlePartsAndFormatsHeaderIdentityWithTitleAndModelSubtitle() {
+  fun splitsModelSubtitlePartsAndFormatsHeaderIdentityWithTitleOnly() {
     val parts = chatModelSubtitleParts("Claude Sonnet 4.6", "levels", "medium", isFastEnabled = true, isZh = true)
     assertEquals(ChatHeaderModelParts("Claude Sonnet 4.6", "· 中 ⚡"), parts)
 
@@ -157,9 +157,9 @@ class ChatHeaderChromeTest {
       isZh = true,
     )
     assertEquals("重构移动端导航方案", defaultTitled.primaryText)
-    assertEquals("Sonnet 4.6 · 中 ⚡", defaultTitled.secondaryText)
+    assertNull(defaultTitled.secondaryText)
     assertEquals("Sonnet 4.6", defaultTitled.modelName)
-    assertEquals("重构移动端导航方案，Sonnet 4.6 · 中 ⚡", defaultTitled.accessibilitySummary)
+    assertEquals("重构移动端导航方案", defaultTitled.accessibilitySummary)
 
     val expertTitled = chatHeaderIdentity(
       conversationTitle = "重构移动端导航方案",
@@ -172,9 +172,9 @@ class ChatHeaderChromeTest {
       isZh = true,
     )
     assertEquals("重构移动端导航方案", expertTitled.primaryText)
-    assertEquals("架构专家 · Sonnet 4.6 · 中 ⚡", expertTitled.secondaryText)
+    assertNull(expertTitled.secondaryText)
     assertEquals("Sonnet 4.6", expertTitled.modelName)
-    assertEquals("重构移动端导航方案，架构专家 · Sonnet 4.6 · 中 ⚡", expertTitled.accessibilitySummary)
+    assertEquals("重构移动端导航方案", expertTitled.accessibilitySummary)
 
     val draft = chatHeaderIdentity(
       conversationTitle = "新对话",
@@ -187,9 +187,9 @@ class ChatHeaderChromeTest {
       isZh = true,
     )
     assertEquals("架构专家", draft.primaryText)
-    assertEquals("Sonnet 4.6 · 中 ⚡", draft.secondaryText)
+    assertNull(draft.secondaryText)
     assertEquals("Sonnet 4.6", draft.modelName)
-    assertEquals("架构专家，Sonnet 4.6 · 中 ⚡", draft.accessibilitySummary)
+    assertEquals("架构专家", draft.accessibilitySummary)
 
     val fallbackZh = chatHeaderIdentity(
       conversationTitle = null,
@@ -202,8 +202,9 @@ class ChatHeaderChromeTest {
       isZh = true,
     )
     assertEquals("新对话", fallbackZh.primaryText)
-    assertEquals("默认模型", fallbackZh.secondaryText)
+    assertNull(fallbackZh.secondaryText)
     assertNull(fallbackZh.modelName)
+    assertEquals("新对话", fallbackZh.accessibilitySummary)
 
     val fallbackEn = chatHeaderIdentity(
       conversationTitle = null,
@@ -216,7 +217,8 @@ class ChatHeaderChromeTest {
       isZh = false,
     )
     assertEquals("New chat", fallbackEn.primaryText)
-    assertEquals("Default model", fallbackEn.secondaryText)
+    assertNull(fallbackEn.secondaryText)
     assertNull(fallbackEn.modelName)
+    assertEquals("New chat", fallbackEn.accessibilitySummary)
   }
 }

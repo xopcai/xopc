@@ -163,11 +163,6 @@ export function chatHeaderIdentity(
 ): XopcChatHeaderIdentity {
   const isZh = language.startsWith('zh');
   const shortModel = shortModelName(modelParts?.name ?? '');
-  let modelDisplay = isZh ? '默认模型' : 'Default model';
-  if (shortModel) {
-    const suffix = (modelParts?.suffix ?? '').trim();
-    modelDisplay = suffix ? `${shortModel} ${suffix}` : shortModel;
-  }
   const trimmedTitle = conversationTitle.trim();
   const hasConversationTitle = !isDraft && trimmedTitle.length > 0;
   const trimmedAgent = agentName.trim();
@@ -182,17 +177,11 @@ export function chatHeaderIdentity(
     primaryText = trimmedAgent;
   }
 
-  const secondaryText = !isDefaultAgent && trimmedAgent && primaryText !== trimmedAgent
-    ? `${trimmedAgent} · ${modelDisplay}`
-    : modelDisplay;
-
-  const summaryParts: string[] = [primaryText];
-  if (secondaryText) summaryParts.push(secondaryText);
   return {
     primaryText,
-    secondaryText,
+    secondaryText: '',
     modelName: shortModel,
-    accessibilitySummary: summaryParts.join('，'),
+    accessibilitySummary: primaryText,
   };
 }
 

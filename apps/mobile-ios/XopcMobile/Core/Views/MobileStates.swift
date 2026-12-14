@@ -360,7 +360,6 @@ struct BottomActionSearchBar<Actions: View>: View {
             } else {
                 searchButton
                     .transition(.opacity.combined(with: .scale(scale: 0.88)))
-                Spacer(minLength: 8)
                 actions()
                     .background {
                         Capsule()
@@ -370,6 +369,7 @@ struct BottomActionSearchBar<Actions: View>: View {
                     .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .trailing)))
             }
         }
+        .frame(maxWidth: .infinity, alignment: .center)
         .animation(MobileMotion.animation(MobileMotion.standardDuration, reduceMotion: reduceMotion), value: expanded)
         .padding(.horizontal, MobileDockLayout.horizontalPadding)
         .padding(.top, MobileDockLayout.topPadding)
