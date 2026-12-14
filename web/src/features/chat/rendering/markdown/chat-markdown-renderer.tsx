@@ -31,6 +31,7 @@ import { ChatChartBlock } from './chat-chart-block';
 import { parseGatewayChatImageSource } from './chat-media-image';
 import { isChartFenceClosed } from './chart-fence';
 import { rehypeChatFileMentions, rehypeChatFragments, rehypeChatLinks, remarkChatContent } from './chat-markdown-plugins';
+import { ChatTable, ChatTableCell, ChatTableCode } from './chat-table';
 import { createRevealPlugin, REVEAL_DURATION_MS, RevealBudgetContext, RevealLedgerContext, RevealSpan, type RevealLedger } from './chat-text-reveal';
 
 type Environment = {
@@ -143,12 +144,6 @@ function ChatPre({ node }: ComponentProps<'pre'> & { node?: Element }) {
     incomplete={incomplete} renderMermaid={environment.renderMermaid} actions={environment.mermaidActions} copy={environment.copy} />;
 }
 
-function ChatTable({ node: _node, ...props }: ComponentProps<'table'> & { node?: Element }) {
-  return <div className="markdown-table-scroll" tabIndex={0}>
-    <table {...props} />
-  </div>;
-}
-
 function MathSpan(props: ComponentProps<'span'> & { node?: Element }) {
   return (props.node?.properties.dataXopcMath ?? props.node?.properties['data-xopc-math']) ? <MathElement {...props} /> : <RevealSpan {...props} />;
 }
@@ -156,19 +151,17 @@ function MathDiv(props: ComponentProps<'div'> & { node?: Element }) {
   return (props.node?.properties.dataXopcMath ?? props.node?.properties['data-xopc-math']) ? <MathElement {...props} display /> : <div {...Object.fromEntries(Object.entries(props).filter(([key]) => key !== 'node'))} />;
 }
 
-const compactTableNumber = /^[+−-]?(?:\p{Sc}\s?|v)?\p{Nd}+(?:[.,:/\u00a0\u202f-]\p{Nd}+)*(?:\s?(?:[%％‰]|\p{Sc}|ms|s|KB|MB|GB|TB))?$/iu;
+function ChatTh(props: ComponentPropsWithoutRef<'th'> & { node?: Element }) {
+  return <ChatTableCell tag="th" {...props} />;
+}
+
+function ChatTd(props: ComponentPropsWithoutRef<'td'> & { node?: Element }) {
+  return <ChatTableCell tag="td" {...props} />;
+}
 
 const passthrough = <T extends keyof JSX.IntrinsicElements>(tag: T) => {
   return function MarkdownElement({ node: _node, ...props }: ComponentPropsWithoutRef<T> & { node?: Element }) {
-    const alignment = (tag === 'th' || tag === 'td') && typeof _node?.properties.align === 'string'
-      ? _node.properties.align : undefined;
-    const value = tag === 'td' && _node ? textIn(_node).trim() : '';
-    const compactNumber = value.length <= 16 && compactTableNumber.test(value);
-    return createElement(tag, {
-      ...props,
-      'data-markdown-align': alignment,
-      'data-markdown-compact-number': compactNumber || undefined,
-    });
+    return createElement(tag, props);
   };
 };
 const components: Components = {
@@ -176,8 +169,8 @@ const components: Components = {
   p: ChatParagraph, h1: passthrough('h1'), h2: passthrough('h2'), h3: passthrough('h3'), h4: passthrough('h4'),
   h5: passthrough('h5'), h6: passthrough('h6'), ul: passthrough('ul'), ol: passthrough('ol'), li: passthrough('li'),
   strong: passthrough('strong'), em: passthrough('em'), blockquote: passthrough('blockquote'),
-  code: passthrough('code'), table: ChatTable, thead: passthrough('thead'), tbody: passthrough('tbody'),
-  tr: passthrough('tr'), th: passthrough('th'), td: passthrough('td'), hr: passthrough('hr'),
+  code: ChatTableCode, table: ChatTable, thead: passthrough('thead'), tbody: passthrough('tbody'),
+  tr: passthrough('tr'), th: ChatTh, td: ChatTd, hr: passthrough('hr'),
 };
 const schema = { ...defaultSchema, attributes: { ...defaultSchema.attributes,
   code: [...(defaultSchema.attributes?.code ?? []), ['className', /^language-/, 'math-inline', 'math-display'], 'data-xopc-math-source'],

@@ -17,6 +17,13 @@ describe('parseMarkdown', () => {
     expect(html).toContain('&lt;img');
   });
 
+  it('renders safe <br> tags while keeping other raw HTML escaped', () => {
+    const html = parseMarkdown('| File |\n| --- |\n| `a.sql` <br> `b.sql` <br/> `c.sql` |');
+
+    expect(html).toContain('<br />');
+    expect(html).not.toContain('&lt;br');
+  });
+
   it('renders raw HTML as text instead of executable markup', () => {
     const html = parseMarkdown(
       '<body><div id="root" class="fixed inset-0" style="position:fixed">content</div></body>',

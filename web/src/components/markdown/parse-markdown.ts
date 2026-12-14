@@ -65,6 +65,7 @@ function createMarkdownParser(renderChart?: (token: Tokens.Code) => string): Mar
           return `<blockquote class="md-callout md-callout-${kindLower}" data-callout="${kind}"><div class="md-callout-badge">${kind}</div>${cleanedBody}</blockquote>\n`;
         },
         html({ text }) {
+          if (/^<br\s*\/?>$/i.test(text.trim())) return '<br />';
           return escapeHtml(text);
         },
         checkbox({ checked }) {

@@ -293,6 +293,7 @@ html.dark .markdown-code-copy-btn:hover {
   padding: 0.5rem 0.75rem;
   text-align: left;
   vertical-align: top;
+  overflow-wrap: break-word;
 }
 
 .markdown-body th {
@@ -375,32 +376,312 @@ html.dark .markdown-code-copy-btn:hover {
   overflow: auto;
 }
 
+.xopc-chat-markdown .markdown-table-block {
+  position: relative;
+  max-width: 100%;
+  margin: 0 0 1em;
+}
+
 .xopc-chat-markdown .markdown-table-scroll {
   max-width: 100%;
-  margin-bottom: 1em;
-  overflow: auto;
+  margin-bottom: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  border: 1px solid var(--color-edge);
   border-radius: var(--radius-lg);
+  background: var(--color-surface-panel);
   container-type: inline-size;
 }
 
-.markdown-body.xopc-chat-markdown .markdown-table-scroll > table {
+.xopc-chat-markdown .markdown-table-scroll:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.markdown-body.xopc-chat-markdown .markdown-table-scroll > table,
+.markdown-body.xopc-chat-markdown .markdown-table-preview-surface > table {
   display: table;
-  width: auto;
+  width: 100%;
+  min-width: 100%;
   max-width: none;
-  margin-bottom: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  border-collapse: separate;
+  border-spacing: 0;
   table-layout: auto;
+  overflow: visible;
+  font-size: 0.875rem;
+  line-height: 1.55;
+  background: var(--color-surface-panel);
 }
 
 .markdown-body.xopc-chat-markdown th,
 .markdown-body.xopc-chat-markdown td {
-  padding-inline: clamp(0.5rem, 2.5cqi, 0.75rem);
+  border: 0;
+  border-bottom: 1px solid var(--color-edge-subtle);
+  padding-block: 0.55rem;
+  padding-inline: clamp(0.625rem, 2.2cqi, 0.875rem);
   white-space: normal;
   word-break: normal;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  vertical-align: top;
+  min-width: 7.5rem;
+  max-width: 24rem;
+}
+
+.markdown-body.xopc-chat-markdown thead th {
+  background: var(--color-surface-grouped);
+  border-bottom: 1px solid var(--color-edge);
+  font-weight: 600;
+  color: var(--color-fg);
+  vertical-align: bottom;
+}
+
+.markdown-body.xopc-chat-markdown tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.markdown-body.xopc-chat-markdown tbody tr:hover td {
+  background: var(--color-surface-hover);
+}
+
+/* Column sizing tiers derived from table content analysis. */
+.markdown-body.xopc-chat-markdown :is(th, td)[data-col-kind="compact"] {
+  min-width: 5.5rem;
+  max-width: 14rem;
+}
+
+.markdown-body.xopc-chat-markdown th[data-col-kind="compact"] {
+  white-space: nowrap;
+}
+
+.markdown-body.xopc-chat-markdown :is(th, td)[data-col-kind="identifier"] {
+  min-width: 11rem;
+  max-width: 19rem;
+}
+
+.markdown-body.xopc-chat-markdown :is(th, td)[data-col-kind="prose"] {
+  min-width: 18rem;
+  max-width: 28rem;
+}
+
+.markdown-body.xopc-chat-markdown :is(th, td)[data-col-kind="default"] {
+  min-width: 8rem;
+  max-width: 20rem;
+}
+
+/* Two-column tables can let the second column absorb available reading width cleanly. */
+.markdown-body.xopc-chat-markdown table[data-table-cols="2"] :is(th, td):last-child {
+  max-width: none;
+}
+
+.markdown-body.xopc-chat-markdown :is(th, td)[data-markdown-align="left"] {
+  text-align: left;
+}
+
+.markdown-body.xopc-chat-markdown :is(th, td)[data-markdown-align="center"] {
+  text-align: center;
+}
+
+.markdown-body.xopc-chat-markdown :is(th, td)[data-markdown-align="right"] {
+  text-align: right;
 }
 
 .markdown-body.xopc-chat-markdown td[data-markdown-compact-number] {
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Quieter inline code chips inside chat tables so dense technical columns stay scannable. */
+.markdown-body.xopc-chat-markdown :is(th, td) code {
+  font-size: 0.8125rem;
+  padding: 0.1em 0.35em;
+  border-radius: 0.3rem;
+  background: color-mix(in srgb, var(--color-fg) 6%, transparent);
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+
+/* Sticky first column when a multi-column table overflows horizontally on non-tiny viewports. */
+@container (min-width: 28rem) {
+  .xopc-chat-markdown .markdown-table-block[data-sticky-first-col="true"] .markdown-table-scroll :is(th, td):first-child {
+    position: sticky;
+    left: 0;
+    z-index: 2;
+    background: var(--color-surface-panel);
+  }
+
+  .xopc-chat-markdown .markdown-table-block[data-sticky-first-col="true"] .markdown-table-scroll thead th:first-child {
+    z-index: 3;
+    background: var(--color-surface-grouped);
+  }
+
+  .xopc-chat-markdown .markdown-table-block[data-sticky-first-col="true"] .markdown-table-scroll tbody tr:hover td:first-child {
+    background: var(--color-surface-hover);
+  }
+
+  .xopc-chat-markdown .markdown-table-block[data-sticky-first-col="true"][data-scroll-left="true"] .markdown-table-scroll :is(th, td):first-child {
+    border-right: 1px solid var(--color-edge);
+    box-shadow: 6px 0 12px -8px rgb(15 23 42 / 0.24);
+  }
+
+  html.dark .xopc-chat-markdown .markdown-table-block[data-sticky-first-col="true"][data-scroll-left="true"] .markdown-table-scroll :is(th, td):first-child {
+    box-shadow: 6px 0 14px -6px rgb(0 0 0 / 0.55);
+  }
+}
+
+/* Horizontal scroll edge fade hints. */
+.xopc-chat-markdown .markdown-table-fade {
+  position: absolute;
+  top: 1px;
+  bottom: 1px;
+  width: 2rem;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 150ms ease;
+  z-index: 4;
+}
+
+.xopc-chat-markdown .markdown-table-fade-left {
+  left: 1px;
+  border-radius: calc(var(--radius-lg) - 1px) 0 0 calc(var(--radius-lg) - 1px);
+  background: linear-gradient(to right, var(--color-surface-panel), transparent);
+}
+
+.xopc-chat-markdown .markdown-table-fade-right {
+  right: 1px;
+  border-radius: 0 calc(var(--radius-lg) - 1px) calc(var(--radius-lg) - 1px) 0;
+  background: linear-gradient(to left, var(--color-surface-panel), transparent);
+}
+
+.xopc-chat-markdown .markdown-table-block[data-scroll-left="true"]:not([data-sticky-first-col="true"]) .markdown-table-fade-left,
+.xopc-chat-markdown .markdown-table-block[data-scroll-right="true"] .markdown-table-fade-right {
+  opacity: 1;
+}
+
+/* Floating hover toolbar for table copy and wide preview actions. */
+.xopc-chat-markdown .markdown-table-actions {
+  position: absolute;
+  top: 0.4rem;
+  right: 0.45rem;
+  z-index: 5;
+  display: flex;
+  gap: 0.2rem;
+  padding: 0.2rem;
+  border: 1px solid var(--color-edge);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--color-surface-overlay) 92%, transparent);
+  box-shadow: var(--shadow-surface);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-0.2rem);
+  transition: opacity 150ms ease, transform 150ms ease;
+  backdrop-filter: blur(8px);
+}
+
+.xopc-chat-markdown .markdown-table-block:hover .markdown-table-actions,
+.xopc-chat-markdown .markdown-table-block:focus-within .markdown-table-actions {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(0);
+}
+
+.markdown-table-action-button {
+  display: inline-flex;
+  width: 1.625rem;
+  height: 1.625rem;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-fg-muted);
+  cursor: pointer;
+  transition: color 150ms ease, background-color 150ms ease, transform 120ms ease;
+}
+
+.markdown-table-action-button:hover {
+  background: var(--color-surface-hover);
+  color: var(--color-fg);
+}
+
+.markdown-table-action-button:active {
+  transform: scale(0.95);
+}
+
+.markdown-table-action-button:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+}
+
+/* Full-width table preview modal surface with sticky header & first column. */
+.markdown-table-preview-body {
+  min-width: 100%;
+}
+
+.markdown-table-preview-surface {
+  width: 100%;
+  overflow: visible;
+}
+
+.markdown-body.xopc-chat-markdown .markdown-table-preview-surface > table {
+  border: 1px solid var(--color-edge);
+  border-radius: var(--radius-lg);
+}
+
+.markdown-body.xopc-chat-markdown .markdown-table-preview-surface > table thead tr:first-child th:first-child {
+  border-top-left-radius: calc(var(--radius-lg) - 1px);
+}
+
+.markdown-body.xopc-chat-markdown .markdown-table-preview-surface > table thead tr:first-child th:last-child {
+  border-top-right-radius: calc(var(--radius-lg) - 1px);
+}
+
+.markdown-body.xopc-chat-markdown .markdown-table-preview-surface > table tbody tr:last-child td:first-child {
+  border-bottom-left-radius: calc(var(--radius-lg) - 1px);
+}
+
+.markdown-body.xopc-chat-markdown .markdown-table-preview-surface > table tbody tr:last-child td:last-child {
+  border-bottom-right-radius: calc(var(--radius-lg) - 1px);
+}
+
+.markdown-table-preview-body :is(th, td) {
+  padding-inline: 0.9rem;
+  padding-block: 0.65rem;
+}
+
+.markdown-table-preview-body :is(th, td)[data-col-kind="identifier"] {
+  min-width: 12rem;
+  max-width: 24rem;
+}
+
+.markdown-table-preview-body :is(th, td)[data-col-kind="prose"] {
+  min-width: 20rem;
+  max-width: 38rem;
+}
+
+.markdown-table-preview-body thead th {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+}
+
+.markdown-table-preview-surface[data-sticky-first-col="true"] :is(th, td):first-child {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  background: var(--color-surface-panel);
+  border-right: 1px solid var(--color-edge-subtle);
+}
+
+.markdown-table-preview-surface[data-sticky-first-col="true"] thead th:first-child {
+  z-index: 4;
+  background: var(--color-surface-grouped);
+}
+
+.markdown-table-preview-surface[data-sticky-first-col="true"] tbody tr:hover td:first-child {
+  background: var(--color-surface-hover);
 }
 
 .xopc-chat-markdown .markdown-mermaid svg {
@@ -517,7 +798,8 @@ html.dark .markdown-code-copy-btn:hover {
     opacity: 1;
     pointer-events: auto;
   }
-  .markdown-mermaid-actions {
+  .markdown-mermaid-actions,
+  .xopc-chat-markdown .markdown-table-actions {
     opacity: 1;
     pointer-events: auto;
     transform: translateY(0);
@@ -689,8 +971,8 @@ html.dark .markdown-body .hljs-deletion {
   .markdown-math-actions { opacity: 1; pointer-events: auto; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .markdown-math-actions, .markdown-code-copy-btn, .markdown-mermaid-actions { transition: none; }
-  .markdown-mermaid-actions { transform: none; }
+  .markdown-math-actions, .markdown-code-copy-btn, .markdown-mermaid-actions, .xopc-chat-markdown .markdown-table-actions, .xopc-chat-markdown .markdown-table-fade { transition: none; }
+  .markdown-mermaid-actions, .xopc-chat-markdown .markdown-table-actions { transform: none; }
 }
 
 /* Chat media previews preserve the image and the surrounding reading rhythm. */

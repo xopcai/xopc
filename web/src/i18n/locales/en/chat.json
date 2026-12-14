@@ -1170,6 +1170,15 @@
     "mermaidDownloadPng": "Download PNG",
     "mermaidDownloadSvg": "Download SVG",
     "mermaidDownloadFailed": "Diagram download failed",
+    "table": {
+      "copyMarkdown": "Copy Markdown",
+      "copyTsv": "Copy for spreadsheets (TSV)",
+      "copied": "Copied",
+      "preview": "Expand table",
+      "previewTitle": "Table preview",
+      "previewClose": "Close preview",
+      "dimensions": "{{cols}} cols · {{rows}} rows"
+    },
     "userMessageCopy": "Copy message",
     "userMessageRetry": "Retry",
     "userMessageSending": "Sending…",

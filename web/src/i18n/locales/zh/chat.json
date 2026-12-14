@@ -1170,6 +1170,15 @@
     "mermaidDownloadPng": "下载 PNG",
     "mermaidDownloadSvg": "下载 SVG",
     "mermaidDownloadFailed": "图表下载失败",
+    "table": {
+      "copyMarkdown": "复制 Markdown",
+      "copyTsv": "复制表格 (TSV)",
+      "copied": "已复制",
+      "preview": "放大查看表格",
+      "previewTitle": "表格预览",
+      "previewClose": "关闭预览",
+      "dimensions": "{{cols}} 列 · {{rows}} 行"
+    },
     "userMessageCopy": "复制消息",
     "userMessageRetry": "重试",
     "userMessageSending": "发送中…",
