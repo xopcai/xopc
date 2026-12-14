@@ -712,8 +712,17 @@ export class ComputerRuntime {
         if (!parsedDeployment.success || !parsedLimits.success) throw new Error('COMPUTER_DEPLOYMENT_UNAVAILABLE');
         deployment = parsedDeployment.data; serviceLimits = parsedLimits.data;
       }
-      adapter = createComputerModelAdapter({ modelId: model.id, baseUrl: model.baseUrl, api: model.api, apiKey, profile, headers: model.headers, deploymentRevision: deployment?.revision,
-        maxOutputTokens: Math.min(2048, model.maxTokens ?? 2048, serviceLimits?.maxOutputTokens ?? 2048) });
+      const reasoningModel = model.reasoning === true;
+      const defaultMaxOutput = reasoningModel ? 8192 : 2048;
+      const thinkingFormat = model.compat && 'thinkingFormat' in model.compat && typeof model.compat.thinkingFormat === 'string'
+        ? model.compat.thinkingFormat : undefined;
+      adapter = createComputerModelAdapter({
+        modelId: model.id, baseUrl: model.baseUrl, api: model.api, apiKey, profile, headers: model.headers,
+        deploymentRevision: deployment?.revision,
+        maxOutputTokens: Math.min(defaultMaxOutput, model.maxTokens ?? defaultMaxOutput, serviceLimits?.maxOutputTokens ?? defaultMaxOutput),
+        ...(reasoningModel ? { reasoning: true } : {}),
+        ...(thinkingFormat ? { thinkingFormat } : {}),
+      });
       binding = { modelRef: ref, profile, origin: new URL(model.baseUrl).origin, runtimeLocation: 'unknown',
         ...(deployment?.origin ? { upstreamOrigin: deployment.origin } : {}) };
       }
