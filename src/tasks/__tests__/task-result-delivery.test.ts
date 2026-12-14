@@ -1120,7 +1120,8 @@ describe('background task result delivery', () => {
       new TaskResultDeliveryRepository().enqueue(ambiguous.runId, 'Old preview', 'succeeded'))).toBe(true);
     db.prepare('UPDATE tasks SET body = ? WHERE task_id = ?').run('Original workspace brief.', taskId);
     // Reconstruct the v278 schema before copying the seeded task state.
-    db.exec(`DROP INDEX idx_sessions_mobile_recent;
+    db.exec(`DROP TABLE browser_subagent_sessions;
+      DROP INDEX idx_sessions_mobile_recent;
       ALTER TABLE task_runs DROP COLUMN owner_boot_id;
       ALTER TABLE session_input_runtime DROP COLUMN owner_boot_id;
       DROP TABLE restart_sentinels;
