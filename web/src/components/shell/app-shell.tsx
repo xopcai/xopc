@@ -49,6 +49,12 @@ import {
   isWorkDiscoveryOverlaySearch,
 } from '@/features/work-discovery/work-discovery-navigation';
 import { subscribeAppEvent } from '@/lib/app-events';
+import {
+  APP_CLOSE_ACTIVE_EVENT,
+  installActiveRegionTracker,
+  isRightWorkspaceInteractionActive,
+  type CloseActiveRequestDetail,
+} from '@/lib/close-active-shortcut';
 import { isChatPreviewPath } from '@/lib/chat-preview-origin';
 import { cn } from '@/lib/cn';
 import { isElectronDarwin } from '@/lib/electron-window-chrome';
@@ -169,6 +175,10 @@ function AppShellContent() {
   const [workDiscoveryOverlayMounted, setWorkDiscoveryOverlayMounted] = useState(showWorkDiscoveryOverlay);
 
   useEffect(() => {
+    return installActiveRegionTracker();
+  }, []);
+
+  useEffect(() => {
     if (showWorkDiscoveryOverlay) setWorkDiscoveryOverlayMounted(true);
   }, [showWorkDiscoveryOverlay]);
 
@@ -188,6 +198,56 @@ function AppShellContent() {
   const closeTaskDetailModal = useCallback(() => {
     navigate(taskModalBackgroundPath, { replace: true });
   }, [navigate, taskModalBackgroundPath]);
+
+  useEffect(() => {
+    if (!showWorkDiscoveryOverlay && !taskModalId && !noteModalId && !productPreviewTarget) return;
+    const onCloseActive = (event: Event) => {
+      if (event.defaultPrevented) return;
+      const detail = (event as CustomEvent<CloseActiveRequestDetail>).detail;
+      if (showWorkDiscoveryOverlay) {
+        event.preventDefault();
+        closeWorkDiscoveryOverlay();
+        return;
+      }
+      if (taskModalId) {
+        const panelEl = document.getElementById('app-workspace-panel');
+        if (
+          panelEl
+          && panelEl.getAttribute('aria-hidden') !== 'true'
+          && isRightWorkspaceInteractionActive({
+            panelEl,
+            embeddedBrowserFocused: detail?.embeddedBrowserFocused,
+          })
+        ) {
+          return;
+        }
+        event.preventDefault();
+        closeTaskDetailModal();
+        return;
+      }
+      if (noteModalId) {
+        event.preventDefault();
+        navigate(noteModalBackgroundPath, { replace: true });
+        return;
+      }
+      if (productPreviewTarget) {
+        event.preventDefault();
+        navigate(productPreviewBackgroundPath, { replace: true });
+      }
+    };
+    window.addEventListener(APP_CLOSE_ACTIVE_EVENT, onCloseActive);
+    return () => window.removeEventListener(APP_CLOSE_ACTIVE_EVENT, onCloseActive);
+  }, [
+    closeTaskDetailModal,
+    closeWorkDiscoveryOverlay,
+    navigate,
+    noteModalBackgroundPath,
+    noteModalId,
+    productPreviewBackgroundPath,
+    productPreviewTarget,
+    showWorkDiscoveryOverlay,
+    taskModalId,
+  ]);
 
   if (!token) {
     return (

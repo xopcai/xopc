@@ -66,6 +66,7 @@ export type ElectronMenuMessages = {
     minimize: string;
     zoom: string;
     close: string;
+    closeWindow: string;
     front: string;
     window: string;
   };
@@ -156,6 +157,7 @@ const messages: Record<ElectronUiLanguage, ElectronMenuMessages> = {
       minimize: 'Minimize',
       zoom: 'Zoom',
       close: 'Close',
+      closeWindow: 'Close Window',
       front: 'Bring All to Front',
       window: 'Window',
     },
@@ -244,6 +246,7 @@ const messages: Record<ElectronUiLanguage, ElectronMenuMessages> = {
       minimize: '最小化',
       zoom: '缩放',
       close: '关闭',
+      closeWindow: '关闭窗口',
       front: '全部置于前台',
       window: '窗口',
     },

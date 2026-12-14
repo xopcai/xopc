@@ -554,6 +554,10 @@ export type ElectronMenuGroupModel = {
   items: ElectronMenuItemModel[];
 };
 
+export type ElectronCloseActivePayload = {
+  embeddedBrowserFocused?: boolean;
+};
+
 export interface ElectronMenuAPI {
   getModel(): Promise<ElectronMenuGroupModel[]>;
   invoke(id: string): Promise<{ ok: true } | { ok: false; error: 'UNKNOWN_MENU_ACTION' }>;
@@ -562,6 +566,7 @@ export interface ElectronMenuAPI {
   onQuickCapture(callback: () => void): () => void;
   onToggleSidebar(callback: () => void): () => void;
   onHistoryNavigate(callback: (delta: -1 | 1) => void): () => void;
+  onCloseActive?(callback: (payload: ElectronCloseActivePayload) => void): () => void;
 }
 
 export interface ElectronVoiceInputHotkeyAPI {

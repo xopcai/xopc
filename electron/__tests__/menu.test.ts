@@ -104,6 +104,7 @@ describe('invokeAppMenuAction', () => {
         getURL: () => 'http://127.0.0.1:18790/#/chat',
         isLoadingMainFrame: () => false,
       },
+      isDestroyed: () => false,
       isFullScreen: () => false,
       setFullScreen: vi.fn(),
       close: vi.fn(),
@@ -136,5 +137,50 @@ describe('invokeAppMenuAction', () => {
       ok: false,
       error: 'UNKNOWN_MENU_ACTION',
     });
+  });
+
+  it('forwards file.close to menu:close-active when ready, closes secondary windows or DevTools directly, and closes mainWindow on window.close', () => {
+    const { win, send } = createMockWindow();
+    const wc = win.webContents as unknown as {
+      isDevToolsFocused?: () => boolean;
+      closeDevTools?: ReturnType<typeof vi.fn>;
+      getURL: () => string;
+    };
+    wc.isDevToolsFocused = () => false;
+    wc.closeDevTools = vi.fn();
+
+    electronMocks.getFocusedWindow.mockReturnValue(win as never);
+    expect(
+      invokeAppMenuAction(win, 'file.close', { isEmbeddedBrowserFocused: () => true }),
+    ).toEqual({ ok: true });
+    expect(send).toHaveBeenCalledWith('menu:close-active', { embeddedBrowserFocused: true });
+    expect(win.close).not.toHaveBeenCalled();
+
+    // Docked DevTools focused -> closes DevTools without sending menu:close-active.
+    send.mockClear();
+    wc.isDevToolsFocused = () => true;
+    expect(invokeAppMenuAction(win, 'file.close')).toEqual({ ok: true });
+    expect(wc.closeDevTools).toHaveBeenCalledTimes(1);
+    expect(send).not.toHaveBeenCalled();
+
+    // Secondary window focused -> closes that secondary window directly.
+    wc.isDevToolsFocused = () => false;
+    const popout = { isDestroyed: () => false, close: vi.fn() };
+    electronMocks.getFocusedWindow.mockReturnValue(popout as never);
+    expect(invokeAppMenuAction(win, 'file.close')).toEqual({ ok: true });
+    expect(popout.close).toHaveBeenCalledTimes(1);
+    expect(win.close).not.toHaveBeenCalled();
+
+    // Untrusted loading/recovery page -> falls back to closing mainWindow directly.
+    electronMocks.getFocusedWindow.mockReturnValue(win as never);
+    wc.getURL = () => 'data:text/html,loading';
+    expect(invokeAppMenuAction(win, 'file.close')).toEqual({ ok: true });
+    expect(win.close).toHaveBeenCalledTimes(1);
+
+    // Explicit window.close -> closes mainWindow directly.
+    (win.close as ReturnType<typeof vi.fn>).mockClear();
+    expect(invokeAppMenuAction(win, 'window.close')).toEqual({ ok: true });
+    expect(win.close).toHaveBeenCalledTimes(1);
+    electronMocks.getFocusedWindow.mockReturnValue(null);
   });
 });

@@ -1,7 +1,8 @@
 import * as Dialog from '@radix-ui/react-dialog';
-import { useId } from 'react';
+import { useEffect, useId } from 'react';
 
 import { Button } from '@/components/ui/button';
+import { APP_CLOSE_ACTIVE_EVENT } from '@/lib/close-active-shortcut';
 import { cn } from '@/lib/cn';
 import { SETTINGS_SHELL_CONTENT_Z, SETTINGS_SHELL_OVERLAY_Z } from '@/lib/settings-shell-dialog-layer';
 
@@ -40,6 +41,17 @@ export function ConfirmDialog({
   onCancel,
 }: ConfirmDialogProps) {
   const checkboxId = useId();
+
+  useEffect(() => {
+    if (!open) return;
+    const onCloseActive = (event: Event) => {
+      if (event.defaultPrevented) return;
+      event.preventDefault();
+      onCancel();
+    };
+    window.addEventListener(APP_CLOSE_ACTIVE_EVENT, onCloseActive);
+    return () => window.removeEventListener(APP_CLOSE_ACTIVE_EVENT, onCloseActive);
+  }, [onCancel, open]);
 
   return (
     <Dialog.Root
