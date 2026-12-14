@@ -13,6 +13,7 @@ export const MCP_SERVER_INSTRUCTIONS = [
   '3. On REVISION_CONFLICT, re-read the entity with its get tool to obtain the latest version/revision before retrying with a new idempotencyKey.',
   '4. For tasks and delegation: use xopc_tasks_create (capture or activation.mode="start") and xopc_tasks_command for durable workspace tasks, or xopc_agent_runs_agents -> xopc_agent_runs_start -> list/get/events/respond/result/artifact_read for specialist delegation.',
   '5. When browser tools are granted, prefer xopc_browser_read for read-only web inspection (navigate, observe, extract, query_dom, network), xopc_browser_act for interactive/scripted browsing (click, fill, select, run_script), and xopc_browser_workflow for deterministic 0-token workflow replay. Never attempt to bypass login/CAPTCHA/payment walls; when needsUser=true, ask the user to complete that step in the live browser window.',
+  '6. Rich Interactive UI: default to plain Markdown or fenced ```chart blocks. Escalate to xopc_ui_surface_emit / xopc_ui_surface_update (A2UI v1.0; read resource xopc://ui/a2ui-guide for component schemas) for multi-field forms, side-by-side option comparisons, progress boards, or KPI + XopcChart dashboards. Use xopc_chat_preview_create / revise for custom interactive HTML/CSS/JS prototypes. For third-party MCP servers that return _meta.ui MCP Apps, call them via xopc_mcp_apps_call (after inspecting with xopc_mcp_apps_list_tools) so xopc renders the MCP App inline.',
 ].join('\n');
 
 const NON_DESTRUCTIVE_WRITES = new Set([
@@ -47,6 +48,10 @@ const NON_DESTRUCTIVE_WRITES = new Set([
   'xopc.chat_schedule.pause',
   'xopc.chat_schedule.resume',
   'xopc.chat_schedule.stop',
+  'xopc.ui_surface.emit',
+  'xopc.ui_surface.update',
+  'xopc.chat_preview.create',
+  'xopc.chat_preview.revise',
   'xopc.agent_runs.start',
   'xopc.agent_runs.steer',
   'xopc.agent_runs.respond',
@@ -57,6 +62,7 @@ const OPEN_WORLD_TOOLS = new Set([
   'xopc.browser.read',
   'xopc.browser.act',
   'xopc.browser.workflow',
+  'xopc.mcp_apps.call',
 ]);
 
 export function toolName(id: string): string {

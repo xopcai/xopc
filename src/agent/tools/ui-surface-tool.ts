@@ -440,6 +440,181 @@ function errorResult(error: string): AgentToolResult<{ ok: false; error: string 
   };
 }
 
+/** Synchronous core for emitting/persisting an A2UI v1.0 surface (shared by native tools and MCP bridge). */
+export function executeEmitA2uiSurface(
+  deps: UiSurfaceToolDeps,
+  rawParams: unknown,
+): AgentToolResult<EmitA2uiSurfaceToolDetails> {
+  const params = rawParams as EmitA2uiSurfaceInput;
+
+  const conversationId = deps.getConversationId()?.trim();
+  const transcriptId = deps.getTranscriptId()?.trim();
+  if (!conversationId || !transcriptId) {
+    return errorResult('Cannot emit A2UI surface: missing active conversation or transcript context');
+  }
+
+  const title = typeof params.title === 'string' ? params.title.trim() : '';
+  if (!title || title.length > 120) {
+    return errorResult('title must be a non-empty string between 1 and 120 characters');
+  }
+
+  let surfaceId: string;
+  if (params.surfaceId !== undefined) {
+    const parsedId = UiSurfaceIdSchema.safeParse(params.surfaceId);
+    if (!parsedId.success) {
+      return errorResult(
+        `Invalid surfaceId: must be 1-128 characters matching /^[a-zA-Z0-9._:-]+$/`,
+      );
+    }
+    surfaceId = parsedId.data;
+  } else {
+    surfaceId = `surface_${randomUUID()}`;
+  }
+
+  let catalogId: string = A2UI_V1_BASIC_CATALOG_ID;
+  if (params.catalogId !== undefined) {
+    const parsedCatalog = CatalogIdSchema.safeParse(params.catalogId);
+    if (!parsedCatalog.success) {
+      return errorResult('catalogId must be a valid URL (max 256 chars)');
+    }
+    catalogId = parsedCatalog.data;
+  }
+
+  const parsedDisplayMode = UiSurfaceDisplayModeSchema.safeParse(
+    params.preferredDisplayMode ?? 'inline',
+  );
+  if (!parsedDisplayMode.success) {
+    return errorResult('preferredDisplayMode must be one of "inline", "sidepane", or "modal"');
+  }
+
+  const fallbackMarkdown = typeof params.fallbackMarkdown === 'string' ? params.fallbackMarkdown.trim() : '';
+  if (!fallbackMarkdown || fallbackMarkdown.length > UI_SURFACE_MAX_FALLBACK_CHARS) {
+    return errorResult(
+      `fallbackMarkdown must be a non-empty string (max ${UI_SURFACE_MAX_FALLBACK_CHARS} chars)`,
+    );
+  }
+
+  const componentCheck = validateComponents(params.components, { requireRoot: true });
+  if (!componentCheck.ok) {
+    return errorResult(componentCheck.error);
+  }
+
+  let dataModel: JsonObject | undefined;
+  if (params.dataModel !== undefined) {
+    if (!isPlainObject(params.dataModel) || hasUnsafeObjectKey(params.dataModel)) {
+      return errorResult('dataModel must be a plain JSON object without disallowed keys');
+    }
+    const parsedDataModel = JsonObjectSchema.safeParse(params.dataModel);
+    if (!parsedDataModel.success) {
+      return errorResult(
+        `dataModel must contain only JSON-serializable values: ${parsedDataModel.error.issues[0]?.message ?? 'invalid JSON'}`,
+      );
+    }
+    dataModel = parsedDataModel.data;
+  }
+
+  const parsedBindings = UiSurfaceActionBindingsMapSchema.safeParse(params.actionBindings ?? {});
+  if (!parsedBindings.success) {
+    const issue = parsedBindings.error.issues[0];
+    const path = issue?.path?.length ? `${issue.path.join('.')}: ` : '';
+    return errorResult(`Invalid actionBindings: ${path}${issue?.message ?? 'malformed binding'}`);
+  }
+
+  for (const [actionName, binding] of Object.entries(parsedBindings.data)) {
+    if (binding.kind === 'direct_capability') {
+      return errorResult(
+        `Action "${actionName}" cannot use direct_capability in LLM-emitted surfaces; only "agent_turn" and "host_effect" bindings are allowed`,
+      );
+    }
+  }
+
+  const messagesV1: A2uiV1ServerMessage[] = [
+    {
+      version: A2UI_PROTOCOL_V1,
+      createSurface: {
+        surfaceId,
+        catalogId,
+        components: componentCheck.components,
+        ...(dataModel !== undefined ? { dataModel } : {}),
+      },
+    },
+  ];
+
+  try {
+    const { surface, presentation } = persistA2uiSurface({
+      surfaceId,
+      conversationId,
+      transcriptId,
+      title,
+      catalogId,
+      preferredDisplayMode: parsedDisplayMode.data,
+      messagesV1,
+      actionBindings: parsedBindings.data,
+      fallbackMarkdown,
+    });
+
+    if (params.replacesSurfaceId !== undefined) {
+      const parsedReplaced = UiSurfaceIdSchema.safeParse(params.replacesSurfaceId);
+      if (parsedReplaced.success && parsedReplaced.data !== surface.surfaceId) {
+        const superseded = supersedeUiSurface(parsedReplaced.data, conversationId);
+        if (superseded) {
+          deps.emitStreamEvent?.({
+            surfaceId: superseded.surfaceId,
+            kind: 'a2ui_surface',
+            operation: 'close',
+            revision: superseded.revision,
+            title: superseded.title,
+            status: 'closed',
+            closeReason: 'superseded',
+          });
+        }
+      }
+    }
+
+    const delivery: ProductDeliveryEnvelope = {
+      version: PRODUCT_DELIVERY_VERSION,
+      operation: 'created',
+      presentation,
+    };
+
+    deps.emitStreamEvent?.({
+      surfaceId: surface.surfaceId,
+      kind: 'a2ui_surface',
+      operation: 'open',
+      revision: surface.revision,
+      title: surface.title,
+      status: surface.status,
+      messagesV1: presentation.messagesV1,
+      ...(presentation.messagesV09 ? { messagesV09: presentation.messagesV09 } : {}),
+    });
+
+    return {
+      content: [
+        {
+          type: 'text',
+          text: JSON.stringify({
+            ok: true,
+            surfaceId: surface.surfaceId,
+            revision: surface.revision,
+            displayMode: surface.preferredDisplayMode,
+          }),
+        },
+      ],
+      details: {
+        surfaceId: surface.surfaceId,
+        delivery,
+      },
+    };
+  } catch (err) {
+    const errorMessage = err instanceof Error ? err.message : String(err);
+    log.warn(
+      { err, surfaceId, conversationId, phase: 'emit_a2ui_surface' },
+      `Failed to persist A2UI surface: ${errorMessage}`,
+    );
+    return errorResult(`Failed to emit A2UI surface: ${errorMessage}`);
+  }
+}
+
 /** Creates the `emit_a2ui_surface` tool for persisting and emitting an interactive A2UI v1.0 surface. */
 export function createEmitA2uiSurfaceTool(
   deps: UiSurfaceToolDeps,
@@ -454,176 +629,237 @@ export function createEmitA2uiSurfaceTool(
       'and keep surrounding chat prose to 1–2 short sentences without repeating card fields, prices, options, or metrics.',
     parameters: EmitA2uiSurfaceToolSchema,
     async execute(_toolCallId, rawParams) {
-      const params = rawParams as EmitA2uiSurfaceInput;
-
-      const conversationId = deps.getConversationId()?.trim();
-      const transcriptId = deps.getTranscriptId()?.trim();
-      if (!conversationId || !transcriptId) {
-        return errorResult('Cannot emit A2UI surface: missing active conversation or transcript context');
-      }
-
-      const title = typeof params.title === 'string' ? params.title.trim() : '';
-      if (!title || title.length > 120) {
-        return errorResult('title must be a non-empty string between 1 and 120 characters');
-      }
-
-      let surfaceId: string;
-      if (params.surfaceId !== undefined) {
-        const parsedId = UiSurfaceIdSchema.safeParse(params.surfaceId);
-        if (!parsedId.success) {
-          return errorResult(
-            `Invalid surfaceId: must be 1-128 characters matching /^[a-zA-Z0-9._:-]+$/`,
-          );
-        }
-        surfaceId = parsedId.data;
-      } else {
-        surfaceId = `surface_${randomUUID()}`;
-      }
-
-      let catalogId: string = A2UI_V1_BASIC_CATALOG_ID;
-      if (params.catalogId !== undefined) {
-        const parsedCatalog = CatalogIdSchema.safeParse(params.catalogId);
-        if (!parsedCatalog.success) {
-          return errorResult('catalogId must be a valid URL (max 256 chars)');
-        }
-        catalogId = parsedCatalog.data;
-      }
-
-      const parsedDisplayMode = UiSurfaceDisplayModeSchema.safeParse(
-        params.preferredDisplayMode ?? 'inline',
-      );
-      if (!parsedDisplayMode.success) {
-        return errorResult('preferredDisplayMode must be one of "inline", "sidepane", or "modal"');
-      }
-
-      const fallbackMarkdown = typeof params.fallbackMarkdown === 'string' ? params.fallbackMarkdown.trim() : '';
-      if (!fallbackMarkdown || fallbackMarkdown.length > UI_SURFACE_MAX_FALLBACK_CHARS) {
-        return errorResult(
-          `fallbackMarkdown must be a non-empty string (max ${UI_SURFACE_MAX_FALLBACK_CHARS} chars)`,
-        );
-      }
-
-      const componentCheck = validateComponents(params.components, { requireRoot: true });
-      if (!componentCheck.ok) {
-        return errorResult(componentCheck.error);
-      }
-
-      let dataModel: JsonObject | undefined;
-      if (params.dataModel !== undefined) {
-        if (!isPlainObject(params.dataModel) || hasUnsafeObjectKey(params.dataModel)) {
-          return errorResult('dataModel must be a plain JSON object without disallowed keys');
-        }
-        const parsedDataModel = JsonObjectSchema.safeParse(params.dataModel);
-        if (!parsedDataModel.success) {
-          return errorResult(
-            `dataModel must contain only JSON-serializable values: ${parsedDataModel.error.issues[0]?.message ?? 'invalid JSON'}`,
-          );
-        }
-        dataModel = parsedDataModel.data;
-      }
-
-      const parsedBindings = UiSurfaceActionBindingsMapSchema.safeParse(params.actionBindings ?? {});
-      if (!parsedBindings.success) {
-        const issue = parsedBindings.error.issues[0];
-        const path = issue?.path?.length ? `${issue.path.join('.')}: ` : '';
-        return errorResult(`Invalid actionBindings: ${path}${issue?.message ?? 'malformed binding'}`);
-      }
-
-      for (const [actionName, binding] of Object.entries(parsedBindings.data)) {
-        if (binding.kind === 'direct_capability') {
-          return errorResult(
-            `Action "${actionName}" cannot use direct_capability in LLM-emitted surfaces; only "agent_turn" and "host_effect" bindings are allowed`,
-          );
-        }
-      }
-
-      const messagesV1: A2uiV1ServerMessage[] = [
-        {
-          version: A2UI_PROTOCOL_V1,
-          createSurface: {
-            surfaceId,
-            catalogId,
-            components: componentCheck.components,
-            ...(dataModel !== undefined ? { dataModel } : {}),
-          },
-        },
-      ];
-
-      try {
-        const { surface, presentation } = persistA2uiSurface({
-          surfaceId,
-          conversationId,
-          transcriptId,
-          title,
-          catalogId,
-          preferredDisplayMode: parsedDisplayMode.data,
-          messagesV1,
-          actionBindings: parsedBindings.data,
-          fallbackMarkdown,
-        });
-
-        if (params.replacesSurfaceId !== undefined) {
-          const parsedReplaced = UiSurfaceIdSchema.safeParse(params.replacesSurfaceId);
-          if (parsedReplaced.success && parsedReplaced.data !== surface.surfaceId) {
-            const superseded = supersedeUiSurface(parsedReplaced.data, conversationId);
-            if (superseded) {
-              deps.emitStreamEvent?.({
-                surfaceId: superseded.surfaceId,
-                kind: 'a2ui_surface',
-                operation: 'close',
-                revision: superseded.revision,
-                title: superseded.title,
-                status: 'closed',
-                closeReason: 'superseded',
-              });
-            }
-          }
-        }
-
-        const delivery: ProductDeliveryEnvelope = {
-          version: PRODUCT_DELIVERY_VERSION,
-          operation: 'created',
-          presentation,
-        };
-
-        deps.emitStreamEvent?.({
-          surfaceId: surface.surfaceId,
-          kind: 'a2ui_surface',
-          operation: 'open',
-          revision: surface.revision,
-          title: surface.title,
-          status: surface.status,
-          messagesV1: presentation.messagesV1,
-          ...(presentation.messagesV09 ? { messagesV09: presentation.messagesV09 } : {}),
-        });
-
-        return {
-          content: [
-            {
-              type: 'text',
-              text: JSON.stringify({
-                ok: true,
-                surfaceId: surface.surfaceId,
-                revision: surface.revision,
-                displayMode: surface.preferredDisplayMode,
-              }),
-            },
-          ],
-          details: {
-            surfaceId: surface.surfaceId,
-            delivery,
-          },
-        };
-      } catch (err) {
-        const errorMessage = err instanceof Error ? err.message : String(err);
-        log.warn(
-          { err, surfaceId, conversationId, phase: 'emit_a2ui_surface' },
-          `Failed to persist A2UI surface: ${errorMessage}`,
-        );
-        return errorResult(`Failed to emit A2UI surface: ${errorMessage}`);
-      }
+      return executeEmitA2uiSurface(deps, rawParams);
     },
   };
+}
+
+/** Synchronous core for updating an existing A2UI v1.0 surface (shared by native tools and MCP bridge). */
+export function executeUpdateA2uiSurface(
+  deps: UiSurfaceToolDeps,
+  rawParams: unknown,
+): AgentToolResult<UpdateA2uiSurfaceToolDetails> {
+  const params = rawParams as UpdateA2uiSurfaceInput;
+
+  const conversationId = deps.getConversationId()?.trim();
+  if (!conversationId) {
+    return errorResult('Cannot update A2UI surface: missing active conversation context');
+  }
+
+  const parsedId = UiSurfaceIdSchema.safeParse(params.surfaceId);
+  if (!parsedId.success) {
+    return errorResult('Invalid surfaceId: must be 1-128 characters matching /^[a-zA-Z0-9._:-]+$/');
+  }
+  const surfaceId = parsedId.data;
+
+  const hasDataPatches = params.dataPatches !== undefined;
+  const hasComponents = params.components !== undefined;
+  const hasStatus = params.status !== undefined;
+  const hasTitle = params.title !== undefined;
+  const hasFallback = params.fallbackMarkdown !== undefined;
+
+  if (!hasDataPatches && !hasComponents && !hasStatus && !hasTitle && !hasFallback) {
+    return errorResult(
+      'At least one update field (dataPatches, components, status, title, or fallbackMarkdown) must be provided',
+    );
+  }
+
+  let nextStatus: UiSurfaceStatus | undefined;
+  if (hasStatus) {
+    const parsedStatus = UiSurfaceStatusSchema.safeParse(params.status);
+    if (!parsedStatus.success) {
+      return errorResult('status must be one of "active", "submitted", or "closed"');
+    }
+    nextStatus = parsedStatus.data;
+  }
+
+  let nextTitle: string | undefined;
+  if (hasTitle) {
+    const trimmed = typeof params.title === 'string' ? params.title.trim() : '';
+    if (!trimmed || trimmed.length > 120) {
+      return errorResult('title must be a non-empty string between 1 and 120 characters');
+    }
+    nextTitle = trimmed;
+  }
+
+  let nextFallback: string | undefined;
+  if (hasFallback) {
+    const trimmed = typeof params.fallbackMarkdown === 'string' ? params.fallbackMarkdown.trim() : '';
+    if (!trimmed || trimmed.length > UI_SURFACE_MAX_FALLBACK_CHARS) {
+      return errorResult(
+        `fallbackMarkdown must be a non-empty string (max ${UI_SURFACE_MAX_FALLBACK_CHARS} chars)`,
+      );
+    }
+    nextFallback = trimmed;
+  }
+
+  const patchesV1: A2uiV1ServerMessage[] = [];
+  let incomingComponents: JsonObject[] | undefined;
+
+  if (hasComponents) {
+    const componentCheck = validateComponents(params.components, { requireRoot: false });
+    if (!componentCheck.ok) {
+      return errorResult(componentCheck.error);
+    }
+    incomingComponents = componentCheck.components;
+    patchesV1.push({
+      version: A2UI_PROTOCOL_V1,
+      updateComponents: {
+        surfaceId,
+        components: componentCheck.components,
+      },
+    });
+  }
+
+  if (hasDataPatches) {
+    if (!Array.isArray(params.dataPatches) || params.dataPatches.length === 0) {
+      return errorResult('dataPatches must be a non-empty array of { path, value } objects');
+    }
+    const remainingBudget = UI_SURFACE_MAX_MESSAGES - patchesV1.length;
+    if (params.dataPatches.length > remainingBudget) {
+      return errorResult(`Too many patches: maximum ${UI_SURFACE_MAX_MESSAGES} messages per update`);
+    }
+
+    for (let index = 0; index < params.dataPatches.length; index += 1) {
+      const patch = params.dataPatches[index];
+      if (!isPlainObject(patch) || typeof patch.path !== 'string' || !isValidJsonPointer(patch.path)) {
+        return errorResult(
+          `dataPatches[${index}].path must be a valid RFC 6901 JSON Pointer starting with "/"`,
+        );
+      }
+      if (hasUnsafeObjectKey(patch.value)) {
+        return errorResult(`dataPatches[${index}].value contains a disallowed object key`);
+      }
+      const parsedVal = z.json().safeParse(patch.value);
+      if (!parsedVal.success) {
+        return errorResult(
+          `dataPatches[${index}].value must be JSON-serializable: ${parsedVal.error.issues[0]?.message ?? 'invalid JSON'}`,
+        );
+      }
+      patchesV1.push({
+        version: A2UI_PROTOCOL_V1,
+        updateDataModel: {
+          surfaceId,
+          path: patch.path,
+          value: parsedVal.data,
+        },
+      });
+    }
+  }
+
+  try {
+    const existing = getUiSurface(surfaceId);
+    if (!existing) {
+      return errorResult(`UI surface "${surfaceId}" not found`);
+    }
+    if (existing.conversationId !== conversationId) {
+      log.warn(
+        {
+          surfaceId,
+          expectedConversationId: conversationId,
+          actualConversationId: existing.conversationId,
+          phase: 'update_a2ui_surface',
+        },
+        'Rejected cross-conversation A2UI surface update',
+      );
+      return errorResult(`UI surface "${surfaceId}" not found in the current conversation`);
+    }
+    if (existing.kind !== 'a2ui_surface') {
+      return errorResult(`UI surface "${surfaceId}" is not an A2UI surface`);
+    }
+
+    if (incomingComponents) {
+      const mergedComponents = new Map<string, JsonObject>();
+      collectComponentsFromMessages(existing.spec, mergedComponents);
+      collectComponentsFromMessages(existing.dataPatches, mergedComponents);
+      for (const comp of incomingComponents) {
+        mergedComponents.set(comp.id as string, comp);
+      }
+      const cycleError = detectComponentGraphCycle(mergedComponents);
+      if (cycleError) {
+        return errorResult(cycleError);
+      }
+    }
+
+    let updated = existing;
+
+    if (patchesV1.length > 0) {
+      const patched = appendUiSurfaceDataPatches({
+        surfaceId,
+        patches: patchesV1,
+        ...(nextStatus && !nextTitle && !nextFallback ? { status: nextStatus } : {}),
+      });
+      if (!patched) {
+        return errorResult(`UI surface "${surfaceId}" not found`);
+      }
+      updated = patched;
+    }
+
+    if (nextTitle !== undefined || nextFallback !== undefined || (nextStatus !== undefined && patchesV1.length === 0)) {
+      const nextState = updateUiSurfaceState({
+        surfaceId,
+        ...(nextTitle !== undefined ? { title: nextTitle } : {}),
+        ...(nextFallback !== undefined ? { fallbackMarkdown: nextFallback } : {}),
+        ...(nextStatus !== undefined ? { status: nextStatus } : {}),
+      });
+      if (!nextState) {
+        return errorResult(`UI surface "${surfaceId}" not found`);
+      }
+      updated = nextState;
+    }
+
+    const operation: AgentStreamUiSurfacePayload['operation'] =
+      nextStatus === 'closed'
+        ? 'close'
+        : hasComponents
+          ? 'patch_components'
+          : hasDataPatches
+            ? 'patch_data'
+            : 'status';
+
+    deps.emitStreamEvent?.({
+      surfaceId: updated.surfaceId,
+      kind: 'a2ui_surface',
+      operation,
+      revision: updated.revision,
+      title: updated.title,
+      status: updated.status,
+      ...(updated.closeReason ? { closeReason: updated.closeReason } : {}),
+      ...(patchesV1.length > 0
+        ? {
+            messagesV1: patchesV1,
+            messagesV09: projectA2uiV1MessagesToV09(patchesV1),
+          }
+        : {}),
+    });
+
+    return {
+      content: [
+        {
+          type: 'text',
+          text: JSON.stringify({
+            ok: true,
+            surfaceId: updated.surfaceId,
+            revision: updated.revision,
+            status: updated.status,
+          }),
+        },
+      ],
+      details: {
+        ok: true,
+        surfaceId: updated.surfaceId,
+        revision: updated.revision,
+        status: updated.status,
+      },
+    };
+  } catch (err) {
+    const errorMessage = err instanceof Error ? err.message : String(err);
+    log.warn(
+      { err, surfaceId, conversationId, phase: 'update_a2ui_surface' },
+      `Failed to update A2UI surface: ${errorMessage}`,
+    );
+    return errorResult(`Failed to update A2UI surface: ${errorMessage}`);
+  }
 }
 
 /** Creates the `update_a2ui_surface` tool for patching data, components, or status of an existing surface. */
@@ -638,227 +874,7 @@ export function createUpdateA2uiSurfaceTool(
       'updating/replacing components, changing lifecycle status (active/submitted/closed), or refreshing title/fallbackMarkdown.',
     parameters: UpdateA2uiSurfaceToolSchema,
     async execute(_toolCallId, rawParams) {
-      const params = rawParams as UpdateA2uiSurfaceInput;
-
-      const conversationId = deps.getConversationId()?.trim();
-      if (!conversationId) {
-        return errorResult('Cannot update A2UI surface: missing active conversation context');
-      }
-
-      const parsedId = UiSurfaceIdSchema.safeParse(params.surfaceId);
-      if (!parsedId.success) {
-        return errorResult('Invalid surfaceId: must be 1-128 characters matching /^[a-zA-Z0-9._:-]+$/');
-      }
-      const surfaceId = parsedId.data;
-
-      const hasDataPatches = params.dataPatches !== undefined;
-      const hasComponents = params.components !== undefined;
-      const hasStatus = params.status !== undefined;
-      const hasTitle = params.title !== undefined;
-      const hasFallback = params.fallbackMarkdown !== undefined;
-
-      if (!hasDataPatches && !hasComponents && !hasStatus && !hasTitle && !hasFallback) {
-        return errorResult(
-          'At least one update field (dataPatches, components, status, title, or fallbackMarkdown) must be provided',
-        );
-      }
-
-      let nextStatus: UiSurfaceStatus | undefined;
-      if (hasStatus) {
-        const parsedStatus = UiSurfaceStatusSchema.safeParse(params.status);
-        if (!parsedStatus.success) {
-          return errorResult('status must be one of "active", "submitted", or "closed"');
-        }
-        nextStatus = parsedStatus.data;
-      }
-
-      let nextTitle: string | undefined;
-      if (hasTitle) {
-        const trimmed = typeof params.title === 'string' ? params.title.trim() : '';
-        if (!trimmed || trimmed.length > 120) {
-          return errorResult('title must be a non-empty string between 1 and 120 characters');
-        }
-        nextTitle = trimmed;
-      }
-
-      let nextFallback: string | undefined;
-      if (hasFallback) {
-        const trimmed = typeof params.fallbackMarkdown === 'string' ? params.fallbackMarkdown.trim() : '';
-        if (!trimmed || trimmed.length > UI_SURFACE_MAX_FALLBACK_CHARS) {
-          return errorResult(
-            `fallbackMarkdown must be a non-empty string (max ${UI_SURFACE_MAX_FALLBACK_CHARS} chars)`,
-          );
-        }
-        nextFallback = trimmed;
-      }
-
-      const patchesV1: A2uiV1ServerMessage[] = [];
-      let incomingComponents: JsonObject[] | undefined;
-
-      if (hasComponents) {
-        const componentCheck = validateComponents(params.components, { requireRoot: false });
-        if (!componentCheck.ok) {
-          return errorResult(componentCheck.error);
-        }
-        incomingComponents = componentCheck.components;
-        patchesV1.push({
-          version: A2UI_PROTOCOL_V1,
-          updateComponents: {
-            surfaceId,
-            components: componentCheck.components,
-          },
-        });
-      }
-
-      if (hasDataPatches) {
-        if (!Array.isArray(params.dataPatches) || params.dataPatches.length === 0) {
-          return errorResult('dataPatches must be a non-empty array of { path, value } objects');
-        }
-        const remainingBudget = UI_SURFACE_MAX_MESSAGES - patchesV1.length;
-        if (params.dataPatches.length > remainingBudget) {
-          return errorResult(`Too many patches: maximum ${UI_SURFACE_MAX_MESSAGES} messages per update`);
-        }
-
-        for (let index = 0; index < params.dataPatches.length; index += 1) {
-          const patch = params.dataPatches[index];
-          if (!isPlainObject(patch) || typeof patch.path !== 'string' || !isValidJsonPointer(patch.path)) {
-            return errorResult(
-              `dataPatches[${index}].path must be a valid RFC 6901 JSON Pointer starting with "/"`,
-            );
-          }
-          if (hasUnsafeObjectKey(patch.value)) {
-            return errorResult(`dataPatches[${index}].value contains a disallowed object key`);
-          }
-          const parsedVal = z.json().safeParse(patch.value);
-          if (!parsedVal.success) {
-            return errorResult(
-              `dataPatches[${index}].value must be JSON-serializable: ${parsedVal.error.issues[0]?.message ?? 'invalid JSON'}`,
-            );
-          }
-          patchesV1.push({
-            version: A2UI_PROTOCOL_V1,
-            updateDataModel: {
-              surfaceId,
-              path: patch.path,
-              value: parsedVal.data,
-            },
-          });
-        }
-      }
-
-      try {
-        const existing = getUiSurface(surfaceId);
-        if (!existing) {
-          return errorResult(`UI surface "${surfaceId}" not found`);
-        }
-        if (existing.conversationId !== conversationId) {
-          log.warn(
-            {
-              surfaceId,
-              expectedConversationId: conversationId,
-              actualConversationId: existing.conversationId,
-              phase: 'update_a2ui_surface',
-            },
-            'Rejected cross-conversation A2UI surface update',
-          );
-          return errorResult(`UI surface "${surfaceId}" not found in the current conversation`);
-        }
-        if (existing.kind !== 'a2ui_surface') {
-          return errorResult(`UI surface "${surfaceId}" is not an A2UI surface`);
-        }
-
-        if (incomingComponents) {
-          const mergedComponents = new Map<string, JsonObject>();
-          collectComponentsFromMessages(existing.spec, mergedComponents);
-          collectComponentsFromMessages(existing.dataPatches, mergedComponents);
-          for (const comp of incomingComponents) {
-            mergedComponents.set(comp.id as string, comp);
-          }
-          const cycleError = detectComponentGraphCycle(mergedComponents);
-          if (cycleError) {
-            return errorResult(cycleError);
-          }
-        }
-
-        let updated = existing;
-
-        if (patchesV1.length > 0) {
-          const patched = appendUiSurfaceDataPatches({
-            surfaceId,
-            patches: patchesV1,
-            ...(nextStatus && !nextTitle && !nextFallback ? { status: nextStatus } : {}),
-          });
-          if (!patched) {
-            return errorResult(`UI surface "${surfaceId}" not found`);
-          }
-          updated = patched;
-        }
-
-        if (nextTitle !== undefined || nextFallback !== undefined || (nextStatus !== undefined && patchesV1.length === 0)) {
-          const nextState = updateUiSurfaceState({
-            surfaceId,
-            ...(nextTitle !== undefined ? { title: nextTitle } : {}),
-            ...(nextFallback !== undefined ? { fallbackMarkdown: nextFallback } : {}),
-            ...(nextStatus !== undefined ? { status: nextStatus } : {}),
-          });
-          if (!nextState) {
-            return errorResult(`UI surface "${surfaceId}" not found`);
-          }
-          updated = nextState;
-        }
-
-        const operation: AgentStreamUiSurfacePayload['operation'] =
-          nextStatus === 'closed'
-            ? 'close'
-            : hasComponents
-              ? 'patch_components'
-              : hasDataPatches
-                ? 'patch_data'
-                : 'status';
-
-        deps.emitStreamEvent?.({
-          surfaceId: updated.surfaceId,
-          kind: 'a2ui_surface',
-          operation,
-          revision: updated.revision,
-          title: updated.title,
-          status: updated.status,
-          ...(updated.closeReason ? { closeReason: updated.closeReason } : {}),
-          ...(patchesV1.length > 0
-            ? {
-                messagesV1: patchesV1,
-                messagesV09: projectA2uiV1MessagesToV09(patchesV1),
-              }
-            : {}),
-        });
-
-        return {
-          content: [
-            {
-              type: 'text',
-              text: JSON.stringify({
-                ok: true,
-                surfaceId: updated.surfaceId,
-                revision: updated.revision,
-                status: updated.status,
-              }),
-            },
-          ],
-          details: {
-            ok: true,
-            surfaceId: updated.surfaceId,
-            revision: updated.revision,
-            status: updated.status,
-          },
-        };
-      } catch (err) {
-        const errorMessage = err instanceof Error ? err.message : String(err);
-        log.warn(
-          { err, surfaceId, conversationId, phase: 'update_a2ui_surface' },
-          `Failed to update A2UI surface: ${errorMessage}`,
-        );
-        return errorResult(`Failed to update A2UI surface: ${errorMessage}`);
-      }
+      return executeUpdateA2uiSurface(deps, rawParams);
     },
   };
 }

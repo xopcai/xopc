@@ -21,6 +21,7 @@ import { mcpCalendarTools, registerCalendarTools } from './calendar-tools.js';
 import { mcpChatScheduleTools, registerChatScheduleTools } from './chat-schedule-tools.js';
 import { mcpDelegationTools, registerMcpDelegation, type McpDelegationDeps } from './delegation.js';
 import { mcpSessionTools, registerSessionTools } from './session-tools.js';
+import { mcpUiSurfaceTools, registerUiSurfaceTools } from './ui-surface-tools.js';
 import { mcpUserContextTools, registerUserContextTools } from './user-context-tools.js';
 import { mcpFileTools, registerWorkspaceFiles } from './workspace-files.js';
 import { registerWorkspaceSearch, WorkspaceSearchOutput } from './workspace-search.js';
@@ -98,6 +99,7 @@ const productTools = {
   ...mcpDelegationTools,
   ...mcpFileTools,
   ...mcpSessionTools,
+  ...mcpUiSurfaceTools,
   ...mcpUserContextTools,
   'xopc.projects.list': { scope: 'workspace.read', input: ProjectListInputSchema.extend({ limit: listLimit }), output: LocalAppProjectListSchema },
   'xopc.projects.get': { scope: 'workspace.read', output: projectDetail, description: 'Read project planning details and its version by ID.' },
@@ -512,6 +514,17 @@ export const MCP_TOOLSETS: readonly McpToolsetDefinition[] = [
       'xopc.browser.read', 'xopc.browser.act', 'xopc.browser.workflow',
     ],
   },
+  {
+    id: 'rich-ui',
+    label: 'Rich Interactive UI',
+    description: 'Render A2UI v1.0 interactive cards, sandboxed HTML chat previews, and host-proxied MCP Apps inside the active conversation.',
+    includesWrite: true,
+    capabilityIds: [
+      'xopc.ui_surface.emit', 'xopc.ui_surface.update',
+      'xopc.chat_preview.create', 'xopc.chat_preview.revise', 'xopc.chat_preview.get',
+      'xopc.mcp_apps.list_tools', 'xopc.mcp_apps.call',
+    ],
+  },
 ];
 
 export function resolveMcpToolsetCapabilities(toolsetId: string, includeWrites?: boolean): string[] | undefined {
@@ -541,6 +554,11 @@ export function registerMcpProductTools(dispatcher: CapabilityDispatcher, delega
     getProjects: delegation.getProjects,
     deleteSession: delegation.deleteSession,
     onSessionChanged: delegation.onSessionChanged,
+  });
+  registerUiSurfaceTools(dispatcher, {
+    getChatPreviews: delegation.getChatPreviews,
+    getMcpAppBridge: delegation.getMcpAppBridge,
+    onUiSurfaceEvent: delegation.onUiSurfaceEvent,
   });
   registerUserContextTools(dispatcher);
   registerWorkspaceSearch(dispatcher);
