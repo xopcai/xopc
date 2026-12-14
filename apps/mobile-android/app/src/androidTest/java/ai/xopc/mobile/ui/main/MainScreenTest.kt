@@ -4239,8 +4239,14 @@ class MainScreenTest {
     composeTestRule.onNodeWithTag("floating-tab-workbench").assertDoesNotExist()
     composeTestRule.onNodeWithTag("floating-tab-more").assertIsSelected()
     composeTestRule.onNodeWithTag("floating-tab-notes").performClick()
-    assertDockAligned("notes-open-search")
-    composeTestRule.onNodeWithTag("notes-capture-actions").assertIsDisplayed()
+    val notesSearch = composeTestRule.onNodeWithTag("notes-open-search").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+    val notesActions = composeTestRule.onNodeWithTag("notes-capture-actions").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+    assertEquals(composer.height, notesSearch.height, 1f)
+    assertEquals(composer.bottom, notesSearch.bottom, 1f)
+    assertEquals(composer.height, notesActions.height, 1f)
+    assertEquals(composer.bottom, notesActions.bottom, 1f)
+    assertEquals(with(composeTestRule.density) { 8.dp.toPx() }, notesActions.left - notesSearch.right, 2f)
+    assertEquals(composer.center.x, (notesSearch.left + notesActions.right) / 2f, 2f)
     composeTestRule.onNodeWithTag("floating-tab-conversations").performClick()
     composeTestRule.onNodeWithTag("chat-header-sidebar").performClick()
     composeTestRule.onNodeWithTag("chat-sidebar-more").performClick()

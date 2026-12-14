@@ -11,27 +11,11 @@ struct ChatHeaderIdentityButton: View {
         Button(action: action) {
             HStack(spacing: 6) {
                 avatar
-                VStack(spacing: 1) {
-                    Text(verbatim: identity.primaryText)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(mobileTheme.foreground)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                    if let secondaryText = identity.secondaryText, !secondaryText.isEmpty {
-                        HStack(spacing: 4) {
-                            Text(verbatim: secondaryText)
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(mobileTheme.secondary)
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                            Image(systemName: "chevron.down")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(mobileTheme.secondary)
-                                .fixedSize()
-                                .accessibilityHidden(true)
-                        }
-                    }
-                }
+                Text(verbatim: identity.primaryText)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(mobileTheme.foreground)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 4)

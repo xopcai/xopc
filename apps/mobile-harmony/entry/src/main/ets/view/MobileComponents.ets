@@ -531,13 +531,14 @@ export struct XopcBottomActionSearchBar {
             .accessibilityText(this.searchLabel)
             .transition(this.morphTransition(0.88))
             .onClick((): void => { this.onOpen(); })
-          Blank().layoutWeight(1).hitTestBehavior(HitTestMode.None)
           Row() {
             this.actions()
           }.flexShrink(1).hitTestBehavior(HitTestMode.Default)
             .transition(this.morphTransition(0.94, 14))
         }
-      }.id('bottom-action-search-bar').width('100%').alignItems(VerticalAlign.Center).padding({
+      }.id('bottom-action-search-bar').width('100%')
+        .justifyContent(this.expanded ? FlexAlign.Start : FlexAlign.Center)
+        .alignItems(VerticalAlign.Center).padding({
         left: ROOT_DOCK_HORIZONTAL_PADDING_VP,
         right: ROOT_DOCK_HORIZONTAL_PADDING_VP,
         top: ROOT_DOCK_TOP_PADDING_VP,
