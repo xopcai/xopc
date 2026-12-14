@@ -1,9 +1,11 @@
-import { createHash } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
+import { EMBEDDED_BROWSER_LAUNCH_ENV } from '@xopcai/browser-control-contract/embedded';
 
 import type { Context } from 'hono';
 import type { Hono } from 'hono';
 
 import type { Config } from '../../../config/schema.js';
+import { isRemoteIngress } from '../../security/tunnel-ingress.js';
 import { getGatewayAgentEffectiveConfig } from '../../agents-admin.js';
 import { isSTTAvailable, mergeSttConfigFromAppConfig } from '../../../voice/stt/index.js';
 import { resolveDictationRoute } from '../../../voice/dictation.js';
@@ -135,6 +137,33 @@ export function registerStatusRoutes(authenticated: Hono, deps: AuthenticatedRou
     const result = service.triggerGatewayProcessRestart();
     if (!result.ok) {
       return c.json({ ok: false, error: result.mode, message: result.message ?? 'Restart failed' }, 400);
+    }
+    return c.json({ ok: true, payload: { mode: result.mode } });
+  });
+
+  /**
+   * POST /api/runtime/shutdown — loopback-only graceful shutdown trigger (used by Electron on Windows & Unix
+   * so embedded Gateway flushes checkpoints and restart sentinels before process termination).
+   */
+  authenticated.post('/api/runtime/shutdown', strictRateLimitMiddleware, async (c) => {
+    if (isRemoteIngress(c)) {
+      return c.json({ ok: false, error: 'forbidden', message: 'Runtime shutdown is restricted to loopback' }, 403);
+    }
+    const expectedSecret = process.env[EMBEDDED_BROWSER_LAUNCH_ENV]?.trim();
+    if (expectedSecret) {
+      const provided = c.req.header('x-xopc-launch-secret')?.trim() ?? '';
+      const a = Buffer.from(provided);
+      const b = Buffer.from(expectedSecret);
+      if (a.length !== b.length || !timingSafeEqual(a, b)) {
+        return c.json({ ok: false, error: 'forbidden', message: 'Invalid launch secret' }, 403);
+      }
+    }
+    const body = await c.req.json().catch(() => ({})) as { mode?: unknown; reason?: unknown };
+    const mode = body.mode === 'restart' ? 'restart' : 'stop';
+    const reason = body.reason === 'update' ? 'update' : 'graceful_restart';
+    const result = service.triggerGracefulShutdown({ mode, reason });
+    if (!result.ok) {
+      return c.json({ ok: false, error: 'unavailable', message: result.message ?? 'Shutdown unavailable' }, 400);
     }
     return c.json({ ok: true, payload: { mode: result.mode } });
   });

@@ -42,7 +42,14 @@ let gatewaySupervision: GatewaySupervision | undefined;
 let gatewayRestartInProgress = false;
 let gatewayStopEpoch = 0;
 let gatewayStopPromise: Promise<void> | undefined;
+let nextQuitGatewayStopMode: 'stop' | 'restart' = 'stop';
+let nextQuitGatewayStopReason: 'graceful_restart' | 'update' = 'graceful_restart';
 const gatewayConnections = new LocalGatewayConnectionRegistry();
+
+export function markNextGatewayStopAsRestart(reason: 'graceful_restart' | 'update' = 'update'): void {
+  nextQuitGatewayStopMode = 'restart';
+  nextQuitGatewayStopReason = reason;
+}
 
 export function getEmbeddedGatewayLaunchSecret(): string | undefined {
   if (!embeddedGatewayRuntime || !gatewayChild) return undefined;
@@ -650,7 +657,7 @@ export async function restartEmbeddedGatewayFromSavedConfig(params: {
   gatewayRestartInProgress = true;
   try {
     cancelGatewaySupervision();
-    await stopOwnedGatewayProcessAndWait();
+    await stopOwnedGatewayProcessAndWait(7000, 'restart', 'graceful_restart');
     assertRestartAuthority();
     const { port, token, bind, bindHost } = await params.resolveCredentials();
     assertRestartAuthority();
@@ -700,18 +707,66 @@ function waitForChildExit(child: ChildProcess, timeoutMs: number): Promise<boole
   });
 }
 
-export async function stopGatewayProcessAndWait(timeoutMs = 7000): Promise<void> {
+export async function stopGatewayProcessAndWait(
+  timeoutMs = 7000,
+  mode?: 'stop' | 'restart',
+  reason?: 'graceful_restart' | 'update',
+): Promise<void> {
+  const effectiveMode = mode ?? nextQuitGatewayStopMode;
+  const effectiveReason = reason ?? nextQuitGatewayStopReason;
+  nextQuitGatewayStopMode = 'stop';
+  nextQuitGatewayStopReason = 'graceful_restart';
   gatewayStopEpoch += 1;
   cancelGatewaySupervision();
-  await stopOwnedGatewayProcessAndWait(timeoutMs);
+  await stopOwnedGatewayProcessAndWait(timeoutMs, effectiveMode, effectiveReason);
 }
 
-async function stopOwnedGatewayProcessAndWait(timeoutMs = 7000): Promise<void> {
+async function requestGracefulEmbeddedShutdown(
+  mode: 'stop' | 'restart',
+  reason: 'graceful_restart' | 'update',
+): Promise<boolean> {
+  const runtime = embeddedGatewayRuntime;
+  const launchSecret = embeddedGatewayLaunchSecret;
+  if (!runtime || !launchSecret || typeof fetch !== 'function') return false;
+  try {
+    const res = await fetch(`${localGatewayOrigin(runtime)}/api/runtime/shutdown`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${runtime.authToken}`,
+        'x-xopc-launch-secret': launchSecret,
+      },
+      body: JSON.stringify({ mode, reason }),
+      redirect: 'error',
+      signal: AbortSignal.timeout(1500),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function stopOwnedGatewayProcessAndWait(
+  timeoutMs = 7000,
+  mode: 'stop' | 'restart' = 'stop',
+  reason: 'graceful_restart' | 'update' = 'graceful_restart',
+): Promise<void> {
   if (gatewayStopPromise) return gatewayStopPromise;
   const child = gatewayChild;
   if (!child) return;
-  signalOwnedGatewayProcess();
-  gatewayStopPromise = confirmGatewayStopped(child, timeoutMs);
+  const run = async () => {
+    // Request in-band graceful shutdown first so Windows (which lacks SIGTERM) and Unix
+    // both flush checkpoints and write restart sentinels before process termination.
+    const gracefulRequested = await requestGracefulEmbeddedShutdown(mode, reason);
+    if (gracefulRequested && await waitForChildExit(child, Math.min(timeoutMs, 4500))) {
+      if (gatewayChild === child) gatewayChild = null;
+      embeddedGatewayLaunchSecret = undefined;
+      return;
+    }
+    signalOwnedGatewayProcess();
+    await confirmGatewayStopped(child, timeoutMs);
+  };
+  gatewayStopPromise = run();
   try {
     await gatewayStopPromise;
   } finally {

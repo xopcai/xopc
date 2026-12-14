@@ -2,6 +2,7 @@ import { readSessionInputControl } from './session-input-control-repository.js';
 import { readCurrentTranscriptId } from './session-instance-repository.js';
 import { extractFtsContent } from './row-mappers.js';
 import { getSqliteDatabase, runSqliteWriteTransaction } from './transaction.js';
+import { getGatewayBootId } from '../../infra/gateway-boot-id.js';
 import { turnOriginSchema, type TurnOrigin } from '@xopcai/endpoint-tools-protocol';
 import type { SessionPreparationView } from '@xopcai/gateway-contract';
 
@@ -19,6 +20,13 @@ export type SessionInputPayload =
   | { waitId: string; objectiveRevision: number; connectionAction: 'continue' | 'cancel'; resolution?: never; connectionBarrier?: never }
   | { waitId: string; objectiveRevision: number; connectionBarrier: true; connectionAction?: never; resolution?: never };
 
+export type SessionInputRestartContinuation = {
+  restartContinuation: true;
+  previousRunId: string;
+  reason: 'graceful_restart' | 'update' | 'crash' | 'user_recovery';
+  recoveryNote?: string;
+};
+
 export type SessionInput = {
   id: string;
   conversationId: string;
@@ -32,6 +40,7 @@ export type SessionInput = {
   taskRunId?: string;
   kind: 'message' | 'connection_resume' | 'clarification_resume' | 'secret_resume';
   payload?: SessionInputPayload;
+  restartContinuation?: SessionInputRestartContinuation;
   attachments?: unknown[];
   contextRefs?: SourceContextRefSummary[];
   contextSnapshots?: AgentSourceContext[];
@@ -69,6 +78,8 @@ type InputRow = {
 };
 
 function mapInput(row: InputRow): SessionInput {
+  const rawPayload = row.payload_json ? JSON.parse(row.payload_json) as Record<string, unknown> : undefined;
+  const isRestartContinuation = rawPayload?.restartContinuation === true;
   return {
     id: row.id, conversationId: row.conversation_id, clientMessageId: row.client_message_id,
     expectedTranscriptId: row.expected_transcript_id ?? undefined,
@@ -76,7 +87,8 @@ function mapInput(row: InputRow): SessionInput {
     requestedDelivery: row.requested_delivery, effectiveDelivery: row.effective_delivery,
     status: row.status, content: row.content, kind: row.kind,
     taskRunId: row.task_run_id ?? undefined,
-    payload: row.payload_json ? JSON.parse(row.payload_json) : undefined,
+    payload: rawPayload && !isRestartContinuation ? rawPayload as SessionInputPayload : undefined,
+    restartContinuation: isRestartContinuation ? rawPayload as SessionInputRestartContinuation : undefined,
     attachments: row.attachments_json ? JSON.parse(row.attachments_json) as unknown[] : undefined,
     contextRefs: row.context_refs_json ? JSON.parse(row.context_refs_json) as SourceContextRefSummary[] : undefined,
     contextSnapshots: row.context_snapshots_json ? JSON.parse(row.context_snapshots_json) as AgentSourceContext[] : undefined,
@@ -307,8 +319,23 @@ export function claimNextSessionInput(
       AND expected_transcript_id IS NOT NULL AND expected_transcript_id IS NOT ?`)
       .run(Date.now(), conversationId, readCurrentTranscriptId(db, conversationId)).changes;
     if (changed) bumpSessionInputRevision(db, conversationId);
+    const permittedId = control?.paused ? control.permitted_input_id : null;
     const row = db.prepare(`${SELECT_INPUTS} WHERE conversation_id = ? AND effective_delivery = 'next'
-      AND status = 'queued' AND (? IS NULL OR id = ?) AND (kind != 'connection_resume' OR NOT EXISTS (
+      AND status = 'queued' AND (? IS NULL OR id = ?)
+      AND (kind != 'message' OR ? IS NOT NULL
+        OR json_extract(payload_json, '$.connectionAction') IN ('continue', 'cancel')
+        OR NOT EXISTS (
+        SELECT 1 FROM session_inputs blocker
+        WHERE blocker.conversation_id = session_inputs.conversation_id
+          AND blocker.kind = 'message'
+          AND blocker.status = 'interrupted'
+          AND (
+            blocker.position < session_inputs.position
+            OR (blocker.position = session_inputs.position AND blocker.created_at_ms < session_inputs.created_at_ms)
+            OR (blocker.position = session_inputs.position AND blocker.created_at_ms = session_inputs.created_at_ms AND blocker.id < session_inputs.id)
+          )
+      ))
+      AND (kind != 'connection_resume' OR NOT EXISTS (
         SELECT 1 FROM session_inputs barrier WHERE barrier.conversation_id = session_inputs.conversation_id
         AND barrier.status = 'interrupted' AND barrier.kind = 'message'
         AND json_extract(barrier.payload_json, '$.connectionBarrier') = 1
@@ -316,7 +343,7 @@ export function claimNextSessionInput(
         AND json_extract(barrier.payload_json, '$.objectiveRevision') = json_extract(session_inputs.payload_json, '$.objectiveRevision')
       )) ORDER BY CASE WHEN id = ? THEN 0 WHEN kind = 'connection_resume' THEN 2 ELSE 1 END,
       interrupt_requested DESC, position, created_at_ms, id LIMIT 1`).get(conversationId,
-        control?.paused ? control.permitted_input_id : null, control?.paused ? control.permitted_input_id : null,
+        permittedId, permittedId, permittedId,
         prioritizeExpected ? expectedInputId ?? null : null) as InputRow | undefined;
     if (!row) {
       if (control?.permitted_input_id) db.prepare('UPDATE session_input_control SET permitted_input_id = NULL WHERE conversation_id = ?').run(conversationId);
@@ -336,9 +363,9 @@ export function claimNextSessionInput(
     }
     db.prepare(`UPDATE session_inputs SET status = 'running', run_id = ?, version = version + 1,
       updated_at_ms = ? WHERE id = ?`).run(runId, now, row.id);
-    db.prepare(`UPDATE session_input_runtime SET active_run_id = ?, active_input_id = ?,
+    db.prepare(`UPDATE session_input_runtime SET active_run_id = ?, active_input_id = ?, owner_boot_id = ?,
       revision = revision + 1, updated_at_ms = ? WHERE conversation_id = ?`)
-      .run(runId, row.id, now, conversationId);
+      .run(runId, row.id, getGatewayBootId(), now, conversationId);
     db.prepare('UPDATE session_input_control SET permitted_input_id = NULL WHERE conversation_id = ?').run(conversationId);
     const claimed = mapInput(db.prepare(`${SELECT_INPUTS} WHERE id = ?`).get(row.id) as InputRow);
     // Coalesce only contiguous, compatible conversational text. Original inputs remain durable.
@@ -380,7 +407,7 @@ export function finishSessionInputRun(conversationId: string, runId: string, sta
       updated_at_ms = ? WHERE conversation_id = ? AND target_run_id = ?
         AND (status = 'injecting' OR (status = 'queued' AND effective_delivery = 'steer' AND task_run_id IS NOT NULL))`)
       .run(Number(status === 'completed'), Number(status === 'completed'), now, conversationId, runId);
-    db.prepare(`UPDATE session_input_runtime SET active_run_id = NULL, active_input_id = NULL,
+    db.prepare(`UPDATE session_input_runtime SET active_run_id = NULL, active_input_id = NULL, owner_boot_id = NULL,
       revision = revision + 1, updated_at_ms = ?
       WHERE conversation_id = ?`).run(now, conversationId);
     db.prepare('UPDATE session_input_control SET stop_run_id = NULL WHERE conversation_id = ? AND stop_run_id = ?').run(conversationId, runId);
@@ -450,16 +477,23 @@ export function cancelQueuedSessionInput(conversationId: string, id: string, ver
       .run(Date.now(), id, conversationId, version);
     if (Number(result.changes) === 0) return false;
     db.prepare('UPDATE session_input_control SET permitted_input_id = NULL, version = version + 1 WHERE conversation_id = ? AND permitted_input_id = ?').run(conversationId, id);
+    const hasRemainingInterrupted = db.prepare(`SELECT 1 FROM session_inputs
+      WHERE conversation_id = ? AND kind = 'message' AND status = 'interrupted' LIMIT 1`).get(conversationId);
+    if (!hasRemainingInterrupted) {
+      db.prepare(`UPDATE session_input_control SET paused = 0, review_required = 0, version = version + 1
+        WHERE conversation_id = ? AND review_required = 1`).run(conversationId);
+    }
     bumpSessionInputRevision(db, conversationId);
     return true;
   });
 }
 
-export function recoverSessionInputState(): string[] {
+const CRASH_SENTINEL_WINDOW_MS = 2 * 60_000;
+
+export function recoverSessionInputState(now = Date.now()): string[] {
   return runSqliteWriteTransaction((db) => {
     const keys = db.prepare(`SELECT DISTINCT conversation_id FROM session_inputs WHERE status IN ('queued','running','injecting')`)
       .all() as Array<{ conversation_id: string }>;
-    const now = Date.now();
     // Rebind interrupted current inputs to their active connection barrier.
     db.prepare(`UPDATE session_inputs SET payload_json = (
       SELECT json_object('waitId', wait.id, 'objectiveRevision', json_extract(wait.data_json, '$.objectiveRevision'), 'connectionBarrier', json('true'))
@@ -472,6 +506,61 @@ export function recoverSessionInputState(): string[] {
         OR session_inputs.created_at_ms >= json_extract(wait.data_json, '$.createdAt')) LIMIT 1
     ) WHERE kind = 'message' AND status IN ('running','injecting')
       AND (payload_json IS NULL OR json_extract(payload_json, '$.connectionBarrier') = 1)`).run();
+    // Synthesize short-window crash sentinels for recently interrupted ordinary runs that did not
+    // go through graceful shutdown (e.g. OOM / SIGKILL / supervisor respawn) so restart recovery
+    // evaluates them through the exact same L1/L2/L3 safety gate.
+    const recentCrashed = db.prepare(`SELECT input.id, input.conversation_id, input.run_id,
+        session.active_transcript_id AS transcript_id, runtime.owner_boot_id
+      FROM session_inputs input
+      JOIN sessions session ON session.conversation_id = input.conversation_id
+      LEFT JOIN session_input_runtime runtime ON runtime.conversation_id = input.conversation_id
+      WHERE input.kind = 'message'
+        AND input.status = 'running'
+        AND input.task_run_id IS NULL
+        AND input.run_id IS NOT NULL
+        AND input.payload_json IS NULL
+        AND input.updated_at_ms >= ?
+        AND NOT EXISTS (
+          SELECT 1 FROM restart_sentinels sentinel
+          WHERE sentinel.conversation_id = input.conversation_id AND sentinel.status = 'pending'
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM session_connection_waits wait
+          WHERE wait.conversation_id = input.conversation_id AND wait.status IN ('open','queued')
+        )`).all(now - CRASH_SENTINEL_WINDOW_MS) as Array<{
+      id: string;
+      conversation_id: string;
+      run_id: string;
+      transcript_id: string;
+      owner_boot_id: string | null;
+    }>;
+    for (const crashed of recentCrashed) {
+      db.prepare(`INSERT INTO restart_sentinels(
+          conversation_id, run_id, input_id, transcript_id, boot_id, reason, status,
+          created_at_ms, expires_at_ms, updated_at_ms
+        ) VALUES (?, ?, ?, ?, ?, 'crash', 'pending', ?, ?, ?)
+        ON CONFLICT(conversation_id) DO UPDATE SET
+          run_id = excluded.run_id,
+          input_id = excluded.input_id,
+          transcript_id = excluded.transcript_id,
+          boot_id = excluded.boot_id,
+          reason = 'crash',
+          status = 'pending',
+          detail_json = NULL,
+          created_at_ms = excluded.created_at_ms,
+          expires_at_ms = excluded.expires_at_ms,
+          updated_at_ms = excluded.updated_at_ms`)
+        .run(
+          crashed.conversation_id,
+          crashed.run_id,
+          crashed.id,
+          crashed.transcript_id,
+          crashed.owner_boot_id ?? 'unknown',
+          now,
+          now + CRASH_SENTINEL_WINDOW_MS,
+          now,
+        );
+    }
     db.prepare(`UPDATE session_inputs SET status = 'interrupted', error = 'Gateway restarted during delivery',
       version = version + 1, updated_at_ms = ? WHERE status IN ('running','injecting')
         OR (status = 'queued' AND effective_delivery = 'steer' AND task_run_id IS NOT NULL)`).run(now);
@@ -494,9 +583,31 @@ export function recoverSessionInputState(): string[] {
         SELECT 1 FROM session_secret_requests req JOIN sessions session ON session.active_transcript_id = req.transcript_id
         WHERE req.conversation_id = session_inputs.conversation_id AND req.status IN ('saved', 'declined')
         AND req.id = json_extract(session_inputs.payload_json, '$.waitId'))`).run(now);
-    db.prepare(`UPDATE session_input_runtime SET active_run_id = NULL, active_input_id = NULL,
+    db.prepare(`UPDATE session_input_runtime SET active_run_id = NULL, active_input_id = NULL, owner_boot_id = NULL,
       revision = revision + 1, updated_at_ms = ?`).run(now);
     db.prepare('UPDATE session_input_control SET stop_run_id = NULL').run();
+    // Pause conversations where an interrupted head-of-line message blocks later queued messages
+    // so the UI surfaces explicit review state rather than skipping ahead out of order.
+    const blockedConvs = db.prepare(`SELECT DISTINCT interrupted.conversation_id
+      FROM session_inputs interrupted
+      JOIN sessions session ON session.conversation_id = interrupted.conversation_id
+      WHERE interrupted.kind = 'message' AND interrupted.status = 'interrupted'
+        AND EXISTS (
+          SELECT 1 FROM session_inputs later
+          WHERE later.conversation_id = interrupted.conversation_id
+            AND later.kind = 'message' AND later.status = 'queued'
+            AND (
+              later.position > interrupted.position
+              OR (later.position = interrupted.position AND later.created_at_ms > interrupted.created_at_ms)
+              OR (later.position = interrupted.position AND later.created_at_ms = interrupted.created_at_ms AND later.id > interrupted.id)
+            )
+        )`).all() as Array<{ conversation_id: string }>;
+    for (const { conversation_id: blockedId } of blockedConvs) {
+      db.prepare(`INSERT INTO session_input_control(conversation_id, paused, review_required, version)
+        VALUES (?, 1, 1, 1)
+        ON CONFLICT(conversation_id) DO UPDATE SET
+          paused = 1, review_required = 1, version = version + 1`).run(blockedId);
+    }
     return keys.map((row) => row.conversation_id);
   });
 }

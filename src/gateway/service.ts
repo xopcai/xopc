@@ -4,7 +4,10 @@ import { join as joinGatewayPath } from 'node:path';
 import type { ClarificationSubmission, SecretSubmissionPayload } from '@xopcai/gateway-contract';
 
 import { listAgentEntries, resolveAgentWorkspaceDir } from '../agent/agent-scope.js';
+import { abortAllEmbeddedRuns, activeEmbeddedRunCount } from '../agent/embedded/runs.js';
+import { commandRegistry } from '../agent/commands/command-registry.js';
 import { drainEmbeddedSessionRunnerShutdowns, evictAllEmbeddedSessionRunners } from '../agent/embedded/session-runner.js';
+import { getGatewayBootId, rotateGatewayBootId } from '../infra/gateway-boot-id.js';
 import {
   abortAllExternalTurns,
   cancelAllExternalRuntimeAuthFlows,
@@ -99,6 +102,8 @@ import { getActiveConnectionWait } from '../storage/sqlite/connection-wait-repos
 import { listSecretRequests } from '../storage/sqlite/secret-request-repository.js';
 import { getSessionPreparation } from '../storage/sqlite/session-creation-repository.js';
 import { findSessionInput, listActiveSessionInputExecutions } from '../storage/sqlite/session-input-repository.js';
+import { upsertRestartSentinel } from '../storage/sqlite/restart-sentinel-repository.js';
+import { readCurrentTranscriptId } from '../storage/sqlite/session-instance-repository.js';
 import { getSessionMetadata } from '../storage/sqlite/session-repository.js';
 import { getSqliteDatabase } from '../storage/sqlite/transaction.js';
 import { TaskAllocationDispatcher } from '../tasks/task-allocation-service.js';
@@ -312,7 +317,7 @@ export class GatewayService {
   });
 
   private stopGatewayUpdateCheck: (() => void) | null = null;
-  private gatewayShutdownForRestart: (() => Promise<void>) | null = null;
+  private gatewayShutdownForRestart: ((opts?: { mode?: 'stop' | 'restart'; reason?: 'graceful_restart' | 'update' }) => Promise<void>) | null = null;
 
   private lastDeferredChannelConnectIds: string[] = [];
   private lastChannelConnectDeferMode: 'auto' | 'off' | 'explicit' = 'auto';
@@ -1240,11 +1245,55 @@ export class GatewayService {
     }
   }
 
-  async stop(): Promise<void> {
+  private recordGracefulRestartSentinels(reason: 'graceful_restart' | 'update'): void {
+    if (!isXopcDatabaseOpen()) return;
+    try {
+      const bootId = getGatewayBootId();
+      const db = getSqliteDatabase();
+      const activeRuns = db.prepare(`SELECT conversation_id, active_run_id, active_input_id
+        FROM session_input_runtime WHERE active_run_id IS NOT NULL`).all() as Array<{
+        conversation_id: string;
+        active_run_id: string;
+        active_input_id: string | null;
+      }>;
+      for (const row of activeRuns) {
+        const transcriptId = readCurrentTranscriptId(db, row.conversation_id) ?? undefined;
+        upsertRestartSentinel({
+          conversationId: row.conversation_id,
+          runId: row.active_run_id,
+          inputId: row.active_input_id ?? undefined,
+          transcriptId,
+          bootId,
+          reason,
+        });
+      }
+      if (activeRuns.length > 0) {
+        log.info({ count: activeRuns.length, bootId, reason }, 'Recorded graceful restart sentinels for active sessions');
+      }
+    } catch (err) {
+      log.warn({ err }, 'Failed to record graceful restart sentinels');
+    }
+  }
+
+  private async drainEmbeddedRunsBeforeRestart(maxWaitMs = 2_500): Promise<void> {
+    const deadline = Date.now() + maxWaitMs;
+    while (activeEmbeddedRunCount() > 0 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  }
+
+  async stop(options?: { mode?: 'stop' | 'restart'; reason?: 'graceful_restart' | 'update' }): Promise<void> {
     await this.localApps.previews.close();
     await flushTracing();
     if (!this.running) return;
+    const isRestart = options?.mode === 'restart';
+    const restartReason = options?.reason ?? 'graceful_restart';
     this.stopping = true;
+    if (isRestart) {
+      this.agentRunner.inputs.beginRestartShutdown();
+      await this.drainEmbeddedRunsBeforeRestart();
+      this.recordGracefulRestartSentinels(restartReason);
+    }
     this.setupCoordinator.disposeMcpSetup();
     this.noteRecordingLiveStreams.close();
     this.managedBrowserLive.close();
@@ -1313,8 +1362,13 @@ export class GatewayService {
     this.chatSchedules.stop();
     this.secretRequests.stopSweepTimer();
     this.agentRunner.disposeClarifications();
-    evictAllEmbeddedSessionRunners('gateway_stop');
+    commandRegistry().shutdown({ preserveDetached: isRestart });
+    await abortAllEmbeddedRuns(isRestart ? 'gateway_restart' : 'parent_cancelled');
+    evictAllEmbeddedSessionRunners(isRestart ? 'gateway_restart' : 'gateway_stop');
     await drainEmbeddedSessionRunnerShutdowns();
+    if (isRestart) {
+      await this.agentRunner.inputs.waitForActiveSettlements(1_500);
+    }
     await this._agentService?.stop();
 
     this.running = false;
@@ -1332,6 +1386,7 @@ export class GatewayService {
 
     buckets.destroyAll();
     closeXopcDatabase();
+    rotateGatewayBootId();
 
     log.debug('Gateway service stopped');
   }
@@ -1401,8 +1456,32 @@ export class GatewayService {
     return this.proactiveAutomationCoordinator.setConnectorLearningPaused(connectionId, paused);
   }
 
-  registerGatewayShutdownForRestart(handler: () => Promise<void>): void {
+  registerGatewayShutdownForRestart(
+    handler: (opts?: { mode?: 'stop' | 'restart'; reason?: 'graceful_restart' | 'update' }) => Promise<void>,
+  ): void {
     this.gatewayShutdownForRestart = handler;
+  }
+
+  triggerGracefulShutdown(options?: { mode?: 'stop' | 'restart'; reason?: 'graceful_restart' | 'update' }): {
+    ok: boolean;
+    mode: 'stop' | 'restart';
+    message?: string;
+  } {
+    const mode = options?.mode === 'restart' ? 'restart' : 'stop';
+    const shutdown = this.gatewayShutdownForRestart;
+    if (!shutdown) {
+      return {
+        ok: false,
+        mode,
+        message: 'Graceful shutdown is not available in this process.',
+      };
+    }
+    setImmediate(() => {
+      void shutdown({ mode, reason: options?.reason }).finally(() => {
+        process.exit(0);
+      });
+    });
+    return { ok: true, mode };
   }
 
   triggerGatewayProcessRestart(): { ok: boolean; mode: string; message?: string } {
@@ -1427,7 +1506,7 @@ export class GatewayService {
       };
     }
     setImmediate(() => {
-      void shutdown().finally(() => {
+      void shutdown({ mode: 'restart', reason: 'update' }).finally(() => {
         process.exit(0);
       });
     });

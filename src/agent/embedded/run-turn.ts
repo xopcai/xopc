@@ -107,13 +107,18 @@ import { getActiveTranscriptUserText } from '../inbound/attachment-pipeline.js';
 import { resolveEffectiveAgentConfigForSession } from '../../config/agent-profile.js';
 import { getLocalModelThinkingValue, getModelThinking } from '../../providers/model-thinking.js';
 import { NO_REPLY } from '../messaging/no-reply.js';
-import { ACCEPTANCE_REPAIR_READ_TOOLS, canResumeAfterModelFailure, completedRecoveryToolResult, RECOVERY_READ_TOOLS as RESUMABLE_MISSING_READ_TOOLS } from '../orchestration/turn-recovery.js';
+import { ACCEPTANCE_REPAIR_READ_TOOLS, canResumeAfterModelFailure, RECOVERY_READ_TOOLS as RESUMABLE_MISSING_READ_TOOLS } from '../orchestration/turn-recovery.js';
+import { classifyToolSideEffect } from '../orchestration/tool-side-effect.js';
+import {
+  beginToolExecutionJournal,
+  findCompletedToolJournalEntry,
+  settleToolExecutionJournal,
+} from '../../storage/sqlite/tool-execution-journal-repository.js';
+import { readWorkspaceRevision } from '../coding/workspace-revision.js';
 import { withCloudCreditBudget, reportCloudCreditError, isCloudCreditBudgetExhausted, cloudCreditBudgetStopMessage } from '../../providers/xopc-cloud-credit-budget.js';
 
 const log = createLogger('EmbeddedRun');
 const LOG_PREVIEW_MAX_CHARS = 300;
-const RECOVERY_READ_TOOLS = new Set(['read_file', 'find', 'grep', 'list_dir', 'tool_manual', 'tool_search',
-  'review_workspace', 'language_diagnostics', 'session_status']);
 
 function truncateForLog(value: string, maxChars = LOG_PREVIEW_MAX_CHARS): string {
   return value.length > maxChars ? `${value.slice(0, maxChars)}…` : value;
@@ -814,7 +819,20 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
     session.agent.streamFunction = loggingStreamFn;
     const verificationStartedAt = performance.now();
     const checkpoints = runner.piSm.getBranch?.() ?? [];
-    const recoveryTurn = params.resumeLastUserMessage === true || Boolean(params.recoveryMessage);
+    const turnStartedAtMs = Date.now();
+    const activeSessionInput = isXopcDatabaseOpen() ? findSessionInputByRunId(conversationId, runId) : undefined;
+    const restartContinuation = activeSessionInput?.restartContinuation;
+    const lastPersistedUserTimestamp = (() => {
+      for (let i = session.agent.state.messages.length - 1; i >= 0; i -= 1) {
+        const msg = session.agent.state.messages[i] as { role?: unknown; timestamp?: unknown } | undefined;
+        if (msg?.role === 'user' && typeof msg.timestamp === 'number' && Number.isFinite(msg.timestamp)) {
+          return msg.timestamp;
+        }
+      }
+      return undefined;
+    })();
+    const turnJournalSinceMs = activeSessionInput?.createdAtMs ?? lastPersistedUserTimestamp ?? turnStartedAtMs;
+    const recoveryTurn = params.resumeLastUserMessage === true || Boolean(params.recoveryMessage) || Boolean(restartContinuation);
     const lastStart = checkpoints.findLastIndex(entry => entry.type === 'custom' && entry.customType === 'coding_run_started');
     const lastSummary = checkpoints.findLastIndex(entry => entry.type === 'custom' && entry.customType === 'coding_verification');
     const checkpoint = checkpoints[recoveryTurn && lastSummary >= lastStart ? lastSummary : lastStart];
@@ -839,8 +857,8 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
     preparationTimings.workspaceVerificationMs = performance.now() - verificationStartedAt;
     let policyStopped = false;
     let policyCompleted = false;
-    let recoveringModel = params.resumeLastUserMessage === true || Boolean(params.recoveryMessage);
-    let recoveryMessages = [...session.agent.state.messages];
+    let recoveringModel = params.resumeLastUserMessage === true || Boolean(params.recoveryMessage) || Boolean(restartContinuation);
+    const settledJournalToolCallIds = new Set<string>();
     let policyStopReason: string | undefined;
     let lengthRecoveryExhausted = false;
     let browserStopped = false;
@@ -972,15 +990,24 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
       }
       const tool = liveTools.get(context.toolCall.name);
       const metadata = tool && getXopcToolMetadata(tool);
-      const readOnly = RECOVERY_READ_TOOLS.has(context.toolCall.name)
-        || metadata?.external?.readOnly === true || metadata?.annotations?.readOnlyHint === true
-        || (context.toolCall.name === 'task_collaboration' && (context.args as { command?: string }).command === 'get')
-        || (context.toolCall.name === 'managed_job' && ['wait', 'status', 'list'].includes(String((context.args as { action?: string }).action)));
+      const sideEffectLevel = classifyToolSideEffect(context.toolCall.name, context.args, metadata);
+      const readOnly = sideEffectLevel === 'read_only';
       const repairPublication = ['acceptance_repair', 'model_failure'].includes(params.recoveryReason ?? '')
         && ['publish_artifacts', 'publish_task_result'].includes(context.toolCall.name);
-      if (recoveringModel && !readOnly && !repairPublication) {
-        const recorded = completedRecoveryToolResult(recoveryMessages, context.toolCall.name, context.args);
-        if (recorded) return { block: true, reason: recorded };
+      if (recoveringModel && !readOnly && !repairPublication && isXopcDatabaseOpen() && transcriptRuntime.persistent) {
+        const recorded = findCompletedToolJournalEntry({
+          conversationId,
+          transcriptId: transcriptRuntime.transcriptId,
+          toolName: context.toolCall.name,
+          args: context.args,
+          sinceMs: turnJournalSinceMs,
+        });
+        if (recorded) {
+          return {
+            block: true,
+            reason: `This operation already completed before recovery. Do not execute it again. Use its recorded result and continue the remaining work:\n${JSON.stringify(recorded.result ?? {}).slice(0, 8000)}`,
+          };
+        }
       }
       if (context.toolCall.name !== 'read_file') {
         const scoped = await instructions.forTool(context.toolCall.name, context.args);
@@ -989,6 +1016,25 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
       await verification.beforeTool(context.toolCall.id, context.toolCall.name, snapshot => {
         recordVerificationStart(snapshot, true);
       });
+      if (!decision?.block && isXopcDatabaseOpen() && transcriptRuntime.persistent) {
+        const preWorkspaceRev = sideEffectLevel === 'reconcilable' || sideEffectLevel === 'irreversible'
+          ? await readWorkspaceRevision(workspaceDir).catch(() => undefined)
+          : undefined;
+        try {
+          beginToolExecutionJournal({
+            conversationId,
+            transcriptId: transcriptRuntime.transcriptId,
+            runId,
+            toolCallId: context.toolCall.id,
+            toolName: context.toolCall.name,
+            args: context.args,
+            sideEffectLevel,
+            preWorkspaceRev,
+          });
+        } catch (err) {
+          log.warn({ err, conversationId, runId, toolCallId: context.toolCall.id }, 'Failed to write tool execution journal start entry');
+        }
+      }
       if (context.toolCall.name === 'computer_use' && !(context as unknown as Record<symbol, unknown>)[computerProgramOperation]) {
         let operationNumber = 0;
         const nestedContext = (operation: string, args: unknown) => ({ ...context,
@@ -1038,6 +1084,21 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
         checked.result = { content: [{ type: 'text', text: `${scoped}\n\nNew directory instructions were discovered. Apply them before retrying the affected data queries; this result is not evidence of a complete search.` }], details: { status: 'retry_required' } };
       } else if (scoped) checked.result.content.unshift({ type: 'text', text: scoped });
       await params.turnPolicy?.afterToolCall({ ...externalPolicyContext(context, liveTools), result: checked.result, isError: checked.isError });
+      if (isXopcDatabaseOpen() && transcriptRuntime.persistent) {
+        settledJournalToolCallIds.add(context.toolCall.id);
+        try {
+          settleToolExecutionJournal({
+            conversationId,
+            transcriptId: transcriptRuntime.transcriptId,
+            toolCallId: context.toolCall.id,
+            status: checked.isError ? 'failed' : 'completed',
+            result: checked.isError ? undefined : checked.result.content,
+            error: checked.isError ? JSON.stringify(checked.result.content).slice(0, 2000) : undefined,
+          });
+        } catch (err) {
+          log.warn({ err, conversationId, runId, toolCallId: context.toolCall.id }, 'Failed to settle tool execution journal entry');
+        }
+      }
       return { ...checked.result, isError: checked.isError };
     };
     // Keep pi's MCP readiness and result hooks alongside the per-turn host policy.
@@ -1138,6 +1199,26 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
       }
       if (event.type === 'tool_execution_end') {
         if (event.toolName === 'send_message' && !event.isError) sentVisibleMessage = true;
+        if (
+          event.toolCallId
+          && !settledJournalToolCallIds.has(event.toolCallId)
+          && isXopcDatabaseOpen()
+          && transcriptRuntime.persistent
+        ) {
+          settledJournalToolCallIds.add(event.toolCallId);
+          try {
+            settleToolExecutionJournal({
+              conversationId,
+              transcriptId: transcriptRuntime.transcriptId,
+              toolCallId: event.toolCallId,
+              status: event.isError ? 'failed' : 'completed',
+              result: event.isError ? undefined : event.result?.content,
+              error: event.isError ? JSON.stringify(event.result?.content ?? event.result ?? 'Tool error').slice(0, 2000) : undefined,
+            });
+          } catch {
+            /* ignore settlement failure during shutdown */
+          }
+        }
       }
       onEvent?.({ ...event, runId });
     }, (event) => {
@@ -1176,6 +1257,9 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
     });
 
     const abortListener = () => {
+      if (resolveAgentAbortReason(runAbortSignal.reason) === 'gateway_restart') {
+        runner?.piSm.setInterruptedByRestart?.(true);
+      }
       void session.abort();
     };
     runAbortSignal.addEventListener('abort', abortListener, { once: true });
@@ -1220,6 +1304,21 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
                 ...(repair || params.recoveryReason === 'process_restart' ? { allowMissingReadTools: RESUMABLE_MISSING_READ_TOOLS } : {}),
               })) throw new Error('Cannot resume because a tool outcome is unconfirmed');
               await session.sendCustomMessage({ customType: 'task_continuation', content: params.recoveryMessage, display: false }, { triggerTurn: true });
+            } else if (restartContinuation) {
+              const promptText = userMessageToPromptText(userMessage).trim();
+              const lastUser = session.agent.state.messages.findLast((item) => item.role === 'user');
+              const alreadyPersisted = Boolean(lastUser && userMessageToPromptText(lastUser).trim() === promptText);
+              if (alreadyPersisted) {
+                const continuationText = restartContinuation.recoveryNote
+                  ?? 'The Gateway restarted cleanly while this turn was in progress. Continue from confirmed tool results without repeating completed operations.';
+                await session.sendCustomMessage(
+                  { customType: 'restart_continuation', content: continuationText, display: false },
+                  { triggerTurn: true },
+                );
+              } else {
+                const images = params.images ?? [];
+                await session.prompt(userMessageToPromptText(userMessage), images.length > 0 ? { images } : undefined);
+              }
             } else if (params.resumeLastUserMessage) {
               await session.agent.continue();
             } else {
@@ -1244,14 +1343,14 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
               conversationId, log, signal: runAbortSignal, budget: requestRetryBudget,
               initialError: error, onRetryScheduled,
               retryRequest: async () => {
-                const submitted = params.resumeLastUserMessage || params.recoveryMessage || connectionResume || clarificationResume || secretResume
+                const submitted = params.resumeLastUserMessage || params.recoveryMessage || restartContinuation || connectionResume || clarificationResume || secretResume
                   || session.agent.state.messages.some(message => message.role === 'user' && !messagesBeforeRequest.has(message));
                 // An OAuth preflight may fail before prompt() appends the input.
                 if (submitted) await session.agent.continue();
                 else await initialRequest();
               },
               shouldRetry: () => !policyStopped && !connectionStopped && !clarificationStopped && !secretStopped && !browserStopped && !computerStopped && !taskWaitStopped,
-              onRetry: () => { recoveringModel = true; recoveryMessages = [...session.agent.state.messages]; },
+              onRetry: () => { recoveringModel = true; },
             });
           }
           clarificationStopped ||= isClarificationSuspended(conversationId, runId);
@@ -1269,7 +1368,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
               budget: requestRetryBudget,
               onRetryScheduled,
               shouldRetry: () => !policyStopped && !connectionStopped && !clarificationStopped && !secretStopped && !browserStopped && !computerStopped && !taskWaitStopped,
-              onRetry: () => { recoveringModel = true; recoveryMessages = [...session.agent.state.messages]; },
+              onRetry: () => { recoveringModel = true; },
             });
             if (policyStopped || connectionStopped || clarificationStopped || secretStopped || browserStopped || computerStopped || taskWaitStopped) return;
             const recovered = await maybeRecoverInterruptedContext({
@@ -1290,7 +1389,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
               budget: requestRetryBudget,
               onRetryScheduled,
               shouldRetry: () => !policyStopped && !connectionStopped && !clarificationStopped && !secretStopped && !browserStopped && !computerStopped && !taskWaitStopped,
-              onRetry: () => { recoveringModel = true; recoveryMessages = [...session.agent.state.messages]; },
+              onRetry: () => { recoveringModel = true; },
             });
           };
           await recoverSettledTurn();
@@ -1497,6 +1596,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
       /* ignore */
     }
     runner?.piSm.setActiveTurnId?.(null);
+    runner?.piSm.setInterruptedByRestart?.(false);
     if (quarantineReason) {
       evictEmbeddedSessionRunner(transcriptRuntime.runtimeId, quarantineReason);
     }

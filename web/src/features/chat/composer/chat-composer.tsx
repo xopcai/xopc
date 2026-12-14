@@ -17,6 +17,7 @@ import { ComposerFrame } from '@/features/chat/composer/composer-frame';
 import { shouldRouteGlobalComposerPaste } from '@/features/chat/composer/composer-global-paste';
 import { applyComposerPaste, resolveComposerPaste } from '@/features/chat/composer/composer-paste';
 import { ChatPendingFollowUpStack } from '@/features/chat/follow-up/chat-pending-follow-up-stack';
+import { SessionRecoveryBanner } from '@/features/chat/follow-up/session-recovery-banner';
 import { useSidebarSessionAgentRun } from '@/features/chat/session/use-sidebar-session-agent-run';
 import { SessionPreparationStatus } from '@/features/chat/session/session-preparation-status';
 import { ComposerAttachmentChips } from '@/features/chat/composer/composer-attachment-chips';
@@ -877,6 +878,10 @@ export const ChatComposer = memo(function ChatComposer({
         )}
       </div>}
       <SessionPreparationStatus conversationId={conversationId} />
+      <SessionRecoveryBanner
+        conversationId={conversationId}
+        active={Boolean(inputControl?.reviewRequired || pendingFollowUps.some((item) => item.status === 'interrupted'))}
+      />
       {pendingFollowUps.length > 0 ? (
         <div className="max-h-[min(30vh,11rem)] shrink-0 overflow-y-auto overflow-x-hidden border-b border-edge-subtle/80 [scrollbar-gutter:stable] dark:border-edge-subtle/70">
           <ChatPendingFollowUpStack

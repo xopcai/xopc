@@ -67,6 +67,7 @@ import {
 } from '../../agent/external/index.js';
 import { TaskApplicationService } from '../../tasks/task-application-service.js';
 import { TaskRunRepository } from '../../tasks/task-run-repository.js';
+import { reconcileRestartSentinels } from './restart-recovery.js';
 
 const log = createLogger('SessionInputCoordinator');
 const MAX_PENDING_INPUTS = 10;
@@ -167,6 +168,28 @@ export class SessionInputCoordinator {
   private readonly submissionTails = new Map<string, Promise<void>>();
   private readonly pendingConnectionStops = new Set<string>();
   private readonly activeRunSettlements = new Map<string, Promise<void>>();
+  private restarting = false;
+
+  beginRestartShutdown(): void {
+    this.restarting = true;
+  }
+
+  async waitForActiveSettlements(timeoutMs = 1_500): Promise<void> {
+    const pending = [...this.activeRunSettlements.values()];
+    if (pending.length === 0) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        Promise.allSettled(pending),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, timeoutMs);
+          timer.unref?.();
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
 
   constructor(private readonly deps: {
     prioritizeInput?: (input: SubmitSessionInput) => boolean;
@@ -787,6 +810,7 @@ export class SessionInputCoordinator {
     this.draining.add(conversationId);
     try {
       while (true) {
+        if (this.restarting) return;
         // Attachment/context validation is asynchronous; do not consume a recovery ahead of it.
         if (this.isAcceptingInput(conversationId)) return;
         const replacement = getExternalTurnReplacement(conversationId);
@@ -876,12 +900,28 @@ export class SessionInputCoordinator {
                   verification: { status: 'unverified', checks: [] }, remainingWork: [], needsUser: false, completionVerdict: 'not_achieved' } });
             }
           }
-          const terminal = cancelled ? 'cancelled' : result.status === 'suspended' ? 'suspended' : result.status === 'ok'
-            ? 'completed'
-            : result.status === 'aborted'
-              ? 'cancelled'
-              : 'failed';
-          finishSessionInputRun(conversationId, runId, terminal, terminal === 'failed' ? result.summary : undefined);
+          const restartInterrupted = this.restarting && !cancelled && (result.status === 'aborted' || result.status === 'error');
+          const terminal = cancelled
+            ? 'cancelled'
+            : restartInterrupted
+              ? 'interrupted'
+              : result.status === 'suspended'
+                ? 'suspended'
+                : result.status === 'ok'
+                  ? 'completed'
+                  : result.status === 'aborted'
+                    ? 'cancelled'
+                    : 'failed';
+          finishSessionInputRun(
+            conversationId,
+            runId,
+            terminal,
+            terminal === 'interrupted'
+              ? 'Gateway restarted during delivery'
+              : terminal === 'failed'
+                ? result.summary
+                : undefined,
+          );
           finishBrowserAssistance(input, terminal === 'completed');
           finishComputerAssistanceResume(input, terminal === 'completed');
           if (terminal === 'suspended') {
@@ -1024,9 +1064,17 @@ export class SessionInputCoordinator {
 
   recover(): void {
     const interrupted = recoverSessionInputState();
+    const sentinelRecovery = reconcileRestartSentinels();
     new TaskRunRepository().reconcileCancelledRuns();
-    for (const conversationId of new Set([...interrupted, ...listActiveExternalTurnReplacementConversations(),
-      ...reconcileConnectionWaits(true), ...reconcileBrowserAssistance(), ...reconcileComputerAssistance()])) {
+    for (const conversationId of new Set([
+      ...interrupted,
+      ...sentinelRecovery.resumedConversations,
+      ...sentinelRecovery.pausedConversations,
+      ...listActiveExternalTurnReplacementConversations(),
+      ...reconcileConnectionWaits(true),
+      ...reconcileBrowserAssistance(),
+      ...reconcileComputerAssistance(),
+    ])) {
       this.publish(conversationId);
       void this.drain(conversationId);
     }

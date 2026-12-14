@@ -125,7 +125,11 @@ export class EmbeddedRunRegistry {
     return this.byConversationId.has(conversationId) || [...this.prepared.keys()].some(key => key.startsWith(prefix));
   }
 
-  async abortByConversationId(conversationId: string, reason: 'user_cancelled' | 'parent_cancelled' = 'parent_cancelled', expectedRunId?: string): Promise<boolean> {
+  async abortByConversationId(
+    conversationId: string,
+    reason: 'user_cancelled' | 'parent_cancelled' | 'gateway_restart' = 'parent_cancelled',
+    expectedRunId?: string,
+  ): Promise<boolean> {
     const entry = this.byConversationId.get(conversationId);
     if (!entry || (expectedRunId !== undefined && entry.runId !== expectedRunId)) {
       const prepared = expectedRunId === undefined ? undefined : this.prepared.get(JSON.stringify([conversationId, expectedRunId]));
@@ -244,6 +248,18 @@ export class EmbeddedRunRegistry {
     return true;
   }
 
+  async abortAll(reason: 'user_cancelled' | 'parent_cancelled' | 'gateway_restart' = 'parent_cancelled'): Promise<void> {
+    const ids = [...this.byConversationId.keys()];
+    await Promise.allSettled(ids.map((conversationId) => this.abortByConversationId(conversationId, reason)));
+    for (const controller of this.prepared.values()) {
+      controller.abort(new AgentRunCancelledError('Embedded run aborted', reason));
+    }
+  }
+
+  listActiveConversationIds(): string[] {
+    return [...this.byConversationId.keys()];
+  }
+
   size(): number {
     return this.byConversationId.size;
   }
@@ -283,8 +299,22 @@ export function isEmbeddedRunActive(conversationId: string): boolean {
   return embeddedRunRegistry.isActive(conversationId);
 }
 
-export function abortEmbeddedRun(conversationId: string, reason: 'user_cancelled' | 'parent_cancelled' = 'parent_cancelled', expectedRunId?: string): Promise<boolean> {
+export function abortEmbeddedRun(
+  conversationId: string,
+  reason: 'user_cancelled' | 'parent_cancelled' | 'gateway_restart' = 'parent_cancelled',
+  expectedRunId?: string,
+): Promise<boolean> {
   return embeddedRunRegistry.abortByConversationId(conversationId, reason, expectedRunId);
+}
+
+export function abortAllEmbeddedRuns(
+  reason: 'user_cancelled' | 'parent_cancelled' | 'gateway_restart' = 'parent_cancelled',
+): Promise<void> {
+  return embeddedRunRegistry.abortAll(reason);
+}
+
+export function activeEmbeddedRunCount(): number {
+  return embeddedRunRegistry.size();
 }
 
 export function queueEmbeddedSteer(conversationId: string, text: string, expectedRunId?: string, options?: EmbeddedSteerOptions): Promise<boolean> {

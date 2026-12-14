@@ -30,8 +30,11 @@ import { resolveExecutionContext } from '../../tasks/execution-context.js';
 import { TaskRunCoordinator } from '../../tasks/task-run-coordinator.js';
 import { TaskRunRepository } from '../../tasks/task-run-repository.js';
 import {
+  deleteRunStreamCheckpoint,
   getUiSurface,
+  isXopcDatabaseOpen,
   updateInteractionStateFromMessage,
+  upsertRunStreamCheckpoint,
 } from '../../storage/sqlite/index.js';
 import { buildUiSurfaceStateSnapshot } from '../../ui-surface/surface-service.js';
 import type {
@@ -113,6 +116,10 @@ export async function *runGatewayAgent(
   let reactionWindow: AbortController | undefined;
   let narrationWindow: AbortController | undefined;
   let activeToolCount = 0;
+  let streamCheckpointSeq = 0;
+  let lastStreamCheckpointAtMs = 0;
+  let streamTextPreview = '';
+  let streamActiveToolName: string | undefined;
   const cappedAttachments =
     attachments && attachments.length > MAX_CHAT_ATTACHMENTS
       ? attachments.slice(0, MAX_CHAT_ATTACHMENTS)
@@ -275,6 +282,43 @@ export async function *runGatewayAgent(
           ? { principalId: interactionActor.principalId, scope: 'workspace.write' as const }
           : undefined;
         publishRealtime(runTopic, event.type, event, audience);
+        streamCheckpointSeq += 1;
+        if (event.type === 'assistant_delta' && typeof event.payload.delta === 'string') {
+          streamTextPreview = `${streamTextPreview}${event.payload.delta}`.slice(-4_000);
+        } else if (event.type === 'tool_start') {
+          streamActiveToolName = event.payload.toolName;
+        } else if (event.type === 'tool_end') {
+          streamActiveToolName = undefined;
+        }
+        const nowMs = Date.now();
+        if (isXopcDatabaseOpen()) {
+          if (event.type === 'run_end') {
+            try { deleteRunStreamCheckpoint(runId); } catch { /* ignore */ }
+          } else if (
+            event.type === 'tool_start'
+            || event.type === 'tool_end'
+            || nowMs - lastStreamCheckpointAtMs >= 2_000
+          ) {
+            lastStreamCheckpointAtMs = nowMs;
+            try {
+              upsertRunStreamCheckpoint({
+                runId,
+                conversationId: streamConversationId,
+                transcriptId: webchatTranscriptId,
+                lastSeq: streamCheckpointSeq,
+                snapshot: {
+                  phase: streamActiveToolName ? 'tool' : firstTextSeen ? 'responding' : 'thinking',
+                  activeToolName: streamActiveToolName ?? null,
+                  activeToolCount,
+                  textPreview: streamTextPreview,
+                },
+                now: nowMs,
+              });
+            } catch {
+              /* non-fatal checkpoint failure */
+            }
+          }
+        }
         if (event.type === 'ui_surface') {
           const latestSurface = getUiSurface(event.payload.surfaceId);
           if (latestSurface) {

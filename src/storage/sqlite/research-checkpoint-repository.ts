@@ -84,3 +84,21 @@ export function recordResearchSearch(record: StoredResearchCheckpoint, entry: Se
     return { ...current, searches };
   });
 }
+
+/** List research checkpoints left in `running` state when the previous Gateway process terminated. */
+export function listInterruptedResearchCheckpoints(): StoredResearchCheckpoint[] {
+  const rows = getSqliteDatabase()
+    .prepare(`SELECT * FROM research_checkpoints WHERE status = 'running' ORDER BY updated_at ASC`)
+    .all() as Row[];
+  return rows.map(decode);
+}
+
+/** Release the dead lease on an interrupted research checkpoint so a continuation can re-claim it immediately. */
+export function releaseInterruptedResearchCheckpointLease(id: string, now = Date.now()): boolean {
+  return runSqliteWriteTransaction(db => {
+    const res = db.prepare(`UPDATE research_checkpoints
+      SET status = 'partial', lease_token = NULL, lease_expires_at = NULL, updated_at = ?
+      WHERE id = ? AND status = 'running'`).run(now, id);
+    return Number(res.changes) > 0;
+  });
+}
