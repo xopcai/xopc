@@ -16,11 +16,11 @@ xopc --version
 
 | 命令 | 用途 |
 | --- | --- |
-| `init` | 初始化状态、配置和 Agent 工作区 |
-| `setup` | 创建基础配置和工作区 |
+| `init` | 高级 / 脚本。初始化状态、配置和 Agent 工作区 |
+| `setup` | 高级 / 脚本。只创建基础配置和工作区，不进入模型向导 |
 | `profile` | 管理独立 xopc 状态 Profile |
 | `backup` | 创建、校验和恢复离线加密状态备份 |
-| `onboard` | 运行首次设置向导 |
+| `onboard` | 主要首次路径（`xopc onboard --quick`） |
 | `channels` | 配置消息通道和配对 |
 | `auth` | 管理认证凭据 |
 | `agent` | 发送单条消息或开始交互聊天 |
@@ -57,6 +57,8 @@ xopc --version
 
 具体参数和示例以当前安装版本的 `xopc <command> --help` 为准。
 
+`onboard` 是主要路径。配置文件或状态目录缺失时，用 `xopc doctor --fix` 修复。`init` 和 `setup` 供脚本和其他高级用途使用。
+
 ## 常用任务
 
 ```bash
@@ -82,6 +84,7 @@ xopc platform connect https://xopc.example.com
 # 配置与诊断
 xopc config validate
 xopc doctor
+xopc doctor --fix
 xopc logs tail
 
 # 停止 Gateway 后创建离线备份

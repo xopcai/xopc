@@ -8,7 +8,7 @@ Start with the failing surface, run the matching checks, and share only a redact
 xopc doctor
 ```
 
-Use `xopc doctor --deep` only when Session or database state may be involved. Use `xopc doctor --security` when diagnosing remote access or exposure settings.
+Use `xopc doctor --deep` only when Session or database state may be involved. Use `xopc doctor --security` when diagnosing remote access or exposure settings. Repair a missing config file or state directory with `xopc doctor --fix`.
 
 ## The model does not reply
 

@@ -110,6 +110,7 @@ describe('ConfigError', () => {
     expect(error.message).toContain('openai');
     expect(error.message).toContain('API key');
     expect(error.suggestion).toContain('OPENAI_API_KEY');
+    expect(error.suggestion).toContain('xopc onboard --quick');
   });
 
   it('should create invalidConfig error', () => {
@@ -117,6 +118,7 @@ describe('ConfigError', () => {
     
     expect(error.code).toBe('CONFIG_INVALID_CONFIG');
     expect(error.message).toContain('providers.openai');
+    expect(error.suggestion).toContain('xopc doctor');
   });
 
   it('should create missingConfig error', () => {
@@ -124,6 +126,7 @@ describe('ConfigError', () => {
     
     expect(error.code).toBe('CONFIG_MISSING_CONFIG');
     expect(error.message).toContain('model');
+    expect(error.suggestion).toContain('xopc onboard --quick');
   });
 });
 

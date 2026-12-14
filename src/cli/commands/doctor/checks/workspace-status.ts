@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { resolveDefaultAgentId, resolveAgentProfileDir, resolveAgentWorkspaceDir } from '../../../../agent/agent-scope.js';
 import { loadConfig } from '../../../../config/loader.js';
 import { WORKSPACE_FILES } from '../../../../config/paths.js';
+import { FIRST_RUN_HINT } from '../../../setup-guidance.js';
 import type { CheckResult, DoctorContext } from '../types.js';
 
 export async function checkWorkspaceStatus(ctx: DoctorContext): Promise<CheckResult> {
@@ -42,7 +43,7 @@ export async function checkWorkspaceStatus(ctx: DoctorContext): Promise<CheckRes
       label: 'Workspace',
       status: 'warn',
       message: 'Agent workspace directory is missing.',
-      hints: [root, 'Run: xopc init or xopc onboard'],
+      hints: [root, FIRST_RUN_HINT],
     };
   }
 
@@ -52,7 +53,7 @@ export async function checkWorkspaceStatus(ctx: DoctorContext): Promise<CheckRes
       label: 'Workspace',
       status: 'warn',
       message: 'Agent profile directory is missing.',
-      hints: [profileRoot, 'Run: xopc init or xopc onboard'],
+      hints: [profileRoot, FIRST_RUN_HINT],
     };
   }
 
@@ -65,7 +66,7 @@ export async function checkWorkspaceStatus(ctx: DoctorContext): Promise<CheckRes
       label: 'Workspace',
       status: 'warn',
       message: `Essential profile files missing: ${missing.join(', ')}.`,
-      hints: [profileRoot, root, 'Run: xopc init or xopc onboard'],
+      hints: [profileRoot, root, FIRST_RUN_HINT],
     };
   }
 

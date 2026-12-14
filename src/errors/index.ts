@@ -127,7 +127,7 @@ export class ConfigError extends XopcError {
     return new ConfigError(
       'MISSING_API_KEY',
       `API key not configured for provider: ${provider}`,
-      `Set ${provider.toUpperCase().replace(/-/g, '_')}_API_KEY environment variable or run 'xopc configure'`
+      `Set ${provider.toUpperCase().replace(/-/g, '_')}_API_KEY environment variable or run 'xopc onboard --quick'`
     );
   }
 
@@ -135,7 +135,7 @@ export class ConfigError extends XopcError {
     return new ConfigError(
       'INVALID_CONFIG',
       `Invalid configuration at ${path}: ${reason}`,
-      'Check your config.json or run xopc configure'
+      'Check your config file or run xopc doctor'
     );
   }
 
@@ -143,7 +143,7 @@ export class ConfigError extends XopcError {
     return new ConfigError(
       'MISSING_CONFIG',
       `Missing required configuration: ${key}`,
-      'Run xopc configure to set up your configuration'
+      'Run xopc onboard --quick to set up your configuration'
     );
   }
 }
