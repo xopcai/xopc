@@ -1,6 +1,7 @@
 import type { BrowserActionInput } from '@xopcai/browser-control-contract';
-import { Type, type Static, type TSchema } from '@sinclair/typebox';
+import { Type, type Static, type TObject, type TSchema } from '@sinclair/typebox';
 import { Value } from '@sinclair/typebox/value';
+import type { BrowserRuntimeProfile } from '../../../../browser/runtime/browser-profile.js';
 
 export type BrowserPreferredTarget = 'auto' | 'builtin' | 'chrome';
 
@@ -201,39 +202,42 @@ const ProviderSequenceStep = Type.Object({
 // Function-calling providers require a top-level object schema. Keep the
 // discriminated union above for exact runtime validation and expose this
 // bounded object shape to the model.
-export const BrowserUseSchema = Type.Object({
-  action: Type.Union([
-    Type.Literal('observe'),
-    Type.Literal('navigate'),
-    Type.Literal('click'),
-    Type.Literal('click_at'),
-    Type.Literal('click_visual'),
-    Type.Literal('hover_at'),
-    Type.Literal('hover_visual'),
-    Type.Literal('drag'),
-    Type.Literal('drag_visual'),
-    Type.Literal('visual_read'),
-    Type.Literal('history'),
-    Type.Literal('hover'),
-    Type.Literal('fill'),
-    Type.Literal('select'),
-    Type.Literal('press'),
-    Type.Literal('scroll'),
-    Type.Literal('wait'),
-    Type.Literal('upload'),
-    Type.Literal('tabs'),
-    Type.Literal('sequence'),
-    Type.Literal('extract'),
-    Type.Literal('query_dom'),
-    Type.Literal('run_script'),
-    Type.Literal('network'),
-    Type.Literal('webmcp_call'),
-    Type.Literal('workflow'),
-    Type.Literal('playbook'),
-    Type.Literal('read_pages'),
-    Type.Literal('request_user'),
-    Type.Literal('close'),
-  ]),
+const ALL_BROWSER_USE_ACTIONS = [
+  'observe',
+  'navigate',
+  'click',
+  'click_at',
+  'click_visual',
+  'hover_at',
+  'hover_visual',
+  'drag',
+  'drag_visual',
+  'visual_read',
+  'history',
+  'hover',
+  'fill',
+  'select',
+  'press',
+  'scroll',
+  'wait',
+  'upload',
+  'tabs',
+  'sequence',
+  'extract',
+  'query_dom',
+  'run_script',
+  'network',
+  'webmcp_call',
+  'workflow',
+  'playbook',
+  'read_pages',
+  'request_user',
+  'close',
+] as const;
+
+export type BrowserUseToolActionName = (typeof ALL_BROWSER_USE_ACTIONS)[number];
+
+const BROWSER_USE_BASE_PROPERTIES = {
   sessionId: SessionId,
   browserTarget: BrowserPreferredTargetSchema,
   revision: Type.Optional(Revision),
@@ -257,9 +261,9 @@ export const BrowserUseSchema = Type.Object({
   toX: Type.Optional(Type.Number({ minimum: 0, maximum: 4096 })),
   toY: Type.Optional(Type.Number({ minimum: 0, maximum: 4096 })),
   dragSteps: Type.Optional(Type.Integer({ minimum: 4, maximum: 30, description: 'Pointer interpolation steps for drag / drag_visual (default 12).' })),
-  target: Type.Optional(Type.String({ minLength: 1, maxLength: 240, description: 'Visual target description for click_visual or hover_visual.' })),
-  fromTarget: Type.Optional(Type.String({ minLength: 1, maxLength: 240, description: 'Visual source description for action="drag_visual".' })),
-  toTarget: Type.Optional(Type.String({ minLength: 1, maxLength: 240, description: 'Visual destination description for action="drag_visual" (optional if deltaX/deltaY is set).' })),
+  target: Type.Optional(Type.String({ minLength: 1, maxLength: 240, description: 'Visual target description for click/hover (or click_visual/hover_visual) when no DOM ref exists.' })),
+  fromTarget: Type.Optional(Type.String({ minLength: 1, maxLength: 240, description: 'Visual source description for drag/drag_visual.' })),
+  toTarget: Type.Optional(Type.String({ minLength: 1, maxLength: 240, description: 'Visual destination description for drag/drag_visual (optional if deltaX/deltaY is set).' })),
   zoom: Type.Optional(Type.Boolean({ description: 'Enable 2-stage coarse-to-fine cropped zoom grounding for dense UIs (calendars, tables, toolbars).' })),
   question: Type.Optional(Type.String({ minLength: 1, maxLength: 600, description: 'Focused visual extraction question for action="visual_read" (math formulas, SVG/image pods, charts, calendars, PDFs).' })),
   region: Type.Optional(Type.Object({
@@ -317,9 +321,173 @@ export const BrowserUseSchema = Type.Object({
   apiHints: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 160 }), { maxItems: 6, description: 'Useful XHR/API URL hints for action="playbook", operation="save".' })),
   quirks: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 160 }), { maxItems: 6, description: 'Site UI quirks/tips for action="playbook", operation="save".' })),
   reason: Type.Optional(Type.String({ minLength: 1, maxLength: 400, description: 'Reason for request_user takeover (login, CAPTCHA, MFA, payment).' })),
+} as const;
+
+type BrowserUsePropertyKey = keyof typeof BROWSER_USE_BASE_PROPERTIES;
+
+export const BrowserUseSchema = Type.Object({
+  action: Type.Union(ALL_BROWSER_USE_ACTIONS.map((name) => Type.Literal(name))),
+  ...BROWSER_USE_BASE_PROPERTIES,
 }, { additionalProperties: false });
 
 export type BrowserUseInput = Static<typeof BrowserUseSchema>;
+
+export interface BuildBrowserUseSchemaOptions {
+  /** Active runtime capability profile used to prune unsupported actions and fields. */
+  profile?: BrowserRuntimeProfile;
+  /**
+   * Compact mode for fast/subagent models: collapses redundant coordinate/visual alias actions
+   * (`click_at`/`click_visual` -> `click`, `hover_at`/`hover_visual` -> `hover`, `drag_visual` -> `drag`)
+   * and omits low-frequency management actions (`playbook`, `workflow`) unless explicitly requested.
+   */
+  compact?: boolean;
+  /** Keep `workflow` and `playbook` actions even in compact mode. */
+  includeManagementActions?: boolean;
+  /** Omit `browserTarget` selector (e.g. when the delegate already pinned the browser target). */
+  omitBrowserTarget?: boolean;
+}
+
+const ACTION_SCHEMA_PROPERTIES: Record<BrowserUseToolActionName, readonly BrowserUsePropertyKey[]> = {
+  observe: ['visual'],
+  navigate: ['url', 'maxChars', 'beforeHeading', 'expect'],
+  click: ['revision', 'ref', 'x', 'y', 'target', 'zoom', 'expect'],
+  click_at: ['x', 'y', 'expect'],
+  click_visual: ['target', 'zoom', 'expect'],
+  hover: ['revision', 'ref', 'x', 'y', 'target', 'zoom', 'expect'],
+  hover_at: ['x', 'y', 'expect'],
+  hover_visual: ['target', 'zoom', 'expect'],
+  drag: ['revision', 'fromRef', 'toRef', 'fromX', 'fromY', 'toX', 'toY', 'fromTarget', 'toTarget', 'deltaX', 'deltaY', 'dragSteps', 'zoom', 'expect'],
+  drag_visual: ['fromTarget', 'toTarget', 'deltaX', 'deltaY', 'dragSteps', 'zoom', 'expect'],
+  visual_read: ['question', 'region'],
+  history: ['direction', 'expect'],
+  fill: ['revision', 'ref', 'value', 'submit', 'expect'],
+  select: ['revision', 'ref', 'value', 'expect'],
+  press: ['revision', 'ref', 'key', 'expect'],
+  scroll: ['revision', 'ref', 'deltaY', 'expect'],
+  wait: ['revision', 'condition', 'value', 'ref', 'timeoutMs'],
+  upload: ['revision', 'ref', 'paths', 'expect'],
+  tabs: ['operation', 'tabId', 'url'],
+  sequence: ['revision', 'steps', 'expect'],
+  extract: ['ref', 'query', 'offset', 'maxChars', 'beforeHeading'],
+  query_dom: ['selector', 'fields', 'limit'],
+  run_script: ['code', 'timeoutMs'],
+  network: ['urlIncludes', 'method', 'statusMin', 'statusMax', 'limit', 'includeBody', 'maxBodyChars'],
+  webmcp_call: ['toolName', 'args'],
+  workflow: ['operation', 'workflowId', 'name', 'goal', 'startUrl', 'url', 'code', 'timeoutMs', 'expectKeys', 'expectNonEmpty', 'params'],
+  playbook: ['operation', 'url', 'searchUrlTemplate', 'usefulSelectors', 'apiHints', 'quirks'],
+  read_pages: ['urls', 'maxChars', 'beforeHeading'],
+  request_user: ['reason'],
+  close: [],
+};
+
+/** Resolve the exact subset of `browser_use` actions supported by the active driver profile. */
+export function getAllowedBrowserActions(options?: BuildBrowserUseSchemaOptions): BrowserUseToolActionName[] {
+  const profile = options?.profile;
+  const compact = options?.compact === true;
+  const includeMgmt = options?.includeManagementActions === true;
+  const hasCap = (cap: BrowserRuntimeProfile['capabilities'][number]) => !profile || profile.capabilities.includes(cap);
+  const hasConstraint = (flag: BrowserRuntimeProfile['constraints'][number]) => Boolean(profile?.constraints.includes(flag));
+
+  const readOnly = hasConstraint('read_only');
+  const noUploads = hasConstraint('no_uploads');
+  const noTabs = hasConstraint('no_tabs');
+  const noTakeover = hasConstraint('no_takeover');
+  const noScreenshots = hasConstraint('no_screenshots');
+  const sameOriginOnly = hasConstraint('same_origin_only');
+  const attachedTab = profile?.driver === 'chrome_attached_tab' || profile?.driver === 'electron_embedded_tab';
+
+  const actions: BrowserUseToolActionName[] = ['observe'];
+  if (!readOnly && !attachedTab) actions.push('navigate');
+  if (!readOnly) {
+    actions.push('click', 'hover', 'fill', 'select', 'press', 'scroll', 'wait');
+    if (!attachedTab) actions.push('drag', 'sequence');
+  }
+  if (!readOnly && !compact && !noScreenshots && hasCap('visual')) {
+    actions.push('click_at', 'hover_at');
+  }
+  if (!readOnly && !compact && !noScreenshots && hasCap('visual_grounding')) {
+    actions.push('click_visual', 'hover_visual', 'drag_visual');
+  }
+  if (!noScreenshots && hasCap('visual_grounding')) {
+    actions.push('visual_read');
+  }
+  if (!readOnly && !attachedTab && hasCap('history')) {
+    actions.push('history');
+  }
+  if (!readOnly && !noUploads && hasCap('upload')) {
+    actions.push('upload');
+  }
+  if (!noTabs && hasCap('tabs')) {
+    actions.push('tabs');
+  }
+  if (hasCap('extract')) {
+    actions.push('extract');
+    if (!attachedTab && !sameOriginOnly) actions.push('read_pages');
+  }
+  if (hasCap('query_dom')) {
+    actions.push('query_dom');
+  }
+  if (hasCap('script')) {
+    actions.push('run_script');
+    if (!compact || includeMgmt) actions.push('workflow');
+  }
+  if (hasCap('network')) {
+    actions.push('network');
+  }
+  if (hasCap('webmcp')) {
+    actions.push('webmcp_call');
+  }
+  if (!compact || includeMgmt) {
+    actions.push('playbook');
+  }
+  if (!noTakeover && hasCap('takeover')) {
+    actions.push('request_user');
+  }
+  actions.push('close');
+  return actions;
+}
+
+/**
+ * Build a driver-capability-pruned JSON Schema for `browser_use` so models (especially
+ * fast/browser subagents) only see actions and parameters valid for the active browser runtime.
+ */
+export function buildBrowserUseSchema(options?: BuildBrowserUseSchemaOptions): TObject {
+  if (!options?.profile && !options?.compact && !options?.omitBrowserTarget) {
+    return BrowserUseSchema;
+  }
+  const actions = getAllowedBrowserActions(options);
+  const profile = options?.profile;
+  const hasCap = (cap: BrowserRuntimeProfile['capabilities'][number]) => !profile || profile.capabilities.includes(cap);
+  const noScreenshots = Boolean(profile?.constraints.includes('no_screenshots'));
+  const hasVisual = !noScreenshots && hasCap('visual');
+  const hasVisualGrounding = !noScreenshots && hasCap('visual_grounding');
+  const hasExtract = hasCap('extract');
+
+  const keepKeys = new Set<BrowserUsePropertyKey>(['sessionId']);
+  if (!options?.omitBrowserTarget) keepKeys.add('browserTarget');
+
+  for (const act of actions) {
+    for (const key of ACTION_SCHEMA_PROPERTIES[act]) {
+      if (key === 'visual' && !hasVisual) continue;
+      if ((key === 'x' || key === 'y' || key === 'fromX' || key === 'fromY' || key === 'toX' || key === 'toY') && !hasVisual) continue;
+      if ((key === 'target' || key === 'fromTarget' || key === 'toTarget' || key === 'zoom') && !hasVisualGrounding) continue;
+      if ((key === 'maxChars' || key === 'beforeHeading') && !hasExtract) continue;
+      keepKeys.add(key);
+    }
+  }
+
+  const properties: Record<string, TSchema> = {
+    action: actions.length === 1
+      ? Type.Literal(actions[0]!)
+      : Type.Union(actions.map((name) => Type.Literal(name))),
+  };
+  for (const key of Object.keys(BROWSER_USE_BASE_PROPERTIES) as BrowserUsePropertyKey[]) {
+    if (keepKeys.has(key)) {
+      properties[key] = BROWSER_USE_BASE_PROPERTIES[key];
+    }
+  }
+  return Type.Object(properties, { additionalProperties: false });
+}
 
 const ACTION_FIELDS = {
   observe: ['visual'],

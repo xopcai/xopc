@@ -403,6 +403,12 @@ export type DesktopManagedBrowserRequest =
     }
   | {
       version: typeof EMBEDDED_BROWSER_PROTOCOL_VERSION;
+      op: 'captureRegion';
+      sessionId: string;
+      region: { x: number; y: number; width: number; height: number };
+    }
+  | {
+      version: typeof EMBEDDED_BROWSER_PROTOCOL_VERSION;
       op: 'dispatchInput';
       sessionId: string;
       event: Record<string, unknown>;
@@ -472,6 +478,7 @@ export const DESKTOP_MANAGED_BROWSER_DESCRIPTOR = {
           'closeSession',
           'action',
           'captureFrame',
+          'captureRegion',
           'dispatchInput',
           'setStatus',
           'setViewportPreset',
@@ -485,6 +492,17 @@ export const DESKTOP_MANAGED_BROWSER_DESCRIPTOR = {
       policy: { type: 'object', additionalProperties: true },
       event: { type: 'object', additionalProperties: true },
       includeFocus: { type: 'boolean' },
+      region: {
+        type: 'object',
+        properties: {
+          x: { type: 'number' },
+          y: { type: 'number' },
+          width: { type: 'number' },
+          height: { type: 'number' },
+        },
+        required: ['x', 'y', 'width', 'height'],
+        additionalProperties: false,
+      },
       status: { type: 'string', enum: ['running', 'needs_user', 'idle'] },
       label: { type: 'string', maxLength: 240 },
       reason: { type: 'string', maxLength: 500 },

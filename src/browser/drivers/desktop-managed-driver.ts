@@ -157,6 +157,26 @@ export class DesktopManagedBrowserDriver implements BrowserDriver {
     return this.executeAction(sessionId, input, signal);
   }
 
+  async captureRegion(
+    sessionId: string,
+    region: { x: number; y: number; width: number; height: number },
+    signal?: AbortSignal,
+  ): Promise<{ mimeType: 'image/jpeg' | 'image/png'; data: string; width?: number; height?: number } | undefined> {
+    const reply = await this.invoke({
+      version: EMBEDDED_BROWSER_PROTOCOL_VERSION,
+      op: 'captureRegion',
+      sessionId,
+      region,
+    }, signal).catch(() => undefined);
+    if (!reply?.ok || !reply.frame?.data) return undefined;
+    return {
+      mimeType: reply.frame.mimeType,
+      data: reply.frame.data,
+      width: reply.frame.width,
+      height: reply.frame.height,
+    };
+  }
+
   getLiveHandle(sessionId: string): ManagedBrowserLiveHandle | undefined {
     const session = this.sessions.get(sessionId);
     if (!session) return undefined;

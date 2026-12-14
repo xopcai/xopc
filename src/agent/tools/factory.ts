@@ -1406,6 +1406,30 @@ export class AgentToolsFactory {
                 ?? options?.conversationId
                 ?? this.deps.getCurrentContext()?.conversationId
                 ?? 'default',
+              getModelSupportsVision: () => {
+                const gp = options?.getPrimaryModel ?? this.deps.getPrimaryModel;
+                const activeModel = gp?.();
+                return Boolean(activeModel?.input?.includes('image'));
+              },
+              schemaOptions: (() => {
+                const convId = options?.conversationId;
+                if (!convId) return undefined;
+                const isLockedTarget = Boolean(
+                  this.deps.sharedBrowserRuntime?.hasEmbeddedGrant?.()
+                  || this.embeddedBrowserGrantForCurrentRun(convId)
+                  || this.hasExplicitExtensionBinding(this.deps.sharedBrowserRuntime?.taskKey ?? convId)
+                  || this.deviceBrowserTarget(convId),
+                );
+                if (!isLockedTarget) return undefined;
+                try {
+                  const runtime = this.deps.sharedBrowserRuntime
+                    ? this.deps.sharedBrowserRuntime.getRuntime()
+                    : this.browserRuntimeForTurn(convId);
+                  return { profile: runtime.describeProfile(convId), omitBrowserTarget: true };
+                } catch {
+                  return undefined;
+                }
+              })(),
               getReadiness: async (preferredTarget) => {
                 if (this.deps.sharedBrowserRuntime?.hasEmbeddedGrant?.()) return null;
                 if (this.embeddedBrowserGrantForCurrentRun(currentConversationId())) return null;

@@ -28,6 +28,15 @@ export {
   setBrowserTabBinding,
 } from './browser-tab-binding-repository.js';
 export {
+  compactBrowserSubagentMessages,
+  deleteBrowserSubagentSession,
+  getBrowserSubagentSession,
+  pruneExpiredBrowserSubagentSessions,
+  saveBrowserSubagentSession,
+  touchBrowserSubagentSession,
+  type StoredBrowserSubagentSession,
+} from './browser-subagent-repository.js';
+export {
   authenticateDeviceAccessToken,
   buildRefreshProofMessage,
   createDevice,

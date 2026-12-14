@@ -112,6 +112,7 @@ export function buildSubagentSystemPrompt(params: {
   responseLanguage?: ResponseLanguage;
   mode?: string;
   browserProfile?: BrowserRuntimeProfile;
+  modelSupportsVision?: boolean;
 }): string {
   if (params.mode === 'browser') {
     const langLine = params.responseLanguage === 'zh-CN'
@@ -149,13 +150,22 @@ export function buildSubagentSystemPrompt(params: {
       if (hasCap('script')) advanced.push('`run_script` (isolated sandbox using ONLY `browser.*`, persistent `state`, `log`, `sleep`, `parseUrl`—NO `document`/`window`/`fetch`) for multi-step scroll/filter/compare loops, plus `workflow` for repeatable saved scripts');
       browsingRules.push(`- Prefer high-efficiency primitives when available: ${advanced.join('; ')}.`);
     }
-    if (!readOnly && hasCap('visual_grounding')) {
+    const nativeSom = Boolean(params.modelSupportsVision)
+      && hasCap('visual')
+      && !profile?.constraints.includes('no_screenshots');
+    if (!readOnly && nativeSom) {
       browsingRules.push(
-        '- When facing datepickers, icon-only controls, maps, or canvas/chart/formula pods, call `observe(visual="always")` and prefer `click_visual` (with `zoom=true` on dense UIs), `hover_visual`, `drag_visual`, or `visual_read` over guessing raw pixel coordinates.',
+        hasCap('visual_grounding')
+          ? '- Screenshots with red Set-of-Mark numbered badges (`e1`, `e2`…) are attached automatically on `observe`/`navigate`. Act in 1 turn via `click(ref="e12", revision=...)` or `click(x, y)` from the image; use `click(target="...", zoom=true)` / `hover(target=...)` / `drag(fromTarget=...)` or `visual_read` only for dense unlabeled controls, maps, charts, or formulas.'
+          : '- Screenshots with red Set-of-Mark numbered badges (`e1`, `e2`…) are attached automatically on `observe`/`navigate`. Act in 1 turn via `click(ref="e12", revision=...)` or `click(x, y)` directly from the image.',
+      );
+    } else if (!readOnly && hasCap('visual_grounding')) {
+      browsingRules.push(
+        '- When facing datepickers, icon-only controls, maps, or canvas/chart/formula pods, call `observe(visual="always")` and prefer `click(target=..., zoom=true)`, `hover(target=...)`, `drag(fromTarget=...)`, or `visual_read` over guessing raw pixel coordinates.',
       );
     } else if (!readOnly && hasCap('visual')) {
       browsingRules.push(
-        '- Call `observe(visual="always")` only when visual layout inspection is needed; use `click_at(x, y)` only as a fallback for unlabeled controls.',
+        '- Call `observe(visual="always")` only when visual layout inspection is needed; use `click(x, y)` only as a fallback for unlabeled controls.',
       );
     }
     if (hasCap('webmcp')) {

@@ -2159,8 +2159,9 @@ export class PlaywrightDriver implements BrowserDriver {
   private async observeAfterAction(
     sessionId: string, state: PageState, input: BrowserActionInput, signal?: AbortSignal,
   ): Promise<BrowserObservation> {
+    const visualMode = 'visual' in input && input.visual ? input.visual : 'auto';
     const expectation = 'expect' in input ? input.expect : undefined;
-    if (!this.options.isolateSessions || !expectation) return this.observePage(sessionId, state, 'auto', signal);
+    if (!this.options.isolateSessions || !expectation) return this.observePage(sessionId, state, visualMode, signal);
     const { lastNodes, documentId } = state;
     const deadline = Date.now() + Math.min(EXPECTATION_SETTLE_MS, this.options.actionTimeoutMs);
     let observation = await this.observePage(sessionId, state, 'never', signal);
@@ -2171,7 +2172,7 @@ export class PlaywrightDriver implements BrowserDriver {
     return {
       ...observation,
       changes: diffNodes(observation.documentId === documentId ? lastNodes : [], observation.nodes),
-      visual: await this.captureVisual(state.page, 'auto', observation.nodes.length, observation.nodes),
+      visual: await this.captureVisual(state.page, visualMode, observation.nodes.length, observation.nodes),
     };
   }
 

@@ -54,6 +54,8 @@ export const BrowserConfigSchema = z
       maxNodes: z.number().int().min(20).max(500).default(180),
       maxCharacters: z.number().int().min(1_000).max(50_000).default(12_000),
       visualFallback: z.boolean().default(true),
+      /** Single-turn Set-of-Marks (SoM) screenshots on observe/navigate: 'auto' enables when the active LLM supports vision. */
+      nativeSom: z.enum(['auto', 'always', 'never']).default('auto'),
     }).strict().prefault({}),
     environment: z.object({
       locale: z.string().min(2).max(35).default('auto'),

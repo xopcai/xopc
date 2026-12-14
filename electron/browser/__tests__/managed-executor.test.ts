@@ -271,4 +271,62 @@ describe('ElectronManagedBrowserExecutor captureFrame fallback', () => {
     expect(sendCommand).toHaveBeenCalledWith('Emulation.clearDeviceMetricsOverride');
     expect(sendCommand).toHaveBeenCalledWith('Emulation.setTouchEmulationEnabled', { enabled: false, maxTouchPoints: 0 });
   });
+
+  it('populates viewport and visual dimensions on canvas fallback and supports cropped captureRegion', async () => {
+    const capturePage = vi.fn(async (rect?: { x: number; y: number; width: number; height: number }) => ({
+      isEmpty: () => false,
+      toJPEG: () => Buffer.from(rect ? `crop:${rect.x},${rect.y},${rect.width}x${rect.height}` : 'full-frame'),
+    }));
+    const target: ManagedWebContentsTarget = {
+      tabId: 'canvas-tab',
+      contents: {
+        isDestroyed: () => false,
+        isLoading: () => false,
+        getURL: () => 'https://charts.example/dashboard',
+        getTitle: () => 'Dashboard',
+        capturePage,
+        executeJavaScript: vi.fn(async () => []),
+        executeJavaScriptInIsolatedWorld: vi.fn(async (_world: number, [{ code }]: Array<{ code: string }>) => {
+          if (code.includes('"op":"observe"')) {
+            return {
+              url: 'https://charts.example/dashboard',
+              title: 'Dashboard',
+              viewport: { width: 540, height: 820, scrollX: 0, scrollY: 0 },
+              nodes: [{ ref: 'e1', role: 'button', name: 'Zoom', states: [], bounds: { x: 10, y: 20, width: 60, height: 30 } }],
+              omittedNodeCount: 0,
+            };
+          }
+          if (code.includes('canvas,embed')) return true;
+          if (code.includes('window.innerWidth')) return { w: 540, h: 820 };
+          return true;
+        }),
+      } as unknown as Electron.WebContents,
+      documentGeneration: () => 1,
+      markProgrammaticNavigation: vi.fn(),
+      setActionLabel: vi.fn(),
+    };
+
+    const executor = new ElectronManagedBrowserExecutor();
+    const res = await executor.execute(target, 'sess-canvas', { action: 'observe' });
+    expect(res.ok).toBe(true);
+    if (!res.ok || !res.receipt.observation) throw new Error('Expected observation');
+    expect(res.receipt.observation.viewport).toEqual({
+      width: 540,
+      height: 820,
+      scrollX: 0,
+      scrollY: 0,
+      scrollHeight: 820,
+      scrollPercent: 100,
+    });
+    expect(res.receipt.observation.visual).toMatchObject({
+      mimeType: 'image/jpeg',
+      width: 540,
+      height: 820,
+    });
+
+    const cropped = await executor.captureRegion(target.contents, { x: 100, y: 120, width: 220, height: 180 });
+    expect(cropped.width).toBe(220);
+    expect(cropped.height).toBe(180);
+    expect(Buffer.from(cropped.data, 'base64').toString()).toBe('crop:100,120,220x180');
+  });
 });
