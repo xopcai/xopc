@@ -34,8 +34,8 @@ export function NavDragHost() {
     || (source?.kind === 'overflow' && activeZone !== 'sidebar-visible' && settlingHiddenZone !== 'visible')
     || (source?.kind === 'visible' && activeZone === 'sidebar-popover');
 
-  const tileWidth = overflowSlots[0]?.width ?? (source?.kind === 'overflow' ? source.originRect.width : 88);
-  const tileHeight = overflowSlots[0]?.height ?? (source?.kind === 'overflow' ? source.originRect.height : 74);
+  const tileWidth = overflowSlots[0]?.width ?? (source?.kind === 'overflow' ? source.originRect.width : 78);
+  const tileHeight = overflowSlots[0]?.height ?? (source?.kind === 'overflow' ? source.originRect.height : 60);
   const rowWidth = Math.max(sidebarRowWidth, source?.kind === 'visible' ? source.originRect.width : 180);
 
   return (
@@ -68,7 +68,7 @@ export function NavDragHost() {
                   'motion-reduce:transition-none',
                   phase === 'dragging' ? 'scale-[1.035]' : 'scale-100',
                   isTileVisual
-                    ? 'flex flex-col items-center justify-center gap-1.5 rounded-xl px-2 py-2.5 text-center text-xs leading-4'
+                    ? 'flex flex-col items-center justify-center gap-1 rounded-lg px-1 py-2 text-center text-xs leading-4'
                     : 'flex items-center gap-2 rounded-lg px-3 py-1.5 text-[0.9375rem] leading-6',
                   isDroppingToMoreTrigger
                     ? 'border-edge-strong bg-surface-overlay/95 text-fg-muted'
