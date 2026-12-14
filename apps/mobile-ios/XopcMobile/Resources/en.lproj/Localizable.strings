@@ -721,7 +721,7 @@
 "实时语音" = "Live Voice";
 "语音助手" = "Voice Assistant";
 "无法开始语音" = "Could Not Start Voice";
-"语音会话尚未准备好，请重试" = "Voice session is not ready. Try again.";
+"语音会话尚未准备好，请重试" = "Voice chat is not ready. Try again.";
 "网络波动" = "Unstable Network";
 "网络较差，正在缓冲" = "Weak Network, Buffering";
 "请先打开对话或等待语音准备完成" = "Open a chat or wait for voice setup to finish";
@@ -767,10 +767,10 @@
 "停止播放语音" = "Stop Voice Message";
 "正在加载语音…" = "Loading Voice Message…";
 "没有识别出文字，请重试或发送语音" = "No speech was recognized. Try again or send the audio.";
-"会话信息与设置" = "Session Info & Settings";
-"会话设置" = "Session Settings";
+"会话信息与设置" = "Chat Info & Settings";
+"会话设置" = "Chat Settings";
 "执行环境与范围" = "Environment & Scope";
-"当前会话" = "Current Session";
+"当前会话" = "Current Chat";
 "执行模式" = "Execution Mode";
 "工作目录" = "Working Directory";
 "不关联项目" = "No Project";
@@ -1019,7 +1019,7 @@
 "指定范围" = "Assigned context";
 
 
-"返回会话" = "Back to conversation";
+"返回会话" = "Back to chat";
 
 "已交付" = "Delivered";
 
@@ -1031,7 +1031,7 @@
 
 "搜索资料" = "Search library";
 
-"浏览文件空间" = "Browse file spaces";
+"浏览文件空间" = "Browse Library";
 
 "近期成果" = "Recent results";
 
@@ -1096,14 +1096,14 @@
 "每天早上 8 点，提醒我查看待处理事项。" = "Every day at 8 AM, remind me to review things that need my attention.";
 "每个工作日晚上 6 点，帮我回顾今天的任务。" = "At 6 PM every weekday, help me review today's tasks.";
 "每周日晚上 8 点，帮我准备下周计划。" = "Every Sunday at 8 PM, help me plan for next week.";
-"用对话创建定时任务" = "Create a schedule in chat";
+"用对话创建定时任务" = "Create an automation in chat";
 "告诉助理何时运行、要做什么。发送前可以编辑。" = "Tell the assistant what to do and when. You can edit the request before sending.";
-"无法打开定时任务对话" = "Could not open the scheduling conversation";
-"请先更新 Gateway，再创建个人定时任务。" = "Update your Gateway to create personal schedules.";
+"无法打开定时任务对话" = "Could not open the automation chat";
+"请先更新 Gateway，再创建个人定时任务。" = "Update your Gateway to create personal automations.";
 "无法读取助理概览" = "Could not load the assistant overview";
 "助理概览" = "Assistant overview";
 "编辑助手" = "Edit assistant";
-"定时任务" = "Scheduled tasks";
+"定时任务" = "Automations";
 "当前任务" = "Current tasks";
 "任务历史" = "Task history";
 "待你处理" = "Needs your attention";
@@ -1252,7 +1252,7 @@
 "持链接者可查看当前快照。后续消息不会同步。" = "Anyone with the link can view this snapshot. Later messages are not included.";
 "撤销后，持有此链接的人将无法打开分享。" = "People with this link will lose access.";
 "暂时无法完成分享操作。" = "Unable to complete the share action.";
-"分享会话" = "Share conversation";
+"分享会话" = "Share chat";
 "分享预览" = "Share preview";
 "%lld 条消息 · %lld 个附件" = "%lld messages · %lld attachments";
 "不包含" = "None";
@@ -1391,7 +1391,7 @@
 "新建任务" = "New task";
 "没有匹配的项目" = "No matching projects";
 "最近文件" = "Recent files";
-"文件空间" = "File spaces";
+"文件空间" = "Library";
 "打开连接设置" = "Open connection settings";
 "打开语言设置" = "Open language settings";
 "打开外部链接？" = "Open external link?";
@@ -1579,8 +1579,8 @@
 "chat_schedule_sheet_title" = "Scheduled Watch";
 "chat_schedule_skill_slash_hint" = "Type / to pick a skill";
 "chat_schedule_skip_active_run" = "Chat is currently running";
-"chat_schedule_skip_blocked" = "Session is currently busy";
-"chat_schedule_skip_busy" = "Session busy";
+"chat_schedule_skip_blocked" = "Chat is currently busy";
+"chat_schedule_skip_busy" = "Chat busy";
 "chat_schedule_skip_clarification" = "Waiting for user clarification";
 "chat_schedule_skip_queued_inputs" = "Queued messages pending";
 "chat_schedule_skip_secret" = "Waiting for secret input";
@@ -1616,7 +1616,7 @@
 "chat_schedule_watcher_target_section" = "Background Watcher";
 
 "我的应用" = "My Apps";
-"应用工坊" = "App Workshop";
+"应用工坊" = "Apps";
 "编辑底栏" = "Edit Bottom Bar";
 "固定到底栏" = "Pin to Tab Bar";
 "长按可固定的卡片，将其置顶到标签栏" = "Touch and hold a supported card to pin it to the tab bar.";
@@ -1647,8 +1647,8 @@
 "命令预览已截断。" = "The command preview has been shortened.";
 "此命令可能访问网络。" = "This command may connect to the internet.";
 "此命令将在工作区外运行。" = "The command runs outside the workspace.";
-"会话授权仅适用于相同命令和运行目录。" = "Session approval applies to the same command and directory.";
-"本会话内允许" = "Allow for this session";
+"会话授权仅适用于相同命令和运行目录。" = "Chat approval applies to the same command and directory.";
+"本会话内允许" = "Allow for this chat";
 "仅允许本次" = "Allow once";
 
 "无法删除对话" = "Could not delete the conversation";
@@ -1725,7 +1725,7 @@
 "assistant_overview_schedule_run_triggered" = "Run triggered";
 "assistant_overview_error_following" = "Could not load follow-ups";
 "assistant_overview_error_promotions" = "Could not load autonomy suggestions";
-"assistant_overview_error_schedules" = "Could not load scheduled tasks";
+"assistant_overview_error_schedules" = "Could not load automations";
 "assistant_overview_error_focus_rules" = "Could not load focus rules";
 "assistant_overview_error_action" = "Action could not be completed. Try again.";
 "settings_storage_cache" = "Storage & cache";
@@ -1736,18 +1736,18 @@
 "storage_breakdown_title" = "Cache breakdown";
 "storage_cat_media_title" = "Media & temporary files";
 "storage_cat_media_desc" = "Image/media previews, temporary export files, and web cache";
-"storage_cat_chat_title" = "Conversations & metadata";
+"storage_cat_chat_title" = "Chats & metadata";
 "storage_cat_chat_desc" = "Local chat history, recent lists, and model snapshots (reloaded automatically)";
-"storage_cat_spaces_title" = "Space app bundles";
-"storage_cat_spaces_desc" = "Downloaded Space bundles (requires network on next launch)";
+"storage_cat_spaces_title" = "App bundles";
+"storage_cat_spaces_desc" = "Downloaded app bundles (requires network on next launch)";
 "storage_confirm_all_title" = "Clear all cache?";
-"storage_confirm_all_msg" = "This will free about %@. Chat history and Space bundles will reload when needed. Sign-in and drafts are kept.";
+"storage_confirm_all_msg" = "This will free about %@. Chat history and app bundles will reload when needed. Sign-in and drafts are kept.";
 "storage_confirm_media_title" = "Clear media & temporary files?";
 "storage_confirm_media_msg" = "This will free about %@. Media previews and shared pages will download again when opened.";
-"storage_confirm_chat_title" = "Clear conversations & metadata?";
-"storage_confirm_chat_msg" = "This will free about %@. Conversations will reload automatically from your Gateway.";
-"storage_confirm_spaces_title" = "Clear Space app bundles?";
-"storage_confirm_spaces_msg" = "This will free about %@. Installed Spaces will need a network connection to re-download next time.";
+"storage_confirm_chat_title" = "Clear chats & metadata?";
+"storage_confirm_chat_msg" = "This will free about %@. Chats will reload automatically from your Gateway.";
+"storage_confirm_spaces_title" = "Clear app bundles?";
+"storage_confirm_spaces_msg" = "This will free about %@. Installed apps will need a network connection to re-download next time.";
 "storage_cleared_toast" = "Cleared %@ of cache";
 "storage_cleared_minimal_toast" = "Cache cleared";
 "storage_cleared_partial_toast" = "Cleared %@; active temporary files were kept";
@@ -1756,5 +1756,5 @@
 "storage_protected_credentials" = "Gateway connections, account credentials, and device keys";
 "storage_protected_preferences" = "App preferences, language, and appearance";
 "storage_protected_drafts" = "Unsent chat/note drafts and pending shares";
-"storage_protected_spaces" = "Unsynced Space edits and local Space data";
+"storage_protected_spaces" = "Unsynced app bundle edits and local app data";
 "storage_protected_transfers" = "Cross-device transferred files and active recordings";

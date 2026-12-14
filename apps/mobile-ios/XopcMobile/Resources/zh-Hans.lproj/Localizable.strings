@@ -256,14 +256,14 @@
 "每天早上 8 点，提醒我查看待处理事项。" = "每天早上 8 点，提醒我查看待处理事项。";
 "每个工作日晚上 6 点，帮我回顾今天的任务。" = "每个工作日晚上 6 点，帮我回顾今天的任务。";
 "每周日晚上 8 点，帮我准备下周计划。" = "每周日晚上 8 点，帮我准备下周计划。";
-"用对话创建定时任务" = "用对话创建定时任务";
+"用对话创建定时任务" = "用对话创建自动化";
 "告诉助理何时运行、要做什么。发送前可以编辑。" = "告诉助手何时运行、要做什么。发送前可以编辑。";
-"无法打开定时任务对话" = "无法打开定时任务对话";
-"请先更新 Gateway，再创建个人定时任务。" = "请先更新网关，再创建个人定时任务。";
+"无法打开定时任务对话" = "无法打开自动化对话";
+"请先更新 Gateway，再创建个人定时任务。" = "请先更新网关，再创建个人自动化。";
 "无法读取助理概览" = "无法读取助手概览";
 "助理概览" = "助手概览";
 "编辑助手" = "编辑助手";
-"定时任务" = "定时任务";
+"定时任务" = "自动化";
 "当前任务" = "当前任务";
 "任务历史" = "任务历史";
 "待你处理" = "待你处理";
@@ -373,7 +373,9 @@
 "没有匹配的项目" = "没有匹配的项目";
 "暂无项目" = "暂无项目";
 "最近文件" = "最近文件";
-"文件空间" = "文件空间";
+"文件空间" = "资料库";
+"浏览文件空间" = "浏览资料库";
+"应用工坊" = "应用";
 "打开连接设置" = "打开连接设置";
 "打开语言设置" = "打开语言设置";
 "打开外部链接？" = "打开外部链接？";
@@ -457,7 +459,7 @@
 "暂时连不上网关" = "暂时连不上网关";
 "会继续自动重试" = "会继续自动重试";
 "立即重连" = "立即重连";
-"会话同步中断" = "会话同步中断";
+"会话同步中断" = "对话同步中断";
 "重试同步" = "重试同步";
 
 "待恢复录音" = "待恢复录音";
@@ -629,7 +631,7 @@
 "chat_schedule_sheet_title" = "定时跟进";
 "chat_schedule_skill_slash_hint" = "输入 / 选择技能";
 "chat_schedule_skip_active_run" = "对话正在执行中";
-"chat_schedule_skip_blocked" = "会话暂时忙碌";
+"chat_schedule_skip_blocked" = "对话暂时忙碌";
 "chat_schedule_skip_busy" = "对话忙碌";
 "chat_schedule_skip_clarification" = "等待用户确认或澄清";
 "chat_schedule_skip_queued_inputs" = "队列中有待处理消息";
@@ -673,8 +675,8 @@
 "命令预览已截断。" = "命令预览已截断。";
 "此命令可能访问网络。" = "此命令可能访问网络。";
 "此命令将在工作区外运行。" = "此命令将在工作区外运行。";
-"会话授权仅适用于相同命令和运行目录。" = "会话授权仅适用于相同命令和运行目录。";
-"本会话内允许" = "本会话内允许";
+"会话授权仅适用于相同命令和运行目录。" = "对话授权仅适用于相同命令和运行目录。";
+"本会话内允许" = "本对话内允许";
 "仅允许本次" = "仅允许本次";
 
 "Browser task finished" = "浏览器任务已结束";
@@ -728,7 +730,7 @@
 "assistant_overview_schedule_run_triggered" = "已触发立即执行";
 "assistant_overview_error_following" = "无法读取跟进状态";
 "assistant_overview_error_promotions" = "无法读取自动预备建议";
-"assistant_overview_error_schedules" = "无法读取定时任务";
+"assistant_overview_error_schedules" = "无法读取自动化";
 "assistant_overview_error_focus_rules" = "无法读取关注清单";
 "assistant_overview_error_action" = "操作未完成，请稍后重试";
 "settings_storage_cache" = "存储与缓存";
@@ -739,18 +741,18 @@
 "storage_breakdown_title" = "缓存明细";
 "storage_cat_media_title" = "媒体与临时文件";
 "storage_cat_media_desc" = "图片、音视频预览、导出临时文件及网页缓存";
-"storage_cat_chat_title" = "会话与列表缓存";
-"storage_cat_chat_desc" = "本地聊天记录、最近会话与模型选项快照，清理后自动重新加载";
-"storage_cat_spaces_title" = "Space 应用包";
-"storage_cat_spaces_desc" = "已下载的 Space 资源包，清理后下次打开需联网重新加载";
+"storage_cat_chat_title" = "对话与列表缓存";
+"storage_cat_chat_desc" = "本地聊天记录、最近对话与模型选项快照，清理后自动重新加载";
+"storage_cat_spaces_title" = "应用离线包";
+"storage_cat_spaces_desc" = "已下载的应用离线包，清理后下次打开需联网重新加载";
 "storage_confirm_all_title" = "清理全部缓存？";
-"storage_confirm_all_msg" = "将释放约 %@ 空间。聊天记录与 Space 应用包会在下次使用时重新加载，不影响登录与草稿。";
+"storage_confirm_all_msg" = "将释放约 %@ 空间。聊天记录与应用离线包会在下次使用时重新加载，不影响登录与草稿。";
 "storage_confirm_media_title" = "清理媒体与临时文件？";
 "storage_confirm_media_msg" = "将释放约 %@ 空间。下次预览媒体或打开分享页时会重新下载。";
-"storage_confirm_chat_title" = "清理会话与列表缓存？";
-"storage_confirm_chat_msg" = "将释放约 %@ 空间。返回会话时会自动从 Gateway 重新拉取最新数据。";
-"storage_confirm_spaces_title" = "清理 Space 应用包？";
-"storage_confirm_spaces_msg" = "将释放约 %@ 空间。清理后，下次打开已安装的 Space 需要联网重新下载。";
+"storage_confirm_chat_title" = "清理对话与列表缓存？";
+"storage_confirm_chat_msg" = "将释放约 %@ 空间。返回对话时会自动从 Gateway 重新拉取最新数据。";
+"storage_confirm_spaces_title" = "清理应用离线包？";
+"storage_confirm_spaces_msg" = "将释放约 %@ 空间。清理后，下次打开已安装的应用需要联网重新下载。";
 "storage_cleared_toast" = "已清理 %@ 缓存";
 "storage_cleared_minimal_toast" = "缓存已清理";
 "storage_cleared_partial_toast" = "已清理 %@，正在使用的临时文件已保留";
@@ -759,5 +761,5 @@
 "storage_protected_credentials" = "Gateway 连接、账号凭据与设备密钥";
 "storage_protected_preferences" = "应用偏好设置、语言与外观";
 "storage_protected_drafts" = "未发送的聊天/笔记草稿与待投递分享";
-"storage_protected_spaces" = "Space 离线待同步修改与本地数据";
+"storage_protected_spaces" = "应用离线包中未同步的修改与本地数据";
 "storage_protected_transfers" = "跨设备传输文件与进行中的录音";
