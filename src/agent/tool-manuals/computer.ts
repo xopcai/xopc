@@ -101,6 +101,17 @@ Open with \`{ appRef, mode: "control", planner: "agent", inspect: true }\` to dr
 - Available async \`ui.*\` methods (ALWAYS \`await\` sequentially; parallel calls are refused):
   \`observe\`, \`resolve\`, \`axQuery\`, \`axBatch\`, \`zoom\`, \`ocr\`, \`locate\`, \`switchWindow\`, \`remember\`, \`act\`, \`batch\`, \`selectOption\`, \`waitFor\`, \`verify\`, \`emitScreenshot\`.
 - Always start an acting \`exec\` with \`const view = await ui.observe({});\`. Snapshot IDs expire after 5 seconds and cannot be reused across \`exec\` calls.
+- Exact call shapes (never flatten \`action\` fields at the top level):
+\`\`\`js
+const view = await ui.observe({});
+const res = await ui.batch({ snapshotId: view.snapshotId, steps: [
+  { kind: "action", action: { kind: "setValue", text: "Q4 Report" }, target: { role: "AXTextField", label: "Title" } },
+  { kind: "action", action: { kind: "activate" }, target: { role: "AXButton", label: "Save" } },
+  { kind: "observe", expect: { kind: "text", text: "Saved" } },
+] });
+text(res);
+\`\`\`
+- For a single action on an observed ref, pass nested \`action\`: \`await ui.act({ snapshotId: view.snapshotId, action: { kind: "setValue", ref: "r1", text: "value" } })\` or \`{ kind: "activate", ref: "r2" }\`.
 - Batch predictable same-window inputs via \`ui.batch({ snapshotId, steps })\` and verify with a checkpoint \`{ kind: "observe", expect }\`.
 - Use \`ui.selectOption({ snapshotId, ref, label })\` on native popups when \`truncated: false\`.
 - Use \`ui.emitScreenshot({ snapshotId, region })\` (max 512x512) or \`visualTransition: true\` on \`ui.act\` when visual inspection is needed, then end the script.

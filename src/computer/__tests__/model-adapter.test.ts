@@ -921,4 +921,30 @@ describe('generic typing target preflight', () => {
     const adapter = new ChatCompletionsComputerAdapter({ modelId: 'custom', baseUrl: 'https://example.com/v1', apiKey: 'test', profile: 'structured-tools-v1' }, fetch);
     await expect(adapter.predict({ ...input, summary: JSON.stringify({ elements: [{ role: 'AXWindow' }, ...fields] }) })).rejects.toThrow('COMPUTER_INVALID_MODEL_OUTPUT');
   });
+  it('configures DeepSeek reasoning effort and larger output budget for structured-tools-v1', async () => {
+    const fetch = vi.fn().mockImplementation(() => Promise.resolve(response({ kind: 'click', point: { x: 400, y: 290 }, button: 'left', count: 1 })));
+    const adapter = new ChatCompletionsComputerAdapter({
+      modelId: 'deepseek-flash', baseUrl: 'https://api.deepseek.com', apiKey: 'test',
+      profile: 'structured-tools-v1', reasoning: true, thinkingFormat: 'deepseek', maxOutputTokens: 4096,
+    }, fetch);
+    await adapter.predict(input);
+    const body = JSON.parse(fetch.mock.calls[0][1].body);
+    expect(body.max_tokens).toBe(4096);
+    expect(body.thinking).toEqual({ type: 'enabled' });
+    expect(body.reasoning_effort).toBe('low');
+
+    const offAdapter = new ChatCompletionsComputerAdapter({
+      modelId: 'deepseek-flash', baseUrl: 'https://api.deepseek.com', apiKey: 'test',
+      profile: 'structured-tools-v1', reasoning: true, thinkingFormat: 'deepseek', reasoningEffort: 'off', maxOutputTokens: 4096,
+    }, fetch);
+    await offAdapter.predict(input);
+    const offBody = JSON.parse(fetch.mock.calls[1][1].body);
+    expect(offBody.thinking).toEqual({ type: 'disabled' });
+    expect(offBody.reasoning_effort).toBeUndefined();
+
+    expect(() => new ChatCompletionsComputerAdapter({
+      modelId: 'deepseek-flash', baseUrl: 'https://api.deepseek.com', apiKey: 'test',
+      profile: 'structured-tools-v1', maxOutputTokens: 16385,
+    })).toThrow('COMPUTER_MODEL_OUTPUT_BUDGET');
+  });
 });

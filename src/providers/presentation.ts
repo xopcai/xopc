@@ -132,7 +132,7 @@ const RECOMMENDED_MODEL_PATTERNS: Record<string, RegExp[]> = {
   'volcengine-ark': [/^doubao-seed-2-1-pro-260915$/i],
   'volcengine-plan': [/^ark-code-latest$/i, /^doubao-seed-2\.0-code$/i, /^doubao-seed-2\.0-pro$/i],
   'byteplus-plan': [/^ark-code-latest$/i, /^doubao-seed-2\.0-code$/i, /^doubao-seed-2\.0-pro$/i],
-  deepseek: [/^deepseek-v4-flash$/i, /^deepseek-v4-pro$/i],
+  deepseek: [/^deepseek-flash$/i, /^deepseek-v4-flash$/i, /^deepseek-v4-pro$/i],
   openrouter: [/^openai\/gpt-5/i, /^anthropic\/claude-sonnet-4/i, /^google\/gemini-3/i],
   moonshotai: [/^kimi-k2\.7-code$/i, /^kimi-k2\.6$/i],
   'moonshotai-cn': [/^kimi-k2\.7-code$/i, /^kimi-k2\.6$/i],

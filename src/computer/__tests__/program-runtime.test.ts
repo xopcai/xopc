@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
-import { computerUseManual } from '../../agent/tool-manuals/computer.js';
+import { computerUseManual, computerUseManualTopics } from '../../agent/tool-manuals/computer.js';
 import { ComputerBatchSchema } from '../batch.js';
 import { ComputerOperationError, type ComputerDiagnosticSchema } from '../errors.js';
 import { parseComputerProgramArguments } from '../program-arguments.js';
@@ -58,6 +58,22 @@ describe('UI-only QuickJS runtime', () => {
         { kind: 'action', action: { kind: 'typeText', text: 'B2:B30' }, target: { role: 'AXTextField', label: 'Worksheet address' } },
         { kind: 'action', action: { kind: 'pressKeys', keys: ['return'] } },
         { kind: 'observe', expect: { kind: 'text', text: 'Selected range B2:B30' } },
+      ] });
+      return { status: 'batch_completed' };
+    }, {}, new AbortController().signal);
+    expect(result).toMatchObject({ status: 'program_completed' });
+    expect(result.output).toContain('batch_completed');
+  });
+  it('runs the compact exec topic manual example with the current batch schema', async () => {
+    const code = computerUseManualTopics.exec.match(/```js\n([\s\S]*?)\n```/)?.[1];
+    expect(code).toBeDefined();
+    const result = await executeComputerProgram(code!, async (method, args) => {
+      if (method === 'observe') return { snapshotId: 'current' };
+      expect(method).toBe('batch');
+      expect(ComputerBatchSchema.parse(args)).toMatchObject({ snapshotId: 'current', steps: [
+        { kind: 'action', action: { kind: 'setValue', text: 'Q4 Report' }, target: { role: 'AXTextField', label: 'Title' } },
+        { kind: 'action', action: { kind: 'activate' }, target: { role: 'AXButton', label: 'Save' } },
+        { kind: 'observe', expect: { kind: 'text', text: 'Saved' } },
       ] });
       return { status: 'batch_completed' };
     }, {}, new AbortController().signal);

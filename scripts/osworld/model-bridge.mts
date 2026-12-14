@@ -49,7 +49,11 @@ async function connect() {
   const model = resolveModel(modelRef);
   if (`${model.provider}/${model.id}` !== modelRef) throw new Error('OSWORLD_MODEL_IDENTITY_MISMATCH');
   const benchmarkCloudRoute = modelRef === CLOUD_MODEL_REF;
-  if (!benchmarkCloudRoute && !/^gpt-6\.1(?:-|$)/.test(model.id)) throw new Error('OSWORLD_GPT61_REQUIRED');
+  const isDeepSeekFlash = model.provider === 'deepseek' && model.id === 'deepseek-flash';
+  if (!benchmarkCloudRoute && !isDeepSeekFlash && !/^gpt-6\.1(?:-|$)/.test(model.id)
+    && process.env.XOPC_OSWORLD_ALLOW_ANY_MODEL !== '1') {
+    throw new Error('OSWORLD_GPT61_REQUIRED');
+  }
   // Exercise the pinned general-purpose vision/function model without advertising it as a deployed GUI model.
   const advertisedProfile = computerModelProfile(model);
   const profile = advertisedProfile ?? (benchmarkCloudRoute && model.api === 'openai-completions'
@@ -58,10 +62,20 @@ async function connect() {
   if (profile !== 'structured-tools-v1') throw new Error('OSWORLD_STRUCTURED_PROFILE_REQUIRED');
   const apiKey = await getApiKey(model.provider);
   if (!apiKey) throw new Error('OSWORLD_CREDENTIAL_UNAVAILABLE');
+  const reasoningMode = process.env.XOPC_OSWORLD_REASONING;
   const complete: StructuredComputerCompletion = async (input, signal) => {
     let response: Response | undefined;
     // The shared call resolves the Cloud OAuth token for each request. A
     // desktop episode can outlive the access token used during preflight.
+    const requestedReasoning = isDeepSeekFlash
+      ? reasoningMode === 'off'
+        ? undefined
+        : reasoningMode === 'high'
+          ? ('high' as const)
+          : reasoningMode === 'coarse-off'
+            ? (input.systemPrompt.includes('crop of a desktop screenshot') ? ('low' as const) : undefined)
+            : ('low' as const)
+      : undefined;
     const reply = await completeWithResolvedCredentials(model, {
       systemPrompt: input.systemPrompt, tools: [input.tool], messages: [{ role: 'user', timestamp: Date.now(), content: [
         ...(input.visualFeedback ? [
@@ -73,6 +87,7 @@ async function connect() {
         { type: 'text', text: input.context },
       ] }],
     }, { maxTokens: input.maxTokens, signal, toolChoice: 'auto', maxRetries: 0,
+      ...(requestedReasoning ? { reasoning: requestedReasoning } : {}),
       fetch: async (...args) => {
         response = await fetch(...args);
         return response;
@@ -82,8 +97,10 @@ async function connect() {
     if (reply.stopReason === 'aborted' || reply.stopReason === 'length') throw new Error('OSWORLD_MODEL_INCOMPLETE_RESPONSE');
     return reply.content.filter(item => item.type === 'toolCall');
   };
+  const useStructuredComplete = benchmarkCloudRoute || isDeepSeekFlash || process.env.XOPC_OSWORLD_ALLOW_ANY_MODEL === '1';
+  const maxOutputTokens = isDeepSeekFlash || model.reasoning ? 16384 : 2048;
   return { adapter: new ChatCompletionsComputerAdapter({ modelId: model.id, api: model.api, baseUrl: model.baseUrl, apiKey, profile,
-    headers: model.headers, maxOutputTokens: 2048 }, fetch, benchmarkCloudRoute ? complete : undefined),
+    headers: model.headers, maxOutputTokens, ...(model.reasoning ? { reasoning: true } : {}) }, fetch, useStructuredComplete ? complete : undefined),
     modelIdentity: createHash('sha256').update(JSON.stringify({ provider: model.provider, id: model.id,
       api: model.api, baseUrl: model.baseUrl, profile })).digest('hex') };
 }

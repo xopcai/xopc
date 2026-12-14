@@ -45,6 +45,11 @@ describe('provider presentation catalog', () => {
     expect(recommendedIds[0]).toBe('gpt-6.3-astra');
   });
 
+  it('recommends deepseek-flash first with vision support for deepseek', () => {
+    const recommendations = getRecommendedModelsForProvider('deepseek');
+    expect(recommendations[0]).toMatchObject({ id: 'deepseek-flash', vision: true });
+  });
+
   it('does not recommend a GUI actor even when its public alias matches a chat recommendation', () => {
     expect(modelToCatalogView({ provider: 'openai', id: 'gpt-5', name: 'GUI alias', api: 'openai-completions',
       input: ['text', 'image'], computerUse: { profile: 'structured-tools-v1' } } as never).recommended).toBe(false);
