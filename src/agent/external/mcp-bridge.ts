@@ -1,7 +1,3 @@
-import { getProjectForSession } from '../../projects/workspace.js';
-import { getSessionMetadata } from '../../storage/sqlite/session-read-repository.js';
-import { getSessionInteractionPolicy } from '../session/interaction-policy-state.js';
-import { getExternalConversationAgent } from './session-binding.js';
 import { existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,46 +7,18 @@ import { resolveEffectiveAgentConfigForAgent } from '../../config/agent-profile.
 import { loadConfig } from '../../config/loader.js';
 import type { Config } from '../../config/schema.js';
 import { createMcpConnection, revokeMcpConnection } from '../../mcp/connection-grants.js';
+import { listMcpProductTools } from '../../mcp/product-tools.js';
+import { getSessionMetadata } from '../../storage/sqlite/session-read-repository.js';
 import { resolveUserContextSessionAccess } from '../../user-context/access-policy.js';
 import { createLogger } from '../../utils/logger.js';
 import { loadMergedMcpConfig } from '../mcp/config.js';
+import { getSessionInteractionPolicy } from '../session/interaction-policy-state.js';
+import { getExternalConversationAgent } from './session-binding.js';
 
 const log = createLogger('ExternalMcpBridge');
 
 const GRANT_TTL_MS = 2 * 60 * 60_000;
 const GRANT_REFRESH_MARGIN_MS = 15 * 60_000;
-
-const BUILTIN_WORKSPACE_READ_CAPABILITIES = [
-  'xopc.workspace.search',
-  'xopc.projects.list',
-  'xopc.projects.get',
-  'xopc.projects.list_milestones',
-  'xopc.projects.list_updates',
-  'xopc.projects.list_context',
-  'xopc.notes.list',
-  'xopc.notes.get',
-  'xopc.notes.project_summaries',
-  'xopc.tasks.list',
-  'xopc.tasks.get',
-  'xopc.task_runs.list',
-  'xopc.task_runs.get',
-  'xopc.files.spaces',
-  'xopc.files.list',
-  'xopc.files.search',
-  'xopc.files.get',
-] as const;
-
-const BUILTIN_WORKSPACE_WRITE_CAPABILITIES = [
-  'xopc.notes.create',
-  'xopc.notes.capture',
-  'xopc.notes.append',
-  'xopc.notes.update',
-  'xopc.tasks.create',
-  'xopc.tasks.update',
-  'xopc.projects.create_update',
-  'xopc.projects.save_context',
-  'xopc.projects.remove_context',
-] as const;
 
 const BUILTIN_CHAT_SCHEDULE_CAPABILITIES = [
   'xopc.chat_schedule.get',
@@ -58,15 +26,6 @@ const BUILTIN_CHAT_SCHEDULE_CAPABILITIES = [
   'xopc.chat_schedule.pause',
   'xopc.chat_schedule.resume',
   'xopc.chat_schedule.stop',
-] as const;
-
-const BUILTIN_BROWSER_READ_CAPABILITIES = [
-  'xopc.browser.read',
-] as const;
-
-const BUILTIN_BROWSER_WRITE_CAPABILITIES = [
-  'xopc.browser.act',
-  'xopc.browser.workflow',
 ] as const;
 
 export type ExternalMcpServerSpec =
@@ -92,7 +51,6 @@ type CachedSessionGrant = {
   expiresAt: number;
   transcriptId: string;
   agentId: string;
-  projectId?: string;
 };
 
 const sessionGrants = new Map<string, CachedSessionGrant>();
@@ -138,26 +96,56 @@ function stringMap(value: unknown): Record<string, string> | undefined {
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
-function resolveXopcCliServeCommand(port: number): { command: string; args: string[] } | null {
-  const here = dirname(fileURLToPath(import.meta.url));
-  // Built layout: dist/src/agent/external/mcp-bridge.js -> dist/src/cli/bin.js
+export interface ResolveXopcCliServeOptions {
+  moduleDir?: string;
+  execPath?: string;
+  platform?: NodeJS.Platform;
+  env?: NodeJS.ProcessEnv;
+  isElectronRuntime?: boolean;
+}
+
+export function resolveXopcCliServeCommand(
+  port: number,
+  options: ResolveXopcCliServeOptions = {},
+): { command: string; args: string[]; env?: Record<string, string> } | null {
+  const here = options.moduleDir ?? dirname(fileURLToPath(import.meta.url));
+  const execPath = options.execPath ?? process.execPath;
+  const platform = options.platform ?? process.platform;
+  const sourceEnv = options.env ?? process.env;
+  const isElectron = options.isElectronRuntime
+    ?? (sourceEnv.ELECTRON_RUN_AS_NODE === '1' || Boolean(process.versions.electron));
+  const electronEnv: Record<string, string> = {};
+  if (isElectron) {
+    electronEnv.ELECTRON_RUN_AS_NODE = '1';
+    if (sourceEnv.NODE_PATH?.trim()) {
+      electronEnv.NODE_PATH = sourceEnv.NODE_PATH.trim();
+    }
+  }
+  const withElectronEnv = (command: string, args: string[]) => ({
+    command,
+    args,
+    ...(Object.keys(electronEnv).length > 0 ? { env: electronEnv } : {}),
+  });
+
+  // Built unbundled layout: dist/src/agent/external/mcp-bridge.js -> dist/src/cli/bin.js
   const siblingDistBin = resolve(here, '../../cli/bin.js');
   if (existsSync(siblingDistBin)) {
-    return {
-      command: process.execPath,
-      args: [siblingDistBin, 'mcp', 'serve', '--stdio', '--port', String(port)],
-    };
+    return withElectronEnv(execPath, [siblingDistBin, 'mcp', 'serve', '--stdio', '--port', String(port)]);
   }
-  // Dev source layout: src/agent/external/mcp-bridge.ts -> dist/src/cli/bin.js or tsx src/cli/bin.ts
+  // Dev source layout (src/agent/external) & npm CLI bundle (dist/gateway/server) -> dist/src/cli/bin.js
   const repoRoot = resolve(here, '../../..');
   const builtFromRoot = resolve(repoRoot, 'dist/src/cli/bin.js');
   if (existsSync(builtFromRoot)) {
-    return {
-      command: process.execPath,
-      args: [builtFromRoot, 'mcp', 'serve', '--stdio', '--port', String(port)],
-    };
+    return withElectronEnv(execPath, [builtFromRoot, 'mcp', 'serve', '--stdio', '--port', String(port)]);
   }
-  const tsxBin = resolve(repoRoot, process.platform === 'win32' ? 'node_modules/.bin/tsx.cmd' : 'node_modules/.bin/tsx');
+  // Packaged Electron bundled server: out/server/gateway.js -> out/server/index.js
+  const bundledServerIndex = resolve(here, 'index.js');
+  const bundledServerGateway = resolve(here, 'gateway.js');
+  if (existsSync(bundledServerIndex) && existsSync(bundledServerGateway) && !existsSync(resolve(here, 'chunks.json'))) {
+    return withElectronEnv(execPath, [bundledServerIndex, 'mcp', 'serve', '--stdio', '--port', String(port)]);
+  }
+  // Dev checkout fallback before dist build: tsx src/cli/bin.ts
+  const tsxBin = resolve(repoRoot, platform === 'win32' ? 'node_modules/.bin/tsx.cmd' : 'node_modules/.bin/tsx');
   const devBin = resolve(repoRoot, 'src/cli/bin.ts');
   if (existsSync(tsxBin) && existsSync(devBin)) {
     return {
@@ -182,36 +170,34 @@ function isExternalAgentBrowserAllowed(agentId: string | undefined, cfg: Config 
 function resolveBuiltInCapabilityIds(params: {
   contextAccess: 'read_only' | 'read_write';
   agentId?: string;
-  projectId?: string;
   conversationId?: string;
   cfg?: Config;
 }): string[] {
-  const ids = new Set<string>(BUILTIN_CHAT_SCHEDULE_CAPABILITIES);
-  if (isExternalAgentBrowserAllowed(params.agentId, params.cfg)) {
-    for (const id of BUILTIN_BROWSER_READ_CAPABILITIES) ids.add(id);
-    if (params.contextAccess === 'read_write') {
-      for (const id of BUILTIN_BROWSER_WRITE_CAPABILITIES) ids.add(id);
+  const ids = new Set<string>(listMcpProductTools(params.contextAccess === 'read_write'));
+  // Conversation-scoped watch draft/lifecycle tools remain available even in read_only mode.
+  for (const id of BUILTIN_CHAT_SCHEDULE_CAPABILITIES) ids.add(id);
+
+  if (!isExternalAgentBrowserAllowed(params.agentId, params.cfg)) {
+    for (const id of [...ids]) {
+      if (id.startsWith('xopc.browser.')) ids.delete(id);
     }
   }
-  if (params.projectId) {
-    for (const id of BUILTIN_WORKSPACE_READ_CAPABILITIES) ids.add(id);
-    if (params.contextAccess === 'read_write') {
-      for (const id of BUILTIN_WORKSPACE_WRITE_CAPABILITIES) ids.add(id);
-    }
-    const access = resolveUserContextSessionAccess(params.cfg, params.conversationId);
-    if (access.userModel) {
-      ids.add('xopc.user_context.profile');
-    }
-    if (access.knowledge) {
-      ids.add('xopc.knowledge.list');
-      ids.add('xopc.knowledge.search');
-    }
-    if (access.crossSessionHistory) {
-      ids.add('xopc.sessions.list');
-      ids.add('xopc.sessions.search');
-      ids.add('xopc.sessions.read');
-    }
+
+  const access = resolveUserContextSessionAccess(params.cfg, params.conversationId);
+  if (!access.userModel) {
+    ids.delete('xopc.user_context.profile');
   }
+  if (!access.knowledge) {
+    ids.delete('xopc.knowledge.list');
+    ids.delete('xopc.knowledge.search');
+    ids.delete('xopc.knowledge.write');
+  }
+  if (!access.crossSessionHistory) {
+    ids.delete('xopc.sessions.list');
+    ids.delete('xopc.sessions.search');
+    ids.delete('xopc.sessions.read');
+  }
+
   return [...ids];
 }
 
@@ -226,10 +212,9 @@ export function resolveExternalContextAccess(
 
 function grantFingerprint(
   access: 'read_only' | 'read_write',
-  projectId: string | undefined,
   capabilities: readonly string[],
 ): string {
-  return JSON.stringify([access, projectId ?? '', [...capabilities].sort()]);
+  return JSON.stringify([access, [...capabilities].sort()]);
 }
 
 /** External credentials are valid only while their issuing Gateway still authorizes the active transcript. */
@@ -238,12 +223,11 @@ export function authorizeExternalMcpConnection(connectionId: string, cfg: Config
     if (grant.connectionId !== connectionId) continue;
     const agent = getExternalConversationAgent(conversationId);
     const session = getSessionMetadata(conversationId);
-    const projectId = getProjectForSession(conversationId)?.id;
     const contextAccess = resolveExternalContextAccess(conversationId, agent?.execution.contextAccess);
     if (agent?.enabled && !agent.deletedAt && agent.id === grant.agentId
-      && session?.transcriptId === grant.transcriptId && projectId === grant.projectId
+      && session?.transcriptId === grant.transcriptId
       && (contextAccess === 'read_only' || contextAccess === 'read_write')
-      && grant.fingerprint === grantFingerprint(contextAccess, projectId, resolveBuiltInCapabilityIds({ contextAccess, agentId: agent.id, projectId, conversationId, cfg }))) {
+      && grant.fingerprint === grantFingerprint(contextAccess, resolveBuiltInCapabilityIds({ contextAccess, agentId: agent.id, conversationId, cfg }))) {
       return conversationId;
     }
     revokeExternalSessionMcpGrant(conversationId);
@@ -254,7 +238,6 @@ export function authorizeExternalMcpConnection(connectionId: string, cfg: Config
 function getOrCreateBuiltInXopcMcpServer(params: {
   conversationId: string;
   agentId?: string;
-  projectId?: string;
   contextAccess: 'read_only' | 'read_write';
   gatewayPort: number;
   cfg?: Config;
@@ -265,13 +248,12 @@ function getOrCreateBuiltInXopcMcpServer(params: {
   const capabilityIds = resolveBuiltInCapabilityIds({
     contextAccess: params.contextAccess,
     agentId: params.agentId,
-    projectId: params.projectId,
     conversationId: params.conversationId,
     cfg: params.cfg,
   });
   const session = getSessionMetadata(params.conversationId);
   if (!session?.transcriptId) return null;
-  const fingerprint = grantFingerprint(params.contextAccess, params.projectId, capabilityIds);
+  const fingerprint = grantFingerprint(params.contextAccess, capabilityIds);
 
   const now = Date.now();
   const cached = sessionGrants.get(params.conversationId);
@@ -285,7 +267,6 @@ function getOrCreateBuiltInXopcMcpServer(params: {
     const created = createMcpConnection(capabilityIds, {
       name: `External runtime (${params.agentId ?? 'agent'})`,
       toolset: params.contextAccess === 'read_write' ? 'external-read-write' : 'external-read-only',
-      ...(params.projectId ? { projectIds: [params.projectId] } : {}),
       expiresAt,
     });
     sessionGrants.set(params.conversationId, {
@@ -295,12 +276,12 @@ function getOrCreateBuiltInXopcMcpServer(params: {
       expiresAt,
       transcriptId: session.transcriptId,
       agentId: session.agentId,
-      projectId: params.projectId,
     });
     token = created.token;
   }
 
   const env: Record<string, string> = {
+    ...(cli.env ?? {}),
     XOPC_MCP_TOKEN: token,
   };
   if (process.env.XOPC_CONFIG_PATH?.trim()) env.XOPC_CONFIG_PATH = process.env.XOPC_CONFIG_PATH.trim();
@@ -416,7 +397,6 @@ export function resolveExternalTurnMcpContext(params: {
     const builtIn = getOrCreateBuiltInXopcMcpServer({
       conversationId: params.conversationId,
       agentId: params.agentId,
-      projectId: params.projectId,
       contextAccess: accessTier,
       gatewayPort: port,
       cfg,

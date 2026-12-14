@@ -1,6 +1,6 @@
-import { authorizeExternalMcpConnection } from '../mcp-bridge.js';
+import { authorizeExternalMcpConnection, resolveXopcCliServeCommand } from '../mcp-bridge.js';
 import { setSessionInteractionPolicy } from '../../session/interaction-policy.js';
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
@@ -9,6 +9,7 @@ import { seedTestAgentCatalog } from '../../../agent-catalog/test-support.js';
 import { CapabilityDispatcher } from '../../../capabilities/runtime/dispatcher.js';
 import { ConfigSchema } from '../../../config/schema.js';
 import { authenticateMcpConnection } from '../../../mcp/connection-grants.js';
+import { listMcpProductTools } from '../../../mcp/product-tools.js';
 import { mcpSessionTools, registerSessionTools } from '../../../mcp/session-tools.js';
 import { createMcpProjectScopeAuthorizer, filterMcpOutputForProjects } from '../../../mcp/scope-guard.js';
 import { ProjectStore } from '../../../projects/project-store.js';
@@ -191,7 +192,7 @@ it('auto-mounts scoped built-in xopc MCP server by contextAccess tier and revoke
     cfg,
   }).builtInMounted).toBe(false);
 
-  // read_only mounts built-in xopc stdio MCP with read-only capabilities scoped to project.id
+  // read_only mounts built-in xopc stdio MCP with all read-only capabilities and no projectIds restriction
   const readOnly = resolveExternalTurnMcpContext({
     workspaceDir: root,
     agentId: 'codex-1',
@@ -208,14 +209,27 @@ it('auto-mounts scoped built-in xopc MCP server by contextAccess tier and revoke
   expect(token).toMatch(/^xopc_mcp_/);
 
   const auth = authenticateMcpConnection(token!);
-  expect(auth?.projectIds).toEqual([project.id]);
+  expect(auth?.projectIds).toBeUndefined();
   expect(auth?.capabilityIds).toContain('xopc.user_context.profile');
   expect(auth?.capabilityIds).toContain('xopc.knowledge.search');
   expect(auth?.capabilityIds).toContain('xopc.sessions.search');
   expect(auth?.capabilityIds).toContain('xopc.notes.list');
+  expect(auth?.capabilityIds).toContain('xopc.notes.history');
+  expect(auth?.capabilityIds).toContain('xopc.agent_runs.agents');
+  expect(auth?.capabilityIds).toContain('xopc.automations.list');
+  expect(auth?.capabilityIds).toContain('xopc.calendar.agenda');
+  expect(auth?.capabilityIds).toContain('xopc.agents.list');
+  expect(auth?.capabilityIds).toContain('xopc.local_apps.list');
   expect(auth?.capabilityIds).not.toContain('xopc.notes.create');
+  expect(auth?.capabilityIds).not.toContain('xopc.projects.create');
+  expect(auth?.capabilityIds).not.toContain('xopc.sessions.create');
+  expect(auth?.capabilityIds).not.toContain('xopc.automations.create');
+  expect(auth?.capabilityIds).not.toContain('xopc.calendar.create');
+  expect(auth?.capabilityIds).not.toContain('xopc.knowledge.write');
+  expect(auth?.capabilityIds).not.toContain('xopc.agent_runs.start');
+  expect(auth?.capabilityIds).not.toContain('xopc.automations.draft');
 
-  // read_write upgrades the grant to include write capabilities and revokes old token
+  // read_write upgrades the grant to include ALL MCP product capabilities and revokes old token
   const readWrite = resolveExternalTurnMcpContext({
     workspaceDir: root,
     agentId: 'codex-1',
@@ -231,8 +245,22 @@ it('auto-mounts scoped built-in xopc MCP server by contextAccess tier and revoke
   expect(writeToken).not.toBe(token);
   expect(authenticateMcpConnection(token!)).toBeNull();
   const writeAuth = authenticateMcpConnection(writeToken!);
+  expect(writeAuth?.projectIds).toBeUndefined();
+  expect(new Set(writeAuth?.capabilityIds)).toEqual(new Set(listMcpProductTools(true)));
+  expect(writeAuth?.capabilityIds).toContain('xopc.sessions.create');
+  expect(writeAuth?.capabilityIds).toContain('xopc.projects.create');
+  expect(writeAuth?.capabilityIds).toContain('xopc.projects.delete');
   expect(writeAuth?.capabilityIds).toContain('xopc.notes.create');
   expect(writeAuth?.capabilityIds).toContain('xopc.tasks.create');
+  expect(writeAuth?.capabilityIds).toContain('xopc.tasks.command');
+  expect(writeAuth?.capabilityIds).toContain('xopc.automations.create');
+  expect(writeAuth?.capabilityIds).toContain('xopc.automations.set_enabled');
+  expect(writeAuth?.capabilityIds).toContain('xopc.automations.run');
+  expect(writeAuth?.capabilityIds).toContain('xopc.calendar.create');
+  expect(writeAuth?.capabilityIds).toContain('xopc.agents.create');
+  expect(writeAuth?.capabilityIds).toContain('xopc.knowledge.write');
+  expect(writeAuth?.capabilityIds).toContain('xopc.agent_runs.start');
+  expect(writeAuth?.capabilityIds).toContain('xopc.automations.draft');
   expect(authorizeExternalMcpConnection(writeAuth!.connectionId, cfg)).toBe(conv.key);
   updateSessionConfig(conv.key, { userContextMode: 'off' }, root);
   expect(authorizeExternalMcpConnection(writeAuth!.connectionId, cfg)).toBeUndefined();
@@ -245,9 +273,69 @@ it('auto-mounts scoped built-in xopc MCP server by contextAccess tier and revoke
   const planSpec = resolveExternalTurnMcpContext({ ...scoped, contextAccess: 'read_write' }).servers.find(server => server.name === 'xopc');
   const planToken = planSpec?.transport === 'stdio' ? planSpec.env?.XOPC_MCP_TOKEN : undefined;
   expect(authenticateMcpConnection(planToken!)?.capabilityIds).toContain('xopc.notes.list');
+  expect(authenticateMcpConnection(planToken!)?.capabilityIds).toContain('xopc.agent_runs.agents');
   expect(authenticateMcpConnection(planToken!)?.capabilityIds).not.toContain('xopc.notes.create');
+  expect(authenticateMcpConnection(planToken!)?.capabilityIds).not.toContain('xopc.agent_runs.start');
   expect(resolveExternalTurnMcpContext({ ...scoped, contextAccess: 'off' }).builtInMounted).toBe(false);
   expect(authenticateMcpConnection(planToken!)).toBeNull();
+});
+
+it('resolves xopc mcp serve CLI command across packaged Electron, dev Electron, and bundled CLI layouts', () => {
+  const packagedRoot = makeTempDir('xopc-electron-packaged-');
+  const outServerDir = join(packagedRoot, 'out', 'server');
+  mkdirSync(outServerDir, { recursive: true });
+  writeFileSync(join(outServerDir, 'index.js'), '// launcher\n', 'utf8');
+  writeFileSync(join(outServerDir, 'gateway.js'), '// gateway\n', 'utf8');
+
+  const packagedCmd = resolveXopcCliServeCommand(18790, {
+    moduleDir: outServerDir,
+    execPath: '/Applications/xopc.app/Contents/MacOS/xopc',
+    env: { ELECTRON_RUN_AS_NODE: '1', NODE_PATH: '/Applications/xopc.app/Contents/Resources' },
+    isElectronRuntime: true,
+  });
+  expect(packagedCmd).toEqual({
+    command: '/Applications/xopc.app/Contents/MacOS/xopc',
+    args: [join(outServerDir, 'index.js'), 'mcp', 'serve', '--stdio', '--port', '18790'],
+    env: {
+      ELECTRON_RUN_AS_NODE: '1',
+      NODE_PATH: '/Applications/xopc.app/Contents/Resources',
+    },
+  });
+
+  const devRoot = makeTempDir('xopc-electron-dev-');
+  const devExtDir = join(devRoot, 'dist', 'src', 'agent', 'external');
+  const devCliDir = join(devRoot, 'dist', 'src', 'cli');
+  mkdirSync(devExtDir, { recursive: true });
+  mkdirSync(devCliDir, { recursive: true });
+  writeFileSync(join(devCliDir, 'bin.js'), '// cli\n', 'utf8');
+
+  const devElectronCmd = resolveXopcCliServeCommand(18790, {
+    moduleDir: devExtDir,
+    execPath: '/tmp/Electron.app/Contents/MacOS/Electron',
+    env: { ELECTRON_RUN_AS_NODE: '1' },
+    isElectronRuntime: true,
+  });
+  expect(devElectronCmd).toEqual({
+    command: '/tmp/Electron.app/Contents/MacOS/Electron',
+    args: [join(devCliDir, 'bin.js'), 'mcp', 'serve', '--stdio', '--port', '18790'],
+    env: { ELECTRON_RUN_AS_NODE: '1' },
+  });
+
+  const npmBundleDir = join(devRoot, 'dist', 'gateway', 'server');
+  mkdirSync(npmBundleDir, { recursive: true });
+  writeFileSync(join(npmBundleDir, 'gateway.js'), '// gateway\n', 'utf8');
+  writeFileSync(join(npmBundleDir, 'chunks.json'), '{}', 'utf8');
+
+  const npmBundleCmd = resolveXopcCliServeCommand(18790, {
+    moduleDir: npmBundleDir,
+    execPath: '/usr/local/bin/node',
+    env: {},
+    isElectronRuntime: false,
+  });
+  expect(npmBundleCmd).toEqual({
+    command: '/usr/local/bin/node',
+    args: [join(devCliDir, 'bin.js'), 'mcp', 'serve', '--stdio', '--port', '18790'],
+  });
 });
 
 it('builds warm context brief respecting privacy tiers and injects both brief and built-in xopc MCP into external turns', async () => {

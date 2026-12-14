@@ -545,7 +545,7 @@ export function SidebarNavItems({
         aria-current={item.active ? 'page' : undefined}
         title={item.isCustomApp ? `${item.label} · ${copy.customAppBadge}` : item.label}
         className={cn(
-          'flex min-w-0 select-none flex-col items-center justify-center gap-1 rounded-lg px-1 py-2 text-center',
+          'flex min-w-0 select-none flex-col items-center justify-center gap-1.5 rounded-xl px-1.5 py-2 text-center',
           'transition-colors duration-150 ease-out',
           'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-surface-overlay',
           isMoreFiltered ? 'cursor-pointer' : 'cursor-grab active:cursor-grabbing',
@@ -688,10 +688,10 @@ export function SidebarNavItems({
               collisionPadding={8}
               data-nav-popover-list=""
               className={cn(
-                'z-50 flex w-[min(calc(100vw-2rem),16.5rem)] flex-col overflow-hidden rounded-2xl border border-edge bg-surface-overlay p-2.5 shadow-popover',
+                'z-50 flex w-[min(calc(100vw-2rem),17.75rem)] flex-col overflow-hidden rounded-2xl border border-edge bg-surface-overlay p-2.5 shadow-popover',
                 showMoreSearch
-                  ? 'h-[min(24.5rem,var(--radix-popover-content-available-height))]'
-                  : 'max-h-[min(24.5rem,var(--radix-popover-content-available-height))]',
+                  ? 'h-[min(26.5rem,var(--radix-popover-content-available-height))]'
+                  : 'max-h-[min(26.5rem,var(--radix-popover-content-available-height))]',
                 'transition-opacity duration-150',
                 isOverflowDragging && activeZone === 'sidebar-visible' && 'opacity-45',
                 isVisibleDragging && activeZone === 'sidebar-popover' && 'ring-1 ring-accent/45',
@@ -717,7 +717,7 @@ export function SidebarNavItems({
               }}
             >
               {showMoreSearch ? (
-                <div className="mb-2 flex items-center gap-1.5 rounded-full border border-edge bg-surface-base/70 px-2.5 py-1 transition-colors focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/20">
+                <div className="mb-2.5 flex items-center gap-2 rounded-full border border-edge bg-surface-base/70 px-3 py-1.5 transition-colors focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/20">
                   <Search className="size-3.5 shrink-0 text-fg-subtle" strokeWidth={1.75} aria-hidden />
                   <input
                     type="text"
@@ -752,13 +752,13 @@ export function SidebarNavItems({
                       navDragRegistry.sidebarPopoverGridEl = node;
                     }}
                     data-nav-popover-grid=""
-                    className="relative grid grid-cols-3 gap-1"
+                    className="relative grid grid-cols-3 gap-1.5"
                   >
                     {gridPocketSlot ? (
                       <div
                         aria-hidden="true"
                         data-nav-grid-drop-pocket=""
-                        className="pointer-events-none absolute left-0 top-0 rounded-lg border border-dashed border-accent/45 bg-accent-soft/35 transition-transform duration-200 [transition-timing-function:cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none"
+                        className="pointer-events-none absolute left-0 top-0 rounded-xl border border-dashed border-accent/45 bg-accent-soft/35 transition-transform duration-200 [transition-timing-function:cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none"
                         style={{
                           width: `${gridPocketSlot.width}px`,
                           height: `${gridPocketSlot.height}px`,

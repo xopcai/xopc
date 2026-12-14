@@ -11,6 +11,7 @@ import type {
   ExternalPermissionMode,
 } from '../../../../agent-config/schema.js';
 import { runProcessChecked } from '../../../../process/run-process.js';
+import { createLogger } from '../../../../utils/logger.js';
 import { PLAN_MODE_INSTRUCTIONS } from '../../../session/interaction-policy-state.js';
 import {
   buildThinkingCapabilitiesFromOptions,
@@ -46,6 +47,7 @@ import type {
 import { buildClaudeEnv, findClaudeExecutable } from './executable.js';
 import { ClaudeStreamClient, claudeRecord, type ClaudeRecord } from './stream-client.js';
 
+const log = createLogger('ExternalClaudeDriver');
 const PROBE_TIMEOUT_MS = 15_000;
 const STOP_TIMEOUT_MS = 1_000;
 
@@ -741,7 +743,21 @@ export const claudeExternalDriver: ExternalAgentDriver = {
           ? projectMcpServersForClaude(context.mcpServers)
           : undefined;
         if (claudeMcpServers) {
-          await client.requestControl('mcp_set_servers', { servers: claudeMcpServers }, signal).catch(() => {});
+          await client.requestControl('mcp_set_servers', { servers: claudeMcpServers }, signal).catch((error) => {
+            if (signal.aborted) return;
+            const errorMessage = error instanceof Error ? error.message : String(error);
+            log.warn(
+              {
+                err: error instanceof Error ? error : undefined,
+                errorMessage,
+                conversationId: context.conversationId,
+                agentId: context.agentId,
+                serverNames: Object.keys(claudeMcpServers),
+                phase: 'mcp_set_servers',
+              },
+              `Claude mcp_set_servers failed: ${errorMessage}`,
+            );
+          });
         }
         if (signal.aborted) {
           emit({ type: 'turn_done', status: 'interrupted' });
