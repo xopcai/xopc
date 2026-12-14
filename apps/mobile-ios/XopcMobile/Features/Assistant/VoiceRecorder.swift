@@ -255,7 +255,8 @@ enum CanonicalWav {
     }
 
     static func silence(duration: TimeInterval) -> Data {
-        data(samples: Data(repeating: 0, count: Int(duration * 16000) * 2))
+        let safeDuration = duration.isFinite ? max(0, min(duration, 600)) : 0
+        return data(samples: Data(repeating: 0, count: Int(safeDuration * 16000) * 2))
     }
 
     private static func data(samples: Data) -> Data {

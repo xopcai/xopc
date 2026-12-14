@@ -17,11 +17,11 @@ struct StreamingMarkdownText: View {
     @State private var tailAlpha = 1.0
 
     var body: some View {
-        let initialFallback: AttributedString? = if parsedSource == nil, source.utf16.count <= Self.syncParseLimitUTF16 {
-            Self.parseInline(source).parsed
-        } else {
-            nil
-        }
+        let needsSyncFallback = (parsedSource == nil || (parsedSource != source && prefix.characters.isEmpty && suffix.characters.isEmpty))
+            && source.utf16.count <= Self.syncParseLimitUTF16
+        let initialFallback: AttributedString? = needsSyncFallback
+            ? Self.parseInline(source).parsed
+            : nil
         Group {
             if let initialFallback {
                 Text(initialFallback)
@@ -64,7 +64,7 @@ struct StreamingMarkdownText: View {
         let parsed = (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
             ?? AttributedString(text)
         let plain = String(parsed.characters)
-        return ParsedInline(parsed: parsed, plain: plain, count: plain.count, bounded: text.utf16.count <= 8192)
+        return ParsedInline(parsed: parsed, plain: plain, count: parsed.characters.count, bounded: text.utf16.count <= 8192)
     }
 
     private func updateInline(for text: String) {
@@ -96,19 +96,22 @@ struct StreamingMarkdownText: View {
         let added = count - renderedCount
         let fade = bounded && streaming && !reduceMotion && scenePhase == .active && !rendered.isEmpty
             && next.hasPrefix(rendered) && (1 ... 256).contains(added) && renderedCount <= count
-        if fade {
-            let split = parsed.characters.index(parsed.startIndex, offsetBy: renderedCount)
+        let splitIndex = fade
+            ? parsed.characters.index(parsed.startIndex, offsetBy: renderedCount, limitedBy: parsed.endIndex)
+            : nil
+        if let split = splitIndex {
             prefix = AttributedString(parsed[..<split])
             suffix = AttributedString(parsed[split...])
         } else {
             prefix = parsed
             suffix = AttributedString()
         }
+        let didFade = splitIndex != nil
         rendered = next
         renderedCount = count
         parsedSource = rawSource
-        tailAlpha = fade ? 0.45 : 1
-        if fade {
+        tailAlpha = didFade ? 0.45 : 1
+        if didFade {
             MobileMotion.perform(MobileMotion.exitDuration, reduceMotion: reduceMotion) { tailAlpha = 1 }
         }
     }

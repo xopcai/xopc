@@ -15,9 +15,56 @@ enum MathMarkdownSyntax {
         }
     }
 
+    private static let inlineDollarRegex = try? NSRegularExpression(
+        pattern: #"(?<!\\)\$(?!\s)(?:\\\$|[^$\n])+?(?<!\s)(?<!\\)\$(?!\d)"#
+    )
+
     static func mayContainMath(_ source: String) -> Bool {
-        source.contains("\\(") || source.contains("\\[") || source.contains("$$") ||
-            source.range(of: #"\$[^\s$][^\n]*\$"#, options: .regularExpression) != nil
+        if source.contains("\\(") || source.contains("\\[") || source.contains("$$") {
+            return true
+        }
+        guard source.contains("$"), let regex = inlineDollarRegex else { return false }
+        let nsSource = source as NSString
+        let matches = regex.matches(in: source, range: NSRange(location: 0, length: nsSource.length))
+        for match in matches {
+            let fullRange = match.range
+            guard fullRange.length >= 3 else { continue }
+            let innerRange = NSRange(location: fullRange.location + 1, length: fullRange.length - 2)
+            let inner = nsSource.substring(with: innerRange)
+            if isLikelyInlineMath(inner, preceding: fullRange.location > 0 ? nsSource.character(at: fullRange.location - 1) : nil) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func isLikelyInlineMath(_ inner: String, preceding: unichar?) -> Bool {
+        // Avoid spawning WKWebView for currency pairs like "$100 to $200" or shell variables like "$HOME and $PATH".
+        if let preceding, (0x30 ... 0x39).contains(preceding) {
+            return false
+        }
+        let trimmed = inner.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return false }
+        let hasCJK = trimmed.unicodeScalars.contains { scalar in
+            (0x4E00 ... 0x9FFF).contains(scalar.value)
+                || (0x3400 ... 0x4DBF).contains(scalar.value)
+                || (0x3000 ... 0x303F).contains(scalar.value)
+                || (0xFF00 ... 0xFFEF).contains(scalar.value)
+        }
+        if hasCJK {
+            return trimmed.contains("\\") || trimmed.contains("^") || trimmed.contains("_")
+        }
+        // Reject prose spans such as "$100 and $200" (starts with digits followed by spaces and words).
+        if trimmed.range(of: #"^\d[\d,._]*\s+[A-Za-z]"#, options: .regularExpression) != nil {
+            return false
+        }
+        // Reject uppercase identifier spans like "$HOME and $PATH".
+        if trimmed.range(of: #"^[A-Z_][A-Z0-9_]*\s+"#, options: .regularExpression) != nil,
+           !trimmed.contains("\\"), !trimmed.contains("="), !trimmed.contains("^"), !trimmed.contains("_")
+        {
+            return false
+        }
+        return true
     }
 
     static func fenceBlock(_ lines: [String], at start: Int) -> (source: String, next: Int)? {

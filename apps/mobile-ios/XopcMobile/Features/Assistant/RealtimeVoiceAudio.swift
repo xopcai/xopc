@@ -45,7 +45,8 @@ final class RealtimeVoiceAudio {
         engine.attach(player)
         engine.connect(player, to: engine.mainMixerNode, format: outputFormat)
         let inputFormat = engine.inputNode.outputFormat(forBus: 0)
-        guard let converter = try AVAudioConverter(from: inputFormat, to: Self.pcmFormat(sampleRate: 16000)) else {
+        guard inputFormat.sampleRate.isFinite, inputFormat.sampleRate > 0, inputFormat.channelCount > 0, let converter = try AVAudioConverter(from: inputFormat, to: Self.pcmFormat(sampleRate: 16000)) else {
+            try? session.setActive(false, options: .notifyOthersOnDeactivation)
             throw RealtimeVoiceAudioError.unsupportedInputFormat
         }
         let stream = AsyncStream<Data>(bufferingPolicy: .bufferingNewest(32)) { continuation in
@@ -147,7 +148,9 @@ final class RealtimeVoiceAudio {
     func flush() {
         playbackGeneration += 1
         player?.stop()
-        player?.play()
+        if let engine, engine.isRunning, let player, player.engine === engine {
+            player.play()
+        }
         playedMilliseconds.removeAll()
     }
 
@@ -211,9 +214,14 @@ private final class RealtimeVoiceCapture: @unchecked Sendable {
     }
 
     func install(on input: AVAudioInputNode, inputFormat: AVAudioFormat) {
-        let frameCount = AVAudioFrameCount(max(1, inputFormat.sampleRate * 0.02))
+        guard inputFormat.sampleRate.isFinite, inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else { return }
+        let rawFrames = min(Double(AVAudioFrameCount.max), max(1, inputFormat.sampleRate * 0.02))
+        let frameCount = AVAudioFrameCount(rawFrames)
         input.installTap(onBus: 0, bufferSize: frameCount, format: inputFormat) { [self] buffer, _ in
-            let capacity = AVAudioFrameCount(ceil(Double(buffer.frameLength) * 16000 / inputFormat.sampleRate)) + 8
+            guard buffer.frameLength > 0, inputFormat.sampleRate.isFinite, inputFormat.sampleRate > 0 else { return }
+            let scaled = ceil(Double(buffer.frameLength) * 16000 / inputFormat.sampleRate)
+            guard scaled.isFinite, scaled >= 0, scaled < Double(AVAudioFrameCount.max - 8) else { return }
+            let capacity = AVAudioFrameCount(scaled) + 8
             guard let target = AVAudioPCMBuffer(pcmFormat: converter.outputFormat, frameCapacity: capacity) else { return }
             var error: NSError?
             let feed = RealtimeVoiceInputFeed(buffer: buffer)

@@ -177,8 +177,10 @@ extension NoteMarkdownCodec {
     static func matchCalloutHeader(_ line: String) -> (kind: NoteCalloutKind, trailing: String)? {
         guard let stripped = stripQuotePrefix(line) else { return nil }
         let trimmed = stripped.trimmingCharacters(in: .whitespaces)
-        guard trimmed.hasPrefix("[!"), let close = trimmed.firstIndex(of: "]") else { return nil }
-        let rawKind = String(trimmed[trimmed.index(trimmed.startIndex, offsetBy: 2) ..< close]).uppercased()
+        guard trimmed.hasPrefix("[!"), let close = trimmed.firstIndex(of: "]"),
+              let start = trimmed.index(trimmed.startIndex, offsetBy: 2, limitedBy: close)
+        else { return nil }
+        let rawKind = String(trimmed[start ..< close]).uppercased()
         guard let kind = NoteCalloutKind(rawValue: rawKind) else { return nil }
         let trailing = String(trimmed[trimmed.index(after: close)...]).trimmingCharacters(in: .whitespaces)
         return (kind, trailing)

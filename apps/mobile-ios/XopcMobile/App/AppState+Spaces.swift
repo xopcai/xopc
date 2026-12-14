@@ -28,7 +28,7 @@ extension AppState {
     }
 
     var spaceLabels: [String: String] {
-        Dictionary(uniqueKeysWithValues: spaces.map { ($0.extensionId, $0.name) })
+        Dictionary(spaces.map { ($0.extensionId, $0.name) }, uniquingKeysWith: { _, latest in latest })
     }
 
     func space(forExtensionID extensionID: String) -> SpaceSummary? {

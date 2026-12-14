@@ -261,10 +261,14 @@ final class SideChatStore {
         }
         errorByID[id] = error.localizedDescription
     }
+}
 
+extension SideChatStore {
     private func convertWireMessages(_ messages: [WireMessage], sideChatID: String) -> [SideChatMessageRow] {
-        messages.enumerated().compactMap { index, msg in
-            guard msg.display != false, msg.metadata?.hiddenFromClient != true, msg.role == "user" || msg.role == "assistant" else { return nil }
+        var rows: [SideChatMessageRow] = []
+        var indexByID: [String: Int] = [:]
+        for (index, msg) in messages.enumerated() {
+            guard msg.display != false, msg.metadata?.hiddenFromClient != true, msg.role == "user" || msg.role == "assistant" else { continue }
             let text: String = if msg.role == "assistant" {
                 msg.answerText
             } else {
@@ -273,14 +277,19 @@ final class SideChatStore {
                 case let .blocks(blocks): blocks.compactMap(\.text).joined(separator: "\n")
                 }
             }
-            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
             let id = msg.metadata?.clientMessageId ?? msg.id ?? msg.messageId ?? "\(sideChatID):\(index)"
-            return SideChatMessageRow(id: id, role: msg.role, text: text, timestamp: .now)
+            let row = SideChatMessageRow(id: id, role: msg.role, text: text, timestamp: .now)
+            if let existing = indexByID[id] {
+                rows[existing] = row
+            } else {
+                indexByID[id] = rows.count
+                rows.append(row)
+            }
         }
+        return rows
     }
-}
 
-extension SideChatStore {
     func sendMessage(id: String, using configuration: GatewayConfiguration) async {
         guard let current = item(for: id), endedByID[id] == nil, !sendingIDs.contains(id) else { return }
         let draftText = draftsByID[id]?.text ?? ""

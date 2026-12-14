@@ -44,12 +44,13 @@ extension AssistantView {
         guard let batch = externalIntake, let target = batch.target,
               target.conversationID == conversation?.id,
               target.scope == ComposerDraftStore.accountScope(configuration),
-              composerDraftScope == ComposerDraftStore.scope(configuration, conversationID: conversation?.id) else { return }
+              let scope = composerDraftScope,
+              scope == ComposerDraftStore.scope(configuration, conversationID: conversation?.id) else { return }
         do {
             let merged = try composerSnapshot.addingExternalFiles(batch, store: ExternalIntakeStore())
             attachments = merged.attachments; intakeReceipts = merged.intakeReceipts
             composerSaveTask?.cancel()
-            try ComposerDraftStore().save(composerSnapshot, scope: composerDraftScope!)
+            try ComposerDraftStore().save(composerSnapshot, scope: scope)
             try ExternalIntakeStore().remove(batch.id)
             onExternalIntakeFinished(batch.id, nil)
         } catch {

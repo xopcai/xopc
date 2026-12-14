@@ -127,6 +127,10 @@ extension SpaceNativeBridge {
             payload["clientMutationId"] = clientMutationId
         }
         do {
+            guard JSONSerialization.isValidJSONObject(payload) else {
+                sendError(requestId: requestId, code: 4002, message: "Invalid review payload")
+                return
+            }
             let body = try JSONSerialization.data(withJSONObject: payload)
             let client = GatewayClient(configuration: configuration)
             let result = try await client.reviewSpaceRecord(
@@ -145,8 +149,10 @@ extension SpaceNativeBridge {
     private func handleRecordsUpsert(requestId: String, collection: String, params: [String: Any]) async {
         let recordId = params["recordId"] as? String
         let dataObj = params["data"] as? [String: Any] ?? [:]
-        let dataJSON = (try? JSONSerialization.data(withJSONObject: dataObj, options: [.sortedKeys]))
+        let dataJSON = JSONSerialization.isValidJSONObject(dataObj)
+            ? (try? JSONSerialization.data(withJSONObject: dataObj, options: [.sortedKeys]))
             .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+            : "{}"
         onUserRecordInteraction?()
         let optimistic = await recordsStore.enqueueUpsert(
             scope: accountScope,

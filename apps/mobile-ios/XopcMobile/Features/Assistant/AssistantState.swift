@@ -536,7 +536,7 @@ final class AssistantState {
             let live = messages.filter { message in
                 let pendingSurface = message.id.hasPrefix("a2ui:") && message.a2uiSurfaces.contains { !savedSurfaces.contains($0.id) }
                 return (pendingSurface || streamBuffer.containsLive(message.id) || (retainLive && message.isPending))
-                    && !savedIDs.contains(message.id)
+                    && !savedIDs.contains(message.id) && !savedIDs.contains(message.scrollID)
             }
             streamBuffer.confirm(Set(saved.filter { !$0.isPending }.map(\.id)))
             messages = saved + live

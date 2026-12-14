@@ -691,6 +691,11 @@ struct SafeHTMLAttachmentView: UIViewRepresentable {
         view.loadHTMLString(document, baseURL: nil)
     }
 
+    static func dismantleUIView(_ view: WKWebView, coordinator _: Coordinator) {
+        view.navigationDelegate = nil
+        view.stopLoading()
+    }
+
     final class Coordinator: NSObject, WKNavigationDelegate {
         var lastLoadedHTML: String?
 

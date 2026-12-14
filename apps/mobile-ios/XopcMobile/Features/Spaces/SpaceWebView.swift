@@ -24,7 +24,7 @@ struct SpaceWebView: UIViewRepresentable {
             forMainFrameOnly: true
         )
         controller.addUserScript(userScript)
-        controller.add(bridge, name: SpaceNativeBridge.handlerName)
+        controller.add(WeakSpaceScriptMessageHandler(delegate: bridge), name: SpaceNativeBridge.handlerName)
 
         let config = WKWebViewConfiguration()
         config.userContentController = controller
@@ -67,7 +67,10 @@ struct SpaceWebView: UIViewRepresentable {
     }
 
     static func dismantleUIView(_ webView: WKWebView, coordinator: Coordinator) {
+        coordinator.schemeHandler.cancelAll()
         webView.configuration.userContentController.removeScriptMessageHandler(forName: SpaceNativeBridge.handlerName)
+        webView.navigationDelegate = nil
+        webView.stopLoading()
         coordinator.bridge.webView = nil
     }
 
@@ -133,5 +136,17 @@ struct SpaceWebView: UIViewRepresentable {
                 webView.load(URLRequest(url: lastLoadedURL))
             }
         }
+    }
+}
+
+private final class WeakSpaceScriptMessageHandler: NSObject, WKScriptMessageHandler {
+    weak var delegate: WKScriptMessageHandler?
+
+    init(delegate: WKScriptMessageHandler) {
+        self.delegate = delegate
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        delegate?.userContentController(userContentController, didReceive: message)
     }
 }

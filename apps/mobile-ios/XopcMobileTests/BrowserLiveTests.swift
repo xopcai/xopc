@@ -360,4 +360,23 @@ struct BrowserLiveTests {
         state.openPushTarget(target, assistantConversationID: nil)
         #expect(state.activeSessionConversation?.id == "conv-takeover-42")
     }
+
+    @Test @MainActor func bridgeIgnoresMalformedSignalAndNonFiniteVideoSizeWithoutCrashing() {
+        let bridge = BrowserLiveWebBridge()
+        var received: [BrowserWebBridgeEvent] = []
+        bridge.onEvent = { received.append($0) }
+
+        bridge.handleJSMessageString(#"{"type":"signal","signal":"primitive-not-object"}"#)
+        bridge.handleJSMessageString(#"{"type":"dc_message","payload":12345}"#)
+        bridge.handleJSMessageString(#"{"type":"video_size","width":1e300,"height":1e300}"#)
+        bridge.handleJSMessageString(#"{"type":"video_size","width":1280.0,"height":720.0}"#)
+
+        #expect(received.count == 1)
+        if case let .videoSize(width, height) = received.first {
+            #expect(width == 1280)
+            #expect(height == 720)
+        } else {
+            Issue.record("Expected single valid videoSize event")
+        }
+    }
 }

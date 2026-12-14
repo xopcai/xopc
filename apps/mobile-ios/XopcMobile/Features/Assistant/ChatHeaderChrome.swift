@@ -273,7 +273,10 @@ enum ChatHeaderPresentation {
     private static func formatEnvironmentTag(kind: String?, branch: String?) -> String? {
         let trimmedBranch = branch?.trimmingCharacters(in: .whitespacesAndNewlines)
         if kind == "managed_worktree" {
-            return trimmedBranch?.isEmpty == false ? "Worktree · \(trimmedBranch!)" : "Worktree"
+            if let trimmedBranch, !trimmedBranch.isEmpty {
+                return "Worktree · \(trimmedBranch)"
+            }
+            return "Worktree"
         }
         return trimmedBranch?.isEmpty == false ? trimmedBranch : nil
     }

@@ -90,7 +90,7 @@ struct SpacesHubView: View {
     }
 
     private var spaceLabels: [String: String] {
-        Dictionary(uniqueKeysWithValues: spaces.map { ($0.extensionId, $0.name) })
+        Dictionary(spaces.map { ($0.extensionId, $0.name) }, uniquingKeysWith: { _, latest in latest })
     }
 
     var body: some View {

@@ -290,8 +290,8 @@ extension BottomTabEditorSheet {
         DragGesture(minimumDistance: 6, coordinateSpace: .named("bottom-tab-editor-root"))
             .onChanged { value in
                 guard !saving else { return }
-                if case let .barTab(currentTab, _, _) = dragSource, currentTab == tab {
-                    updateDragHover(at: value.location, source: dragSource!)
+                if let currentSource = dragSource, case let .barTab(currentTab, _, _) = currentSource, currentTab == tab {
+                    updateDragHover(at: value.location, source: currentSource)
                 } else if dragSource == nil {
                     guard let liveIdx = resolved.visibleBottomTabs.firstIndex(of: tab), liveIdx >= 1 else { return }
                     statusBanner = nil
@@ -303,8 +303,8 @@ extension BottomTabEditorSheet {
                 }
             }
             .onEnded { value in
-                if case let .barTab(currentTab, _, _) = dragSource, currentTab == tab {
-                    updateDragHover(at: value.location, source: dragSource!)
+                if let currentSource = dragSource, case let .barTab(currentTab, _, _) = currentSource, currentTab == tab {
+                    updateDragHover(at: value.location, source: currentSource)
                     finishDrag()
                 }
             }

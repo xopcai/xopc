@@ -464,9 +464,9 @@ struct AssistantView<Dock: View>: View {
         }
     }
 
-    private var chatLayout: some View {
+    private var chatLayout: AnyView {
         let showCollar = showsBottomContextCollar
-        return VStack(spacing: 0) {
+        return AnyView(VStack(spacing: 0) {
             content
                 .accessibilityHidden(!isActive)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -594,9 +594,10 @@ struct AssistantView<Dock: View>: View {
         .background(mobileTheme.canvas.ignoresSafeArea())
         .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { chatTopInset = $0 }
         .overlay(alignment: .top) {
+            let safeTopInset = chatTopInset.isFinite ? max(0, chatTopInset) : 0
             mobileTheme.canvas
-                .frame(height: chatTopInset)
-                .offset(y: -chatTopInset)
+                .frame(height: safeTopInset)
+                .offset(y: -safeTopInset)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
@@ -620,7 +621,7 @@ struct AssistantView<Dock: View>: View {
                 .padding(.bottom, isAssistantConversation ? 6 : 8)
                 .frame(maxWidth: .infinity)
             }
-        }
+        })
     }
 
     private var chatHeaderClearance: CGFloat {
@@ -636,8 +637,8 @@ struct AssistantView<Dock: View>: View {
         return mediaCards.contains { $0.kind == .music && $0.id == track.id }
     }
 
-    private var chatLifecycle: some View {
-        chatSelectionLifecycle
+    private var chatLifecycle: AnyView {
+        AnyView(chatSelectionLifecycle
             .onChange(of: sessionActionsRequest) {
                 sessionSheetDestination = .actions
                 showingSessionActions = true
@@ -668,11 +669,11 @@ struct AssistantView<Dock: View>: View {
                     }
                 )
             }
-            .onChange(of: isActionPanelExpanded, initial: true) { _, shown in onActionPanelVisibilityChanged(shown) }
+            .onChange(of: isActionPanelExpanded, initial: true) { _, shown in onActionPanelVisibilityChanged(shown) })
     }
 
-    private var chatSelectionLifecycle: some View {
-        chatObservation
+    private var chatSelectionLifecycle: AnyView {
+        AnyView(chatObservation
             .onChange(of: scenePhase) {
                 backgroundPauseTask?.cancel()
                 backgroundPauseTask = nil
@@ -747,7 +748,7 @@ struct AssistantView<Dock: View>: View {
                     starterDeck.resetPresentationState()
                 }
             }
-            .onDisappear(perform: chatDidDisappear)
+            .onDisappear(perform: chatDidDisappear))
     }
 
     private func applyPendingDraftHandoffIfNeeded() {
@@ -799,9 +800,9 @@ struct AssistantView<Dock: View>: View {
         onInputFocusChanged(false)
     }
 
-    private var chatObservation: some View {
+    private var chatObservation: AnyView {
         let key = suggestionKey
-        return chatLayout
+        return AnyView(chatLayout
             .task(id: chatConnectionObservation) {
                 guard chatConnectionObservation.active else { return }
                 let host = await DeviceEndpointPool.shared.host(for: GatewayClient(configuration: configuration))
@@ -936,7 +937,7 @@ struct AssistantView<Dock: View>: View {
                     projectID: key.projectID,
                     locale: key.locale
                 )
-            }
+            })
     }
 
     private func retryChatConnection() {
@@ -979,13 +980,13 @@ struct AssistantView<Dock: View>: View {
         generatedMedia.cards(in: generatedMediaScope)
     }
 
-    private var generatedMediaLifecycle: some View {
+    private var generatedMediaLifecycle: AnyView {
         let scope = generatedMediaScope
         let key = GeneratedMediaObservationKey(configuration: configuration, conversationID: conversation?.id,
                                                transcriptID: scope?.transcriptID, busy: state.isRunActive,
                                                visible: isActive && scenePhase == .active,
                                                musicJobsRevision: state.musicJobsRevision)
-        return chatLifecycle
+        return AnyView(chatLifecycle
             .task(id: key) {
                 await generatedMedia.observe(scope, client: GatewayClient(configuration: key.configuration),
                                              visible: key.visible, busy: key.busy)
@@ -1001,11 +1002,11 @@ struct AssistantView<Dock: View>: View {
                     GeneratedVideoDrawer(card: card, conversationID: id, configuration: configuration)
                         .mobileSheetPreset(.large)
                 }
-            }
+            })
     }
 
-    private var chatBody: some View {
-        generatedMediaLifecycle
+    private var chatBody: AnyView {
+        AnyView(generatedMediaLifecycle
             .onChange(of: readAloudObservation, initial: true) { _, observation in
                 readAloud.show(observation, owner: readAloudOwner, locale: locale)
             }
@@ -1230,89 +1231,90 @@ struct AssistantView<Dock: View>: View {
                 Button("好") { voiceStartError = nil }
             } message: {
                 Text(voiceStartError ?? "请稍后重试")
-            }
+            })
     }
 
-    @ViewBuilder
-    private var content: some View {
+    private var content: AnyView {
         let cards = GeneratedMediaState.cardsByReply(mediaCards, messages: state.messages)
-        if conversation == nil, onOpenSidebar != nil {
-            if let homeChatError {
-                ContentUnavailableView {
-                    Label("无法打开个人助理", systemImage: "bubble.left")
-                } description: {
-                    Text(homeChatError)
-                } actions: {
-                    Button("重试", action: onRetryHomeChat)
+        return AnyView(Group {
+            if conversation == nil, onOpenSidebar != nil {
+                if let homeChatError {
+                    ContentUnavailableView {
+                        Label("无法打开个人助理", systemImage: "bubble.left")
+                    } description: {
+                        Text(homeChatError)
+                    } actions: {
+                        Button("重试", action: onRetryHomeChat)
+                    }
+                } else {
+                    ProgressView("正在连接助手…").frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            } else if state.isLoading, state.agents.isEmpty {
+                ProgressView("正在连接助手…")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let errorMessage = state.errorMessage, state.agents.isEmpty {
+                VStack(spacing: 16) {
+                    Image(systemName: "network.slash")
+                        .font(.system(size: 48))
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                    Text("无法连接 Gateway")
+                        .mobileTextStyle(.detailTitle)
+                    Text(errorMessage)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("连接设置", action: onOpenSettings)
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.large)
+                    Button("重试") {
+                        Task {
+                            await state.load(using: GatewayClient(configuration: configuration))
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.large)
+                }
+                .padding(24)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if isAwaitingConversationHistory, cards.isEmpty || !isLoadedCurrentConversation {
+                ProgressView("正在读取消息…")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if state.messages.isEmpty, cards.isEmpty, state.answeredSecretRequests.isEmpty, !showsStagedProgress {
+                GeometryReader { viewport in
+                    ScrollView {
+                        LazyVStack(spacing: 16) {
+                            if let errorMessage = state.errorMessage {
+                                ErrorBanner(message: errorMessage)
+                                Button("重试") {
+                                    Task {
+                                        await loadChat()
+                                    }
+                                }
+                                .frame(minHeight: 44)
+                            }
+                            assistantConnectionCard
+                            handoffIncomingBanner
+                            if automationSetup {
+                                ContentUnavailableView("用对话创建定时任务", systemImage: "clock",
+                                                       description: Text("告诉助理何时运行、要做什么。发送前可以编辑。"))
+                            } else {
+                                welcome
+                            }
+                        }
+                        .padding()
+                        .frame(maxWidth: 720)
+                        .frame(maxWidth: .infinity)
+                        .frame(minHeight: max(0, viewport.size.height - 24))
+                    }
+                    .accessibilityIdentifier("chat-message-timeline")
+                    .contentMargins(.top, chatHeaderClearance, for: .scrollContent)
+                    .contentMargins(.bottom, 24, for: .scrollContent)
                 }
             } else {
-                ProgressView("正在连接助手…").frame(maxWidth: .infinity, maxHeight: .infinity)
+                messageTimeline(cards: cards)
             }
-        } else if state.isLoading, state.agents.isEmpty {
-            ProgressView("正在连接助手…")
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if let errorMessage = state.errorMessage, state.agents.isEmpty {
-            VStack(spacing: 16) {
-                Image(systemName: "network.slash")
-                    .font(.system(size: 48))
-                    .foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
-                Text("无法连接 Gateway")
-                    .mobileTextStyle(.detailTitle)
-                Text(errorMessage)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                Button("连接设置", action: onOpenSettings)
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
-                Button("重试") {
-                    Task {
-                        await state.load(using: GatewayClient(configuration: configuration))
-                    }
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.large)
-            }
-            .padding(24)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if isAwaitingConversationHistory, cards.isEmpty || !isLoadedCurrentConversation {
-            ProgressView("正在读取消息…")
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if state.messages.isEmpty, cards.isEmpty, state.answeredSecretRequests.isEmpty, !showsStagedProgress {
-            GeometryReader { viewport in
-                ScrollView {
-                    LazyVStack(spacing: 16) {
-                        if let errorMessage = state.errorMessage {
-                            ErrorBanner(message: errorMessage)
-                            Button("重试") {
-                                Task {
-                                    await loadChat()
-                                }
-                            }
-                            .frame(minHeight: 44)
-                        }
-                        assistantConnectionCard
-                        handoffIncomingBanner
-                        if automationSetup {
-                            ContentUnavailableView("用对话创建定时任务", systemImage: "clock",
-                                                   description: Text("告诉助理何时运行、要做什么。发送前可以编辑。"))
-                        } else {
-                            welcome
-                        }
-                    }
-                    .padding()
-                    .frame(maxWidth: 720)
-                    .frame(maxWidth: .infinity)
-                    .frame(minHeight: max(0, viewport.size.height - 24))
-                }
-                .accessibilityIdentifier("chat-message-timeline")
-                .contentMargins(.top, chatHeaderClearance, for: .scrollContent)
-                .contentMargins(.bottom, 24, for: .scrollContent)
-            }
-        } else {
-            messageTimeline(cards: cards)
-        }
+        })
     }
 
     private func loadChat() async {
@@ -1357,8 +1359,8 @@ struct AssistantView<Dock: View>: View {
         }
     }
 
-    private func messageTimeline(cards: [String: [GeneratedMediaCard]]) -> some View {
-        ZStack {
+    private func messageTimeline(cards: [String: [GeneratedMediaCard]]) -> AnyView {
+        AnyView(ZStack {
             if !timelineRevealed {
                 ProgressView("正在读取消息…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1367,12 +1369,12 @@ struct AssistantView<Dock: View>: View {
             GeometryReader { viewport in
                 messageTimelineScrollView(cards: cards, viewport: viewport)
             }
-        }
+        })
     }
 
-    private func messageTimelineScrollView(cards: [String: [GeneratedMediaCard]], viewport: GeometryProxy) -> some View {
+    private func messageTimelineScrollView(cards: [String: [GeneratedMediaCard]], viewport: GeometryProxy) -> AnyView {
         let maximumMessageWidth = ChatAppearance.maximumMessageWidth(in: viewport.size.width)
-        return ScrollViewReader { scroller in
+        return AnyView(ScrollViewReader { scroller in
             ScrollView {
                 timelineContent(cards: cards, maximumMessageWidth: maximumMessageWidth,
                                 viewportHeight: viewport.size.height, scroller: scroller)
@@ -1408,7 +1410,7 @@ struct AssistantView<Dock: View>: View {
             }
             .modifier(timelineScrollInteraction())
             .overlay(alignment: .bottom) { jumpToBottomButton(scroller) }
-        }
+        })
     }
 
     private func resetTimelineTasksOnDisappear() {
@@ -1578,7 +1580,8 @@ struct AssistantView<Dock: View>: View {
             locale: locale
         )
         ForEach(Array(visibleMessages.enumerated()), id: \.element.scrollID) { index, message in
-            let separator = separatorLabels[index].map { (label: $0, topPadding: CGFloat(index == 0 ? 0 : 4)) }
+            let label = separatorLabels.indices.contains(index) ? separatorLabels[index] : nil
+            let separator = label.map { (label: $0, topPadding: CGFloat(index == 0 ? 0 : 4)) }
             timelineMessageRow(
                 message,
                 media: cards[message.id] ?? [],
@@ -1930,7 +1933,8 @@ struct AssistantView<Dock: View>: View {
         {
             followingBottom = false
             let travel = timelineHeight - chatHeaderClearance - 24 - saved.rowHeight
-            let alignment = abs(travel) > 1 ? saved.offset / travel : 0
+            let rawAlignment = travel.isFinite && abs(travel) > 1 && saved.offset.isFinite ? saved.offset / travel : 0
+            let alignment = rawAlignment.isFinite ? min(2, max(-2, rawAlignment)) : 0
             var transaction = Transaction()
             transaction.disablesAnimations = true
             withTransaction(transaction) {
@@ -2007,8 +2011,9 @@ struct AssistantView<Dock: View>: View {
         } else {
             nil
         }
+        let cachedModelID = cachedSnapshot?.selectedModelID.isEmpty == false ? cachedSnapshot?.selectedModelID : nil
         let effectiveModelID = trimmedSelected.isEmpty
-            ? (cachedSnapshot?.selectedModelID.isEmpty == false ? cachedSnapshot!.selectedModelID : (conversation?.model ?? ""))
+            ? (cachedModelID ?? conversation?.model ?? "")
             : trimmedSelected
         let matchedModel = options.selectedModel ?? cachedSnapshot?.models.first { model in
             model.id == effectiveModelID || model.id.hasSuffix("/\(effectiveModelID)")
@@ -2605,7 +2610,7 @@ struct AssistantView<Dock: View>: View {
                 state.select(agent)
             }
             let title = response.session?.name?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let resolvedTitle = (title?.isEmpty == false ? title! : conversation.title)
+            let resolvedTitle = (title?.isEmpty == false ? title : nil) ?? conversation.title
             let targetSelection = ConversationSelection.existing(
                 id: response.conversationId,
                 title: resolvedTitle,

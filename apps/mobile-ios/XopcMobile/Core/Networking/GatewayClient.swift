@@ -285,18 +285,23 @@ struct GatewayClient: GatewayServing, Sendable {
         guard let store = historyCacheStore,
               let data = await store.readData(scope: historyCacheScope, conversationID: conversationID)
         else { return nil }
-        return try? decoder.decode(ConversationHistory.self, from: data)
+        if let decoded = try? decoder.decode(ConversationHistory.self, from: data) {
+            return decoded
+        }
+        await store.removeConversation(conversationID, scope: historyCacheScope)
+        return nil
     }
 
     func fetchHistory(conversationID: String) async throws -> ConversationHistory {
         let store = historyCacheStore
         let scope = historyCacheScope
         let cachedData = await store?.readData(scope: scope, conversationID: conversationID)
+        let syncToken = cachedData.flatMap { ConversationHistoryCacheStore.extractSyncToken(from: $0) }
         var queryItems = [
             URLQueryItem(name: "view", value: "compact"),
             URLQueryItem(name: "limit", value: "50")
         ]
-        if let cachedData, let syncToken = ConversationHistoryCacheStore.extractSyncToken(from: cachedData) {
+        if let syncToken {
             queryItems.append(URLQueryItem(name: "syncToken", value: syncToken))
         }
         let incomingData = try await requestRawJSON(
@@ -315,6 +320,27 @@ struct GatewayClient: GatewayServing, Sendable {
             }
             return decoded
         } catch {
+            if cachedData != nil {
+                await store?.removeConversation(conversationID, scope: scope)
+                if syncToken != nil {
+                    let freshData = try await requestRawJSON(
+                        path: "/api/sessions/\(conversationID)/history",
+                        queryItems: [
+                            URLQueryItem(name: "view", value: "compact"),
+                            URLQueryItem(name: "limit", value: "50")
+                        ]
+                    )
+                    do {
+                        let decoded = try decoder.decode(ConversationHistory.self, from: freshData)
+                        if let store, decoded.session.transcriptId != nil {
+                            await store.writeData(freshData, scope: scope, conversationID: conversationID)
+                        }
+                        return decoded
+                    } catch {
+                        throw GatewayClientError.invalidPayload(error.localizedDescription)
+                    }
+                }
+            }
             throw GatewayClientError.invalidPayload(error.localizedDescription)
         }
     }

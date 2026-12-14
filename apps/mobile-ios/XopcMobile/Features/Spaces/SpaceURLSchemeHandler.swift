@@ -46,8 +46,7 @@ final class SpaceURLSchemeHandler: NSObject, WKURLSchemeHandler {
                 relativePath: relativePath
             )
             await MainActor.run {
-                self?.activeTasks.removeValue(forKey: taskID)
-                guard !Task.isCancelled else { return }
+                guard let self, self.activeTasks.removeValue(forKey: taskID) != nil, !Task.isCancelled else { return }
                 guard let asset else {
                     schemeTask.didFailWithError(URLError(.fileDoesNotExist))
                     return
@@ -58,6 +57,15 @@ final class SpaceURLSchemeHandler: NSObject, WKURLSchemeHandler {
             }
         }
         activeTasks[taskID] = task
+    }
+
+    @MainActor
+    func cancelAll() {
+        let tasks = activeTasks.values
+        activeTasks.removeAll()
+        for task in tasks {
+            task.cancel()
+        }
     }
 
     private static func response(for asset: SpaceCachedAsset, url: URL) -> URLResponse {

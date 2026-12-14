@@ -143,7 +143,9 @@ struct MarkdownNoteInput: View {
 
     private var selectedRange: Range<String.Index> {
         if case let .selection(range) = selection?.indices,
-           range.lowerBound >= markdown.startIndex, range.upperBound <= markdown.endIndex
+           range.lowerBound >= markdown.startIndex, range.upperBound <= markdown.endIndex,
+           range.lowerBound.samePosition(in: markdown.unicodeScalars) != nil,
+           range.upperBound.samePosition(in: markdown.unicodeScalars) != nil
         {
             return range
         }
@@ -156,8 +158,9 @@ struct MarkdownNoteInput: View {
         let content = range.isEmpty ? placeholder : String(markdown[range])
         let replacement = marker + content + marker
         markdown.replaceSubrange(range, with: replacement)
-        let start = markdown.index(markdown.startIndex, offsetBy: startOffset)
-        selection = TextSelection(range: start ..< markdown.index(start, offsetBy: content.count))
+        let start = markdown.index(markdown.startIndex, offsetBy: startOffset, limitedBy: markdown.endIndex) ?? markdown.endIndex
+        let end = markdown.index(start, offsetBy: content.count, limitedBy: markdown.endIndex) ?? markdown.endIndex
+        selection = TextSelection(range: start ..< end)
     }
 
     private func prefixLine(_ prefix: String) {
@@ -173,11 +176,13 @@ struct MarkdownNoteInput: View {
         let markerLength = marker.map { line[$0].count } ?? 0
         let replacement = marker.map { line[$0] == prefix ? "" : prefix } ?? prefix
         let startOffset = markdown.distance(from: markdown.startIndex, to: lineStart)
-        let markerEnd = markdown.index(lineStart, offsetBy: markerLength)
+        let markerEnd = markdown.index(lineStart, offsetBy: markerLength, limitedBy: lineEnd) ?? lineEnd
         markdown.replaceSubrange(lineStart ..< markerEnd, with: replacement)
         let delta = replacement.count - markerLength
-        let start = markdown.index(markdown.startIndex, offsetBy: max(startOffset + replacement.count, lowerOffset + delta))
-        let end = markdown.index(markdown.startIndex, offsetBy: max(startOffset + replacement.count, upperOffset + delta))
+        let clampedStart = max(0, max(startOffset + replacement.count, lowerOffset + delta))
+        let clampedEnd = max(clampedStart, max(startOffset + replacement.count, upperOffset + delta))
+        let start = markdown.index(markdown.startIndex, offsetBy: clampedStart, limitedBy: markdown.endIndex) ?? markdown.endIndex
+        let end = markdown.index(markdown.startIndex, offsetBy: clampedEnd, limitedBy: markdown.endIndex) ?? markdown.endIndex
         selection = start == end ? TextSelection(insertionPoint: start) : TextSelection(range: start ..< end)
     }
 }

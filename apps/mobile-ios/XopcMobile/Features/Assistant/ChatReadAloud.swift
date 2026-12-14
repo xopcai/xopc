@@ -232,7 +232,7 @@ struct ChatSpeechObservation: Equatable {
         chunks = ChatSpeechText.chunks(from: text)
         guard !chunks.isEmpty else { return false }
         sourceID = id
-        chunkIndex = min(saved.chunk, chunks.count - 1)
+        chunkIndex = max(0, min(saved.chunk, chunks.count - 1))
         chunkCount = chunks.count
         playbackPosition = saved
         language = ChatSpeechText.language(for: text, fallback: locale)

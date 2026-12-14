@@ -313,6 +313,8 @@ export struct XopcMarkdownView {
     const measure = context.getMeasureUtils();
     for (const block of this.blocks) {
       if (block.kind !== 'table') continue;
+      // Track observable tableVersion so in-place cell updates during streaming trigger width recomputation.
+      if ((block.tableVersion ?? 0) < 0) continue;
       widths.set(block.id, markdownTableWidths(this.tableRows(block), this.tableViewport,
         (text: string, strong: boolean): number => context.px2vp(measure.measureText({
           textContent: text, fontSize: 16,

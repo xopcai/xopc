@@ -53,7 +53,7 @@ struct ConversationsView: View {
     @State private var showingAgentPicker = false
 
     private var agentsByID: [String: AgentSummary] {
-        Dictionary(uniqueKeysWithValues: allAgents.map { ($0.id, $0) })
+        Dictionary(allAgents.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
     }
 
     private var browsingGroups: Bool {
@@ -231,32 +231,34 @@ struct ConversationsView: View {
         }
     }
 
-    @ViewBuilder private func conversationList(_ page: ConversationHistoryMode) -> some View {
-        if state.isAwaitingResults, visibleConversations.isEmpty {
-            ConversationLoadingSkeleton()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if let errorMessage = state.errorMessage, state.conversations.isEmpty {
-            ContentUnavailableView {
-                Label("无法读取对话", systemImage: "network.slash")
-            } description: {
-                Text(errorMessage)
-            } actions: {
-                Button("连接设置", action: onOpenSettings)
-                Button("重试") { reload() }
-            }
-        } else if visibleConversations.isEmpty {
-            if state.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                ContentUnavailableView("暂无对话", systemImage: "bubble.left.and.bubble.right")
+    private func conversationList(_ page: ConversationHistoryMode) -> AnyView {
+        AnyView(Group {
+            if state.isAwaitingResults, visibleConversations.isEmpty {
+                ConversationLoadingSkeleton()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let errorMessage = state.errorMessage, state.conversations.isEmpty {
+                ContentUnavailableView {
+                    Label("无法读取对话", systemImage: "network.slash")
+                } description: {
+                    Text(errorMessage)
+                } actions: {
+                    Button("连接设置", action: onOpenSettings)
+                    Button("重试") { reload() }
+                }
+            } else if visibleConversations.isEmpty {
+                if state.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    ContentUnavailableView("暂无对话", systemImage: "bubble.left.and.bubble.right")
+                } else {
+                    ContentUnavailableView.search(text: state.searchText)
+                }
             } else {
-                ContentUnavailableView.search(text: state.searchText)
+                conversationListScrollView(page)
             }
-        } else {
-            conversationListScrollView(page)
-        }
+        })
     }
 
-    private func conversationListScrollView(_ page: ConversationHistoryMode) -> some View {
-        ScrollViewReader { scroller in
+    private func conversationListScrollView(_ page: ConversationHistoryMode) -> AnyView {
+        AnyView(ScrollViewReader { scroller in
             List {
                 Color.clear
                     .frame(height: 0)
@@ -293,7 +295,7 @@ struct ConversationsView: View {
                     scroller.scrollTo("conversations-list-top", anchor: .top)
                 }
             }
-        }
+        })
     }
 
     @ViewBuilder
@@ -393,44 +395,46 @@ struct ConversationsView: View {
         groupName = name
     }
 
-    @ViewBuilder private func groupList(_ page: ConversationHistoryMode) -> some View {
-        if page == mode, catalogLoading {
-            ConversationLoadingSkeleton().frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if page == mode, catalogFailed {
-            ContentUnavailableView {
-                Label("加载失败", systemImage: "exclamationmark.circle")
-            } actions: {
-                Button("重试") { Task { await loadCatalog(page) } }
-            }
-        } else {
-            let query = page == mode ? state.searchText.trimmingCharacters(in: .whitespacesAndNewlines) : ""
-            let unassigned = AppLocalization.string("未分配", locale: locale)
-            let projectRows = projects.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) }
-            let showUnassigned = query.isEmpty || unassigned.localizedCaseInsensitiveContains(query)
-            if projectRows.isEmpty, !showUnassigned {
-                if query.isEmpty {
-                    ContentUnavailableView("暂无项目", systemImage: "folder")
-                } else {
-                    ContentUnavailableView.search(text: query)
+    private func groupList(_ page: ConversationHistoryMode) -> AnyView {
+        AnyView(Group {
+            if page == mode, catalogLoading {
+                ConversationLoadingSkeleton().frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if page == mode, catalogFailed {
+                ContentUnavailableView {
+                    Label("加载失败", systemImage: "exclamationmark.circle")
+                } actions: {
+                    Button("重试") { Task { await loadCatalog(page) } }
                 }
             } else {
-                List {
-                    if showUnassigned {
-                        Button { choose(.unassigned, name: unassigned) } label: {
-                            Label(unassigned, systemImage: "tray")
+                let query = page == mode ? state.searchText.trimmingCharacters(in: .whitespacesAndNewlines) : ""
+                let unassigned = AppLocalization.string("未分配", locale: locale)
+                let projectRows = projects.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) }
+                let showUnassigned = query.isEmpty || unassigned.localizedCaseInsensitiveContains(query)
+                if projectRows.isEmpty, !showUnassigned {
+                    if query.isEmpty {
+                        ContentUnavailableView("暂无项目", systemImage: "folder")
+                    } else {
+                        ContentUnavailableView.search(text: query)
+                    }
+                } else {
+                    List {
+                        if showUnassigned {
+                            Button { choose(.unassigned, name: unassigned) } label: {
+                                Label(unassigned, systemImage: "tray")
+                            }
+                        }
+                        ForEach(projectRows) { project in
+                            Button { choose(.project(project.id), name: project.name) } label: {
+                                Label(project.name, systemImage: "folder")
+                            }
                         }
                     }
-                    ForEach(projectRows) { project in
-                        Button { choose(.project(project.id), name: project.name) } label: {
-                            Label(project.name, systemImage: "folder")
-                        }
-                    }
+                    .listStyle(.plain)
+                    .scrollContentBackground(.hidden)
+                    .contentMargins(.bottom, 24, for: .scrollContent)
                 }
-                .listStyle(.plain)
-                .scrollContentBackground(.hidden)
-                .contentMargins(.bottom, 24, for: .scrollContent)
             }
-        }
+        })
     }
 
     private func loadAgentsCatalog() async {

@@ -425,6 +425,29 @@ extension ChatRenderingTests {
         .init(name: "assistant_delta", sequence: 1, messageId: "answer", delta: text, offset: offset,
               status: nil, errorMessage: nil, toolName: nil, stage: nil)
     }
+
+    @Test func timelineDeduplicatesCollidingIDsAndScrollIDs() throws {
+        let json = """
+        [
+          {"id":"m1","role":"user","content":"first","metadata":{"clientMessageId":"c1"}},
+          {"id":"m2","role":"user","content":"updated","metadata":{"clientMessageId":"c1"}},
+          {"id":"a1","role":"assistant","content":"draft"},
+          {"id":"a1","role":"assistant","content":"final"}
+        ]
+        """
+        let wire = try JSONDecoder().decode([WireMessage].self, from: Data(json.utf8))
+        let timeline = AssistantState.timeline(from: wire)
+        #expect(timeline.count == 2)
+        #expect(timeline.map(\.scrollID) == ["c1", "a1"])
+        #expect(timeline.map(\.text) == ["updated", "final"])
+    }
+
+    @Test func canonicalWavSilenceClampsNonFiniteAndNegativeDurations() {
+        #expect(CanonicalWav.silence(duration: .nan).count == CanonicalWav.headerSize)
+        #expect(CanonicalWav.silence(duration: -5).count == CanonicalWav.headerSize)
+        #expect(CanonicalWav.silence(duration: .infinity).count == CanonicalWav.headerSize)
+        #expect(CanonicalWav.silence(duration: 0.1).count > CanonicalWav.headerSize)
+    }
 }
 
 @MainActor

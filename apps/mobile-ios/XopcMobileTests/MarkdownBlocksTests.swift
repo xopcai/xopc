@@ -46,4 +46,39 @@ struct MarkdownBlocksTests {
         #expect(Set(rows.map(\.id)).count == rows.count)
         #expect(rows.allSatisfy { Set($0.cells.map(\.id)).count == $0.cells.count })
     }
+
+    @Test func streamingTableSkipsBarePipeStubAndUpdatesReconciledCells() {
+        let partial = MarkdownPart.project(
+            MarkdownBlock.parse("| Col A | Col B |\n| --- | --- |\n|"),
+            previous: []
+        )
+        guard case let .table(initialRows, _) = partial.first?.block else {
+            Issue.record("Expected a table block")
+            return
+        }
+        #expect(initialRows.count == 1)
+
+        let mid = MarkdownPart.project(
+            MarkdownBlock.parse("| Col A | Col B |\n| --- | --- |\n| First"),
+            previous: partial
+        )
+        guard case let .table(midRows, _) = mid.first?.block else {
+            Issue.record("Expected a table block")
+            return
+        }
+        #expect(midRows.count == 2)
+        #expect(midRows[1].cells.map(\.text) == ["First", ""])
+
+        let complete = MarkdownPart.project(
+            MarkdownBlock.parse("| Col A | Col B |\n| --- | --- |\n| First cell | Second cell |"),
+            previous: mid
+        )
+        guard case let .table(finalRows, _) = complete.first?.block else {
+            Issue.record("Expected a table block")
+            return
+        }
+        #expect(finalRows[1].id == midRows[1].id)
+        #expect(finalRows[1].cells.map(\.id) == midRows[1].cells.map(\.id))
+        #expect(finalRows[1].cells.map(\.text) == ["First cell", "Second cell"])
+    }
 }

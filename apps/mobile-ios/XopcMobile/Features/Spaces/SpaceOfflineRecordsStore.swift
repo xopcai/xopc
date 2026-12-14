@@ -234,7 +234,9 @@ extension SpaceOfflineRecordsStore {
         }
         for conflict in response.conflicts {
             let clientJSON: String? = conflict.clientData.flatMap { raw in
-                (try? JSONSerialization.data(withJSONObject: raw.foundationObject, options: [.sortedKeys]))
+                let obj = raw.foundationObject
+                guard JSONSerialization.isValidJSONObject(obj) else { return nil }
+                return (try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys]))
                     .flatMap { String(data: $0, encoding: .utf8) }
             }
             let serverJSON = (try? JSONEncoder().encode(conflict.serverRecord)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"

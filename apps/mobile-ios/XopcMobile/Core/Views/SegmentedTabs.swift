@@ -476,7 +476,8 @@ private struct SegmentTrack: Layout {
                           anchor: .center, proposal: ProposedViewSize(width: width, height: height))
         }
 
-        let clampedPage = min(max(0, page), CGFloat(widths.count - 1))
+        let safePage = page.isFinite ? page : 0
+        let clampedPage = min(max(0, safePage), CGFloat(widths.count - 1))
         let left = Int(clampedPage)
         let right = min(left + 1, widths.count - 1)
         let fraction = clampedPage - CGFloat(left)

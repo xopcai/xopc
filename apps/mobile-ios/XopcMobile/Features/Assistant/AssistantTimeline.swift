@@ -33,7 +33,7 @@ extension AssistantState {
                 toolCountsByTurnID[turnId, default: 0] += count
             }
         }
-        return messages.enumerated().compactMap { index, message in
+        let projected = messages.enumerated().compactMap { index, message -> TimelineMessage? in
             guard message.display != false, message.metadata?.hiddenFromClient != true else { return nil }
             let text = (message.role == "assistant" ? message.answerText : message.content.text)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -48,7 +48,7 @@ extension AssistantState {
                     kind: kind,
                     sourceId: source.sourceId,
                     expectedVersion: source.version,
-                    title: title?.isEmpty == false ? title! : source.sourceId
+                    title: (title?.isEmpty == false ? title : nil) ?? source.sourceId
                 )
             } ?? []
             let details = message.details
@@ -117,6 +117,23 @@ extension AssistantState {
                 timestampMs: message.timestamp?.milliseconds ?? old?.timestampMs
             )
         }
+        var deduped: [TimelineMessage] = []
+        deduped.reserveCapacity(projected.count)
+        var indexByID: [String: Int] = [:]
+        var indexByScrollID: [String: Int] = [:]
+        for item in projected {
+            if let existing = indexByID[item.id] ?? indexByScrollID[item.scrollID] {
+                deduped[existing] = item
+                indexByID[item.id] = existing
+                indexByScrollID[item.scrollID] = existing
+            } else {
+                let position = deduped.count
+                deduped.append(item)
+                indexByID[item.id] = position
+                indexByScrollID[item.scrollID] = position
+            }
+        }
+        return deduped
     }
 
     private nonisolated static func toolCallCount(in message: WireMessage) -> Int {

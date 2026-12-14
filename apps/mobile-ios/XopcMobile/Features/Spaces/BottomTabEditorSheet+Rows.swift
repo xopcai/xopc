@@ -114,8 +114,8 @@ extension BottomTabEditorSheet {
         DragGesture(minimumDistance: 4, coordinateSpace: .named("bottom-tab-editor-root"))
             .onChanged { value in
                 guard !saving else { return }
-                if case let .relocatedNative(tab, _) = dragSource, tab == nativeTab {
-                    updateDragHover(at: value.location, source: dragSource!)
+                if let currentSource = dragSource, case let .relocatedNative(tab, _) = currentSource, tab == nativeTab {
+                    updateDragHover(at: value.location, source: currentSource)
                 } else if dragSource == nil {
                     statusBanner = nil
                     selectedTab = nil
@@ -126,8 +126,8 @@ extension BottomTabEditorSheet {
                 }
             }
             .onEnded { value in
-                if case let .relocatedNative(tab, _) = dragSource, tab == nativeTab {
-                    updateDragHover(at: value.location, source: dragSource!)
+                if let currentSource = dragSource, case let .relocatedNative(tab, _) = currentSource, tab == nativeTab {
+                    updateDragHover(at: value.location, source: currentSource)
                     finishDrag()
                 }
             }
@@ -243,8 +243,8 @@ extension BottomTabEditorSheet {
         DragGesture(minimumDistance: 4, coordinateSpace: .named("bottom-tab-editor-root"))
             .onChanged { value in
                 guard !saving else { return }
-                if case let .space(draggedSpace, _) = dragSource, draggedSpace.extensionId == space.extensionId {
-                    updateDragHover(at: value.location, source: dragSource!)
+                if let currentSource = dragSource, case let .space(draggedSpace, _) = currentSource, draggedSpace.extensionId == space.extensionId {
+                    updateDragHover(at: value.location, source: currentSource)
                 } else if dragSource == nil {
                     statusBanner = nil
                     selectedTab = nil
@@ -255,8 +255,8 @@ extension BottomTabEditorSheet {
                 }
             }
             .onEnded { value in
-                if case let .space(draggedSpace, _) = dragSource, draggedSpace.extensionId == space.extensionId {
-                    updateDragHover(at: value.location, source: dragSource!)
+                if let currentSource = dragSource, case let .space(draggedSpace, _) = currentSource, draggedSpace.extensionId == space.extensionId {
+                    updateDragHover(at: value.location, source: currentSource)
                     finishDrag()
                 }
             }

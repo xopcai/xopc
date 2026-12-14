@@ -135,7 +135,7 @@ extension DeviceDataTools {
         guard let downloadURL = Self.artifactHTTPURL(arguments.downloadUrl) else {
             return try JSONSerialization.data(withJSONObject: ["type": "json", "value": ["ok": false, "error": "ARTIFACT_INVALID_DOWNLOAD_URL"]])
         }
-        guard let segments = Self.normalizeArtifactSegments(arguments.relativePath) else {
+        guard let segments = Self.normalizeArtifactSegments(arguments.relativePath), let lastSegment = segments.last else {
             return try JSONSerialization.data(withJSONObject: ["type": "json", "value": ["ok": false, "error": "ARTIFACT_PATH_DENIED"]])
         }
         let mobileMax = 50 * 1024 * 1024
@@ -167,7 +167,7 @@ extension DeviceDataTools {
         guard actualSha256 == expectedSha256 else {
             return try JSONSerialization.data(withJSONObject: ["type": "json", "value": ["ok": false, "error": "ARTIFACT_INTEGRITY_FAILED"]])
         }
-        let target = canonicalParent.appendingPathComponent(segments.last!, isDirectory: false)
+        let target = canonicalParent.appendingPathComponent(lastSegment, isDirectory: false)
         try data.write(to: target, options: .atomic)
         return try Self.artifactSuccess([
             "relativePath": segments.joined(separator: "/"),

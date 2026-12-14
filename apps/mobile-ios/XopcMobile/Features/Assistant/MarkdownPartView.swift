@@ -264,8 +264,11 @@ private extension MarkdownPartView {
         guard trimmed.hasPrefix("["), trimmed.hasSuffix(")"),
               let split = trimmed.range(of: "](")
         else { return nil }
-        let label = String(trimmed[trimmed.index(after: trimmed.startIndex) ..< split.lowerBound])
-        let href = String(trimmed[split.upperBound ..< trimmed.index(before: trimmed.endIndex)])
+        let labelStart = trimmed.index(after: trimmed.startIndex)
+        let hrefEnd = trimmed.index(before: trimmed.endIndex)
+        guard labelStart <= split.lowerBound, split.upperBound <= hrefEnd else { return nil }
+        let label = String(trimmed[labelStart ..< split.lowerBound])
+        let href = String(trimmed[split.upperBound ..< hrefEnd])
         guard NoteMarkdownCodec.isNoteAttachmentURI(href),
               let attachmentID = NoteMarkdownCodec.noteAttachmentID(from: href)
         else { return nil }
@@ -283,12 +286,14 @@ private extension MarkdownPartView {
                         HStack(alignment: .top, spacing: 0) {
                             ForEach(Array(row.cells.enumerated()), id: \.element.id) { columnIndex, cell in
                                 let alignment = columnIndex < alignments.count ? alignments[columnIndex] : .leading
-                                inline(cell.text, fontSize: tableFontSize)
+                                let cellWidth: CGFloat? = widths.indices.contains(columnIndex)
+                                    ? max(16, widths[columnIndex] - 2 * cellInset) : nil
+                                inline(cell.text, fontSize: tableFontSize, animated: false)
                                     .font(.system(size: tableFontSize))
                                     .fontWeight(row.isHeader ? .semibold : .regular)
                                     .multilineTextAlignment(textAlignment(alignment))
                                     .fixedSize(horizontal: false, vertical: true)
-                                    .frame(width: widths[columnIndex] - 2 * cellInset, alignment: frameAlignment(alignment))
+                                    .frame(width: cellWidth, alignment: frameAlignment(alignment))
                                     .padding(.horizontal, cellInset)
                                     .padding(.vertical, 8)
                             }
@@ -331,14 +336,15 @@ private extension MarkdownPartView {
         }
         let minTotal = minimum.reduce(0, +)
         let extra = preferred.reduce(0, +) - minTotal
-        let fraction = extra > 0 ? min(1, max(0, (tableViewport - minTotal) / extra)) : 0
+        let safeViewport = tableViewport.isFinite ? max(0, tableViewport) : 0
+        let fraction = extra > 0 ? min(1, max(0, (safeViewport - minTotal) / extra)) : 0
         return zip(minimum, preferred).map { $0 + floor(($1 - $0) * fraction) }
     }
 
     @ViewBuilder
-    func inline(_ text: String, fontSize: Double = 16) -> some View {
+    func inline(_ text: String, fontSize: Double = 16, animated: Bool = true) -> some View {
         if MathMarkdownSyntax.mayContainMath(text) {
-            MathMarkdownView(markdown: text, streaming: streaming, fontSize: fontSize, enabled: mathEnabled)
+            MathMarkdownView(markdown: text, streaming: animated && streaming, fontSize: fontSize, enabled: mathEnabled)
         } else if text.contains("==") {
             Text(NoteMarkdownCodec.renderInlineAttributedString(
                 text,
@@ -346,6 +352,10 @@ private extension MarkdownPartView {
                 accentColor: mobileTheme.action,
                 codeBackground: mobileTheme.grouped
             ))
+        } else if !animated {
+            let parsed = (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+                ?? AttributedString(text)
+            Text(parsed)
         } else {
             StreamingMarkdownText(source: text, streaming: streaming)
         }
