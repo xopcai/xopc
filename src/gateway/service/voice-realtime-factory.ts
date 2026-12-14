@@ -3,7 +3,9 @@ import type { Config } from '../../config/schema.js';
 import { projectForgottenHistoryMessages } from '../../memory-learning/forgotten-history.js';
 import type { RealtimeRuntime } from '../../realtime/runtime.js';
 import type { SessionIndex } from '../../session/index.js';
-import { buildSessionDisplayMessages } from '../../session/session-context-for-llm.js';
+import { buildSessionDisplayMessages, isTranscriptCustomMessageEntry } from '../../session/session-context-for-llm.js';
+import { VOICE_CHAT_MESSAGE_TYPE } from '../../session/voice-transcript.js';
+import { getUserTimezone } from '../../user-model/repository.js';
 import { getSessionConfig } from '../../storage/sqlite/config-repository.js';
 import {
   bumpSessionInputRevision,
@@ -41,7 +43,7 @@ export function createGatewayVoiceRealtimeRuntime(deps: GatewayVoiceRealtimeDeps
       deps.emit('session.transcript_updated', { key: conversationId });
     },
     isPrincipalActive: deps.isPrincipalActive,
-    getConversationContext: async (conversationId, expectedTranscriptId, baseInstructions, actions = false) => {
+    getConversationContext: async (conversationId, expectedTranscriptId, baseInstructions, actions = false, excludeVoiceResultTurnIds) => {
       const sessionIndex = deps.getSessionIndex();
       const before = await sessionIndex.getSessionMetadata(conversationId);
       if (before?.transcriptId !== expectedTranscriptId) throw new Error('Conversation changed before voice connection');
@@ -58,18 +60,29 @@ export function createGatewayVoiceRealtimeRuntime(deps: GatewayVoiceRealtimeDeps
         workspaceId,
         projectId: after?.projectId,
       }).filter((message) => message !== sentinel);
+      let timezone: string | undefined;
+      try { timezone = getUserTimezone(); } catch { /* fall back to host timezone */ }
       const user = buildVoiceUserContext({ getConfig: deps.getConfig, conversationId, history: messages });
       const persona = buildVoicePersonaContext({
         getConfig: deps.getConfig,
         conversationId,
-        maxChars: voicePersonaBudget(baseInstructions, undefined, actions, user),
+        maxChars: voicePersonaBudget(baseInstructions, undefined, actions, user, timezone),
       });
+      const rows = await sessionIndex.getStore().loadTranscriptRows(conversationId);
+      const sharedChatRows = excludeVoiceResultTurnIds?.size
+        ? rows.filter((row) => {
+            if (!isTranscriptCustomMessageEntry(row) || row.customType !== VOICE_CHAT_MESSAGE_TYPE) return true;
+            const details = row.details && typeof row.details === 'object' ? row.details as Record<string, unknown> : undefined;
+            return !(details?.source === 'agent_result' && typeof details.turnId === 'string' && excludeVoiceResultTurnIds.has(details.turnId));
+          })
+        : rows;
       const context = {
         actions,
+        timezone,
         user,
         identity: persona.block,
         history: messages,
-        sharedChat: buildVoiceHistory(buildSessionDisplayMessages(await sessionIndex.getStore().loadTranscriptRows(conversationId)), 2_400),
+        sharedChat: buildVoiceHistory(buildSessionDisplayMessages(sharedChatRows), 6_000),
         isCurrent: () => persona.isCurrent() && user?.isCurrent() !== false,
       };
       const memory = buildVoiceMemoryContext({
@@ -91,7 +104,7 @@ export function createGatewayVoiceRealtimeRuntime(deps: GatewayVoiceRealtimeDeps
         display: false,
         details: { callId, itemId: entry.itemId, role: entry.role, interrupted: entry.interrupted, engine: 'omni' },
       });
-      deps.emit('session.transcript_updated', { key: conversationId });
+      deps.emit('session.transcript_updated', { key: conversationId, source: 'voice_omni_transcript' });
     },
     onConversationInput: (conversationId) => {
       bumpSessionInputRevision(getSqliteDatabase(), conversationId);

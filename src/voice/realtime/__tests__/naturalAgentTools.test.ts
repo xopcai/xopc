@@ -128,4 +128,78 @@ describe('natural voice Agent actions', () => {
     expect((test.result.mock.calls[0][1] as { result: string }).result.length).toBeLessThanOrEqual(8000);
     test.bridge.close();
   });
+
+  it('keeps only the final answer when an Agent run emits pre-tool narration before the final response', async () => {
+    const test = setup();
+    await test.bridge.handle(execute);
+    expect(test.bridge.ownedRunIds().has('run-1')).toBe(true);
+    test.emit({ type: 'assistant_message_start', payload: { messageId: 'm1' } });
+    test.emit({ type: 'assistant_delta', payload: { delta: '我先帮你检索一下最新资料。' } });
+    test.emit({ type: 'assistant_message_end', payload: { messageId: 'm1', presentation: 'narration' } });
+    test.emit({ type: 'tool_start', payload: { toolCallId: 'search-1', toolName: 'web_search' } });
+    test.emit({ type: 'tool_end', payload: { toolCallId: 'search-1', toolName: 'web_search', status: 'ok' } });
+    test.emit({ type: 'assistant_message_start', payload: { messageId: 'm2' } });
+    test.emit({ type: 'assistant_delta', payload: { delta: '核心进展包括 AmphionLive、Qwen-Audio-3.1-Live 和 GPT-Live-1.1。' } });
+    test.emit({ type: 'assistant_message_end', payload: { messageId: 'm2', presentation: 'answer' } });
+    test.emit({ type: 'run_end', payload: { status: 'success' } });
+    await vi.waitFor(() => expect(test.result).toHaveBeenCalledWith('task-1', {
+      taskId: 'task-1',
+      status: 'completed',
+      statusScope: 'agent_turn',
+      result: '核心进展包括 AmphionLive、Qwen-Audio-3.1-Live 和 GPT-Live-1.1。',
+    }));
+    test.bridge.close();
+  });
+
+  it('avoids requesting a duplicate spoken ack when agent_execute was already preceded by speech in the same response', async () => {
+    const test = setup();
+    const bridge = new NaturalAgentTools({
+      broker: test.broker,
+      conversationId: 'chat',
+      transcriptId: 'transcript',
+      callId: 'call',
+      send: test.send,
+      output: test.output,
+      result: test.result,
+      hasSpokenResponse: (id) => id === 'response-1',
+    });
+    await bridge.handle(execute);
+    expect(test.output).toHaveBeenCalledWith(
+      'tool-1',
+      expect.objectContaining({ taskId: 'task-1', status: 'running' }),
+      false,
+    );
+    bridge.close();
+    test.bridge.close();
+  });
+
+  it('cleans markdown URLs in agent_task_status before applying the 8000-char cap and releases ownedRunIds on delivery failure', async () => {
+    const test = setup();
+    await test.bridge.handle(execute);
+    const verboseTable = Array.from({ length: 60 }, (_, idx) =>
+      `| **Model-${idx}** | 详情 [文档](https://example.invalid/very/long/path/segment/for/model-${idx}/${'a'.repeat(120)}) |`,
+    ).join('\n');
+    expect(verboseTable.length).toBeGreaterThan(8_000);
+    test.emit({ type: 'assistant_delta', payload: { delta: verboseTable } });
+    test.emit({ type: 'run_end', payload: { status: 'completed' } });
+    await vi.waitFor(() => expect(test.result).toHaveBeenCalledOnce());
+    const delivered = test.result.mock.calls[0]![1] as { result: string; resultTruncated?: boolean };
+    expect(delivered.result).toContain('Model-0: 详情 文档');
+    expect(delivered.result).toContain('Model-59: 详情 文档');
+    expect(delivered.result).not.toContain('https://');
+    expect(delivered.resultTruncated).toBeUndefined();
+
+    await test.bridge.handle({ ...execute, id: 'status-check', name: 'agent_task_status', arguments: '{}' });
+    expect(test.output).toHaveBeenLastCalledWith('status-check', expect.objectContaining({
+      result: expect.stringContaining('Model-0: 详情 文档'),
+    }));
+    test.bridge.close();
+
+    const broken = setup();
+    broken.broker.delegate.mockImplementationOnce(async () => ({ taskId: 'task-broken', runId: 'run-broken', events: (async function* () {})() }));
+    await broken.bridge.handle(execute);
+    await vi.waitFor(() => expect(broken.result).toHaveBeenCalledOnce());
+    expect(broken.bridge.ownedRunIds().has('run-broken')).toBe(false);
+    broken.bridge.close();
+  });
 });

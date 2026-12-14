@@ -7,6 +7,7 @@ export type VoiceEventSink = <T extends VoiceServerEvent['type']>(
 
 export interface VoiceEngine {
   restoreTasks?(): void;
+  ownedTaskRunIds?(): ReadonlySet<string>;
   updateContext?(instructions: string, chat: string): boolean;
   start(): Promise<void>;
   appendAudio(bytes: Uint8Array): void;

@@ -844,4 +844,184 @@ describe('Omni voice engine', () => {
     await vi.waitFor(() => expect(test.send).toHaveBeenCalledWith('response.done', expect.objectContaining({ responseId: 'after-stall' })));
   });
 
+  it('does not permanently leak pendingInputs when an uncommitted Higgs utterance is superseded', async () => {
+    const outcome = Promise.withResolvers<VoiceAgentEvent>();
+    const broker = {
+      delegate: vi.fn(async () => ({
+        taskId: 'task-leak',
+        runId: 'run-leak',
+        events: (async function* () {
+          yield { type: 'assistant_delta', payload: { delta: '最新模型：AmphionLive、Qwen-Audio-3.1-Live、GPT-Live-1.1。' } };
+          yield await outcome.promise;
+        })(),
+      })),
+      cancel: vi.fn(async () => true),
+    };
+    const test = await setup(undefined, true, false, 'boson', undefined, broker);
+    // Stray noise triggers speech_started without ever producing a transcript.
+    test.emit({ type: 'input_audio_buffer.speech_started', item_id: 'noise-1' });
+    test.emit({ type: 'input_audio_buffer.speech_stopped', item_id: 'noise-1' });
+    // Real user turn supersedes noise-1 with a new item_id.
+    test.emit({ type: 'input_audio_buffer.speech_started', item_id: 'real-1' });
+    test.emit({ type: 'input_audio_buffer.speech_stopped', item_id: 'real-1' });
+    test.emit({ type: 'input_audio_buffer.committed', item_id: 'real-1' });
+    test.emit({ type: 'conversation.item.input_audio_transcription.completed', item_id: 'real-1', transcript: '查一下最新全双工语音模型。' });
+    test.emit({ type: 'response.created', response: { id: 'r-call' } });
+    const call = { type: 'function_call', call_id: 'call-leak', name: 'agent_execute', arguments: '{"task":"查一下最新全双工语音模型"}' };
+    test.emit({ ...call, type: 'response.function_call_arguments.done', response_id: 'r-call' });
+    test.emit({ type: 'response.done', response: { id: 'r-call', status: 'completed', output: [call] } });
+    await vi.waitFor(() => expect(broker.delegate).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(test.received.some(e => e.type === 'conversation.item.create' && e.item?.type === 'function_call_output')).toBe(true));
+    // Acknowledge running output and settle ack response.
+    test.emit({ type: 'conversation.item.added', item: { type: 'function_call_output', call_id: 'call-leak' } });
+    await vi.waitFor(() => expect(test.received.filter(e => e.type === 'response.create')).toHaveLength(1));
+    test.emit({ type: 'response.created', response: { id: 'r-ack' } });
+    test.emit({ type: 'response.done', response: { id: 'r-ack', status: 'completed' } });
+
+    // Complete task: pendingInputs must NOT be stuck on noise-1, so result AND response.create both deliver!
+    outcome.resolve({ type: 'run_end', payload: { status: 'completed' } });
+    await vi.waitFor(() => expect(test.received).toContainEqual(expect.objectContaining({
+      type: 'conversation.item.create',
+      item: expect.objectContaining({
+        type: 'message',
+        content: [expect.objectContaining({ text: expect.stringContaining('AmphionLive') })],
+      }),
+    })));
+    test.emit({ type: 'conversation.item.added', item: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'ok' }] } });
+    await vi.waitFor(() => expect(test.received.filter(e => e.type === 'response.create')).toHaveLength(2));
+  });
+
+  it('prunes a stale uncommitted Higgs speech_started so conversation idle and deferred responses recover', async () => {
+    const test = await setup(undefined, true, false, 'boson');
+    vi.useFakeTimers();
+    test.emit({ type: 'input_audio_buffer.speech_started', item_id: 'cough' });
+    test.emit({ type: 'input_audio_buffer.speech_stopped', item_id: 'cough' });
+    await vi.waitFor(() => expect(test.send).toHaveBeenCalledWith('input.speech_stopped', { utteranceId: 'cough' }));
+    expect(engine.isConversationIdle?.()).toBe(false);
+    await vi.advanceTimersByTimeAsync(3_100);
+    expect(engine.isConversationIdle?.()).toBe(true);
+  });
+
+  it('injects cleaned agent_execute results into upstream context immediately even while user is speaking, deferring only response.create', async () => {
+    const outcome = Promise.withResolvers<VoiceAgentEvent>();
+    const broker = {
+      delegate: vi.fn(async () => ({
+        taskId: 'task-race',
+        runId: 'run-race',
+        events: (async function* () {
+          yield {
+            type: 'assistant_delta',
+            payload: {
+              delta: [
+                '截至 2026 年 12 月 15 日：',
+                '| 近期更新 | 关键信息 |',
+                '| --- | --- |',
+                '| **12月8日 · AmphionLive** | 公开框架。[论文](https://arxiv.org/abs/2612.01234) |',
+                '| **11月19日 · GPT-Live-1.1** | 全双工升级。[系统卡](https://openai.com/gpt-live-1-1) |',
+              ].join('\n'),
+            },
+          };
+          yield await outcome.promise;
+        })(),
+      })),
+      cancel: vi.fn(async () => true),
+    };
+    const test = await setup(undefined, true, false, 'boson', undefined, broker);
+    test.emit({ type: 'input_audio_buffer.speech_started', item_id: 'q1' });
+    test.emit({ type: 'input_audio_buffer.speech_stopped', item_id: 'q1' });
+    test.emit({ type: 'input_audio_buffer.committed', item_id: 'q1' });
+    test.emit({ type: 'conversation.item.input_audio_transcription.completed', item_id: 'q1', transcript: '帮我查全双工语音模型' });
+    test.emit({ type: 'response.created', response: { id: 'r1' } });
+    // Ada speaks her intention in the same response as agent_execute.
+    test.emit({ type: 'response.output_audio.delta', response_id: 'r1', item_id: 'spoken-1', content_index: 0, delta: Buffer.alloc(960, 1).toString('base64') });
+    const call = { type: 'function_call', call_id: 'call-race', name: 'agent_execute', arguments: '{"task":"查全双工语音模型"}' };
+    test.emit({ ...call, type: 'response.function_call_arguments.done', response_id: 'r1' });
+    test.emit({ type: 'response.done', response: { id: 'r1', status: 'completed', output: [call] } });
+    await vi.waitFor(() => expect(test.sendAudio).toHaveBeenCalled());
+    engine.acknowledge('r1', 20);
+    await vi.waitFor(() => expect(broker.delegate).toHaveBeenCalledOnce());
+    // Wait briefly: because Ada already spoke in r1, function_call_output must NOT trigger a redundant response.create.
+    await vi.waitFor(() => expect(test.received.some(e => e.type === 'conversation.item.create' && e.item?.type === 'function_call_output')).toBe(true));
+    test.emit({ type: 'conversation.item.added', item: { type: 'function_call_output', call_id: 'call-race' } });
+    await realDelay(40);
+    expect(test.received.filter(e => e.type === 'response.create')).toHaveLength(0);
+
+    // User starts speaking right when the task finishes!
+    test.emit({ type: 'input_audio_buffer.speech_started', item_id: 'q2' });
+    await vi.waitFor(() => expect(test.send).toHaveBeenCalledWith('input.speech_started', { utteranceId: 'q2' }));
+    outcome.resolve({ type: 'run_end', payload: { status: 'completed' } });
+
+    // Context item MUST be injected immediately so the model sees it for q2, while response.create stays deferred!
+    await vi.waitFor(() => expect(test.received.some(
+      e => e.type === 'conversation.item.create' && e.item?.type === 'message'
+        && e.item.content?.[0]?.text?.includes('AmphionLive'),
+    )).toBe(true));
+    const injected = test.received.find(
+      e => e.type === 'conversation.item.create' && e.item?.type === 'message'
+        && e.item.content?.[0]?.text?.includes('AmphionLive'),
+    )!.item.content[0].text as string;
+    expect(injected).toContain('authoritative retrieved facts');
+    expect(injected).toContain('GPT-Live-1.1');
+    expect(injected).not.toContain('https://arxiv.org');
+    expect(injected).not.toContain('| --- |');
+    expect(test.received.filter(e => e.type === 'response.create')).toHaveLength(0);
+    expect(engine.ownedTaskRunIds?.().has('run-race')).toBe(true);
+  });
+
+  it('skips redundant session.update when instructions are unchanged and retains tools when instructions update', async () => {
+    const broker = { delegate: vi.fn(), cancel: vi.fn(async () => true) };
+    const test = await setup(undefined, true, false, 'boson', undefined, broker);
+    expect(test.received.filter(e => e.type === 'session.update')).toHaveLength(1);
+    expect(engine.updateContext?.('Test', '{"recentTurns":[{"role":"user","text":"外部消息"}]}')).toBe(true);
+    await vi.waitFor(() => expect(test.received.some(e => e.type === 'conversation.item.create')).toBe(true));
+    expect(test.received.filter(e => e.type === 'session.update')).toHaveLength(1);
+    expect(engine.updateContext?.('Updated instructions', '')).toBe(true);
+    await vi.waitFor(() => expect(test.received.filter(e => e.type === 'session.update')).toHaveLength(2));
+    expect(test.received.filter(e => e.type === 'session.update').at(-1)?.session.tools).toHaveLength(4);
+  });
+
+  it('injects agent results while muted and triggers response.create once unmuted', async () => {
+    const outcome = Promise.withResolvers<VoiceAgentEvent>();
+    const broker = {
+      delegate: vi.fn(async () => ({
+        taskId: 'task-muted',
+        runId: 'run-muted',
+        events: (async function* () {
+          yield { type: 'assistant_delta', payload: { delta: '已查到 AmphionLive 与 GPT-Live-1.1。' } };
+          yield await outcome.promise;
+        })(),
+      })),
+      cancel: vi.fn(async () => true),
+    };
+    const test = await setup(undefined, true, false, 'boson', undefined, broker);
+    test.emit({ type: 'input_audio_buffer.speech_started', item_id: 'm1' });
+    test.emit({ type: 'input_audio_buffer.speech_stopped', item_id: 'm1' });
+    test.emit({ type: 'input_audio_buffer.committed', item_id: 'm1' });
+    test.emit({ type: 'conversation.item.input_audio_transcription.completed', item_id: 'm1', transcript: '帮我查全双工语音模型。' });
+    test.emit({ type: 'response.created', response: { id: 'rm1' } });
+    test.emit({ type: 'response.output_audio.delta', response_id: 'rm1', item_id: 'sm1', content_index: 0, delta: Buffer.alloc(960, 1).toString('base64') });
+    const call = { type: 'function_call', call_id: 'cm1', name: 'agent_execute', arguments: '{"task":"查一下"}' };
+    test.emit({ ...call, type: 'response.function_call_arguments.done', response_id: 'rm1' });
+    test.emit({ type: 'response.done', response: { id: 'rm1', status: 'completed', output: [call] } });
+    await vi.waitFor(() => expect(test.sendAudio).toHaveBeenCalled());
+    engine.acknowledge('rm1', 20);
+    await vi.waitFor(() => expect(broker.delegate).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(test.received.some(e => e.type === 'conversation.item.create' && e.item?.type === 'function_call_output')).toBe(true));
+    test.emit({ type: 'conversation.item.added', item: { type: 'function_call_output', call_id: 'cm1' } });
+
+    engine.setInputMuted(true);
+    await vi.waitFor(() => expect(test.received.some(e => e.type === 'input_audio_buffer.clear')).toBe(true));
+    test.emit({ type: 'input_audio_buffer.cleared' });
+    outcome.resolve({ type: 'run_end', payload: { status: 'completed' } });
+    await vi.waitFor(() => expect(test.received.some(
+      e => e.type === 'conversation.item.create' && e.item?.content?.[0]?.text?.includes('AmphionLive'),
+    )).toBe(true));
+    test.emit({ type: 'conversation.item.added', item: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'ok' }] } });
+    await realDelay(40);
+    expect(test.received.filter(e => e.type === 'response.create')).toHaveLength(0);
+
+    engine.setInputMuted(false);
+    await vi.waitFor(() => expect(test.received.filter(e => e.type === 'response.create')).toHaveLength(1));
+  });
+
 });

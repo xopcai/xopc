@@ -135,6 +135,20 @@ describe('TurnCoordinator', () => {
     vi.advanceTimersByTime(40);
     expect(commit).toHaveBeenCalledWith('明天去上海 坐高铁', expect.anything(), 'one');
   });
+
+  it('prunes an orphaned stopped utterance that never received a final transcript', () => {
+    const { turn, commit } = setup();
+    turn.start('phantom');
+    turn.stop('phantom');
+    expect(turn.isIdle()).toBe(false);
+    vi.advanceTimersByTime(9_999);
+    expect(turn.pruneStale(Date.now(), 10_000)).toBe(false);
+    expect(turn.isIdle()).toBe(false);
+    vi.advanceTimersByTime(1);
+    expect(turn.pruneStale(Date.now(), 10_000)).toBe(true);
+    expect(turn.isIdle()).toBe(true);
+    expect(commit).not.toHaveBeenCalled();
+  });
 });
 
 describe('hasContinuationHint', () => {
