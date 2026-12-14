@@ -2,7 +2,14 @@ export type ElectronUiLanguage = 'en' | 'zh';
 
 export type ElectronMenuMessages = {
   app: {
+    about: string;
+    checkForUpdates: string;
     settings: string;
+    services: string;
+    hide: string;
+    hideOthers: string;
+    unhide: string;
+    quit: string;
   };
   quitConfirmation: {
     title: (count: number, taskTitle?: string) => string;
@@ -18,7 +25,6 @@ export type ElectronMenuMessages = {
     quickCapture: string;
     screenshot: string;
     search: string;
-    gatewaySettings: string;
     settings: string;
   };
   edit: {
@@ -48,22 +54,12 @@ export type ElectronMenuMessages = {
     back: string;
     forward: string;
   };
-  agent: {
-    label: string;
-    agents: string;
-    skills: string;
-    automations: string;
-    providers: string;
-    models: string;
-  };
   help: {
     label: string;
     documentation: string;
     releaseNotes: string;
     reportIssue: string;
     checkForUpdates: string;
-    openLogs: string;
-    developerTools: string;
   };
   window: {
     label: string;
@@ -75,13 +71,13 @@ export type ElectronMenuMessages = {
   };
   tray: {
     stopComputer: string;
-    newChat: string;
-    screenshot: string;
     showWindow: string;
-    toggleDesktopPet: string;
-    remoteAccess: string;
+    newChat: string;
+    quickCapture: string;
+    screenshot: string;
+    showDesktopPet: string;
+    hideDesktopPet: string;
     settings: string;
-    desktopPetSettings: string;
     developerTools: string;
     quit: string;
     remoteAccessConnected: string;
@@ -94,7 +90,14 @@ export type ElectronMenuMessages = {
 const messages: Record<ElectronUiLanguage, ElectronMenuMessages> = {
   en: {
     app: {
+      about: 'About xopc',
+      checkForUpdates: 'Check for Updates…',
       settings: 'Settings…',
+      services: 'Services',
+      hide: 'Hide xopc',
+      hideOthers: 'Hide Others',
+      unhide: 'Show All',
+      quit: 'Quit xopc',
     },
     quitConfirmation: {
       title: (count, taskTitle) => taskTitle
@@ -112,7 +115,6 @@ const messages: Record<ElectronUiLanguage, ElectronMenuMessages> = {
       quickCapture: 'Quick Capture',
       screenshot: 'Screenshot',
       search: 'Search',
-      gatewaySettings: 'Gateway Settings…',
       settings: 'Settings…',
     },
     edit: {
@@ -142,22 +144,12 @@ const messages: Record<ElectronUiLanguage, ElectronMenuMessages> = {
       back: 'Back',
       forward: 'Forward',
     },
-    agent: {
-      label: 'Agent',
-      agents: 'Agents…',
-      skills: 'Skills…',
-      automations: 'Automations…',
-      providers: 'Providers…',
-      models: 'Models…',
-    },
     help: {
       label: 'Help',
       documentation: 'Documentation',
       releaseNotes: 'Release Notes',
       reportIssue: 'Report Issue',
       checkForUpdates: 'Check for Updates…',
-      openLogs: 'Open Logs',
-      developerTools: 'Developer Tools',
     },
     window: {
       label: 'Window',
@@ -169,15 +161,15 @@ const messages: Record<ElectronUiLanguage, ElectronMenuMessages> = {
     },
     tray: {
       stopComputer: 'Stop Desktop Control · Ctrl+Alt+Esc',
+      showWindow: 'Open xopc',
       newChat: 'New Chat',
+      quickCapture: 'Quick Capture',
       screenshot: 'Screenshot',
-      showWindow: 'Show Window',
-      toggleDesktopPet: 'Show / Hide Pet',
-      remoteAccess: 'Remote Access…',
-      settings: 'Settings',
-      desktopPetSettings: 'Pet Settings',
+      showDesktopPet: 'Show Pet',
+      hideDesktopPet: 'Hide Pet',
+      settings: 'Settings…',
       developerTools: 'Developer Tools',
-      quit: 'Quit',
+      quit: 'Quit xopc',
       remoteAccessConnected: 'Remote Access: Connected ✓',
       remoteAccessOff: 'Remote Access: Off',
       remoteAccessReconnecting: 'Remote Access: Reconnecting…',
@@ -186,7 +178,14 @@ const messages: Record<ElectronUiLanguage, ElectronMenuMessages> = {
   },
   zh: {
     app: {
+      about: '关于 xopc',
+      checkForUpdates: '检查更新…',
       settings: '设置…',
+      services: '服务',
+      hide: '隐藏 xopc',
+      hideOthers: '隐藏其他',
+      unhide: '全部显示',
+      quit: '退出 xopc',
     },
     quitConfirmation: {
       title: (count, taskTitle) => taskTitle
@@ -204,7 +203,6 @@ const messages: Record<ElectronUiLanguage, ElectronMenuMessages> = {
       quickCapture: '快速记录',
       screenshot: '截图',
       search: '搜索',
-      gatewaySettings: '网关设置…',
       settings: '设置…',
     },
     edit: {
@@ -234,22 +232,12 @@ const messages: Record<ElectronUiLanguage, ElectronMenuMessages> = {
       back: '后退',
       forward: '前进',
     },
-    agent: {
-      label: '智能体',
-      agents: '智能体…',
-      skills: '技能…',
-      automations: '自动化…',
-      providers: '服务商…',
-      models: '模型…',
-    },
     help: {
       label: '帮助',
       documentation: '文档',
       releaseNotes: '更新说明',
       reportIssue: '反馈问题',
       checkForUpdates: '检查更新…',
-      openLogs: '打开日志',
-      developerTools: '开发者工具',
     },
     window: {
       label: '窗口',
@@ -261,15 +249,15 @@ const messages: Record<ElectronUiLanguage, ElectronMenuMessages> = {
     },
     tray: {
       stopComputer: '停止桌面操作 · Ctrl+Alt+Esc',
+      showWindow: '打开 xopc',
       newChat: '新建对话',
+      quickCapture: '快速记录',
       screenshot: '截图',
-      showWindow: '显示窗口',
-      toggleDesktopPet: '显示 / 隐藏宠物',
-      remoteAccess: '远程访问…',
-      settings: '设置',
-      desktopPetSettings: '宠物设置',
+      showDesktopPet: '显示宠物',
+      hideDesktopPet: '隐藏宠物',
+      settings: '设置…',
       developerTools: '开发者工具',
-      quit: '退出',
+      quit: '退出 xopc',
       remoteAccessConnected: '远程访问：已连接 ✓',
       remoteAccessOff: '远程访问：关闭',
       remoteAccessReconnecting: '远程访问：正在重连…',

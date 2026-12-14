@@ -104,6 +104,7 @@ export interface DesktopGatewayCoordinatorDeps {
   assertMainRenderer: (event: IpcMainInvokeEvent) => void;
   loadMainWindowUrl: (win: BrowserWindow, href: string) => Promise<void>;
   embeddedBrowser?: EmbeddedBrowserService;
+  onComputerActiveChange?: (active: boolean) => void;
 }
 
 export function createDesktopGatewayCoordinator(deps: DesktopGatewayCoordinatorDeps) {
@@ -125,6 +126,7 @@ export function createDesktopGatewayCoordinator(deps: DesktopGatewayCoordinatorD
       window: deps.getMainWindow,
       embeddedBrowser: deps.embeddedBrowser,
       launchSecret: () => (activeGateway?.scope === 'local' ? getEmbeddedGatewayLaunchSecret() : undefined),
+      onComputerActiveChange: deps.onComputerActiveChange,
     });
   }
 

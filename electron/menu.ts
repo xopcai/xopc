@@ -38,8 +38,10 @@ function item(
 export function buildAppMenuModel(
   t: ElectronMenuMessages,
   platform: NodeJS.Platform = process.platform,
+  options?: { showDeveloperItems?: boolean },
 ): ElectronAppMenuGroupModel[] {
   const isMac = platform === 'darwin';
+  const includeDeveloperItems = options?.showDeveloperItems ?? showDeveloperMenuItems;
 
   return [
     ...(isMac
@@ -48,17 +50,18 @@ export function buildAppMenuModel(
             id: 'app',
             label: 'xopc',
             items: [
-              item('role.about', 'About xopc', { role: 'about' }),
+              item('role.about', t.app.about, { role: 'about' }),
+              item('help.checkForUpdates', t.app.checkForUpdates),
               separator(),
               item('app.settings', t.app.settings, { accelerator: 'CmdOrCtrl+,' }),
               separator(),
-              item('role.services', 'Services', { role: 'services' }),
+              item('role.services', t.app.services, { role: 'services' }),
               separator(),
-              item('role.hide', 'Hide xopc', { role: 'hide' }),
-              item('role.hideOthers', 'Hide Others', { role: 'hideOthers' }),
-              item('role.unhide', 'Show All', { role: 'unhide' }),
+              item('role.hide', t.app.hide, { role: 'hide' }),
+              item('role.hideOthers', t.app.hideOthers, { role: 'hideOthers' }),
+              item('role.unhide', t.app.unhide, { role: 'unhide' }),
               separator(),
-              item('app.quit', 'Quit xopc', { role: 'quit' }),
+              item('app.quit', t.app.quit, { role: 'quit' }),
             ],
           },
         ]
@@ -73,7 +76,6 @@ export function buildAppMenuModel(
         item('file.screenshot', t.file.screenshot),
         separator(),
         item('file.search', t.file.search, { accelerator: 'CmdOrCtrl+K' }),
-        item('file.gatewaySettings', t.file.gatewaySettings),
         separator(),
         ...(isMac
           ? []
@@ -119,38 +121,39 @@ export function buildAppMenuModel(
       items: [
         item('view.toggleSidebar', t.view.toggleSidebar, { accelerator: 'CmdOrCtrl+B' }),
         separator(),
-        item('view.reload', t.view.reload, { role: 'reload' }),
-        ...(showDeveloperMenuItems
-          ? [
-              item('view.forceReload', t.view.forceReload, { role: 'forceReload' }),
-              item('view.toggleDevTools', t.view.toggleDevTools, { role: 'toggleDevTools' }),
-              separator(),
-            ]
-          : []),
         item('view.resetZoom', t.view.resetZoom, { role: 'resetZoom' }),
         item('view.zoomIn', t.view.zoomIn, { role: 'zoomIn' }),
         item('view.zoomOut', t.view.zoomOut, { role: 'zoomOut' }),
         separator(),
         item('view.toggleFullscreen', t.view.toggleFullscreen, {
-          accelerator: 'F11',
+          ...(isMac ? {} : { accelerator: 'F11' }),
           role: 'togglefullscreen',
         }),
+        separator(),
+        item('view.reload', t.view.reload, { role: 'reload' }),
+        ...(includeDeveloperItems
+          ? [
+              item('view.forceReload', t.view.forceReload, { role: 'forceReload' }),
+              item('view.toggleDevTools', t.view.toggleDevTools, { role: 'toggleDevTools' }),
+            ]
+          : []),
       ],
     },
 
-    {
-      id: 'agent',
-      label: t.agent.label,
-      items: [
-        item('agent.agents', t.agent.agents),
-        separator(),
-        item('agent.skills', t.agent.skills),
-        item('agent.automations', t.agent.automations),
-        separator(),
-        item('agent.providers', t.agent.providers),
-        item('agent.models', t.agent.models),
-      ],
-    },
+    ...(isMac
+      ? [
+          {
+            id: 'window',
+            label: t.window.label,
+            items: [
+              item('window.minimize', t.window.minimize, { role: 'minimize' }),
+              item('window.zoom', t.window.zoom, { role: 'zoom' }),
+              separator(),
+              item('role.front', t.window.front, { role: 'front' }),
+            ],
+          },
+        ]
+      : []),
 
     {
       id: 'help',
@@ -160,25 +163,20 @@ export function buildAppMenuModel(
         item('help.releaseNotes', t.help.releaseNotes),
         separator(),
         item('help.reportIssue', t.help.reportIssue),
-        item('help.checkForUpdates', t.help.checkForUpdates),
-        item('help.openLogs', t.help.openLogs),
-        ...(showDeveloperMenuItems
-          ? [
-              separator(),
-              item('help.developerTools', t.help.developerTools, {
-                accelerator: platform === 'darwin' ? 'Cmd+Shift+Alt+I' : 'Ctrl+Shift+Alt+I',
-              }),
-            ]
-          : []),
+        ...(isMac ? [] : [item('help.checkForUpdates', t.help.checkForUpdates)]),
       ],
     },
   ];
 }
 
+export type AppMenuActions = {
+  screenshot?(): void;
+};
+
 export function invokeAppMenuAction(
   mainWindow: BrowserWindow,
   id: string,
-  actions: { gatewaySettings?(): void; screenshot?(): void } = {},
+  actions: AppMenuActions = {},
 ): { ok: true } | { ok: false; error: 'UNKNOWN_MENU_ACTION' } {
   const wc = mainWindow.webContents;
 
@@ -187,12 +185,8 @@ export function invokeAppMenuAction(
       if (!actions.screenshot) return { ok: false, error: 'UNKNOWN_MENU_ACTION' };
       actions.screenshot();
       break;
-    case 'file.gatewaySettings':
-      if (!actions.gatewaySettings) return { ok: false, error: 'UNKNOWN_MENU_ACTION' };
-      actions.gatewaySettings();
-      break;
     case 'app.settings':
-      wc.send('menu:navigate', '/settings/appearance');
+      wc.send('menu:navigate', '/settings/overview');
       break;
     case 'app.quit':
       app.quit();
@@ -237,7 +231,6 @@ export function invokeAppMenuAction(
       wc.reloadIgnoringCache();
       break;
     case 'view.toggleDevTools':
-    case 'help.developerTools':
       toggleMainWindowDevTools(mainWindow);
       break;
     case 'view.resetZoom':
@@ -260,21 +253,6 @@ export function invokeAppMenuAction(
       break;
     case 'navigate.forward':
       wc.send('menu:history-navigate', 1);
-      break;
-    case 'agent.agents':
-      wc.send('menu:navigate', '/capabilities/agents');
-      break;
-    case 'agent.skills':
-      wc.send('menu:navigate', '/capabilities/skills');
-      break;
-    case 'agent.automations':
-      wc.send('menu:navigate', '/automations');
-      break;
-    case 'agent.providers':
-      wc.send('menu:navigate', '/settings/capabilities/models');
-      break;
-    case 'agent.models':
-      wc.send('menu:navigate', '/settings/capabilities/models');
       break;
     case 'window.minimize':
       mainWindow.minimize();
@@ -302,9 +280,6 @@ export function invokeAppMenuAction(
       checkForUpdates(true);
       wc.send('menu:navigate', '/settings/desktop-app');
       break;
-    case 'help.openLogs':
-      wc.send('menu:navigate', '/settings/logs');
-      break;
     default:
       return { ok: false, error: 'UNKNOWN_MENU_ACTION' };
   }
@@ -315,25 +290,23 @@ export function invokeAppMenuAction(
 export function buildAppMenu(
   mainWindow: BrowserWindow,
   t: ElectronMenuMessages,
-  actions: { gatewaySettings?(): void; screenshot?(): void } = {},
+  actions: AppMenuActions = {},
 ): Menu {
   const template: MenuItemConstructorOptions[] = buildAppMenuModel(t).map((group) => ({
     label: group.label,
+    ...(group.id === 'window' ? { role: 'windowMenu' as const } : {}),
     submenu: group.items.map((menuItem): MenuItemConstructorOptions => {
       if (menuItem.type === 'separator') return { type: 'separator' };
       if (menuItem.role) {
-        const useNativeRoleLabel =
-          menuItem.id.startsWith('role.') ||
-          (process.platform === 'darwin' && menuItem.id === 'app.quit' && menuItem.role === 'quit');
         return {
           role: menuItem.role,
-          ...(useNativeRoleLabel ? {} : { label: menuItem.label }),
-          accelerator: menuItem.accelerator,
+          label: menuItem.label,
+          ...(menuItem.accelerator ? { accelerator: menuItem.accelerator } : {}),
         };
       }
       return {
         label: menuItem.label,
-        accelerator: menuItem.accelerator,
+        ...(menuItem.accelerator ? { accelerator: menuItem.accelerator } : {}),
         click: () => {
           invokeAppMenuAction(mainWindow, menuItem.id, actions);
         },
