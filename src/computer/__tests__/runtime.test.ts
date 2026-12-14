@@ -1418,3 +1418,103 @@ it('rejects a missing Computer capability before acquiring conversation admissio
   f.setToolAvailable(true);
   expect(await f.runtime.execute('owner', { op: 'open', appRef, mode: 'control', prepare: false })).toMatchObject({ status: 'ready' });
 });
+
+it('retains an open programmable session and store after a soft argument error so the model can retry exec immediately', async () => {
+  const f = fixture();
+  bindComputerAgentTurn('owner', 'agent-run', { id: 'visual-main', provider: 'custom', baseUrl: 'https://main.test/v1', input: ['text', 'image'] } as any);
+  const opened = await f.runtime.execute('owner', { op: 'open', appRef: await f.discover(), mode: 'control', prepare: false, planner: 'agent' });
+  expect(opened).toMatchObject({ status: 'ready', planner: 'agent' });
+  await f.runtime.execute('owner', { op: 'exec', code: `store('step', 'saved-before-error'); text(load('step'));` }, undefined, { toolCallId: 'keep-1' });
+  const bad = await f.runtime.execute('owner', { op: 'exec', code: `
+    const s = await ui.observe({});
+    await ui.act({ snapshotId: s.snapshotId, action: { kind: 'click' } });
+  ` }, undefined, { toolCallId: 'keep-2' });
+  expect(bad).toMatchObject({ status: 'program_error', errorCode: 'COMPUTER_INVALID_INPUT', scriptError: 'invalid_arguments', sessionRetained: true });
+  expect(bad.nextAction).toContain('remains open');
+  expect(bad.nextAction).not.toMatch(/\breopen with\b/i);
+  expect(isComputerControlActive('owner')).toBe(true);
+  // Also retains open session on host soft error (COMPUTER_ELEMENT_REF_REQUIRED) with zero dispatched inputs.
+  const missingRef = await f.runtime.execute('owner', { op: 'exec', code: `
+    const s = await ui.observe({});
+    await ui.resolve({ snapshotId: s.snapshotId, role: 'AXButton', label: 'NonExistentButton' });
+  ` }, undefined, { toolCallId: 'keep-2b' });
+  expect(missingRef).toMatchObject({ status: 'program_error', errorCode: 'COMPUTER_ELEMENT_REF_REQUIRED', sessionRetained: true });
+  expect(isComputerControlActive('owner')).toBe(true);
+  const recovered = await f.runtime.execute('owner', { op: 'exec', code: `
+    const s = await ui.observe({});
+    text(load('step') + ':' + s.snapshotId);
+  ` }, undefined, { toolCallId: 'keep-3' });
+  expect(recovered.status).toBe('program_completed');
+  expect(recovered.output).toContain('saved-before-error:');
+});
+
+it('auto-defaults planner to agent when models.computerUse is unset and the active main model supports vision', async () => {
+  const f = fixture();
+  vi.mocked(resolveEffectiveAgentConfigForSession).mockReturnValueOnce({ config: { id: 'main', models: { chat: { primary: 'deepseek/deepseek-flash' } } } } as any);
+  bindComputerAgentTurn('owner', 'agent-run', { id: 'deepseek-flash', provider: 'deepseek', api: 'openai-completions', baseUrl: 'https://api.deepseek.com', input: ['text', 'image'] } as any);
+  const opened = await f.runtime.execute('owner', { op: 'open', appRef: await f.discover(), mode: 'control', prepare: false });
+  expect(opened).toMatchObject({ status: 'ready', planner: 'agent' });
+  const execResult = await f.runtime.execute('owner', { op: 'exec', code: `const s = await ui.observe({}); text(s.snapshotId);` }, undefined, { toolCallId: 'auto-agent' });
+  expect(execResult.status).toBe('program_completed');
+});
+
+it('overlays a coordinate grid and numbered OCR anchors on ui.emitScreenshot when requested', async () => {
+  const f = fixture();
+  const realPng = await sharp({ create: { width: 400, height: 300, channels: 4, background: { r: 255, g: 255, b: 255, alpha: 1 } } }).png().toBuffer();
+  const baseObserve = f.driver.observe.getMockImplementation()!;
+  f.driver.observe.mockImplementation(async () => ({ ...await baseObserve(), image: new Uint8Array(realPng), mimeType: 'image/png', imageWidth: 400, imageHeight: 300 }));
+  (f.driver as any).ocrRead = vi.fn().mockResolvedValueOnce([{ text: 'Publish', bounds: { x: 120, y: 80, width: 80, height: 24 }, confidence: 0.98 }]);
+  bindComputerAgentTurn('owner', 'agent-run', { id: 'visual-main', provider: 'custom', baseUrl: 'https://main.test/v1', input: ['text', 'image'] } as any);
+  await f.runtime.execute('owner', { op: 'open', appRef: await f.discover(), mode: 'observe', prepare: false, planner: 'agent' });
+  const res = await f.runtime.execute('owner', { op: 'exec', code: `
+    const s = await ui.observe({});
+    text(await ui.emitScreenshot({ snapshotId: s.snapshotId, grid: true, ocrBoxes: true }));
+  ` }, undefined, { toolCallId: 'overlay-1' });
+  expect(res.status).toBe('program_completed');
+  const parsed = JSON.parse(res.output!);
+  expect(parsed.gridStep).toBe(100);
+  expect(parsed.anchors).toEqual([{ id: 1, text: 'Publish', bounds: { x: 120, y: 80, width: 80, height: 24 }, center: { x: 160, y: 92 } }]);
+  expect(computerImagesForRequest('owner', 'agent-run', 'overlay-1')).toHaveLength(1);
+});
+
+it('saves verified navigation flows from planner:agent exec sessions via ui.act + ui.waitFor', async () => {
+  const store = flowRepository(), f = fixture(true, store);
+  nativeNavigation(f);
+  bindComputerAgentTurn('owner', 'agent-run', { id: 'visual-main', provider: 'custom', baseUrl: 'https://main.test/v1', input: ['text', 'image'] } as any);
+  await f.runtime.execute('owner', { op: 'open', appRef: await f.discover(), mode: 'control', prepare: false, planner: 'agent' });
+  const res = await f.runtime.execute('owner', { op: 'exec', code: `
+    const s = await ui.observe({});
+    await ui.act({ snapshotId: s.snapshotId, action: { kind: 'activate', ref: 'original-ref' } });
+    const v = await ui.waitFor({ expect: { kind: 'selected', label: 'Memories' }, timeoutMs: 500 });
+    text(v.verification);
+  ` }, undefined, { toolCallId: 'exec-flow-1' });
+  expect(res.status).toBe('program_completed');
+  const closed = await f.runtime.execute('owner', { op: 'close', saveFlowAs: 'Open Memories via Exec' });
+  expect(closed).toMatchObject({ status: 'stopped', savedFlow: { title: 'Open Memories via Exec', steps: 1 } });
+  expect(await f.runtime.execute('owner', { op: 'flows' })).toMatchObject({ flows: [closed.savedFlow] });
+});
+
+it('enforces allowManagedForeground on open and set_delivery_mode', async () => {
+  const f = fixture();
+  const appRef = await f.discover();
+  await expect(
+    f.runtime.execute('owner', { op: 'open', appRef, mode: 'control', prepare: false, deliveryMode: 'managed_foreground' }),
+  ).rejects.toThrow('COMPUTER_FOREGROUND_CONTROL_DISABLED');
+  expect(f.runtime.getReport('owner')?.failure).toMatchObject({
+    category: 'permission',
+    errorCode: 'COMPUTER_FOREGROUND_CONTROL_DISABLED',
+  });
+
+  await f.open(appRef);
+  await expect(
+    f.runtime.execute('owner', { op: 'open', appRef, mode: 'control', prepare: false, deliveryMode: 'managed_foreground' }),
+  ).rejects.toThrow('COMPUTER_FOREGROUND_CONTROL_DISABLED');
+  await expect(
+    f.runtime.execute('owner', { op: 'set_delivery_mode', deliveryMode: 'managed_foreground' }),
+  ).rejects.toThrow('COMPUTER_FOREGROUND_CONTROL_DISABLED');
+
+  f.config.computer.allowManagedForeground = true;
+  await expect(
+    f.runtime.execute('owner', { op: 'set_delivery_mode', deliveryMode: 'managed_foreground' }),
+  ).resolves.toMatchObject({ status: 'ready' });
+});

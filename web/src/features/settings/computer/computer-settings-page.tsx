@@ -1,5 +1,5 @@
-import { Check, Globe, Monitor, MousePointer2, Plus, ShieldCheck, Square } from 'lucide-react';
-import { useEffect, useState, type ReactNode } from 'react';
+import { Check, Globe, Hand, Monitor, MousePointer2, Plus, RefreshCw, ShieldCheck, Square, Zap } from 'lucide-react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 
 import { Button } from '@/components/ui/button';
@@ -40,6 +40,7 @@ export function ComputerSettingsPanel({ zh }: { zh: boolean }) {
     COMPUTER_WINDOW_HIDDEN: 'hidden', COMPUTER_WINDOW_READY_TIMEOUT: 'readyTimeout', COMPUTER_WINDOW_OTHER_SPACE: 'otherSpace',
     COMPUTER_CAPTURE_UNAVAILABLE: 'capture', COMPUTER_CAPTURE_REQUIRED: 'capture', COMPUTER_CAPTURE_TARGET_MISMATCH: 'captureMismatch',
     COMPUTER_BACKGROUND_INPUT_UNSUPPORTED: 'backgroundUnsupported', COMPUTER_INPUT_REFUSED: 'inputRefused',
+    COMPUTER_FOREGROUND_CONTROL_DISABLED: 'foregroundDisabled',
     COMPUTER_LOCAL_UI_REQUIRED: 'localUi', COMPUTER_WINDOW_CHANGED: 'windowChanged', COMPUTER_OS_PERMISSION_REQUIRED: 'permission',
     COMPUTER_DRIVER_BRING_TO_FRONT_REFUSED: 'hidden', COMPUTER_WINDOW_REQUIRED: 'hidden',
     COMPUTER_DRIVER_CLICK_REFUSED: 'inputRefused', COMPUTER_DRIVER_KEY_REFUSED: 'inputRefused',
@@ -48,8 +49,17 @@ export function ComputerSettingsPanel({ zh }: { zh: boolean }) {
     COMPUTER_DRIVER_SCROLL_REFUSED: 'inputRefused', COMPUTER_DRIVER_DRAG_REFUSED: 'inputRefused',
   };
   const { data, mutate, error: loadError } = useGatewayConfigSwr(true);
-  const config = data?.payload?.config as { computer?: { enabled?: boolean }; browser?: { enabled?: boolean } } | undefined;
+  const config = data?.payload?.config as {
+    computer?: { enabled?: boolean; allowManagedForeground?: boolean; reduceAnimations?: boolean };
+    browser?: { enabled?: boolean };
+  } | undefined;
   const [busy, setBusy] = useState(false);
+  const [refreshingPermissions, setRefreshingPermissions] = useState(false);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState(false);
   const [desktop, setDesktop] = useState<DesktopStatus | null>(null);
@@ -93,14 +103,26 @@ export function ComputerSettingsPanel({ zh }: { zh: boolean }) {
     catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
     finally { setBusy(false); }
   };
-  const saveEnabled = (enabled: boolean) => perform(async () => {
+  const saveComputerConfig = (patch: Partial<{ enabled: boolean; allowManagedForeground: boolean; reduceAnimations: boolean }>) => perform(async () => {
     if (!isComputerUseAvailable()) return;
     await fetchJson(apiUrl('/api/config'), {
       method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ computer: { enabled } }),
+      body: JSON.stringify({ computer: patch }),
     });
     await mutate();
   });
+  const refreshDesktopStatus = async () => {
+    if (!native || refreshingPermissions) return;
+    setRefreshingPermissions(true);
+    try {
+      const result = await native.status();
+      if (mountedRef.current) { setDesktop(result); setNativeError(false); }
+    } catch {
+      if (mountedRef.current) { setDesktop(null); setNativeError(true); }
+    } finally {
+      if (mountedRef.current) setRefreshingPermissions(false);
+    }
+  };
   // The emergency stop must remain available while another settings action is pending.
   const stop = async () => {
     setError(''); setNotice(false);
@@ -115,6 +137,8 @@ export function ComputerSettingsPanel({ zh }: { zh: boolean }) {
   const inputStatus = dispatch === 'completed' ? t.inputCompleted : dispatch === 'unknown' || dispatch === 'started' ? t.inputUnknown
     : dispatch === 'notStarted' ? t.inputNotStarted : undefined;
   const controlEnabled = isComputerUseAvailable() && config?.computer?.enabled === true;
+  const foregroundEnabled = controlEnabled && config?.computer?.allowManagedForeground === true;
+  const lowLatencyEnabled = controlEnabled && config?.computer?.reduceAnimations === true;
   const controlStatus = !controlEnabled ? t.disabled
     : desktop?.connected ? `${t.connected} · ${sessionLabel}` : desktop ? t.disconnected : t.checking;
   const needsPermissions = !native || nativeError || desktop?.reenrollmentRequired === true || Boolean(desktop?.error || desktop?.session?.errorCode === 'COMPUTER_OS_PERMISSION_REQUIRED')
@@ -126,7 +150,19 @@ export function ComputerSettingsPanel({ zh }: { zh: boolean }) {
     && `${item.name} ${item.appId}`.toLocaleLowerCase().includes(appSearch.toLocaleLowerCase())) ?? [];
 
   const permissionsPanel = <section aria-labelledby="computer-permissions-title" className="space-y-3">
-    <h2 id="computer-permissions-title" className="text-sm font-semibold text-fg">{t.permissions}</h2>
+    <div className="flex items-center justify-between gap-3">
+      <div className="flex items-center gap-2">
+        <h2 id="computer-permissions-title" className="text-sm font-semibold text-fg">{t.permissions}</h2>
+        {native && desktop && <span className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-medium ${permissionsReady ? 'bg-success/10 text-success' : 'bg-warning/10 text-warning'}`}>
+          <span className={`size-1.5 rounded-full ${permissionsReady ? 'bg-success' : 'bg-warning'}`} aria-hidden />
+          {permissionsReady ? t.permissionsReadyBadge : t.permissionsPendingBadge}
+        </span>}
+      </div>
+      {native && <Button variant="ghost" className="h-8 px-2.5 text-xs" disabled={refreshingPermissions} onClick={() => { void refreshDesktopStatus(); }}>
+        <RefreshCw className={`size-3.5 ${refreshingPermissions ? 'animate-spin' : ''}`} aria-hidden />
+        {t.refreshPermissions}
+      </Button>}
+    </div>
     {!native ? <p className="rounded-xl bg-surface-hover/20 p-5 text-sm leading-relaxed text-fg-muted">{window.electronAPI ? t.unsupportedPlatform : t.desktopRequired}</p> :
       nativeError ? <p role="alert" className="rounded-xl bg-danger-soft p-5 text-sm text-danger">{t.nativeError}</p> :
       !desktop ? <div aria-label={t.checking}><Skeleton className="h-20 w-full rounded-xl" /></div> :
@@ -180,10 +216,28 @@ export function ComputerSettingsPanel({ zh }: { zh: boolean }) {
         <div className="divide-y divide-edge-subtle overflow-hidden rounded-2xl border border-edge bg-surface-panel">
           <SettingRow icon={<MousePointer2 className="size-5" />} title={t.desktop} description={<span aria-live="polite">{controlStatus}</span>}>
             <button type="button" role="switch" aria-label={t.desktop} aria-checked={controlEnabled}
-              disabled={busy || !isComputerUseAvailable() || desktop?.capabilities?.supported === false} onClick={() => { void saveEnabled(config?.computer?.enabled !== true); }}
+              disabled={busy || !isComputerUseAvailable() || desktop?.capabilities?.supported === false} onClick={() => { void saveComputerConfig({ enabled: config?.computer?.enabled !== true }); }}
               className="touch-target flex items-center rounded-lg px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50">
               <span className={`flex h-6 w-11 items-center rounded-full p-0.5 transition-colors ${controlEnabled ? 'bg-accent' : 'bg-fg-muted/30'}`}>
                 <span className={`size-5 rounded-full bg-white transition-transform ${controlEnabled ? 'translate-x-5' : 'translate-x-0'}`} />
+              </span>
+            </button>
+          </SettingRow>
+          <SettingRow icon={<Hand className="size-5" />} title={t.allowForeground} description={t.allowForegroundDescription}>
+            <button type="button" role="switch" aria-label={t.allowForeground} aria-checked={foregroundEnabled}
+              disabled={busy || !controlEnabled || desktop?.capabilities?.supported === false} onClick={() => { void saveComputerConfig({ allowManagedForeground: config?.computer?.allowManagedForeground !== true }); }}
+              className="touch-target flex items-center rounded-lg px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50">
+              <span className={`flex h-6 w-11 items-center rounded-full p-0.5 transition-colors ${foregroundEnabled ? 'bg-accent' : 'bg-fg-muted/30'}`}>
+                <span className={`size-5 rounded-full bg-white transition-transform ${foregroundEnabled ? 'translate-x-5' : 'translate-x-0'}`} />
+              </span>
+            </button>
+          </SettingRow>
+          <SettingRow icon={<Zap className="size-5" />} title={t.reduceAnimations} description={t.reduceAnimationsDescription}>
+            <button type="button" role="switch" aria-label={t.reduceAnimations} aria-checked={lowLatencyEnabled}
+              disabled={busy || !controlEnabled || desktop?.capabilities?.supported === false} onClick={() => { void saveComputerConfig({ reduceAnimations: config?.computer?.reduceAnimations !== true }); }}
+              className="touch-target flex items-center rounded-lg px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50">
+              <span className={`flex h-6 w-11 items-center rounded-full p-0.5 transition-colors ${lowLatencyEnabled ? 'bg-accent' : 'bg-fg-muted/30'}`}>
+                <span className={`size-5 rounded-full bg-white transition-transform ${lowLatencyEnabled ? 'translate-x-5' : 'translate-x-0'}`} />
               </span>
             </button>
           </SettingRow>

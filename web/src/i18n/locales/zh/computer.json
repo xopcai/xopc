@@ -10,6 +10,10 @@
     "desktop": "桌面应用",
     "enabled": "已开启",
     "disabled": "已关闭",
+    "allowForeground": "允许前台键鼠控制",
+    "allowForegroundDescription": "当应用不支持后台输入时，允许短暂接管前台键鼠；你移动鼠标或按键会立即让出控制权。",
+    "reduceAnimations": "低延迟模式",
+    "reduceAnimationsDescription": "缩短状态轮询间隔以加快连续操作响应，适合多步桌面任务。",
     "appAccess": "应用授权",
     "anyApp": "所有应用",
     "anyAppDescription": "允许使用可控制的桌面应用",
@@ -30,6 +34,9 @@
     "browserDisabled": "已关闭",
     "manage": "管理",
     "permissions": "本机权限",
+    "permissionsReadyBadge": "已就绪",
+    "permissionsPendingBadge": "需配置",
+    "refreshPermissions": "刷新状态",
     "systemPermissions": "辅助功能与屏幕录制",
     "viewDetails": "查看",
     "hideDetails": "收起",
@@ -53,6 +60,8 @@
     "searchModel": "搜索模型或服务商",
     "noModels": "没有已连接且兼容的模型。请先接入 OpenAI API、xopc Cloud 或支持电脑控制的自定义密钥服务，并刷新模型目录。",
     "noModel": "未选择（不继承聊天模型）",
+    "autoAgentModelOption": "自动使用当前视觉主模型（推荐）",
+    "autoAgentModelHint": "未单独指定时，若当前对话主模型支持视觉输入（如 DeepSeek V4.1 Flash），将自动启用 Agent 可编程桌面控制。",
     "modelUnavailable": "此模型当前不可用，请检查连接、模型目录和兼容性。系统不会自动切换模型。",
     "saveModel": "保存模型",
     "modelSaved": "新任务将使用此模型",
@@ -90,7 +99,8 @@
       "inputRefused": "应用拒绝了此次输入，原因尚不明确。请先核对实际结果，再决定是否继续输入。",
       "localUi": "请显示 xopc 窗口后重新开始，无需保持键盘焦点。",
       "windowChanged": "原窗口已关闭或不再可用，请重新选择窗口。",
-      "permission": "系统报告桌面访问权限不可用，请检查本机权限设置。"
+      "permission": "系统报告桌面访问权限不可用，请检查本机权限设置。",
+      "foregroundDisabled": "前台键鼠控制未开启。请在「控制能力」中开启「允许前台键鼠控制」，或手动完成此步。"
     },
     "preparationElapsed": "已等待 {seconds} 秒"
   }

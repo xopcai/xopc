@@ -15,6 +15,7 @@ import { computerDiagnostic } from '../../src/computer/errors.js';
 import { computerModelProfile } from '../../src/computer/model-policy.js';
 import { getApiKey, resolveModel } from '../../src/providers/index.js';
 import { completeWithResolvedCredentials } from '../../src/providers/model-call.js';
+import { formatVisualOverlayHint, renderVisualOverlay } from '../../src/computer/visual-overlay.js';
 import { cloudDecisionError, retryCloudDecision } from './model-request-retry.mjs';
 
 const CLOUD_MODEL_REF = 'xopc-cloud/openai-codex/gpt-6.1-sol';
@@ -63,6 +64,7 @@ async function connect() {
   const apiKey = await getApiKey(model.provider);
   if (!apiKey) throw new Error('OSWORLD_CREDENTIAL_UNAVAILABLE');
   const reasoningMode = process.env.XOPC_OSWORLD_REASONING;
+  const gridOverlayMode = process.env.XOPC_OSWORLD_GRID_OVERLAY;
   const complete: StructuredComputerCompletion = async (input, signal) => {
     let response: Response | undefined;
     // The shared call resolves the Cloud OAuth token for each request. A
@@ -76,14 +78,30 @@ async function connect() {
             ? (input.systemPrompt.includes('crop of a desktop screenshot') ? ('low' as const) : undefined)
             : ('low' as const)
       : undefined;
-    const reply = await completeWithResolvedCredentials(model, {
-      systemPrompt: input.systemPrompt, tools: [input.tool], messages: [{ role: 'user', timestamp: Date.now(), content: [
+    let overlaid: Awaited<ReturnType<typeof renderVisualOverlay>> | undefined;
+    let outboundBytes = input.image;
+    let outboundMime = input.mimeType;
+    let systemPrompt = input.systemPrompt;
+    try {
+      if (gridOverlayMode === '1' || gridOverlayMode === 'auto') {
+        const meta = await sharp(input.image, { limitInputPixels: COMPUTER_FRAME_MAX_PIXELS }).metadata();
+        const w = meta.width ?? 0;
+        const h = meta.height ?? 0;
+        if (w > 0 && h > 0 && (gridOverlayMode === '1' || w > 1280 || h > 1280)) {
+          overlaid = await renderVisualOverlay(input.image, w, h, { grid: true });
+          outboundBytes = overlaid.bytes;
+          outboundMime = overlaid.mimeType;
+          systemPrompt = `${systemPrompt}\n${formatVisualOverlayHint({ gridStep: overlaid.gridStep })}`;
+        }
+      }
+      const reply = await completeWithResolvedCredentials(model, {
+      systemPrompt, tools: [input.tool], messages: [{ role: 'user', timestamp: Date.now(), content: [
         ...(input.visualFeedback ? [
           { type: 'text' as const, text: input.visualFeedback.description },
           { type: 'image' as const, data: Buffer.from(input.visualFeedback.image).toString('base64'), mimeType: 'image/jpeg' },
           { type: 'text' as const, text: 'Current full screenshot:' },
         ] : []),
-        { type: 'image', data: Buffer.from(input.image).toString('base64'), mimeType: input.mimeType },
+        { type: 'image', data: Buffer.from(outboundBytes).toString('base64'), mimeType: outboundMime },
         { type: 'text', text: input.context },
       ] }],
     }, { maxTokens: input.maxTokens, signal, toolChoice: 'auto', maxRetries: 0,
@@ -96,6 +114,9 @@ async function connect() {
     if (reply.stopReason === 'error') throw cloudDecisionError(reply, response);
     if (reply.stopReason === 'aborted' || reply.stopReason === 'length') throw new Error('OSWORLD_MODEL_INCOMPLETE_RESPONSE');
     return reply.content.filter(item => item.type === 'toolCall');
+    } finally {
+      overlaid?.bytes.fill(0);
+    }
   };
   const useStructuredComplete = benchmarkCloudRoute || isDeepSeekFlash || process.env.XOPC_OSWORLD_ALLOW_ANY_MODEL === '1';
   const maxOutputTokens = isDeepSeekFlash || model.reasoning ? 16384 : 2048;

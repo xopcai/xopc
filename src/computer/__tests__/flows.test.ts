@@ -111,6 +111,29 @@ describe('verified computer flow capture', () => {
     changed.record({ kind: 'activate', ref: 'private-ref' }, observation(), receipt, after);
     expect(() => changed.finish('Title', 'desktop')).toThrow('FLOW_NOT_VERIFIED');
   });
+  it('supports pure native activate/showMenu batches and post-action recordCondition from exec verify/waitFor', () => {
+    const before = observation(false), after = observation(true);
+    const result = new ComputerFlowCapture();
+    result.record(
+      { kind: 'batch', actions: [{ kind: 'activate', ref: 'private-ref' }] },
+      before,
+      { ...receipt, steps: [receipt] },
+      after,
+    );
+    expect(() => result.finish('Exec Flow', 'desktop')).toThrow('FLOW_NOT_VERIFIED');
+    result.recordCondition(after, expectation, { status: 'satisfied', source: 'accessibility', scope: 'expectation' });
+    expect(result.finish('Exec Flow', 'desktop')).toEqual({
+      title: 'Exec Flow', endpointId: 'desktop', appId: 'native.app',
+      steps: [{ kind: 'activate', role: 'AXRadioButton', label: 'Memories' }],
+      condition: expectation, coverage: 'complete',
+    });
+
+    // Rejects recordCondition when the control was already selected before the action.
+    const alreadySelected = new ComputerFlowCapture();
+    alreadySelected.record({ kind: 'activate', ref: 'private-ref' }, after, receipt, after);
+    alreadySelected.recordCondition(after, expectation, { status: 'satisfied', source: 'accessibility', scope: 'expectation' });
+    expect(() => alreadySelected.finish('Preexisting', 'desktop')).toThrow('FLOW_NOT_VERIFIED');
+  });
 });
 
 describe('private durable flow documents', () => {

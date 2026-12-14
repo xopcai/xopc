@@ -13,7 +13,7 @@ const Label = z.string().trim().min(1).max(160).refine(value =>
 const Hint = z.object({ kind: z.enum(['activate', 'showMenu']), role: z.string().regex(/^AX[A-Za-z]+$/).max(80), label: Label }).strict();
 const NativeTree = z.object({ text: z.string().optional(), truncated: z.boolean().optional(), elements: z.array(z.object({
   role: z.string(), ref: z.string().optional(), label: z.string().optional(),
-  enabled: z.boolean().optional(), in_web_content: z.boolean().optional(), semanticActions: z.array(z.string()).optional(),
+  enabled: z.boolean().optional(), selected: z.boolean().optional(), in_web_content: z.boolean().optional(), semanticActions: z.array(z.string()).optional(),
 })) });
 export const ComputerFlowSchema = z.object({
   version: z.literal(1), id: z.uuid(), title: Label,
@@ -72,39 +72,85 @@ export class ComputerFlowCapture {
   private appId?: string;
   private invalid = false;
   private coverage: ComputerFlow['coverage'] = 'complete';
+  private lastBefore?: { target: ComputerObservation['target']; tree: z.infer<typeof NativeTree> };
+
+  private applyCondition(
+    beforeTree: z.infer<typeof NativeTree>,
+    afterTree: z.infer<typeof NativeTree>,
+    expectation?: ComputerExpectation,
+    verification?: ComputerVerification,
+  ): void {
+    if (expectation?.kind === 'selected' && verification?.status === 'satisfied' && !verification.preexisting) {
+      const wasAlreadySelected = beforeTree.elements.some(
+        e => e.label === expectation.label && e.in_web_content !== true && e.selected === true,
+      );
+      if (wasAlreadySelected) throw new Error();
+      this.condition = ComputerFlowSchema.shape.condition.parse(expectation);
+    }
+    if (expectation?.kind === 'text' && verification?.status === 'satisfied' && !verification.preexisting) {
+      // A positive page-specific observation is usable even when absence/uniqueness is unknown.
+      if (!afterTree.text?.includes(expectation.text) || beforeTree.text?.includes(expectation.text)) throw new Error();
+      const labels = [...beforeTree.elements, ...afterTree.elements].filter(e => e.semanticActions?.length).map(e => e.label);
+      if (labels.some(label => label?.includes(expectation.text) || expectation.text.includes(label ?? '\0'))) throw new Error();
+      this.condition = ComputerFlowSchema.shape.condition.parse(expectation);
+    }
+  }
+
   record(action: ComputerAction, before: ComputerObservation, receipt: ComputerReceipt, after?: ComputerObservation,
     expectation?: ComputerExpectation, verification?: ComputerVerification): void {
     this.condition = undefined;
     if (this.invalid) return;
     try {
-      if (receipt.dispatch !== 'completed' || receipt.outcome === 'notApplied' || receipt.errorCode || !after || (action.kind !== 'activate' && action.kind !== 'showMenu')
+      if (receipt.dispatch !== 'completed' || receipt.outcome === 'notApplied' || receipt.errorCode || !after
         || before.target.appId !== after.target.appId || before.target.processIdentity !== after.target.processIdentity
         || before.target.windowId !== after.target.windowId || (this.appId && this.appId !== before.target.appId)) throw new Error();
+      if (receipt.steps?.some(step => step.dispatch !== 'completed' || step.errorCode)) throw new Error();
+      const subActions = action.kind === 'batch' ? action.actions : [action];
+      if (!subActions.length) throw new Error();
+      if (action.kind === 'batch' && receipt.steps && receipt.steps.length !== subActions.length) throw new Error();
       const data = NativeTree.parse(JSON.parse(before.summary));
       const afterTree = NativeTree.parse(JSON.parse(after.summary));
       if (!data.elements.some(e => e.role === 'AXWindow') || !afterTree.elements.some(e => e.role === 'AXWindow')) throw new Error();
       if (data.truncated || afterTree.truncated) this.coverage = 'partial';
-      const ref = action.ref;
-      const elements = data.elements.filter(e => e.ref === ref);
-      const element = elements.length === 1 ? elements[0] : undefined;
-      if (!element || element.in_web_content === true || element.enabled === false || !element.semanticActions?.includes(action.kind)
-        || data.elements.filter(e => e.role === element.role && e.label === element.label).length !== 1) throw new Error();
-      const hint = Hint.parse({ kind: action.kind, role: element.role, label: element.label });
-      this.steps.push(hint);
+      for (const item of subActions) {
+        if (item.kind !== 'activate' && item.kind !== 'showMenu') throw new Error();
+        const ref = item.ref;
+        const elements = data.elements.filter(e => e.ref === ref);
+        const element = elements.length === 1 ? elements[0] : undefined;
+        if (!element || element.in_web_content === true || element.enabled === false || !element.semanticActions?.includes(item.kind)
+          || data.elements.filter(e => e.role === element.role && e.label === element.label).length !== 1) throw new Error();
+        const hint = Hint.parse({ kind: item.kind, role: element.role, label: element.label });
+        this.steps.push(hint);
+      }
       if (this.steps.length > 12) throw new Error();
       this.appId = before.target.appId;
-      if (expectation?.kind === 'selected' && verification?.status === 'satisfied' && !verification.preexisting) {
-        this.condition = ComputerFlowSchema.shape.condition.parse(expectation);
-      }
-      if (expectation?.kind === 'text' && verification?.status === 'satisfied' && !verification.preexisting) {
-        // A positive page-specific observation is usable even when absence/uniqueness is unknown.
-        if (!afterTree.text?.includes(expectation.text) || data.text?.includes(expectation.text)) throw new Error();
-        const labels = [...data.elements, ...afterTree.elements].filter(e => e.semanticActions?.length).map(e => e.label);
-        if (labels.some(label => label?.includes(expectation.text) || expectation.text.includes(label ?? '\0'))) throw new Error();
-        this.condition = ComputerFlowSchema.shape.condition.parse(expectation);
-      }
-    } catch { this.invalid = true; this.steps = []; }
+      this.lastBefore = { target: before.target, tree: data };
+      this.applyCondition(data, afterTree, expectation, verification);
+    } catch { this.invalid = true; this.steps = []; this.lastBefore = undefined; }
   }
+
+  /**
+   * Attach a verified post-action condition observed via `ui.verify`, `ui.waitFor`,
+   * or a `ui.batch` observe checkpoint in `planner: "agent"` `exec` sessions.
+   */
+  recordCondition(after: ComputerObservation, expectation?: ComputerExpectation, verification?: ComputerVerification): void {
+    if (this.invalid || !this.steps.length || !this.appId || !this.lastBefore) return;
+    if (!expectation || verification?.status !== 'satisfied' || verification.preexisting) return;
+    if (expectation.kind !== 'selected' && expectation.kind !== 'text') return;
+    try {
+      if (this.lastBefore.target.appId !== after.target.appId
+        || this.lastBefore.target.processIdentity !== after.target.processIdentity
+        || this.lastBefore.target.windowId !== after.target.windowId) return;
+      const afterTree = NativeTree.parse(JSON.parse(after.summary));
+      if (!afterTree.elements.some(e => e.role === 'AXWindow')) return;
+      if (afterTree.truncated && expectation.kind === 'selected') return;
+      this.applyCondition(this.lastBefore.tree, afterTree, expectation, verification);
+      if (afterTree.truncated) this.coverage = 'partial';
+    } catch {
+      // Non-qualifying verification (e.g. preexisting or control-label text) does not set a flow condition.
+    }
+  }
+
   finish(title: string, endpointId: string): Omit<ComputerFlow, 'version' | 'id' | 'createdAt' | 'expiresAt'> {
     if (this.invalid || !this.steps.length || !this.condition || !this.appId
       || (this.coverage === 'partial' && this.condition.kind === 'selected')) throw new Error('COMPUTER_FLOW_NOT_VERIFIED');

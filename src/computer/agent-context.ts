@@ -43,6 +43,10 @@ export function bindComputerAgentTurn(owner: string, runId: string, model: Model
   turns.set(owner, { ...(previous?.runId === runId ? previous : {}), runId, binding, visual: model.input?.includes('image') === true });
 }
 
+export function hasVisualComputerAgentTurn(owner: string): boolean {
+  return turns.get(owner)?.visual === true;
+}
+
 export function computerAgentTurn(owner: string): AgentTurn {
   const turn = turns.get(owner);
   if (!turn?.visual) throw new Error('COMPUTER_AGENT_MODEL_REQUIRED');

@@ -22,7 +22,7 @@ import { computerModelProfile, ComputerServiceLimitsSchema, type ComputerService
 import { groundComputerAction } from './semantic-actions.js';
 import { ComputerFlowCapture, ComputerFlowStore, computerFlowMetadata, computerFlowHint, type ComputerFlowRepository } from './flows.js';
 import { ComputerSessionDiagnostics, ComputerNativeTimingSchema, type ComputerBatchCheckpoint, type ComputerNativeTiming, type ComputerSessionReport } from './diagnostics.js';
-import { computerAgentTurn, clearComputerFrames, retainComputerFrame } from './agent-context.js';
+import { computerAgentTurn, clearComputerFrames, hasVisualComputerAgentTurn, retainComputerFrame } from './agent-context.js';
 import { executeComputerProgram, type ComputerProgramHost } from './program-runtime.js';
 import { ComputerProgramArgumentError, parseComputerProgramArguments } from './program-arguments.js';
 import { computerBatchCheckpointRecovery, executeComputerBatch } from './batch.js';
@@ -32,6 +32,7 @@ import { ComputerStabilityTracker } from './stability-diagnostics.js';
 import { computerTransitionImage } from './transition-image.js';
 import { ComputerScreenshotRegionSchema, cropComputerScreenshot, type ComputerScreenshotRegion } from './screenshot-region.js';
 import { locateVisualElement, type GrounderLocateResult } from './grounder.js';
+import { renderVisualOverlay, type VisualOverlayBox } from './visual-overlay.js';
 import { invokeComputerCommand } from './endpoint-transport.js';
 import { createLogger } from '../utils/logger.js';
 import { computerTakeoverResumeTarget } from './assistance.js';
@@ -107,7 +108,7 @@ export const ComputerUseInputSchema = z.discriminatedUnion('op', [
 ]);
 export type ComputerUseInput = z.infer<typeof ComputerUseInputSchema>;
 export interface ComputerPublicResult {
-  status: string; sessionId: string; output?: string; scriptError?: string; scriptErrorMessage?: string; imageRef?: string; pending?: boolean; summary?: string;
+  status: string; sessionId: string; planner?: 'gui' | 'agent'; sessionRetained?: boolean; output?: string; scriptError?: string; scriptErrorMessage?: string; imageRef?: string; pending?: boolean; summary?: string;
   imageKind?: 'before_after' | 'region';
   imageRegion?: ComputerScreenshotRegion;
   deliveryMode?: z.infer<typeof ComputerDeliveryModeSchema>;
@@ -301,20 +302,45 @@ export class ComputerRuntime {
           return reply;
         }
         if (method === 'zoom') {
-          const value = parse(z.object({ region: ComputerBoundsSchema }).strict());
+          const value = parse(z.object({ region: ComputerBoundsSchema, grid: z.boolean().optional() }).strict());
           const reply = await this.send(s, { op: 'gui_zoom', sessionId: s.id, owner, region: value.region }, callSignal);
+          let overlaid: Awaited<ReturnType<typeof renderVisualOverlay>> | undefined;
           try {
             if (reply.frame && reply.mimeType) {
-              retainFrame(reply.frame, reply.mimeType, {
+              let bytes: Uint8Array = reply.frame;
+              let mimeType: string = reply.mimeType;
+              let gridStep: number | undefined;
+              let gridCoordinateSpace: 'window_pixels' | 'crop_pixels' | undefined;
+              if (value.grid && reply.value.zoom) {
+                const isNativeOneToOne = reply.value.zoom.scaleFactor === 1;
+                overlaid = await renderVisualOverlay(reply.frame, reply.value.zoom.width, reply.value.zoom.height, {
+                  grid: true,
+                  ...(isNativeOneToOne ? { originOffset: { x: Math.round(value.region.x), y: Math.round(value.region.y) } } : {}),
+                });
+                callSignal.throwIfAborted();
+                bytes = overlaid.bytes;
+                mimeType = overlaid.mimeType;
+                gridStep = overlaid.gridStep;
+                gridCoordinateSpace = isNativeOneToOne ? 'window_pixels' : 'crop_pixels';
+              }
+              retainFrame(bytes, mimeType, {
                 imageKind: 'region',
                 imageRegion: {
                   x: Math.round(value.region.x), y: Math.round(value.region.y),
                   width: Math.round(value.region.width), height: Math.round(value.region.height),
                 },
               });
+              return {
+                zoom: reply.value.zoom,
+                attached: true,
+                ...(gridStep ? { gridStep, gridCoordinateSpace } : {}),
+              };
             }
-            return { zoom: reply.value.zoom, attached: Boolean(reply.frame) };
-          } finally { reply.frame?.fill(0); }
+            return { zoom: reply.value.zoom, attached: false };
+          } finally {
+            overlaid?.bytes.fill(0);
+            reply.frame?.fill(0);
+          }
         }
         if (method === 'ocr') {
           const value = parse(z.object({ region: ComputerBoundsSchema.optional() }).strict(), args ?? {});
@@ -361,7 +387,13 @@ export class ComputerRuntime {
               catch { data = { text: observation.summary, elements: [], truncated: true }; }
               return { ...data, snapshotId: id };
             },
-            verify: expect => this.verifyExpectation(s, expect, current?.value.observation, callSignal),
+            verify: async expect => {
+              const verification = await this.verifyExpectation(s, expect, current?.value.observation, callSignal);
+              if (verification?.status === 'satisfied' && current?.value.observation) {
+                s.flowCapture.recordCondition(current.value.observation, expect, verification);
+              }
+              return verification;
+            },
             observation: () => ({ stateDigest: current?.value.observation?.stateDigest,
               deliveryMode: current ? current.value.deliveryMode ?? 'background' : undefined }),
             checkpoint: (value, verification) => {
@@ -378,20 +410,82 @@ export class ComputerRuntime {
           return state;
         }
         if (method === 'emitScreenshot') {
-          const value = parse(z.object({ snapshotId: z.string(), region: ComputerScreenshotRegionSchema.optional() }).strict());
+          const value = parse(z.object({
+            snapshotId: z.string(),
+            region: ComputerScreenshotRegionSchema.optional(),
+            grid: z.boolean().optional(),
+            ocrBoxes: z.boolean().optional(),
+          }).strict());
           const observation = snapshot(value.snapshotId);
           if (!current?.frame || !current.mimeType) throw new Error('COMPUTER_FRAME_REQUIRED');
-          if (!value.region) return retainFrame(current.frame, current.mimeType);
+          let boxes: VisualOverlayBox[] | undefined;
+          let anchors: Array<{ id: number; text: string; center: { x: number; y: number }; bounds: z.infer<typeof ComputerBoundsSchema> }> | undefined;
+          if (value.ocrBoxes) {
+            const ocrReply = await this.send(s, { op: 'ocr_read', sessionId: s.id, owner, ...(value.region ? { region: value.region } : {}) }, callSignal);
+            callSignal.throwIfAborted();
+            snapshot(value.snapshotId);
+            const blocks = ocrReply.value.ocrBlocks ?? [];
+            anchors = blocks.slice(0, 64).map((block, index) => ({
+              id: index + 1,
+              text: block.text,
+              bounds: block.bounds,
+              center: {
+                x: Math.round(block.bounds.x + block.bounds.width / 2),
+                y: Math.round(block.bounds.y + block.bounds.height / 2),
+              },
+            }));
+            boxes = anchors.map(({ id, bounds }) => ({ id, bounds }));
+          }
+          if (!value.region) {
+            if (!value.grid && !boxes?.length) {
+              const ref = retainFrame(current.frame, current.mimeType);
+              return { ...ref, ...(anchors ? { anchors } : {}) };
+            }
+            const overlaid = await renderVisualOverlay(current.frame, observation.imageWidth, observation.imageHeight, {
+              grid: value.grid,
+              boxes,
+            });
+            try {
+              callSignal.throwIfAborted();
+              snapshot(value.snapshotId);
+              const ref = retainFrame(overlaid.bytes, overlaid.mimeType);
+              return {
+                ...ref,
+                ...(overlaid.gridStep ? { gridStep: overlaid.gridStep, gridCoordinateSpace: 'window_pixels' as const } : {}),
+                ...(anchors ? { anchors } : {}),
+              };
+            } finally { overlaid.bytes.fill(0); }
+          }
           const crop = await cropComputerScreenshot(current.frame, observation.imageWidth, observation.imageHeight, value.region);
+          let overlaid: Awaited<ReturnType<typeof renderVisualOverlay>> | undefined;
           try {
             callSignal.throwIfAborted();
             snapshot(value.snapshotId);
-            return retainFrame(crop, 'image/png', { imageKind: 'region', imageRegion: value.region });
-          } finally { crop.fill(0); }
+            let bytes: Uint8Array = crop;
+            if (value.grid || boxes?.length) {
+              overlaid = await renderVisualOverlay(crop, value.region.width, value.region.height, {
+                grid: value.grid,
+                originOffset: { x: value.region.x, y: value.region.y },
+                boxes,
+              });
+              bytes = overlaid.bytes;
+            }
+            const ref = retainFrame(bytes, 'image/png', { imageKind: 'region', imageRegion: value.region });
+            return {
+              ...ref,
+              ...(overlaid?.gridStep ? { gridStep: overlaid.gridStep, gridCoordinateSpace: 'window_pixels' as const } : {}),
+              ...(anchors ? { anchors } : {}),
+            };
+          } finally {
+            overlaid?.bytes.fill(0);
+            crop.fill(0);
+          }
         }
         if (method === 'resolve') {
           const value = parse(z.object({ snapshotId: z.string(), role: z.string().max(100), label: z.string().max(300) }).strict());
-          const data = JSON.parse(snapshot(value.snapshotId).summary);
+          let data: Record<string, unknown>;
+          try { data = JSON.parse(snapshot(value.snapshotId).summary); }
+          catch { throw new Error('COMPUTER_ELEMENT_REF_REQUIRED'); }
           if (data.truncated || !Array.isArray(data.elements)) throw new Error('COMPUTER_ELEMENT_REF_REQUIRED');
           const candidates = data.elements.filter((e: Record<string, unknown>) => e.role === value.role && e.label === value.label && e.in_web_content !== true);
           if (candidates.length !== 1 || typeof candidates[0].ref !== 'string') throw new Error('COMPUTER_ELEMENT_REF_REQUIRED');
@@ -410,8 +504,14 @@ export class ComputerRuntime {
             } else state = await observe(callSignal);
             const verification = await this.verifyExpectation(s, value.expect, current?.value.observation, callSignal);
             s.diagnostics.verify(verification);
+            if (verification?.status === 'satisfied' && current?.value.observation) {
+              s.flowCapture.recordCondition(current.value.observation, value.expect, verification);
+            }
             if (verification?.status === 'satisfied' || Date.now() >= deadline || sample === 19) return { ...state, verification, observationReused: Boolean(reuse) };
-            await delay(Math.min(25 * 2 ** Math.min(sample, 3), 200, Math.max(0, deadline - Date.now())), undefined, { signal: callSignal });
+            const reduceAnimations = this.getConfig().computer.reduceAnimations === true;
+            const pollBaseMs = reduceAnimations ? 15 : 25;
+            const pollCapMs = reduceAnimations ? 100 : 200;
+            await delay(Math.min(pollBaseMs * 2 ** Math.min(sample, 3), pollCapMs, Math.max(0, deadline - Date.now())), undefined, { signal: callSignal });
           }
         }
         if (method === 'act') {
@@ -481,7 +581,33 @@ export class ComputerRuntime {
       const result = await executeComputerProgram(input.code, host, s.programStore ??= Object.create(null), combined, input.timeoutMs);
       const nextAction = checkpoint && awaitingFreshObservation ? computerBatchCheckpointRecovery(checkpoint) : undefined;
       const checkpointDetails = checkpoint ? { checkpoint } : {};
-      if (result.status === 'program_error') { await this.close(owner); return { ...result, sessionId: s.id, receipts, ...checkpointDetails }; }
+      if (result.status === 'program_error') {
+        const hasUnknownDispatch = receipts.some(r => r.dispatch === 'unknown' || r.steps?.some(step => step.dispatch === 'unknown'));
+        const recoverableHostError = ['COMPUTER_INVALID_INPUT', 'COMPUTER_STALE_OBSERVATION',
+          'COMPUTER_ELEMENT_REF_REQUIRED', 'COMPUTER_BATCH_REOBSERVE_REQUIRED'].includes(result.errorCode);
+        const recoverableRuntimeError = result.errorCode === 'COMPUTER_PROGRAM_FAILED'
+          && result.scriptError !== 'timeout'
+          && result.scriptError !== 'aborted';
+        const recoverableScriptError = !combined.aborted && !hasUnknownDispatch && (
+          result.scriptError === 'invalid_arguments'
+          || (receipts.length === 0 && (recoverableHostError || recoverableRuntimeError))
+        );
+        if (recoverableScriptError) {
+          return {
+            ...result,
+            sessionId: s.id,
+            sessionRetained: true,
+            receipts,
+            ...checkpointDetails,
+            nextAction: receipts.length > 0
+              ? 'The computer session remains open with your bound windows and store intact. Correct the reported UI call, inspect completed receipts, start the next exec with a fresh ui.observe({}), and continue only with actions still needed (do not reopen or replay completed inputs).'
+              : 'The computer session remains open with your bound windows and store intact. Fix the reported script error, start the next exec with a fresh ui.observe({}), and continue (do not reopen).',
+            budget: this.budget(s),
+          };
+        }
+        await this.close(owner);
+        return { ...result, sessionId: s.id, receipts, ...checkpointDetails };
+      }
       return { ...result, sessionId: s.id, receipts, ...checkpointDetails, ...(nextAction ? { nextAction } : {}), ...attachment, budget: this.budget(s) };
     } catch (error) {
       await this.close(owner);
@@ -547,6 +673,9 @@ export class ComputerRuntime {
       return { ...this.present(reply.value), budget: this.budget(s) };
     }
     if (input.op === 'set_delivery_mode') {
+      if (input.deliveryMode === 'managed_foreground' && !config.allowManagedForeground) {
+        throw new Error('COMPUTER_FOREGROUND_CONTROL_DISABLED');
+      }
       const reply = await this.send(s, { op: 'set_delivery_mode', sessionId: s.id, owner, deliveryMode: input.deliveryMode }, combined);
       return { ...this.present(reply.value), budget: this.budget(s) };
     }
@@ -678,6 +807,9 @@ export class ComputerRuntime {
       reply.frame?.fill(0);
       return this.present(reply.value);
     }
+    if (input.op === 'open' && input.deliveryMode === 'managed_foreground' && !config.computer.allowManagedForeground) {
+      throw new Error('COMPUTER_FOREGROUND_CONTROL_DISABLED');
+    }
     if (input.op === 'open' && !s) {
       const endpoint = this.resolveEndpoint(owner, resume?.sourceEndpointId);
       if (resume && (endpoint.connectionId !== resume.desktopConnectionId || input.prepare || input.windowRef)) {
@@ -687,7 +819,9 @@ export class ComputerRuntime {
       let adapter: ComputerStepAdapter | undefined;
       let binding: ComputerModelBinding;
       let serviceLimits: ComputerServiceLimits | undefined;
-      if (input.planner === 'agent') {
+      const useAgentPlanner = input.planner === 'agent'
+        || (input.planner === undefined && !effective.models.computerUse?.primary && hasVisualComputerAgentTurn(owner));
+      if (useAgentPlanner) {
         const turn = computerAgentTurn(owner);
         binding = turn.binding;
         turn.cleanup = async () => { await this.close(owner); };
@@ -753,7 +887,8 @@ export class ComputerRuntime {
     s.diagnostics.phase = 'observe';
     try {
       if (input.op === 'open') {
-        if ((input.planner === 'agent') !== ('planner' in s.binding) || input.appRef !== s.appRef || input.windowRef !== s.windowRef || input.mode !== s.mode || input.prepare !== s.prepare) throw new Error('COMPUTER_CLOSE_BEFORE_TARGET_CHANGE');
+        const expectedAgentPlanner = input.planner === 'agent' || (input.planner === undefined && 'planner' in s.binding);
+        if (expectedAgentPlanner !== ('planner' in s.binding) || input.appRef !== s.appRef || input.windowRef !== s.windowRef || input.mode !== s.mode || input.prepare !== s.prepare) throw new Error('COMPUTER_CLOSE_BEFORE_TARGET_CHANGE');
         let reply = await this.send(s, { op: 'open', sessionId: s.id, owner,
           appRef: s.takeoverTargetRef ? `takeover:${s.takeoverTargetRef}` : s.appRef, mode: s.mode, prepare: s.prepare,
           ...(s.windowRef ? { windowRef: s.windowRef } : {}), ...(input.deliveryMode ? { deliveryMode: input.deliveryMode } : {}), model: s.binding }, signal);
@@ -765,7 +900,7 @@ export class ComputerRuntime {
             if (s.takeoverTargetRef && !reply.value.observation) throw new Error('COMPUTER_STALE_OBSERVATION');
           }
           if (reply.value.status === 'stopped') this.forget(s);
-          return { ...this.present(reply.value), ...(reply.value.status !== 'stopped' ? { budget: this.budget(s) } : {}) };
+          return { ...this.present(reply.value), planner: 'planner' in s.binding ? 'agent' : 'gui', ...(reply.value.status !== 'stopped' ? { budget: this.budget(s) } : {}) };
         } finally { reply.frame?.fill(0); }
       }
       let status: ObservationReply = goalContext?.observation
