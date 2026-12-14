@@ -6,6 +6,7 @@ xopc 通过公开、友善的协作持续成长。请选择与问题类型匹配
 | --- | --- |
 | [GitHub Discussions](https://github.com/xopcai/xopc/discussions) | 技术问答、想法、架构讨论和需要长期检索的知识 |
 | [Discord](https://discord.gg/ZmK8FzZHG) | 实时交流、作品展示和贡献者协作 |
+| [X（@xopcai）](https://x.com/xopcai) | 官方公告、产品动态和版本更新 |
 | [微信群](#wechat) | 中文交流、上手帮助和版本动态 |
 | [GitHub Issues](https://github.com/xopcai/xopc/issues) | 可复现的 Bug 和可执行的功能建议 |
 
@@ -22,6 +23,10 @@ xopc 通过公开、友善的协作持续成长。请选择与问题类型匹配
 Discord 适合快速、轻量的交流。新成员从 `#welcome-and-rules` 开始；安装与配置问题发到 `#help`；作品发到 `#showcase`；仓库协作发到 `#contributors`。重要技术结论仍应回写 GitHub。
 
 [加入 xopc Discord 社区](https://discord.gg/ZmK8FzZHG)
+
+## X
+
+关注 [@xopcai](https://x.com/xopcai)，获取官方公告、产品动态和版本更新。
 
 ## 微信群 {#wechat}
 

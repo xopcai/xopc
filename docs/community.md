@@ -6,6 +6,7 @@ xopc grows through public, respectful collaboration. Choose the channel that mat
 | --- | --- |
 | [GitHub Discussions](https://github.com/xopcai/xopc/discussions) | Questions, ideas, architecture discussions, and knowledge worth keeping searchable |
 | [Discord](https://discord.gg/ZmK8FzZHG) | Real-time conversation, project showcases, and contributor coordination |
+| [X (@xopcai)](https://x.com/xopcai) | Official announcements, product news, and release updates |
 | [WeChat community](#wechat) | Chinese-language discussion, onboarding help, and release updates |
 | [GitHub Issues](https://github.com/xopcai/xopc/issues) | Reproducible bugs and actionable feature requests |
 
@@ -22,6 +23,10 @@ xopc grows through public, respectful collaboration. Choose the channel that mat
 The Discord server is the fastest place for informal conversation. Start in `#welcome-and-rules`, use `#help` for setup questions, `#showcase` for things you built, and `#contributors` for repository work. Important technical conclusions should still be recorded on GitHub.
 
 [Join the xopc Discord community](https://discord.gg/ZmK8FzZHG)
+
+## X
+
+Follow [@xopcai](https://x.com/xopcai) for official announcements, product news, and release updates.
 
 ## WeChat
 
