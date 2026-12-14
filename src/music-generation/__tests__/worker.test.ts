@@ -4,6 +4,9 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import { createMusicGenerationTool } from '../../agent/tools/music-generation-tool.js';
+import { getModelCatalogStore, resetModelCatalogStore } from '../../providers/model-catalog-store.js';
+import { getProviderAuthService } from '../../providers/provider-auth-service.js';
 import { closeXopcDatabase, openXopcDatabase } from '../../storage/sqlite/connection.js';
 import { createConversation } from '../../storage/sqlite/conversation-repository.js';
 import { readMusicArtifact } from '../artifact.js';
@@ -90,6 +93,7 @@ it('submits Tencent songs and instrumentals and resumes both using saved task ID
 afterEach(() => {
   closeXopcDatabase();
   rmSync(directory, { recursive: true, force: true });
+  resetModelCatalogStore();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -100,6 +104,47 @@ async function tick() {
   worker.start();
   await worker.stop();
 }
+
+it('preserves an explicit XOPC Cloud music duration across restart and leaves the default to the gateway', async () => {
+  getModelCatalogStore().saveSource('xopc-cloud', {
+    providerId: 'xopc-cloud', baseUrl: 'https://router.xopc.ai/v1', api: 'openai-completions',
+    etag: null, recommendedModel: null, lastSuccessAt: Date.now(), models: [],
+    mediaGeneration: {
+      schemaVersion: 1, defaults: { music: 'music' },
+      models: [{ id: 'music', kind: 'music', name: 'XOPC Cloud Music', sourceRef: 'ace-music-flash/ace-music-v1-flash', prices: {} }],
+    },
+  });
+  vi.spyOn(getProviderAuthService(), 'resolveApiKey').mockResolvedValue('cloud-token');
+  const remote = vi.fn()
+    .mockResolvedValueOnce(Response.json({ id: '00000000-0000-4000-8000-000000000001' }))
+    .mockResolvedValueOnce(Response.json({ id: '00000000-0000-4000-8000-000000000002' }));
+  vi.stubGlobal('fetch', remote);
+  const input = { title: 'Quiet morning', mode: 'instrumental' as const, prompt: 'Gentle folk guitar' };
+  const tool = createMusicGenerationTool(() => conversationId);
+  expect(tool.parameters.properties.duration).toMatchObject({ minimum: 10, maximum: 120 });
+
+  for (const duration of [9, 120.5, 121]) {
+    expect(await enqueueMusicJob(conversationId, transcriptId, 'invalid-duration', { ...input, duration }))
+      .toMatchObject({ error: expect.stringContaining('between 10 and 120 seconds') });
+  }
+  const receipt = await tool.execute('explicit-duration', { action: 'generate', ...input, duration: 120 });
+  const id = (receipt.details as { id: string }).id;
+  expect(getMusicJob(conversationId, id)?.requested_duration_seconds).toBe(120);
+  expect(await enqueueMusicJob(conversationId, transcriptId, 'explicit-duration', { ...input, duration: 10 }))
+    .toMatchObject({ error: expect.stringContaining('different input') });
+  const defaultJob = (await enqueueMusicJob(conversationId, transcriptId, 'default-duration', input)).job;
+  expect(defaultJob).not.toHaveProperty('requestedDurationSeconds');
+
+  closeXopcDatabase();
+  openXopcDatabase({ path: database });
+  await tick();
+  await tick();
+  const payload = { model: 'music', mode: 'instrumental', prompt: input.prompt, lyrics: null };
+  expect(remote.mock.calls.map(([, init]) => JSON.parse(init.body))).toEqual([
+    { ...payload, duration: 120 },
+    payload,
+  ]);
+});
 
 it('reuses a tool receipt, resumes a paid Mureka task across restart, and keeps exact lyrics in a revision', async () => {
   const audio = Buffer.from('fffb9064' + '00'.repeat(414), 'hex');

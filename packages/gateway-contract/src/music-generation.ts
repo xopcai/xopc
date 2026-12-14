@@ -21,6 +21,7 @@ export interface MusicGenerationJob {
   mode: MusicMode;
   prompt: string;
   lyrics: string | null;
+  requestedDurationSeconds?: number;
   state: MusicJobState;
   durationMs: number | null;
   error: string | null;

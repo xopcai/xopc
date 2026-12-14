@@ -61,7 +61,10 @@ export class MusicGenerationWorker {
     if (row.state === 'queued') {
       if (!updateMusicJob(id, token, 'submitting', { keepLease: true })) return;
       try {
-        const taskId = await provider.submit(key, model, { mode, prompt: row.prompt, lyrics: row.lyrics });
+        const taskId = await provider.submit(key, model, {
+          mode, prompt: row.prompt, lyrics: row.lyrics,
+          ...(row.requested_duration_seconds === null ? {} : { duration: row.requested_duration_seconds }),
+        });
         updateMusicJob(id, token, 'submitted', { taskId, delayMs: pollMs });
       } catch (err) {
         if (err instanceof MusicRequestRejected) {

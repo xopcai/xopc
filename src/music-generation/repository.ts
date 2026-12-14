@@ -20,6 +20,7 @@ export interface MusicJobRow {
   mode: MusicMode;
   prompt: string;
   lyrics: string | null;
+  requested_duration_seconds: number | null;
   state: MusicJobState;
   provider_task_id: string | null;
   duration_ms: number | null;
@@ -33,6 +34,7 @@ export function publicMusicJob(row: MusicJobRow): MusicGenerationJob {
     id: row.id, workId: row.work_id, parentId: row.parent_id, versionNumber: row.version_number,
     modelRef: row.model_ref, title: row.title,
     mode: row.mode, prompt: row.prompt, lyrics: row.lyrics, state: row.state, durationMs: row.duration_ms,
+    ...(row.requested_duration_seconds === null ? {} : { requestedDurationSeconds: row.requested_duration_seconds }),
     error: row.error, errorCode: row.error_code, createdAt: row.created_at,
   };
 }
@@ -59,12 +61,14 @@ type MusicRequest = {
   mode?: MusicMode;
   prompt?: string;
   lyrics?: string;
+  duration?: number;
 };
 
 export async function enqueueMusicJob(conversationId: string, transcriptId: string, toolCallId: string, request: MusicRequest, signal?: AbortSignal) {
   const id = createHash('sha256').update(JSON.stringify([conversationId, transcriptId, toolCallId])).digest('hex');
   const hash = createHash('sha256').update(JSON.stringify([
     request.parentId, request.title, request.mode, request.prompt, request.lyrics,
+    ...(request.duration === undefined ? [] : [request.duration]),
   ])).digest('hex');
   const route = await configuredMusicModel();
   signal?.throwIfAborted();
@@ -82,6 +86,14 @@ export async function enqueueMusicJob(conversationId: string, transcriptId: stri
       return { error: 'Select a completed version from the current chat.' };
     }
     if (!route) return { error: 'Music generation is unavailable. Configure the Gateway music model and its API key.' };
+    const durationRange = route.capabilities.durationSeconds;
+    if (request.duration !== undefined) {
+      if (!durationRange) return { error: 'The selected music model does not support a requested duration.' };
+      if (!Number.isInteger(request.duration) || request.duration < durationRange.min || request.duration > durationRange.max) {
+        return { error: `Music duration must be a whole number between ${durationRange.min} and ${durationRange.max} seconds.` };
+      }
+    }
+    const duration = request.duration ?? (durationRange ? parent?.requested_duration_seconds ?? null : null);
     const mode = request.mode ?? (request.lyrics ? 'song' : parent?.mode ?? route.defaults.mode);
     const title = (request.title ?? parent?.title)?.trim();
     const prompt = (request.prompt ?? parent?.prompt)?.trim();
@@ -114,10 +126,10 @@ export async function enqueueMusicJob(conversationId: string, transcriptId: stri
     const version = Number(db.prepare('SELECT MAX(version_number) AS version FROM music_generation_jobs WHERE work_id = ?')
       .get(workId)?.version ?? 0) + 1;
     db.prepare(`INSERT INTO music_generation_jobs (id, conversation_id, transcript_id, work_id, parent_id, version_number, model_ref,
-      request_hash, title, mode, prompt, lyrics, state, next_attempt_at, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)`).run(
+      request_hash, title, mode, prompt, lyrics, requested_duration_seconds, state, next_attempt_at, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)`).run(
       id, conversationId, transcriptId, workId, parent?.id ?? null, version, route.ref, hash,
-      title, mode, prompt, lyrics, now, now,
+      title, mode, prompt, lyrics, duration, now, now,
     );
     notifyMediaGenerationAfterCommit(conversationId, transcriptId, { kind: 'music', jobId: id, phase: 'pending' });
     return { job: publicMusicJob(getMusicJob(conversationId, id)!) };
