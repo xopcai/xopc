@@ -3435,31 +3435,14 @@ export struct XopcChatView {
           appearance: this.currentChatAgentAppearance(), avatarReference: this.currentChatAgent()?.avatar ?? '',
           waiting: !!this.prompt.prompt || !!this.chat.activeSecretRequest || this.avatarRunStatus === 'suspended',
           working: !!this.chat.runId || this.chat.sending, delivered: this.avatarRunStatus === 'success' || this.avatarRunStatus === 'completed' })
-        Column({ space: 1 }) {
-          Text(this.headerIdentity.primaryText)
-            .fontSize(15)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.colors.foreground)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-          if (this.headerIdentity.secondaryText) {
-            Row({ space: 4 }) {
-              Text(this.headerIdentity.secondaryText)
-                .fontSize(12)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(this.colors.secondary)
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-                .flexShrink(1)
-              SymbolGlyph($r('sys.symbol.chevron_down'))
-                .fontSize(11)
-                .fontColor([this.colors.secondary])
-                .flexShrink(0)
-                .accessibilityLevel('no')
-            }.constraintSize({ maxWidth: '100%' }).alignItems(VerticalAlign.Center).justifyContent(FlexAlign.Center)
-          }
-        }.flexShrink(1).alignItems(HorizontalAlign.Center).justifyContent(FlexAlign.Center)
-      }.constraintSize({ maxWidth: '100%' }).alignItems(VerticalAlign.Center)
+        Text(this.headerIdentity.primaryText)
+          .fontSize(15)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.colors.foreground)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .flexShrink(1)
+      }.constraintSize({ maxWidth: '100%' }).alignItems(VerticalAlign.Center).justifyContent(FlexAlign.Center)
     }
     .id(this.sessionChat ? 'session-chat-header-title' : 'chat-header-identity')
     .constraintSize({

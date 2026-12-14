@@ -200,7 +200,7 @@ struct ChatHeaderChromeTests {
         #expect(ChatHeaderPresentation.shortModelName(nil) == nil)
     }
 
-    @Test func formatsHeaderIdentityWithTitleAndModelSubtitleAcrossStates() {
+    @Test func formatsHeaderIdentityWithTitleOnlyAcrossStates() {
         let zhLocale = Locale(identifier: "zh-Hans")
         let enLocale = Locale(identifier: "en-US")
         let parts = ChatHeaderModelParts(name: "Claude Sonnet 4.6", suffix: "· 中 ⚡")
@@ -211,9 +211,9 @@ struct ChatHeaderChromeTests {
             runtimeBadge: nil, modelParts: parts, locale: zhLocale
         ))
         #expect(defaultTitled.primaryText == "重构移动端导航方案")
-        #expect(defaultTitled.secondaryText == "Sonnet 4.6 · 中 ⚡")
+        #expect(defaultTitled.secondaryText == nil)
         #expect(defaultTitled.modelName == "Sonnet 4.6")
-        #expect(defaultTitled.accessibilitySummary == "重构移动端导航方案，Sonnet 4.6 · 中 ⚡")
+        #expect(defaultTitled.accessibilitySummary == "重构移动端导航方案")
 
         let expertTitled = ChatHeaderPresentation.headerIdentity(.init(
             conversationTitle: "重构移动端导航方案", isDraft: false,
@@ -221,9 +221,9 @@ struct ChatHeaderChromeTests {
             runtimeBadge: "Claude", modelParts: parts, locale: zhLocale
         ))
         #expect(expertTitled.primaryText == "重构移动端导航方案")
-        #expect(expertTitled.secondaryText == "架构专家 · Sonnet 4.6 · 中 ⚡")
+        #expect(expertTitled.secondaryText == nil)
         #expect(expertTitled.modelName == "Sonnet 4.6")
-        #expect(expertTitled.accessibilitySummary == "重构移动端导航方案，架构专家 · Sonnet 4.6 · 中 ⚡")
+        #expect(expertTitled.accessibilitySummary == "重构移动端导航方案")
 
         let draft = ChatHeaderPresentation.headerIdentity(.init(
             conversationTitle: "新对话", isDraft: true,
@@ -231,9 +231,9 @@ struct ChatHeaderChromeTests {
             runtimeBadge: "Claude", modelParts: parts, locale: zhLocale
         ))
         #expect(draft.primaryText == "架构专家")
-        #expect(draft.secondaryText == "Sonnet 4.6 · 中 ⚡")
+        #expect(draft.secondaryText == nil)
         #expect(draft.modelName == "Sonnet 4.6")
-        #expect(draft.accessibilitySummary == "架构专家，Sonnet 4.6 · 中 ⚡")
+        #expect(draft.accessibilitySummary == "架构专家")
 
         let fallbackZh = ChatHeaderPresentation.headerIdentity(.init(
             conversationTitle: nil, isDraft: true,
@@ -241,8 +241,9 @@ struct ChatHeaderChromeTests {
             runtimeBadge: nil, modelParts: nil, locale: zhLocale
         ))
         #expect(fallbackZh.primaryText == "新对话")
-        #expect(fallbackZh.secondaryText == "默认模型")
+        #expect(fallbackZh.secondaryText == nil)
         #expect(fallbackZh.modelName == nil)
+        #expect(fallbackZh.accessibilitySummary == "新对话")
 
         let fallbackEn = ChatHeaderPresentation.headerIdentity(.init(
             conversationTitle: nil, isDraft: true,
@@ -250,7 +251,8 @@ struct ChatHeaderChromeTests {
             runtimeBadge: nil, modelParts: nil, locale: enLocale
         ))
         #expect(fallbackEn.primaryText == "New chat")
-        #expect(fallbackEn.secondaryText == "Default model")
+        #expect(fallbackEn.secondaryText == nil)
         #expect(fallbackEn.modelName == nil)
+        #expect(fallbackEn.accessibilitySummary == "New chat")
     }
 }

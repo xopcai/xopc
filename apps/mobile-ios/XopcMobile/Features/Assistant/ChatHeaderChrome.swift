@@ -166,15 +166,6 @@ enum ChatHeaderPresentation {
     static func headerIdentity(_ input: ChatHeaderIdentityInput) -> ChatHeaderIdentityModel {
         let isZh = input.locale.language.languageCode?.identifier == "zh"
         let shortModel = shortModelName(input.modelParts?.name)
-        let modelDisplay: String = if let shortModel {
-            if let suffix = input.modelParts?.suffix?.trimmingCharacters(in: .whitespacesAndNewlines), !suffix.isEmpty {
-                "\(shortModel) \(suffix)"
-            } else {
-                shortModel
-            }
-        } else {
-            isZh ? "默认模型" : "Default model"
-        }
         let trimmedTitle = input.conversationTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let hasConversationTitle = !input.isDraft && !trimmedTitle.isEmpty
         let trimmedAgent = input.agentName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -191,21 +182,11 @@ enum ChatHeaderPresentation {
             isZh ? "新对话" : "New chat"
         }
 
-        let secondaryText: String = if !isDefaultAgent, !trimmedAgent.isEmpty, primaryText != trimmedAgent {
-            "\(trimmedAgent) · \(modelDisplay)"
-        } else {
-            modelDisplay
-        }
-
-        let accessibilitySummary = [primaryText, secondaryText]
-            .filter { !$0.isEmpty }
-            .joined(separator: "，")
-
         return ChatHeaderIdentityModel(
             primaryText: primaryText,
-            secondaryText: secondaryText,
+            secondaryText: nil,
             modelName: shortModel,
-            accessibilitySummary: accessibilitySummary
+            accessibilitySummary: primaryText
         )
     }
 
