@@ -24,8 +24,8 @@ export function NavItemIcon({
   if (!isCustomApp) {
     if (variant === 'tile') {
       return (
-        <span className="flex size-7 shrink-0 items-center justify-center" aria-hidden="true">
-          <Icon className="size-5 opacity-90" strokeWidth={1.75} />
+        <span className="flex size-6 shrink-0 items-center justify-center" aria-hidden="true">
+          <Icon className="size-[18px] opacity-90" strokeWidth={1.75} />
         </span>
       );
     }
@@ -33,7 +33,7 @@ export function NavItemIcon({
   }
 
   const boxClass = variant === 'tile'
-    ? 'size-7 rounded-lg text-xs'
+    ? 'size-6 rounded-md text-[11px]'
     : 'size-4.5 rounded-[5px] text-[10px]';
 
   if (iconUrl) {
@@ -63,7 +63,7 @@ export function NavItemIcon({
       {monogram ? (
         monogram
       ) : (
-        <Icon className={variant === 'tile' ? 'size-4' : 'size-3'} strokeWidth={1.9} />
+        <Icon className={variant === 'tile' ? 'size-3.5' : 'size-3'} strokeWidth={1.9} />
       )}
     </span>
   );
