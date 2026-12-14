@@ -389,7 +389,7 @@ it('builds warm context brief respecting privacy tiers and injects both brief an
   expect(briefOnly).toContain('Apollo Engine');
   expect(briefOnly).not.toContain('xopc MCP Tools');
 
-  // read_only + mounted -> includes MCP hint
+  // read_only + mounted -> includes MCP hint & host-first preference
   const fullBrief = buildExternalWarmContextBrief({
     conversationId: conv.key,
     projectId: project.id,
@@ -399,6 +399,45 @@ it('builds warm context brief respecting privacy tiers and injects both brief an
   });
   expect(fullBrief).toContain('xopc MCP Tools (read-only)');
   expect(fullBrief).toContain('xopc_sessions_search');
+  expect(fullBrief).toContain('ALWAYS prefer xopc’s built-in `xopc_*` MCP tools');
+
+  // read_write + mounted -> includes explicit host-first routing for automations, projects, tasks, sessions, calendar, notes
+  const rwBrief = buildExternalWarmContextBrief({
+    conversationId: conv.key,
+    projectId: project.id,
+    contextAccess: 'read_write',
+    builtInMcpMounted: true,
+    cfg,
+  });
+  expect(rwBrief).toContain('xopc MCP Tools (read/write)');
+  expect(rwBrief).toContain('xopc_automations_create');
+  expect(rwBrief).toContain('xopc_projects_create');
+  expect(rwBrief).toContain('xopc_tasks_create');
+  expect(rwBrief).toContain('xopc_sessions_create');
+  expect(rwBrief).toContain('xopc_calendar_create');
+  expect(rwBrief).toContain('xopc_knowledge_write');
+  expect(rwBrief).toContain('do NOT use runtime-local cron/schedule tools or OS crontab');
+
+  // Long context sections must NEVER truncate the host-first MCP routing section
+  for (let i = 0; i < 6; i += 1) {
+    createCollaborationRule({
+      category: 'execution',
+      statement: `Long collaboration policy rule #${i}: ${'detail '.repeat(30)}`,
+      priority: 5,
+      scope: { type: 'global' },
+      conditions: {},
+    });
+  }
+  const longBrief = buildExternalWarmContextBrief({
+    conversationId: conv.key,
+    projectId: project.id,
+    contextAccess: 'read_write',
+    builtInMcpMounted: true,
+    cfg,
+  });
+  expect(longBrief).toContain('xopc MCP Tools (read/write)');
+  expect(longBrief).toContain('xopc_automations_create');
+  expect(longBrief).toContain('xopc_browser_workflow');
 
   // userContextMode = 'off' suppresses user profile while keeping project brief
   updateSessionConfig(conv.key, { userContextMode: 'off' }, root);

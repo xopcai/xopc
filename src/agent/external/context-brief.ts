@@ -10,7 +10,7 @@ import { createLogger } from '../../utils/logger.js';
 
 const log = createLogger('ExternalContextBrief');
 
-const MAX_BRIEF_CHARS = 2_400;
+const MAX_CONTEXT_SECTIONS_CHARS = 2_000;
 
 function clip(value: string | undefined, max: number): string {
   const cleaned = (value ?? '').replace(/\s+/g, ' ').trim();
@@ -33,7 +33,7 @@ export function buildExternalWarmContextBrief(params: {
   const accessTier: ExternalContextAccess = params.contextAccess ?? 'read_only';
   if (accessTier === 'off') return undefined;
 
-  const sections: string[] = [];
+  const contextSections: string[] = [];
 
   try {
     const cfg = params.cfg ?? loadConfig();
@@ -82,7 +82,7 @@ export function buildExternalWarmContextBrief(params: {
       }
 
       if (userLines.length > 0) {
-        sections.push(`## User Context\n${userLines.join('\n')}`);
+        contextSections.push(`## User Context\n${userLines.join('\n')}`);
       }
     }
   } catch (error) {
@@ -115,13 +115,14 @@ export function buildExternalWarmContextBrief(params: {
             projectLines.push(`- ${clip(item.title, 80)}${ref ? ` (${clip(ref, 120)})` : ''}${detail}`);
           }
         }
-        sections.push(`## Active Project\n${projectLines.join('\n')}`);
+        contextSections.push(`## Active Project\n${projectLines.join('\n')}`);
       }
     } catch (error) {
       log.debug({ err: error, projectId: params.projectId }, 'Skipped project section in external brief');
     }
   }
 
+  let mcpSection: string | undefined;
   if (params.builtInMcpMounted && (accessTier === 'read_only' || accessTier === 'read_write')) {
     const modeLabel = accessTier === 'read_write' ? 'read/write' : 'read-only';
     const browserEnabled = (() => {
@@ -131,33 +132,57 @@ export function buildExternalWarmContextBrief(params: {
         return true;
       }
     })();
-    const browserHint = browserEnabled
-      ? (accessTier === 'read_write'
-        ? ' For live web browsing/automation, use xopc_browser_read (navigate/observe/extract/query_dom/network), xopc_browser_act (click/fill/select/run_script), and xopc_browser_workflow (cached 0-token replay) — all backed by xopc’s built-in browser and live preview.'
-        : ' For live read-only web inspection, use xopc_browser_read (navigate/observe/extract/query_dom/network) backed by xopc’s built-in browser.')
-      : '';
-    const writeHint = accessTier === 'read_write'
-      ? ' You can create/manage sessions (xopc_sessions_create/update/delete), projects (xopc_projects_create/update/delete/save_context), tasks (xopc_tasks_create with capture or start, xopc_tasks_command), scheduled/event automations (xopc_automations_create/update/set_enabled/run/delete), calendar events (xopc_calendar_create/update/delete), notes, knowledge (xopc_knowledge_write), specialist delegations (xopc_agent_runs_*), agents (xopc_agents_*), and Space records (xopc_local_apps_*).'
-      : ' Use xopc_agent_runs_agents, xopc_agents_list, xopc_automations_list, xopc_calendar_agenda, and xopc_local_apps_list for read-only discovery.';
-    const watchHint =
-      ' For ongoing follow-ups/watching attached to this chat (e.g. watching PR comments/CI), '
-      + 'first probe workspace/PR state read-only, clarify ambiguous high-risk gates (like auto-merge), '
-      + 'then call xopc_chat_schedule_propose with concise human-readable fields and an initialWatcherState JSON baseline; '
-      + 'call xopc_chat_schedule_stop when objective tool outputs confirm completion.';
-    sections.push(
-      `## xopc MCP Tools (${modeLabel})\n`
-      + 'The built-in "xopc" MCP server gives full workspace access: '
-      + 'xopc_workspace_search, xopc_projects_*, xopc_notes_*, xopc_tasks_*, xopc_files_*, '
-      + 'xopc_sessions_list / xopc_sessions_search / xopc_sessions_read / xopc_sessions_create, xopc_automations_*, xopc_calendar_*, '
-      + 'and xopc_user_context_profile / xopc_knowledge_* for user memory.'
-      + writeHint
-      + browserHint
-      + watchHint,
-    );
+
+    const lines: string[] = [
+      `## xopc MCP Tools (${modeLabel})`,
+      'You are running inside **xopc**, the user’s host workspace. Whenever the user asks to create, schedule, organize, track, or manage workspace objects, ALWAYS prefer xopc’s built-in `xopc_*` MCP tools over your own runtime-native features (such as local schedule/cron tools, OS crontab/launchd, runtime-private todo/task lists, local memory/notes files, or private browser/subagent tools) so everything persists natively in the user’s xopc UI — unless the user explicitly asks to use your runtime’s local mechanism.',
+    ];
+
+    if (accessTier === 'read_write') {
+      lines.push(
+        'Host-first routing (use these xopc MCP tools by default):',
+        '- Scheduled / recurring / event-driven tasks (定时任务 / 自动化): `xopc_automations_create` / `update` / `set_enabled` / `run` / `delete` (do NOT use runtime-local cron/schedule tools or OS crontab). For ongoing watch/follow-up attached to this chat (e.g. watching PR comments/CI), probe state read-only first, clarify ambiguous high-risk gates, then call `xopc_chat_schedule_propose` (with `initialWatcherState` JSON baseline) and `xopc_chat_schedule_stop` when verified complete.',
+        '- Projects (项目): `xopc_projects_create` / `update` / `delete` / `create_milestone` / `create_update` / `save_context` (use `xopc_projects_save_context` for high-value PR/doc/Slack links, key entry files, or decisions).',
+        '- Tasks (任务): `xopc_tasks_create` (default `capture` for backlog/ready, or `activation: { mode: "start", executor: { kind: "agent", agentId } }` to start immediately) and `xopc_tasks_command` / `update` / `delete` (do NOT substitute runtime-private todo lists for durable user tasks).',
+        '- Sessions (会话): `xopc_sessions_create` / `update` / `delete` and `xopc_sessions_list` / `xopc_sessions_search` / `xopc_sessions_read`.',
+        '- Notes, Calendar & Memory (笔记 / 日历 / 记忆): `xopc_notes_create` / `capture` / `append` / `update` / `delete`, `xopc_calendar_create` / `agenda` / `list` / `update` / `delete`, `xopc_knowledge_write` / `xopc_knowledge_search` / `xopc_user_context_profile`, and `xopc_workspace_search` / `xopc_files_*`.',
+        '- Agents, Delegation & Spaces: `xopc_agents_*`, `xopc_agent_runs_*`, and `xopc_local_apps_*`.',
+      );
+      if (browserEnabled) {
+        lines.push(
+          '- Web Browsing (浏览器): prefer `xopc_browser_read` (navigate/observe/extract/query_dom/network), `xopc_browser_act` (click/fill/select/run_script), and `xopc_browser_workflow` (0-token cached replay) so the user sees live preview in xopc.',
+        );
+      }
+    } else {
+      lines.push(
+        'Read-only workspace tools available: `xopc_workspace_search`, `xopc_projects_*`, `xopc_notes_*`, `xopc_tasks_*`, `xopc_files_*`, `xopc_sessions_list` / `xopc_sessions_search` / `xopc_sessions_read`, `xopc_automations_list` / `get` / `history`, `xopc_calendar_agenda` / `list`, `xopc_user_context_profile` / `xopc_knowledge_search`, `xopc_agents_list` / `xopc_agent_runs_agents`, and `xopc_local_apps_list`.',
+        'If the user asks to create/modify xopc objects (automations, projects, tasks, sessions, notes, calendar events) while this agent is in read-only/plan mode, do NOT work around it with OS crontab or runtime-private substitutes — inform the user that switching context access to read/write (or exiting plan mode) enables direct creation in xopc.',
+        'For ongoing chat-attached watching (e.g. PR comments/CI), probe read-only first, clarify ambiguous high-risk gates, then call `xopc_chat_schedule_propose` (with `initialWatcherState`) and `xopc_chat_schedule_stop` when verified complete.',
+      );
+      if (browserEnabled) {
+        lines.push(
+          'For live read-only web inspection, prefer `xopc_browser_read` (navigate/observe/extract/query_dom/network) backed by xopc’s built-in browser.',
+        );
+      }
+    }
+
+    mcpSection = lines.join('\n');
   }
 
-  if (sections.length === 0) return undefined;
-  const body = sections.join('\n\n');
-  const trimmed = body.length > MAX_BRIEF_CHARS ? `${body.slice(0, MAX_BRIEF_CHARS - 1).trimEnd()}…` : body;
-  return `<xopc_context>\n${trimmed}\n</xopc_context>`;
+  const finalSections: string[] = [];
+  if (contextSections.length > 0) {
+    const contextBody = contextSections.join('\n\n');
+    finalSections.push(
+      contextBody.length > MAX_CONTEXT_SECTIONS_CHARS
+        ? `${contextBody.slice(0, MAX_CONTEXT_SECTIONS_CHARS - 1).trimEnd()}…`
+        : contextBody,
+    );
+  }
+  if (mcpSection) {
+    // Never truncate the host-platform routing policy & MCP tool instructions.
+    finalSections.push(mcpSection);
+  }
+
+  if (finalSections.length === 0) return undefined;
+  return `<xopc_context>\n${finalSections.join('\n\n')}\n</xopc_context>`;
 }
