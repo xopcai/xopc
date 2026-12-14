@@ -30,7 +30,7 @@ extension SpaceNativeBridge {
                let str = String(data: encoded, encoding: .utf8)
             {
                 UserDefaults.standard.set(str, forKey: storageKey(key))
-            } else if let val = params["value"] {
+            } else if let val = params["value"], JSONSerialization.isValidJSONObject([val]) {
                 let wrapped = try JSONSerialization.data(withJSONObject: [val])
                 if let str = String(data: wrapped, encoding: .utf8) {
                     UserDefaults.standard.set(str, forKey: storageKey(key))
@@ -53,5 +53,34 @@ extension SpaceNativeBridge {
         default:
             break
         }
+    }
+
+    func invokeCapabilityCall(
+        client: GatewayClient,
+        requestId: String,
+        capabilityID: String,
+        grant: (manifestDigest: String, grantRevision: String),
+        params: [String: Any]
+    ) async throws {
+        guard let callObject = params["call"] else {
+            sendError(requestId: requestId, code: 4002, message: "capability call payload is required")
+            return
+        }
+        let bodyObject: [String: Any] = [
+            "manifestDigest": grant.manifestDigest,
+            "grantRevision": grant.grantRevision,
+            "call": callObject
+        ]
+        guard JSONSerialization.isValidJSONObject(bodyObject) else {
+            sendError(requestId: requestId, code: 4002, message: "capability call payload is invalid JSON")
+            return
+        }
+        let requestBody = try JSONSerialization.data(withJSONObject: bodyObject)
+        let result = try await client.invokeLocalAppCapability(
+            extensionID: space.extensionId,
+            capabilityID: capabilityID,
+            body: requestBody
+        )
+        sendSuccess(requestId: requestId, result: result.foundationObject)
     }
 }

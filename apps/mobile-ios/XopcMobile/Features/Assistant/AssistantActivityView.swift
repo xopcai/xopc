@@ -272,7 +272,7 @@ private struct LiveStatusMarqueeLine: View {
                 Rectangle()
             }
         }
-        .task(id: "\(text)|\(shouldScroll)|\(Int(textWidth))") {
+        .task(id: "\(text)|\(shouldScroll)|\(textWidth.isFinite ? Int(textWidth) : 0)") {
             scrolling = false
             guard shouldScroll else { return }
             try? await Task.sleep(for: .milliseconds(1200))

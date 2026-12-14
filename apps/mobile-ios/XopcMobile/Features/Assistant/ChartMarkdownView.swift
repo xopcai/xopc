@@ -92,7 +92,8 @@ struct ChartMarkdownView: View {
     }
 
     private func updateLease() {
-        if visible || expanded, closed, ChartSourcePolicy.allows(source), scenePhase == .active {
+        let mounted = inlinePresent || previewPresent
+        if mounted, visible || expanded, closed, ChartSourcePolicy.allows(source), scenePhase == .active {
             budget.request(id, priority: expanded)
         } else {
             budget.release(id)
@@ -152,9 +153,11 @@ private struct ChartWebContent: UIViewRepresentable {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
-        configuration.userContentController.add(context.coordinator, name: "chart")
-        let folder = Bundle.main.resourceURL!.appendingPathComponent("Charts")
-        if let script = try? String(contentsOf: folder.appendingPathComponent("host.js"), encoding: .utf8) {
+        configuration.userContentController.add(WeakChartScriptMessageHandler(delegate: context.coordinator), name: "chart")
+        let folder = Bundle.main.resourceURL?.appendingPathComponent("Charts")
+        if let folder,
+           let script = try? String(contentsOf: folder.appendingPathComponent("host.js"), encoding: .utf8)
+        {
             configuration.userContentController.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         }
         let view = WKWebView(frame: .zero, configuration: configuration)
@@ -162,7 +165,15 @@ private struct ChartWebContent: UIViewRepresentable {
         view.isOpaque = false; view.backgroundColor = .clear
         view.scrollView.isScrollEnabled = false
         view.navigationDelegate = context.coordinator
-        view.loadFileURL(folder.appendingPathComponent("index.html"), allowingReadAccessTo: folder)
+        if let folder,
+           FileManager.default.fileExists(atPath: folder.appendingPathComponent("index.html").path)
+        {
+            view.loadFileURL(folder.appendingPathComponent("index.html"), allowingReadAccessTo: folder)
+        } else {
+            DispatchQueue.main.async {
+                context.coordinator.parent.failed = true
+            }
+        }
         return view
     }
 
@@ -176,6 +187,7 @@ private struct ChartWebContent: UIViewRepresentable {
             coordinator.parent.handle.view = nil; coordinator.parent.handle.shareRequested = false
         }
         view.configuration.userContentController.removeScriptMessageHandler(forName: "chart")
+        view.navigationDelegate = nil
         view.stopLoading()
     }
 
@@ -190,9 +202,11 @@ private struct ChartWebContent: UIViewRepresentable {
 
         func update(_ view: WKWebView) {
             guard loaded else { return }
+            let safeFontSize = parent.fontSize.isFinite ? max(10, min(64, parent.fontSize)) : 14
             var payload: [String: Any] = ["id": parent.id, "source": parent.source, "dark": parent.dark,
-                                          "fontSize": parent.fontSize, "expanded": parent.expanded]
-            guard let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]),
+                                          "fontSize": safeFontSize, "expanded": parent.expanded]
+            guard JSONSerialization.isValidJSONObject(payload),
+                  let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]),
                   let key = String(data: data, encoding: .utf8), key != previous else { return }
             previous = key; revision += 1; payload["revision"] = revision
             parent.handle.shareRequested = false
@@ -204,7 +218,10 @@ private struct ChartWebContent: UIViewRepresentable {
         }
 
         func webView(_: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
-            let expected = Bundle.main.resourceURL!.appendingPathComponent("Charts/index.html").standardizedFileURL
+            guard let expected = Bundle.main.resourceURL?.appendingPathComponent("Charts/index.html").standardizedFileURL else {
+                decisionHandler(.cancel)
+                return
+            }
             decisionHandler(action.request.url?.standardizedFileURL == expected ? .allow : .cancel)
         }
 
@@ -260,5 +277,17 @@ private struct ChartWebContent: UIViewRepresentable {
                 parent.onShare(FileShareItem(url: url))
             } catch { parent.rendered = false }
         }
+    }
+}
+
+private final class WeakChartScriptMessageHandler: NSObject, WKScriptMessageHandler {
+    weak var delegate: WKScriptMessageHandler?
+
+    init(delegate: WKScriptMessageHandler) {
+        self.delegate = delegate
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        delegate?.userContentController(userContentController, didReceive: message)
     }
 }

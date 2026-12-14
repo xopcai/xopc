@@ -3,7 +3,7 @@ import { internalMessageLink } from './messageLink';
 
 export interface XopcMarkdownCell { id: string; text: string; align: string; }
 export interface XopcMarkdownTableRow { id: string; cells: XopcMarkdownCell[]; header: boolean; }
-export interface XopcMarkdownBlock { id: string; kind: string; text: string; level: number; language?: string; closed?: boolean; rows?: XopcMarkdownTableRow[]; href?: string; calloutKind?: string; }
+export interface XopcMarkdownBlock { id: string; kind: string; text: string; level: number; language?: string; closed?: boolean; rows?: XopcMarkdownTableRow[]; tableVersion?: number; href?: string; calloutKind?: string; }
 export interface XopcMarkdownSpan { id: string; kind: string; text: string; href?: string; start?: number; end?: number; highlightTone?: string; }
 
 export function markdownLink(target: string): string {
@@ -29,6 +29,19 @@ function tableCells(line: string): string[] {
     else cell += text[i];
   }
   cells.push(cell.trim()); return cells;
+}
+
+function isStreamingEmptyTableRowStub(line: string, cells: string[], isLastLine: boolean): boolean {
+  if (!isLastLine) return false;
+  if (cells.some((cell: string): boolean => cell.length > 0)) return false;
+  // A trailing bare opening pipe (`|` or `|   `) while streaming has no second delimiter yet.
+  const trimmed = line.trim();
+  let pipes = 0;
+  for (let i = 0; i < trimmed.length; i++) {
+    if (trimmed[i] === '\\' && trimmed[i + 1] === '|') { i++; continue; }
+    if (trimmed[i] === '|') pipes++;
+  }
+  return pipes < 2;
 }
 
 export function markdownBlocks(source: string): XopcMarkdownBlock[] {
@@ -65,7 +78,12 @@ export function markdownBlocks(source: string): XopcMarkdownBlock[] {
         })) });
       };
       addRow(headers, true); i++;
-      while (i + 1 < lines.length && lines[i + 1].trim() && lines[i + 1].includes('|')) { i++; addRow(tableCells(lines[i]), false); }
+      while (i + 1 < lines.length && lines[i + 1].trim() && lines[i + 1].includes('|')) {
+        i++;
+        const cells = tableCells(lines[i]);
+        if (isStreamingEmptyTableRowStub(lines[i], cells, i === lines.length - 1)) continue;
+        addRow(cells, false);
+      }
       block.rows = rows; continue;
     }
     const pictures = markdownSpans(line).filter((span: XopcMarkdownSpan): boolean => span.kind === 'image');

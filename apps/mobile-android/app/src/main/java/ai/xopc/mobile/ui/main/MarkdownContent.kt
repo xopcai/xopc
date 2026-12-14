@@ -434,6 +434,7 @@ private fun MarkdownDocument(
                   headingCollapsed = headingCollapsed,
                   onToggleHeadingCollapse = onToggleCollapse,
                   headingToggleTag = if (onToggleCollapse != null) "markdown-heading-toggle-$visibleIndex" else null,
+                  streamingTable = streaming && block.id == document.lastOrNull()?.id,
                 )
               }
             } else {
@@ -455,6 +456,7 @@ private fun MarkdownDocument(
                   headingCollapsed = headingCollapsed,
                   onToggleHeadingCollapse = onToggleCollapse,
                   headingToggleTag = if (onToggleCollapse != null) "markdown-heading-toggle-$visibleIndex" else null,
+                  streamingTable = streaming && block.id == document.lastOrNull()?.id,
                 )
               }
             }
@@ -475,6 +477,7 @@ private fun MarkdownBlock(
   headingCollapsed: Boolean = false,
   onToggleHeadingCollapse: (() -> Unit)? = null,
   headingToggleTag: String? = null,
+  streamingTable: Boolean = false,
 ) {
   when (node) {
     is MathSourceBlock -> MathMarkdownView(node.source, LocalStreamingMarkdown.current, display = true, enabled = LocalMathEnabled.current, onCopy = onCopyCode)
@@ -538,7 +541,7 @@ private fun MarkdownBlock(
     is IndentedCodeBlock -> MarkdownCodeBlock(node.literal, "", onCopyCode)
     is BulletList, is OrderedList -> MarkdownList(node, linkColor, semanticColors, onOpenLink, onCopyCode)
     is BlockQuote -> MarkdownBlockQuoteOrCallout(node, linkColor, semanticColors, onOpenLink, onCopyCode)
-    is TableBlock -> MarkdownTable(node, linkColor, semanticColors, onOpenLink)
+    is TableBlock -> MarkdownTable(node, linkColor, semanticColors, onOpenLink, streaming = streamingTable)
     is ThematicBreak -> HorizontalDivider()
     is HtmlBlock -> MarkdownSelection { Text(node.literal) }
     else -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -879,11 +882,12 @@ private fun MarkdownTable(
   linkColor: Color,
   semanticColors: NoteSemanticColors,
   onOpenLink: ((String) -> Unit)?,
+  streaming: Boolean = false,
 ) {
   var expanded by remember { mutableStateOf(false) }
   val rows = remember(node) { node.children().flatMap { it.children() } }
-  val visibleRows = remember(rows, expanded, linkColor, semanticColors, onOpenLink) {
-    (if (expanded) rows else rows.take(40)).map { row ->
+  val visibleRows = remember(rows, expanded, streaming, linkColor, semanticColors, onOpenLink) {
+    val mapped = (if (expanded) rows else rows.take(40)).map { row ->
       row.children().filterIsInstance<TableCell>().map { cell ->
         val content = buildAnnotatedString {
           cell.children().forEach { appendInline(it, linkColor, semanticColors, onOpenLink, renderSimpleMath = true) }
@@ -895,6 +899,11 @@ private fun MarkdownTable(
         }
         MarkdownTableCell(content, cell.isHeader, alignment)
       }
+    }
+    if (streaming && mapped.size > 1 && mapped.last().none { it.header } && mapped.last().all { it.content.text.isBlank() }) {
+      mapped.dropLast(1)
+    } else {
+      mapped
     }
   }
   val measure = rememberTextMeasurer()

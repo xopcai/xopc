@@ -124,6 +124,7 @@ struct MarkdownBodyView: View {
             parseTask = nil
             pendingMarkdown = nil
             projectedMarkdown = nil
+            projectedParts = []
             return
         }
         guard target != projectedMarkdown || projectedParts.isEmpty else { return }
@@ -248,8 +249,10 @@ struct MarkdownBodyView: View {
 
     private func parseCalloutMarker(_ line: String) -> (kind: NoteCalloutKind, trailing: String)? {
         let trimmed = line.trimmingCharacters(in: .whitespaces)
-        guard trimmed.hasPrefix("[!"), let close = trimmed.firstIndex(of: "]") else { return nil }
-        let raw = String(trimmed[trimmed.index(trimmed.startIndex, offsetBy: 2) ..< close]).uppercased()
+        guard trimmed.hasPrefix("[!"), let close = trimmed.firstIndex(of: "]"),
+              let start = trimmed.index(trimmed.startIndex, offsetBy: 2, limitedBy: close)
+        else { return nil }
+        let raw = String(trimmed[start ..< close]).uppercased()
         guard let kind = NoteCalloutKind(rawValue: raw) else { return nil }
         let trailing = String(trimmed[trimmed.index(after: close)...]).trimmingCharacters(in: .whitespaces)
         return (kind, trailing)

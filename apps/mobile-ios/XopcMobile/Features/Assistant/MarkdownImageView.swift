@@ -28,9 +28,17 @@ struct MarkdownImageView: View {
         thumbnails.removeAllObjects()
     }
 
+    private var safeTileSize: CGFloat? {
+        guard let tileSize, tileSize.isFinite, tileSize > 0 else { return nil }
+        return tileSize
+    }
+
     private var requestIdentity: RequestIdentity {
-        RequestIdentity(source: source, configuration: configuration, conversationID: conversationID,
-                        maxPixel: Int((tileSize ?? (compact ? 108 : 320)) * displayScale))
+        let baseSize = safeTileSize ?? (compact ? 108 : 320)
+        let scale = displayScale.isFinite && displayScale > 0 ? displayScale : 1
+        let rawPixels = baseSize * scale
+        let maxPixel = rawPixels.isFinite ? max(1, min(4096, Int(rawPixels.rounded()))) : 320
+        return RequestIdentity(source: source, configuration: configuration, conversationID: conversationID, maxPixel: maxPixel)
     }
 
     var body: some View {
@@ -41,9 +49,9 @@ struct MarkdownImageView: View {
                 } label: {
                     Image(uiImage: image)
                         .resizable()
-                        .aspectRatio(contentMode: tileSize == nil ? .fit : .fill)
-                        .frame(width: tileSize ?? (compact ? 108 : nil), height: tileSize ?? (compact ? 108 : nil))
-                        .frame(maxWidth: tileSize ?? (compact ? 108 : min(320, image.size.width)), maxHeight: tileSize ?? (compact ? 108 : min(280, image.size.height)))
+                        .aspectRatio(contentMode: safeTileSize == nil ? .fit : .fill)
+                        .frame(width: safeTileSize ?? (compact ? 108 : nil), height: safeTileSize ?? (compact ? 108 : nil))
+                        .frame(maxWidth: safeTileSize ?? (compact ? 108 : min(320, image.size.width)), maxHeight: safeTileSize ?? (compact ? 108 : min(280, image.size.height)))
                         .clipShape(.rect(cornerRadius: 10))
                 }
                 .buttonStyle(.plain)
@@ -52,8 +60,8 @@ struct MarkdownImageView: View {
             } else if isLoading {
                 RoundedRectangle(cornerRadius: 10)
                     .fill(.quaternary)
-                    .frame(maxWidth: tileSize ?? (compact ? 108 : 320))
-                    .frame(height: tileSize ?? (compact ? 108 : 180))
+                    .frame(maxWidth: safeTileSize ?? (compact ? 108 : 320))
+                    .frame(height: safeTileSize ?? (compact ? 108 : 180))
                     .accessibilityLabel("正在加载图片…")
             } else if failed {
                 HStack {
@@ -62,7 +70,7 @@ struct MarkdownImageView: View {
                 }
                 .font(.caption)
                 .foregroundStyle(.secondary)
-                .frame(width: tileSize ?? (compact ? 108 : nil), height: tileSize ?? (compact ? 108 : 180))
+                .frame(width: safeTileSize ?? (compact ? 108 : nil), height: safeTileSize ?? (compact ? 108 : 180))
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

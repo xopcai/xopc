@@ -204,10 +204,32 @@ enum MarkdownBlock: Equatable, Sendable {
               lines[index].contains("|")
         {
             let cells = tableCells(lines[index])
+            if isStreamingEmptyTableRowStub(lines[index], cells: cells, isLastLine: index == lines.count - 1) {
+                index += 1
+                continue
+            }
             rows.append(MarkdownTableRow(cells: headers.indices.map { $0 < cells.count ? cells[$0] : "" }, isHeader: false))
             index += 1
         }
         return (.table(rows: rows, alignments: alignments), index)
+    }
+
+    private static func isStreamingEmptyTableRowStub(_ line: String, cells: [String], isLastLine: Bool) -> Bool {
+        guard isLastLine, cells.allSatisfy(\.isEmpty) else { return false }
+        let characters = Array(line.trimmingCharacters(in: .whitespaces))
+        var pipes = 0
+        var cursor = 0
+        while cursor < characters.count {
+            if characters[cursor] == "\\", cursor + 1 < characters.count, characters[cursor + 1] == "|" {
+                cursor += 2
+                continue
+            }
+            if characters[cursor] == "|" {
+                pipes += 1
+            }
+            cursor += 1
+        }
+        return pipes < 2
     }
 
     private static func imageBlocks(from line: String) -> [MarkdownBlock]? {

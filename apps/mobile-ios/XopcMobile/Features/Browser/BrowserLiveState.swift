@@ -546,8 +546,8 @@ final class BrowserLiveStore {
             if let activeConversationID {
                 Task {
                     await refreshStatus(for: activeConversationID)
-                    if self.activeRequestID != nil, self.leaseRenewTask == nil {
-                        self.startLeaseRenewLoop(requestID: self.activeRequestID!)
+                    if let requestID = self.activeRequestID, self.leaseRenewTask == nil {
+                        self.startLeaseRenewLoop(requestID: requestID)
                     }
                     if self.streamPhase == .snapshot, self.snapshotPollTask == nil {
                         self.startManagedSnapshotLoop(conversationID: activeConversationID)
@@ -967,9 +967,11 @@ final class BrowserLiveStore {
     }
 
     private func autoOpenKey(for conversationID: String, status: BrowserPreviewStatus?) -> String {
-        let sessionPart = status?.browserSessionId?.isEmpty == false
-            ? status!.browserSessionId!
-            : (status?.mode?.rawValue ?? "default")
+        let sessionPart: String = if let sessionID = status?.browserSessionId, !sessionID.isEmpty {
+            sessionID
+        } else {
+            status?.mode?.rawValue ?? "default"
+        }
         return "\(conversationID):\(sessionPart)"
     }
 

@@ -161,10 +161,8 @@ final class BrowserLiveWebBridge: NSObject, WKScriptMessageHandler, WKNavigation
         case "failed":
             onEvent?(.failed)
         case "video_size":
-            if let width = object["width"] as? Int, let height = object["height"] as? Int, width > 0, height > 0 {
-                onEvent?(.videoSize(width: width, height: height))
-            } else if let width = object["width"] as? Double, let height = object["height"] as? Double, width > 0, height > 0 {
-                onEvent?(.videoSize(width: Int(width), height: Int(height)))
+            if let size = Self.parseVideoSize(from: object) {
+                onEvent?(.videoSize(width: size.width, height: size.height))
             }
         case "quality":
             if let quality = object["quality"] as? String {
@@ -176,12 +174,14 @@ final class BrowserLiveWebBridge: NSObject, WKScriptMessageHandler, WKNavigation
             onEvent?(.dataChannelClose)
         case "signal":
             if let signal = object["signal"],
+               JSONSerialization.isValidJSONObject(signal),
                let signalData = try? JSONSerialization.data(withJSONObject: signal, options: [])
             {
                 onEvent?(.signal(signalData))
             }
         case "dc_message":
             if let payload = object["payload"],
+               JSONSerialization.isValidJSONObject(payload),
                let payloadData = try? JSONSerialization.data(withJSONObject: payload, options: [])
             {
                 onEvent?(.dataChannelMessage(payloadData))
@@ -189,6 +189,19 @@ final class BrowserLiveWebBridge: NSObject, WKScriptMessageHandler, WKNavigation
         default:
             break
         }
+    }
+
+    private static func parseVideoSize(from object: [String: Any]) -> (width: Int, height: Int)? {
+        if let width = object["width"] as? Int, let height = object["height"] as? Int, width > 0, height > 0 {
+            return (width, height)
+        }
+        if let width = object["width"] as? Double, let height = object["height"] as? Double,
+           width.isFinite, height.isFinite, width > 0, height > 0,
+           width <= Double(Int32.max), height <= Double(Int32.max)
+        {
+            return (Int(width), Int(height))
+        }
+        return nil
     }
 
     // MARK: - WKScriptMessageHandler & WKNavigationDelegate

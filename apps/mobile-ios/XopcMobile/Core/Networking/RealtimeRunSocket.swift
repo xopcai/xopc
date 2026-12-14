@@ -75,6 +75,9 @@ actor RealtimeRunSocket {
     }
 
     nonisolated func sendBrowserPreview(_ payload: [String: Any]) async throws {
+        guard JSONSerialization.isValidJSONObject(payload) else {
+            throw GatewayClientError.invalidResponse
+        }
         let payloadData = try JSONSerialization.data(withJSONObject: payload, options: [])
         try await sendBrowserPreviewPayloadData(payloadData)
     }
@@ -91,6 +94,9 @@ actor RealtimeRunSocket {
             "kind": "browser.preview",
             "payload": payloadObject
         ]
+        guard JSONSerialization.isValidJSONObject(envelope) else {
+            throw GatewayClientError.invalidResponse
+        }
         let frameData = try JSONSerialization.data(withJSONObject: envelope, options: [])
         guard let text = String(data: frameData, encoding: .utf8) else {
             throw GatewayClientError.invalidResponse

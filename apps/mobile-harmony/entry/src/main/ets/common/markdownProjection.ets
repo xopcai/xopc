@@ -1,4 +1,4 @@
-import { markdownSpans, XopcMarkdownBlock, XopcMarkdownSpan, XopcMarkdownTableRow } from './markdown';
+import { markdownSpans, XopcMarkdownBlock, XopcMarkdownCell, XopcMarkdownSpan, XopcMarkdownTableRow } from './markdown';
 import { XopcMarkdownStreamParser } from './markdownStreamParser';
 
 @ObservedV2
@@ -47,6 +47,43 @@ export class XopcMarkdownInlineProjection {
 }
 
 @ObservedV2
+export class XopcMarkdownRenderTableCell implements XopcMarkdownCell {
+  id: string;
+  @Trace text: string = '';
+  @Trace align: string = 'left';
+  constructor(id: string, cell: XopcMarkdownCell) { this.id = id; this.update(cell); }
+  update(cell: XopcMarkdownCell): void {
+    if (this.text !== cell.text) this.text = cell.text;
+    if (this.align !== cell.align) this.align = cell.align;
+  }
+}
+
+@ObservedV2
+export class XopcMarkdownRenderTableRow implements XopcMarkdownTableRow {
+  id: string;
+  @Trace header: boolean = false;
+  @Trace cells: XopcMarkdownRenderTableCell[] = [];
+  constructor(id: string, row: XopcMarkdownTableRow) { this.id = id; this.update(row); }
+  update(row: XopcMarkdownTableRow): void {
+    if (this.header !== row.header) this.header = row.header;
+    const previous = this.cells;
+    let structureChanged = row.cells.length !== previous.length;
+    const next: XopcMarkdownRenderTableCell[] = row.cells.map(
+      (cell: XopcMarkdownCell, index: number): XopcMarkdownRenderTableCell => {
+        const retained = previous[index];
+        if (retained && retained.id === cell.id) {
+          retained.update(cell);
+          return retained;
+        }
+        structureChanged = true;
+        return new XopcMarkdownRenderTableCell(cell.id, cell);
+      },
+    );
+    if (structureChanged) this.cells = next;
+  }
+}
+
+@ObservedV2
 export class XopcMarkdownRenderBlock implements XopcMarkdownBlock {
   id: string;
   @Trace kind: string = '';
@@ -56,7 +93,8 @@ export class XopcMarkdownRenderBlock implements XopcMarkdownBlock {
   @Trace closed: boolean = false;
   @Trace href: string = '';
   @Trace calloutKind: string = '';
-  @Trace rows: XopcMarkdownTableRow[] = [];
+  @Trace rows: XopcMarkdownRenderTableRow[] = [];
+  @Trace tableVersion: number = 0;
   private tableSignature: string = '[]';
   private source?: XopcMarkdownBlock;
   constructor(id: string, block: XopcMarkdownBlock) { this.id = id; this.update(block); }
@@ -66,8 +104,26 @@ export class XopcMarkdownRenderBlock implements XopcMarkdownBlock {
     this.kind = block.kind; this.text = block.text; this.level = block.level;
     this.closed = block.closed === true; this.language = block.language || ''; this.href = block.href || '';
     this.calloutKind = block.calloutKind || '';
-    const signature = JSON.stringify(block.rows || []);
-    if (this.tableSignature !== signature) { this.tableSignature = signature; this.rows = block.rows || []; }
+    const incomingRows = block.rows || [];
+    const signature = JSON.stringify(incomingRows);
+    if (this.tableSignature !== signature) {
+      this.tableSignature = signature;
+      const previous = this.rows;
+      let structureChanged = incomingRows.length !== previous.length;
+      const next: XopcMarkdownRenderTableRow[] = incomingRows.map(
+        (row: XopcMarkdownTableRow, index: number): XopcMarkdownRenderTableRow => {
+          const retained = previous[index];
+          if (retained && retained.id === row.id) {
+            retained.update(row);
+            return retained;
+          }
+          structureChanged = true;
+          return new XopcMarkdownRenderTableRow(row.id, row);
+        },
+      );
+      if (structureChanged) this.rows = next;
+      this.tableVersion++;
+    }
   }
 }
 

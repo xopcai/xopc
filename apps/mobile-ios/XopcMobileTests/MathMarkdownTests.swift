@@ -34,6 +34,17 @@ final class MathMarkdownTests: XCTestCase {
         }
     }
 
+    func testCurrencyAndShellDollarsDoNotTriggerMathWebView() {
+        XCTAssertFalse(MathMarkdownSyntax.mayContainMath("Budget is $100 to $200 today."))
+        XCTAssertFalse(MathMarkdownSyntax.mayContainMath("价格在 $50 和 $80 之间"))
+        XCTAssertFalse(MathMarkdownSyntax.mayContainMath("Use $HOME and $PATH in zsh"))
+        XCTAssertFalse(MathMarkdownSyntax.mayContainMath("Cost is 5$10$20"))
+        XCTAssertTrue(MathMarkdownSyntax.mayContainMath("Inline $x^2 + y^2$ formula"))
+        XCTAssertTrue(MathMarkdownSyntax.mayContainMath(#"Formula \(a + b\)"#))
+        XCTAssertTrue(MathMarkdownSyntax.mayContainMath(#"Display $$E = mc^2$$"#))
+        XCTAssertTrue(MathMarkdownSyntax.mayContainMath(#"Block \[x + 1\]"#))
+    }
+
     func testLocalRendererLoadsFontsAndTransitionsFromPendingToReady() async throws {
         let source = #"\[\mathcal{R}_{syn}(s_T;g)\triangleq\mathbb{I}\big[V_g(s_T)=\mathrm{True}\big]\]"#
         let controller = UIHostingController(rootView: MathMarkdownView(markdown: source, display: true))

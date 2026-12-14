@@ -1205,8 +1205,13 @@ final class GatewayPairingService {
     }
 
     private func random(_ count: Int) -> String {
+        guard count > 0 else { return "" }
         var data = Data(count: count)
-        _ = data.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, count, $0.baseAddress!) }
+        _ = data.withUnsafeMutableBytes { buffer in
+            if let base = buffer.baseAddress {
+                _ = SecRandomCopyBytes(kSecRandomDefault, count, base)
+            }
+        }
         return data.base64URLEncodedString()
     }
 

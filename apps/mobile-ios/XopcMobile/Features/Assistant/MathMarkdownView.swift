@@ -12,12 +12,15 @@ struct MathMarkdownView: View {
     @Environment(\.openURL) private var openURL
     @ScaledMetric private var fontScale = 1.0
     @State private var height = 48.0
+    @State private var webFailed = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            if enabled {
+            if enabled, !webFailed {
+                let effectiveFontSize = (fontSize * fontScale).isFinite ? max(10, min(64, fontSize * fontScale)) : 16
                 MathWebContent(markdown: markdown, streaming: streaming, dark: colorScheme == .dark,
-                               fontSize: fontSize * fontScale, textSelectable: textSelectable, height: $height, onOpenLink: { url in openURL(url) })
+                               fontSize: effectiveFontSize, textSelectable: textSelectable,
+                               height: $height, failed: $webFailed, onOpenLink: { url in openURL(url) })
                     .frame(height: height)
                     .accessibilityIdentifier("markdown-math")
             } else {
@@ -28,16 +31,27 @@ struct MathMarkdownView: View {
                     .font(.caption)
             }
         }
+        .onChange(of: markdown) { _, _ in
+            if webFailed {
+                webFailed = false
+            }
+        }
     }
 }
 
 private struct MathWebContent: UIViewRepresentable {
+    private static let hostScript: String? = {
+        guard let folder = Bundle.main.resourceURL?.appendingPathComponent("Math") else { return nil }
+        return try? String(contentsOf: folder.appendingPathComponent("host.js"), encoding: .utf8)
+    }()
+
     let markdown: String
     let streaming: Bool
     let dark: Bool
     let fontSize: Double
     let textSelectable: Bool
     @Binding var height: Double
+    @Binding var failed: Bool
     let onOpenLink: (URL) -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -47,10 +61,8 @@ private struct MathWebContent: UIViewRepresentable {
     func makeUIView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
-        configuration.userContentController.add(context.coordinator, name: "math")
-        if let folder = Bundle.main.resourceURL?.appendingPathComponent("Math"),
-           let script = try? String(contentsOf: folder.appendingPathComponent("host.js"), encoding: .utf8)
-        {
+        configuration.userContentController.add(WeakMathScriptMessageHandler(delegate: context.coordinator), name: "math")
+        if let script = Self.hostScript {
             configuration.userContentController.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         }
         let view = WKWebView(frame: .zero, configuration: configuration)
@@ -62,6 +74,10 @@ private struct MathWebContent: UIViewRepresentable {
            FileManager.default.fileExists(atPath: folder.appendingPathComponent("index.html").path)
         {
             view.loadFileURL(folder.appendingPathComponent("index.html"), allowingReadAccessTo: folder)
+        } else {
+            DispatchQueue.main.async {
+                context.coordinator.parent.failed = true
+            }
         }
         return view
     }
@@ -71,8 +87,10 @@ private struct MathWebContent: UIViewRepresentable {
         context.coordinator.update(view)
     }
 
-    static func dismantleUIView(_ view: WKWebView, coordinator _: Coordinator) {
+    static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
+        coordinator.loaded = false
         view.configuration.userContentController.removeScriptMessageHandler(forName: "math")
+        view.navigationDelegate = nil
         view.stopLoading()
     }
 
@@ -87,9 +105,11 @@ private struct MathWebContent: UIViewRepresentable {
 
         func update(_ view: WKWebView) {
             guard loaded else { return }
+            let safeFontSize = parent.fontSize.isFinite ? max(10, min(64, parent.fontSize)) : 16
             let payload: [String: Any] = ["markdown": parent.markdown, "streaming": parent.streaming,
-                                          "dark": parent.dark, "fontSize": parent.fontSize, "textSelectable": parent.textSelectable]
-            guard let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]),
+                                          "dark": parent.dark, "fontSize": safeFontSize, "textSelectable": parent.textSelectable]
+            guard JSONSerialization.isValidJSONObject(payload),
+                  let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]),
                   let key = String(data: data, encoding: .utf8), key != lastPayload else { return }
             lastPayload = key
             revision += 1
@@ -102,6 +122,21 @@ private struct MathWebContent: UIViewRepresentable {
 
         func webView(_ webView: WKWebView, didFinish _: WKNavigation!) {
             loaded = true; update(webView)
+        }
+
+        func webView(_: WKWebView, didFailProvisionalNavigation _: WKNavigation!, withError _: Error) {
+            loaded = false
+            parent.failed = true
+        }
+
+        func webView(_: WKWebView, didFail _: WKNavigation!, withError _: Error) {
+            loaded = false
+            parent.failed = true
+        }
+
+        func webViewWebContentProcessDidTerminate(_: WKWebView) {
+            loaded = false
+            parent.failed = true
         }
 
         func webView(_: WKWebView, decidePolicyFor action: WKNavigationAction,
@@ -122,5 +157,17 @@ private struct MathWebContent: UIViewRepresentable {
             guard let height = payload["height"] as? Double, height.isFinite else { return }
             parent.height = min(8192, max(24, height))
         }
+    }
+}
+
+private final class WeakMathScriptMessageHandler: NSObject, WKScriptMessageHandler {
+    weak var delegate: WKScriptMessageHandler?
+
+    init(delegate: WKScriptMessageHandler) {
+        self.delegate = delegate
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        delegate?.userContentController(userContentController, didReceive: message)
     }
 }

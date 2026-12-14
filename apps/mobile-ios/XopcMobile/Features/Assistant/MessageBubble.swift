@@ -577,8 +577,9 @@ struct ChatAudioAttachmentView: View {
                         .font(.title3)
                     Image(systemName: "waveform")
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    if let duration = attachment.duration, duration > 0 {
-                        Text("\(Int(duration.rounded(.up)))″")
+                    if let duration = attachment.duration, duration.isFinite, duration > 0 {
+                        let clamped = min(duration, 86400 * 365)
+                        Text("\(Int(clamped.rounded(.up)))″")
                             .font(.caption.monospacedDigit())
                     }
                 }

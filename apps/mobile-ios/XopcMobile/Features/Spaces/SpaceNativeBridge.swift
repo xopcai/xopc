@@ -264,21 +264,8 @@ extension SpaceNativeBridge {
                 }
                 sendSuccess(requestId: requestId, result: descriptor.foundationObject)
             } else {
-                guard let callObject = params["call"] else {
-                    sendError(requestId: requestId, code: 4002, message: "capability call payload is required")
-                    return
-                }
-                let requestBody = try JSONSerialization.data(withJSONObject: [
-                    "manifestDigest": manifestDigest,
-                    "grantRevision": grantRevision,
-                    "call": callObject
-                ])
-                let result = try await client.invokeLocalAppCapability(
-                    extensionID: space.extensionId,
-                    capabilityID: capabilityID,
-                    body: requestBody
-                )
-                sendSuccess(requestId: requestId, result: result.foundationObject)
+                try await invokeCapabilityCall(client: client, requestId: requestId, capabilityID: capabilityID,
+                                               grant: (manifestDigest, grantRevision), params: params)
             }
         } catch {
             sendError(requestId: requestId, code: 4004, message: error.localizedDescription)
@@ -413,6 +400,7 @@ extension SpaceNativeBridge {
 
     func dispatchHostMessage(_ payload: [String: Any]) {
         guard let webView,
+              JSONSerialization.isValidJSONObject(payload),
               let data = try? JSONSerialization.data(withJSONObject: payload),
               let json = String(data: data, encoding: .utf8)
         else { return }

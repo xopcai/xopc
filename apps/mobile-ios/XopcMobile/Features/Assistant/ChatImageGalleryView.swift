@@ -205,7 +205,8 @@ private struct ChatGalleryImagePage: View {
     }
 
     private func changeZoom(_ next: CGFloat) {
-        let ratio = next / zoom
+        guard next.isFinite, next > 0 else { return }
+        let ratio = zoom.isFinite && zoom > 0 ? next / zoom : 1
         imageOffset = CGSize(width: imageOffset.width * ratio, height: imageOffset.height * ratio)
         zoom = next
         if let image {
@@ -217,7 +218,15 @@ private struct ChatGalleryImagePage: View {
     }
 
     private func bounded(_ proposed: CGSize, image: UIImage, viewport: CGSize) -> CGSize {
+        guard image.size.width > 0, image.size.height > 0,
+              viewport.width > 0, viewport.height > 0,
+              proposed.width.isFinite, proposed.height.isFinite,
+              zoom.isFinite, zoom > 0
+        else {
+            return .zero
+        }
         let fit = min(viewport.width / image.size.width, viewport.height / image.size.height)
+        guard fit.isFinite, fit > 0 else { return .zero }
         let limitX = max(0, (image.size.width * fit * zoom - viewport.width) / 2)
         let limitY = max(0, (image.size.height * fit * zoom - viewport.height) / 2)
         return CGSize(width: min(limitX, max(-limitX, proposed.width)),

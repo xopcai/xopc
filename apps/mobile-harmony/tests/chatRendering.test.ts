@@ -99,6 +99,32 @@ describe('mobile chat rendering', () => {
     projection.update('[docs](https://example.com)');
     expect(projection.spans[0]).toBe(span); expect(span.href).toBe('https://example.com');
   });
+  it('updates observable table rows and cells in place during streaming and skips trailing bare-pipe stubs', () => {
+    const projection = new XopcMarkdownProjection();
+    projection.update('| Col A | Col B |\n| --- | --- |\n|');
+    const block = projection.blocks[0];
+    expect(block.kind).toBe('table');
+    expect(block.rows).toHaveLength(1);
+    const v1 = block.tableVersion;
+
+    projection.update('| Col A | Col B |\n| --- | --- |\n| First');
+    expect(block.rows).toHaveLength(2);
+    const row = block.rows[1];
+    const cell0 = row.cells[0];
+    const cell1 = row.cells[1];
+    expect(cell0.text).toBe('First');
+    expect(cell1.text).toBe('');
+    expect(block.tableVersion).toBeGreaterThan(v1);
+    const v2 = block.tableVersion;
+
+    projection.update('| Col A | Col B |\n| --- | --- |\n| First cell | Second cell |');
+    expect(block.rows[1]).toBe(row);
+    expect(row.cells[0]).toBe(cell0);
+    expect(row.cells[1]).toBe(cell1);
+    expect(cell0.text).toBe('First cell');
+    expect(cell1.text).toBe('Second cell');
+    expect(block.tableVersion).toBeGreaterThan(v2);
+  });
   it('smooths a single-character start followed by a burst without splitting graphemes', () => {
     const text = '好' + '这是一段模拟突发返回的长回复内容。'.repeat(8);
     const pacer = new XopcAdaptiveStreamPacer(1);

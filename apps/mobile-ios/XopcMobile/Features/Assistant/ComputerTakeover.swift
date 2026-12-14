@@ -210,7 +210,8 @@ final class ComputerTakeoverController {
         var payload = fields
         payload["type"] = type
         payload["requestId"] = id
-        guard let data = try? JSONSerialization.data(withJSONObject: payload) else { return fail("ended") }
+        guard JSONSerialization.isValidJSONObject(payload),
+              let data = try? JSONSerialization.data(withJSONObject: payload) else { return fail("ended") }
         let previous = pendingCommand
         pendingCommand = Task { [weak self] in
             await previous?.value
@@ -232,7 +233,8 @@ final class ComputerTakeoverController {
     }
 
     private func sendPlayer(_ payload: [String: Any]) {
-        guard let data = try? JSONSerialization.data(withJSONObject: payload),
+        guard JSONSerialization.isValidJSONObject(payload),
+              let data = try? JSONSerialization.data(withJSONObject: payload),
               let text = String(data: data, encoding: .utf8)
         else { return fail("ended") }
         bridge.sendRawJSON(text)

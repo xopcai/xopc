@@ -237,8 +237,15 @@ struct SpaceRecordDTO: Codable, Hashable, Sendable, Identifiable {
         updatedBy = try container.decode(String.self, forKey: .updatedBy)
         deletedAtMs = try container.decodeIfPresent(Int64.self, forKey: .deletedAtMs)
         let rawAny = try container.decode(AnyCodableJSON.self, forKey: .data)
-        let encoded = try JSONSerialization.data(withJSONObject: rawAny.foundationObject, options: [.sortedKeys])
-        dataJSON = String(data: encoded, encoding: .utf8) ?? "{}"
+        let foundation = rawAny.foundationObject
+        if JSONSerialization.isValidJSONObject(foundation),
+           let encoded = try? JSONSerialization.data(withJSONObject: foundation, options: [.sortedKeys]),
+           let json = String(data: encoded, encoding: .utf8)
+        {
+            dataJSON = json
+        } else {
+            dataJSON = "{}"
+        }
     }
 
     func encode(to encoder: Encoder) throws {

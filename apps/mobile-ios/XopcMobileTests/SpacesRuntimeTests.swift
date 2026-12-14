@@ -275,3 +275,28 @@ final class SpacesRuntimeTests: XCTestCase {
         XCTAssertEqual(state.activeStack.last, .spaceDetail("local-trip"))
     }
 }
+
+@MainActor
+extension SpacesRuntimeTests {
+    func testSpaceLabelsAndRecordDecodingHandleDuplicatesAndPrimitiveData() throws {
+        let state = AppState()
+        let first = SpaceSummary(
+            id: "a1", extensionId: "dup-space", projectId: "proj-1", name: "旧名称",
+            description: nil, idea: "测试", status: "installed", draftVersion: 1, activeVersion: 1,
+            activeReleaseId: "r1", installationState: "installed", enabled: true, updatedAt: 10
+        )
+        let second = SpaceSummary(
+            id: "a2", extensionId: "dup-space", projectId: "proj-2", name: "新名称",
+            description: nil, idea: "测试", status: "installed", draftVersion: 2, activeVersion: 2,
+            activeReleaseId: "r2", installationState: "installed", enabled: true, updatedAt: 20
+        )
+        state.spaces = [first, second]
+        XCTAssertEqual(state.spaceLabels["dup-space"], "新名称")
+
+        let primitiveDataJSON = """
+        {"extensionId":"dup-space","collection":"notes","recordId":"rec-1","data":"plain-string","version":1,"updatedAtMs":100,"updatedBy":"user"}
+        """
+        let decoded = try JSONDecoder().decode(SpaceRecordDTO.self, from: Data(primitiveDataJSON.utf8))
+        XCTAssertEqual(decoded.dataJSON, "{}")
+    }
+}

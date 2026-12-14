@@ -329,7 +329,10 @@ extension ConversationUnreadState {
         conversationsTotalUnread = summary.conversations.totalUnreadCount
         conversationsUnreadCount = summary.conversations.unreadConversationCount
         conversationsActiveRunCount = summary.conversations.activeRunCount
-        byConversation = Dictionary(uniqueKeysWithValues: summary.conversations.byConversation.map { ($0.conversationId, $0) })
+        byConversation = Dictionary(
+            summary.conversations.byConversation.map { ($0.conversationId, $0) },
+            uniquingKeysWith: { _, latest in latest }
+        )
         hasLoadedSummary = true
     }
 

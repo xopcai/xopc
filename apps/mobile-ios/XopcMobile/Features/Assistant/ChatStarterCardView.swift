@@ -165,7 +165,8 @@ struct ChatStarterCardView: View {
         var result = AttributedString(card.summary)
         for match in matches {
             guard let start = AttributedString.Index(match.range.lowerBound, within: result),
-                  let end = AttributedString.Index(match.range.upperBound, within: result)
+                  let end = AttributedString.Index(match.range.upperBound, within: result),
+                  start < end
             else { continue }
             let attributedRange = start ..< end
             result[attributedRange].link = URL(string: "xopc-starter-cite://\(match.citationIndex)")
