@@ -98,4 +98,35 @@ describe('OAuthProviderConnect callback and manual URL flow', () => {
     expect(mocks.onConnected).toHaveBeenCalledOnce();
     expect(mocks.refreshModels).toHaveBeenCalledOnce();
   });
+
+  it('cancels and cleans up an in-flight OAuth session on unmount', async () => {
+    mocks.start.mockResolvedValueOnce({ sessionId: 'openai-unmount-1' });
+    mocks.status.mockResolvedValue({
+      status: 'waiting_code',
+      authUrl: 'https://auth.openai.com/authorize?state=unmount',
+    });
+
+    await act(async () => {
+      root.render(
+        <SWRConfig value={{ provider: () => new Map() }}>
+          <OAuthProviderConnect
+            providerId="openai"
+            displayName="OpenAI"
+            connected={false}
+            onConnected={mocks.onConnected}
+          />
+        </SWRConfig>,
+      );
+    });
+
+    const authorizeButton = [...container.querySelectorAll('button')].find(btn => btn.textContent?.includes('授权'))!;
+    await act(async () => authorizeButton.click());
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+
+    await act(async () => root.unmount());
+    await act(async () => { await Promise.resolve(); });
+
+    expect(mocks.cancel).toHaveBeenCalledWith('openai-unmount-1');
+    expect(mocks.cleanup).toHaveBeenCalledWith('openai-unmount-1');
+  });
 });

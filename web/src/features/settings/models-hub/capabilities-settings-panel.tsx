@@ -28,7 +28,7 @@ import { MusicModelSettingsPanel } from './music-model-settings';
 import { VideoModelSettingsPanel } from './video-model-settings';
 import { XopcCloudAccountCard } from './xopc-cloud-account-card';
 
-export function CapabilitiesSettingsPanel({ inlineUse, inlineView = 'settings', onViewChange, onPendingChange }: { inlineUse?: ModelSetupUse; inlineView?: 'settings' | 'services'; onViewChange?: (view: 'settings' | 'services') => void; onPendingChange?: (pending: boolean) => void } = {}) {
+export function CapabilitiesSettingsPanel({ inlineUse, inlineView = 'settings', onViewChange, onPendingChange, onAuthorizingChange }: { inlineUse?: ModelSetupUse; inlineView?: 'settings' | 'services'; onViewChange?: (view: 'settings' | 'services') => void; onPendingChange?: (pending: boolean) => void; onAuthorizingChange?: (authorizing: boolean) => void } = {}) {
   const language = useLocaleStore(state => state.language);
   const zh = language === 'zh';
   const c = messages(language).capabilitiesSettings;
@@ -39,15 +39,18 @@ export function CapabilitiesSettingsPanel({ inlineUse, inlineView = 'settings', 
   const [connectionSaved, setConnectionSaved] = useState<ModelSetupUse>();
   const [connectionEditing, setConnectionEditing] = useState(false);
   const [connectionPending, setConnectionPending] = useState(false);
+  const [connectionAuthorizing, setConnectionAuthorizing] = useState(false);
   const [modelPending, setModelPending] = useState(false);
   const [voicePending, setVoicePending] = useState(false);
   const settingsPending = modelPending || voicePending || connectionPending;
+  const settingsBlocked = settingsPending || connectionAuthorizing;
   const [addDialogOpen, setAddDialogOpen] = useState(false);
   const [manageTarget, setManageTarget] = useState<{ providerId: string; isCustom: boolean } | null>(null);
   const providerData = useConnectedProviders();
   const hasCloudAccount = providerData.cards.some(row => row.id === 'xopc-cloud' && !row.isCustom);
   const handleSaved = useCallback(() => { void revalidateModelsHubCaches(); }, []);
   useEffect(() => { onPendingChange?.(settingsPending); return () => onPendingChange?.(false); }, [settingsPending, onPendingChange]);
+  useEffect(() => { onAuthorizingChange?.(connectionAuthorizing); return () => onAuthorizingChange?.(false); }, [connectionAuthorizing, onAuthorizingChange]);
   useEffect(() => {
     if (inlineUse || capability !== 'models') return;
     const use = parseCapabilityUse(searchParams.get('configure'));
@@ -63,28 +66,28 @@ export function CapabilitiesSettingsPanel({ inlineUse, inlineView = 'settings', 
     return () => window.clearTimeout(timer);
   }, [capability, inlineUse, searchParams, setSearchParams, locationState]);
   const openConnection = (use: ModelSetupUse) => {
-    if (settingsPending) return;
+    if (settingsBlocked) return;
     if (!inlineUse) { openCapabilitySettings(use, 'services'); return; }
     onViewChange?.('services'); setConnectionSaved(undefined);
   };
   const connected = (use: ModelSetupUse) => { handleSaved(); onViewChange?.('settings'); setConnectionSaved(use); };
 
   if (inlineUse) return <div className="min-w-0 space-y-4">
-    <div hidden={inlineView === 'services'}><ModelUsesList data={providerData} zh={zh} onlyUse={inlineUse} disabled={voicePending || connectionPending} onPendingChange={setModelPending} onChange={openConnection} /></div>
+    <div hidden={inlineView === 'services'}><ModelUsesList data={providerData} zh={zh} onlyUse={inlineUse} disabled={voicePending || connectionPending || connectionAuthorizing} onPendingChange={setModelPending} onChange={openConnection} /></div>
     <CapabilityConnectionContext.Provider value={openConnection}>
       {connectionSaved === inlineUse && inlineView === 'settings' ? <p role="status" className="text-sm text-fg-muted">{zh ? '服务设置已保存' : 'Service settings saved'}</p> : null}
       <fieldset hidden={inlineView !== 'services'} disabled={connectionPending} className="min-w-0 space-y-3">
-        <CapabilityServiceConnections key={inlineUse} inline onEditingChange={setConnectionEditing} use={inlineUse} data={providerData} language={language} labels={c.addProviderDialog} onPendingChange={setConnectionPending} onSaved={() => connected(inlineUse)} />
+        <CapabilityServiceConnections key={inlineUse} inline onEditingChange={setConnectionEditing} use={inlineUse} data={providerData} language={language} labels={c.addProviderDialog} onPendingChange={setConnectionPending} onAuthorizingChange={setConnectionAuthorizing} onSaved={() => connected(inlineUse)} />
         {inlineUse === 'transcription' || inlineUse === 'speech' ? <div hidden={connectionEditing}><MediaServiceConnections key={inlineUse} kind={inlineUse === 'transcription' ? 'stt' : 'tts'} modelServiceIds={providerData.builtinRows.map(row => row.id)} zh={zh} onPendingChange={setConnectionPending} onSaved={() => connected(inlineUse)} /></div> : null}
         {inlineUse === 'conversation' && !connectionEditing && <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-edge p-3">
           <span className="text-sm text-fg">Boson AI · Higgs Realtime</span>
-          <Button variant="secondary" onClick={() => onViewChange?.('settings')}>{zh ? '配置 Boson' : 'Configure Boson'}</Button>
+          <Button variant="secondary" disabled={connectionAuthorizing} onClick={() => onViewChange?.('settings')}>{zh ? '配置 Boson' : 'Configure Boson'}</Button>
         </div>}
-        {inlineUse === 'image' ? <ImageModelsSettingsPanel connectOnly onPendingChange={setConnectionPending} onConnected={() => connected(inlineUse)} /> : null}
+        {inlineUse === 'image' ? <fieldset disabled={connectionAuthorizing} className="min-w-0"><ImageModelsSettingsPanel connectOnly onPendingChange={setConnectionPending} onConnected={() => connected(inlineUse)} /></fieldset> : null}
       </fieldset>
       <div hidden={inlineView === 'services'} className="space-y-4">
-        {inlineUse === 'transcription' || inlineUse === 'speech' || inlineUse === 'conversation' ? <VoiceSettingsPanel key={inlineUse} capability={inlineUse} onPendingChange={setVoicePending} disabled={modelPending || connectionPending} /> : null}
-        {inlineUse === 'chat' || inlineUse === 'browser' || inlineUse === 'vision' || inlineUse === 'image' ? <ModelExecutionSettings capability={inlineUse} zh={zh} disabled={modelPending || connectionPending} onPendingChange={setVoicePending} /> : null}
+        {inlineUse === 'transcription' || inlineUse === 'speech' || inlineUse === 'conversation' ? <VoiceSettingsPanel key={inlineUse} capability={inlineUse} onPendingChange={setVoicePending} disabled={modelPending || connectionPending || connectionAuthorizing} /> : null}
+        {inlineUse === 'chat' || inlineUse === 'browser' || inlineUse === 'vision' || inlineUse === 'image' ? <ModelExecutionSettings capability={inlineUse} zh={zh} disabled={modelPending || connectionPending || connectionAuthorizing} onPendingChange={setVoicePending} /> : null}
         {inlineUse === 'background' ? <p className="text-sm text-fg-muted">{zh ? '使用所选模型执行自动化、定时和无人值守任务。此设置不会启用任务，也不会自动改用其他计费服务。' : 'Use the selected model for automations, schedules and unattended tasks. This does not enable tasks or automatically switch billing services.'}</p> : null}
       </div>
     </CapabilityConnectionContext.Provider>

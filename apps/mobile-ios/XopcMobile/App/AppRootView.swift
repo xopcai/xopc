@@ -9,7 +9,12 @@ struct AppRootView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var appState = AppState()
+    @State private var appState: AppState
+
+    init(appState: AppState = AppState()) {
+        _appState = State(initialValue: appState)
+    }
+
     @State private var push = MobilePush.shared
     @State private var realtimeVoiceCall = RealtimeVoiceCall()
     @State private var browserLive = BrowserLiveStore()
@@ -72,179 +77,193 @@ struct AppRootView: View {
     }
 
     var body: some View {
-        Group {
-            if appState.gatewayConfiguration.token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                GatewayProfileEditor(
-                    onPair: appState.pairGateway,
-                    canCancel: false,
-                    onManage: appState.gatewayProfiles.isEmpty ? nil : { settingsPresented = true }
-                )
-            } else {
-                homeShell
-            }
-        }
-        .modifier(ExternalIntakeModifier(appState: appState))
-        .mobileTextStyle(.body)
-        .environment(\.openURL, OpenURLAction { url in
-            if let target = ChatMessageLink.resolve(url.absoluteString) {
-                if settingsPresented {
-                    settingsPresented = false
-                }
-                messageLinks.open(target, appState: appState)
-                return .handled
-            }
-            if url.absoluteString == UIApplication.openSettingsURLString || ChatMessageLink.externalURL(url) {
-                return .systemAction(url)
-            }
-            return .discarded
-        })
-        .environment(\.locale, (AppLanguage(rawValue: language) ?? .system).locale)
-        .preferredColorScheme((AppAppearance(rawValue: appearance) ?? .system).colorScheme)
-        .sheet(isPresented: $music.expanded, onDismiss: openMusicSource) {
-            GeneratedMusicPlayer(playback: music) { track in
-                musicSourceToOpen = track
-                music.expanded = false
-            }
-            .mobileSheetPreset(.large)
-        }
-        .onChange(of: appState.gatewayConfiguration, initial: true) {
-            music.validateScope(appState.gatewayConfiguration)
-            browserLive.configure(configuration: appState.gatewayConfiguration)
-        }
-        .onChange(of: unreadState.spacesSyncRevision) { _, _ in
-            Task { await appState.refreshSpaces() }
-        }
-        .modifier(VoiceCallPresentation(call: realtimeVoiceCall, active: !linkedProjectChat))
-        .sheet(isPresented: $settingsPresented) {
-            GatewayProfilesView(
-                profiles: appState.gatewayProfiles,
-                activeProfileID: appState.activeGatewayProfileID,
-                storageError: appState.connectionStorageError,
-                onPair: appState.pairGateway,
-                onRefresh: appState.refreshGatewayProfile,
-                onActivate: appState.activateGatewayProfile,
-                onRoutes: appState.gatewayRoutes,
-                onSelectRoute: appState.selectGatewayRoute,
-                onRename: appState.renameGatewayProfile,
-                onRemove: appState.removeGatewayProfile
-            )
-            .mobileSheetPreset(.large)
-        }
-        .sheet(item: $tabEditorRequest) { request in
-            BottomTabEditorSheet(
-                configuration: appState.gatewayConfiguration,
-                spaces: appState.spaces,
-                layout: appState.spacesLayout,
-                assistant: assistantAgent.record(using: appState.gatewayConfiguration),
-                initialSelectedTab: request.initialSelectedTab,
-                pendingExtensionID: request.pendingExtensionID,
-                onApplyLayout: { nextLayout in
-                    try await appState.applySpacesLayout(nextLayout)
-                }
-            )
-        }
-        .sheet(item: Binding(get: {
-            if case .route("tasks", _) = messageLinks.destination {
-                return nil
-            }
-            return messageLinks.destination
-        }, set: { messageLinks.destination = $0 })) { link in
-            ChatMessageLinkDestination(link: link, appState: appState, router: messageLinks, defaultAgentID: defaultAgentID)
-                .mobileSheetPreset(.large)
-                .modifier(ChatSidebarPresentation(isOpen: linkedProjectChat && projectChat.sidebarOpen,
-                                                  canOpenBySwipe: false, onSetOpen: setSidebar) { sidebar })
-                .modifier(VoiceCallPresentation(call: realtimeVoiceCall, active: linkedProjectChat))
-        }
-        .fullScreenCover(item: Binding(get: {
-            if case .route("tasks", _) = messageLinks.destination {
-                return messageLinks.destination
-            }
-            return nil
-        }, set: { messageLinks.destination = $0 })) { link in
-            ChatMessageLinkDestination(link: link, appState: appState, router: messageLinks, defaultAgentID: defaultAgentID)
-        }
-        .alert("无法打开链接", isPresented: Binding(get: { messageLinks.errorMessage != nil }, set: {
-            if !$0 {
-                messageLinks.errorMessage = nil
-            }
-        })) {
-            Button("关闭", role: .cancel) { messageLinks.errorMessage = nil }
-        } message: { Text(messageLinks.errorMessage ?? "") }
-        // State initializers also run for discarded view values; refresh only the mounted view.
-        .onAppear { registerMobileAppToolBridge() }
-        .task { await appState.refreshGatewayOnForeground() }
-        .task {
-            try? await Task.sleep(for: .seconds(5))
-            guard !Task.isCancelled else { return }
-            await MobileCacheManager.shared.performStartupHygiene()
-        }
-        .task(id: "\(appState.activeGatewayProfileID ?? "")|\(appState.gatewayConfiguration.baseURL.absoluteString)") {
-            guard appState.gatewayConfiguration.isUsableForNetwork else { return }
-            await push.restore(appState.gatewayConfiguration)
-        }
-        .task(id: "\(push.token ?? "")|\(appState.gatewayConfiguration.baseURL.absoluteString)") {
-            guard appState.gatewayConfiguration.isUsableForNetwork else { return }
-            await push.sync(appState.gatewayConfiguration)
-        }
-        .task(id: push.pending.first) {
-            while let route = push.pending.first, !Task.isCancelled {
-                await openMobilePush(route)
-                if push.pending.first == route {
-                    try? await Task.sleep(for: .seconds(5))
-                }
-            }
-        }
-        .onChange(of: scenePhase) {
-            browserLive.handleScenePhaseChange(scenePhase)
-            Task {
-                await DeviceEndpointPool.shared.notifyAppLifecycle(
-                    active: scenePhase == .active,
-                    background: scenePhase == .background
-                )
-            }
-            if scenePhase == .active {
+        rootPresentationShell
+            .onChange(of: scenePhase) {
+                browserLive.handleScenePhaseChange(scenePhase)
                 Task {
-                    await appState.refreshGatewayOnForeground()
-                    if appState.gatewayConfiguration.isUsableForNetwork {
-                        await push.restore(appState.gatewayConfiguration)
+                    await DeviceEndpointPool.shared.notifyAppLifecycle(
+                        active: scenePhase == .active,
+                        background: scenePhase == .background
+                    )
+                }
+                if scenePhase == .active {
+                    Task {
+                        await appState.refreshGatewayOnForeground()
+                        if appState.gatewayConfiguration.isUsableForNetwork {
+                            await push.restore(appState.gatewayConfiguration)
+                        }
+                    }
+                    Task { await realtimeVoiceCall.resumeAfterInterruption() }
+                } else if scenePhase == .background {
+                    music.checkpoint()
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+                keyboardVisible = true
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+                keyboardVisible = false
+            }
+            .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) { notification in
+                if notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt ==
+                    AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue
+                {
+                    music.pause()
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { notification in
+                guard let raw = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt else { return }
+                if raw == AVAudioSession.InterruptionType.began.rawValue {
+                    music.pause()
+                }
+                if raw == AVAudioSession.InterruptionType.ended.rawValue {
+                    Task { await realtimeVoiceCall.resumeAfterInterruption() }
+                }
+            }
+            .overlay {
+                BrowserLiveHost(store: browserLive)
+            }
+            .environment(\.mobileTheme, mobileTheme)
+            .environment(projectChat)
+            .environment(realtimeVoiceCall)
+            .environment(browserLive)
+            .tint(mobileTheme.action)
+            .foregroundStyle(mobileTheme.foreground)
+    }
+
+    /// Break deep generic SwiftUI metadata chains into shallow boundaries to avoid
+    /// stack overflow during swift_getTypeByMangledName on paired launch.
+    private var rootContentShell: AnyView {
+        AnyView(
+            Group {
+                if appState.gatewayConfiguration.token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    GatewayProfileEditor(
+                        onPair: appState.pairGateway,
+                        canCancel: false,
+                        onManage: appState.gatewayProfiles.isEmpty ? nil : { settingsPresented = true }
+                    )
+                } else {
+                    homeShell
+                }
+            }
+            .modifier(ExternalIntakeModifier(appState: appState))
+            .mobileTextStyle(.body)
+            .environment(\.openURL, OpenURLAction { url in
+                if let target = ChatMessageLink.resolve(url.absoluteString) {
+                    if settingsPresented {
+                        settingsPresented = false
+                    }
+                    messageLinks.open(target, appState: appState)
+                    return .handled
+                }
+                if url.absoluteString == UIApplication.openSettingsURLString || ChatMessageLink.externalURL(url) {
+                    return .systemAction(url)
+                }
+                return .discarded
+            })
+            .environment(\.locale, (AppLanguage(rawValue: language) ?? .system).locale)
+            .preferredColorScheme((AppAppearance(rawValue: appearance) ?? .system).colorScheme)
+            .sheet(isPresented: $music.expanded, onDismiss: openMusicSource) {
+                GeneratedMusicPlayer(playback: music) { track in
+                    musicSourceToOpen = track
+                    music.expanded = false
+                }
+                .mobileSheetPreset(.large)
+            }
+            .onChange(of: appState.gatewayConfiguration, initial: true) {
+                music.validateScope(appState.gatewayConfiguration)
+                browserLive.configure(configuration: appState.gatewayConfiguration)
+            }
+            .onChange(of: unreadState.spacesSyncRevision) { _, _ in
+                Task { await appState.refreshSpaces() }
+            }
+            .modifier(VoiceCallPresentation(call: realtimeVoiceCall, active: !linkedProjectChat))
+        )
+    }
+
+    private var rootPresentationShell: AnyView {
+        AnyView(
+            rootContentShell
+                .sheet(isPresented: $settingsPresented) {
+                    GatewayProfilesView(
+                        profiles: appState.gatewayProfiles,
+                        activeProfileID: appState.activeGatewayProfileID,
+                        storageError: appState.connectionStorageError,
+                        onPair: appState.pairGateway,
+                        onRefresh: appState.refreshGatewayProfile,
+                        onActivate: appState.activateGatewayProfile,
+                        onRoutes: appState.gatewayRoutes,
+                        onSelectRoute: appState.selectGatewayRoute,
+                        onRename: appState.renameGatewayProfile,
+                        onRemove: appState.removeGatewayProfile
+                    )
+                    .mobileSheetPreset(.large)
+                }
+                .sheet(item: $tabEditorRequest) { request in
+                    BottomTabEditorSheet(
+                        configuration: appState.gatewayConfiguration,
+                        spaces: appState.spaces,
+                        layout: appState.spacesLayout,
+                        assistant: assistantAgent.record(using: appState.gatewayConfiguration),
+                        initialSelectedTab: request.initialSelectedTab,
+                        pendingExtensionID: request.pendingExtensionID,
+                        onApplyLayout: { nextLayout in
+                            try await appState.applySpacesLayout(nextLayout)
+                        }
+                    )
+                }
+                .sheet(item: Binding(get: {
+                    if case .route("tasks", _) = messageLinks.destination {
+                        return nil
+                    }
+                    return messageLinks.destination
+                }, set: { messageLinks.destination = $0 })) { link in
+                    ChatMessageLinkDestination(link: link, appState: appState, router: messageLinks, defaultAgentID: defaultAgentID)
+                        .mobileSheetPreset(.large)
+                        .modifier(ChatSidebarPresentation(isOpen: linkedProjectChat && projectChat.sidebarOpen,
+                                                          canOpenBySwipe: false, onSetOpen: setSidebar) { sidebar })
+                        .modifier(VoiceCallPresentation(call: realtimeVoiceCall, active: linkedProjectChat))
+                }
+                .fullScreenCover(item: Binding(get: {
+                    if case .route("tasks", _) = messageLinks.destination {
+                        return messageLinks.destination
+                    }
+                    return nil
+                }, set: { messageLinks.destination = $0 })) { link in
+                    ChatMessageLinkDestination(link: link, appState: appState, router: messageLinks, defaultAgentID: defaultAgentID)
+                }
+                .alert("无法打开链接", isPresented: Binding(get: { messageLinks.errorMessage != nil }, set: {
+                    if !$0 {
+                        messageLinks.errorMessage = nil
+                    }
+                })) {
+                    Button("关闭", role: .cancel) { messageLinks.errorMessage = nil }
+                } message: { Text(messageLinks.errorMessage ?? "") }
+                // State initializers also run for discarded view values; refresh only the mounted view.
+                .onAppear { registerMobileAppToolBridge() }
+                .task { await appState.refreshGatewayOnForeground() }
+                .task {
+                    try? await Task.sleep(for: .seconds(5))
+                    guard !Task.isCancelled else { return }
+                    await MobileCacheManager.shared.performStartupHygiene()
+                }
+                .task(id: "\(appState.activeGatewayProfileID ?? "")|\(appState.gatewayConfiguration.baseURL.absoluteString)") {
+                    guard appState.gatewayConfiguration.isUsableForNetwork else { return }
+                    await push.restore(appState.gatewayConfiguration)
+                }
+                .task(id: "\(push.token ?? "")|\(appState.gatewayConfiguration.baseURL.absoluteString)") {
+                    guard appState.gatewayConfiguration.isUsableForNetwork else { return }
+                    await push.sync(appState.gatewayConfiguration)
+                }
+                .task(id: push.pending.first) {
+                    while let route = push.pending.first, !Task.isCancelled {
+                        await openMobilePush(route)
+                        if push.pending.first == route {
+                            try? await Task.sleep(for: .seconds(5))
+                        }
                     }
                 }
-                Task { await realtimeVoiceCall.resumeAfterInterruption() }
-            } else if scenePhase == .background {
-                music.checkpoint()
-            }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
-            keyboardVisible = true
-        }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
-            keyboardVisible = false
-        }
-        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) { notification in
-            if notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt ==
-                AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue
-            {
-                music.pause()
-            }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { notification in
-            guard let raw = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt else { return }
-            if raw == AVAudioSession.InterruptionType.began.rawValue {
-                music.pause()
-            }
-            if raw == AVAudioSession.InterruptionType.ended.rawValue {
-                Task { await realtimeVoiceCall.resumeAfterInterruption() }
-            }
-        }
-        .overlay {
-            BrowserLiveHost(store: browserLive)
-        }
-        .environment(\.mobileTheme, mobileTheme)
-        .environment(projectChat)
-        .environment(realtimeVoiceCall)
-        .environment(browserLive)
-        .tint(mobileTheme.action)
-        .foregroundStyle(mobileTheme.foreground)
+        )
     }
 
     private func openMusicSource() {
@@ -332,283 +351,292 @@ struct AppRootView: View {
         return FloatingTabBar.pillHeight + tabBarBottomPadding + MobileDockLayout.tabSpacing - bottomSafeAreaInset
     }
 
-    private var homeShell: some View {
-        ZStack {
-            tabStack(for: .ada) { adaRootContainer }
-            tabStack(for: .conversations) {
-                sessionChatScreen(route: appState.ordinaryRootRoute, in: .conversations, root: true)
-            }
-            tabStack(for: .more) { morePage(in: .more, showsSidebar: true) }
-            tabStack(for: .workbench) { workbenchRoot }
-            tabStack(for: .notes) { notesRoot }
-            tabStack(for: .library) { libraryRoot }
-            ForEach(appState.pinnedSpaceTabs, id: \.self) { spaceTab in
-                if case let .pinnedSpace(extensionID) = spaceTab,
-                   let space = appState.space(forExtensionID: extensionID)
-                {
-                    tabStack(for: spaceTab) {
-                        SpaceContainerView(
-                            space: space,
-                            configuration: appState.gatewayConfiguration,
-                            buildTracker: appState.spaceBuildTracker,
-                            onRefreshSpaces: { await appState.refreshSpaces() },
-                            isPinnedTabRoot: true,
-                            tabBarInset: (showBottomTabBar ? FloatingTabBar.pillHeight + MobileDockLayout.tabTopPadding + tabBarBottomPadding + 24 : 0)
-                                + (showDockSearch ? MobileDockLayout.searchHeight : 0),
-                            findInPage: appState.selectedTab == spaceTab ? dockSearchQuery : "",
-                            onOpenSidebar: { setSidebar(true) },
-                            onBack: nil,
-                            onOpenHub: { appState.push(.spacesHub, in: spaceTab) },
-                            isPinnedToBottomBar: true,
-                            onToggleBottomPin: {
-                                toggleSpaceBottomPin(space)
-                            },
-                            onEditBottomTabs: {
-                                tabEditorRequest = BottomTabEditorRequest(initialSelectedTab: spaceTab)
-                            }
-                        )
-                    }
+    private var homeShellTabs: AnyView {
+        AnyView(
+            ZStack {
+                tabStack(for: .ada) { adaRootContainer }
+                tabStack(for: .conversations) {
+                    sessionChatScreen(route: appState.ordinaryRootRoute, in: .conversations, root: true)
                 }
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if showsShellMusicDock || showBottomTabBar || showDockSearch {
-                VStack(spacing: 0) {
-                    if showsShellMusicDock {
-                        GeneratedMusicDock(playback: music)
-                    }
-                    if showDockSearch {
-                        dockSearchBar
-                    }
-                    if showBottomTabBar {
-                        FloatingTabBar(
-                            configuration: appState.gatewayConfiguration,
-                            tabs: appState.visibleBottomTabs,
-                            spaces: appState.spaces,
-                            spaceLabels: appState.spaceLabels,
-                            selectedTab: appState.selectedTab,
-                            assistant: assistantAgent.record(using: appState.gatewayConfiguration),
-                            assistantUnread: unreadState.assistantItem(using: appState.gatewayConfiguration)?.unreadCount ?? 0,
-                            assistantWorking: assistantWorking || unreadState.assistantWorking(using: appState.gatewayConfiguration),
-                            conversationsUnread: unreadState.conversationsTotal(using: appState.gatewayConfiguration),
-                            conversationsWorking: unreadState.conversationsWorking(using: appState.gatewayConfiguration),
-                            pendingAttention: pendingAttention,
-                            bottomPadding: tabBarBottomPadding,
-                            onSelect: { tab in
-                                appState.switchTab(tab)
-                            }
-                        )
-                    }
-                }
-                .background {
-                    if showDockSearch {
-                        Color.clear.mobileDockBackdrop(mobileTheme.canvas)
-                    }
-                }
-            }
-        }
-        .ignoresSafeArea(.container, edges: showBottomTabBar ? .bottom : [])
-        .onChange(of: appState.selectedTab) { closeDockSearch() }
-        .onChange(of: dockSearchAvailable) { _, allowed in
-            if !allowed {
-                closeDockSearch()
-            }
-        }
-        .overlay(alignment: .top) {
-            if let readyJob = appState.spaceBuildTracker.completedBannerJob {
-                HStack(spacing: 10) {
-                    Text(readyJob.previewMeta.icon ?? "✨")
-                        .font(.body)
-                        .frame(width: 34, height: 34)
-                        .background(mobileTheme.accentSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(readyJob.stage == .permissionRequired
-                            ? "「\(readyJob.previewMeta.name)」待确认权限"
-                            : "「\(readyJob.previewMeta.name)」已做好")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(mobileTheme.foreground)
-                            .lineLimit(1)
-                        Text(readyJob.stage == .permissionRequired
-                            ? "点此确认权限后立即使用"
-                            : ((readyJob.seedRecordCount ?? 0) > 0 ? "含 \(readyJob.seedRecordCount ?? 0) 条示例记录，点此体验" : "点击立即打开你的专属应用"))
-                            .font(.caption)
-                            .foregroundStyle(mobileTheme.secondary)
-                            .lineLimit(1)
-                    }
-                    Spacer(minLength: 4)
-                    Button(readyJob.stage == .permissionRequired ? "去确认" : "立即打开") {
-                        appState.spaceBuildTracker.dismissCompletedBanner()
-                        appState.spaceBuildTracker.clearRecentlyReady(appID: readyJob.appId)
-                        Task {
-                            await appState.refreshSpaces()
-                            if readyJob.stage == .permissionRequired {
-                                appState.openSidebarDestination(.spacesHub)
-                            } else {
-                                appState.openSpace(extensionID: readyJob.extensionId)
-                            }
-                        }
-                    }
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(mobileTheme.onAction)
-                    .padding(.horizontal, 12)
-                    .frame(minHeight: MobileDesignTokens.buttonHeightSm)
-                    .background(mobileTheme.action, in: Capsule())
-                    .buttonStyle(.plain)
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .background(mobileTheme.panel, in: RoundedRectangle(cornerRadius: mobileTheme.corner(MobileDesignTokens.radiusMd), style: .continuous))
-                .padding(.horizontal, MobileDesignTokens.pagePaddingX)
-                .padding(.top, 8)
-                .transition(.move(edge: .top).combined(with: .opacity))
-            }
-        }
-        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { bottomSafeAreaInset = $0 }
-        .modifier(ChatSidebarPresentation(isOpen: sidebarPresented && !linkedProjectChat, canOpenBySwipe: canDragSidebar,
-                                          onSetOpen: setSidebar) { sidebar })
-        .background(mobileTheme.canvas.ignoresSafeArea())
-        .task(id: unreadRealtimeKey) {
-            guard scenePhase == .active else { return }
-            let configuration = appState.gatewayConfiguration
-            guard configuration.isUsableForNetwork else { return }
-            await appState.refreshSpaces()
-            await unreadState.refreshSummary(
-                using: configuration,
-                viewedAssistant: assistantUnreadLoad.viewed,
-                viewedSession: activeSessionReadTarget
-            )
-            let client = GatewayClient(configuration: configuration)
-            while !Task.isCancelled {
-                do {
-                    for try await event in client.streamSessionUnreadUpdates() {
-                        guard !Task.isCancelled, configuration == appState.gatewayConfiguration else { return }
-                        if event.name == "realtime.subscribed" {
-                            await unreadState.refreshSummary(
-                                using: configuration,
-                                viewedAssistant: assistantUnreadLoad.viewed,
-                                viewedSession: activeSessionReadTarget
+                tabStack(for: .more) { morePage(in: .more, showsSidebar: true) }
+                tabStack(for: .workbench) { workbenchRoot }
+                tabStack(for: .notes) { notesRoot }
+                tabStack(for: .library) { libraryRoot }
+                ForEach(appState.pinnedSpaceTabs, id: \.self) { spaceTab in
+                    if case let .pinnedSpace(extensionID) = spaceTab,
+                       let space = appState.space(forExtensionID: extensionID)
+                    {
+                        tabStack(for: spaceTab) {
+                            SpaceContainerView(
+                                space: space,
+                                configuration: appState.gatewayConfiguration,
+                                buildTracker: appState.spaceBuildTracker,
+                                onRefreshSpaces: { await appState.refreshSpaces() },
+                                isPinnedTabRoot: true,
+                                tabBarInset: (showBottomTabBar ? FloatingTabBar.pillHeight + MobileDockLayout.tabTopPadding + tabBarBottomPadding + 24 : 0)
+                                    + (showDockSearch ? MobileDockLayout.searchHeight : 0),
+                                findInPage: appState.selectedTab == spaceTab ? dockSearchQuery : "",
+                                onOpenSidebar: { setSidebar(true) },
+                                onBack: nil,
+                                onOpenHub: { appState.push(.spacesHub, in: spaceTab) },
+                                isPinnedToBottomBar: true,
+                                onToggleBottomPin: {
+                                    toggleSpaceBottomPin(space)
+                                },
+                                onEditBottomTabs: {
+                                    tabEditorRequest = BottomTabEditorRequest(initialSelectedTab: spaceTab)
+                                }
                             )
-                            continue
                         }
-                        unreadState.applyRealtimeEvent(
-                            event,
-                            using: configuration,
-                            assistantConversationID: assistantAgent.record(using: configuration)?.conversationId
-                        )
-                        await unreadState.acknowledgeIfViewed(
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if showsShellMusicDock || showBottomTabBar || showDockSearch {
+                    VStack(spacing: 0) {
+                        if showsShellMusicDock {
+                            GeneratedMusicDock(playback: music)
+                        }
+                        if showDockSearch {
+                            dockSearchBar
+                        }
+                        if showBottomTabBar {
+                            FloatingTabBar(
+                                configuration: appState.gatewayConfiguration,
+                                tabs: appState.visibleBottomTabs,
+                                spaces: appState.spaces,
+                                spaceLabels: appState.spaceLabels,
+                                selectedTab: appState.selectedTab,
+                                assistant: assistantAgent.record(using: appState.gatewayConfiguration),
+                                assistantUnread: unreadState.assistantItem(using: appState.gatewayConfiguration)?.unreadCount ?? 0,
+                                assistantWorking: assistantWorking || unreadState.assistantWorking(using: appState.gatewayConfiguration),
+                                conversationsUnread: unreadState.conversationsTotal(using: appState.gatewayConfiguration),
+                                conversationsWorking: unreadState.conversationsWorking(using: appState.gatewayConfiguration),
+                                pendingAttention: pendingAttention,
+                                bottomPadding: tabBarBottomPadding,
+                                onSelect: { tab in
+                                    appState.switchTab(tab)
+                                }
+                            )
+                        }
+                    }
+                    .background {
+                        if showDockSearch {
+                            Color.clear.mobileDockBackdrop(mobileTheme.canvas)
+                        }
+                    }
+                }
+            }
+            .ignoresSafeArea(.container, edges: showBottomTabBar ? .bottom : [])
+            .onChange(of: appState.selectedTab) { closeDockSearch() }
+            .onChange(of: dockSearchAvailable) { _, allowed in
+                if !allowed {
+                    closeDockSearch()
+                }
+            }
+            .overlay(alignment: .top) {
+                if let readyJob = appState.spaceBuildTracker.completedBannerJob {
+                    HStack(spacing: 10) {
+                        Text(readyJob.previewMeta.icon ?? "✨")
+                            .font(.body)
+                            .frame(width: 34, height: 34)
+                            .background(mobileTheme.accentSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(readyJob.stage == .permissionRequired
+                                ? "「\(readyJob.previewMeta.name)」待确认权限"
+                                : "「\(readyJob.previewMeta.name)」已做好")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(mobileTheme.foreground)
+                                .lineLimit(1)
+                            Text(readyJob.stage == .permissionRequired
+                                ? "点此确认权限后立即使用"
+                                : ((readyJob.seedRecordCount ?? 0) > 0 ? "含 \(readyJob.seedRecordCount ?? 0) 条示例记录，点此体验" : "点击立即打开你的专属应用"))
+                                .font(.caption)
+                                .foregroundStyle(mobileTheme.secondary)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 4)
+                        Button(readyJob.stage == .permissionRequired ? "去确认" : "立即打开") {
+                            appState.spaceBuildTracker.dismissCompletedBanner()
+                            appState.spaceBuildTracker.clearRecentlyReady(appID: readyJob.appId)
+                            Task {
+                                await appState.refreshSpaces()
+                                if readyJob.stage == .permissionRequired {
+                                    appState.openSidebarDestination(.spacesHub)
+                                } else {
+                                    appState.openSpace(extensionID: readyJob.extensionId)
+                                }
+                            }
+                        }
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(mobileTheme.onAction)
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: MobileDesignTokens.buttonHeightSm)
+                        .background(mobileTheme.action, in: Capsule())
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(mobileTheme.panel, in: RoundedRectangle(cornerRadius: mobileTheme.corner(MobileDesignTokens.radiusMd), style: .continuous))
+                    .padding(.horizontal, MobileDesignTokens.pagePaddingX)
+                    .padding(.top, 8)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                }
+            }
+            .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { bottomSafeAreaInset = $0 }
+            .modifier(ChatSidebarPresentation(isOpen: sidebarPresented && !linkedProjectChat, canOpenBySwipe: canDragSidebar,
+                                              onSetOpen: setSidebar) { sidebar })
+            .background(mobileTheme.canvas.ignoresSafeArea())
+        )
+    }
+
+    private var homeShell: AnyView {
+        AnyView(
+            homeShellTabs
+                .task(id: unreadRealtimeKey) {
+                    guard scenePhase == .active else { return }
+                    let configuration = appState.gatewayConfiguration
+                    guard configuration.isUsableForNetwork else { return }
+                    await appState.refreshSpaces()
+                    await unreadState.refreshSummary(
+                        using: configuration,
+                        viewedAssistant: assistantUnreadLoad.viewed,
+                        viewedSession: activeSessionReadTarget
+                    )
+                    let client = GatewayClient(configuration: configuration)
+                    while !Task.isCancelled {
+                        do {
+                            for try await event in client.streamSessionUnreadUpdates() {
+                                guard !Task.isCancelled, configuration == appState.gatewayConfiguration else { return }
+                                if event.name == "realtime.subscribed" {
+                                    await unreadState.refreshSummary(
+                                        using: configuration,
+                                        viewedAssistant: assistantUnreadLoad.viewed,
+                                        viewedSession: activeSessionReadTarget
+                                    )
+                                    continue
+                                }
+                                unreadState.applyRealtimeEvent(
+                                    event,
+                                    using: configuration,
+                                    assistantConversationID: assistantAgent.record(using: configuration)?.conversationId
+                                )
+                                await unreadState.acknowledgeIfViewed(
+                                    using: configuration,
+                                    viewedAssistant: assistantUnreadLoad.viewed,
+                                    viewedSession: activeSessionReadTarget
+                                )
+                            }
+                        } catch is CancellationError {
+                            return
+                        } catch {
+                            // Fallback refresh while socket reconnects.
+                        }
+                        do { try await Task.sleep(for: .seconds(30)) } catch { return }
+                        await unreadState.refreshSummary(
                             using: configuration,
                             viewedAssistant: assistantUnreadLoad.viewed,
                             viewedSession: activeSessionReadTarget
                         )
                     }
-                } catch is CancellationError {
-                    return
-                } catch {
-                    // Fallback refresh while socket reconnects.
                 }
-                do { try await Task.sleep(for: .seconds(30)) } catch { return }
-                await unreadState.refreshSummary(
-                    using: configuration,
-                    viewedAssistant: assistantUnreadLoad.viewed,
-                    viewedSession: activeSessionReadTarget
-                )
-            }
-        }
-        .task(id: assistantUnreadLoad) {
-            let load = assistantUnreadLoad
-            guard load.foreground, load.configuration.isUsableForNetwork else { return }
-            await unreadState.acknowledgeIfViewed(
-                using: load.configuration,
-                viewedAssistant: load.viewed,
-                viewedSession: activeSessionReadTarget
-            )
-        }
-        .task(id: sessionReadAckKey) {
-            guard scenePhase == .active, let viewed = activeSessionReadTarget,
-                  appState.gatewayConfiguration.isUsableForNetwork else { return }
-            await unreadState.acknowledgeIfViewed(
-                using: appState.gatewayConfiguration,
-                viewedAssistant: assistantUnreadLoad.viewed,
-                viewedSession: viewed
-            )
-        }
-        .task(id: SidebarAttentionLoad(configuration: appState.gatewayConfiguration, language: language)) {
-            let configuration = appState.gatewayConfiguration
-            guard configuration.isUsableForNetwork else { return }
-            while !Task.isCancelled {
-                await loadAttention(using: configuration)
-                do { try await Task.sleep(for: .seconds(30)) } catch { return }
-            }
-        }
-        .task(id: appState.gatewayConfiguration) {
-            guard appState.gatewayConfiguration.isUsableForNetwork else { return }
-            await loadDefaultAgent(using: appState.gatewayConfiguration)
-        }
-        .task(id: HomeChatLoad(configuration: appState.gatewayConfiguration,
-                               needsSelection: appState.assistantConversation == nil, retry: homeRetry))
-        {
-            let configuration = appState.gatewayConfiguration
-            guard configuration.isUsableForNetwork else { return }
-            await assistantAgent.refresh(using: configuration)
-            guard !Task.isCancelled, configuration == appState.gatewayConfiguration else { return }
-            if let record = assistantAgent.record(using: configuration), record.isReady {
-                appState.syncAssistant(record)
-                return
-            }
-            guard assistantAgent.errorMessage == nil else { return }
-            await openAssistant(navigateToAda: false)
-        }
-        .task(id: sidebarPresented) {
-            guard sidebarPresented else { return }
-            let configuration = appState.gatewayConfiguration
-            sidebarStore.configure(scope: ComposerDraftStore.accountScope(configuration))
-            guard configuration.isUsableForNetwork else { return }
-            async let agents: Void = loadDefaultAgent(using: configuration)
-            async let attention: Void = loadAttention(using: configuration)
-            await refreshSidebarModeData(using: configuration)
-            await agents
-            await attention
-        }
-        .onChange(of: ComposerDraftStore.accountScope(appState.gatewayConfiguration)) {
-            sidebarMenuConversationID = nil
-            setSidebar(false)
-            sidebarStore.configure(scope: ComposerDraftStore.accountScope(appState.gatewayConfiguration))
-            sidebarRecents = []
-            sidebarRenameTarget = nil
-            sidebarDeleteTarget = nil
-            sidebarShareTarget = nil
-            sidebarMutatingIDs = []
-            sidebarHiddenConversationIDs = []
-            sidebarNextOffset = nil
-            sidebarNextCursor = nil
-            sidebarRequest = nil
-            sidebarHistoryError = false
-            pendingAttention = 0
-            assistantWorking = false
-            assistantReadTarget = nil
-            sessionReadTarget = nil
-            unreadState.reset(for: appState.gatewayConfiguration)
-            defaultAgentID = "main"
-            availableAgentIDs = []
-            startingNewConversationTask?.cancel()
-            startingNewConversationTask = nil
-        }
+                .task(id: assistantUnreadLoad) {
+                    let load = assistantUnreadLoad
+                    guard load.foreground, load.configuration.isUsableForNetwork else { return }
+                    await unreadState.acknowledgeIfViewed(
+                        using: load.configuration,
+                        viewedAssistant: load.viewed,
+                        viewedSession: activeSessionReadTarget
+                    )
+                }
+                .task(id: sessionReadAckKey) {
+                    guard scenePhase == .active, let viewed = activeSessionReadTarget,
+                          appState.gatewayConfiguration.isUsableForNetwork else { return }
+                    await unreadState.acknowledgeIfViewed(
+                        using: appState.gatewayConfiguration,
+                        viewedAssistant: assistantUnreadLoad.viewed,
+                        viewedSession: viewed
+                    )
+                }
+                .task(id: SidebarAttentionLoad(configuration: appState.gatewayConfiguration, language: language)) {
+                    let configuration = appState.gatewayConfiguration
+                    guard configuration.isUsableForNetwork else { return }
+                    while !Task.isCancelled {
+                        await loadAttention(using: configuration)
+                        do { try await Task.sleep(for: .seconds(30)) } catch { return }
+                    }
+                }
+                .task(id: appState.gatewayConfiguration) {
+                    guard appState.gatewayConfiguration.isUsableForNetwork else { return }
+                    await loadDefaultAgent(using: appState.gatewayConfiguration)
+                }
+                .task(id: HomeChatLoad(configuration: appState.gatewayConfiguration,
+                                       needsSelection: appState.assistantConversation == nil, retry: homeRetry))
+                {
+                    let configuration = appState.gatewayConfiguration
+                    guard configuration.isUsableForNetwork else { return }
+                    await assistantAgent.refresh(using: configuration)
+                    guard !Task.isCancelled, configuration == appState.gatewayConfiguration else { return }
+                    if let record = assistantAgent.record(using: configuration), record.isReady {
+                        appState.syncAssistant(record)
+                        return
+                    }
+                    guard assistantAgent.errorMessage == nil else { return }
+                    await openAssistant(navigateToAda: false)
+                }
+                .task(id: sidebarPresented) {
+                    guard sidebarPresented else { return }
+                    let configuration = appState.gatewayConfiguration
+                    sidebarStore.configure(scope: ComposerDraftStore.accountScope(configuration))
+                    guard configuration.isUsableForNetwork else { return }
+                    async let agents: Void = loadDefaultAgent(using: configuration)
+                    async let attention: Void = loadAttention(using: configuration)
+                    await refreshSidebarModeData(using: configuration)
+                    await agents
+                    await attention
+                }
+                .onChange(of: ComposerDraftStore.accountScope(appState.gatewayConfiguration)) {
+                    sidebarMenuConversationID = nil
+                    setSidebar(false)
+                    sidebarStore.configure(scope: ComposerDraftStore.accountScope(appState.gatewayConfiguration))
+                    sidebarRecents = []
+                    sidebarRenameTarget = nil
+                    sidebarDeleteTarget = nil
+                    sidebarShareTarget = nil
+                    sidebarMutatingIDs = []
+                    sidebarHiddenConversationIDs = []
+                    sidebarNextOffset = nil
+                    sidebarNextCursor = nil
+                    sidebarRequest = nil
+                    sidebarHistoryError = false
+                    pendingAttention = 0
+                    assistantWorking = false
+                    assistantReadTarget = nil
+                    sessionReadTarget = nil
+                    unreadState.reset(for: appState.gatewayConfiguration)
+                    defaultAgentID = "main"
+                    availableAgentIDs = []
+                    startingNewConversationTask?.cancel()
+                    startingNewConversationTask = nil
+                }
+        )
     }
 
-    @ViewBuilder
-    private func tabStack(for tab: MobileTab, @ViewBuilder root: () -> some View) -> some View {
+    private func tabStack(for tab: MobileTab, @ViewBuilder root: () -> some View) -> AnyView {
         let isSelected = appState.selectedTab == tab
-        NavigationStack(path: appState.pathBinding(for: tab)) {
-            root()
-                .navigationDestination(for: HomeDestination.self) { route in
-                    destination(route, in: tab)
-                }
-        }
-        .opacity(isSelected ? 1 : 0)
-        .allowsHitTesting(isSelected)
-        .accessibilityHidden(!isSelected)
-        .zIndex(isSelected ? 1 : 0)
+        return AnyView(
+            NavigationStack(path: appState.pathBinding(for: tab)) {
+                root()
+                    .navigationDestination(for: HomeDestination.self) { route in
+                        destination(route, in: tab)
+                    }
+            }
+            .opacity(isSelected ? 1 : 0)
+            .allowsHitTesting(isSelected)
+            .accessibilityHidden(!isSelected)
+            .zIndex(isSelected ? 1 : 0)
+        )
     }
 
     @ViewBuilder private var adaRootContainer: some View {
@@ -671,40 +699,42 @@ struct AppRootView: View {
         ) { composer in composer }
     }
 
-    private var dockSearchBar: some View {
-        HStack(spacing: 8) {
-            if dockSearchOpen {
-                DockSearchInput(title: dockSearchTitle, query: $dockSearchQuery)
-                    .frame(height: MobileDockLayout.controlHeight)
-                    .padding(.horizontal, 14)
-                    .mobileDockControlSurface(mobileTheme)
-                MobileHeaderIconButton("关闭搜索", systemImage: "xmark", size: MobileDockLayout.controlHeight, action: closeDockSearch)
-                    .accessibilityIdentifier("dock-search-close")
-            } else {
-                Button { dockSearchOpen = true } label: {
-                    ZStack(alignment: .leading) {
-                        Text(dockSearchTitle)
-                            .foregroundStyle(mobileTheme.secondary)
-                            .lineLimit(1)
-                            .padding(.horizontal, 44)
-                            .frame(maxWidth: .infinity)
-                        Image(systemName: "magnifyingglass")
-                            .font(.system(size: 19, weight: .medium))
-                            .foregroundStyle(mobileTheme.foreground)
-                            .padding(.leading, 14)
-                            .accessibilityHidden(true)
+    private var dockSearchBar: AnyView {
+        AnyView(
+            HStack(spacing: 8) {
+                if dockSearchOpen {
+                    DockSearchInput(title: dockSearchTitle, query: $dockSearchQuery)
+                        .frame(height: MobileDockLayout.controlHeight)
+                        .padding(.horizontal, 14)
+                        .mobileDockControlSurface(mobileTheme)
+                    MobileHeaderIconButton("关闭搜索", systemImage: "xmark", size: MobileDockLayout.controlHeight, action: closeDockSearch)
+                        .accessibilityIdentifier("dock-search-close")
+                } else {
+                    Button { dockSearchOpen = true } label: {
+                        ZStack(alignment: .leading) {
+                            Text(dockSearchTitle)
+                                .foregroundStyle(mobileTheme.secondary)
+                                .lineLimit(1)
+                                .padding(.horizontal, 44)
+                                .frame(maxWidth: .infinity)
+                            Image(systemName: "magnifyingglass")
+                                .font(.system(size: 19, weight: .medium))
+                                .foregroundStyle(mobileTheme.foreground)
+                                .padding(.leading, 14)
+                                .accessibilityHidden(true)
+                        }
+                        .frame(height: MobileDockLayout.controlHeight)
+                        .mobileDockControlSurface(mobileTheme)
+                        .contentShape(MobileDockLayout.controlShape(mobileTheme))
                     }
-                    .frame(height: MobileDockLayout.controlHeight)
-                    .mobileDockControlSurface(mobileTheme)
-                    .contentShape(MobileDockLayout.controlShape(mobileTheme))
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("dock-search-open")
                 }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("dock-search-open")
             }
-        }
-        .padding(.horizontal, MobileDockLayout.horizontalPadding)
-        .padding(.top, MobileDockLayout.topPadding)
-        .padding(.bottom, dockSearchOpen ? MobileDockLayout.keyboardSpacing : MobileDockLayout.searchTabPadding)
+            .padding(.horizontal, MobileDockLayout.horizontalPadding)
+            .padding(.top, MobileDockLayout.topPadding)
+            .padding(.bottom, dockSearchOpen ? MobileDockLayout.keyboardSpacing : MobileDockLayout.searchTabPadding)
+        )
     }
 
     private enum MoreEntry: String, CaseIterable {
@@ -825,51 +855,53 @@ struct AppRootView: View {
         moreVisibleEntries(profile: source.isProfile).first { $0 != source && moreFrames[$0]?.contains(point) == true }
     }
 
-    private func morePage(in tab: MobileTab, showsSidebar: Bool = false) -> some View {
+    private func morePage(in tab: MobileTab, showsSidebar: Bool = false) -> AnyView {
         let page = showsSidebar ? "root" : tab.accessibilityID
         let moreEditing = moreEditingPage == page
         let query = showsSidebar ? dockSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines) : ""
         let dockClearance = showsSidebar && showDockSearch && showBottomTabBar
             ? MobileDockLayout.searchHeight + MobileDockLayout.tabTopPadding + FloatingTabBar.pillHeight + tabBarBottomPadding
             : 0
-        return ScrollView {
-            moreSections(in: tab, page: page, query: query)
-                .frame(maxWidth: 560)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
-                .padding(.bottom, dockClearance)
-                .frame(maxWidth: .infinity)
-                .contentShape(Rectangle())
-        }
-        .coordinateSpace(name: moreSortCoordinateSpace)
-        .accessibilityIdentifier("more-list")
-        .accessibilityHidden(moreMenu?.page == page)
-        .overlayPreferenceValue(MoreCardMenuAnchor.self) { anchor in
-            moreMenuOverlay(anchor: anchor, page: page)
-        }
-        .alert("无法更新底栏", isPresented: $morePinFailed) {
-            Button("好", role: .cancel) {}
-        }
-        .background(mobileTheme.canvas)
-        .mobilePageTitle(moreEditing ? Text("重新排序") : Text("更多"))
-        .navigationBarBackButtonHidden(moreEditing)
-        .onDisappear {
-            cancelMoreEditing(on: page)
-        }
-        .onChange(of: appState.selectedTab) { _, _ in
-            cancelMoreEditing(on: page)
-            if moreMenu?.page == page {
-                dismissMoreCardMenu()
+        return AnyView(
+            ScrollView {
+                moreSections(in: tab, page: page, query: query)
+                    .frame(maxWidth: 560)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                    .padding(.bottom, dockClearance)
+                    .frame(maxWidth: .infinity)
+                    .contentShape(Rectangle())
             }
-        }
-        .onChange(of: dockSearchOpen) { _, open in
-            if open, moreMenu?.page == page {
-                dismissMoreCardMenu()
+            .coordinateSpace(name: moreSortCoordinateSpace)
+            .accessibilityIdentifier("more-list")
+            .accessibilityHidden(moreMenu?.page == page)
+            .overlayPreferenceValue(MoreCardMenuAnchor.self) { anchor in
+                moreMenuOverlay(anchor: anchor, page: page)
             }
-        }
-        .toolbar {
-            moreToolbar(in: tab, editing: moreEditing, showsSidebar: showsSidebar)
-        }
+            .alert("无法更新底栏", isPresented: $morePinFailed) {
+                Button("好", role: .cancel) {}
+            }
+            .background(mobileTheme.canvas)
+            .mobilePageTitle(moreEditing ? Text("重新排序") : Text("更多"))
+            .navigationBarBackButtonHidden(moreEditing)
+            .onDisappear {
+                cancelMoreEditing(on: page)
+            }
+            .onChange(of: appState.selectedTab) { _, _ in
+                cancelMoreEditing(on: page)
+                if moreMenu?.page == page {
+                    dismissMoreCardMenu()
+                }
+            }
+            .onChange(of: dockSearchOpen) { _, open in
+                if open, moreMenu?.page == page {
+                    dismissMoreCardMenu()
+                }
+            }
+            .toolbar {
+                moreToolbar(in: tab, editing: moreEditing, showsSidebar: showsSidebar)
+            }
+        )
     }
 
     private func cancelMoreEditing(on page: String) {
@@ -878,72 +910,76 @@ struct AppRootView: View {
         }
     }
 
-    private func moreSections(in tab: MobileTab, page: String, query: String) -> some View {
+    private func moreSections(in tab: MobileTab, page: String, query: String) -> AnyView {
         let moreEditing = moreEditingPage == page
         let features = moreVisibleEntries(profile: false, query: query)
         let profile = moreVisibleEntries(profile: true, query: query)
         let columns = Array(repeating: GridItem(.flexible(), spacing: 12),
                             count: dynamicTypeSize.isAccessibilitySize ? 1 : 2)
-        return VStack(alignment: .leading, spacing: 16) {
-            LazyVGrid(columns: columns, spacing: 12) {
-                ForEach(features, id: \.self) { entry in
-                    moreEntry(entry, in: tab, page: page)
+        return AnyView(
+            VStack(alignment: .leading, spacing: 16) {
+                LazyVGrid(columns: columns, spacing: 12) {
+                    ForEach(features, id: \.self) { entry in
+                        moreEntry(entry, in: tab, page: page)
+                    }
                 }
-            }
-            if !query.isEmpty, features.isEmpty, profile.isEmpty {
-                ContentUnavailableView("没有匹配的结果", systemImage: "magnifyingglass")
-            }
-            if !profile.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("我的")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(mobileTheme.secondary)
-                        .accessibilityAddTraits(.isHeader)
-                        .padding(.leading, 4)
-                    LazyVGrid(columns: columns, spacing: 12) {
-                        ForEach(profile, id: \.self) { entry in
-                            moreEntry(entry, in: tab, page: page)
+                if !query.isEmpty, features.isEmpty, profile.isEmpty {
+                    ContentUnavailableView("没有匹配的结果", systemImage: "magnifyingglass")
+                }
+                if !profile.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("我的")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(mobileTheme.secondary)
+                            .accessibilityAddTraits(.isHeader)
+                            .padding(.leading, 4)
+                        LazyVGrid(columns: columns, spacing: 12) {
+                            ForEach(profile, id: \.self) { entry in
+                                moreEntry(entry, in: tab, page: page)
+                            }
                         }
                     }
                 }
+                if !moreEditing, query.isEmpty {
+                    Text("长按可固定的卡片，将其置顶到标签栏")
+                        .font(.footnote)
+                        .foregroundStyle(mobileTheme.secondary)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity)
+                        .padding(.horizontal, 12)
+                        .padding(.top, 8)
+                        .accessibilityIdentifier("more-pin-hint")
+                }
             }
-            if !moreEditing, query.isEmpty {
-                Text("长按可固定的卡片，将其置顶到标签栏")
-                    .font(.footnote)
-                    .foregroundStyle(mobileTheme.secondary)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: .infinity)
-                    .padding(.horizontal, 12)
-                    .padding(.top, 8)
-                    .accessibilityIdentifier("more-pin-hint")
-            }
-        }
+        )
     }
 
-    private func moreMenuOverlay(anchor: Anchor<CGRect>?, page: String) -> some View {
-        GeometryReader { proxy in
-            if let menu = moreMenu, menu.page == page, let anchor {
-                let card = proxy[anchor]
-                Color.clear
-                    .contentShape(Rectangle())
-                    .onTapGesture { dismissMoreCardMenu() }
-                    .accessibilityHidden(true)
+    private func moreMenuOverlay(anchor: Anchor<CGRect>?, page: String) -> AnyView {
+        AnyView(
+            GeometryReader { proxy in
+                if let menu = moreMenu, menu.page == page, let anchor {
+                    let card = proxy[anchor]
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .onTapGesture { dismissMoreCardMenu() }
+                        .accessibilityHidden(true)
 
-                MoreCardMenuLayout(card: card) {
-                    ViewThatFits(in: .vertical) {
-                        moreCardMenu(page: page, pinTab: menu.pinTab)
-                        ScrollView { moreCardMenu(page: page, pinTab: menu.pinTab) }
+                    MoreCardMenuLayout(card: card) {
+                        ViewThatFits(in: .vertical) {
+                            moreCardMenu(page: page, pinTab: menu.pinTab)
+                            ScrollView { moreCardMenu(page: page, pinTab: menu.pinTab) }
+                        }
+                        .background(mobileTheme.panel, in: .rect(cornerRadius: mobileTheme.corner(18)))
+                        .accessibilityAddTraits(.isModal)
+                        .accessibilityAction(.escape) { dismissMoreCardMenu() }
                     }
-                    .background(mobileTheme.panel, in: .rect(cornerRadius: mobileTheme.corner(18)))
-                    .accessibilityAddTraits(.isModal)
-                    .accessibilityAction(.escape) { dismissMoreCardMenu() }
+                    .transition(reduceMotion ? .identity : .opacity.combined(with: .scale(scale: 0.97, anchor: UnitPoint(
+                        x: card.midX / max(1, proxy.size.width), y: card.midY / max(1, proxy.size.height)
+                    ))))
                 }
-                .transition(reduceMotion ? .identity : .opacity.combined(with: .scale(scale: 0.97, anchor: UnitPoint(
-                    x: card.midX / max(1, proxy.size.width), y: card.midY / max(1, proxy.size.height)
-                ))))
             }
-        }
-        .allowsHitTesting(moreMenu?.page == page)
+            .allowsHitTesting(moreMenu?.page == page)
+        )
     }
 
     @ToolbarContentBuilder
@@ -1174,53 +1210,55 @@ struct AppRootView: View {
         .padding(.vertical, 6)
     }
 
-    private func moreDraggableCard(_ face: some View, title: LocalizedStringKey, entry: MoreEntry) -> some View {
+    private func moreDraggableCard(_ face: some View, title: LocalizedStringKey, entry: MoreEntry) -> AnyView {
         let dragging = moreDrag?.entry == entry
         let travel = dragging ? moreDrag?.translation ?? .zero : .zero
         let direction = (MoreEntry.allCases.firstIndex(of: entry) ?? 0).isMultiple(of: 2) ? 1.1 : -1.1
         let group = moreVisibleEntries(profile: entry.isProfile)
-        return Group {
-            if reduceMotion {
-                face
-            } else {
-                face.phaseAnimator([false, true]) { content, phase in
-                    content.rotationEffect(.degrees(dragging ? 0 : (phase ? direction : -direction)))
-                } animation: { _ in .easeInOut(duration: 0.205) }
-            }
-        }
-        .scaleEffect(dragging ? 1.035 : 1)
-        .offset(travel)
-        .onGeometryChange(for: CGRect.self) { proxy in
-            proxy.frame(in: .named(moreSortCoordinateSpace))
-        } action: { frame in
-            moreFrames[entry] = frame
-        }
-        .onDisappear { moreFrames.removeValue(forKey: entry) }
-        .highPriorityGesture(
-            DragGesture(minimumDistance: 4, coordinateSpace: .named(moreSortCoordinateSpace))
-                .onChanged { value in
-                    moreDrag = MoreDrag(entry: entry, translation: value.translation)
-                    moreDropTarget = moreTarget(at: value.location, source: entry)
+        return AnyView(
+            Group {
+                if reduceMotion {
+                    face
+                } else {
+                    face.phaseAnimator([false, true]) { content, phase in
+                        content.rotationEffect(.degrees(dragging ? 0 : (phase ? direction : -direction)))
+                    } animation: { _ in .easeInOut(duration: 0.205) }
                 }
-                .onEnded { value in
-                    if let target = moreTarget(at: value.location, source: entry) {
-                        moveMoreCard(entry, to: target)
+            }
+            .scaleEffect(dragging ? 1.035 : 1)
+            .offset(travel)
+            .onGeometryChange(for: CGRect.self) { proxy in
+                proxy.frame(in: .named(moreSortCoordinateSpace))
+            } action: { frame in
+                moreFrames[entry] = frame
+            }
+            .onDisappear { moreFrames.removeValue(forKey: entry) }
+            .highPriorityGesture(
+                DragGesture(minimumDistance: 4, coordinateSpace: .named(moreSortCoordinateSpace))
+                    .onChanged { value in
+                        moreDrag = MoreDrag(entry: entry, translation: value.translation)
+                        moreDropTarget = moreTarget(at: value.location, source: entry)
                     }
-                    clearMoreDrag()
-                }
-        )
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(title))
-        .accessibilityActions {
-            if let position = group.firstIndex(of: entry) {
-                if position > 0 {
-                    Button("向前移动") { moveMoreCard(entry, to: group[position - 1]) }
-                }
-                if position + 1 < group.count {
-                    Button("向后移动") { moveMoreCard(entry, to: group[position + 1]) }
+                    .onEnded { value in
+                        if let target = moreTarget(at: value.location, source: entry) {
+                            moveMoreCard(entry, to: target)
+                        }
+                        clearMoreDrag()
+                    }
+            )
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(title))
+            .accessibilityActions {
+                if let position = group.firstIndex(of: entry) {
+                    if position > 0 {
+                        Button("向前移动") { moveMoreCard(entry, to: group[position - 1]) }
+                    }
+                    if position + 1 < group.count {
+                        Button("向后移动") { moveMoreCard(entry, to: group[position + 1]) }
+                    }
                 }
             }
-        }
+        )
     }
 
     private func moreShortcutPresentation(_ tab: ReplaceableMobileTab) -> (LocalizedStringKey, String) {
@@ -1328,15 +1366,15 @@ struct AppRootView: View {
     }
 
     // swiftlint:disable:next cyclomatic_complexity function_body_length
-    @ViewBuilder private func destination(_ route: HomeDestination, in tab: MobileTab) -> some View {
+    private func destination(_ route: HomeDestination, in tab: MobileTab) -> AnyView {
         let configuration = appState.gatewayConfiguration
         switch route {
         case let .sessionChat(sessionRoute):
-            sessionChatScreen(route: sessionRoute, in: tab)
+            return sessionChatScreen(route: sessionRoute, in: tab)
         case .moreBrowse:
-            morePage(in: tab)
+            return morePage(in: tab)
         case .conversations, .conversationSearch:
-            ConversationsView(
+            return AnyView(ConversationsView(
                 configuration: configuration,
                 onSelect: { conversation in
                     appState.openFromSearch(ConversationSelection(summary: conversation))
@@ -1378,9 +1416,9 @@ struct AppRootView: View {
                     }
                 },
                 onDelete: handleConversationDeleted
-            )
+            ))
         case .progress:
-            WorkPagesView(
+            return AnyView(WorkPagesView(
                 configuration: configuration,
                 initialPage: .progress,
                 isTabActive: appState.selectedTab == tab && appState.path(for: tab).last == .progress,
@@ -1388,21 +1426,21 @@ struct AppRootView: View {
                 onOpenConversation: appState.openConversation
             ) {
                 appState.switchTab(.library)
-            }
+            })
         case .projects:
-            ProjectsView(
+            return AnyView(ProjectsView(
                 configuration: configuration,
                 onOpenConversation: appState.openConversation,
                 isActive: appState.selectedTab == tab && appState.path(for: tab).last == .projects,
                 onNavigate: { appState.push($0, in: tab) }
             )
-            .mobilePlainPageTitle(Text("projects_tab"))
+            .mobilePlainPageTitle(Text("projects_tab")))
         case .automations:
-            AutomationsView(configuration: configuration, onOpenConversation: appState.openConversation)
+            return AnyView(AutomationsView(configuration: configuration, onOpenConversation: appState.openConversation))
         case .notes:
-            NotesView(configuration: configuration, onOpenConversation: appState.openConversation)
+            return AnyView(NotesView(configuration: configuration, onOpenConversation: appState.openConversation))
         case .library:
-            SpaceLibraryView(configuration: configuration, onOpenSource: { source in
+            return AnyView(SpaceLibraryView(configuration: configuration, onOpenSource: { source in
                 if source.kind == "task", let taskID = source.taskId {
                     appState.openTaskChat(taskID: taskID, in: tab)
                 } else if source.kind == "automation", let runID = source.automationRunId {
@@ -1413,9 +1451,9 @@ struct AppRootView: View {
             }, onUseInChat: { attachment, origin in
                 try await appState.startLibraryConversation(configuration: configuration, agentID: defaultAgentID,
                                                             attachment: attachment, origin: origin)
-            })
+            }))
         case .spacesHub:
-            SpacesHubView(
+            return AnyView(SpacesHubView(
                 configuration: configuration,
                 spaces: appState.spaces,
                 layout: appState.spacesLayout,
@@ -1436,11 +1474,11 @@ struct AppRootView: View {
                 onOpenTabEditor: { request in
                     tabEditorRequest = request
                 }
-            )
+            ))
         case let .spaceDetail(extensionID):
             if let space = appState.space(forExtensionID: extensionID) {
                 let isPinned = appState.spacesLayout.mobilePins.contains { $0.extensionId == space.extensionId }
-                SpaceContainerView(
+                return AnyView(SpaceContainerView(
                     space: space,
                     configuration: configuration,
                     buildTracker: appState.spaceBuildTracker,
@@ -1459,132 +1497,135 @@ struct AppRootView: View {
                             initialSelectedTab: isPinned ? .pinnedSpace(space.extensionId) : nil
                         )
                     }
-                )
+                ))
             } else {
-                Text("未找到该空间")
-                    .foregroundStyle(mobileTheme.secondary)
+                return AnyView(Text("未找到该空间")
+                    .foregroundStyle(mobileTheme.secondary))
             }
         case let .taskDetail(taskID), let .notificationTask(taskID):
-            TaskConversationView(configuration: configuration, taskID: taskID, opensDetails: true) { nextTaskID in
+            return AnyView(TaskConversationView(configuration: configuration, taskID: taskID, opensDetails: true) { nextTaskID in
                 appState.openTaskChat(taskID: nextTaskID, in: tab)
-            }
+            })
         case let .taskChat(taskID), let .libraryTask(taskID):
-            TaskConversationView(configuration: configuration, taskID: taskID) { nextTaskID in
+            return AnyView(TaskConversationView(configuration: configuration, taskID: taskID) { nextTaskID in
                 appState.openTaskChat(taskID: nextTaskID, in: tab)
-            }
+            })
         case let .projectDetail(projectID):
-            ProjectDetailView(configuration: configuration, projectID: projectID, onOpenConversation: appState.openConversation)
+            return AnyView(ProjectDetailView(configuration: configuration, projectID: projectID, onOpenConversation: appState.openConversation))
         case let .automationDetail(automationID):
-            AutomationDetailView(configuration: configuration, automationID: automationID, onOpenConversation: appState.openConversation)
+            return AnyView(AutomationDetailView(configuration: configuration, automationID: automationID, onOpenConversation: appState.openConversation))
         case let .noteDetail(noteID):
-            NoteDetailView(configuration: configuration, noteID: noteID, onOpenConversation: appState.openConversation)
+            return AnyView(NoteDetailView(configuration: configuration, noteID: noteID, onOpenConversation: appState.openConversation))
         case .files:
-            FilesView(configuration: configuration)
+            return AnyView(FilesView(configuration: configuration))
         case let .libraryAutomationRun(runID):
-            AutomationRunDetailView(configuration: configuration, runID: runID,
-                                    initialRun: nil, onOpenConversation: appState.openConversation)
+            return AnyView(AutomationRunDetailView(configuration: configuration, runID: runID,
+                                                   initialRun: nil, onOpenConversation: appState.openConversation))
         case .aboutYou, .userGoals:
-            UserUnderstandingView(configuration: configuration)
+            return AnyView(UserUnderstandingView(configuration: configuration))
         case .shareCenter:
-            ShareCenterView(configuration: configuration)
+            return AnyView(ShareCenterView(configuration: configuration))
         case let .capabilities(initialCategory):
-            CapabilitiesView(configuration: configuration, assistant: assistantAgent.record(using: configuration),
-                             initialCategory: initialCategory,
-                             onOpenAgent: { id, isAssistant in
-                                 if isAssistant {
-                                     Task { await openAssistant(navigateToAda: true) }
-                                 } else {
-                                     startNew(explicitAgentID: id)
-                                 }
-                             },
-                             onSetupChat: { prompt, language in
-                                 appState.startCapabilityChat(agentId: defaultAgentID, prompt: prompt,
-                                                              agentSetupLanguage: language)
-                             },
-                             onAssistantChanged: { Task { await assistantAgent.refresh(using: configuration) } },
-                             onOpenDeviceChat: { id, agentID in
-                                 guard configuration == appState.gatewayConfiguration else { return }
-                                 appState.openConversation(id: id, title: "", agentId: agentID)
-                             },
-                             onShareDeviceFile: { attachment in
-                                 try await appState.startLibraryConversation(configuration: configuration, agentID: defaultAgentID,
-                                                                             attachment: attachment, origin: nil)
-                             },
-                             onPairDevice: { settingsPresented = true })
+            return AnyView(CapabilitiesView(configuration: configuration, assistant: assistantAgent.record(using: configuration),
+                                            initialCategory: initialCategory,
+                                            onOpenAgent: { id, isAssistant in
+                                                if isAssistant {
+                                                    Task { await openAssistant(navigateToAda: true) }
+                                                } else {
+                                                    startNew(explicitAgentID: id)
+                                                }
+                                            },
+                                            onSetupChat: { prompt, language in
+                                                appState.startCapabilityChat(agentId: defaultAgentID, prompt: prompt,
+                                                                             agentSetupLanguage: language)
+                                            },
+                                            onAssistantChanged: { Task { await assistantAgent.refresh(using: configuration) } },
+                                            onOpenDeviceChat: { id, agentID in
+                                                guard configuration == appState.gatewayConfiguration else { return }
+                                                appState.openConversation(id: id, title: "", agentId: agentID)
+                                            },
+                                            onShareDeviceFile: { attachment in
+                                                try await appState.startLibraryConversation(configuration: configuration, agentID: defaultAgentID,
+                                                                                            attachment: attachment, origin: nil)
+                                            },
+                                            onPairDevice: { settingsPresented = true }))
         case let .assistantOverview(allowsConversationSharing):
             if let agent = assistantAgent.record(using: configuration),
                let conversation = appState.assistantConversation, conversation.id == agent.conversationId
             {
-                AssistantOverview(configuration: configuration, agent: agent, conversation: conversation,
-                                  attention: pendingAttention,
-                                  allowsConversationSharing: allowsConversationSharing,
-                                  onEdit: { updated in
-                                      assistantAgent.applyProfile(updated, using: configuration)
-                                      appState.syncAssistant(updated)
-                                  },
-                                  onModelSaved: appState.updateAssistantConversation,
-                                  onOpenConversation: appState.openConversation,
-                                  onPrefillChat: appState.handoffAssistantDraft)
+                return AnyView(AssistantOverview(configuration: configuration, agent: agent, conversation: conversation,
+                                                 attention: pendingAttention,
+                                                 allowsConversationSharing: allowsConversationSharing,
+                                                 onEdit: { updated in
+                                                     assistantAgent.applyProfile(updated, using: configuration)
+                                                     appState.syncAssistant(updated)
+                                                 },
+                                                 onModelSaved: appState.updateAssistantConversation,
+                                                 onOpenConversation: appState.openConversation,
+                                                 onPrefillChat: appState.handoffAssistantDraft))
             }
+            return AnyView(EmptyView())
         case let .settingsSection(section):
-            SettingsSectionView(configuration: configuration, section: section, onCacheCleared: appState.notifyCacheCleared)
+            return AnyView(SettingsSectionView(configuration: configuration, section: section, onCacheCleared: appState.notifyCacheCleared))
         case .settings:
-            AppSettingsView(configuration: configuration,
-                            gatewayName: appState.gatewayProfiles.first { $0.id == appState.activeGatewayProfileID }?.name ?? "Gateway",
-                            onOpenGatewaySettings: { settingsPresented = true },
-                            assistant: assistantAgent.record(using: configuration),
-                            assistantBusy: assistantAgent.isLoading || assistantAgent.isOpening,
-                            assistantError: assistantAgent.errorMessage,
-                            onOpenAssistant: { Task { await openAssistant(navigateToAda: true) } },
-                            onAssistantSaved: { updated in
-                                assistantAgent.applyProfile(updated, using: configuration)
-                                appState.syncAssistant(updated)
-                            },
-                            onCacheCleared: appState.notifyCacheCleared)
+            return AnyView(AppSettingsView(configuration: configuration,
+                                           gatewayName: appState.gatewayProfiles.first { $0.id == appState.activeGatewayProfileID }?.name ?? "Gateway",
+                                           onOpenGatewaySettings: { settingsPresented = true },
+                                           assistant: assistantAgent.record(using: configuration),
+                                           assistantBusy: assistantAgent.isLoading || assistantAgent.isOpening,
+                                           assistantError: assistantAgent.errorMessage,
+                                           onOpenAssistant: { Task { await openAssistant(navigateToAda: true) } },
+                                           onAssistantSaved: { updated in
+                                               assistantAgent.applyProfile(updated, using: configuration)
+                                               appState.syncAssistant(updated)
+                                           },
+                                           onCacheCleared: appState.notifyCacheCleared))
         }
     }
 
-    private func sessionChatScreen(route: SessionChatRoute, in tab: MobileTab, root: Bool = false) -> some View {
+    private func sessionChatScreen(route: SessionChatRoute, in tab: MobileTab, root: Bool = false) -> AnyView {
         let configuration = appState.gatewayConfiguration
         let conversation = appState.sessionConversation(for: route)
         let path = appState.path(for: tab)
         let isTopOfActiveTab = appState.selectedTab == tab && (root ? path.isEmpty : path.last == .sessionChat(route))
-        return AssistantView(
-            configuration: configuration,
-            isActive: isTopOfActiveTab,
-            realtimeVoiceCall: realtimeVoiceCall,
-            conversation: conversation,
-            assistantRecord: nil,
-            onStartConversation: { startSessionChat(agentID: $0, projectID: nil, executionMode: nil, in: tab, root: root) },
-            onStartScopedConversation: { startScopedSessionChat(project: $0, mode: $1, agentID: $2, in: tab, root: root) },
-            onConversationUpdated: { updateSessionChat($0, sourceID: conversation?.id, route: route) },
-            onOpenConversation: { openSessionChat($0, in: tab, root: root); appState.sessionPromotionRevision += 1 },
-            onStartInheritedConversation: { startSessionChat(agentID: $0, projectID: $1, executionMode: $2, in: tab, root: root) },
-            onOpenSettings: { settingsPresented = true },
-            onInputFocusChanged: { focused in
-                updateChatComposerFocus(focused, root: root, active: isTopOfActiveTab)
-            },
-            rootChat: root,
-            bottomComposerSpacing: root ? rootComposerBottomSpacing : 4,
-            backAccessibilityID: "session-chat-back",
-            showsSessionConversationTitle: true,
-            onBack: root ? nil : { appState.pop(in: tab) },
-            onOpenSidebar: root && isTopOfActiveTab ? { setSidebar(true) } : nil,
-            onConversationUnavailable: { id in
-                markSessionChatUnavailable(id, configuration: configuration)
-            },
-            onSessionReadTargetChanged: { updateSessionChatReadTarget($0, conversationID: conversation?.id) },
-            sessionUnread: conversation.flatMap { unreadState.unreadSnapshot(for: $0.id, using: configuration) },
-            sidebarOpen: sidebarOpen,
-            onActionPanelVisibilityChanged: { shown in
-                updateChatActionPanel(shown, root: root, active: isTopOfActiveTab)
-            },
-            externalIntake: appState.externalIntake,
-            onExternalIntakeFinished: appState.externalIntakeFinished,
-            pendingDraftHandoff: appState.assistantDraftHandoff,
-            onConsumeDraftHandoff: appState.consumeAssistantDraftHandoff(id:)
-        ) { composer in composer }
-            .toolbar(.hidden, for: .navigationBar)
+        return AnyView(
+            AssistantView(
+                configuration: configuration,
+                isActive: isTopOfActiveTab,
+                realtimeVoiceCall: realtimeVoiceCall,
+                conversation: conversation,
+                assistantRecord: nil,
+                onStartConversation: { startSessionChat(agentID: $0, projectID: nil, executionMode: nil, in: tab, root: root) },
+                onStartScopedConversation: { startScopedSessionChat(project: $0, mode: $1, agentID: $2, in: tab, root: root) },
+                onConversationUpdated: { updateSessionChat($0, sourceID: conversation?.id, route: route) },
+                onOpenConversation: { openSessionChat($0, in: tab, root: root); appState.sessionPromotionRevision += 1 },
+                onStartInheritedConversation: { startSessionChat(agentID: $0, projectID: $1, executionMode: $2, in: tab, root: root) },
+                onOpenSettings: { settingsPresented = true },
+                onInputFocusChanged: { focused in
+                    updateChatComposerFocus(focused, root: root, active: isTopOfActiveTab)
+                },
+                rootChat: root,
+                bottomComposerSpacing: root ? rootComposerBottomSpacing : 4,
+                backAccessibilityID: "session-chat-back",
+                showsSessionConversationTitle: true,
+                onBack: root ? nil : { appState.pop(in: tab) },
+                onOpenSidebar: root && isTopOfActiveTab ? { setSidebar(true) } : nil,
+                onConversationUnavailable: { id in
+                    markSessionChatUnavailable(id, configuration: configuration)
+                },
+                onSessionReadTargetChanged: { updateSessionChatReadTarget($0, conversationID: conversation?.id) },
+                sessionUnread: conversation.flatMap { unreadState.unreadSnapshot(for: $0.id, using: configuration) },
+                sidebarOpen: sidebarOpen,
+                onActionPanelVisibilityChanged: { shown in
+                    updateChatActionPanel(shown, root: root, active: isTopOfActiveTab)
+                },
+                externalIntake: appState.externalIntake,
+                onExternalIntakeFinished: appState.externalIntakeFinished,
+                pendingDraftHandoff: appState.assistantDraftHandoff,
+                onConsumeDraftHandoff: appState.consumeAssistantDraftHandoff(id:)
+            ) { composer in composer }
+                .toolbar(.hidden, for: .navigationBar)
+        )
     }
 
     private func updateSessionChatReadTarget(_ target: AssistantReadTarget?, conversationID: String?) {
@@ -1635,123 +1676,127 @@ struct AppRootView: View {
         }
     }
 
-    private var sidebar: some View {
+    private var sidebar: AnyView {
         let configuration = appState.gatewayConfiguration
-        return ChatSidebarView(
-            store: sidebarStore,
-            menuConversationID: $sidebarMenuConversationID,
-            onClose: { setSidebar(false) },
-            onNavigate: { route in
-                leaveLinkedProject()
-                navigateFromSidebar(route)
-            },
-            onNew: {
-                leaveLinkedProject()
-                startNew()
-            },
-            onCreateProject: { sidebarCreateProjectOpen = true },
-            recentConversations: sidebarRecents.filter {
-                $0.id != appState.assistantConversation?.id && !sidebarHiddenConversationIDs.contains($0.id)
-            },
-            hiddenConversationIDs: sidebarHiddenConversationIDs,
-            unreadByConversation: unreadState.itemsByConversation(using: configuration),
-            hasUnreadSummary: unreadState.hasSummary(using: configuration),
-            selectedConversationID: appState.activeConversation?.id,
-            nextOffset: sidebarNextOffset,
-            isLoading: sidebarRequest != nil,
-            hasError: sidebarHistoryError,
-            onOpenRecent: { conversation in
-                leaveLinkedProject()
-                setSidebar(false)
-                appState.open(conversation)
-            },
-            onLoadMore: {
-                guard !sidebarHistoryError else { return }
-                Task { await loadSidebarHistory(refresh: false) }
-            },
-            onRetry: { Task { await loadSidebarHistory(refresh: sidebarNextOffset == nil) } },
-            onReloadProjects: {
-                Task { await refreshSidebarModeData(using: configuration) }
-            },
-            onToggleProjectExpanded: { projectID in
-                Task {
-                    await sidebarStore.toggleProjectExpanded(
-                        projectID, gateway: GatewayClient(configuration: configuration),
-                        assistantID: appState.assistantConversation?.id
-                    )
-                }
-            },
-            onLoadMoreArchived: {
-                Task {
-                    await sidebarStore.loadArchived(
-                        gateway: GatewayClient(configuration: configuration), refresh: false,
-                        assistantID: appState.assistantConversation?.id
-                    )
-                }
-            },
-            onRetryArchived: {
-                Task {
-                    await sidebarStore.loadArchived(
-                        gateway: GatewayClient(configuration: configuration), refresh: sidebarStore.archivedNextOffset == nil,
-                        assistantID: appState.assistantConversation?.id
-                    )
-                }
-            },
-            onDisplayOptionsChanged: {
-                Task { await refreshSidebarModeData(using: configuration) }
-            },
-            canDelete: canDeleteSidebarConversation,
-            onConversationAction: handleSidebarConversationAction
-        )
-        .background { sidebarConversationPrompts }
-        .sheet(item: $sidebarShareTarget) { conversation in
-            ConversationShareView(configuration: appState.gatewayConfiguration, conversationID: conversation.id)
-        }
-        .sheet(isPresented: $sidebarCreateProjectOpen) {
-            ProjectManageView(configuration: configuration) { _ in
-                Task { await refreshSidebarModeData(using: configuration) }
+        return AnyView(
+            ChatSidebarView(
+                store: sidebarStore,
+                menuConversationID: $sidebarMenuConversationID,
+                onClose: { setSidebar(false) },
+                onNavigate: { route in
+                    leaveLinkedProject()
+                    navigateFromSidebar(route)
+                },
+                onNew: {
+                    leaveLinkedProject()
+                    startNew()
+                },
+                onCreateProject: { sidebarCreateProjectOpen = true },
+                recentConversations: sidebarRecents.filter {
+                    $0.id != appState.assistantConversation?.id && !sidebarHiddenConversationIDs.contains($0.id)
+                },
+                hiddenConversationIDs: sidebarHiddenConversationIDs,
+                unreadByConversation: unreadState.itemsByConversation(using: configuration),
+                hasUnreadSummary: unreadState.hasSummary(using: configuration),
+                selectedConversationID: appState.activeConversation?.id,
+                nextOffset: sidebarNextOffset,
+                isLoading: sidebarRequest != nil,
+                hasError: sidebarHistoryError,
+                onOpenRecent: { conversation in
+                    leaveLinkedProject()
+                    setSidebar(false)
+                    appState.open(conversation)
+                },
+                onLoadMore: {
+                    guard !sidebarHistoryError else { return }
+                    Task { await loadSidebarHistory(refresh: false) }
+                },
+                onRetry: { Task { await loadSidebarHistory(refresh: sidebarNextOffset == nil) } },
+                onReloadProjects: {
+                    Task { await refreshSidebarModeData(using: configuration) }
+                },
+                onToggleProjectExpanded: { projectID in
+                    Task {
+                        await sidebarStore.toggleProjectExpanded(
+                            projectID, gateway: GatewayClient(configuration: configuration),
+                            assistantID: appState.assistantConversation?.id
+                        )
+                    }
+                },
+                onLoadMoreArchived: {
+                    Task {
+                        await sidebarStore.loadArchived(
+                            gateway: GatewayClient(configuration: configuration), refresh: false,
+                            assistantID: appState.assistantConversation?.id
+                        )
+                    }
+                },
+                onRetryArchived: {
+                    Task {
+                        await sidebarStore.loadArchived(
+                            gateway: GatewayClient(configuration: configuration), refresh: sidebarStore.archivedNextOffset == nil,
+                            assistantID: appState.assistantConversation?.id
+                        )
+                    }
+                },
+                onDisplayOptionsChanged: {
+                    Task { await refreshSidebarModeData(using: configuration) }
+                },
+                canDelete: canDeleteSidebarConversation,
+                onConversationAction: handleSidebarConversationAction
+            )
+            .background { sidebarConversationPrompts }
+            .sheet(item: $sidebarShareTarget) { conversation in
+                ConversationShareView(configuration: appState.gatewayConfiguration, conversationID: conversation.id)
             }
-        }
+            .sheet(isPresented: $sidebarCreateProjectOpen) {
+                ProjectManageView(configuration: configuration) { _ in
+                    Task { await refreshSidebarModeData(using: configuration) }
+                }
+            }
+        )
     }
 
-    private var sidebarConversationPrompts: some View {
-        Color.clear.allowsHitTesting(false)
-            .alert("重命名对话", isPresented: Binding(get: { sidebarRenameTarget != nil }, set: {
-                if !$0 {
-                    sidebarRenameTarget = nil
+    private var sidebarConversationPrompts: AnyView {
+        AnyView(
+            Color.clear.allowsHitTesting(false)
+                .alert("重命名对话", isPresented: Binding(get: { sidebarRenameTarget != nil }, set: {
+                    if !$0 {
+                        sidebarRenameTarget = nil
+                    }
+                }), presenting: sidebarRenameTarget) { conversation in
+                    TextField("对话名称", text: $sidebarRenameText)
+                    Button("取消", role: .cancel) {}
+                    Button("保存") {
+                        let title = sidebarRenameText.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !title.isEmpty else { return }
+                        Task { await mutateSidebarConversation(conversation, action: .rename, title: title) }
+                    }
+                    .disabled(sidebarRenameText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
-            }), presenting: sidebarRenameTarget) { conversation in
-                TextField("对话名称", text: $sidebarRenameText)
-                Button("取消", role: .cancel) {}
-                Button("保存") {
-                    let title = sidebarRenameText.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !title.isEmpty else { return }
-                    Task { await mutateSidebarConversation(conversation, action: .rename, title: title) }
+                .alert("删除对话？", isPresented: Binding(get: { sidebarDeleteTarget != nil }, set: {
+                    if !$0 {
+                        sidebarDeleteTarget = nil
+                    }
+                }), presenting: sidebarDeleteTarget) { conversation in
+                    Button("取消", role: .cancel) {}
+                    Button("删除", role: .destructive) {
+                        guard canDeleteSidebarConversation(conversation) else { return }
+                        Task { await mutateSidebarConversation(conversation, action: .delete) }
+                    }
+                } message: { conversation in
+                    Text("将永久删除「\(conversation.displayName)」及其历史记录。")
                 }
-                .disabled(sidebarRenameText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-            .alert("删除对话？", isPresented: Binding(get: { sidebarDeleteTarget != nil }, set: {
-                if !$0 {
-                    sidebarDeleteTarget = nil
+                .alert("无法更新对话", isPresented: Binding(get: { sidebarActionError != nil }, set: {
+                    if !$0 {
+                        sidebarActionError = nil
+                    }
+                })) {
+                    Button("好", role: .cancel) {}
+                } message: {
+                    Text(sidebarActionError ?? "")
                 }
-            }), presenting: sidebarDeleteTarget) { conversation in
-                Button("取消", role: .cancel) {}
-                Button("删除", role: .destructive) {
-                    guard canDeleteSidebarConversation(conversation) else { return }
-                    Task { await mutateSidebarConversation(conversation, action: .delete) }
-                }
-            } message: { conversation in
-                Text("将永久删除「\(conversation.displayName)」及其历史记录。")
-            }
-            .alert("无法更新对话", isPresented: Binding(get: { sidebarActionError != nil }, set: {
-                if !$0 {
-                    sidebarActionError = nil
-                }
-            })) {
-                Button("好", role: .cancel) {}
-            } message: {
-                Text(sidebarActionError ?? "")
-            }
+        )
     }
 
     private func canDeleteSidebarConversation(_ conversation: ConversationSummary) -> Bool {

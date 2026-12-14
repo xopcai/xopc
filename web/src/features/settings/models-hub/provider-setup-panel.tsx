@@ -28,9 +28,9 @@ const labels: Record<ModelSetupUse, [string, string]> = {
 };
 
 /** One connection/apply interaction for account providers, API keys and Token Plans. */
-export function ProviderSetupPanel({ providerId, row, modelIds, existingConnection = false, targetUse, connectOnly = false, language, alternatives = [], onChooseProvider, onBack, onDone, onApplied, inline = false, onPendingChange }: {
+export function ProviderSetupPanel({ providerId, row, modelIds, existingConnection = false, targetUse, connectOnly = false, language, alternatives = [], onChooseProvider, onBack, onDone, onApplied, inline = false, onPendingChange, onAuthorizingChange }: {
   providerId: string; row?: ProviderRowModel; modelIds?: string[]; existingConnection?: boolean;
-  targetUse?: ModelSetupUse; connectOnly?: boolean; inline?: boolean; onPendingChange?: (pending: boolean) => void;
+  targetUse?: ModelSetupUse; connectOnly?: boolean; inline?: boolean; onPendingChange?: (pending: boolean) => void; onAuthorizingChange?: (authorizing: boolean) => void;
   alternatives?: ProviderRowModel[]; onChooseProvider?: (id: string) => void;
   language: StoredLanguage; onBack?: () => void; onDone: () => void; onApplied?: () => void;
 }) {
@@ -63,7 +63,8 @@ export function ProviderSetupPanel({ providerId, row, modelIds, existingConnecti
     }).catch(cause => { if (active) setError(cause instanceof Error ? cause.message : String(cause)); });
     return () => { active = false; };
   }, [providerId, modelIds, targetUse, connectOnly, attempt]);
-  useEffect(() => { onPendingChange?.(busy || oauthPending); return () => onPendingChange?.(false); }, [busy, oauthPending, onPendingChange]);
+  useEffect(() => { onPendingChange?.(busy); return () => onPendingChange?.(false); }, [busy, onPendingChange]);
+  useEffect(() => { onAuthorizingChange?.(oauthPending); return () => onAuthorizingChange?.(false); }, [oauthPending, onAuthorizingChange]);
   const pairedAuth = onChooseProvider ? resolvePairedAuthProviders(row, alternatives) : undefined;
   const supportsOAuth = row?.supportsOAuth ?? preview?.profile.credential === 'oauth';
   const supportsApiKey = row?.supportsApiKey ?? preview?.profile.credential === 'api-key';
@@ -163,7 +164,7 @@ export function ProviderSetupPanel({ providerId, row, modelIds, existingConnecti
         <p className="text-sm leading-relaxed text-fg-muted">{zh ? '只更改当前能力使用的模型。' : 'Changes the model for this capability only.'}{preview.profile.interactiveOnly ? (zh ? ' 后台任务继续使用原服务。' : ' Background tasks keep their current service.') : ''}</p>
       </> : null}
       {error ? <div role="alert" className="space-y-2 rounded-xl border border-edge p-3"><p className="text-sm text-danger">{credentialSaved ? (zh ? '连接信息已保存，模型尚未切换。请重试。' : 'Connection saved. The model has not switched; please retry.') : (zh ? '未能应用配置，请重试。' : 'Could not apply settings. Please retry.')}</p><details className="text-xs text-fg-muted"><summary className="cursor-pointer">{zh ? '查看详情' : 'Show details'}</summary><p className="mt-2 break-words">{error}</p></details></div> : null}
-      <div className="flex items-center justify-end gap-3 border-t border-edge-subtle pt-4"><Button variant="primary" disabled={busy || (!preview && !error) || (Boolean(preview) && ((!connected && !apiKey.trim()) || !chosen || !use?.choices.some(model => model.id === chosen)))} onClick={() => { if (!preview) setAttempt(value => value + 1); else void save(); }}>{busy ? <Loader2 className="size-4 animate-spin" aria-hidden /> : null}{busy ? (zh ? '正在应用…' : 'Applying…') : !preview && error ? (zh ? '重新加载' : 'Reload') : error ? (zh ? '重试' : 'Retry') : connected && !apiKey.trim() ? (zh ? '使用此模型' : 'Use this model') : (zh ? '连接并使用' : 'Connect and use')}</Button></div>
+      <div className="flex items-center justify-end gap-3 border-t border-edge-subtle pt-4"><Button variant="primary" disabled={busy || oauthPending || (!preview && !error) || (Boolean(preview) && ((!connected && !apiKey.trim()) || !chosen || !use?.choices.some(model => model.id === chosen)))} onClick={() => { if (!preview) setAttempt(value => value + 1); else void save(); }}>{busy ? <Loader2 className="size-4 animate-spin" aria-hidden /> : null}{busy ? (zh ? '正在应用…' : 'Applying…') : !preview && error ? (zh ? '重新加载' : 'Reload') : error ? (zh ? '重试' : 'Retry') : connected && !apiKey.trim() ? (zh ? '使用此模型' : 'Use this model') : (zh ? '连接并使用' : 'Connect and use')}</Button></div>
     </div>;
   }
   const Title = inline ? 'h3' : Dialog.Title;

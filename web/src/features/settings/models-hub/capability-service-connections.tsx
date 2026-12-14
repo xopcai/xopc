@@ -21,14 +21,16 @@ export function eligibleCapabilityServices(previews: ModelSetupPreview[], use: M
     && preview.uses.some(entry => entry.id === use && entry.choices.length > 0));
 }
 
-export function CapabilityServiceConnections({ use, data, language, labels, onSaved, inline = false, onPendingChange, onEditingChange }: {
+export function CapabilityServiceConnections({ use, data, language, labels, onSaved, inline = false, onPendingChange, onAuthorizingChange, onEditingChange }: {
   use: ModelSetupUse; data: ConnectedProvidersData; language: StoredLanguage;
-  labels: AddProviderDialogMessages; onSaved: () => void; inline?: boolean; onPendingChange?: (pending: boolean) => void; onEditingChange?: (editing: boolean) => void;
+  labels: AddProviderDialogMessages; onSaved: () => void; inline?: boolean; onPendingChange?: (pending: boolean) => void; onAuthorizingChange?: (authorizing: boolean) => void; onEditingChange?: (editing: boolean) => void;
 }) {
   const zh = language === 'zh';
   const [provider, setProvider] = useState<string>();
   const [busy, setBusy] = useState(false);
+  const [authorizing, setAuthorizingState] = useState(false);
   const setPending = useCallback((pending: boolean) => { setBusy(pending); onPendingChange?.(pending); }, [onPendingChange]);
+  const setAuthorizing = useCallback((pending: boolean) => { setAuthorizingState(pending); onAuthorizingChange?.(pending); }, [onAuthorizingChange]);
   const voiceKind = use === 'transcription' ? 'stt' : use === 'speech' ? 'tts' : undefined;
   const configuredIds = new Set(data.cards.filter(card => card.modelCount > 0 || Boolean(data.customConfig?.providers?.[card.id])).map(card => card.id));
   const ids = [...new Set([...data.builtinRows.map(row => row.id), ...configuredIds])]
@@ -50,7 +52,7 @@ export function CapabilityServiceConnections({ use, data, language, labels, onSa
     const alternatives = brand
       ? data.builtinRows.filter(row => row.setupProfile?.brand === brand && eligibleIds.has(row.id))
       : [];
-    return <section className="overflow-hidden rounded-xl border border-edge"><ProviderSetupPanel key={provider} inline providerId={provider} row={currentRow} alternatives={alternatives} onChooseProvider={setProvider} targetUse={use} language={language} onPendingChange={setPending} onDone={() => setProvider(undefined)} onApplied={() => { void mutate(); setProvider(undefined); onSaved(); }} /></section>;
+    return <section className="overflow-hidden rounded-xl border border-edge"><ProviderSetupPanel key={provider} inline providerId={provider} row={currentRow} alternatives={alternatives} onChooseProvider={setProvider} targetUse={use} language={language} onPendingChange={setPending} onAuthorizingChange={setAuthorizing} onDone={() => setProvider(undefined)} onApplied={() => { void mutate(); setProvider(undefined); onSaved(); }} /></section>;
   }
   return <section className="space-y-3 rounded-xl border border-edge p-4">
     <h2 className="text-sm font-semibold text-fg">{zh ? '选择服务' : 'Choose a service'}</h2>
@@ -58,7 +60,7 @@ export function CapabilityServiceConnections({ use, data, language, labels, onSa
     {error || catalog?.failed ? <p role="alert" className="text-sm text-fg-muted">{zh ? '部分服务目录暂时不可用。' : 'Some service catalogs are unavailable.'}<Button variant="ghost" onClick={() => void mutate()}>{zh ? '重试' : 'Retry'}</Button></p> : null}
     {([true, false] as const).map(configured => {
       const services = catalog?.services.filter(service => service.configured === configured) ?? [];
-      return services.length ? <div key={String(configured)} className="space-y-2"><h3 className="text-xs font-medium text-fg-muted">{configured ? (zh ? '已连接' : 'Connected') : (zh ? '添加服务' : 'Add a service')}</h3>{services.map(service => <button key={service.providerId} type="button" disabled={busy} onClick={() => setProvider(service.providerId)} className="flex min-h-14 w-full items-center justify-between gap-3 rounded-lg px-3 py-3 text-left transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50">
+      return services.length ? <div key={String(configured)} className="space-y-2"><h3 className="text-xs font-medium text-fg-muted">{configured ? (zh ? '已连接' : 'Connected') : (zh ? '添加服务' : 'Add a service')}</h3>{services.map(service => <button key={service.providerId} type="button" disabled={busy || authorizing} onClick={() => setProvider(service.providerId)} className="flex min-h-14 w-full items-center justify-between gap-3 rounded-lg px-3 py-3 text-left transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50">
       <span className="min-w-0 text-sm font-medium text-fg">{serviceDisplayName(service.providerId, service.profile.name, zh)}</span>
       <span className="shrink-0 text-sm text-accent-fg">{configured ? (zh ? '选择' : 'Choose') : (zh ? '连接' : 'Connect')}</span>
     </button>)}</div> : null;
