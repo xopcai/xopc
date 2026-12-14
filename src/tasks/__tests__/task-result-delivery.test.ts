@@ -1121,6 +1121,11 @@ describe('background task result delivery', () => {
     db.prepare('UPDATE tasks SET body = ? WHERE task_id = ?').run('Original workspace brief.', taskId);
     // Reconstruct the v278 schema before copying the seeded task state.
     db.exec(`DROP INDEX idx_sessions_mobile_recent;
+      ALTER TABLE task_runs DROP COLUMN owner_boot_id;
+      ALTER TABLE session_input_runtime DROP COLUMN owner_boot_id;
+      DROP TABLE restart_sentinels;
+      DROP TABLE tool_execution_journal;
+      DROP TABLE run_stream_checkpoints;
       ALTER TABLE music_generation_jobs DROP COLUMN requested_duration_seconds;
       DROP INDEX idx_agents_store_package;
       ALTER TABLE agents DROP COLUMN customized;
