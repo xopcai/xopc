@@ -88,6 +88,10 @@ export const MessageBubble = memo(function MessageBubble({
   suppressAssistantActions = false,
   onEditUserMessage,
   userMessageCanEdit = true,
+  onForkEditUserMessage,
+  forkEditPreviousTurnId = null,
+  isEditing = false,
+  isStoppingForEdit = false,
   responseFeedbackEnabled = true,
   showAssistantWorkLog = true,
 }: {
@@ -129,6 +133,10 @@ export const MessageBubble = memo(function MessageBubble({
   suppressAssistantActions?: boolean;
   onEditUserMessage?: (message: Message, messageIndex: number) => void;
   userMessageCanEdit?: boolean;
+  onForkEditUserMessage?: (message: Message, previousTurnId: string | null) => Promise<void> | void;
+  forkEditPreviousTurnId?: string | null;
+  isEditing?: boolean;
+  isStoppingForEdit?: boolean;
   responseFeedbackEnabled?: boolean;
   showAssistantWorkLog?: boolean;
 }) {
@@ -490,6 +498,8 @@ export const MessageBubble = memo(function MessageBubble({
                   : 'text-base leading-[1.6875]',
               isUser
                 && 'w-fit max-w-full rounded-2xl bg-surface-hover/80 px-4 py-3 text-left dark:bg-surface-hover/50',
+              isUser && message.pendingSteer && 'border border-dashed border-accent/45 bg-accent-soft/25 dark:bg-accent-soft/20',
+              isUser && isEditing && 'ring-1.5 ring-accent/55 bg-accent-soft/30 dark:bg-accent-soft/25',
               isUser && personal && 'relative mt-2 pt-[18px]',
               showPersonalThinkingBubble && 'bg-transparent p-0',
             )}
@@ -736,6 +746,10 @@ export const MessageBubble = memo(function MessageBubble({
               deleteRoundDisabled={deleteRoundDisabled}
               onEditUserMessage={onEditUserMessage}
               userMessageCanEdit={userMessageCanEdit}
+              onForkEditUserMessage={onForkEditUserMessage}
+              forkEditPreviousTurnId={forkEditPreviousTurnId}
+              isEditing={isEditing}
+              isStoppingForEdit={isStoppingForEdit}
               chatLabels={m.chat}
               onOpenDeleteConfirm={openDeleteConfirm}
             />

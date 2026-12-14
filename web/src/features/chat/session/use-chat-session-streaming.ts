@@ -321,39 +321,6 @@ export function useChatSessionStreaming(deps: {
     ],
   );
 
-  const interruptAndSend = useCallback(
-    async (content: string, attachments?: WireAttachment[], _levelOverride?: string, contextRefs?: ComposerContextRef[]) => {
-      if (!content.trim() && !attachments?.length && !contextRefs?.length) return false;
-      const key = conversationIdRef.current;
-      if (!key) return false;
-      if (!sendingRef.current && !streamingRef.current && !chatRunManager.isStreamingFor(key)) return false;
-      const trimmed = content.trim();
-      if (taskId && isTaskDestructiveCommand(trimmed)) {
-        setShellError('A task has one continuous conversation.');
-        return false;
-      }
-      const leadingSlash = parseLeadingSlashCommand(trimmed);
-      const externalOwnsReset = Boolean(
-        externalAgentId && leadingSlash && hasCachedExternalRuntimeCommand(externalAgentId, leadingSlash.name),
-      );
-      if (isBareResetCommand(trimmed) && !attachments?.length && !externalOwnsReset) {
-        await resetCurrentSession();
-        return;
-      }
-      await fq.addPendingFollowUp(content, attachments, contextRefs, undefined, true);
-      return true;
-    },
-    [
-      sendingRef,
-      streamingRef,
-      conversationIdRef,
-      externalAgentId,
-      fq.addPendingFollowUp,
-      resetCurrentSession,
-      taskId,
-    ],
-  );
-
   const sendMessage = useCallback(
     async (
       content: string,
@@ -730,7 +697,6 @@ export function useChatSessionStreaming(deps: {
     tryResumeAgentRun,
     sendMessage,
     replaceLatestUserTurn,
-    interruptAndSend,
     abort,
     settleStoppedRun,
     deleteMessageRound,

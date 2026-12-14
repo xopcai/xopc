@@ -1,4 +1,4 @@
-import { AlertCircle, Check, Copy, Pencil, RefreshCw, Trash2 } from 'lucide-react';
+import { AlertCircle, Check, Copy, CornerDownRight, GitBranch, Loader2, Pencil, RefreshCw, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -32,6 +32,10 @@ export function UserMessageDeliveryAndActions({
   deleteRoundDisabled,
   onEditUserMessage,
   userMessageCanEdit,
+  onForkEditUserMessage,
+  forkEditPreviousTurnId = null,
+  isEditing = false,
+  isStoppingForEdit = false,
   chatLabels,
   onOpenDeleteConfirm,
 }: {
@@ -46,13 +50,19 @@ export function UserMessageDeliveryAndActions({
   deleteRoundDisabled: boolean;
   onEditUserMessage?: (message: Message, messageIndex: number) => void;
   userMessageCanEdit: boolean;
+  onForkEditUserMessage?: (message: Message, previousTurnId: string | null) => Promise<void> | void;
+  forkEditPreviousTurnId?: string | null;
+  isEditing?: boolean;
+  isStoppingForEdit?: boolean;
   chatLabels: ChatMessages;
   onOpenDeleteConfirm: () => void;
 }) {
   const isUserMessageSending = message.deliveryStatus === 'sending';
   const isUserMessageFailed = message.deliveryStatus === 'failed';
+  const isPendingSteer = Boolean(message.pendingSteer);
   const [sendingIndicatorVisible, setSendingIndicatorVisible] = useState(false);
   const [sendingIndicatorExiting, setSendingIndicatorExiting] = useState(false);
+  const [forkEditBusy, setForkEditBusy] = useState(false);
   const [networkOffline, setNetworkOffline] = useState(
     () => typeof navigator !== 'undefined' && navigator.onLine === false,
   );
@@ -103,12 +113,49 @@ export function UserMessageDeliveryAndActions({
     });
   }, [userCopyText]);
 
+  const handleForkEdit = useCallback(() => {
+    if (!onForkEditUserMessage || forkEditBusy) return;
+    setForkEditBusy(true);
+    void Promise.resolve(onForkEditUserMessage(message, forkEditPreviousTurnId))
+      .catch(() => {})
+      .finally(() => setForkEditBusy(false));
+  }, [forkEditBusy, forkEditPreviousTurnId, message, onForkEditUserMessage]);
+
   const showDeliveryStatus = isUserMessageFailed || sendingIndicatorVisible;
   const deliveryStatus = isUserMessageFailed ? 'failed' : 'sending';
   const retryDisabled = deleteRoundDisabled || !userMessageCanRetry;
+  const hasMessagePayload = Boolean(
+    userCopyText || message.attachments?.length || message.contextRefs?.length,
+  );
+  const canForkEdit = !userMessageCanEdit && Boolean(onForkEditUserMessage) && hasMessagePayload && !deleteRoundDisabled;
+  const keepActionsVisible = isEditing || isStoppingForEdit || forkEditBusy;
 
   return (
     <>
+      {isPendingSteer ? (
+        <div
+          data-delivery-status="steering"
+          role="status"
+          aria-live="polite"
+          className="mt-1 flex min-h-5 items-center justify-end gap-1 pe-1 text-xs text-accent-fg"
+        >
+          <CornerDownRight className="size-3 shrink-0" strokeWidth={1.75} aria-hidden />
+          <span>{chatLabels.userMessageSteeringStatus}</span>
+        </div>
+      ) : null}
+
+      {isEditing && !isPendingSteer ? (
+        <div
+          data-user-message-editing-badge
+          role="status"
+          aria-live="polite"
+          className="mt-1 flex min-h-5 items-center justify-end gap-1 pe-1 text-xs font-medium text-accent-fg"
+        >
+          <Pencil className="size-3 shrink-0" strokeWidth={1.75} aria-hidden />
+          <span>{chatLabels.userMessageEditingBadge}</span>
+        </div>
+      ) : null}
+
       {showDeliveryStatus ? (
         <div
           data-delivery-status={deliveryStatus}
@@ -148,10 +195,9 @@ export function UserMessageDeliveryAndActions({
           data-user-message-actions
           className={cn(
             'mt-1 flex h-8 w-full min-w-0 shrink-0 items-center justify-end gap-0.5 sm:gap-2',
-            'pointer-events-none opacity-0 transition-opacity duration-150 ease-out',
-            'group-hover/msg:pointer-events-auto group-hover/msg:opacity-100',
-            'group-focus-within/msg:pointer-events-auto group-focus-within/msg:opacity-100',
-            '[@media(hover:none)_and_(pointer:coarse)]:pointer-events-auto [@media(hover:none)_and_(pointer:coarse)]:opacity-100',
+            keepActionsVisible
+              ? 'pointer-events-auto opacity-100'
+              : 'pointer-events-none opacity-0 transition-opacity duration-150 ease-out group-hover/msg:pointer-events-auto group-hover/msg:opacity-100 group-focus-within/msg:pointer-events-auto group-focus-within/msg:opacity-100 [@media(hover:none)_and_(pointer:coarse)]:pointer-events-auto [@media(hover:none)_and_(pointer:coarse)]:opacity-100',
           )}
         >
           {onRetryUserMessageRound && messageIndex != null && message.deliveryStatus !== 'failed' ? (
@@ -173,30 +219,54 @@ export function UserMessageDeliveryAndActions({
               <span className="max-w-[4.5rem] truncate sm:max-w-none">{chatLabels.userMessageRetry}</span>
             </button>
           ) : null}
-          <button
-            type="button"
-            className={cn(userMessageFooterAction, 'size-8 px-0')}
-            onClick={() => {
-              if (onEditUserMessage && messageIndex != null) {
-                onEditUserMessage(message, messageIndex);
-                return;
+          {canForkEdit ? (
+            <button
+              type="button"
+              className={cn(userMessageFooterAction, 'size-8 px-0')}
+              onClick={handleForkEdit}
+              disabled={forkEditBusy}
+              aria-busy={forkEditBusy || undefined}
+              title={chatLabels.userMessageForkAndEdit}
+              aria-label={chatLabels.userMessageForkAndEdit}
+            >
+              {forkEditBusy ? (
+                <Loader2 className="size-3.5 animate-spin" strokeWidth={1.75} aria-hidden />
+              ) : (
+                <GitBranch className="size-3.5" strokeWidth={1.75} aria-hidden />
+              )}
+            </button>
+          ) : (
+            <button
+              type="button"
+              className={cn(userMessageFooterAction, 'size-8 px-0')}
+              onClick={() => {
+                if (isStoppingForEdit) return;
+                if (onEditUserMessage && messageIndex != null) {
+                  onEditUserMessage(message, messageIndex);
+                  return;
+                }
+                dispatchFillChatComposer(userCopyText, messageAttachmentsToWire(message.attachments));
+              }}
+              disabled={!hasMessagePayload || !userMessageCanEdit || isStoppingForEdit}
+              aria-busy={isStoppingForEdit || undefined}
+              title={
+                isStoppingForEdit
+                  ? chatLabels.inputStoppingForEdit
+                  : userMessageCanEdit
+                    ? deleteRoundDisabled
+                      ? chatLabels.userMessageStopAndEdit
+                      : chatLabels.userMessageEdit
+                    : chatLabels.userMessageEditDisabledHint
               }
-              dispatchFillChatComposer(userCopyText, messageAttachmentsToWire(message.attachments));
-            }}
-            disabled={(
-              !userCopyText && !message.attachments?.length && !message.contextRefs?.length
-            ) || !userMessageCanEdit}
-            title={
-              userMessageCanEdit
-                ? deleteRoundDisabled
-                  ? chatLabels.userMessageStopAndEdit
-                  : chatLabels.userMessageEdit
-                : chatLabels.userMessageEditDisabledHint
-            }
-            aria-label={chatLabels.userMessageEdit}
-          >
-            <Pencil className="size-3.5" strokeWidth={1.75} aria-hidden />
-          </button>
+              aria-label={isStoppingForEdit ? chatLabels.inputStoppingForEdit : chatLabels.userMessageEdit}
+            >
+              {isStoppingForEdit ? (
+                <Loader2 className="size-3.5 animate-spin" strokeWidth={1.75} aria-hidden />
+              ) : (
+                <Pencil className="size-3.5" strokeWidth={1.75} aria-hidden />
+              )}
+            </button>
+          )}
           <button
             type="button"
             className={cn(userMessageFooterAction, 'size-8 px-0')}

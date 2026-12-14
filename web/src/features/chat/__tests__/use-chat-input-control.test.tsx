@@ -318,4 +318,65 @@ describe('unified input editing', () => {
     expect(hook.stopping).toBe(false);
   });
 
+  it('auto-resumes the queue when exiting follow-up edit only if editing paused it', async () => {
+    // Queue starts unpaused -> beginEditFollowUp pauses it -> cancelEditFollowUp resumes it.
+    expect(hook.control.paused).toBe(false);
+    await act(async () => { expect(await hook.beginEditFollowUp('followup')).toBe(true); });
+    expect(hook.control.paused).toBe(true);
+    await act(async () => {
+      hook.cancelEditFollowUp();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(hook.control.paused).toBe(false);
+
+    // If user explicitly paused/stopped first, editing and canceling keeps it paused.
+    await act(async () => { await hook.stopSession(); });
+    expect(hook.control.paused).toBe(true);
+    await act(async () => { expect(await hook.beginEditFollowUp('followup')).toBe(true); });
+    await act(async () => {
+      hook.cancelEditFollowUp();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(hook.control.paused).toBe(true);
+
+    // If another device advances control.version while we edit (e.g. stops the run), exiting edit must not auto-resume.
+    await act(async () => { await hook.resumeQueue(); });
+    expect(hook.control.paused).toBe(false);
+    await act(async () => { expect(await hook.beginEditFollowUp('followup')).toBe(true); });
+    state = { ...state, revision: state.revision + 1, control: { ...state.control, paused: true, version: state.control.version + 1 } };
+    act(() => window.dispatchEvent(new CustomEvent('session-input-state', { detail: state })));
+    await act(async () => {
+      hook.cancelEditFollowUp();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(hook.control.paused).toBe(true);
+  });
+
+  it('tracks stoppingForEditTurnId while beginEditTurn awaits stop confirmation', async () => {
+    let resolveStop!: (res: Response) => void;
+    const original = vi.mocked(apiFetch).getMockImplementation()!;
+    vi.mocked(apiFetch).mockImplementation(async (url, init) => {
+      if (String(url).endsWith('/input-control')) {
+        return new Promise<Response>((resolve) => { resolveStop = resolve; });
+      }
+      return original(url, init);
+    });
+    let editing!: Promise<boolean>;
+    await act(async () => {
+      editing = hook.beginEditTurn('turn-42');
+      await Promise.resolve();
+    });
+    expect(hook.stoppingForEditTurnId).toBe('turn-42');
+    state = { ...state, revision: state.revision + 1, control: { ...state.control, paused: true, version: state.control.version + 1 } };
+    await act(async () => {
+      resolveStop(Response.json({ payload: state }));
+      expect(await editing).toBe(true);
+    });
+    expect(hook.stoppingForEditTurnId).toBeNull();
+    expect(hook.composerMode).toEqual({ kind: 'editTurn', turnId: 'turn-42', draft: undefined });
+  });
+
 });

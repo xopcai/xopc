@@ -2,6 +2,7 @@ import { useGatewayStore } from '@/stores/gateway-store';
 import type { ChatSchedule, SessionInputControlView } from '@xopcai/gateway-contract';
 import type { ComposerMode } from './composer.types';
 import { parseUserTurnDocument, userTurnDocumentRefIds } from '@xopcai/gateway-contract';
+import { Loader2 } from 'lucide-react';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction, type ReactNode } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 
@@ -137,7 +138,6 @@ export const ChatComposer = memo(function ChatComposer({
   onPersonalSendDispatched,
   onAbort,
   onAddPendingFollowUp,
-  onSteeringInterrupt,
   pendingFollowUps,
   editingFollowUpId,
   onBeginEditFollowUp,
@@ -173,7 +173,7 @@ export const ChatComposer = memo(function ChatComposer({
   attachmentHandoffReady,
   embeddedAttachmentHandoffId,
   editingUserTurnId,
-  composerMode, inputControl, stopping = false, onResumeQueue, onRestoreEditor, onReacquireEdit, onComposerHydrated,
+  composerMode, inputControl, stopping = false, stoppingForEdit = false, onResumeQueue, onRestoreEditor, onReacquireEdit, onComposerHydrated,
   onCancelUserMessageEdit,
   scheduleAvailable = false,
   schedule,
@@ -214,7 +214,6 @@ export const ChatComposer = memo(function ChatComposer({
   onPersonalSendDispatched?: (receipt: ComposerDispatchReceipt, source: DOMRect, draft: ComposerDraft) => void;
   onAbort: () => void;
   onAddPendingFollowUp?: (text: string, attachments?: WireAttachment[], contextRefs?: ComposerContextRef[], interrupt?: boolean, delivery?: 'next' | 'steer') => void | Promise<void>;
-  onSteeringInterrupt?: (text: string, attachments?: WireAttachment[], contextRefs?: ComposerContextRef[]) => void | boolean | Promise<void | boolean>;
   pendingFollowUps: PendingFollowUp[];
   editingFollowUpId: string | null;
   onBeginEditFollowUp: (id: string) => void;
@@ -251,6 +250,7 @@ export const ChatComposer = memo(function ChatComposer({
   onReacquireEdit?: (draft: ComposerDraft) => void;
   inputControl?: SessionInputControlView;
   stopping?: boolean;
+  stoppingForEdit?: boolean;
   onResumeQueue?: () => void;
   onCancelUserMessageEdit?: () => void;
   scheduleAvailable?: boolean;
@@ -449,7 +449,20 @@ export const ChatComposer = memo(function ChatComposer({
       resetEditor: editor.resetEditor,
       onWireInput: editor.onWireInput,
     });
+  const [escAbortArmed, setEscAbortArmed] = useState(false);
+  const escAbortArmedRef = useRef(false);
+  const escAbortTimerRef = useRef<number | null>(null);
+  const clearEscAbortArm = useCallback(() => {
+    if (escAbortTimerRef.current !== null) {
+      window.clearTimeout(escAbortTimerRef.current);
+      escAbortTimerRef.current = null;
+    }
+    escAbortArmedRef.current = false;
+    setEscAbortArmed(false);
+  }, []);
+
   const onComposerWireInput = useCallback((wire: string, caret: number) => {
+    clearEscAbortArm();
     onWireInputClearWalk(wire, caret);
     const document = parseUserTurnDocument(wire);
     const inlineIds = new Set(document ? userTurnDocumentRefIds(document) : []);
@@ -459,12 +472,31 @@ export const ChatComposer = memo(function ChatComposer({
       contextRefsRef.current = next;
       setContextRefs(next);
     }
-  }, [onWireInputClearWalk, setContextRefs]);
+  }, [clearEscAbortArm, onWireInputClearWalk, setContextRefs]);
 
   const agentRunActive = useSidebarSessionAgentRun(conversationId ?? '');
   const stoppingRun = stopping || inputControl?.phase === 'stopping';
   const runBusy = sending || streaming || agentRunActive || inputControl?.phase === 'running' || stoppingRun;
   busyRef.current = runBusy;
+
+  const armOrAbortOnEscape = useCallback(() => {
+    if (stoppingRun) return;
+    if (escAbortArmedRef.current) {
+      clearEscAbortArm();
+      onAbort();
+      return;
+    }
+    escAbortArmedRef.current = true;
+    setEscAbortArmed(true);
+    if (escAbortTimerRef.current !== null) window.clearTimeout(escAbortTimerRef.current);
+    escAbortTimerRef.current = window.setTimeout(() => {
+      escAbortTimerRef.current = null;
+      escAbortArmedRef.current = false;
+      setEscAbortArmed(false);
+    }, 1500);
+  }, [clearEscAbortArm, onAbort, stoppingRun]);
+
+  useEffect(() => () => clearEscAbortArm(), [clearEscAbortArm]);
 
   const openReviewLauncher = useCallback(() => {
     if (busyRef.current) return;
@@ -673,9 +705,7 @@ export const ChatComposer = memo(function ChatComposer({
         }
       : undefined,
     onAddPendingFollowUp,
-    onSteeringInterrupt,
     onCommitEditFollowUp,
-    onPendingFollowUpRemove,
     pendingFollowUpsCount: pendingFollowUps.length,
     resetEditor: () => {
       editor.resetEditor();
@@ -755,9 +785,8 @@ export const ChatComposer = memo(function ChatComposer({
     send: actions.send,
     runBusy,
     pendingFollowUpsCount: pendingFollowUps.length,
-    submitFollowUp: () => actions.flushSteeringDraft(false, 'next'),
-    steerDraft: () => actions.flushSteeringDraft(false, 'steer'),
-    interruptDraft: actions.interruptDraft,
+    submitFollowUp: actions.queueDraft,
+    onEscapeWhileRunning: !stoppingRun && !personal ? armOrAbortOnEscape : undefined,
     editingFollowUpId,
     editingUserTurnId, onCancelUserMessageEdit,
     onCancelEditFollowUp,
@@ -780,11 +809,34 @@ export const ChatComposer = memo(function ChatComposer({
   };
 
   const runBusyState = runBusy && !editingFollowUpId && !editingUserTurnId;
+  useEffect(() => {
+    if (!runBusyState || stoppingRun || voice.voiceActive) clearEscAbortArm();
+  }, [clearEscAbortArm, runBusyState, stoppingRun, voice.voiceActive]);
+  useEffect(() => {
+    if (personal || !runBusyState || stoppingRun || voice.voiceActive || pickers.palette.open || pickers.atPicker.open) return;
+    const onWindowKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.repeat) return;
+      const target = event.target as HTMLElement | null;
+      if (target && editor.editorRef.current?.contains(target)) return;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]')) return;
+      event.preventDefault();
+      armOrAbortOnEscape();
+    };
+    window.addEventListener('keydown', onWindowKeyDown);
+    return () => window.removeEventListener('keydown', onWindowKeyDown);
+  }, [armOrAbortOnEscape, editor.editorRef, personal, pickers.atPicker.open, pickers.palette.open, runBusyState, stoppingRun, voice.voiceActive]);
+
+  const editingMode: 'turn' | 'followUp' | null = editingFollowUpId ? 'followUp' : editingUserTurnId ? 'turn' : null;
+  const editingFollowUpIndex = editingFollowUpId
+    ? pendingFollowUps.findIndex((item) => item.id === editingFollowUpId)
+    : -1;
   const actionChat = { ...m.chat, sendMessage: editingFollowUpId ? m.chat.followUpSaveEdit
     : editingUserTurnId ? m.chat.userMessageReplaceSend : inputControl?.paused ? m.chat.sendThisMessage : m.chat.sendMessage };
   const hasDraft =
     Boolean(editor.value.trim()) || att.attachments.length > 0 || contextRefs.length > 0;
-  const showSteeringInterrupt = hasDraft && Boolean(onSteeringInterrupt);
+  const canSteer = hasDraft && Boolean(onAddPendingFollowUp);
+  const canQueueFollowUp = hasDraft && Boolean(onAddPendingFollowUp);
   const contextualPlaceholder =
     !runBusyState && !editingFollowUpId && welcomeSuggestion
       ? `${welcomeSuggestion.prompt}${hasFinePointer ? ` · ${m.chat.welcomeSpotlight.acceptSuggestionHint}` : ''}`
@@ -849,39 +901,61 @@ export const ChatComposer = memo(function ChatComposer({
         </div>
       ) : null}
 
-      {editingUserTurnId ? (
-        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-edge-subtle bg-accent-soft/40 px-4 py-2 text-xs text-fg-muted">
-          <span>{m.chat.userMessageEditing}</span>
+      {stoppingForEdit && !editingUserTurnId && !editingFollowUpId ? (
+        <div
+          role="status"
+          aria-live="polite"
+          data-stopping-for-edit
+          className="flex shrink-0 items-center gap-2 border-b border-edge-subtle bg-accent-soft/30 px-4 py-2 text-xs text-fg-muted"
+        >
+          <Loader2 className="size-3.5 shrink-0 animate-spin text-accent-fg" aria-hidden />
+          <span>{m.chat.inputStoppingForEdit}</span>
+        </div>
+      ) : null}
+
+      {editNeedsPause ? (
+        <div className="flex items-center justify-between gap-3 border-b border-edge-subtle px-4 py-2 text-xs text-fg-muted">
+          <span>{m.chat.editQueueResumed}</span>
           <button
             type="button"
-            className="font-medium text-accent-fg hover:underline"
-            onClick={onCancelUserMessageEdit}
+            disabled={disabled || sendDisabled}
+            className="shrink-0 font-medium text-accent-fg hover:underline disabled:opacity-40"
+            onClick={() => onReacquireEdit?.({ text: editor.valueRef.current, attachments: att.wireAttachmentsPayload(), contextRefs: contextRefsRef.current })}
           >
-            {m.chat.userMessageEditCancel}
+            {m.chat.editPauseAgain}
           </button>
         </div>
       ) : null}
 
-      {editNeedsPause && <div className="flex items-center justify-between gap-3 border-b border-edge-subtle px-4 py-2 text-xs text-fg-muted">
-        <span>{m.chat.editQueueResumed}</span>
-        <button type="button" disabled={disabled || sendDisabled} className="text-accent-fg disabled:opacity-40"
-          onClick={() => onReacquireEdit?.({ text: editor.valueRef.current, attachments: att.wireAttachmentsPayload(), contextRefs: contextRefsRef.current })}>{m.chat.editPauseAgain}</button>
-      </div>}
-      {inputControl?.paused && (pendingFollowUps.length > 0 || inputControl.phase === 'stopping' || currentMode.kind !== 'compose') && <div className="flex items-center justify-between gap-3 border-b border-edge-subtle px-4 py-2 text-xs text-fg-muted">
-        <span>{inputControl.phase === 'stopping' ? m.chat.inputStopping
-          : inputControl.reviewRequired ? m.chat.queueReviewRequired
-          : pendingFollowUps.length > 0 ? m.chat.queuePausedCount.replace('{count}', String(pendingFollowUps.length))
-          : m.chat.queuePaused}</span>
-        {(pendingFollowUps.length > 0 || inputControl.phase !== 'stopping') && (
-          <button type="button" disabled={disabled || sendDisabled || Boolean(editingFollowUpId || editingUserTurnId) || inputControl.phase !== 'idle'}
-            className="text-accent-fg disabled:opacity-40" onClick={onResumeQueue}>{m.chat.queueResume}</button>
-        )}
-      </div>}
+      {inputControl?.paused && !editingUserTurnId && !editingFollowUpId && !stoppingForEdit
+        && (pendingFollowUps.length > 0 || inputControl.reviewRequired) ? (
+        <div className="flex items-center justify-between gap-3 border-b border-edge-subtle px-4 py-2 text-xs text-fg-muted">
+          <span>
+            {inputControl.phase === 'stopping'
+              ? m.chat.inputStopping
+              : inputControl.reviewRequired
+                ? m.chat.queueReviewRequired
+                : pendingFollowUps.length > 0
+                  ? m.chat.queuePausedCount.replace('{count}', String(pendingFollowUps.length))
+                  : m.chat.queuePaused}
+          </span>
+          <button
+            type="button"
+            disabled={disabled || sendDisabled || inputControl.phase !== 'idle'}
+            className="shrink-0 font-medium text-accent-fg hover:underline disabled:opacity-40"
+            onClick={onResumeQueue}
+          >
+            {m.chat.queueResume}
+          </button>
+        </div>
+      ) : null}
+
       <SessionPreparationStatus conversationId={conversationId} />
       <SessionRecoveryBanner
         conversationId={conversationId}
         active={Boolean(inputControl?.reviewRequired || pendingFollowUps.some((item) => item.status === 'interrupted'))}
       />
+
       {pendingFollowUps.length > 0 ? (
         <div className="max-h-[min(30vh,11rem)] shrink-0 overflow-y-auto overflow-x-hidden border-b border-edge-subtle/80 [scrollbar-gutter:stable] dark:border-edge-subtle/70">
           <ChatPendingFollowUpStack
@@ -902,25 +976,52 @@ export const ChatComposer = memo(function ChatComposer({
         </div>
       ) : null}
 
-      {(editingFollowUpId || editingUserTurnId) && <div className="flex items-center justify-end px-4 py-1 text-xs">
-        <button type="button" disabled={sendDisabled} className="text-accent-fg disabled:opacity-40"
-          onClick={() => onRestoreEditor?.({ kind: 'compose', draft: { text: editor.valueRef.current,
-            attachments: att.wireAttachmentsPayload(), contextRefs: contextRefsRef.current } })}>{m.chat.editAsNewMessage}</button>
-      </div>}
-      {currentMode.kind === 'editFollowUp' && pendingFollowUps.some(row => row.id === currentMode.inputId && row.version !== currentMode.version) && (
+      {currentMode.kind === 'editFollowUp' && pendingFollowUps.some(row => row.id === currentMode.inputId && row.version !== currentMode.version) ? (
         <div className="border-b border-edge-subtle px-4 py-2 text-xs text-fg-muted">
           <p>{m.chat.followUpEditConflict}</p>
           <p className="my-1 max-h-20 overflow-auto whitespace-pre-wrap">{pendingFollowUps.find(row => row.id === currentMode.inputId)?.text}</p>
-          <button type="button" disabled={sendDisabled} className="text-accent-fg" onClick={() => onBeginEditFollowUp(currentMode.inputId)}>{m.chat.followUpKeepMyEdit}</button>
-        </div>
-      )}
-      {editingFollowUpId ? (
-        <div className="flex items-center justify-between gap-3 px-4 py-2 text-xs text-fg-muted">
-          <span>{m.chat.inputPlaceholderSteeringEdit}</span>
-          <button type="button" onClick={onCancelEditFollowUp}
-            className="shrink-0 rounded px-1 text-accent-fg hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent">
-            {m.chat.userMessageEditCancel}
+          <button type="button" disabled={sendDisabled} className="font-medium text-accent-fg hover:underline" onClick={() => onBeginEditFollowUp(currentMode.inputId)}>
+            {m.chat.followUpKeepMyEdit}
           </button>
+        </div>
+      ) : null}
+
+      {editingUserTurnId || editingFollowUpId ? (
+        <div
+          data-composer-edit-banner={editingFollowUpId ? 'followUp' : 'turn'}
+          className="flex shrink-0 items-center justify-between gap-3 border-b border-edge-subtle bg-accent-soft/40 px-4 py-2 text-xs text-fg-muted"
+        >
+          <span className="min-w-0 truncate">
+            {editingUserTurnId
+              ? m.chat.userMessageEditing
+              : editingFollowUpIndex >= 0
+                ? interpolate(m.chat.followUpEditingRow, { index: editingFollowUpIndex + 1 })
+                : m.chat.inputPlaceholderSteeringEdit}
+          </span>
+          <div className="flex shrink-0 items-center gap-3">
+            <button
+              type="button"
+              disabled={sendDisabled}
+              className="text-fg-muted hover:text-fg hover:underline disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              onClick={() => onRestoreEditor?.({
+                kind: 'compose',
+                draft: {
+                  text: editor.valueRef.current,
+                  attachments: att.wireAttachmentsPayload(),
+                  contextRefs: contextRefsRef.current,
+                },
+              })}
+            >
+              {m.chat.editAsNewMessage}
+            </button>
+            <button
+              type="button"
+              className="font-medium text-accent-fg hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              onClick={editingUserTurnId ? onCancelUserMessageEdit : onCancelEditFollowUp}
+            >
+              {m.chat.userMessageEditCancel}
+            </button>
+          </div>
         </div>
       ) : null}
 
@@ -1045,11 +1146,13 @@ export const ChatComposer = memo(function ChatComposer({
             placeholder={
               (inlineNextTurnSuggestion && suggestionEligible && nextTurn.suggestion
                 ? `${nextTurn.suggestion.prompt}${hasFinePointer ? ` · ${m.chat.welcomeSpotlight.acceptSuggestionHint}` : ''}` : null)
-              ?? placeholder ?? contextualPlaceholder ?? (runBusyState
-                ? editingFollowUpId
-                  ? m.chat.inputPlaceholderSteeringEdit
-                  : m.chat.inputPlaceholderSteering
-                : m.chat.inputPlaceholder)
+              ?? placeholder ?? contextualPlaceholder ?? (stoppingRun
+                ? (stoppingForEdit ? m.chat.inputStoppingForEdit : m.chat.inputStopping)
+                : runBusyState
+                  ? m.chat.inputPlaceholderSteering
+                  : editingFollowUpId
+                    ? m.chat.inputPlaceholderSteeringEdit
+                    : m.chat.inputPlaceholder)
             }
             onWireInput={onComposerWireInput}
             adjustHeight={editor.adjustHeight}
@@ -1077,7 +1180,10 @@ export const ChatComposer = memo(function ChatComposer({
           stopping={stoppingRun}
           chat={actionChat}
           hasDraft={hasDraft}
-          showSteeringInterrupt={showSteeringInterrupt}
+          canSteer={canSteer}
+          canQueueFollowUp={canQueueFollowUp}
+          editingMode={editingMode}
+          escAbortArmed={escAbortArmed}
           attachmentCount={att.attachments.length}
           maxAttachments={MAX_CHAT_ATTACHMENTS}
           onPickFiles={() => fileInputRef.current?.click()}
@@ -1100,7 +1206,8 @@ export const ChatComposer = memo(function ChatComposer({
           }}
           onSend={actions.send}
           onAbort={onAbort}
-          onInterrupt={actions.interruptDraft}
+          onSteer={actions.steerDraft}
+          onQueueFollowUp={actions.queueDraft}
           sessionModel={sessionModel}
           showModelSelector={showModelSelector}
           onModelChange={onModelChange}

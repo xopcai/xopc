@@ -1160,8 +1160,6 @@ export function SideChatConversation({
   kbdRef.current = {
     adapters: pickers.adapters,
     send: submitDraft,
-    steerDraft: submitDraft,
-    interruptDraft: submitDraft,
     runBusy: running,
     pendingFollowUpsCount: 0,
     editingFollowUpId: null,
@@ -1431,7 +1429,6 @@ export function SideChatConversation({
           <ComposerToolbarRow>
             <ComposerAttachButton
               disabled={connectionUnavailable || stopping}
-              runBusy={false}
               attachmentCount={attachments.attachments.length}
               maxAttachments={MAX_CHAT_ATTACHMENTS}
               chat={m.chat}
@@ -1485,11 +1482,11 @@ export function SideChatConversation({
               runBusy={running}
               stopping={stopping}
               hasDraft={hasDraft}
-              showSteeringInterrupt={hasDraft && !connectionUnavailable && !agentSwitching && !draftTooLong}
-              chat={{ ...m.chat, steeringInterruptSend: m.chat.steerCurrentReply }}
+              canSteer={hasDraft && !connectionUnavailable && !agentSwitching && !draftTooLong}
+              chat={m.chat}
               onSend={submitDraft}
               onAbort={() => void stopRun()}
-              onInterrupt={submitDraft}
+              onSteer={submitDraft}
             />
           </ComposerToolbarRow>
         </ComposerFrame>

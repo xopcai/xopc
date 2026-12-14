@@ -257,4 +257,85 @@ describe('MessageBubble user edit action', () => {
 
     expect(container.querySelector('article')?.classList.contains('xopc-chat-user-message-enter')).toBe(false);
   });
+
+  it('shows steering status for pendingSteer user messages', () => {
+    act(() => {
+      root.render(
+        <MemoryRouter>
+          <MessageBubble
+            message={{ ...message, pendingSteer: true }}
+            messageIndex={1}
+            isStreaming={false}
+            progress={null}
+          />
+        </MemoryRouter>,
+      );
+    });
+    expect(container.querySelector('[data-delivery-status="steering"]')?.textContent).toContain('Steering active reply');
+  });
+
+  it('highlights the user bubble while editing and shows a spinner while stopping to edit', () => {
+    const onEditUserMessage = vi.fn();
+    act(() => {
+      root.render(
+        <MemoryRouter>
+          <MessageBubble
+            message={message}
+            messageIndex={2}
+            isStreaming={false}
+            progress={null}
+            onEditUserMessage={onEditUserMessage}
+            isEditing
+          />
+        </MemoryRouter>,
+      );
+    });
+    expect(container.querySelector('[data-user-message-editing-badge]')?.textContent).toContain('Editing');
+
+    act(() => {
+      root.render(
+        <MemoryRouter>
+          <MessageBubble
+            message={message}
+            messageIndex={2}
+            isStreaming={false}
+            progress={null}
+            onEditUserMessage={onEditUserMessage}
+            isStoppingForEdit
+          />
+        </MemoryRouter>,
+      );
+    });
+    const stoppingBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Stopping current reply to edit…"]');
+    expect(stoppingBtn?.disabled).toBe(true);
+    expect(stoppingBtn?.getAttribute('aria-busy')).toBe('true');
+    act(() => stoppingBtn?.click());
+    expect(onEditUserMessage).not.toHaveBeenCalled();
+  });
+
+  it('offers branch & edit for earlier user messages when onForkEditUserMessage is provided', () => {
+    const onForkEditUserMessage = vi.fn();
+    act(() => {
+      root.render(
+        <MemoryRouter>
+          <MessageBubble
+            message={message}
+            messageIndex={0}
+            isStreaming={false}
+            progress={null}
+            userMessageCanEdit={false}
+            onForkEditUserMessage={onForkEditUserMessage}
+            forkEditPreviousTurnId="turn-0"
+          />
+        </MemoryRouter>,
+      );
+    });
+    const forkBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(
+      (button) => button.getAttribute('aria-label') === 'Branch & edit (keeps local files)',
+    ) ?? null;
+    expect(forkBtn).not.toBeNull();
+    expect(forkBtn?.disabled).toBe(false);
+    act(() => forkBtn?.click());
+    expect(onForkEditUserMessage).toHaveBeenCalledWith(message, 'turn-0');
+  });
 });

@@ -4,7 +4,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { ComposerRunControl } from '@/features/chat/composer/composer-toolbar';
+import { ComposerAttachButton, ComposerRunControl } from '@/features/chat/composer/composer-toolbar';
 import { AssistantComposerActions, AssistantComposerAttachButton } from '@/features/chat/composer/assistant-composer-controls';
 import { messages } from '@/i18n/messages';
 
@@ -26,11 +26,13 @@ describe('Personal composer controls', () => {
     container.remove();
   });
 
-  it.each(['standard', 'personal'])('keeps steer and queue buttons out of the %s toolbar', mode => {
+  it('keeps steer and queue buttons out of the personal toolbar and hidden when capabilities are off', () => {
     const props = { disabled: false, voiceActive: false, hasDraft: true, chat, onSend: vi.fn() };
-    act(() => root.render(mode === 'personal'
-      ? <AssistantComposerActions {...props} onStartVoiceInput={vi.fn()} />
-      : <ComposerRunControl {...props} runBusy onAbort={vi.fn()} showSteeringInterrupt={false} />));
+    act(() => root.render(<AssistantComposerActions {...props} onStartVoiceInput={vi.fn()} />));
+    expect(container.querySelector(`button[aria-label="${chat.steerCurrentReply}"]`)).toBeNull();
+    expect(container.querySelector(`button[aria-label="${chat.followUpQueueAdd}"]`)).toBeNull();
+
+    act(() => root.render(<ComposerRunControl {...props} runBusy onAbort={vi.fn()} />));
     expect(container.querySelector(`button[aria-label="${chat.steerCurrentReply}"]`)).toBeNull();
     expect(container.querySelector(`button[aria-label="${chat.followUpQueueAdd}"]`)).toBeNull();
   });
@@ -47,7 +49,7 @@ describe('Personal composer controls', () => {
     const props = { disabled: false, voiceActive: false, hasDraft: true, chat, onSend: vi.fn() };
     act(() => root.render(mode === 'personal'
       ? <AssistantComposerActions {...props} onStartVoiceInput={vi.fn()} />
-      : <ComposerRunControl {...props} runBusy={false} onAbort={vi.fn()} showSteeringInterrupt={false} />));
+      : <ComposerRunControl {...props} runBusy={false} onAbort={vi.fn()} />));
     expect(container.querySelector(`button[aria-label="${chat.steerCurrentReply}"]`)).toBeNull();
   });
 
@@ -65,30 +67,34 @@ describe('Personal composer controls', () => {
     expect(sendButton).not.toBeNull();
     expect(sendButton?.disabled).toBe(true);
     expect(container.querySelector(`button[aria-label="${chat.abort}"]`)).toBeNull();
-    expect(container.querySelector(`button[aria-label="${chat.followUpQueueTurnOff}"]`)).toBeNull();
-    expect(container.querySelector(`button[aria-label="${chat.followUpQueueTurnOn}"]`)).toBeNull();
   });
 
-  it('keeps immediate send and stop in the standard composer', () => {
-    const onQueue = vi.fn();
-    const onInterrupt = vi.fn();
+  it('exposes aligned steer, queue, and stop actions in the standard composer while busy', () => {
+    const onQueueFollowUp = vi.fn();
+    const onSteer = vi.fn();
     const onAbort = vi.fn();
     act(() => root.render(<ComposerRunControl disabled={false} voiceActive={false} runBusy hasDraft
-      showSteeringInterrupt chat={chat} onSend={vi.fn()} onInterrupt={onInterrupt} onAbort={onAbort} />));
-    for (const label of [chat.steeringInterruptSend, chat.abort]) {
+      canSteer canQueueFollowUp chat={chat} onSend={vi.fn()} onSteer={onSteer} onQueueFollowUp={onQueueFollowUp} onAbort={onAbort} />));
+    for (const label of [chat.followUpQueueAdd, chat.steerCurrentReply, chat.abort]) {
       act(() => container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!.click());
     }
-    expect(onQueue).not.toHaveBeenCalled();
-    expect(onInterrupt).toHaveBeenCalledOnce();
+    expect(onQueueFollowUp).toHaveBeenCalledOnce();
+    expect(onSteer).toHaveBeenCalledOnce();
     expect(onAbort).toHaveBeenCalledOnce();
     expect(container.querySelector('button[aria-pressed]')).toBeNull();
   });
 
-  it('disables stop and shows stopping feedback while an abort is in progress', () => {
+  it('shows double-Esc abort hint while armed and hides steer/queue while stopping', () => {
     const onAbort = vi.fn();
+    act(() => root.render(<ComposerRunControl disabled={false} voiceActive={false} runBusy hasDraft
+      canSteer canQueueFollowUp escAbortArmed chat={chat} onSend={vi.fn()} onSteer={vi.fn()} onQueueFollowUp={vi.fn()} onAbort={onAbort} />));
+    expect(container.querySelector('[data-esc-abort-hint]')?.textContent).toBe(chat.escAbortHint);
+
     act(() => root.render(<ComposerRunControl disabled={false} voiceActive={false} runBusy stopping hasDraft
-      showSteeringInterrupt chat={chat} onSend={vi.fn()} onInterrupt={vi.fn()} onAbort={onAbort} />));
-    expect(container.querySelector(`button[aria-label="${chat.steeringInterruptSend}"]`)).toBeNull();
+      canSteer canQueueFollowUp escAbortArmed chat={chat} onSend={vi.fn()} onSteer={vi.fn()} onQueueFollowUp={vi.fn()} onAbort={onAbort} />));
+    expect(container.querySelector(`button[aria-label="${chat.steerCurrentReply}"]`)).toBeNull();
+    expect(container.querySelector(`button[aria-label="${chat.followUpQueueAdd}"]`)).toBeNull();
+    expect(container.querySelector('[data-esc-abort-hint]')).toBeNull();
     const stopButton = container.querySelector<HTMLButtonElement>(`button[aria-label="${chat.inputStopping}"]`);
     expect(stopButton).not.toBeNull();
     expect(stopButton?.disabled).toBe(true);
@@ -97,11 +103,15 @@ describe('Personal composer controls', () => {
     expect(onAbort).not.toHaveBeenCalled();
   });
 
-  it('keeps attachment availability independent of an active run', () => {
+  it('keeps standard and personal attach buttons available independently of an active run', () => {
     const onPickFiles = vi.fn();
-    act(() => root.render(<AssistantComposerAttachButton disabled={false} attachmentCount={0} maxAttachments={5} chat={chat} onPickFiles={onPickFiles} />));
+    act(() => root.render(<ComposerAttachButton disabled={false} attachmentCount={0} maxAttachments={5} chat={chat} onPickFiles={onPickFiles} />));
     act(() => container.querySelector<HTMLButtonElement>('button')?.click());
     expect(onPickFiles).toHaveBeenCalledOnce();
+
+    act(() => root.render(<AssistantComposerAttachButton disabled={false} attachmentCount={0} maxAttachments={5} chat={chat} onPickFiles={onPickFiles} />));
+    act(() => container.querySelector<HTMLButtonElement>('button')?.click());
+    expect(onPickFiles).toHaveBeenCalledTimes(2);
 
     act(() => root.render(<AssistantComposerAttachButton disabled={false} attachmentCount={5} maxAttachments={5} chat={chat} onPickFiles={onPickFiles} />));
     expect(container.querySelector<HTMLButtonElement>('button')?.disabled).toBe(true);

@@ -1,8 +1,15 @@
+import { serializeUserTurnDocument } from '@xopcai/gateway-contract';
 import { useCallback, useEffect, useState } from 'react';
 import type { NavigateFunction } from 'react-router-dom';
 
 import { showComposerNotification } from '@/features/chat/composer/composer-notifications';
-import { transferComposerDraft } from '@/features/chat/composer/use-persisted-composer';
+import { wireFollowUpAttachmentsToComposer } from '@/features/chat/composer/follow-up-attachments-wire';
+import { seedComposerDraft, transferComposerDraft } from '@/features/chat/composer/use-persisted-composer';
+import type { Message } from '@/features/chat/messages/messages.types';
+import {
+  extractUserMessagePlainText,
+  messageAttachmentsToWire,
+} from '@/features/chat/messages/user-message-plain-text';
 import type { SessionManager } from '@/features/chat/session/session-manager';
 import type { useChatSession } from '@/features/chat/session/use-chat-session';
 import { agentListDisplayName } from '@/features/settings/agents/agent-display-names';
@@ -18,6 +25,10 @@ export function useChatAgentHandoff({
   isSessionTransitioning,
   messageCount,
   userContextMode,
+  projectId,
+  sessionModel,
+  thinkingLevel,
+  serviceTier,
   streaming,
   sending,
   navigate,
@@ -29,6 +40,10 @@ export function useChatAgentHandoff({
   isSessionTransitioning: boolean;
   messageCount: number;
   userContextMode: string;
+  projectId?: string | null;
+  sessionModel?: string;
+  thinkingLevel?: string;
+  serviceTier?: string;
   streaming: boolean;
   sending: boolean;
   navigate: NavigateFunction;
@@ -59,6 +74,70 @@ export function useChatAgentHandoff({
       throw err;
     }
   }, [chatConversationId, m.chat.messageForkCreated, m.chat.messageForkFailed, navigate, sessionManager]);
+
+  const handleForkEditUserMessage = useCallback(async (message: Message, previousTurnId: string | null) => {
+    if (!chatConversationId) return;
+    const text = message.userTurnDocument
+      ? serializeUserTurnDocument(message.userTurnDocument)
+      : extractUserMessagePlainText(message.content);
+    const attachments = wireFollowUpAttachmentsToComposer(messageAttachmentsToWire(message.attachments) ?? []);
+    const refs = message.contextRefs?.flatMap((ref) => (ref.kind === 'mcp_resource' ? [] : [{
+      refId: ref.refId,
+      kind: ref.kind,
+      sourceId: ref.sourceId,
+      expectedVersion: ref.version,
+      title: ref.title,
+      fileKind: ref.fileKind,
+    }])) ?? [];
+    try {
+      let targetConversationId: string;
+      if (previousTurnId) {
+        const fork = await sessionManager.forkSessionAtTurn(chatConversationId, previousTurnId);
+        targetConversationId = fork.conversationId;
+      } else {
+        const created = await sessionManager.createSession({
+          agentId: agents.displayAgentId,
+          projectId: projectId ?? null,
+          temporary: userContextMode === 'temporary',
+          ...(sessionModel
+            ? {
+                initialAgentConfig: {
+                  model: sessionModel,
+                  thinkingLevel: thinkingLevel ?? 'off',
+                  ...(serviceTier ? { serviceTier } : {}),
+                },
+              }
+            : {}),
+        });
+        targetConversationId = created.key;
+      }
+      await seedComposerDraft(targetConversationId, { text, attachments, refs });
+      dispatchAppEvent('session-created', {
+        key: targetConversationId,
+        conversationId: targetConversationId,
+      });
+      showComposerNotification('success', m.chat.userMessageForkEditCreated);
+      navigate(`/chat/${encodeURIComponent(targetConversationId)}`);
+    } catch (err) {
+      showComposerNotification(
+        'error',
+        err instanceof Error ? err.message : m.chat.messageForkFailed,
+      );
+      throw err;
+    }
+  }, [
+    agents.displayAgentId,
+    chatConversationId,
+    m.chat.messageForkFailed,
+    m.chat.userMessageForkEditCreated,
+    navigate,
+    projectId,
+    serviceTier,
+    sessionManager,
+    sessionModel,
+    thinkingLevel,
+    userContextMode,
+  ]);
 
   const executeAgentHandoff = useCallback(async (targetAgentId: string, options?: { fromDialog?: boolean }) => {
     if (!chatConversationId || !targetAgentId || handoffSubmitting) return;
@@ -155,6 +234,7 @@ export function useChatAgentHandoff({
     handoffError,
     setHandoffError,
     handleForkAssistantTurn,
+    handleForkEditUserMessage,
     handleConfirmAgentHandoff,
     handleChatAgentSelect,
   };

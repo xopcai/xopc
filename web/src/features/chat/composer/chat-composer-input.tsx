@@ -25,8 +25,7 @@ export interface ComposerKbdContext {
   /** Treat like runBusy for Enter: queue rows waiting to flush after the model went idle. */
   pendingFollowUpsCount: number;
   submitFollowUp?: () => void | Promise<void>;
-  interruptDraft?: () => void;
-  steerDraft?: () => void | Promise<void>;
+  onEscapeWhileRunning?: () => void;
   editingFollowUpId: string | null;
   editingUserTurnId?: string | null;
   onCancelUserMessageEdit?: () => void;
@@ -215,9 +214,16 @@ export const ChatComposerInput = memo(function ChatComposerInput({
           return;
         }
 
-        // 6. Newline.
-        if (e.key === 'Escape' && !k.isComposing && !isComposingRef.current && k.valueRef.current.length === 0) {
-          k.dismissEmptySuggestion?.();
+        // 6. Dismiss empty suggestion / arm double-Esc abort while running.
+        if (e.key === 'Escape' && !k.isComposing && !isComposingRef.current) {
+          if (k.valueRef.current.length === 0) {
+            k.dismissEmptySuggestion?.();
+          }
+          if (!e.repeat && k.runBusy && !k.editingUserTurnId && !k.editingFollowUpId && !disabled && !hidden && k.onEscapeWhileRunning) {
+            e.preventDefault();
+            k.onEscapeWhileRunning();
+            return;
+          }
         }
         if (e.key === 'Enter' && e.shiftKey && !k.isComposing) {
           e.preventDefault();
@@ -225,21 +231,17 @@ export const ChatComposerInput = memo(function ChatComposerInput({
           return;
         }
 
-        // 7. Send / steer / interrupt.
+        // 7. Send / steer (Enter sends when idle, steers when busy).
         const nativeComposing =
           typeof KeyboardEvent !== 'undefined' &&
           e.nativeEvent instanceof KeyboardEvent &&
           e.nativeEvent.isComposing;
         if (e.key === 'Enter' && !e.shiftKey && !k.isComposing && !isComposingRef.current && !nativeComposing && !disabled && !hidden) {
           e.preventDefault();
+          if (e.metaKey || e.ctrlKey || e.altKey) return;
           const hasDraft = Boolean(
             k.valueRef.current.trim() || k.attachmentsLen > 0 || k.contextRefsLen > 0,
           );
-          if (e.altKey && !e.metaKey && !e.ctrlKey && hasDraft && k.runBusy && !k.editingUserTurnId && !k.editingFollowUpId) {
-            void k.steerDraft?.();
-            return;
-          }
-          if (e.metaKey || e.ctrlKey || e.altKey) return;
           if (hasDraft) k.send();
         }
       }}

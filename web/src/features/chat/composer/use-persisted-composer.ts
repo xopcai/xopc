@@ -60,6 +60,24 @@ export async function transferComposerDraft(sourceId: string, targetId: string):
   return true;
 }
 
+/** Pre-populate a newly created or forked conversation's composer draft before navigation. */
+export async function seedComposerDraft(
+  targetId: string,
+  draft: { text: string; attachments?: Attachment[]; refs?: ComposerContextRef[] },
+): Promise<void> {
+  const to = targetId.trim();
+  if (!to) return;
+  const text = draft.text ?? '';
+  const attachments = draft.attachments ?? [];
+  const refs = draft.refs ?? [];
+  if (!text.trim() && attachments.length === 0 && refs.length === 0) return;
+  await composerDraftStorage<SavedComposer>(to).write({
+    text,
+    attachments,
+    refs,
+  });
+}
+
 export function usePersistedComposer(id: string | null | undefined, editor: UseComposerEditorReturn,
   attachments: UseComposerAttachmentsReturn, refs: ComposerContextRef[], setRefs: (refs: ComposerContextRef[]) => void,
   editSession?: { snapshot: () => SavedEditSession; restore: (saved: SavedEditSession) => void; ready?: () => void },
