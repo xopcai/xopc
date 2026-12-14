@@ -2,7 +2,7 @@ import { TENCENT_MPS_MUSIC_PROVIDER, type MusicModelSettings } from '@xopcai/gat
 
 import { CLOUD_MEDIA_PROVIDER, getCloudMediaDefault, getCloudMediaModels, resolveCloudMediaToken } from '../providers/xopc-cloud-media.js';
 import { murekaGlobalProvider, murekaProvider } from './mureka.js';
-import type { MusicProvider } from './provider.js';
+import { musicDurationSeconds, type MusicProvider } from './provider.js';
 import { getMusicDefaults, musicCredentials, storedMusicModel } from './settings.js';
 import { parseTencentMpsCredentials, tencentMpsProvider } from './tencent-mps.js';
 import { cloudMusicProvider } from './xopc-cloud.js';
@@ -45,9 +45,16 @@ async function readSavedMusicKey(providerId: string): Promise<string | null> {
 export async function configuredMusicModel() {
   const ref = selectedMusicModel();
   const route = resolveMusicModel(ref);
-  if (!route || (route.provider.id === CLOUD_MEDIA_PROVIDER && !getCloudMediaModels('music').some(model => model.id === route.model))
-    || !await resolveMusicKey(route.provider)) return undefined;
-  return { ...route, ref, defaults: getMusicDefaults(ref, route.capabilities.modes) };
+  if (!route) return undefined;
+  const cloudModel = route.provider.id === CLOUD_MEDIA_PROVIDER
+    ? getCloudMediaModels('music').find(model => model.id === route.model)
+    : undefined;
+  if ((route.provider.id === CLOUD_MEDIA_PROVIDER && !cloudModel) || !await resolveMusicKey(route.provider)) return undefined;
+  const durationSeconds = cloudModel?.sourceRef.startsWith('ace-music-flash/') ? musicDurationSeconds : undefined;
+  return {
+    ...route, ref, defaults: getMusicDefaults(ref, route.capabilities.modes),
+    capabilities: { ...route.capabilities, durationSeconds },
+  };
 }
 
 export async function readMusicModelSettings(): Promise<MusicModelSettings> {

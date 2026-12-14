@@ -3707,6 +3707,8 @@ CREATE TABLE music_generation_jobs (
   lease_until INTEGER,
   created_at INTEGER NOT NULL,
   error_code TEXT,
+  requested_duration_seconds INTEGER CHECK (requested_duration_seconds IS NULL OR
+    (typeof(requested_duration_seconds) = 'integer' AND requested_duration_seconds BETWEEN 10 AND 120)),
   UNIQUE (work_id, version_number)
 );
 CREATE INDEX music_generation_due ON music_generation_jobs(next_attempt_at)

@@ -1,9 +1,12 @@
 import type { MusicJobErrorCode, MusicMode } from '@xopcai/gateway-contract';
 
+export const musicDurationSeconds = { min: 10, max: 120, default: 30 } as const;
+
 export interface MusicInput {
   mode: MusicMode;
   prompt: string;
   lyrics: string | null;
+  duration?: number;
 }
 
 export type MusicProviderStatus =
