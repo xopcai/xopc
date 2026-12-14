@@ -30,6 +30,11 @@ FEEDBACK_INPUTS = 4
 CLIPBOARD_FEEDBACK_INPUTS = 10
 OBSERVATION_NOTES_PER_KIND = 3
 PRESENTATION_TEXT_REVIEW_LIMIT = 32
+SETTINGS_READBACK_REQUIRED = (
+    "Completion is pending a fresh readback. Open the application's persistent Preferences or Settings, "
+    "not a session-only menu toggle. Use the normal Save or Apply command for any correction. Reopen the "
+    "setting and read its value before finishing."
+)
 CLIPBOARD_CHORDS = {("ctrl", "c"), ("ctrl", "shift", "c"), ("ctrl", "x")}
 CLIPBOARD_PASTE = """\
 owner = None
@@ -1072,6 +1077,9 @@ class XopcAgent:
         self.requests_unknown = False
         self.validation_stage = None
         self.model_validation = None
+        self.settings_readback_requested = False
+        self.settings_readback_start = None
+        self.settings_readback_observed = False
         self.claimed_success = False
         self.takeover = False
 
@@ -1231,6 +1239,10 @@ class XopcAgent:
         click_evidence = None
         # Reaching predict with a new observation means the runner completed the preceding step.
         if self.pending is not None:
+            if (self.settings_readback_requested and self.pending["action"] != "wait"
+                    and stamp is not None and self.settings_readback_start is not None
+                    and not equivalent_view(stamp, self.settings_readback_start)):
+                self.settings_readback_observed = True
             if self.visual_feedback:
                 self.observe_feedback(image, stamp, width, height)
             if (self.click_transition_evidence and self.pending["action"] == "click"
@@ -1276,8 +1288,9 @@ class XopcAgent:
                    "completed before claiming success. Follow any format or saving instructions in the task. ")
                 + ("If you observed the requested value in a settings dialog, then pressed its Save or Apply button "
                    "and the next frame shows the dialog closed without an error or pending confirmation, carry that "
-                   "evidence forward. Reopen the settings when the save result is uncertain or the task requires "
-                   "an independent persistence check. " if self.save_receipt_guidance else "")
+                   "evidence forward. For persistent settings, verify the saved value in the application's actual "
+                   "Preferences or Settings. A menu shortcut may only change the current session. "
+                   if self.save_receipt_guidance else "")
                 + ("For document formatting, distinguish edits to all body paragraphs from edits to one section. "
                    "Use visible paragraph starts and the editor's Find All with regular expressions to select "
                    "nonadjacent paragraphs when available. Verify the selection before formatting. A selected "
@@ -1410,8 +1423,21 @@ class XopcAgent:
         elif cycle_input is not None:
             request["recovery"] = ("A sequence returned to this view twice. Choose a different next input from the one "
                                    "that would restart it: " + json.dumps(cycle_input) + ".")
+        if self.settings_readback_requested:
+            request["recovery"] = (SETTINGS_READBACK_REQUIRED if not self.settings_readback_observed else
+                                   "Use the current view of the persistent setting for the final readback. Finish "
+                                   "successfully only if the saved value matches the task. If the setting is not "
+                                   "visible or still incorrect, continue to inspect or correct it before finishing.")
         response = self._request(request)
         proposal = response["proposal"]
+        if (self.save_receipt_guidance and not self.settings_readback_requested
+                and proposal["kind"] == "finished" and proposal["claimedSuccess"]):
+            self.settings_readback_requested = True
+            self.settings_readback_start = stamp
+            request["recovery"] = SETTINGS_READBACK_REQUIRED
+            # The first claim authorizes no input. Replan on the same image to start a UI readback.
+            response = self._request(request)
+            proposal = response["proposal"]
         if cycle_input is not None and proposal["kind"] == "action" and same_navigation_input(proposal["action"], cycle_input):
             self.loop_replans += 1
             request["recovery"] = ("Your repeated input was withheld before dispatch. The screenshot is unchanged. "
@@ -1421,6 +1447,8 @@ class XopcAgent:
             if proposal["kind"] == "action" and same_navigation_input(proposal["action"], cycle_input):
                 return {"kind": "finished", "claimedSuccess": False}, ["FAIL"]
         if proposal["kind"] == "finished":
+            if self.settings_readback_requested and not self.settings_readback_observed and proposal["claimedSuccess"]:
+                return {"kind": "finished", "claimedSuccess": False}, ["FAIL"]
             self.claimed_success = proposal["claimedSuccess"]
             return proposal, ["DONE" if self.claimed_success else "FAIL"]
         if proposal["kind"] == "takeover":

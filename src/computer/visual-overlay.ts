@@ -1,6 +1,8 @@
 import sharp from 'sharp';
 import { COMPUTER_FRAME_MAX_PIXELS, type ComputerBounds } from '@xopcai/computer-control-contract';
 
+import { compressComputerFrameWithinBudget, type CompressedFrame } from './frame-compression.js';
+
 export interface VisualOverlayBox {
   id: number;
   bounds: ComputerBounds;
@@ -131,6 +133,24 @@ export async function renderVisualOverlay(
     return { bytes, mimeType: 'image/png', gridStep, boxCount };
   } finally {
     svgBuffer.fill(0);
+  }
+}
+
+export async function renderVisualOverlayWithinBudget(
+  image: Uint8Array,
+  width: number,
+  height: number,
+  options: VisualOverlayOptions,
+  maxBytes?: number,
+): Promise<(CompressedFrame & Pick<VisualOverlayResult, 'gridStep' | 'boxCount'>) | undefined> {
+  const overlay = await renderVisualOverlay(image, width, height, options);
+  let encoded: CompressedFrame | undefined;
+  try {
+    encoded = await compressComputerFrameWithinBudget(overlay.bytes, overlay.mimeType, maxBytes);
+    if (!encoded) return undefined;
+    return { ...encoded, gridStep: overlay.gridStep, boxCount: overlay.boxCount };
+  } finally {
+    if (encoded?.bytes !== overlay.bytes) overlay.bytes.fill(0);
   }
 }
 

@@ -185,6 +185,37 @@ it('limits worksheet batches to the currently observed address field and two per
   }
 });
 
+it.each([true, false])('bounds stale worksheet batch recovery (recovers on final attempt: %s)', async recover => {
+  const staleBatch = { kind: 'action', action: { kind: 'batch', actions: [
+    { kind: 'typeText', point: { x: 20, y: 50 }, text: 'B2:B30' }, { kind: 'pressKeys', keys: ['return'] },
+  ] } };
+  const click = { kind: 'action', action: { kind: 'click', point: { x: 20, y: 50 }, button: 'left', count: 1 } };
+  const reply = (proposal: unknown) => [{ name: 'computer_proposal', arguments: { proposal } }];
+  const complete = vi.fn<StructuredComputerCompletion>().mockResolvedValue(reply(staleBatch));
+  if (recover) complete.mockResolvedValueOnce(reply(staleBatch)).mockResolvedValueOnce(reply(staleBatch))
+    .mockResolvedValueOnce(reply(click));
+  const adapter = new ChatCompletionsComputerAdapter({ modelId: 'm', baseUrl: 'https://example.com/v1', apiKey: 'test',
+    profile: 'structured-tools-v1' }, vi.fn(), complete);
+  const onModelRequest = vi.fn();
+  const input = { goal: 'Edit the worksheet', image: new Uint8Array([1]), mimeType: 'image/png' as const,
+    width: 100, height: 100, interactionOnly: true, actionKinds: ['click', 'pressKeys', 'typeText'] as const,
+    summary: '{"platform":"linux","elements":[]}', onModelRequest, history: [{ action: 'batch' as const, goal: 'Edit the worksheet',
+      actionPreview: '{"kind":"batch"}', dispatch: 'completed' as const, outcome: 'unknown' as const, after: '', afterStateDigest: 'prior' }] };
+  const reserve = vi.fn();
+  const result = predictComputerStep(adapter, input, reserve);
+  if (recover) await expect(result).resolves.toEqual(click);
+  else await expect(result).rejects.toThrow('COMPUTER_INVALID_MODEL_OUTPUT');
+  expect(complete).toHaveBeenCalledTimes(3);
+  expect(reserve).toHaveBeenCalledTimes(3);
+  expect(onModelRequest).toHaveBeenCalledTimes(3);
+  expect(complete.mock.calls[0][0].systemPrompt).toContain('worksheet batch used earlier is unavailable');
+  for (const [correction] of complete.mock.calls.slice(1)) {
+    expect(correction.systemPrompt).toContain('No input from the preceding batch executed');
+    expect(JSON.stringify(correction.tool.parameters)).not.toContain('"const":"batch"');
+    expect(correction.context).not.toContain('B2:B30');
+  }
+});
+
 it.each(['apostrophe', 'f13'])('steers a rejected structured keyboard proposal %s to a visible control', async key => {
   const click = { kind: 'action', action: { kind: 'click', point: { x: 20, y: 50 }, button: 'left', count: 1 } };
   const complete = vi.fn<StructuredComputerCompletion>()

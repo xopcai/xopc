@@ -704,6 +704,9 @@ def main():
                         if args.observation_memory:
                             row["observationNotesCaptured"] = agent.observation_notes_captured
                             row["observationMemorySteps"] = agent.observation_memory_steps
+                        if args.save_receipt_guidance:
+                            row["settingsReadbackRequested"] = agent.settings_readback_requested
+                            row["settingsReadbackObservedTransition"] = agent.settings_readback_observed
                         if args.document_text:
                             row["documentObservationSteps"] = agent.document_observation_steps
                             row["documentRecallSteps"] = agent.document_recall_steps

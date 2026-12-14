@@ -766,7 +766,37 @@ class BridgeTest(unittest.TestCase):
                 goal = request.call_args.args[0]["goal"]
                 self.assertEqual("observed the requested value in a settings dialog" in goal, enabled)
                 self.assertEqual("without an error or pending confirmation" in goal, enabled)
-                self.assertEqual("when the save result is uncertain" in goal, enabled)
+                self.assertEqual("A menu shortcut may only change the current session" in goal, enabled)
+                self.assertEqual(request.call_count, 2 if enabled else 1)
+
+    def test_settings_completion_waits_for_input_with_a_fresh_visual_result(self):
+        try:
+            from PIL import Image, ImageDraw
+        except ImportError:
+            self.skipTest("Pillow is unavailable")
+
+        def frame(dialog):
+            screenshot = Image.new("RGB", (800, 600), "#111111")
+            if dialog:
+                ImageDraw.Draw(screenshot).rectangle((150, 150, 640, 500), fill="#eeeeee")
+            with io.BytesIO() as stream:
+                screenshot.save(stream, "PNG")
+                return {"screenshot": stream.getvalue()}
+
+        success = {"proposal": {"kind": "finished", "claimedSuccess": True}}
+        open_settings = {"proposal": {"kind": "action", "action": {"kind": "pressKeys", "keys": ["ctrl", "p"]}}}
+        for changed in (False, True):
+            with self.subTest(changed=changed):
+                agent = XopcAgent(save_receipt_guidance=True)
+                with patch.object(agent, "_request", side_effect=[success, open_settings, success]) as request:
+                    first, _ = agent.predict("Set a default folder", frame(False))
+                    final, commands = agent.predict("Set a default folder", frame(changed))
+                self.assertEqual(first, open_settings["proposal"])
+                self.assertIn("not a session-only menu toggle", request.call_args_list[1].args[0]["recovery"])
+                self.assertEqual(final, {"kind": "finished", "claimedSuccess": changed})
+                self.assertEqual(commands, ["DONE" if changed else "FAIL"])
+                self.assertEqual(agent.settings_readback_observed, changed)
+                self.assertEqual(agent.claimed_success, changed)
 
     def test_document_format_guidance_uses_observed_paragraphs_and_preserves_other_formatting(self):
         agent = XopcAgent(document_text=True, document_format_guidance=True)

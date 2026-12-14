@@ -1,5 +1,8 @@
 import { spawnSync } from 'node:child_process';
+import sharp from 'sharp';
 import { describe, expect, it } from 'vitest';
+
+import { prepareOsworldModelFrame } from '../osworld/model-frame.mjs';
 
 describe('OSWorld JSONL bridge offline boundary', () => {
   it('rejects malformed input before credential resolution without echoing input or a stack', () => {
@@ -12,4 +15,35 @@ describe('OSWorld JSONL bridge offline boundary', () => {
     expect(result.stdout + result.stderr).not.toContain('untrusted-private-input');
     expect(result.stderr).toBe('');
   }, 70_000);
+
+  it('bounds a detailed gridded frame and feedback together without changing pixel coordinates', async () => {
+    const width = 1920;
+    const height = 1080;
+    const channels = 3;
+    const source = Buffer.alloc(width * height * channels, 0xed);
+    let seed = 123456789;
+    // A large textured panel exercises the JPEG quality ladder with realistic screen dimensions.
+    for (let row = 80; row < 950; row++) {
+      const start = row * width * channels + 300;
+      for (let index = start; index < start + 1620 * channels; index++) {
+        seed ^= seed << 13;
+        seed ^= seed >>> 17;
+        seed ^= seed << 5;
+        source[index] = seed & 255;
+      }
+    }
+    const image = await sharp(source, { raw: { width, height, channels } }).png().toBuffer();
+    const feedbackBytes = 32 * 1024;
+    const uploadBudget = 512 * 1024;
+    const input = { image, mimeType: 'image/png' as const, gridMode: 'auto', requireBudget: true };
+
+    const frame = await prepareOsworldModelFrame(input);
+    expect(frame.bytes.byteLength).toBeLessThanOrEqual(uploadBudget);
+
+    const withFeedback = await prepareOsworldModelFrame({ ...input, feedbackBytes });
+    expect(withFeedback.bytes.byteLength).toBeLessThanOrEqual(frame.bytes.byteLength);
+    expect(withFeedback.bytes.byteLength + feedbackBytes).toBeLessThanOrEqual(uploadBudget);
+    expect(withFeedback).toMatchObject({ gridStep: 200, mimeType: 'image/jpeg' });
+    expect(await sharp(withFeedback.bytes).metadata()).toMatchObject({ width, height, format: 'jpeg' });
+  }, 20_000);
 });

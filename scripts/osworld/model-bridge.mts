@@ -15,12 +15,12 @@ import { computerDiagnostic } from '../../src/computer/errors.js';
 import { computerModelProfile } from '../../src/computer/model-policy.js';
 import { getApiKey, resolveModel } from '../../src/providers/index.js';
 import { completeWithResolvedCredentials } from '../../src/providers/model-call.js';
-import { formatVisualOverlayHint, renderVisualOverlay } from '../../src/computer/visual-overlay.js';
+import { formatVisualOverlayHint } from '../../src/computer/visual-overlay.js';
+import { prepareOsworldModelFrame } from './model-frame.mjs';
 import { cloudDecisionError, retryCloudDecision } from './model-request-retry.mjs';
 
 const CLOUD_MODEL_REF = 'xopc-cloud/openai-codex/gpt-6.1-sol';
 const [modelRef = CLOUD_MODEL_REF] = process.argv.slice(2);
-const CLOUD_FRAME_BYTES = 512 * 1024;
 const FEEDBACK_MAX_BYTES = 32 * 1024;
 const guestActions = ['click', 'drag', 'typeText', 'pressKeys', 'scroll', 'wait'] as const;
 const History = z.object({
@@ -78,22 +78,12 @@ async function connect() {
             ? (input.systemPrompt.includes('crop of a desktop screenshot') ? ('low' as const) : undefined)
             : ('low' as const)
       : undefined;
-    let overlaid: Awaited<ReturnType<typeof renderVisualOverlay>> | undefined;
-    let outboundBytes = input.image;
-    let outboundMime = input.mimeType;
-    let systemPrompt = input.systemPrompt;
+    const frame = await prepareOsworldModelFrame({ image: input.image, mimeType: input.mimeType,
+      gridMode: gridOverlayMode, requireBudget: benchmarkCloudRoute, feedbackBytes: input.visualFeedback?.image.byteLength });
     try {
-      if (gridOverlayMode === '1' || gridOverlayMode === 'auto') {
-        const meta = await sharp(input.image, { limitInputPixels: COMPUTER_FRAME_MAX_PIXELS }).metadata();
-        const w = meta.width ?? 0;
-        const h = meta.height ?? 0;
-        if (w > 0 && h > 0 && (gridOverlayMode === '1' || w > 1280 || h > 1280)) {
-          overlaid = await renderVisualOverlay(input.image, w, h, { grid: true });
-          outboundBytes = overlaid.bytes;
-          outboundMime = overlaid.mimeType;
-          systemPrompt = `${systemPrompt}\n${formatVisualOverlayHint({ gridStep: overlaid.gridStep })}`;
-        }
-      }
+      const systemPrompt = frame.gridStep
+        ? `${input.systemPrompt}\n${formatVisualOverlayHint({ gridStep: frame.gridStep })}`
+        : input.systemPrompt;
       const reply = await completeWithResolvedCredentials(model, {
       systemPrompt, tools: [input.tool], messages: [{ role: 'user', timestamp: Date.now(), content: [
         ...(input.visualFeedback ? [
@@ -101,7 +91,7 @@ async function connect() {
           { type: 'image' as const, data: Buffer.from(input.visualFeedback.image).toString('base64'), mimeType: 'image/jpeg' },
           { type: 'text' as const, text: 'Current full screenshot:' },
         ] : []),
-        { type: 'image', data: Buffer.from(outboundBytes).toString('base64'), mimeType: outboundMime },
+        { type: 'image', data: Buffer.from(frame.bytes).toString('base64'), mimeType: frame.mimeType },
         { type: 'text', text: input.context },
       ] }],
     }, { maxTokens: input.maxTokens, signal, toolChoice: 'auto', maxRetries: 0,
@@ -115,7 +105,7 @@ async function connect() {
     if (reply.stopReason === 'aborted' || reply.stopReason === 'length') throw new Error('OSWORLD_MODEL_INCOMPLETE_RESPONSE');
     return reply.content.filter(item => item.type === 'toolCall');
     } finally {
-      overlaid?.bytes.fill(0);
+      if (frame.bytes !== input.image) frame.bytes.fill(0);
     }
   };
   const useStructuredComplete = benchmarkCloudRoute || isDeepSeekFlash || process.env.XOPC_OSWORLD_ALLOW_ANY_MODEL === '1';
@@ -130,7 +120,6 @@ let connection: Awaited<ReturnType<typeof connect>> | undefined;
 const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
 for await (const line of lines) {
   let pixels: Buffer | undefined;
-  let encodedPixels: Buffer | undefined;
   let feedbackPixels: Buffer | undefined;
   let modelRequests = 0;
   let modelRetryReason: string | undefined;
@@ -156,27 +145,12 @@ for await (const line of lines) {
       const feedbackImage = await sharp(feedbackPixels, { limitInputPixels: 804 * 200 }).metadata();
       if (feedbackImage.format !== 'jpeg' || feedbackImage.width > 804 || feedbackImage.height > 200) throw new Error('OSWORLD_INVALID_IMAGE');
     }
-    const frameBudget = CLOUD_FRAME_BYTES - (feedbackPixels?.length ?? 0);
-    if (modelRef === CLOUD_MODEL_REF && pixels.length > frameBudget) {
-      // Keep the original pixel grid so click coordinates need no inverse transform.
-      const settings = [
-        [88, '4:4:4'], [76, '4:4:4'], [62, '4:4:4'],
-        [62, '4:2:0'], [48, '4:2:0'], [34, '4:2:0'], [28, '4:2:0'],
-      ] as const;
-      for (const [quality, chromaSubsampling] of settings) {
-        encodedPixels = await image.clone().jpeg({ quality, chromaSubsampling, mozjpeg: true }).toBuffer();
-        if (encodedPixels.length <= frameBudget) break;
-        encodedPixels.fill(0);
-        encodedPixels = undefined;
-      }
-      if (!encodedPixels) throw new Error('OSWORLD_CLOUD_FRAME_LIMIT');
-    }
     let observationNote: Parameters<NonNullable<ComputerPredictionInput['observationMemory']>['capture']>[0] | undefined;
     let interactionNormalized = false;
     const adapter = connection.adapter;
     const signal = AbortSignal.timeout(90_000);
     const predictionInput: ComputerPredictionInput = {
-      goal: request.goal, image: encodedPixels ?? pixels, mimeType: encodedPixels ? 'image/jpeg' : 'image/png',
+      goal: request.goal, image: pixels, mimeType: 'image/png',
       width: request.width, height: request.height,
       summary: request.summary, history: request.history, flowHint: request.recovery,
       maxPlanActions: request.worksheetAddressBatch ? 2 : 1, interactionOnly: true,
@@ -205,5 +179,5 @@ for await (const line of lines) {
       ...(diagnostic?.validation ? { validation: diagnostic.validation } : {}) }) + '\n');
     process.exitCode = 1;
     break;
-  } finally { feedbackPixels?.fill(0); encodedPixels?.fill(0); pixels?.fill(0); }
+  } finally { feedbackPixels?.fill(0); pixels?.fill(0); }
 }
