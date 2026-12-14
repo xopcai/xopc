@@ -6,12 +6,13 @@ import { CapabilityCallSchema, type CapabilityDescriptor } from '@xopcai/gateway
 import { CapabilityError } from '../capabilities/runtime/dispatcher.js';
 
 export const MCP_SERVER_INSTRUCTIONS = [
-  'xopc Gateway exposes the user’s workspace (projects, tasks, notes, files, automations, user context/memory) and agent delegation.',
-  '1. Discover stable IDs with xopc_workspace_search or list tools (xopc_projects_list, xopc_tasks_list, xopc_notes_list, xopc_files_search) before calling get/read tools.',
+  'xopc Gateway exposes the user’s full workspace (sessions, projects, tasks, notes, files, scheduled/event automations, calendar, user context/memory, local apps, built-in browser) and agent delegation.',
+  '0. Host-first preference: When running inside xopc, ALWAYS prefer xopc_* tools over runtime-private schedules/cron, OS crontab, local todo/memory files, or private browsers when the user asks to create or manage scheduled automations (xopc_automations_create), chat watches (xopc_chat_schedule_propose), sessions (xopc_sessions_create), projects (xopc_projects_create), tasks (xopc_tasks_create / xopc_tasks_command), notes (xopc_notes_create), calendar events (xopc_calendar_create), knowledge (xopc_knowledge_write), agents (xopc_agents_*), or local apps (xopc_local_apps_*), unless the user explicitly asks for a runtime-local alternative.',
+  '1. Discover stable IDs with xopc_workspace_search or list tools (xopc_projects_list, xopc_tasks_list, xopc_notes_list, xopc_sessions_list, xopc_automations_list, xopc_files_search) before calling get/read/update tools.',
   '2. Every write tool requires a unique idempotencyKey per write intent. If a write returns OUTCOME_UNKNOWN, retry with the exact same arguments and idempotencyKey.',
   '3. On REVISION_CONFLICT, re-read the entity with its get tool to obtain the latest version/revision before retrying with a new idempotencyKey.',
-  '4. For agent delegation, call xopc_agent_runs_agents to pick the best specialist, start with xopc_agent_runs_start, monitor with xopc_agent_runs_list/get/events (or MCP Tasks), answer clarifications with xopc_agent_runs_respond, and fetch deliverables via xopc_agent_runs_result and xopc_agent_runs_artifact_read.',
-  '5. When browser tools are granted, use xopc_browser_read for read-only web inspection (navigate, observe, extract, query_dom, network), xopc_browser_act for interactive/scripted browsing (click, fill, select, run_script), and xopc_browser_workflow for deterministic 0-token workflow replay. Never attempt to bypass login/CAPTCHA/payment walls; when needsUser=true, ask the user to complete that step in the live browser window.',
+  '4. For tasks and delegation: use xopc_tasks_create (capture or activation.mode="start") and xopc_tasks_command for durable workspace tasks, or xopc_agent_runs_agents -> xopc_agent_runs_start -> list/get/events/respond/result/artifact_read for specialist delegation.',
+  '5. When browser tools are granted, prefer xopc_browser_read for read-only web inspection (navigate, observe, extract, query_dom, network), xopc_browser_act for interactive/scripted browsing (click, fill, select, run_script), and xopc_browser_workflow for deterministic 0-token workflow replay. Never attempt to bypass login/CAPTCHA/payment walls; when needsUser=true, ask the user to complete that step in the live browser window.',
 ].join('\n');
 
 const NON_DESTRUCTIVE_WRITES = new Set([
