@@ -190,17 +190,19 @@ Skills are shared. Your setup is yours.
 
 import { Command } from 'commander';
 import { register, formatExamples, type CLIContext } from '../registry.js';
+import { FIRST_RUN_COMMAND } from '../setup-guidance.js';
 
 function createInitCommand(_ctx: CLIContext): Command {
   return new Command('init')
-    .description('Initialize xopc state directories, config, and agent workspace')
+    .description('Advanced / scripting: initialize state directories, config, and agent workspace')
     .addHelpText(
       'after',
       formatExamples([
-        'xopc init                       # Initialize default agent (main)',
-        'xopc init --agent-id coder      # Initialize another agent id',
-        'xopc init --force               # Re-run initialization steps',
-        'xopc setup                      # Lighter config + workspace only',
+        `${FIRST_RUN_COMMAND}            # Main first-run path`,
+        'xopc init                       # Advanced: default agent (main)',
+        'xopc init --agent-id coder      # Advanced: another agent id',
+        'xopc init --force               # Advanced: re-run initialization steps',
+        'xopc setup                      # Advanced: config + workspace only',
       ]),
     )
     .option('--force', 'Re-initialize even if directories already exist')
@@ -219,10 +221,10 @@ function createInitCommand(_ctx: CLIContext): Command {
 register({
   id: 'init',
   name: 'init',
-  description: 'Initialize xopc state directories, config, and agent workspace',
+  description: 'Advanced / scripting: initialize state directories, config, and agent workspace',
   factory: createInitCommand,
   metadata: {
     category: 'setup',
-    examples: ['xopc init', 'xopc init --agent-id main'],
+    examples: ['xopc onboard --quick', 'xopc init', 'xopc init --agent-id main'],
   },
 });

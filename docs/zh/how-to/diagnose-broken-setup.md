@@ -8,7 +8,7 @@
 xopc doctor
 ```
 
-只有怀疑 Session 或数据库状态时才使用 `xopc doctor --deep`。排查远程访问或暴露配置时使用 `xopc doctor --security`。
+只有怀疑 Session 或数据库状态时才使用 `xopc doctor --deep`。排查远程访问或暴露配置时使用 `xopc doctor --security`。配置文件或状态目录缺失时，运行 `xopc doctor --fix` 修复。
 
 ## 模型没有回复
 

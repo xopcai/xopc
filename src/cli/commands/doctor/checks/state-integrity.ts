@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, chmodSync, accessSync, constants, statSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { REPAIR_HINT } from '../../../setup-guidance.js';
 import type { CheckResult, DoctorContext } from '../types.js';
 
 function isWritable(dir: string): boolean {
@@ -47,7 +48,7 @@ export async function checkStateIntegrity(ctx: DoctorContext): Promise<CheckResu
       label: 'State directory',
       status: 'fail',
       message: 'State directory does not exist.',
-      hints: [`Expected: ${root}`, 'Run: xopc init (or xopc setup)', 'Or: xopc doctor --fix'],
+      hints: [`Expected: ${root}`, REPAIR_HINT],
     };
   }
 

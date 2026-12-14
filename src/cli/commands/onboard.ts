@@ -13,6 +13,7 @@ import { initWorkspace } from '../utils/init-workspace.js';
 import { ConfigSchema } from '../../config/schema.js';
 import { resolveStateDir } from '../../config/paths-state.js';
 import { provisionEagerRuntimes } from '../../runtime-tools/bootstrap.js';
+import { REPAIR_COMMAND } from '../setup-guidance.js';
 
 function isInteractive(): boolean {
   return process.stdin.isTTY && process.stdout.isTTY;
@@ -33,7 +34,7 @@ async function setupNonInteractive(_configPath: string, existingConfig: Config):
 
 function createOnboardCommand(ctx: CLIContext): Command {
   const cmd = new Command('onboard')
-    .description('Interactive setup wizard for xopc (gateway uses schema defaults)')
+    .description('Main first-run wizard. Use --quick to configure a model and launch locally')
     .addHelpText(
       'after',
       formatExamples([
@@ -187,7 +188,7 @@ async function runOnboard(
   console.log('  xopc models list         # List models');
   console.log('  xopc config validate     # Validate xopc.json');
   console.log('  xopc auth list           # View authentication');
-  console.log('  xopc init                # Full state dirs (if upgrading or missing data)');
+  console.log(`  ${REPAIR_COMMAND}        # Repair a missing config file or state directory`);
 
   console.log('\n📁 Files:');
   console.log('  Config:', configPath);
@@ -291,10 +292,10 @@ async function setupGateway(config: Config): Promise<Config> {
 register({
   id: 'onboard',
   name: 'onboard',
-  description: 'Interactive setup wizard',
+  description: 'Main first-run wizard. Use --quick to configure a model and launch locally',
   factory: createOnboardCommand,
   metadata: {
     category: 'setup',
-    examples: ['xopc onboard', 'xopc onboard --model', 'xopc onboard --channels'],
+    examples: ['xopc onboard --quick', 'xopc onboard', 'xopc onboard --model', 'xopc onboard --channels'],
   },
 });

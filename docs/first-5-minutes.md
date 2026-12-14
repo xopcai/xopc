@@ -73,6 +73,7 @@ xopc logs tail
 ```
 
 - If no provider is configured, follow [Configure a model](./how-to/configure-first-model.md).
+- If the config file or state directory is missing, run `xopc doctor --fix`.
 - If the command is not found, open a new terminal and verify that the installer added xopc to `PATH`.
 - If the model rejects the request, verify the key, model name, account balance, and network access.
 

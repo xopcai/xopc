@@ -2,6 +2,7 @@ import { dirname, join } from 'node:path';
 import { config as loadDotenv } from 'dotenv';
 
 import { installProcessDiagnostics } from '../../../infra/process-diagnostics.js';
+import { FIRST_RUN_COMMAND } from '../../setup-guidance.js';
 
 import type { CLIContext } from '../../registry.js';
 import type { Config } from '../../../config/schema.js';
@@ -39,7 +40,7 @@ async function ensureGatewayReady(
     console.log(`   Workspace: ${workspacePath}`);
     console.log(`   Token:     ${result.token.slice(0, 8)}...${result.token.slice(-8)}`);
     console.log('');
-    console.log('💡 Tip: run `xopc onboard` anytime to configure models, channels, and more.');
+    console.log(`💡 Tip: run \`${FIRST_RUN_COMMAND}\` to configure a model and start locally.`);
     console.log('');
   }
   return result.config;
