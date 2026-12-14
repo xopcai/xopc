@@ -1134,4 +1134,18 @@ describe('SideChatConversation composer', () => {
     expect(input?.textContent).toBe('sent once');
   });
 
+  it('centers messages and composer within the shared chat max-width frame for wide/fullscreen panes', async () => {
+    await renderConversation();
+
+    const viewport = container.querySelector('[data-side-chat-scroll-viewport]');
+    const messageFrame = container.querySelector('[data-side-chat-message-frame]');
+    const composerFrame = container.querySelector('[data-side-chat-composer-frame]');
+
+    expect(viewport?.classList.contains('chat-messages--wide-viewport')).toBe(true);
+    expect(messageFrame?.className).toContain('mx-auto');
+    expect(messageFrame?.className).toContain('max-w-[var(--max-width-chat-frame)]');
+    expect(composerFrame?.className).toContain('mx-auto');
+    expect(composerFrame?.className).toContain('max-w-[calc(var(--max-width-chat-frame)+14px)]');
+  });
+
 });

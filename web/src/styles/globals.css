@@ -1179,8 +1179,8 @@ html[data-nav-more-open="true"] iframe {
   padding-inline-end: 0.5rem;
 }
 
-/* Main chat owns the full workspace width, so its scrollbar no longer overlaps
- * the centered reading column. Side chat keeps the compact end inset above. */
+/* Main chat and side chat own their full pane width with centered reading columns,
+ * so the viewport clears the compact end inset above and lets inner padding keep content clear symmetrically. */
 .chat-messages--wide-viewport {
   padding-inline-end: 0;
 }
