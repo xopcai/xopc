@@ -296,4 +296,45 @@ describe('a2ui-projection', () => {
     expect(A2uiV1ServerMessageSchema.safeParse(backToV1[0]).success).toBe(true);
     expect(backToV1[0]).not.toBe(patchesV1[0]);
   });
+
+  it('projects static XopcKeyValue and XopcStepList components into readable v0.9 columns', () => {
+    const v1: A2uiV1ServerMessage[] = [
+      {
+        version: A2UI_PROTOCOL_V1,
+        createSurface: {
+          surfaceId: 'kv_steps_v09',
+          catalogId: A2UI_XOPC_CATALOG_ID,
+          components: [
+            { id: 'root', component: 'Column', children: ['specs', 'steps'] },
+            {
+              id: 'specs',
+              component: 'XopcKeyValue',
+              items: [
+                { label: 'Monthly cost', value: '$45 / mo' },
+                { label: 'Compute', value: 'Dedicated' },
+              ],
+            },
+            {
+              id: 'steps',
+              component: 'XopcStepList',
+              steps: [
+                { label: 'Backup DB', status: 'done' },
+                { label: 'Run migration', status: 'running' },
+              ],
+            },
+          ],
+        },
+      },
+    ];
+
+    const v09 = projectA2uiV1MessagesToV09(v1);
+    expect(v09.every((msg) => A2uiV09ServerMessageSchema.safeParse(msg).success)).toBe(true);
+    const update = v09[1];
+    if (!update || !('updateComponents' in update)) throw new Error('Expected updateComponents');
+    const byId = new Map(update.updateComponents.components.map((c) => [c.id, c]));
+    expect(byId.get('specs')).toMatchObject({ component: 'Column', children: ['specs:kv-0', 'specs:kv-1'] });
+    expect(byId.get('specs:kv-0')).toMatchObject({ component: 'Text', text: 'Monthly cost: $45 / mo' });
+    expect(byId.get('steps')).toMatchObject({ component: 'Column', children: ['steps:step-0', 'steps:step-1'] });
+    expect(byId.get('steps:step-1')).toMatchObject({ component: 'Text', text: '2. Run migration — running' });
+  });
 });

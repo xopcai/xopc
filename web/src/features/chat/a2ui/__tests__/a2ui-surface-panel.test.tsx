@@ -1078,4 +1078,172 @@ describe('A2uiSurfacePanel', () => {
     const inspectBtn = container.querySelector('button[data-a2ui-action="inspectProject"]') as HTMLButtonElement;
     expect(inspectBtn.disabled).toBe(true);
   });
+
+  it('renders single-select ChoicePicker with <=4 options as radio option cards and equal-width comparison Card grids', async () => {
+    const surfaceId = 'surf_choice_cards_grid';
+    const presentation: A2uiSurfacePresentation = {
+      kind: 'a2ui_surface',
+      surfaceId,
+      protocolVersion: A2UI_PROTOCOL_V1,
+      catalogId: A2UI_XOPC_CATALOG_ID,
+      title: 'Account & Plan',
+      preferredDisplayMode: 'inline',
+      status: 'active',
+      messagesV1: [
+        {
+          version: A2UI_PROTOCOL_V1,
+          createSurface: {
+            surfaceId,
+            catalogId: A2UI_XOPC_CATALOG_ID,
+            components: [
+              { id: 'root', component: 'Column', children: ['account_picker', 'plans_row', 'submit_btn'] },
+              {
+                id: 'account_picker',
+                component: 'ChoicePicker',
+                label: 'Account',
+                variant: 'mutuallyExclusive',
+                value: { '@path': '/account' },
+                options: [
+                  { value: 'personal', label: 'Personal Gmail', description: 'Primary inbox' },
+                  { value: 'work', label: 'Work Mail' },
+                  { value: 'both', label: 'Both Accounts' },
+                ],
+              },
+              { id: 'plans_row', component: 'Row', children: ['card_a', 'card_b'] },
+              { id: 'card_a', component: 'Card', title: 'Standard', highlighted: true, children: ['card_a_text'] },
+              { id: 'card_a_text', component: 'Text', text: 'Fast setup' },
+              { id: 'card_b', component: 'Card', title: 'Pro', children: ['card_b_text'] },
+              { id: 'card_b_text', component: 'Text', text: 'Team controls' },
+              {
+                id: 'submit_btn',
+                component: 'Button',
+                variant: 'primary',
+                label: 'Continue',
+                action: { event: { name: 'confirmAccount', context: { account: { '@path': '/account' } } } },
+              },
+            ],
+            dataModel: { account: ['personal'] },
+          },
+        },
+      ],
+      fallbackMarkdown: 'Account & Plan',
+    };
+
+    mock.apiFetch.mockResolvedValueOnce(
+      makeJsonResponse({ ok: true, surfaceId, status: 'submitted', revision: 2, messages: [], effects: [] }),
+    );
+
+    await act(async () =>
+      root.render(
+        <A2uiSurfacePanel
+          presentation={presentation}
+          conversationId="conv-cards"
+          language="en"
+          mode="inline"
+        />,
+      ),
+    );
+
+    const radios = [...container.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
+    expect(radios).toHaveLength(3);
+    expect(radios[0]?.getAttribute('aria-checked')).toBe('true');
+    expect(container.textContent).toContain('Primary inbox');
+
+    // Select second option card
+    await act(async () => {
+      radios[1]?.click();
+    });
+    expect(radios[1]?.getAttribute('aria-checked')).toBe('true');
+
+    // Comparison Row of 2 Cards renders a responsive 2-column grid
+    const plansRow = container.querySelector('[data-a2ui-component="Row"]');
+    expect(plansRow?.className).toContain('sm:grid-cols-2');
+
+    // Submit preserves the updated array-bound choice value
+    const submitBtn = container.querySelector('button[data-a2ui-action="confirmAccount"]') as HTMLButtonElement;
+    await act(async () => {
+      submitBtn.click();
+    });
+    const body = JSON.parse((mock.apiFetch.mock.calls[0]?.[1] as RequestInit).body as string) as {
+      action: { context: { account: string[] } };
+    };
+    expect(body.action.context.account).toEqual(['work']);
+  });
+
+  it('renders XopcKeyValue, XopcStepList (including reactive patches), and Card header badge', async () => {
+    const surfaceId = 'surf_kv_steps';
+    const presentation: A2uiSurfacePresentation = {
+      kind: 'a2ui_surface',
+      surfaceId,
+      protocolVersion: A2UI_PROTOCOL_V1,
+      catalogId: A2UI_XOPC_CATALOG_ID,
+      title: 'Deployment Summary',
+      preferredDisplayMode: 'inline',
+      status: 'active',
+      messagesV1: [
+        {
+          version: A2UI_PROTOCOL_V1,
+          createSurface: {
+            surfaceId,
+            catalogId: A2UI_XOPC_CATALOG_ID,
+            components: [
+              { id: 'root', component: 'Column', children: ['summary_card', 'step_list'] },
+              {
+                id: 'summary_card',
+                component: 'Card',
+                title: 'Managed Postgres',
+                badge: { label: 'Recommended', tone: 'accent' },
+                highlighted: true,
+                children: ['specs_kv'],
+              },
+              {
+                id: 'specs_kv',
+                component: 'XopcKeyValue',
+                variant: 'plain',
+                items: [
+                  { label: 'Monthly cost', value: '$45 / mo', tone: 'accent' },
+                  { label: 'Region', value: 'us-east-1', mono: true },
+                ],
+              },
+              {
+                id: 'step_list',
+                component: 'XopcStepList',
+                steps: { '@path': '/steps' },
+              },
+            ],
+            dataModel: {
+              steps: [
+                { label: 'Snapshot DB', detail: 'Backup verified', status: 'done' },
+                { label: 'Run migrations', status: 'running' },
+                { label: 'Health check', status: 'pending' },
+              ],
+            },
+          },
+        },
+      ],
+      fallbackMarkdown: 'Deployment Summary',
+    };
+
+    await act(async () =>
+      root.render(
+        <A2uiSurfacePanel
+          presentation={presentation}
+          conversationId="conv-kv"
+          language="en"
+          mode="inline"
+        />,
+      ),
+    );
+
+    expect(container.querySelector('[data-a2ui-component="Card"]')?.getAttribute('data-a2ui-highlighted')).toBe('true');
+    expect(container.textContent).toContain('Recommended');
+    expect(container.querySelector('[data-a2ui-component="XopcKeyValue"]')?.textContent).toContain('Monthly cost');
+    expect(container.querySelector('[data-a2ui-component="XopcKeyValue"]')?.textContent).toContain('$45 / mo');
+    expect(container.querySelector('[data-a2ui-component="XopcKeyValue"]')?.textContent).toContain('us-east-1');
+
+    const stepItems = [...container.querySelectorAll('[data-a2ui-component="XopcStepList"] li')];
+    expect(stepItems).toHaveLength(3);
+    expect(stepItems.map((el) => el.getAttribute('data-a2ui-step-status'))).toEqual(['done', 'running', 'pending']);
+    expect(container.textContent).toContain('Backup verified');
+  });
 });

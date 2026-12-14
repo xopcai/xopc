@@ -32,6 +32,11 @@ import {
   dispatchHostEffects,
 } from '@/features/chat/ui-surface/host-effects';
 import {
+  inlineSurfaceHeaderClassName,
+  inlineSurfacePlaceholderClassName,
+  inlineSurfaceShellClassName,
+} from '@/features/chat/ui-surface/inline-surface-shell';
+import {
   registerUiSurfaceSidepaneRenderer,
   useUiSurfaceStore,
 } from '@/features/chat/ui-surface/ui-surface-store';
@@ -196,12 +201,19 @@ function StatusBadge({
       data-a2ui-status={status}
       data-a2ui-close-reason={closeReason ?? undefined}
       className={cn(
-        'inline-flex shrink-0 items-center rounded-full border px-2 py-0.5 text-[11px] font-medium',
+        'inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium',
         status === 'submitted'
-          ? 'border-success/25 bg-success-soft text-success-fg'
-          : 'border-edge bg-surface-inset text-fg-muted',
+          ? 'border-edge-subtle bg-surface-grouped text-fg-muted'
+          : 'border-edge-subtle bg-surface-grouped text-fg-subtle',
       )}
     >
+      <span
+        aria-hidden="true"
+        className={cn(
+          'size-1.5 rounded-full',
+          status === 'submitted' ? 'bg-success-solid' : 'bg-fg-disabled',
+        )}
+      />
       {label}
     </span>
   );
@@ -231,11 +243,11 @@ function SurfaceLoadingSkeleton() {
     <div
       data-a2ui-loading="true"
       aria-busy="true"
-      className="flex flex-col gap-2.5 rounded-xl border border-edge bg-surface-panel p-4"
+      className={cn(inlineSurfaceShellClassName, 'gap-2.5 p-4')}
     >
       <Skeleton className="h-4 w-1/3" />
-      <Skeleton className="h-9 w-full" />
-      <Skeleton className="h-9 w-2/3" />
+      <Skeleton className="h-9 w-full rounded-xl" />
+      <Skeleton className="h-9 w-2/3 rounded-xl" />
     </div>
   );
 }
@@ -751,7 +763,7 @@ function A2uiSurfacePanelInner({
       <section
         data-a2ui-surface={surfaceId}
         data-a2ui-sidepane-placeholder={surfaceId}
-        className="flex w-full max-w-xl min-w-0 items-center justify-between gap-3 rounded-xl border border-edge bg-surface-panel px-3.5 py-2.5"
+        className={cn(inlineSurfacePlaceholderClassName, 'mt-3')}
       >
         <div className="flex min-w-0 items-center gap-2">
           <PanelRightOpen className="size-4 shrink-0 text-accent-fg" aria-hidden="true" />
@@ -798,21 +810,21 @@ function A2uiSurfacePanelInner({
       data-a2ui-status={effectiveStatus}
       aria-busy={pending}
       className={cn(
-        'flex min-w-0 flex-col overflow-hidden rounded-xl border border-edge bg-surface-panel',
-        mode === 'inline' ? 'w-full max-w-xl' : 'w-full',
+        inlineSurfaceShellClassName,
+        mode === 'inline' ? 'mt-3 w-full max-w-2xl' : 'w-full',
       )}
     >
       {mode === 'inline' ? (
-        <header className="flex items-center justify-between gap-2 border-b border-edge-subtle px-4 py-2.5">
+        <header className={inlineSurfaceHeaderClassName}>
           <div className="flex min-w-0 items-center gap-2">
-            <h3 className="min-w-0 truncate text-sm font-semibold text-fg" title={title}>
+            <h3 className="min-w-0 truncate text-sm font-semibold tracking-tight text-fg" title={title}>
               {title}
             </h3>
             <StatusBadge status={effectiveStatus} closeReason={closeReason} language={language} />
           </div>
           <Button
             variant="ghost"
-            className="size-8 shrink-0 px-0"
+            className="size-8 shrink-0 px-0 text-fg-subtle hover:text-fg"
             onClick={handleOpenSidepane}
             title={language === 'zh' ? '在侧边工作区打开' : 'Open in side workspace'}
             aria-label={language === 'zh' ? '在侧边工作区打开' : 'Open in side workspace'}
@@ -839,7 +851,7 @@ function A2uiSurfacePanelInner({
         </div>
       ) : null}
 
-      <div className="flex min-w-0 flex-col gap-3 px-4 py-3.5">
+      <div className="flex min-w-0 flex-col gap-3.5 p-4">
         {validation.valid && validation.rootId ? (
           <A2uiCatalogRenderer
             state={surfaceState}
@@ -860,7 +872,7 @@ function A2uiSurfacePanelInner({
         ) : (
           <div
             data-a2ui-fallback="true"
-            className="whitespace-pre-wrap rounded-lg border border-edge bg-surface-inset px-3 py-2.5 text-sm text-fg-muted"
+            className="whitespace-pre-wrap rounded-xl border border-edge-subtle bg-surface-grouped px-3.5 py-2.5 text-sm text-fg-muted"
           >
             {presentation.fallbackMarkdown ||
               (language === 'zh' ? '无法渲染此交互面板。' : 'Unable to render this interactive panel.')}
@@ -870,9 +882,9 @@ function A2uiSurfacePanelInner({
         {effectiveStatus === 'submitted' && lastSubmission ? (
           <div
             data-a2ui-receipt={lastSubmission.actionId}
-            className="flex items-center gap-2 rounded-lg border border-success/20 bg-success-soft/60 px-3 py-2 text-xs text-success-fg"
+            className="flex items-center gap-2 rounded-xl border border-edge-subtle bg-surface-grouped px-3 py-2 text-xs text-fg-muted"
           >
-            <CheckCircle2 className="size-3.5 shrink-0" aria-hidden="true" />
+            <CheckCircle2 className="size-3.5 shrink-0 text-success-fg" aria-hidden="true" />
             <span className="min-w-0 flex-1 truncate">
               {lastSubmission.summaryText
                 ? lastSubmission.summaryText
@@ -881,7 +893,7 @@ function A2uiSurfacePanelInner({
                   : 'Submitted'}
             </span>
             {formatReceiptTime(lastSubmission.submittedAtMs, language) ? (
-              <span className="shrink-0 tabular-nums opacity-80">
+              <span className="shrink-0 tabular-nums text-fg-subtle">
                 {formatReceiptTime(lastSubmission.submittedAtMs, language)}
               </span>
             ) : null}

@@ -253,11 +253,11 @@ export function ClarificationWizard({
         }
       }}
       className={cn(
-        'mb-3 flex max-h-[min(34rem,72dvh)] min-h-0 flex-col overflow-hidden rounded-2xl border border-edge bg-surface-overlay text-sm text-fg shadow-elevated outline-none',
+        'mb-3 flex max-h-[min(34rem,72dvh)] min-h-0 flex-col overflow-hidden rounded-2xl border border-edge bg-surface-overlay text-sm text-fg shadow-elevated dark:shadow-surface outline-none',
         interaction.focusRingPanel,
       )}
     >
-      <header className="shrink-0 px-4 pt-3 pb-2">
+      <header className="shrink-0 px-4 pt-3.5 pb-2.5">
         <div className="flex items-center justify-between gap-2">
           {isMulti ? (
             <nav aria-label={t.clarifyQuestions} className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
@@ -316,7 +316,7 @@ export function ClarificationWizard({
           </div>
         </div>
         {isMulti ? (
-          <div aria-hidden="true" className="mt-2 flex gap-1">
+          <div aria-hidden="true" className="mt-2.5 flex gap-1.5">
             {questions.map((q, index) => {
               const done = Boolean(draft.answers[q.id]?.choiceId || draft.answers[q.id]?.text?.trim());
               const active = index === draft.index;
@@ -324,7 +324,7 @@ export function ClarificationWizard({
                 <span
                   key={q.id}
                   className={cn(
-                    'h-0.5 flex-1 rounded-full transition-colors duration-200',
+                    'h-1 flex-1 rounded-full transition-colors duration-200',
                     done ? 'bg-accent' : active ? 'bg-accent/45' : 'bg-surface-hover',
                   )}
                 />
@@ -334,14 +334,14 @@ export function ClarificationWizard({
         ) : null}
       </header>
 
-      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 pt-1 pb-3">
+      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 pt-1 pb-3.5">
         <MarkdownView content={question.question} compact className="text-[15px] leading-snug text-fg [&_p]:font-medium" />
 
         {question.type === 'single_choice' ? (
           <div
             role="group"
             aria-label={question.header}
-            className="overflow-hidden rounded-xl bg-surface-inset divide-y divide-edge-subtle"
+            className="space-y-2 py-0.5"
           >
             {question.choices.map((choice, index) => (
               <ClarificationChoice
@@ -362,8 +362,9 @@ export function ClarificationWizard({
               aria-controls={textareaId}
               onClick={() => setCustomQuestion(showCustom ? undefined : question.id)}
               className={cn(
-                'flex min-h-11 w-full items-center gap-3 px-3.5 py-2.5 text-left text-sm text-fg-muted transition-colors duration-150',
-                'hover:bg-surface-hover/70 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent',
+                'flex min-h-11 w-full items-center gap-3 rounded-xl border border-dashed border-edge bg-surface-grouped/60 px-3.5 py-2.5 text-left text-sm text-fg-muted',
+                'transition-[border-color,background-color,color] duration-150',
+                'hover:border-edge-strong hover:bg-surface-hover/55 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent',
                 'disabled:pointer-events-none disabled:opacity-50',
               )}
             >
@@ -429,10 +430,10 @@ export function ClarificationWizard({
                   else if (draft.index < questions.length - 1 && validCurrent) move(draft.index + 1);
                 }
               }}
-              className="min-h-16 w-full resize-y rounded-xl border border-edge bg-surface-panel px-3 py-2 text-sm text-fg placeholder:text-fg-subtle focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent disabled:opacity-50"
+              className="min-h-16 w-full resize-y rounded-xl border border-edge bg-surface-panel px-3.5 py-2.5 text-sm text-fg placeholder:text-fg-subtle transition-colors hover:border-edge-strong focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20 dark:bg-surface-inset/50 disabled:opacity-50"
             />
             {tooLong || textLength >= COUNTER_THRESHOLD ? (
-              <p className={cn('flex justify-between text-xs', tooLong ? 'text-danger' : 'text-fg-subtle')}>
+              <p className={cn('flex justify-between text-xs', tooLong ? 'text-danger-fg' : 'text-fg-subtle')}>
                 <span>{tooLong ? labels.clarifyAnswerTooLong : ''}</span>
                 <span className="tabular-nums">{textLength}/{ANSWER_LIMIT}</span>
               </p>
@@ -441,14 +442,14 @@ export function ClarificationWizard({
         ) : null}
 
         {summaryItems.length > 0 ? (
-          <div className="flex items-center gap-2 rounded-xl bg-surface-inset/70 px-3 py-2 text-xs text-fg-muted">
+          <div className="flex items-center gap-2 rounded-xl border border-edge-subtle bg-surface-grouped px-3 py-2 text-xs text-fg-muted">
             <Check aria-hidden="true" className="size-3.5 shrink-0 text-accent-fg" />
             <span className="min-w-0 flex-1 truncate">{summaryItems.join(' · ')}</span>
           </div>
         ) : null}
 
         {submitError || localError ? (
-          <p role="alert" className="rounded-xl bg-danger-soft px-3 py-2 text-xs text-danger">
+          <p role="alert" className="rounded-xl bg-danger-soft px-3 py-2 text-xs text-danger-fg">
             {submitError || localError}
           </p>
         ) : null}

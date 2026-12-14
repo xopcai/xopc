@@ -2,14 +2,16 @@
 
 ## Supported Component Reference
 
-- **Layout:** `Column`, `Row`, `Card`, `Tabs` (`tabItems: [{ title, child }]`), `List`, `Divider` (`axis: "horizontal" | "vertical"`)
-- **Display:** `Text` (`variant: "body" | "caption" | "code" | "h1".."h5"`), `Image` (HTTPS or relative URL only), `Icon`
-- **Inputs (two-way `{ "@path": "/..." }` bindings):** `TextField` (`variant: "shortText" | "longText" | "number"`), `CheckBox`, `ChoicePicker` (`variant: "mutuallyExclusive" | "multipleSelection"`, `options: [{ value, label }]`, `value` bound to a string array), `Slider` (`min`, `max`, `step`), `DateTimeInput` (`enableDate`, `enableTime`).
-- **Actions:** `Button` (`variant: "primary" | "default" | "borderless"`, `child` points to a `Text` label, `action: { event: { name, context } }`). The client applies its current theme to cards and controls.
+- **Layout:** `Column`, `Row` (automatically becomes an equal-width responsive grid when containing 2–3 `Card`s or 2–4 `XopcMetric`s), `Card` (`title`, `subtitle`, optional `highlighted: true`, optional `badge: { label, tone }`; a trailing `Button` automatically pins to the bottom at full width), `Tabs` (`tabItems: [{ title, child }]`), `List`, `Divider` (`axis: "horizontal" | "vertical"`)
+- **Display:** `Text` (`variant: "body" | "muted" | "caption" | "code" | "h1".."h5"`), `Image` (HTTPS or relative URL only), `Icon`
+- **Inputs (two-way `{ "@path": "/..." }` bindings):** `TextField` (`variant: "shortText" | "longText" | "number"`), `CheckBox`, `ChoicePicker` (`variant: "mutuallyExclusive" | "multipleSelection"`, optional `display: "segmented" | "select"`, `options: [{ value, label, description? }]`; 1–4 single-select options automatically render as interactive option cards), `Slider` (`min`, `max`, `step`, `unit`), `DateTimeInput` (`enableDate`, `enableTime`).
+- **Actions:** `Button` (`variant: "primary" | "secondary" | "default" | "borderless"`, optional `fullWidth: true`, `child` points to a `Text` label, `action: { event: { name, context } }`). The client applies its current theme to cards and controls.
 - **xopc Catalog Extensions** (`catalogId: "https://xopc.ai/a2ui/catalogs/xopc-v1.json"`):
   - `XopcBadge` (`label`, `tone: "neutral" | "info" | "accent" | "success" | "warning" | "danger"`)
   - `XopcMetric` (`label`, `value`, `unit`, `delta`, `trend: "up" | "down"`, `caption`)
   - `XopcProgress` (`label`, `value`, `max`, `tone`, `caption`)
+  - `XopcKeyValue` (`items: [{ label, value, tone?, mono? }]`, optional `layout: "row" | "stacked"`, optional `variant: "plain"` when nested inside a `Card`)
+  - `XopcStepList` (`steps: [{ label, detail?, status: "done" | "running" | "pending" | "failed" | "skipped" }]` or `{ "@path": "/..." }` binding)
   - `XopcResourceChip` (`label`, `locator: { kind, id }`)
   - `XopcChart` (`spec`: ChartSpec v1 object or `{ "@path": "/..." }` binding)
 
@@ -27,9 +29,9 @@ Call `emit_a2ui_surface` with:
     {
       "id": "root",
       "component": "Column",
-      "children": ["heading", "env_picker", "rollout_slider", "notify_check", "notes_field", "actions"]
+      "children": ["intro", "env_picker", "rollout_slider", "notify_check", "notes_field", "actions"]
     },
-    { "id": "heading", "component": "Text", "variant": "body", "text": "#### Configure deployment rollout" },
+    { "id": "intro", "component": "Text", "variant": "caption", "text": "Choose target environment and rollout pace before triggering deployment." },
     {
       "id": "env_picker",
       "component": "ChoicePicker",
@@ -37,8 +39,8 @@ Call `emit_a2ui_surface` with:
       "variant": "mutuallyExclusive",
       "value": { "@path": "/form/environment" },
       "options": [
-        { "value": "staging", "label": "Staging" },
-        { "value": "production", "label": "Production" }
+        { "value": "staging", "label": "Staging", "description": "Verify with internal traffic first" },
+        { "value": "production", "label": "Production", "description": "Roll out directly to live users" }
       ]
     },
     {
@@ -124,10 +126,20 @@ Call `emit_a2ui_surface` with:
       "component": "Card",
       "title": "Managed Postgres",
       "subtitle": "Predictable latency & automated backups",
-      "children": ["opt_a_badge", "opt_a_details", "opt_a_btn"]
+      "highlighted": true,
+      "badge": { "label": "Recommended", "tone": "accent" },
+      "children": ["opt_a_specs", "opt_a_btn"]
     },
-    { "id": "opt_a_badge", "component": "XopcBadge", "label": "Recommended", "tone": "accent" },
-    { "id": "opt_a_details", "component": "Text", "variant": "body", "text": "Est. $45/mo · Zero-downtime minor upgrades · Dedicated compute" },
+    {
+      "id": "opt_a_specs",
+      "component": "XopcKeyValue",
+      "variant": "plain",
+      "items": [
+        { "label": "Monthly cost", "value": "$45 / mo", "tone": "accent" },
+        { "label": "Upgrades", "value": "Zero-downtime" },
+        { "label": "Compute", "value": "Dedicated" }
+      ]
+    },
     {
       "id": "opt_a_btn",
       "component": "Button",
@@ -141,10 +153,19 @@ Call `emit_a2ui_surface` with:
       "component": "Card",
       "title": "Serverless SQLite",
       "subtitle": "Lowest idle cost for bursty workloads",
-      "children": ["opt_b_badge", "opt_b_details", "opt_b_btn"]
+      "badge": { "label": "Budget", "tone": "neutral" },
+      "children": ["opt_b_specs", "opt_b_btn"]
     },
-    { "id": "opt_b_badge", "component": "XopcBadge", "label": "Budget", "tone": "neutral" },
-    { "id": "opt_b_details", "component": "Text", "variant": "body", "text": "Est. $12/mo · Scales to zero · Single-writer concurrency" },
+    {
+      "id": "opt_b_specs",
+      "component": "XopcKeyValue",
+      "variant": "plain",
+      "items": [
+        { "label": "Monthly cost", "value": "$12 / mo", "tone": "success" },
+        { "label": "Scaling", "value": "Scales to zero" },
+        { "label": "Concurrency", "value": "Single-writer" }
+      ]
+    },
     {
       "id": "opt_b_btn",
       "component": "Button",
@@ -162,7 +183,7 @@ Call `emit_a2ui_surface` with:
       "summaryTemplate": "User selected hosting option: {{option}}."
     }
   },
-  "fallbackMarkdown": "### Database Hosting Comparison\n- **Managed Postgres (Recommended):** ~$45/mo, automated backups, dedicated compute.\n- **Serverless SQLite (Budget):** ~$12/mo, scales to zero, single-writer concurrency."
+  "fallbackMarkdown": "### Database Hosting Comparison\n- **Managed Postgres (Recommended):** ~$45/mo, zero-downtime upgrades, dedicated compute.\n- **Serverless SQLite (Budget):** ~$12/mo, scales to zero, single-writer concurrency."
 }
 ```
 
@@ -179,15 +200,13 @@ First, create the board with `emit_a2ui_surface`:
   "catalogId": "https://xopc.ai/a2ui/catalogs/xopc-v1.json",
   "preferredDisplayMode": "inline",
   "components": [
-    { "id": "root", "component": "Column", "children": ["header_row", "overall_progress", "divider", "step_1", "step_2", "step_3"] },
+    { "id": "root", "component": "Column", "children": ["header_row", "overall_progress", "divider", "step_list"] },
     { "id": "header_row", "component": "Row", "justify": "space-between", "children": ["phase_text", "status_badge"] },
     { "id": "phase_text", "component": "Text", "variant": "body", "text": { "@path": "/currentPhase" } },
     { "id": "status_badge", "component": "XopcBadge", "label": { "@path": "/statusLabel" }, "tone": { "@path": "/statusTone" } },
     { "id": "overall_progress", "component": "XopcProgress", "label": "Overall Completion", "value": { "@path": "/percent" }, "max": 100 },
     { "id": "divider", "component": "Divider", "axis": "horizontal" },
-    { "id": "step_1", "component": "Text", "variant": "caption", "text": { "@path": "/steps/0" } },
-    { "id": "step_2", "component": "Text", "variant": "caption", "text": { "@path": "/steps/1" } },
-    { "id": "step_3", "component": "Text", "variant": "caption", "text": { "@path": "/steps/2" } }
+    { "id": "step_list", "component": "XopcStepList", "steps": { "@path": "/steps" } }
   ],
   "dataModel": {
     "currentPhase": "Backing up existing schema...",
@@ -195,9 +214,9 @@ First, create the board with `emit_a2ui_surface`:
     "statusTone": "info",
     "percent": 20,
     "steps": [
-      "1. Snapshot SQLite database — in progress",
-      "2. Apply migration scripts — pending",
-      "3. Verify integrity checks — pending"
+      { "label": "Snapshot SQLite database", "detail": "Creating WAL-consistent backup", "status": "running" },
+      { "label": "Apply migration scripts", "status": "pending" },
+      { "label": "Verify integrity checks", "status": "pending" }
     ]
   },
   "fallbackMarkdown": "Workspace Migration Progress: 20% (Backing up existing schema)."
@@ -217,9 +236,9 @@ Then patch progress in-place with `update_a2ui_surface`:
     {
       "path": "/steps",
       "value": [
-        "1. Snapshot SQLite database — done",
-        "2. Apply migration scripts — done",
-        "3. Verify integrity checks — done"
+        { "label": "Snapshot SQLite database", "detail": "Backup verified", "status": "done" },
+        { "label": "Apply migration scripts", "detail": "All tables upgraded", "status": "done" },
+        { "label": "Verify integrity checks", "detail": "Foreign keys & PRAGMA ok", "status": "done" }
       ]
     }
   ],

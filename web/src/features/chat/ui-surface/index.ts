@@ -6,6 +6,14 @@ export {
   UI_SURFACE_TOAST_EVENT,
   type HostEffectDispatchContext,
 } from './host-effects';
+export {
+  inlineSurfaceBadgeClassName,
+  inlineSurfaceHeaderClassName,
+  inlineSurfacePlaceholderClassName,
+  inlineSurfaceShellClassName,
+  readInlinePreviewHostTheme,
+  type InlinePreviewHostTheme,
+} from './inline-surface-shell';
 export { UiSurfaceHostEffectsLayer } from './ui-surface-host-effects-layer';
 export { UiSurfaceSidepaneHost } from './ui-surface-sidepane-host';
 export {

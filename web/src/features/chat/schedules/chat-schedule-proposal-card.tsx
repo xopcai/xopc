@@ -98,7 +98,7 @@ export function ChatScheduleProposalCard({
   const needsReview = missingDetails.length > 0;
 
   return (
-    <li className="min-w-0 max-w-full rounded-xl border border-edge bg-surface-panel/90 px-3.5 py-3 text-xs">
+    <li className="min-w-0 max-w-full rounded-2xl border border-edge bg-surface-panel px-4 py-3 text-xs shadow-surface dark:shadow-none">
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
           <Clock className="size-3.5 shrink-0 text-accent-fg" aria-hidden />
@@ -107,30 +107,30 @@ export function ChatScheduleProposalCard({
               ? (zh ? '确认定时跟进' : 'Sidecar watch proposal')
               : (zh ? '对话定时发送确认' : 'Scheduled follow-up proposal')}
           </span>
-          <span className="shrink-0 rounded-md border border-edge-subtle bg-surface-subtle px-1.5 py-0.5 text-[10px] text-fg-muted">
+          <span className="shrink-0 rounded-full border border-edge-subtle bg-surface-grouped px-2 py-0.5 text-[10px] font-medium text-fg-muted">
             {cadence}
           </span>
           {presentation.hasBaseline ? (
-            <span className="hidden shrink-0 rounded-md bg-emerald-500/10 px-1.5 py-0.5 text-[10px] text-emerald-600 dark:text-emerald-400 sm:inline">
+            <span className="hidden shrink-0 rounded-full bg-success-soft px-2 py-0.5 text-[10px] font-medium text-success-fg sm:inline">
               {zh ? '已同步基线' : 'Baseline synced'}
             </span>
           ) : null}
         </div>
         {effectiveState === 'activated' ? (
-          <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-success-soft px-2 py-0.5 text-[11px] font-medium text-success-fg">
             <Check className="size-3" aria-hidden />
             {zh ? '已开启' : 'Enabled'}
           </span>
         ) : effectiveState === 'stopped' ? (
-          <span className="shrink-0 rounded-md bg-surface-subtle px-2 py-0.5 text-[11px] text-fg-muted">
+          <span className="shrink-0 rounded-full bg-surface-grouped px-2 py-0.5 text-[11px] text-fg-muted">
             {zh ? '已结束' : 'Ended'}
           </span>
         ) : effectiveState === 'cancelled' ? (
-          <span className="shrink-0 rounded-md bg-surface-subtle px-2 py-0.5 text-[11px] text-fg-subtle">
+          <span className="shrink-0 rounded-full bg-surface-grouped px-2 py-0.5 text-[11px] text-fg-subtle">
             {zh ? '已取消' : 'Cancelled'}
           </span>
         ) : (
-          <span className="shrink-0 rounded-md bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent-fg">
+          <span className="shrink-0 rounded-full bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent-fg">
             {zh ? '待开启' : 'Pending'}
           </span>
         )}
@@ -167,7 +167,7 @@ export function ChatScheduleProposalCard({
           </div>
         ) : null}
         {needsReview && effectiveState === 'pending' ? (
-          <div className="mt-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-2 text-[11px] text-amber-700 dark:text-amber-300">
+          <div className="mt-2 rounded-xl border border-warning/25 bg-warning-soft px-3 py-2 text-[11px] text-warning-fg">
             <div className="flex items-center gap-1.5 font-medium">
               <AlertCircle className="size-3.5 shrink-0" aria-hidden />
               <span>{zh ? '建议先补充或确认以下配置：' : 'Review these details before enabling:'}</span>
@@ -187,7 +187,7 @@ export function ChatScheduleProposalCard({
       </div>
 
       {error ? (
-        <p role="alert" className="mt-2 text-[11px] text-danger">
+        <p role="alert" className="mt-2 text-[11px] text-danger-fg">
           {error}
         </p>
       ) : null}

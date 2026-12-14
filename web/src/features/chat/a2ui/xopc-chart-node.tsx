@@ -94,12 +94,12 @@ export function A2uiXopcChartNode({
   return (
     <figure
       data-a2ui-component="XopcChart"
-      className="flex min-w-0 flex-col overflow-hidden rounded-lg border border-edge bg-surface-panel"
+      className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-edge-subtle bg-surface-grouped/40"
     >
-      <figcaption className="flex flex-wrap items-center justify-between gap-2 border-b border-edge px-3 py-2">
+      <figcaption className="flex flex-wrap items-center justify-between gap-2 border-b border-edge-subtle px-3.5 py-2.5">
         <span className="wrap-anywhere text-sm font-medium text-fg">{spec.title}</span>
         {spec.dataKind === 'example' ? (
-          <span className="rounded-full border border-edge bg-surface-inset px-2 py-0.5 text-[11px] font-medium text-fg-muted">
+          <span className="rounded-full border border-edge-subtle bg-surface-panel px-2 py-0.5 text-[11px] font-medium text-fg-muted">
             {language === 'zh' ? '示例数据' : 'Example'}
           </span>
         ) : null}
@@ -108,7 +108,7 @@ export function A2uiXopcChartNode({
         <div
           role="status"
           data-a2ui-chart-render-error="true"
-          className="flex items-center justify-between gap-2 px-3 py-4 text-xs text-fg-muted"
+          className="flex items-center justify-between gap-2 px-3.5 py-4 text-xs text-fg-muted"
         >
           <span>
             {language === 'zh' ? '图表渲染失败，请重试。' : 'Chart failed to render.'}
@@ -116,19 +116,19 @@ export function A2uiXopcChartNode({
           <button
             type="button"
             onClick={() => setRenderFailed(false)}
-            className="min-h-8 rounded-md border border-edge bg-surface-inset px-2.5 text-xs font-medium text-fg hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-accent"
+            className="min-h-8 rounded-lg border border-edge bg-surface-panel px-2.5 text-xs font-medium text-fg hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-accent"
           >
             {language === 'zh' ? '重试' : 'Retry'}
           </button>
         </div>
       ) : (
-        <div className="p-2">
+        <div className="p-2.5">
           <ChartCanvas spec={spec} onError={handleError} />
         </div>
       )}
-      <p className="wrap-anywhere px-3 pb-2 text-xs text-fg-muted">{spec.summary}</p>
+      <p className="wrap-anywhere px-3.5 pb-2.5 text-xs text-fg-muted">{spec.summary}</p>
       {spec.sources && spec.sources.length > 0 ? (
-        <p className="wrap-anywhere border-t border-edge px-3 py-1.5 text-[11px] text-fg-subtle">
+        <p className="wrap-anywhere border-t border-edge-subtle px-3.5 py-2 text-[11px] text-fg-subtle">
           {language === 'zh' ? '数据来源' : 'Sources'}: {spec.sources.join(' · ')}
         </p>
       ) : null}
