@@ -58,6 +58,8 @@ export function rehypeChatLinks() {
   };
 }
 
+const SAFE_HTML_BREAK_RE = /^<br\s*\/?>$/i;
+
 /** Resolve bare web and app links before workspace file detection. */
 export function remarkChatContent({ breaks = false }: { breaks?: boolean } = {}) {
   return (tree: MdRoot) => {
@@ -66,7 +68,10 @@ export function remarkChatContent({ breaks = false }: { breaks?: boolean } = {})
         const parent = ancestors.at(-1);
         if (parent && 'children' in parent) {
           const index = parent.children.indexOf(node as never);
-          parent.children.splice(index, 1, { type: 'text', value: node.value } as never);
+          const replacement = SAFE_HTML_BREAK_RE.test(node.value.trim())
+            ? { type: 'break' }
+            : { type: 'text', value: node.value };
+          parent.children.splice(index, 1, replacement as never);
         }
         return SKIP;
       }
