@@ -244,6 +244,12 @@ describe('chat bottom region composition', () => {
     expect(sessions).toContain('XopcActiveSearchChip({');
     expect(notesTab).toContain('XopcBottomActionSearchBar({');
     expect(notesTab).toContain('XopcActiveSearchChip({');
+    const bottomActionBar = mobileComponents.slice(
+      mobileComponents.indexOf('export struct XopcBottomActionSearchBar'),
+      mobileComponents.indexOf('export struct XopcSkeletonBar'),
+    );
+    expect(bottomActionBar).toContain('.justifyContent(this.expanded ? FlexAlign.Start : FlexAlign.Center)');
+    expect(bottomActionBar).not.toContain('Blank().layoutWeight(1)');
     expect(notesTab).not.toContain("searchId: this.dockSearchQuery");
     expect(home).toContain("this.selectedTab !== 'notes'");
     expect(home).toContain('!(this.selectedTab === \'notes\' && this.notesSearchOpen)');
@@ -271,7 +277,8 @@ describe('chat bottom region composition', () => {
     expect(conversationHeader).not.toContain('.backgroundColor(this.colors.chat.canvas)');
     expect(conversationHeader).not.toContain('.height(0.5).backgroundColor(this.colors.border)');
     expect(identityPill).toContain('Text(this.headerIdentity.primaryText)');
-    expect(identityPill).toContain('Text(this.headerIdentity.secondaryText)');
+    expect(identityPill).not.toContain('Text(this.headerIdentity.secondaryText)');
+    expect(identityPill).not.toContain('sys.symbol.chevron_down');
     expect(identityPill).not.toContain('chatIdentityPill(identity');
     expect(identityPill).toContain('XopcAssistantAvatar({ extent: 24');
     expect(identityPill).toContain('avatarReference: this.currentChatAgent()?.avatar');

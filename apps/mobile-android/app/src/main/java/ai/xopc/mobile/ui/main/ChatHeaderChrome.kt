@@ -209,12 +209,6 @@ internal fun chatHeaderIdentity(
   isZh: Boolean = true,
 ): ChatHeaderIdentityModel {
   val shortModel = shortModelName(modelParts?.name)
-  val modelDisplay = if (shortModel != null) {
-    val suffix = modelParts?.suffix?.trim().orEmpty()
-    if (suffix.isNotEmpty()) "$shortModel $suffix" else shortModel
-  } else {
-    if (isZh) "默认模型" else "Default model"
-  }
   val trimmedTitle = conversationTitle?.trim().orEmpty()
   val hasConversationTitle = !isDraft && trimmedTitle.isNotEmpty()
   val trimmedAgent = agentName.trim()
@@ -226,19 +220,11 @@ internal fun chatHeaderIdentity(
     !isDefaultAgent && trimmedAgent.isNotEmpty() -> trimmedAgent
     else -> if (isZh) "新对话" else "New chat"
   }
-  val secondaryText = if (!isDefaultAgent && trimmedAgent.isNotEmpty() && primaryText != trimmedAgent) {
-    "$trimmedAgent · $modelDisplay"
-  } else {
-    modelDisplay
-  }
-  val accessibilitySummary = listOf(primaryText, secondaryText)
-    .filter { it.isNotEmpty() }
-    .joinToString("，")
   return ChatHeaderIdentityModel(
     primaryText = primaryText,
-    secondaryText = secondaryText,
+    secondaryText = null,
     modelName = shortModel,
-    accessibilitySummary = accessibilitySummary,
+    accessibilitySummary = primaryText,
   )
 }
 
@@ -405,44 +391,20 @@ internal fun ChatHeaderIdentityPill(
       .semantics { contentDescription = identity.accessibilitySummary }
       .testTag("chat-header-identity"),
   ) {
-    Row(modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-      horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+      modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
+      horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
       avatar?.invoke()
-      Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(1.dp),
-      ) {
-        Text(
-          text = identity.primaryText,
-          style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp),
-          fontWeight = FontWeight.SemiBold,
-          color = MaterialTheme.colorScheme.onSurface,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-        if (!identity.secondaryText.isNullOrBlank()) {
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-          ) {
-            Text(
-              text = identity.secondaryText,
-              style = MaterialTheme.typography.labelSmall,
-              fontWeight = FontWeight.Medium,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-              modifier = Modifier.weight(1f, fill = false),
-            )
-            Icon(
-              painter = painterResource(R.drawable.action_chevron_down),
-              contentDescription = null,
-              tint = MaterialTheme.colorScheme.onSurfaceVariant,
-              modifier = Modifier.size(11.dp),
-            )
-          }
-        }
-      }
+      Text(
+        text = identity.primaryText,
+        style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp),
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurface,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
     }
   }
 }

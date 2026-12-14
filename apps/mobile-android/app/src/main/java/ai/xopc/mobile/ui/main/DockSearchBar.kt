@@ -374,7 +374,11 @@ internal fun BottomActionSearchBar(
       Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = if (isExpanded) {
+          Arrangement.spacedBy(8.dp)
+        } else {
+          Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
+        },
       ) {
         if (isExpanded) {
           BasicTextField(
@@ -455,10 +459,8 @@ internal fun BottomActionSearchBar(
               tint = if (hasActiveQuery) scheme.onPrimaryContainer else scheme.onSurface,
             )
           }
-          Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
-            Box(Modifier.shadow(ROOT_DOCK_SHADOW_ELEVATION, CircleShape)) {
-              actions()
-            }
+          Box(Modifier.weight(1f, fill = false).shadow(ROOT_DOCK_SHADOW_ELEVATION, CircleShape)) {
+            actions()
           }
         }
       }

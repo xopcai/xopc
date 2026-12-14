@@ -154,6 +154,16 @@ class UiArchitectureGuardTest {
       assertTrue("$file must adopt BottomActionSearchBar", text.contains("BottomActionSearchBar("))
       assertTrue("$file must adopt ActiveSearchChip", text.contains("ActiveSearchChip("))
     }
+    val dockSearchBar = File(uiMainDir(), "DockSearchBar.kt").readText()
+    val bottomActionSearchBar = dockSearchBar.substringAfter("internal fun BottomActionSearchBar(")
+    assertTrue(
+      "BottomActionSearchBar must center collapsed controls",
+      bottomActionSearchBar.contains("Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)"),
+    )
+    assertTrue(
+      "BottomActionSearchBar must not push actions to the trailing edge",
+      !bottomActionSearchBar.contains("contentAlignment = Alignment.CenterEnd"),
+    )
     for (file in listOf("MainScreen.kt", "SpaceLibraryScreen.kt")) {
       val text = File(uiMainDir(), file).readText()
       assertTrue("$file must not use swipePageSelection", !text.contains("swipePageSelection("))

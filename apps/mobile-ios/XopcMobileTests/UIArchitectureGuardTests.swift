@@ -344,6 +344,14 @@ extension UIArchitectureGuardTests {
             #expect(text.contains("BottomActionSearchBar("), "\(rel) must adopt BottomActionSearchBar")
             #expect(text.contains("ActiveSearchChip("), "\(rel) must adopt ActiveSearchChip")
         }
+        let states = try String(
+            contentsOf: Self.iosSourceRoot.appendingPathComponent("Core/Views/MobileStates.swift"),
+            encoding: .utf8
+        )
+        let barStart = try #require(states.range(of: "struct BottomActionSearchBar"))
+        let barSection = String(states[barStart.lowerBound...])
+        #expect(barSection.contains(".frame(maxWidth: .infinity, alignment: .center)"))
+        #expect(!barSection.contains("Spacer("))
     }
 
     @Test func morePageFlattensCapabilitiesWithDedicatedIcons() throws {

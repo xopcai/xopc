@@ -121,7 +121,7 @@ describe('chat header presentation (Plan A)', () => {
     expect(shortModelName('   ')).toBe('');
   });
 
-  it('splits model subtitle parts and resolves ordinary chat header identity with title and model subtitle', () => {
+  it('splits model subtitle parts and resolves ordinary chat header identity with title only', () => {
     const parts = chatModelSubtitleParts('Claude Sonnet 4.6', 'levels', 'medium', true, 'zh');
     expect(parts).toEqual({ name: 'Claude Sonnet 4.6', suffix: '· 中 ⚡', fullText: 'Claude Sonnet 4.6 · 中 ⚡' });
 
@@ -130,30 +130,32 @@ describe('chat header presentation (Plan A)', () => {
 
     const defaultTitled = chatHeaderIdentity('重构移动端导航方案', false, 'main', 'main', '主助理', '', parts, 'zh');
     expect(defaultTitled.primaryText).toBe('重构移动端导航方案');
-    expect(defaultTitled.secondaryText).toBe('Sonnet 4.6 · 中 ⚡');
+    expect(defaultTitled.secondaryText).toBe('');
     expect(defaultTitled.modelName).toBe('Sonnet 4.6');
-    expect(defaultTitled.accessibilitySummary).toBe('重构移动端导航方案，Sonnet 4.6 · 中 ⚡');
+    expect(defaultTitled.accessibilitySummary).toBe('重构移动端导航方案');
 
     const expertTitled = chatHeaderIdentity('重构移动端导航方案', false, 'architect', 'main', '架构专家', 'Claude', parts, 'zh');
     expect(expertTitled.primaryText).toBe('重构移动端导航方案');
-    expect(expertTitled.secondaryText).toBe('架构专家 · Sonnet 4.6 · 中 ⚡');
+    expect(expertTitled.secondaryText).toBe('');
     expect(expertTitled.modelName).toBe('Sonnet 4.6');
-    expect(expertTitled.accessibilitySummary).toBe('重构移动端导航方案，架构专家 · Sonnet 4.6 · 中 ⚡');
+    expect(expertTitled.accessibilitySummary).toBe('重构移动端导航方案');
 
     const draft = chatHeaderIdentity('新对话', true, 'architect', 'main', '架构专家', 'Claude', parts, 'zh');
     expect(draft.primaryText).toBe('架构专家');
-    expect(draft.secondaryText).toBe('Sonnet 4.6 · 中 ⚡');
+    expect(draft.secondaryText).toBe('');
     expect(draft.modelName).toBe('Sonnet 4.6');
-    expect(draft.accessibilitySummary).toBe('架构专家，Sonnet 4.6 · 中 ⚡');
+    expect(draft.accessibilitySummary).toBe('架构专家');
 
     const fallbackZh = chatHeaderIdentity('', true, 'main', 'main', '主助理', '', undefined, 'zh');
     expect(fallbackZh.primaryText).toBe('新对话');
-    expect(fallbackZh.secondaryText).toBe('默认模型');
+    expect(fallbackZh.secondaryText).toBe('');
     expect(fallbackZh.modelName).toBe('');
+    expect(fallbackZh.accessibilitySummary).toBe('新对话');
 
     const fallbackEn = chatHeaderIdentity('', true, 'main', 'main', 'Main', '', undefined, 'en');
     expect(fallbackEn.primaryText).toBe('New chat');
-    expect(fallbackEn.secondaryText).toBe('Default model');
+    expect(fallbackEn.secondaryText).toBe('');
     expect(fallbackEn.modelName).toBe('');
+    expect(fallbackEn.accessibilitySummary).toBe('New chat');
   });
 });
