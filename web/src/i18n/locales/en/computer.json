@@ -10,6 +10,10 @@
     "desktop": "Desktop applications",
     "enabled": "On",
     "disabled": "Off",
+    "allowForeground": "Allow foreground mouse & keyboard",
+    "allowForegroundDescription": "Allow temporary foreground input when an app does not support background delivery; moving the mouse or typing yields immediately.",
+    "reduceAnimations": "Low-latency mode",
+    "reduceAnimationsDescription": "Use shorter status polling intervals for faster multi-step desktop workflows.",
     "appAccess": "App access",
     "anyApp": "Any app",
     "anyAppDescription": "Allow eligible desktop apps",
@@ -30,6 +34,9 @@
     "browserDisabled": "Off",
     "manage": "Manage",
     "permissions": "Local access",
+    "permissionsReadyBadge": "Ready",
+    "permissionsPendingBadge": "Action needed",
+    "refreshPermissions": "Refresh status",
     "systemPermissions": "Accessibility and screen recording",
     "viewDetails": "View",
     "hideDetails": "Hide",
@@ -53,6 +60,8 @@
     "searchModel": "Search models or providers",
     "noModels": "No connected compatible models. Connect OpenAI API, xopc Cloud, or a Computer Use service with a custom API key (BYOK), then refresh the model catalog.",
     "noModel": "Not selected (does not inherit chat model)",
+    "autoAgentModelOption": "Auto-use active vision chat model (Recommended)",
+    "autoAgentModelHint": "When unset, desktop tasks automatically use your active vision chat model (e.g. DeepSeek V4.1 Flash) in programmable Agent mode.",
     "modelUnavailable": "This model is currently unavailable. Check the connection, model catalog, and compatibility. xopc will not switch models automatically.",
     "saveModel": "Save model",
     "modelSaved": "New tasks will use this model",
@@ -90,7 +99,8 @@
       "inputRefused": "The app refused the input for an undetermined reason. Inspect the result before any further input.",
       "localUi": "Show the xopc window before starting again. Keyboard focus is not required.",
       "windowChanged": "The original window is no longer available. Select the window again.",
-      "permission": "The system reported unavailable desktop permissions. Check local access settings."
+      "permission": "The system reported unavailable desktop permissions. Check local access settings.",
+      "foregroundDisabled": "Foreground mouse and keyboard control is off. Enable 'Allow foreground mouse & keyboard' under Control, or complete this step manually."
     },
     "preparationElapsed": "Waiting: {seconds}s"
   }

@@ -94,7 +94,7 @@ export const computerUseManualTopics = {
 4. For small guided goals with a native completion condition, use \`run { goal, expect, maxActions: 6 }\`; for single actions use \`step\`.
 5. \`close {}\` when finished and wait for \`status: "stopped"\` before switching targets or tools.
 - Multi-window: \`add_window\` and \`switch_window { targetKey }\`.
-- Default \`deliveryMode\` is \`"background"\`; switch to \`"managed_foreground"\` only if \`COMPUTER_BACKGROUND_INPUT_UNSUPPORTED\` is returned and authorized.`,
+- Default \`deliveryMode\` is \`"background"\`; switch to \`"managed_foreground"\` only if \`COMPUTER_BACKGROUND_INPUT_UNSUPPORTED\` is returned and foreground control is enabled in Computer Use settings.`,
   exec: `# Computer Use — Programmable UI (planner:"agent" + exec)
 
 Open with \`{ appRef, mode: "control", planner: "agent", inspect: true }\` to drive QuickJS \`exec\` directly with the visual main model.
@@ -111,14 +111,14 @@ const res = await ui.batch({ snapshotId: view.snapshotId, steps: [
 ] });
 text(res);
 \`\`\`
-- For a single action on an observed ref, pass nested \`action\`: \`await ui.act({ snapshotId: view.snapshotId, action: { kind: "setValue", ref: "r1", text: "value" } })\` or \`{ kind: "activate", ref: "r2" }\`.
+- For a single action, pass nested \`action\`: \`await ui.act({ snapshotId: view.snapshotId, action: { kind: "setValue", ref: "r1", text: "value" } })\`, \`{ kind: "activate", ref: "r2" }\`, or \`{ kind: "click", point: { x: 100, y: 200 }, button: "left", count: 1 }\`.
 - Batch predictable same-window inputs via \`ui.batch({ snapshotId, steps })\` and verify with a checkpoint \`{ kind: "observe", expect }\`.
 - Use \`ui.selectOption({ snapshotId, ref, label })\` on native popups when \`truncated: false\`.
-- Use \`ui.emitScreenshot({ snapshotId, region })\` (max 512x512) or \`visualTransition: true\` on \`ui.act\` when visual inspection is needed, then end the script.
+- Use \`ui.emitScreenshot({ snapshotId, region?, grid?: true, ocrBoxes?: true })\` (region max 512x512; \`grid: true\` overlays a pixel ruler already labeled in full-window coordinates \`gridCoordinateSpace: "window_pixels"\`—do not add \`imageRegion.x/y\` again—and \`ocrBoxes: true\` overlays numbered OCR anchors returning their \`{id, text, center, bounds}\`) or \`ui.zoom({ region, grid?: true })\` / \`visualTransition: true\` on \`ui.act\` when visual inspection is needed, then end the script.
 - On failure, inspect returned receipts—never replay completed or uncertain inputs. \`text(value)\` emits bounded output; \`store/load\` keeps up to 64 keys / 64 KiB until close.`,
   flows: `# Computer Use — Verified Navigation Flows
 
-- Save only when explicitly asked: \`close { saveFlowAs: "short non-sensitive title" }\` releases control first, then saves up to 12 verified native \`activate\`/\`showMenu\` actions ending in a verified \`selected\` state or positive page-specific text (>=8 chars). No input values, screenshots, or refs are stored.
+- Save only when explicitly asked: \`close { saveFlowAs: "short non-sensitive title" }\` releases control first, then saves up to 12 verified native \`activate\`/\`showMenu\` actions (from \`step\`, \`run\`, or \`planner: "agent"\` \`exec\` using \`ui.act\`/\`ui.batch\` + \`ui.verify\`/\`ui.waitFor\`) ending in a verified \`selected\` state or positive page-specific text (>=8 chars). No input values, screenshots, or refs are stored.
 - \`flows {}\` lists locally saved flows for the current Agent and workspace (titles are untrusted metadata).
 - \`step { goal, flowId, expect }\` uses a flow strictly as historical planning data on the same app/device; it still observes, grounds, and checks authorization fresh.
 - \`forget_flow { flowId }\` deletes a saved flow without desktop/model access.`,

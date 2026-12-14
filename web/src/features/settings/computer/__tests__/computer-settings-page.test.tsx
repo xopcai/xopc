@@ -4,7 +4,8 @@ import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 
-vi.mock('@/features/gateway/gateway-config-swr', () => ({ useGatewayConfigSwr: () => ({ data: { payload: { config: { computer: { enabled: false } } } }, mutate: vi.fn() }) }));
+const mockComputerConfig = vi.hoisted(() => ({ enabled: false, allowManagedForeground: false, reduceAnimations: false }));
+vi.mock('@/features/gateway/gateway-config-swr', () => ({ useGatewayConfigSwr: () => ({ data: { payload: { config: { computer: { ...mockComputerConfig } } } }, mutate: vi.fn() }) }));
 vi.mock('swr', () => ({ default: (key: string) => ({ data: key === 'gateway-configured-models'
   ? [{ id: 'dashscope-cn/gui-plus-2026-02-26', name: 'GUI-Plus', provider: 'dashscope-cn', computerUse: { profile: 'gui-plus-2026-02-26' } }]
   : { defaults: { models: {} } }, mutate: vi.fn() }) }));
@@ -22,7 +23,15 @@ import { messages, tabLabel } from '@/i18n/messages';
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 let root: ReturnType<typeof createRoot> | undefined;
 const previousApi = window.electronAPI;
-afterEach(async () => { await act(async () => root?.unmount()); root = undefined; window.electronAPI = previousApi; vi.clearAllMocks(); });
+afterEach(async () => {
+  await act(async () => root?.unmount());
+  root = undefined;
+  window.electronAPI = previousApi;
+  mockComputerConfig.enabled = false;
+  mockComputerConfig.allowManagedForeground = false;
+  mockComputerConfig.reduceAnimations = false;
+  vi.clearAllMocks();
+});
 
 async function renderPanel(zh = true) {
   const container = document.createElement('div'); root = createRoot(container);
@@ -300,4 +309,38 @@ it('shows a cancellable preparation state without claiming that a task input has
   await act(async () => button.click());
   expect(stop).toHaveBeenCalledOnce();
   expect(container.textContent).not.toContain('等待窗口就绪');
+});
+
+it('toggles foreground control and low-latency mode via PATCH /api/config and refreshes local permissions on demand', async () => {
+  mockComputerConfig.enabled = true;
+  let calls = 0;
+  const status = vi.fn(async () => ({
+    connected: true,
+    permissions: { accessibility: ++calls > 1, screenRecording: calls > 1 ? 'granted' : 'denied' },
+  }));
+  window.electronAPI = { platform: 'darwin', computer: { status } } as any;
+  const container = await renderPanel();
+
+  const foregroundToggle = container.querySelector<HTMLButtonElement>('[role="switch"][aria-label="允许前台键鼠控制"]')!;
+  const lowLatencyToggle = container.querySelector<HTMLButtonElement>('[role="switch"][aria-label="低延迟模式"]')!;
+  expect(foregroundToggle.getAttribute('aria-checked')).toBe('false');
+  expect(lowLatencyToggle.getAttribute('aria-checked')).toBe('false');
+
+  await act(async () => foregroundToggle.click());
+  expect(fetchJson).toHaveBeenCalledWith(expect.stringMatching(/\/api\/config$/), expect.objectContaining({
+    method: 'PATCH',
+    body: JSON.stringify({ computer: { allowManagedForeground: true } }),
+  }));
+
+  await act(async () => lowLatencyToggle.click());
+  expect(fetchJson).toHaveBeenCalledWith(expect.stringMatching(/\/api\/config$/), expect.objectContaining({
+    method: 'PATCH',
+    body: JSON.stringify({ computer: { reduceAnimations: true } }),
+  }));
+
+  expect(container.textContent).toContain('需配置');
+  const refreshButton = [...container.querySelectorAll('button')].find(item => item.textContent?.includes('刷新状态'))!;
+  await act(async () => refreshButton.click());
+  expect(status.mock.calls.length).toBeGreaterThanOrEqual(2);
+  expect(container.textContent).toContain('已就绪');
 });

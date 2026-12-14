@@ -68,10 +68,10 @@ export function ComputerModelSettings({ zh }: { zh: boolean }) {
           {registry.isLoading ? <Skeleton className="h-11 w-full rounded-lg" /> : <ModelSelector
             value={model} onChange={value => { setModel(value); setSavedNotice(null); }} disabled={busy}
             capabilitiesFilter="computer-use" models={models} modelsError={registry.error}
-            placeholder={t.selectModel} searchPlaceholder={t.searchModel} noMatches={t.noModels}
-            registryEmptyHint={t.noModels} allowEmpty emptyLabel={t.noModel} ariaLabel={t.modelLabel}
+            placeholder={t.autoAgentModelOption} searchPlaceholder={t.searchModel} noMatches={t.noModels}
+            registryEmptyHint={t.noModels} allowEmpty emptyLabel={t.autoAgentModelOption} ariaLabel={t.modelLabel}
             className="w-full" contentAlign="start" />}
-          <p className="text-xs text-fg-muted">{t.modelDataUse}</p>
+          <p className="text-xs text-fg-muted">{model ? t.modelDataUse : t.autoAgentModelHint}</p>
           {!compatible && canCheckModels && <p role="status" className="text-sm text-warning">{t.modelUnavailable}</p>}
         </div>
         <div className="mt-4 space-y-2 border-t border-edge-subtle pt-4">

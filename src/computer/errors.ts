@@ -13,8 +13,8 @@ export const ComputerValidationSchema = z.object({
     path: z.array(z.union([z.enum(['unknown_field', 'name', 'arguments', 'proposal', 'action', 'kind',
       'actions', 'refs', 'ref', 'text', 'coordinate', 'keys', 'pixels', 'time', 'status', 'point',
       'x', 'y', 'button', 'count', 'from', 'to', 'deltaX', 'deltaY', 'durationMs', 'claimedSuccess',
-      'reason', 'steps', 'label', 'when', 'role', 'value', 'bounds', 'description', 'expect', 'fresh', 'height',
-      'labelContains', 'maxResults', 'modifiers', 'nearPoint', 'onlyActionable', 'onlyVisible', 'region', 'snapshotId',
+      'reason', 'steps', 'label', 'when', 'role', 'value', 'bounds', 'description', 'expect', 'fresh', 'grid', 'height',
+      'labelContains', 'maxResults', 'modifiers', 'nearPoint', 'ocrBoxes', 'onlyActionable', 'onlyVisible', 'region', 'snapshotId',
       'target', 'targetKey', 'timeoutMs', 'valueContains', 'visual', 'visualTransition', 'width']), z.number().int().min(0).max(16384)])).max(10),
     code: z.enum(['invalid_type', 'invalid_value', 'invalid_union', 'unrecognized_keys', 'too_small',
       'too_big', 'invalid_format', 'not_multiple_of', 'custom', 'missing_point', 'outside_frame',
@@ -85,6 +85,7 @@ export function computerRecoveryDirective(code: string, dispatch: 'notStarted' |
     COMPUTER_LOCAL_UI_REQUIRED: 'show_xopc_window', COMPUTER_CAPTURE_UNAVAILABLE: 'wait_and_observe',
     COMPUTER_CAPTURE_REQUIRED: 'wait_and_observe', COMPUTER_OS_PERMISSION_REQUIRED: 'check_capture_permission',
     COMPUTER_BACKGROUND_INPUT_UNSUPPORTED: 'manual_input', COMPUTER_INPUT_REFUSED: 'manual_input',
+    COMPUTER_FOREGROUND_CONTROL_DISABLED: 'manual_input',
     COMPUTER_WINDOW_CHANGED: 'reselect_window', COMPUTER_CAPTURE_TARGET_MISMATCH: 'reselect_window',
     COMPUTER_WINDOW_NOT_FOCUSED: 'reselect_window', COMPUTER_WINDOW_NOT_HIT: 'reselect_window',
     COMPUTER_INPUT_ARBITER_UNAVAILABLE: 'manual_input',
@@ -123,6 +124,7 @@ export function computerRecovery(code: string): string {
     case 'COMPUTER_CAPTURE_UNAVAILABLE': case 'COMPUTER_CAPTURE_REQUIRED': return 'The selected window could not provide a usable screenshot after bounded capture attempts. This does not establish missing permissions or another desktop. Inspect its visibility and the action receipt; a completed input must not be replayed. Reopen and observe after a local state change.';
     case 'COMPUTER_CAPTURE_TARGET_MISMATCH': return 'The captured native window does not match the selected target. Control is stopped. Select the intended window again; do not reuse refs, coordinates or replay prior inputs.';
     case 'COMPUTER_BACKGROUND_INPUT_UNSUPPORTED': return 'The native driver explicitly reports that this input cannot be delivered in the background. Complete this step manually; do not switch to foreground/global injection or replay it.';
+    case 'COMPUTER_FOREGROUND_CONTROL_DISABLED': return 'Foreground mouse and keyboard control is disabled in Computer Use settings. Ask the user to enable Allow foreground mouse & keyboard in Settings > Computer Use or complete this step manually; never bypass with shell or other tools.';
     case 'COMPUTER_INPUT_REFUSED': return 'The application refused this input without an established cause. Inspect the receipt and actual result; do not infer that foreground focus will fix it or automatically replay input.';
 
     case 'COMPUTER_WINDOWS_TEXT_INPUT_UNVERIFIED': case 'COMPUTER_WINDOWS_KEY_INPUT_UNVERIFIED':
