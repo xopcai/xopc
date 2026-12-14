@@ -55,6 +55,8 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -389,22 +391,56 @@ internal fun SideChatModalSheet(
             val isRunning = item?.isRunning == true
             val hasText = draft.isNotBlank()
             if (isRunning && !hasText) {
-              Button(
+              val stopping = sideChatId in state.stoppingIds
+              val stopLabel = if (isZh) "停止" else "Stop"
+              IconButton(
                 onClick = onAbort,
-                enabled = sideChatId !in state.stoppingIds,
-                shape = CircleShape,
-                modifier = Modifier.height(44.dp).testTag("side-chat-stop"),
+                enabled = !stopping,
+                modifier = Modifier
+                  .size(width = COMPOSER_ACTION_TOUCH_WIDTH, height = COMPOSER_ACTION_TOUCH_HEIGHT)
+                  .semantics { contentDescription = stopLabel }
+                  .testTag("side-chat-stop"),
               ) {
-                Text(if (isZh) "停止" else "Stop")
+                Box(
+                  Modifier
+                    .size(COMPOSER_ACTION_CIRCLE_SIZE)
+                    .background(
+                      MaterialTheme.colorScheme.onSurface.copy(alpha = if (stopping) 0.55f else 1f),
+                      CircleShape,
+                    ),
+                  contentAlignment = Alignment.Center,
+                ) {
+                  Box(Modifier.size(10.dp).background(MaterialTheme.colorScheme.surface, RoundedCornerShape(2.5.dp)))
+                }
               }
             } else {
-              Button(
+              val sendEnabled = hasText && sideChatId !in state.sendingIds
+              val sendLabel = if (isZh) "发送" else "Send"
+              IconButton(
                 onClick = onSend,
-                enabled = hasText && sideChatId !in state.sendingIds,
-                shape = CircleShape,
-                modifier = Modifier.height(44.dp).testTag("side-chat-send"),
+                enabled = sendEnabled,
+                modifier = Modifier
+                  .size(width = COMPOSER_ACTION_TOUCH_WIDTH, height = COMPOSER_ACTION_TOUCH_HEIGHT)
+                  .semantics { contentDescription = sendLabel }
+                  .testTag("side-chat-send"),
               ) {
-                Text(if (isZh) "发送" else "Send")
+                Box(
+                  Modifier
+                    .size(COMPOSER_ACTION_CIRCLE_SIZE)
+                    .background(
+                      if (sendEnabled) LocalChatColors.current.action
+                      else LocalChatColors.current.action.copy(alpha = 0.38f),
+                      CircleShape,
+                    ),
+                  contentAlignment = Alignment.Center,
+                ) {
+                  Icon(
+                    painterResource(R.drawable.action_arrow_up),
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                    tint = LocalChatColors.current.onAction,
+                  )
+                }
               }
             }
           }

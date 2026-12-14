@@ -23,7 +23,7 @@ const MORE_HOVER_CLOSE_MS = 300;
 const SETTLE_DURATION_MS = 180;
 const CLICK_SUPPRESS_MS = 260;
 const DEFAULT_GRID_COLUMNS = 3;
-const GRID_GAP_FALLBACK_PX = 4;
+const GRID_GAP_FALLBACK_PX = 6;
 
 type SlotMetric = {
   id: string;
@@ -119,8 +119,8 @@ function measureOverflowGrid(container: HTMLElement | null): {
   const slots: NavGridSlot[] = Array.from(container.querySelectorAll<HTMLElement>('[data-nav-slot-id]'))
     .map((el) => {
       const rect = el.getBoundingClientRect();
-      const width = rect.width || 78;
-      const height = rect.height || 60;
+      const width = rect.width || 84;
+      const height = rect.height || 64;
       const left = rect.left;
       const top = rect.top;
       return {
@@ -303,8 +303,8 @@ function applyOverlayTransform(session: ActiveDragSession): void {
   let clampedOffsetY: number;
 
   if (isTileVisual) {
-    const tileWidth = session.overflowSlots[0]?.width ?? session.source.originRect.width ?? 78;
-    const tileHeight = session.overflowSlots[0]?.height ?? session.source.originRect.height ?? 60;
+    const tileWidth = session.overflowSlots[0]?.width ?? session.source.originRect.width ?? 84;
+    const tileHeight = session.overflowSlots[0]?.height ?? session.source.originRect.height ?? 64;
     if (session.source.kind === 'overflow') {
       clampedOffsetX = Math.max(12, Math.min(session.offsetX, tileWidth - 12));
       clampedOffsetY = Math.max(12, Math.min(session.offsetY, tileHeight - 12));

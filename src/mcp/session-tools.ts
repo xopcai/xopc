@@ -1,18 +1,37 @@
 import { z } from 'zod';
 
-import { CapabilityError, defineReadCapability, type CapabilityContext, type CapabilityDispatcher } from '../capabilities/runtime/dispatcher.js';
-import type { Config } from '../config/schema.js';
-import { canShareConversationHistory, canSearchHistoryEntry } from '../session/history-recall-policy.js';
+import { AgentIdSchema } from '../agent-config/schema.js';
 import { isAssistantConversation } from '../assistant/repository.js';
+import {
+  CapabilityError,
+  defineAtomicCapability,
+  defineExternalCapability,
+  defineReadCapability,
+  type CapabilityContext,
+  type CapabilityDispatcher,
+} from '../capabilities/runtime/dispatcher.js';
+import type { Config } from '../config/schema.js';
+import { resolveProjectAgentId } from '../projects/project-agent.js';
+import type { ProjectService } from '../projects/project-service.js';
+import { agentExists, getDefaultAgentId } from '../routing/resolve-route.js';
+import { canSearchHistoryEntry, canShareConversationHistory } from '../session/history-recall-policy.js';
+import { readSessionSearchSnippet } from '../session/search-snippet.js';
 import {
   isRuntimeOnlyTranscriptMessage,
   isTranscriptCompactionEntry,
   isTranscriptCustomMessageEntry,
   type TranscriptStoredRow,
 } from '../session/session-context-for-llm.js';
-import { readSessionSearchSnippet } from '../session/search-snippet.js';
+import { normalizeWorkingDirectoryInput } from '../session/session-workspace.js';
+import { SessionStatus } from '../session/types.js';
+import { updateSessionConfig } from '../storage/sqlite/config-repository.js';
+import { createConversation } from '../storage/sqlite/conversation-repository.js';
 import { getSessionMetadata } from '../storage/sqlite/session-read-repository.js';
-import { listSessionMetadata } from '../storage/sqlite/session-repository.js';
+import {
+  deleteSessionRecord,
+  listSessionMetadata,
+  patchSessionMetadata,
+} from '../storage/sqlite/session-repository.js';
 import { loadCompactionSourceSnapshot, loadTranscriptRowsForSession } from '../storage/sqlite/transcript-repository.js';
 
 const MAX_MESSAGE_TEXT_CHARS = 4_000;
@@ -67,10 +86,54 @@ export const McpSessionReadOutput = z.object({
   }).optional(),
 });
 
+export const McpSessionCreateOutput = z.object({
+  ok: z.literal(true),
+  session: sessionSummarySchema.extend({
+    transcriptId: z.string().optional(),
+    workingDirectory: z.string().optional(),
+  }),
+});
+
+export const McpSessionUpdateOutput = z.object({
+  ok: z.literal(true),
+  session: sessionSummarySchema.extend({
+    status: z.enum(['active', 'idle', 'archived', 'pinned']),
+    tags: z.array(z.string()),
+  }),
+});
+
+export const McpSessionDeleteOutput = z.object({
+  ok: z.literal(true),
+  deleted: z.boolean(),
+  conversationId: z.string(),
+});
+
+export interface McpSessionToolsDeps {
+  getConfig: () => Config;
+  getProjects?: () => ProjectService | undefined;
+  deleteSession?: (conversationId: string) => Promise<{ deleted: boolean }>;
+  onSessionChanged?: (conversationId: string, action: 'created' | 'updated' | 'deleted') => void;
+}
+
 export const mcpSessionTools = {
   'xopc.sessions.list': { scope: 'workspace.read' as const, output: McpSessionListOutput },
   'xopc.sessions.search': { scope: 'workspace.read' as const, output: McpSessionSearchOutput },
   'xopc.sessions.read': { scope: 'workspace.read' as const, output: McpSessionReadOutput },
+  'xopc.sessions.create': {
+    scope: 'sessions.write' as const,
+    output: McpSessionCreateOutput,
+    description: 'Create a new xopc chat session (optionally bound to an agentId, projectId, name, tags, or workingDirectory).',
+  },
+  'xopc.sessions.update': {
+    scope: 'sessions.write' as const,
+    output: McpSessionUpdateOutput,
+    description: 'Rename a chat session or update its tags, pinned state, or archived state.',
+  },
+  'xopc.sessions.delete': {
+    scope: 'sessions.write' as const,
+    output: McpSessionDeleteOutput,
+    description: 'Delete a chat session by conversationId (Personal AI sessions cannot be deleted).',
+  },
 } as const;
 
 function isDirectHandoffAncestor(sourceConversationId: string | undefined, targetConversationId: string): boolean {
@@ -196,7 +259,14 @@ function visibleTranscriptMessages(
   return out;
 }
 
-export function registerSessionTools(dispatcher: CapabilityDispatcher, getConfig: () => Config): void {
+export function registerSessionTools(
+  dispatcher: CapabilityDispatcher,
+  depsOrGetConfig: McpSessionToolsDeps | (() => Config),
+): void {
+  const deps: McpSessionToolsDeps = typeof depsOrGetConfig === 'function'
+    ? { getConfig: depsOrGetConfig }
+    : depsOrGetConfig;
+  const { getConfig } = deps;
   const policy = {
     majorVersion: 1,
     effect: 'read' as const,
@@ -344,6 +414,184 @@ export function registerSessionTools(dispatcher: CapabilityDispatcher, getConfig
         totalMessages: allMessages.length,
         hasMore: offset + slice.length < allMessages.length,
         messages: slice,
+      };
+    },
+  }));
+
+  dispatcher.register(defineAtomicCapability({
+    majorVersion: 1,
+    effect: 'local-write',
+    surfaces: ['mcp'],
+    scopes: ['sessions.write'],
+    id: 'xopc.sessions.create',
+    description: mcpSessionTools['xopc.sessions.create'].description,
+    input: z.strictObject({
+      name: z.string().trim().min(1).max(200).optional(),
+      agentId: AgentIdSchema.optional(),
+      projectId: z.string().trim().min(1).max(200).optional(),
+      tags: z.array(z.string().trim().min(1).max(64)).max(20).optional(),
+      workingDirectory: z.string().trim().min(1).max(1000).optional(),
+      model: z.string().trim().min(1).max(200).optional(),
+      thinkingLevel: z.enum(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'adaptive']).optional(),
+    }),
+    output: McpSessionCreateOutput,
+    execute(input, context) {
+      context.assertCurrent?.();
+      const cfg = getConfig();
+      const projects = deps.getProjects?.();
+      const project = input.projectId ? projects?.get(input.projectId) : undefined;
+      if (input.projectId && projects && !project) {
+        throw new CapabilityError('NOT_FOUND', `Project not found: ${input.projectId}`);
+      }
+      if (project && project.status !== undefined && project.status !== 'active') {
+        throw new CapabilityError('INVALID_INPUT', 'Cannot create a session inside an archived project');
+      }
+      if (input.workingDirectory && input.projectId) {
+        throw new CapabilityError('INVALID_INPUT', 'A project controls the working directory; omit workingDirectory when projectId is set');
+      }
+      let normalizedWorkingDir: string | undefined;
+      if (input.workingDirectory) {
+        const normalized = normalizeWorkingDirectoryInput(input.workingDirectory);
+        if (normalized.ok === false) {
+          throw new CapabilityError('INVALID_INPUT', normalized.error);
+        }
+        normalizedWorkingDir = normalized.path;
+      }
+
+      let resolvedAgentId: string;
+      try {
+        if (projects) {
+          resolvedAgentId = resolveProjectAgentId({
+            config: cfg,
+            projects,
+            explicitAgentId: input.agentId,
+            projectId: input.projectId,
+          });
+        } else if (input.agentId) {
+          if (!agentExists(input.agentId)) {
+            throw new CapabilityError('NOT_FOUND', `Agent not found or disabled: ${input.agentId}`);
+          }
+          resolvedAgentId = input.agentId;
+        } else {
+          resolvedAgentId = getDefaultAgentId();
+        }
+      } catch (error) {
+        if (error instanceof CapabilityError) throw error;
+        throw new CapabilityError('NOT_FOUND', error instanceof Error ? error.message : String(error));
+      }
+
+      const created = createConversation({
+        agentId: resolvedAgentId,
+        sourceChannel: 'webchat',
+        ...(input.name ? { name: input.name } : {}),
+        ...(input.projectId ? { projectId: input.projectId } : {}),
+        ...(input.tags?.length ? { tags: input.tags } : {}),
+      });
+      if (normalizedWorkingDir || input.model || input.thinkingLevel) {
+        updateSessionConfig(
+          created.key,
+          {
+            ...(normalizedWorkingDir ? { workingDirectoryOverride: normalizedWorkingDir } : {}),
+            ...(input.model ? { modelOverride: input.model } : {}),
+            ...(input.thinkingLevel ? { thinkingLevel: input.thinkingLevel } : {}),
+          },
+          '',
+        );
+      }
+      return {
+        ok: true as const,
+        session: {
+          ...toSummary(created),
+          ...(created.transcriptId ? { transcriptId: created.transcriptId } : {}),
+          ...(normalizedWorkingDir ? { workingDirectory: normalizedWorkingDir } : {}),
+        },
+      };
+    },
+    afterCommit(result) {
+      deps.onSessionChanged?.(result.session.conversationId, 'created');
+    },
+  }));
+
+  dispatcher.register(defineAtomicCapability({
+    majorVersion: 1,
+    effect: 'local-write',
+    surfaces: ['mcp'],
+    scopes: ['sessions.write'],
+    id: 'xopc.sessions.update',
+    description: mcpSessionTools['xopc.sessions.update'].description,
+    input: z.strictObject({
+      conversationId: z.string().trim().min(1).max(200),
+      name: z.string().trim().min(1).max(200).optional(),
+      tags: z.array(z.string().trim().min(1).max(64)).max(20).optional(),
+      status: z.enum(['active', 'archived', 'pinned']).optional(),
+    }).refine(
+      value => value.name !== undefined || value.tags !== undefined || value.status !== undefined,
+      'Provide at least one field to update (name, tags, or status)',
+    ),
+    output: McpSessionUpdateOutput,
+    execute({ conversationId, name, tags, status }, context) {
+      context.assertCurrent?.();
+      const existing = getSessionMetadata(conversationId);
+      if (!existing || existing.hiddenFromSessionList || isAssistantConversation(conversationId)) {
+        throw new CapabilityError('NOT_FOUND', `Session not found: ${conversationId}`);
+      }
+      const nextStatus = status === undefined
+        ? undefined
+        : status === 'pinned'
+          ? SessionStatus.PINNED
+          : status === 'archived'
+            ? SessionStatus.ARCHIVED
+            : SessionStatus.ACTIVE;
+      const updated = patchSessionMetadata(conversationId, {
+        ...(name !== undefined ? { name } : {}),
+        ...(tags !== undefined ? { tags } : {}),
+        ...(nextStatus !== undefined ? { status: nextStatus } : {}),
+      });
+      return {
+        ok: true as const,
+        session: {
+          ...toSummary(updated),
+          status: updated.status,
+          tags: updated.tags ?? [],
+        },
+      };
+    },
+    afterCommit(result) {
+      deps.onSessionChanged?.(result.session.conversationId, 'updated');
+    },
+  }));
+
+  dispatcher.register(defineExternalCapability({
+    majorVersion: 1,
+    effect: 'external-write',
+    recovery: 'manual',
+    surfaces: ['mcp'],
+    scopes: ['sessions.write'],
+    id: 'xopc.sessions.delete',
+    description: mcpSessionTools['xopc.sessions.delete'].description,
+    input: z.strictObject({
+      conversationId: z.string().trim().min(1).max(200),
+    }),
+    output: McpSessionDeleteOutput,
+    async execute({ conversationId }, context) {
+      context.assertCurrent?.();
+      if (isAssistantConversation(conversationId)) {
+        throw new CapabilityError('FORBIDDEN', 'Personal AI sessions cannot be deleted');
+      }
+      const existing = getSessionMetadata(conversationId);
+      if (!existing) {
+        throw new CapabilityError('NOT_FOUND', `Session not found: ${conversationId}`);
+      }
+      const outcome = deps.deleteSession
+        ? await deps.deleteSession(conversationId)
+        : { deleted: deleteSessionRecord(conversationId) };
+      if (outcome.deleted) {
+        deps.onSessionChanged?.(conversationId, 'deleted');
+      }
+      return {
+        ok: true as const,
+        deleted: outcome.deleted,
+        conversationId,
       };
     },
   }));

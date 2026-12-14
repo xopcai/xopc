@@ -109,18 +109,33 @@ export class XopcAssistantOverviewViewModel {
   @Computed get hasFollowingItems(): boolean {
     return this.matters.length > 0 || this.oneShotFollowUps.length > 0 || this.recurringFollowUps.length > 0;
   }
+  @Computed get hasFollowingContent(): boolean {
+    return this.hasFollowingItems || this.promotions.length > 0 || this.schedules.length > 0 || this.focusRules.length > 0;
+  }
+  @Computed get hasFollowingError(): boolean {
+    return Boolean(this.followingError || this.promotionsError || this.scheduleError || this.focusRulesError);
+  }
   @Computed get followingBadgeCount(): number {
     return countFollowingBadge(this.following, this.promotions, this.schedules);
   }
   @Computed get followingTabInitialLoading(): boolean {
-    return !this.followingLoaded && !this.schedulesLoaded && !this.focusRulesLoaded
-      && (this.followingLoading || this.schedulesLoading || this.focusRulesLoading);
+    return !this.hasFollowingContent
+      && (this.followingLoading || this.promotionsLoading || this.schedulesLoading || this.focusRulesLoading);
+  }
+  @Computed get followingTabAllFailed(): boolean {
+    return !this.followingTabInitialLoading && !this.hasFollowingContent && this.hasFollowingError;
   }
   @Computed get followingTabEmpty(): boolean {
     return this.followingLoaded && this.promotionsLoaded && this.schedulesLoaded && this.focusRulesLoaded
       && !this.followingLoading && !this.promotionsLoading && !this.schedulesLoading && !this.focusRulesLoading
-      && !this.followingError && !this.promotionsError && !this.scheduleError && !this.focusRulesError
-      && !this.hasFollowingItems && this.promotions.length === 0 && this.schedules.length === 0 && this.focusRules.length === 0;
+      && !this.hasFollowingError && !this.hasFollowingContent;
+  }
+
+  retryFollowingAll(): void {
+    if (this.followingError || !this.followingLoaded) void this.loadFollowing();
+    if (this.promotionsError || !this.promotionsLoaded) void this.loadPromotions();
+    if (this.scheduleError || !this.schedulesLoaded) void this.loadSchedules();
+    if (this.focusRulesError || !this.focusRulesLoaded) void this.loadFocusRules();
   }
 
   dispose(): void { this.generation++; }

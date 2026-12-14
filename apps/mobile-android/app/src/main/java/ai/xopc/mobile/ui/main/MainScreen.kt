@@ -4532,6 +4532,10 @@ private fun AssistantAddAction(connection: ConnectionUiState, open: Boolean, onC
   }
 }
 
+internal val COMPOSER_ACTION_CIRCLE_SIZE = 32.dp
+internal val COMPOSER_ACTION_TOUCH_WIDTH = 40.dp
+internal val COMPOSER_ACTION_TOUCH_HEIGHT = 44.dp
+
 @Composable
 private fun AssistantComposerButtons(connection: ConnectionUiState,
   onSendMessage: () -> Unit, onStopRun: () -> Unit, voiceBusy: Boolean) {
@@ -4539,18 +4543,24 @@ private fun AssistantComposerButtons(connection: ConnectionUiState,
     connection.draftAttachments.isNotEmpty()
   if (hasPayload) {
     val sendLabel = stringResource(R.string.assistant_send)
-    IconButton(onClick = onSendMessage, modifier = Modifier.size(48.dp)
-      .semantics { contentDescription = sendLabel }.testTag("assistant-send"),
-      enabled = !voiceBusy && !connection.sending && !connection.taskScopeLoading &&
-        !connection.attachmentLoading &&
-        connection.draftModelReady && connection.realtimeStatus == "connected" &&
-        connection.pendingInput == null && !connection.isConversationDeleting(connection.selectedConversationId)) {
-      Box(Modifier.size(36.dp).background(
-        if (connection.sending) MaterialTheme.colorScheme.surfaceContainerHigh else LocalChatColors.current.action,
-        CircleShape), contentAlignment = Alignment.Center) {
-        if (connection.sending) BrandLoadingIndicator(extent = 24.dp)
-        else Text("↑", style = MaterialTheme.typography.titleLarge,
-          color = LocalChatColors.current.onAction)
+    val sendEnabled = !voiceBusy && !connection.sending && !connection.taskScopeLoading &&
+      !connection.attachmentLoading &&
+      connection.draftModelReady && connection.realtimeStatus == "connected" &&
+      connection.pendingInput == null && !connection.isConversationDeleting(connection.selectedConversationId)
+    val sendCircleColor = when {
+      connection.sending -> MaterialTheme.colorScheme.surfaceContainerHigh
+      sendEnabled -> LocalChatColors.current.action
+      else -> LocalChatColors.current.action.copy(alpha = 0.38f)
+    }
+    IconButton(onClick = onSendMessage,
+      modifier = Modifier.size(width = COMPOSER_ACTION_TOUCH_WIDTH, height = COMPOSER_ACTION_TOUCH_HEIGHT)
+        .semantics { contentDescription = sendLabel }.testTag("assistant-send"),
+      enabled = sendEnabled) {
+      Box(Modifier.size(COMPOSER_ACTION_CIRCLE_SIZE).background(sendCircleColor, CircleShape)
+        .testTag("assistant-send-circle"), contentAlignment = Alignment.Center) {
+        if (connection.sending) BrandLoadingIndicator(extent = 18.dp)
+        else Icon(painterResource(R.drawable.action_arrow_up), contentDescription = null,
+          modifier = Modifier.size(16.dp), tint = LocalChatColors.current.onAction)
       }
     }
   }
@@ -4558,12 +4568,18 @@ private fun AssistantComposerButtons(connection: ConnectionUiState,
     val stopLabel = stringResource(if (connection.stoppingRun) R.string.assistant_stopping
       else R.string.assistant_stop)
     if (connection.stoppingRun) Text(stopLabel, style = MaterialTheme.typography.labelSmall,
-      color = MaterialTheme.colorScheme.onSurfaceVariant)
-    IconButton(onClick = onStopRun, modifier = Modifier.size(48.dp)
-      .semantics { contentDescription = stopLabel }.testTag("assistant-stop")
-      .background(MaterialTheme.colorScheme.onSurface, CircleShape),
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+      modifier = Modifier.padding(end = 4.dp))
+    val stopCircleColor = MaterialTheme.colorScheme.onSurface.copy(
+      alpha = if (connection.stoppingRun) 0.55f else 1f)
+    IconButton(onClick = onStopRun,
+      modifier = Modifier.size(width = COMPOSER_ACTION_TOUCH_WIDTH, height = COMPOSER_ACTION_TOUCH_HEIGHT)
+        .semantics { contentDescription = stopLabel }.testTag("assistant-stop"),
       enabled = !connection.stoppingRun) {
-      Text("■", color = MaterialTheme.colorScheme.surface)
+      Box(Modifier.size(COMPOSER_ACTION_CIRCLE_SIZE).background(stopCircleColor, CircleShape)
+        .testTag("assistant-stop-circle"), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(10.dp).background(MaterialTheme.colorScheme.surface, RoundedCornerShape(2.5.dp)))
+      }
     }
   }
 }

@@ -17,6 +17,7 @@ import {
 } from '../capabilities/runtime/dispatcher.js';
 import type { BrowserRuntime } from '../browser/runtime/browser-runtime.js';
 import type { BrowserWorkflowStore } from '../browser/workflow/index.js';
+import type { CalendarService } from '../calendar/index.js';
 import type { Config } from '../config/schema.js';
 import type { ChatScheduleService } from '../chat-schedules/index.js';
 import type { FileSpaceService } from '../files/file-service.js';
@@ -47,6 +48,9 @@ export interface McpDelegationDeps {
   getConfig: () => Config;
   getProjects: () => ProjectService;
   getFiles: () => FileSpaceService;
+  getCalendar?: () => CalendarService | undefined;
+  deleteSession?: (conversationId: string) => Promise<{ deleted: boolean }>;
+  onSessionChanged?: (conversationId: string, action: 'created' | 'updated' | 'deleted') => void;
   getChatSchedules?: () => ChatScheduleService | undefined;
   getBrowserRuntime?: () => BrowserRuntime | undefined;
   getWorkflowStore?: () => BrowserWorkflowStore | undefined;

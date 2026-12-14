@@ -305,4 +305,25 @@ class UiArchitectureGuardTest {
     assertTrue("MobileTabNavigation must not declare legacy DiscussionNote route",
       !nav.contains("DiscussionNote"))
   }
+
+  @Test
+  fun composerSendAndStopButtonsUseCompactMatchingCircles() {
+    assertEquals(32f, COMPOSER_ACTION_CIRCLE_SIZE.value)
+    assertEquals(40f, COMPOSER_ACTION_TOUCH_WIDTH.value)
+    assertEquals(44f, COMPOSER_ACTION_TOUCH_HEIGHT.value)
+    assertTrue(
+      "Visual circle must leave balanced breathing room inside the compact dock control",
+      COMPOSER_ACTION_CIRCLE_SIZE < ROOT_DOCK_CONTROL_HEIGHT,
+    )
+    val mainScreen = File(uiMainDir(), "MainScreen.kt").readText()
+    assertTrue(mainScreen.contains("testTag(\"assistant-send-circle\")"))
+    assertTrue(mainScreen.contains("testTag(\"assistant-stop-circle\")"))
+    assertTrue(mainScreen.contains("R.drawable.action_arrow_up"))
+    assertTrue(
+      "Stop button must not paint CircleShape directly on the outer IconButton",
+      !mainScreen.contains(".testTag(\"assistant-stop\")\n      .background("),
+    )
+    val sideChat = File(uiMainDir(), "SideChatSheet.kt").readText()
+    assertTrue(sideChat.contains(".size(COMPOSER_ACTION_CIRCLE_SIZE)"))
+  }
 }

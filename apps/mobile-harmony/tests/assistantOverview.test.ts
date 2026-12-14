@@ -351,13 +351,55 @@ it('loads and mutates following, autonomy promotions, schedules, and focus rules
   expect(model.focusRules.map(rule => rule.id)).toEqual(['rule-2']);
 });
 
-it('uses 3 tabs in AssistantOverview with chat-first creation and no modal schedule setup', () => {
+it('consolidates following failures when no content loaded and retries failed feeds', async () => {
+  const model = new XopcAssistantOverviewViewModel();
+
+  request.mockRejectedValueOnce(new Error('Following failed'));
+  request.mockRejectedValueOnce(new Error('Promotions failed'));
+  request.mockResolvedValueOnce(JSON.stringify({ payload: [] }));
+  request.mockRejectedValueOnce(new Error('Focus rules failed'));
+
+  await Promise.all([model.loadFollowing(), model.loadPromotions(), model.loadSchedules(), model.loadFocusRules()]);
+  expect(model.hasFollowingContent).toBe(false);
+  expect(model.hasFollowingError).toBe(true);
+  expect(model.followingTabInitialLoading).toBe(false);
+  expect(model.followingTabEmpty).toBe(false);
+  expect(model.followingTabAllFailed).toBe(true);
+
+  request.mockReset();
+  request.mockResolvedValueOnce(JSON.stringify({
+    payload: { matters: [], oneShot: [], recurring: [], waitingMatterCount: 0, inboxPendingCount: 0, digestBufferedCount: 0, activeCount: 0 },
+  }));
+  request.mockResolvedValueOnce(JSON.stringify({ payload: { items: [] } }));
+  request.mockResolvedValueOnce(JSON.stringify({ payload: { rules: [] } }));
+
+  model.retryFollowingAll();
+  expect(model.followingTabInitialLoading).toBe(true);
+  await vi.waitFor(() => {
+    expect(model.followingTabInitialLoading).toBe(false);
+  });
+  expect(request.mock.calls.map(([path]) => path)).toEqual([
+    '/api/proactivity/following',
+    '/api/proactivity/autonomy-promotions?status=pending',
+    '/api/proactivity/focus-rules',
+  ]);
+  expect(model.followingTabAllFailed).toBe(false);
+  expect(model.followingTabEmpty).toBe(true);
+});
+
+it('uses 3 top-aligned tabs in AssistantOverview with chat-first creation and clean error states', () => {
   const overview = readFileSync(new URL('../entry/src/main/ets/view/AssistantOverview.ets', import.meta.url), 'utf8');
   const home = readFileSync(new URL('../entry/src/main/ets/view/HomeView.ets', import.meta.url), 'utf8');
 
   expect(overview).toContain("testId: 'assistant-overview-tasks-tab'");
   expect(overview).toContain("testId: 'assistant-overview-following-tab'");
   expect(overview).toContain("testId: 'assistant-overview-library-tab'");
+  expect(overview).toContain("Scroll() { this.tasks() }.width('100%').height('100%').align(Alignment.TopStart)");
+  expect(overview).toContain("Scroll() { this.following() }.width('100%').height('100%').align(Alignment.TopStart)");
+  expect(overview).toContain("Scroll() { this.library() }.width('100%').height('100%').align(Alignment.TopStart)");
+  expect(overview).toContain("id('assistant-overview-following-error')");
+  expect(overview).toContain("id('assistant-overview-following-retry')");
+  expect(overview).toContain('XopcInlineBanner');
   expect(overview).not.toContain('automation-setup');
   expect(overview).not.toContain('XopcAutomationIdeas');
   expect(home).toContain('onDraftInChat: (prompt: string): void => { this.draftInAdaChat(prompt); }');

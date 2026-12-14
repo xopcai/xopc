@@ -123,6 +123,7 @@ export function buildExternalWarmContextBrief(params: {
   }
 
   if (params.builtInMcpMounted && (accessTier === 'read_only' || accessTier === 'read_write')) {
+    const modeLabel = accessTier === 'read_write' ? 'read/write' : 'read-only';
     const browserEnabled = (() => {
       try {
         return (params.cfg ?? loadConfig()).browser.enabled !== false;
@@ -135,34 +136,24 @@ export function buildExternalWarmContextBrief(params: {
         ? ' For live web browsing/automation, use xopc_browser_read (navigate/observe/extract/query_dom/network), xopc_browser_act (click/fill/select/run_script), and xopc_browser_workflow (cached 0-token replay) — all backed by xopc’s built-in browser and live preview.'
         : ' For live read-only web inspection, use xopc_browser_read (navigate/observe/extract/query_dom/network) backed by xopc’s built-in browser.')
       : '';
+    const writeHint = accessTier === 'read_write'
+      ? ' You can create/manage sessions (xopc_sessions_create/update/delete), projects (xopc_projects_create/update/delete/save_context), tasks (xopc_tasks_create with capture or start, xopc_tasks_command), scheduled/event automations (xopc_automations_create/update/set_enabled/run/delete), calendar events (xopc_calendar_create/update/delete), notes, knowledge (xopc_knowledge_write), specialist delegations (xopc_agent_runs_*), agents (xopc_agents_*), and Space records (xopc_local_apps_*).'
+      : ' Use xopc_agent_runs_agents, xopc_agents_list, xopc_automations_list, xopc_calendar_agenda, and xopc_local_apps_list for read-only discovery.';
     const watchHint =
       ' For ongoing follow-ups/watching attached to this chat (e.g. watching PR comments/CI), '
       + 'first probe workspace/PR state read-only, clarify ambiguous high-risk gates (like auto-merge), '
       + 'then call xopc_chat_schedule_propose with concise human-readable fields and an initialWatcherState JSON baseline; '
       + 'call xopc_chat_schedule_stop when objective tool outputs confirm completion.';
-    if (params.projectId) {
-      const modeLabel = accessTier === 'read_write' ? 'read/write' : 'read-only';
-      const writeHint = accessTier === 'read_write'
-        ? ' Use xopc_projects_save_context to record high-value external links (GitHub PR/review, Slack threads, docs), key code entry files, or concise decisions for the user.'
-        : '';
-      sections.push(
-        `## xopc MCP Tools (${modeLabel})\n`
-        + 'The built-in "xopc" MCP server is attached for on-demand lookup when needed: '
-        + 'use xopc_user_context_profile and xopc_knowledge_search for user memory/decisions, '
-        + 'xopc_sessions_list / xopc_sessions_search / xopc_sessions_read for past conversations, '
-        + 'and xopc_notes_* / xopc_tasks_* / xopc_projects_* for workspace notes and tasks.'
-        + writeHint
-        + browserHint
-        + watchHint,
-      );
-    } else {
-      sections.push(
-        '## xopc Built-in MCP Tools\n'
-        + 'The built-in "xopc" MCP server exposes conversation-scoped watch tools (xopc_chat_schedule_get, xopc_chat_schedule_propose, xopc_chat_schedule_pause, xopc_chat_schedule_resume, xopc_chat_schedule_stop).'
-        + browserHint
-        + watchHint,
-      );
-    }
+    sections.push(
+      `## xopc MCP Tools (${modeLabel})\n`
+      + 'The built-in "xopc" MCP server gives full workspace access: '
+      + 'xopc_workspace_search, xopc_projects_*, xopc_notes_*, xopc_tasks_*, xopc_files_*, '
+      + 'xopc_sessions_list / xopc_sessions_search / xopc_sessions_read / xopc_sessions_create, xopc_automations_*, xopc_calendar_*, '
+      + 'and xopc_user_context_profile / xopc_knowledge_* for user memory.'
+      + writeHint
+      + browserHint
+      + watchHint,
+    );
   }
 
   if (sections.length === 0) return undefined;

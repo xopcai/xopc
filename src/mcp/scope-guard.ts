@@ -184,7 +184,16 @@ export function createMcpProjectScopeAuthorizer(
       const targetProjectId = stringField(input, 'projectId');
       return !targetProjectId || allowedProjects.has(targetProjectId);
     }
-    if (capabilityId === 'xopc.sessions.read') {
+    if (capabilityId === 'xopc.knowledge.write') {
+      const scope = stringField(input, 'scope');
+      const targetProjectId = stringField(input, 'projectId');
+      return scope === 'project' && Boolean(targetProjectId && allowedProjects.has(targetProjectId));
+    }
+    if (capabilityId === 'xopc.sessions.create') {
+      const targetProjectId = stringField(input, 'projectId');
+      return Boolean(targetProjectId && allowedProjects.has(targetProjectId));
+    }
+    if (capabilityId === 'xopc.sessions.read' || capabilityId === 'xopc.sessions.update' || capabilityId === 'xopc.sessions.delete') {
       const conversationId = stringField(input, 'conversationId');
       const sessionMeta = conversationId ? getSessionMetadata(conversationId) : null;
       return Boolean(sessionMeta?.projectId && allowedProjects.has(sessionMeta.projectId));
@@ -194,6 +203,10 @@ export function createMcpProjectScopeAuthorizer(
     if (capabilityId === 'xopc.automations.list') {
       const targetProjectId = stringField(input, 'projectId');
       return !targetProjectId || allowedProjects.has(targetProjectId);
+    }
+    if (capabilityId === 'xopc.automations.create') {
+      const targetProjectId = stringField(input, 'projectId');
+      return Boolean(targetProjectId && allowedProjects.has(targetProjectId));
     }
 
     return true;

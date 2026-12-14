@@ -1,7 +1,18 @@
 import { z } from 'zod';
 
-import { defineReadCapability, type CapabilityDispatcher } from '../capabilities/runtime/dispatcher.js';
-import { listKnowledgeItems, searchKnowledgeItems, type KnowledgeItem } from '../knowledge-memory/index.js';
+import { inferMemorySensitivity } from '../agent/memory/sensitivity.js';
+import {
+  CapabilityError,
+  defineAtomicCapability,
+  defineReadCapability,
+  type CapabilityDispatcher,
+} from '../capabilities/runtime/dispatcher.js';
+import {
+  listKnowledgeItems,
+  searchKnowledgeItems,
+  writeKnowledgeItem,
+  type KnowledgeItem,
+} from '../knowledge-memory/index.js';
 import { listCollaborationRules } from '../storage/sqlite/collaboration-rule-repository.js';
 import { getUserProfileSnapshot, listPriorityWindows, listUserGoals } from '../user-model/index.js';
 
@@ -62,10 +73,21 @@ export const McpKnowledgeSearchOutput = z.object({
   items: z.array(knowledgeSummarySchema),
 });
 
+export const McpKnowledgeWriteOutput = z.object({
+  ok: z.literal(true),
+  action: z.enum(['created', 'updated', 'suppressed']),
+  item: knowledgeSummarySchema.optional(),
+});
+
 export const mcpUserContextTools = {
   'xopc.user_context.profile': { scope: 'workspace.read' as const, output: McpUserProfileOutput },
   'xopc.knowledge.list': { scope: 'workspace.read' as const, output: McpKnowledgeListOutput },
   'xopc.knowledge.search': { scope: 'workspace.read' as const, output: McpKnowledgeSearchOutput },
+  'xopc.knowledge.write': {
+    scope: 'workspace.write' as const,
+    output: McpKnowledgeWriteOutput,
+    description: 'Store or update non-sensitive scoped work knowledge (decisions, facts, lessons, commitments) in xopc memory.',
+  },
 } as const;
 
 function isSafeForExternalMcp(item: KnowledgeItem): boolean {
@@ -197,6 +219,70 @@ export function registerUserContextTools(dispatcher: CapabilityDispatcher): void
       return {
         query,
         items: raw.filter(isSafeForExternalMcp).slice(0, limit).map(summarizeKnowledge),
+      };
+    },
+  }));
+
+  dispatcher.register(defineAtomicCapability({
+    majorVersion: 1,
+    effect: 'local-write',
+    surfaces: ['mcp'],
+    scopes: ['workspace.write'],
+    id: 'xopc.knowledge.write',
+    description: mcpUserContextTools['xopc.knowledge.write'].description,
+    input: z.strictObject({
+      kind: z.enum([
+        'work_thread', 'project_fact', 'workspace_fact', 'decision',
+        'task_lesson', 'commitment', 'open_question', 'episode', 'note',
+      ]),
+      content: z.string().trim().min(1).max(4_000),
+      canonicalKey: z.string().trim().min(1).max(200),
+      scope: z.enum(['workspace', 'project', 'session']).default('workspace'),
+      projectId: z.string().trim().min(1).max(200).optional(),
+      importance: z.number().min(0).max(1).optional(),
+    }),
+    output: McpKnowledgeWriteOutput,
+    execute(input, context) {
+      context.assertCurrent?.();
+      if (['secret', 'regulated'].includes(inferMemorySensitivity(input.content))) {
+        throw new CapabilityError('FORBIDDEN', 'Sensitive credentials or regulated information cannot be stored as work knowledge.');
+      }
+      if (input.scope === 'project' && !input.projectId) {
+        throw new CapabilityError('INVALID_INPUT', 'projectId is required when scope="project".');
+      }
+      if (input.scope === 'session' && !context.conversationId) {
+        throw new CapabilityError('INVALID_INPUT', 'An active session conversationId is required when scope="session".');
+      }
+      const targetScope = input.scope === 'project'
+        ? { type: 'project' as const, id: input.projectId! }
+        : input.scope === 'session'
+          ? { type: 'session' as const, id: context.conversationId! }
+          : { type: 'workspace' as const, id: 'default' };
+      const result = writeKnowledgeItem({
+        kind: input.kind,
+        scope: targetScope,
+        content: input.content,
+        canonicalKey: input.canonicalKey,
+        status: 'active',
+        verification: 'supported',
+        claimMode: 'explicit',
+        confidence: 0.85,
+        importance: input.importance ?? 0.6,
+        originClass: 'agent',
+        sourceAgentId: 'external',
+        ...(context.conversationId ? { sourceConversationId: context.conversationId } : {}),
+        source: { tool: 'xopc_knowledge_write' },
+      });
+      if (!result.item) {
+        return {
+          ok: true as const,
+          action: 'suppressed' as const,
+        };
+      }
+      return {
+        ok: true as const,
+        action: result.created ? 'created' as const : 'updated' as const,
+        item: summarizeKnowledge(result.item),
       };
     },
   }));

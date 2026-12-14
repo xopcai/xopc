@@ -156,7 +156,7 @@ describe('MCP xopc.chat_schedule tools & external agent bridge', () => {
     ).rejects.toThrow(/active conversation/i);
   });
 
-  it('mounts conversation-scoped chat_schedule capabilities for ordinary non-project external agent sessions', () => {
+  it('mounts full workspace-wide and chat_schedule capabilities for ordinary non-project external agent sessions', () => {
     const cfg = ConfigSchema.parse({});
     const conv = createConversation({ agentId: 'codex-1', sourceChannel: 'webchat' }, tempDir);
 
@@ -179,11 +179,16 @@ describe('MCP xopc.chat_schedule tools & external agent bridge', () => {
     const token = xopcSpec?.transport === 'stdio' ? xopcSpec.env?.XOPC_MCP_TOKEN : undefined;
     const auth = authenticateMcpConnection(token!);
 
+    expect(auth?.projectIds).toBeUndefined();
     expect(auth?.capabilityIds).toContain('xopc.chat_schedule.propose');
     expect(auth?.capabilityIds).toContain('xopc.chat_schedule.stop');
-    // Without projectId, workspace-wide capabilities remain isolated
-    expect(auth?.capabilityIds).not.toContain('xopc.projects.list');
-    expect(auth?.capabilityIds).not.toContain('xopc.notes.list');
+    // Ordinary non-project sessions also receive full read-only workspace capabilities
+    expect(auth?.capabilityIds).toContain('xopc.projects.list');
+    expect(auth?.capabilityIds).toContain('xopc.notes.list');
+    expect(auth?.capabilityIds).toContain('xopc.agent_runs.agents');
+    expect(auth?.capabilityIds).toContain('xopc.automations.list');
+    expect(auth?.capabilityIds).not.toContain('xopc.projects.create');
+    expect(auth?.capabilityIds).not.toContain('xopc.agent_runs.start');
 
     const brief = buildExternalWarmContextBrief({
       conversationId: conv.key,
@@ -193,5 +198,6 @@ describe('MCP xopc.chat_schedule tools & external agent bridge', () => {
     });
     expect(brief).toContain('xopc_chat_schedule_propose');
     expect(brief).toContain('xopc_chat_schedule_stop');
+    expect(brief).toContain('xopc_workspace_search');
   });
 });

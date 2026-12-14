@@ -180,8 +180,8 @@ describe('flat product primary navigation', () => {
     expect(document.body.querySelectorAll('[data-nav-popover-list] section')).toHaveLength(0);
     expect(document.body.querySelector('[data-nav-more-search]')).toBeNull();
     const popoverClass = document.body.querySelector('[data-nav-popover-list]')?.className ?? '';
-    expect(popoverClass).toContain('max-h-[min(24.5rem,var(--radix-popover-content-available-height))]');
-    expect(popoverClass).not.toContain(' h-[min(24.5rem,');
+    expect(popoverClass).toContain('max-h-[min(26.5rem,var(--radix-popover-content-available-height))]');
+    expect(popoverClass).not.toContain(' h-[min(26.5rem,');
   });
 
   it.each([
@@ -393,7 +393,7 @@ describe('flat product primary navigation', () => {
     expect(searchInput).not.toBeNull();
     // Fixed height prevents visual jumps while typing/clearing search queries.
     expect(document.body.querySelector('[data-nav-popover-list]')?.className).toContain(
-      'h-[min(24.5rem,var(--radix-popover-content-available-height))]',
+      'h-[min(26.5rem,var(--radix-popover-content-available-height))]',
     );
 
     const setInputValue = (input: HTMLInputElement, value: string) => {

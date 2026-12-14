@@ -32,7 +32,7 @@ import { generatedMusicPlayback } from '../service/generatedMusicPlayback';
 import { layoutState, XopcLayoutState } from '../service/layoutState';
 import { XopcAssistantOverviewViewModel } from '../viewmodel/assistantOverviewViewModel';
 import { XopcChatMediaView } from './ChatMediaView';
-import { XopcListSkeleton, XopcPaginationFooter } from './MobileComponents';
+import { XopcInlineBanner, XopcListSkeleton, XopcPaginationFooter } from './MobileComponents';
 import { XopcAssistantAvatar } from './AssistantAvatar';
 import { XopcAssistantLibraryThumbnail } from './AssistantLibraryThumbnail';
 
@@ -390,6 +390,12 @@ export struct XopcAssistantOverview {
   @Builder groupHeading(label: ResourceStr) {
     Text(label).fontSize(17).fontWeight(FontWeight.Bold).fontColor(this.colors.foreground)
       .width('100%').padding({ left: 4, right: 4 })
+  }
+
+  @Builder rowDivider() {
+    Row() {
+      Column().width('100%').height(0.5).backgroundColor(this.colors.border).opacity(0.55)
+    }.width('100%').padding({ left: 16, right: 16 })
   }
 
   @Builder inlineAction($$: XopcInlineActionChip) {
@@ -768,7 +774,7 @@ export struct XopcAssistantOverview {
   }
 
   @Builder following() {
-    Column({ space: 22 }) {
+    Column({ space: 18 }) {
       Row({ space: 10 }) {
         Button({ type: ButtonType.Normal }) {
           Row({ space: 6 }) {
@@ -792,6 +798,21 @@ export struct XopcAssistantOverview {
 
       if (this.model.followingTabInitialLoading) {
         XopcListSkeleton()
+      } else if (this.model.followingTabAllFailed) {
+        Column({ space: 12 }) {
+          SymbolGlyph($r('sys.symbol.exclamationmark_circle')).fontSize(26).fontColor([this.colors.tertiary])
+            .accessibilityLevel('no')
+          Text($r('app.string.assistant_overview_error_following')).fontSize(14).fontColor(this.colors.secondary)
+            .textAlign(TextAlign.Center).lineHeight('20fp')
+          Button($r('app.string.retry'), { type: ButtonType.Normal })
+            .id('assistant-overview-following-retry')
+            .height(38).padding({ left: 20, right: 20 }).fontSize(14).fontWeight(FontWeight.Medium)
+            .fontColor(this.colors.accent).backgroundColor(this.colors.accentSoft)
+            .borderRadius(this.colors.corner(19))
+            .onClick((): void => { this.model.retryFollowingAll(); }, SEGMENTED_PAGE_TAP_SLOP_VP)
+        }.id('assistant-overview-following-error').width('100%').padding(24)
+          .backgroundColor(this.colors.panel).borderRadius(this.colors.corner(20))
+          .alignItems(HorizontalAlign.Center)
       } else if (this.model.followingTabEmpty) {
         Column({ space: 14 }) {
           SymbolGlyph($r('sys.symbol.eye')).fontSize(28).fontColor([this.colors.tertiary]).accessibilityLevel('no')
@@ -809,9 +830,12 @@ export struct XopcAssistantOverview {
           Column({ space: 10 }) {
             this.groupHeading($r('app.string.assistant_overview_promotions'))
             if (this.model.promotionsError) {
-              Button($r('app.string.retry')).height(44).backgroundColor(Color.Transparent)
-                .fontColor(this.colors.accent)
-                .onClick((): void => { void this.model.loadPromotions(); })
+              XopcInlineBanner({
+                message: $r('app.string.assistant_overview_error_promotions'),
+                tone: 'error',
+                actionLabel: $r('app.string.retry'),
+                onAction: (): void => { void this.model.loadPromotions(); },
+              })
             }
             ForEach(this.model.promotions, (item: XopcAutonomyPromotion) => {
               this.promotionCard(item)
@@ -824,19 +848,27 @@ export struct XopcAssistantOverview {
             this.groupHeading($r('app.string.assistant_overview_following_for_you'))
             if (this.model.followingLoading && !this.model.followingLoaded) { XopcListSkeleton() }
             if (this.model.followingError) {
-              Button($r('app.string.retry')).height(44).backgroundColor(Color.Transparent)
-                .fontColor(this.colors.accent)
-                .onClick((): void => { void this.model.loadFollowing(); })
+              XopcInlineBanner({
+                message: $r('app.string.assistant_overview_error_following'),
+                tone: 'error',
+                actionLabel: $r('app.string.retry'),
+                onAction: (): void => { void this.model.loadFollowing(); },
+              })
             }
             if (this.model.hasFollowingItems) {
               Column() {
-                ForEach(this.model.matters, (item: XopcProactiveMatter) => {
+                ForEach(this.model.matters, (item: XopcProactiveMatter, index: number) => {
+                  if (index > 0) { this.rowDivider() }
                   this.matterRow(item)
                 }, (item: XopcProactiveMatter): string => item.id + ':' + item.status + ':' + (item.nextCheckAt ?? 0))
-                ForEach(this.model.oneShotFollowUps, (item: XopcProactiveOneShot) => {
+                ForEach(this.model.oneShotFollowUps, (item: XopcProactiveOneShot, index: number) => {
+                  if (index > 0 || this.model.matters.length > 0) { this.rowDivider() }
                   this.oneShotRow(item)
                 }, (item: XopcProactiveOneShot): string => item.followUpId + ':' + item.checkAt)
-                ForEach(this.model.recurringFollowUps, (item: XopcProactiveRecurring) => {
+                ForEach(this.model.recurringFollowUps, (item: XopcProactiveRecurring, index: number) => {
+                  if (index > 0 || this.model.matters.length > 0 || this.model.oneShotFollowUps.length > 0) {
+                    this.rowDivider()
+                  }
                   this.recurringRow(item)
                 }, (item: XopcProactiveRecurring): string => item.id + ':' + item.status + ':' + item.revision)
               }.width('100%').backgroundColor(this.colors.panel).borderRadius(this.colors.corner(20)).clip(true)
@@ -849,13 +881,17 @@ export struct XopcAssistantOverview {
             this.groupHeading($r('app.string.assistant_overview_schedules'))
             if (this.model.schedulesLoading && !this.model.schedulesLoaded) { XopcListSkeleton() }
             if (this.model.scheduleError) {
-              Button($r('app.string.retry')).height(44).backgroundColor(Color.Transparent)
-                .fontColor(this.colors.accent)
-                .onClick((): void => { void this.model.loadSchedules(); })
+              XopcInlineBanner({
+                message: $r('app.string.assistant_overview_error_schedules'),
+                tone: 'error',
+                actionLabel: $r('app.string.retry'),
+                onAction: (): void => { void this.model.loadSchedules(); },
+              })
             }
             if (this.model.schedules.length > 0) {
               Column() {
-                ForEach(this.model.schedules, (item: XopcAutomation) => {
+                ForEach(this.model.schedules, (item: XopcAutomation, index: number) => {
+                  if (index > 0) { this.rowDivider() }
                   this.scheduleRow(item)
                 }, (item: XopcAutomation): string => item.id + ':' + (item.enabled ? '1' : '0') + ':' + (item.updatedAtMs ?? 0))
               }.width('100%').backgroundColor(this.colors.panel).borderRadius(this.colors.corner(20)).clip(true)
@@ -864,31 +900,41 @@ export struct XopcAssistantOverview {
         }
 
         Column({ space: 10 }) {
-          Row() {
+          Row({ space: 8 }) {
             Text($r('app.string.assistant_overview_focus_rules')).fontSize(17).fontWeight(FontWeight.Bold)
               .fontColor(this.colors.foreground).layoutWeight(1)
-            Button($r('app.string.assistant_overview_add_focus_rule')).id('assistant-overview-add-focus-rule')
-              .height(40).padding({ left: 12, right: 4 }).fontSize(14).fontColor(this.colors.accent)
-              .backgroundColor(Color.Transparent)
+            Button($r('app.string.assistant_overview_add_focus_rule'), { type: ButtonType.Normal })
+              .id('assistant-overview-add-focus-rule')
+              .height(32).padding({ left: 12, right: 12 }).fontSize(13).fontWeight(FontWeight.Medium)
+              .fontColor(this.colors.accent).backgroundColor(this.colors.accentSoft)
+              .borderRadius(this.colors.corner(16))
               .onClick((): void => { this.draftInChat(assistantAddFocusRulePrompt(this.language())); }, SEGMENTED_PAGE_TAP_SLOP_VP)
-          }.width('100%').padding({ left: 4 })
+          }.width('100%').padding({ left: 4, right: 4 }).alignItems(VerticalAlign.Center)
           if (this.model.focusRulesLoading && !this.model.focusRulesLoaded) { XopcListSkeleton() }
           if (this.model.focusRulesError) {
-            Button($r('app.string.retry')).height(44).backgroundColor(Color.Transparent)
-              .fontColor(this.colors.accent)
-              .onClick((): void => { void this.model.loadFocusRules(); })
+            XopcInlineBanner({
+              message: $r('app.string.assistant_overview_error_focus_rules'),
+              tone: 'error',
+              actionLabel: $r('app.string.retry'),
+              onAction: (): void => { void this.model.loadFocusRules(); },
+            })
           }
           if (this.model.focusRules.length > 0) {
             Column() {
-              ForEach(this.model.focusRules, (rule: XopcFocusRule) => {
+              ForEach(this.model.focusRules, (rule: XopcFocusRule, index: number) => {
+                if (index > 0) { this.rowDivider() }
                 this.focusRuleRow(rule)
               }, (rule: XopcFocusRule): string => rule.id + ':' + (rule.enabled ? '1' : '0') + ':' + rule.revision)
             }.width('100%').backgroundColor(this.colors.panel).borderRadius(this.colors.corner(20)).clip(true)
+          } else if (this.model.focusRulesLoaded && !this.model.focusRulesError && !this.model.focusRulesLoading) {
+            Text($r('app.string.assistant_overview_focus_rules_empty')).fontSize(13).fontColor(this.colors.secondary)
+              .lineHeight('19fp').width('100%').padding(16)
+              .backgroundColor(this.colors.panel).borderRadius(this.colors.corner(20))
           }
         }.width('100%').alignItems(HorizontalAlign.Start)
       }
     }.id('assistant-overview-following-list').width('100%').alignItems(HorizontalAlign.Start)
-      .padding({ top: 4, bottom: 24 })
+      .padding({ top: 2, bottom: 24 })
   }
 
   @Builder library() {
@@ -986,17 +1032,17 @@ export struct XopcAssistantOverview {
               this.pager.changeIndex(target, xopcPagerAnimated(this.layout.reduceMotion, Math.abs(target - this.selectedTab)));
             }
           } })
-      }.width('100%').margin({ top: 12 - 4 * this.headerProgress, bottom: 16 })
+      }.width('100%').margin({ top: 12 - 4 * this.headerProgress, bottom: 12 })
       Swiper(this.pager) {
-        Scroll() { this.tasks() }.width('100%').height('100%').scrollBar(BarState.Auto)
+        Scroll() { this.tasks() }.width('100%').height('100%').align(Alignment.TopStart).scrollBar(BarState.Auto)
           .accessibilityLevel(this.selectedTab === TAB_TASKS ? 'auto' : 'no-hide-descendants')
           .onWillScroll((x: number, y: number, _state: ScrollState, source: ScrollSource): OffsetResult =>
             this.scrollHeader(x, y, source, TAB_TASKS))
-        Scroll() { this.following() }.width('100%').height('100%').scrollBar(BarState.Auto)
+        Scroll() { this.following() }.width('100%').height('100%').align(Alignment.TopStart).scrollBar(BarState.Auto)
           .accessibilityLevel(this.selectedTab === TAB_FOLLOWING ? 'auto' : 'no-hide-descendants')
           .onWillScroll((x: number, y: number, _state: ScrollState, source: ScrollSource): OffsetResult =>
             this.scrollHeader(x, y, source, TAB_FOLLOWING))
-        Scroll() { this.library() }.width('100%').height('100%').scrollBar(BarState.Auto)
+        Scroll() { this.library() }.width('100%').height('100%').align(Alignment.TopStart).scrollBar(BarState.Auto)
           .accessibilityLevel(this.selectedTab === TAB_LIBRARY ? 'auto' : 'no-hide-descendants')
           .onWillScroll((x: number, y: number, _state: ScrollState, source: ScrollSource): OffsetResult =>
             this.scrollHeader(x, y, source, TAB_LIBRARY))
