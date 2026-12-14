@@ -114,7 +114,7 @@ export function AutomationEditDialog({ automation, projectId, language, onClose,
   return <Dialog.Root open onOpenChange={open => { if (!open) requestClose(); }}><Dialog.Portal>
     <Dialog.Overlay className="fixed inset-0 z-65 bg-scrim" />
     <Dialog.Content onCloseAutoFocus={event => { event.preventDefault(); if (returnFocus?.isConnected) returnFocus.focus(); }} onOpenAutoFocus={event => { event.preventDefault(); descriptionRef.current?.focus(); }} style={{ height: `min(${advancedOpen ? 760 : snapshot ? 600 : 440}px, calc(100dvh - 2rem))` }} className="fixed inset-0 z-66 m-auto flex w-[min(42.5rem,calc(100%-2rem))] flex-col overflow-hidden rounded-2xl border border-edge bg-surface-overlay shadow-popover">
-      <header className="flex shrink-0 items-center justify-between px-5 pb-3 pt-5"><Dialog.Title className="text-base font-semibold text-fg">{snapshot ? (zh ? '编辑定时任务' : 'Edit scheduled task') : (zh ? '设定定时任务' : 'Schedule a task')}</Dialog.Title><Dialog.Close asChild><Button variant="ghost" disabled={busy} aria-label={zh ? '关闭' : 'Close'}><X className="size-4" /></Button></Dialog.Close></header>
+      <header className="flex shrink-0 items-center justify-between px-5 pb-3 pt-5"><Dialog.Title className="text-base font-semibold text-fg">{snapshot ? (zh ? '编辑自动化' : 'Edit automation') : (zh ? '新建自动化' : 'New automation')}</Dialog.Title><Dialog.Close asChild><Button variant="ghost" disabled={busy} aria-label={zh ? '关闭' : 'Close'}><X className="size-4" /></Button></Dialog.Close></header>
       <Dialog.Description className="sr-only">{zh ? '描述要做的事，选择重复频率和时间。' : 'Describe the task and choose its frequency and time.'}</Dialog.Description>
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 pb-3">
         {snapshot ? <input aria-label={zh ? '任务名称' : 'Task name'} className="w-full rounded-xl border border-edge bg-transparent px-4 py-3 text-sm text-fg focus-visible:outline-accent" value={form.name} onChange={event => update({ name: event.target.value })} /> : null}
@@ -220,7 +220,7 @@ export function AutomationConfigurationPanel({ conversationId, language, running
   useEffect(() => { if (!running) { void reload(); void refreshAutomationViews(); } }, [running, conversationId, reload]);
   if (error) return <button type="button" className="mb-4 text-sm text-fg-muted underline" onClick={() => void reload()}>{language === 'zh' ? '任务配置暂时无法读取，点击重试' : 'Task configuration unavailable. Retry'}</button>;
   if (!data) return <Skeleton className="mb-4 h-20 rounded-xl" />;
-  if (data.deleted) return <p className="mb-4 text-sm text-fg-muted">{language === 'zh' ? '这个定时任务已删除，配置讨论仍可查看。' : 'This scheduled task was deleted. Its configuration discussion is preserved.'}</p>;
+  if (data.deleted) return <p className="mb-4 text-sm text-fg-muted">{language === 'zh' ? '这个自动化已删除，配置讨论仍可查看。' : 'This automation was deleted. Its configuration discussion is preserved.'}</p>;
   return data.automation ? <AutomationTaskCard automationId={data.automation.id} language={language} inConfiguration /> : null;
 }
 

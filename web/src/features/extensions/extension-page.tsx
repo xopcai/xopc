@@ -97,7 +97,7 @@ export function ExtensionPage() {
           <Button asChild variant="ghost" className="h-9 px-3 text-xs">
             <Link to={`/apps/${encodeURIComponent(matchingLocalApp.id)}`}>
               <Sparkles className="size-3.5 text-accent" />
-              {zh ? '在应用工坊微调' : 'Edit in App Studio'}
+              {zh ? '在应用中微调' : 'Edit in Apps'}
             </Link>
           </Button>
         </div>

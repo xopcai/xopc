@@ -358,8 +358,8 @@ export function ProjectSettingsTab({
                     <AlertCircle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
                     <span>
                       {zh
-                        ? '当前绑定的目录已不存在或无法访问，请迁移到新目录以恢复项目会话。'
-                        : 'This folder is missing or inaccessible. Move the workspace to a valid folder to restore project sessions.'}
+                        ? '当前绑定的目录已不存在或无法访问，请迁移到新目录以恢复项目对话。'
+                        : 'This folder is missing or inaccessible. Move the workspace to a valid folder to restore project chats.'}
                     </span>
                   </div>
                 ) : null}

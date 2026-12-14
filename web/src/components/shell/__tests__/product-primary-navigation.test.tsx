@@ -532,7 +532,7 @@ describe('flat product primary navigation', () => {
     expect(extensionLink?.getAttribute('aria-current')).toBe('page');
     expect(extensionLink?.textContent).toBe('Sample dashboard');
     expect(extensionLink?.getAttribute('data-nav-custom-app')).toBe('true');
-    expect(extensionLink?.getAttribute('title')).toContain('Custom app');
+    expect(extensionLink?.getAttribute('title')).toContain('My app');
     expect(extensionLink?.querySelector('[data-nav-custom-badge]')).not.toBeNull();
     // Built-in entries stay bare monochrome icons without the custom app badge.
     const builtinLink = document.body.querySelector<HTMLAnchorElement>('[data-nav-popover-grid] a[href="/projects"]');

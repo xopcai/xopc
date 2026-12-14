@@ -2,7 +2,7 @@
   "extensionsPage": {
     "title": "Plugins",
     "subtitle": "Browse the marketplace and manage built-in and installed plugins.",
-    "openLocalApps": "App Studio",
+    "openLocalApps": "Apps",
     "createLocalApp": "Create app",
     "tabMarketplace": "Plugin marketplace",
     "tabBuiltin": "Built-in",

@@ -375,8 +375,8 @@ export function AgentEditor({
                   </div>
                   <p className="mt-1.5 text-xs leading-5 text-fg-muted">
                     {zh
-                      ? '直接对话时使用默认工作区（或会话所选目录），在项目会话中自动绑定项目目录；工具调用和上下文由外部 CLI 驱动。'
-                      : 'Uses its default workspace (or session folder) in direct chats and binds the project directory in Project chats; tools and execution are driven by the external CLI.'}
+                      ? '直接对话时使用默认工作区（或对话所选目录），在项目对话中自动绑定项目目录；工具调用和上下文由外部 CLI 驱动。'
+                      : 'Uses its default workspace (or the folder chosen for that chat) in direct chats and binds the project directory in project chats; tools and execution are driven by the external CLI.'}
                   </p>
                   {externalProbe?.status === 'ready' && externalProbe.rateLimits ? (
                     <div className="max-w-sm">
@@ -470,7 +470,7 @@ export function AgentEditor({
                     <h4 className="text-sm font-semibold text-fg">{zh ? '默认工作区' : 'Default workspace'}</h4>
                     <p className="mt-1 text-xs leading-5 text-fg-muted">
                       {zh
-                        ? '直接与该智能体对话时使用的默认目录；留空则使用自动工作区。项目会话仍使用项目目录。'
+                        ? '直接与该智能体对话时使用的默认目录；留空则使用自动工作区。项目对话仍使用项目目录。'
                         : 'Default working directory for direct chats with this agent, or leave empty to use the automatic workspace. Project chats still use the project workspace.'}
                     </p>
                   </div>

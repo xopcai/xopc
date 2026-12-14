@@ -201,12 +201,12 @@ export function ExecutionDevicePicker({ conversationId, disabled }: { conversati
     ? (zh ? '默认云工作区（按需自动唤醒）' : 'Cloud Workspace (auto-wake by default)')
     : (zh ? '自动（按对话选择）' : 'Auto (chosen in chat)');
   const connectLabel = !hasMobile && !hasBrowser
-    ? (zh ? '连接手机或 Chrome' : 'Connect phone or Chrome')
+    ? (zh ? '配对手机或 Chrome' : 'Pair phone or Chrome')
     : !hasMobile
-      ? (zh ? '连接手机或其他设备' : 'Connect phone or device')
+      ? (zh ? '配对手机或其他设备' : 'Pair phone or device')
       : !hasBrowser
-        ? (zh ? '连接 Chrome 或其他设备' : 'Connect Chrome or device')
-        : (zh ? '连接新设备' : 'Connect device');
+        ? (zh ? '配对 Chrome 或其他设备' : 'Pair Chrome or device')
+        : (zh ? '配对新设备' : 'Pair device');
 
   return <section className="space-y-2 border-t border-edge-subtle px-2 pt-3">
     <h3 className="text-xs font-medium text-fg-subtle">{zh ? '执行设备' : 'Execution device'}</h3>

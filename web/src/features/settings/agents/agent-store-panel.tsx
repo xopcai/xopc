@@ -210,7 +210,7 @@ export function AgentStoreDetailModal({
                     {installReceipt.createdRoutineIds.length > 0 ? (
                       <p className="text-xs text-fg-muted">
                         {zh
-                          ? `已导入 ${installReceipt.createdRoutineIds.length} 个定时任务（安全起见默认关闭，可随时前往自动化面板开启）。`
+                          ? `已导入 ${installReceipt.createdRoutineIds.length} 个自动化（安全起见默认关闭，可随时前往自动化面板开启）。`
                           : `Imported ${installReceipt.createdRoutineIds.length} routine(s), disabled by default for safety.`}
                       </p>
                     ) : null}
@@ -222,7 +222,7 @@ export function AgentStoreDetailModal({
                       {installReceipt.createdRoutineIds.length > 0 ? (
                         <Button variant="secondary" className="px-3 py-1.5 text-xs" onClick={() => { onClose(); navigate('/automations'); }}>
                           <Clock className="size-3.5" />
-                          {zh ? '查看定时任务' : 'Review Routines'}
+                          {zh ? '查看自动化' : 'Review automations'}
                         </Button>
                       ) : null}
                     </div>
@@ -279,7 +279,7 @@ export function AgentStoreDetailModal({
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-fg-muted">
                         <Clock className="size-3.5" />
-                        {zh ? `附带自主定时任务（${meta.routines.length}）` : `Bundled Routines (${meta.routines.length})`}
+                        {zh ? `附带自动化（${meta.routines.length}）` : `Bundled automations (${meta.routines.length})`}
                       </div>
                       <label className="flex items-center gap-1.5 text-xs text-fg-muted">
                         <input

@@ -128,7 +128,7 @@ describe('scheduled task card and shared editor', () => {
     const created = vi.fn();
     vi.mocked(automationApi.create).mockResolvedValue({ automation: task });
     await act(async () => root.render(<AutomationEditDialog language="zh" projectId="project-1" onClose={close} onCreated={created} />));
-    expect(document.body.textContent).toContain('设定定时任务');
+    expect(document.body.textContent).toContain('新建自动化');
     expect(document.activeElement).toBe(document.querySelector('textarea'));
     expect(document.body.textContent).not.toContain('Markdown');
     expect(document.body.textContent).not.toContain('预览');

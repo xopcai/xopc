@@ -259,18 +259,18 @@ describe('sidebar move conversation to project', () => {
     // Bound session should NOT offer "Move to project".
     const boundRow = container.querySelector('a[href="/chat/sess-bound"]')!.parentElement!;
     await act(async () => {
-      boundRow.querySelector<HTMLButtonElement>('button[aria-label="Session actions"]')!.click();
+      boundRow.querySelector<HTMLButtonElement>('button[aria-label="Chat actions"]')!.click();
     });
     const boundMenuButtons = [...document.body.querySelectorAll('button')].map((btn) => btn.textContent?.trim());
     expect(boundMenuButtons).not.toContain('Move to project');
 
     // Close bound menu and open unbound session menu.
     await act(async () => {
-      boundRow.querySelector<HTMLButtonElement>('button[aria-label="Session actions"]')!.click();
+      boundRow.querySelector<HTMLButtonElement>('button[aria-label="Chat actions"]')!.click();
     });
     const inboxRow = container.querySelector('a[href="/chat/sess-inbox"]')!.parentElement!;
     await act(async () => {
-      inboxRow.querySelector<HTMLButtonElement>('button[aria-label="Session actions"]')!.click();
+      inboxRow.querySelector<HTMLButtonElement>('button[aria-label="Chat actions"]')!.click();
     });
     const moveMenuButton = [...document.body.querySelectorAll('button')].find(
       (btn) => btn.textContent?.trim() === 'Move to project',

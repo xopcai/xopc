@@ -234,7 +234,7 @@ describe('sidebar project collapse persistence, status bubbling, and archive', (
 
     const row = container.querySelector('a[href="/chat/s-arch"]')!.parentElement!;
     await act(async () => {
-      row.querySelector<HTMLButtonElement>('button[aria-label="Session actions"]')!.click();
+      row.querySelector<HTMLButtonElement>('button[aria-label="Chat actions"]')!.click();
     });
     const unarchiveBtn = [...document.body.querySelectorAll('button')].find(
       (btn) => btn.textContent?.trim() === 'Unarchive chat',
@@ -286,7 +286,7 @@ describe('sidebar project collapse persistence, status bubbling, and archive', (
 
     const row = container.querySelector('a[href="/chat/s1"]')!.parentElement!;
     await act(async () => {
-      row.querySelector<HTMLButtonElement>('button[aria-label="Session actions"]')!.click();
+      row.querySelector<HTMLButtonElement>('button[aria-label="Chat actions"]')!.click();
     });
     const archiveButton = [...document.body.querySelectorAll('button')].find(
       (btn) => btn.textContent?.trim() === 'Archive chat',
@@ -346,7 +346,7 @@ describe('sidebar project collapse persistence, status bubbling, and archive', (
       await act(async () => button!.click());
     };
     const confirmDeletion = async () => {
-      await act(async () => row()!.parentElement!.querySelector<HTMLButtonElement>('[aria-label="Session actions"]')!.click());
+      await act(async () => row()!.parentElement!.querySelector<HTMLButtonElement>('[aria-label="Chat actions"]')!.click());
       await clickButton('Delete chat');
       await clickButton('Delete');
     };
@@ -358,7 +358,7 @@ describe('sidebar project collapse persistence, status bubbling, and archive', (
     await act(async () => rejectDeletion(new Error('Delete refused')));
     expect(row()).not.toBeNull();
     expect(location()).toBe('/chat/delete-target');
-    expect(showComposerNotification).toHaveBeenCalledWith('warning', 'Could not delete conversation');
+    expect(showComposerNotification).toHaveBeenCalledWith('warning', 'Could not delete chat');
 
     await confirmDeletion();
     expect(row()).toBeNull();

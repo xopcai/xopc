@@ -596,7 +596,7 @@ export function SpacePage() {
     </SelectOption>)}
   </Select> : null;
   const sourceLabel = (row: SpaceItem) => row.origin?.label ?? (row.origin?.kind === 'task' ? (zh ? '任务' : 'Task')
-    : row.origin?.kind === 'automation' ? (zh ? '定时任务' : 'Automation') : (zh ? '对话' : 'Chat'));
+    : row.origin?.kind === 'automation' ? (zh ? '自动化' : 'Automation') : (zh ? '对话' : 'Chat'));
 
   const status = actionError || undo ? (
     <div className="flex shrink-0 items-center justify-between gap-2 border-t border-edge-subtle bg-surface-panel px-3 py-2 text-sm" role="status">

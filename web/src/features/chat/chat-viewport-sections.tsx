@@ -164,7 +164,7 @@ export function buildChatWelcomeOverlay({
         </p>
         {!automationWorkspace ? (
           <Link className="mt-4 inline-block text-xs text-fg-muted hover:text-fg" to="/automations">
-            {language === 'zh' ? '← 返回定时任务' : '← Back to scheduled tasks'}
+            {language === 'zh' ? '← 返回自动化' : '← Back to automations'}
           </Link>
         ) : null}
       </div>
