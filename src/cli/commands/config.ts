@@ -3,8 +3,9 @@ import { existsSync, readFileSync } from 'fs';
 import { resolveGatewayLocalClientHost } from '../../config/gateway-bind.js';
 import { ConfigSchema } from '../../config/schema.js';
 import { register, formatExamples, type CLIContext } from '../registry.js';
+import { FIRST_RUN_HINT } from '../setup-guidance.js';
 
-const MISSING_CONFIG_HINT = 'Run: xopc setup, xopc onboard, or xopc init';
+const MISSING_CONFIG_HINT = FIRST_RUN_HINT;
 
 async function loadConfigDeps() {
   const [{ loadConfig, saveConfig }, { createLogger }] = await Promise.all([
@@ -38,7 +39,7 @@ async function runConfigShow(configPath: string): Promise<void> {
 async function runConfigValidate(configPath: string): Promise<boolean> {
   const { log } = await loadConfigDeps();
   if (!existsSync(configPath)) {
-    log.error('Config file not found. Run: xopc onboard');
+    log.error(`Config file not found. ${MISSING_CONFIG_HINT}`);
     return false;
   }
 

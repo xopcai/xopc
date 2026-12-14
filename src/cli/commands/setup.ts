@@ -1,6 +1,7 @@
 import { Command } from 'commander';
 import { existsSync } from 'fs';
 import { register, formatExamples, type CLIContext } from '../registry.js';
+import { FIRST_RUN_COMMAND, REPAIR_COMMAND } from '../setup-guidance.js';
 import { initWorkspace } from '../utils/init-workspace.js';
 import { resolveStateDir } from '../../config/paths-state.js';
 import { provisionEagerRuntimes } from '../../runtime-tools/bootstrap.js';
@@ -14,13 +15,13 @@ function printRuntimeBootstrap(results: Awaited<ReturnType<typeof provisionEager
 
 function createSetupCommand(ctx: CLIContext): Command {
   const cmd = new Command('setup')
-    .description('Initialize config file and workspace directory')
+    .description('Advanced / scripting: create the config file and workspace without the model wizard')
     .addHelpText(
       'after',
       formatExamples([
-        'xopc setup                    # Create config + workspace',
-        'xopc setup --workspace /path  # Custom workspace path',
-        'xopc init                     # Full state dirs + agent profile seeds',
+        'xopc setup                    # Advanced: create config + workspace',
+        'xopc setup --workspace /path  # Advanced: custom workspace path',
+        `${FIRST_RUN_COMMAND}          # Main first-run path`,
       ])
     )
     .option('--workspace <path>', 'Workspace directory path', ctx.workspacePath)
@@ -70,10 +71,8 @@ function createSetupCommand(ctx: CLIContext): Command {
       console.log('   Workspace:', workspacePath);
 
       console.log('\n🚀 Next Steps:');
-      console.log('   xopc init                 # Full Agent OS dirs (optional, beyond setup)');
-      console.log('   xopc onboard              # Run full setup wizard');
-      console.log('   xopc onboard --model      # Configure model only');
-      console.log('   xopc onboard --channels  # Configure channels only');
+      console.log(`   ${FIRST_RUN_COMMAND}      # Configure a model and start locally`);
+      console.log(`   ${REPAIR_COMMAND}         # Repair a missing config file or state directory`);
     });
 
   return cmd;
@@ -82,11 +81,12 @@ function createSetupCommand(ctx: CLIContext): Command {
 register({
   id: 'setup',
   name: 'setup',
-  description: 'Initialize config file and workspace directory',
+  description: 'Advanced / scripting: create the config file and workspace without the model wizard',
   factory: createSetupCommand,
   metadata: {
     category: 'setup',
     examples: [
+      'xopc onboard --quick',
       'xopc setup',
       'xopc setup --workspace ~/.my-workspace',
     ],

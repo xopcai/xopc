@@ -19,11 +19,11 @@ export const ROOT_HELP_OPTIONS: RootHelpOption[] = [
 ];
 
 export const ROOT_HELP_COMMANDS: RootHelpCommand[] = [
-  { name: 'init [options]', description: 'Initialize xopc state directories, config, and agent workspace' },
-  { name: 'setup [options]', description: 'Initialize config file and workspace directory' },
+  { name: 'init [options]', description: 'Advanced / scripting: initialize state directories, config, and agent workspace' },
+  { name: 'setup [options]', description: 'Advanced / scripting: create the config file and workspace without the model wizard' },
   { name: 'profile', description: 'Manage xopc state profiles (~/.xopc vs ~/.xopc-<name>)' },
   { name: 'backup', description: 'Create, verify, and restore encrypted offline state backups' },
-  { name: 'onboard [options]', description: 'Interactive setup wizard for xopc (gateway uses schema defaults)' },
+  { name: 'onboard [options]', description: 'Main first-run wizard. Use --quick to configure a model and launch locally' },
   { name: 'channels', description: 'Messaging channel configuration' },
   { name: 'auth', description: 'Manage authentication credentials' },
   { name: 'agent [options]', description: 'Chat with the AI agent' },

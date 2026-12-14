@@ -4,6 +4,7 @@ import { mkdirSync } from 'node:fs';
 
 import { loadConfig, saveConfig } from '../../../../config/loader.js';
 import { ConfigSchema } from '../../../../config/schema.js';
+import { REPAIR_HINT } from '../../../setup-guidance.js';
 import type { CheckResult, DoctorContext } from '../types.js';
 
 export async function checkConfigHealth(ctx: DoctorContext): Promise<CheckResult> {
@@ -40,7 +41,7 @@ export async function checkConfigHealth(ctx: DoctorContext): Promise<CheckResult
       label: 'Config',
       status: 'fail',
       message: 'Config file not found.',
-      hints: [`Run: xopc init (or xopc setup)`, `Or: xopc doctor --fix`],
+      hints: [REPAIR_HINT],
     };
   }
 

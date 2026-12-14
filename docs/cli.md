@@ -16,11 +16,11 @@ Global options such as `--config <path>` and `--workspace <path>` select a diffe
 
 | Command | Description |
 | --- | --- |
-| `init` | Initialize state, configuration, and the Agent workspace |
-| `setup` | Create the base configuration and workspace |
+| `init` | Advanced / scripting. Initialize state, configuration, and the Agent workspace |
+| `setup` | Advanced / scripting. Create the base configuration and workspace without the model wizard |
 | `profile` | Manage separate xopc state profiles |
 | `backup` | Create, verify, and restore encrypted offline state backups |
-| `onboard` | Run the guided first-time setup |
+| `onboard` | Main first-run path (`xopc onboard --quick`) |
 | `channels` | Configure messaging channels and pairing |
 | `auth` | Manage authentication credentials |
 | `agent` | Send one message or start interactive Agent chat |
@@ -57,6 +57,8 @@ Global options such as `--config <path>` and `--workspace <path>` select a diffe
 
 This table follows the current top-level `xopc --help`. Run the command's own `--help` for available options and examples.
 
+`onboard` is the main path. Use `xopc doctor --fix` to repair a missing config file or state directory. `init` and `setup` are for scripts and other advanced use.
+
 ## Common tasks
 
 ```bash
@@ -82,6 +84,7 @@ xopc platform connect https://xopc.example.com
 # Configuration and diagnostics
 xopc config validate
 xopc doctor
+xopc doctor --fix
 xopc logs tail
 
 # Offline backup after stopping the Gateway

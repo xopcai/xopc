@@ -73,6 +73,7 @@ xopc logs tail
 ```
 
 - 没有配置服务商：查看[配置模型](./how-to/configure-first-model.md)。
+- 配置文件或状态目录缺失时，运行 `xopc doctor --fix`。
 - 找不到 `xopc` 命令：打开新终端，并确认安装程序已将 xopc 加入 `PATH`。
 - 模型拒绝请求：检查密钥、模型名、账号余额和网络连接。
 
