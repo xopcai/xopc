@@ -160,6 +160,23 @@ export function clearExternalSessionLastInputEntry(transcriptId: string): void {
   });
 }
 
+/**
+ * Remove a persisted external runtime binding when a conversation's workspace
+ * changes so the next turn starts a fresh native session in the new directory
+ * while keeping the xopc transcript intact.
+ */
+export function clearStaleExternalSessionBinding(conversationId: string, nextCwd?: string): boolean {
+  if (!isXopcDatabaseOpen()) return false;
+  return runSqliteWriteTransaction(db => {
+    const transcriptId = readCurrentTranscriptId(db, conversationId);
+    if (!transcriptId) return false;
+    const result = nextCwd
+      ? db.prepare('DELETE FROM external_agent_session_bindings WHERE transcript_id = ? AND cwd != ?').run(transcriptId, nextCwd)
+      : db.prepare('DELETE FROM external_agent_session_bindings WHERE transcript_id = ?').run(transcriptId);
+    return Number(result.changes) > 0;
+  });
+}
+
 export function appendExternalTranscriptEntry(
   identity: ExternalSessionIdentity,
   entryId: string,

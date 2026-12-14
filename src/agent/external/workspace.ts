@@ -1,5 +1,6 @@
-import { mkdir, realpath, stat } from 'node:fs/promises';
+import { mkdir, realpath } from 'node:fs/promises';
 
+import { assertExecutionEnvironmentAvailable } from '../../execution-environments/availability.js';
 import { getExecutionEnvironmentForSession } from '../../execution-environments/subject.js';
 import { getProjectForSession } from '../../projects/workspace.js';
 import {
@@ -81,16 +82,7 @@ export async function ensureExternalSessionWorkspaceCwd(params: {
 }): Promise<string> {
   const environment = isXopcDatabaseOpen() ? getExecutionEnvironmentForSession(params.conversationId) : null;
   if (environment) {
-    if (environment.status !== 'ready') {
-      throw new Error(`Execution environment ${environment.id} is ${environment.status}`);
-    }
-    const rootIsDirectory = await stat(environment.rootPath)
-      .then((value) => value.isDirectory())
-      .catch(() => false);
-    if (!rootIsDirectory) {
-      throw new Error(`Execution environment root is unavailable: ${environment.rootPath}`);
-    }
-    return realpath(environment.rootPath);
+    return assertExecutionEnvironmentAvailable(environment);
   }
 
   const resolved = resolveExternalSessionWorkspace(params);

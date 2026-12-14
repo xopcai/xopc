@@ -339,6 +339,54 @@ export async function updateProject(
   return res.project;
 }
 
+export async function relocateProjectWorkspace(
+  id: string,
+  input: { workspaceRoot: string | null; createWorkspaceRoot?: boolean },
+  expectedVersion?: number,
+): Promise<{
+  project: Project;
+  reboundConversationIds: string[];
+  releasedConversationIds: string[];
+}> {
+  const res = await fetchJson<{
+    ok: true;
+    project: Project;
+    reboundConversationIds?: string[];
+    releasedConversationIds?: string[];
+  }>(apiUrl(`/api/projects/${encodeURIComponent(id)}/workspace/relocate`), {
+    method: 'POST',
+    body: JSON.stringify({
+      workspaceRoot: input.workspaceRoot,
+      ...(input.createWorkspaceRoot ? { createWorkspaceRoot: true } : {}),
+      ...(expectedVersion !== undefined ? { expectedVersion } : {}),
+    }),
+  });
+  return {
+    project: res.project,
+    reboundConversationIds: res.reboundConversationIds ?? [],
+    releasedConversationIds: res.releasedConversationIds ?? [],
+  };
+}
+
+export async function recoverSessionEnvironment(
+  conversationId: string,
+  input:
+    | { action: 'relocate'; workspaceRoot: string; createWorkspaceRoot?: boolean }
+    | { action: 'release' }
+    | { action: 'reconcile' },
+): Promise<{
+  ok: true;
+  action: 'relocate' | 'release' | 'reconcile';
+  project?: Project;
+  reboundConversationIds?: string[];
+  releasedConversationIds?: string[];
+}> {
+  return fetchJson(apiUrl(`/api/sessions/${encodeURIComponent(conversationId)}/environment/recover`), {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
 export async function renameProject(id: string, name: string, expectedVersion: number): Promise<Project> {
   return updateProject(id, { name }, expectedVersion);
 }

@@ -5,7 +5,7 @@ function seedConversationFixtures(): void {
   ensureFixtureConversation("93f3b84c-0412-4376-8038-5f50e2da49d8", '', {"agentId":"main","sourceChannel":"webchat","sourceChatId":"environment-test","sessionType":"chat","routing":{"agentId":"main","source":"webchat","accountId":"default","peerKind":"direct","peerId":"environment-test"}});
 }
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -21,8 +21,14 @@ import {
   resetXopcDatabaseSingletonForTest,
 } from '../../storage/sqlite/index.js';
 import { LocalWorktreeManager } from '../local-worktree-manager.js';
-import { SessionEnvironmentService } from '../session-environment-service.js';
+import {
+  ActiveEnvironmentRunsError,
+  ManagedWorktreesExistError,
+  SessionEnvironmentService,
+} from '../session-environment-service.js';
 import { ExecutionEnvironmentStore } from '../store.js';
+import { getSqliteDatabase } from '../../storage/sqlite/transaction.js';
+import { readCurrentTranscriptId } from '../../storage/sqlite/session-instance-repository.js';
 
 const CONVERSATION_ID = "93f3b84c-0412-4376-8038-5f50e2da49d8";
 
@@ -116,5 +122,68 @@ describe('SessionEnvironmentService', () => {
     expect(service.get(CONVERSATION_ID)).toBeUndefined();
     expect(existsSync(environment.rootPath)).toBe(true);
     expect(environment.kind).toBe('managed_worktree');
+  });
+
+  it('relocates a project local_checkout after the original folder disappears and clears stale external bindings', async () => {
+    seedConversationFixtures();
+    const projects = new ProjectService();
+    const project = projects.create({ workspaceRoot: repositoryRoot });
+    const originalEnv = await service.attach({ conversationId: CONVERSATION_ID, project });
+
+    // Simulate an external runtime session bound to the old cwd.
+    const transcriptId = readCurrentTranscriptId(getSqliteDatabase(), CONVERSATION_ID)!;
+    getSqliteDatabase()
+      .prepare(`INSERT INTO external_agent_session_bindings (
+        transcript_id, runtime_kind, agent_id, cwd, native_session_id, updated_at
+      ) VALUES (?, 'codex', 'codex-1', ?, 'native-1', ?)`)
+      .run(transcriptId, originalEnv.rootPath, Date.now());
+
+    // Original directory disappears on disk, new directory exists elsewhere.
+    rmSync(repositoryRoot, { recursive: true, force: true });
+    const relocatedRoot = join(stateDir, 'relocated-repo');
+    mkdirSync(relocatedRoot, { recursive: true });
+
+    const result = await service.relocateProjectLocalCheckout({
+      projectId: project.id,
+      projects,
+      workspaceRoot: relocatedRoot,
+    });
+
+    const canonicalRelocated = realpathSync(relocatedRoot);
+    expect(result.project.workspaceRoot).toBe(canonicalRelocated);
+    expect(result.reboundConversationIds).toEqual([CONVERSATION_ID]);
+    expect(result.environment?.rootPath).toBe(canonicalRelocated);
+    expect(service.get(CONVERSATION_ID)?.rootPath).toBe(canonicalRelocated);
+    expect(new ExecutionEnvironmentStore().get(originalEnv.id)?.status).toBe('deleted');
+
+    // Stale external session binding for the old cwd should have been cleared.
+    const remainingExternal = getSqliteDatabase()
+      .prepare('SELECT 1 FROM external_agent_session_bindings WHERE transcript_id = ?')
+      .get(transcriptId);
+    expect(remainingExternal).toBeUndefined();
+  });
+
+  it('refuses to relocate a project while managed worktrees or active runs exist', async () => {
+    seedConversationFixtures();
+    const projects = new ProjectService();
+    const project = projects.create({ workspaceRoot: repositoryRoot });
+    const nextRoot = join(stateDir, 'next-repo');
+    mkdirSync(nextRoot, { recursive: true });
+
+    await service.attach({ conversationId: CONVERSATION_ID, project });
+    await expect(service.relocateProjectLocalCheckout({
+      projectId: project.id,
+      projects,
+      workspaceRoot: nextRoot,
+      isConversationActive: (id) => id === CONVERSATION_ID,
+    })).rejects.toBeInstanceOf(ActiveEnvironmentRunsError);
+
+    await service.release(CONVERSATION_ID);
+    await service.attach({ conversationId: CONVERSATION_ID, project, mode: 'managed_worktree' });
+    await expect(service.relocateProjectLocalCheckout({
+      projectId: project.id,
+      projects,
+      workspaceRoot: nextRoot,
+    })).rejects.toBeInstanceOf(ManagedWorktreesExistError);
   });
 });

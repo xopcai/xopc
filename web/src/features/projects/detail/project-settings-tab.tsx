@@ -1,7 +1,9 @@
 import * as Dialog from '@radix-ui/react-dialog';
+import type { ProjectEnvironmentOptions } from '@xopcai/gateway-contract';
 import { AlertCircle, Archive, ArrowUpRight, Copy, Folder, FolderPlus, Loader2, Pin, PinOff, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import { useCallback, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
+import useSWR from 'swr';
 
 import { ExternalRuntimeAvatar } from '@/components/brand/external-runtime-avatar';
 import { externalRuntimeLabel } from '@/components/brand/external-runtime-badge';
@@ -15,14 +17,16 @@ import {
   archiveProject,
   deleteProject,
   pinProject,
+  relocateProjectWorkspace,
   restoreProject,
   unpinProject,
-  updateProject,
   type Project,
   type ProjectRootFileResource,
   type ProjectStatus,
   type ProjectWithDetails,
 } from '@/features/projects/api';
+import { fetchJson } from '@/lib/fetch';
+import { apiUrl } from '@/lib/url';
 import type { ProjectSettingsDraft } from '@/features/projects/project-settings-draft';
 import { probeExternalAgentRuntime, type GatewayAgentRow } from '@/features/settings/agents-admin-api';
 import { agentListDisplayName } from '@/features/settings/agents/agent-display-names';
@@ -114,6 +118,16 @@ export function ProjectSettingsTab({
   const selectedAgentLabel = agents.find((agent) => agent.id === project.defaultAgentId)?.name || project.defaultAgentId || pm.settings.globalDefaultAgent;
   const selectedDraftAgent = agents.find((agent) => agent.id === draft.defaultAgentId);
   const fixedProjectWorkspace = project.workspaceRoot?.trim() || '';
+  const { data: envOptions, mutate: revalidateEnvOptions } = useSWR(
+    fixedProjectWorkspace ? ['project-settings-environment-options', project.id, fixedProjectWorkspace] : null,
+    async () => (
+      await fetchJson<{ options: ProjectEnvironmentOptions }>(
+        apiUrl(`/api/projects/${encodeURIComponent(project.id)}/environment-options?mode=local_checkout`),
+      )
+    ).options,
+    { revalidateOnFocus: false, shouldRetryOnError: false },
+  );
+  const workspaceUnavailable = Boolean(fixedProjectWorkspace && envOptions?.localAvailable === false);
   const projectIsArchived = project.status === 'archived';
   const projectIsPinned = Boolean(project.pinnedAt);
   const projectFollowsAgentWorkspace = !fixedProjectWorkspace;
@@ -150,14 +164,15 @@ export function ProjectSettingsTab({
     onError(null);
     setMissingWorkspaceRoot(null);
     try {
-      const updated = await updateProject(project.id, {
-        workspaceRoot: nextWorkspaceRoot,
+      const { project: updated } = await relocateProjectWorkspace(project.id, {
+        workspaceRoot: nextWorkspaceRoot || null,
         ...(options.createWorkspaceRoot ? { createWorkspaceRoot: true } : {}),
       }, project.version);
       onProjectUpdated(updated);
       onUpdateDraft({ workspaceRoot: updated.workspaceRoot ?? '' });
       setWorkspaceMigrationOpen(false);
       setMissingWorkspaceRoot(null);
+      void revalidateEnvOptions();
     } catch (err) {
       const missingRoot = getMissingWorkspaceRoot(err);
       if (missingRoot) {
@@ -338,6 +353,16 @@ export function ProjectSettingsTab({
                 <div className="break-all font-mono text-xs leading-5 text-fg" title={workspaceRootLabel}>
                   {workspaceRootLabel}
                 </div>
+                {workspaceUnavailable ? (
+                  <div role="alert" className="flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-2 text-xs leading-5 text-amber-800 dark:text-amber-200">
+                    <AlertCircle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+                    <span>
+                      {zh
+                        ? '当前绑定的目录已不存在或无法访问，请迁移到新目录以恢复项目会话。'
+                        : 'This folder is missing or inaccessible. Move the workspace to a valid folder to restore project sessions.'}
+                    </span>
+                  </div>
+                ) : null}
                 <div className="flex flex-wrap gap-2">
                   <Button type="button" variant="ghost" className="rounded-lg" onClick={() => void copyProjectWorkspacePath()}>
                     <Copy className="size-4" aria-hidden />
