@@ -67,6 +67,10 @@ export const MessageList = memo(function MessageList({
   onExtractAssistantTask,
   onForkAssistantTurn,
   onEditUserMessage,
+  onForkEditUserMessage,
+  hasMoreHistory = false,
+  editingUserTurnId = null,
+  stoppingForEditTurnId = null,
   editLatestUserOnly = false,
   editRequiresTurnId = false,
   responseFeedbackEnabled,
@@ -108,6 +112,10 @@ export const MessageList = memo(function MessageList({
   onExtractAssistantTask?: (content: string) => Promise<void> | void;
   onForkAssistantTurn?: (turnId: string) => Promise<void> | void;
   onEditUserMessage?: (message: Message, messageIndex: number) => void;
+  onForkEditUserMessage?: (message: Message, previousTurnId: string | null) => Promise<void> | void;
+  hasMoreHistory?: boolean;
+  editingUserTurnId?: string | null;
+  stoppingForEditTurnId?: string | null;
   editLatestUserOnly?: boolean;
   editRequiresTurnId?: boolean;
   responseFeedbackEnabled?: boolean;
@@ -230,6 +238,47 @@ export const MessageList = memo(function MessageList({
     const msg = list[index];
     const isStreamRow = isStreamingRow(msg, index);
     const isLastUserRow = index === lastUserIndex;
+    const turnTarget = msg.role === 'user' ? userMessageTurnTarget(msg) : undefined;
+    const canEditInPlace = !msg.pendingSteer && !msg.clarificationChoice && (!editLatestUserOnly || isLastUserRow)
+      && (!editRequiresTurnId || Boolean(turnTarget))
+      && msg.deliveryStatus !== 'sending';
+    // Only offer branch-and-edit for earlier committed turns that have either a
+    // completed assistant turn strictly before them (with a distinct turnId, so
+    // steered mid-turn messages never fork a turn that already contains them) or
+    // truly no preceding conversation turns at all.
+    let forkEditEligible = false;
+    let forkEditPreviousTurnId: string | null = null;
+    if (
+      onForkEditUserMessage
+      && msg.role === 'user'
+      && !isLastUserRow
+      && !canEditInPlace
+      && !msg.pendingSteer
+      && !msg.clarificationChoice
+      && !msg.clientMessageId
+      && msg.deliveryStatus !== 'sending'
+      && msg.deliveryStatus !== 'failed'
+    ) {
+      const currentTurnId = msg.turnId?.trim();
+      let hasEarlierTurnRow = hasMoreHistory;
+      for (let prev = index - 1; prev >= 0; prev--) {
+        const candidate = list[prev];
+        if (!candidate || candidate.pendingSteer) continue;
+        if (candidate.role === 'user' || candidate.role === 'assistant') {
+          hasEarlierTurnRow = true;
+        }
+        const candidateTurnId = candidate.turnId?.trim();
+        if (candidate.role === 'assistant' && candidateTurnId && candidateTurnId !== currentTurnId) {
+          forkEditPreviousTurnId = candidateTurnId;
+          forkEditEligible = true;
+          break;
+        }
+      }
+      if (!forkEditEligible && !hasEarlierTurnRow) {
+        forkEditEligible = true;
+        forkEditPreviousTurnId = null;
+      }
+    }
     const precedingTask = list[index - 1];
     const followUpTrigger = followUpTriggerFor(msg, index);
     const followUpAsyncHandleTrigger = followUpAsyncHandleTriggerFor(msg, index);
@@ -302,11 +351,11 @@ export const MessageList = memo(function MessageList({
           // The bubble hides live actions and reserves their eventual height.
           suppressAssistantActions={hideAssistantActions}
           onEditUserMessage={onEditUserMessage}
-          userMessageCanEdit={
-            !msg.pendingSteer && !msg.clarificationChoice && (!editLatestUserOnly || isLastUserRow)
-            && (!editRequiresTurnId || Boolean(userMessageTurnTarget(msg)))
-            && msg.deliveryStatus !== 'sending'
-          }
+          userMessageCanEdit={canEditInPlace}
+          onForkEditUserMessage={forkEditEligible ? onForkEditUserMessage : undefined}
+          forkEditPreviousTurnId={forkEditEligible ? forkEditPreviousTurnId : null}
+          isEditing={Boolean(editingUserTurnId && turnTarget && turnTarget === editingUserTurnId)}
+          isStoppingForEdit={Boolean(stoppingForEditTurnId && turnTarget && turnTarget === stoppingForEditTurnId)}
           responseFeedbackEnabled={responseFeedbackEnabled}
           showAssistantWorkLog={showAssistantWorkLog}
         />}

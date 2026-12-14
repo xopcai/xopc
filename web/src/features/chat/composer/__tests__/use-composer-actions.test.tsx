@@ -28,7 +28,7 @@ describe('composer acceptance preserves drafts', () => {
       getTextValue: () => 'Original', getAttachmentCount: () => 0,
       wireAttachmentsPayload: () => [], getContextRefs: () => [], getThinkingLevel: () => 'off',
       onSend: () => new Promise<boolean>(resolve => { accept = resolve; }),
-      onCommitEditFollowUp: vi.fn(), onPendingFollowUpRemove: vi.fn(), pendingFollowUpsCount: 0,
+      onCommitEditFollowUp: vi.fn(), pendingFollowUpsCount: 0,
       resetEditor: vi.fn(), clearAttachments: vi.fn(), clearContextRefs: vi.fn(), clearEditFollowUpRef: vi.fn(),
     };
     await render();
@@ -77,31 +77,41 @@ describe('composer acceptance preserves drafts', () => {
       kind === 'reference' ? options.getContextRefs() : undefined, false, 'steer');
   });
 
-  it('waits for interrupt acceptance and suppresses repeated submissions', async () => {
-    let resolve!: (accepted: boolean) => void;
-    const onSteeringInterrupt = vi.fn(() => new Promise<boolean>(done => { resolve = done; }));
-    options = { ...options, runBusy: true, onSteeringInterrupt };
+  it('exposes explicit steerDraft and queueDraft actions matching Enter and Cmd/Ctrl+Enter', async () => {
+    const onAddPendingFollowUp = vi.fn(async () => {});
+    options = { ...options, runBusy: true, onAddPendingFollowUp };
     await render();
-    await act(async () => { actions.interruptDraft(); actions.interruptDraft(); });
-    expect(onSteeringInterrupt).toHaveBeenCalledOnce();
+    await act(async () => { actions.steerDraft(); });
+    expect(onAddPendingFollowUp).toHaveBeenLastCalledWith('Original', undefined, undefined, false, 'steer');
+    await act(async () => { actions.queueDraft(); });
+    expect(onAddPendingFollowUp).toHaveBeenLastCalledWith('Original', undefined, undefined, false, 'next');
+  });
+
+  it('waits for follow-up acceptance and suppresses repeated submissions', async () => {
+    let resolve!: () => void;
+    const onAddPendingFollowUp = vi.fn(() => new Promise<void>(done => { resolve = done; }));
+    options = { ...options, runBusy: true, onAddPendingFollowUp };
+    await render();
+    await act(async () => { actions.steerDraft(); actions.steerDraft(); });
+    expect(onAddPendingFollowUp).toHaveBeenCalledOnce();
     expect(options.resetEditor).not.toHaveBeenCalled();
-    await act(async () => resolve(true));
+    await act(async () => resolve());
     expect(options.resetEditor).toHaveBeenCalledOnce();
   });
 
-  it.each(['rejected', 'failed', 'changed', 'switched'])('retains the draft when interrupt is %s', async mode => {
-    let resolve!: (accepted: boolean) => void;
+  it.each(['failed', 'changed', 'switched'])('retains the draft when follow-up submission is %s', async mode => {
+    let resolve!: () => void;
     let reject!: (error: Error) => void;
     options = { ...options, runBusy: true, draftScope: { gatewayIdentity: 'gateway', conversationId: 'first' },
-      onSteeringInterrupt: () => new Promise<boolean>((done, fail) => { resolve = done; reject = fail; }) };
+      onAddPendingFollowUp: () => new Promise<void>((done, fail) => { resolve = done; reject = fail; }) };
     await render();
-    await act(async () => actions.interruptDraft());
+    await act(async () => { actions.queueDraft(); });
     if (mode === 'changed') options = { ...options, getTextValue: () => 'New draft' };
     if (mode === 'switched') options = { ...options, draftScope: { gatewayIdentity: 'gateway', conversationId: 'second' } };
     await render();
     await act(async () => {
       if (mode === 'failed') reject(new Error('Connection lost'));
-      else resolve(mode !== 'rejected');
+      else resolve();
     });
     expect(options.resetEditor).not.toHaveBeenCalled();
     expect(options.clearAttachments).not.toHaveBeenCalled();
@@ -248,17 +258,16 @@ describe('composer acceptance preserves drafts', () => {
     expect(onAddPendingFollowUp).not.toHaveBeenCalled();
   });
 
-  it('retains follow-up editing after rejection and ignores interrupt shortcuts in edit mode', async () => {
-    const onSteeringInterrupt = vi.fn();
+  it('retains follow-up editing after rejection and routes queue/steer through save in edit mode', async () => {
+    const onAddPendingFollowUp = vi.fn();
     const onFinishFollowUpEdit = vi.fn();
-    options = { ...options, runBusy: true, editingFollowUpId: 'follow-up', onSteeringInterrupt,
+    options = { ...options, runBusy: true, editingFollowUpId: 'follow-up', onAddPendingFollowUp,
       onCommitEditFollowUp: vi.fn(async () => { throw new Error('Input changed'); }), onFinishFollowUpEdit };
     await render();
     await act(async () => actions.send());
-    actions.interruptDraft();
     expect(options.resetEditor).not.toHaveBeenCalled();
     expect(onFinishFollowUpEdit).not.toHaveBeenCalled();
-    expect(onSteeringInterrupt).not.toHaveBeenCalled();
+    expect(onAddPendingFollowUp).not.toHaveBeenCalled();
   });
 
   it('does not close an editor or clear a newer draft after late save acceptance', async () => {
@@ -280,7 +289,7 @@ describe('composer acceptance preserves drafts', () => {
     const onAddPendingFollowUp = vi.fn();
     options = { ...options, blocked: true, onSend, onAddPendingFollowUp };
     await render();
-    actions.send(); await actions.flushSteeringDraft(); actions.interruptDraft();
+    actions.send(); await actions.flushSteeringDraft(); actions.steerDraft(); actions.queueDraft();
     expect(onSend).not.toHaveBeenCalled();
     expect(onAddPendingFollowUp).not.toHaveBeenCalled();
     expect(options.resetEditor).not.toHaveBeenCalled();

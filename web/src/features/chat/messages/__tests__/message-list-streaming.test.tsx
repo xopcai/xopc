@@ -12,6 +12,9 @@ type BubbleProps = {
   suppressAssistantActions?: boolean;
   deleteRoundDisabled?: boolean;
   followUpTrigger?: Message['taskTrigger'];
+  userMessageCanEdit?: boolean;
+  onForkEditUserMessage?: unknown;
+  forkEditPreviousTurnId?: string | null;
 };
 
 const { propsByMessageIndex } = vi.hoisted(() => ({
@@ -138,5 +141,55 @@ describe('MessageList streaming row props', () => {
     />));
     expect(container.querySelector('[data-chat-message-index="1"]')).toBeNull();
     expect(propsByMessageIndex.get(2)?.followUpTrigger).toEqual(trigger);
+  });
+
+  it('computes fork-edit eligibility safely across first turn, steered turns, and paginated history', () => {
+    const onForkEditUserMessage = vi.fn();
+    const turns: Message[] = [
+      { role: 'user', turnId: 'turn-1', content: [{ type: 'text', text: 'First question' }] },
+      { role: 'user', turnId: 'turn-1', clientMessageId: 'steer-1', content: [{ type: 'text', text: 'Mid-turn steer' }] },
+      { role: 'assistant', turnId: 'turn-1', content: [{ type: 'text', text: 'Turn 1 reply' }] },
+      { role: 'user', turnId: 'turn-2', content: [{ type: 'text', text: 'Second question' }] },
+      { role: 'assistant', turnId: 'turn-2', content: [{ type: 'text', text: 'Turn 2 reply' }] },
+      { role: 'user', turnId: 'turn-3', content: [{ type: 'text', text: 'Latest question' }] },
+    ];
+
+    act(() => root.render(<MessageList
+      messages={turns}
+      streaming={false}
+      progress={null}
+      reasoningLevel="on"
+      registerListContentRef={() => {}}
+      editLatestUserOnly
+      editRequiresTurnId
+      onForkEditUserMessage={onForkEditUserMessage}
+    />));
+
+    // Turn 1 (first message, no earlier history): eligible with null previousTurnId.
+    expect(propsByMessageIndex.get(0)?.onForkEditUserMessage).toBe(onForkEditUserMessage);
+    expect(propsByMessageIndex.get(0)?.forkEditPreviousTurnId).toBeNull();
+    // Steered mid-turn user row: not eligible for turn-boundary fork.
+    expect(propsByMessageIndex.get(1)?.onForkEditUserMessage).toBeUndefined();
+    // Turn 2: forks strictly at preceding completed assistant turn-1.
+    expect(propsByMessageIndex.get(3)?.onForkEditUserMessage).toBe(onForkEditUserMessage);
+    expect(propsByMessageIndex.get(3)?.forkEditPreviousTurnId).toBe('turn-1');
+    // Latest user turn: in-place edit only, never fork-edit.
+    expect(propsByMessageIndex.get(5)?.userMessageCanEdit).toBe(true);
+    expect(propsByMessageIndex.get(5)?.onForkEditUserMessage).toBeUndefined();
+
+    // When older history is not loaded yet (hasMoreHistory), row 0 must not fall back to blank session.
+    act(() => root.render(<MessageList
+      messages={turns}
+      streaming={false}
+      progress={null}
+      reasoningLevel="on"
+      registerListContentRef={() => {}}
+      editLatestUserOnly
+      editRequiresTurnId
+      hasMoreHistory
+      onForkEditUserMessage={onForkEditUserMessage}
+    />));
+    expect(propsByMessageIndex.get(0)?.onForkEditUserMessage).toBeUndefined();
+    expect(propsByMessageIndex.get(3)?.forkEditPreviousTurnId).toBe('turn-1');
   });
 });

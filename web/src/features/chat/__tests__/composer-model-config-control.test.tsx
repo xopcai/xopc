@@ -208,7 +208,7 @@ describe('composer model configuration', () => {
   it('blocks sending without disabling attachments or voice while a model choice is saving', async () => {
     const props = {
       disabled: false, sendDisabled: true, sending: false, streaming: false, runBusy: false,
-      chat: messages('en').chat, hasDraft: true, showSteeringInterrupt: false, attachmentCount: 0,
+      chat: messages('en').chat, hasDraft: true, attachmentCount: 0,
       maxAttachments: 10, onPickFiles: vi.fn(), thinkingLevel: 'high', onThinkingChange: vi.fn(),
       voiceActive: false, onStartVoiceInput: vi.fn(), voiceConversationEnabled: true,
       onStartVoiceConversation: vi.fn(), onSend: vi.fn(), onAbort: vi.fn(),

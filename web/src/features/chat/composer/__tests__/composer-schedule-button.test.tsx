@@ -35,7 +35,7 @@ describe('composer schedule action in add menu', () => {
     await act(async () => root.render(<ComposerToolbar
       chat={messages('zh').chat}
       disabled={false} sending={false} streaming={false} runBusy={false} hasDraft={false}
-      showSteeringInterrupt={false} attachmentCount={0} maxAttachments={10} onPickFiles={onPickFiles}
+      attachmentCount={0} maxAttachments={10} onPickFiles={onPickFiles}
       thinkingLevel="off" onThinkingChange={vi.fn()} voiceActive={false} onStartVoiceInput={vi.fn()}
       voiceConversationEnabled={false} onStartVoiceConversation={vi.fn()} onSend={vi.fn()} onAbort={vi.fn()}
       sessionModel="" showModelSelector={false} onModelChange={vi.fn()} modelDisabled={false}

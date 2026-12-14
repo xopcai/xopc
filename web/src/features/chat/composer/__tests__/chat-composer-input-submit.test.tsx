@@ -17,8 +17,8 @@ describe('composer keyboard submission', () => {
       const handleKey = vi.fn(() => true);
       const queued = mode === 'queue' || mode === 'queue-and-draft';
       const state: ComposerKbdContext = { adapters: [], send: vi.fn(), runBusy: mode !== 'idle',
-        pendingFollowUpsCount: queued ? 2 : 0, steerDraft: vi.fn(), submitFollowUp: vi.fn(),
-        interruptDraft: vi.fn(), editingFollowUpId: mode === 'editing' ? 'queued' : null,
+        pendingFollowUpsCount: queued ? 2 : 0, submitFollowUp: vi.fn(),
+        editingFollowUpId: mode === 'editing' ? 'queued' : null,
         onCancelEditFollowUp: vi.fn(), attachmentsLen: 0, contextRefsLen: 0, isComposing: false,
         valueRef: { current: mode === 'queue' || mode === 'empty' ? '' : 'Keep this draft' },
         adjustHeight: vi.fn(), editorRef };
@@ -30,10 +30,8 @@ describe('composer keyboard submission', () => {
       try {
         act(() => editorRef.current!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ...(modifier === 'Enter' ? {} : { [modifier]: true }),
           isComposing: mode === 'composing', repeat: mode === 'repeat', bubbles: true })));
-        expect(state.steerDraft).not.toHaveBeenCalled();
         const follows = modifier !== 'Enter' && (mode === 'queue-and-draft' || mode === 'draft');
         expect(state.submitFollowUp).toHaveBeenCalledTimes(follows ? 1 : 0);
-        expect(state.interruptDraft).not.toHaveBeenCalled();
         expect(state.send).toHaveBeenCalledTimes(modifier === 'Enter' ? 1 : 0);
         expect(handleKey).not.toHaveBeenCalled();
       } finally { act(() => root.unmount()); container.remove(); }
@@ -62,24 +60,34 @@ describe('composer keyboard submission', () => {
       expect(state.send).not.toHaveBeenCalled();
     } finally { act(() => root.unmount()); container.remove(); }
   });
-  it.each(['steer', 'composing', 'editing', 'idle', 'disabled'])('handles Alt+Enter in %s state', mode => {
+  it('ignores legacy Alt+Enter and invokes onEscapeWhileRunning only during an active non-editing run', () => {
     const container = document.createElement('div'); document.body.append(container);
     const root = createRoot(container);
     const editorRef = { current: null as HTMLDivElement | null };
-    const state: ComposerKbdContext = { adapters: [], send: vi.fn(), runBusy: mode !== 'idle', pendingFollowUpsCount: 1,
-      steerDraft: vi.fn(), interruptDraft: vi.fn(), editingFollowUpId: mode === 'editing' ? 'queued' : null,
+    const onEscapeWhileRunning = vi.fn();
+    const state: ComposerKbdContext = { adapters: [], send: vi.fn(), runBusy: true, pendingFollowUpsCount: 1,
+      submitFollowUp: vi.fn(), onEscapeWhileRunning, editingFollowUpId: null,
       onCancelEditFollowUp: vi.fn(), attachmentsLen: 0, contextRefsLen: 0, isComposing: false,
       valueRef: { current: 'Change course' }, adjustHeight: vi.fn(), editorRef };
-    act(() => root.render(<ChatComposerInput editorRef={editorRef} disabled={mode === 'disabled'} placeholder="Message"
+    act(() => root.render(<ChatComposerInput editorRef={editorRef} disabled={false} placeholder="Message"
       onWireInput={vi.fn()} adjustHeight={vi.fn()} processFiles={async () => {}} processPastedText={async () => {}}
       setIsComposing={vi.fn()} kbdRef={{ current: state }} chatMessages={{ clipboardFileTypeUnsupported: 'Unsupported' }} />));
     try {
-      act(() => editorRef.current!.dispatchEvent(new KeyboardEvent('keydown', {
-        key: 'Enter', altKey: true, isComposing: mode === 'composing', bubbles: true,
-      })));
-      expect(state.steerDraft).toHaveBeenCalledTimes(mode === 'steer' ? 1 : 0);
+      act(() => editorRef.current!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', altKey: true, bubbles: true })));
       expect(state.send).not.toHaveBeenCalled();
-      expect(state.interruptDraft).not.toHaveBeenCalled();
+      expect(state.submitFollowUp).not.toHaveBeenCalled();
+
+      act(() => editorRef.current!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+      expect(onEscapeWhileRunning).toHaveBeenCalledOnce();
+
+      // OS key-repeat while holding Escape must never count as a second intentional press.
+      act(() => editorRef.current!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', repeat: true, bubbles: true })));
+      expect(onEscapeWhileRunning).toHaveBeenCalledOnce();
+
+      state.editingFollowUpId = 'queued';
+      act(() => editorRef.current!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+      expect(state.onCancelEditFollowUp).toHaveBeenCalledOnce();
+      expect(onEscapeWhileRunning).toHaveBeenCalledOnce();
     } finally { act(() => root.unmount()); container.remove(); }
   });
 
@@ -88,7 +96,7 @@ describe('composer keyboard submission', () => {
     const root = createRoot(container);
     const editorRef = { current: null as HTMLDivElement | null };
     const state: ComposerKbdContext = { adapters: [], send: vi.fn(), runBusy, pendingFollowUpsCount: 2,
-      submitFollowUp: vi.fn(), interruptDraft: vi.fn(), editingFollowUpId: null, editingUserTurnId: 'original',
+      submitFollowUp: vi.fn(), onEscapeWhileRunning: vi.fn(), editingFollowUpId: null, editingUserTurnId: 'original',
       onCancelEditFollowUp: vi.fn(), onCancelUserMessageEdit: vi.fn(), attachmentsLen: 0, contextRefsLen: 0,
       isComposing: false, valueRef: { current: 'edited original' }, adjustHeight: vi.fn(), editorRef };
     act(() => root.render(<ChatComposerInput editorRef={editorRef} disabled={false} placeholder="Message"
@@ -99,9 +107,10 @@ describe('composer keyboard submission', () => {
       expect(state.send).toHaveBeenCalledOnce();
       expect(state.submitFollowUp).not.toHaveBeenCalled();
       act(() => editorRef.current!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true })));
-      expect(state.interruptDraft).not.toHaveBeenCalled();
+      expect(state.submitFollowUp).not.toHaveBeenCalled();
       act(() => editorRef.current!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
       expect(state.onCancelUserMessageEdit).toHaveBeenCalledOnce();
+      expect(state.onEscapeWhileRunning).not.toHaveBeenCalled();
       act(() => editorRef.current!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true })));
       expect(state.send).toHaveBeenCalledOnce();
     } finally { act(() => root.unmount()); container.remove(); }

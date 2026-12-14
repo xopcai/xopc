@@ -286,11 +286,15 @@ export function ChatPage({
   useSessionUnreadAck(!personal && !isLoadingHistory && !isCreatingSession ? chatConversationId : null, !personal);
   const isSessionTransitioning = isCreatingSession || isLoadingHistory;
 
+  const loadedProject = useChatProjectScope(chatConversationId, searchParams.get('projectId'));
+  const scopedProject = session.projectPreparation?.project ?? loadedProject;
+
   const {
     handoffSubmitting,
     handoffError,
     setHandoffError,
     handleForkAssistantTurn,
+    handleForkEditUserMessage,
     handleConfirmAgentHandoff,
     handleChatAgentSelect,
   } = useChatAgentHandoff({
@@ -300,6 +304,10 @@ export function ChatPage({
     isSessionTransitioning,
     messageCount: msgSlice.items.length,
     userContextMode: session.userContextMode,
+    projectId: scopedProject?.id ?? null,
+    sessionModel: session.sessionModel,
+    thinkingLevel: session.thinkingLevel,
+    serviceTier: session.serviceTier,
     streaming: stream.streaming,
     sending: stream.sending,
     navigate,
@@ -475,8 +483,6 @@ export function ChatPage({
   ]);
 
   const sourceNoteId = sessionMetadata?.sourceNoteId ?? null;
-  const loadedProject = useChatProjectScope(chatConversationId, searchParams.get('projectId'));
-  const scopedProject = session.projectPreparation?.project ?? loadedProject;
   const [composerContextRefs, setComposerContextRefs] = useState<ComposerContextRef[]>([]);
   const [composerAttachmentSummaries, setComposerAttachmentSummaries] = useState<ComposerAttachmentSummary[]>([]);
   const contextGatewayUrl = useGatewayStore((state) => state.baseUrl);
@@ -989,6 +995,14 @@ export function ChatPage({
                         onRetryUserMessageRound={taskId || !canEditExternalTurns ? undefined : stream.retryUserMessageRound}
                         deleteRoundDisabled={running}
                         onEditUserMessage={taskId || !canEditExternalTurns ? undefined : handleEditUserMessage}
+                        onForkEditUserMessage={
+                          !taskId && sessionMetadata?.sessionType === 'chat' && canForkExternalTurns && !running
+                            ? handleForkEditUserMessage
+                            : undefined
+                        }
+                        hasMoreHistory={session.hasMore}
+                        editingUserTurnId={editingUserTurn?.turnId ?? null}
+                        stoppingForEditTurnId={followUp.stoppingForEditTurnId}
                         editLatestUserOnly
                         editRequiresTurnId
                         onSaveAssistantAsNote={handleSaveAssistantAsNote}
@@ -1215,6 +1229,7 @@ export function ChatPage({
                 onReacquireEdit: handleReacquireEdit,
                 inputControl: followUp.control,
                 stopping: followUp.stopping,
+                stoppingForEdit: Boolean(followUp.stoppingForEditTurnId),
                 onResumeQueue: () => void followUp.resumeQueue().catch(() => {}),
                 editingUserTurnId: editingUserTurn?.turnId,
                 onCancelUserMessageEdit: followUp.cancelEditor,
@@ -1228,11 +1243,6 @@ export function ChatPage({
                   }
                   await followUp.addPendingFollowUp(text, atts, prepared.refs, pageContextDraft?.envelope, interrupt, delivery);
                   if (pageContextKey && pageContextDraft) pageContextDrafts.remove(pageContextKey, pageContextDraft);
-                },
-                onSteeringInterrupt: pageContextDraft ? undefined : async (text, atts, contextRefs) => {
-                  const prepared = beforeSend || prepareSendContext ? await prepareContext(contextRefs) : { refs: contextRefs };
-                  if (!prepared) return false;
-                  return stream.interruptAndSend(text, atts, undefined, prepared.refs);
                 },
                 pendingFollowUps: followUp.pendingFollowUps,
                 editingFollowUpId: followUp.editingFollowUpId,

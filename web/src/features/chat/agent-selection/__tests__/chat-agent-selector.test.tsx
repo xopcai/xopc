@@ -51,7 +51,6 @@ describe('ChatAgentSelector in ComposerToolbar', () => {
             runBusy={false}
             chat={chat}
             hasDraft={false}
-            showSteeringInterrupt={false}
             attachmentCount={0}
             maxAttachments={10}
             onPickFiles={vi.fn()}

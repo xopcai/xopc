@@ -36,6 +36,7 @@ export type ChatFollowUpClarifyApi = {
   control: SessionInputControlView;
   controlPending: boolean;
   stopping: boolean;
+  stoppingForEditTurnId: string | null;
   stopSession: () => Promise<void>;
   resumeQueue: () => Promise<void>;
   sendQueuedInput: (id: string) => Promise<void>;
@@ -192,6 +193,9 @@ export function useChatFollowUpClarify(options: {
   const controlPendingRef = useRef(false);
   const [stopping, setStopping] = useState(false);
   const stoppingRef = useRef(false);
+  const [stoppingForEditTurnId, setStoppingForEditTurnId] = useState<string | null>(null);
+  /** Exact control.version created by our own edit-pause; prevents auto-resuming over another device's stop/pause. */
+  const autoPausedVersionRef = useRef<number | null>(null);
   const stopWaitersRef = useRef<Set<() => void>>(new Set());
   const wakeStopWaiters = useCallback(() => {
     for (const wake of stopWaitersRef.current) wake();
@@ -273,6 +277,8 @@ export function useChatFollowUpClarify(options: {
     setControlPending(false);
     stoppingRef.current = false;
     setStopping(false);
+    setStoppingForEditTurnId(null);
+    autoPausedVersionRef.current = null;
     setSteeringFollowUpId(null);
     clarificationRefreshRef.current++;
     setControl(readInputControl(conversationId ?? ''));
@@ -421,7 +427,7 @@ export function useChatFollowUpClarify(options: {
     [applyState, captureScope, conversationIdRef],
   );
 
-  const changeControl = useCallback(async (action: SessionInputControlCommand['action'], target?: { inputId?: string; inputVersion?: number; turnId?: string; onlyIfEmpty?: true }) => {
+  const changeControl = useCallback(async (action: SessionInputControlCommand['action'], target?: { inputId?: string; inputVersion?: number; turnId?: string; onlyIfEmpty?: true }, options?: { silent?: boolean }) => {
     const key = conversationIdRef.current;
     if (!key) throw new Error('Wait for the current operation');
     if (action === 'stop' && stoppingRef.current) return;
@@ -488,7 +494,7 @@ export function useChatFollowUpClarify(options: {
       if (!isCurrentScope()) throw error;
       await refreshState(key);
       if (!isCurrentScope()) throw error;
-      if (!target?.onlyIfEmpty) showComposerNotification('error', error instanceof Error ? error.message : String(error));
+      if (!target?.onlyIfEmpty && !options?.silent) showComposerNotification('error', error instanceof Error ? error.message : String(error));
       throw error;
     } finally {
       if (isCurrentScope()) {
@@ -517,29 +523,63 @@ export function useChatFollowUpClarify(options: {
   }, [changeControl, composerMode.kind, control.paused, control.phase, control.version,
     controlPending, conversationId, gatewayIdentity, hydratedScope, queueEmpty]);
 
-  const stopSession = useCallback(() => changeControl('stop'), [changeControl]);
-  const resumeQueue = useCallback(() => changeControl('resume'), [changeControl]);
+  const stopSession = useCallback(() => {
+    autoPausedVersionRef.current = null;
+    return changeControl('stop');
+  }, [changeControl]);
+  const resumeQueue = useCallback(() => {
+    autoPausedVersionRef.current = null;
+    return changeControl('resume');
+  }, [changeControl]);
+  const releaseAutoPauseIfNeeded = useCallback(() => {
+    const expectedVersion = autoPausedVersionRef.current;
+    if (expectedVersion === null) return;
+    autoPausedVersionRef.current = null;
+    const key = conversationIdRef.current;
+    if (!key) return;
+    const current = readInputControl(key);
+    if (!current.paused || current.version !== expectedVersion || current.reviewRequired || current.phase === 'stopping' || controlPendingRef.current) return;
+    void changeControl('resume', undefined, { silent: true }).catch(() => {});
+  }, [changeControl, conversationIdRef]);
   const beginEditTurn = useCallback(async (turnId: string, draft?: ComposerDraft) => {
     const isCurrentScope = captureScope();
+    autoPausedVersionRef.current = null;
+    setStoppingForEditTurnId(turnId);
     try {
       await changeControl('stop', { turnId });
       if (!isCurrentScope()) return false;
       setComposerMode({ kind: 'editTurn', turnId, draft });
       return true;
-    } catch { return false; }
-  }, [captureScope, changeControl]);
+    } catch { return false; } finally {
+      if (isCurrentScope()) setStoppingForEditTurnId((current) => (current === turnId ? null : current));
+    }
+  }, [captureScope, changeControl, setComposerMode]);
   const beginEditFollowUp = useCallback(async (id: string) => {
+    const key = conversationIdRef.current;
     const row = pendingFollowUpsRef.current.find(item => item.id === id);
-    if (!row) return false;
+    if (!key || !row) return false;
+    const before = readInputControl(key);
+    const keepAutoPause = autoPausedVersionRef.current !== null
+      && autoPausedVersionRef.current === before.version
+      && composerModeRef.current.kind === 'editFollowUp';
     const isCurrentScope = captureScope();
     try {
       await changeControl('pause', { inputId: id, inputVersion: row.version });
       if (!isCurrentScope()) return false;
+      autoPausedVersionRef.current = (!before.paused || keepAutoPause) ? readInputControl(key).version : null;
       setComposerMode({ kind: 'editFollowUp', inputId: id, version: row.version });
       return true;
     } catch { return false; }
-  }, [captureScope, changeControl]);
-  const cancelEditFollowUp = useCallback(() => setComposerMode({ kind: 'compose' }), []);
+  }, [captureScope, changeControl, conversationIdRef, setComposerMode]);
+  const cancelEditFollowUp = useCallback(() => {
+    setComposerMode({ kind: 'compose' });
+    releaseAutoPauseIfNeeded();
+  }, [releaseAutoPauseIfNeeded, setComposerMode]);
+  const restoreEditor = useCallback((mode: ComposerMode) => {
+    const wasFollowUpEdit = composerModeRef.current.kind === 'editFollowUp';
+    setComposerMode(mode);
+    if (wasFollowUpEdit && mode.kind === 'compose') releaseAutoPauseIfNeeded();
+  }, [releaseAutoPauseIfNeeded, setComposerMode]);
   const commitEditFollowUp = useCallback(async (id: string, content: string,
     attachments?: PendingFollowUp['attachments'], levelOverride?: string, contextRefs?: ComposerContextRef[]) => {
     const key = conversationIdRef.current;
@@ -689,7 +729,7 @@ export function useChatFollowUpClarify(options: {
     pendingFollowUps,
     pendingFollowUpsRef,
     steeringFollowUpId,
-    composerMode, control, controlPending, stopping, stopSession, resumeQueue, sendQueuedInput, beginEditTurn, cancelEditor: cancelEditFollowUp, restoreEditor: setComposerMode, markComposerHydrated,
+    composerMode, control, controlPending, stopping, stoppingForEditTurnId, stopSession, resumeQueue, sendQueuedInput, beginEditTurn, cancelEditor: cancelEditFollowUp, restoreEditor, markComposerHydrated,
     editingFollowUpId,
     addPendingFollowUp,
     beginEditFollowUp,

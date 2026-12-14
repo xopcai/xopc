@@ -65,7 +65,6 @@ export interface UseComposerActionsOptions {
   onSend: ComposerSendHandler;
   onDispatched?: (receipt: ComposerDispatchReceipt, draft: ComposerDraft) => void;
   onAddPendingFollowUp?: (text: string, attachments?: WireAttachment[], contextRefs?: ComposerContextRef[], interrupt?: boolean, delivery?: 'next' | 'steer') => void | Promise<void>;
-  onSteeringInterrupt?: (text: string, attachments?: WireAttachment[], contextRefs?: ComposerContextRef[]) => void | boolean | Promise<void | boolean>;
   onCommitEditFollowUp: (
     id: string,
     text: string,
@@ -73,7 +72,6 @@ export interface UseComposerActionsOptions {
     thinkingLevel?: string,
     contextRefs?: ComposerContextRef[],
   ) => void | boolean | Promise<boolean>;
-  onPendingFollowUpRemove: (id: string) => void;
   pendingFollowUpsCount: number;
 
   resetEditor: () => void;
@@ -87,7 +85,8 @@ export interface UseComposerActionsOptions {
 export interface UseComposerActionsReturn {
   send: () => void;
   flushSteeringDraft: (interrupt?: boolean, delivery?: 'next' | 'steer') => Promise<void>;
-  interruptDraft: () => void;
+  steerDraft: () => void;
+  queueDraft: () => void;
 }
 
 export function useComposerActions(options: UseComposerActionsOptions): UseComposerActionsReturn {
@@ -107,9 +106,7 @@ export function useComposerActions(options: UseComposerActionsOptions): UseCompo
     onSend,
     onDispatched,
     onAddPendingFollowUp,
-    onSteeringInterrupt,
     onCommitEditFollowUp,
-    onPendingFollowUpRemove,
     pendingFollowUpsCount,
     resetEditor,
     clearAttachments,
@@ -125,7 +122,6 @@ export function useComposerActions(options: UseComposerActionsOptions): UseCompo
     getContextRefs,
   };
   const followUpSubmissionRef = useRef(false);
-  const interruptSubmissionRef = useRef(false);
 
   const flushRef = useRef<() => void>(() => {});
   const editCommitPending = useRef(false);
@@ -268,55 +264,15 @@ export function useComposerActions(options: UseComposerActionsOptions): UseCompo
     getContextRefs,
   ]);
 
-  flushRef.current = () => { void flushSteeringDraft(); };
+  flushRef.current = () => { void flushSteeringDraft(false, 'steer'); };
 
-  const interruptDraft = useCallback(() => {
-    if (latestOptions.current.blocked || latestOptions.current.editingFollowUpId || latestOptions.current.editingUserTurnId) return;
-    if (!runBusy || !onSteeringInterrupt || interruptSubmissionRef.current) return;
-    const draft = harvestDraft({
-      voiceActive,
-      cancelVoiceInput,
-      ...readers,
-    });
-    if (!draft) return;
+  const steerDraft = useCallback(() => {
+    void flushSteeringDraft(false, 'steer');
+  }, [flushSteeringDraft]);
 
-    interruptSubmissionRef.current = true;
-    void (async () => {
-      const accepted = await onSteeringInterrupt(
-        draft.text,
-        draft.attachments.length > 0 ? draft.attachments : undefined,
-        draft.contextRefs.length > 0 ? draft.contextRefs : undefined,
-      );
-      if (accepted === false) return;
-      onUserTextCommitted?.(draft.text);
-      const latest = latestOptions.current;
-      if (latest.draftScope !== options.draftScope || latest.editingFollowUpId || latest.editingUserTurnId
-        || latest.getTextValue() !== draft.text
-        || JSON.stringify(latest.wireAttachmentsPayload()) !== JSON.stringify(draft.attachments)
-        || JSON.stringify(latest.getContextRefs()) !== JSON.stringify(draft.contextRefs)) return;
-      resetEditor();
-      clearAttachments();
-      clearContextRefs();
-    })().catch(error => showComposerNotification('error', error instanceof Error ? error.message : String(error)))
-      .finally(() => { interruptSubmissionRef.current = false; });
-  }, [
-    runBusy,
-    voiceActive,
-    cancelVoiceInput,
-    editingFollowUpId,
-    onPendingFollowUpRemove,
-    onSteeringInterrupt,
-    options.draftScope,
-    onUserTextCommitted,
-    clearEditFollowUpRef,
-    resetEditor,
-    clearAttachments,
-    clearContextRefs,
-    getTextValue,
-    getAttachmentCount,
-    wireAttachmentsPayload,
-    getContextRefs,
-  ]);
+  const queueDraft = useCallback(() => {
+    void flushSteeringDraft(false, 'next');
+  }, [flushSteeringDraft]);
 
-  return { send, flushSteeringDraft, interruptDraft };
+  return { send, flushSteeringDraft, steerDraft, queueDraft };
 }
