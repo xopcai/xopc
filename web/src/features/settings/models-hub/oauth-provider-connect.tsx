@@ -54,8 +54,16 @@ export function OAuthProviderConnect({
 
   useEffect(() => () => {
     cancelledRef.current = true;
+    const activeSessionId = sessionIdRef.current;
+    sessionIdRef.current = null;
     popupRef.current?.close();
     popupRef.current = null;
+    if (activeSessionId) {
+      void cancelOAuth?.(activeSessionId)?.catch(() => {})
+        .finally(() => {
+          void cleanupOAuthSession(activeSessionId).catch(() => {});
+        });
+    }
   }, []);
 
   useEffect(() => {
@@ -117,6 +125,10 @@ export function OAuthProviderConnect({
     let openedUrl: string | null = null;
     try {
       sessionId = (await startAsyncOAuthLogin(providerId)).sessionId;
+      if (cancelledRef.current) {
+        await cancelOAuth?.(sessionId)?.catch(() => {});
+        return;
+      }
       sessionIdRef.current = sessionId;
       while (!cancelledRef.current) {
         await new Promise((resolve) => window.setTimeout(resolve, 1_000));
@@ -196,11 +208,13 @@ export function OAuthProviderConnect({
             {waiting || active || showIdleDescription ? (
               <p className="mt-1 text-sm text-fg-muted">{waiting ? (statusMessage ?? (zh ? '请在浏览器中完成 OAuth 授权。' : 'Complete OAuth authorization in your browser.')) : active ? (zh ? '已通过 OAuth 连接。' : 'Connected with OAuth.') : (zh ? '使用 OAuth 连接，无需 API Key。' : 'Connect with OAuth. No API key is required.')}</p>
             ) : null}
-            {waiting && authorizationUrl ? (
+            {waiting ? (
               <div className="mt-1.5 flex flex-wrap items-center gap-3">
-                <a className="inline-flex text-sm text-accent hover:underline" href={authorizationUrl} target="_blank" rel="noreferrer">
-                  {zh ? '打开授权页面' : 'Open authorization page'}
-                </a>
+                {authorizationUrl ? (
+                  <a className="inline-flex text-sm text-accent hover:underline" href={authorizationUrl} target="_blank" rel="noreferrer">
+                    {zh ? '打开授权页面' : 'Open authorization page'}
+                  </a>
+                ) : null}
                 <button
                   type="button"
                   onClick={() => void cancelConnect()}
