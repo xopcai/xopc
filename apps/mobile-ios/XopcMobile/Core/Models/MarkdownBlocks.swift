@@ -42,7 +42,9 @@ enum MarkdownBlock: Equatable, Sendable {
     case image(alt: String, source: String)
     case table(rows: [MarkdownTableRow], alignments: [MarkdownTableAlignment])
     case divider
+}
 
+extension MarkdownBlock {
     static func redundantImageLink(_ block: MarkdownBlock, followedBy next: MarkdownBlock) -> Bool {
         guard case let .paragraph(text) = block, case let .image(_, source) = next,
               let match = text.range(of: #"^\[(?:查看(?:高清|原|大)?图片|查看大图|查看原图|(?i:view(?: (?:full[- ]size|original|hd))? image))\]\(([^\s]+)\)$"#, options: .regularExpression),
