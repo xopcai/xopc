@@ -88,6 +88,7 @@ export interface BrowserNavigateInput extends BrowserInputBase {
   url: string;
   maxChars?: number;
   beforeHeading?: string;
+  visual?: 'never' | 'auto' | 'always';
   expect?: BrowserExpectation;
 }
 

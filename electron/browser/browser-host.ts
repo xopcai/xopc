@@ -1208,6 +1208,11 @@ export class EmbeddedBrowserHost {
         return { version: EMBEDDED_BROWSER_PROTOCOL_VERSION, ok: true, frame };
       }
 
+      if (request.op === 'captureRegion') {
+        const frame = await this.managedExecutor.captureRegion(tab.contents, request.region);
+        return { version: EMBEDDED_BROWSER_PROTOCOL_VERSION, ok: true, frame };
+      }
+
       if (request.op === 'setViewportPreset') {
         const viewport = await this.managedExecutor.setViewportPreset(tab.contents, request.preset);
         return { version: EMBEDDED_BROWSER_PROTOCOL_VERSION, ok: true, viewport };

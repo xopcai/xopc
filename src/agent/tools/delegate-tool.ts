@@ -199,6 +199,7 @@ export function createDelegateTool(deps: DelegateToolDeps): AgentTool {
             `Resuming existing browser subagent session (${resumedBrowser.resumeId}).`,
             resumedBrowser.browserSessionId ? `Active browser sessionId: ${resumedBrowser.browserSessionId}.` : '',
             resumedBrowser.lastUrl ? `Last observed URL: ${resumedBrowser.lastUrl}.` : '',
+            resumedBrowser.summary ? `Prior checkpoint summary: ${resumedBrowser.summary.slice(0, 600)}` : '',
             'Reuse the already-open browser session/tab; call observe first if the user may have interacted with the live page (e.g. completed login, CAPTCHA, or payment).',
           ].filter(Boolean).join(' ')
         : undefined;
@@ -260,11 +261,12 @@ export function createDelegateTool(deps: DelegateToolDeps): AgentTool {
                   if (!candidate) return [];
                   if (candidate.name === 'browser_use' && parentConversationId && browserParentRunId) {
                     // Preview and durable assistance belong to the user's run, not the isolated model session.
+                    const supportsVision = Boolean(model.input?.includes('image'));
                     return [{ ...candidate, execute: (id, args, toolSignal, onUpdate) => {
                       const effectiveArgs = browserTarget && args && typeof args === 'object'
                         ? { ...(args as Record<string, unknown>), browserTarget }
                         : args;
-                      return browserDelegateContext.run({ resumeId: browserChildId!, browserTarget }, () =>
+                      return browserDelegateContext.run({ resumeId: browserChildId!, browserTarget, supportsVision }, () =>
                         runWithEmbeddedExecutionSession(parentConversationId, () => candidate.execute(id, effectiveArgs, toolSignal, onUpdate), browserParentRunId));
                     } }];
                   }
@@ -330,6 +332,8 @@ export function createDelegateTool(deps: DelegateToolDeps): AgentTool {
             transcriptRuntime: browserTranscriptRuntime,
             browserSessionId: result.browserAssistance?.browserSessionId || hostFacts?.browserSessionId || resumedBrowser?.browserSessionId,
             lastUrl: result.browserAssistance?.url || hostFacts?.finalUrl || resumedBrowser?.lastUrl,
+            summary: result.summary,
+            messages: result.messages,
           });
         }
         return { content: [{ type: 'text' as const, text: [result.summary,

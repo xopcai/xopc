@@ -371,5 +371,51 @@ describe('DesktopManagedBrowserDriver & Electron native WebContentsView routing'
       sessionId: 'sess-vp',
       publisherId: 'pub-1',
     })).toBe(true);
+    expect(validateInput({
+      version: EMBEDDED_BROWSER_PROTOCOL_VERSION,
+      op: 'captureRegion',
+      sessionId: 'sess-vp',
+      region: { x: 10, y: 20, width: 320, height: 240 },
+    })).toBe(true);
+  });
+
+  it('supports captureRegion for 2-stage zoom grounding on Electron managed browser', async () => {
+    const invoke = vi.fn(async ({ arguments: req }: { arguments: Record<string, unknown> }) => {
+      if (req.op === 'captureRegion') {
+        const region = req.region as { width: number; height: number };
+        return {
+          content: [{
+            type: 'json',
+            value: {
+              version: EMBEDDED_BROWSER_PROTOCOL_VERSION,
+              ok: true,
+              frame: {
+                data: Buffer.from('cropped-jpeg').toString('base64'),
+                mimeType: 'image/jpeg',
+                width: region.width,
+                height: region.height,
+                url: 'https://example.com',
+                title: 'Example',
+              },
+            },
+          }],
+        };
+      }
+      return { content: [{ type: 'json', value: { version: EMBEDDED_BROWSER_PROTOCOL_VERSION, ok: true } }] };
+    });
+
+    const driver = new DesktopManagedBrowserDriver({
+      endpointTools: makeEndpointTools(invoke),
+      endpointId: 'ep-electron-local',
+      getConfig: () => BrowserConfigSchema.parse(undefined),
+    });
+
+    const regionShot = await driver.captureRegion('sess-crop', { x: 40, y: 60, width: 300, height: 200 });
+    expect(regionShot).toEqual({
+      mimeType: 'image/jpeg',
+      data: Buffer.from('cropped-jpeg').toString('base64'),
+      width: 300,
+      height: 200,
+    });
   });
 });

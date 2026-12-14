@@ -20,6 +20,7 @@ import type { RunVerification } from './coding/run-verification.js';
 import { buildSubagentSystemPrompt } from './prompt/subagent-context.js';
 import type { BrowserRuntimeProfile } from '../browser/runtime/browser-profile.js';
 import { resolveResponseLanguageForSession } from './prompt/response-language.js';
+import { buildBrowserUseSchema } from './tools/browser/tool/schemas.js';
 import { withDataToolPermissions } from './tools/dataBatch.js';
 import { withSearchCache } from './tools/search/cache.js';
 import { createResearchCheckpointTool } from './tools/research-checkpoint-tool.js';
@@ -133,11 +134,18 @@ export function createDelegateChildHandle(options: DelegateChildHandleOptions): 
         conversationId,
       }).filter(tool => allow.has(tool.name)).map(tool => {
         if (options.mode === 'browser' && tool.name === 'browser_use') {
+          const prunedParameters = buildBrowserUseSchema({
+            profile: options.browserProfile,
+            compact: true,
+            omitBrowserTarget: true,
+          });
+          const prunedTool = { ...tool, parameters: prunedParameters };
           const metadata = getXopcToolMetadata(tool);
           // Browser delegation has no tool_search permission, so expose its already granted tool directly.
-          if (metadata?.exposure === 'deferred') {
-            return setXopcToolMetadata({ ...tool }, { ...metadata, exposure: 'direct' });
+          if (metadata) {
+            return setXopcToolMetadata(prunedTool, { ...metadata, exposure: 'direct' });
           }
+          return prunedTool;
         }
         if (tool.name === 'data_batch') {
           return {
@@ -235,6 +243,7 @@ export function createDelegateChildHandle(options: DelegateChildHandleOptions): 
             workspace: options.workspace, toolNames: tools.map(tool => tool.name),
             mode: options.mode,
             browserProfile: options.browserProfile,
+            modelSupportsVision: Boolean(options.model.input?.includes('image')),
             responseLanguage: resolveResponseLanguageForSession(options.getConfig(), options.requesterConversationId) })
             + (options.researchCheckpoint ? '\n\nUse research_checkpoint after each verified source, before further searching. Address every requested field, including not_disclosed; keep nextSteps current. A final answer alone does not save findings.' : '')
             + `\n\nDelegation budget: ${JSON.stringify(budget.snapshot().limits)}. Tokens are cumulative across requests. Search before reading targeted chunks; continue truncated reads from their returned next position. If asked for a budget handoff, stop tools and summarize evidence, incomplete work and precise next steps.`,

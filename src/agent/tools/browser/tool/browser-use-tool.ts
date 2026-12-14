@@ -31,7 +31,15 @@ import {
 import { getEmbeddedExecutionRunId } from '../../../embedded/execution-context.js';
 import { publishArtifactPaths } from '../../publish-artifacts.js';
 
-import { BrowserUseSchema, browserUseInputError, decodeBrowserUseInput, type BrowserPreferredTarget, type BrowserUseInput } from './schemas.js';
+import {
+  BrowserUseSchema,
+  browserUseInputError,
+  buildBrowserUseSchema,
+  decodeBrowserUseInput,
+  type BrowserPreferredTarget,
+  type BrowserUseInput,
+  type BuildBrowserUseSchemaOptions,
+} from './schemas.js';
 
 export interface CreateBrowserUseToolDeps {
   getSetupService?: () => import('../../../../browser/setup/service.js').BrowserSetupService | undefined;
@@ -41,6 +49,10 @@ export interface CreateBrowserUseToolDeps {
   getReadiness?: (preferredTarget?: BrowserPreferredTarget) => Promise<BrowserNotReadyError | null>;
   getWorkflowStore?: () => BrowserWorkflowStore;
   getPlaybookStore?: () => SitePlaybookStore;
+  /** Optional driver capability profile + compactness options to prune the tool schema for models. */
+  schemaOptions?: BuildBrowserUseSchemaOptions;
+  /** Returns whether the active LLM natively supports image inputs (enables single-turn SoM screenshots). */
+  getModelSupportsVision?: () => boolean;
 }
 
 const MAX_CONSECUTIVE_DELTAS = 4;
@@ -128,29 +140,79 @@ export function createBrowserUseTool(
       ],
     };
   }
+  function shouldUseNativeSom(taskId: string, runtime: BrowserRuntime): boolean {
+    const mode = runtime.getNativeSomMode?.() ?? 'auto';
+    if (mode === 'never') return false;
+    const supportsVision = browserDelegateContext.getStore()?.supportsVision
+      ?? deps.getModelSupportsVision?.()
+      ?? false;
+    if (mode === 'auto' && !supportsVision) return false;
+    if (typeof runtime.describeProfile === 'function') {
+      const profile = runtime.describeProfile(taskId);
+      if (profile.constraints.includes('no_screenshots') || !profile.capabilities.includes('visual')) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   async function executeAction(
     input: BrowserActionInput,
     runtime: BrowserRuntime,
     signal?: AbortSignal,
   ): Promise<BrowserControlResult> {
     const taskId = deps.getTaskId();
-    const setupService = input.action === 'close' && runtime.getActivityDriver?.() === 'device'
+    let effectiveInput = input;
+    if (shouldUseNativeSom(taskId, runtime)) {
+      if (input.action === 'observe' && input.visual === undefined) {
+        effectiveInput = { ...input, visual: 'always' };
+      } else if (
+        input.action === 'navigate'
+        && input.visual === undefined
+        && input.maxChars === undefined
+        && !input.beforeHeading
+      ) {
+        effectiveInput = { ...input, visual: 'always' };
+      }
+    }
+    const setupService = effectiveInput.action === 'close' && runtime.getActivityDriver?.() === 'device'
       ? undefined : deps.getSetupService?.();
-    const verification = setupService?.beforeAction(taskId, deps.getAgentId?.() ?? '', input);
-    const result = await runtime.execute(verification?.taskKey ?? taskId, verification?.input ?? input, signal);
+    const verification = setupService?.beforeAction(taskId, deps.getAgentId?.() ?? '', effectiveInput);
+    const result = await runtime.execute(verification?.taskKey ?? taskId, verification?.input ?? effectiveInput, signal);
     if (verification) setupService!.afterAction(verification.setupId, verification.attemptId, verification.input, result);
     return result;
   }
+
+  const toolParameters = deps.schemaOptions
+    ? buildBrowserUseSchema(deps.schemaOptions)
+    : BrowserUseSchema;
 
   return {
     name: 'browser_use',
     label: '🌐 Browser',
     description:
-      'Control a persistent browser through typed semantic actions, structured DOM queries (query_dom), passive read-only XHR/JSON network inspection (network), or sandboxed stateful JS scripts (run_script). Start with observe, navigate, or run_script. Every single click, fill, select, press, scroll, wait, upload, and sequence requires the numeric revision from the latest observation (run_script tracks revisions automatically). Use query_dom for fast structured list/table extraction, network for clean XHR/GraphQL JSON responses already loaded by the page, and run_script for multi-step scroll/filter/compare/extract loops with persistent `state` across turns. When a page requires manual login, CAPTCHA, MFA, or explicit user confirmation in the managed browser, call action="request_user" with a short reason to pause and let the user take over the live browser tab. Once the requested result is verified, report it and finish.',
-    parameters: BrowserUseSchema,
+      'Control a persistent browser through typed semantic actions, structured DOM queries (query_dom), passive read-only XHR/JSON network inspection (network), or sandboxed stateful JS scripts (run_script). Start with observe, navigate, or run_script. Every DOM ref interaction requires the numeric revision from the latest observation (run_script tracks revisions automatically); click/hover/drag also accept visual target descriptions or viewport x/y coordinates when no DOM ref exists. Use query_dom for fast structured list/table extraction, network for clean XHR/GraphQL JSON responses already loaded by the page, and run_script for multi-step scroll/filter/compare/extract loops with persistent `state` across turns. When a page requires manual login, CAPTCHA, MFA, or explicit user confirmation in the managed browser, call action="request_user" with a short reason to pause and let the user take over the live browser tab. Once the requested result is verified, report it and finish.',
+    parameters: toolParameters as typeof BrowserUseSchema,
 
     async execute(toolCallId, rawParams, signal) {
-      const params = rawParams as BrowserUseInput;
+      const rawInput = rawParams as BrowserUseInput;
+      // Unified intent normalization: allow click/hover/drag to seamlessly fall back to
+      // visual grounding (`target`/`fromTarget`) or coordinate fallback (`x`/`y`) when no DOM `ref` is supplied.
+      const hasRef = typeof rawInput.ref === 'string' && rawInput.ref.trim().length > 0;
+      const hasTarget = typeof rawInput.target === 'string' && rawInput.target.trim().length > 0;
+      const hasCoords = typeof rawInput.x === 'number' && Number.isFinite(rawInput.x)
+        && typeof rawInput.y === 'number' && Number.isFinite(rawInput.y);
+      const hasFromRef = typeof rawInput.fromRef === 'string' && rawInput.fromRef.trim().length > 0;
+      const hasFromCoords = typeof rawInput.fromX === 'number' && Number.isFinite(rawInput.fromX)
+        && typeof rawInput.fromY === 'number' && Number.isFinite(rawInput.fromY);
+      const hasFromTarget = typeof rawInput.fromTarget === 'string' && rawInput.fromTarget.trim().length > 0;
+      const params: BrowserUseInput = rawInput.action === 'click' && !hasRef
+        ? (hasTarget ? { ...rawInput, action: 'click_visual' } : hasCoords ? { ...rawInput, action: 'click_at' } : rawInput)
+        : rawInput.action === 'hover' && !hasRef
+          ? (hasTarget ? { ...rawInput, action: 'hover_visual' } : hasCoords ? { ...rawInput, action: 'hover_at' } : rawInput)
+          : rawInput.action === 'drag' && !hasFromRef && !hasFromCoords && hasFromTarget
+            ? { ...rawInput, action: 'drag_visual' }
+            : rawInput;
       const preferredTarget = browserDelegateContext.getStore()?.browserTarget ?? params.browserTarget;
       const resolveRuntime = () => {
         try {

@@ -140,6 +140,14 @@ export class BrowserRuntime {
     return this.driver?.activityDriver ?? this.driver?.kind;
   }
 
+  getNativeSomMode(): 'auto' | 'always' | 'never' {
+    try {
+      return this.options.getConfig()?.observation?.nativeSom ?? 'auto';
+    } catch {
+      return 'auto';
+    }
+  }
+
   describeProfile(taskKey?: string): BrowserRuntimeProfile {
     const target = taskKey ? this.options.resolveTarget?.(taskKey) : undefined;
     let configuredDriver: 'playwright' | 'extension' | 'cdp' | 'remote' | undefined;

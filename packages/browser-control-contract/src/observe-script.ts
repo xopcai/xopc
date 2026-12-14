@@ -6,7 +6,7 @@ export interface EmbeddedDomObserveResult {
   url: string;
   title: string;
   focused?: string;
-  viewport: { width: number; height: number; scrollX: number; scrollY: number };
+  viewport: { width: number; height: number; scrollX: number; scrollY: number; scrollHeight?: number; scrollPercent?: number };
   nodes: BrowserNode[];
   omittedNodeCount: number;
   hasCrossOriginFrames: boolean;
@@ -365,15 +365,26 @@ export function runEmbeddedDomOperation(input: EmbeddedDomOperation): unknown {
     }
 
     const bodyTextLen = normalize(doc.body?.innerText || doc.body?.textContent || '', 500).length;
+    const vpWidth = Math.round(root.innerWidth || 0);
+    const vpHeight = Math.round(root.innerHeight || 0);
+    const vpScrollX = Math.round(root.scrollX || 0);
+    const vpScrollY = Math.round(root.scrollY || 0);
+    const vpScrollHeight = Math.round(Math.max(doc.documentElement?.scrollHeight || 0, doc.body?.scrollHeight || 0, vpHeight));
+    const vpMaxScroll = Math.max(1, vpScrollHeight - vpHeight);
+    const vpScrollPercent = vpScrollHeight <= vpHeight
+      ? 100
+      : Math.min(100, Math.max(0, Math.round((vpScrollY / vpMaxScroll) * 100)));
     return {
       url: redactUrl(String(root.location?.href || '')),
       title: normalize(doc.title || '', 240),
       ...(focusedRef ? { focused: focusedRef } : {}),
       viewport: {
-        width: Math.round(root.innerWidth || 0),
-        height: Math.round(root.innerHeight || 0),
-        scrollX: Math.round(root.scrollX || 0),
-        scrollY: Math.round(root.scrollY || 0),
+        width: vpWidth,
+        height: vpHeight,
+        scrollX: vpScrollX,
+        scrollY: vpScrollY,
+        scrollHeight: vpScrollHeight,
+        scrollPercent: vpScrollPercent,
       },
       nodes,
       omittedNodeCount,

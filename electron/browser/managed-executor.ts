@@ -446,31 +446,45 @@ const TOGGLE_PILL_VISIBILITY_SCRIPT = (visible: boolean) => `(() => {
   return true;
 })()`;
 
-const SOM_OVERLAY_SCRIPT = (show: boolean) => `(() => {
+const SOM_OVERLAY_SCRIPT = (
+  show: boolean,
+  marks: Array<{ label: string; x: number; y: number; w: number; h: number }> = [],
+) => `(() => {
   const id = 'xopc-som-overlay';
   const existing = document.getElementById(id);
   if (existing) existing.remove();
   if (!${show}) return true;
+  const marks = ${JSON.stringify(marks)};
   const container = document.createElement('div');
   container.id = id;
-  container.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483646;';
-  const nodes = document.querySelectorAll('[data-xopc-ref]');
-  for (const el of nodes) {
-    const ref = el.getAttribute('data-xopc-ref');
-    if (!ref) continue;
-    const rect = el.getBoundingClientRect();
-    if (rect.width < 2 || rect.height < 2 || rect.bottom < 0 || rect.top > window.innerHeight || rect.right < 0 || rect.left > window.innerWidth) continue;
-    const shortRef = ref.replace(/^xopc-/, '');
-    const badge = document.createElement('span');
-    badge.textContent = shortRef;
-    badge.style.cssText = [
-      'position:fixed;',
-      'left:' + Math.max(0, Math.round(rect.left)) + 'px;',
-      'top:' + Math.max(0, Math.round(rect.top)) + 'px;',
-      'background:#2563eb;color:#fff;font:700 10px/1.2 monospace;',
-      'padding:1px 3px;border-radius:3px;box-shadow:0 1px 2px rgba(0,0,0,0.35);',
-    ].join('');
-    container.appendChild(badge);
+  container.setAttribute('aria-hidden', 'true');
+  container.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483646;overflow:hidden;';
+  if (marks.length > 0) {
+    for (const m of marks) {
+      const box = document.createElement('div');
+      box.style.cssText = 'position:fixed;box-sizing:border-box;border:1.5px solid rgba(220,38,38,0.85);border-radius:3px;left:' + m.x + 'px;top:' + m.y + 'px;width:' + m.w + 'px;height:' + m.h + 'px;';
+      const badge = document.createElement('span');
+      badge.textContent = m.label;
+      badge.style.cssText = 'position:absolute;left:-1px;top:-1px;background:#dc2626;color:#fff;font:700 10px/12px ui-monospace,SFMono-Regular,Menlo,monospace;padding:1px 3px;border-radius:2px;white-space:nowrap;';
+      box.appendChild(badge);
+      container.appendChild(box);
+    }
+  } else {
+    const nodes = document.querySelectorAll('[data-xopc-ref]');
+    for (const el of nodes) {
+      const ref = el.getAttribute('data-xopc-ref');
+      if (!ref) continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.width < 2 || rect.height < 2 || rect.bottom < 0 || rect.top > window.innerHeight || rect.right < 0 || rect.left > window.innerWidth) continue;
+      const shortRef = ref.replace(/^xopc-/, '');
+      const box = document.createElement('div');
+      box.style.cssText = 'position:fixed;box-sizing:border-box;border:1.5px solid rgba(220,38,38,0.85);border-radius:3px;left:' + Math.max(0, Math.round(rect.left)) + 'px;top:' + Math.max(0, Math.round(rect.top)) + 'px;width:' + Math.round(rect.width) + 'px;height:' + Math.round(rect.height) + 'px;';
+      const badge = document.createElement('span');
+      badge.textContent = shortRef;
+      badge.style.cssText = 'position:absolute;left:-1px;top:-1px;background:#dc2626;color:#fff;font:700 10px/12px ui-monospace,SFMono-Regular,Menlo,monospace;padding:1px 3px;border-radius:2px;white-space:nowrap;';
+      box.appendChild(badge);
+      container.appendChild(box);
+    }
   }
   (document.documentElement || document.body)?.appendChild(container);
   return true;
@@ -990,19 +1004,65 @@ export class ElectronManagedBrowserExecutor {
         cdpTargets: pierced.targets,
       });
 
-      const shouldCaptureVisual = opts.visual === 'always'
+      let shouldCaptureVisual = opts.visual === 'always'
         || (opts.visual !== 'never' && opts.visualFallback !== false && mergedNodes.length === 0);
+      if (!shouldCaptureVisual && opts.visual !== 'never' && opts.visualFallback !== false) {
+        shouldCaptureVisual = await this.runIsolated<boolean>(
+          wc,
+          `(() => Boolean(document.querySelector('canvas,embed[type="application/pdf"],object[type="application/pdf"]')))()`,
+        ).catch(() => false);
+      }
       let visual: BrowserObservation['visual'];
-      if (shouldCaptureVisual && typeof wc.capturePage === 'function') {
+      if (shouldCaptureVisual && (typeof wc.capturePage === 'function' || wc.debugger)) {
+        const vpW = raw.viewport?.width || 1280;
+        const vpH = raw.viewport?.height || 720;
+        const somMarks = mergedNodes
+          .filter((node) => node.bounds
+            && node.role !== 'text'
+            && node.role !== 'heading'
+            && node.role !== 'status'
+            && node.role !== 'alert'
+            && node.bounds.width > 0
+            && node.bounds.height > 0
+            && node.bounds.y + node.bounds.height >= 0
+            && node.bounds.y <= vpH
+            && node.bounds.x + node.bounds.width >= 0
+            && node.bounds.x <= vpW)
+          .slice(0, 60)
+          .map((node) => ({
+            label: node.ref.replace(/^xopc-/, ''),
+            x: Math.max(0, Math.round(node.bounds!.x)),
+            y: Math.max(0, Math.round(node.bounds!.y)),
+            w: Math.round(node.bounds!.width),
+            h: Math.round(node.bounds!.height),
+          }));
         try {
-          await this.runIsolated(wc, SOM_OVERLAY_SCRIPT(true)).catch(() => {});
-          const image = await wc.capturePage().catch(() => undefined);
+          await this.runIsolated(wc, SOM_OVERLAY_SCRIPT(true, somMarks)).catch(() => {});
+          const image = typeof wc.capturePage === 'function'
+            ? await wc.capturePage().catch(() => undefined)
+            : undefined;
           const jpeg = image && !image.isEmpty() ? image.toJPEG(78).toString('base64') : undefined;
-          const fallback = !jpeg && wc.debugger?.isAttached() ? await wc.debugger.sendCommand('Page.captureScreenshot', {
-            format: 'jpeg', quality: 78,
-          }).catch(() => undefined) as { data?: string } | undefined : undefined;
+          const fallback = !jpeg && wc.debugger
+            ? await (async () => {
+                if (!wc.debugger.isAttached() && typeof wc.debugger.attach === 'function') {
+                  wc.debugger.attach('1.3');
+                }
+                return wc.debugger.isAttached()
+                  ? await wc.debugger.sendCommand('Page.captureScreenshot', {
+                      format: 'jpeg', quality: 78, fromSurface: true,
+                    }).catch(() => undefined) as { data?: string } | undefined
+                  : undefined;
+              })()
+            : undefined;
           const data = jpeg || fallback?.data;
-          if (data) visual = { mimeType: 'image/jpeg', data };
+          if (data) {
+            visual = {
+              mimeType: 'image/jpeg',
+              data,
+              ...(raw.viewport?.width ? { width: raw.viewport.width } : {}),
+              ...(raw.viewport?.height ? { height: raw.viewport.height } : {}),
+            };
+          }
         } finally {
           await this.runIsolated(wc, SOM_OVERLAY_SCRIPT(false)).catch(() => {});
         }
@@ -1022,6 +1082,17 @@ export class ElectronManagedBrowserExecutor {
         } catch { /* A non-JSON response has no structured OAuth error. */ }
       })()`).catch(() => undefined) : undefined;
 
+      const viewport = raw.viewport
+        ? {
+            width: raw.viewport.width,
+            height: raw.viewport.height,
+            scrollX: raw.viewport.scrollX,
+            scrollY: raw.viewport.scrollY,
+            scrollHeight: raw.viewport.scrollHeight ?? raw.viewport.height,
+            scrollPercent: raw.viewport.scrollPercent ?? 100,
+          }
+        : undefined;
+
       return {
         sessionId,
         tabId: target.tabId,
@@ -1029,6 +1100,7 @@ export class ElectronManagedBrowserExecutor {
         documentId,
         url: raw.url,
         title: raw.title,
+        ...(viewport ? { viewport } : {}),
         ...(siteIssue ? { siteIssue } : {}),
         ...(raw.focused ? { focused: raw.focused } : {}),
         nodes: mergedNodes,
@@ -1256,6 +1328,63 @@ export class ElectronManagedBrowserExecutor {
       url: wc.getURL() || '',
       title: wc.getTitle() || 'Browser',
       ...(focus && typeof focus === 'object' ? { focus } : {}),
+    };
+  }
+
+  /** Capture a clipped CSS-pixel region for 2-stage zoom grounding and `visual_read(region=...)`. */
+  async captureRegion(
+    wc: Electron.WebContents,
+    region: { x: number; y: number; width: number; height: number },
+  ): Promise<{
+    data: string;
+    mimeType: 'image/jpeg';
+    width: number;
+    height: number;
+    url: string;
+    title: string;
+  }> {
+    if (wc.isDestroyed()) throw new Error('Tab is destroyed');
+    const measured = await this.runIsolated<{ w: number; h: number }>(
+      wc,
+      '(() => ({ w: window.innerWidth || 1280, h: window.innerHeight || 720 }))()',
+    ).catch(() => ({ w: 1280, h: 720 }));
+    const x = Math.max(0, Math.min(measured.w - 1, Math.round(region.x)));
+    const y = Math.max(0, Math.min(measured.h - 1, Math.round(region.y)));
+    const width = Math.max(10, Math.min(measured.w - x, Math.round(region.width)));
+    const height = Math.max(10, Math.min(measured.h - y, Math.round(region.height)));
+
+    let data = '';
+    if (typeof wc.capturePage === 'function') {
+      const captured = await wc.capturePage({ x, y, width, height }).catch(() => undefined);
+      if (captured && !captured.isEmpty()) {
+        data = captured.toJPEG(85).toString('base64');
+      }
+    }
+    if (!data && wc.debugger) {
+      try {
+        if (!wc.debugger.isAttached() && typeof wc.debugger.attach === 'function') {
+          wc.debugger.attach('1.3');
+        }
+        if (wc.debugger.isAttached()) {
+          const shot = await wc.debugger.sendCommand('Page.captureScreenshot', {
+            format: 'jpeg',
+            quality: 85,
+            fromSurface: true,
+            clip: { x, y, width, height, scale: 1 },
+          }) as { data?: string } | undefined;
+          if (shot?.data) data = shot.data;
+        }
+      } catch {
+        // Ignore transient CDP screenshot errors.
+      }
+    }
+    return {
+      data,
+      mimeType: 'image/jpeg',
+      width,
+      height,
+      url: wc.getURL() || '',
+      title: wc.getTitle() || 'Browser',
     };
   }
 
@@ -1604,7 +1733,7 @@ export class ElectronManagedBrowserExecutor {
         }
         const observation = await this.observeInternal(target, sessionId, {
           maxNodes: policy?.maxNodes,
-          visual: 'auto',
+          visual: input.visual ?? 'auto',
           visualFallback: policy?.visualFallback,
         });
         return {
