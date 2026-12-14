@@ -153,6 +153,7 @@ Join the xopc community to ask questions, share what you are building, and help 
 | --- | --- |
 | [GitHub Discussions](https://github.com/xopcai/xopc/discussions) | Questions, ideas, and searchable technical discussions |
 | [Discord](https://discord.gg/ZmK8FzZHG) | Real-time chat, showcases, and contributor coordination |
+| [X (@xopcai)](https://x.com/xopcai) | Official announcements, product news, and release updates |
 | [WeChat community](https://xopcai.github.io/xopc/community#wechat) | Chinese-language discussion, onboarding help, and release updates |
 | [GitHub Issues](https://github.com/xopcai/xopc/issues) | Confirmed bugs and actionable feature requests |
 
