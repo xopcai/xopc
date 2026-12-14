@@ -40,8 +40,12 @@ export interface McpAppToolCallResult {
 }
 
 export interface McpAppToolDescriptor {
+  name?: string;
+  description?: string;
+  inputSchema?: unknown;
   readOnlyHint?: boolean;
   destructiveHint?: boolean;
+  meta?: Record<string, unknown>;
 }
 
 export interface McpAppFollowUpDispatchResult {
@@ -74,6 +78,12 @@ export interface McpAppRuntimeBridge {
     toolName: string;
     conversationId: string;
   }): Promise<McpAppToolDescriptor | null>;
+
+  listTools?(params: {
+    serverName: string;
+    conversationId: string;
+    signal?: AbortSignal;
+  }): Promise<McpAppToolDescriptor[]>;
 
   authorizeMutatingTool?(params: {
     serverName: string;
@@ -276,10 +286,32 @@ export function createDefaultMcpAppRuntimeBridge(deps: AuthenticatedRouteDeps): 
         const tools = await client.listTools();
         const match = tools.find(tool => tool.name === toolName);
         if (!match) return null;
+        const raw = match as unknown as Record<string, unknown>;
         return {
+          name: match.name,
+          description: match.description,
+          inputSchema: match.inputSchema,
           readOnlyHint: match.annotations?.readOnlyHint,
           destructiveHint: match.annotations?.destructiveHint,
+          ...(isRecord(raw._meta) ? { meta: raw._meta } : {}),
         };
+      });
+    },
+
+    async listTools({ serverName, conversationId, signal }) {
+      return withMcpClient({ serverName, conversationId, signal }, async (client) => {
+        const tools = await client.listTools();
+        return tools.map((tool) => {
+          const raw = tool as unknown as Record<string, unknown>;
+          return {
+            name: tool.name,
+            description: tool.description,
+            inputSchema: tool.inputSchema,
+            readOnlyHint: tool.annotations?.readOnlyHint,
+            destructiveHint: tool.annotations?.destructiveHint,
+            ...(isRecord(raw._meta) ? { meta: raw._meta } : {}),
+          };
+        });
       });
     },
   };

@@ -91,6 +91,15 @@ export function listMcpResources(dispatcher: CapabilityDispatcher, context: Capa
       mimeType: 'application/json',
     });
   }
+  if (visible.has('xopc.ui_surface.emit')) {
+    resources.push({
+      uri: 'xopc://ui/a2ui-guide',
+      name: 'a2ui-guide',
+      title: 'xopc A2UI v1.0 & Rich UI Guide',
+      description: 'Component reference, data-binding syntax, actionBindings rules, and examples for xopc_ui_surface_emit / xopc_ui_surface_update.',
+      mimeType: 'text/markdown',
+    });
+  }
   return resources;
 }
 
@@ -194,6 +203,43 @@ export async function readMcpResource(
     if (!visible.has('xopc.files.spaces')) throw new CapabilityError('FORBIDDEN', 'Workspace file spaces are not granted');
     const data = await callFiltered('xopc.files.spaces', {});
     return { contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(data) }] };
+  }
+
+  if (uri === 'xopc://ui/a2ui-guide') {
+    if (!visible.has('xopc.ui_surface.emit')) throw new CapabilityError('FORBIDDEN', 'Rich UI guide is not granted');
+    return {
+      contents: [{
+        uri,
+        mimeType: 'text/markdown',
+        text: [
+          '# xopc Rich Interactive UI (A2UI v1.0) Guide',
+          '',
+          '## Escalation Policy',
+          '- **L0 (Default):** Plain Markdown, tables, Mermaid, or fenced ```chart JSON blocks for standalone charts.',
+          '- **L1 (`xopc_ui_surface_emit` / `xopc_ui_surface_update`):** Multi-field forms, side-by-side option comparisons with action buttons, live progress boards, or KPI + `XopcChart` dashboards.',
+          '- **L2 (`xopc_chat_preview_create` / `xopc_chat_preview_revise`):** Custom HTML/CSS/JS interactive prototypes, calculators, or visual mockups.',
+          '- **L2 (`xopc_mcp_apps_list_tools` + `xopc_mcp_apps_call`):** Third-party MCP tools that declare `_meta.ui.resourceUri` MCP Apps.',
+          '',
+          '## Turn Discipline',
+          '- Emit at most **1 primary surface** per turn.',
+          '- Keep surrounding chat prose to **1–2 short sentences**; never repeat card fields, options, or metrics in prose.',
+          '- Always provide concise `fallbackMarkdown` for TUI/IM/share links.',
+          '- Reuse an existing surface with `xopc_ui_surface_update` (`dataPatches`, `components`, `status`) instead of emitting duplicates.',
+          '',
+          '## Supported A2UI v1.0 Components',
+          '- **Layout:** `Column`, `Row`, `Card` (`title`, `subtitle`, `children`), `Tabs` (`tabItems: [{ title, child }]`), `List`, `Divider` (`axis: "horizontal" | "vertical"`)',
+          '- **Display:** `Text` (`variant: "body" | "caption" | "code" | "h1".."h5"`), `Image` (HTTPS/relative only), `Icon`',
+          '- **Inputs (two-way `{ "@path": "/..." }` bindings):** `TextField` (`variant: "shortText" | "longText" | "number"`), `CheckBox`, `ChoicePicker` (`variant: "mutuallyExclusive" | "multipleSelection"`, `options: [{ value, label }]`), `Slider` (`min`, `max`, `step`, `unit`), `DateTimeInput` (`enableDate`, `enableTime`)',
+          '- **Actions:** `Button` (`variant: "primary" | "default" | "borderless"`, `child` or `label`, `action: { event: { name, context } }`)',
+          '- **xopc Extensions** (`catalogId: "https://xopc.ai/a2ui/catalogs/xopc-v1.json"`): `XopcBadge`, `XopcMetric`, `XopcProgress`, `XopcResourceChip`, `XopcChart`',
+          '',
+          '## Action Bindings',
+          'Declare every `Button` action name in `actionBindings`:',
+          '- `{ "kind": "agent_turn", "intent": "...", "lockOnSubmit": true, "summaryTemplate": "User selected {{option}}" }`',
+          '- `{ "kind": "host_effect", "effect": { "kind": "open_product" | "fill_composer" | "set_display_mode" | "toast", ... } }`',
+        ].join('\n'),
+      }],
+    };
   }
 
   const projectMatch = /^xopc:\/\/projects\/([^/]+)$/.exec(uri);

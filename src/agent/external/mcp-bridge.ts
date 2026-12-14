@@ -28,6 +28,14 @@ const BUILTIN_CHAT_SCHEDULE_CAPABILITIES = [
   'xopc.chat_schedule.stop',
 ] as const;
 
+const BUILTIN_UI_CAPABILITIES = [
+  'xopc.ui_surface.emit',
+  'xopc.ui_surface.update',
+  'xopc.chat_preview.create',
+  'xopc.chat_preview.revise',
+  'xopc.chat_preview.get',
+] as const;
+
 export type ExternalMcpServerSpec =
   | {
       name: string;
@@ -174,8 +182,9 @@ function resolveBuiltInCapabilityIds(params: {
   cfg?: Config;
 }): string[] {
   const ids = new Set<string>(listMcpProductTools(params.contextAccess === 'read_write'));
-  // Conversation-scoped watch draft/lifecycle tools remain available even in read_only mode.
+  // Conversation-scoped watch draft/lifecycle and interactive UI tools remain available even in read_only mode.
   for (const id of BUILTIN_CHAT_SCHEDULE_CAPABILITIES) ids.add(id);
+  for (const id of BUILTIN_UI_CAPABILITIES) ids.add(id);
 
   if (!isExternalAgentBrowserAllowed(params.agentId, params.cfg)) {
     for (const id of [...ids]) {

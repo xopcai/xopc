@@ -1,12 +1,16 @@
 import { readMcpConnectionGrant } from '../../../mcp/connection-grants.js';
 import { registerMcpProductTools } from '../../../mcp/product-tools.js';
 import { findRemoteMcpGrantByConnectionId } from '../../../mcp/remote-grants.js';
+import { getUiSurface } from '../../../storage/sqlite/ui-surface-repository.js';
+import { buildUiSurfaceStateSnapshot } from '../../../ui-surface/surface-service.js';
 import { getGatewayFileSpaceService } from '../../file-space-service.js';
 import type { GatewayService } from '../../service.js';
 import { createGatewayProductDispatcher } from '../routes/capability-operations.js';
+import { createDefaultMcpAppRuntimeBridge } from '../routes/mcp-apps.js';
 
 export function createGatewayMcpDispatcher(service: GatewayService) {
   const dispatcher = createGatewayProductDispatcher({ service });
+  const mcpAppBridge = createDefaultMcpAppRuntimeBridge({ service } as never);
   registerMcpProductTools(dispatcher, {
     getConfig: () => service.currentConfig,
     getProjects: () => service.projects,
@@ -15,6 +19,14 @@ export function createGatewayMcpDispatcher(service: GatewayService) {
     deleteSession: conversationId => service.sessions.delete(conversationId),
     onSessionChanged: conversationId => service.emit('session.updated', { key: conversationId }),
     getChatSchedules: () => service.chatScheduleServiceInstance,
+    getChatPreviews: () => service.chatPreviews,
+    getMcpAppBridge: () => mcpAppBridge,
+    onUiSurfaceEvent: (payload) => {
+      const latest = getUiSurface(payload.surfaceId);
+      if (latest) {
+        service.emit('ui_surface.updated', buildUiSurfaceStateSnapshot(latest));
+      }
+    },
     getBrowserRuntime: () => service.agentService.getBrowserRuntime(),
     wake: () => service.dispatchTaskRuns(),
     stop: runId => service.stopDelegatedTaskRun(runId),

@@ -147,6 +147,7 @@ export function buildExternalWarmContextBrief(params: {
         '- Sessions (会话): `xopc_sessions_create` / `update` / `delete` and `xopc_sessions_list` / `xopc_sessions_search` / `xopc_sessions_read`.',
         '- Notes, Calendar & Memory (笔记 / 日历 / 记忆): `xopc_notes_create` / `capture` / `append` / `update` / `delete`, `xopc_calendar_create` / `agenda` / `list` / `update` / `delete`, `xopc_knowledge_write` / `xopc_knowledge_search` / `xopc_user_context_profile`, and `xopc_workspace_search` / `xopc_files_*`.',
         '- Agents, Delegation & Spaces: `xopc_agents_*`, `xopc_agent_runs_*`, and `xopc_local_apps_*`.',
+        '- Rich Interactive UI (交互卡片 / 预览 / MCP Apps): default to plain Markdown (or ```chart blocks for standalone charts); use `xopc_ui_surface_emit` / `xopc_ui_surface_update` (read `xopc://ui/a2ui-guide` for schema) for interactive A2UI forms, comparison cards, progress boards, or KPI dashboards; use `xopc_chat_preview_create` / `revise` / `get` for custom interactive HTML/CSS/JS previews; use `xopc_mcp_apps_list_tools` + `xopc_mcp_apps_call` when invoking third-party MCP tools that expose `_meta.ui` MCP Apps so xopc renders them inline.',
       );
       if (browserEnabled) {
         lines.push(
@@ -158,6 +159,7 @@ export function buildExternalWarmContextBrief(params: {
         'Read-only workspace tools available: `xopc_workspace_search`, `xopc_projects_*`, `xopc_notes_*`, `xopc_tasks_*`, `xopc_files_*`, `xopc_sessions_list` / `xopc_sessions_search` / `xopc_sessions_read`, `xopc_automations_list` / `get` / `history`, `xopc_calendar_agenda` / `list`, `xopc_user_context_profile` / `xopc_knowledge_search`, `xopc_agents_list` / `xopc_agent_runs_agents`, and `xopc_local_apps_list`.',
         'If the user asks to create/modify xopc objects (automations, projects, tasks, sessions, notes, calendar events) while this agent is in read-only/plan mode, do NOT work around it with OS crontab or runtime-private substitutes — inform the user that switching context access to read/write (or exiting plan mode) enables direct creation in xopc.',
         'For ongoing chat-attached watching (e.g. PR comments/CI), probe read-only first, clarify ambiguous high-risk gates, then call `xopc_chat_schedule_propose` (with `initialWatcherState`) and `xopc_chat_schedule_stop` when verified complete.',
+        'For rich interactive UI in this chat, you can also call `xopc_ui_surface_emit` / `xopc_ui_surface_update` (A2UI v1.0 cards; see `xopc://ui/a2ui-guide`) and `xopc_chat_preview_create` / `revise` / `get` (sandboxed HTML/CSS/JS previews); keep surrounding prose to 1-2 short sentences.',
       );
       if (browserEnabled) {
         lines.push(
