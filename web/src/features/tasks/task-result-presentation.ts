@@ -16,7 +16,8 @@ const modelsHref = '/settings/capabilities/models';
 const diagnosticCodes = new Set([
   'provider_setup_required', 'provider_auth_invalid', 'rate_limit', 'timeout', 'provider_connection_error',
   'billing', 'model_quota_exhausted', 'platform_token_limit_exceeded', 'credit_budget_exhausted',
-  'xopc_quota_exhausted', 'xopc_platform_limit', 'xopc_credit_budget_exhausted', 'unknown', 'format',
+  'xopc_quota_exhausted', 'xopc_platform_limit', 'xopc_credit_budget_exhausted',
+  'execution_environment_unavailable', 'unknown', 'format',
   'task_model_unavailable',
 ]);
 const errorHeader = /^(?:No API key found for |OAuth refresh failed for |[a-z]*Error:|HTTP [45]\d{2}\b|[45]\d{2}(?::| (?:Unauthorized|Forbidden|Too Many Requests|Bad Request|Internal Server Error|Bad Gateway|Service Unavailable|Gateway Timeout)\b)|invalid_api_key\b|insufficient_quota\b)/i;
@@ -86,6 +87,17 @@ function taskRunIssue(text: string | undefined, language: Language, failureCode?
         title: m.creditBudgetExhaustedTitle,
         description: m.creditBudgetExhaustedBody,
         action: { label: m.creditBudgetSettingsCta, href: '/settings/agent-defaults?panel=runtime' },
+      };
+    case 'execution_environment_unavailable':
+      return {
+        title: m.executionEnvironmentUnavailableTitle,
+        description: diagnostic && 'workspacePath' in diagnostic && diagnostic.workspacePath
+          ? (zh ? `无法访问工作区目录：${diagnostic.workspacePath}。请在项目设置中更新路径后重试。`
+            : `Cannot access workspace directory: ${diagnostic.workspacePath}. Update its path in project settings and retry.`)
+          : m.executionEnvironmentUnavailableBody,
+        ...(diagnostic && 'deepLink' in diagnostic && diagnostic.deepLink
+          ? { action: { label: m.executionEnvironmentProjectSettingsCta, href: diagnostic.deepLink } }
+          : {}),
       };
     case 'tool_outcome_unconfirmed':
     case 'execution_interrupted':

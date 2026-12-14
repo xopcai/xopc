@@ -13,7 +13,7 @@
  *                       per-session override > agent default) and apply
  */
 
-import { mkdir, stat } from 'node:fs/promises';
+import { mkdir } from 'node:fs/promises';
 
 import type { Config } from '../../config/schema.js';
 import { getLocalModelThinkingValue, getModelThinking } from '../../providers/model-thinking.js';
@@ -25,6 +25,7 @@ import {
   type SessionConfigStore,
 } from '../../session/index.js';
 import { getProjectForSession } from '../../projects/workspace.js';
+import { assertExecutionEnvironmentAvailable } from '../../execution-environments/availability.js';
 import { getExecutionEnvironmentForSession } from '../../execution-environments/subject.js';
 import type { AgentInstanceGateway } from '../agent-instance-gateway.js';
 import { getExternalConversationAgent } from '../external/index.js';
@@ -62,13 +63,7 @@ export class SessionHydrator {
     const environment = getExecutionEnvironmentForSession(conversationId);
     const projectWorkspace = projectWorkspacePath(project);
     if (environment) {
-      if (environment.status !== 'ready') {
-        throw new Error(`Execution environment ${environment.id} is ${environment.status}`);
-      }
-      const rootIsDirectory = await stat(environment.rootPath).then((value) => value.isDirectory()).catch(() => false);
-      if (!rootIsDirectory) {
-        throw new Error(`Execution environment root is unavailable: ${environment.rootPath}`);
-      }
+      await assertExecutionEnvironmentAvailable(environment);
       this.opts.agentManager.setSessionWorkspaceOverride(conversationId, environment.rootPath);
     } else if (projectWorkspace) {
       this.opts.agentManager.setSessionWorkspaceOverride(conversationId, projectWorkspace);

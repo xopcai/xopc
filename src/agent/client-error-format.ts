@@ -1,3 +1,4 @@
+import { ExecutionEnvironmentUnavailableError } from '../execution-environments/availability.js';
 import { isTransientProviderErrorMessage } from '../providers/model-response.js';
 
 import {
@@ -16,6 +17,7 @@ export type AgentRunErrorKind =
   | 'xopc_quota_exhausted'
   | 'xopc_platform_limit'
   | 'xopc_credit_budget_exhausted'
+  | 'execution_environment_unavailable'
   | 'unknown';
 
 export type AgentRunErrorPayload = {
@@ -24,6 +26,11 @@ export type AgentRunErrorPayload = {
   provider?: string;
   modelRef?: string;
   deepLink?: string;
+  workspacePath?: string;
+  projectId?: string;
+  environmentId?: string;
+  environmentKind?: 'local_checkout' | 'managed_worktree';
+  reason?: string;
   message: string;
 };
 
@@ -31,6 +38,18 @@ const API_KEY_MISSING_RE = /^No API key found for (\S+)/i;
 const NO_DEFAULT_MODEL_RE = /^No default model configured\b/i;
 const XOPC_QUOTA_RE = /model_quota_exhausted|model quota exhausted/i;
 const XOPC_PLATFORM_LIMIT_RE = /platform_token_limit_exceeded|platform (?:hourly|daily) token limit reached/i;
+const EXEC_ENV_ROOT_UNAVAILABLE_RE = /^Execution environment root is unavailable:\s*(.+?)(?:\s+\(([^)]+)\))?$/i;
+const EXEC_ENV_STATUS_UNAVAILABLE_RE = /^Execution environment (\S+) is (requested|provisioning|degraded|deleting|deleted|error)\b/i;
+
+function parseUnavailableReason(detail: string | undefined): string | undefined {
+  const normalized = detail?.trim().toLowerCase();
+  if (!normalized) return undefined;
+  if (normalized === 'enoent' || normalized === 'missing') return 'missing';
+  if (normalized === 'eacces' || normalized === 'eperm' || normalized === 'permission_denied') return 'permission_denied';
+  if (normalized === 'enotdir' || normalized === 'not a directory' || normalized === 'not_directory') return 'not_directory';
+  if (normalized === 'not_ready') return 'not_ready';
+  return 'io_error';
+}
 
 function reasonToKind(reason: FailoverReason): AgentRunErrorKind {
   switch (reason) {
@@ -82,6 +101,13 @@ function tryParseStructuredPayload(text: string): AgentRunErrorPayload | null {
       provider: typeof parsed.provider === 'string' ? parsed.provider : undefined,
       modelRef: typeof parsed.modelRef === 'string' ? parsed.modelRef : undefined,
       deepLink: typeof parsed.deepLink === 'string' ? parsed.deepLink : undefined,
+      workspacePath: typeof parsed.workspacePath === 'string' ? parsed.workspacePath : undefined,
+      projectId: typeof parsed.projectId === 'string' ? parsed.projectId : undefined,
+      environmentId: typeof parsed.environmentId === 'string' ? parsed.environmentId : undefined,
+      environmentKind: parsed.environmentKind === 'local_checkout' || parsed.environmentKind === 'managed_worktree'
+        ? parsed.environmentKind
+        : undefined,
+      reason: typeof parsed.reason === 'string' ? parsed.reason : undefined,
       message: parsed.message,
     };
   } catch {
@@ -96,7 +122,7 @@ function tryParseStructuredPayload(text: string): AgentRunErrorPayload | null {
  */
 export function formatAgentRunErrorForClient(
   rawError: string,
-  context?: { provider?: string; modelRef?: string },
+  context?: { provider?: string; modelRef?: string; error?: unknown; projectId?: string },
 ): string {
   const trimmed = rawError.trim();
   if (!trimmed) {
@@ -109,6 +135,49 @@ export function formatAgentRunErrorForClient(
 
   const existing = tryParseStructuredPayload(trimmed);
   if (existing) return JSON.stringify(existing);
+
+  if (context?.error instanceof ExecutionEnvironmentUnavailableError) {
+    const err = context.error;
+    const projectId = err.projectId ?? context.projectId;
+    return JSON.stringify({
+      kind: 'execution_environment_unavailable',
+      code: 'execution_environment_unavailable',
+      workspacePath: err.rootPath,
+      ...(projectId ? { projectId, deepLink: `/projects/${encodeURIComponent(projectId)}/settings` } : {}),
+      environmentId: err.environmentId,
+      environmentKind: err.kind,
+      reason: err.reason,
+      message: err.message,
+    } satisfies AgentRunErrorPayload);
+  }
+
+  const execRootMatch = EXEC_ENV_ROOT_UNAVAILABLE_RE.exec(trimmed);
+  if (execRootMatch) {
+    const workspacePath = execRootMatch[1].trim();
+    const reason = parseUnavailableReason(execRootMatch[2]);
+    const projectId = context?.projectId;
+    return JSON.stringify({
+      kind: 'execution_environment_unavailable',
+      code: 'execution_environment_unavailable',
+      workspacePath,
+      ...(projectId ? { projectId, deepLink: `/projects/${encodeURIComponent(projectId)}/settings` } : {}),
+      ...(reason ? { reason } : {}),
+      message: trimmed,
+    } satisfies AgentRunErrorPayload);
+  }
+
+  const execStatusMatch = EXEC_ENV_STATUS_UNAVAILABLE_RE.exec(trimmed);
+  if (execStatusMatch) {
+    const projectId = context?.projectId;
+    return JSON.stringify({
+      kind: 'execution_environment_unavailable',
+      code: 'execution_environment_unavailable',
+      environmentId: execStatusMatch[1],
+      ...(projectId ? { projectId, deepLink: `/projects/${encodeURIComponent(projectId)}/settings` } : {}),
+      reason: 'not_ready',
+      message: trimmed,
+    } satisfies AgentRunErrorPayload);
+  }
 
   const missingMatch = API_KEY_MISSING_RE.exec(trimmed);
   if (missingMatch) {

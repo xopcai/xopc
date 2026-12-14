@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 
+import { ExecutionEnvironmentUnavailableError } from '../../execution-environments/availability.js';
 import {
   formatAgentRunErrorForClient,
   formatAgentRunErrorForDisplay,
@@ -90,6 +91,50 @@ describe('formatAgentRunErrorForClient', () => {
       message: 'No API key found for openai',
     });
     expect(formatAgentRunErrorForClient(existing)).toBe(existing);
+  });
+
+  it('formats ExecutionEnvironmentUnavailableError with recovery metadata', () => {
+    const err = new ExecutionEnvironmentUnavailableError({
+      environment: {
+        id: 'env-123',
+        projectId: 'proj-456',
+        kind: 'local_checkout',
+        rootPath: '/Users/joyce/develop/today/today-cloud',
+        status: 'ready',
+      },
+      reason: 'missing',
+      errnoCode: 'ENOENT',
+    });
+    const out = JSON.parse(formatAgentRunErrorForClient(err.message, { error: err })) as Record<string, unknown>;
+    expect(out).toEqual({
+      kind: 'execution_environment_unavailable',
+      code: 'execution_environment_unavailable',
+      workspacePath: '/Users/joyce/develop/today/today-cloud',
+      projectId: 'proj-456',
+      deepLink: '/projects/proj-456/settings',
+      environmentId: 'env-123',
+      environmentKind: 'local_checkout',
+      reason: 'missing',
+      message: 'Execution environment root is unavailable: /Users/joyce/develop/today/today-cloud (ENOENT)',
+    });
+  });
+
+  it('formats plain-text execution environment unavailable messages', () => {
+    const out = JSON.parse(
+      formatAgentRunErrorForClient(
+        'Execution environment root is unavailable: /Users/joyce/develop/today/today-cloud (EACCES)',
+        { projectId: 'proj-789' },
+      ),
+    ) as Record<string, unknown>;
+    expect(out).toEqual({
+      kind: 'execution_environment_unavailable',
+      code: 'execution_environment_unavailable',
+      workspacePath: '/Users/joyce/develop/today/today-cloud',
+      projectId: 'proj-789',
+      deepLink: '/projects/proj-789/settings',
+      reason: 'permission_denied',
+      message: 'Execution environment root is unavailable: /Users/joyce/develop/today/today-cloud (EACCES)',
+    });
   });
 });
 

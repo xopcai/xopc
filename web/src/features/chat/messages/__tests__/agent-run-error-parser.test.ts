@@ -85,4 +85,33 @@ describe('parseAgentRunError', () => {
       code: 'platform_token_limit_exceeded',
     });
   });
+
+  it('parses structured and plain-text execution_environment_unavailable errors', () => {
+    const structured = parseAgentRunError(JSON.stringify({
+      kind: 'execution_environment_unavailable',
+      code: 'execution_environment_unavailable',
+      workspacePath: '/Users/joyce/develop/today/today-cloud',
+      projectId: 'proj-1',
+      environmentId: 'env-1',
+      environmentKind: 'local_checkout',
+      reason: 'missing',
+      deepLink: '/projects/proj-1/settings',
+      message: 'Execution environment root is unavailable: /Users/joyce/develop/today/today-cloud (ENOENT)',
+    }));
+    expect(structured).toMatchObject({
+      kind: 'execution_environment_unavailable',
+      code: 'execution_environment_unavailable',
+      workspacePath: '/Users/joyce/develop/today/today-cloud',
+      projectId: 'proj-1',
+      environmentKind: 'local_checkout',
+      reason: 'missing',
+    });
+
+    const plain = parseAgentRunError('Execution environment root is unavailable: /Users/joyce/develop/today/today-cloud');
+    expect(plain).toMatchObject({
+      kind: 'execution_environment_unavailable',
+      code: 'execution_environment_unavailable',
+      workspacePath: '/Users/joyce/develop/today/today-cloud',
+    });
+  });
 });

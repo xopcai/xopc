@@ -31,3 +31,42 @@ it.each([
     (globalThis as any).IS_REACT_ACT_ENVIRONMENT = originalActEnvironment;
   }
 });
+
+it.each([
+  ['en', 'Workspace directory unavailable', 'Choose new folder', 'Project settings'],
+  ['zh', '工作区目录不可用', '重新选择目录', '打开项目设置'],
+] as const)('renders workspace recovery actions for unavailable execution environments in %s', (language, title, chooseLabel, settingsLabel) => {
+  const originalLanguage = useLocaleStore.getState().language;
+  const originalActEnvironment = (globalThis as any).IS_REACT_ACT_ENVIRONMENT;
+  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  useLocaleStore.setState({ language });
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  try {
+    act(() => root.render(
+      <MemoryRouter>
+        <AgentRunErrorBanner
+          conversationId="conv-1"
+          errorText={JSON.stringify({
+            kind: 'execution_environment_unavailable',
+            code: 'execution_environment_unavailable',
+            workspacePath: '/Users/joyce/develop/today/today-cloud',
+            projectId: 'proj-1',
+            environmentKind: 'local_checkout',
+            reason: 'missing',
+            deepLink: '/projects/proj-1/settings',
+            message: 'Execution environment root is unavailable: /Users/joyce/develop/today/today-cloud (ENOENT)',
+          })}
+        />
+      </MemoryRouter>,
+    ));
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain(title);
+    expect(container.textContent).toContain('/Users/joyce/develop/today/today-cloud');
+    expect(container.textContent).toContain(chooseLabel);
+    expect(container.textContent).toContain(settingsLabel);
+  } finally {
+    act(() => root.unmount());
+    useLocaleStore.setState({ language: originalLanguage });
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = originalActEnvironment;
+  }
+});

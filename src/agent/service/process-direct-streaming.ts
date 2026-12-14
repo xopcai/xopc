@@ -318,7 +318,7 @@ async function* runProcessDirectStreamingInner(
     }
   };
 
-  const formatStreamError = (raw: string): string => {
+  const formatStreamError = (raw: string, error?: unknown): string => {
     let provider: string | undefined;
     let modelRef: string | undefined;
     try {
@@ -328,7 +328,7 @@ async function* runProcessDirectStreamingInner(
     } catch {
       /* ignore — format without provider context */
     }
-    return formatAgentRunErrorForClient(raw, { provider, modelRef });
+    return formatAgentRunErrorForClient(raw, { provider, modelRef, error });
   };
 
   if (channel === 'webchat') {
@@ -657,7 +657,7 @@ async function* runProcessDirectStreamingInner(
         );
       } else if (!abortHandled) {
         const em = err instanceof Error ? err.message : String(err);
-        pushVisible({ type: 'error', content: formatStreamError(em) });
+        pushVisible({ type: 'error', content: formatStreamError(em, err) });
       }
     } finally {
       signal?.removeEventListener('abort', armAbort);

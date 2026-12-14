@@ -362,6 +362,7 @@ export class SideChatRunService {
       const formatted = formatAgentRunErrorForClient(message, {
         provider: splitProviderModelRef(config.modelRef)?.provider,
         modelRef: config.modelRef || undefined,
+        error,
       });
       for (const event of mapper.error(formatted)) publish(event);
       for (const event of mapper.end('error', message)) publish(event);

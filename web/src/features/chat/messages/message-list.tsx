@@ -169,6 +169,7 @@ export const MessageList = memo(function MessageList({
     ? () => onRetryUserMessageRound(lastUserIndex) : undefined;
   const feedback = {
     conversationId: conversationId ?? undefined,
+    projectId: projectId ?? undefined,
     turnId: currentOutcome?.turnId,
     running,
     error: runError,
@@ -366,7 +367,7 @@ export const MessageList = memo(function MessageList({
     <div className={cn(virtualized ? 'pt-8' : 'contents')}>
       {recovering ? <RunRecoveryStatus progress={progress} /> : null}
       {!running && runError && currentOutcome?.status !== 'failed'
-        ? <AgentRunErrorBanner errorText={runError} onRetry={retry} /> : null}
+        ? <AgentRunErrorBanner errorText={runError} onRetry={retry} conversationId={conversationId} projectId={projectId} /> : null}
       {trailingContent}
       {/* Reduced-motion duration overrides must not animate the spacer's height. */}
       {replySpaceRef && <div ref={replySpaceRef} className={cn(!virtualized && '-mt-8', 'shrink-0 transition-none')}

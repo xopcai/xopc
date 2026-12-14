@@ -131,6 +131,7 @@ export {
 export {
   appendExternalTranscriptEntry,
   bindExternalSession,
+  clearStaleExternalSessionBinding,
   getExternalAgent,
   getExternalConversationAgent,
   hasExternalSessionBinding,

@@ -575,7 +575,10 @@ export async function *runGatewayAgent(
         taskRunStatus = 'failed';
         terminalStatus = 'error';
         taskRunSummary = em;
-        const errorContent = formatAgentRunErrorForClient(streamError);
+        const errorContent = formatAgentRunErrorForClient(streamError, {
+          error,
+          projectId: webchatMetadata?.projectId,
+        });
         yield* emitAndYield(mapper.error(errorContent));
         yield* emitAndYield(mapper.end('error', streamError));
         completeRealtimeTopic(runTopic);
@@ -697,7 +700,10 @@ export async function *runGatewayAgent(
       `Agent run failed: ${em}`,
     );
     if (channel === 'webchat' && !runTopicCompleted) {
-      yield* emitAndYield(mapper.error(formatAgentRunErrorForClient(em)));
+      yield* emitAndYield(mapper.error(formatAgentRunErrorForClient(em, {
+        error,
+        projectId: webchatMetadata?.projectId,
+      })));
       yield* emitAndYield(mapper.end('error', em));
       completeRealtimeTopic(runTopic);
       runTopicCompleted = true;
