@@ -19,6 +19,12 @@
     "skipSetup": "Skip setup",
     "stepOf": "Step {{current}} of {{total}}",
     "providerRecommended": "Recommended",
+    "workDiscoverySuggestion": {
+      "title": "Connect your recent work",
+      "body": "Choose a local folder. xopc will read it without making changes and suggest a few ways to keep moving.",
+      "accept": "Connect recent work",
+      "dismiss": "Not now"
+    },
     "workDiscovery": {
       "title": "Let xopc understand your work",
       "sourceStepEyebrow": "Step 1 · Choose sources",

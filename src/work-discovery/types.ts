@@ -12,6 +12,8 @@ export interface WorkDiscoveryOnboardingState {
   activeRunId?: string;
   completedAt?: number;
   dismissedAt?: number;
+  /** Set after the first successful chat, before the deferred work-discovery suggestion. */
+  firstChatCompletedAt?: number;
   updatedAt: number;
 }
 

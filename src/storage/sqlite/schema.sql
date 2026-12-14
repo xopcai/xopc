@@ -245,7 +245,8 @@ CREATE TABLE work_discovery_onboarding (
   active_run_id TEXT,
   completed_at INTEGER,
   dismissed_at INTEGER,
-  updated_at INTEGER NOT NULL
+  updated_at INTEGER NOT NULL,
+  first_chat_completed_at INTEGER
 );
 
 CREATE TABLE local_app_acceptance_runs (
@@ -3525,7 +3526,7 @@ CREATE TRIGGER task_result_documents_delete AFTER DELETE ON task_result_document
   DELETE FROM task_result_search WHERE document_id = old.document_id;
 END;
 
-INSERT INTO work_discovery_onboarding VALUES (1,'not_started',NULL,NULL,NULL,0);
+INSERT INTO work_discovery_onboarding VALUES (1,'not_started',NULL,NULL,NULL,0,NULL);
 INSERT INTO connector_runtime_identity VALUES (1,lower(hex(randomblob(16))));
 
 CREATE TABLE browser_setup_runs (

@@ -114,14 +114,15 @@ describe('OnboardingDialog', () => {
     expect(document.body.querySelector('[data-testid="cloud-onboarding-stage"]')).toBeNull();
   });
 
-  it('continues directly into work understanding after desktop setup when pending', async () => {
+  it('returns to chat after desktop setup without opening work understanding', async () => {
     mocks.desktop = true; mocks.needsSetup = true;
     mocks.fetchWorkDiscoveryOnboarding.mockResolvedValue({ enabled: true, state: { status: 'not_started' } });
     mocks.refreshModels.mockImplementation(async () => { mocks.needsSetup = false; });
     await act(async () => root.render(<MemoryRouter initialEntries={['/tasks']}><OnboardingDialog /><LocationProbe /></MemoryRouter>));
     await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="model-setup-stage"]')!.click());
-    expect(document.querySelector('[data-testid="work-understanding-stage"]')).not.toBeNull();
-    expect(document.querySelector('[data-testid="cloud-onboarding-stage"]')).toBeNull();
+    expect(document.querySelector('[data-testid="work-understanding-stage"]')).toBeNull();
+    expect(document.querySelector('[data-testid="route"]')?.textContent).toBe('/chat');
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
   });
 
   it.each([
@@ -156,10 +157,10 @@ describe('OnboardingDialog', () => {
     }
   });
 
-  it('opens work understanding on Day 0 when model setup is complete and work discovery is pending', async () => {
+  it('does not open work understanding on Day 0 or after the first chat is recorded', async () => {
     mocks.fetchWorkDiscoveryOnboarding.mockResolvedValue({
       enabled: true,
-      state: { status: 'not_started' },
+      state: { status: 'not_started', firstChatCompletedAt: 1 },
     });
 
     await act(async () => {
@@ -171,8 +172,9 @@ describe('OnboardingDialog', () => {
       await Promise.resolve();
     });
 
-    expect(document.body.querySelector('[data-testid="work-understanding-stage"]')).not.toBeNull();
+    expect(document.body.querySelector('[data-testid="work-understanding-stage"]')).toBeNull();
     expect(document.body.querySelector('[data-testid="model-setup-stage"]')).toBeNull();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
   });
 
   it('shows Cloud authorization on the Gateway home route when a model is already configured', async () => {

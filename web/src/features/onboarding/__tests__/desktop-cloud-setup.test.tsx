@@ -153,14 +153,18 @@ it('lets Electron users open custom API key / local model setup on demand', asyn
   expect(container.querySelector('[role="dialog"]')?.textContent).toBe('Model configuration');
 });
 
-it('retains the browser multi-step provider configuration flow', async () => {
+it('starts the browser flow on the provider step without asking for a call name', async () => {
   api.desktop = false;
   await renderCard();
-  await click('继续');
+  expect(container.querySelector('[data-step="provider"]')).not.toBeNull();
+  expect(container.querySelector('h1')?.textContent).toBe('选择模型服务');
+  expect(container.querySelector('[aria-label="称呼"]')).toBeNull();
+  expect(container.textContent).not.toContain('怎么称呼你');
   await click('Choose provider');
   expect(container.querySelector('[role="dialog"]')?.textContent).toBe('Model configuration');
   expect(container.querySelector('[data-provider="xopc-cloud"]')).toBeNull();
   expect(api.apply).not.toHaveBeenCalled();
+  expect(api.complete).not.toHaveBeenCalled();
 });
 
 it('coalesces default application and reports pending state until it finishes', async () => {
@@ -209,15 +213,13 @@ it('never blocks Electron setup if optional profile save fails', async () => {
   expect(api.complete).toHaveBeenCalledOnce();
 });
 
-it.each(['network timeout', 'HTTP 500', 'HTTP 401'])('lets browser optional name setup recover cleanly (%s)', async (reason) => {
+it.each(['network timeout', 'HTTP 500', 'HTTP 401'])('keeps the browser provider step when the silent name save fails (%s)', async (reason) => {
   api.desktop = false;
+  api.profile.mockRejectedValue(new Error(reason));
   await renderCard();
-  api.profile.mockRejectedValueOnce(new Error(reason));
-  await click('继续');
-  expect(container.querySelector('[role="alert"]')?.textContent).toContain('称呼暂未保存');
-  expect(container.querySelector('[role="alert"]')?.textContent).not.toContain(reason);
-  await click('稍后设置称呼');
+  expect(container.querySelector('[data-step="provider"]')).not.toBeNull();
+  expect(container.querySelector('[role="alert"]')).toBeNull();
   expect(container.textContent).toContain('选择模型服务');
-  expect(api.apply).not.toHaveBeenCalled();
+  expect(container.textContent).not.toContain(reason);
   expect(api.complete).not.toHaveBeenCalled();
 });

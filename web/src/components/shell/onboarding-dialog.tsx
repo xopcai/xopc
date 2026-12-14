@@ -2,10 +2,7 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 
-import {
-  deriveOnboardingExperienceState,
-  hasPendingWorkDiscovery,
-} from '@/features/onboarding/onboarding-experience-state';
+import { deriveOnboardingExperienceState } from '@/features/onboarding/onboarding-experience-state';
 import {
   dismissWorkDiscoveryOnboarding,
   fetchWorkDiscoveryOnboarding,
@@ -19,11 +16,6 @@ import { isElectron } from '@/lib/electron-env';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
 
-const DeepUnderstandingOnboarding = lazy(() =>
-  import('@/features/onboarding/deep-understanding-onboarding').then((m) => ({
-    default: m.DeepUnderstandingOnboarding,
-  })),
-);
 const OnboardingCard = lazy(() =>
   import('@/features/onboarding/onboarding-card').then((m) => ({ default: m.OnboardingCard })),
 );
@@ -72,6 +64,7 @@ export function OnboardingDialog() {
     cloudOnboardingReady: cloudOnboarding.ready,
     cloudOnboardingPending: cloudOnboarding.pending,
     workDiscovery,
+    firstChatCompleted: workDiscovery?.state.firstChatCompletedAt != null,
     closed: experienceClosed,
   });
 
@@ -98,7 +91,7 @@ export function OnboardingDialog() {
 
   const dismissCloud = async () => {
     await cloudOnboarding.dismiss();
-    if (modelSetup.ready && !modelSetup.needsSetup && !hasPendingWorkDiscovery(workDiscovery)) closeExperience();
+    if (modelSetup.ready && !modelSetup.needsSetup) closeExperience();
   };
 
   return (
@@ -143,7 +136,7 @@ export function OnboardingDialog() {
                     cloudPromptPending = false;
                   }
                   setSetupInProgress(false);
-                  if (!cloudPromptPending && !hasPendingWorkDiscovery(workDiscovery)) leaveExperience();
+                  if (!cloudPromptPending) leaveExperience();
                 }}
                 onPendingChange={setSetupPending}
                 onDismiss={dismissExperience}
@@ -157,14 +150,7 @@ export function OnboardingDialog() {
                   void cloudOnboarding.refresh().catch(closeExperience);
                 }}
               />
-            ) : (
-              <div className="xopc-onboarding-work-stage h-full overflow-hidden">
-                <DeepUnderstandingOnboarding
-                  onRequestClose={leaveExperience}
-                  onNavigateAway={closeExperience}
-                />
-              </div>
-            )}
+            ) : null}
           </Suspense>
         </Dialog.Content>
       </Dialog.Portal>

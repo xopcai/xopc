@@ -19,6 +19,12 @@
     "skipSetup": "跳过引导",
     "stepOf": "第 {{current}} 步，共 {{total}} 步",
     "providerRecommended": "推荐",
+    "workDiscoverySuggestion": {
+      "title": "把最近的工作接进来",
+      "body": "选择一个本地文件夹。xopc 会只读了解当前进展，并整理几个可以继续推进的方向。",
+      "accept": "接入最近的工作",
+      "dismiss": "暂时不用"
+    },
     "workDiscovery": {
       "title": "让 xopc 了解你的工作",
       "sourceStepEyebrow": "第 1 步 · 选择来源",

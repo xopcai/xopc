@@ -16,6 +16,7 @@ type OnboardingRow = {
   active_run_id: string | null;
   completed_at: number | null;
   dismissed_at: number | null;
+  first_chat_completed_at: number | null;
   updated_at: number;
 };
 
@@ -66,6 +67,7 @@ function onboardingFromRow(row: OnboardingRow): WorkDiscoveryOnboardingState {
     ...(row.active_run_id ? { activeRunId: row.active_run_id } : {}),
     ...(row.completed_at != null ? { completedAt: row.completed_at } : {}),
     ...(row.dismissed_at != null ? { dismissedAt: row.dismissed_at } : {}),
+    ...(row.first_chat_completed_at != null ? { firstChatCompletedAt: row.first_chat_completed_at } : {}),
     updatedAt: row.updated_at,
   };
 }
@@ -144,6 +146,20 @@ export function setWorkDiscoveryOnboardingState(input: {
            updated_at = ?
        WHERE singleton_id = 1`,
     ).run(input.status, input.activeRunId ?? null, input.status, now, input.status, now, now);
+  });
+  return getWorkDiscoveryOnboardingState();
+}
+
+/** Record the first successful chat once. Completed and dismissed installs stay unchanged. */
+export function markWorkDiscoveryFirstChatCompleted(nowMs = Date.now()): WorkDiscoveryOnboardingState {
+  runSqliteWriteTransaction((db) => {
+    db.prepare(
+      `UPDATE work_discovery_onboarding
+       SET first_chat_completed_at = ?, updated_at = ?
+       WHERE singleton_id = 1
+         AND first_chat_completed_at IS NULL
+         AND status IN ('not_started', 'in_progress')`,
+    ).run(nowMs, nowMs);
   });
   return getWorkDiscoveryOnboardingState();
 }

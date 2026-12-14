@@ -3,6 +3,8 @@ import type { WorkDiscoveryOnboardingSnapshot } from '@/features/work-discovery/
 export type OnboardingExperienceState = {
   open: boolean;
   stage: 'setup' | 'cloud' | 'work';
+  /** Dismissible chat suggestion. The full-screen flow stays closed until the user accepts it. */
+  workDiscoverySuggestion: boolean;
 };
 
 export function hasPendingWorkDiscovery(snapshot: WorkDiscoveryOnboardingSnapshot | null): boolean {
@@ -20,6 +22,8 @@ export function deriveOnboardingExperienceState(input: {
   cloudOnboardingReady: boolean;
   cloudOnboardingPending: boolean;
   workDiscovery: WorkDiscoveryOnboardingSnapshot | null;
+  /** True after the user's first successful chat has been recorded. */
+  firstChatCompleted: boolean;
   closed: boolean;
 }): OnboardingExperienceState {
   const requiredSetup = !input.settingsRoute && input.modelSetupReady
@@ -34,7 +38,8 @@ export function deriveOnboardingExperienceState(input: {
     && !input.closed;
 
   return {
-    open: eligible && (setupPending || cloudPending || workPending),
+    open: eligible && (setupPending || cloudPending),
     stage: cloudPending ? 'cloud' : setupPending ? 'setup' : 'work',
+    workDiscoverySuggestion: eligible && workPending && input.firstChatCompleted,
   };
 }

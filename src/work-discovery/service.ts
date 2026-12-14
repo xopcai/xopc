@@ -70,6 +70,7 @@ import { saveProjectUnderstandingOverview } from './project-understanding.js';
 import {
   createWorkDiscoveryRun,
   getWorkDiscoveryOnboardingState,
+  markWorkDiscoveryFirstChatCompleted,
   getWorkDiscoveryRun,
   getWorkDiscoveryRunByIdempotencyKey,
   getProjectUnderstandingRun,
@@ -564,6 +565,10 @@ export class WorkDiscoveryService {
 
   dismissOnboarding(): WorkDiscoveryOnboardingState {
     return setWorkDiscoveryOnboardingState({ status: 'dismissed', activeRunId: null });
+  }
+
+  markFirstChatCompleted(): WorkDiscoveryOnboardingState {
+    return markWorkDiscoveryFirstChatCompleted();
   }
 
   getRun(id: string): WorkDiscoveryRun | null {
