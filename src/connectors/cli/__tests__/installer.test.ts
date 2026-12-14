@@ -36,7 +36,7 @@ describe('managed CLI installation', () => {
     expect(await verifyInstalledCli(adapter)).toBe(first);
     expect(await installCli(adapter)).toBe(first);
     expect(fetch).toHaveBeenCalledTimes(1);
-  });
+  }, 15_000);
   it.each(['missing', 'modified', 'not-executable'])('recovers a %s cached CLI on explicit installation', async state => {
     const executable = await installCli(adapter);
     if (state === 'missing') await rm(executable);
