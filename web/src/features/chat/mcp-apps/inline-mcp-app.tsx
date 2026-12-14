@@ -17,6 +17,10 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { dispatchHostEffect } from '@/features/chat/ui-surface/host-effects';
 import {
+  inlineSurfaceBadgeClassName,
+  inlineSurfacePlaceholderClassName,
+} from '@/features/chat/ui-surface/inline-surface-shell';
+import {
   registerUiSurfaceSidepaneRenderer,
   useUiSurfaceStore,
 } from '@/features/chat/ui-surface/ui-surface-store';
@@ -517,14 +521,14 @@ function InlineMcpAppInner({
       <section
         data-mcp-app-surface={surfaceId}
         data-mcp-app-sidepane-placeholder={surfaceId}
-        className="mt-3 flex w-full max-w-2xl min-w-0 items-center justify-between gap-3 rounded-xl border border-edge bg-surface-panel px-3.5 py-2.5"
+        className={`mt-3 ${inlineSurfacePlaceholderClassName}`}
       >
         <div className="flex min-w-0 items-center gap-2">
           <PanelRightOpen className="size-4 shrink-0 text-accent-fg" aria-hidden="true" />
           <div className="flex min-w-0 flex-col">
             <div className="flex min-w-0 items-center gap-2">
               <span className="truncate text-sm font-medium text-fg">{presentation.title}</span>
-              <span className="inline-flex shrink-0 items-center rounded-full border border-edge bg-surface-inset px-2 py-0.5 text-[11px] font-medium text-fg-muted">
+              <span className={inlineSurfaceBadgeClassName}>
                 {sourceBadge}
               </span>
             </div>

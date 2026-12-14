@@ -230,11 +230,11 @@ function ClarifyPromptBody({
         aria-label={labels.clarifyApprovalTitle}
         aria-busy={submitting || busy}
         className={cn(
-          'mb-3 flex max-h-[min(32rem,62dvh)] min-h-0 flex-col overflow-hidden rounded-2xl border border-edge bg-surface-overlay text-sm text-fg outline-none',
+          'mb-3 flex max-h-[min(32rem,62dvh)] min-h-0 flex-col overflow-hidden rounded-2xl border border-edge bg-surface-overlay text-sm text-fg shadow-elevated dark:shadow-surface outline-none',
           interaction.focusRingPanel,
         )}
       >
-        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3.5 sm:p-4">
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
           <div className="flex items-start justify-between gap-3">
             <div className="flex min-w-0 items-start gap-2.5">
               <span
@@ -242,8 +242,8 @@ function ClarifyPromptBody({
                 className={cn(
                   'flex size-8 shrink-0 items-center justify-center rounded-xl',
                   isHighRisk
-                    ? 'bg-danger-soft text-danger'
-                    : 'bg-warning-soft text-amber-700 dark:text-amber-400',
+                    ? 'bg-danger-soft text-danger-fg'
+                    : 'bg-warning-soft text-warning-fg',
                 )}
               >
                 <ShieldAlert className="size-4" />
@@ -261,10 +261,10 @@ function ClarifyPromptBody({
                 className={cn(
                   'shrink-0 rounded-full px-2.5 py-0.5 text-xs font-medium tabular-nums',
                   expired
-                    ? 'bg-danger-soft text-danger'
+                    ? 'bg-danger-soft text-danger-fg'
                     : urgentCountdown
-                      ? 'bg-warning-soft text-amber-700 dark:text-amber-400'
-                      : 'bg-surface-inset text-fg-muted',
+                      ? 'bg-warning-soft text-warning-fg'
+                      : 'bg-surface-grouped text-fg-muted',
                 )}
               >
                 {expired ? labels.clarifyExpired : labels.clarifyTimeRemaining.replace('{{time}}', formattedRemaining)}
@@ -291,12 +291,12 @@ function ClarifyPromptBody({
           ) : null}
 
           {command ? (
-            <div className="overflow-hidden rounded-xl border border-edge-subtle bg-surface-inset">
+            <div className="overflow-hidden rounded-xl border border-edge-subtle bg-surface-grouped">
               <div className="border-b border-edge-subtle px-3 py-1.5 text-xs font-medium text-fg-muted">{labels.clarifyCommand}</div>
               <pre tabIndex={0} aria-label={labels.clarifyCommand} className="max-h-32 overflow-auto whitespace-pre-wrap px-3 py-2.5 font-mono text-[13px] leading-relaxed text-fg [overflow-wrap:anywhere] focus-visible:outline-accent">
                 {command.text}
               </pre>
-              {command.truncated ? <p className="border-t border-edge-subtle px-3 py-2 text-xs text-warning">{labels.clarifyPreviewTruncated}</p> : null}
+              {command.truncated ? <p className="border-t border-edge-subtle px-3 py-2 text-xs text-warning-fg">{labels.clarifyPreviewTruncated}</p> : null}
             </div>
           ) : null}
           {command?.outsideWorkspace ? <p className="text-xs text-fg-muted">{labels.clarifyOutsideWorkspace}</p> : null}
@@ -350,7 +350,7 @@ function ClarifyPromptBody({
           ) : null}
 
           {submitError || localError ? (
-            <div ref={errorRegion} tabIndex={-1} id={errorId} role="alert" className="rounded-xl bg-danger-soft px-3 py-2 text-xs text-danger">
+            <div ref={errorRegion} tabIndex={-1} id={errorId} role="alert" className="rounded-xl bg-danger-soft px-3 py-2 text-xs text-danger-fg">
               {submitError || localError}
             </div>
           ) : null}
@@ -413,11 +413,11 @@ function ClarifyPromptBody({
         }
       }}
       className={cn(
-        'mb-3 flex max-h-[min(34rem,72dvh)] min-h-0 flex-col overflow-hidden rounded-2xl border border-edge bg-surface-overlay text-sm text-fg shadow-elevated outline-none',
+        'mb-3 flex max-h-[min(34rem,72dvh)] min-h-0 flex-col overflow-hidden rounded-2xl border border-edge bg-surface-overlay text-sm text-fg shadow-elevated dark:shadow-surface outline-none',
         interaction.focusRingPanel,
       )}
     >
-      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 pt-3.5 pb-3">
+      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 pt-4 pb-3.5">
         <div className="flex items-start justify-between gap-2">
           <MarkdownView content={prompt.question} compact className="min-w-0 flex-1 text-[15px] leading-snug text-fg [&_p]:font-medium" />
           <div className="flex shrink-0 items-center gap-1.5">
@@ -426,7 +426,7 @@ function ClarifyPromptBody({
                 role="status"
                 className={cn(
                   'rounded-full px-2 py-0.5 text-[11px] font-medium tabular-nums',
-                  expired ? 'bg-danger-soft text-danger' : 'bg-surface-inset text-fg-muted',
+                  expired ? 'bg-danger-soft text-danger-fg' : 'bg-surface-grouped text-fg-muted',
                 )}
               >
                 {expired ? labels.clarifyExpired : labels.clarifyTimeRemaining.replace('{{time}}', formattedRemaining)}
@@ -447,7 +447,7 @@ function ClarifyPromptBody({
           <div
             role="group"
             aria-label={labels.clarifyChoicesGroupAria}
-            className="max-h-64 overflow-y-auto rounded-xl bg-surface-inset divide-y divide-edge-subtle"
+            className="max-h-72 space-y-2 overflow-y-auto py-0.5"
           >
             {choices.map((choice, index) => (
               <ClarificationChoice
@@ -468,8 +468,9 @@ function ClarifyPromptBody({
               aria-controls={inputId}
               onClick={() => setEditing(prev => !prev)}
               className={cn(
-                'flex min-h-11 w-full items-center gap-3 px-3.5 py-2.5 text-left text-sm text-fg-muted transition-colors duration-150',
-                'hover:bg-surface-hover/70 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent',
+                'flex min-h-11 w-full items-center gap-3 rounded-xl border border-dashed border-edge bg-surface-grouped/60 px-3.5 py-2.5 text-left text-sm text-fg-muted',
+                'transition-[border-color,background-color,color] duration-150',
+                'hover:border-edge-strong hover:bg-surface-hover/55 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent',
                 'disabled:pointer-events-none disabled:opacity-50',
               )}
             >
@@ -523,10 +524,10 @@ function ClarifyPromptBody({
                   sendDraft();
                 }
               }}
-              className="max-h-40 min-h-16 w-full resize-none overflow-y-auto rounded-xl border border-edge bg-surface-panel px-3 py-2 text-sm text-fg placeholder:text-fg-subtle focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent disabled:opacity-50"
+              className="max-h-40 min-h-16 w-full resize-none overflow-y-auto rounded-xl border border-edge bg-surface-panel px-3.5 py-2.5 text-sm text-fg placeholder:text-fg-subtle transition-colors hover:border-edge-strong focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20 dark:bg-surface-inset/50 disabled:opacity-50"
             />
             {tooLong || trimmedLength >= COUNTER_THRESHOLD ? (
-              <div id={hintId} className={cn('flex justify-between text-xs', tooLong ? 'text-danger' : 'text-fg-subtle')}>
+              <div id={hintId} className={cn('flex justify-between text-xs', tooLong ? 'text-danger-fg' : 'text-fg-subtle')}>
                 <span>{tooLong ? labels.clarifyAnswerTooLong : ''}</span>
                 <span aria-live={tooLong ? 'polite' : 'off'} className="tabular-nums">
                   {trimmedLength}/{CLARIFICATION_ANSWER_LIMIT}
@@ -537,7 +538,7 @@ function ClarifyPromptBody({
         ) : null}
 
         {submitError || localError ? (
-          <div ref={errorRegion} tabIndex={-1} id={errorId} role="alert" className="rounded-xl bg-danger-soft px-3 py-2 text-xs text-danger">
+          <div ref={errorRegion} tabIndex={-1} id={errorId} role="alert" className="rounded-xl bg-danger-soft px-3 py-2 text-xs text-danger-fg">
             {submitError || localError}
           </div>
         ) : null}

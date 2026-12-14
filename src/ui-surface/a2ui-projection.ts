@@ -149,6 +149,65 @@ function projectComponentsToV09(components: readonly JsonObject[]): JsonObject[]
       if (component.variant === 'secondary') component.variant = 'default';
     } else if (component.component === 'TextField') {
       delete component.placeholder;
+    } else if (component.component === 'XopcKeyValue' && Array.isArray(component.items)) {
+      const staticItems = component.items.filter(isPlainObject);
+      const needed = staticItems.length;
+      if (needed > 0 && typeof component.id === 'string' && projected.length + needed <= UI_SURFACE_MAX_COMPONENTS) {
+        const childIds: string[] = [];
+        for (let idx = 0; idx < staticItems.length; idx += 1) {
+          const item = staticItems[idx]!;
+          const label = typeof item.label === 'string' ? item.label : typeof item.key === 'string' ? item.key : '';
+          const value = typeof item.value === 'string' || typeof item.value === 'number' ? String(item.value) : '';
+          if (!label && !value) continue;
+          let childId = `${component.id.slice(0, 100)}:kv-${idx}`;
+          for (let suffix = 1; ids.has(childId); suffix += 1) childId = `${component.id.slice(0, 96)}:kv-${idx}-${suffix}`;
+          ids.add(childId);
+          childIds.push(childId);
+          projected.push({
+            id: childId,
+            component: 'Text',
+            variant: 'caption',
+            text: label && value ? `${label}: ${value}` : label || value,
+          });
+        }
+        if (childIds.length > 0) {
+          component.component = 'Column';
+          component.children = childIds;
+          delete component.items;
+          delete component.layout;
+          delete component.variant;
+        }
+      }
+    } else if (component.component === 'XopcStepList' && Array.isArray(component.steps)) {
+      const staticSteps = component.steps;
+      if (staticSteps.length > 0 && typeof component.id === 'string' && projected.length + staticSteps.length <= UI_SURFACE_MAX_COMPONENTS) {
+        const childIds: string[] = [];
+        for (let idx = 0; idx < staticSteps.length; idx += 1) {
+          const rawStep = staticSteps[idx];
+          const label = typeof rawStep === 'string'
+            ? rawStep
+            : isPlainObject(rawStep) && typeof rawStep.label === 'string'
+              ? rawStep.label
+              : '';
+          const status = isPlainObject(rawStep) && typeof rawStep.status === 'string' ? rawStep.status : '';
+          if (!label) continue;
+          let childId = `${component.id.slice(0, 100)}:step-${idx}`;
+          for (let suffix = 1; ids.has(childId); suffix += 1) childId = `${component.id.slice(0, 96)}:step-${idx}-${suffix}`;
+          ids.add(childId);
+          childIds.push(childId);
+          projected.push({
+            id: childId,
+            component: 'Text',
+            variant: 'caption',
+            text: status ? `${idx + 1}. ${label} — ${status}` : `${idx + 1}. ${label}`,
+          });
+        }
+        if (childIds.length > 0) {
+          component.component = 'Column';
+          component.children = childIds;
+          delete component.steps;
+        }
+      }
     }
   }
   return projected;

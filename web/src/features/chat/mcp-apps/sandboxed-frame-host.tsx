@@ -4,6 +4,11 @@ import { type ReactNode, type RefObject, useEffect, useRef, useState } from 'rea
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useInlinePreviewLease } from '@/features/chat/product-delivery/inline-preview-scheduler';
+import {
+  inlineSurfaceBadgeClassName,
+  inlineSurfaceHeaderClassName,
+  inlineSurfaceShellClassName,
+} from '@/features/chat/ui-surface/inline-surface-shell';
 import { cn } from '@/lib/cn';
 
 import { clampMcpAppHeight } from './mcp-app-bridge';
@@ -113,22 +118,22 @@ export function SandboxedFrameHost({
   const hasErrorBanner = Boolean(error) || isTimedOut;
 
   const shellClass = cn(
-    'flex min-w-0 flex-col overflow-hidden rounded-xl border border-edge bg-surface-panel',
+    inlineSurfaceShellClassName,
     mode === 'inline' ? 'mt-3 w-full max-w-2xl' : 'w-full',
   );
 
   const renderHeader = () => (
-    <header className="flex min-w-0 items-center justify-between gap-2 border-b border-edge-subtle px-3.5 py-2.5">
+    <header className={inlineSurfaceHeaderClassName}>
       <div className="flex min-w-0 items-center gap-2">
         {mode === 'inline' ? (
-          <h3 className="min-w-0 truncate text-sm font-semibold text-fg" title={title}>
+          <h3 className="min-w-0 truncate text-sm font-semibold tracking-tight text-fg" title={title}>
             {title}
           </h3>
         ) : null}
         {sourceBadge ? (
           <span
             data-sandboxed-frame-badge="true"
-            className="inline-flex shrink-0 items-center rounded-full border border-edge bg-surface-inset px-2 py-0.5 text-[11px] font-medium text-fg-muted"
+            className={inlineSurfaceBadgeClassName}
           >
             {sourceBadge}
           </span>
@@ -139,7 +144,7 @@ export function SandboxedFrameHost({
         {onReload ? (
           <Button
             variant="ghost"
-            className="size-8 px-0"
+            className="size-8 px-0 text-fg-subtle hover:text-fg"
             onClick={onReload}
             title={language === 'zh' ? '重新加载面板' : 'Reload panel'}
             aria-label={language === 'zh' ? '重新加载面板' : 'Reload panel'}
@@ -150,7 +155,7 @@ export function SandboxedFrameHost({
         {mode === 'inline' && onExpandSidepane ? (
           <Button
             variant="ghost"
-            className="size-8 px-0"
+            className="size-8 px-0 text-fg-subtle hover:text-fg"
             onClick={onExpandSidepane}
             title={language === 'zh' ? '在侧边工作区打开' : 'Open in side workspace'}
             aria-label={language === 'zh' ? '在侧边工作区打开' : 'Open in side workspace'}

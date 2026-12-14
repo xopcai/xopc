@@ -19,7 +19,13 @@ import {
 } from '@/features/chat-previews/runtime';
 import { useInlinePreviewLease } from '@/features/chat/product-delivery/inline-preview-scheduler';
 import { chatProductHref } from '@/features/chat/product-preview/product-preview-route';
+import {
+  inlineSurfaceHeaderClassName,
+  inlineSurfaceShellClassName,
+  readInlinePreviewHostTheme,
+} from '@/features/chat/ui-surface/inline-surface-shell';
 import { cn } from '@/lib/cn';
+import { useThemeStore } from '@/stores/theme-store';
 
 type RuntimeState = 'booting' | 'healthy' | 'failed' | 'timeout';
 
@@ -45,14 +51,25 @@ export function InlineChatPreview({
   const [action, setAction] = useState<'fix' | 'promote' | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const lease = useInlinePreviewLease(leaseId);
+  const resolvedTheme = useThemeStore((s) => s.resolved);
+  const colorScheme = useThemeStore((s) => s.colorScheme);
   const height = Math.min(720, Math.max(240, preferredHeight));
-  const channel = useMemo(() => crypto.randomUUID(), [reloadKey, sourceHash]);
+  const channel = useMemo(() => crypto.randomUUID(), [reloadKey, sourceHash, resolvedTheme, colorScheme]);
   const revisionQuery = useSWR(
     lease.active ? ['chat-preview-revision', reference.id, sourceHash] : null,
     () => getChatPreviewRevision(reference.id, sourceHash),
     { revalidateOnFocus: false, shouldRetryOnError: false },
   );
-  const srcDoc = revisionQuery.data ? buildChatPreviewSrcDoc(revisionQuery.data, channel) : undefined;
+  const hostTheme = useMemo(
+    () => {
+      void colorScheme;
+      return readInlinePreviewHostTheme(resolvedTheme);
+    },
+    [resolvedTheme, colorScheme],
+  );
+  const srcDoc = revisionQuery.data
+    ? buildChatPreviewSrcDoc(revisionQuery.data, channel, hostTheme)
+    : undefined;
 
   useEffect(() => {
     const iframe = iframeRef.current;
@@ -112,19 +129,21 @@ export function InlineChatPreview({
     }
   };
 
-  const shell = 'content-block-action-scope mt-3 overflow-hidden rounded-2xl border border-edge bg-surface-panel';
+  const shell = cn('content-block-action-scope mt-3 w-full max-w-2xl', inlineSurfaceShellClassName);
   const loadingLabel = language === 'zh' ? '正在加载预览' : 'Loading preview';
   if (!lease.active) {
     const queued = lease.state === 'queued';
     return (
       <section ref={lease.containerRef} className={shell} data-inline-chat-preview={reference.id}>
-        <header className="border-b border-edge-subtle px-4 py-3">
-          <h3 className="truncate text-sm font-semibold text-fg">{reference.title}</h3>
-          <p role="status" className="mt-0.5 text-xs text-fg-muted">
-            {queued
-              ? (language === 'zh' ? '正在等待预览资源' : 'Waiting for a preview slot')
-              : (language === 'zh' ? '预览尚未加载' : 'Preview not loaded')}
-          </p>
+        <header className={inlineSurfaceHeaderClassName}>
+          <div className="min-w-0 flex-1">
+            <h3 className="truncate text-sm font-semibold tracking-tight text-fg">{reference.title}</h3>
+            <p role="status" className="mt-0.5 text-xs text-fg-muted">
+              {queued
+                ? (language === 'zh' ? '正在等待预览资源' : 'Waiting for a preview slot')
+                : (language === 'zh' ? '预览尚未加载' : 'Preview not loaded')}
+            </p>
+          </div>
         </header>
         <div className="relative grid place-items-center bg-surface-base" style={{ height }}>
           {queued && <GenerationPlaceholder kind="preview" waiting className="absolute inset-0 rounded-none pb-14" />}
@@ -139,9 +158,11 @@ export function InlineChatPreview({
   if (revisionQuery.isLoading) {
     return (
       <section ref={lease.containerRef} className={shell} data-inline-chat-preview={reference.id}>
-        <header className="border-b border-edge-subtle px-4 py-3">
-          <h3 className="truncate text-sm font-semibold text-fg">{reference.title}</h3>
-          <p role="status" className="mt-0.5 text-xs text-fg-muted">{loadingLabel}</p>
+        <header className={inlineSurfaceHeaderClassName}>
+          <div className="min-w-0 flex-1">
+            <h3 className="truncate text-sm font-semibold tracking-tight text-fg">{reference.title}</h3>
+            <p role="status" className="mt-0.5 text-xs text-fg-muted">{loadingLabel}</p>
+          </div>
         </header>
         <div aria-busy="true"><GenerationPlaceholder kind="preview" className="rounded-none" style={{ height }} /></div>
       </section>
@@ -153,7 +174,7 @@ export function InlineChatPreview({
       ? revisionQuery.error.message
       : (language === 'zh' ? '无法加载预览' : 'Unable to load preview');
     return (
-      <section ref={lease.containerRef} className="mt-3 rounded-2xl border border-danger/30 bg-danger-soft p-4 text-sm text-danger" role="alert">
+      <section ref={lease.containerRef} className="mt-3 w-full max-w-2xl rounded-2xl border border-danger/30 bg-danger-soft p-4 text-sm text-danger-fg" role="alert">
         <div className="flex items-center gap-2"><AlertTriangle className="size-4" />{message}</div>
       </section>
     );
@@ -171,30 +192,32 @@ export function InlineChatPreview({
 
   return (
     <section ref={lease.containerRef} className={shell} data-inline-chat-preview={reference.id}>
-      <header className="flex min-w-0 flex-wrap items-center gap-2 border-b border-edge-subtle px-4 py-3">
+      <header className={cn(inlineSurfaceHeaderClassName, 'flex-wrap')}>
         <div className="min-w-0 flex-1">
-          <h3 className="truncate text-sm font-semibold text-fg">{reference.title}</h3>
-          <p className={cn('mt-0.5 text-xs', failed ? 'text-danger' : 'text-fg-muted')} aria-live="polite">{status}</p>
+          <h3 className="truncate text-sm font-semibold tracking-tight text-fg">{reference.title}</h3>
+          <p className={cn('mt-0.5 text-xs', failed ? 'text-danger-fg' : 'text-fg-muted')} aria-live="polite">{status}</p>
         </div>
-        <Button variant="ghost" className="content-block-action" onClick={retry}
-          data-action-visible={failed} title={language === 'zh' ? '重新加载预览' : 'Reload preview'}
-          aria-label={language === 'zh' ? '重新加载预览' : 'Reload preview'}>
-          <RefreshCw className="size-4" aria-hidden />
-        </Button>
-        <Button variant="ghost" className="content-block-action" disabled={action !== null} onClick={() => void saveAsApp()}
-          aria-busy={action === 'promote'} title={action === 'promote' ? (language === 'zh' ? '保存中…' : 'Saving…') : (language === 'zh' ? '保存为应用' : 'Save as app')}
-          aria-label={action === 'promote' ? (language === 'zh' ? '保存中…' : 'Saving…') : (language === 'zh' ? '保存为应用' : 'Save as app')}>
-          <Save className={cn('size-4', action === 'promote' && 'motion-safe:animate-pulse')} aria-hidden />
-        </Button>
+        <div className="flex shrink-0 items-center gap-1">
+          <Button variant="ghost" className="content-block-action size-8 px-0 text-fg-subtle hover:text-fg" onClick={retry}
+            data-action-visible={failed} title={language === 'zh' ? '重新加载预览' : 'Reload preview'}
+            aria-label={language === 'zh' ? '重新加载预览' : 'Reload preview'}>
+            <RefreshCw className="size-4" aria-hidden />
+          </Button>
+          <Button variant="ghost" className="content-block-action size-8 px-0 text-fg-subtle hover:text-fg" disabled={action !== null} onClick={() => void saveAsApp()}
+            aria-busy={action === 'promote'} title={action === 'promote' ? (language === 'zh' ? '保存中…' : 'Saving…') : (language === 'zh' ? '保存为应用' : 'Save as app')}
+            aria-label={action === 'promote' ? (language === 'zh' ? '保存中…' : 'Saving…') : (language === 'zh' ? '保存为应用' : 'Save as app')}>
+            <Save className={cn('size-4', action === 'promote' && 'motion-safe:animate-pulse')} aria-hidden />
+          </Button>
+        </div>
       </header>
-      <div className="relative bg-surface-base" style={{ minHeight: height }} aria-busy={booting || undefined}>
+      <div className="relative bg-surface-panel" style={{ minHeight: height }} aria-busy={booting || undefined}>
         <iframe
-          key={reloadKey}
+          key={`${reloadKey}:${resolvedTheme}:${colorScheme}`}
           ref={iframeRef}
           title={language === 'zh' ? `${reference.title} 交互预览` : `${reference.title} interactive preview`}
           srcDoc={srcDoc}
           sandbox="allow-scripts allow-forms"
-          className={cn('block w-full border-0 bg-white', booting && 'invisible')}
+          className={cn('block w-full border-0 bg-surface-panel', booting && 'invisible')}
           style={{ height }}
         />
         {booting && <GenerationPlaceholder kind="preview" className="pointer-events-none absolute inset-0 rounded-none" />}
@@ -202,7 +225,7 @@ export function InlineChatPreview({
       {failed ? (
         <footer className="border-t border-danger/20 bg-danger-soft/60 px-4 py-3">
           <div className="flex flex-wrap items-center gap-3">
-            <p className="min-w-0 flex-1 text-xs text-danger" role="alert">
+            <p className="min-w-0 flex-1 text-xs text-danger-fg" role="alert">
               {diagnostics.at(-1)?.message ?? (language === 'zh' ? '预览未能正常启动' : 'The preview did not start correctly')}
             </p>
             <Button variant="secondary" className="min-h-11 px-3 text-xs" disabled={!diagnostics.length || action !== null} onClick={() => void askToFix()}>
@@ -211,7 +234,7 @@ export function InlineChatPreview({
           </div>
         </footer>
       ) : null}
-      {actionError ? <p className="border-t border-danger/20 px-4 py-2 text-xs text-danger" role="alert">{actionError}</p> : null}
+      {actionError ? <p className="border-t border-danger/20 px-4 py-2 text-xs text-danger-fg" role="alert">{actionError}</p> : null}
     </section>
   );
 }

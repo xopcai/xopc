@@ -73,6 +73,7 @@ import { useId, useState } from 'react';
 
 import { Button, type ButtonVariant } from '@/components/ui/button';
 import { Select, SelectOption } from '@/components/ui/popover-select';
+import { SlidingTabList } from '@/components/ui/sliding-tab-list';
 import { dispatchHostEffect } from '@/features/chat/ui-surface/host-effects';
 import { cn } from '@/lib/cn';
 
@@ -325,6 +326,7 @@ function resolveBindingTarget(raw: unknown, scopePath?: string): string | null {
 interface ParsedOption {
   value: string;
   label: string;
+  description?: string;
   disabled: boolean;
 }
 
@@ -349,8 +351,16 @@ function parseChoiceOptions(
     const resolvedVal = asDisplayString(resolveA2uiValue(rawVal, dataModel, scopePath));
     if (!resolvedVal) continue;
     const resolvedLabel = asDisplayString(resolveA2uiValue(item.label ?? rawVal, dataModel, scopePath)) || resolvedVal;
+    const resolvedDescription = asDisplayString(
+      resolveA2uiValue(item.description ?? item.subtitle, dataModel, scopePath),
+    );
     const disabled = Boolean(resolveA2uiValue(item.disabled, dataModel, scopePath));
-    options.push({ value: resolvedVal, label: resolvedLabel, disabled });
+    options.push({
+      value: resolvedVal,
+      label: resolvedLabel,
+      ...(resolvedDescription ? { description: resolvedDescription } : {}),
+      disabled,
+    });
   }
   return options;
 }
@@ -421,10 +431,11 @@ function A2uiTabsNode({
   if (!current) return null;
 
   return (
-    <div className="flex min-w-0 flex-col gap-2.5" data-a2ui-component="Tabs">
-      <div
+    <div className="flex min-w-0 flex-col gap-3" data-a2ui-component="Tabs">
+      <SlidingTabList
         role="tablist"
-        className="flex flex-wrap items-center gap-1 rounded-lg border border-edge bg-surface-inset p-1"
+        indicatorClassName="rounded-lg bg-surface-panel shadow-surface dark:ring-1 dark:ring-edge-strong/40"
+        className="flex flex-wrap items-center gap-1 rounded-xl bg-surface-grouped p-1"
       >
         {tabs.map((tab, idx) => {
           const selected = idx === safeIndex;
@@ -438,18 +449,16 @@ function A2uiTabsNode({
               aria-controls={`${tabListId}-panel-${idx}`}
               onClick={() => setActiveIndex(idx)}
               className={cn(
-                'min-h-8 rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
+                'relative z-[1] min-h-8 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors duration-150',
                 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent',
-                selected
-                  ? 'bg-surface-panel text-fg shadow-xs'
-                  : 'text-fg-muted hover:text-fg',
+                selected ? 'text-fg' : 'text-fg-muted hover:text-fg',
               )}
             >
               {tab.title}
             </button>
           );
         })}
-      </div>
+      </SlidingTabList>
       <div
         id={`${tabListId}-panel-${safeIndex}`}
         role="tabpanel"
@@ -510,8 +519,8 @@ function A2uiTextFieldNode({
   else if (rawVariant === 'url') inputType = 'url';
 
   const fieldClasses = cn(
-    'w-full min-w-0 rounded-lg border border-edge bg-surface-inset px-3 py-2 text-sm text-fg placeholder:text-fg-subtle',
-    'transition-colors hover:border-edge-strong focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent/30',
+    'w-full min-w-0 rounded-xl border border-edge bg-surface-panel px-3 py-2 text-sm text-fg placeholder:text-fg-subtle dark:bg-surface-inset/50',
+    'transition-colors hover:border-edge-strong focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent/20',
     fieldDisabled && 'cursor-not-allowed opacity-60',
   );
 
@@ -581,8 +590,8 @@ function A2uiCheckBoxNode({
       htmlFor={inputId}
       data-a2ui-component="CheckBox"
       className={cn(
-        'flex min-w-0 items-start gap-2.5 rounded-lg py-1 text-sm text-fg',
-        fieldDisabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer',
+        'flex min-w-0 items-start gap-2.5 rounded-xl px-2.5 py-2 -mx-2.5 text-sm text-fg transition-colors duration-150',
+        fieldDisabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer hover:bg-surface-hover/50',
       )}
     >
       <input
@@ -667,8 +676,111 @@ function A2uiChoicePickerNode({
       }
     };
 
+    const displayHint = asDisplayString(
+      resolveA2uiValue(node.display ?? node.presentation, ctx.state.dataModel, scopePath),
+    );
+    const forceDropdown =
+      variant === 'select' || variant === 'dropdown' || displayHint === 'select' || displayHint === 'dropdown';
+    const useSegmented =
+      !forceDropdown &&
+      (variant === 'segmented' || displayHint === 'segmented') &&
+      options.length >= 2 &&
+      options.length <= 4 &&
+      options.every((opt) => !opt.description);
+    const useOptionCards = !forceDropdown && !useSegmented && options.length > 0 && options.length <= 4;
+
+    if (useSegmented) {
+      return (
+        <fieldset className="flex min-w-0 flex-col gap-1.5" data-a2ui-component={node.component}>
+          {label ? <legend className="text-xs font-medium text-fg-muted">{label}</legend> : null}
+          <SlidingTabList
+            role="radiogroup"
+            aria-label={label || placeholder}
+            indicatorClassName="rounded-lg bg-surface-panel shadow-surface dark:ring-1 dark:ring-edge-strong/40"
+            className="flex w-full items-center gap-1 rounded-xl bg-surface-grouped p-1"
+          >
+            {options.map((opt, idx) => {
+              const selected = currentValue === opt.value;
+              const optDisabled = fieldDisabled || opt.disabled;
+              return (
+                <button
+                  key={`${opt.value}:${idx}`}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  aria-pressed={selected}
+                  disabled={optDisabled}
+                  onClick={() => handleSingleChange(opt.value)}
+                  className={cn(
+                    'relative z-[1] min-h-8 flex-1 rounded-lg px-3 py-1.5 text-center text-xs font-medium transition-colors duration-150',
+                    'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent',
+                    selected ? 'text-fg' : 'text-fg-muted hover:text-fg',
+                    optDisabled && 'pointer-events-none cursor-not-allowed opacity-55',
+                  )}
+                >
+                  <span className="truncate">{opt.label}</span>
+                </button>
+              );
+            })}
+          </SlidingTabList>
+        </fieldset>
+      );
+    }
+
+    if (useOptionCards) {
+      return (
+        <fieldset className="flex min-w-0 flex-col gap-1.5" data-a2ui-component={node.component}>
+          {label ? <legend className="text-xs font-medium text-fg-muted">{label}</legend> : null}
+          <div role="radiogroup" aria-label={label || placeholder} className="flex flex-col gap-2">
+            {options.map((opt, idx) => {
+              const selected = currentValue === opt.value;
+              const optDisabled = fieldDisabled || opt.disabled;
+              return (
+                <button
+                  key={`${opt.value}:${idx}`}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  disabled={optDisabled}
+                  onClick={() => handleSingleChange(opt.value)}
+                  className={cn(
+                    'group flex min-h-11 w-full items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-left text-sm',
+                    'transition-[border-color,background-color,color,transform] duration-150 ease-out active:scale-[0.995]',
+                    'motion-reduce:transition-none motion-reduce:active:scale-100',
+                    'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-1 focus-visible:ring-offset-surface-panel',
+                    selected
+                      ? 'border-accent/80 bg-accent-soft/85 text-accent-fg ring-1 ring-inset ring-accent/20'
+                      : 'border-edge bg-surface-panel text-fg hover:border-edge-strong hover:bg-surface-hover/55',
+                    optDisabled && 'pointer-events-none cursor-not-allowed opacity-55',
+                  )}
+                >
+                  <span className="min-w-0 flex-1">
+                    <span className={cn('block wrap-anywhere font-medium leading-snug', selected ? 'text-accent-fg' : 'text-fg')}>
+                      {opt.label}
+                    </span>
+                    {opt.description ? (
+                      <span className="mt-0.5 block wrap-anywhere text-xs leading-snug text-fg-muted">
+                        {opt.description}
+                      </span>
+                    ) : null}
+                  </span>
+                  <span aria-hidden="true" className="flex size-5 shrink-0 items-center justify-center">
+                    {selected ? (
+                      <Check className="size-4 text-accent-fg" strokeWidth={2.25} />
+                    ) : (
+                      <span className="size-4 rounded-full border border-edge-strong/50 opacity-0 transition-opacity duration-150 group-hover:opacity-100 motion-reduce:transition-none" />
+                    )}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </fieldset>
+      );
+    }
+
     return (
-      <div className="flex min-w-0 flex-col gap-1" data-a2ui-component={node.component}>
+      <div className="flex min-w-0 flex-col gap-1.5" data-a2ui-component={node.component}>
         {label ? (
           <label htmlFor={controlId} className="text-xs font-medium text-fg-muted">
             {label}
@@ -680,7 +792,7 @@ function A2uiChoicePickerNode({
           disabled={fieldDisabled}
           placeholder={placeholder}
           aria-label={label || placeholder}
-          triggerClassName="h-9"
+          triggerClassName="h-9 rounded-xl"
           onChange={(event) => handleSingleChange(event.target.value)}
         >
           {options.map((opt, idx) => (
@@ -722,7 +834,7 @@ function A2uiChoicePickerNode({
   return (
     <fieldset className="flex min-w-0 flex-col gap-1.5" data-a2ui-component={node.component}>
       {label ? <legend className="mb-0.5 text-xs font-medium text-fg-muted">{label}</legend> : null}
-      <div className="flex flex-wrap gap-1.5">
+      <div className="flex flex-wrap gap-2">
         {options.map((opt, idx) => {
           const selected = currentValues.includes(opt.value);
           const atLimit =
@@ -732,10 +844,13 @@ function A2uiChoicePickerNode({
             <label
               key={`${opt.value}:${idx}`}
               className={cn(
-                'inline-flex min-h-8 items-center gap-2 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors',
+                'inline-flex min-h-9 items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-medium',
+                'transition-[border-color,background-color,color,transform] duration-150 active:scale-[0.98]',
+                'motion-reduce:transition-none motion-reduce:active:scale-100',
+                'has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-accent has-[:focus-visible]:ring-offset-1 has-[:focus-visible]:ring-offset-surface-panel',
                 selected
-                  ? 'border-accent/40 bg-accent-soft text-accent-fg'
-                  : 'border-edge bg-surface-inset text-fg hover:border-edge-strong',
+                  ? 'border-accent/70 bg-accent-soft/85 text-accent-fg ring-1 ring-inset ring-accent/20'
+                  : 'border-edge bg-surface-panel text-fg hover:border-edge-strong hover:bg-surface-hover/55',
                 optDisabled ? 'cursor-not-allowed opacity-55' : 'cursor-pointer',
               )}
             >
@@ -744,8 +859,17 @@ function A2uiChoicePickerNode({
                 checked={selected}
                 disabled={optDisabled}
                 onChange={(event) => handleToggleMulti(opt.value, event.target.checked)}
-                className="ui-checkbox size-3.5"
+                className="sr-only"
               />
+              <span
+                aria-hidden="true"
+                className={cn(
+                  'flex size-3.5 shrink-0 items-center justify-center rounded-sm transition-colors duration-150',
+                  selected ? 'text-accent-fg' : 'border border-edge-strong/60 bg-surface-grouped',
+                )}
+              >
+                {selected ? <Check className="size-3.5" strokeWidth={2.5} /> : null}
+              </span>
               <span className="wrap-anywhere">{opt.label}</span>
             </label>
           );
@@ -804,8 +928,8 @@ function A2uiDateTimeInputNode({
         disabled={fieldDisabled}
         onChange={(event) => handleChange(event.target.value)}
         className={cn(
-          'h-9 w-full min-w-0 rounded-lg border border-edge bg-surface-inset px-3 text-sm text-fg',
-          'hover:border-edge-strong focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent/30',
+          'h-9 w-full min-w-0 rounded-xl border border-edge bg-surface-panel px-3 text-sm text-fg [color-scheme:light] dark:bg-surface-inset/50 dark:[color-scheme:dark]',
+          'transition-colors hover:border-edge-strong focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent/20',
           fieldDisabled && 'cursor-not-allowed opacity-60',
         )}
       />
@@ -843,8 +967,11 @@ function A2uiSliderNode({
     }
   };
 
+  const percent =
+    max > min ? Math.max(0, Math.min(100, ((numericValue - min) / (max - min)) * 100)) : 0;
+
   return (
-    <div className="flex min-w-0 flex-col gap-1.5" data-a2ui-component="Slider">
+    <div className="flex min-w-0 flex-col gap-2" data-a2ui-component="Slider">
       <div className="flex items-center justify-between gap-2 text-xs">
         {label ? (
           <label htmlFor={inputId} className="font-medium text-fg-muted">
@@ -853,25 +980,47 @@ function A2uiSliderNode({
         ) : (
           <span />
         )}
-        <span className="font-medium tabular-nums text-fg">
+        <span className="rounded-md bg-surface-grouped px-2 py-0.5 font-medium tabular-nums text-fg">
           {numericValue}
           {unit ? ` ${unit}` : ''}
         </span>
       </div>
-      <input
-        id={inputId}
-        type="range"
-        min={min}
-        max={max}
-        step={step}
-        value={numericValue}
-        disabled={fieldDisabled}
-        onChange={(event) => handleChange(Number(event.target.value))}
+      <div
         className={cn(
-          'h-2 w-full cursor-pointer accent-accent',
-          fieldDisabled && 'cursor-not-allowed opacity-60',
+          'group relative flex h-5 w-full items-center',
+          fieldDisabled && 'opacity-55',
         )}
-      />
+      >
+        <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-surface-inset">
+          <div
+            className="h-full rounded-full bg-accent transition-[width] duration-75 motion-reduce:transition-none"
+            style={{ width: `${percent}%` }}
+          />
+        </div>
+        <span
+          aria-hidden="true"
+          style={{ left: `calc(${percent}% - 8px)` }}
+          className={cn(
+            'pointer-events-none absolute top-1/2 size-4 -translate-y-1/2 rounded-full border-2 border-accent bg-surface-panel shadow-surface',
+            'transition-transform duration-150 group-hover:scale-110 motion-reduce:transition-none motion-reduce:group-hover:scale-100',
+            'group-has-[:focus-visible]:ring-2 group-has-[:focus-visible]:ring-accent group-has-[:focus-visible]:ring-offset-2 group-has-[:focus-visible]:ring-offset-surface-panel',
+          )}
+        />
+        <input
+          id={inputId}
+          type="range"
+          min={min}
+          max={max}
+          step={step}
+          value={numericValue}
+          disabled={fieldDisabled}
+          onChange={(event) => handleChange(Number(event.target.value))}
+          className={cn(
+            'absolute inset-0 m-0 h-full w-full cursor-pointer opacity-0',
+            fieldDisabled && 'cursor-not-allowed',
+          )}
+        />
+      </div>
     </div>
   );
 }
@@ -933,6 +1082,9 @@ function renderTextNode(
   if (variant === 'caption') {
     return <span className="wrap-anywhere text-xs text-fg-muted">{rawText}</span>;
   }
+  if (variant === 'muted') {
+    return <span className="wrap-anywhere text-sm text-fg-muted">{rawText}</span>;
+  }
   return <span className="wrap-anywhere text-sm text-fg">{rawText}</span>;
 }
 
@@ -977,7 +1129,7 @@ function renderButtonNode(
   let extraClass = '';
   if (isSelectedThis) {
     variant = 'secondary';
-    extraClass = 'border-success/40 bg-success-soft text-success-fg opacity-100';
+    extraClass = 'border-accent/60 bg-accent-soft text-accent-fg opacity-100';
   } else if (variantRaw === 'primary' || node.primary === true) {
     variant = 'primary';
   } else if (variantRaw === 'borderless' || variantRaw === 'ghost') {
@@ -996,11 +1148,17 @@ function renderButtonNode(
     ? asDisplayString(resolveA2uiValue(child.text, ctx.state.dataModel, scopePath))
     : undefined;
 
+  const fullWidth = Boolean(resolveA2uiValue(node.fullWidth, ctx.state.dataModel, scopePath));
+
   return (
     <Button
       variant={variant}
       disabled={buttonDisabled || !actionName}
-      className={cn('min-h-10 shrink-0 gap-1.5 shadow-none sm:shadow-none', extraClass)}
+      className={cn(
+        'min-h-10 shrink-0 gap-1.5 shadow-none sm:shadow-none',
+        fullWidth && 'w-full',
+        extraClass,
+      )}
       data-a2ui-component="Button"
       data-a2ui-action={actionName || undefined}
       data-a2ui-submitting={isPendingThis ? 'true' : undefined}
@@ -1062,6 +1220,66 @@ function A2uiNode({ id, scopePath, depth, ctx }: A2uiNodeProps) {
 
     case 'Row': {
       const children = extractExplicitChildren(node);
+      const childNodes = children.map((childId) => ctx.state.components.get(childId));
+      const allCards =
+        children.length >= 2 &&
+        children.length <= 3 &&
+        childNodes.every((childNode) => childNode?.component === 'Card');
+      const allMetrics =
+        children.length >= 2 &&
+        children.length <= 4 &&
+        childNodes.every((childNode) => childNode?.component === 'XopcMetric');
+
+      if (allCards) {
+        return (
+          <div
+            className={cn(
+              'grid min-w-0 grid-cols-1 items-stretch',
+              children.length === 2 ? 'sm:grid-cols-2' : 'sm:grid-cols-3',
+              gapClass(node.gap ?? node.spacing, 'gap-3'),
+            )}
+            data-a2ui-component="Row"
+          >
+            {children.map((childId, idx) => (
+              <A2uiNode
+                key={`${id}:${childId}:${idx}`}
+                id={childId}
+                scopePath={scopePath}
+                depth={depth + 1}
+                ctx={ctx}
+              />
+            ))}
+          </div>
+        );
+      }
+
+      if (allMetrics) {
+        return (
+          <div
+            className={cn(
+              'grid min-w-0 grid-cols-2 items-stretch',
+              children.length === 3
+                ? 'sm:grid-cols-3'
+                : children.length === 4
+                  ? 'sm:grid-cols-4'
+                  : 'sm:grid-cols-2',
+              gapClass(node.gap ?? node.spacing, 'gap-2.5'),
+            )}
+            data-a2ui-component="Row"
+          >
+            {children.map((childId, idx) => (
+              <A2uiNode
+                key={`${id}:${childId}:${idx}`}
+                id={childId}
+                scopePath={scopePath}
+                depth={depth + 1}
+                ctx={ctx}
+              />
+            ))}
+          </div>
+        );
+      }
+
       return (
         <div
           className={cn(
@@ -1090,26 +1308,90 @@ function A2uiNode({ id, scopePath, depth, ctx }: A2uiNodeProps) {
       const children = extractExplicitChildren(node);
       const title = asDisplayString(resolveA2uiValue(node.title, ctx.state.dataModel, scopePath));
       const subtitle = asDisplayString(resolveA2uiValue(node.subtitle, ctx.state.dataModel, scopePath));
+      const rawBadge = resolveA2uiValue(node.badge, ctx.state.dataModel, scopePath);
+      const badgeLabel = isA2uiPlainObject(rawBadge)
+        ? asDisplayString(rawBadge.label ?? rawBadge.text)
+        : asDisplayString(rawBadge);
+      const badgeToneRaw = isA2uiPlainObject(rawBadge)
+        ? asDisplayString(rawBadge.tone ?? rawBadge.variant) || 'neutral'
+        : 'accent';
+      const badgeToneClass = Object.hasOwn(TONE_BADGE_CLASS, badgeToneRaw)
+        ? TONE_BADGE_CLASS[badgeToneRaw]
+        : TONE_BADGE_CLASS.neutral;
+      const highlighted =
+        Boolean(resolveA2uiValue(node.highlighted, ctx.state.dataModel, scopePath)) ||
+        asDisplayString(resolveA2uiValue(node.variant, ctx.state.dataModel, scopePath)) === 'highlighted';
+      const lastChildId = children.length > 1 ? children[children.length - 1] : undefined;
+      const lastChildNode = lastChildId ? ctx.state.components.get(lastChildId) : undefined;
+      const pinLastActionBottom =
+        lastChildNode?.component === 'Button' ||
+        (lastChildNode?.component === 'Row' &&
+          extractExplicitChildren(lastChildNode).every(
+            (cid) => ctx.state.components.get(cid)?.component === 'Button',
+          ));
+
       return (
         <div
-          className="flex min-w-0 flex-col gap-2.5 rounded-xl bg-surface-grouped p-3.5"
+          className={cn(
+            'flex h-full min-w-0 flex-col gap-2.5 rounded-xl border p-4 transition-colors',
+            highlighted
+              ? 'border-accent/45 bg-accent-soft/20 ring-1 ring-inset ring-accent/15'
+              : 'border-edge-subtle bg-surface-grouped',
+          )}
           data-a2ui-component="Card"
+          data-a2ui-highlighted={highlighted ? 'true' : undefined}
         >
-          {title || subtitle ? (
+          {title || subtitle || badgeLabel ? (
             <div className="flex flex-col gap-0.5">
-              {title ? <h4 className="wrap-anywhere text-sm font-semibold text-fg">{title}</h4> : null}
-              {subtitle ? <p className="wrap-anywhere text-xs text-fg-muted">{subtitle}</p> : null}
+              {title || badgeLabel ? (
+                <div className="flex items-start justify-between gap-2">
+                  {title ? (
+                    <h4 className="min-w-0 flex-1 wrap-anywhere text-sm font-semibold tracking-tight text-fg">
+                      {title}
+                    </h4>
+                  ) : (
+                    <span />
+                  )}
+                  {badgeLabel ? (
+                    <span
+                      className={cn(
+                        'inline-flex shrink-0 items-center rounded-full border px-2 py-0.5 text-[11px] font-medium leading-none',
+                        badgeToneClass,
+                      )}
+                    >
+                      {badgeLabel}
+                    </span>
+                  ) : null}
+                </div>
+              ) : null}
+              {subtitle ? <p className="wrap-anywhere text-xs leading-relaxed text-fg-muted">{subtitle}</p> : null}
             </div>
           ) : null}
-          {children.map((childId, idx) => (
-            <A2uiNode
-              key={`${id}:${childId}:${idx}`}
-              id={childId}
-              scopePath={scopePath}
-              depth={depth + 1}
-              ctx={ctx}
-            />
-          ))}
+          {children.map((childId, idx) => {
+            const isPinnedFooter = pinLastActionBottom && idx === children.length - 1;
+            const rendered = (
+              <A2uiNode
+                key={`${id}:${childId}:${idx}`}
+                id={childId}
+                scopePath={scopePath}
+                depth={depth + 1}
+                ctx={ctx}
+              />
+            );
+            return isPinnedFooter ? (
+              <div
+                key={`${id}:${childId}:${idx}:footer`}
+                className={cn(
+                  'mt-auto pt-1.5',
+                  lastChildNode?.component === 'Button' && '[&>button]:w-full',
+                )}
+              >
+                {rendered}
+              </div>
+            ) : (
+              rendered
+            );
+          })}
         </div>
       );
     }
@@ -1305,21 +1587,21 @@ function A2uiNode({ id, scopePath, depth, ctx }: A2uiNodeProps) {
       return (
         <div
           data-a2ui-component="XopcMetric"
-          className="flex min-w-0 flex-1 flex-col gap-0.5 rounded-lg border border-edge bg-surface-inset/70 px-3 py-2"
+          className="flex h-full min-w-0 flex-1 flex-col justify-between gap-1.5 rounded-xl border border-edge-subtle bg-surface-grouped px-3.5 py-3"
         >
-          {label ? <span className="truncate text-xs text-fg-muted">{label}</span> : null}
-          <div className="flex items-baseline gap-1.5">
-            <span className="text-lg font-semibold tabular-nums text-fg">{value}</span>
+          {label ? <span className="truncate text-xs font-medium text-fg-subtle">{label}</span> : null}
+          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+            <span className="text-2xl font-semibold tracking-tight tabular-nums text-fg">{value}</span>
             {unit ? <span className="text-xs text-fg-muted">{unit}</span> : null}
             {delta ? (
               <span
                 className={cn(
-                  'inline-flex items-center gap-0.5 text-xs font-medium tabular-nums',
+                  'inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[11px] font-medium tabular-nums',
                   trend === 'up'
-                    ? 'text-success-fg'
+                    ? 'bg-success-soft text-success-fg'
                     : trend === 'down'
-                      ? 'text-danger-fg'
-                      : 'text-fg-muted',
+                      ? 'bg-danger-soft text-danger-fg'
+                      : 'bg-surface-inset text-fg-muted',
                 )}
               >
                 {trend === 'up' ? <TrendingUp className="size-3" aria-hidden="true" /> : null}
@@ -1328,7 +1610,7 @@ function A2uiNode({ id, scopePath, depth, ctx }: A2uiNodeProps) {
               </span>
             ) : null}
           </div>
-          {caption ? <span className="text-xs text-fg-subtle">{caption}</span> : null}
+          {caption ? <span className="text-xs leading-snug text-fg-subtle">{caption}</span> : null}
         </div>
       );
     }
@@ -1362,11 +1644,11 @@ function A2uiNode({ id, scopePath, depth, ctx }: A2uiNodeProps) {
             aria-valuemin={0}
             aria-valuemax={max}
             aria-valuenow={clamped}
-            className="h-2 w-full overflow-hidden rounded-full bg-surface-inset"
+            className="h-1.5 w-full overflow-hidden rounded-full bg-surface-inset"
           >
             <div
               className={cn(
-                'h-full rounded-full transition-[width] duration-200',
+                'h-full rounded-full transition-[width] duration-200 motion-reduce:transition-none',
                 progressToneClass,
               )}
               style={{ width: `${percent}%` }}
@@ -1418,6 +1700,155 @@ function A2uiNode({ id, scopePath, depth, ctx }: A2uiNodeProps) {
           <span className="truncate">{label}</span>
           <ArrowUpRight className="size-3.5 shrink-0" aria-hidden="true" />
         </button>
+      );
+    }
+
+    case 'XopcKeyValue': {
+      const resolvedItems = resolveA2uiValue(node.items ?? node.rows, ctx.state.dataModel, scopePath);
+      const rawItems = Array.isArray(resolvedItems) ? resolvedItems : [];
+      const items: Array<{ label: string; value: string; tone: string; mono: boolean }> = [];
+      for (const raw of rawItems) {
+        if (!isA2uiPlainObject(raw)) continue;
+        const label = asDisplayString(
+          resolveA2uiValue(raw.label ?? raw.key ?? raw.name, ctx.state.dataModel, scopePath),
+        );
+        const value = asDisplayString(
+          resolveA2uiValue(raw.value ?? raw.text, ctx.state.dataModel, scopePath),
+        );
+        if (!label && !value) continue;
+        const tone =
+          asDisplayString(resolveA2uiValue(raw.tone, ctx.state.dataModel, scopePath)) || 'neutral';
+        const mono = Boolean(resolveA2uiValue(raw.mono, ctx.state.dataModel, scopePath));
+        items.push({ label, value, tone, mono });
+      }
+      if (items.length === 0) return null;
+
+      const layout = asDisplayString(resolveA2uiValue(node.layout, ctx.state.dataModel, scopePath));
+      const stacked = layout === 'stacked';
+      const variant = asDisplayString(resolveA2uiValue(node.variant, ctx.state.dataModel, scopePath));
+      const plain = variant === 'plain';
+
+      const valueToneClass = (tone: string): string => {
+        if (tone === 'accent' || tone === 'info') return 'text-accent-fg';
+        if (tone === 'success') return 'text-success-fg';
+        if (tone === 'warning') return 'text-warning-fg';
+        if (tone === 'danger') return 'text-danger-fg';
+        return 'text-fg';
+      };
+
+      return (
+        <dl
+          data-a2ui-component="XopcKeyValue"
+          className={cn(
+            'm-0 flex min-w-0 flex-col divide-y divide-edge-subtle',
+            !plain && 'rounded-xl border border-edge-subtle bg-surface-panel/75 px-3.5',
+          )}
+        >
+          {items.map((item, idx) => (
+            <div
+              key={`${item.label}:${idx}`}
+              className={cn(
+                'flex min-w-0 py-2 text-xs',
+                stacked ? 'flex-col gap-0.5' : 'items-baseline justify-between gap-3',
+              )}
+            >
+              <dt className="shrink-0 text-fg-subtle">{item.label}</dt>
+              <dd
+                className={cn(
+                  'm-0 min-w-0 wrap-anywhere font-medium tabular-nums',
+                  !stacked && 'text-right',
+                  item.mono && 'font-mono text-[11px]',
+                  valueToneClass(item.tone),
+                )}
+              >
+                {item.value}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      );
+    }
+
+    case 'XopcStepList': {
+      const resolvedSteps = resolveA2uiValue(node.steps ?? node.items, ctx.state.dataModel, scopePath);
+      const rawSteps = Array.isArray(resolvedSteps) ? resolvedSteps : [];
+      const steps: Array<{ label: string; detail?: string; status: string }> = [];
+      for (const raw of rawSteps) {
+        if (typeof raw === 'string' && raw.trim()) {
+          steps.push({ label: raw.trim(), status: 'pending' });
+          continue;
+        }
+        if (!isA2uiPlainObject(raw)) continue;
+        const label = asDisplayString(
+          resolveA2uiValue(raw.label ?? raw.title ?? raw.text, ctx.state.dataModel, scopePath),
+        );
+        if (!label) continue;
+        const detail = asDisplayString(
+          resolveA2uiValue(raw.detail ?? raw.description ?? raw.caption, ctx.state.dataModel, scopePath),
+        );
+        const status =
+          asDisplayString(resolveA2uiValue(raw.status ?? raw.state, ctx.state.dataModel, scopePath)) ||
+          'pending';
+        steps.push({ label, ...(detail ? { detail } : {}), status });
+      }
+      if (steps.length === 0) return null;
+
+      return (
+        <ol
+          data-a2ui-component="XopcStepList"
+          className="m-0 flex min-w-0 list-none flex-col gap-2 p-0"
+        >
+          {steps.map((step, idx) => {
+            const isDone = step.status === 'done' || step.status === 'completed';
+            const isRunning = step.status === 'running' || step.status === 'in_progress' || step.status === 'active';
+            const isFailed = step.status === 'failed' || step.status === 'error';
+            const isSkipped = step.status === 'skipped';
+            return (
+              <li
+                key={`${step.label}:${idx}`}
+                data-a2ui-step-status={step.status}
+                className="flex min-w-0 items-start gap-2.5 text-xs"
+              >
+                <span className="mt-0.5 flex size-4 shrink-0 items-center justify-center" aria-hidden="true">
+                  {isDone ? (
+                    <CheckCircle2 className="size-4 text-success-fg" />
+                  ) : isRunning ? (
+                    <Loader2 className="size-3.5 animate-spin text-accent-fg motion-reduce:animate-none" />
+                  ) : isFailed ? (
+                    <XCircle className="size-4 text-danger-fg" />
+                  ) : isSkipped ? (
+                    <Minus className="size-3.5 text-fg-disabled" />
+                  ) : (
+                    <span className="size-2 rounded-full border border-edge-strong bg-surface-panel" />
+                  )}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span
+                    className={cn(
+                      'block wrap-anywhere leading-snug',
+                      isRunning
+                        ? 'font-medium text-fg'
+                        : isDone
+                          ? 'text-fg-muted'
+                          : isFailed
+                            ? 'font-medium text-danger-fg'
+                            : isSkipped
+                              ? 'text-fg-disabled line-through'
+                              : 'text-fg-subtle',
+                    )}
+                  >
+                    {step.label}
+                  </span>
+                  {step.detail ? (
+                    <span className="mt-0.5 block wrap-anywhere text-[11px] leading-snug text-fg-subtle">
+                      {step.detail}
+                    </span>
+                  ) : null}
+                </span>
+              </li>
+            );
+          })}
+        </ol>
       );
     }
 

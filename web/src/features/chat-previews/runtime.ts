@@ -15,7 +15,32 @@ export function parseChatPreviewRuntimeMessage(value: unknown): ChatPreviewRunti
   return parsed.success ? parsed.data : null;
 }
 
-export function buildChatPreviewSrcDoc(revision: ChatPreviewRevision, channel: string): string {
+export interface ChatPreviewTheme {
+  mode: 'light' | 'dark';
+  variables?: Readonly<Record<string, string>>;
+}
+
+function buildThemeCss(theme?: ChatPreviewTheme): string {
+  const mode = theme?.mode === 'dark' ? 'dark' : 'light';
+  const defaultBg = mode === 'dark' ? '#1B1F26' : '#FFFFFF';
+  const defaultFg = mode === 'dark' ? '#F4F6F8' : '#111827';
+  const vars: string[] = [];
+  if (theme?.variables) {
+    for (const [key, rawValue] of Object.entries(theme.variables)) {
+      if (!/^--[a-z0-9-]+$/i.test(key)) continue;
+      const sanitized = rawValue.replace(/[{}<>;"\\]/g, '').trim();
+      if (sanitized) vars.push(`${key}:${sanitized}`);
+    }
+  }
+  const rootVars = vars.length > 0 ? `:root{color-scheme:${mode};${vars.join(';')}}` : `:root{color-scheme:${mode}}`;
+  return `${rootVars}html,body{margin:0;min-height:100%;background:var(--color-surface-panel,${defaultBg});color:var(--color-fg,${defaultFg});font-family:var(--font-sans,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif)}*{box-sizing:border-box}`;
+}
+
+export function buildChatPreviewSrcDoc(
+  revision: ChatPreviewRevision,
+  channel: string,
+  theme?: ChatPreviewTheme,
+): string {
   const runtime = `(() => {
     const channel = ${JSON.stringify(channel)};
     const bufferedErrors = [];
@@ -43,9 +68,9 @@ export function buildChatPreviewSrcDoc(revision: ChatPreviewRevision, channel: s
     });
   })();`;
   return `<!doctype html>
-<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html data-theme="${theme?.mode === 'dark' ? 'dark' : 'light'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
-<style>html,body{margin:0;min-height:100%;background:#fff;color:#111827;font-family:ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}*{box-sizing:border-box}${escapeClosingTag(revision.styles, 'style')}</style>
+<style>${buildThemeCss(theme)}${escapeClosingTag(revision.styles, 'style')}</style>
 </head><body>${revision.markup}
 <script>${escapeClosingTag(runtime, 'script')}</script>
 <script>${escapeClosingTag(revision.script, 'script')}</script>

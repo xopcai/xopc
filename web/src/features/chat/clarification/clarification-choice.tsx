@@ -30,18 +30,24 @@ export function ClarificationChoice({
       onClick={onClick}
       aria-pressed={Boolean(selected)}
       className={cn(
-        'group flex min-h-11 w-full items-center gap-3 px-3.5 py-2.5 text-left text-sm transition-colors duration-150 ease-out',
-        'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent',
+        'group flex min-h-11 w-full items-center gap-3 rounded-xl border px-3.5 py-2.5 text-left text-sm',
+        'transition-[border-color,background-color,color,transform] duration-150 ease-out active:scale-[0.995]',
+        'motion-reduce:transition-none motion-reduce:active:scale-100',
+        'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-1 focus-visible:ring-offset-surface-overlay',
         'disabled:pointer-events-none disabled:opacity-50',
-        selected ? 'bg-accent-soft' : 'hover:bg-surface-hover/70 active:bg-surface-active/70',
+        selected
+          ? 'border-accent/80 bg-accent-soft/85 ring-1 ring-inset ring-accent/20'
+          : 'border-edge bg-surface-panel/85 hover:border-edge-strong hover:bg-surface-hover/55 active:bg-surface-active/50',
       )}
     >
       {index < 9 ? (
         <span
           aria-hidden="true"
           className={cn(
-            'hidden size-5 shrink-0 items-center justify-center rounded-md text-[11px] font-medium tabular-nums sm:inline-flex',
-            selected ? 'bg-accent/15 text-accent-fg' : 'bg-surface-panel/80 text-fg-subtle',
+            'hidden size-5 shrink-0 items-center justify-center rounded-md border text-[11px] font-medium tabular-nums transition-colors duration-150 sm:inline-flex',
+            selected
+              ? 'border-accent/30 bg-accent/15 text-accent-fg'
+              : 'border-edge-subtle bg-surface-grouped text-fg-subtle group-hover:border-edge group-hover:text-fg-muted',
           )}
         >
           {index + 1}
@@ -64,14 +70,13 @@ export function ClarificationChoice({
       </span>
       <span
         aria-hidden="true"
-        className={cn(
-          'flex size-5 shrink-0 items-center justify-center rounded-full transition-colors duration-150',
-          selected
-            ? 'bg-accent text-on-accent'
-            : 'border border-edge-strong/70 bg-surface-panel/60 group-hover:border-accent/50',
-        )}
+        className="flex size-5 shrink-0 items-center justify-center"
       >
-        {selected ? <Check className="size-3 stroke-[2.5]" /> : null}
+        {selected ? (
+          <Check className="size-4 text-accent-fg" strokeWidth={2.25} />
+        ) : (
+          <span className="size-4 rounded-full border border-edge-strong/50 opacity-0 transition-opacity duration-150 group-hover:opacity-100 motion-reduce:transition-none" />
+        )}
       </span>
     </button>
   );

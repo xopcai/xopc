@@ -35,4 +35,12 @@ Only when you choose **L1 (`emit_a2ui_surface`)**, read [references/examples.md]
 - Pass a flat `components` array (1–120 nodes) containing a root node with `id: "root"` and no cycles or missing child references.
 - Use `{ "@path": "/pointer" }` for reactive data bindings and form inputs.
 - Declare every `Button` action name in `actionBindings` (`agent_turn`, `host_effect`, or `direct_capability`); unbound actions are rejected fail-closed by the server. Form and decision `agent_turn` bindings lock the surface after one submission by default (`lockOnSubmit: true`); pass `replacesSurfaceId` when issuing a revised replacement card, and set `supersedeOnUserMessage: true` only for single-turn time-sensitive confirmations.
-- Use `catalogId: "https://xopc.ai/a2ui/catalogs/xopc-v1.json"` when including xopc extensions (`XopcBadge`, `XopcMetric`, `XopcProgress`, `XopcResourceChip`, `XopcChart`). For `XopcChart`, `spec` must be a valid ChartSpec v1 object (never invent real data; mark illustrative charts `dataKind: "example"`).
+- Use `catalogId: "https://xopc.ai/a2ui/catalogs/xopc-v1.json"` when including xopc extensions (`XopcBadge`, `XopcMetric`, `XopcProgress`, `XopcKeyValue`, `XopcStepList`, `XopcResourceChip`, `XopcChart`). For `XopcChart`, `spec` must be a valid ChartSpec v1 object (never invent real data; mark illustrative charts `dataKind: "example"`).
+
+## Visual Composition Rules
+
+- **Don't duplicate the header:** The surface `title` is already rendered in the panel header. Start `root` directly with a short 1-line caption (only if needed) or the primary content—never add a redundant `h4` repeating the title.
+- **Let short choices breathe:** For `ChoicePicker` (`mutuallyExclusive`) with 2–4 options, the UI automatically renders clickable option cards (include a short `description` only when it clarifies a trade-off). Use `display: "segmented"` for 2–3 short mode toggles, and reserve dropdowns for 5+ options.
+- **Structure comparison cards cleanly:** Place 2–3 `Card` nodes inside a `Row` to get an equal-width responsive grid with bottom-aligned buttons. Mark the recommended card with `highlighted: true` and `badge: { "label": "Recommended", "tone": "accent" }`, and use `XopcKeyValue` (`variant: "plain"`) inside cards instead of cramming specs into a `·`-separated paragraph.
+- **Use structured progress & KPIs:** Use `XopcStepList` (with `{ label, detail?, status }`) for multi-step progress boards instead of numbered plain text lines, and group 2–4 `XopcMetric` tiles in a `Row` for an aligned KPI grid.
+- **Restraint on emphasis:** Keep at most **1 `primary` button** per card/form; use `secondary` for alternative choices and `borderless`/`ghost` for minor actions.

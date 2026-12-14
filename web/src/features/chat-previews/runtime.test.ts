@@ -21,6 +21,36 @@ describe('chat preview runtime', () => {
     expect(doc).not.toContain("console.log('</script>')");
   });
 
+  it('injects dark mode color-scheme and sanitized host CSS variables when theme is provided', () => {
+    const sourceHash = 'b'.repeat(64);
+    const doc = buildChatPreviewSrcDoc(
+      {
+        previewId: crypto.randomUUID(),
+        sourceHash,
+        markup: '<main>Dashboard</main>',
+        styles: '',
+        script: '',
+        createdAt: 1,
+      },
+      crypto.randomUUID(),
+      {
+        mode: 'dark',
+        variables: {
+          '--color-surface-panel': '#2B2420',
+          '--color-fg': '#F3EAE1',
+          'invalid-key': 'red',
+          '--color-accent': '#D4A08C;}</style><script>alert(1)</script>',
+        },
+      },
+    );
+    expect(doc).toContain('data-theme="dark"');
+    expect(doc).toContain('color-scheme:dark');
+    expect(doc).toContain('--color-surface-panel:#2B2420');
+    expect(doc).toContain('--color-fg:#F3EAE1');
+    expect(doc).not.toContain('invalid-key');
+    expect(doc).not.toContain('<script>alert(1)</script>');
+  });
+
   it('rejects unversioned and malformed runtime messages', () => {
     const channel = crypto.randomUUID();
     expect(parseChatPreviewRuntimeMessage({
