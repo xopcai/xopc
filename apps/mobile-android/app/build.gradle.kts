@@ -58,6 +58,9 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         versionCode = 210
         versionName = "0.0.210"
+        buildConfigField("boolean", "SELF_UPDATE_ENABLED", "false")
+        buildConfigField("String", "UPDATE_CHANNEL", "\"stable\"")
+        buildConfigField("String", "UPDATE_API_BASE", "\"https://xopc.ai\"")
     }
 
     val releaseSigning = if (missingReleaseSigningKeys.isEmpty()) {
@@ -70,10 +73,22 @@ android {
     } else null
 
     buildTypes {
+        debug {
+            buildConfigField("boolean", "SELF_UPDATE_ENABLED", "true")
+            buildConfigField("String", "UPDATE_CHANNEL", "\"stable\"")
+        }
         release {
             if (releaseSigning != null) signingConfig = releaseSigning
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            buildConfigField("boolean", "SELF_UPDATE_ENABLED", "false")
+            buildConfigField("String", "UPDATE_CHANNEL", "\"stable\"")
+        }
+        create("directRelease") {
+            initWith(getByName("release"))
+            matchingFallbacks += listOf("release")
+            buildConfigField("boolean", "SELF_UPDATE_ENABLED", "true")
+            buildConfigField("String", "UPDATE_CHANNEL", "\"stable\"")
         }
         create("beta") {
             initWith(getByName("release"))
@@ -82,6 +97,8 @@ android {
             manifestPlaceholders["appLabel"] = "@string/app_name_beta"
             manifestPlaceholders["mcpCallbackScheme"] = "xopc-beta"
             signingConfig = releaseSigning ?: signingConfigs.getByName("debug")
+            buildConfigField("boolean", "SELF_UPDATE_ENABLED", "true")
+            buildConfigField("String", "UPDATE_CHANNEL", "\"beta\"")
         }
     }
     compileOptions {

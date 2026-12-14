@@ -438,6 +438,7 @@ class MobileCacheManager internal constructor(
       "charts",
       "message-media",
       "WebView",
+      "app-updates",
     )
 
     internal val ALLOWLISTED_ROOT_TEMP_PREFIXES = listOf(

@@ -3,4 +3,5 @@
     <cache-path name="capture" path="camera-capture/" />
     <cache-path name="message_media" path="message-media/" />
     <cache-path name="charts" path="charts/" />
+    <cache-path name="app_updates" path="app-updates/" />
 </paths>

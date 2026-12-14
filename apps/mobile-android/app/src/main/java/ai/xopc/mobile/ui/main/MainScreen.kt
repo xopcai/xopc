@@ -676,6 +676,8 @@ internal fun MainScreen(
   onLanguageChange: (String) -> Unit = {},
   onRespondToSecretRequest: (suspend (String, SecretSubmission) -> Boolean)? = null,
   onClearSecretRequestError: (() -> Unit)? = null,
+  appUpdateState: ai.xopc.mobile.gateway.AppUpdateUiState = ai.xopc.mobile.gateway.AppUpdateUiState(),
+  appUpdateActions: AppUpdateActions = AppUpdateActions(),
 ) {
   val context = LocalContext.current
   val gatewayVm: GatewayViewModel? =
@@ -1038,6 +1040,8 @@ internal fun MainScreen(
     language = language, onLanguageChange = onLanguageChange,
     onRespondToSecretRequest = resolvedRespondToSecretRequest,
     onClearSecretRequestError = resolvedClearSecretRequestError,
+    appUpdateState = appUpdateState,
+    appUpdateActions = appUpdateActions,
     modifier = modifier)
   }
   }
@@ -1298,6 +1302,8 @@ internal fun MainContent(
   onLanguageChange: (String) -> Unit = {},
   onRespondToSecretRequest: suspend (String, SecretSubmission) -> Boolean = { _, _ -> false },
   onClearSecretRequestError: () -> Unit = {},
+  appUpdateState: ai.xopc.mobile.gateway.AppUpdateUiState = ai.xopc.mobile.gateway.AppUpdateUiState(),
+  appUpdateActions: AppUpdateActions = AppUpdateActions(),
   navState: MobileTabNavState = rememberMobileTabNavState(selectedTab?.toNavSnapshot() ?: MobileNavSnapshot()),
   modifier: Modifier = Modifier,
 ) {
@@ -3406,6 +3412,8 @@ internal fun MainContent(
                     onAppearanceModeChange = onAppearanceModeChange,
                     onColorSchemeChange = onColorSchemeChange,
                     onLanguageChange = onLanguageChange,
+                    appUpdateState = appUpdateState,
+                    appUpdateActions = appUpdateActions,
                   )
                 }
               }
@@ -3416,6 +3424,13 @@ internal fun MainContent(
     }
     },
     overlays = { sidebarWidth ->
+      val onAboutScreen = (topRoute as? MobileRoute.Settings)?.section == "about"
+      AppUpdateBanner(
+        state = appUpdateState,
+        actions = appUpdateActions,
+        visible = !sidebar.open && !onAboutScreen,
+        modifier = Modifier.align(Alignment.TopCenter),
+      )
       linkedMcp?.let { target ->
         target.summary?.let { address ->
           val origin = connection.profile?.let { current ->

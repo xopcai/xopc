@@ -12,6 +12,8 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.ui.NavDisplay
+import ai.xopc.mobile.ui.main.AppUpdateActions
+import ai.xopc.mobile.ui.main.AppUpdateViewModel
 import ai.xopc.mobile.ui.main.ApprovalPolicyActions
 import ai.xopc.mobile.ui.main.MainScreen
 import ai.xopc.mobile.ui.main.MessageMediaStreaming
@@ -38,10 +40,19 @@ fun MainNavigation(appearanceMode: String, onAppearanceModeChange: (String) -> U
       entryProvider {
         entry<Main> {
           val gateway: GatewayViewModel = viewModel()
+          val appUpdate: AppUpdateViewModel = viewModel()
           val connection by gateway.state.collectAsStateWithLifecycle()
+          val appUpdateState by appUpdate.state.collectAsStateWithLifecycle()
           val catalogLocale = LocalConfiguration.current.locales[0].toLanguageTag()
           LaunchedEffect(gateway) { gateway.restore() }
-          GatewayForegroundRecovery(onForeground = gateway::onForeground, onBackground = gateway::onBackground)
+          LaunchedEffect(appUpdate) { appUpdate.start(catalogLocale) }
+          GatewayForegroundRecovery(
+            onForeground = {
+              gateway.onForeground()
+              appUpdate.onForeground(catalogLocale)
+            },
+            onBackground = gateway::onBackground,
+          )
           CompositionLocalProvider(
             LocalProjectComparisonAction provides gateway::inspectProjectComparison,
             LocalChatA2uiRequest provides gateway::requestA2uiSurface,
@@ -248,6 +259,14 @@ fun MainNavigation(appearanceMode: String, onAppearanceModeChange: (String) -> U
             onRespondVoiceApproval = gateway::respondToVoiceApproval,
             onSendVoiceRecording = gateway::sendVoiceRecording,
             onMessageNoteFeedbackHandled = gateway::messageNoteFeedbackHandled,
+            appUpdateState = appUpdateState,
+            appUpdateActions = AppUpdateActions(
+              onCheck = { appUpdate.checkForUpdates(manual = true, localeTag = catalogLocale) },
+              onDownload = { appUpdate.startDownload() },
+              onCancelDownload = appUpdate::cancelDownload,
+              onInstall = appUpdate::installReadyApk,
+              onDismissBanner = appUpdate::dismissBanner,
+            ),
             modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)))
           }
         }

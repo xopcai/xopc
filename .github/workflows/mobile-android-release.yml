@@ -74,13 +74,13 @@ jobs:
           ORG_GRADLE_PROJECT_XOPC_UPLOAD_STORE_PASSWORD: ${{ secrets.ANDROID_PRODUCTION_KEYSTORE_PASSWORD }}
           ORG_GRADLE_PROJECT_XOPC_UPLOAD_KEY_ALIAS: ${{ secrets.ANDROID_PRODUCTION_KEY_ALIAS }}
           ORG_GRADLE_PROJECT_XOPC_UPLOAD_KEY_PASSWORD: ${{ secrets.ANDROID_PRODUCTION_KEY_PASSWORD }}
-        run: ./gradlew :app:assembleRelease :app:bundleRelease :app:assembleBeta
+        run: ./gradlew :app:assembleDirectRelease :app:bundleRelease :app:assembleBeta
 
       - name: Verify package IDs, versions and signing certificate
         shell: bash
         run: |
           set -euo pipefail
-          apk=apps/mobile-android/app/build/outputs/apk/release/app-release.apk
+          apk=apps/mobile-android/app/build/outputs/apk/directRelease/app-directRelease.apk
           aab=apps/mobile-android/app/build/outputs/bundle/release/app-release.aab
           beta_apk=apps/mobile-android/app/build/outputs/apk/beta/app-beta.apk
           build_tools="$ANDROID_HOME/build-tools/36.0.0"
@@ -99,17 +99,29 @@ jobs:
             echo "::error::Native Android artifacts are not signed by the pinned Production certificate"
             exit 1
           fi
-          package_line="$("$build_tools/aapt" dump badging "$apk" | grep '^package:')"
+          apk_badging="$("$build_tools/aapt" dump badging "$apk")"
+          package_line="$(grep '^package:' <<< "$apk_badging")"
           echo "$package_line"
           [[ "$package_line" == *"name='ai.xopc.xopc'"* ]]
           version_code="$(sed -n "s/.*versionCode='\([0-9][0-9]*\)'.*/\1/p" <<< "$package_line")"
           test -n "$version_code" && test "$version_code" -gt 78
           version_name="$(sed -n "s/.*versionName='\([^']*\)'.*/\1/p" <<< "$package_line")"
           test -n "$version_name"
-          beta_package_line="$("$build_tools/aapt" dump badging "$beta_apk" | grep '^package:')"
+          min_sdk="$(sed -n "s/^sdkVersion:'\([0-9][0-9]*\)'.*/\1/p" <<< "$apk_badging")"
+          test -n "$min_sdk"
+          beta_badging="$("$build_tools/aapt" dump badging "$beta_apk")"
+          beta_package_line="$(grep '^package:' <<< "$beta_badging")"
           echo "$beta_package_line"
           [[ "$beta_package_line" == *"name='ai.xopc.xopc.beta'"* && "$beta_package_line" == *"versionCode='$version_code'"* ]]
           [[ "$beta_package_line" == *"versionName='$version_name-beta'"* ]]
+          beta_min_sdk="$(sed -n "s/^sdkVersion:'\([0-9][0-9]*\)'.*/\1/p" <<< "$beta_badging")"
+          test -n "$beta_min_sdk"
+          "$build_tools/aapt" dump permissions "$apk" | grep -q "android.permission.REQUEST_INSTALL_PACKAGES"
+          "$build_tools/aapt" dump permissions "$beta_apk" | grep -q "android.permission.REQUEST_INSTALL_PACKAGES"
+          if unzip -p "$aab" base/manifest/AndroidManifest.xml | grep -aq "REQUEST_INSTALL_PACKAGES"; then
+            echo "::error::Google Play AAB must not declare REQUEST_INSTALL_PACKAGES"
+            exit 1
+          fi
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
             if [[ ! "$GITHUB_REF_NAME" =~ ^mobile-android-v([0-9]+\.[0-9]+\.[0-9]+)(-retry\.[1-9][0-9]*)?$ ]]; then
               echo "::error::Invalid Android release tag: $GITHUB_REF_NAME"
@@ -117,16 +129,34 @@ jobs:
             fi
             test "$version_name" = "${BASH_REMATCH[1]}"
           fi
+          {
+            echo "ANDROID_VERSION_CODE=$version_code"
+            echo "ANDROID_VERSION_NAME=$version_name"
+            echo "ANDROID_MIN_SDK=$min_sdk"
+            echo "ANDROID_BETA_MIN_SDK=$beta_min_sdk"
+          } >> "$GITHUB_ENV"
 
       - name: Prepare release assets and checksums
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p release-assets beta-assets
-          cp apps/mobile-android/app/build/outputs/apk/release/app-release.apk release-assets/xopc-android.apk
+          cp apps/mobile-android/app/build/outputs/apk/directRelease/app-directRelease.apk release-assets/xopc-android.apk
           cp apps/mobile-android/app/build/outputs/bundle/release/app-release.aab release-assets/xopc-android.aab
           cp apps/mobile-android/app/build/outputs/apk/beta/app-beta.apk beta-assets/xopc-android-beta.apk
-          (cd release-assets && sha256sum xopc-android.apk xopc-android.aab > SHA256SUMS)
+          node scripts/apps/mobile-native/generate-android-update-metadata.mjs \
+            --stable-apk release-assets/xopc-android.apk \
+            --stable-package ai.xopc.xopc \
+            --stable-version-code "$ANDROID_VERSION_CODE" \
+            --stable-version-name "$ANDROID_VERSION_NAME" \
+            --stable-min-sdk "$ANDROID_MIN_SDK" \
+            --beta-apk beta-assets/xopc-android-beta.apk \
+            --beta-package ai.xopc.xopc.beta \
+            --beta-version-code "$ANDROID_VERSION_CODE" \
+            --beta-version-name "${ANDROID_VERSION_NAME}-beta" \
+            --beta-min-sdk "$ANDROID_BETA_MIN_SDK" \
+            --out release-assets/android-update.json
+          (cd release-assets && sha256sum xopc-android.apk xopc-android.aab android-update.json > SHA256SUMS)
           (cd beta-assets && sha256sum xopc-android-beta.apk > SHA256SUMS)
 
       - uses: actions/upload-artifact@v7
@@ -163,7 +193,7 @@ jobs:
         run: |
           set -euo pipefail
           cp beta-assets/xopc-android-beta.apk release-assets/
-          (cd release-assets && sha256sum xopc-android.apk xopc-android.aab xopc-android-beta.apk > SHA256SUMS)
+          (cd release-assets && sha256sum xopc-android.apk xopc-android.aab xopc-android-beta.apk android-update.json > SHA256SUMS)
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:

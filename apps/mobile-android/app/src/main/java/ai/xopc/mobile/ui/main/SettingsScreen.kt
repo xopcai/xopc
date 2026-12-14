@@ -2,6 +2,8 @@ package ai.xopc.mobile.ui.main
 
 import ai.xopc.mobile.theme.themedCorners
 import ai.xopc.mobile.R
+import ai.xopc.mobile.gateway.AppUpdateStatus
+import ai.xopc.mobile.gateway.AppUpdateUiState
 import ai.xopc.mobile.gateway.GatewayProfile
 import ai.xopc.mobile.gateway.MobileCacheManager
 import ai.xopc.mobile.gateway.MobileCacheUsageSnapshot
@@ -74,7 +76,9 @@ internal fun SettingsScreen(profile: GatewayProfile?, appearanceMode: String, co
   onOpenNotifications: (() -> Unit)? = null,
   onOpenAppearance: () -> Unit, onOpenLanguage: () -> Unit = {},
   onAppearanceModeChange: (String) -> Unit,
-  onColorSchemeChange: (String) -> Unit, onLanguageChange: (String) -> Unit = {}) {
+  onColorSchemeChange: (String) -> Unit, onLanguageChange: (String) -> Unit = {},
+  appUpdateState: AppUpdateUiState = AppUpdateUiState(),
+  appUpdateActions: AppUpdateActions = AppUpdateActions()) {
   val chatDisplay = LocalChatDisplayPreferences.current
   val context = LocalContext.current
   @Suppress("DEPRECATION")
@@ -180,7 +184,7 @@ internal fun SettingsScreen(profile: GatewayProfile?, appearanceMode: String, co
             onSnapshotUpdated = { storageSnapshot = it },
           )
         } else if (currentSection == "about") {
-          AboutAppContent(version)
+          AboutAppContent(version, appUpdateState, appUpdateActions)
         } else {
           if (profile != null) {
             SettingsSectionLabel(R.string.settings_personalization)
@@ -250,7 +254,25 @@ internal fun SettingsScreen(profile: GatewayProfile?, appearanceMode: String, co
             tag = "settings-collapse-long-messages",
           )
           SettingsSectionLabel(R.string.settings_about)
-          SettingsRow(stringResource(R.string.settings_about_xopc), version, true, onOpenAppAbout, "settings-about")
+          val hasUpdateBadge = appUpdateState.enabled &&
+            (appUpdateState.status is AppUpdateStatus.Available || appUpdateState.status is AppUpdateStatus.ReadyToInstall)
+          SettingsRow(
+            title = stringResource(R.string.settings_about_xopc),
+            summary = version,
+            navigable = true,
+            onClick = onOpenAppAbout,
+            tag = "settings-about",
+            trailing = if (hasUpdateBadge) {
+              {
+                Text(
+                  text = stringResource(R.string.update_badge_available),
+                  style = MaterialTheme.typography.labelMedium,
+                  color = MaterialTheme.colorScheme.primary,
+                  maxLines = 1,
+                )
+              }
+            } else null,
+          )
         }
       }
     }
@@ -258,7 +280,11 @@ internal fun SettingsScreen(profile: GatewayProfile?, appearanceMode: String, co
 }
 
 @Composable
-private fun AboutAppContent(version: String) {
+private fun AboutAppContent(
+  version: String,
+  appUpdateState: AppUpdateUiState = AppUpdateUiState(),
+  appUpdateActions: AppUpdateActions = AppUpdateActions(),
+) {
   val uriHandler = LocalUriHandler.current
   val context = LocalContext.current
   val language = if (LocalConfiguration.current.locales[0].language == "zh") "zh" else "en"
@@ -269,6 +295,7 @@ private fun AboutAppContent(version: String) {
     Text(version, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
       modifier = Modifier.testTag("settings-about-version"))
   }
+  AppUpdateAboutSection(appUpdateState, appUpdateActions)
   listOf(
     Triple(R.string.settings_website, "", "website"),
     Triple(R.string.settings_support, "/support", "support"),
