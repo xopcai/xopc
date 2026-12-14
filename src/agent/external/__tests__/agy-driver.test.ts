@@ -67,6 +67,7 @@ rl.on('line', (line) => {
       id: msg.id,
       result: {
         sessionId: 'agy-session-1',
+        availableCommands: [],
         configOptions: [{
           id: 'model',
           type: 'select',
