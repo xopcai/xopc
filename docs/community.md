@@ -7,7 +7,6 @@ xopc grows through public, respectful collaboration. Choose the channel that mat
 | [GitHub Discussions](https://github.com/xopcai/xopc/discussions) | Questions, ideas, architecture discussions, and knowledge worth keeping searchable |
 | [Discord](https://discord.gg/ZmK8FzZHG) | Real-time conversation, project showcases, and contributor coordination |
 | [X (@xopcai)](https://x.com/xopcai) | Official announcements, product news, and release updates |
-| [WeChat community](#wechat) | Chinese-language discussion, onboarding help, and release updates |
 | [GitHub Issues](https://github.com/xopcai/xopc/issues) | Reproducible bugs and actionable feature requests |
 
 ## Before posting
@@ -15,7 +14,7 @@ xopc grows through public, respectful collaboration. Choose the channel that mat
 - Search the documentation and existing Discussions first.
 - Remove API keys, access tokens, personal data, and private configuration before sharing logs or screenshots.
 - Move confirmed bugs from chat to an Issue with reproduction steps.
-- Summarize decisions and reusable solutions from Discord or WeChat back into a Discussion, Issue, pull request, or documentation page.
+- Summarize decisions and reusable solutions from Discord back into a Discussion, Issue, pull request, or documentation page.
 - Follow the [Code of Conduct](https://github.com/xopcai/xopc/blob/main/CODE_OF_CONDUCT.md) in every official xopc space.
 
 ## Discord
@@ -27,10 +26,6 @@ The Discord server is the fastest place for informal conversation. Start in `#we
 ## X
 
 Follow [@xopcai](https://x.com/xopcai) for official announcements, product news, and release updates.
-
-## WeChat
-
-A public WeChat community QR code is not currently published on this page. For Chinese-language discussion, onboarding help, and release updates, use [GitHub Discussions](https://github.com/xopcai/xopc/discussions) or [Discord](https://discord.gg/ZmK8FzZHG). Note that the community entry is separate from the QR login used to configure xopc's `channels.weixin` messaging integration.
 
 ## Security and private reports
 
