@@ -299,13 +299,36 @@ export function focusOrCreateWindow(
   win.focus();
 }
 
+export type MainWindowHideTarget = Pick<
+  BrowserWindow,
+  'isDestroyed' | 'isFullScreen' | 'setFullScreen' | 'once' | 'hide'
+>;
+
+/** Hide the main window cleanly; on macOS exit native fullscreen first to avoid a black Space. */
+export function hideMainWindow(
+  win: MainWindowHideTarget,
+  platform: NodeJS.Platform = process.platform,
+): void {
+  if (win.isDestroyed()) return;
+  if (platform === 'darwin' && win.isFullScreen()) {
+    win.once('leave-full-screen', () => {
+      if (!win.isDestroyed()) win.hide();
+    });
+    win.setFullScreen(false);
+    return;
+  }
+  win.hide();
+}
+
 export function attachMainWindowCloseHandler(
   win: BrowserWindow,
   deps: {
     isAppQuitting: () => boolean;
     getMenuMessages: () => ReturnType<typeof getElectronMenuMessages>;
+    platform?: NodeJS.Platform;
   },
 ): void {
+  const platform = deps.platform ?? process.platform;
   const keepWindowsAppRunning = (): void => {
     if (win.isDestroyed()) return;
     if (hasSystemTray()) win.hide();
@@ -317,7 +340,7 @@ export function attachMainWindowCloseHandler(
     if (deps.isAppQuitting()) {
       return;
     }
-    if (process.platform === 'win32') {
+    if (platform === 'win32') {
       e.preventDefault();
       if (windowsClosePending) return;
       windowsClosePending = true;
@@ -358,9 +381,9 @@ export function attachMainWindowCloseHandler(
       })();
       return;
     }
-    if (shouldKeepAppInBackground() && !(app.isPackaged && hasPendingInstall())) {
+    if ((platform === 'darwin' || shouldKeepAppInBackground()) && !(app.isPackaged && hasPendingInstall())) {
       e.preventDefault();
-      win.hide();
+      hideMainWindow(win, platform);
       return;
     }
     e.preventDefault();

@@ -37,6 +37,14 @@ const FileReferencePreviewPanel = lazy(() =>
   import('@/features/workspace/file-reference-preview').then((m) => ({ default: m.FileReferencePreviewPanel })),
 );
 import { cn } from '@/lib/cn';
+import {
+  APP_CLOSE_ACTIVE_EVENT,
+  getLastActiveRegion,
+  isRightWorkspaceInteractionActive,
+  setLastActiveRegion,
+  type CloseActiveRequestDetail,
+} from '@/lib/close-active-shortcut';
+import { isElectron } from '@/lib/electron-env';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
 import { EMPTY_WORKSPACE_PANE, useRightWorkspaceStore, type FileTab } from '@/stores/right-workspace-store';
@@ -224,6 +232,11 @@ export function RightWorkspace({ scope, enabled = true, elevated = false, onDock
   useEffect(() => { setSaveFailed(null); setDiscardRequested(false); setBrowserError(''); }, [scope]);
   useEffect(() => { if (!visible || personalTasks) setExpanded(false); }, [personalTasks, visible]);
   useEffect(() => {
+    if (!visible && getLastActiveRegion() === 'right-workspace') {
+      setLastActiveRegion('main');
+    }
+  }, [visible]);
+  useEffect(() => {
     const node = tabListRef.current?.querySelector<HTMLElement>('[aria-selected="true"]');
     node?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
   }, [available, expanded, pane.activeId]);
@@ -249,6 +262,128 @@ export function RightWorkspace({ scope, enabled = true, elevated = false, onDock
     window.addEventListener('keydown', closeMenu);
     return () => window.removeEventListener('keydown', closeMenu);
   }, [discardRequested, floatingPersonalTasks, personalTasks, scope, store, treeOverlay, visible, workspaceExpanded]);
+
+  const closeActiveStateRef = useRef({
+    active,
+    closeBrowser,
+    closeFile,
+    closeFloatingTasks,
+    closeAssistantTasksPanel,
+    floatingPersonalTasks,
+    personalTasks,
+    scope,
+    select,
+    single,
+    store,
+    visible,
+    workspaceExpanded,
+    workspaceTabs,
+  });
+  closeActiveStateRef.current = {
+    active,
+    closeBrowser,
+    closeFile,
+    closeFloatingTasks,
+    closeAssistantTasksPanel,
+    floatingPersonalTasks,
+    personalTasks,
+    scope,
+    select,
+    single,
+    store,
+    visible,
+    workspaceExpanded,
+    workspaceTabs,
+  };
+
+  useEffect(() => {
+    const onCloseActive = (event: Event) => {
+      if (event.defaultPrevented) return;
+      const current = closeActiveStateRef.current;
+      const detail = (event as CustomEvent<CloseActiveRequestDetail>).detail;
+      const activeElement = document.activeElement;
+      if (
+        current.floatingPersonalTasks
+        && activeElement
+        && (taskOverlay.current?.contains(activeElement) || activeElement.closest('[data-personal-preview-details]'))
+      ) {
+        event.preventDefault();
+        current.closeFloatingTasks(true);
+        return;
+      }
+      if (!current.visible || !current.active) return;
+      if (!isRightWorkspaceInteractionActive({
+        panelEl: panelRef.current,
+        overlayEl: taskOverlay.current,
+        embeddedBrowserFocused: detail?.embeddedBrowserFocused,
+        coveringViewport: current.single || current.workspaceExpanded,
+      })) {
+        return;
+      }
+      event.preventDefault();
+      const tab = current.active;
+      const hasRemainingTabs = current.workspaceTabs.length > 1;
+      if (tab.kind === 'file') void current.closeFile(tab.id);
+      else if (tab.kind === 'browser') void current.closeBrowser(tab.id);
+      else if (tab.kind === 'sidechat') {
+        window.dispatchEvent(new CustomEvent('workspace-close-sidechat', { detail: tab.sideChatId }));
+      } else if (tab.kind === 'personal-tasks' && current.personalTasks) {
+        current.closeAssistantTasksPanel();
+      } else {
+        current.store.remove(tab.id, current.scope);
+      }
+      setLastActiveRegion(hasRemainingTabs ? 'right-workspace' : 'main');
+    };
+    window.addEventListener(APP_CLOSE_ACTIVE_EVENT, onCloseActive);
+    return () => window.removeEventListener(APP_CLOSE_ACTIVE_EVENT, onCloseActive);
+  }, []);
+
+  useEffect(() => {
+    if (!visible) return;
+    const isMac = window.electronAPI?.platform
+      ? window.electronAPI.platform === 'darwin'
+      : /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.repeat || event.isComposing) return;
+      const current = closeActiveStateRef.current;
+      const isPrevTab =
+        (isMac && event.metaKey && event.shiftKey && !event.ctrlKey && !event.altKey
+          && (event.code === 'BracketLeft' || event.key === '[' || event.key === '{'))
+        || (!isMac && event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && event.key === 'PageUp');
+      const isNextTab =
+        (isMac && event.metaKey && event.shiftKey && !event.ctrlKey && !event.altKey
+          && (event.code === 'BracketRight' || event.key === ']' || event.key === '}'))
+        || (!isMac && event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && event.key === 'PageDown');
+      if ((isPrevTab || isNextTab) && current.workspaceTabs.length > 1) {
+        const index = current.workspaceTabs.findIndex((tab) => tab.id === current.active?.id);
+        if (index >= 0) {
+          event.preventDefault();
+          const delta = isPrevTab ? -1 : 1;
+          const next = current.workspaceTabs[(index + delta + current.workspaceTabs.length) % current.workspaceTabs.length];
+          if (next) current.select(next.id);
+        }
+        return;
+      }
+      const isNewWorkspaceTab =
+        !event.altKey && !event.shiftKey && event.key.toLowerCase() === 't'
+        && (isMac ? (event.metaKey && !event.ctrlKey) : (isElectron() && event.ctrlKey && !event.metaKey));
+      if (
+        isNewWorkspaceTab
+        && !current.personalTasks
+        && isRightWorkspaceInteractionActive({
+          panelEl: panelRef.current,
+          overlayEl: taskOverlay.current,
+          coveringViewport: current.single || current.workspaceExpanded,
+        })
+      ) {
+        event.preventDefault();
+        current.store.openTools(current.scope);
+        setLastActiveRegion('right-workspace');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [visible]);
 
   useWorkspaceNavigation(scope, pane, enabled && !elevated);
   useBrowserEvents();

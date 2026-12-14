@@ -10,6 +10,13 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { SessionManager } from '@/features/chat/session/session-manager';
 import { resolveSession } from '@/features/sessions/session-api';
 import { messages } from '@/i18n/messages';
+import {
+  APP_CLOSE_ACTIVE_EVENT,
+  focusPrimaryChatComposer,
+  getLastActiveRegion,
+  isTerminalDockInteractionActive,
+  setLastActiveRegion,
+} from '@/lib/close-active-shortcut';
 import { useLocaleStore } from '@/stores/locale-store';
 import {
   clampTerminalHeight,
@@ -52,6 +59,7 @@ export function ChatTerminalDock({ conversationId }: { conversationId: string })
   const closeTerminal = useTerminalPanelStore((state) => state.closeTerminal);
   const setActiveTerminal = useTerminalPanelStore((state) => state.setActiveTerminal);
   const setHeight = useTerminalPanelStore((state) => state.setHeight);
+  const sectionRef = useRef<HTMLElement | null>(null);
   const tabListRef = useRef<HTMLDivElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const terminalIdRef = useRef<string | null>(null);
@@ -239,10 +247,44 @@ export function ChatTerminalDock({ conversationId }: { conversationId: string })
     });
   }, [api, closeTerminal, transcriptId, conversationId]);
 
+  useEffect(() => {
+    if (!open && getLastActiveRegion() === 'terminal') {
+      setLastActiveRegion('main');
+    }
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onCloseActive = (event: Event) => {
+      if (event.defaultPrevented) return;
+      if (!isTerminalDockInteractionActive(sectionRef.current)) return;
+      event.preventDefault();
+      if (terminalKey) {
+        const isLast = tabs.length <= 1;
+        closeTerminalTab(terminalKey);
+        if (isLast) {
+          closePanel(conversationId);
+          setLastActiveRegion('main');
+          requestAnimationFrame(() => { focusPrimaryChatComposer(); });
+        } else {
+          setLastActiveRegion('terminal');
+        }
+        return;
+      }
+      closePanel(conversationId);
+      setLastActiveRegion('main');
+      requestAnimationFrame(() => { focusPrimaryChatComposer(); });
+    };
+    window.addEventListener(APP_CLOSE_ACTIVE_EVENT, onCloseActive);
+    return () => window.removeEventListener(APP_CLOSE_ACTIVE_EVENT, onCloseActive);
+  }, [closePanel, closeTerminalTab, conversationId, open, tabs.length, terminalKey]);
+
   if (!api || !rendered) return null;
 
   return (
     <section
+      ref={sectionRef}
+      data-chat-terminal-dock=""
       className={`relative flex min-w-0 w-full shrink-0 flex-col overflow-hidden border-t border-edge bg-surface-terminal ${closing ? 'terminal-dock-exit pointer-events-none' : entering ? 'terminal-dock-enter' : ''}`}
       style={{
         height,

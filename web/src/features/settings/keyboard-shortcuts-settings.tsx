@@ -74,7 +74,15 @@ function ShortcutEditor({
 
   const applyShortcut = async (next: string) => {
     const modifier = isMac ? 'meta' : 'control';
-    const reserved = [`${modifier}+k`, `${modifier}+n`, `${modifier}+b`, `${modifier}+,`];
+    const reserved = [
+      `${modifier}+k`,
+      `${modifier}+n`,
+      `${modifier}+b`,
+      `${modifier}+w`,
+      `${modifier}+shift+w`,
+      `${modifier}+j`,
+      `${modifier}+,`,
+    ];
     if (reserved.includes(next) || otherShortcuts.includes(next)) {
       setError(k.quickCaptureShortcutConflict);
       return;
@@ -339,9 +347,16 @@ export function KeyboardShortcutsSettingsPanel() {
     title: k.categoryNavigation,
     shortcuts: [
       { keys: [MOD, 'N'], label: k.globalNewChat },
+      ...(isElectron() ? [{ keys: [MOD, 'W'], label: k.navCloseActive }] : []),
+      ...(isElectron() ? [{ keys: [MOD, 'Shift', 'W'], label: k.navCloseWindow }] : []),
       { keys: [MOD, 'K'], label: k.navCommandPalette },
       { keys: shortcutDisplayKeys(quickCaptureShortcut), label: k.navQuickCapture },
       ...(isElectron() ? [{ keys: [MOD, 'B'], label: k.navToggleSidebar }] : []),
+      ...(isElectron() ? [{ keys: isMac ? [MOD, '['] : ['Alt', '←'], label: k.navBack }] : []),
+      ...(isElectron() ? [{ keys: isMac ? [MOD, ']'] : ['Alt', '→'], label: k.navForward }] : []),
+      { keys: isMac ? [MOD, 'Shift', '['] : ['Ctrl', 'PageUp'], label: k.navPrevWorkspaceTab },
+      { keys: isMac ? [MOD, 'Shift', ']'] : ['Ctrl', 'PageDown'], label: k.navNextWorkspaceTab },
+      ...(isMac || isElectron() ? [{ keys: [MOD, 'T'], label: k.navNewWorkspaceTab }] : []),
       ...(isElectron() ? [{ keys: ['F11'], label: k.navToggleFullscreen }] : []),
       ...(isElectron() ? [{ keys: [MOD, ','], label: k.globalOpenSettings }] : []),
       { keys: ['Esc'], label: k.navCloseDialog },
@@ -357,6 +372,7 @@ export function KeyboardShortcutsSettingsPanel() {
       { keys: [MOD, 'Enter'], label: k.chatSteerFirst },
       { keys: shortcutDisplayKeys(voiceInputShortcut), label: k.chatVoiceInput },
       { keys: sideChatShortcutKeys(window.electronAPI?.platform), label: k.chatToggleSideChat },
+      ...(isElectron() ? [{ keys: [MOD, 'J'], label: k.chatToggleTerminal }] : []),
     ],
   });
 

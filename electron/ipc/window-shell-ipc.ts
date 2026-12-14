@@ -156,6 +156,7 @@ export interface WindowShellIpcDeps {
   debugWindowLifecycle: boolean;
   getMenuMessages: () => ReturnType<typeof getElectronMenuMessages>;
   onScreenshot: () => void;
+  isEmbeddedBrowserFocused?: () => boolean;
 }
 
 export function registerWindowShellIpc(ipcMain: IpcMain, deps: WindowShellIpcDeps): void {
@@ -220,6 +221,7 @@ export function registerWindowShellIpc(ipcMain: IpcMain, deps: WindowShellIpcDep
     }
     return invokeAppMenuAction(win, actionId, {
       screenshot: deps.onScreenshot,
+      isEmbeddedBrowserFocused: deps.isEmbeddedBrowserFocused,
     });
   });
 

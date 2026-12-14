@@ -1,9 +1,10 @@
 import * as Dialog from '@radix-ui/react-dialog';
-import { memo, useRef } from 'react';
+import { memo, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocation, useNavigate } from 'react-router-dom';
 
 import { resolveSettingsBackTarget } from '@/features/settings/settings-nav-state';
+import { APP_CLOSE_ACTIVE_EVENT } from '@/lib/close-active-shortcut';
 import { cn } from '@/lib/cn';
 import { useMediaQuery } from '@/lib/use-media-query';
 import {
@@ -31,6 +32,16 @@ export const SettingsSheet = memo(function SettingsSheet({ children }: SettingsS
 
   const portalToBody = useMediaQuery(SETTINGS_SHEET_PORTAL_BODY_MQ);
   const contentRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const onCloseActive = (event: Event) => {
+      if (event.defaultPrevented) return;
+      event.preventDefault();
+      navigate(closeTarget);
+    };
+    window.addEventListener(APP_CLOSE_ACTIVE_EVENT, onCloseActive);
+    return () => window.removeEventListener(APP_CLOSE_ACTIVE_EVENT, onCloseActive);
+  }, [closeTarget, navigate]);
 
   const scrim = (
     <Dialog.Overlay

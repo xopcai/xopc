@@ -32,6 +32,7 @@ import { dispatchFillChatComposer } from '@/features/chat/composer/fill-composer
 import { wireTextForSlashCommandEntry } from '@/features/chat/palette/slash-command-wire-text';
 import { rememberSelectedAgent } from '@/features/chat/session/new-session-preferences';
 import { searchWorkspaceEntries } from '@/features/chat/palette/at-mention-api';
+import { APP_CLOSE_ACTIVE_EVENT } from '@/lib/close-active-shortcut';
 import { productReferenceDeepLink } from '@xopcai/gateway-contract';
 import { useAppLinkOpener } from '@/lib/use-app-link-opener';
 import { listSessions } from '@/features/sessions/session-api';
@@ -872,6 +873,17 @@ export function GlobalCommandPaletteHost() {
     window.addEventListener('toggle-command-palette', handler);
     return () => window.removeEventListener('toggle-command-palette', handler);
   }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    const onCloseActive = (event: Event) => {
+      if (event.defaultPrevented) return;
+      event.preventDefault();
+      setOpen(false);
+    };
+    window.addEventListener(APP_CLOSE_ACTIVE_EVENT, onCloseActive);
+    return () => window.removeEventListener(APP_CLOSE_ACTIVE_EVENT, onCloseActive);
+  }, [open]);
 
   if (!open) return null;
 

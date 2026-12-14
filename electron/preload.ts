@@ -19,6 +19,7 @@ import type {
   DesktopPetPrefs,
   DesktopPetState,
   ElectronAPI,
+  ElectronCloseActivePayload,
   ElectronComputerPreviewAPI,
   ElectronMenuGroupModel,
   ElectronPreloadAPI,
@@ -585,6 +586,17 @@ const electronApi = {
       };
       ipcRenderer.on('menu:history-navigate', handler);
       return () => ipcRenderer.removeListener('menu:history-navigate', handler);
+    },
+    onCloseActive: (callback: (payload: ElectronCloseActivePayload) => void) => {
+      const handler = (_: unknown, payload: unknown) => {
+        const normalized: ElectronCloseActivePayload =
+          payload && typeof payload === 'object'
+            ? { embeddedBrowserFocused: (payload as { embeddedBrowserFocused?: unknown }).embeddedBrowserFocused === true }
+            : {};
+        callback(normalized);
+      };
+      ipcRenderer.on('menu:close-active', handler);
+      return () => ipcRenderer.removeListener('menu:close-active', handler);
     },
   },
   locale: {

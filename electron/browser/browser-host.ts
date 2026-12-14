@@ -215,6 +215,13 @@ export class EmbeddedBrowserHost {
     // intentionally does NOT pause or revoke an active embedded tab grant.
   }
 
+  hasFocusedTab(): boolean {
+    if (!this.active) return false;
+    const tab = this.tabs.get(this.active);
+    if (!tab || tab.contents.isDestroyed()) return false;
+    return typeof tab.contents.isFocused === 'function' ? tab.contents.isFocused() : false;
+  }
+
   private emit(event: EmbeddedBrowserEvent) {
     if (!this.win.isDestroyed() && !this.win.webContents.isDestroyed()) {
       this.win.webContents.send('browser:event', event);
@@ -376,12 +383,21 @@ export class EmbeddedBrowserHost {
         return;
       }
       if (keyInput.type !== 'keyDown' || !(keyInput.meta || keyInput.control)) return;
-      if (keyInput.key.toLowerCase() === 'l') {
+      const key = keyInput.key.toLowerCase();
+      if (key === 'w' && !keyInput.shift && !keyInput.alt) {
+        event.preventDefault();
+        if (!this.win.isDestroyed() && !this.win.webContents.isDestroyed()) {
+          this.win.webContents.focus();
+          this.win.webContents.send('menu:close-active', { embeddedBrowserFocused: true });
+        }
+        return;
+      }
+      if (key === 'l') {
         event.preventDefault();
         this.win.webContents.focus();
         this.emit({ kind: 'focus-address', workspaceTabId: tab.state.workspaceTabId });
       }
-      if (keyInput.key.toLowerCase() === 'r') {
+      if (key === 'r') {
         event.preventDefault();
         this.command(tab.state.id, 'reload');
       }
@@ -1486,6 +1502,11 @@ export class EmbeddedBrowserService {
       return this.getOrCreateForWindow(win);
     }
     return undefined;
+  }
+
+  hasFocusedTab(): boolean {
+    if (!this.currentWindow || this.currentWindow.isDestroyed()) return false;
+    return this.hosts.get(this.currentWindow)?.hasFocusedTab() ?? false;
   }
 
   setScreenLocked(locked: boolean): void {

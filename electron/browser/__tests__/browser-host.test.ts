@@ -8,7 +8,8 @@ vi.mock('electron', async () => {
     url = ''; dead = false; guard = false;
     mainFrame = { url: 'http://localhost:5173/' };
     navigationHistory = { canGoBack: () => false, canGoForward: () => false, goBack: vi.fn(), goForward: vi.fn() };
-    getURL() { return this.url; } getTitle() { return 'Page'; } isLoading() { return false; } isDestroyed() { return this.dead; }
+    getURL() { return this.url; } getTitle() { return 'Page'; } isLoading() { return false; } isDestroyed() { return this.dead; } isFocused() { return this.focused; }
+    focused = false;
     setAudioMuted = vi.fn(); setWindowOpenHandler = vi.fn(); reload = vi.fn(); stop = vi.fn(); focus = vi.fn(); send = vi.fn();
     loadURL = vi.fn(async (url: string) => { this.url = url; });
     close() {
@@ -105,6 +106,25 @@ describe('native browser host', () => {
     expect(mocks.views[1].webContents.dead).toBe(true);
     expect(mocks.profile.listenerCount('will-download')).toBe(0);
     expect(mocks.profile.setPermissionRequestHandler).toHaveBeenLastCalledWith(null);
+  });
+  it('forwards Cmd/Ctrl+W from a focused guest view to menu:close-active and reports focus state', () => {
+    const host = new EmbeddedBrowserHost(win), a = host.ensure(owner());
+    host.present(a.id, { x: 0, y: 0, width: 300, height: 300 });
+    expect(host.hasFocusedTab()).toBe(false);
+    mocks.views[0].webContents.focused = true;
+    expect(host.hasFocusedTab()).toBe(true);
+    const preventDefault = vi.fn();
+    mocks.views[0].webContents.emit('before-input-event', { preventDefault }, {
+      type: 'keyDown',
+      key: 'w',
+      meta: true,
+      control: false,
+      shift: false,
+      alt: false,
+    });
+    expect(preventDefault).toHaveBeenCalledTimes(1);
+    expect(win.webContents.focus).toHaveBeenCalledTimes(1);
+    expect(win.webContents.send).toHaveBeenCalledWith('menu:close-active', { embeddedBrowserFocused: true });
   });
   it('rejects a guest or iframe even when it navigates to a loopback URL', () => {
     const handlers = new Map(); registerBrowserIpc({ handle: (name: string, fn: any) => handlers.set(name, fn) } as any, () => win);

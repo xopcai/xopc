@@ -1,8 +1,9 @@
-import { Menu, app, shell, type BrowserWindow, type MenuItemConstructorOptions } from 'electron';
+import { BrowserWindow, Menu, app, shell, type MenuItemConstructorOptions } from 'electron';
 
 import { checkForUpdates } from './auto-updater.js';
 import { toggleMainWindowDevTools } from './devtools.js';
 import type { ElectronMenuMessages } from './i18n.js';
+import { isTrustedElectronRendererUrl } from './ipc/trusted-renderer.js';
 
 export type ElectronAppMenuItemModel =
   | { type: 'separator' }
@@ -83,9 +84,14 @@ export function buildAppMenuModel(
               item('app.settings', t.file.settings, { accelerator: 'CmdOrCtrl+,' }),
               separator(),
             ]),
-        isMac
-          ? item('window.close', t.window.close, { role: 'close' })
-          : item('app.quit', t.tray.quit, { role: 'quit' }),
+        item('file.close', t.window.close, { accelerator: 'CmdOrCtrl+W' }),
+        item('window.close', t.window.closeWindow, { accelerator: 'CmdOrCtrl+Shift+W' }),
+        ...(!isMac
+          ? [
+              separator(),
+              item('app.quit', t.tray.quit, { role: 'quit' }),
+            ]
+          : []),
       ],
     },
 
@@ -120,6 +126,9 @@ export function buildAppMenuModel(
       label: t.view.label,
       items: [
         item('view.toggleSidebar', t.view.toggleSidebar, { accelerator: 'CmdOrCtrl+B' }),
+        separator(),
+        item('navigate.back', t.navigate.back, { accelerator: isMac ? 'Cmd+[' : 'Alt+Left' }),
+        item('navigate.forward', t.navigate.forward, { accelerator: isMac ? 'Cmd+]' : 'Alt+Right' }),
         separator(),
         item('view.resetZoom', t.view.resetZoom, { role: 'resetZoom' }),
         item('view.zoomIn', t.view.zoomIn, { role: 'zoomIn' }),
@@ -171,7 +180,15 @@ export function buildAppMenuModel(
 
 export type AppMenuActions = {
   screenshot?(): void;
+  isEmbeddedBrowserFocused?(): boolean;
+  isRendererCloseReady?(): boolean;
 };
+
+function defaultIsRendererCloseReady(mainWindow: BrowserWindow): boolean {
+  const wc = mainWindow.webContents;
+  if (typeof wc.isLoadingMainFrame === 'function' && wc.isLoadingMainFrame()) return false;
+  return isTrustedElectronRendererUrl(wc.getURL());
+}
 
 export function invokeAppMenuAction(
   mainWindow: BrowserWindow,
@@ -181,6 +198,30 @@ export function invokeAppMenuAction(
   const wc = mainWindow.webContents;
 
   switch (id) {
+    case 'file.close': {
+      const focused = typeof BrowserWindow?.getFocusedWindow === 'function'
+        ? BrowserWindow.getFocusedWindow()
+        : null;
+      if (focused && !focused.isDestroyed() && focused !== mainWindow) {
+        focused.close();
+        break;
+      }
+      if (typeof wc.isDevToolsFocused === 'function' && wc.isDevToolsFocused()) {
+        wc.closeDevTools();
+        break;
+      }
+      const ready = actions.isRendererCloseReady
+        ? actions.isRendererCloseReady()
+        : defaultIsRendererCloseReady(mainWindow);
+      if (!ready) {
+        mainWindow.close();
+        break;
+      }
+      wc.send('menu:close-active', {
+        embeddedBrowserFocused: Boolean(actions.isEmbeddedBrowserFocused?.()),
+      });
+      break;
+    }
     case 'file.screenshot':
       if (!actions.screenshot) return { ok: false, error: 'UNKNOWN_MENU_ACTION' };
       actions.screenshot();
@@ -264,9 +305,17 @@ export function invokeAppMenuAction(
         mainWindow.maximize();
       }
       break;
-    case 'window.close':
+    case 'window.close': {
+      const focused = typeof BrowserWindow?.getFocusedWindow === 'function'
+        ? BrowserWindow.getFocusedWindow()
+        : null;
+      if (focused && !focused.isDestroyed() && focused !== mainWindow) {
+        focused.close();
+        break;
+      }
       mainWindow.close();
       break;
+    }
     case 'help.documentation':
       void shell.openExternal('https://xopcai.github.io/xopc/');
       break;

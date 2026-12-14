@@ -155,6 +155,7 @@ function refreshElectronMenus(language?: ElectronUiLanguage): void {
         screenshot: () => {
           void screenshotManager?.startCapture();
         },
+        isEmbeddedBrowserFocused: () => embeddedBrowserService?.hasFocusedTab() ?? false,
       }),
     );
     if (process.platform === 'win32') {
@@ -624,6 +625,7 @@ function createWindow(): void {
       screenshot: () => {
         void screenshotManager?.startCapture();
       },
+      isEmbeddedBrowserFocused: () => embeddedBrowserService?.hasFocusedTab() ?? false,
     }),
   );
   if (process.platform === 'win32') {
@@ -838,6 +840,7 @@ app.whenReady().then(async () => {
     onScreenshot: () => {
       void screenshotManager?.startCapture();
     },
+    isEmbeddedBrowserFocused: () => embeddedBrowserService?.hasFocusedTab() ?? false,
   });
   gatewayCoordinator.registerGatewayIpc(ipcMain);
 
@@ -966,7 +969,7 @@ app.on('before-quit', (event) => {
 });
 
 app.on('window-all-closed', () => {
-  if (!shouldKeepAppInBackground()) app.quit();
+  if (process.platform !== 'darwin' && !shouldKeepAppInBackground()) app.quit();
 });
 
 app.on('activate', () => {
