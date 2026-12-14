@@ -65,7 +65,7 @@ describe('buildSubagentSystemPrompt', () => {
     expect(embeddedPrompt).toContain('electron_embedded_tab');
     expect(embeddedPrompt).toContain('constraints=[same_origin_only');
     expect(embeddedPrompt).not.toContain('action="webmcp_call"');
-    expect(embeddedPrompt).not.toContain('click_visual');
+    expect(embeddedPrompt).not.toContain('click(target=');
     expect(embeddedPrompt).not.toContain('`run_script`');
 
     const managedPrompt = buildSubagentSystemPrompt({
@@ -81,7 +81,7 @@ describe('buildSubagentSystemPrompt', () => {
     expect(managedPrompt).toContain('electron_managed');
     expect(managedPrompt).toContain('`query_dom');
     expect(managedPrompt).toContain('`network');
-    expect(managedPrompt).toContain('click_visual');
+    expect(managedPrompt).toContain('click(target=..., zoom=true)');
     expect(managedPrompt).toContain('action="webmcp_call"');
   });
 });

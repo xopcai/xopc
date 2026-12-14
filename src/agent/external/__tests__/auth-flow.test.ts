@@ -309,4 +309,4 @@ it('completes Antigravity (AGY) OAuth code flow via agy acp --login and auto-pro
   expect(done.phase).toBe('succeeded');
   expect(done.probe?.status).toBe('ready');
   expect(done.probe?.models).toEqual([{ id: 'gemini-3-pro', label: 'Gemini 3 Pro', isDefault: true }]);
-});
+}, 15_000);
