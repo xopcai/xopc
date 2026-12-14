@@ -406,18 +406,20 @@ export function SideChatColumn({ parentConversationId, embedded = false, visible
         </Button>
       </div>
       {createError && (activeTab || embedded) ? <div className="shrink-0 border-b border-edge px-4 py-2 text-xs text-fg-muted" role="status">
-        <p>{createError}</p>
-        {closeFailedId ? <div className="mt-2">
-          <p>{m.closeFailedDescription}</p>
-          <Button type="button" variant="ghost" disabled={closing} onClick={() => void closeTab(closeFailedId)}>{m.retryClose}</Button>
-          <Button type="button" variant="ghost" disabled={closing} onClick={() => {
-            removeClosedTab(closeFailedId);
-          }}>{m.closeLocalTab}</Button>
-        </div> : null}
-        {allTabs.filter((tab) => !tab.ended).map((tab) => <button key={tab.id} type="button" className="mr-2 mt-1 rounded border border-edge px-2 py-1" onClick={() => {
-          setActive(tab.id);
-          window.dispatchEvent(new CustomEvent('navigate-to-chat', { detail: { conversationId: tab.parentConversationId } }));
-        }}>{tab.title === 'Side chat' ? m.title : tab.title}</button>)}
+        <div className="mx-auto w-full max-w-[var(--max-width-chat-frame)]">
+          <p>{createError}</p>
+          {closeFailedId ? <div className="mt-2">
+            <p>{m.closeFailedDescription}</p>
+            <Button type="button" variant="ghost" disabled={closing} onClick={() => void closeTab(closeFailedId)}>{m.retryClose}</Button>
+            <Button type="button" variant="ghost" disabled={closing} onClick={() => {
+              removeClosedTab(closeFailedId);
+            }}>{m.closeLocalTab}</Button>
+          </div> : null}
+          {allTabs.filter((tab) => !tab.ended).map((tab) => <button key={tab.id} type="button" className="mr-2 mt-1 rounded border border-edge px-2 py-1" onClick={() => {
+            setActive(tab.id);
+            window.dispatchEvent(new CustomEvent('navigate-to-chat', { detail: { conversationId: tab.parentConversationId } }));
+          }}>{tab.title === 'Side chat' ? m.title : tab.title}</button>)}
+        </div>
       </div> : null}
       {embedded ? tabs.filter((tab) => !tab.ended || readings[tab.id] || (visible && workspace?.activeId === `side:${tab.id}`)).map((tab) => (
         <SideChatConversation key={`${tab.id}:${token ?? ''}`} sideChatId={tab.id} token={token ?? undefined}
@@ -1183,39 +1185,46 @@ export function SideChatConversation({
           data-side-chat-scroll-viewport
           onScroll={onScroll}
           tabIndex={0}
-          className="chat-messages h-full overflow-y-auto overflow-x-hidden px-5 py-4 [overflow-anchor:none] [scrollbar-gutter:stable_both-edges]"
+          className="chat-messages chat-messages--wide-viewport h-full overflow-y-auto overflow-x-hidden py-4 [overflow-anchor:none] [scrollbar-gutter:stable_both-edges]"
         >
-          {loading && !messages.length ? (
-            <div className="space-y-5" aria-busy="true" aria-label={sideChatMessages.creating}>
-              <Skeleton className="ml-auto h-12 w-3/4" />
-              <Skeleton className="h-4 w-full" /><Skeleton className="h-4 w-4/5" />
+          <div className="px-5">
+            <div
+              data-side-chat-message-frame
+              className="mx-auto w-full min-w-0 max-w-[var(--max-width-chat-frame)]"
+            >
+              {loading && !messages.length ? (
+                <div className="space-y-5" aria-busy="true" aria-label={sideChatMessages.creating}>
+                  <Skeleton className="ml-auto h-12 w-3/4" />
+                  <Skeleton className="h-4 w-full" /><Skeleton className="h-4 w-4/5" />
+                </div>
+              ) : messages.length && visible ? (
+                <MessageList
+                  messages={messages}
+                  authToken={token}
+                  conversationId={sideChatId}
+                  managesReadAloud={false}
+                  workspaceConversationId={parentConversationId}
+                  streaming={running}
+                  progress={null}
+                  reasoningLevel="on"
+                  registerListContentRef={registerListContentRef}
+                  deleteRoundDisabled={running || Boolean(ended)}
+                  onSaveAssistantAsNote={saveAssistantAsNote}
+                  allowSaveToSpace={false}
+                  onEditUserMessage={ended ? undefined : (message) => editUserMessage(userMessageText(message))}
+                  responseFeedbackEnabled={false}
+                />
+              ) : !ended ? (
+                <div className="flex min-h-64 flex-col items-center justify-center text-center">
+                  <MessageSquarePlus className="mb-4 size-9 text-fg-muted" strokeWidth={1.5} />
+                  <h2 className="text-lg font-semibold text-fg">{sideChatMessages.title}</h2>
+                  <p className="mt-2 text-sm text-fg-muted">{fresh ? sideChatMessages.freshContext : sideChatMessages.emptyDescription}</p>
+                  <p className="mt-2 max-w-sm text-xs leading-5 text-fg-muted">{sideChatMessages.temporaryDescription}</p>
+                </div>
+              ) : null}
+              {truncated && ended ? <p className="mt-3 text-xs text-fg-muted">{sideChatMessages.partialReading}</p> : null}
             </div>
-          ) : messages.length && visible ? (
-            <MessageList
-              messages={messages}
-              authToken={token}
-              conversationId={sideChatId}
-              managesReadAloud={false}
-              workspaceConversationId={parentConversationId}
-              streaming={running}
-              progress={null}
-              reasoningLevel="on"
-              registerListContentRef={registerListContentRef}
-              deleteRoundDisabled={running || Boolean(ended)}
-              onSaveAssistantAsNote={saveAssistantAsNote}
-              allowSaveToSpace={false}
-              onEditUserMessage={ended ? undefined : (message) => editUserMessage(userMessageText(message))}
-              responseFeedbackEnabled={false}
-            />
-          ) : !ended ? (
-            <div className="flex min-h-64 flex-col items-center justify-center text-center">
-              <MessageSquarePlus className="mb-4 size-9 text-fg-muted" strokeWidth={1.5} />
-              <h2 className="text-lg font-semibold text-fg">{sideChatMessages.title}</h2>
-              <p className="mt-2 text-sm text-fg-muted">{fresh ? sideChatMessages.freshContext : sideChatMessages.emptyDescription}</p>
-              <p className="mt-2 max-w-sm text-xs leading-5 text-fg-muted">{sideChatMessages.temporaryDescription}</p>
-            </div>
-          ) : null}
-          {truncated && ended ? <p className="mt-3 text-xs text-fg-muted">{sideChatMessages.partialReading}</p> : null}
+          </div>
         </div>
         <ScrollToBottomDock
           visible={showScrollToBottom}
@@ -1224,41 +1233,59 @@ export function SideChatConversation({
           running={running}
         />
       </div>
-      {connectionLost && !ended ? <p role="status" className="shrink-0 px-4 py-2 text-xs text-fg-muted">{sideChatMessages.connectionLost}</p> : null}
-      {notice ? <p role="status" className="shrink-0 px-4 py-2 text-xs text-fg-muted">{notice}</p> : null}
+      {connectionLost && !ended ? (
+        <div className="shrink-0 px-4 py-2">
+          <p role="status" className="mx-auto w-full max-w-[var(--max-width-chat-frame)] text-xs text-fg-muted">{sideChatMessages.connectionLost}</p>
+        </div>
+      ) : null}
+      {notice ? (
+        <div className="shrink-0 px-4 py-2">
+          <p role="status" className="mx-auto w-full max-w-[var(--max-width-chat-frame)] text-xs text-fg-muted">{notice}</p>
+        </div>
+      ) : null}
       {warning ? (
-        <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-edge px-4 py-2 text-xs text-fg-muted">
-          <span>{remainingMs <= 0 ? sideChatMessages.verifying : sideChatMessages.expiring.replace('{{minutes}}', String(Math.max(1, Math.ceil(remainingMs / 60_000))))}</span>
-          <Button type="button" variant="ghost" className="ml-auto h-8 text-xs" disabled={extending || remainingMs <= 0} onClick={() => void extend()}>{sideChatMessages.keepAlive}</Button>
+        <div className="shrink-0 border-t border-edge px-4 py-2 text-xs text-fg-muted">
+          <div className="mx-auto flex w-full max-w-[var(--max-width-chat-frame)] flex-wrap items-center gap-2">
+            <span>{remainingMs <= 0 ? sideChatMessages.verifying : sideChatMessages.expiring.replace('{{minutes}}', String(Math.max(1, Math.ceil(remainingMs / 60_000))))}</span>
+            <Button type="button" variant="ghost" className="ml-auto h-8 text-xs" disabled={extending || remainingMs <= 0} onClick={() => void extend()}>{sideChatMessages.keepAlive}</Button>
+          </div>
         </div>
       ) : null}
       {clarify && !ended ? (
         <div className="shrink-0 border-t border-edge px-3 pt-3">
-          <ClarifyPrompt
-            prompt={{ ...clarify, durable: false }}
-            submitting={clarifySubmitting}
-            submitError={clarifyError}
-            labels={m.chat}
-            onSubmit={answerClarify}
-            onAgentDecide={() => answerClarify({ response: { text: 'Use your best judgment and continue without additional user input.' } })}
-            onCancel={stopRun}
-          />
+          <div className="mx-auto w-full max-w-[calc(var(--max-width-chat-frame)+14px)]">
+            <ClarifyPrompt
+              prompt={{ ...clarify, durable: false }}
+              submitting={clarifySubmitting}
+              submitError={clarifyError}
+              labels={m.chat}
+              onSubmit={answerClarify}
+              onAgentDecide={() => answerClarify({ response: { text: 'Use your best judgment and continue without additional user input.' } })}
+              onCancel={stopRun}
+            />
+          </div>
         </div>
       ) : null}
       {connectionError ? (
-        <p role="alert" className="border-t border-edge px-4 py-2 text-xs text-red-600 dark:text-red-400">{connectionError}</p>
+        <div className="shrink-0 border-t border-edge px-4 py-2">
+          <p role="alert" className="mx-auto w-full max-w-[var(--max-width-chat-frame)] text-xs text-red-600 dark:text-red-400">{connectionError}</p>
+        </div>
       ) : error ? (
         parseStructuredAgentRunError(error) || (parseAgentRunError(error)?.kind ?? 'unknown') !== 'unknown' ? (
           <div className="shrink-0 border-t border-edge px-3 pt-3">
-            <AgentRunErrorBanner errorText={error} />
+            <div className="mx-auto w-full max-w-[calc(var(--max-width-chat-frame)+14px)]">
+              <AgentRunErrorBanner errorText={error} />
+            </div>
           </div>
         ) : (
-          <p role="alert" className="border-t border-edge px-4 py-2 text-xs text-red-600 dark:text-red-400">{error}</p>
+          <div className="shrink-0 border-t border-edge px-4 py-2">
+            <p role="alert" className="mx-auto w-full max-w-[var(--max-width-chat-frame)] text-xs text-red-600 dark:text-red-400">{error}</p>
+          </div>
         )
       ) : null}
       {ended === 'promoted' && promotedConversationId ? (
         <div className="shrink-0 border-t border-edge p-3">
-          <div className="rounded-xl border border-edge bg-surface-panel p-4">
+          <div className="mx-auto w-full max-w-[calc(var(--max-width-chat-frame)+14px)] rounded-xl border border-edge bg-surface-panel p-4">
             <h2 className="text-base font-semibold" aria-live="polite">{sideChatMessages.savedTitle}</h2>
             <p className="mt-2 text-sm text-fg-muted">{sideChatMessages.savedDescription}</p>
             <Button type="button" variant="primary" className="mt-4" onClick={() => {
@@ -1268,7 +1295,7 @@ export function SideChatConversation({
         </div>
       ) : ended ? (
         <div className="shrink-0 border-t border-edge p-3">
-          <div className="rounded-xl border border-edge bg-surface-panel p-4">
+          <div className="mx-auto w-full max-w-[calc(var(--max-width-chat-frame)+14px)] rounded-xl border border-edge bg-surface-panel p-4">
             <h2 className="text-base font-semibold" aria-live="polite">{ended === 'unavailable' ? sideChatMessages.unavailableTitle : sideChatMessages.expiredTitle}</h2>
             <p className="mt-2 text-sm text-fg-muted">{parentMissing ? sideChatMessages.parentMissing : ended === 'waiting' ? sideChatMessages.waitExpired : messages.length ? sideChatMessages.expiredDescription : sideChatMessages.unavailableDescription}</p>
             {draftText || draftAttachments.length ? <div className="mt-3"><label htmlFor={`side-chat-draft-${sideChatId}`} className="text-xs text-fg-muted">{sideChatMessages.unsentDraft}</label><ComposerAttachmentChips attachments={draftAttachments} topPadded={false} onRemove={attachments.removeAttachment} className="mt-1 rounded-t-lg" />{draftText ? <textarea id={`side-chat-draft-${sideChatId}`} value={draftText} onChange={(event) => setDraftText(limitSideChatDraft(event.target.value))} rows={3} className="mt-1 w-full resize-y rounded-lg border border-edge bg-surface-base p-2 text-sm" /> : null}</div> : null}
@@ -1280,6 +1307,10 @@ export function SideChatConversation({
           </div>
         </div>
       ) : <form data-side-chat-composer onSubmit={(event) => { event.preventDefault(); submitDraft(); }} className="shrink-0 p-3">
+        <div
+          data-side-chat-composer-frame
+          className="mx-auto w-full min-w-0 max-w-[calc(var(--max-width-chat-frame)+14px)]"
+        >
         <ComposerFrame
           dragging={attachments.isDragging}
           onDragOver={(event) => {
@@ -1462,6 +1493,7 @@ export function SideChatConversation({
             />
           </ComposerToolbarRow>
         </ComposerFrame>
+        </div>
       </form>}
       <ConfirmDialog
         open={promotionConfirmOpen}
