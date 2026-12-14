@@ -1,10 +1,12 @@
 import type { AgentTool, BeforeToolCallContext } from '@earendil-works/pi-agent-core';
 import { createHash } from 'node:crypto';
 import type { ToolDefinition } from '@earendil-works/pi-coding-agent';
+import type { ToolSideEffectLevel } from '../../storage/sqlite/tool-execution-journal-repository.js';
 
 export type ToolInvalidationReason = 'connection' | 'authorization' | 'catalog';
 
 export type XopcToolMetadata = Pick<ToolDefinition, 'exposure' | 'namespace' | 'annotations' | 'outputSchema'> & {
+  sideEffectLevel?: ToolSideEffectLevel;
   external?: { toolRef: string; revision: string; readOnly: boolean; deviceRole?: 'source' | 'selected' | 'other' };
   subscribeInvalidation?: (listener: (reason?: ToolInvalidationReason) => void) => () => void;
 };

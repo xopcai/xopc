@@ -158,4 +158,38 @@ describe('embedded gateway shutdown', () => {
     await stopGatewayProcessAndWait(50);
     expect(child.killSignals).toEqual([undefined]);
   });
+
+  it('requests in-band HTTP graceful shutdown with launch secret before killing on Windows', async () => {
+    vi.stubGlobal('process', { ...process, platform: 'win32' });
+    const child = new FakeChildProcess(true);
+    spawnFakeGateway(child);
+    registerEmbeddedGatewayRuntime({
+      port: 18790,
+      authToken: 'test-token',
+      bind: 'loopback',
+      configPath: '/tmp/xopc-test/xopc.json',
+      workspacePath: '/tmp/xopc-test/workspace',
+    });
+    const fetchMock = vi.fn(async () => {
+      child.exitCode = 0;
+      queueMicrotask(() => child.emit('exit', 0, null));
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await stopGatewayProcessAndWait(200, 'restart', 'update');
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://127.0.0.1:18790/api/runtime/shutdown',
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({
+          Authorization: 'Bearer test-token',
+          'x-xopc-launch-secret': expect.any(String),
+        }),
+        body: JSON.stringify({ mode: 'restart', reason: 'update' }),
+      }),
+    );
+    expect(mocks.spawnSync).not.toHaveBeenCalled();
+  });
 });

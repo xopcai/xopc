@@ -14,6 +14,7 @@ import type {
 } from '@xopcai/gateway-contract';
 
 import { getSqliteDatabase, runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
+import { getGatewayBootId } from '../infra/gateway-boot-id.js';
 
 import { enqueueTaskAttentionRequiredEvent, enqueueTaskChangedEvent } from './task-change-events.js';
 import { TaskRepository } from './task-repository.js';
@@ -85,6 +86,7 @@ type TaskRunRow = {
   timeout_at: number | null;
   lease_owner: string | null;
   lease_expires_at: number | null;
+  owner_boot_id: string | null;
   retry_policy_json: string;
   retry_of_run_id: string | null;
   terminal_code: string | null;
@@ -290,9 +292,11 @@ export class TaskRunRepository {
     owner: string;
     leaseMs: number;
     executorKind?: TaskExecutorKind;
+    bootId?: string;
     now?: number;
   }): TaskRun | undefined {
     const now = input.now ?? Date.now();
+    const bootId = input.bootId ?? getGatewayBootId();
     return runSqliteWriteTransaction((db) => {
       const row = db.prepare(
         `SELECT * FROM task_runs
@@ -308,15 +312,15 @@ export class TaskRunRepository {
            AND NOT EXISTS (SELECT 1 FROM session_inputs input WHERE input.task_run_id = task_runs.run_id AND input.status IN ('queued','running'))
            AND (? IS NULL OR executor_kind = ?)
            AND COALESCE(scheduled_at, 0) <= ?
-           AND (lease_expires_at IS NULL OR lease_expires_at <= ?)
+           AND (lease_expires_at IS NULL OR lease_expires_at <= ? OR (owner_boot_id IS NOT NULL AND owner_boot_id != ?))
          ORDER BY COALESCE(scheduled_at, queued_at), queued_at LIMIT 1`,
-      ).get(input.executorKind ?? null, input.executorKind ?? null, now, now) as TaskRunRow | undefined;
+      ).get(input.executorKind ?? null, input.executorKind ?? null, now, now, bootId) as TaskRunRow | undefined;
       if (!row) return undefined;
       const result = db.prepare(
-        `UPDATE task_runs SET lease_owner = ?, lease_expires_at = ?, version = version + 1
+        `UPDATE task_runs SET lease_owner = ?, lease_expires_at = ?, owner_boot_id = ?, version = version + 1
          WHERE run_id = ? AND version = ?
-           AND (lease_expires_at IS NULL OR lease_expires_at <= ?)`,
-      ).run(input.owner, now + input.leaseMs, row.run_id, row.version, now);
+           AND (lease_expires_at IS NULL OR lease_expires_at <= ? OR (owner_boot_id IS NOT NULL AND owner_boot_id != ?))`,
+      ).run(input.owner, now + input.leaseMs, bootId, row.run_id, row.version, now, bootId);
       return result.changes === 0 ? undefined : this.get(row.run_id);
     });
   }
@@ -369,35 +373,39 @@ export class TaskRunRepository {
       fields: input.to === 'running'
         ? { heartbeat_at: input.now ?? Date.now() }
         : input.to === 'waiting'
-          ? { lease_owner: null, lease_expires_at: null }
+          ? { lease_owner: null, lease_expires_at: null, owner_boot_id: null }
           : {},
       actor: input.actor ?? { kind: 'system' },
       now: input.now ?? Date.now(),
     });
   }
 
-  heartbeat(input: { runId: string; owner: string; leaseMs: number; now?: number }): TaskRun | undefined {
+  heartbeat(input: { runId: string; owner: string; leaseMs: number; bootId?: string; now?: number }): TaskRun | undefined {
     const now = input.now ?? Date.now();
+    const bootId = input.bootId ?? getGatewayBootId();
     const result = getSqliteDatabase().prepare(
-      `UPDATE task_runs SET heartbeat_at = ?, lease_expires_at = ?
+      `UPDATE task_runs SET heartbeat_at = ?, lease_expires_at = ?, owner_boot_id = ?
        WHERE run_id = ? AND lease_owner = ?
          AND status IN ('queued', 'running', 'waiting', 'verifying')`,
-    ).run(now, now + input.leaseMs, input.runId, input.owner);
+    ).run(now, now + input.leaseMs, bootId, input.runId, input.owner);
     return result.changes === 0 ? undefined : this.get(input.runId);
   }
 
   releaseWaitingLease(runId: string, owner: string): void {
     getSqliteDatabase().prepare(
-      `UPDATE task_runs SET lease_owner = NULL, lease_expires_at = NULL
+      `UPDATE task_runs SET lease_owner = NULL, lease_expires_at = NULL, owner_boot_id = NULL
        WHERE run_id = ? AND lease_owner = ? AND status = 'waiting'`,
     ).run(runId, owner);
   }
 
-  listExpiredLeasedRunning(now = Date.now(), limit = 50): TaskRun[] {
+  listExpiredLeasedRunning(now = Date.now(), limit = 50, currentBootId = getGatewayBootId()): TaskRun[] {
     const rows = getSqliteDatabase().prepare(`SELECT * FROM task_runs
       WHERE status IN ('running', 'verifying') AND lease_owner IS NOT NULL
-        AND lease_expires_at IS NOT NULL AND lease_expires_at <= ?
-      ORDER BY lease_expires_at LIMIT ?`).all(now, Math.max(1, Math.min(200, Math.floor(limit)))) as TaskRunRow[];
+        AND (
+          (lease_expires_at IS NOT NULL AND lease_expires_at <= ?)
+          OR (owner_boot_id IS NOT NULL AND owner_boot_id != ?)
+        )
+      ORDER BY COALESCE(lease_expires_at, 0) LIMIT ?`).all(now, currentBootId, Math.max(1, Math.min(200, Math.floor(limit)))) as TaskRunRow[];
     return rows.map(fromRow);
   }
 
@@ -452,7 +460,7 @@ export class TaskRunRepository {
           transcriptId: (db.prepare('SELECT active_transcript_id FROM sessions WHERE conversation_id = ?')
             .get(run.conversationId) as { active_transcript_id: string } | undefined)?.active_transcript_id } };
       const changed = db.prepare(`UPDATE task_runs SET status = 'waiting', policy_snapshot_json = ?,
-        lease_owner = NULL, lease_expires_at = NULL, version = version + 1 WHERE run_id = ? AND version = ?`)
+        lease_owner = NULL, lease_expires_at = NULL, owner_boot_id = NULL, version = version + 1 WHERE run_id = ? AND version = ?`)
         .run(JSON.stringify(policy), run.id, run.version);
       if (!changed.changes) return false;
       this.appendEvent(db, run.id, 'task_run.continuation_scheduled', { reason: input.reason, attempt: attempts + 2 }, { kind: 'system' }, now);
@@ -761,7 +769,7 @@ export class TaskRunRepository {
   }): TaskRun | undefined {
     const allowedColumns = new Set([
       'context_snapshot_id', 'policy_snapshot_json', 'conversation_id', 'started_at',
-      'heartbeat_at', 'timeout_at', 'lease_owner', 'lease_expires_at', 'instruction_sequence_at_start',
+      'heartbeat_at', 'timeout_at', 'lease_owner', 'lease_expires_at', 'owner_boot_id', 'instruction_sequence_at_start',
     ]);
     const entries = Object.entries(input.fields);
     for (const [column] of entries) {

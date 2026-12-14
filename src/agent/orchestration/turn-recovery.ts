@@ -1,11 +1,14 @@
-import type { AgentMessage } from '@earendil-works/pi-agent-core';
+import { isAutoReplaySafeTool, PURE_READ_ONLY_TOOLS } from './tool-side-effect.js';
+import { listUnresolvedToolJournalEntries } from '../../storage/sqlite/tool-execution-journal-repository.js';
 
-export const ACCEPTANCE_REPAIR_READ_TOOLS = new Set(['read_file', 'find', 'grep', 'list_dir', 'tool_manual', 'tool_search',
-  'review_workspace', 'language_diagnostics', 'session_status', 'web_fetch', 'web_extract', 'web_search', 'read_media',
-  'data_batch', 'task_collaboration', 'publish_task_result']);
+export const ACCEPTANCE_REPAIR_READ_TOOLS: ReadonlySet<string> = new Set([
+  ...PURE_READ_ONLY_TOOLS,
+  'task_collaboration',
+  'publish_task_result',
+]);
 
 // A missing result can be retried only for tools with no external write operation.
-export const RECOVERY_READ_TOOLS = new Set(['read_file', 'list_dir', 'find', 'grep']);
+export const RECOVERY_READ_TOOLS: ReadonlySet<string> = PURE_READ_ONLY_TOOLS;
 
 export type UnconfirmedToolEffect = {
   cause: 'aborted_turn' | 'failed_tool' | 'missing_tool_result';
@@ -33,6 +36,8 @@ export function findUnconfirmedToolEffect(rows: readonly unknown[], options?: Re
     const message = turnMessages[index]!;
     if (message.role === 'assistant') {
       if (message.stopReason === 'aborted') {
+        const meta = message.metadata as Record<string, unknown> | undefined;
+        if (meta?.interruptedByRestart === true) continue;
         if (options?.allowSupersededAbortedTurns && index < lastCompletedAssistantIndex) continue;
         return { cause: 'aborted_turn' };
       }
@@ -67,27 +72,24 @@ export function findUnconfirmedToolEffect(rows: readonly unknown[], options?: Re
   return undefined;
 }
 
-export function canResumeAfterModelFailure(rows: readonly unknown[], options?: RecoveryOptions): boolean {
-  return findUnconfirmedToolEffect(rows, options) === undefined;
-}
-
-export function recoveryToolKey(name: string, args: unknown): string {
-  return JSON.stringify([name, args], (_key, value) => value && typeof value === 'object' && !Array.isArray(value)
-    ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b))) : value);
-}
-
-/** Prevent a recovering model from replaying an already confirmed operation with a new call ID. */
-export function completedRecoveryToolResult(messages: readonly AgentMessage[], name: string, args: unknown): string | undefined {
-  const calls = new Map<string, string>();
-  const key = recoveryToolKey(name, args);
-  for (const message of messages.slice(Math.max(0, messages.findLastIndex(item => item.role === 'user')))) {
-    if (message.role === 'assistant' && message.stopReason !== 'error' && message.stopReason !== 'aborted') {
-      for (const block of message.content) {
-        if (block.type === 'toolCall') calls.set(block.id, recoveryToolKey(block.name, block.arguments));
-      }
-    } else if (message.role === 'toolResult' && !message.isError && calls.get(message.toolCallId) === key) {
-      return `This operation already completed before recovery. Do not execute it again. Use its recorded result and continue the remaining work:\n${JSON.stringify(message.content).slice(0, 8000)}`;
-    }
+/** Check SQLite two-phase tool execution journal for any in-flight non-replay-safe tool call. */
+export function findUnconfirmedJournalEffect(params: {
+  conversationId: string;
+  transcriptId?: string;
+  runId?: string;
+}): UnconfirmedToolEffect | undefined {
+  const unresolved = listUnresolvedToolJournalEntries(params);
+  for (const entry of unresolved) {
+    if (isAutoReplaySafeTool(entry.sideEffectLevel)) continue;
+    return {
+      cause: 'missing_tool_result',
+      toolCallId: entry.toolCallId,
+      toolName: entry.toolName,
+    };
   }
   return undefined;
+}
+
+export function canResumeAfterModelFailure(rows: readonly unknown[], options?: RecoveryOptions): boolean {
+  return findUnconfirmedToolEffect(rows, options) === undefined;
 }

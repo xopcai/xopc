@@ -29,11 +29,52 @@ import { SessionEnvironmentService } from '../../../../execution-environments/se
 import { deleteBrowserTabBinding } from '../../../../storage/sqlite/browser-tab-binding-repository.js';
 import { isXopcDatabaseOpen } from '../../../../storage/sqlite/index.js';
 import { TaskConversationRepository } from '../../../../tasks/task-conversation-repository.js';
+import { getSessionRecoveryState, resolveSessionRecovery } from '../../../service/restart-recovery.js';
 import { ensureGatewayReadyForSessions, sessionsRouteLog } from './shared.js';
 
 export function registerSessionLifecycleAndMutationRoutes(authenticated: Hono, deps: AuthenticatedRouteDeps): void {
   const { service } = deps;
   const environments = new SessionEnvironmentService();
+
+  // GET /api/sessions/:key/recovery - Inspect restart sentinel, unresolved L2/L3 tool journal, and stream checkpoint
+  authenticated.get('/api/sessions/:key/recovery', async (c) => {
+    const blocked = ensureGatewayReadyForSessions(c, service, 'sessions.run');
+    if (blocked) return blocked;
+    const key = c.req.param('key');
+    const session = await service.sessions.getSession(key);
+    if (!session) return c.json({ ok: false, error: 'Session not found' }, 404);
+    return c.json({ ok: true, payload: getSessionRecoveryState(key) });
+  });
+
+  // POST /api/sessions/:key/recovery/resolve - Resolve an interrupted session awaiting L2/L3 side-effect review
+  const resolveRecoverySchema = z.object({
+    action: z.enum(['mark_completed_and_resume', 'retry_and_resume', 'abort']),
+    note: z.string().trim().max(1000).optional(),
+  });
+  authenticated.post('/api/sessions/:key/recovery/resolve', async (c) => {
+    const blocked = ensureGatewayReadyForSessions(c, service, 'sessions.run');
+    if (blocked) return blocked;
+    const key = c.req.param('key');
+    const session = await service.sessions.getSession(key);
+    if (!session) return c.json({ ok: false, error: 'Session not found' }, 404);
+    const parsed = resolveRecoverySchema.safeParse(await c.req.json().catch(() => ({})));
+    if (!parsed.success) {
+      return c.json({ ok: false, error: 'Invalid recovery resolution request' }, 400);
+    }
+    const result = resolveSessionRecovery({
+      conversationId: key,
+      action: parsed.data.action,
+      note: parsed.data.note,
+    });
+    if (!result.ok) {
+      return c.json({ ok: false, error: result.error ?? 'Recovery resolution failed' }, 409);
+    }
+    service.emit('session.input-state', service.getSessionInputState(key));
+    if (result.shouldDrain) {
+      void service.drainSessionInputs(key);
+    }
+    return c.json({ ok: true, payload: { state: getSessionRecoveryState(key) } });
+  });
 
   // GET /api/sessions/:key/export - Export session (must be before /:key)
   authenticated.get('/api/sessions/:key/export', async (c) => {

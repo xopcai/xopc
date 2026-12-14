@@ -85,8 +85,8 @@ export class GatewayServer {
     console.log(`[GatewayServer] Starting gateway server on ${bindHost}:${this.config.port}...`);
 
     await this.service.start();
-    this.service.registerGatewayShutdownForRestart(async () => {
-      await this.stop();
+    this.service.registerGatewayShutdownForRestart(async (opts) => {
+      await this.stop(opts);
     });
 
     await configureTunnelFromGatewayConfig(this.service.currentConfig, { deferWellKnownFetch: true });
@@ -205,18 +205,19 @@ export class GatewayServer {
 
   async close(opts?: { reason?: string; restartExpectedMs?: number | null }): Promise<void> {
     const reason = opts?.reason ?? 'gateway stopping';
+    const isRestart = opts?.restartExpectedMs != null || /\brestart/i.test(reason);
     console.log(`[GatewayServer] Closing gateway server: ${reason}`);
-    await this.stop();
+    await this.stop({ mode: isRestart ? 'restart' : 'stop', reason: 'graceful_restart' });
   }
 
-  async stop(): Promise<void> {
+  async stop(options?: { mode?: 'stop' | 'restart'; reason?: 'graceful_restart' | 'update' }): Promise<void> {
     if (this.stopPromise) return this.stopPromise;
 
-    this.stopPromise = this.stopInternal();
+    this.stopPromise = this.stopInternal(options);
     return this.stopPromise;
   }
 
-  private async stopInternal(): Promise<void> {
+  private async stopInternal(options?: { mode?: 'stop' | 'restart'; reason?: 'graceful_restart' | 'update' }): Promise<void> {
     console.log('[GatewayServer] Stopping gateway server...');
 
     const forceCloseServer = (server: ServerType) => {
@@ -261,7 +262,7 @@ export class GatewayServer {
       if (this.p2pServer) await getP2pLinkService().shutdown().catch((err) => {
         console.error('[GatewayServer] P2P link shutdown failed:', err);
       });
-      await this.service.stop();
+      await this.service.stop(options);
     } finally {
       for (const server of activeServers) forceCloseServer(server);
       await Promise.all(closePromises);

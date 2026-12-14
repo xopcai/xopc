@@ -65,6 +65,7 @@ const IMMEDIATE_EVICTION_REASONS = new Set([
   'explicit',
   'dispose_all',
   'gateway_stop',
+  'gateway_restart',
   'agent_manager_dispose',
   'test_reset',
   'unsettled_after_timeout',

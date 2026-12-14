@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { appendFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { DurableState } from '../../storage/sqlite/durable-state.js';
+import { getGatewayBootId } from '../../infra/gateway-boot-id.js';
 import { resolveStateDir } from '../../config/paths.js';
 import { resolveGlobalSingleton } from '../../utils/global-singleton.js';
 import { redactSensitiveOutput } from '../../utils/logger.js';
@@ -43,6 +44,8 @@ export interface CommandResult {
   tty?: boolean;
   cols?: number;
   rows?: number;
+  pid?: number;
+  ownerBootId?: string;
 }
 interface RunningCommand {
   owner: string;
@@ -126,6 +129,7 @@ export class CommandRegistry {
       id, command: redactSensitiveOutput(input.command), cwd: input.cwd, status: 'running', exitCode: null,
       createdAtMs: Date.now(), durationMs: 0, timedOut: false, stdout: '', stderr: '', aggregatedOutput: '',
       totalOutputBytes: 0, captureTruncated: false, logPath: join(directory, `${id}.log`), logTruncated: false,
+      ownerBootId: getGatewayBootId(),
       ...(startRevision ? { startRevision } : {}),
     };
     writeFileSync(result.logPath, '', { mode: 0o600, flag: 'wx' });
@@ -152,6 +156,10 @@ export class CommandRegistry {
       input.onOutput?.(stream, value.length > 16_000 ? `${value.slice(0, 16_000)}\n[stream delta truncated]` : value);
     };
     const transport = await startCommandTransport({ program: launch.executable, args: launch.args, shell: launch.shell, cwd: input.cwd, env: input.env, tty: input.tty, cols: input.cols, rows: input.rows, onOutput: append });
+    if (typeof transport.pid === 'number' && transport.pid > 0) {
+      result.pid = transport.pid;
+      this.persist(input.owner, result);
+    }
     const stop = (status: 'cancelled' | 'timed_out') => {
       if (result.status !== 'running' || closed) return;
       result.status = status; result.timedOut = status === 'timed_out';
@@ -185,6 +193,29 @@ export class CommandRegistry {
     return { ...result };
   }
 
+  private isProcessAlive(pid: number | undefined): boolean {
+    if (typeof pid !== 'number' || !Number.isInteger(pid) || pid <= 0) return false;
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch (err) {
+      return (err as NodeJS.ErrnoException)?.code === 'EPERM';
+    }
+  }
+
+  private refreshOutputFromLog(result: CommandResult, maxChars = 50_000): void {
+    if (!result.logPath || !existsSync(result.logPath)) return;
+    try {
+      const content = readFileSync(result.logPath, 'utf8');
+      if (content.length > result.aggregatedOutput.length) {
+        result.aggregatedOutput = content.slice(-maxChars);
+        result.stdout = result.aggregatedOutput;
+      }
+    } catch {
+      /* ignore unreadable log */
+    }
+  }
+
   get(owner: string, id: string): CommandResult | undefined {
     if (!/^[\da-f-]{36}$/.test(id)) return undefined;
     const current = this.running.get(id);
@@ -193,8 +224,13 @@ export class CommandRegistry {
       const result = this.receipts(owner).get(id);
       if (!result) return undefined;
       if (result.status === 'running') {
+        this.refreshOutputFromLog(result);
+        if (this.isProcessAlive(result.pid)) {
+          return { ...result, durationMs: Date.now() - result.createdAtMs };
+        }
         result.status = 'interrupted';
-        result.stderr += '\nRuntime ownership was lost. Process/container state is unknown; inspect before restarting.';
+        result.durationMs = Math.max(result.durationMs, Date.now() - result.createdAtMs);
+        result.stderr += '\nProcess is no longer running after Gateway restart; inspect log output before retrying.';
         this.persist(owner, result);
       }
       return result;
@@ -230,7 +266,19 @@ export class CommandRegistry {
   async cancel(owner: string, id: string): Promise<CommandResult | undefined> {
     const current = this.running.get(id);
     if (current?.owner === owner) { current.stop('cancelled'); return current.done; }
-    return this.get(owner, id);
+    const persisted = this.get(owner, id);
+    if (persisted?.status === 'running' && persisted.pid && this.isProcessAlive(persisted.pid)) {
+      try {
+        if (process.platform !== 'win32') process.kill(-persisted.pid, 'SIGTERM');
+        else process.kill(persisted.pid, 'SIGTERM');
+      } catch {
+        try { process.kill(persisted.pid, 'SIGTERM'); } catch { /* ignore */ }
+      }
+      persisted.status = 'cancelled';
+      persisted.durationMs = Date.now() - persisted.createdAtMs;
+      this.persist(owner, persisted);
+    }
+    return persisted;
   }
   write(owner: string, id: string, chars: string, end = false): boolean {
     const current = this.running.get(id);
@@ -244,8 +292,15 @@ export class CommandRegistry {
     current.transport.resize(cols, rows); current.result.cols = cols; current.result.rows = rows;
     return true;
   }
-  shutdown(): void {
-    for (const command of this.running.values()) command.stop('cancelled');
+  shutdown(options?: { preserveDetached?: boolean }): void {
+    for (const [id, command] of [...this.running.entries()]) {
+      if (options?.preserveDetached && !command.result.tty && command.transport.detach) {
+        command.transport.detach();
+        this.running.delete(id);
+        continue;
+      }
+      command.stop('cancelled');
+    }
   }
   private prune(owner: string): void {
     if (Date.now() - (this.prunedAt.get(owner) ?? 0) < 60_000) return;

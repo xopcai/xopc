@@ -5,7 +5,7 @@ import { TaskRepository } from './task-repository.js';
 import { TaskRunRepository } from './task-run-repository.js';
 import { resolveTaskLocale } from './task-language.js';
 import { isXopcDatabaseOpen, loadTranscriptRowsForSession } from '../storage/sqlite/index.js';
-import { findUnconfirmedToolEffect, RECOVERY_READ_TOOLS } from '../agent/orchestration/turn-recovery.js';
+import { findUnconfirmedJournalEffect, findUnconfirmedToolEffect, RECOVERY_READ_TOOLS } from '../agent/orchestration/turn-recovery.js';
 import { runInIndependentAgentExecution } from '../agent/independent-execution.js';
 import { TaskModelPreflightError } from '../agent/models/turn-candidates.js';
 import { isAssistantDelegatedTask } from '../assistant/repository.js';
@@ -60,7 +60,8 @@ export class TaskRunDispatcher {
       if (this.#activeRunIds.has(run.id)) continue;
       try {
         const unconfirmedEffect = run.conversationId
-          ? findUnconfirmedToolEffect(loadTranscriptRowsForSession(run.conversationId), { allowMissingReadTools: RECOVERY_READ_TOOLS })
+          ? (findUnconfirmedJournalEffect({ conversationId: run.conversationId })
+            ?? findUnconfirmedToolEffect(loadTranscriptRowsForSession(run.conversationId), { allowMissingReadTools: RECOVERY_READ_TOOLS }))
           : undefined;
         if (run.conversationId && !unconfirmedEffect
           && this.#runs.scheduleContinuation({ runId: run.id, expectedVersion: run.version, reason: 'process_restart',

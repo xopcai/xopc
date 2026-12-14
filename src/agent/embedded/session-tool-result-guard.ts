@@ -93,6 +93,7 @@ export interface InstallSessionToolResultGuardResult {
   clearPendingToolResults: () => void;
   getPendingIds: () => string[];
   setActiveTurnId: (turnId: string | null) => void;
+  setInterruptedByRestart: (active: boolean) => void;
 }
 
 /** Idempotent wrapper that also adds the helper methods consumers expect. */
@@ -100,6 +101,7 @@ export type GuardedPiTranscriptManager = SessionManager & {
   flushPendingToolResults?: () => void;
   clearPendingToolResults?: () => void;
   setActiveTurnId?: (turnId: string | null) => void;
+  setInterruptedByRestart?: (active: boolean) => void;
 };
 
 /**
@@ -118,6 +120,7 @@ export function installSessionToolResultGuard(
     clearPendingToolResults: () => guard.clearPending(),
     getPendingIds: () => guard.getPendingIds(),
     setActiveTurnId: (turnId) => guard.setActiveTurnId(turnId),
+    setInterruptedByRestart: (active) => guard.setInterruptedByRestart(active),
   };
 }
 
@@ -165,6 +168,7 @@ export function guardSessionManager(
   tagged.flushPendingToolResults = result.flushPendingToolResults;
   tagged.clearPendingToolResults = result.clearPendingToolResults;
   tagged.setActiveTurnId = result.setActiveTurnId;
+  tagged.setInterruptedByRestart = result.setInterruptedByRestart;
   return tagged;
 }
 
@@ -535,6 +539,7 @@ class ToolResultGuard {
   private readonly allowSyntheticToolResults: boolean;
   private readonly maxToolResultChars: number;
   private activeTurnId: string | null = null;
+  private interruptedByRestart = false;
 
   constructor(sessionManager: SessionManager, opts: ToolResultGuardOptions) {
     this.sessionManager = sessionManager;
@@ -565,10 +570,29 @@ class ToolResultGuard {
     this.activeTurnId = normalizeOptionalString(turnId) ?? null;
   }
 
+  setInterruptedByRestart(active: boolean): void {
+    this.interruptedByRestart = active;
+  }
+
   private withActiveTurnId(message: AgentMessage): AgentMessage {
-    return this.activeTurnId
+    let result = this.activeTurnId
       ? ({ ...message, turnId: this.activeTurnId } as unknown as AgentMessage)
       : message;
+    if (
+      this.interruptedByRestart
+      && (result as { role?: unknown; stopReason?: unknown }).role === 'assistant'
+      && (result as { stopReason?: unknown }).stopReason === 'aborted'
+    ) {
+      const existingMeta = (result as { metadata?: Record<string, unknown> }).metadata;
+      result = {
+        ...result,
+        metadata: {
+          ...(existingMeta && typeof existingMeta === 'object' ? existingMeta : {}),
+          interruptedByRestart: true,
+        },
+      } as unknown as AgentMessage;
+    }
+    return result;
   }
 
   flushPending(): void {

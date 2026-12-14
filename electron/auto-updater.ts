@@ -9,6 +9,7 @@ const { autoUpdater } = electronUpdater;
 import { createLogger } from '@xopcai/xopc/utils/logger.js';
 
 import { bypassNextAppQuitConfirmation } from './quit-confirmation.js';
+import { markNextGatewayStopAsRestart } from './gateway-process.js';
 import { windowsPublishers, verifyWindowsUpdateSignature } from './windows-signature.js';
 
 const log = createLogger('AutoUpdater');
@@ -264,6 +265,7 @@ export function quitAndInstall(): void {
     return;
   }
   log.info('Quitting and installing update...');
+  markNextGatewayStopAsRestart('update');
   bypassNextAppQuitConfirmation();
   autoUpdater.quitAndInstall(false, true);
 }

@@ -4,10 +4,12 @@ import type { IPty } from 'node-pty';
 import { spawnProcess } from '../../process/run-process.js';
 
 export interface CommandTransport {
+  pid?: number;
   completion: Promise<{ exitCode: number | null }>;
   write(text: string, end?: boolean): boolean;
   resize?(cols: number, rows: number): void;
   stop(reason: 'timed_out' | 'cancelled'): void;
+  detach?(): void;
 }
 
 export async function startCommandTransport(input: {
@@ -28,7 +30,7 @@ export async function startCommandTransport(input: {
     const completion = new Promise<{ exitCode: number | null }>(resolve => {
       const exit = child.onExit(event => { closed = true; clearTimeout(killTimer); data.dispose(); exit.dispose(); resolve({ exitCode: event.exitCode }); });
     });
-    return { completion, write(text, end) { if (closed) return false; child.write(text + (end ? '\x04' : '')); return true; },
+    return { pid: child.pid, completion, write(text, end) { if (closed) return false; child.write(text + (end ? '\x04' : '')); return true; },
       resize(cols, rows) { if (!closed) child.resize(cols, rows); },
       stop(reason) {
         if (closed) return;
@@ -42,7 +44,10 @@ export async function startCommandTransport(input: {
   const child: ChildProcess = handle.child;
   child.on('error', error => input.onOutput('stderr', error.message));
   child.stdin?.on('error', error => input.onOutput('stderr', error.message));
-  return { completion: handle.completion,
+  return { pid: child.pid, completion: handle.completion,
     write(text, end) { if (!child.stdin?.writable) return false; if (end) child.stdin.end(text); else child.stdin.write(text); return true; },
-    stop: reason => handle.terminate(reason) };
+    stop: reason => handle.terminate(reason),
+    detach: () => {
+      try { child.unref(); } catch { /* ignore */ }
+    } };
 }

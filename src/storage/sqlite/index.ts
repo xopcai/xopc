@@ -107,6 +107,39 @@ export {
   type SessionInputStatus,
 } from './session-input-repository.js';
 export {
+  DEFAULT_RESTART_SENTINEL_TTL_MS,
+  deleteRestartSentinel,
+  getRestartSentinel,
+  listPendingRestartSentinels,
+  updateRestartSentinelStatus,
+  upsertRestartSentinel,
+  type RestartSentinelReason,
+  type RestartSentinelRecord,
+  type RestartSentinelStatus,
+} from './restart-sentinel-repository.js';
+export {
+  beginToolExecutionJournal,
+  canonicalizeToolArgs,
+  deriveToolIdempotencyKey,
+  findCompletedToolJournalEntry,
+  hashToolArgs,
+  listToolJournalForRun,
+  listUnresolvedToolJournalEntries,
+  resolveUnresolvedToolJournalEntries,
+  settleToolExecutionJournal,
+  type ToolExecutionJournalEntry,
+  type ToolJournalStatus,
+  type ToolSideEffectLevel,
+} from './tool-execution-journal-repository.js';
+export {
+  deleteRunStreamCheckpoint,
+  getLatestRunStreamCheckpointForConversation,
+  getRunStreamCheckpoint,
+  pruneRunStreamCheckpoints,
+  upsertRunStreamCheckpoint,
+  type RunStreamCheckpoint,
+} from './run-stream-checkpoint-repository.js';
+export {
   consumeClarificationApproval,
   consumeClarificationResume,
   createClarificationWait,
@@ -363,6 +396,8 @@ export {
   createResearchCheckpoint,
   getResearchCheckpoint,
   claimResearchCheckpoint,
+  listInterruptedResearchCheckpoints,
+  releaseInterruptedResearchCheckpointLease,
   saveResearchCheckpoint,
   recordResearchEvidence,
   recordResearchSearch,
