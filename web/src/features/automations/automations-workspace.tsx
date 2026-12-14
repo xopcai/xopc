@@ -1013,7 +1013,7 @@ export function AutomationsWorkspace({
       >
         <Dialog.Portal>
           <Dialog.Overlay className="xopc-dialog-overlay fixed inset-0 z-65 bg-scrim" />
-          <Dialog.Content className="xopc-dialog-content fixed left-1/2 top-1/2 z-66 flex h-[min(760px,calc(100vh-2rem))] w-[min(100%-2rem,64rem)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-edge bg-surface-overlay shadow-popover outline-none">
+          <Dialog.Content className="xopc-dialog-content fixed inset-0 z-66 m-auto flex h-[min(760px,calc(100vh-2rem))] w-[min(100%-2rem,64rem)] flex-col overflow-hidden rounded-2xl border border-edge bg-surface-overlay shadow-popover outline-none">
             <div className="flex items-center justify-between gap-3 border-b border-edge px-5 py-4">
               <div className="min-w-0">
                 <Dialog.Title className="text-base font-semibold text-fg">

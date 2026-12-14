@@ -7,7 +7,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../automation-api', () => ({ automationApi: { get: vi.fn(), update: vi.fn(), create: vi.fn(), openConfiguration: vi.fn() } }));
 vi.mock('@/components/markdown/markdown-view', () => ({ MarkdownView: ({ content }: { content: string }) => <div>{content}</div> }));
-vi.mock('@/features/chat/model/model-selector', () => ({ ModelSelector: () => null }));
+const modelSelectorProps = vi.fn();
+vi.mock('@/features/chat/model/model-selector', () => ({
+  ModelSelector: (props: Record<string, unknown>) => {
+    modelSelectorProps(props);
+    return null;
+  },
+}));
 vi.mock('@/features/chat/agent-selection/chat-agents-api', () => ({ fetchChatAgents: async () => ({ defaultId: 'main', items: [{ id: 'main', name: 'Main' }, { id: 'research', name: 'Research' }] }) }));
 import { automationApi, type Automation } from '../automation-api';
 import { AutomationTaskCard, AutomationEditDialog } from '../automation-task-card';
@@ -170,6 +176,45 @@ describe('scheduled task card and shared editor', () => {
     expect(document.querySelector('[aria-label="运行日期"]')?.textContent).toContain('2099');
     await act(async () => Array.from(document.querySelectorAll('button')).find(element => element.textContent === '保存')!.click());
     expect(automationApi.update).toHaveBeenCalledWith(task.id, expect.objectContaining({ trigger: { kind: 'schedule', schedule: { kind: 'once', at: new Date(`2099-01-02T${String(new Date('2099-01-01T09:00:00Z').getHours()).padStart(2, '0')}:00`).toISOString() } } }));
+  });
+
+  it('configures the model selector and modal layout so the model dropdown is not clipped', async () => {
+    await act(async () => root.render(<AutomationEditDialog automation={task} language="zh" onClose={vi.fn()} />));
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+    expect(dialog?.className).toContain('inset-0');
+    expect(dialog?.className).toContain('m-auto');
+    expect(dialog?.className).not.toContain('-translate-x-1/2');
+    expect(dialog?.className).not.toContain('-translate-y-1/2');
+    expect(modelSelectorProps).toHaveBeenCalledWith(expect.objectContaining({
+      contentAlign: 'start',
+      className: expect.stringContaining('w-full'),
+    }));
+  });
+
+  it('lets the user pick a timezone from a searchable dropdown and saves it', async () => {
+    vi.mocked(automationApi.update).mockResolvedValue({ automation: task });
+    await act(async () => root.render(<AutomationEditDialog automation={task} language="zh" onClose={vi.fn()} />));
+    const timezoneTrigger = document.querySelector<HTMLButtonElement>('button[aria-label="时区"]');
+    expect(timezoneTrigger).not.toBeNull();
+    expect(timezoneTrigger?.textContent).toContain('Asia/Shanghai');
+    expect(document.querySelector('input[placeholder="Asia/Shanghai"]')).toBeNull();
+
+    await act(async () => { timezoneTrigger!.click(); });
+    const search = document.querySelector<HTMLInputElement>('input[type="search"]');
+    expect(search).not.toBeNull();
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'New York');
+      search!.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const newYorkOption = Array.from(document.querySelectorAll('button')).find(element => element.textContent?.includes('America/New York'));
+    expect(newYorkOption).toBeDefined();
+    await act(async () => { newYorkOption!.click(); });
+
+    await act(async () => Array.from(document.querySelectorAll('button')).find(element => element.textContent === '保存')!.click());
+    expect(automationApi.update).toHaveBeenCalledWith(task.id, expect.objectContaining({
+      trigger: { kind: 'schedule', schedule: expect.objectContaining({ kind: 'cron', tz: 'America/New_York' }) },
+    }));
   });
 
 });

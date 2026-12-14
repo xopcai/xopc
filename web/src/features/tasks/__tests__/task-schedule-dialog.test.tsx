@@ -13,6 +13,16 @@ vi.mock('@/components/ui/date-time-picker', () => ({
 }));
 vi.mock('@/features/automations/automation-api', () => ({ automationApi: { create: vi.fn(), update: vi.fn() } }));
 vi.mock('@/components/ui/popover-select', () => ({
+  PopoverSelect: ({ value, options, ariaLabel, onChange }: {
+    value: string;
+    options: Array<{ value: string; label: string }>;
+    ariaLabel?: string;
+    onChange: (value: string) => void;
+  }) => (
+    <select aria-label={ariaLabel} value={value} onChange={event => onChange(event.target.value)}>
+      {options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+    </select>
+  ),
   Select: (props: SelectHTMLAttributes<HTMLSelectElement>) => <select {...props} />,
   SelectOption: (props: SelectHTMLAttributes<HTMLOptionElement>) => <option {...props} />,
 }));

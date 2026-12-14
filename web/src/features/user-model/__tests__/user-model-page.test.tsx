@@ -6,6 +6,19 @@ import { SWRConfig } from 'swr';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useLocaleStore } from '@/stores/locale-store';
+
+vi.mock('@/components/block-editor', () => ({
+  BlockEditor: ({ initialContent, onChange }: { initialContent: string; onChange: (value: string) => void }) => (
+    <textarea aria-label="Visual editor" defaultValue={initialContent} onChange={(event) => onChange(event.target.value)} />
+  ),
+}));
+
+vi.mock('@/components/markdown/markdown-editor', () => ({
+  MarkdownEditor: ({ initialContent, onChange }: { initialContent: string; onChange: (value: string) => void }) => (
+    <textarea aria-label="Markdown source editor" defaultValue={initialContent} onChange={(event) => onChange(event.target.value)} />
+  ),
+}));
+
 import { UserModelPage } from '../user-model-page';
 
 const mockTree = {
@@ -132,10 +145,23 @@ describe('UserModelPage (Memory 2.0 Modified Option A)', () => {
     root = createRoot(container);
     useLocaleStore.setState({ language: 'zh' });
     vi.restoreAllMocks();
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
       if (url.includes('/api/memory/tree')) {
         return new Response(JSON.stringify(mockTree), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.includes('/api/memory/docs/profile/raw')) {
+        const parsed = JSON.parse(String(init?.body ?? '{}')) as { rawMarkdown?: string };
+        return new Response(JSON.stringify({
+          doc: {
+            ...mockProfileDoc,
+            contentHash: 'h1-saved',
+            rawMarkdown: parsed.rawMarkdown ?? mockProfileDoc.rawMarkdown,
+          },
+        }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
       }
       if (url.includes('/api/memory/docs/profile')) {
         return new Response(JSON.stringify({ doc: mockProfileDoc }), { status: 200, headers: { 'Content-Type': 'application/json' } });
@@ -182,8 +208,70 @@ describe('UserModelPage (Memory 2.0 Modified Option A)', () => {
     await act(async () => {
       mdBtn!.click();
     });
-    const textarea = container.querySelector('textarea');
+    await flush();
+    const textarea = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Markdown source editor"]');
     expect(textarea?.value).toContain('id: profile');
+  });
+
+  it('supports visual editing with frontmatter preservation, markdown source editing, and rendered preview', async () => {
+    await act(async () => {
+      root.render(
+        <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+          <MemoryRouter initialEntries={['/user-model']}>
+            <UserModelPage />
+          </MemoryRouter>
+        </SWRConfig>,
+      );
+    });
+    await flush();
+
+    // Switch to Visual Editor: frontmatter is hidden from the visual body.
+    const visualBtn = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.includes('可视化编辑'));
+    expect(visualBtn).toBeTruthy();
+    await act(async () => { visualBtn!.click(); });
+    await flush();
+
+    const visualEditor = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Visual editor"]');
+    expect(visualEditor).toBeTruthy();
+    expect(visualEditor?.value).not.toContain('id: profile');
+    expect(visualEditor?.value).toContain('## AI 眼中的你');
+
+    // Edit in visual mode and verify frontmatter stays intact in Markdown source mode.
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(
+        visualEditor,
+        '## AI 眼中的你\n你是 Mic，偏好简洁中文。\n',
+      );
+      visualEditor!.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+
+    const mdBtn = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.includes('Markdown 源码'));
+    await act(async () => { mdBtn!.click(); });
+    await flush();
+
+    const sourceEditor = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Markdown source editor"]');
+    expect(sourceEditor?.value).toContain('---\nid: profile\ntitle: 关于你\n---');
+    expect(sourceEditor?.value).toContain('你是 Mic，偏好简洁中文。');
+
+    // Switch to rendered preview inside Markdown mode.
+    const previewBtn = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.trim() === '预览');
+    expect(previewBtn).toBeTruthy();
+    await act(async () => { previewBtn!.click(); });
+    await flush();
+    expect(container.textContent).toContain('你是 Mic，偏好简洁中文。');
+    expect(container.textContent).not.toContain('id: profile');
+
+    // Save the combined YAML + edited body.
+    const saveBtn = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.includes('保存'));
+    expect(saveBtn?.disabled).toBe(false);
+    await act(async () => { saveBtn!.click(); });
+    await flush();
+
+    const saveCall = vi.mocked(globalThis.fetch).mock.calls.find(([input]) => String(input).includes('/api/memory/docs/profile/raw'));
+    expect(saveCall).toBeDefined();
+    const sent = JSON.parse(String(saveCall![1]?.body ?? '{}')) as { rawMarkdown: string };
+    expect(sent.rawMarkdown).toContain('---\nid: profile\ntitle: 关于你\n---');
+    expect(sent.rawMarkdown).toContain('你是 Mic，偏好简洁中文。');
   });
 
   it('shows revision timeline with expandable red/green diff and revert button', async () => {
@@ -206,5 +294,54 @@ describe('UserModelPage (Memory 2.0 Modified Option A)', () => {
       revBtn!.click();
     });
     expect(container.textContent).toContain('+- [2026-12-10]');
+  });
+
+  it('copies the memory directory path via the Electron clipboard bridge without throwing when navigator.clipboard rejects', async () => {
+    const execCommandDescriptor = Object.getOwnPropertyDescriptor(document, 'execCommand');
+    const clipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    const electronApiDescriptor = Object.getOwnPropertyDescriptor(window, 'electronAPI');
+    const electronWriteText = vi.fn().mockResolvedValue(true);
+
+    Object.defineProperty(document, 'execCommand', { configurable: true, value: () => false });
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: vi.fn().mockRejectedValue(new DOMException('Write permission denied.', 'NotAllowedError')) },
+    });
+    Object.defineProperty(window, 'electronAPI', {
+      configurable: true,
+      value: { clipboard: { writeText: electronWriteText } },
+    });
+
+    try {
+      await act(async () => {
+        root.render(
+          <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+            <MemoryRouter initialEntries={['/user-model']}>
+              <UserModelPage />
+            </MemoryRouter>
+          </SWRConfig>,
+        );
+      });
+      await flush();
+
+      const copyBtn = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.includes('~/.xopc/memory'));
+      expect(copyBtn).toBeTruthy();
+
+      await act(async () => {
+        copyBtn!.click();
+        await Promise.resolve();
+      });
+      await flush();
+
+      expect(electronWriteText).toHaveBeenCalledWith('/Users/tester/.xopc/memory');
+      expect(container.textContent).toContain('已复制目录路径');
+    } finally {
+      if (execCommandDescriptor) Object.defineProperty(document, 'execCommand', execCommandDescriptor);
+      else Reflect.deleteProperty(document, 'execCommand');
+      if (clipboardDescriptor) Object.defineProperty(navigator, 'clipboard', clipboardDescriptor);
+      else Reflect.deleteProperty(navigator, 'clipboard');
+      if (electronApiDescriptor) Object.defineProperty(window, 'electronAPI', electronApiDescriptor);
+      else Reflect.deleteProperty(window, 'electronAPI');
+    }
   });
 });

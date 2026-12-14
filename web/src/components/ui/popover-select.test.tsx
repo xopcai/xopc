@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 
 import { APP_PORTALED_POPOVER_Z } from '@/lib/settings-shell-dialog-layer';
+import { resolvePopoverCollisionBoundary } from '@/lib/settings-shell-layer-context';
 
 import { PopoverSelect } from './popover-select';
 
@@ -157,5 +158,25 @@ describe('PopoverSelect', () => {
     const innerPopover = container.querySelector<HTMLElement>('[data-testid="inner-popover"]');
     expect(innerPopover?.querySelector('[data-select-scroll-region]')).toBeNull();
     expect(outerModal?.querySelector('[data-select-scroll-region]')).not.toBeNull();
+  });
+
+  it('uses a transformed overflow-clipping modal as the collision boundary, but not a non-transformed one', () => {
+    const transformedModal = document.createElement('div');
+    transformedModal.style.overflow = 'hidden';
+    transformedModal.style.transform = 'translate(-50%, -50%)';
+    document.body.appendChild(transformedModal);
+
+    const staticModal = document.createElement('div');
+    staticModal.style.overflow = 'hidden';
+    document.body.appendChild(staticModal);
+
+    try {
+      expect(resolvePopoverCollisionBoundary(transformedModal)).toBe(transformedModal);
+      expect(resolvePopoverCollisionBoundary(staticModal)).toBeUndefined();
+      expect(resolvePopoverCollisionBoundary(null)).toBeUndefined();
+    } finally {
+      transformedModal.remove();
+      staticModal.remove();
+    }
   });
 });
