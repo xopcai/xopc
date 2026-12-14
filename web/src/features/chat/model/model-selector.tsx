@@ -21,6 +21,7 @@ import { cn } from '@/lib/cn';
 import { interaction } from '@/lib/interaction';
 import { settingsShellPopoverZClass } from '@/lib/settings-shell-layer.utils';
 import {
+  resolvePopoverCollisionBoundary,
   useResolvedPopoverPortalContainer,
   useSettingsShellPopoverLayer,
 } from '@/lib/settings-shell-layer-context';
@@ -65,7 +66,7 @@ export function ModelSelector({
   compact,
   showProviderInTrigger = true,
   contentSide = 'bottom',
-  contentAlign = 'end',
+  contentAlign = 'start',
   className,
   popoverContentClassName,
   /** Chat header: footer link to provider (API key) settings. */
@@ -185,6 +186,7 @@ export function ModelSelector({
           side={contentSide}
           sideOffset={4}
           align={contentAlign}
+          collisionBoundary={open ? resolvePopoverCollisionBoundary(portalContainer) : undefined}
           collisionPadding={8}
           onOpenAutoFocus={(e) => e.preventDefault()}
         >

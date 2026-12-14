@@ -16,11 +16,11 @@ import {
   History,
   LayoutGrid,
   Loader2,
+  Pencil,
   Pin,
   Plus,
   RefreshCw,
   RotateCcw,
-  Save,
   Search,
   Settings2,
   Shield,
@@ -31,7 +31,7 @@ import {
   UserRound,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import useSWR from 'swr';
 import { useDebounce } from 'use-debounce';
@@ -41,6 +41,7 @@ import { Select, SelectOption } from '@/components/ui/popover-select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { UnderstandingStatusButton } from '@/features/work-discovery/understanding-status-button';
 import { cn } from '@/lib/cn';
+import { copyTextToClipboard } from '@/lib/copy-to-clipboard';
 import { useLocaleStore } from '@/stores/locale-store';
 import { usePageHeaderStore } from '@/stores/page-header-store';
 
@@ -67,10 +68,11 @@ import {
   type ParsedMemoryEntry,
 } from './memory-api';
 import { MemoryDiffView } from './memory-diff-view';
+import { MemoryMarkdownWorkspace } from './memory-markdown-workspace';
 import { MemoryRecallDebugger } from './memory-recall-debugger';
 
 type SpecialPane = 'timeline' | 'settings';
-type ViewMode = 'cards' | 'markdown';
+type ViewMode = 'cards' | 'visual' | 'markdown';
 
 function originBadgeText(origin: ParsedMemoryEntry['origin'], zh: boolean): string {
   switch (origin) {
@@ -138,7 +140,6 @@ export function MemoryCenterPage() {
 
   // Raw Markdown editor state
   const [rawDraft, setRawDraft] = useState('');
-  const [rawDirty, setRawDirty] = useState(false);
   const [savingRaw, setSavingRaw] = useState(false);
 
   // Inline entry editing / adding
@@ -159,6 +160,11 @@ export function MemoryCenterPage() {
 
   // Path copy state
   const [copiedPath, setCopiedPath] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => () => {
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+  }, []);
 
   // Timeline diff expansion
   const [expandedRevisionIds, setExpandedRevisionIds] = useState<Set<string>>(new Set());
@@ -195,10 +201,11 @@ export function MemoryCenterPage() {
     fetchMemoryPrivacySettings,
   );
 
+  const rawDirty = activeDoc ? rawDraft !== activeDoc.rawMarkdown : false;
+
   useEffect(() => {
     if (activeDoc) {
       setRawDraft(activeDoc.rawMarkdown);
-      setRawDirty(false);
       setAddingSection(null);
       setEditingEntryKey(null);
     }
@@ -281,7 +288,7 @@ export function MemoryCenterPage() {
     setSavingRaw(true);
     try {
       const res = await saveMemoryDocRaw(activeDoc.docId, rawDraft);
-      setRawDirty(false);
+      setRawDraft(res.doc.rawMarkdown);
       await Promise.all([mutateDoc(res.doc, false), mutateTree(), mutateRevisions()]);
       setBannerMessage({ text: zh ? '已保存 Markdown 并刷新检索索引' : 'Saved Markdown & updated search index', tone: 'ok' });
     } catch (err) {
@@ -291,9 +298,9 @@ export function MemoryCenterPage() {
     }
   }, [activeDoc, mutateDoc, mutateRevisions, mutateTree, rawDirty, rawDraft, savingRaw, zh]);
 
-  // Cmd+S shortcut in Markdown mode
+  // Cmd+S shortcut in visual / Markdown editor modes
   useEffect(() => {
-    if (viewMode !== 'markdown') return;
+    if (viewMode !== 'visual' && viewMode !== 'markdown') return;
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
@@ -486,11 +493,19 @@ export function MemoryCenterPage() {
     }
   };
 
-  const handleCopyDir = () => {
+  const handleCopyDir = async () => {
     if (!tree?.memoryDir) return;
-    void navigator.clipboard?.writeText(tree.memoryDir);
+    const copied = await copyTextToClipboard(tree.memoryDir);
+    if (!copied) {
+      setBannerMessage({
+        text: zh ? `无法复制目录路径：${tree.memoryDir}` : `Could not copy path: ${tree.memoryDir}`,
+        tone: 'error',
+      });
+      return;
+    }
     setCopiedPath(true);
-    setTimeout(() => setCopiedPath(false), 1800);
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = setTimeout(() => setCopiedPath(false), 1800);
   };
 
   const visibleSections = useMemo(() => {
@@ -841,7 +856,7 @@ export function MemoryCenterPage() {
           {tree?.memoryDir ? (
             <button
               type="button"
-              onClick={handleCopyDir}
+              onClick={() => void handleCopyDir()}
               title={tree.memoryDir}
               className="mt-1 flex w-full items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] text-fg-subtle transition-colors hover:bg-surface-hover hover:text-fg-muted"
             >
@@ -1174,11 +1189,16 @@ export function MemoryCenterPage() {
                   ) : null}
                 </div>
 
-                {/* Top-Right View Mode Switch: Card View (default) <-> Markdown Source */}
+                {/* Top-Right View Mode Switch: Cards <-> Visual Editor <-> Markdown Source */}
                 <div className="flex shrink-0 items-center gap-2">
-                  <div className="inline-flex rounded-lg border border-edge-subtle bg-surface-panel p-0.5">
+                  <div
+                    role="group"
+                    aria-label={zh ? '视图模式' : 'View mode'}
+                    className="inline-flex rounded-lg border border-edge-subtle bg-surface-panel p-0.5"
+                  >
                     <button
                       type="button"
+                      aria-pressed={viewMode === 'cards'}
                       onClick={() => setViewMode('cards')}
                       className={cn(
                         'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
@@ -1190,6 +1210,19 @@ export function MemoryCenterPage() {
                     </button>
                     <button
                       type="button"
+                      aria-pressed={viewMode === 'visual'}
+                      onClick={() => setViewMode('visual')}
+                      className={cn(
+                        'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
+                        viewMode === 'visual' ? 'bg-surface-base text-fg shadow-xs' : 'text-fg-muted hover:text-fg',
+                      )}
+                    >
+                      <Pencil className="size-3.5" aria-hidden />
+                      <span>{zh ? '可视化编辑' : 'Visual'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={viewMode === 'markdown'}
                       onClick={() => setViewMode('markdown')}
                       className={cn(
                         'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
@@ -1249,36 +1282,20 @@ export function MemoryCenterPage() {
                 </section>
               ) : null}
 
-              {/* VIEW MODE A: MARKDOWN SOURCE EDITOR */}
-              {viewMode === 'markdown' ? (
-                <section className="overflow-hidden rounded-2xl border border-edge bg-surface-panel">
-                  <div className="flex items-center justify-between gap-3 border-b border-edge-subtle px-4 py-2.5">
-                    <span className="font-mono text-xs text-fg-subtle">{activeDoc.relPath}</span>
-                    <div className="flex items-center gap-2">
-                      {rawDirty ? (
-                        <span className="text-xs text-amber-600 dark:text-amber-400">
-                          {zh ? '有未保存更改' : 'Unsaved changes'}
-                        </span>
-                      ) : null}
-                      <Button
-                        type="button"
-                        className="h-7 gap-1 px-2.5 text-xs"
-                        disabled={!rawDirty || savingRaw}
-                        onClick={() => void handleSaveRaw()}
-                      >
-                        {savingRaw ? <Loader2 className="size-3.5 animate-spin" /> : <Save className="size-3.5" />}
-                        <span>{zh ? '保存 (⌘S)' : 'Save'}</span>
-                      </Button>
-                    </div>
-                  </div>
-                  <textarea
-                    value={rawDraft}
-                    onChange={(e) => { setRawDraft(e.target.value); setRawDirty(true); }}
-                    rows={24}
-                    spellCheck={false}
-                    className="w-full resize-y bg-surface-base p-4 font-mono text-xs leading-6 text-fg focus:outline-none"
-                  />
-                </section>
+              {/* VIEW MODE A: VISUAL / MARKDOWN WORKSPACE */}
+              {viewMode === 'visual' || viewMode === 'markdown' ? (
+                <MemoryMarkdownWorkspace
+                  docId={activeDoc.docId}
+                  contentHash={activeDoc.contentHash}
+                  relPath={activeDoc.relPath}
+                  mode={viewMode}
+                  draft={rawDraft}
+                  dirty={rawDirty}
+                  saving={savingRaw}
+                  zh={zh}
+                  onChangeDraft={setRawDraft}
+                  onSave={handleSaveRaw}
+                />
               ) : (
                 /* VIEW MODE B: DEFAULT STRUCTURED CARD VIEW */
                 <div className="space-y-4">

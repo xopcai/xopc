@@ -6,6 +6,7 @@ import { cn } from '@/lib/cn';
 import { Skeleton } from '@/components/ui/skeleton';
 import { settingsShellPopoverZClass } from '@/lib/settings-shell-layer.utils';
 import {
+  resolvePopoverCollisionBoundary,
   useResolvedPopoverPortalContainer,
   useSettingsShellPopoverLayer,
 } from '@/lib/settings-shell-layer-context';
@@ -173,6 +174,7 @@ export function PopoverSelect({
           side={side}
           align={align}
           sideOffset={4}
+          collisionBoundary={open ? resolvePopoverCollisionBoundary(portalContainer) : undefined}
           collisionPadding={8}
           className={cn(
             popoverZ,
