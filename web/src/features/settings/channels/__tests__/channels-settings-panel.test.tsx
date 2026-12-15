@@ -69,8 +69,12 @@ beforeEach(() => {
   root = createRoot(container);
 });
 
-afterEach(() => {
+afterEach(async () => {
   act(() => root.unmount());
+  // Radix restores focus on the next timer tick after unmounting the dialog.
+  await act(async () => {
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  });
   container.remove();
   useLocaleStore.setState({ language: priorLanguage });
   useGatewayStore.setState({ conversationId: priorConversationId });
