@@ -32,7 +32,7 @@ struct AssistantRecoveryTests {
 
     @Test func longHistoryStreamingPreservesIdentityAndReplays() {
         let buffer = ChatStreamBuffer()
-        var history = (0 ..< 10_000).map { index in
+        var history = (0 ..< 10000).map { index in
             TimelineMessage(id: "row-\(index)", role: "user", text: "消息 \(index)", isPending: false)
         }
         let clock = ContinuousClock()
@@ -48,14 +48,16 @@ struct AssistantRecoveryTests {
             durations.append(elapsed)
         }
         let rows = VisibleTimeline(history)
-        #expect(rows.count == 10_001)
+        #expect(rows.count == 10001)
         #expect(rows[0].id == "row-0")
-        #expect(rows[10_000].id == "answer")
-        #expect(rows.message(at: 10_000).text == String(repeating: "a", count: 1920))
+        #expect(rows[10000].id == "answer")
+        #expect(rows.message(at: 10000).text == String(repeating: "a", count: 1920))
         #expect(buffer.append(recoveryDelta("a", offset: 0), runID: "run", visible: history) == "replay")
         print("LongChatBench streamBatchP95=\(durations.sorted()[113])")
     }
+}
 
+extension AssistantRecoveryTests {
     @Test func aGenericA2uiCardSurvivesCompletionAndReopening() async throws {
         let state = AssistantState()
         let conversation = ConversationSelection.existing(id: "history", title: "A2UI", agentId: "main")

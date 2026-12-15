@@ -154,7 +154,9 @@ final class BrowserLiveWebBridge: NSObject, WKScriptMessageHandler, WKNavigation
         case "ready":
             markReady()
         case "media_state":
-            if let state = object["state"] as? String { onEvent?(.mediaState(state)) }
+            if let state = object["state"] as? String {
+                onEvent?(.mediaState(state))
+            }
         case "playing":
             onEvent?(.playing)
         case "presented":
@@ -176,22 +178,21 @@ final class BrowserLiveWebBridge: NSObject, WKScriptMessageHandler, WKNavigation
         case "dc_close":
             onEvent?(.dataChannelClose)
         case "signal":
-            if let signal = object["signal"],
-               JSONSerialization.isValidJSONObject(signal),
-               let signalData = try? JSONSerialization.data(withJSONObject: signal, options: [])
-            {
+            if let signalData = Self.encodeJSON(object["signal"]) {
                 onEvent?(.signal(signalData))
             }
         case "dc_message":
-            if let payload = object["payload"],
-               JSONSerialization.isValidJSONObject(payload),
-               let payloadData = try? JSONSerialization.data(withJSONObject: payload, options: [])
-            {
+            if let payloadData = Self.encodeJSON(object["payload"]) {
                 onEvent?(.dataChannelMessage(payloadData))
             }
         default:
             break
         }
+    }
+
+    private static func encodeJSON(_ value: Any?) -> Data? {
+        guard let value, JSONSerialization.isValidJSONObject(value) else { return nil }
+        return try? JSONSerialization.data(withJSONObject: value)
     }
 
     private static func parseVideoSize(from object: [String: Any]) -> (width: Int, height: Int)? {

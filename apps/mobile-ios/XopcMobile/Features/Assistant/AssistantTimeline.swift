@@ -23,12 +23,21 @@ struct VisibleTimeline: RandomAccessCollection {
         }
     }
 
-    var startIndex: Int { 0 }
-    var endIndex: Int { prefixCount + visibleSuffix.count }
+    var startIndex: Int {
+        0
+    }
+
+    var endIndex: Int {
+        prefixCount + visibleSuffix.count
+    }
+
     func message(at index: Int) -> TimelineMessage {
         messages[index < prefixCount ? index : visibleSuffix[index - prefixCount]]
     }
-    subscript(index: Int) -> Row { Row(id: message(at: index).scrollID, offset: index) }
+
+    subscript(index: Int) -> Row {
+        Row(id: message(at: index).scrollID, offset: index)
+    }
 }
 
 extension AssistantState {

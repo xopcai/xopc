@@ -115,7 +115,9 @@ final class BrowserLiveStore {
 
     var hasControlFrame: Bool {
         guard !isAppInactive, !shouldShowPrivacyShield, activeStatus?.available == true else { return false }
-        if streamPhase == .snapshot { return snapshotFallback && fallbackFrameImage != nil }
+        if streamPhase == .snapshot {
+            return snapshotFallback && fallbackFrameImage != nil
+        }
         guard streamPhase == .playing, let videoSize else { return false }
         return videoSize.width > 0 && videoSize.height > 0
     }
@@ -363,7 +365,9 @@ final class BrowserLiveStore {
             guard activeConversationID == conversationID, hasControlFrame, snapshot.isOwnControl,
                   (snapshot.controlEpoch ?? 0) > 0, snapshot.browserSessionId == target.browserSessionId
             else {
-                if activeConversationID == conversationID { handleControlLost(message: nil) }
+                if activeConversationID == conversationID {
+                    handleControlLost(message: nil)
+                }
                 guard snapshot.isOwnControl else { return }
                 _ = try? await GatewayClient(configuration: configuration).releaseManagedBrowser(
                     conversationID: conversationID, clientID: clientID, epoch: snapshot.controlEpoch
@@ -900,7 +904,9 @@ final class BrowserLiveStore {
     }
 
     private func invalidateMedia() {
-        if streamPhase == .playing { streamPhase = .connecting }
+        if streamPhase == .playing {
+            streamPhase = .connecting
+        }
         fallbackFrameImage = nil
         pendingTakeover = nil
         guard ownsControlLease, let conversationID = activeConversationID,
@@ -978,7 +984,9 @@ final class BrowserLiveStore {
             dataChannelOpen = true
         case .dataChannelClose:
             dataChannelOpen = false
-            if ownsControlLease { invalidateMedia() }
+            if ownsControlLease {
+                invalidateMedia()
+            }
         case let .dataChannelMessage(data):
             handleDataChannelMessage(data)
         case .processTerminated:
@@ -1153,7 +1161,9 @@ final class BrowserLiveStore {
             handleControlLost(message: nil)
         }
 
-        if !status.isPrivacyPaused, streamPhase == .privacyPaused { streamPhase = .connecting }
+        if !status.isPrivacyPaused, streamPhase == .privacyPaused {
+            streamPhase = .connecting
+        }
         webBridge.sendPrivacy(active: isAppInactive || shouldShowPrivacyShield)
     }
 
@@ -1195,7 +1205,9 @@ final class BrowserLiveStore {
         statusesByConversation[conversationID] = preserved
         maybeAutoOpenMiniPiP(for: conversationID, status: preserved)
         if activeConversationID == conversationID {
-            if !preserved.isPrivacyPaused, streamPhase == .privacyPaused { streamPhase = .connecting }
+            if !preserved.isPrivacyPaused, streamPhase == .privacyPaused {
+                streamPhase = .connecting
+            }
             webBridge.sendPrivacy(active: isAppInactive || shouldShowPrivacyShield)
         }
     }

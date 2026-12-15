@@ -5,7 +5,10 @@ import Foundation
         var base: TimelineMessage
         let prefixLength: Int
         var suffix = ""
-        var length: Int { prefixLength + suffix.utf16.count }
+        var length: Int {
+            prefixLength + suffix.utf16.count
+        }
+
         init(_ base: TimelineMessage) {
             self.base = base
             prefixLength = base.text.utf16.count
@@ -36,11 +39,15 @@ import Foundation
     func append(_ event: RunStreamEvent, runID: String, visible: [TimelineMessage], conversationSurface: Bool = false) -> String {
         guard let delta = event.delta, !delta.isEmpty else { return "replay" }
         let id = event.messageId ?? runID
-        if narrations.contains(id) { return "replay" }
+        if narrations.contains(id) {
+            return "replay"
+        }
         let isConversation = conversationSurface || event.textSurface == "conversation"
         let retained = pending[id]
         let displayed = visible.last?.id == id ? visible.last : visible.last { $0.id == id }
-        if displayed?.isPending == false { return "replay" }
+        if displayed?.isPending == false {
+            return "replay"
+        }
         // Neither a buffered delta nor an already displayed row needs a new timestamp.
         let base = retained?.base ?? displayed ?? TimelineMessage(
             id: id, role: "assistant", text: "", isPending: true, answerConfirmed: false,
@@ -53,15 +60,21 @@ import Foundation
         let overlap = min(next.length - offset, delta.utf16.count)
         if overlap > 0 {
             let prefixCount = max(0, min(overlap, next.prefixLength - offset))
-            if prefixCount > 0 && !next.base.text.utf16.dropFirst(offset).prefix(prefixCount)
-                .elementsEqual(delta.utf16.prefix(prefixCount)) { return "gap" }
-            if overlap > prefixCount && !next.suffix.utf16.dropFirst(max(0, offset - next.prefixLength))
-                .prefix(overlap - prefixCount).elementsEqual(delta.utf16.dropFirst(prefixCount).prefix(overlap - prefixCount)) {
+            if prefixCount > 0, !next.base.text.utf16.dropFirst(offset).prefix(prefixCount)
+                .elementsEqual(delta.utf16.prefix(prefixCount))
+            {
+                return "gap"
+            }
+            if overlap > prefixCount, !next.suffix.utf16.dropFirst(max(0, offset - next.prefixLength))
+                .prefix(overlap - prefixCount).elementsEqual(delta.utf16.dropFirst(prefixCount).prefix(overlap - prefixCount))
+            {
                 return "gap"
             }
         }
         guard overlap < delta.utf16.count else { return "replay" }
-        if isConversation { next.base.conversationSurface = true }
+        if isConversation {
+            next.base.conversationSurface = true
+        }
         next.suffix.append(overlap == 0 ? delta : String(decoding: delta.utf16.dropFirst(overlap), as: UTF16.self))
         if retained == nil {
             order.append(id)
@@ -76,7 +89,9 @@ import Foundation
         return rows
     }
 
-    var hasPending: Bool { !order.isEmpty }
+    var hasPending: Bool {
+        !order.isEmpty
+    }
 
     func drain(into rows: inout [TimelineMessage]) {
         guard hasPending else { return }

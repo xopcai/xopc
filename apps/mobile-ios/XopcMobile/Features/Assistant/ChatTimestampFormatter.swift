@@ -78,8 +78,8 @@ enum ChatTimestamp {
     ) -> String? {
         guard let current = timestamp(index), current > 0 else { return nil }
         var previous: Int64?
-        for i in stride(from: index - 1, through: 0, by: -1) {
-            if let value = timestamp(i), value > 0 {
+        for previousIndex in stride(from: index - 1, through: 0, by: -1) {
+            if let value = timestamp(previousIndex), value > 0 {
                 previous = value
                 break
             }

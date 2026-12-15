@@ -38,7 +38,7 @@ struct ChatSidebarSlide {
         duration = reduceMotion || remaining == 0 ? 0 : max(0.08, min(base, flick))
     }
 
-    // Sample the same ease-out curve only when another gesture interrupts the slide.
+    /// Sample the same ease-out curve only when another gesture interrupts the slide.
     func position(at time: TimeInterval) -> CGFloat {
         guard duration > 0, time < start + duration else { return target }
         let progress = UnitCurve.easeOut.value(at: max(0, time - start) / duration)
@@ -107,11 +107,15 @@ private struct ChatSidebarLayer<Sidebar: View>: View {
             // Even a cancelled drag entirely between two frames must settle.
             .onChange(of: Destination(open: isOpen, release: release), initial: true) { _, destination in
                 dragOrigin = nil
-                if destination.open { mounted = true }
+                if destination.open {
+                    mounted = true
+                }
                 settle(open: destination.open)
             }
             .onChange(of: canOpenBySwipe) { _, enabled in
-                if !enabled && !isOpen && dragOrigin != nil { finish(0, velocity: 0, opening: true) }
+                if !enabled, !isOpen, dragOrigin != nil {
+                    finish(0, velocity: 0, opening: true)
+                }
             }
     }
 
