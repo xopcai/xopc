@@ -1084,6 +1084,25 @@ class BridgeTest(unittest.TestCase):
             agent.predict("Fill the requested cells", {"screenshot": image(), "accessibility_tree": frame()})
         self.assertNotIn("recovery", request.call_args.args[0])
 
+    def test_worksheet_save_guidance_reserves_inputs_at_the_end_of_the_budget(self):
+        workbook = ('<desktop xmlns:s="https://accessibility.ubuntu.example.org/ns/state">'
+                    '<application name="soffice"><frame name="Workbook.xlsx - LibreOffice Calc" '
+                    's:active="true" s:showing="true"><document-spreadsheet/></frame></application></desktop>')
+        format_dialog = workbook.replace('</application>', '<dialog s:showing="true"/></application>')
+        unfinished = {"kind": "finished", "claimedSuccess": False}
+        for enabled, budget, tree, guided in (
+                (True, 1, workbook, True), (True, 5, workbook, True), (True, 6, workbook, False),
+                (False, 1, workbook, False), (True, 1, format_dialog, False)):
+            with self.subTest(enabled=enabled, budget=budget, guided=guided):
+                agent = XopcAgent(worksheet_address_batch=enabled)
+                with patch.object(agent, "_request", return_value={"proposal": unfinished}) as request:
+                    final, commands = agent.predict("Fill the requested cells", {"screenshot": image(), "accessibility_tree": tree},
+                                                    remaining_steps=budget)
+                goal = request.call_args.args[0]["goal"]
+                self.assertEqual(f"Calc inputs remaining: {budget}" in goal, guided)
+                self.assertEqual("Leave enough inputs to save" in goal, guided)
+                self.assertEqual((final, commands), (unfinished, ["FAIL"]))
+
     def test_in_place_edit_guidance_retains_explicit_output_requirements(self):
         for enabled in (False, True):
             with self.subTest(enabled=enabled):

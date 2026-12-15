@@ -17,6 +17,7 @@ import { getApiKey, resolveModel } from '../../src/providers/index.js';
 import { completeWithResolvedCredentials } from '../../src/providers/model-call.js';
 import { formatVisualOverlayHint } from '../../src/computer/visual-overlay.js';
 import { prepareOsworldModelFrame } from './model-frame.mjs';
+import { compactOsworldHistory } from './model-history.mjs';
 import { cloudDecisionError, retryCloudDecision } from './model-request-retry.mjs';
 
 const CLOUD_MODEL_REF = 'xopc-cloud/openai-codex/gpt-6.1-sol';
@@ -152,7 +153,9 @@ for await (const line of lines) {
     const predictionInput: ComputerPredictionInput = {
       goal: request.goal, image: pixels, mimeType: 'image/png',
       width: request.width, height: request.height,
-      summary: request.summary, history: request.history, flowHint: request.recovery,
+      summary: request.summary,
+      history: modelRef === CLOUD_MODEL_REF ? compactOsworldHistory(request.history, request.summary) : request.history,
+      flowHint: request.recovery,
       maxPlanActions: request.worksheetAddressBatch ? 2 : 1, interactionOnly: true,
       worksheetAddressBatch: request.worksheetAddressBatch,
       desktopFileManagerShortcut: request.desktopFileManagerShortcut,

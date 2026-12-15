@@ -1534,6 +1534,9 @@ class XopcAgent:
                    "then select the full range and fill down. Format numbers within a concatenation using TEXT if needed. "
                    "Save verified fills together with Ctrl+S before starting a new calculated column, and confirm the original format if prompted. "
                    if "worksheetAddressBox" in context else "")
+                + (f"Calc inputs remaining: {remaining_steps}. Reuse a verified selection. Leave enough inputs to save "
+                   "the requested edits and handle any visible format confirmation. "
+                   if worksheet_save_view is not None and 1 <= remaining_steps <= 5 else "")
                 + ("The Name Box is editing an uncommitted draft. The address batch replaces this draft. "
                    if context.get("worksheetNameBoxEditing") else "")
                 + ("worksheetCellEntry is the verified formula input line for the selected address. Use typeText at its point "
