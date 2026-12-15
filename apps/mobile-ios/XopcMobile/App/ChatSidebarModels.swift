@@ -205,6 +205,12 @@ enum SidebarOrdering {
         }.map(\.element)
     }
 
+    static func filterUnpinned(
+        _ sessions: [ConversationSummary], pinnedIDs: Set<String>
+    ) -> [ConversationSummary] {
+        sessions.filter { $0.status != "pinned" && !pinnedIDs.contains($0.key) }
+    }
+
     static func orderProjectGroups(
         _ groups: [SidebarProjectGroup], sortBy: SidebarSortBy, layouts: [String: SidebarLayoutEntry]
     ) -> [SidebarProjectGroup] {

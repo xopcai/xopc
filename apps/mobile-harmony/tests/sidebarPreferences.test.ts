@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  filterUnpinnedSidebarSessions,
   formatCompactSidebarTime,
   groupSidebarRecentByPeriod,
   isSidebarProjectCollapsed,
@@ -9,6 +10,7 @@ import {
   parseSidebarGroupBy,
   parseSidebarSortBy,
   resolveSidebarPinnedVisibility,
+  resolveSidebarProjectVisibility,
   serializeSidebarCollapseState,
   type XopcSidebarProjectGroup,
 } from '../entry/src/main/ets/common/sidebarPreferences.ets';
@@ -170,5 +172,53 @@ describe('sidebarPreferences', () => {
     expect(activeLast.remainingCount).toBe(0);
     expect(activeLast.canToggle).toBe(false);
     expect(activeLast.showLess).toBe(false);
+  });
+
+  it('excludes pinned sessions from project groups even when pinnedKeys is stale, keeping normal order', () => {
+    const pinnedByStatus: XopcSessionItem = {
+      ...makeSession('pin-status', '2026-12-07T12:00:00Z', 'p1'),
+      status: 'pinned',
+    };
+    const pinnedBySet = makeSession('pin-set', '2026-12-07T11:30:00Z', 'p1');
+    const reg1 = makeSession('reg-1', '2026-12-07T11:00:00Z', 'p1');
+    const reg2 = makeSession('reg-2', '2026-12-07T10:00:00Z', 'p1');
+    const reg3 = makeSession('reg-3', '2026-12-07T09:00:00Z', 'p1');
+    const reg4 = makeSession('reg-4', '2026-12-07T08:00:00Z', 'p1');
+
+    const group: XopcSidebarProjectGroup = {
+      project: { id: 'p1', name: 'Alpha', status: 'active', updatedAt: 100 },
+      sessions: [pinnedByStatus, pinnedBySet, reg1, reg2, reg3, reg4],
+      sessionTotal: 6,
+      sessionHasMore: false,
+    };
+
+    expect(
+      filterUnpinnedSidebarSessions(group.sessions, new Set<string>(['pin-set'])).map((item) => item.key),
+    ).toEqual(['reg-1', 'reg-2', 'reg-3', 'reg-4']);
+
+    const collapsed = resolveSidebarProjectVisibility(group, new Set<string>(['pin-set']), '', false);
+    expect(collapsed.unpinnedSessions.map((item) => item.key)).toEqual(['reg-1', 'reg-2', 'reg-3', 'reg-4']);
+    expect(collapsed.visibleSessions.map((item) => item.key)).toEqual(['reg-1', 'reg-2', 'reg-3']);
+    expect(collapsed.totalUnpinned).toBe(4);
+    expect(collapsed.remainingCount).toBe(1);
+    expect(collapsed.canToggle).toBe(true);
+    expect(collapsed.showLess).toBe(false);
+    expect(collapsed.hasActiveSession).toBe(false);
+
+    const expanded = resolveSidebarProjectVisibility(group, new Set<string>(['pin-set']), '', true);
+    expect(expanded.visibleSessions.map((item) => item.key)).toEqual(['reg-1', 'reg-2', 'reg-3', 'reg-4']);
+    expect(expanded.remainingCount).toBe(0);
+    expect(expanded.canToggle).toBe(true);
+    expect(expanded.showLess).toBe(true);
+
+    // Selecting a pinned session does not treat the project's unpinned rows as active.
+    const activePinned = resolveSidebarProjectVisibility(group, new Set<string>(['pin-set']), 'pin-status', false);
+    expect(activePinned.hasActiveSession).toBe(false);
+    expect(activePinned.visibleSessions.map((item) => item.key)).toEqual(['reg-1', 'reg-2', 'reg-3']);
+
+    // Selecting an unpinned session expands preview limit to cover it.
+    const activeUnpinned = resolveSidebarProjectVisibility(group, new Set<string>(['pin-set']), 'reg-4', false);
+    expect(activeUnpinned.hasActiveSession).toBe(true);
+    expect(activeUnpinned.visibleSessions.map((item) => item.key)).toEqual(['reg-1', 'reg-2', 'reg-3', 'reg-4']);
   });
 });

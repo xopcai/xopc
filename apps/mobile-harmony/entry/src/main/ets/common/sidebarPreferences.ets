@@ -16,6 +16,16 @@ export interface XopcSidebarPinnedVisibility<T> {
   showLess: boolean;
 }
 
+export interface XopcSidebarProjectVisibility {
+  unpinnedSessions: XopcSessionItem[];
+  visibleSessions: XopcSessionItem[];
+  totalUnpinned: number;
+  remainingCount: number;
+  canToggle: boolean;
+  showLess: boolean;
+  hasActiveSession: boolean;
+}
+
 export interface XopcSidebarCollapseState {
   collapsed: string[];
   expanded: string[];
@@ -131,6 +141,46 @@ export function resolveSidebarPinnedVisibility<T>(
     remainingCount,
     canToggle,
     showLess,
+  };
+}
+
+export function filterUnpinnedSidebarSessions(
+  sessions: XopcSessionItem[],
+  pinnedKeys: Set<string>,
+): XopcSessionItem[] {
+  return sessions.filter(
+    (item: XopcSessionItem): boolean => item.status !== 'pinned' && !pinnedKeys.has(item.key),
+  );
+}
+
+export function resolveSidebarProjectVisibility(
+  group: XopcSidebarProjectGroup,
+  pinnedKeys: Set<string>,
+  selectedConversationId: string,
+  isExpanded: boolean,
+): XopcSidebarProjectVisibility {
+  const unpinnedSessions = filterUnpinnedSidebarSessions(group.sessions, pinnedKeys);
+  const activeIdx = selectedConversationId
+    ? unpinnedSessions.findIndex((item: XopcSessionItem): boolean => item.key === selectedConversationId)
+    : -1;
+  const hasActiveSession = activeIdx >= 0;
+  const baseLimit = hasActiveSession ? ACTIVE_PROJECT_PREVIEW_LIMIT : DEFAULT_PROJECT_PREVIEW_LIMIT;
+  const previewLimit = activeIdx >= 0 ? Math.max(baseLimit, activeIdx + 1) : baseLimit;
+  const visibleSessions = isExpanded ? unpinnedSessions.slice() : unpinnedSessions.slice(0, previewLimit);
+  const pinnedInGroup = group.sessions.length - unpinnedSessions.length;
+  const totalUnpinned = Math.max(unpinnedSessions.length, group.sessionTotal - pinnedInGroup);
+  const remainingCount = Math.max(0, totalUnpinned - visibleSessions.length);
+  const canToggle = group.sessionHasMore || unpinnedSessions.length > visibleSessions.length
+    || (isExpanded && unpinnedSessions.length > previewLimit);
+  const showLess = isExpanded && !group.sessionHasMore && unpinnedSessions.length > previewLimit;
+  return {
+    unpinnedSessions,
+    visibleSessions,
+    totalUnpinned,
+    remainingCount,
+    canToggle,
+    showLess,
+    hasActiveSession,
   };
 }
 

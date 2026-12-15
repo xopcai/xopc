@@ -802,7 +802,7 @@ internal fun ChatSidebar(
               val visible = source.sessions.filterNot { it.id in hiddenConversationIds }
               val group = source.copy(sessions = visible,
                 sessionTotal = maxOf(visible.size, source.sessionTotal - (source.sessions.size - visible.size)))
-              val unpinned = group.sessions.filterNot { it.id in pinnedIds }
+              val unpinned = SidebarOrdering.filterUnpinned(group.sessions, pinnedIds)
               val activeIdx = unpinned.indexOfFirst { it.id == selectedConversationId }
               val hasActive = activeIdx >= 0
               val isCollapsed = SidebarPreferencesStore.isProjectCollapsed(
@@ -903,7 +903,10 @@ internal fun ChatSidebar(
                 }
               }
             }
-            val inbox = sidebarDisplay.inboxSessions.filterNot { it.id in pinnedIds || it.id in hiddenConversationIds }
+            val inbox = SidebarOrdering.filterUnpinned(
+              sidebarDisplay.inboxSessions.filterNot { it.id in hiddenConversationIds },
+              pinnedIds,
+            )
             if (inbox.isNotEmpty()) {
               if (sidebarDisplay.projectGroups.isNotEmpty()) {
                 item("inbox-divider") { HorizontalDivider(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) }

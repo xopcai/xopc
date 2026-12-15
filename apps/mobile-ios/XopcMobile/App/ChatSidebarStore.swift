@@ -196,7 +196,7 @@ final class ChatSidebarStore: ObservableObject {
         defer { loadingProjectIDs.remove(projectID) }
         do {
             let allSessions = try await gateway.fetchProjectSessions(id: projectID)
-                .filter { $0.key != assistantID && $0.status != "archived" }
+                .filter { $0.key != assistantID && $0.status != "archived" && $0.status != "pinned" }
             guard let refreshedIndex = projectGroups.firstIndex(where: { $0.id == projectID }) else { return }
             let ordered = sortBy == .recent
                 ? allSessions.sorted { SidebarOrdering.parseTimestamp($0.updatedAt) > SidebarOrdering.parseTimestamp($1.updatedAt) }

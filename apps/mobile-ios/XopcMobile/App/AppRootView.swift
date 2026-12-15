@@ -1951,7 +1951,9 @@ struct AppRootView: View {
             if sidebarPresented, sidebarRecents.count < 20, sidebarNextOffset != nil {
                 Task { await loadSidebarHistory(refresh: false) }
             }
-            if sidebarPresented, action == .unarchive {
+            if sidebarPresented,
+               action == .unarchive || ((action == .pin || action == .unpin) && sidebarStore.groupBy == .projects)
+            {
                 Task {
                     await refreshSidebarModeData(using: configuration)
                 }

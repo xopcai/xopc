@@ -104,4 +104,28 @@ final class ChatSidebarModelsTests: XCTestCase {
         XCTAssertFalse(activeLast.canToggle)
         XCTAssertFalse(activeLast.showLess)
     }
+
+    func testFilterUnpinnedExcludesPinnedStatusAndPinnedIDsWhilePreservingOrder() {
+        let rows = [
+            ConversationSummary(
+                key: "pin-status", agentId: "main", name: "Pinned status", status: "pinned",
+                updatedAt: "2026-12-07T12:00:00Z", messageCount: 2, projectId: "p1", transcriptId: nil
+            ),
+            ConversationSummary(
+                key: "pin-set", agentId: "main", name: "Pinned set", status: "active",
+                updatedAt: "2026-12-07T11:30:00Z", messageCount: 2, projectId: "p1", transcriptId: nil
+            ),
+            ConversationSummary(
+                key: "reg-new", agentId: "main", name: "Regular new", status: "active",
+                updatedAt: "2026-12-07T11:00:00Z", messageCount: 2, projectId: "p1", transcriptId: nil
+            ),
+            ConversationSummary(
+                key: "reg-old", agentId: "main", name: "Regular old", status: "active",
+                updatedAt: "2026-12-07T09:00:00Z", messageCount: 2, projectId: "p1", transcriptId: nil
+            )
+        ]
+
+        let filtered = SidebarOrdering.filterUnpinned(rows, pinnedIDs: ["pin-set"])
+        XCTAssertEqual(filtered.map(\.key), ["reg-new", "reg-old"])
+    }
 }

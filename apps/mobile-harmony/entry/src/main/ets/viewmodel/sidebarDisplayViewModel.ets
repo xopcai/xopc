@@ -1,5 +1,6 @@
 import {
   isSidebarProjectCollapsed,
+  orderSidebarList,
   orderSidebarProjectGroups,
   parseSidebarCollapseState,
   parseSidebarGroupBy,
@@ -310,7 +311,8 @@ export class XopcSidebarDisplayViewModel {
     this.loadingProjectIds = this.loadingProjectIds.concat(projectId);
     try {
       const fullSessions = (await this.chatRepository.projectSessions(projectId))
-        .filter((item: XopcSessionItem): boolean => item.key !== assistantConversationId);
+        .filter((item: XopcSessionItem): boolean =>
+          item.key !== assistantConversationId && item.status !== 'archived' && item.status !== 'pinned');
       if (!this.isCurrent(connection)) return;
       this.projectGroups = this.projectGroups.map((group: XopcSidebarProjectGroup): XopcSidebarProjectGroup => {
         if (group.project.id !== projectId) return group;
@@ -367,8 +369,13 @@ export class XopcSidebarDisplayViewModel {
       this.inboxSessions = payload.inbox.filter(
         (item: XopcSessionItem): boolean => item.status !== 'archived' && item.key !== assistantConversationId,
       );
-      this.pinnedSessions = payload.pinned.filter(
+      const filteredPinned = payload.pinned.filter(
         (item: XopcSessionItem): boolean => item.status !== 'archived' && item.key !== assistantConversationId,
+      );
+      this.pinnedSessions = orderSidebarList(
+        filteredPinned,
+        payload.layouts.pinned,
+        (item: XopcSessionItem): string => item.key,
       );
       this.layouts = payload.layouts;
       this.projectNames = nextNames;
@@ -387,7 +394,10 @@ export class XopcSidebarDisplayViewModel {
         const pinned: XopcSessionItem[] = [];
         for (const item of recents) {
           if (item.status === 'archived' || item.key === assistantConversationId) continue;
-          if (item.status === 'pinned') pinned.push(item);
+          if (item.status === 'pinned') {
+            pinned.push(item);
+            continue;
+          }
           if (item.projectId) {
             const list = sessionsByProject.get(item.projectId) ?? [];
             list.push(item);

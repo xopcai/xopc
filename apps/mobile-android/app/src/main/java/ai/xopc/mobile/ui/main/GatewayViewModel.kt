@@ -4113,7 +4113,7 @@ class GatewayViewModel internal constructor(application: Application, private va
     viewModelScope.launch {
       try {
         val fetched = runInterruptible(Dispatchers.IO) { conversations.projectConversations(projectId) }
-          .filter { it.id != assistantId && it.status != "archived" }
+          .filter { it.id != assistantId && it.status != "archived" && it.status != "pinned" }
         if (mutableState.value.profile?.gatewayId != gatewayId) return@launch
         mutableState.update { state ->
           val currentDisplay = state.sidebarDisplay
@@ -6546,20 +6546,37 @@ class GatewayViewModel internal constructor(application: Application, private va
     val previousStatus = item.status
     val pinned = previousStatus != "pinned"
     val status = if (pinned) "pinned" else "active"
+    val previousPinnedSessions = current.sidebarDisplay.pinnedSessions
     recentConversationsJob?.cancel()
-    mutableState.update { it.copy(
-      pinningConversationId = id,
-      pinActionError = false,
-      archiveActionError = false,
-      batchConversationFailedIds = emptyList(),
-      recentConversationsLoading = false,
-      recentConversations = it.recentConversations?.map { row ->
-        if (row.id == id) row.copy(status = status) else row
-      },
-      conversations = it.conversations.map { row ->
-        if (row.id == id) row.copy(status = status) else row
-      },
-    ) }
+    mutableState.update { state ->
+      val display = state.sidebarDisplay
+      val nextPinned = if (pinned) {
+        if (display.pinnedSessions.any { row -> row.id == id }) display.pinnedSessions
+        else listOf(item.copy(status = "pinned")) + display.pinnedSessions
+      } else {
+        display.pinnedSessions.filterNot { row -> row.id == id }
+      }
+      state.copy(
+        pinningConversationId = id,
+        pinActionError = false,
+        archiveActionError = false,
+        batchConversationFailedIds = emptyList(),
+        recentConversationsLoading = false,
+        recentConversations = state.recentConversations?.map { row ->
+          if (row.id == id) row.copy(status = status) else row
+        },
+        conversations = state.conversations.map { row ->
+          if (row.id == id) row.copy(status = status) else row
+        },
+        sidebarDisplay = display.copy(
+          pinnedSessions = nextPinned,
+          projectGroups = display.projectGroups.map { group ->
+            group.copy(sessions = group.sessions.map { row -> if (row.id == id) row.copy(status = status) else row })
+          },
+          inboxSessions = display.inboxSessions.map { row -> if (row.id == id) row.copy(status = status) else row },
+        ),
+      )
+    }
     viewModelScope.launch {
       try {
         runInterruptible(Dispatchers.IO) { conversations.setPinned(id, pinned) }
@@ -6567,20 +6584,38 @@ class GatewayViewModel internal constructor(application: Application, private va
         mutableState.update { it.copy(pinningConversationId = null) }
         persistRecentConversations()
         loadConversations()
+        val display = mutableState.value.sidebarDisplay
+        if (display.groupBy == SidebarGroupBy.Projects && !display.archivedOnly) {
+          loadSidebarProjects()
+        }
       } catch (error: CancellationException) {
         throw error
       } catch (_: Exception) {
         if (mutableState.value.profile?.gatewayId == gatewayId) {
-          mutableState.update { it.copy(
-            pinningConversationId = null,
-            pinActionError = true,
-            recentConversations = it.recentConversations?.map { row ->
-              if (row.id == id) row.copy(status = previousStatus) else row
-            },
-            conversations = it.conversations.map { row ->
-              if (row.id == id) row.copy(status = previousStatus) else row
-            },
-          ) }
+          mutableState.update { state ->
+            val display = state.sidebarDisplay
+            state.copy(
+              pinningConversationId = null,
+              pinActionError = true,
+              recentConversations = state.recentConversations?.map { row ->
+                if (row.id == id) row.copy(status = previousStatus) else row
+              },
+              conversations = state.conversations.map { row ->
+                if (row.id == id) row.copy(status = previousStatus) else row
+              },
+              sidebarDisplay = display.copy(
+                pinnedSessions = previousPinnedSessions,
+                projectGroups = display.projectGroups.map { group ->
+                  group.copy(sessions = group.sessions.map { row ->
+                    if (row.id == id) row.copy(status = previousStatus) else row
+                  })
+                },
+                inboxSessions = display.inboxSessions.map { row ->
+                  if (row.id == id) row.copy(status = previousStatus) else row
+                },
+              ),
+            )
+          }
         }
       }
     }
