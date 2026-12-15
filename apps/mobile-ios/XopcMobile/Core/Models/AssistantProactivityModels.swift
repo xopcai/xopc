@@ -274,8 +274,8 @@ enum AssistantOverviewDrafts {
 
     static func newSchedule(locale: Locale) -> String {
         isChinese(locale)
-            ? "帮我设一个定时任务：每"
-            : "Set up a scheduled task for me: every "
+            ? "帮我设一个自动化：每"
+            : "Set up an automation for me: every "
     }
 
     static func addFocusRule(locale: Locale) -> String {
@@ -308,8 +308,8 @@ enum AssistantOverviewDrafts {
     static func adjustSchedule(name: String, locale: Locale) -> String {
         let cleaned = name.trimmingCharacters(in: .whitespacesAndNewlines)
         return isChinese(locale)
-            ? "关于定时任务「\(cleaned)」，我想调整为："
-            : "For the scheduled task \"\(cleaned)\", please update it to: "
+            ? "关于自动化「\(cleaned)」，我想调整为："
+            : "For the automation \"\(cleaned)\", please update it to: "
     }
 
     static func taskStarterChips(locale: Locale) -> [AssistantOverviewStarterChip] {
@@ -357,7 +357,7 @@ enum AssistantOverviewDrafts {
                 AssistantOverviewStarterChip(
                     id: "follow-schedule",
                     label: "每天早上 8 点提醒我查看待处理事项",
-                    draft: "帮我设一个定时任务：每天早上 8 点提醒我查看待处理事项",
+                    draft: "帮我设一个自动化：每天早上 8 点提醒我查看待处理事项",
                     symbol: "clock"
                 ),
                 AssistantOverviewStarterChip(
@@ -378,7 +378,7 @@ enum AssistantOverviewDrafts {
             AssistantOverviewStarterChip(
                 id: "follow-schedule",
                 label: "Remind me every morning at 8 AM to review pending items",
-                draft: "Set up a scheduled task for me: every morning at 8 AM remind me to review pending items",
+                draft: "Set up an automation for me: every morning at 8 AM remind me to review pending items",
                 symbol: "clock"
             ),
             AssistantOverviewStarterChip(

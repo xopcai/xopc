@@ -321,7 +321,7 @@ export struct XopcSpaceLibraryView {
   private originLabel(source?: XopcLibraryOrigin): string {
     if (!source) return '';
     return source.label || (source.kind === 'task' ? this.t('任务', 'Task') :
-      source.kind === 'automation' ? this.t('定时任务', 'Automation') : this.t('对话', 'Chat'));
+      source.kind === 'automation' ? this.t('自动化', 'Automation') : this.t('对话', 'Chat'));
   }
 
   private sourceActionLabel(): string {

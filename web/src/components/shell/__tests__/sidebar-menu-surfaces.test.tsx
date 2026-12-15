@@ -201,6 +201,6 @@ describe('sidebar menu surfaces', () => {
       container.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]:not([data-extensions-hub-trigger])')?.click();
     });
     const appMenu = document.body.querySelector<HTMLElement>('[data-radix-popper-content-wrapper]')?.firstElementChild;
-    expect(appMenu?.textContent).toMatch(/2 connected|2 台已连/);
+    expect(appMenu?.textContent).toMatch(/2 paired|2 台已配对/);
   });
 });
