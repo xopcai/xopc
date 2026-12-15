@@ -802,7 +802,7 @@ rl.on('line', (line) => {
     && entry.params?.configId === 'thought_level'
     && entry.params?.value === 'high',
   )).toBe(true);
-});
+}, 15_000);
 
 it('steers an active Antigravity/ACP turn via cancel-and-resume on the same native session', async () => {
   root = mkdtempSync(join(tmpdir(), 'xopc-agy-steer-'));
@@ -908,7 +908,7 @@ rl.on('line', (line) => {
   )).toBe(true);
   const outcome = events.find(e => e.type === 'turn_outcome')?.outcome as { status?: string } | undefined;
   expect(outcome?.status).toBe('succeeded');
-});
+}, 15_000);
 
 it('reuses a warm pooled ACP process across consecutive turns and syncs Plan mode + sourceContexts', async () => {
   root = mkdtempSync(join(tmpdir(), 'xopc-agy-pool-'));

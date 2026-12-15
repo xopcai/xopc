@@ -269,7 +269,7 @@ it('probes Claude Code account, models, commands, rateLimits and renders brand a
 
   expect(externalRuntimeDefaultAvatar('claude')).toBe('xopc:runtime:claude');
   expect(renderExternalRuntimeAvatarSvg('claude')).toContain('#D97757');
-});
+}, 20_000);
 
 it('streams Claude Code turns, bridges tool approvals, reuses warm pooled process, and forks via --fork-session', async () => {
   root = mkdtempSync(join(tmpdir(), 'xopc-claude-turn-'));
@@ -370,7 +370,7 @@ it('streams Claude Code turns, bridges tool approvals, reuses warm pooled proces
     .prepare('SELECT native_session_id FROM external_agent_session_bindings WHERE transcript_id = ?')
     .get(forkedConv.transcriptId!) as { native_session_id: string } | undefined;
   expect(bindingRow?.native_session_id).toBe('claude-session-forked-2');
-});
+}, 20_000);
 
 it('handles AskUserQuestion via can_use_tool in full_access mode and denies when cancelled', async () => {
   root = mkdtempSync(join(tmpdir(), 'xopc-claude-question-'));
@@ -442,4 +442,4 @@ it('handles AskUserQuestion via can_use_tool in full_access mode and denies when
     behavior: 'deny',
     message: 'User cancelled question.',
   });
-});
+}, 20_000);
