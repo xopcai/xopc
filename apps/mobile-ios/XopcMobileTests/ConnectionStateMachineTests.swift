@@ -34,7 +34,7 @@ struct ConnectionStateMachineTests {
                 generation: generation, established: false, failedProbe: false,
                 classification: .classify(error: nil, closeCode: 4413), foreground: true
             )
-            #expect(decision == .backoff(delayMs: min(15_000, 1000 << attempt), attempt: attempt))
+            #expect(decision == .backoff(delayMs: min(15000, 1000 << attempt), attempt: attempt))
         }
         #expect(ConnectionFailureClassification.classify(error: nil, closeCode: 1009).blockedReason == .configuration)
     }
@@ -247,7 +247,9 @@ struct ProbeAndIsolationTests {
     @Test func responseDuringPingSendKeepsSocketAlive() async throws {
         actor Frames {
             var count = 0
-            func receive() { count += 1 }
+            func receive() {
+                count += 1
+            }
         }
         let frames = Frames()
         let plan = try #require(ProbePlan.forWakeup(.applicationActiveLong, routeKind: .remote))

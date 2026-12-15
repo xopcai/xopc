@@ -14,11 +14,11 @@ struct UnreadSwipeClearGeometryTests {
         #expect(downward.height == 0)
 
         let atBreak = UnreadSwipeClearGeometry.visualOffset(for: CGSize(width: 0, height: -64))
-        #expect(abs(atBreak.height - (-46.08)) < 0.001)
+        #expect(abs(atBreak.height - -46.08) < 0.001)
 
         let midStretch = UnreadSwipeClearGeometry.visualOffset(for: CGSize(width: -50, height: -32))
         let expectedMidY = -(32.0 * 0.82 - (32.0 * 32.0) / 640.0)
-        #expect(abs(midStretch.width - (-16.0)) < 0.001)
+        #expect(abs(midStretch.width - -16.0) < 0.001)
         #expect(abs(midStretch.height - expectedMidY) < 0.001)
 
         let pastBreak = UnreadSwipeClearGeometry.visualOffset(for: CGSize(width: 120, height: -84))
@@ -199,7 +199,7 @@ struct UnreadSwipeClearControllerTests {
         #expect(controller.thresholdRevision == 0)
 
         // Upward >= 64pt within cone enters thresholdReached, and hysteresis keeps it at 52pt.
-        let snapTime = Date(timeIntervalSince1970: 1_000)
+        let snapTime = Date(timeIntervalSince1970: 1000)
         controller.updateDrag(location: CGPoint(x: 76, y: 716), unreadCount: 7, now: snapTime)
         #expect(controller.thresholdRevision == 1)
         controller.updateDrag(location: CGPoint(x: 72, y: 732), unreadCount: 8)
@@ -226,11 +226,11 @@ struct UnreadSwipeClearControllerTests {
 
         controller.beginPress(tab: .conversations, location: start, unreadCount: 8)
         controller.completeArmIfPressing(expectedTab: .conversations)
-        let snapTime = Date(timeIntervalSince1970: 1_000)
+        let snapTime = Date(timeIntervalSince1970: 1000)
         controller.updateDrag(location: CGPoint(x: 72, y: 714), unreadCount: 8, now: snapTime)
         #expect(controller.thresholdRevision == 1)
 
-        let burstTime = Date(timeIntervalSince1970: 1_001)
+        let burstTime = Date(timeIntervalSince1970: 1001)
         let commitResult = controller.endDrag(location: CGPoint(x: 72, y: 714), reduceMotion: false, now: burstTime)
         #expect(commitResult == .committed(tab: .conversations, count: 8))
         #expect(controller.burstRevision == 1)
@@ -262,7 +262,9 @@ struct UnreadSwipeClearControllerTests {
     }
 
     private func isStretchingPhase(_ phase: UnreadSwipeClearPhase) -> Bool {
-        if case .stretching = phase { return true }
+        if case .stretching = phase {
+            return true
+        }
         return false
     }
 

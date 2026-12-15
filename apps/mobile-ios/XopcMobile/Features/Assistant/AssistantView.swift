@@ -131,12 +131,16 @@ struct AssistantView<Dock: View>: View {
 
     var queueConversation: ConversationSelection? {
         guard let conversation else { return nil }
-        if conversation.isDraft { return conversation }
+        if conversation.isDraft {
+            return conversation
+        }
         guard let transcript = state.historyTranscriptID(for: conversation), !transcript.isEmpty else { return nil }
         return conversation.materialized(transcriptId: transcript)
     }
 
-    var queueAccount: String { ComposerDraftStore.accountScope(configuration) }
+    var queueAccount: String {
+        ComposerDraftStore.accountScope(configuration)
+    }
 
     var queuedHere: [QueuedChatInput] {
         (outbox.items[queueAccount] ?? []).filter { $0.conversation.id == conversation?.id }
@@ -825,12 +829,14 @@ struct AssistantView<Dock: View>: View {
                 do { try outbox.load(queueAccount) } catch { attachmentError = error.localizedDescription }
             }
             .task(id: OutboxDeliveryKey(configuration: configuration, conversationID: conversation?.id, ready: chatConnectionObservation.active &&
-                canSendOnChatConnection && outbox.next(queueAccount) != nil)) {
-                guard chatConnectionObservation.active && canSendOnChatConnection else { return }
+                    canSendOnChatConnection && outbox.next(queueAccount) != nil))
+            {
+                guard chatConnectionObservation.active, canSendOnChatConnection else { return }
                 await deliverOutbox()
             }
             .task(id: chatConnectionObservation.active && canSendOnChatConnection && state.historyConnectionError
-                ? conversation?.id : nil) {
+                ? conversation?.id : nil)
+            {
                 guard chatConnectionObservation.active, canSendOnChatConnection, state.historyConnectionError,
                       let conversation else { return }
                 do { try await Task.sleep(for: .seconds(syncRetrySeconds)) } catch { return }
@@ -1004,7 +1010,9 @@ struct AssistantView<Dock: View>: View {
         guard !conversation.isDraft else { return }
         Task {
             await state.synchronizeAfterConnection(conversation, using: client)
-            if !state.historyConnectionError { syncRetrySeconds = 2 }
+            if !state.historyConnectionError {
+                syncRetrySeconds = 2
+            }
         }
     }
 

@@ -56,7 +56,9 @@ struct ConnectionProbeRunner: Sendable {
                 do {
                     try Task.checkCancellation()
                     try await sendPing()
-                    if await inboundFrameCount() > framesAtStart { return .frameReceived }
+                    if await inboundFrameCount() > framesAtStart {
+                        return .frameReceived
+                    }
                     try await waitForPong()
                     return .pongReceived
                 } catch {

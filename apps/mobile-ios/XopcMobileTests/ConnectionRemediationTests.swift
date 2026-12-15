@@ -151,7 +151,7 @@ struct RemediationRegressionTests {
     @Test func handoffDeadlinePreservesAnAttemptThatHasAlreadyReceivedReady() async throws {
         let url = try #require(URL(string: "https://gateway.example.com"))
         let host = DeviceEndpointHost(client: GatewayClient(configuration: GatewayConfiguration(baseURL: url, token: "t")))
-        await host.setTestConnectingState(with: try #require(URL(string: "wss://gateway.example.com")))
+        try await host.setTestConnectingState(with: #require(URL(string: "wss://gateway.example.com")))
         let attempt = await host.holdTestAttempt()
         await host.applyObservedNetworkStatus(.online, hadPreviousPath: true, pathChanged: true)
         let deadline = try #require(await host.connectionState.handoffDeadline)
@@ -166,7 +166,7 @@ struct RemediationRegressionTests {
     @Test func pathChangeGivesPendingHandshakeTimeToMigrateThenCancelsIt() async throws {
         let url = try #require(URL(string: "https://gateway.example.com"))
         let host = DeviceEndpointHost(client: GatewayClient(configuration: GatewayConfiguration(baseURL: url, token: "t")))
-        await host.setTestConnectingState(with: try #require(URL(string: "wss://gateway.example.com")))
+        try await host.setTestConnectingState(with: #require(URL(string: "wss://gateway.example.com")))
         let attempt = await host.holdTestAttempt()
         await host.applyObservedNetworkStatus(.online, hadPreviousPath: true, pathChanged: false)
         #expect(await host.connectionState.handoffDeadline == nil)

@@ -53,7 +53,7 @@ struct XopcLinkTests {
             return "t1"
         }
         let rows = try store.queuedInputs("account")
-        #expect(rows.map { $0.conversation } == [draft.materialized(transcriptId: "t1"), task])
+        #expect(rows.map(\.conversation) == [draft.materialized(transcriptId: "t1"), task])
         #expect(try store.readSelection(configurationScope: "account") == rows.first?.conversation)
     }
 
@@ -66,10 +66,10 @@ struct XopcLinkTests {
         let gateway = GatewayClient(configuration: .init(baseURL: url, token: ""), session: session)
         UploadProtocol.parts.withLock { $0 = [] }
         let file = try await gateway.uploadFile(spaceID: "space", directory: "", name: "data.bin",
-                                                mimeType: "application/octet-stream", data: Data(count: 262145))
-        #expect(file.size == 262145)
+                                                mimeType: "application/octet-stream", data: Data(count: 262_145))
+        #expect(file.size == 262_145)
         let requests = UploadProtocol.parts.withLock { $0 }
-        #expect(requests.map(\.offset) == [0, 262144, 262144])
+        #expect(requests.map(\.offset) == [0, 262_144, 262_144])
         #expect(Set(requests.map(\.id)).count == 1)
     }
 
@@ -100,12 +100,14 @@ struct XopcLinkTests {
 
         LinkSendReceiptProtocol.state.withLock { $0.requests = [] }
         _ = try await client.deliverQueuedInput(.init(id: messageID, conversation: draft.materialized(transcriptId: "t1"),
-                                                 draft: .init(text: "hello"), attempted: true))
+                                                      draft: .init(text: "hello"), attempted: true))
         #expect(LinkSendReceiptProtocol.state.withLock { $0.requests } == [
             "GET /api/sessions/\(draft.id)/input-receipts/\(messageID)"
         ])
     }
+}
 
+extension XopcLinkTests {
     @Test func readsV5DualRouteAndP2pOnlyPairingInvitations() throws {
         let dual = try GatewayPairingInvitation.parse(buildV5Link(includeOrigin: true, includeDiscovery: true))
         #expect(dual.version == 5)
@@ -330,8 +332,14 @@ struct XopcLinkTests {
 private final class UploadProtocol: URLProtocol, @unchecked Sendable {
     static let parts = OSAllocatedUnfairLock(initialState: [(id: String, offset: Int)]())
 
-    override static func canInit(with _: URLRequest) -> Bool { true }
-    override static func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override static func canInit(with _: URLRequest) -> Bool {
+        true
+    }
+
+    override static func canonicalRequest(for request: URLRequest) -> URLRequest {
+        request
+    }
+
     override func stopLoading() {}
 
     override func startLoading() {
@@ -349,7 +357,8 @@ private final class UploadProtocol: URLProtocol, @unchecked Sendable {
         }
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let id = json["uploadId"] as? String, let offset = json["offset"] as? Int,
-              let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil) else {
+              let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)
+        else {
             client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
             return
         }

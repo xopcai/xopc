@@ -57,7 +57,8 @@ extension GatewayClient {
         let conversation = item.conversation
         let transcript = conversation.transcriptId
         guard (conversation.isDraft && conversation.taskID == nil) || transcript?.isEmpty == false,
-              !item.draft.text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("/") else {
+              !item.draft.text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("/")
+        else {
             throw GatewayClientError.invalidResponse
         }
         var result: SessionCommandResult?

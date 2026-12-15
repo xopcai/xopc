@@ -212,22 +212,26 @@ extension DeviceEndpointHost {
                 Task { await self.probeRoute(socket, reason: probeReason) }
             }
         case let .wakeForReconnect(resetBackoff, _):
-            if case .connecting = previousPhase {
-                if resetBackoff {
-                    connectionState.resetRetryRequested = true
-                }
-                connectionState.activeAttemptTask?.cancel()
-                teardownSocketResources(failSubscriptions: false, error: CancellationError())
-            } else if previousPhase == .offline || previousPhase.isBackoff {
-                ensureSupervisorRunning()
-                enqueueSignal(.wakeup(reason))
-            } else {
-                ensureSupervisorRunning()
-            }
+            wakeForReconnect(reason, from: previousPhase, resetBackoff: resetBackoff)
         case .parkOffline:
             if connectionState.supervisor.parkOfflineIfNeeded() {
                 publishConnectionState()
             }
+        }
+    }
+
+    private func wakeForReconnect(_ reason: WakeupReason, from phase: TransportPhase, resetBackoff: Bool) {
+        if case .connecting = phase {
+            if resetBackoff {
+                connectionState.resetRetryRequested = true
+            }
+            connectionState.activeAttemptTask?.cancel()
+            teardownSocketResources(failSubscriptions: false, error: CancellationError())
+            return
+        }
+        ensureSupervisorRunning()
+        if phase == .offline || phase.isBackoff {
+            enqueueSignal(.wakeup(reason))
         }
     }
 
@@ -308,7 +312,8 @@ extension DeviceEndpointHost {
         }
         guard pathChanged else { return }
         if status == .online, case .connecting = previousPhase, claim == nil,
-           let generation = connectionState.activeAttemptGeneration, connectionState.handoffDeadline == nil {
+           let generation = connectionState.activeAttemptGeneration, connectionState.handoffDeadline == nil
+        {
             // Keep a migrating handshake if it can finish promptly on the replacement path.
             connectionState.handoffDeadline = Task { [weak self] in
                 do { try await Task.sleep(for: .milliseconds(1500)) } catch { return }
