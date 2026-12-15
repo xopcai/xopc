@@ -13,7 +13,7 @@ import { initWorkspace } from '../utils/init-workspace.js';
 import { ConfigSchema } from '../../config/schema.js';
 import { resolveStateDir } from '../../config/paths-state.js';
 import { provisionEagerRuntimes } from '../../runtime-tools/bootstrap.js';
-import { REPAIR_COMMAND } from '../setup-guidance.js';
+import { FIRST_RUN_COMMAND, REPAIR_COMMAND } from '../setup-guidance.js';
 
 function isInteractive(): boolean {
   return process.stdin.isTTY && process.stdout.isTTY;
@@ -27,7 +27,7 @@ function printGitHubStarHint(): void {
 async function setupNonInteractive(_configPath: string, existingConfig: Config): Promise<Config> {
   console.log('\n🤖 AI Model Configuration (Non-Interactive Mode)\n');
   console.log('Current Agent overrides:', JSON.stringify(new AgentCatalogRepository().snapshot().agents, null, 2));
-  console.log('\n💡 To configure in interactive mode, run: xopc onboard');
+  console.log(`\n💡 To configure in interactive mode, run: ${FIRST_RUN_COMMAND}`);
   console.log('💡 Or set up manually in:', _configPath);
   return existingConfig;
 }
@@ -38,8 +38,8 @@ function createOnboardCommand(ctx: CLIContext): Command {
     .addHelpText(
       'after',
       formatExamples([
+        `${FIRST_RUN_COMMAND}      # Configure model only, then launch locally`,
         'xopc onboard              # Full interactive setup',
-        'xopc onboard --quick      # Configure model only, then launch locally',
         'xopc onboard --model      # Configure LLM model only',
         'xopc onboard --channels   # Configure messaging channels',
         'xopc onboard --gateway    # Apply default gateway settings (quiet)',
@@ -296,6 +296,6 @@ register({
   factory: createOnboardCommand,
   metadata: {
     category: 'setup',
-    examples: ['xopc onboard --quick', 'xopc onboard', 'xopc onboard --model', 'xopc onboard --channels'],
+    examples: [FIRST_RUN_COMMAND, 'xopc onboard', 'xopc onboard --model', 'xopc onboard --channels'],
   },
 });
