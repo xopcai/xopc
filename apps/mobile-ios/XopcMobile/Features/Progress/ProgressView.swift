@@ -70,7 +70,7 @@ struct WorkPagesView: View {
         .accessibilityIdentifier("work-page-pager")
         .background {
             // The capture listens on the window, including while other tabs are mounted.
-            if isTabActive && canSwipeToTasks && page == .progress {
+            if isTabActive, canSwipeToTasks, page == .progress {
                 HorizontalSwipeCapture(leftOnly: true, reserveBackEdge: true, respectsHorizontalScroll: true) { distance, speed in
                     guard distance < 0, HorizontalSwipeDecision.shouldCommit(distance: distance, speed: speed) else { return }
                     selectPage(.tasks)

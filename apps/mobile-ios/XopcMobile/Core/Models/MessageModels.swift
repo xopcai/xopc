@@ -221,7 +221,10 @@ struct TimelineMessage: Equatable, Identifiable, Sendable {
 
     static func isSilentReplyFragment(_ rawText: String, streaming: Bool) -> Bool {
         if let first = rawText.unicodeScalars.first, first != "N",
-           !CharacterSet.whitespacesAndNewlines.contains(first) { return false }
+           !CharacterSet.whitespacesAndNewlines.contains(first)
+        {
+            return false
+        }
         let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return true }
         if trimmed == "NO_REPLY" {
