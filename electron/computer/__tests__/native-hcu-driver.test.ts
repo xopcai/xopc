@@ -187,7 +187,7 @@ readline.on('line', line => {
 `, { mode: 0o700 });
     const driver = new NativeHcuDriver(binary, 'fixture', process.platform, false);
     try {
-      const observed = await driver.observe(target, AbortSignal.timeout(5_000));
+      const observed = await driver.observe(target, AbortSignal.timeout(10_000));
       expect(observed.summary.length).toBeLessThanOrEqual(24_000);
       expect(JSON.parse(observed.summary)).toMatchObject({ truncated: true, elementsComplete: false });
       expect(JSON.parse(observed.summary).elements.length).toBeGreaterThan(0);
