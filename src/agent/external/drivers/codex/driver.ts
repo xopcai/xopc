@@ -2,10 +2,15 @@ import { readFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import type { ModelThinkingCapabilities, ModelThinkingValue } from '@xopcai/gateway-contract';
+import {
+  parseProductDeliveryEnvelope,
+  type ModelThinkingCapabilities,
+  type ModelThinkingValue,
+} from '@xopcai/gateway-contract';
 
 import { buildExternalRuntimeEnv } from '../../runtime-env.js';
 import type { CodexExecution, ExternalAgentExecution, ExternalPermissionMode } from '../../../../agent-config/schema.js';
+import { deliveryForMcpCapabilityResult, normalizeXopcCapabilityId } from '../../../../mcp/product-delivery.js';
 import { runProcessChecked } from '../../../../process/run-process.js';
 import { createLogger } from '../../../../utils/logger.js';
 import { resolveUserPath } from '../../../agent-scope.js';
@@ -466,12 +471,33 @@ function mapToolResult(
     });
   }
   const error = text(record(item?.error)?.message);
-  const resultText = error || output || (item?.result !== undefined ? JSON.stringify(item.result).slice(0, MAX_EXTERNAL_TOOL_TEXT) : '');
+  const mcpResult = record(item?.result);
+  const mcpTextBlocks = Array.isArray(mcpResult?.content)
+    ? mcpResult.content
+        .map((block) => {
+          const rec = record(block);
+          return rec?.type === 'text' && typeof rec.text === 'string' ? rec.text : '';
+        })
+        .filter(Boolean)
+    : [];
+  const structuredPayload = record(mcpResult?.structuredContent);
+  const capabilityId = normalizeXopcCapabilityId(tool.toolName);
+  const mcpDelivery = !isError && structuredPayload
+    ? (parseProductDeliveryEnvelope(structuredPayload.delivery)
+        ?? (capabilityId ? deliveryForMcpCapabilityResult(capabilityId, structuredPayload) : undefined))
+    : undefined;
+  const resultText = error
+    || output
+    || (mcpTextBlocks.length > 0
+      ? mcpTextBlocks.join('\n').slice(0, MAX_EXTERNAL_TOOL_TEXT)
+      : item?.result !== undefined
+        ? JSON.stringify(item.result).slice(0, MAX_EXTERNAL_TOOL_TEXT)
+        : '');
   return {
     id: tool.id,
     isError,
     content: resultText ? [{ type: 'text', text: resultText.slice(0, MAX_EXTERNAL_TOOL_TEXT) }] : [],
-    details: {},
+    details: mcpDelivery ? { delivery: mcpDelivery } : {},
   };
 }
 

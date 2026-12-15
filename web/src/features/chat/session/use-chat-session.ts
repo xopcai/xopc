@@ -437,8 +437,17 @@ export function useChatSession(options?: { fixedConversationId?: string; taskId?
     applyAgentConfig,
     patchInitUi,
   });
-  const preparedExternalRuntime = chatAgentsData?.items.find(agent => agent.id === projectPreparation?.agentId)?.execution;
-  const preparedModel = usePreparedSessionModel(projectPreparation, preparedExternalRuntime, Boolean(chatAgentsData));
+  const preparedAgent = chatAgentsData?.items.find(agent => agent.id === projectPreparation?.agentId);
+  const preparedExternalRuntime = preparedAgent?.execution;
+  const preparedDefaultApprovalTier = preparedAgent?.execution
+    ? (preparedAgent.permissionMode === 'ask' ? 'ask' : preparedAgent.permissionMode === 'auto_edit' ? 'auto' : 'full')
+    : undefined;
+  const preparedModel = usePreparedSessionModel(
+    projectPreparation,
+    preparedExternalRuntime,
+    Boolean(chatAgentsData),
+    preparedDefaultApprovalTier,
+  );
   useEffect(() => {
     if (projectPreparation && preparedModel.error) {
       useChatSessionStore.getState().setShellError(preparedModel.error instanceof Error

@@ -108,12 +108,12 @@ function permissionModeLabel(mode: ExternalPermissionMode, zh: boolean): string 
 
 function contextAccessLabel(mode: ExternalContextAccess, zh: boolean): string {
   switch (mode) {
+    case 'read_write':
+      return zh ? '读写（推荐：热简报 + 读写记忆/笔记/任务/会话）' : 'Read & write (recommended: warm brief + read/write memory, notes, tasks & sessions)';
     case 'read_only':
-      return zh ? '只读（推荐：热简报 + 读取记忆/笔记/任务/会话）' : 'Read-only (recommended: warm brief + read memory, notes, tasks & sessions)';
+      return zh ? '只读（热简报 + 读取记忆/笔记/任务/会话）' : 'Read-only (warm brief + read memory, notes, tasks & sessions)';
     case 'brief_only':
       return zh ? '仅热上下文简报（不挂载 xopc MCP 工具）' : 'Brief only (profile & project summary, no xopc MCP tools)';
-    case 'read_write':
-      return zh ? '读写（含创建/更新笔记与任务）' : 'Read & write (also allows creating/updating notes & tasks)';
     case 'off':
       return zh ? '关闭（完全隔离，不共享 xopc 上下文）' : 'Off (isolated, no xopc context or MCP access)';
   }
@@ -1195,11 +1195,11 @@ export function ExternalRuntimeConfigForm({
         </label>
         <Select
           id={`ext-ctx-${value.kind}`}
-          value={value.contextAccess ?? 'read_only'}
+          value={value.contextAccess ?? 'read_write'}
           disabled={disabled}
           onChange={(event) => {
             const next = event.target.value as ExternalContextAccess;
-            updateFields({ contextAccess: next === 'read_only' ? undefined : next });
+            updateFields({ contextAccess: next === 'read_write' ? undefined : next });
           }}
         >
           {EXTERNAL_CONTEXT_ACCESS_MODES.map((mode) => (

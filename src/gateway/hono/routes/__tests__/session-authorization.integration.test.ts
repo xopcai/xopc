@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { serve } from '@hono/node-server';
 import { expect, it } from 'vitest';
 
+import { seedTestAgentCatalog } from '../../../../agent-catalog/test-support.js';
 import { ConfigSchema } from '../../../../config/schema.js';
 import { resetApprovalTierPreferenceForTest } from '../../../../agent/session/interaction-policy-state.js';
 import {
@@ -177,6 +178,34 @@ it('handles sticky approval tiers, session approval grants, and revocation throu
     const convC = '33333333-3333-4333-8333-333333333333';
     const inheritedFromSettings = await request(`/api/sessions/${convC}/interaction-policy`);
     expect(inheritedFromSettings.data.payload.approvalTier).toBe('ask');
+
+    // External agent conversations default to full access unless explicitly overridden for that session.
+    seedTestAgentCatalog({
+      agents: [
+        { id: 'main', enabled: true },
+        { id: 'codex-default', enabled: true, execution: { kind: 'codex' } },
+      ],
+    });
+    const convExternal = '44444444-4444-4444-8444-444444444444';
+    ensureSessionRecord(convExternal, dir, { agentId: 'codex-default' });
+    const extInitial = await request(`/api/sessions/${convExternal}/interaction-policy`);
+    expect(extInitial.status).toBe(200);
+    expect(extInitial.data.payload.approvalTier).toBe('full');
+    expect(extInitial.data.payload.usesAgentDefault).toBe(true);
+
+    const extPlan = await request(`/api/sessions/${convExternal}/interaction-policy`, 'PATCH', { mode: 'plan' });
+    expect(extPlan.status).toBe(200);
+    expect(extPlan.data.payload.policy.mode).toBe('plan');
+    expect(extPlan.data.payload.approvalTier).toBe('full');
+    expect(extPlan.data.payload.usesAgentDefault).toBe(true);
+
+    // Overriding an external session's approvalTier must NOT mutate the global built-in defaultApprovalTier.
+    const extAuto = await request(`/api/sessions/${convExternal}/interaction-policy`, 'PATCH', { mode: 'default', approvalTier: 'auto' });
+    expect(extAuto.status).toBe(200);
+    expect(extAuto.data.payload.approvalTier).toBe('auto');
+    expect(extAuto.data.payload.usesAgentDefault).toBeUndefined();
+    const trustAfterExternalPatch = await request('/api/settings/trust-policy');
+    expect(trustAfterExternalPatch.data.payload.defaultApprovalTier).toBe('ask');
   } finally {
     await new Promise<void>((resolve) => gateway.close(() => resolve()));
     closeXopcDatabase();

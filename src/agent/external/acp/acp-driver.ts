@@ -1,13 +1,18 @@
 import { tmpdir } from 'node:os';
 
 import type { ToolCall } from '@earendil-works/pi-ai';
-import type { ModelThinkingCapabilities, ModelThinkingValue } from '@xopcai/gateway-contract';
+import {
+  parseProductDeliveryEnvelope,
+  type ModelThinkingCapabilities,
+  type ModelThinkingValue,
+} from '@xopcai/gateway-contract';
 
 import type {
   ExternalAgentExecution,
   ExternalAgentKind,
   ExternalPermissionMode,
 } from '../../../agent-config/schema.js';
+import { deliveryForMcpCapabilityResult, normalizeXopcCapabilityId } from '../../../mcp/product-delivery.js';
 import { PLAN_MODE_INSTRUCTIONS, type SessionInteractionPolicy } from '../../session/interaction-policy-state.js';
 import { formatFileAttachmentsContext } from '../attachments.js';
 import {
@@ -384,11 +389,17 @@ function buildToolResult(tracked: TrackedTool, update: AcpRecord, cwd: string): 
       fallbackOutput: output,
     });
   }
+  const rawStructured = asRecord(rawOutput?.structuredContent) ?? rawOutput;
+  const acpCapabilityId = normalizeXopcCapabilityId(tracked.tool.toolName);
+  const acpDelivery = !isError && rawStructured
+    ? (parseProductDeliveryEnvelope(rawStructured.delivery)
+        ?? (acpCapabilityId ? deliveryForMcpCapabilityResult(acpCapabilityId, rawStructured) : undefined))
+    : undefined;
   return {
     id: tracked.tool.id,
     isError,
     content: output ? [{ type: 'text', text: output.slice(0, MAX_EXTERNAL_TOOL_TEXT) }] : [],
-    details: {},
+    details: acpDelivery ? { delivery: acpDelivery } : {},
   };
 }
 

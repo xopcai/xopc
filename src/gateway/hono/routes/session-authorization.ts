@@ -6,6 +6,8 @@ import {
   revokeSessionApprovalGrant,
 } from '../../../agent/authorization/approval-memory.js';
 import { clearExternalSessionApprovals } from '../../../agent/external/approval-memory.js';
+import { resolveExternalDisplayApprovalTier } from '../../../agent/external/permission-mode.js';
+import { getExternalConversationAgent } from '../../../agent/external/session-binding.js';
 import { isNativeSandboxAvailable } from '../../../agent/sandbox/native-command.js';
 import {
   ApprovalTierSchema,
@@ -15,6 +17,8 @@ import {
   setLastSelectedApprovalTier,
   setSessionInteractionPolicy,
 } from '../../../agent/session/interaction-policy.js';
+import { sessionInteractionPolicies } from '../../../agent/session/interaction-policy-state.js';
+import { isXopcDatabaseOpen } from '../../../storage/sqlite/connection.js';
 import { getUserTrustPolicy, setUserTrustPolicy } from '../../../storage/sqlite/user-trust-repository.js';
 import { USER_TRUST_LEVELS } from '../../../user-context/trust-policy.js';
 import { canSetSessionFullAccess, getGatewayPrincipal } from '../../security/gateway-principal.js';
@@ -41,11 +45,22 @@ export function registerSessionAuthorizationRoutes(
   authenticated.get('/api/sessions/:conversationId/interaction-policy', async (c) => {
     const conversationId = c.req.param('conversationId');
     const policy = getSessionInteractionPolicy(conversationId);
+    const externalAgent = getExternalConversationAgent(conversationId);
+    const stored = isXopcDatabaseOpen() ? sessionInteractionPolicies().get(conversationId) : undefined;
+    const usesAgentDefault = Boolean(externalAgent && !stored?.approvalTierExplicit);
+    const approvalTier = externalAgent
+      ? resolveExternalDisplayApprovalTier({
+          conversationId,
+          sessionPolicy: policy,
+          execution: externalAgent.execution,
+        })
+      : resolveEffectiveApprovalTier(policy);
     return c.json({
       ok: true,
       payload: {
         policy,
-        approvalTier: resolveEffectiveApprovalTier(policy),
+        approvalTier,
+        ...(usesAgentDefault ? { usesAgentDefault: true } : {}),
         nativeSandboxAvailable: await isNativeSandboxAvailable(),
         grants: listSessionApprovalGrants(conversationId),
       },
@@ -65,6 +80,7 @@ export function registerSessionAuthorizationRoutes(
       return c.json({ ok: false, error: { code: 'FORBIDDEN', message: 'Administrator access is required to change execution permissions.' } }, 403);
     }
     const current = getSessionInteractionPolicy(conversationId);
+    const externalAgent = getExternalConversationAgent(conversationId);
     const nextMode = parsed.data.mode ?? current.mode;
     const nextAccess = parsed.data.access
       ?? (parsed.data.mode === 'plan' ? 'read-only' : parsed.data.mode === 'default' ? 'configured' : current.access);
@@ -75,9 +91,17 @@ export function registerSessionAuthorizationRoutes(
         approvalTier: requestedTier,
         mode: nextMode,
         access: nextAccess,
-      }, { updateDefaultTier: isAdmin });
+      }, { updateDefaultTier: isAdmin && !externalAgent });
       const grants = listSessionApprovalGrants(conversationId);
-      const approvalTier = resolveEffectiveApprovalTier(updated);
+      const stored = isXopcDatabaseOpen() ? sessionInteractionPolicies().get(conversationId) : undefined;
+      const usesAgentDefault = Boolean(externalAgent && !stored?.approvalTierExplicit);
+      const approvalTier = externalAgent
+        ? resolveExternalDisplayApprovalTier({
+            conversationId,
+            sessionPolicy: updated,
+            execution: externalAgent.execution,
+          })
+        : resolveEffectiveApprovalTier(updated);
       service.emit?.('session.interaction_policy.updated', {
         conversationId,
         policy: updated,
@@ -89,6 +113,7 @@ export function registerSessionAuthorizationRoutes(
         payload: {
           policy: updated,
           approvalTier,
+          ...(usesAgentDefault ? { usesAgentDefault: true } : {}),
           nativeSandboxAvailable: await isNativeSandboxAvailable(),
           grants,
         },

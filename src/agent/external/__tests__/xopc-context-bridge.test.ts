@@ -192,6 +192,21 @@ it('auto-mounts scoped built-in xopc MCP server by contextAccess tier and revoke
     cfg,
   }).builtInMounted).toBe(false);
 
+  // Omitting contextAccess defaults to read_write
+  const defaultMounted = resolveExternalTurnMcpContext({
+    workspaceDir: root,
+    agentId: 'codex-1',
+    conversationId: conv.key,
+    projectId: project.id,
+    gatewayPort: 18790,
+    cfg,
+  });
+  expect(defaultMounted.builtInMounted).toBe(true);
+  const defaultSpec = defaultMounted.servers.find((s) => s.name === 'xopc');
+  const defaultToken = defaultSpec?.transport === 'stdio' ? defaultSpec.env?.XOPC_MCP_TOKEN : undefined;
+  expect(defaultToken).toBeTruthy();
+  expect(authenticateMcpConnection(defaultToken!)?.capabilityIds).toContain('xopc.notes.create');
+
   // read_only mounts built-in xopc stdio MCP with all read-only capabilities and no projectIds restriction
   const readOnly = resolveExternalTurnMcpContext({
     workspaceDir: root,
@@ -389,6 +404,15 @@ it('builds warm context brief respecting privacy tiers and injects both brief an
   expect(briefOnly).toContain('Apollo Engine');
   expect(briefOnly).not.toContain('xopc MCP Tools');
 
+  // omitted contextAccess + mounted -> defaults to read/write
+  const defaultBrief = buildExternalWarmContextBrief({
+    conversationId: conv.key,
+    projectId: project.id,
+    builtInMcpMounted: true,
+    cfg,
+  });
+  expect(defaultBrief).toContain('xopc MCP Tools (read/write)');
+
   // read_only + mounted -> includes MCP hint & host-first preference
   const fullBrief = buildExternalWarmContextBrief({
     conversationId: conv.key,
@@ -410,6 +434,8 @@ it('builds warm context brief respecting privacy tiers and injects both brief an
     cfg,
   });
   expect(rwBrief).toContain('xopc MCP Tools (read/write)');
+  expect(rwBrief).toContain(`xopc://open?kind=project&id=${project.id}`);
+  expect(rwBrief).toContain('xopc://workspace/file?path=<url-encoded-relative-path>');
   expect(rwBrief).toContain('xopc_automations_create');
   expect(rwBrief).toContain('xopc_projects_create');
   expect(rwBrief).toContain('xopc_tasks_create');
@@ -417,6 +443,19 @@ it('builds warm context brief respecting privacy tiers and injects both brief an
   expect(rwBrief).toContain('xopc_calendar_create');
   expect(rwBrief).toContain('xopc_knowledge_write');
   expect(rwBrief).toContain('do NOT use runtime-local cron/schedule tools or OS crontab');
+
+  // External messaging channels suppress xopc:// link prompts
+  const telegramConv = createConversation({ agentId: 'claude-ctx', projectId: project.id, sourceChannel: 'telegram' }, root);
+  const telegramBrief = buildExternalWarmContextBrief({
+    conversationId: telegramConv.key,
+    projectId: project.id,
+    contextAccess: 'read_write',
+    builtInMcpMounted: true,
+    cfg,
+  });
+  expect(telegramBrief).toContain('External Messaging Channel (`telegram`)');
+  expect(telegramBrief).not.toContain('xopc://workspace/file?path=');
+  expect(telegramBrief).not.toContain(`xopc://open?kind=project&id=${project.id}`);
 
   // Long context sections must NEVER truncate the host-first MCP routing section
   for (let i = 0; i < 6; i += 1) {

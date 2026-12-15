@@ -1,9 +1,11 @@
 import { fetchGatewayConfigSwrResponse } from '@/features/gateway/gateway-config-swr';
 import {
   EXTERNAL_CONTEXT_ACCESS_MODES,
+  EXTERNAL_PERMISSION_MODES,
   isExternalAgentKind,
   type ExternalAgentKind,
   type ExternalContextAccess,
+  type ExternalPermissionMode,
   type StoreAgentLocalizations,
 } from '@/features/settings/types/agent-gateway';
 import { apiFetch } from '@/lib/fetch';
@@ -16,6 +18,12 @@ function parseContextAccess(raw: unknown): ExternalContextAccess | undefined {
     : undefined;
 }
 
+function parsePermissionMode(raw: unknown): ExternalPermissionMode | undefined {
+  return typeof raw === 'string' && (EXTERNAL_PERMISSION_MODES as readonly string[]).includes(raw)
+    ? (raw as ExternalPermissionMode)
+    : undefined;
+}
+
 export type ChatAgentOption = {
   id: string;
   name?: string;
@@ -24,6 +32,7 @@ export type ChatAgentOption = {
   role?: string;
   purpose?: string;
   execution?: ExternalAgentKind;
+  permissionMode?: ExternalPermissionMode;
   contextAccess?: ExternalContextAccess;
   responsibilities?: string[];
   skills?: string[];
@@ -82,7 +91,7 @@ async function fetchChatAgentsUncached(): Promise<ChatAgentsPayload> {
           description?: string;
           avatar?: string;
           storeLocalizations?: StoreAgentLocalizations;
-          override?: { purpose?: string; execution?: { kind?: string; contextAccess?: string } };
+          override?: { purpose?: string; execution?: { kind?: string; permissionMode?: string; contextAccess?: string } };
           effective?: { skills?: { mode?: string; include?: string[] } };
         }>;
       };
@@ -94,11 +103,13 @@ async function fetchChatAgentsUncached(): Promise<ChatAgentsPayload> {
           Boolean(a && typeof a.id === 'string' && a.id.trim()),
         )
         .map((a) => {
+          const permissionMode = parsePermissionMode(a.override?.execution?.permissionMode);
           const contextAccess = parseContextAccess(a.override?.execution?.contextAccess);
           return {
             id: a.id.trim().toLowerCase(),
             ...(a.override?.purpose ? { purpose: a.override.purpose } : {}),
             ...(isExternalAgentKind(a.override?.execution?.kind) ? { execution: a.override.execution.kind } : {}),
+            ...(permissionMode ? { permissionMode } : {}),
             ...(contextAccess ? { contextAccess } : {}),
             name: typeof a.name === 'string' && a.name.trim() ? a.name.trim() : undefined,
             description:
@@ -119,7 +130,7 @@ async function fetchChatAgentsUncached(): Promise<ChatAgentsPayload> {
   const data = (await fetchGatewayConfigSwrResponse()) as {
     payload?: {
       config?: {
-        agents?: { defaultId?: string; list?: Array<{ id?: string; purpose?: string; execution?: { kind?: string; contextAccess?: string }; enabled?: boolean }> };
+        agents?: { defaultId?: string; list?: Array<{ id?: string; purpose?: string; execution?: { kind?: string; permissionMode?: string; contextAccess?: string }; enabled?: boolean }> };
       };
     };
   };
@@ -131,11 +142,13 @@ async function fetchChatAgentsUncached(): Promise<ChatAgentsPayload> {
       Boolean(e && e.enabled !== false && typeof e.id === 'string' && e.id.trim()),
     )
     .map((e) => {
+      const permissionMode = parsePermissionMode(e.execution?.permissionMode);
       const contextAccess = parseContextAccess(e.execution?.contextAccess);
       return {
         id: e.id.trim().toLowerCase(),
         ...(e.purpose ? { purpose: e.purpose } : {}),
         ...(isExternalAgentKind(e.execution?.kind) ? { execution: e.execution.kind } : {}),
+        ...(permissionMode ? { permissionMode } : {}),
         ...(contextAccess ? { contextAccess } : {}),
       };
     });

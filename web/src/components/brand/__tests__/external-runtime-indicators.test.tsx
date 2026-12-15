@@ -48,6 +48,8 @@ describe('external runtime indicators', () => {
     expect(externalRuntimeLabel('claude', 'full')).toBe('Claude Code');
     expect(externalRuntimeLabel('claude', 'short')).toBe('Claude');
 
+    expect(externalContextAccessLabel(undefined, true)).toBe('读写上下文');
+    expect(externalContextAccessLabel(undefined, false)).toBe('Read & write context');
     expect(externalContextAccessLabel('off', true)).toBe('上下文关闭');
     expect(externalContextAccessLabel('brief_only', true)).toBe('仅简报');
     expect(externalContextAccessLabel('read_only', true)).toBe('只读上下文');

@@ -4,6 +4,7 @@ import type { Tool } from '@modelcontextprotocol/sdk/types.js';
 import { CapabilityCallSchema, type CapabilityDescriptor } from '@xopcai/gateway-contract';
 
 import { CapabilityError } from '../capabilities/runtime/dispatcher.js';
+import { formatMcpOpenInXopcHint } from './product-delivery.js';
 
 export const MCP_SERVER_INSTRUCTIONS = [
   'xopc Gateway exposes the user’s full workspace (sessions, projects, tasks, notes, files, scheduled/event automations, calendar, user context/memory, local apps, built-in browser) and agent delegation.',
@@ -14,6 +15,7 @@ export const MCP_SERVER_INSTRUCTIONS = [
   '4. For tasks and delegation: use xopc_tasks_create (capture or activation.mode="start") and xopc_tasks_command for durable workspace tasks, or xopc_agent_runs_agents -> xopc_agent_runs_start -> list/get/events/respond/result/artifact_read for specialist delegation.',
   '5. When browser tools are granted, prefer xopc_browser_read for read-only web inspection (navigate, observe, extract, query_dom, network), xopc_browser_act for interactive/scripted browsing (click, fill, select, run_script), and xopc_browser_workflow for deterministic 0-token workflow replay. Never attempt to bypass login/CAPTCHA/payment walls; when needsUser=true, ask the user to complete that step in the live browser window.',
   '6. Rich Interactive UI: default to plain Markdown or fenced ```chart blocks. Escalate to xopc_ui_surface_emit / xopc_ui_surface_update (A2UI v1.0; read resource xopc://ui/a2ui-guide for component schemas) for multi-field forms, side-by-side option comparisons, progress boards, or KPI + XopcChart dashboards. Use xopc_chat_preview_create / revise for custom interactive HTML/CSS/JS prototypes. For third-party MCP servers that return _meta.ui MCP Apps, call them via xopc_mcp_apps_call (after inspecting with xopc_mcp_apps_list_tools) so xopc renders the MCP App inline.',
+  '7. Clickable xopc links: When an xopc_* tool returns an `Open in xopc:` link (e.g. `[Title](xopc://open?kind=note&id=...)`), reuse that Markdown link directly in your response so the user can jump straight to the created or referenced item. For workspace files, use `[filename](xopc://workspace/file?path=<url-encoded-relative-path>)` (optional `&line=<n>`), unless replying in an external messaging channel.',
 ].join('\n');
 
 const NON_DESTRUCTIVE_WRITES = new Set([
@@ -143,8 +145,15 @@ export function toolFailure(code: string, operationId?: string, hint?: string) {
   };
 }
 
-export function toolResult(data: Record<string, unknown>) {
-  return { content: [{ type: 'text' as const, text: JSON.stringify(data) }], structuredContent: data };
+export function toolResult(data: Record<string, unknown>, capabilityId?: string) {
+  const openHint = capabilityId ? formatMcpOpenInXopcHint(capabilityId, data) : undefined;
+  return {
+    content: [
+      { type: 'text' as const, text: JSON.stringify(data) },
+      ...(openHint ? [{ type: 'text' as const, text: openHint }] : []),
+    ],
+    structuredContent: data,
+  };
 }
 
 export function parseToolArguments(item: CapabilityDescriptor, args: Record<string, unknown> = {}) {

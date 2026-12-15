@@ -246,7 +246,7 @@ export function registerRemoteMcpRoutes(app: Hono, service: GatewayService): voi
           assertCurrent();
           const filtered = filterMcpOutputForProjects(item.id, rawResult, grant.projectIds);
           status = 'succeeded';
-          return toolResult(filtered as Record<string, unknown>);
+          return toolResult(filtered as Record<string, unknown>, item.id);
         } catch (error) {
           status = error instanceof CapabilityError ? error.code : 'INTERNAL';
           operationId = error instanceof CapabilityError ? error.operationId : undefined;

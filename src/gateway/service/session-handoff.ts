@@ -111,7 +111,7 @@ export async function performSessionHandoff(input: PerformSessionHandoffInput): 
 
   const sourceConfig = getSessionConfig(sourceKey);
   const requiresPrivacyConfirmation = Boolean(
-    (targetExternal && (targetExternal.execution.contextAccess ?? 'read_only') === 'off')
+    (targetExternal && (targetExternal.execution.contextAccess ?? 'read_write') === 'off')
     || sourceConfig?.userContextMode === 'temporary'
     || sourceConfig?.userContextMode === 'off',
   );

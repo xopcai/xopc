@@ -17,7 +17,7 @@ export function externalContextAccessLabel(
   access: ExternalContextAccess | undefined,
   zh: boolean,
 ): string {
-  const mode = access ?? 'read_only';
+  const mode = access ?? 'read_write';
   if (mode === 'off') return zh ? '上下文关闭' : 'Context off';
   if (mode === 'brief_only') return zh ? '仅简报' : 'Brief only';
   if (mode === 'read_write') return zh ? '读写上下文' : 'Read & write context';

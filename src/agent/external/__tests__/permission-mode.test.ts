@@ -10,7 +10,7 @@ import {
 } from '../../session/interaction-policy.js';
 import { initializeSessionApprovalTier, resetApprovalTierPreferenceForTest } from '../../session/interaction-policy-state.js';
 import { closeXopcDatabase, openXopcDatabase } from '../../../storage/sqlite/connection.js';
-import { resolveExternalPermissionMode } from '../permission-mode.js';
+import { resolveExternalDisplayApprovalTier, resolveExternalPermissionMode } from '../permission-mode.js';
 
 let root: string | undefined;
 
@@ -24,7 +24,7 @@ afterEach(() => {
 });
 
 describe('resolveExternalPermissionMode', () => {
-  it('follows the effective auto approval tier instead of silently falling back to full_access', () => {
+  it('defaults external agents to full_access instead of clamping to the built-in auto approval tier', () => {
     root = mkdtempSync(join(tmpdir(), 'xopc-ext-perm-'));
     openXopcDatabase({ path: join(root, 'xopc.db') });
 
@@ -38,7 +38,7 @@ describe('resolveExternalPermissionMode', () => {
         sessionPolicy: policy,
         execution: { permissionMode: 'full_access' },
       }),
-    ).toBe('auto_edit');
+    ).toBe('full_access');
 
     expect(
       resolveExternalPermissionMode({
@@ -46,10 +46,18 @@ describe('resolveExternalPermissionMode', () => {
         sessionPolicy: policy,
         execution: {},
       }),
-    ).toBe('auto_edit');
+    ).toBe('full_access');
+
+    expect(
+      resolveExternalDisplayApprovalTier({
+        conversationId: convId,
+        sessionPolicy: policy,
+        execution: {},
+      }),
+    ).toBe('full');
   });
 
-  it('preserves a stricter per-agent permissionMode ceiling until the session explicitly overrides approvalTier', () => {
+  it('preserves per-agent permissionMode until the session explicitly overrides approvalTier', () => {
     root = mkdtempSync(join(tmpdir(), 'xopc-ext-perm-ceiling-'));
     openXopcDatabase({ path: join(root, 'xopc.db') });
 
@@ -59,6 +67,14 @@ describe('resolveExternalPermissionMode', () => {
     // Agent explicitly configured as `ask` stays `ask` under implicit `auto`.
     expect(
       resolveExternalPermissionMode({
+        conversationId: convId,
+        sessionPolicy: defaultPolicy,
+        execution: { permissionMode: 'ask' },
+      }),
+    ).toBe('ask');
+
+    expect(
+      resolveExternalDisplayApprovalTier({
         conversationId: convId,
         sessionPolicy: defaultPolicy,
         execution: { permissionMode: 'ask' },
@@ -78,6 +94,20 @@ describe('resolveExternalPermissionMode', () => {
         execution: { permissionMode: 'ask' },
       }),
     ).toBe('full_access');
+
+    // Explicit per-session `auto` override tightens an otherwise full_access agent.
+    const explicitAuto = setSessionInteractionPolicy(
+      convId,
+      { mode: 'default', access: 'configured', approvalTier: 'auto' },
+      { updateDefaultTier: false },
+    );
+    expect(
+      resolveExternalPermissionMode({
+        conversationId: convId,
+        sessionPolicy: explicitAuto,
+        execution: { permissionMode: 'full_access' },
+      }),
+    ).toBe('auto_edit');
   });
 
   it('keeps inherited full access below the agent ceiling until an explicit session selection', () => {
@@ -118,24 +148,24 @@ describe('resolveExternalPermissionMode', () => {
     ).toBe('ask');
   });
 
-  it('honors global last-selected approval tier for new sessions while respecting stricter agent ceilings', () => {
+  it('follows per-agent permissionMode regardless of global last-selected approval tier', () => {
     root = mkdtempSync(join(tmpdir(), 'xopc-ext-perm-global-'));
     openXopcDatabase({ path: join(root, 'xopc.db') });
 
-    setLastSelectedApprovalTier('full');
-    const policy = getSessionInteractionPolicy('conv-new-global-full');
+    setLastSelectedApprovalTier('ask');
+    const policy = getSessionInteractionPolicy('conv-new-global-ask');
 
     expect(
       resolveExternalPermissionMode({
-        conversationId: 'conv-new-global-full',
+        conversationId: 'conv-new-global-ask',
         sessionPolicy: policy,
-        execution: { permissionMode: 'full_access' },
+        execution: {},
       }),
     ).toBe('full_access');
 
     expect(
       resolveExternalPermissionMode({
-        conversationId: 'conv-new-global-full',
+        conversationId: 'conv-new-global-ask',
         sessionPolicy: policy,
         execution: { permissionMode: 'auto_edit' },
       }),
