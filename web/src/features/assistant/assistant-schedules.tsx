@@ -80,10 +80,10 @@ export function AssistantSchedules({
     }
   };
 
-  return <section className="space-y-1" aria-label={zh ? '定时任务' : 'Scheduled tasks'}>
+  return <section className="space-y-1" aria-label={zh ? '自动化' : 'Automations'}>
     <div className="flex items-center justify-between gap-2 px-2">
       <h3 className="flex items-center gap-2 text-xs font-semibold text-fg-muted">
-        {zh ? '定时任务' : 'Scheduled tasks'}
+        {zh ? '自动化' : 'Automations'}
         {!data && !error && visible ? <Skeleton className="h-2.5 w-10" /> : null}
       </h3>
       {onChatPrompt ? (
@@ -247,7 +247,7 @@ export function AssistantScheduleDialog({ zh, schedule, onClose, onSaved }: {
       <Dialog.Content onKeyDown={event => event.stopPropagation()}
         className="xopc-dialog-content fixed left-1/2 top-1/2 z-[111] flex h-[min(36rem,calc(100dvh-2rem))] w-[min(32rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-edge bg-surface-overlay shadow-popover outline-none">
         <header className="flex shrink-0 items-center justify-between border-b border-edge-subtle px-5 py-3">
-          <Dialog.Title className="font-semibold text-fg">{schedule ? (zh ? '编辑定时任务' : 'Edit scheduled task') : (zh ? '新建定时任务' : 'New scheduled task')}</Dialog.Title>
+          <Dialog.Title className="font-semibold text-fg">{schedule ? (zh ? '编辑自动化' : 'Edit automation') : (zh ? '新建自动化' : 'New automation')}</Dialog.Title>
           <Dialog.Close asChild><Button type="button" variant="ghost" className="size-9 p-0" disabled={busy} aria-label={zh ? '关闭' : 'Close'}><X className="size-4" /></Button></Dialog.Close>
         </header>
         <Dialog.Description className="sr-only">{zh ? '指定 Personal Agent 要做的事和执行时间。' : 'Choose what your Personal Agent should do and when.'}</Dialog.Description>

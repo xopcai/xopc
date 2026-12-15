@@ -934,7 +934,7 @@ export function ChatPage({
                       ) : null}
                       {automationSetup && !automationWorkspace && msgSlice.items.length > 0 ? (
                         <Link className="mb-4 inline-block rounded-md px-2 py-1 text-xs text-fg-muted hover:bg-surface-hover" to="/automations">
-                          {language === 'zh' ? '← 定时任务' : '← Scheduled tasks'}
+                          {language === 'zh' ? '← 自动化' : '← Automations'}
                         </Link>
                       ) : null}
                       {!embedded && taskId ? (

@@ -77,14 +77,14 @@ describe('ChatPageHeaderRegistration', () => {
   });
 
   it('renders the full inline chat toolbar without replacing the page header', () => {
-    const pageTitle = <span>Scheduled tasks</span>;
+    const pageTitle = <span>Automations</span>;
     usePageHeaderStore.setState({ main: pageTitle });
     act(() => root.render(<MemoryRouter><ChatPageHeaderRegistration inline conversationId="task-chat"
       chatHeadline="Task conversation" chatAgents={[]} showChatAgentSelector={false} chatAgentId="main"
       onChatAgentChange={() => {}} chatAgentDisabled={false} hasMessages /></MemoryRouter>));
     expect(container.querySelector('header h1')?.textContent).toBe('Task conversation');
     expect(container.querySelector('header h1 button')).toBeNull();
-    expect(container.querySelector('header [aria-label="Session info"]')?.previousElementSibling?.getAttribute('aria-label')).toBe('Conversation actions');
+    expect(container.querySelector('header [aria-label="Chat info"]')?.previousElementSibling?.getAttribute('aria-label')).toBe('Conversation actions');
     expect(container.querySelector('[aria-label="Open workspace tools"]')).not.toBeNull();
     expect(usePageHeaderStore.getState().main).toBe(pageTitle);
     act(() => (container.querySelector('[aria-label="Open workspace tools"]') as HTMLButtonElement).click());
@@ -157,13 +157,13 @@ describe('ChatPageHeaderRegistration', () => {
         );
       });
 
-      expect(container.querySelectorAll('[aria-label="Session info"]')).toHaveLength(1);
+      expect(container.querySelectorAll('[aria-label="Chat info"]')).toHaveLength(1);
       const alreadyOpen = useRightWorkspaceStore.getState().panes[conversationId]?.open === true;
       expect(container.querySelectorAll('[aria-label="Open workspace tools"]')).toHaveLength(alreadyOpen ? 0 : 1);
       expect(document.querySelector('[role="dialog"]')).toBeNull();
       if (!alreadyOpen) act(() => container.querySelector<HTMLButtonElement>('[aria-label="Open workspace tools"]')!.click());
       expect(useRightWorkspaceStore.getState().panes[conversationId]?.open).toBe(true);
-      act(() => container.querySelector<HTMLButtonElement>('[aria-label="Session info"]')!.click());
+      act(() => container.querySelector<HTMLButtonElement>('[aria-label="Chat info"]')!.click());
       expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(1);
     }
   });
@@ -217,15 +217,15 @@ describe('ChatPageHeaderRegistration', () => {
     });
     expect(useRightWorkspaceStore.getState().panes['session-1'].tabs[0]?.kind).toBe('home');
     expect(container.querySelector('[aria-label="Open workspace tools"]')).toBeNull();
-    expect(container.querySelector('[aria-label="Session info"]')).not.toBeNull();
+    expect(container.querySelector('[aria-label="Chat info"]')).not.toBeNull();
     act(() => useRightWorkspaceStore.getState().setOpen(false, 'session-1'));
     expect(container.querySelector('[aria-label="Open workspace tools"]')).not.toBeNull();
     act(() => useRightWorkspaceStore.getState().openFiles('session-1'));
     expect(container.querySelector('[aria-label="Open workspace tools"]')).toBeNull();
 
-    act(() => container.querySelector<HTMLButtonElement>('[aria-label="Session info"]')!.click());
+    act(() => container.querySelector<HTMLButtonElement>('[aria-label="Chat info"]')!.click());
     expect(document.querySelector('[role="dialog"] [aria-label="Choose folder…"]')).not.toBeNull();
-    act(() => container.querySelector<HTMLButtonElement>('[aria-label="Session info"]')!.click());
+    act(() => container.querySelector<HTMLButtonElement>('[aria-label="Chat info"]')!.click());
     act(() => { useRightWorkspaceStore.getState().openBrowser('https://example.test', 'session-1'); });
     const activeId = useRightWorkspaceStore.getState().panes['session-1'].activeId;
     expect(container.querySelector('[aria-label="Open workspace tools"]')).toBeNull();
@@ -426,7 +426,7 @@ describe('ChatPageHeaderRegistration', () => {
     renderHeader(true);
     expect(container.querySelector('[aria-label="Open side chat"]')).toBeNull();
     expect(container.querySelectorAll('button')).toHaveLength(3);
-    const sessionInfo = container.querySelector('[aria-label="Session info"]');
+    const sessionInfo = container.querySelector('[aria-label="Chat info"]');
     expect(sessionInfo?.previousElementSibling?.getAttribute('aria-label')).toBe('Conversation actions');
     expect(container.querySelector('[aria-label="Open workspace tools"]')).not.toBeNull();
 

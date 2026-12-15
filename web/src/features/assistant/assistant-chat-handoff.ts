@@ -11,7 +11,7 @@ export function assistantFollowUpCreatePrompt(zh: boolean): string {
 }
 
 export function assistantScheduleCreatePrompt(zh: boolean): string {
-  return zh ? '帮我设一个定时任务：每' : 'Set up a scheduled task for me: every ';
+  return zh ? '帮我设一个自动化：每' : 'Set up an automation for me: every ';
 }
 
 export function assistantFocusRuleCreatePrompt(zh: boolean): string {
@@ -20,8 +20,8 @@ export function assistantFocusRuleCreatePrompt(zh: boolean): string {
 
 export function assistantScheduleAdjustPrompt(name: string, zh: boolean): string {
   return zh
-    ? `关于定时任务「${name}」，我想调整为：`
-    : `For the scheduled task "${name}", please update it to: `;
+    ? `关于自动化「${name}」，我想调整为：`
+    : `For the automation "${name}", please update it to: `;
 }
 
 export function assistantFollowUpAdjustPrompt(title: string, zh: boolean): string {

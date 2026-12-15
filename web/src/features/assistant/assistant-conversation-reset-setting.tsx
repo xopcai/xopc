@@ -78,8 +78,8 @@ export function AssistantConversationResetSetting({
           <h3 className="text-sm font-medium text-fg">{zh ? '重新开始对话' : 'Start a fresh conversation'}</h3>
           <p className="text-xs text-fg-muted">
             {zh
-              ? '归档当前对话记录并清空聊天窗口，以全新上下文开始。你的长期记忆、智能体设置、定时任务和已委派任务都会保留。'
-              : 'Archive the current transcript and clear the chat view to start with a fresh context. Your memory, settings, schedules, and delegated tasks are kept.'}
+              ? '归档当前对话记录并清空聊天窗口，以全新上下文开始。你的长期记忆、智能体设置、自动化和已委派任务都会保留。'
+              : 'Archive the current transcript and clear the chat view to start with a fresh context. Your memory, settings, automations, and delegated tasks are kept.'}
           </p>
         </div>
         <Button
@@ -142,8 +142,8 @@ export function AssistantConversationResetSetting({
               </Dialog.Description>
               <p className="text-xs leading-relaxed text-fg-muted">
                 {zh
-                  ? '长期记忆、模型与语音设定、定时任务，以及正在后台运行的委派任务都会保留，任务完成后仍会照常通知你。'
-                  : 'Your memory, model and voice preferences, schedules, and running delegated tasks are kept. Completed tasks will still report back here.'}
+                  ? '长期记忆、模型与语音设定、自动化，以及正在后台运行的委派任务都会保留，任务完成后仍会照常通知你。'
+                  : 'Your memory, model and voice preferences, automations, and running delegated tasks are kept. Completed tasks will still report back here.'}
               </p>
               {error ? <p role="alert" className="text-xs text-danger">{error}</p> : null}
             </div>

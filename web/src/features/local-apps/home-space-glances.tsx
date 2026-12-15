@@ -30,7 +30,7 @@ export function HomeSpaceGlances({ language }: { language: 'zh' | 'en' }) {
 
   if (isLoading) {
     return (
-      <section className="space-y-2" aria-label={zh ? '我的活空间' : 'Living Spaces'}>
+      <section className="space-y-2" aria-label={zh ? '我的应用' : 'My apps'}>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Skeleton className="h-24 rounded-2xl" />
           <Skeleton className="h-24 rounded-2xl" />
@@ -47,7 +47,7 @@ export function HomeSpaceGlances({ language }: { language: 'zh' | 'en' }) {
       <div className="flex items-center justify-between px-1">
         <h2 id="home-spaces-glances-title" className="flex items-center gap-1.5 text-xs font-semibold tracking-wide text-fg-muted">
           <Layers className="size-3.5" aria-hidden />
-          <span>{zh ? '我的活空间' : 'Living Spaces'}</span>
+          <span>{zh ? '我的应用' : 'My apps'}</span>
         </h2>
         <Link to="/local-apps" className="text-xs text-fg-muted hover:text-fg transition-colors">
           {zh ? '管理全部' : 'Manage all'}

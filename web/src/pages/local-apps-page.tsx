@@ -379,8 +379,8 @@ export function LocalAppsPage() {
       if (!parsed || typeof parsed !== 'object' || (parsed as { schemaVersion?: unknown }).schemaVersion !== 'xopc.space.blueprint.v1') {
         throw new Error(
           zh
-            ? '无效的 Space 蓝图文件（需要 schemaVersion = xopc.space.blueprint.v1）'
-            : 'Invalid Space blueprint file (expected schemaVersion = xopc.space.blueprint.v1)',
+            ? '无效的应用蓝图文件（需要 schemaVersion = xopc.space.blueprint.v1）'
+            : 'Invalid app blueprint file (expected schemaVersion = xopc.space.blueprint.v1)',
         );
       }
       const imported = await importSpaceBlueprint({
@@ -766,7 +766,7 @@ export function LocalAppsPage() {
                         type="button"
                         disabled={installingPkgs.has(item.name)}
                         onClick={() => void handleStoreInstall(item, true)}
-                        title={zh ? '基于此改版' : 'Remix in App Studio'}
+                        title={zh ? '基于此改版' : 'Remix this app'}
                         aria-label={zh ? `基于 ${title} 改版` : `Remix ${title}`}
                         className="flex size-8 items-center justify-center rounded-full text-fg-subtle opacity-0 transition-[background-color,color,opacity] hover:bg-surface-hover hover:text-fg group-hover:opacity-100 focus-visible:opacity-100 disabled:opacity-40"
                       >
@@ -932,7 +932,7 @@ export function LocalAppsPage() {
                         </button>
                         <Link
                           to={`/apps/${encodeURIComponent(app.id)}`}
-                          title={zh ? '进入应用工坊编辑' : 'Edit in App Studio'}
+                          title={zh ? '编辑应用' : 'Edit app'}
                           className="inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-xs font-medium text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg"
                         >
                           <SlidersHorizontal className="size-3" />

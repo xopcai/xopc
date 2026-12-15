@@ -2,7 +2,7 @@
   "extensionsPage": {
     "title": "插件",
     "subtitle": "浏览插件市场，管理内置插件和已安装插件。",
-    "openLocalApps": "应用工坊",
+    "openLocalApps": "应用",
     "createLocalApp": "创建应用",
     "tabMarketplace": "插件市场",
     "tabBuiltin": "内置",

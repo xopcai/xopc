@@ -241,7 +241,7 @@
       }
     },
     "connection": {
-      "title": "Connect a device",
+      "title": "Pair a device",
       "manageDevices": "Manage devices",
       "address": "Browser address",
       "copy": "Copy",
@@ -256,9 +256,9 @@
         "ssh": "Keep the SSH tunnel running on the computer you want to connect, then open this local address in its browser."
       },
       "pairTitle": "Pair the app or browser extension",
-      "pairHint": "Scan the pairing QR code in the xopc mobile app, or use an invitation to connect the Chrome extension.",
+      "pairHint": "Scan the pairing QR code in the xopc mobile app, or use an invitation to pair the Chrome extension.",
       "connectPhone": "Pair your phone",
-      "connectExtension": "Connect Chrome extension",
+      "connectExtension": "Pair Chrome extension",
       "checking": "Checking pairing readiness",
       "waiting": "Waiting for the gateway to make this address available for pairing.",
       "readinessFailed": "Could not check device pairing.",

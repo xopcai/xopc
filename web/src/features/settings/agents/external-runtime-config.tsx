@@ -870,7 +870,7 @@ export function ExternalRuntimeConfigForm({
                   ? (zh
                     ? `连接正常，共发现 ${probe.models.length} 个可用模型。`
                     : `Connected. Discovered ${probe.models.length} available models.`)
-                  : (zh ? '宿主机 CLI 已就绪，可在项目会话中使用。' : 'Host CLI is ready for Project chats.')}
+                  : (zh ? '宿主机 CLI 已就绪，可在项目对话中使用。' : 'Host CLI is ready for project chats.')}
               </p>
             ) : null}
             {probe?.executablePath ? (

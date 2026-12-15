@@ -767,7 +767,7 @@ export function LocalAppWorkbenchPage() {
               <Pencil className="size-3.5 shrink-0 text-fg-subtle opacity-0 transition-opacity group-hover:opacity-100" />
             </button>
           ) : (
-            <h1 className="truncate text-base font-semibold tracking-tight text-fg">{zh ? '应用工坊' : 'App Studio'}</h1>
+            <h1 className="truncate text-base font-semibold tracking-tight text-fg">{zh ? '应用' : 'Apps'}</h1>
           )}
           {app ? (
             <span className="hidden rounded-full bg-surface-hover px-2 py-0.5 text-[11px] font-medium text-fg-muted sm:inline-flex">

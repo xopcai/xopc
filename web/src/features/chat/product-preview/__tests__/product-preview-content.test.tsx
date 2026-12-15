@@ -62,7 +62,7 @@ describe('chat product previews', () => {
       conversationMode: 'new_session', delivery: { notificationPolicy: 'attention', destinations: [] }, state: {}, createdAtMs: 1, updatedAtMs: 1 } });
     await render('/automations?automation=p-sched-1', true);
     const dialog = document.querySelector('[role="dialog"]')!;
-    expect(dialog.textContent).toContain('编辑定时任务');
+    expect(dialog.textContent).toContain('编辑自动化');
     expect(dialog.querySelector('input')?.value).toBe('AI 新闻早报');
     expect(dialog.querySelector('textarea')?.value).toBe('整理今天最重要的 AI 新闻');
     expect(dialog.textContent).toContain('暂停');

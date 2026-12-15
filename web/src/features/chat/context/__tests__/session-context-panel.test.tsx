@@ -32,7 +32,7 @@ describe('session context panel', () => {
       <SessionContextPanel key={merged.conversationId ?? 'new'} {...merged} />
     </MemoryRouter></SWRConfig>));
   };
-  const toggle = async () => { await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Session info"]')!.click()); };
+  const toggle = async () => { await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Chat info"]')!.click()); };
 
   beforeEach(() => {
     (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

@@ -388,7 +388,7 @@ export function ConnectDeviceButton({ zh }: { zh: boolean }) {
   const { mutate } = useSWRConfig();
   return (
     <DevicePairingAction
-      label={zh ? '连接设备' : 'Connect a device'}
+      label={zh ? '配对设备' : 'Pair a device'}
       onPaired={() => void mutate(apiUrl(DEVICE_CONNECTIONS_PATH))}
     />
   );
@@ -1197,7 +1197,7 @@ export function DeviceConnectionsPanel({ zh }: { zh: boolean }) {
 
   function renderMultiDeviceShelf() {
     return (
-      <section aria-label={zh ? '已连接设备' : 'Connected devices'} className="space-y-2.5">
+      <section aria-label={zh ? '已配对设备' : 'Paired devices'} className="space-y-2.5">
         <div className="flex items-center justify-between px-0.5">
           <h2 className="text-xs font-semibold text-fg-subtle">
             {zh ? `我的设备 · ${orderedDevices.length}` : `My devices · ${orderedDevices.length}`}

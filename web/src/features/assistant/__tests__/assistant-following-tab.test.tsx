@@ -193,7 +193,7 @@ describe('AssistantTaskPanel 3-tab and chat-first Following flow', () => {
       expect(followFill?.text).toBe('帮我持续跟进一下「」，有进展或到时间再提醒我');
       expect(followFill?.caretOffset).toBe('帮我持续跟进一下「'.length);
       act(() => newScheduleBtn!.click());
-      expect(fills.at(-1)?.text).toContain('帮我设一个定时任务');
+      expect(fills.at(-1)?.text).toContain('帮我设一个自动化');
       expect(fills.at(-1)?.caretOffset).toBeUndefined();
       expect(document.querySelector('[role="dialog"]')).toBeNull();
 

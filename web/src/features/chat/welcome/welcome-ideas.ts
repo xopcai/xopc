@@ -138,8 +138,8 @@ const CORE_CAPABILITY_IDEAS: readonly CapabilityIdeaDefinition[] = [
     icon: 'schedule',
     unexplored: (readiness) => !readiness.hasAutomations,
     zh: {
-      title: '建一个定时任务，每天早 8 点发行业简报',
-      prompt: '帮我创建一个定时任务：每天早上 8:00 整理 3 条核心行业动态发给我。',
+      title: '建一个自动化，每天早 8 点发行业简报',
+      prompt: '帮我创建一个自动化：每天早上 8:00 整理 3 条核心行业动态发给我。',
     },
     en: {
       title: 'Set up a daily 8 AM industry briefing',

@@ -96,7 +96,7 @@ describe('sidebar menu surfaces', () => {
 
     const appMenu = document.body.querySelector<HTMLElement>('[data-radix-popper-content-wrapper]')?.firstElementChild;
     const connectDevice = Array.from(appMenu?.querySelectorAll('button') ?? []).find((button) =>
-      /Connect device|连接设备/.test(button.textContent ?? ''),
+      /Pair device|配对设备/.test(button.textContent ?? ''),
     );
     expect(connectDevice).toBeDefined();
 

@@ -241,7 +241,7 @@
       }
     },
     "connection": {
-      "title": "连接设备",
+      "title": "配对设备",
       "manageDevices": "管理设备",
       "address": "浏览器访问地址",
       "copy": "复制",
@@ -256,9 +256,9 @@
         "ssh": "在目标电脑上保持 SSH 隧道运行，然后用该电脑的浏览器打开本地地址。"
       },
       "pairTitle": "配对 App 或浏览器扩展",
-      "pairHint": "打开 xopc 手机 App 扫描配对二维码，或使用邀请连接 Chrome 扩展。",
+      "pairHint": "打开 xopc 手机 App 扫描配对二维码，或使用邀请配对 Chrome 扩展。",
       "connectPhone": "扫码添加手机",
-      "connectExtension": "连接 Chrome 扩展",
+      "connectExtension": "配对 Chrome 扩展",
       "checking": "正在检查配对状态",
       "waiting": "正在等待网关将此地址用于设备配对。",
       "readinessFailed": "无法读取设备配对状态。",

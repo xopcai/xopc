@@ -314,7 +314,7 @@ it.each(['project', 'inbox'])('loads more %s chats on downward scroll and keeps 
     <MemoryRouter><SidebarTaskList /></MemoryRouter>
   </SWRConfig>));
 
-  const section = container.querySelector(`section[aria-label="${isProject ? project.name : 'Standalone conversations'}"]`)!;
+  const section = container.querySelector(`section[aria-label="${isProject ? project.name : 'Other chats'}"]`)!;
   const expectedShowMoreLabel = isProject ? 'Show 4 more' : 'Show more';
   const expectedPreviewCount = isProject ? 3 : 5;
   const control = [...section.querySelectorAll('button')].find((button) => button.textContent?.trim() === expectedShowMoreLabel)!;
@@ -360,7 +360,7 @@ it.each(['project', 'inbox'])('loads more %s chats on downward scroll and keeps 
   expect(section.querySelectorAll('a')).toHaveLength(7);
   await selectGroupBy('Recent');
   await selectGroupBy('Project');
-  const returnedSection = container.querySelector(`section[aria-label="${isProject ? project.name : 'Standalone conversations'}"]`)!;
+  const returnedSection = container.querySelector(`section[aria-label="${isProject ? project.name : 'Other chats'}"]`)!;
   expect(returnedSection.querySelectorAll('a')).toHaveLength(expectedPreviewCount);
 });
 

@@ -116,7 +116,7 @@ describe('DeviceConnectionsPanel', () => {
     await renderPanel({ devices: [desktopDeviceFixture] });
 
     // Single device uses summary header instead of multi-device shelf
-    expect(container.querySelector('section[aria-label="已连接设备"]')).toBeNull();
+    expect(container.querySelector('section[aria-label="已配对设备"]')).toBeNull();
     expect(container.textContent).toContain('xopc Desktop');
     expect(container.textContent).toContain('已开启 1/4 项能力');
 
@@ -169,7 +169,7 @@ describe('DeviceConnectionsPanel', () => {
     await renderPanel({ devices: [desktopDeviceFixture, mobileDeviceFixture] });
 
     // Multi-device shelf is rendered and mobile onboarding is hidden
-    const shelf = container.querySelector('section[aria-label="已连接设备"]');
+    const shelf = container.querySelector('section[aria-label="已配对设备"]');
     expect(shelf).not.toBeNull();
     expect(container.querySelector('section[aria-label="连接手机引导"]')).toBeNull();
 

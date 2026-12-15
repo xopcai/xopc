@@ -37,7 +37,7 @@ export function AutomationListToolbar({ language, labels, filter, ownership, sou
   const closeSearch = () => { onQuery(''); setExpanded(false); searchButton.current?.focus(); };
   return <div className="space-y-2">
     <div className="flex items-center justify-between gap-2 px-1">
-      <h2 className="min-w-0 truncate text-sm font-semibold text-fg">{zh ? '定时任务' : 'Scheduled tasks'}</h2>
+      <h2 className="min-w-0 truncate text-sm font-semibold text-fg">{zh ? '自动化' : 'Automations'}</h2>
       <div className="flex shrink-0 items-center gap-0.5">
         <DropdownMenu.Root><DropdownMenu.Trigger asChild>
           <button ref={setFilterTriggerElement} type="button" aria-label={zh ? '筛选任务' : 'Filter tasks'} title={zh ? '筛选任务' : 'Filter tasks'} className={cn('relative rounded-md p-2 text-fg-muted hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-accent data-[state=open]:bg-surface-hover', filtered && 'text-accent-fg')}><ListFilter className="size-4" aria-hidden />{filtered ? <span className="absolute right-1.5 top-1.5 size-1 rounded-full bg-accent"><span className="sr-only">{zh ? '已应用筛选' : 'Filters applied'}</span></span> : null}</button>

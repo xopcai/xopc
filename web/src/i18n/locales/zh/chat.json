@@ -847,9 +847,9 @@
     "browserExtensionNudgeTitle": "让 xopc 使用你正在登录的 Chrome",
     "browserExtensionNudgeBody": "安装扩展后，xopc 可以使用现有标签页和登录状态完成网页任务。",
     "browserExtensionNudgeInstall": "安装",
-    "browserExtensionReconnectTitle": "重新连接 Chrome 扩展",
-    "browserExtensionReconnectBody": "扩展文件已安装，但浏览器控制端点尚未连接到当前网关。",
-    "browserExtensionNudgeReconnect": "重新连接",
+    "browserExtensionReconnectTitle": "重新配对 Chrome 扩展",
+    "browserExtensionReconnectBody": "扩展文件已安装，但浏览器控制端点尚未接入当前网关。",
+    "browserExtensionNudgeReconnect": "重新配对",
     "browserExtensionNudgeDismiss": "关闭浏览器扩展安装提示",
     "browserSetupRequiredReasons": {
       "generic": "当前浏览器驱动尚未就绪，请到「设置 → 浏览器」完成配置后再继续。",

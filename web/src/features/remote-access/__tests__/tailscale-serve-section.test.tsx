@@ -108,7 +108,7 @@ it('offers phone and Chrome pairing only when the active Serve address is ready 
   fixture.readiness = { ready: true, routes: [{ url: 'https://gateway.example.ts.net' }] };
   await renderGuide();
   expect(phone()?.textContent).toContain('Pair your phone');
-  expect(browser()?.textContent).toContain('Connect Chrome extension');
+  expect(browser()?.textContent).toContain('Pair Chrome extension');
 
   fixture.data = { tailscale: { active: false, hostname: 'gateway.example.ts.net' } };
   await renderGuide();
