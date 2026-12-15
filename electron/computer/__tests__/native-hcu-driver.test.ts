@@ -197,5 +197,5 @@ readline.on('line', line => {
       await driver.stop();
       await rm(dir, { recursive: true, force: true });
     }
-  });
+  }, 15_000);
 });
