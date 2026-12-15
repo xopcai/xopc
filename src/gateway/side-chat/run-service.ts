@@ -14,6 +14,7 @@ import type { AgentService } from '../../agent/service.js';
 import { abortEmbeddedRun } from '../../agent/embedded/runs.js';
 import { splitProviderModelRef } from '../../providers/model-ref.js';
 import { ChatStreamMapper } from '../chat-stream/mapper.js';
+import { runLiveStatusNarrator } from '../chat-stream/live-status-narrator.js';
 import type { ClarificationStreamEvent } from '../ephemeral-clarification-waiter.js';
 import type { GatewayAgentRunner } from '../service/agent-runner.js';
 import {
@@ -243,7 +244,28 @@ export class SideChatRunService {
       channel: 'side-chat',
       userText: input.content,
     });
+    let activeToolCount = 0;
+    let awaitingAnswerText = true;
+    let narrationWindow: AbortController | undefined;
     const publish = (event: ReturnType<ChatStreamMapper['start']>[number]) => {
+      if (event.type === 'tool_start') {
+        activeToolCount += 1;
+        awaitingAnswerText = true;
+      } else if (event.type === 'tool_end') {
+        activeToolCount = Math.max(0, activeToolCount - 1);
+      } else if (event.type === 'thinking_delta') {
+        awaitingAnswerText = true;
+      } else if (event.type === 'assistant_delta' && event.payload.delta.trim() && activeToolCount === 0) {
+        awaitingAnswerText = false;
+      }
+      if (
+        event.type === 'clarify_request'
+        || event.type === 'secret_request'
+        || event.type === 'error'
+        || event.type === 'run_end'
+      ) {
+        narrationWindow?.abort();
+      }
       this.options.publishRealtime(topic, event.type, event);
     };
     const publishMapped = (event: { type: string; [key: string]: unknown }) => {
@@ -287,6 +309,22 @@ export class SideChatRunService {
         },
       );
       const snapshot = this.options.manager.getExecutionSnapshot(run.sideChatId, run.clientInstanceId);
+      if (!input.content.trimStart().startsWith('/') && process.env.XOPC_LIVE_STATUS_LLM !== 'false') {
+        narrationWindow = new AbortController();
+        const narratorSignal = AbortSignal.any([run.abortController.signal, narrationWindow.signal]);
+        void runLiveStatusNarrator({
+          conversationId: snapshot.parentConversationId,
+          runId: run.runId,
+          agentId: config.agentId,
+          signal: narratorSignal,
+          isActive: () => awaitingAnswerText || activeToolCount > 0,
+          getSnapshot: () => mapper.getLiveStatusSnapshot(),
+          emit: (narrated) => {
+            const event = mapper.emitNarratedLiveStatus(narrated);
+            if (event) publish(event);
+          },
+        }).catch(() => {});
+      }
       if (!externalAgent) {
         stopSteerEvents = snapshot.runtime.setOnMessageAppended((message) => {
           const userMsg = message as {
@@ -367,6 +405,7 @@ export class SideChatRunService {
       for (const event of mapper.error(formatted)) publish(event);
       for (const event of mapper.end('error', message)) publish(event);
     } finally {
+      narrationWindow?.abort();
       stopSteerEvents?.();
       run.steerExternal = null;
       run.resolveExternalReady();

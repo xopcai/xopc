@@ -907,4 +907,82 @@ describe('ChatStreamMapper', () => {
       chunk: 'MCP-TEXT-DELTA\n',
     });
   });
+
+  it('updates liveStatus on args-only tool_execution_update and re-emits responding status after tools in a single bubble', () => {
+    const m = new ChatStreamMapper({
+      runId: 'ext-run',
+      conversationId: 'sk',
+      channel: 'webchat',
+      userText: '修改 app.ts 并回复结论',
+    });
+    m.start();
+    const message = { role: 'assistant', content: [] };
+    m.map({ type: 'message_start', message });
+
+    // Pre-tool narration text inside the single external-agent bubble
+    const preTool = m.map({
+      type: 'message_update',
+      message,
+      assistantMessageEvent: { type: 'text_delta', delta: '我先看一下文件。' },
+    });
+    expect(preTool[0]).toMatchObject({
+      type: 'assistant_delta',
+      payload: { liveStatus: { phase: 'responding', text: '正在整理回复' } },
+    });
+
+    // Tool starts without args, then receives enriched args via tool_execution_update
+    const start = m.map({
+      type: 'tool_execution_start',
+      toolCallId: 'ext-patch-1',
+      toolName: 'apply_patch',
+      args: {},
+    });
+    expect(start[0]).toMatchObject({
+      type: 'tool_start',
+      payload: { liveStatus: { phase: 'editing', text: '正在修改并整理文件' } },
+    });
+
+    const argsOnlyUpdate = m.map({
+      type: 'tool_execution_update',
+      toolCallId: 'ext-patch-1',
+      toolName: 'apply_patch',
+      args: { path: 'src/app.ts' },
+    });
+    expect(argsOnlyUpdate).toHaveLength(1);
+    expect(argsOnlyUpdate[0]).toMatchObject({
+      type: 'progress',
+      payload: {
+        stage: 'tool_update',
+        toolName: 'apply_patch',
+        liveStatus: { phase: 'editing', text: '正在更新 app.ts' },
+      },
+    });
+
+    // Unchanged args emit nothing (no empty tool_update noise)
+    expect(m.map({
+      type: 'tool_execution_update',
+      toolCallId: 'ext-patch-1',
+      toolName: 'apply_patch',
+      args: { path: 'src/app.ts' },
+    })).toEqual([]);
+
+    m.map({
+      type: 'tool_execution_end',
+      toolCallId: 'ext-patch-1',
+      toolName: 'apply_patch',
+      isError: false,
+      result: { content: [{ type: 'text', text: 'updated' }], details: {} },
+    });
+
+    // Final answer text arrives in the same bubble -> should emit responding liveStatus again
+    const finalAnswer = m.map({
+      type: 'message_update',
+      message,
+      assistantMessageEvent: { type: 'text_delta', delta: '\n\n已经改好了。' },
+    });
+    expect(finalAnswer[0]).toMatchObject({
+      type: 'assistant_delta',
+      payload: { liveStatus: { phase: 'responding', text: '正在整理回复' } },
+    });
+  });
 });

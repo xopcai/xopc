@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { resolveToolActivity } from '@xopcai/gateway-contract';
 
 import { LiveStatusProjector } from '../live-status-projector.js';
 
@@ -151,5 +152,79 @@ describe('LiveStatusProjector', () => {
     const responding = debugProjector.onResponseStart();
     expect(responding?.phase).toBe('responding');
     expect(responding?.text).toBe('正在整理回复');
+  });
+
+  it('classifies external agent tools (Claude, Codex, ACP/AGY) and built-in xopc MCP tools accurately', () => {
+    expect(resolveToolActivity('search_files', 'running')).toMatchObject({ category: 'code', action: 'search' });
+    expect(resolveToolActivity('list_directory', 'running')).toMatchObject({ category: 'file', action: 'list' });
+    expect(resolveToolActivity('NotebookRead', 'running')).toMatchObject({ category: 'file', action: 'read' });
+
+    const projector = new LiveStatusProjector({ userText: '帮我分析一下当前项目' });
+    projector.onRunStart();
+
+    // Claude internal discovery tool is silently absorbed
+    expect(projector.onToolStart('ts1', 'ToolSearch', { query: 'grep' })).toBeUndefined();
+
+    // Claude Grep -> search_files
+    const grepStatus = projector.onToolStart('c1', 'search_files', { pattern: 'LiveStatus' });
+    expect(grepStatus?.phase).toBe('searching');
+    expect(grepStatus?.text).toBe('正在检索代码库中的相关实现');
+    projector.onToolEnd('c1', false, 1_000);
+
+    // ACP/AGY list_directory
+    const lsStatus = projector.onToolStart('c2', 'list_directory', { path: 'src' });
+    expect(lsStatus?.phase).toBe('reading');
+    expect(lsStatus?.text).toBe('正在梳理项目目录结构');
+    projector.onToolEnd('c2', false, 2_500);
+
+    // Claude subagent delegation (Agent / Task)
+    const subagentStatus = projector.onToolStart('c3', 'Agent', { prompt: 'inspect tests' });
+    expect(subagentStatus?.phase).toBe('delegating');
+    expect(subagentStatus?.text).toBe('正在委派专项处理任务');
+    projector.onToolEnd('c3', false, 4_000);
+
+    // Built-in xopc MCP tools across Claude (`mcp__xopc__*`), Codex (`xopc__*`), and direct `xopc.*`
+    const noteCreate = projector.onToolStart('m1', 'mcp__xopc__xopc_notes_create', { title: 'Spec' });
+    expect(noteCreate?.phase).toBe('editing');
+    expect(noteCreate?.text).toBe('正在整理并保存笔记');
+    expect(noteCreate?.text).not.toContain('Xopc');
+    projector.onToolEnd('m1', false, 5_500);
+
+    const taskList = projector.onToolStart('m2', 'xopc__xopc_tasks_list', {});
+    expect(taskList?.phase).toBe('reading');
+    expect(taskList?.text).toBe('正在查看任务进展');
+    projector.onToolEnd('m2', false, 7_000);
+
+    const browserRead = projector.onToolStart('m3', 'xopc.browser.read', { url: 'https://example.com' });
+    expect(browserRead?.phase).toBe('browsing');
+    expect(browserRead?.text).toBe('正在浏览网页内容');
+    projector.onToolEnd('m3', false, 8_500);
+
+    const profileRead = projector.onToolStart('m4', 'xopc__xopc_user_context_profile', {});
+    expect(profileRead?.phase).toBe('reading');
+    expect(profileRead?.text).toBe('正在检索相关背景与记忆');
+  });
+
+  it('refreshes liveStatus when tool args arrive incrementally via onToolUpdate', () => {
+    const projector = new LiveStatusProjector({ userText: '修一下单测并改代码' });
+    projector.onRunStart();
+
+    const initialPatch = projector.onToolStart('p1', 'apply_patch', {});
+    expect(initialPatch?.text).toBe('正在修改并整理文件');
+
+    const enrichedPatch = projector.onToolUpdate('p1', 'apply_patch', { path: 'src/app.ts' });
+    expect(enrichedPatch?.phase).toBe('editing');
+    expect(enrichedPatch?.text).toBe('正在更新 app.ts');
+
+    // Unchanged update does not emit duplicate status
+    expect(projector.onToolUpdate('p1', 'apply_patch', { path: 'src/app.ts' })).toBeUndefined();
+    projector.onToolEnd('p1', false, 2_000);
+
+    const initialCmd = projector.onToolStart('cmd1', 'exec_command', {});
+    expect(initialCmd?.text).toBe('正在执行分析与处理任务');
+
+    const enrichedCmd = projector.onToolUpdate('cmd1', 'exec_command', { cmd: 'pnpm vitest run' });
+    expect(enrichedCmd?.phase).toBe('verifying');
+    expect(enrichedCmd?.text).toBe('正在运行自动化测试');
   });
 });

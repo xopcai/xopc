@@ -1,7 +1,15 @@
-import { describe, expect, it, vi } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { initializeTestAgentCatalog } from '../../../agent-catalog/test-support.js';
+import { updateSessionConfig } from '../../../storage/sqlite/config-repository.js';
+import { closeXopcDatabase, openXopcDatabase } from '../../../storage/sqlite/connection.js';
+import { createConversation } from '../../../storage/sqlite/conversation-repository.js';
 import {
   parseNarratedLiveStatus,
+  resolveFastStatusModelRef,
   runLiveStatusNarrator,
   type NarratedLiveStatus,
 } from '../live-status-narrator.js';
@@ -129,5 +137,85 @@ describe('runLiveStatusNarrator', () => {
     controller.abort();
     await task;
     expect(generate).not.toHaveBeenCalled();
+  });
+});
+
+describe('resolveFastStatusModelRef', () => {
+  let root: string | undefined;
+
+  afterEach(() => {
+    closeXopcDatabase();
+    if (root) rmSync(root, { force: true, recursive: true });
+    root = undefined;
+  });
+
+  function setupCatalog(params: {
+    defaults: Parameters<typeof initializeTestAgentCatalog>[0]['defaults'];
+    agents: Parameters<typeof initializeTestAgentCatalog>[0]['agents'];
+  }) {
+    root = mkdtempSync(join(tmpdir(), 'xopc-fast-status-model-'));
+    openXopcDatabase({ path: join(root, 'xopc.db') });
+    initializeTestAgentCatalog({
+      defaults: params.defaults,
+      agents: params.agents,
+    });
+  }
+
+  it('inherits global defaults.models.intents.fast.primary for external agents', () => {
+    setupCatalog({
+      defaults: {
+        models: {
+          chat: { primary: 'openai/gpt-5.4', fallbacks: [] },
+          intents: {
+            fast: { primary: 'openai/gpt-4o-mini', fallbacks: [] },
+          },
+        },
+      },
+      agents: [
+        { id: 'main', enabled: true },
+        { id: 'claude-coder', enabled: true, execution: { kind: 'claude' } },
+      ],
+    });
+    const session = createConversation({ agentId: 'claude-coder' }, root!);
+    updateSessionConfig(session.key, { modelOverride: 'claude-opus-4-6' });
+
+    expect(resolveFastStatusModelRef('claude-coder', session.key)).toBe('openai/gpt-4o-mini');
+  });
+
+  it('skips external runtime modelOverride and reasoning primary to pick a usable non-reasoning fallback', () => {
+    setupCatalog({
+      defaults: {
+        models: {
+          chat: { primary: 'openai/o3', fallbacks: ['openai/gpt-4o-mini'] },
+          intents: {},
+        },
+      },
+      agents: [
+        { id: 'main', enabled: true },
+        { id: 'codex-coder', enabled: true, execution: { kind: 'codex' } },
+      ],
+    });
+    const session = createConversation({ agentId: 'codex-coder' }, root!);
+    updateSessionConfig(session.key, { modelOverride: 'codex' });
+
+    expect(resolveFastStatusModelRef('codex-coder', session.key)).toBe('openai/gpt-4o-mini');
+  });
+
+  it('uses non-reasoning session modelOverride for built-in agents when no fast intent is configured', () => {
+    setupCatalog({
+      defaults: {
+        models: {
+          chat: { primary: 'openai/o3', fallbacks: [] },
+          intents: {},
+        },
+      },
+      agents: [
+        { id: 'main', enabled: true },
+      ],
+    });
+    const session = createConversation({ agentId: 'main' }, root!);
+    updateSessionConfig(session.key, { modelOverride: 'openai/gpt-4o-mini' });
+
+    expect(resolveFastStatusModelRef('main', session.key)).toBe('openai/gpt-4o-mini');
   });
 });

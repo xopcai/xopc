@@ -1296,3 +1296,52 @@ it('extracts and persists ProductDeliveryEnvelope for Codex xopc MCP tool calls'
     primary: { kind: 'note', id: 'note-42', title: 'Spec Note' },
   });
 });
+
+it('emits tool_execution_update with enriched args when external tool args arrive after tool_start', async () => {
+  root = mkdtempSync(join(tmpdir(), 'xopc-external-tool-update-'));
+  openXopcDatabase({ path: join(root, 'xopc.db') });
+  const project = new ProjectStore().create({ name: 'Codex project', workspaceRoot: root });
+  const session = createConversation({ agentId: 'codex', projectId: project.id }, root);
+
+  onTurnStartHook.fn = ({ emit, params }) => {
+    const scope = { threadId: String(params.threadId || 'native-thread'), turnId: 'native-turn' };
+    // Start fileChange without paths, then complete with concrete file changes.
+    emit('item/started', {
+      ...scope,
+      item: { type: 'fileChange', id: 'patch-late', changes: [] },
+    });
+    emit('item/completed', {
+      ...scope,
+      item: {
+        type: 'fileChange',
+        id: 'patch-late',
+        status: 'completed',
+        changes: [
+          { path: join(String(params.cwd), 'src/main.ts'), kind: { type: 'update' }, diff: '--- a\n+++ b\n+x' },
+        ],
+      },
+    });
+    emit('item/agentMessage/delta', { ...scope, itemId: 'msg-1', delta: 'Updated.' });
+    emit('item/completed', { ...scope, item: { type: 'agentMessage', id: 'msg-1', text: 'Updated.' } });
+    emit('turn/completed', { ...scope, turn: { id: 'native-turn', status: 'completed' } });
+  };
+
+  const events = await Array.fromAsync(runExternalProjectTurn({
+    conversationId: session.key,
+    transcriptId: session.transcriptId!,
+    agentId: 'codex',
+    execution: { kind: 'codex' },
+    runId: 'run-late-args',
+    content: 'Update src/main.ts',
+    hasAttachmentsOrContext: false,
+    signal: new AbortController().signal,
+  }));
+
+  const argsUpdate = events.find(
+    (e) => e.type === 'tool_execution_update' && e.toolName === 'apply_patch',
+  ) as { toolCallId?: string; args?: { path?: string } } | undefined;
+  expect(argsUpdate).toMatchObject({
+    toolName: 'apply_patch',
+    args: { path: 'src/main.ts' },
+  });
+});

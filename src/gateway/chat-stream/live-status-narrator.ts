@@ -167,17 +167,50 @@ async function defaultGenerateLiveStatus(
   return parseNarratedLiveStatus(raw, snapshot.locale);
 }
 
+function pickUsableModelRef(
+  candidates: readonly (string | undefined)[],
+  allowReasoning: boolean,
+): string | undefined {
+  for (const raw of candidates) {
+    const ref = raw?.trim();
+    if (!ref) continue;
+    try {
+      const model = resolveModel(ref);
+      if (!allowReasoning && model.reasoning) continue;
+      return ref;
+    } catch {
+      continue;
+    }
+  }
+  return undefined;
+}
+
 export function resolveFastStatusModelRef(agentId: string, conversationId: string): string | undefined {
   try {
     const profile = new AgentCatalogRepository().get(agentId);
-    const explicitFast = profile?.models?.intents?.fast?.primary;
-    if (explicitFast) return explicitFast;
     const effective = resolveEffectiveAgentConfigForAgent(agentId).config.models;
-    const candidate = getSessionConfig(conversationId)?.modelOverride ?? effective.chat.primary;
-    if (!candidate) return undefined;
+
+    // 1. Prefer explicit fast intent (agent override first, then global defaults via effective config).
+    const fastCandidates = [
+      profile?.models?.intents?.fast?.primary,
+      ...(profile?.models?.intents?.fast?.fallbacks ?? []),
+      effective.intents?.fast?.primary,
+      ...(effective.intents?.fast?.fallbacks ?? []),
+    ];
+    const explicitFast = pickUsableModelRef(fastCandidates, true);
+    if (explicitFast) return explicitFast;
+
+    // 2. Fall back to a non-reasoning chat model. External agents store runtime-native
+    // model IDs in session modelOverride (e.g. "claude-sonnet-4-6", "codex", "antigravity"),
+    // so skip session modelOverride for external agents and use the global/effective chat route.
+    const isExternalAgent = Boolean(profile?.execution);
+    const fallbackCandidates = [
+      ...(isExternalAgent ? [] : [getSessionConfig(conversationId)?.modelOverride]),
+      effective.chat.primary,
+      ...(effective.chat.fallbacks ?? []),
+    ];
     // Do not fall back to reasoning models for 72-token live-status narration (high cost/latency & empty text).
-    if (resolveModel(candidate).reasoning) return undefined;
-    return candidate;
+    return pickUsableModelRef(fallbackCandidates, false);
   } catch {
     return undefined;
   }

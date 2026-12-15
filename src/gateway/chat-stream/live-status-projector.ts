@@ -66,6 +66,7 @@ interface ProjectedCopy {
 
 const INTERNAL_DISCOVERY_TOOLS = new Set([
   'tool_search',
+  'toolsearch',
   'tool_manual',
   'skill_view',
 ]);
@@ -529,6 +530,38 @@ export class LiveStatusProjector {
     return this.emit(projected, false);
   }
 
+  onToolUpdate(toolCallId: string, toolName: string, args: unknown): LiveExecutionStatus | undefined {
+    const existing = this.activeTools.get(toolCallId);
+    if (!existing) return undefined;
+    const nextToolName = toolName?.trim() || existing.toolName;
+    const nextId = canonicalToolId(nextToolName);
+    if (INTERNAL_DISCOVERY_TOOLS.has(nextId)) {
+      return undefined;
+    }
+    const existingArgs = asRecord(existing.args);
+    const incomingArgs = asRecord(args);
+    const mergedArgs = existingArgs && incomingArgs
+      ? { ...existingArgs, ...incomingArgs }
+      : (args !== undefined ? args : existing.args);
+    const activity = nextToolName === existing.toolName
+      ? existing.activity
+      : resolveToolActivity(nextToolName, 'running');
+    this.activeTools.set(toolCallId, {
+      id: toolCallId,
+      toolName: nextToolName,
+      toolId: nextId,
+      activity,
+      args: mergedArgs,
+    });
+    const projected = this.projectActiveTools();
+    const status = this.emit(projected, false);
+    if (status) {
+      this.recentToolLabels = [...this.recentToolLabels.slice(-7), projected.text];
+      this.signalRevision += 1;
+    }
+    return status;
+  }
+
   onToolEnd(toolCallId: string, _isError: boolean, nowMs = Date.now()): LiveExecutionStatus | undefined {
     const finished = this.activeTools.get(toolCallId);
     if (!finished) return undefined;
@@ -609,6 +642,7 @@ export class LiveStatusProjector {
 
   onThinkingDelta(delta: string, nowMs = Date.now()): LiveExecutionStatus | undefined {
     if (!delta || this.activeTools.size > 0) return undefined;
+    this.responseStatusEmitted = false;
     this.thinkingBuffer = (this.thinkingBuffer + delta).slice(-1600);
     this.thinkingSegmentBuffer = (this.thinkingSegmentBuffer + delta).slice(-420);
     if (this.thinkingSegmentBuffer.length >= 120) {
@@ -1021,7 +1055,8 @@ export class LiveStatusProjector {
         ? { phase: 'creating', text: '正在合成语音回复', ambientText: '正在生成语音' }
         : { phase: 'creating', text: 'Synthesizing voice audio', ambientText: 'Generating audio' };
     }
-    if (id === 'delegate_task' || id === 'delegate_subagent' || id === 'invoke_subagent') {
+    if (id === 'delegate_task' || id === 'delegate_subagent' || id === 'invoke_subagent'
+      || id === 'agent' || id === 'task') {
       return zh
         ? { phase: 'delegating', text: '正在委派专项处理任务', ambientText: '正在帮你安排处理' }
         : { phase: 'delegating', text: 'Delegating specialized work', ambientText: 'Setting that up' };
@@ -1186,7 +1221,7 @@ export class LiveStatusProjector {
     }
 
     // 7. Code search & directory listing
-    if (tool.activity.category === 'code' || ['grep', 'find', 'glob', 'find_files'].includes(id)) {
+    if (tool.activity.category === 'code' || ['grep', 'find', 'glob', 'find_files', 'search_files'].includes(id)) {
       if (this.context.repoSlug) {
         return zh
           ? { phase: 'searching', text: `正在检索 ${this.context.repoSlug} 代码实现`, ambientText: '正在分析代码仓库' }
@@ -1197,7 +1232,7 @@ export class LiveStatusProjector {
         : { phase: 'searching', text: 'Searching the codebase', ambientText: 'Looking through code' };
     }
 
-    if (id === 'list_dir' || id === 'ls' || (tool.activity.category === 'file' && tool.activity.action === 'list')) {
+    if (id === 'list_dir' || id === 'list_directory' || id === 'ls' || (tool.activity.category === 'file' && tool.activity.action === 'list')) {
       return zh
         ? { phase: 'reading', text: '正在梳理项目目录结构', ambientText: '正在梳理目录结构' }
         : { phase: 'reading', text: 'Exploring project structure', ambientText: 'Checking folder layout' };
@@ -1258,16 +1293,21 @@ export class LiveStatusProjector {
     }
 
     // 10. Planning
-    if (tool.activity.category === 'planning' || id === 'update_plan' || id === 'todo') {
+    if (tool.activity.category === 'planning'
+      || ['update_plan', 'todo', 'todowrite', 'taskcreate', 'taskupdate', 'tasklist', 'taskget'].includes(id)) {
       return zh
         ? { phase: 'analyzing', text: '正在梳理执行步骤', ambientText: '正在规划处理方式' }
         : { phase: 'analyzing', text: 'Organizing execution steps', ambientText: 'Planning next steps' };
     }
 
-    // 11. External MCP tools (e.g. mcp__github__list_pull_requests)
+    // 11. External MCP tools (e.g. mcp__github__list_pull_requests) & direct xopc.* capabilities
     const mcp = extractMcpService(tool.toolName);
     if (mcp) {
       return this.projectMcpTool(mcp.service, mcp.actionName);
+    }
+    const lowerToolName = tool.toolName.trim().toLowerCase().replace(/-/g, '_');
+    if (lowerToolName.startsWith('xopc.') || lowerToolName.startsWith('xopc_')) {
+      return this.projectXopcMcpTool(lowerToolName);
     }
 
     // 12. Generic fallback (never expose raw tool identifier)
@@ -1390,6 +1430,9 @@ export class LiveStatusProjector {
 
   private projectMcpTool(service: string, actionName: string): ProjectedCopy {
     const zh = this.locale === 'zh';
+    if (service === 'xopc') {
+      return this.projectXopcMcpTool(actionName);
+    }
     const known = KNOWN_MCP_SERVICES[service];
     const label = known
       ? known[this.locale]
@@ -1410,5 +1453,89 @@ export class LiveStatusProjector {
     return zh
       ? { phase: 'reading', text: `正在从 ${label} 获取信息`, ambientText: `正在查看 ${label} 信息` }
       : { phase: 'reading', text: `Fetching data from ${label}`, ambientText: `Checking ${label}` };
+  }
+
+  private projectXopcMcpTool(actionName: string): ProjectedCopy {
+    const zh = this.locale === 'zh';
+    const normalized = actionName.toLowerCase();
+    const isWrite = /(?:create|add|write|update|edit|patch|delete|remove|capture|propose|pause|resume|stop|act|emit|revise|start)/i.test(normalized);
+
+    if (normalized.includes('note')) {
+      return zh
+        ? {
+            phase: isWrite ? 'editing' : 'reading',
+            text: isWrite ? '正在整理并保存笔记' : '正在查阅相关笔记',
+            ambientText: isWrite ? '正在帮你整理笔记' : '正在查看你的笔记',
+          }
+        : {
+            phase: isWrite ? 'editing' : 'reading',
+            text: isWrite ? 'Updating notes' : 'Checking notes',
+            ambientText: isWrite ? 'Updating your notes' : 'Checking your notes',
+          };
+    }
+    if (normalized.includes('task')) {
+      return zh
+        ? {
+            phase: isWrite ? 'editing' : 'reading',
+            text: isWrite ? '正在更新任务安排' : '正在查看任务进展',
+            ambientText: isWrite ? '正在帮你安排任务' : '正在查看任务情况',
+          }
+        : {
+            phase: isWrite ? 'editing' : 'reading',
+            text: isWrite ? 'Updating tasks' : 'Checking task status',
+            ambientText: isWrite ? 'Setting up your task' : 'Checking your tasks',
+          };
+    }
+    if (normalized.includes('project')) {
+      return zh
+        ? {
+            phase: isWrite ? 'editing' : 'reading',
+            text: isWrite ? '正在更新项目信息' : '正在查看项目进展',
+            ambientText: isWrite ? '正在整理项目进展' : '正在查看项目情况',
+          }
+        : {
+            phase: isWrite ? 'editing' : 'reading',
+            text: isWrite ? 'Updating project details' : 'Checking project status',
+            ambientText: isWrite ? 'Updating project progress' : 'Checking your project',
+          };
+    }
+    if (normalized.includes('browser')) {
+      return zh
+        ? { phase: 'browsing', text: '正在浏览网页内容', ambientText: '正在查看网页资料' }
+        : { phase: 'browsing', text: 'Browsing a webpage', ambientText: 'Checking a webpage' };
+    }
+    if (normalized.includes('schedule') || normalized.includes('calendar')) {
+      return zh
+        ? { phase: isWrite ? 'editing' : 'reading', text: '正在整理定时日程安排', ambientText: '正在核对日程安排' }
+        : { phase: isWrite ? 'editing' : 'reading', text: 'Updating schedule settings', ambientText: 'Checking your schedule' };
+    }
+    if (normalized.includes('ui_surface') || normalized.includes('chat_preview')) {
+      return zh
+        ? { phase: 'creating', text: '正在生成交互视图', ambientText: '正在整理展示内容' }
+        : { phase: 'creating', text: 'Preparing interactive view', ambientText: 'Preparing visual layout' };
+    }
+    if (normalized.includes('user_context') || normalized.includes('knowledge')) {
+      return zh
+        ? { phase: 'reading', text: '正在检索相关背景与记忆', ambientText: '正在回忆相关背景' }
+        : { phase: 'reading', text: 'Recalling relevant context', ambientText: 'Recalling context' };
+    }
+    if (normalized.includes('automation')) {
+      return zh
+        ? { phase: isWrite ? 'editing' : 'reading', text: '正在处理自动化规则', ambientText: '正在帮你安排自动化' }
+        : { phase: isWrite ? 'editing' : 'reading', text: 'Updating automation workflow', ambientText: 'Setting up automation' };
+    }
+    if (normalized.includes('session')) {
+      return zh
+        ? { phase: 'searching', text: '正在检索历史对话记录', ambientText: '正在回顾之前的对话' }
+        : { phase: 'searching', text: 'Searching past conversations', ambientText: 'Recalling earlier chats' };
+    }
+    if (normalized.includes('file') || normalized.includes('workspace')) {
+      return zh
+        ? { phase: 'reading', text: '正在查阅工作区文件', ambientText: '正在查看相关资料' }
+        : { phase: 'reading', text: 'Checking workspace files', ambientText: 'Checking materials' };
+    }
+    return zh
+      ? { phase: 'running', text: '正在整理工作区信息', ambientText: '正在处理你的请求' }
+      : { phase: 'running', text: 'Checking workspace items', ambientText: 'Working on your request' };
   }
 }
