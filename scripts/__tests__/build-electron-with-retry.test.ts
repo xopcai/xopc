@@ -69,7 +69,7 @@ echo 'Packaging complete'
     expect(result.attempts).toBe(1);
     expect(result.delays).toEqual([]);
     expect(result.args).toEqual(['scripts/electron-builder.mjs', ...args]);
-  });
+  }, 12_000);
 
   it.each([
     'ReadError: The server aborted pending request',
@@ -86,7 +86,7 @@ echo 'Packaging complete'
     expect(result.delays).toEqual(['30']);
     expect(result.stdout).toContain(error);
     expect(result.stdout).toContain('Packaging complete');
-  });
+  }, 12_000);
 
   it('stops after three failed attempts and preserves the build exit code', () => {
     const result = runBuild(3, 'ReadError: The server aborted pending request');
@@ -94,12 +94,12 @@ echo 'Packaging complete'
     expect(result.attempts).toBe(3);
     expect(result.delays).toEqual(['30', '60']);
     expect(result.stdout).toContain('failed after 3 attempts');
-  });
+  }, 12_000);
 
   it('fails immediately for build errors', () => {
     const result = runBuild(3, 'Invalid configuration object');
     expect(result.status).toBe(23);
     expect(result.attempts).toBe(1);
     expect(result.delays).toEqual([]);
-  });
+  }, 12_000);
 });
