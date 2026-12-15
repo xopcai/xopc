@@ -108,6 +108,22 @@ function stageVoiceHotkeyHelper(repoRoot, packDirPath, target) {
   cpSync(source, join(destDir, name));
 }
 
+function stageSleepHelper(repoRoot, packDirPath, target) {
+  const destDir = join(packDirPath, '_pack-resources', 'sleep-helper');
+  mkdirSync(destDir, { recursive: true });
+  if (target.platform !== 'darwin' && target.platform !== 'win32') return;
+  const name = target.platform === 'win32' ? 'xopc-sleep-helper.exe' : 'xopc-sleep-helper';
+  const source = join(repoRoot, 'dist', 'electron', 'native', name);
+  if (!existsSync(source)) {
+    throw new Error(`[prepare-electron-pack-dir] Missing native sleep helper: ${source}`);
+  }
+  const dest = join(destDir, name);
+  cpSync(source, dest);
+  if (target.platform !== 'win32') {
+    chmodSync(dest, 0o755);
+  }
+}
+
 export function stageP2pLinkDaemon(repoRoot, packDirPath, target, verifyMacArch = spawnSync) {
   const destDir = join(packDirPath, '_pack-resources', 'p2p-link');
   mkdirSync(destDir, { recursive: true });
@@ -247,6 +263,7 @@ export function prepareElectronPackDir(
   stageNodePtyRuntime(repoRoot, packDir, target);
   stageRipgrepBinary(packDir, target);
   stageVoiceHotkeyHelper(repoRoot, packDir, target);
+  stageSleepHelper(repoRoot, packDir, target);
   stageP2pLinkDaemon(repoRoot, packDir, target);
   stageComputerDriver(repoRoot, packDir, target);
   rmSync(join(packDir, 'node_modules', '@vscode', `ripgrep-${target.platform}-${target.arch}`), {

@@ -81,6 +81,8 @@ describe('prepare-electron-pack-dir', () => {
     if (process.platform === 'darwin' || process.platform === 'win32') {
       const helperName = process.platform === 'win32' ? 'voice-hotkey-helper.exe' : 'voice-hotkey-helper';
       expect(existsSync(join(packDir, '_pack-resources/voice-hotkey', helperName))).toBe(true);
+      const sleepHelperName = process.platform === 'win32' ? 'xopc-sleep-helper.exe' : 'xopc-sleep-helper';
+      expect(existsSync(join(packDir, '_pack-resources/sleep-helper', sleepHelperName))).toBe(true);
     }
     expect(existsSync(join(packDir, 'node_modules/@earendil-works/pi-ai'))).toBe(false);
     // Pack dir lives outside the repo so `pnpm --workspace-root` (run by electron-builder)

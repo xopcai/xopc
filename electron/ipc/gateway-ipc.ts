@@ -53,6 +53,14 @@ import {
   startTunnelStatusPolling,
   stopTunnelStatusPolling,
 } from '../tunnel-main.js';
+import {
+  DesktopPowerBridge,
+} from '../power/desktop-power-bridge.js';
+import {
+  applyAgentDesktopPowerPatch,
+  getDesktopPowerReport,
+  onDesktopPowerStateChanged,
+} from './system-settings-ipc.js';
 import { resetAllTerminals } from './terminal-ipc.js';
 import {
   assertGatewayCredentialRenderer,
@@ -119,6 +127,13 @@ export function createDesktopGatewayCoordinator(deps: DesktopGatewayCoordinatorD
   let gatewayRevision = 0;
   let gatewayExitedUnexpectedly = false;
   const desktopFileRoots: string[] = [];
+  const desktopPowerBridge = new DesktopPowerBridge({
+    getReport: () => getDesktopPowerReport(),
+    applyPatch: (patch) => applyAgentDesktopPowerPatch(patch),
+  });
+  let unsubscribeDesktopPower: (() => void) | null = onDesktopPowerStateChanged(() => {
+    void desktopPowerBridge.publishNow();
+  });
 
   function createEndpointHostInstance(): DesktopEndpointHost {
     return new DesktopEndpointHost({
@@ -303,6 +318,7 @@ export function createDesktopGatewayCoordinator(deps: DesktopGatewayCoordinatorD
     desktopTransport!.select(target);
     activeGateway = target;
     setSelectedDesktopGateway(target);
+    desktopPowerBridge.attach(target);
     desktopGatewayData = data;
     gatewayRevision += 1;
     await desktopSettings.write(data);
@@ -360,6 +376,7 @@ export function createDesktopGatewayCoordinator(deps: DesktopGatewayCoordinatorD
         await desktopEndpointHost?.close();
         activeGateway = { origin: localGatewayOrigin({ port }), token, scope: 'local' };
         setSelectedDesktopGateway(activeGateway);
+        desktopPowerBridge.attach(activeGateway);
         desktopTransport?.select(activeGateway);
         desktopEndpointHost = createEndpointHostInstance();
         void desktopEndpointHost.start();
@@ -536,7 +553,14 @@ export function createDesktopGatewayCoordinator(deps: DesktopGatewayCoordinatorD
     getDesktopFileRoots: () => desktopFileRoots,
     hasGatewayExitedUnexpectedly: () => gatewayExitedUnexpectedly,
     registerGatewayIpc,
-    closeEndpointHost: () => desktopEndpointHost?.close(),
+    closeEndpointHost: async () => {
+      unsubscribeDesktopPower?.();
+      unsubscribeDesktopPower = null;
+      await Promise.allSettled([
+        desktopPowerBridge.detach({ notifyDisconnect: true }),
+        desktopEndpointHost?.close(),
+      ]);
+    },
     closeTransport: () => desktopTransport?.close(),
   };
 }

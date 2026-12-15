@@ -65,6 +65,8 @@ export default defineConfig({
             'electron/__tests__/windows-signature.test.ts',
             'electron/__tests__/windows-signature-process.test.ts',
             'electron/__tests__/system-settings-behavior.test.ts',
+            'electron/__tests__/lid-awake-manager.test.ts',
+            'electron/__tests__/desktop-power-bridge.test.ts',
             'electron/__tests__/temporary-preview-file.test.ts',
             'electron/__tests__/external-intake.test.ts',
             'electron/__tests__/file-resource-path.test.ts',

@@ -18,6 +18,7 @@ import {
 import { getModelCatalogStore } from '../providers/model-catalog-store.js';
 import { isXopcDatabaseOpen } from '../storage/sqlite/index.js';
 import { readUserAvatar } from '../user-context/user-avatar.js';
+import type { DesktopPowerSnapshot } from '../gateway/desktop-power-state.js';
 import type {
   SelfConfigDomain,
   SelfConfigDomainStatus,
@@ -27,6 +28,7 @@ import type {
 export interface InspectSelfConfigOptions {
   domain?: SelfConfigDomain;
   ownerId?: string;
+  desktopPower?: DesktopPowerSnapshot;
 }
 
 const ALL_DOMAINS: readonly Exclude<SelfConfigDomain, 'all'>[] = [
@@ -39,6 +41,7 @@ const ALL_DOMAINS: readonly Exclude<SelfConfigDomain, 'all'>[] = [
   'profile',
   'appearance',
   'compaction',
+  'system',
 ];
 
 function safeAgentCatalogSnapshot(): ReturnType<AgentCatalogRepository['snapshot']> | null {
@@ -450,6 +453,85 @@ export async function inspectSelfConfig(
           },
           settingsSection: 'sessions',
           settingsPath: '/settings/sessions',
+        };
+      }
+
+      case 'system': {
+        const power = options.desktopPower;
+        if (!power || !power.connected) {
+          return {
+            domain: 'system',
+            configured: false,
+            ready: false,
+            blockers: [],
+            summary: 'Desktop power controls are unavailable because no local xopc desktop app is connected.',
+            details: {
+              connected: false,
+              keepAwakePreferred: false,
+              keepAwakeEnabled: false,
+              lidAwake: {
+                supported: false,
+                preferred: false,
+                active: false,
+                onBattery: false,
+                helperInstalled: false,
+                reason: 'unsupported',
+              },
+            },
+            settingsSection: 'system',
+            settingsPath: '/settings/system',
+          };
+        }
+
+        const { lidAwake, platform } = power;
+        const blockers: string[] = [];
+        let nextAction: string | undefined;
+
+        if (lidAwake.preferred && lidAwake.reason === 'paused-on-battery') {
+          blockers.push('Lid-closed keep-awake is paused because the laptop is running on battery power.');
+          nextAction = 'Plug in AC power so lid-closed keep-awake resumes automatically.';
+        } else if (lidAwake.preferred && lidAwake.reason === 'helper-not-installed') {
+          blockers.push('macOS sleep helper is not installed yet; one-time administrator authorization is required.');
+          nextAction = 'Direct the user to /settings/system so they can enable "Keep running when lid closed" and approve the one-time macOS administrator prompt.';
+        } else if (lidAwake.reason === 'access-denied') {
+          blockers.push('Windows power policy blocked changing the AC lid-close action.');
+          nextAction = 'Direct the user to /settings/system or Windows Power Options to allow "Do nothing" when closing the lid on AC power.';
+        } else if (lidAwake.reason === 'helper-missing') {
+          blockers.push('Native sleep helper binary is missing from this desktop build.');
+        } else if (lidAwake.reason === 'error' && lidAwake.errorMessage) {
+          blockers.push(`Desktop sleep helper error: ${lidAwake.errorMessage}`);
+        }
+
+        const canToggleLidAwakeInChat = lidAwake.supported && (platform === 'win32' || lidAwake.helperInstalled);
+        const lidSummary = !lidAwake.supported
+          ? 'lid-closed keep-awake unsupported on this OS'
+          : lidAwake.active
+            ? 'lid-closed keep-awake active (AC power)'
+            : lidAwake.preferred && lidAwake.reason === 'paused-on-battery'
+              ? 'lid-closed keep-awake enabled (paused on battery — resumes on AC)'
+              : lidAwake.preferred && lidAwake.reason === 'helper-not-installed'
+                ? 'lid-closed keep-awake requires macOS administrator authorization in /settings/system'
+                : 'lid-closed keep-awake off';
+
+        const powerSource = lidAwake.onBattery ? 'battery' : 'AC';
+        return {
+          domain: 'system',
+          configured: power.keepAwakePreferred || lidAwake.preferred,
+          ready: blockers.length === 0,
+          blockers,
+          summary: `Desktop (${platform}, on ${powerSource}): idle keep-awake ${power.keepAwakePreferred ? 'on' : 'off'}; ${lidSummary}.`,
+          details: {
+            connected: true,
+            platform,
+            keepAwakePreferred: power.keepAwakePreferred,
+            keepAwakeEnabled: power.keepAwakeEnabled,
+            lidAwake,
+            canToggleLidAwakeInChat,
+            lidClosedCaveat: 'Closing the laptop lid turns off the internal display, which may affect GUI screen capture or computer_use.',
+          },
+          settingsSection: 'system',
+          settingsPath: '/settings/system',
+          ...(nextAction ? { nextAction } : {}),
         };
       }
     }

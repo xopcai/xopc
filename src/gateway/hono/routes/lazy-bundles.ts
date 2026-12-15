@@ -108,6 +108,22 @@ export function excludePaths(include: PathMatcher, exclude: PathMatcher): PathMa
 
 export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBundle[] = [
   {
+    id: 'desktop-power',
+    samplePaths: [
+      '/api/desktop/power-state',
+      '/api/desktop/power-commands/next',
+      '/api/desktop/power-commands/req-1/result',
+    ],
+    match: anyOfMatchers(
+      exactPaths('/api/desktop/power-state', '/api/desktop/power-commands/next'),
+      resourceSubpaths('/api/desktop/power-commands', ['result']),
+    ),
+    load: async () => {
+      const { registerDesktopPowerRoutes } = await import('./desktop-power.js');
+      return { register: registerDesktopPowerRoutes };
+    },
+  },
+  {
     id: 'task-retry',
     samplePaths: ['/api/tasks/task-id/retry'],
     match: resourceSubpaths('/api/tasks', ['retry']),

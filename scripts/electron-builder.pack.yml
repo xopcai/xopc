@@ -62,6 +62,11 @@ extraResources:
     filter:
       - voice-hotkey-helper
       - voice-hotkey-helper.exe
+  - from: _pack-resources/sleep-helper
+    to: bin
+    filter:
+      - xopc-sleep-helper
+      - xopc-sleep-helper.exe
   - from: _pack-resources/p2p-link
     to: bin
     filter:

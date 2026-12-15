@@ -16,16 +16,16 @@ const XopcSettingsSchema = Type.Object({
     Type.Literal('delete_avatar'),
   ], {
     description:
-      'inspect (readiness snapshot across models/voice/web_search/channels/browser/computer/profile/appearance/compaction), '
+      'inspect (readiness snapshot across models/voice/web_search/channels/browser/computer/profile/appearance/compaction/system), '
       + 'patch (Tier 1 immediate apply; Tier 2 dryRun preview then confirm:true), rollback (undo by changeId), '
       + 'changes (recent audit entries), open (navigation link to a settings section), set_avatar, delete_avatar.',
   }),
   domain: Type.Optional(Type.String({
-    description: 'For inspect: optional domain filter (models, voice, web_search, channels, browser, computer, profile, appearance, compaction).',
+    description: 'For inspect: optional domain filter (models, voice, web_search, channels, browser, computer, profile, appearance, compaction, system).',
   })),
   target: Type.Optional(Type.String({
     description:
-      'For patch: target path (e.g. appearance.activity_detail, voice.tts, voice.stt, personal_agent.profile, compaction, defaults.models, web_search, browser, computer, channels.telegram, channels.weixin). '
+      'For patch: target path (e.g. appearance.activity_detail, voice.tts, voice.stt, personal_agent.profile, compaction, system.power, defaults.models, web_search, browser, computer, channels.telegram, channels.weixin). '
       + 'For set_avatar/delete_avatar: "user" | "agent" | "personal_agent".',
   })),
   patch: Type.Optional(Type.Record(Type.String(), Type.Unknown(), {
@@ -40,7 +40,7 @@ const XopcSettingsSchema = Type.Object({
   changeId: Type.Optional(Type.String({ description: 'For rollback: changeId returned by a previous settings patch.' })),
   limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 50, description: 'For changes: max entries to list.' })),
   section: Type.Optional(Type.String({
-    description: 'For open: settings section path (e.g. "capabilities/models", "capabilities/search", "capabilities/voice", "agent-browser", "computer-use").',
+    description: 'For open: settings section path (e.g. "system", "capabilities/models", "capabilities/search", "capabilities/voice", "agent-browser", "computer-use").',
   })),
   agentId: Type.Optional(Type.String({ description: 'For set_avatar/delete_avatar when target="agent".' })),
   source: Type.Optional(Type.String({ description: 'For set_avatar: media:// URI or workspace image path.' })),
@@ -89,7 +89,7 @@ export function createXopcSettingsTool(deps: XopcUseToolDeps): AgentToolWithMeta
     name: 'xopc_settings',
     label: 'XOPC Settings',
     description:
-      'Inspect and safely configure xopc settings (models, voice, web_search, channels, browser, computer, appearance, compaction, avatars) with typed parameters, 3-tier risk controls, rollback receipts, and clickable settingsPath links for secrets/OAuth/QR setup.',
+      'Inspect and safely configure xopc settings (models, voice, web_search, channels, browser, computer, appearance, compaction, system power/lid-awake, avatars) with typed parameters, 3-tier risk controls, rollback receipts, and clickable settingsPath links for secrets/OAuth/QR/OS-admin setup.',
     parameters: XopcSettingsSchema,
     mutatesWorkspace: true,
     mutationScope: 'external',

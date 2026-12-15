@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 
 import { app } from 'electron';
 
+import { stopLidAwakeManager } from '../ipc/system-settings-ipc.js';
 import { bypassNextAppQuitConfirmation } from '../quit-confirmation.js';
 
 import { UninstallError } from './errors.js';
@@ -36,6 +37,7 @@ export async function uninstallAppWin32(options: {
 
   try {
     prepareShutdown();
+    await stopLidAwakeManager();
     disableOpenAtLogin();
 
     if (options.removeUserData) {

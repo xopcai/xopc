@@ -5,6 +5,12 @@ import { z } from 'zod';
 import type { AgentDefaults } from '../agent-config/index.js';
 import { AgentCatalogRepository } from '../agent-catalog/repository.js';
 import { ConfigSchema, type Config } from '../config/schema.js';
+import {
+  DesktopPowerPatchSchema,
+  type DesktopPowerCommandResult,
+  type DesktopPowerPatch,
+  type DesktopPowerSnapshot,
+} from '../gateway/desktop-power-state.js';
 import { listGlobalDefaults, prepareUpdateGlobalDefaults, updateGlobalDefaults } from '../gateway/global-defaults-admin.js';
 import { getAssistant } from '../assistant/repository.js';
 import { patchAssistantProfile, AssistantAppearanceSchema } from '../assistant/service.js';
@@ -46,6 +52,7 @@ export const SELF_CONFIG_TARGETS = [
   'voice.stt',
   'personal_agent.profile',
   'compaction',
+  'system.power',
   'defaults.models',
   'web_search',
   'browser',
@@ -62,6 +69,7 @@ const TIER1_TARGETS = new Set<SelfConfigPatchTarget>([
   'voice.stt',
   'personal_agent.profile',
   'compaction',
+  'system.power',
 ]);
 
 const AppearanceActivityPatchSchema = z.strictObject({
@@ -192,6 +200,8 @@ export interface SelfConfigServiceDeps {
   getWorkspace?: () => string | undefined;
   onAgentCatalogMutate?: () => void;
   evictSessionAgent?: (conversationId: string) => void;
+  getDesktopPowerSnapshot?: () => DesktopPowerSnapshot | undefined;
+  requestDesktopPowerPatch?: (patch: DesktopPowerPatch) => Promise<DesktopPowerCommandResult>;
   emitEvent?: (event: string, payload: unknown) => void;
 }
 
@@ -229,12 +239,20 @@ export class SelfConfigService {
     return this.receipts.get(changeId)?.receipt;
   }
 
+  getDesktopPowerSnapshot(): DesktopPowerSnapshot | undefined {
+    return this.deps.getDesktopPowerSnapshot?.();
+  }
+
   async inspect(domain: SelfConfigDomain = 'all', ownerId?: string): Promise<SelfConfigInspectResult> {
     const config = this.deps.getConfig();
     if (!config) {
       throw new Error('Host configuration is unavailable.');
     }
-    return inspectSelfConfig(config, { domain, ownerId });
+    return inspectSelfConfig(config, {
+      domain,
+      ownerId,
+      desktopPower: this.deps.getDesktopPowerSnapshot?.(),
+    });
   }
 
   private avatarDeps(ownerId?: string): AvatarMutationDeps {
@@ -399,10 +417,203 @@ export class SelfConfigService {
     if (target === 'personal_agent.profile') {
       return this.patchPersonalAgentProfile(input.patch, input);
     }
+    if (target === 'system.power') {
+      return this.patchSystemPower(input.patch, input);
+    }
     if (target === 'defaults.models') {
       return this.patchDefaultsModels(input.patch, input);
     }
     return this.patchHostConfig(target, tier, input.patch, input);
+  }
+
+  private async patchSystemPower(
+    rawPatch: Record<string, unknown>,
+    options: { dryRun?: boolean; conversationId?: string },
+  ): Promise<SelfConfigMutationResult> {
+    const parsed = DesktopPowerPatchSchema.safeParse(rawPatch);
+    if (!parsed.success) {
+      return {
+        ok: false,
+        tier: 1,
+        error: parsed.error.issues[0]?.message ?? 'Invalid system.power patch.',
+      };
+    }
+
+    const current = this.deps.getDesktopPowerSnapshot?.();
+    if (!current || !current.connected || !this.deps.requestDesktopPowerPatch) {
+      return {
+        ok: false,
+        tier: 1,
+        requiresInteraction: true,
+        settingsSection: 'system',
+        settingsPath: '/settings/system',
+        error: 'Desktop power controls require the local xopc desktop app. Open System Settings (/settings/system) in the desktop app.',
+      };
+    }
+
+    const patch = parsed.data;
+    if (patch.keepAwakeWhenLidClosedPreferred !== undefined && !current.lidAwake.supported) {
+      return {
+        ok: false,
+        tier: 1,
+        settingsSection: 'system',
+        settingsPath: '/settings/system',
+        error: `Keep running when lid closed is not supported on ${current.platform}.`,
+      };
+    }
+
+    const changes: SelfConfigFieldDiff[] = [];
+    const rollbackPatch: DesktopPowerPatch = {};
+    if (patch.keepAwakePreferred !== undefined && patch.keepAwakePreferred !== current.keepAwakePreferred) {
+      changes.push({
+        field: 'keepAwakePreferred',
+        before: String(current.keepAwakePreferred),
+        after: String(patch.keepAwakePreferred),
+      });
+      rollbackPatch.keepAwakePreferred = current.keepAwakePreferred;
+    }
+    if (
+      patch.keepAwakeWhenLidClosedPreferred !== undefined
+      && patch.keepAwakeWhenLidClosedPreferred !== current.lidAwake.preferred
+    ) {
+      changes.push({
+        field: 'keepAwakeWhenLidClosedPreferred',
+        before: String(current.lidAwake.preferred),
+        after: String(patch.keepAwakeWhenLidClosedPreferred),
+      });
+      rollbackPatch.keepAwakeWhenLidClosedPreferred = current.lidAwake.preferred;
+    }
+
+    const needsMacAuth =
+      patch.keepAwakeWhenLidClosedPreferred === true
+      && current.platform === 'darwin'
+      && !current.lidAwake.helperInstalled;
+
+    if (options.dryRun) {
+      if (needsMacAuth) {
+        return {
+          ok: true,
+          dryRun: true,
+          tier: 1,
+          requiresInteraction: true,
+          settingsSection: 'system',
+          settingsPath: '/settings/system',
+          summary: 'Enabling lid-closed keep-awake on macOS for the first time requires one-time administrator authorization in System Settings (/settings/system).',
+        };
+      }
+      if (changes.length === 0) {
+        return { ok: true, dryRun: true, tier: 1, summary: 'No changes needed for Desktop power settings.' };
+      }
+      return {
+        ok: true,
+        dryRun: true,
+        tier: 1,
+        settingsSection: 'system',
+        settingsPath: '/settings/system',
+        summary: `Would update Desktop power settings: ${changes.map((c) => `${c.field} (${c.before} → ${c.after})`).join(', ')}.`,
+      };
+    }
+
+    if (needsMacAuth) {
+      return {
+        ok: false,
+        tier: 1,
+        requiresInteraction: true,
+        settingsSection: 'system',
+        settingsPath: '/settings/system',
+        summary: 'macOS requires one-time administrator authorization to install the sleep helper service. Direct the user to System Settings (/settings/system) to turn on "Keep running when lid closed".',
+        error: 'One-time macOS administrator authorization is required in System Settings (/settings/system).',
+      };
+    }
+
+    if (changes.length === 0) {
+      if (patch.keepAwakeWhenLidClosedPreferred === true && current.lidAwake.reason === 'access-denied') {
+        return {
+          ok: false,
+          tier: 1,
+          requiresInteraction: true,
+          settingsSection: 'system',
+          settingsPath: '/settings/system',
+          error: 'Windows power policy blocked changing the AC lid-close action. Open System Settings (/settings/system) or Windows Power Options.',
+        };
+      }
+      const liveNote = current.lidAwake.preferred
+        ? current.lidAwake.active
+          ? ' Lid-closed keep-awake is already active on AC power.'
+          : current.lidAwake.reason === 'paused-on-battery'
+            ? ' Lid-closed keep-awake is already enabled, currently paused on battery (resumes on AC power).'
+            : ''
+        : '';
+      return {
+        ok: true,
+        tier: 1,
+        settingsSection: 'system',
+        settingsPath: '/settings/system',
+        summary: `No changes needed for Desktop power settings.${liveNote}`,
+      };
+    }
+
+    const applied = await this.deps.requestDesktopPowerPatch(patch);
+    if (applied.requiresUserAuthorization) {
+      return {
+        ok: false,
+        tier: 1,
+        requiresInteraction: true,
+        settingsSection: 'system',
+        settingsPath: '/settings/system',
+        summary: 'macOS requires one-time administrator authorization to install the sleep helper service. Direct the user to System Settings (/settings/system) to turn on "Keep running when lid closed".',
+        error: 'One-time macOS administrator authorization is required in System Settings (/settings/system).',
+      };
+    }
+    if (!applied.ok) {
+      return {
+        ok: false,
+        tier: 1,
+        requiresInteraction: applied.error === 'ACCESS_DENIED' || applied.error === 'DESKTOP_HOST_NOT_CONNECTED',
+        settingsSection: 'system',
+        settingsPath: '/settings/system',
+        error: applied.error ?? 'Failed to update Desktop power settings.',
+      };
+    }
+
+    const after = applied.snapshot ?? this.deps.getDesktopPowerSnapshot?.();
+    const lidStatusNote = patch.keepAwakeWhenLidClosedPreferred === true && after
+      ? after.lidAwake.active
+        ? ' Active now on AC power (closing the lid keeps background tasks running; internal display turns off).'
+        : after.lidAwake.reason === 'paused-on-battery'
+          ? ' Enabled, currently paused on battery — plug in AC power for lid-closed keep-awake to activate.'
+          : ''
+      : '';
+
+    const receipt: SelfConfigChangeReceipt = {
+      changeId: randomUUID(),
+      conversationId: options.conversationId,
+      tier: 1,
+      target: 'system.power',
+      title: 'Desktop power settings',
+      summary: `Updated Desktop power settings: ${changes.map((c) => `${c.field} → ${c.after}`).join(', ')}.${lidStatusNote}`,
+      settingsSection: 'system',
+      changes,
+      createdAt: Date.now(),
+      canRollback: true,
+    };
+
+    const requestPatch = this.deps.requestDesktopPowerPatch;
+    this.recordReceipt(receipt, async () => {
+      const reverted = await requestPatch(rollbackPatch);
+      if (!reverted.ok) {
+        throw new Error(reverted.error ?? 'Failed to roll back Desktop power settings.');
+      }
+    });
+
+    return {
+      ok: true,
+      tier: 1,
+      receipt,
+      settingsSection: 'system',
+      settingsPath: '/settings/system',
+      summary: receipt.summary,
+    };
   }
 
   private async patchPersonalAgentProfile(

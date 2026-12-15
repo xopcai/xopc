@@ -1,5 +1,6 @@
 import { app, shell } from 'electron';
 
+import { stopLidAwakeManager } from '../ipc/system-settings-ipc.js';
 import { bypassNextAppQuitConfirmation } from '../quit-confirmation.js';
 
 import { UninstallError } from './errors.js';
@@ -20,6 +21,7 @@ export async function uninstallAppDarwin(options: {
 
   try {
     prepareShutdown();
+    await stopLidAwakeManager();
     disableOpenAtLogin();
 
     if (options.removeUserData) {
