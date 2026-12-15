@@ -243,7 +243,7 @@
       "sidebarMobilePromoHint": "扫码配对，随时续聊",
       "sidebarMobilePromoDismiss": "关闭手机配对提示",
       "menuDeviceHintUnpaired": "手机 / Chrome",
-      "menuDeviceHintCount": "{{count}} 台已连",
+      "menuDeviceHintCount": "{{count}} 台已配对",
       "addMobile": "添加手机",
       "addDevice": "添加设备",
       "addLocalBrowser": "配对本机 Chrome",

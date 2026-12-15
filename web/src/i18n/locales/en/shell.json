@@ -197,7 +197,7 @@
     "taskArchiveFailed": "Could not archive chat",
     "taskUnarchiveFailed": "Could not restore chat from archive",
     "taskDeleteTask": "Delete chat",
-    "taskRenameTitle": "Rename conversation",
+    "taskRenameTitle": "Rename chat",
     "taskRenamePlaceholder": "Chat name",
     "taskRenameSave": "Save",
     "taskRenameCancel": "Cancel",

@@ -421,7 +421,7 @@ private extension SpaceLibraryView {
 
     func originLabel(_ origin: LibraryOrigin) -> String {
         origin.label ?? (origin.kind == "task" ? label("任务", "Task")
-            : origin.kind == "automation" ? label("定时任务", "Automation") : label("对话", "Chat"))
+            : origin.kind == "automation" ? label("自动化", "Automation") : label("对话", "Chat"))
     }
 }
 

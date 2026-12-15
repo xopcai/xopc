@@ -338,7 +338,7 @@ internal fun SpaceLibraryScreen(insets: PaddingValues, profile: GatewayProfile, 
 
 private fun sourceLabel(source: LibraryOrigin?, zh: Boolean): String? = source?.label ?: when (source?.kind) {
   "task" -> if (zh) "任务" else "Task"
-  "automation" -> if (zh) "定时任务" else "Automation"
+  "automation" -> if (zh) "自动化" else "Automation"
   "chat" -> if (zh) "对话" else "Chat"
   else -> null
 }

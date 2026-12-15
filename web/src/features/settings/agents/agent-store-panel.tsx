@@ -211,7 +211,7 @@ export function AgentStoreDetailModal({
                       <p className="text-xs text-fg-muted">
                         {zh
                           ? `已导入 ${installReceipt.createdRoutineIds.length} 个自动化（安全起见默认关闭，可随时前往自动化面板开启）。`
-                          : `Imported ${installReceipt.createdRoutineIds.length} routine(s), disabled by default for safety.`}
+                          : `Imported ${installReceipt.createdRoutineIds.length} automation(s), disabled by default for safety.`}
                       </p>
                     ) : null}
                     <div className="flex flex-wrap gap-2">
