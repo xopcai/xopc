@@ -586,7 +586,7 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
                     .background(mobileTheme.action, in: Capsule())
                 }
                 .buttonStyle(.plain)
-                .disabled(store.isBusy)
+                .disabled(store.isBusy || !store.hasControlFrame)
                 .accessibilityIdentifier("browser-watch-takeover")
             }
         }

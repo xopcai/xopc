@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { BrowserInteractiveInput, ManagedBrowserFrame, ManagedBrowserLiveHandle } from '../drivers/browser-driver.js';
+import type { BrowserInteractiveInput, ManagedBrowserFrame, ManagedBrowserLiveHandle, ManagedWebRtcPublisherSession } from '../drivers/browser-driver.js';
 import { MANAGED_BROWSER_CONTROL_LEASE_MS, ManagedBrowserLiveRuntime } from '../managed-live-runtime.js';
 
 function createFixture() {
@@ -72,6 +72,26 @@ function createFixture() {
 afterEach(() => vi.useRealTimers());
 
 describe('ManagedBrowserLiveRuntime', () => {
+  it('does not grant a pending takeover to a disconnected viewer', async () => {
+    const f = createFixture();
+    const idle = Promise.withResolvers<void>();
+    f.waitForIdle.mockReturnValueOnce(idle.promise);
+    let connected = true;
+    try {
+      const grant = f.runtime.takeover(f.conversationId,
+        { actorKey: 'phone', principalId: 'user', deviceName: 'Phone' }, 'browser-sess-1', undefined, () => connected);
+      expect(f.waitForIdle).toHaveBeenCalledOnce();
+      connected = false;
+      idle.resolve();
+      await expect(grant).rejects.toMatchObject({ code: 'BROWSER_CONTROL_LOST' });
+      expect(f.setHumanControlled).toHaveBeenLastCalledWith(f.conversationId, false);
+      expect(f.suspendForTakeover).not.toHaveBeenCalled();
+      expect(f.runtime.isHumanControlled(f.conversationId)).toBe(false);
+    } finally {
+      f.runtime.close();
+    }
+  });
+
   it.each(['release', 'handback', 'expiry'] as const)('drops an in-flight private frame after %s', async (endLease) => {
     const f = createFixture();
     const actor = { actorKey: 'device:A', principalId: 'device', deviceName: 'A' };
@@ -175,6 +195,54 @@ describe('ManagedBrowserLiveRuntime', () => {
     }
   });
 
+  it.each(['open', 'private', 'disconnected', 'stopped'] as const)(
+    'overlaps publisher startup with capture and rechecks the cached frame on %s',
+    async (state) => {
+      const f = createFixture();
+      const opening = Promise.withResolvers<ManagedWebRtcPublisherSession>();
+      const publisher = {
+        pushFrame: vi.fn(), setPrivacyPaused: vi.fn(), close: vi.fn(async () => {}),
+        handleSignal: vi.fn(async () => {}), setQuality: vi.fn(), sendControl: vi.fn(),
+      };
+      f.handle.createWebRtcPublisher = () => opening.promise;
+      const peer = {
+        peerId: 'peer', isActive: vi.fn(() => true), send: vi.fn(),
+        actor: { actorKey: 'A', principalId: 'A', deviceName: 'A' },
+      };
+      try {
+        const opened = f.runtime.openWebRtcViewer(f.conversationId, 'req', peer);
+        expect(f.handle.startScreencast).toHaveBeenCalledOnce();
+        f.emitFrame(1);
+        f.emitFrame(2);
+        expect(publisher.pushFrame).not.toHaveBeenCalled();
+        if (state === 'private') {
+          await f.runtime.takeover(f.conversationId, { actorKey: 'B', principalId: 'B', deviceName: 'B' });
+          await vi.waitFor(() => expect(f.handle.startScreencast).toHaveBeenCalledTimes(2));
+          f.emitFrame(3);
+        } else if (state === 'disconnected') {
+          peer.isActive.mockReturnValue(false);
+        } else if (state === 'stopped') {
+          await f.runtime.stopTask(f.conversationId, 'A');
+        }
+        opening.resolve(publisher);
+        expect(await opened).toBe(state === 'open' || state === 'private');
+        if (state === 'open') {
+          expect(publisher.pushFrame).toHaveBeenCalledOnce();
+          expect(publisher.pushFrame.mock.calls[0]![0].bytes[2]).toBe(2);
+        } else {
+          expect(publisher.pushFrame).not.toHaveBeenCalled();
+          if (state === 'private') expect(publisher.setPrivacyPaused).toHaveBeenCalledWith(true, 'B');
+          else {
+            expect(publisher.close).toHaveBeenCalledOnce();
+            await vi.waitFor(() => expect(f.stopScreencast).toHaveBeenCalledOnce());
+          }
+        }
+      } finally {
+        f.runtime.close();
+      }
+    },
+  );
+
   it('streams WebRTC frames, routes DataChannel control/viewport/focus/privacy, and supports stop_task', async () => {
     const f = createFixture();
     const sentToPeer: unknown[] = [];
@@ -252,6 +320,11 @@ describe('ManagedBrowserLiveRuntime', () => {
       expect(controlToViewer).toEqual(expect.arrayContaining([
         expect.objectContaining({ type: 'focus', focus: expect.objectContaining({ editable: true, inputType: 'password' }) }),
       ]));
+
+      onControl?.({ type: 'handback' });
+      onControl?.({ type: 'release', epoch: 0 });
+      expect(rt.isHumanControlled(f.conversationId)).toBe(true);
+      expect(controlToViewer).toContainEqual(expect.objectContaining({ code: 'BROWSER_CONTROL_LOST' }));
 
       // Switch viewport via DataChannel
       onControl?.({ type: 'viewport', preset: 'desktop' });

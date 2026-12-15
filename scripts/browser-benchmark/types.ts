@@ -79,6 +79,7 @@ export interface BrowserEvalTaskReport {
   stopReason: DelegationStopReason | 'runtime_error';
   durationMs: number;
   toolCalls: number;
+  modelTurns?: number;
   totalTokens: number;
   modelRef: string;
   graderReason: string;

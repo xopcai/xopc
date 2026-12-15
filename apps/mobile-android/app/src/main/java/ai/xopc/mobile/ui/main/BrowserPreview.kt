@@ -673,6 +673,9 @@ private fun AndroidManagedBrowserPreview(
   var busy by remember { mutableStateOf(false) }
 
   // WebRTC + RTCDataChannel state
+  var pendingTakeover by remember { mutableStateOf(selection.takeoverTarget) }
+  var controlInterrupted by remember { mutableStateOf(false) }
+  var foreground by remember { mutableStateOf(true) }
   var rtcAccepted by remember { mutableStateOf(false) }
   var rtcPlaying by remember { mutableStateOf(false) }
   var rtcQuality by remember { mutableStateOf("normal") }
@@ -698,11 +701,14 @@ private fun AndroidManagedBrowserPreview(
   var lastRemoteEditable by remember { mutableStateOf(false) }
   var imeValue by remember { mutableStateOf(TextFieldValue(IME_SENTINEL, TextRange(IME_SENTINEL.length))) }
 
-  val ownControl = status?.ownControl == true
+  val ownControl = !controlInterrupted && status?.ownControl == true
   val controlEpoch = status?.controlEpoch ?: 0
   val isMobilePreset = status?.viewportPreset == "mobile"
   val currentInputMode = if (isMobilePreset) "touch" else "mouse"
-  val showRtcVideo = rtcPlaying && !rtcFallbackSnapshot && !privacyPaused && !ended
+  fun hasVisibleMedia(): Boolean = foreground && !privacyPaused && !ended && !playback.disposed &&
+    (if (rtcFallbackSnapshot) frame != null else rtcPlaying && videoWidth > 0 && videoHeight > 0)
+  val showRtcVideo = rtcPlaying && !rtcFallbackSnapshot && !privacyPaused && !ended && foreground
+  val canTakeover = hasVisibleMedia() && !busy && !ownControl
 
   val effectiveWidth = videoWidth.takeIf { it > 0 && showRtcVideo }
     ?: frame?.width?.takeIf { it > 0 }
@@ -729,9 +735,9 @@ private fun AndroidManagedBrowserPreview(
 
   fun sendManagedEvent(event: JSONObject) {
     val currentEpoch = status?.controlEpoch ?: 0
-    if (status?.ownControl != true || currentEpoch <= 0) return
+    if (controlInterrupted || status?.ownControl != true || currentEpoch <= 0 || busy || !hasVisibleMedia()) return
     val nextSeq = seq.incrementAndGet()
-    if (sendDc(
+    if (!rtcFallbackSnapshot && sendDc(
         JSONObject()
           .put("type", "input")
           .put("epoch", currentEpoch)
@@ -778,6 +784,7 @@ private fun AndroidManagedBrowserPreview(
   }
 
   fun releaseControl(preferRest: Boolean = false) {
+    controlInterrupted = true
     val currentEpoch = status?.controlEpoch
     if (status?.ownControl != true) return
     hideKeyboard()
@@ -796,8 +803,9 @@ private fun AndroidManagedBrowserPreview(
   }
 
   fun startTakeover(target: BrowserPreviewStatus? = status) {
-    if (busy || ended || privacyPaused) return
-    if (target?.browserSessionId.isNullOrBlank()) return
+    if (busy || !hasVisibleMedia() || status?.ownControl == true) return
+    if (target?.browserSessionId.isNullOrBlank() || target.browserSessionId != status?.browserSessionId) return
+    controlInterrupted = false
     busy = true
     seq.set(0)
     if (sendDc(JSONObject().put("type", "takeover").apply {
@@ -806,12 +814,13 @@ private fun AndroidManagedBrowserPreview(
       })) {
       scope.launch {
         delay(2500)
-        if (busy && status?.ownControl != true) {
+        if (busy && !controlInterrupted && hasVisibleMedia() && status?.ownControl != true) {
           try {
             val next = access.managedTakeover(gatewayId, selection.conversationId, clientId, target)
             status = next
             remoteFocus = next.focus
-            privacyPaused = false
+            privacyPaused = next.privacyPaused
+            if (!hasVisibleMedia()) releaseControl(preferRest = true)
           } catch (_: Exception) {
             /* Keep viewing state on contention or transient failure. */
           } finally {
@@ -826,7 +835,8 @@ private fun AndroidManagedBrowserPreview(
         val next = access.managedTakeover(gatewayId, selection.conversationId, clientId, target)
         status = next
         remoteFocus = next.focus
-        privacyPaused = false
+        privacyPaused = next.privacyPaused
+        if (!hasVisibleMedia()) releaseControl(preferRest = true)
       } catch (_: Exception) {
         /* Keep viewing state on contention or transient failure. */
       } finally {
@@ -970,12 +980,32 @@ private fun AndroidManagedBrowserPreview(
     }
   }
 
-  // Auto-takeover when launched from the inline takeover banner.
-  LaunchedEffect(selection.instanceId) {
-    val target = selection.takeoverTarget
-    if (target != null && status?.ownControl != true) {
+  // A banner tap is an intent, not a lease. Only transfer once the player
+  // has a presented frame or the fallback has a decoded snapshot.
+  LaunchedEffect(canTakeover, pendingTakeover) {
+    val target = pendingTakeover ?: return@LaunchedEffect
+    if (canTakeover) {
+      pendingTakeover = null
       startTakeover(target)
     }
+  }
+
+  fun interruptMedia() {
+    rtcPlaying = false
+    frame = null
+    pendingTakeover = null
+    if (status?.ownControl != true) busy = false
+    releaseControl(preferRest = true)
+  }
+
+  // An in-flight lease grant may arrive after the viewer was interrupted.
+  LaunchedEffect(status?.ownControl, controlEpoch, controlInterrupted) {
+    if (controlInterrupted && status?.ownControl == true) releaseControl(preferRest = true)
+  }
+
+  LaunchedEffect(privacyPaused, foreground, rtcAccepted) {
+    if (privacyPaused || !foreground) interruptMedia()
+    if (rtcAccepted) playback.dispatch(JSONObject().put("type", "privacy").put("active", privacyPaused || !foreground))
   }
 
   // Auto-open/close native IME when remote focus transitions into/out of editable fields.
@@ -990,8 +1020,10 @@ private fun AndroidManagedBrowserPreview(
     lastRemoteEditable = editable
   }
 
+  LifecycleEventEffect(Lifecycle.Event.ON_START) { foreground = true }
   LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
-    releaseControl(preferRest = true)
+    foreground = false
+    interruptMedia()
   }
 
   DisposableEffect(access, gatewayId, selection.conversationId, clientId, requestId) {
@@ -1028,6 +1060,7 @@ private fun AndroidManagedBrowserPreview(
         }
         "closed" -> {
           val reason = message.optString("reason", "ended")
+          if (rtcPlaying || dcOpen) interruptMedia()
           rtcAccepted = false
           rtcPlaying = false
           dcOpen = false
@@ -1113,7 +1146,7 @@ private fun AndroidManagedBrowserPreview(
   }
 
   // Transparent JPEG /frame fallback ONLY when WebRTC is unavailable or degraded to snapshot.
-  val needsFrameFallback = !ended && (rtcFallbackSnapshot || !rtcPlaying)
+  val needsFrameFallback = foreground && !ended && (rtcFallbackSnapshot || !rtcPlaying)
   LaunchedEffect(access, gatewayId, selection.conversationId, clientId, needsFrameFallback, rtcAccepted) {
     if (!needsFrameFallback) return@LaunchedEffect
     // Give WebRTC a brief startup grace window before polling JPEG frames if signaling is active.
@@ -1128,6 +1161,7 @@ private fun AndroidManagedBrowserPreview(
       when (result) {
         is ManagedBrowserFrameResult.Frame -> {
           after = result.seq
+          if (!isActive || !foreground || status?.privacyPaused == true) continue
           frame = result.bitmap
           privacyPaused = false
         }
@@ -1146,11 +1180,12 @@ private fun AndroidManagedBrowserPreview(
   }
 
   // Movable media renderer keeps the single WebView + WebRTC peer + DataChannel alive across PiP <-> Takeover!
+  val visibleVideo by rememberUpdatedState(showRtcVideo)
   val mediaRenderer = remember(selection.instanceId) {
     movableContentOf<Modifier> { rendererModifier ->
       Box(rendererModifier) {
         AndroidView(
-          modifier = Modifier.fillMaxSize().alpha(if (showRtcVideo) 1f else 0f),
+          modifier = Modifier.fillMaxSize(),
           factory = { viewContext ->
             val base = "https://appassets.androidplatform.net"
             val page = "$base/assets/managed-browser-rtc.html"
@@ -1197,7 +1232,13 @@ private fun AndroidManagedBrowserPreview(
                         "signal" -> event.optJSONObject("signal")?.let {
                           sendPreviewSignal("signal", JSONObject().put("signal", it))
                         }
+                        "media_state" -> when (event.optString("state")) {
+                          "waiting", "snapshot" -> rtcPlaying = false
+                          "stalled", "disconnected", "privacy" -> interruptMedia()
+                        }
                         "playing" -> {
+                          if (!foreground || privacyPaused || !rtcAccepted || videoWidth <= 0 || videoHeight <= 0) return
+                          frame = null
                           rtcPlaying = true
                           if (rtcQuality != "snapshot") rtcFallbackSnapshot = false
                         }
@@ -1220,7 +1261,12 @@ private fun AndroidManagedBrowserPreview(
                           }
                         }
                         "dc_open" -> dcOpen = true
-                        "dc_close" -> dcOpen = false
+                        "dc_close" -> {
+                          dcOpen = false
+                          pendingTakeover = null
+                          if (status?.ownControl != true) busy = false
+                          releaseControl(preferRest = true)
+                        }
                         "dc_message" -> {
                           val dcPayload = event.optJSONObject("payload") ?: return
                           when (dcPayload.optString("type")) {
@@ -1267,9 +1313,10 @@ private fun AndroidManagedBrowserPreview(
             view.destroy()
           },
         )
-        if (!showRtcVideo) {
+        if (!visibleVideo) {
+          Box(Modifier.fillMaxSize().background(Color.Black))
           val currentFrame = frame
-          if (currentFrame != null && !privacyPaused && !ended) {
+          if (currentFrame != null && !privacyPaused && !ended && foreground) {
             Image(currentFrame.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
           } else if (!ended && !privacyPaused) {
             CircularProgressIndicator(Modifier.align(Alignment.Center))
@@ -1838,7 +1885,7 @@ private fun AndroidManagedBrowserPreview(
     onMove = { corner = it },
     onClose = onClose,
     primaryActionLabel = if (!ended && !privacyPaused) stringResource(R.string.browser_preview_takeover) else null,
-    onPrimaryAction = if (!ended && !privacyPaused && !busy) ({ startTakeover() }) else null,
+    onPrimaryAction = if (canTakeover) ({ startTakeover() }) else null,
     aspectRatio = previewAspectRatio,
   ) {
     mediaRenderer(Modifier.fillMaxSize())

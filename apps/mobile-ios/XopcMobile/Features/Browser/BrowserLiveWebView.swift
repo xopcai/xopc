@@ -7,6 +7,7 @@ enum BrowserWebBridgeEvent: Sendable {
     case ready
     case signal(Data)
     case playing
+    case mediaState(String)
     case presented
     case health
     case failed
@@ -152,6 +153,8 @@ final class BrowserLiveWebBridge: NSObject, WKScriptMessageHandler, WKNavigation
         switch type {
         case "ready":
             markReady()
+        case "media_state":
+            if let state = object["state"] as? String { onEvent?(.mediaState(state)) }
         case "playing":
             onEvent?(.playing)
         case "presented":

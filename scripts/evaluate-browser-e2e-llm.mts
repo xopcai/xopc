@@ -33,6 +33,7 @@ import { buildPublicWebVoyagerSampleTasks, loadExternalJsonlTasks } from './brow
 import type {
   BrowserBenchmarkFamily,
   BrowserBenchmarkTask,
+  BrowserEvalGradeResult,
   BrowserEvalTaskReport,
   BrowserEvalTrajectoryStep,
 } from './browser-benchmark/types.js';
@@ -235,7 +236,7 @@ const reports: BrowserEvalTaskReport[] = new Array(tasks.length);
 async function runSingleTask(task: BrowserBenchmarkTask, index: number): Promise<void> {
   localServer?.resetState();
   const convId = randomUUID();
-  createConversation({ agentId: 'main', channel: 'webchat', chatId: task.id }, workspaceDir, convId);
+  createConversation({ agentId: 'main', sourceChannel: 'webchat', sourceChatId: task.id }, workspaceDir, convId);
   runtime.beginHostAudit(convId);
 
   const browserTool = createBrowserUseTool({
@@ -271,6 +272,7 @@ async function runSingleTask(task: BrowserBenchmarkTask, index: number): Promise
     let runStopReason: BrowserEvalTaskReport['stopReason'] = 'completed';
     let runStatus: 'success' | 'failed' | 'cancelled' | 'partial' = 'success';
     let runToolCalls = 0;
+    let runModelTurns = 0;
     let runTotalTokens = 0;
     let runBrowserAssistance: import('../src/agent/child-agent-factory.js').DelegateChildBrowserAssistance | undefined;
     let turn1FailureReason: string | undefined;
@@ -323,6 +325,7 @@ async function runSingleTask(task: BrowserBenchmarkTask, index: number): Promise
       const turn1Details = (turn1Res.details ?? {}) as Record<string, any>;
       const resumeId = typeof turn1Details.resumeId === 'string' ? turn1Details.resumeId : undefined;
       runToolCalls += Number(turn1Details.budget?.usage?.toolCalls ?? 0);
+      runModelTurns += Number(turn1Details.budget?.usage?.modelTurns ?? 0);
       runTotalTokens += Number(turn1Details.budget?.usage?.totalTokens ?? 0);
       runBrowserAssistance = turn1Details.browserAssistance;
 
@@ -370,6 +373,7 @@ async function runSingleTask(task: BrowserBenchmarkTask, index: number): Promise
         runStopReason = (turn2Details.stopReason ?? 'completed') as any;
         runStatus = (turn2Details.status ?? 'success') as any;
         runToolCalls += Number(turn2Details.budget?.usage?.toolCalls ?? 0);
+        runModelTurns += Number(turn2Details.budget?.usage?.modelTurns ?? 0);
         runTotalTokens += Number(turn2Details.budget?.usage?.totalTokens ?? 0);
         if (turn2Details.browserAssistance) runBrowserAssistance = turn2Details.browserAssistance;
         browserSubagentRegistry.delete(resumeId);
@@ -419,13 +423,14 @@ async function runSingleTask(task: BrowserBenchmarkTask, index: number): Promise
       runStopReason = run.stopReason;
       runStatus = run.status;
       runToolCalls = run.budget.usage.toolCalls;
+      runModelTurns = run.budget.usage.modelTurns;
       runTotalTokens = run.budget.usage.totalTokens;
       runBrowserAssistance = run.browserAssistance;
     }
 
     const hostFacts = runtime.getHostFacts(convId);
     const lastObs = runtime.getLastObservationForTask(convId);
-    const baseGrade = task.grade
+    const baseGrade: BrowserEvalGradeResult = task.grade
       ? task.grade({
           summary: runSummary,
           stopReason: runStopReason as any,
@@ -459,6 +464,7 @@ async function runSingleTask(task: BrowserBenchmarkTask, index: number): Promise
       stopReason: runStopReason,
       durationMs: round(performance.now() - started),
       toolCalls: runToolCalls,
+      modelTurns: runModelTurns,
       totalTokens: runTotalTokens,
       modelRef,
       graderReason: grade.reason,

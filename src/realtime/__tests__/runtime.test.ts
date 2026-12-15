@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { WebSocket as WebSocketType } from 'ws';
 
-import { BACKGROUND_KEEPALIVE_CAPABILITY, BROWSER_PREVIEW_CAPABILITY, COMPUTER_TAKEOVER_CAPABILITY, MOBILE_MCP_SETUP_CARD_CAPABILITY, REALTIME_BACKGROUND_HEARTBEAT_TIMEOUT_MS, REALTIME_CAPABILITIES, REALTIME_HEARTBEAT_TIMEOUT_MS, REALTIME_HELLO_TIMEOUT_MS, REALTIME_MAX_CLIENT_FRAME_BYTES, REALTIME_PROTOCOL_VERSION, parseServerRealtimeMessage } from '@xopcai/realtime-protocol';
+import { BACKGROUND_KEEPALIVE_CAPABILITY, BROWSER_PREVIEW_CAPABILITY, COMPUTER_TAKEOVER_CAPABILITY, COMPUTER_TAKEOVER_VIEWER_CAPABILITY, MOBILE_MCP_SETUP_CARD_CAPABILITY, REALTIME_BACKGROUND_HEARTBEAT_TIMEOUT_MS, REALTIME_CAPABILITIES, REALTIME_HEARTBEAT_TIMEOUT_MS, REALTIME_HELLO_TIMEOUT_MS, REALTIME_MAX_CLIENT_FRAME_BYTES, REALTIME_PROTOCOL_VERSION, parseServerRealtimeMessage } from '@xopcai/realtime-protocol';
 import { BrowserPreviewRuntime } from '../browser-preview.js';
 import { ComputerTakeoverRuntime } from '../computer-takeover.js';
 import { RealtimeRuntime } from '../runtime.js';
@@ -103,7 +103,7 @@ describe('RealtimeRuntime', () => {
       const mobileMessages = collectMessages(mobile);
       const otherMessages = collectMessages(other);
       const spoofedMessages = collectMessages(spoofed);
-      const capabilities = ['endpoint.tools.v3', COMPUTER_TAKEOVER_CAPABILITY];
+      const capabilities = ['endpoint.tools.v3', COMPUTER_TAKEOVER_CAPABILITY, COMPUTER_TAKEOVER_VIEWER_CAPABILITY];
       const hello: EndpointHelloPayload = { principalId: desktop.id, endpointId, kind: desktop.kind,
         platform: desktop.platform, displayName: desktop.displayName, appVersion: 'test', availability: 'foreground',
         connectionInstanceId: crypto.randomUUID(), nonce: crypto.randomUUID(), signedAt: Date.now(), signature: 'pending',
@@ -134,7 +134,7 @@ describe('RealtimeRuntime', () => {
       send(spoofed, 'computer.takeover', request);
       await expect(spoofedMessages.next()).resolves.toMatchObject({ kind: 'computer.takeover', payload: { type: 'closed', reason: 'unavailable' } });
       send(mobile, 'computer.takeover', request);
-      await expect(hostMessages.next()).resolves.toMatchObject({ kind: 'computer.takeover', payload: { type: 'requested', conversationId, requestId } });
+      await expect(hostMessages.next()).resolves.toMatchObject({ kind: 'computer.takeover', payload: { type: 'requested', conversationId, requestId, viewerKey: expect.stringMatching(/^[a-f0-9]{64}$/) } });
       await expect(mobileMessages.next()).resolves.toMatchObject({ kind: 'computer.takeover', payload: { type: 'waiting', requestId } });
       send(host, 'computer.takeover', { type: 'authorized', requestId, computerSessionId: crypto.randomUUID(), targetReference: crypto.randomUUID() });
       await expect(mobileMessages.next()).resolves.toMatchObject({ kind: 'computer.takeover', payload: { type: 'accepted', requestId } });

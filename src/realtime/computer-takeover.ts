@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 import {
   COMPUTER_TAKEOVER_LEASE_MS,
   type ComputerTakeoverClientMessage,
@@ -9,7 +11,7 @@ import { browserPreviewIce } from './browser-preview-ice.js';
 
 type Peer = { connectionId: string; active: () => boolean; send: (message: ComputerTakeoverServerMessage) => void };
 type Viewer = Peer & { role: 'viewer'; deviceId: string; name: string };
-type Desktop = Peer & { role: 'desktop'; endpointId: string };
+type Desktop = Peer & { role: 'desktop'; endpointId: string; supportsViewerKey?: boolean };
 export type ComputerTakeoverPeer = Viewer | Desktop;
 
 type RequestedTarget = { runId: string; endpointId: string; connectionId: string };
@@ -179,7 +181,10 @@ export class ComputerTakeoverRuntime {
     const now = this.now();
     this.sessions.set(requestId, { requestId, conversationId, target, desktop, viewer, phase: 'requested', expiresAt: now + 60_000, hardDeadline: now + 300_000 });
     viewer.send({ type: 'waiting', requestId });
-    desktop.send({ type: 'requested', requestId, conversationId, runId: target.runId, viewer: viewer.name });
+    // Scope the opaque device binding to this conversation. Display names are not identities.
+    desktop.send({ type: 'requested', requestId, conversationId, runId: target.runId, viewer: viewer.name,
+      ...(desktop.supportsViewerKey ? { viewerKey: createHash('sha256').update(conversationId).update(viewer.deviceId).digest('hex') } : {}),
+    });
   }
 
   private source(conversationId: string, viewer: Viewer): { target: RequestedTarget; desktop: Desktop } | undefined {

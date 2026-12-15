@@ -194,6 +194,7 @@ export struct XopcBrowserLiveHost {
         }.alignItems(VerticalAlign.Center)
       }
       .id('browser-mini-takeover')
+      .enabled(this.live.hasControlFrame && this.live.busyAction === '')
       .width('100%')
       .height(MINI_CHROME_HEIGHT_VP)
       .borderRadius({ bottomLeft: 14, bottomRight: 14 })
@@ -326,7 +327,7 @@ export struct XopcBrowserLiveHost {
           .height(44)
           .borderRadius(this.colors.corner(12))
           .backgroundColor(this.isNeedsUser() ? this.colors.attentionFill : this.colors.accent)
-          .enabled(this.live.busyAction === '' && (this.live.status?.interactive ?? true))
+          .enabled(this.live.hasControlFrame && this.live.busyAction === '' && (this.live.status?.interactive ?? true))
           .onClick((): void => {
             if (this.live.conversationId) {
               void this.live.startTakeover(this.live.conversationId);

@@ -12,7 +12,8 @@ vi.mock('electron', () => ({ dialog: { showMessageBox: vi.fn(async () => ({ resp
 vi.mock('../takeover-media.js', () => ({ startComputerTakeoverMedia: vi.fn() }));
 
 describe('Computer Takeover on the desktop', () => {
-  it('arms native clicks after first-frame admission and acknowledges handback after shutdown', async () => {
+  it.each(['normal', 'resized', 'in-flight', 'revoked'] as const)(
+    'gates native input and handback with a %s session', async scenario => {
     const requestId = randomUUID();
     const conversationId = randomUUID();
     const computerSessionId = randomUUID();
@@ -26,7 +27,8 @@ describe('Computer Takeover on the desktop', () => {
     const reserve = vi.fn(async () => ({ target, targetReference, signal: controller.signal, validateTarget, release }));
     const prepare = vi.fn(async () => {});
     const focus = vi.fn(async () => {});
-    const click = vi.fn(async () => {});
+    const pending = Promise.withResolvers<void>();
+    const click = vi.fn(async () => { if (scenario !== 'normal') await pending.promise; });
     const send = vi.fn();
     const channel = { close: vi.fn(), sendControl: vi.fn(), signal: vi.fn() };
     let capture: Parameters<typeof startComputerTakeoverMedia>[0] | undefined;
@@ -54,8 +56,31 @@ describe('Computer Takeover on the desktop', () => {
     expect(click).not.toHaveBeenCalled();
     host.receive({ type: 'activate', requestId }, send);
     await vi.waitFor(() => expect(channel.sendControl).toHaveBeenCalledWith(JSON.stringify({ type: 'active', requestId })));
+    if (scenario === 'resized') {
+      capture!.onCaptureSize?.(640, 360);
+      capture!.onControl(clickFrame);
+      expect(click).not.toHaveBeenCalled();
+      expect(channel.close).toHaveBeenCalledOnce();
+      stopped.resolve();
+      await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'close', requestId }));
+      return;
+    }
     capture!.onControl(clickFrame);
     capture!.onControl(clickFrame);
+    if (scenario !== 'normal') {
+      host.receive({ type: 'release', requestId }, send);
+      expect(channel.close).toHaveBeenCalledOnce();
+      expect(release).not.toHaveBeenCalled();
+      expect(click).toHaveBeenCalledOnce();
+      if (scenario === 'revoked') host.close(false);
+      pending.resolve();
+      stopped.resolve();
+      await vi.waitFor(() => expect(send).toHaveBeenCalledWith({
+        type: scenario === 'revoked' ? 'close' : 'released', requestId,
+      }));
+      expect(release).toHaveBeenCalledExactlyOnceWith(scenario !== 'revoked');
+      return;
+    }
     await vi.waitFor(() => expect(channel.sendControl).toHaveBeenCalledWith(JSON.stringify({ type: 'ack', seq: 1, ok: true })));
     expect(click).toHaveBeenCalledOnce();
 
@@ -143,7 +168,7 @@ describe('Computer Takeover on the desktop', () => {
       language: () => 'en',
     });
 
-    host.receive({ type: 'requested', requestId: requestId1, conversationId, runId: authority.runId, viewer: 'Phone' }, send);
+    host.receive({ type: 'requested', requestId: requestId1, conversationId, runId: authority.runId, viewer: 'Phone', viewerKey: 'a'.repeat(64) }, send);
     await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'authorized', requestId: requestId1, computerSessionId, targetReference }));
     host.receive({ type: 'accepted', requestId: requestId1, ice: { iceServers: [], iceTransportPolicy: 'all' } }, send);
     await vi.waitFor(() => expect(capture).toBeDefined());
@@ -156,9 +181,26 @@ describe('Computer Takeover on the desktop', () => {
     host.receive({ type: 'closed', requestId: requestId1, reason: 'ended' }, send);
     await vi.waitFor(() => expect(reserve).toHaveBeenCalledTimes(1));
 
-    // Second request for the same (conversationId, viewer, appId) reuses 10-minute pre-authorization without prompting again.
-    host.receive({ type: 'requested', requestId: requestId2, conversationId, runId: authority.runId, viewer: 'Phone' }, send);
+    // Second request for the same device, conversation and window reuses 10-minute pre-authorization without prompting again.
+    host.receive({ type: 'requested', requestId: requestId2, conversationId, runId: authority.runId, viewer: 'Phone', viewerKey: 'a'.repeat(64) }, send);
     await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'authorized', requestId: requestId2, computerSessionId, targetReference }));
     expect(dialog.showMessageBox).toHaveBeenCalledTimes(1);
+
+    host.receive({ type: 'closed', requestId: requestId2, reason: 'ended' }, send);
+    await vi.waitFor(() => expect(reserve).toHaveBeenCalledTimes(2));
+    target.windowId = '4';
+    vi.mocked(dialog.showMessageBox).mockResolvedValueOnce({ response: 0, checkboxChecked: false });
+    const otherWindowId = randomUUID();
+    host.receive({ type: 'requested', requestId: otherWindowId, conversationId, runId: authority.runId,
+      viewer: 'Phone', viewerKey: 'a'.repeat(64) }, send);
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'close', requestId: otherWindowId }));
+    expect(dialog.showMessageBox).toHaveBeenCalledTimes(2);
+    expect(reserve).toHaveBeenCalledTimes(2);
+    target.windowId = '3';
+    vi.mocked(dialog.showMessageBox).mockResolvedValueOnce({ response: 0, checkboxChecked: false });
+    host.receive({ type: 'requested', requestId: randomUUID(), conversationId, runId: authority.runId,
+      viewer: 'Phone', viewerKey: 'b'.repeat(64) }, send);
+    await vi.waitFor(() => expect(dialog.showMessageBox).toHaveBeenCalledTimes(3));
+    expect(reserve).toHaveBeenCalledTimes(2);
   });
 });

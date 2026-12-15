@@ -49,6 +49,36 @@ function createMockPage(initialUrl = 'https://app.example.com/page?token=abc123'
 }
 
 describe('PlaywrightDriver unified observation & diagnostics', () => {
+  it('does not dispatch another click after a timeout or rerun a WebMCP write during navigation', async () => {
+    const { page, emit } = createMockPage();
+    const context = { newPage: async () => page, close: vi.fn() } as unknown as BrowserContext;
+    const browser = { isConnected: () => true, newContext: async () => context } as unknown as Browser;
+    const driver = new PlaywrightDriver({
+      connect: async () => ({ browser }), isolateSessions: true,
+      maxNodes: 180, maxCharacters: 12_000, visualFallback: false, actionTimeoutMs: 5_000,
+    });
+    await driver.createSession('session');
+    const { revision } = await driver.observe('session', { action: 'observe', visual: 'never' });
+    const click = vi.fn().mockRejectedValue(new Error('Timeout waiting for navigation after click'));
+    vi.mocked(page.locator).mockReturnValue({
+      count: async () => 1,
+      first: () => ({ elementHandle: async () => ({ click, evaluate: async () => false }) }),
+    } as unknown as ReturnType<Page['locator']>);
+    expect(await driver.perform('session', { action: 'click', ref: 'xopc-e2', revision }))
+      .toMatchObject({ ok: false, error: { code: 'TIMEOUT' } });
+    expect(click).toHaveBeenCalledTimes(1);
+
+    emit('framenavigated', { url: page.url });
+    expect(await driver.perform('session', { action: 'click', ref: 'xopc-e2', revision }))
+      .toMatchObject({ ok: false, error: { code: 'STALE_OBSERVATION' } });
+    expect(click).toHaveBeenCalledTimes(1);
+
+    vi.mocked(page.evaluate).mockClear().mockRejectedValue(new Error('Execution context was destroyed'));
+    expect(await driver.perform('session', { action: 'webmcp_call', toolName: 'save' }))
+      .toMatchObject({ ok: false });
+    expect(page.evaluate).toHaveBeenCalledTimes(1);
+  });
+
   it('captures console errors, pageerrors, and HTTP >= 400 responses with URL redaction and resets on navigation', async () => {
     const mock = createMockPage();
     const context = {

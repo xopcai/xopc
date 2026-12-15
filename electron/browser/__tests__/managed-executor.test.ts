@@ -159,6 +159,27 @@ describe('Electron managed browser text receipts', () => {
     expect(textOptions).toEqual([{ maxChars: 600 }, { offset: 16, query: 'article' }]);
   });
 
+  it('reports a missed text condition with fresh evidence instead of claiming success', async () => {
+    const { target } = articleTarget();
+    const executor = new ElectronManagedBrowserExecutor();
+    await executor.execute(target, 'session', { action: 'observe' });
+    const result = await executor.execute(target, 'session', {
+      action: 'wait', condition: 'text', value: 'Absent', revision: 1, timeoutMs: 100,
+    });
+    expect(result).toMatchObject({ ok: false, error: { code: 'TIMEOUT', observation: { revision: 2 } } });
+  });
+
+  it.each(['revision', 'generation'])('blocks a stale %s even when the other counter matches', async counter => {
+    const { target } = articleTarget();
+    const executor = new ElectronManagedBrowserExecutor();
+    await executor.execute(target, 'session', { action: 'observe' });
+    if (counter === 'generation') target.documentGeneration = () => 2;
+    const result = await executor.execute(target, 'session', {
+      action: 'click', ref: 'e1', revision: counter === 'revision' ? 2 : 1,
+    });
+    expect(result).toMatchObject({ ok: false, error: { code: 'STALE_OBSERVATION' } });
+  });
+
   it('a mismatched navigation title fails verification', async () => {
     const { target } = articleTarget();
     const result = await new ElectronManagedBrowserExecutor().execute(target, 'session', {

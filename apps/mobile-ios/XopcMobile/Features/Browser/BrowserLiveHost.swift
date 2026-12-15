@@ -46,7 +46,10 @@ struct BrowserLiveHost: View {
             BrowserLiveWebView(bridge: store.webBridge)
                 .id(store.webViewSessionID)
 
-            if store.streamPhase != .playing, let image = store.fallbackFrameImage {
+            if store.streamPhase != .playing || store.shouldShowPrivacyShield {
+                Color.black
+            }
+            if store.streamPhase == .snapshot, !store.shouldShowPrivacyShield, let image = store.fallbackFrameImage {
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFit()
@@ -125,7 +128,7 @@ struct BrowserLiveHost: View {
             y: baseCenter.y + dragTranslation.height
         )
         let needsUser = store.activeStatus?.resolvedStatus == .needsUser
-        let canTakeover = store.activeStatus?.isInteractive == true
+        let canTakeover = store.activeStatus?.isInteractive == true && store.hasControlFrame
 
         return ZStack {
             persistentMediaLayer
