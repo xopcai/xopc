@@ -92,6 +92,7 @@ import {
 import { getLoadingPageDataUrl } from './loading-page.js';
 import { isEmbeddedGatewayLoopbackUrl } from './loopback-url.js';
 import { buildAppMenu } from './menu.js';
+import { registerPermissionGuideIpc } from './permissions/guide.js';
 import { registerPrivateRendererScheme } from './private-renderer-document.js';
 import {
   appQuitConfirmationGate,
@@ -794,6 +795,7 @@ app.whenReady().then(async () => {
   registerBrowserIpc(ipcMain, () => mainWindow, embeddedBrowserService);
   registerTerminalIpc(ipcMain);
   registerUnderstandingSourcesIpc(ipcMain);
+  registerPermissionGuideIpc(ipcMain, () => mainWindow);
   registerSystemSettingsIpc(ipcMain, {
     onLanguageChanged: (language) => {
       refreshElectronMenus(language);

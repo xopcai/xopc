@@ -32,12 +32,12 @@ function useFrameReader<T>(conversationId: string | null | undefined, read: () =
           snapshot = next; notify();
         };
         const unsubscribe = useChatSessionStore.subscribe((state, previous) => {
-          if (read() === snapshot) return;
           const currentSlice = conversationId ? state.sessions[conversationId] : undefined;
           const previousSlice = conversationId ? previous.sessions[conversationId] : undefined;
+          if (currentSlice === previousSlice) return;
           if (currentSlice?.streaming !== previousSlice?.streaming
             || currentSlice?.messages !== previousSlice?.messages) { flush(); return; }
-          if (frame !== null) return;
+          if (frame !== null || currentSlice?.streamingMsg === previousSlice?.streamingMsg || read() === snapshot) return;
           frame = requestAnimationFrame(flush);
           timer = setTimeout(flush, 50);
         });

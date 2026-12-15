@@ -3,8 +3,11 @@ const KNOWN_FILE_EXT =
 
 const FILE_NAME_CHARS = String.raw`[\p{L}\p{N}_.()（）【】-]`;
 
+// Start once per path/name. Retrying a greedy Unicode match at each character
+// makes ordinary long paragraphs quadratic, including during streamed Markdown.
+const HAS_FILE_EXTENSION = new RegExp(String.raw`\.(?:${KNOWN_FILE_EXT})`, 'i');
 const WORKSPACE_RELATIVE_FILE_RE = new RegExp(
-  String.raw`((?:\.\/)?(?:${FILE_NAME_CHARS}+\/)+${FILE_NAME_CHARS}+\.(?:${KNOWN_FILE_EXT})(?::\d+|#L\d+)?)`,
+  String.raw`(?<!${FILE_NAME_CHARS})(?<!${FILE_NAME_CHARS}\/)((?:\.\/)?(?:${FILE_NAME_CHARS}+\/)+${FILE_NAME_CHARS}+\.(?:${KNOWN_FILE_EXT})(?::\d+|#L\d+)?)`,
   'giu',
 );
 const UNIX_ABSOLUTE_FILE_RE = new RegExp(
@@ -16,7 +19,7 @@ const WIN_ABSOLUTE_FILE_RE = new RegExp(
   'gi',
 );
 const BARE_FILE_RE = new RegExp(
-  String.raw`(${FILE_NAME_CHARS}+\.(?:${KNOWN_FILE_EXT})(?::\d+|#L\d+)?)`,
+  String.raw`(?<!${FILE_NAME_CHARS})(${FILE_NAME_CHARS}+\.(?:${KNOWN_FILE_EXT})(?::\d+|#L\d+)?)`,
   'giu',
 );
 
@@ -183,6 +186,7 @@ export type FileMentionMatch = {
 };
 
 export function collectFileMentionMatches(text: string): FileMentionMatch[] {
+  if (!HAS_FILE_EXTENSION.test(text)) return [];
   const candidates: FileMentionMatch[] = [];
   const patterns = [UNIX_ABSOLUTE_FILE_RE, WIN_ABSOLUTE_FILE_RE, WORKSPACE_RELATIVE_FILE_RE, BARE_FILE_RE];
 

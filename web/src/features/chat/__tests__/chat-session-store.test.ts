@@ -35,6 +35,102 @@ const idleSlice = {
 };
 
 describe('useChatSessionStore', () => {
+  it('releases old pages only at a reloadable boundary and restores the raw cursor', () => {
+    const store = useChatSessionStore.getState();
+    const rows = Array.from({ length: 500 }, (_, i) => ({ ...userMsg, timestamp: i + 1 }));
+    store.mergeCommittedFromServer(conversationId, rows.slice(-50), true, undefined, undefined, '938');
+    store.prependHistoryMessages(conversationId, rows.slice(0, -50), false);
+    const slice = () => useChatSessionStore.getState().sessions[conversationId];
+    store.setSessionFlags(conversationId, { streaming: true });
+    store.compactHistoryAtBottom(conversationId);
+    expect(slice().messages).toHaveLength(500);
+    expect(slice().tailPage).toBeDefined();
+    expect(slice().messages.findIndex(row => row.renderKey === slice().tailPage?.key)).toBe(450);
+    store.setSessionFlags(conversationId, { streaming: false });
+    store.compactHistoryAtBottom(conversationId);
+    expect(slice().messages).toHaveLength(50);
+    expect(slice().beforeCursor).toBe('938');
+    expect(slice().hasMore).toBe(true);
+    store.prependHistoryMessages(conversationId, rows.slice(0, -50), false);
+    expect(slice().messages.map(m => m.timestamp)).toEqual(rows.map(m => m.timestamp));
+  });
+
+  it('bounds idle history while protecting active runs, retries and drafts', () => {
+    const store = useChatSessionStore.getState();
+    store.initSessionSnapshot('live', { ...idleSlice, streaming: true });
+    store.initSessionSnapshot('retry', { ...idleSlice, messages: [{ ...userMsg, deliveryStatus: 'failed' }] });
+    store.initSessionSnapshot('draft', { ...idleSlice, localDraft: true });
+    for (let i = 0; i < 12; i++) {
+      store.setFocusedConversationId('chat-' + i);
+      store.initSessionSnapshot('chat-' + i, idleSlice);
+    }
+    const sessions = useChatSessionStore.getState().sessions;
+    expect(Object.keys(sessions).sort()).toEqual(['chat-10', 'chat-11', 'chat-7', 'chat-8', 'chat-9', 'draft', 'live', 'retry']);
+  });
+
+  it('evicts large idle payloads even with few rows while retaining pending submissions', () => {
+    const store = useChatSessionStore.getState();
+    store.initSessionSnapshot('accepted', { ...idleSlice, messages: [{ ...userMsg, deliveryStatus: 'accepted' }] });
+    store.initSessionSnapshot('heavy', { ...idleSlice, messages: [
+      { ...userMsg, content: [{ type: 'text', text: 'x'.repeat(2_000_001) }] },
+    ] });
+    store.setFocusedConversationId('other');
+    expect(Object.keys(useChatSessionStore.getState().sessions)).toEqual(['accepted']);
+  });
+
+  it('preserves raw paging and same-time messages through a live prepend, replay and completion', () => {
+    const store = useChatSessionStore.getState();
+    store.mergeCommittedFromServer(conversationId, [userMsg], true, undefined, undefined, '88');
+    store.appendStreamingText(conversationId, '甲😀乙', 'live', 0);
+    store.prependHistoryMessages(conversationId, [
+      { ...userMsg, content: [{ type: 'text', text: 'earlier' }] },
+      { ...userMsg, transcriptEntryId: 'x' },
+    ], true, '51');
+    store.appendStreamingText(conversationId, '😀乙丙', 'live', 1);
+    const slice = () => useChatSessionStore.getState().sessions[conversationId];
+    const bookmark = slice().tailPage;
+    expect(bookmark?.cursor).toBe('88');
+    store.finalizeStreamingTurn(conversationId, slice().streamingMsg!);
+    expect(slice().beforeCursor).toBe('51');
+    expect(slice().tailPage).toEqual(bookmark);
+    store.prependHistoryMessages(conversationId, [
+      { ...userMsg, transcriptEntryId: 'y' }, { ...userMsg, transcriptEntryId: 'x' },
+    ], false);
+    expect(slice().messages.map(m => m.transcriptEntryId)).toEqual(['y', undefined, 'x', undefined, undefined]);
+    expect(slice().messages.at(-1)?.content[0]).toMatchObject({ text: '甲😀乙丙' });
+  });
+
+  it('keeps stream continuation immutable and ignores duplicate offsets', () => {
+    const store = useChatSessionStore.getState();
+    store.initSessionSnapshot(conversationId, idleSlice);
+    store.appendStreamingText(conversationId, 'abc', 'answer', 0);
+    const bubble = () => useChatSessionStore.getState().sessions[conversationId].streamingMsg!;
+    const first = bubble();
+    store.appendStreamingText(conversationId, 'abc', 'answer', 0);
+    expect(bubble()).toBe(first);
+    store.appendStreamingText(conversationId, 'def', 'answer', 3);
+    expect(first.content[0]).toMatchObject({ text: 'abc' });
+    expect(bubble().content[0]).toMatchObject({ text: 'abcdef' });
+    expect(knownPartRenderKey(bubble().content[0])).toBe(knownPartRenderKey(first.content[0]));
+  });
+
+  it('reuses retained row objects through prepends and a tail refresh', () => {
+    useChatSessionStore.setState({ sessions: {} });
+    const store = useChatSessionStore.getState();
+    const history = Array.from({ length: 2000 }, (_, index): Message => ({
+      role: index % 2 ? 'assistant' : 'user', timestamp: index + 1,
+      content: [{ type: 'text', text: String(index) }],
+    }));
+    store.setCommittedSnapshot(conversationId, { messages: history, hasMore: true });
+    const before = useChatSessionStore.getState().sessions[conversationId].messages;
+    store.prependHistoryMessages(conversationId, [{ ...userMsg, timestamp: 0 }], false);
+    store.mergeCommittedFromServer(conversationId, history.slice(-50), true);
+    const after = useChatSessionStore.getState().sessions[conversationId].messages;
+    expect(after.length).toBe(2001);
+    expect(before.slice(0, -50).every((row, index) => after[index + 1] === row)).toBe(true);
+    expect(after.at(-1)?.renderKey).toBe(before.at(-1)?.renderKey);
+  });
+
   it('preserves live text identities when history adds an earlier activity item', () => {
     useChatSessionStore.setState({ sessions: {} });
     const store = useChatSessionStore.getState();

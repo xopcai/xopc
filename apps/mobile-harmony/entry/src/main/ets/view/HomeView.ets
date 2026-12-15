@@ -2645,7 +2645,6 @@ export struct XopcHomeView {
         swipeState: this.unreadSwipeState,
         assistantName: this.assistant.record?.displayName ?? 'Ada',
       })
-        .zIndex(80)
     }.width('100%').height('100%')
       .onAreaChange((_previous: Area, current: Area): void => {
         this.recordingViewportWidth = Number(current.width);

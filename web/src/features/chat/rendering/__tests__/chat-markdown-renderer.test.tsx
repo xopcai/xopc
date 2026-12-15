@@ -24,6 +24,20 @@ describe('React chat Markdown', () => {
     <StrictMode><MemoryRouter><ChatMarkdownRenderer content={content} streaming={streaming} /></MemoryRouter></StrictMode>,
   ));
 
+  it('keeps long literal replies complete when markup arrives or a fence closes', () => {
+    const text = '长文本。'.repeat(6000);
+    render(text, true);
+    expect(container.querySelector('p')?.textContent).toBe(text);
+    render(text + ' **结论**', false);
+    expect(container.querySelector('strong')?.textContent).toBe('结论');
+    const fence = String.fromCharCode(96).repeat(3);
+    const code = 'let x = 1;\n'.repeat(11000);
+    render(fence + 'js\n' + code, true);
+    expect(container.querySelector('pre code')?.textContent).toBe(code.trimEnd());
+    render(fence + 'js\n' + code + fence, false);
+    expect(container.querySelector('pre code')?.textContent).toBe(code.trimEnd());
+  });
+
   it('previews a remote Markdown image without fetching it through the gateway', async () => {
     const src = 'https://mdn.alipayobjects.com/one_clip/afts/img/o3DCToU2f2UAAAAAQ_AAAAgAoEACAQFr/original';
     render(`![1—3月销售额折线图](${src})\n\n2 月销售额最高，为 **18 万元**。`);

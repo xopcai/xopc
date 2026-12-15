@@ -13,6 +13,33 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ChatRenderingTest {
+  @Test fun longReplayCrossesPublishedAndBufferedTextWithoutDuplicatingTheSeam() {
+    val buffer = ChatStreamBuffer()
+    val text = "甲😀".repeat(100_000)
+    val rows = listOf(ConversationMessage("a", "assistant", text))
+    assertTrue(buffer.append("a", "r", rows, "乙", text.length))
+    assertFalse(buffer.append("a", "r", rows, "😀错", text.length - 2))
+    assertTrue(buffer.append("a", "r", rows, "😀乙丙", text.length - 2, true))
+    val result = buffer.drain(rows).single()
+    assertEquals(text + "乙丙", result.text)
+    assertTrue(result.conversationSurface)
+    assertEquals(text, rows.single().text)
+  }
+
+  @Test fun streamingProjectionReusesPrefixAndResolvesCrossBoundaryKeyCollisions() {
+    val saved = List(10_000) { ConversationMessage("m$it", "user", "history") }
+    val history = ChatPresentationHistory(saved)
+    val live = ConversationMessage("assistant", "assistant", "new", renderId = "m1")
+    val first = history.withLive(listOf(live))
+    val second = history.withLive(listOf(live.copy(text = "updated")))
+    assertSame(saved.first(), second.first())
+    assertEquals("new", first.last().text)
+    assertEquals("updated", second.last().text)
+    assertEquals(ensureUniqueRenderIds(saved + live), first)
+    assertEquals(first.last().renderId, second.last().renderId)
+    assertEquals(10_001, second.map { it.renderId }.toSet().size)
+  }
+
   @Test fun genericA2uiCardIsVisibleFromTheRunAndFromCardOnlyHistory() {
     val id = "11111111-1111-4111-8111-111111111111"
     val packet = """{"version":"v0.9","createSurface":{"surfaceId":"card","catalogId":"https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json"}}"""

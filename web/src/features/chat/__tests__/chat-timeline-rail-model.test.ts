@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 
 import type { SessionTimelineItem } from '@/features/chat/session/session-manager';
 import {
+  activeTimelineIndex,
   buildTimeline,
+  createTimelineBuilder,
   type ChatTimelineLabels,
 } from '@/features/chat/timeline/chat-timeline-rail-model';
 
@@ -27,6 +29,27 @@ const labels: ChatTimelineLabels = {
 };
 
 describe('chat timeline rail model', () => {
+  it('reuses closed turns while extending the last turn and handles replacement', () => {
+    const build = createTimelineBuilder();
+    const items: SessionTimelineItem[] = [1, 2].map(turn => ({
+      id: String(turn), kind: 'turn', role: 'user', title: 'User', displayIndex: turn * 2, turn, depth: 0,
+    }));
+    const first = build(items, labels);
+    const next: SessionTimelineItem[] = [...items, { id: 't', kind: 'tool', title: 'read', turn: 2, depth: 1 }];
+    const updated = build(next, labels);
+    expect(updated[0]).toBe(first[0]);
+    expect(updated).toEqual(buildTimeline(next, labels));
+    expect(first[1].tools).toHaveLength(0);
+    expect(build(items, labels)).toEqual(first);
+  });
+
+  it('finds the active turn across gaps, duplicate anchors and both ends', () => {
+    const turns = buildTimeline([2, 8, 8, 14].map((displayIndex, index) => ({
+      id: String(index), kind: 'turn', role: 'user', displayIndex, title: 'User', depth: 0, turn: index + 1,
+    })), labels);
+    expect([-1, 2, 7, 8, 13, 14, 99].map(index => activeTimelineIndex(turns, index))).toEqual([0, 0, 0, 2, 2, 3, 3]);
+  });
+
   it('uses semantic search labels for memory, workspace, and web tools', () => {
     const items: SessionTimelineItem[] = [
       {

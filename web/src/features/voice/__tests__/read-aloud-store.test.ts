@@ -214,21 +214,24 @@ describe('read aloud playback lifecycle', () => {
     const reply = (id: string) => ({ ...input(id, id), source: { ...input(id).source, conversationId: 'ordered' } });
     const [older, first, second, third, fourth] = ['older', 'first', 'second', 'third', 'fourth'].map(reply);
     try {
-      chat.update([first, second]);
+      const loadReplies = vi.fn(() => [first, second]);
+      chat.update(loadReplies);
+      expect(loadReplies).not.toHaveBeenCalled();
       await start(first);
-      chat.update([older, first, second, third]);
+      expect(loadReplies).toHaveBeenCalledOnce();
+      chat.update(() => [older, first, second, third]);
       for (const expected of [second, third]) {
         audio.dispatchEvent(new Event('ended'));
         await vi.waitFor(() => expect(store()).toMatchObject({ source: expected.source, status: 'playing' }));
       }
       audio.dispatchEvent(new Event('ended'));
       expect(store().status).toBe('ended');
-      chat.update([older, first, second, third]);
+      chat.update(() => [older, first, second, third]);
       expect(store().status).toBe('ended');
-      chat.update([older, first, second, third, fourth]);
+      chat.update(() => [older, first, second, third, fourth]);
       await vi.waitFor(() => expect(store()).toMatchObject({ source: fourth.source, status: 'playing' }));
       store().stop();
-      chat.update([older, first, second, third, fourth, reply('fifth')]);
+      chat.update(() => [older, first, second, third, fourth, reply('fifth')]);
       expect(store().status).toBe('idle');
     } finally {
       resetChatReadAloud('ordered');
@@ -240,7 +243,7 @@ describe('read aloud playback lifecycle', () => {
     const reply = { ...input('offset'), source: { ...input('offset').source, conversationId: 'original' } };
     const original = bindChatReadAloud('original');
     try {
-      original.update([reply]);
+      original.update(() => [reply]);
       await start(reply);
       audio.metadata();
       audio.dispatchEvent(new Event('ended'));
@@ -251,7 +254,7 @@ describe('read aloud playback lifecycle', () => {
       expect(audio.paused).toBe(true);
       expect(store().status).toBe('idle');
       const newReply = { ...input('while-away', 'new reply'), source: { ...input('while-away').source, conversationId: 'original' } };
-      original.update([reply, newReply]);
+      original.update(() => [reply, newReply]);
       switched.dispose();
       await vi.waitFor(() => expect(store()).toMatchObject({ currentChunkIndex: 1, status: 'playing' }));
       audio.metadata();
@@ -268,7 +271,7 @@ describe('read aloud playback lifecycle', () => {
     const chat = bindChatReadAloud('paused');
     const reply = { ...input('paused', 'one'), source: { ...input('paused').source, conversationId: 'paused' } };
     try {
-      chat.update([reply]);
+      chat.update(() => [reply]);
       await start(reply);
       store().pause();
       const plays = audio.play.mock.calls.length;

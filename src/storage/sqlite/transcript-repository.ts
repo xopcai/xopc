@@ -688,69 +688,52 @@ export function paginateTranscriptMessages(
      WHERE transcript_id = ? AND entry_kind IN (${kindPlaceholders})`,
   ).get(transcriptId, ...kinds) as { revision: number };
 
-  let limit = Math.min(200, Math.max(1, Math.trunc(options.limit ?? 50)));
+  const limit = Math.min(200, Math.max(1, Math.trunc(options.limit ?? 50)));
   const offset = Math.max(0, Math.trunc(options.offset ?? 0));
+  const end = options.beforeIndex !== undefined && Number.isFinite(options.beforeIndex)
+    ? Math.min(total, Math.max(0, Math.trunc(options.beforeIndex)))
+    : Math.max(0, total - offset);
 
+  // Cursors count visible rows, not seq values. Scan from the nearer end of the
+  // same filtered ordering instead of numbering every payload for each page.
+  function readWindow<T>(columns: string, size: number): T[] {
+    if (size <= 0) return [];
+    const fromTail = total - end <= end - size;
+    const direction = fromTail ? 'DESC' : 'ASC';
+    const order = includeArchived
+      ? `t.created_at ${direction}, t.rowid ${direction}, e.seq ${direction}`
+      : `e.seq ${direction}`;
+    const records = db.prepare(
+      `SELECT ${columns}
+       FROM transcript_entries e JOIN transcripts t ON t.transcript_id = e.transcript_id
+       WHERE ${transcriptWhere} AND e.entry_kind IN (${kindPlaceholders})${visibleWhere}
+       ORDER BY ${order} LIMIT ? OFFSET ?`,
+    ).all(transcriptArg, ...kinds, size, fromTail ? total - end : end - size) as T[];
+    return fromTail ? records.reverse() : records;
+  }
+
+  let size = Math.min(end, limit);
   if (options.userTurns) {
-    const end = options.beforeIndex === undefined ? Math.max(0, total - offset)
-      : Math.min(total, Math.max(0, Math.trunc(options.beforeIndex)));
-    const maxRows = options.maxRows !== undefined && Number.isFinite(options.maxRows)
-      ? Math.max(1, Math.trunc(options.maxRows))
-      : undefined;
-    const anchors = db.prepare(`SELECT idx FROM (
-      SELECT e.role, ROW_NUMBER() OVER (ORDER BY t.created_at ASC, t.rowid ASC, e.seq ASC) - 1 AS idx
-      FROM transcript_entries e JOIN transcripts t ON t.transcript_id = e.transcript_id
-      WHERE ${transcriptWhere} AND e.entry_kind IN (${kindPlaceholders})${visibleWhere}
-    ) WHERE role = 'user' AND idx < ? ORDER BY idx DESC LIMIT ?`)
-      .all(transcriptArg, ...kinds, end, limit + 1) as Array<{ idx: number }>;
-    let start = anchors.length > limit ? anchors[limit - 1]!.idx : 0;
-    if (maxRows !== undefined && end - start > maxRows) {
-      let boundedStart = end - maxRows;
-      const turnCap = Math.min(anchors.length, limit);
-      for (let i = 0; i < turnCap; i++) {
-        if (end - anchors[i]!.idx <= maxRows) {
-          boundedStart = anchors[i]!.idx;
-        } else {
-          break;
-        }
-      }
-      start = Math.max(start, boundedStart);
+    const cap = options.maxRows !== undefined && Number.isFinite(options.maxRows)
+      ? Math.min(end, Math.max(1, Math.trunc(options.maxRows))) : end;
+    const roles = readWindow<{ role: string | null }>('e.role', cap);
+    // Keep leading context if the whole prefix fits. Otherwise prefer a user
+    // boundary, falling back to the raw cap for a single oversized tool run.
+    size = cap;
+    let turns = 0;
+    let boundary = cap;
+    for (let i = roles.length - 1; i >= 0; i--) {
+      if (roles[i].role !== 'user') continue;
+      if (++turns > limit) break;
+      boundary = roles.length - i;
     }
-    limit = end - start;
+    if (turns > limit || cap < end) size = boundary;
   }
 
-  let rows: TranscriptEntryRow[];
-  if (options.beforeIndex !== undefined && Number.isFinite(options.beforeIndex)) {
-    const endExclusive = Math.min(total, Math.max(0, Math.trunc(options.beforeIndex)));
-    const startInclusive = Math.max(0, endExclusive - limit);
-    rows = db
-      .prepare(
-        `SELECT entry_id, transcript_id, seq, entry_kind, role, payload_json, created_at
-         FROM (
-           SELECT e.entry_id, e.transcript_id, e.seq, e.entry_kind, e.role, e.payload_json, e.created_at,
-                  ROW_NUMBER() OVER (ORDER BY t.created_at ASC, t.rowid ASC, e.seq ASC) - 1 AS idx
-           FROM transcript_entries e
-           JOIN transcripts t ON t.transcript_id = e.transcript_id
-           WHERE ${transcriptWhere} AND e.entry_kind IN (${kindPlaceholders})${visibleWhere}
-         )
-         WHERE idx >= ? AND idx < ?
-         ORDER BY idx ASC`,
-      )
-      .all(transcriptArg, ...kinds, startInclusive, endExclusive) as TranscriptEntryRow[];
-  } else {
-    rows = db
-      .prepare(
-        `SELECT e.entry_id, e.transcript_id, e.seq, e.entry_kind, e.role, e.payload_json, e.created_at
-         FROM transcript_entries e
-         JOIN transcripts t ON t.transcript_id = e.transcript_id
-         WHERE ${transcriptWhere} AND e.entry_kind IN (${kindPlaceholders})${visibleWhere}
-         ORDER BY t.created_at DESC, t.rowid DESC, e.seq DESC
-         LIMIT ? OFFSET ?`,
-      )
-      .all(transcriptArg, ...kinds, limit, offset) as TranscriptEntryRow[];
-    rows.reverse();
-  }
-
+  const rows = readWindow<TranscriptEntryRow>(
+    'e.entry_id, e.transcript_id, e.seq, e.entry_kind, e.role, e.payload_json, e.created_at',
+    size,
+  );
   const storedRows = rows.map(transcriptEntryRowToStoredRow);
   const messages = options.skipLlmMessages ? [] : buildSessionContextForLlm(storedRows);
   const startSeq = rows[0]?.seq ?? 0;

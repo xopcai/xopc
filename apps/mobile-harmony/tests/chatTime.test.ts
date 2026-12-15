@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   CHAT_TIME_SEPARATOR_GAP_MS,
-  chatTimeSeparatorLabels,
+  chatTimeSeparatorLabel,
   formatChatTimeSeparator,
   parseChatTimestamp,
   shouldShowChatTimeSeparator,
@@ -42,16 +42,24 @@ describe('chatTime', () => {
   it('skips missing timestamps without resetting the previous timestamp anchor', () => {
     const first = new Date(2026, 8, 22, 9, 0, 0).getTime();
     const now = first + 10 * 60_000;
-    const labels = chatTimeSeparatorLabels(
-      [undefined, first, undefined, first + 10 * 60_000, first + 45 * 60_000],
-      now,
-      'zh-CN',
-    );
+    const rows: XopcChatRow[] = [undefined, first, undefined, first + 10 * 60_000, first + 45 * 60_000]
+      .map((timestampMs, index) => ({ id: String(index), role: 'user', text: '', timestampMs }));
+    const labels = rows.map((_, index) => chatTimeSeparatorLabel(rows, index, now, 'zh-CN'));
     expect(labels[0]).toBe('');
     expect(labels[1]).toContain('今天');
     expect(labels[2]).toBe('');
     expect(labels[3]).toBe('');
     expect(labels[4]).toContain('今天');
+  });
+
+  it('reads only adjacent valid timestamps in a long timeline', () => {
+    const visited: number[] = [];
+    const rows: XopcChatRow[] = Array.from({ length: 10_000 }, (_, i) => ({
+      id: String(i), role: 'user', text: '',
+      get timestampMs() { visited.push(i); return 1_700_000_000_000 + i; },
+    }));
+    expect(chatTimeSeparatorLabel(rows, 9999, 1_700_000_000_000, 'zh')).toBe('');
+    expect(visited).toEqual([9999, 9998]);
   });
 
   it('formats today, yesterday, same-year, and cross-year labels in zh and en', () => {

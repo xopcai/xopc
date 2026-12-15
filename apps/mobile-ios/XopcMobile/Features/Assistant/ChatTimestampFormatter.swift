@@ -69,21 +69,25 @@ enum ChatTimestamp {
         return timestampMs - previousTimestampMs >= separatorGapMs
     }
 
-    static func separatorLabels(
-        timestamps: [Int64?],
+    static func separatorLabel(
+        at index: Int,
         now: Date = Date(),
         locale: Locale = .current,
-        calendar: Calendar = .current
-    ) -> [String?] {
-        var previousValid: Int64?
-        return timestamps.map { current in
-            guard let current, current > 0 else { return nil }
-            defer { previousValid = current }
-            guard shouldShowSeparator(timestampMs: current, previousTimestampMs: previousValid, calendar: calendar) else {
-                return nil
+        calendar: Calendar = .current,
+        timestamp: (Int) -> Int64?
+    ) -> String? {
+        guard let current = timestamp(index), current > 0 else { return nil }
+        var previous: Int64?
+        for i in stride(from: index - 1, through: 0, by: -1) {
+            if let value = timestamp(i), value > 0 {
+                previous = value
+                break
             }
-            return formatSeparator(current, now: now, locale: locale, calendar: calendar)
         }
+        guard shouldShowSeparator(timestampMs: current, previousTimestampMs: previous, calendar: calendar) else {
+            return nil
+        }
+        return formatSeparator(current, now: now, locale: locale, calendar: calendar)
     }
 
     static func formatSeparator(

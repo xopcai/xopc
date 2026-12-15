@@ -229,7 +229,7 @@ function toolArgsFromBlock(obj: Record<string, unknown>): Record<string, unknown
   );
 }
 
-function collectToolCallDisplays(content: unknown): Array<{ id: string } & ToolCallDisplay> {
+function collectToolCallDisplays(content: unknown, includePreview = true): Array<{ id: string } & ToolCallDisplay> {
   if (!Array.isArray(content)) return [];
   const calls: Array<{ id: string } & ToolCallDisplay> = [];
   for (const block of content) {
@@ -250,7 +250,7 @@ function collectToolCallDisplays(content: unknown): Array<{ id: string } & ToolC
       name,
       files,
       kind: toolKind(name, files),
-      preview: formatToolCallPreview(name, args),
+      preview: includePreview ? formatToolCallPreview(name, args) : '',
       status: stringValue(obj.status) === 'running' ? 'running' : undefined,
     });
   }
@@ -513,25 +513,51 @@ function classifyRow(params: {
   return { kind: 'turn', files: [] };
 }
 
+/** Minimal state needed to continue display numbering and tool lookups across an append. */
+export interface TimelineContinuation {
+  rowOffset: number;
+  currentTurnId?: string;
+  turn: number;
+  nextDisplayIndex: number;
+  lastDisplayRole?: 'assistant' | 'other';
+  lastAssistantDisplayIndex?: number;
+  toolCallsById: Map<string, ToolCallDisplay>;
+  voiceTurnIds: Set<string | undefined>;
+}
+
+export function startTimeline(): TimelineContinuation {
+  return { rowOffset: 0, turn: 0, nextDisplayIndex: 0, toolCallsById: new Map(), voiceTurnIds: new Set() };
+}
+
 export function buildTranscriptOutline(
   rows: TranscriptStoredRow[],
-  { hideVoiceConversation = false }: { hideVoiceConversation?: boolean } = {},
+  { hideVoiceConversation = false, timelineOnly = false, continuation }: {
+    continuation?: TimelineContinuation;
+    hideVoiceConversation?: boolean;
+    timelineOnly?: boolean;
+  } = {},
 ): TranscriptOutlineEntry[] {
   const entries: TranscriptOutlineEntry[] = [];
   const byOriginalId = new Map<string, TranscriptOutlineEntry>();
-  const toolCallsById = new Map<string, ToolCallDisplay>();
+  const toolCallsById = continuation?.toolCallsById ?? new Map<string, ToolCallDisplay>();
   const labelChanges: Array<{ targetId: string; label?: string; timestamp?: string }> = [];
-  let currentTurnId: string | undefined;
-  let turn = 0;
-  let nextDisplayIndex = 0;
-  let lastDisplayRole: 'assistant' | 'other' | undefined;
-  let lastAssistantDisplayIndex: number | undefined;
-  const voiceTurnIds = hideVoiceConversation
-    ? new Set(rows.filter(isVoiceConversationMessage).map((row) => stringValue(asRecord(row)?.turnId)).filter(Boolean))
-    : undefined;
+  const rowOffset = continuation?.rowOffset ?? 0;
+  let currentTurnId = continuation?.currentTurnId;
+  let turn = continuation?.turn ?? 0;
+  let nextDisplayIndex = continuation?.nextDisplayIndex ?? 0;
+  let lastDisplayRole = continuation?.lastDisplayRole;
+  let lastAssistantDisplayIndex = continuation?.lastAssistantDisplayIndex;
+  const voiceTurnIds = hideVoiceConversation ? continuation?.voiceTurnIds ?? new Set<string | undefined>() : undefined;
+  if (voiceTurnIds) {
+    for (const row of rows) {
+      if (!isVoiceConversationMessage(row)) continue;
+      const id = stringValue(asRecord(row)?.turnId);
+      if (id) voiceTurnIds.add(id);
+    }
+  }
 
   rows.forEach((row, index) => {
-    const rowNumber = index + 1;
+    const rowNumber = rowOffset + index + 1;
     const id = `row-${rowNumber}`;
     const record = asRecord(row);
     if (voiceTurnIds && (
@@ -562,7 +588,7 @@ export function buildTranscriptOutline(
       label = row.label ? `label:${row.label}` : 'label:cleared';
       parentId = currentTurnId;
       depth = currentTurnId ? 1 : 0;
-      if (row.targetId) {
+      if (!timelineOnly && row.targetId) {
         labelChanges.push({
           targetId: row.targetId,
           label: row.label,
@@ -622,7 +648,7 @@ export function buildTranscriptOutline(
     const { kind, files, toolName } = classifyRow({ row, label, role, toolCall });
     const preview = rowPreview(row);
     const createdAt = rowCreatedAt(row);
-    const content = rowContentText(row);
+    const content = timelineOnly ? undefined : rowContentText(row);
     const status = inferStatus(row, toolCall);
     const timestamp = parseTimestamp(createdAt ?? record?.timestamp);
     const entryDisplayIndex =
@@ -659,13 +685,13 @@ export function buildTranscriptOutline(
     if (toolCallPreview) entry.toolCallPreview = toolCallPreview;
     entries.push(entry);
 
-    byOriginalId.set(id, entry);
-    const originalId = stringValue(record?.id);
-    if (originalId) {
-      byOriginalId.set(originalId, entry);
+    if (!timelineOnly) {
+      byOriginalId.set(id, entry);
+      const originalId = stringValue(record?.id);
+      if (originalId) byOriginalId.set(originalId, entry);
     }
 
-    for (const nextToolCall of collectToolCallDisplays(record?.content)) {
+    for (const nextToolCall of collectToolCallDisplays(record?.content, !timelineOnly)) {
       toolCallsById.set(nextToolCall.id, {
         name: nextToolCall.name,
         preview: nextToolCall.preview,
@@ -676,6 +702,11 @@ export function buildTranscriptOutline(
     }
   });
 
+  if (continuation) Object.assign(continuation, {
+    currentTurnId, turn, nextDisplayIndex, lastDisplayRole, lastAssistantDisplayIndex, rowOffset: rowOffset + rows.length,
+  });
+  // Navigation only consumes previews and display anchors, never tree annotations.
+  if (timelineOnly) return entries;
   for (const change of labelChanges) {
     const target = byOriginalId.get(change.targetId);
     if (!target) continue;
@@ -717,8 +748,8 @@ function isCurrentLeafCandidate(entry: TranscriptOutlineEntry): boolean {
   return true;
 }
 
-export function buildSessionTimeline(rows: TranscriptStoredRow[]): SessionTimelineItem[] {
-  return buildTranscriptOutline(rows, { hideVoiceConversation: true }).map((entry) => ({
+export function buildSessionTimeline(rows: TranscriptStoredRow[], continuation?: TimelineContinuation): SessionTimelineItem[] {
+  return buildTranscriptOutline(rows, { hideVoiceConversation: true, timelineOnly: true, continuation }).map((entry) => ({
     id: entry.id,
     kind: entry.kind,
     ...(roleForTimeline(entry.role) ? { role: roleForTimeline(entry.role) } : {}),

@@ -1,16 +1,87 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { Component, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
 
 import { chatScrollBehavior } from '@/features/chat/scroll/chat-scroll-geometry';
 import { pauseChatTailFollowing, registerChatVirtualScroll } from '@/features/chat/scroll/chat-virtual-scroll';
 
-export interface MessageRowDescriptor { key: string; index: number; aliases: number[]; compactTop?: boolean }
+export interface MessageRowDescriptor {
+  key: string;
+  index: number;
+  aliases: number[];
+  compactTop?: boolean;
+  previousVisibleIndex?: number;
+  previousMessageIndex?: number;
+}
 
 function MessageFooter({ context }: { context?: { footer: ReactNode } }) {
   return context?.footer;
 }
 const virtualComponents = { Footer: MessageFooter };
 const HISTORY_OVERSCAN = { top: 800, bottom: 800 };
+
+type AnchorProps = {
+  parent: HTMLElement;
+  first: number;
+  children: ReactNode;
+};
+
+function contentTop(row: HTMLElement) {
+  const content = row.querySelector('[data-chat-time-separator]')?.nextElementSibling ?? row;
+  return content.getBoundingClientRect().top;
+}
+
+// Virtuoso compensates the estimated prepend height before measuring the
+// overscan. Keep the actual reading line fixed through those two commits.
+class PrependAnchor extends Component<AnchorProps> {
+  private cancel?: () => void;
+
+  getSnapshotBeforeUpdate(previous: AnchorProps) {
+    const { parent, first } = this.props;
+    if (previous.first <= first || parent !== previous.parent) return null;
+    const top = parent.getBoundingClientRect().top;
+    for (const row of parent.querySelectorAll<HTMLElement>('[data-message-render-key]')) {
+      const rect = row.getBoundingClientRect();
+      if (rect.bottom > top && rect.top < top + parent.clientHeight) {
+        return { key: row.dataset.messageRenderKey, top: contentTop(row) };
+      }
+    }
+    return null;
+  }
+
+  componentDidUpdate(_previous: AnchorProps, _state: unknown, anchor: ReturnType<PrependAnchor['getSnapshotBeforeUpdate']>) {
+    if (!anchor) return;
+    this.cancel?.();
+    const { parent } = this.props;
+    const correct = () => {
+      for (const row of parent.querySelectorAll<HTMLElement>('[data-message-render-key]')) {
+        if (row.dataset.messageRenderKey !== anchor.key) continue;
+        const delta = contentTop(row) - anchor.top;
+        if (Math.abs(delta) > 0.5) parent.scrollTop += delta;
+        break;
+      }
+    };
+    const observer = new MutationObserver(correct);
+    observer.observe(parent, { childList: true, subtree: true, attributes: true, attributeFilter: ['style'] });
+    let frame = requestAnimationFrame(() => {
+      correct();
+      frame = requestAnimationFrame(() => { correct(); cancel(); });
+    });
+    const controller = new AbortController();
+    const cancel = () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+      controller.abort();
+      this.cancel = undefined;
+    };
+    for (const event of ['wheel', 'touchmove', 'pointerdown', 'keydown', 'chat-scroll-reading']) {
+      parent.addEventListener(event, cancel, { passive: true, signal: controller.signal });
+    }
+    this.cancel = cancel;
+  }
+
+  componentWillUnmount() { this.cancel?.(); }
+  render() { return this.props.children; }
+}
 
 /** Keep selected history mounted as the user scrolls through the virtual window. */
 export function VirtualMessageRows({ rows, scrollRef, renderRow, footer }: {
@@ -26,20 +97,22 @@ export function VirtualMessageRows({ rows, scrollRef, renderRow, footer }: {
   if (position.rows !== rows) {
     const previousFirst = position.rows[0]?.key;
     const prepended = previousFirst ? rows.findIndex(row => row.key === previousFirst) : 0;
-    setPosition({ rows, first: position.first - Math.max(0, prepended) });
+    const removed = prepended < 0 && rows.length ? position.rows.findIndex(row => row.key === rows[0].key) : 0;
+    setPosition({ rows, first: position.first - Math.max(0, prepended) + Math.max(0, removed) });
   }
 
   useEffect(() => { setParent(scrollRef.current ?? undefined); }, [scrollRef]);
   useLayoutEffect(() => {
     if (!parent) return;
+    const revealOffset = (offset: number) => {
+      if (offset < 0) return false;
+      pauseChatTailFollowing(parent);
+      handle.current?.scrollToIndex({ index: offset, align: 'start', offset: -16, behavior: 'auto' });
+      return true;
+    };
     return registerChatVirtualScroll(parent, {
-      reveal: index => {
-        const offset = rows.findIndex(row => row.index === index || row.aliases.includes(index));
-        if (offset < 0) return false;
-        pauseChatTailFollowing(parent);
-        handle.current?.scrollToIndex({ index: offset, align: 'start', offset: -16, behavior: 'auto' });
-        return true;
-      },
+      reveal: index => revealOffset(rows.findIndex(row => row.index === index || row.aliases.includes(index))),
+      revealKey: key => revealOffset(rows.findIndex(row => row.key === key)),
       end: smooth => handle.current?.scrollToIndex({ index: 'LAST', align: 'end',
         // Virtuoso includes its Footer, but the outer list and scroll container own extra padding.
         offset: (parseFloat(getComputedStyle(parent).paddingBottom) || 0)
@@ -76,13 +149,25 @@ export function VirtualMessageRows({ rows, scrollRef, renderRow, footer }: {
   }, [parent]);
 
   if (!parent) return null;
-  return <Virtuoso ref={handle} customScrollParent={parent} data={rows}
-    skipAnimationFrameInResizeObserver components={virtualComponents} context={{ footer }}
-    firstItemIndex={position.first} initialTopMostItemIndex={{ index: rows.length - 1, align: 'end' }}
-    defaultItemHeight={160} increaseViewportBy={selectionViewport}
-    computeItemKey={(_index, row) => row.key}
-    itemContent={(_index, row) => (
-      <div className={row === rows[0] ? undefined : row.compactTop ? 'pt-3' : 'pt-8'}>{renderRow(row)}</div>
-    )}
-  />;
+  // During the unshift commit Virtuoso still supplies descriptors from the previous
+  // range. Resolving their old indices against the new transcript measures unrelated rows.
+  let currentByKey: Map<string, MessageRowDescriptor> | undefined;
+  return <PrependAnchor parent={parent} first={position.first}>
+    <Virtuoso ref={handle} customScrollParent={parent} data={rows}
+      skipAnimationFrameInResizeObserver components={virtualComponents} context={{ footer }}
+      firstItemIndex={position.first} initialTopMostItemIndex={{ index: rows.length - 1, align: 'end' }}
+      defaultItemHeight={160} increaseViewportBy={selectionViewport}
+      computeItemKey={(_index, row) => row.key}
+      itemContent={(index, descriptor) => {
+        let row = descriptor;
+        if (rows[index - position.first] !== descriptor) {
+          currentByKey ??= new Map(rows.map(item => [item.key, item]));
+          row = currentByKey.get(descriptor.key) ?? descriptor;
+        }
+        return <div className={row === rows[0] ? undefined : row.compactTop ? 'pt-3' : 'pt-8'}>
+          {renderRow(row)}
+        </div>;
+      }}
+    />
+  </PrependAnchor>;
 }

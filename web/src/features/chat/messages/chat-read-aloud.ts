@@ -40,6 +40,7 @@ export function chatReadAloudInput(message: Message, index: number, conversation
       title: text.split('\n')[0]?.slice(0, 48) || fallbackTitle,
       href: conversationId ? `#/chat/${encodeURIComponent(conversationId)}` : undefined,
       targetId: `chat-message-${index}`,
+      messageRenderKey: message.renderKey,
     },
     text,
     language: detectSpeechLanguage(text, language),
@@ -62,7 +63,8 @@ export function useChatReadAloud(conversationId: string | null | undefined, list
   useLayoutEffect(() => {
     if (!readAloud.current) return;
     const lastCommittedIndex = running ? list.findLastIndex(message => !message.pendingSteer) : -1;
-    readAloud.current.update(list.flatMap((message, index) => {
+    // Do not parse historical Markdown or detect speech languages until playback starts.
+    readAloud.current.update(() => list.flatMap((message, index) => {
       if (index === lastCommittedIndex) return [];
       const input = chatReadAloudInput(message, index, conversationId, language, fallbackTitle, personal);
       return input ? [input] : [];

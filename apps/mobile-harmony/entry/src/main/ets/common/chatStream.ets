@@ -80,5 +80,15 @@ export function reduceChatStream(previous: XopcChatRow | undefined, event: strin
     row.runStatus = payload.status || row.runStatus;
   }
   row.blocks = blocks;
+  // Appending text cannot change tool results or thinking. Avoid serializing them on each flush.
+  if (event === 'assistant_delta' && previous) {
+    row.text = blocks.length === 1 && blocks[0].kind === 'text' ? blocks[0].text.trim()
+      : blocks.filter((block: XopcChatBlock): boolean => block.kind === 'text')
+        .map((block: XopcChatBlock): string => block.text).join('\n').trim();
+    row.thinking = previous.thinking;
+    row.toolCalls = previous.toolCalls;
+    row.tools = previous.tools;
+    return row;
+  }
   return refreshChatRow(row);
 }

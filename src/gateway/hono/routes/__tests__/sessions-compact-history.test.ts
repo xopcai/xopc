@@ -3,6 +3,20 @@ import { describe, expect, it, vi } from 'vitest';
 import { registerSessionsRoutes } from '../sessions.js';
 
 describe('session compact history opt-in', () => {
+  it('keeps timeline synchronization opt-in and passes the previous cursor through', async () => {
+    const sessions = {
+      getTimeline: vi.fn().mockResolvedValue([{ id: 'old' }]),
+      syncTimeline: vi.fn().mockResolvedValue({ items: [], append: true, cursor: 'a' }),
+    };
+    const app = new Hono();
+    registerSessionsRoutes(app, { service: { isGatewayReady: () => true, sessions } } as never);
+    expect(await (await app.request('/api/sessions/c/timeline')).json()).toEqual({ ok: true, items: [{ id: 'old' }] });
+    const response = await app.request('/api/sessions/c/timeline?sync=1&since=a');
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    expect(sessions.syncTimeline).toHaveBeenCalledWith('c', 'a');
+    expect(await response.json()).toEqual({ ok: true, append: true, cursor: 'a', items: [] });
+  });
+
   it('loads public execution detail on demand for one turn', async () => {
     const getExecutionDetail = vi.fn().mockResolvedValue({ turnId: 'turn-1', steps: [{ id: 'step-1', kind: 'thinking' }] });
     const app = new Hono();

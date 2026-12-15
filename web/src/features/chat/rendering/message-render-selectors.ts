@@ -1,6 +1,7 @@
 import type { Message, MessageContent } from '@/features/chat/messages/messages.types';
 import { mergeConsecutiveAssistantMessages } from '@/features/chat/messages/agent-messages';
 import type { ChatSessionSlice } from '@/features/chat/session/chat-session-store';
+import { sameTextVisibility } from './text-visibility';
 import { knownPartRenderKey } from './part-identity';
 
 const rowIndexes = new WeakMap<Message[], Map<string, Message>>();
@@ -21,12 +22,24 @@ export function selectContentPart(slice: ChatSessionSlice | undefined, partId: s
     }
     return index;
   };
-  const live = slice.streamingMsg && indexFor(slice.streamingMsg).get(partId);
-  if (live) return live;
+  const bubble = slice.streamingMsg;
+  if (bubble) {
+    const tail = bubble.content.at(-1);
+    if (tail && knownPartRenderKey(tail) === partId) return tail;
+    if (bubble.content.length > 1) {
+      const live = indexFor(bubble).get(partId);
+      if (live) return live;
+    }
+  }
   let committed = committedPartIndexes.get(slice.messages);
   if (!committed) {
     committed = new Map();
-    for (const message of slice.messages) for (const [key, part] of indexFor(message)) committed.set(key, part);
+    for (const message of slice.messages) {
+      for (const part of message.content) {
+        const key = knownPartRenderKey(part);
+        if (key) committed.set(key, part);
+      }
+    }
     committedPartIndexes.set(slice.messages, committed);
   }
   return committed.get(partId);
@@ -40,11 +53,7 @@ function sameMessageShell(a: Message | null, b: Message | null): boolean {
     return part === next || (part.type === 'text' && next.type === 'text'
       && knownPartRenderKey(part) === knownPartRenderKey(next)
       && part.segmentId === next.segmentId && part.presentation === next.presentation
-      && Boolean(part.text.trim()) === Boolean(next.text.trim())
-      && (part.text === next.text || ![part.text, next.text].some(text => {
-        const value = text.trimStart();
-        return value.startsWith('NO_REPLY') || (value.length > 0 && 'NO_REPLY'.startsWith(value));
-      })));
+      && sameTextVisibility(part, next));
   })) return false;
   const keys = new Set([...Object.keys(a), ...Object.keys(b)] as (keyof Message)[]);
   return [...keys].every(key => key === 'content' || a[key] === b[key]);

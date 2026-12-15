@@ -252,6 +252,7 @@ function MacVoiceHotkeyPermissionNotice() {
           onClick={async () => {
             setRequesting(true);
             try {
+              if ((await system.openPermissionGuide?.('accessibility'))?.ok) return;
               const result = await system.requestAccessibility();
               setGranted(result.status === 'granted');
             } finally {

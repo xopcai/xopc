@@ -98,7 +98,7 @@ import { CHAT_MESSAGE_TAP_SLOP_VP, CHAT_SIDEBAR_PAN_DISTANCE_VP, CHAT_SIDEBAR_PA
   canStartChatSidebarPan } from '../common/chatSidebarGesture';
 import { MARKDOWN_HORIZONTAL_SCROLL_ID_PREFIX } from '../common/markdownLayout';
 import { browserActivityMessageId, chatPresentationRows } from '../common/chatPresentation';
-import { chatTimeSeparatorLabels, formatChatTimeSeparator } from '../common/chatTime';
+import { chatTimeSeparatorLabel, formatChatTimeSeparator } from '../common/chatTime';
 import { XOPC_DOCK_FADE_HEIGHT_VP, XopcBrandLoading, xopcDockGradient } from './MobileComponents';
 import { XopcAssistantRecord, XopcAssistantReadTarget, XopcAssistantUnreadSnapshot } from '../model/assistant';
 import { XopcAssistantAvatar } from './AssistantAvatar';
@@ -755,15 +755,13 @@ export struct XopcChatView {
     return latestChatMessageId(this.presentationRows);
   }
   @Local timestampNowMs: number = Date.now();
-  @Computed get presentationRows(): XopcChatRow[] {
-    return chatPresentationRows(this.chat.rows, this.chat.liveRow || this.chat.liveActivityRow, this.chat.runId);
+  // Only the last persisted row can merge with a live reply.
+  @Computed get presentationPrefix(): XopcChatRow[] {
+    return chatPresentationRows(this.chat.rows.slice(0, -1), undefined, '');
   }
-  @Computed get presentationTimeSeparators(): string[] {
-    return chatTimeSeparatorLabels(
-      this.presentationRows.map((row: XopcChatRow): number | undefined => row.timestampMs),
-      this.timestampNowMs,
-      appSettings.effectiveLanguage(),
-    );
+  @Computed get presentationRows(): XopcChatRow[] {
+    const tail = chatPresentationRows(this.chat.rows.slice(-1), this.chat.liveRow || this.chat.liveActivityRow, this.chat.runId);
+    return this.presentationPrefix.concat(tail);
   }
   private reactionFor(row: XopcChatRow): XopcAgentReaction | undefined {
     if (!this.assistantConversation || !this.chat.reactionsAllowed
@@ -2428,9 +2426,8 @@ export struct XopcChatView {
       Repeat<XopcChatRow>(this.presentationRows).each((item: RepeatItem<XopcChatRow>) => {
         ListItem() {
           Column() {
-          if (this.presentationTimeSeparators[item.index]) {
-            this.messageTimeSeparator(this.presentationTimeSeparators[item.index], item.item.id, item.index === 0)
-          }
+          this.messageTimeSeparator(chatTimeSeparatorLabel(this.presentationRows, item.index,
+            this.timestampNowMs, appSettings.effectiveLanguage()), item.item.id, item.index === 0)
           if (item.item.role === 'user') {
             Column({ space: 2 }) {
               Row() {
@@ -3844,18 +3841,20 @@ export struct XopcChatView {
 
   @Builder
   messageTimeSeparator(label: string, rowId: string, first: boolean) {
-    Row() {
-      Text(label)
-        .fontSize(12)
-        .fontColor(this.colors.tertiary)
-        .fontFeature('"tnum" 1')
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
+    if (label) {
+      Row() {
+        Text(label)
+          .fontSize(12)
+          .fontColor(this.colors.tertiary)
+          .fontFeature('"tnum" 1')
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+      .id('chat-time-separator-' + rowId)
+      .width('100%')
+      .justifyContent(FlexAlign.Center)
+      .padding({ left: 8, right: 8, top: first ? 0 : 4, bottom: 12 })
     }
-    .id('chat-time-separator-' + rowId)
-    .width('100%')
-    .justifyContent(FlexAlign.Center)
-    .padding({ left: 8, right: 8, top: first ? 0 : 4, bottom: 12 })
   }
 
   @Builder

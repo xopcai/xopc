@@ -23,10 +23,14 @@ import {
 import { isUiUserMessage } from '@/features/chat/messages/user-round-index';
 import { defaultSessionMeta } from '@/features/chat/session/chat-session-defaults';
 import { chatRunManager } from '@/features/chat/session/chat-run-manager';
-import { cloneMessageForRender, hasRenderableAssistantContent } from '@/features/chat/messages/streaming';
+import { appendTextDelta, cloneMessageForRender, hasRenderableAssistantContent } from '@/features/chat/messages/streaming';
 import { assistantAnswerContent } from '@/features/chat/messages/assistant-turn-content';
 import { attachmentFromDeliverable } from '@/features/chat/attachments/attachment-utils-core';
 import { useRightWorkspaceStore } from '@/stores/right-workspace-store';
+
+import { prepareHistoryText } from './history-text';
+import { markAppendedText } from '../rendering/text-visibility';
+import { compactHistory, pruneIdleHistory } from './history-residency';
 
 /** Per-session chat UI and agent config. @see docs/web/chat-session-semantics.md */
 export type SessionHistoryStatus = 'unknown' | 'loading' | 'ready';
@@ -52,6 +56,8 @@ export type ChatSessionSlice = {
   interactionMode?: 'default' | 'plan';
   serviceTier?: string;
   historyStatus: SessionHistoryStatus;
+  beforeCursor?: string;
+  tailPage?: { key: string; cursor: string };
   messages: Message[];
   hasMore: boolean;
   streamingMsg: Message | null;
@@ -124,6 +130,7 @@ type ChatSessionStoreActions = {
   setSessionProgress: (conversationId: string, progress: ProgressState | null) => void;
   setPendingResponseStatus: (conversationId: string, status: 'sending' | 'waiting') => void;
   setSessionTaskPlan: (conversationId: string, taskPlan: TaskPlanState) => void;
+  appendStreamingText: (key: string, delta: string, segmentId?: string, offset?: number, reconcileHydratedSegment?: boolean) => void;
   mutateSessionStreaming: (
     conversationId: string,
     mutator: (msg: Message) => void,
@@ -139,7 +146,8 @@ type ChatSessionStoreActions = {
     messagesWithoutTail: Message[],
     tail: Message | null,
   ) => void;
-  prependHistoryMessages: (conversationId: string, older: Message[], hasMore: boolean) => void;
+  compactHistoryAtBottom: (key: string) => void;
+  prependHistoryMessages: (conversationId: string, older: Message[], hasMore: boolean, beforeCursor?: string) => void;
   appendUserMessageIfMissing: (conversationId: string, message: Message) => void;
   mergeCommittedFromServer: (
     conversationId: string,
@@ -147,6 +155,7 @@ type ChatSessionStoreActions = {
     hasMore?: boolean,
     completedRunId?: string,
     recoveringRunId?: string,
+    beforeCursor?: string,
   ) => void;
 };
 
@@ -183,6 +192,12 @@ function cloneMessages(messages: Message[]): Message[] {
   return messages.map(cloneSessionMessage);
 }
 
+function cloneHistoryPage(messages: Message[]) {
+  const page = cloneMessages(messages);
+  page.forEach(prepareHistoryText);
+  return page;
+}
+
 function messagesEqualForRender(left: Message, right: Message): boolean {
   if (left === right) return true;
   if (left.role !== right.role || left.timestamp !== right.timestamp) return false;
@@ -203,6 +218,7 @@ function preserveLocalUserDisplayPayload(existing: Message, incoming: Message): 
 
 function samePersistedRow(existing: Message, incoming: Message): boolean {
   if (existing.role !== incoming.role) return false;
+  if (existing.transcriptEntryId && incoming.transcriptEntryId) return existing.transcriptEntryId === incoming.transcriptEntryId;
   if (existing.clientMessageId || incoming.clientMessageId) return existing.clientMessageId === incoming.clientMessageId;
   if (existing.turnId && incoming.turnId) {
     return existing.turnId === incoming.turnId && existing.startsNewBubble === incoming.startsNewBubble;
@@ -218,9 +234,19 @@ function reconcileMessages(current: Message[], incoming: Message[]): Message[] {
     ? [[message.clientMessageId, index] as const] : []));
   const next = incoming.map((incomingMessage, index) => {
     const identified = incomingMessage.clientMessageId ? byClientId.get(incomingMessage.clientMessageId) : undefined;
-    const matchIndex = identified ?? current.findIndex((message, i) => i >= cursor && samePersistedRow(message, incomingMessage));
+    // Start at the unconsumed suffix. findIndex rescans the entire prefix on every row.
+    let matchIndex = identified ?? cursor;
+    if (identified === undefined) {
+      while (matchIndex < current.length && !samePersistedRow(current[matchIndex], incomingMessage)) matchIndex++;
+      if (matchIndex === current.length) matchIndex = -1;
+    }
+    if (matchIndex >= 0 && current[matchIndex] === incomingMessage) {
+      cursor = Math.max(cursor, matchIndex + 1);
+      if (matchIndex !== index) changed = true;
+      return incomingMessage;
+    }
     const atIndex = index >= cursor ? current[index] : undefined;
-    const equivalentAtIndex = atIndex && (
+    const equivalentAtIndex = matchIndex < 0 && atIndex && (
       shouldReplaceOptimisticUserRow(atIndex, incomingMessage)
       || ((!atIndex.turnId || !incomingMessage.turnId || atIndex.turnId === incomingMessage.turnId)
         && assistantTurnVisuallyEquivalent(atIndex, incomingMessage))
@@ -237,6 +263,7 @@ function reconcileMessages(current: Message[], incoming: Message[]): Message[] {
     }
     changed = true;
     const nextMessage = cloneSessionMessage(message);
+    if (message.fromHistory) prepareHistoryText(nextMessage);
     if (
       existing?.renderKey
       && existing.role === message.role
@@ -324,10 +351,11 @@ function retainLoadedHistory(current: Message[], incoming: Message[], hasMore: b
 }
 
 function appendFinalAssistantMessage(current: Message[], message: Message): Message[] {
-  const finalMessage = cloneMessageForRender(message);
   const last = current[current.length - 1];
+  const finalMessage = last?.role === 'assistant' ? cloneMessageForRender(message) : cloneSessionMessage(message);
+  prepareHistoryText(finalMessage);
   if (last?.role !== 'assistant') {
-    return [...current, cloneSessionMessage(finalMessage)];
+    return [...current, finalMessage];
   }
   const mergedTail = mergeConsecutiveAssistantMessages([last, finalMessage]);
   return [...current.slice(0, -1), ...mergedTail];
@@ -380,7 +408,7 @@ function appendAttachmentDeduped(
   return next;
 }
 
-function cloneSlice(slice: ChatSessionSlice): ChatSessionSlice {
+function cloneSlice(slice: ChatSessionSlice, previous?: Message[]): ChatSessionSlice {
   return {
     name: slice.name,
     model: slice.model,
@@ -395,7 +423,10 @@ function cloneSlice(slice: ChatSessionSlice): ChatSessionSlice {
     interactionMode: slice.interactionMode,
     serviceTier: slice.serviceTier,
     historyStatus: slice.historyStatus,
-    messages: cloneMessages(slice.messages),
+    localDraft: slice.localDraft,
+    beforeCursor: slice.beforeCursor,
+    tailPage: slice.tailPage && { ...slice.tailPage },
+    messages: slice.messages.map((row, index) => row === previous?.[index] ? row : cloneSessionMessage(row)),
     hasMore: slice.hasMore,
     streamingMsg: slice.streamingMsg ? cloneSessionMessage(slice.streamingMsg) : null,
     progress: slice.progress,
@@ -451,7 +482,16 @@ export const useChatSessionStore = create<ChatSessionStoreState & ChatSessionSto
     shellError: null,
     sessions: {},
 
-    setFocusedConversationId: (key) => set({ focusedConversationId: key }),
+    setFocusedConversationId: (key) => set(state => ({
+      focusedConversationId: key,
+      sessions: pruneIdleHistory(state.sessions, state.focusedConversationId, key, isSessionAgentRunActive),
+    })),
+    compactHistoryAtBottom: key => set(state => {
+      const slice = state.sessions[key];
+      if (!slice || state.loadingMore || isSessionAgentRunActive(key)) return state;
+      const next = compactHistory(key, slice);
+      return next === slice ? state : { sessions: { ...state.sessions, [key]: next } };
+    }),
     setInitLoading: (loading) => set({ initLoading: loading }),
     setLoadingMore: (loading) => set({ loadingMore: loading }),
     setShellError: (error) => set({ shellError: error }),
@@ -492,7 +532,7 @@ export const useChatSessionStore = create<ChatSessionStoreState & ChatSessionSto
       const key = normalizeKey(conversationId);
       if (!key) return;
       set((state) => ({
-        sessions: { ...state.sessions, [key]: cloneSlice(snapshot) },
+        sessions: { ...state.sessions, [key]: cloneSlice(snapshot, state.sessions[key]?.messages) },
       }));
     },
 
@@ -531,7 +571,7 @@ export const useChatSessionStore = create<ChatSessionStoreState & ChatSessionSto
         return {
           sessions: {
             ...state.sessions,
-            [key]: { ...current, ...meta, historyStatus: 'ready', messages, hasMore, ...IDLE_STREAM },
+            [key]: { ...current, ...meta, historyStatus: 'ready', messages, hasMore, beforeCursor: undefined, tailPage: undefined, ...IDLE_STREAM },
           },
         };
       });
@@ -581,6 +621,8 @@ export const useChatSessionStore = create<ChatSessionStoreState & ChatSessionSto
               ...meta,
               historyStatus: 'ready',
               messages: appendFinalAssistantMessage(current?.messages.filter(row => !row.pendingSteer) ?? [], message),
+              beforeCursor: current?.beforeCursor,
+              tailPage: current?.tailPage,
               hasMore,
               ...IDLE_STREAM,
             },
@@ -599,7 +641,7 @@ export const useChatSessionStore = create<ChatSessionStoreState & ChatSessionSto
         const clearHint = (message: Message): Message => {
           if (message.renderKey !== renderKey || !message.progressiveRender) return message;
           changed = true;
-          const next = cloneMessageForRender(message);
+          const next = { ...message };
           delete next.progressiveRender;
           return next;
         };
@@ -735,6 +777,31 @@ export const useChatSessionStore = create<ChatSessionStoreState & ChatSessionSto
       });
     },
 
+    appendStreamingText: (conversationId, delta, segmentId, offset, reconcileHydratedSegment) => {
+      const key = normalizeKey(conversationId);
+      const state = get();
+      const current = state.sessions[key];
+      const bubble = current?.streamingMsg;
+      const last = bubble?.content.at(-1);
+      if (!current?.streaming || !bubble?.progressiveRender || bubble.fromHistory || bubble.runStatus
+        || bubble.pendingResponseStatus || last?.type !== 'text' || last.segmentId !== segmentId) {
+        state.mutateSessionStreaming(key, msg => {
+          appendTextDelta(msg.content, delta, segmentId, { offset, reconcileHydratedSegment });
+        });
+        return;
+      }
+      // A continuation can only touch the final text block. Keep every previous part immutable.
+      const part = { ...last };
+      const content = bubble.content.slice();
+      content[content.length - 1] = part;
+      appendTextDelta(content, delta, segmentId, { offset });
+      if (last.text === part.text) return;
+      markAppendedText(last, part);
+      inheritPartIdentity(last, part);
+      const streamingMsg = { ...bubble, content };
+      set({ sessions: { ...state.sessions, [key]: { ...current, streamingMsg } } });
+    },
+
     mutateSessionStreaming: (conversationId, mutator, timestamp = Date.now()) => {
       const key = normalizeKey(conversationId);
       if (!key) return;
@@ -860,9 +927,7 @@ export const useChatSessionStore = create<ChatSessionStoreState & ChatSessionSto
               ...state.sessions,
               [key]: {
                 ...current,
-                messages: cloneMessages(
-                  current.messages.map(row => row === last ? replacement : row),
-                ),
+                messages: current.messages.map(row => row === last ? cloneSessionMessage(replacement) : row),
               },
             },
           };
@@ -874,30 +939,33 @@ export const useChatSessionStore = create<ChatSessionStoreState & ChatSessionSto
             ...state.sessions,
             [key]: {
               ...current,
-              messages: cloneMessages(
-                [...current.messages.filter(row => !row.pendingSteer), message, ...current.messages.filter(row => row.pendingSteer)],
-              ),
+              messages: [...current.messages.filter(row => !row.pendingSteer), cloneSessionMessage(message),
+                ...current.messages.filter(row => row.pendingSteer)],
             },
           },
         };
       });
     },
 
-    mergeCommittedFromServer: (conversationId, serverMessages, hasMore, completedRunId, recoveringRunId) => {
+    mergeCommittedFromServer: (conversationId, serverMessages, hasMore, completedRunId, recoveringRunId, beforeCursor) => {
       const key = normalizeKey(conversationId);
       if (!key) return;
       set((state) => {
         const current = state.sessions[key];
         const meta = metaFrom(current);
         const nextHasMore = hasMore ?? current?.hasMore ?? false;
+        // Only bookmark a complete turn. A leading assistant can merge with an older page.
+        const bookmark = (row?: Message) => nextHasMore && beforeCursor && row?.role === 'user' && row.renderKey
+          ? { key: row.renderKey, cursor: beforeCursor } : undefined;
         if (!current) {
+          const messages = cloneHistoryPage(serverMessages);
           return {
             sessions: {
               ...state.sessions,
               [key]: {
                 ...meta,
                 historyStatus: 'ready',
-                messages: cloneMessages(serverMessages),
+                messages, beforeCursor, tailPage: bookmark(messages[0]),
                 hasMore: nextHasMore,
                 ...IDLE_STREAM,
               },
@@ -919,6 +987,8 @@ export const useChatSessionStore = create<ChatSessionStoreState & ChatSessionSto
             sessions: {
               ...state.sessions,
               [key]: { ...current, ...meta, historyStatus: 'ready', messages,
+                beforeCursor: retained === serverMessages ? beforeCursor : current.beforeCursor,
+                tailPage: bookmark(messages[retained.length - serverMessages.length]),
                 hasMore: mergedHasMore, ...IDLE_STREAM },
             },
           };
@@ -970,7 +1040,7 @@ export const useChatSessionStore = create<ChatSessionStoreState & ChatSessionSto
       });
     },
 
-    prependHistoryMessages: (conversationId, older, hasMore) => {
+    prependHistoryMessages: (conversationId, older, hasMore, beforeCursor) => {
       const key = normalizeKey(conversationId);
       if (!key) return;
       set((state) => {
@@ -980,20 +1050,27 @@ export const useChatSessionStore = create<ChatSessionStoreState & ChatSessionSto
           return {
             sessions: {
               ...state.sessions,
-              [key]: { ...meta, historyStatus: 'ready', messages: cloneMessages(older), hasMore, ...IDLE_STREAM },
+              [key]: { ...meta, historyStatus: 'ready', messages: cloneHistoryPage(older), hasMore, beforeCursor, ...IDLE_STREAM },
             },
           };
         }
-        const existing = new Set(current.messages.map((m) => m.timestamp));
-        const prepended = older.filter((m) => !existing.has(m.timestamp));
-        const merged = mergeConsecutiveAssistantMessages([...prepended, ...current.messages]);
+        // Millisecond timestamps can collide across a raw page boundary.
+        const ids = new Set<string>();
+        for (const row of current.messages) if (row.transcriptEntryId) ids.add(row.transcriptEntryId);
+        const prepended = older.filter(m => !m.transcriptEntryId || !ids.has(m.transcriptEntryId));
+        // Only the seam can merge. Reconciling older rows against the tail can steal a
+        // render key when a user repeats an identical prompt on two different pages.
+        const first = current.messages[0];
+        const prefix = cloneHistoryPage(prepended);
+        if (first) prefix.push(first);
+        const merged = mergeConsecutiveAssistantMessages(prefix).concat(current.messages.slice(1));
         return {
           sessions: {
             ...state.sessions,
             [key]: {
               ...current,
-              messages: reconcileMessages(current.messages, merged),
-              hasMore,
+              messages: merged,
+              hasMore, beforeCursor,
             },
           },
         };

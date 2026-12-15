@@ -21,7 +21,6 @@ import {
 import { useChatSessionShell } from '@/features/chat/rendering/use-chat-render-state';
 import { chatRunManager } from '@/features/chat/session/chat-run-manager';
 import {
-  getChatSessionSnapshot,
   getSessionMessages,
   isSessionSliceLive,
   useChatSessionStore,
@@ -293,7 +292,7 @@ export function useChatSession(options?: { fixedConversationId?: string; taskId?
     ) {
       return false;
     }
-    const snap = getChatSessionSnapshot(key);
+    const snap = useChatSessionStore.getState().sessions[key];
     if (!snap) return false;
     const cacheLive = isSessionSliceLive(snap);
     if (!cacheLive && !hasPendingAgentRunForChat(key) && !chatRunManager.isStreamingFor(key)) {
@@ -397,13 +396,15 @@ export function useChatSession(options?: { fixedConversationId?: string; taskId?
     [routeConversationIdRef, options?.taskId],
   );
 
+  // The outline reads the full transcript on the Gateway. Give the first page priority.
+  const historyReady = sessionSlice?.historyStatus === 'ready';
   useEffect(() => {
-    if (isNewRoute || !focusedConversationId) {
+    if (isNewRoute || !focusedConversationId || !historyReady) {
       setTimelineItems([]);
       return;
     }
     void loadTimelineById(focusedConversationId);
-  }, [focusedConversationId, isNewRoute, loadTimelineById]);
+  }, [focusedConversationId, historyReady, isNewRoute, loadTimelineById]);
 
   useChatSessionWindowEvents({
     conversationId: focusedConversationId,

@@ -47,16 +47,16 @@ export function useChatTimelineScrollSync({
   const timelineRafRef = useRef<number | null>(null);
   const pendingTimelineDisplayIndexRef = useRef<number | null>(null);
 
-  const timelineDisplayOffset = useMemo(() => {
+  const timelineLength = useMemo(() => {
     let maxDisplayIndex = -1;
     for (const item of timelineItems) {
       if (typeof item.displayIndex === 'number' && Number.isFinite(item.displayIndex)) {
         maxDisplayIndex = Math.max(maxDisplayIndex, item.displayIndex);
       }
     }
-    if (maxDisplayIndex < 0) return 0;
-    return Math.max(0, maxDisplayIndex + 1 - messages.length);
-  }, [messages.length, timelineItems]);
+    return maxDisplayIndex + 1;
+  }, [timelineItems]);
+  const timelineDisplayOffset = Math.max(0, timelineLength - messages.length);
 
   const scrollToLocalMessageIndex = useCallback(
     (localMessageIndex: number) => {

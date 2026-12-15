@@ -47,6 +47,10 @@ struct MobilePageTitleMenu<Value: Hashable>: View {
 }
 
 enum HorizontalSwipeDecision {
+    static func shouldCommit(distance: CGFloat, speed: CGFloat) -> Bool {
+        abs(distance) >= 64 || (abs(distance) >= 24 && abs(speed) >= 550 && distance * speed > 0)
+    }
+
     static func shouldBegin(
         offset: CGPoint,
         leftOnly: Bool,
@@ -277,8 +281,7 @@ private struct PageSelectionSwipe<Value: Equatable>: ViewModifier {
                                        rightOnly: rtl ? index == 0 : index == pages.count - 1,
                                        reserveBackEdge: true, prioritizeSelection: prioritizeSelection)
                 { distance, speed in
-                    guard abs(distance) >= 64 || (abs(distance) >= 24 && abs(speed) >= 550 && distance * speed > 0)
-                    else { return }
+                    guard HorizontalSwipeDecision.shouldCommit(distance: distance, speed: speed) else { return }
                     let target = index + ((distance < 0) != rtl ? 1 : -1)
                     if pages.indices.contains(target) {
                         onSelect(pages[target])

@@ -69,6 +69,15 @@ describe('markdown internal links', () => {
     });
   });
 
+  it('scans very long unbroken prose around file mentions without changing offsets', () => {
+    const prose = '长文本'.repeat(20_000);
+    expect(findWorkspaceRelativeFileMentions(prose)).toEqual([]);
+    expect(findWorkspaceRelativeFileMentions(prose + '。请看 src/文档.md:42 和 data.json ' + prose)).toEqual([
+      { path: 'src/文档.md', line: 42, kind: 'workspace-relative' },
+      { path: 'data.json', kind: 'workspace-relative' },
+    ]);
+  });
+
   it('finds path-shaped workspace file mentions', () => {
     expect(findWorkspaceRelativeFileMentions('See src/app.ts and media/result.png:12')).toEqual([
       { path: 'src/app.ts', kind: 'workspace-relative' },

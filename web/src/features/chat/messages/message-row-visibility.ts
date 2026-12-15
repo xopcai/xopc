@@ -8,6 +8,14 @@ export function shouldShowAssistantWorkLog(view: AssistantTurnViewModel, enabled
     && (item.status === 'error' || item.activity?.status === 'failed'));
 }
 
+// Committed messages are immutable. Live rows and task follow-ups bypass this cache.
+const visibility = new WeakMap<Message, {
+  personal: boolean;
+  reasoningLevel: ReasoningLevel;
+  showAssistantWorkLog: boolean;
+  visible: boolean;
+}>();
+
 /** Decide before creating a list row so hidden content cannot leave a flex gap. */
 export function hasVisibleMessageRow(message: Message, options: {
   personal: boolean;
@@ -19,9 +27,12 @@ export function hasVisibleMessageRow(message: Message, options: {
 }): boolean {
   if (message.role !== 'assistant') return true;
   if (options.isStreaming || options.followUpTrigger || options.followUpAsyncHandleTrigger) return true;
+  const cached = visibility.get(message);
+  if (cached && cached.personal === options.personal && cached.reasoningLevel === options.reasoningLevel
+    && cached.showAssistantWorkLog === options.showAssistantWorkLog) return cached.visible;
   const visibleMessage = assistantVisibleMessage(message, { hideSilentReply: true });
   const view = buildAssistantTurnViewModel({ message: visibleMessage, ...options });
-  return Boolean(
+  const visible = Boolean(
     view.answerContent.some(block => block.type === 'review' || (block.type === 'text' && block.text.trim()))
     || view.attachments?.length
     || view.deliveries.length
@@ -34,4 +45,7 @@ export function hasVisibleMessageRow(message: Message, options: {
       options.personal || (!view.workLog.compact && options.showAssistantWorkLog)
       || (item.type === 'tool_use' && (item.status === 'error' || item.activity?.status === 'failed')))),
   );
+  visibility.set(message, { personal: options.personal, reasoningLevel: options.reasoningLevel,
+    showAssistantWorkLog: options.showAssistantWorkLog, visible });
+  return visible;
 }

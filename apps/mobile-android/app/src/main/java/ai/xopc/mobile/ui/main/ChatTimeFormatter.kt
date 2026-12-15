@@ -38,23 +38,23 @@ internal object ChatTimeFormatter {
     return timestampMs - previousTimestampMs >= SEPARATOR_GAP_MS
   }
 
-  fun separatorLabels(
-    timestamps: List<Long?>,
-    nowMs: Long = System.currentTimeMillis(),
-    locale: Locale = Locale.getDefault(),
+  inline fun separatorLabel(
+    index: Int,
+    nowMs: Long,
+    locale: Locale,
     zone: ZoneId = ZoneId.systemDefault(),
-    is24Hour: Boolean = true,
-  ): List<String?> {
-    var previousValid: Long? = null
-    return timestamps.map { current ->
-      if (current == null || current <= 0L) {
-        null
-      } else {
-        val show = shouldShowSeparator(current, previousValid, zone)
-        previousValid = current
-        if (show) formatSeparator(current, nowMs, locale, zone, is24Hour) else null
-      }
+    is24Hour: Boolean,
+    timestamp: (Int) -> Long?,
+  ): String? {
+    val current = timestamp(index)?.takeIf { it > 0L } ?: return null
+    var previous: Long? = null
+    for (i in index - 1 downTo 0) {
+      previous = timestamp(i)?.takeIf { it > 0L }
+      if (previous != null) break
     }
+    return if (shouldShowSeparator(current, previous, zone)) {
+      formatSeparator(current, nowMs, locale, zone, is24Hour)
+    } else null
   }
 
   fun formatSeparator(

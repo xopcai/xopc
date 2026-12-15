@@ -23,7 +23,14 @@ export class XopcChatStreamBuffer {
     if (offset < 0 || offset > receivedLength) return 'gap';
     if (!payload.delta) return 'replay';
     const overlap = Math.min(receivedLength - offset, payload.delta.length);
-    if (overlap && (displayedText + (buffered?.chunks.join('') || '')).slice(offset, offset + overlap) !== payload.delta.slice(0, overlap)) return 'gap';
+    if (overlap > 0) {
+      const prefixLength = Math.max(0, Math.min(overlap, displayedLength - offset));
+      if (prefixLength && displayedText.slice(offset, offset + prefixLength) !== payload.delta.slice(0, prefixLength)) return 'gap';
+      if (overlap > prefixLength && buffered) {
+        const start = Math.max(0, offset - displayedLength);
+        if (buffered.chunks.join('').slice(start, start + overlap - prefixLength) !== payload.delta.slice(prefixLength, overlap)) return 'gap';
+      }
+    }
     const delta = payload.delta.slice(overlap);
     if (!delta) return 'replay';
     const target = buffered || new XopcBufferedChatDelta(payload.messageId, displayedLength, payload.textSurface);

@@ -66,9 +66,10 @@ export function markdownBlocks(source: string): XopcMarkdownBlock[] {
     if (math) { flush(); push('math', math.text); i = math.end; continue; }
     if (marker) { flush(); fence = marker[1]; language = marker[2].trim().split(/\s/)[0]; mathRaw = language === 'math' ? line : ''; continue; }
     if (!line.trim()) { flush(); continue; }
-    const separators = tableCells(lines[i + 1] ?? '');
-    const headers = tableCells(line);
-    if (line.includes('|') && separators.length === headers.length && separators.every((cell: string): boolean => /^:?-{3,}:?$/.test(cell))) {
+    const maybeTable = line.includes('|');
+    const separators: string[] = maybeTable ? tableCells(lines[i + 1] ?? '') : [];
+    const headers: string[] = maybeTable ? tableCells(line) : [];
+    if (maybeTable && separators.length === headers.length && separators.every((cell: string): boolean => /^:?-{3,}:?$/.test(cell))) {
       flush(); const block = push('table', ''); const rows: XopcMarkdownTableRow[] = [];
       const addRow = (cells: string[], header: boolean): void => {
         const rowId = rows.length.toString();
@@ -86,7 +87,8 @@ export function markdownBlocks(source: string): XopcMarkdownBlock[] {
       }
       block.rows = rows; continue;
     }
-    const pictures = markdownSpans(line).filter((span: XopcMarkdownSpan): boolean => span.kind === 'image');
+    const pictures: XopcMarkdownSpan[] = line.includes('![')
+      ? markdownSpans(line).filter((span: XopcMarkdownSpan): boolean => span.kind === 'image') : [];
     if (pictures.length) {
       flush(); let cursor = 0;
       for (const picture of pictures) {

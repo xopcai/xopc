@@ -18,6 +18,7 @@ struct WorkPagesView: View {
     let onOpenConversation: (String, String, String) -> Void
     let onOpenLibrary: () -> Void
     var isTabActive = true
+    let canSwipeToTasks: Bool
     var retapToken = 0
     var dockSearchQuery: String?
     var onDockSearchPage: ((WorkPage) -> Void)?
@@ -27,7 +28,7 @@ struct WorkPagesView: View {
     @State private var page: WorkPage
 
     init(configuration: GatewayConfiguration, initialPage: WorkPage = .progress,
-         isTabActive: Bool = true, retapToken: Int = 0,
+         isTabActive: Bool = true, canSwipeToTasks: Bool = false, retapToken: Int = 0,
          dockSearchQuery: String? = nil, onDockSearchPage: ((WorkPage) -> Void)? = nil,
          onOpenSidebar: (() -> Void)? = nil,
          onNavigate: ((HomeDestination) -> Void)? = nil,
@@ -35,6 +36,7 @@ struct WorkPagesView: View {
     {
         self.configuration = configuration
         self.isTabActive = isTabActive
+        self.canSwipeToTasks = canSwipeToTasks
         self.retapToken = retapToken
         self.dockSearchQuery = dockSearchQuery
         self.onDockSearchPage = onDockSearchPage
@@ -66,6 +68,15 @@ struct WorkPagesView: View {
                 .accessibilityHidden(page != .projects)
         }
         .accessibilityIdentifier("work-page-pager")
+        .background {
+            // The capture listens on the window, including while other tabs are mounted.
+            if isTabActive && canSwipeToTasks && page == .progress {
+                HorizontalSwipeCapture(leftOnly: true, reserveBackEdge: true, respectsHorizontalScroll: true) { distance, speed in
+                    guard distance < 0, HorizontalSwipeDecision.shouldCommit(distance: distance, speed: speed) else { return }
+                    selectPage(.tasks)
+                }
+            }
+        }
         .onChange(of: page, initial: true) { _, page in onDockSearchPage?(page) }
         .onChange(of: retapToken) {
             guard retapToken > 0 else { return }
@@ -680,7 +691,7 @@ private struct TasksView: View {
                                     accessibilityID: "tasks-search")
                 }
                 SegmentedTabs(options: Self.filterOptions, selected: filter, label: "筛选",
-                              swipeToSelect: true, pagerProgress: pagerProgress)
+                              swipeToSelect: isActive, pagerProgress: pagerProgress)
                 { next in
                     MobileMotion.perform(MobileMotion.pagerDuration, reduceMotion: reduceMotion) { filter = next }
                 }
@@ -886,7 +897,7 @@ struct ProjectsView: View {
                                     accessibilityID: "projects-search")
                 }
                 SegmentedTabs(options: Self.filterOptions, selected: filter, label: "筛选",
-                              swipeToSelect: true, pagerProgress: pagerProgress)
+                              swipeToSelect: isActive, pagerProgress: pagerProgress)
                 { next in
                     MobileMotion.perform(MobileMotion.pagerDuration, reduceMotion: reduceMotion) { filter = next }
                 }

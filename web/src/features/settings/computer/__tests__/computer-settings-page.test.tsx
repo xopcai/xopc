@@ -199,6 +199,28 @@ it('does not offer native control actions on unsupported platforms', async () =>
   expect(window.electronAPI!.computer!.status).not.toHaveBeenCalled();
 });
 
+it('opens the two-permission guide after enabling Computer Use and refreshes on return', async () => {
+  const permissions = { accessibility: false, screenRecording: 'denied' };
+  const status = vi.fn(async () => ({ connected: true, permissions: { ...permissions } }));
+  const openPermissionGuide = vi.fn().mockResolvedValue({ ok: true });
+  const requestScreen = vi.fn();
+  window.electronAPI = { platform: 'darwin', computer: { status },
+    system: { openPermissionGuide, requestScreen } } as any;
+  const container = await renderPanel();
+
+  await act(async () => container.querySelector<HTMLButtonElement>('[role="switch"]')!.click());
+  expect(openPermissionGuide).toHaveBeenCalledWith('computer');
+  await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="打开设置: 屏幕录制"]')!.click());
+  expect(openPermissionGuide).toHaveBeenCalledWith('screen');
+  expect(requestScreen).not.toHaveBeenCalled();
+
+  permissions.accessibility = true;
+  permissions.screenRecording = 'granted';
+  await act(async () => window.dispatchEvent(new Event('focus')));
+  expect(container.textContent).toContain('已就绪');
+  expect(container.textContent).not.toContain('设置权限');
+});
+
 it('offers Windows control without displaying macOS permission prompts', async () => {
   const requestAccessibility = vi.fn();
   const stop = vi.fn();

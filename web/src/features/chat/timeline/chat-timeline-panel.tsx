@@ -1,27 +1,19 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { History, Wrench, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { Virtuoso } from 'react-virtuoso';
 
 import { Button } from '@/components/ui/button';
 import { formatChatMessageTime } from '@/features/chat/messages/message-time';
 import type { SessionTimelineItem } from '@/features/chat/session/session-manager';
 import {
+  activeTimelineIndex,
   buildTimeline,
   formatToolCount,
   type ChatTimelineLabels,
   type TimelineTurn,
 } from '@/features/chat/timeline/chat-timeline-rail-model';
 import { cn } from '@/lib/cn';
-
-function activeTurnIdFor(turns: TimelineTurn[], activeMessageIndex: number): string | undefined {
-  let activeTurnId = turns[0]?.id;
-  for (const turn of turns) {
-    if (turn.messageIndex <= activeMessageIndex) {
-      activeTurnId = turn.id;
-    }
-  }
-  return activeTurnId;
-}
 
 function TimelineRow({
   turn,
@@ -43,7 +35,7 @@ function TimelineRow({
   const hiddenItemCount = hiddenToolCount + hiddenEventCount;
 
   return (
-    <li>
+    <div>
       <button
         type="button"
         className={cn(
@@ -115,7 +107,7 @@ function TimelineRow({
           ) : null}
         </span>
       </button>
-    </li>
+    </div>
   );
 }
 
@@ -136,12 +128,16 @@ export function ChatTimelinePanel({
   currentLabel: string;
   onSelectMessage: (messageIndex: number) => void;
 }) {
-  const turns = useMemo(() => buildTimeline(items, labels), [items, labels]);
   const [open, setOpen] = useState(false);
+  const turns = useMemo(() => open ? buildTimeline(items, labels) : [], [items, labels, open]);
+  const hasTimeline = useMemo(() => {
+    let users = 0;
+    return items.some(item => item.kind === 'turn' && item.role === 'user' && ++users >= 4);
+  }, [items]);
 
-  if (turns.length < 4) return null;
+  if (!hasTimeline) return null;
 
-  const activeTurnId = activeTurnIdFor(turns, activeMessageIndex);
+  const activeTurnId = turns[activeTimelineIndex(turns, activeMessageIndex)]?.id;
 
   return (
     <Dialog.Root open={open} onOpenChange={setOpen}>
@@ -178,23 +174,23 @@ export function ChatTimelinePanel({
               </Button>
             </Dialog.Close>
           </div>
-          <div className="min-h-0 flex-1 overflow-y-auto">
-            <ol className="min-w-0">
-              {turns.map((turn) => (
-                <TimelineRow
-                  key={turn.id}
-                  turn={turn}
-                  active={turn.id === activeTurnId}
-                  labels={labels}
-                  currentLabel={currentLabel}
-                  onSelect={() => {
-                    onSelectMessage(turn.messageIndex);
-                    setOpen(false);
-                  }}
-                />
-              ))}
-            </ol>
-          </div>
+          <Virtuoso
+            className="min-h-0 flex-1"
+            data={turns}
+            computeItemKey={(_, turn) => turn.id}
+            itemContent={(_, turn) => (
+              <TimelineRow
+                turn={turn}
+                active={turn.id === activeTurnId}
+                labels={labels}
+                currentLabel={currentLabel}
+                onSelect={() => {
+                  onSelectMessage(turn.messageIndex);
+                  setOpen(false);
+                }}
+              />
+            )}
+          />
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

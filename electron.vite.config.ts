@@ -81,6 +81,7 @@ export default defineConfig({
       this.emitFile({ type: 'asset', fileName: 'computer-takeover-media.html', source: readFileSync(resolve(__dirname, 'electron/computer/preview-worker.html'), 'utf8') });
       this.emitFile({ type: 'asset', fileName: 'screenshot-overlay.html', source: readFileSync(resolve(__dirname, 'electron/screenshot/overlay.html'), 'utf8') });
       this.emitFile({ type: 'asset', fileName: 'screenshot-pin.html', source: readFileSync(resolve(__dirname, 'electron/screenshot/pin.html'), 'utf8') });
+      this.emitFile({ type: 'asset', fileName: 'permission-guide.html', source: readFileSync(resolve(__dirname, 'electron/permissions/guide.html'), 'utf8') });
     } }],
     build: {
       minify: 'esbuild',
@@ -93,6 +94,7 @@ export default defineConfig({
           'computer-takeover-media': resolve(__dirname, 'electron/computer/takeover-media-worker.ts'),
           'screenshot-overlay': resolve(__dirname, 'electron/screenshot/overlay-worker.ts'),
           'screenshot-pin': resolve(__dirname, 'electron/screenshot/pin-worker.ts'),
+          'permission-guide': resolve(__dirname, 'electron/permissions/guide-worker.ts'),
         },
         // Root package.json is `"type": "module"`, so electron-vite would default preload to ESM
         // (`index.mjs`). Electron does not execute that preload as an ES module. Force CJS (`index.cjs`).

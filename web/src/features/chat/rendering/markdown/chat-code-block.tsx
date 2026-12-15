@@ -33,7 +33,7 @@ export const ChatCodeBlock = memo(function ChatCodeBlock({ code, language, incom
   const cacheKey = `${diagram ? 'mermaid' : 'code'}:${language}:${code}`;
 
   useEffect(() => {
-    if (incomplete || !lease.active || new TextEncoder().encode(code).byteLength > 100 * 1024) return;
+    if (incomplete || !lease.active || code.length > 100 * 1024 || new TextEncoder().encode(code).byteLength > 100 * 1024) return;
     let current = true;
     setError(false);
     const cached = richMarkupCache.get(cacheKey);

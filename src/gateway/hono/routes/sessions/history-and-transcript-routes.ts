@@ -235,6 +235,12 @@ export function registerSessionHistoryAndTranscriptRoutes(authenticated: Hono, d
       return blocked;
     }
     const key = c.req.param('key');
+    if (c.req.query('sync') === '1') {
+      const result = await service.sessions.syncTimeline(key, c.req.query('since'));
+      if (!result) return c.json({ ok: false, error: 'Session not found' }, 404);
+      c.header('Cache-Control', 'no-store');
+      return c.json({ ok: true, ...result });
+    }
     const items = await service.sessions.getTimeline(key);
     if (!items) {
       return c.json({ ok: false, error: 'Session not found' }, 404);

@@ -21,6 +21,7 @@ import { SessionIndex } from '../../session/index.js';
 import type { ExportFormat, SessionListQuery } from '../../session/types.js';
 import { transcriptRowsToClientHistory } from '../../session/client-history.js';
 import { publicExecutionDetail } from '../../session/execution-detail.js';
+import { syncSessionTimeline } from '../../storage/sqlite/timeline-sync.js';
 import { buildSessionTimeline } from '../../session/transcript-outline.js';
 import type { SessionPatchBody } from '../../session/patch-metadata.js';
 import { deleteMediaForDeletedConversation } from '../../media/session-references.js';
@@ -182,6 +183,11 @@ export class GatewaySessionsApi {
     if (!metadata) return null;
     const rows = await this.opts.sessionIndex.getStore().loadTranscriptHistoryRows(key);
     return publicExecutionDetail(transcriptRowsToClientHistory(rows), turnId);
+  }
+
+  async syncTimeline(key: string, since?: string) {
+    if (!await this.opts.sessionIndex.getSessionMetadata(key)) return null;
+    return syncSessionTimeline(key, since);
   }
 
   async getTimeline(key: string) {

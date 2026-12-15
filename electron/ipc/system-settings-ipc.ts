@@ -16,7 +16,7 @@ import {
   type NotificationTarget,
 } from '@xopcai/gateway-contract';
 
-import type { PrivacyPaneKind, ShellPermissionSnapshot, SystemSettingsBehavior, TccTriState, PermissionRequestResult } from './system-settings-types.js';
+import type { GuidedPrivacyPane, PrivacyPaneKind, ShellPermissionSnapshot, SystemSettingsBehavior, TccTriState, PermissionRequestResult } from './system-settings-types.js';
 import { rawMediaAccessStatus, tccToTriState } from './shell-permission-gates.js';
 import { openMacosPrivacyPane, openWinPrivacyPane } from './privacy-deep-links.js';
 import { assertTrustedRenderer } from './trusted-renderer.js';
@@ -272,6 +272,12 @@ function accessibilityState(): TccTriState {
   } catch {
     return 'unknown';
   }
+}
+
+export async function guidedMacosPermissionStatus(pane: GuidedPrivacyPane): Promise<TccTriState> {
+  if (pane === 'accessibility') return accessibilityState();
+  if (pane === 'screen') return mapMediaStatusWhenAvailable('screen');
+  return probeFullDiskAccess();
 }
 
 function unknownAll(): ShellPermissionSnapshot {

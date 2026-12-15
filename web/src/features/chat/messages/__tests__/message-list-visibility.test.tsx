@@ -37,11 +37,12 @@ describe('MessageList visible rows', () => {
   afterEach(() => { act(() => root.unmount()); container.remove(); });
 
   function render(list: Message[], options: { streaming?: boolean; sending?: boolean; personal?: boolean;
-    showAssistantWorkLog?: boolean; reasoningLevel?: 'off' | 'on'; virtual?: boolean } = {}) {
+    showAssistantWorkLog?: boolean; reasoningLevel?: 'off' | 'on'; virtual?: boolean; hasMoreHistory?: boolean; readingHistory?: boolean } = {}) {
     act(() => root.render(<MemoryRouter><MessageList messages={list} personal={options.personal ?? true}
       streaming={options.streaming ?? false} sending={options.sending} progress={null}
       reasoningLevel={options.reasoningLevel ?? 'on'} showAssistantWorkLog={options.showAssistantWorkLog ?? false}
       hideAssistantActions conversationId="visibility-test" registerListContentRef={() => {}}
+      hasMoreHistory={options.hasMoreHistory} readingHistory={options.readingHistory}
       scrollRef={options.virtual ? createRef<HTMLDivElement>() : undefined} /></MemoryRouter>));
   }
   const rows = () => Array.from(container.querySelectorAll('[data-chat-message-row]'));
@@ -59,6 +60,25 @@ describe('MessageList visible rows', () => {
     render([answer('Before'), ...Array.from({ length: 300 }, () => tool), answer('After')], { virtual: true });
     expect(container.querySelector('[data-chat-virtualized="true"]')).not.toBeNull();
     expect(rows()).toHaveLength(2);
+  });
+
+  it('windows a paginated session immediately and keeps it windowed after the final prepend', () => {
+    render([answer('Latest')], { virtual: true, hasMoreHistory: true });
+    expect(container.querySelector('[data-virtual-rows]')).not.toBeNull();
+    render([answer('Earlier'), answer('Latest')], { virtual: true, hasMoreHistory: false });
+    expect(container.querySelector('[data-virtual-rows]')).not.toBeNull();
+    expect(rows()).toHaveLength(2);
+  });
+
+  it('switches a growing local session into a window even if it mounted empty', () => {
+    render([], { virtual: true });
+    render([answer('First')], { virtual: true });
+    expect(container.querySelector('[data-virtual-rows]')).toBeNull();
+    const longList = Array.from({ length: 110 }, () => empty);
+    render(longList, { virtual: true, readingHistory: true });
+    expect(container.querySelector('[data-virtual-rows]')).toBeNull();
+    render(longList, { virtual: true });
+    expect(container.querySelector('[data-virtual-rows]')).not.toBeNull();
   });
 
   it('preserves work logs when enabled and hides reasoning when disabled', () => {

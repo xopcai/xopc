@@ -33,6 +33,7 @@ import { useLocaleStore } from '@/stores/locale-store';
 import { apiFetchWithStartupRetry } from '@/lib/gateway-startup-retry';
 import { apiUrl } from '@/lib/url';
 import { useGatewayStore } from '@/stores/gateway-store';
+import { estimateTextLength } from './history-residency';
 import { readLocalSessionDraft, saveLocalSessionDraft, draftAgentConfig, rememberSessionTranscript, readPendingSessionCommand, confirmSessionCommand, type LocalSessionDraft } from './local-session-drafts';
 import { fetchAgentRuntimeModelsCached, fetchConfiguredModelsCached } from '../api/registry-api';
 import { fetchGatewayAgentEffectiveConfig } from '@/features/settings/agents-admin-api';
@@ -173,7 +174,9 @@ export type ToolCallDetail = {
 };
 
 const TOOL_CALL_DETAIL_CACHE_MAX = 200;
-const _toolCallDetailCache = new Map<string, ToolCallDetail>();
+const TOOL_DETAIL_CHARACTER_BUDGET = 2_000_000;
+const _toolCallDetailCache = new Map<string, { detail: ToolCallDetail; weight: number }>();
+let cachedToolCharacters = 0;
 const _toolCallDetailInflight = new Map<string, Promise<ToolCallDetail>>();
 
 function toolCallDetailKey(conversationId: string, toolCallId: string): string {
@@ -189,7 +192,7 @@ export function getCachedToolCallDetail(
   if (!hit) return undefined;
   _toolCallDetailCache.delete(key);
   _toolCallDetailCache.set(key, hit);
-  return hit;
+  return hit.detail;
 }
 
 export function seedToolCallDetailCache(
@@ -197,17 +200,21 @@ export function seedToolCallDetailCache(
   detail: ToolCallDetail,
 ): void {
   const key = toolCallDetailKey(conversationId, detail.toolCallId);
+  cachedToolCharacters -= _toolCallDetailCache.get(key)?.weight ?? 0;
   _toolCallDetailCache.delete(key);
-  _toolCallDetailCache.set(key, detail);
-  if (_toolCallDetailCache.size > TOOL_CALL_DETAIL_CACHE_MAX) {
-    const oldest = _toolCallDetailCache.keys().next();
-    if (!oldest.done) {
-      _toolCallDetailCache.delete(oldest.value);
-    }
+  const weight = estimateTextLength(detail, TOOL_DETAIL_CHARACTER_BUDGET);
+  if (weight > TOOL_DETAIL_CHARACTER_BUDGET) return;
+  _toolCallDetailCache.set(key, { detail, weight });
+  cachedToolCharacters += weight;
+  while (_toolCallDetailCache.size > TOOL_CALL_DETAIL_CACHE_MAX || cachedToolCharacters > TOOL_DETAIL_CHARACTER_BUDGET) {
+    const oldest = _toolCallDetailCache.entries().next().value!;
+    cachedToolCharacters -= oldest[1].weight;
+    _toolCallDetailCache.delete(oldest[0]);
   }
 }
 
 export function clearToolCallDetailCache(): void {
+  cachedToolCharacters = 0;
   _toolCallDetailCache.clear();
   _toolCallDetailInflight.clear();
 }
@@ -221,6 +228,7 @@ async function readErrorMessage(res: Response): Promise<string> {
 
 /** Session list + history via REST; auth from `apiFetch` (gateway token store). */
 export class SessionManager {
+  private timeline?: { key: string; cursor: string; items: SessionTimelineItem[] };
   async forkSessionAtTurn(
     sourceConversationId: string,
     lastTurnId: string,
@@ -575,7 +583,10 @@ export class SessionManager {
       await this.reconcileDraft(conversationId);
       if (await readLocalSessionDraft(conversationId)) return [];
     }
-    const cacheKey = taskId ?? conversationId;
+    const previous = !taskId && this.timeline?.key === conversationId ? this.timeline : undefined;
+    const params = new URLSearchParams({ sync: '1' });
+    if (previous) params.set('since', previous.cursor);
+    const cacheKey = taskId ? 'task:' + taskId : conversationId + '?' + params;
     const existing = _timelineInflight.get(cacheKey);
     if (existing) return existing;
 
@@ -583,17 +594,24 @@ export class SessionManager {
       const res = await apiFetchWithStartupRetry(
         apiUrl(taskId
           ? `/api/tasks/${encodeURIComponent(taskId)}/conversation/timeline`
-          : `/api/sessions/${encodeURIComponent(conversationId)}/timeline`),
+          : `/api/sessions/${encodeURIComponent(conversationId)}/timeline?${params}`),
       );
       if (!res.ok) throw new Error(`HTTP ${res.status}: ${res.statusText}`);
       const data = (await res.json()) as {
         ok: true;
         items: SessionTimelineItem[];
+        append?: boolean;
+        cursor?: string;
       };
       if (data.ok !== true || !Array.isArray(data.items)) {
         throw new Error('Invalid session timeline response');
       }
-      return data.items;
+      if (data.append && !previous) throw new Error('Missing timeline base');
+      const items = data.append && previous
+        ? data.items.length ? previous.items.concat(data.items) : previous.items
+        : data.items;
+      this.timeline = !taskId && data.cursor ? { key: conversationId, cursor: data.cursor, items } : undefined;
+      return items;
     })().finally(() => {
       _timelineInflight.delete(cacheKey);
     });

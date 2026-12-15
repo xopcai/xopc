@@ -1,3 +1,4 @@
+import { longLiteral } from './long-markdown';
 import { createMathBudget } from './math-budget';
 import { createDuplicateImageLinkTracker, isGenericImageLinkLabel } from './duplicate-image-links';
 import { performanceDiagnosticsEnabled } from '@/lib/performance/diagnostics';
@@ -24,7 +25,7 @@ import 'katex/dist/katex.min.css';
 import { ChatImageThumbnail } from '../../messages/chat-image-thumbnail';
 import { recordResponseVisible, responseVisibilityPending } from '../../messages/response-latency';
 import { PartErrorBoundary } from '../part-error-boundary';
-import { createChatBlockParser, parseChatMarkdownBlocks } from './chat-math-blocks';
+import { createChatBlockParser } from './chat-math-blocks';
 import { MathElement } from '@/components/markdown/math-element';
 import { ChatCodeBlock } from './chat-code-block';
 import { ChatChartBlock } from './chat-chart-block';
@@ -263,11 +264,13 @@ export const ChatMarkdownRenderer = memo(function ChatMarkdownRenderer({
   const [budget] = useState(() => new Set<Animation>());
   const [mode] = useState<'streaming' | 'static'>(() => streaming || !content ? 'streaming' : 'static');
   const [chatBlocks] = useState(createChatBlockParser);
-  const [initialBlocks] = useState(() => mode === 'streaming' ? parseChatMarkdownBlocks(content).length : 0);
+  const literal = useMemo(() => longLiteral(content), [content]);
+  const [initialBlocks] = useState(() => mode === 'streaming' && !literal ? chatBlocks(content).length : 0);
   const plugins = useMemo(() => ({ cjk, math: { name: 'katex' as const, type: 'math' as const, remarkPlugin: remarkXopcMath, rehypePlugin: [rehypeXopcMath, { streaming }] as NonNullable<BlockProps['rehypePlugins']>[number] } }), [streaming]);
   const [mathBudget] = useState(createMathBudget);
   const [trackImageLink] = useState(createDuplicateImageLinkTracker);
-  const mathRemaining = useMemo(() => mathBudget(chatBlocks(content)), [content, chatBlocks, mathBudget]);
+  const mathRemaining = useMemo(() => mathBudget(literal || mode === 'static' ? [] : chatBlocks(content)),
+    [content, chatBlocks, mathBudget, literal, mode]);
   const environment = useMemo<Environment>(() => ({ openLink, linkError, streaming, initialBlocks, mathRemaining, metricsKey: streamingMetricsKey,
     trackImageLink, copy: codeCopy, renderMermaid, mermaidActions, openFile: onWorkspaceFileOpen, loadImage: onWorkspaceImageLoad, loadMediaImage: onMediaImageLoad,
   }), [openLink, linkError, streaming, initialBlocks, mathRemaining, streamingMetricsKey, trackImageLink, codeCopy, renderMermaid, mermaidActions, onWorkspaceFileOpen, onWorkspaceImageLoad, onMediaImageLoad]);
@@ -293,17 +296,22 @@ export const ChatMarkdownRenderer = memo(function ChatMarkdownRenderer({
     const blocks = host.current?.querySelectorAll('.markdown-stream-block');
     recordStreamingShape(streamingMetricsKey, Math.max(0, (blocks?.length ?? 0) - 1), blocks?.item((blocks.length ?? 1) - 1)?.textContent?.length ?? 0);
   }, [content, streamingMetricsKey]);
+  const markdownClass = ['markdown-body xopc-chat-markdown', compact ? 'markdown-compact' : '',
+          breaks ? 'markdown-breaks' : '', onWorkspaceFileOpen ? 'markdown-workspace-links' : '', className].filter(Boolean).join(' ');
   return <ImageLightboxProvider interactive closeLabel={messages(locale).chat.attachmentPreviewClose}><EnvironmentContext.Provider value={environment}><BlockSourceContext.Provider value={content}><RevealBudgetContext.Provider value={budget}>
     <div ref={host} className="markdown-render-boundary" data-chat-markdown={id}>
       <PartErrorBoundary content={content}>
-        <Streamdown className={['markdown-body xopc-chat-markdown', compact ? 'markdown-compact' : '',
-          breaks ? 'markdown-breaks' : '', onWorkspaceFileOpen ? 'markdown-workspace-links' : '', className].filter(Boolean).join(' ')}
+        {literal ? <div className={markdownClass}>
+          {literal.kind === 'paragraph' ? <p>{literal.text}</p>
+            : <ChatCodeBlock code={literal.text} language={literal.language} incomplete={literal.incomplete}
+                renderMermaid={false} actions={false} copy={codeCopy} />}
+        </div> : <Streamdown className={markdownClass}
           mode={mode} isAnimating={streaming} animated={false} parseIncompleteMarkdown={streaming}
           components={components} plugins={plugins} controls={false} BlockComponent={ChatBlock}
           parseMarkdownIntoBlocksFn={chatBlocks} remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins}
           urlTransform={defaultUrlTransform}>
           {content}
-        </Streamdown>
+        </Streamdown>}
       </PartErrorBoundary>
       {linkError ? <p role="alert" className="mt-2 text-sm text-danger">{messages(locale).chat.contentLinks.failed}</p> : null}
     </div>

@@ -28,7 +28,6 @@ import {
 } from '@/features/chat/messages/user-round-index';
 import { chatRunManager } from '@/features/chat/session/chat-run-manager';
 import {
-  getChatSessionSnapshot,
   getSessionMessages,
   useChatSessionStore,
   type SessionSnapshotRequest,
@@ -208,12 +207,12 @@ export function useChatSessionStreaming(deps: {
         else store().clearStreamingState(chatId);
       };
       let seedMessages = loadedMessages ?? getSessionMessages(chatId);
-      let seedHasMore = getChatSessionSnapshot(chatId)?.hasMore ?? false;
+      let seedHasMore = useChatSessionStore.getState().sessions[chatId]?.hasMore ?? false;
       try {
         const fresh = await sessionMgrRef.current.loadSession(chatId, 0, undefined, taskId, store().sessions[chatId]?.messages);
         if (resumeSuperseded() || chatRunManager.isTrackingRun(chatId, runId)) return;
         retirePredecessorBubble();
-        store().mergeCommittedFromServer(chatId, fresh.messages, fresh.hasMore);
+        store().mergeCommittedFromServer(chatId, fresh.messages, fresh.hasMore, undefined, undefined, fresh.nextBeforeCursor);
         seedMessages = fresh.messages;
         seedHasMore = fresh.hasMore;
       } catch {
@@ -421,7 +420,7 @@ export function useChatSessionStreaming(deps: {
         deliveryStatus: 'sending' | 'accepted',
         pendingResponseStatus: 'sending' | 'waiting',
       ) => {
-        const existing = getChatSessionSnapshot(chatId);
+        const existing = useChatSessionStore.getState().sessions[chatId];
         store().initSessionSnapshot(chatId, {
           ...(existing ?? {
             ...defaultSessionMeta(),
@@ -536,7 +535,7 @@ export function useChatSessionStreaming(deps: {
           } else {
             if (snapshotApplied) {
               clearChatRunPresence(chatId);
-              const pending = getChatSessionSnapshot(chatId)?.streamingMsg;
+              const pending = useChatSessionStore.getState().sessions[chatId]?.streamingMsg;
               if (pending?.renderKey === pendingRenderKey && pending.pendingResponseStatus) {
                 store().clearStreamingState(chatId);
               }

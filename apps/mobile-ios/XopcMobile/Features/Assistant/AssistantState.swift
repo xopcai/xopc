@@ -572,7 +572,7 @@ final class AssistantState {
 
     func flushStream() {
         streamCommit?.cancel(); streamCommit = nil
-        messages = streamBuffer.drain(messages)
+        if streamBuffer.hasPending { streamBuffer.drain(into: &messages) }
     }
 
     func apply(_ event: RunStreamEvent, runID: String) {
@@ -600,7 +600,8 @@ final class AssistantState {
         handleMessageEnd(event, runID: runID)
         guard event.name == "assistant_delta" else { return }
         let isConversationSurface = event.textSurface == "conversation" || runProgress.textSurface == "conversation"
-        if isConversationSurface, let deltaID = event.messageId, !deltaID.isEmpty {
+        if isConversationSurface, let deltaID = event.messageId, !deltaID.isEmpty,
+           messages.last?.id != deltaID || messages.last?.conversationSurface != true {
             messages.removeAll { $0.role == "assistant" && $0.turnId == runID && $0.conversationSurface && !$0.answerConfirmed && $0.id != deltaID }
         }
         let result = streamBuffer.append(event, runID: runID, visible: messages, conversationSurface: isConversationSurface)

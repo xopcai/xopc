@@ -392,6 +392,39 @@ extension MobileTabNavigationTests {
         #expect(appRoot.contains("moreCard(\"关于我\", icon: \"MoreProfile\""))
     }
 
+    @Test func sidebarFollowsTravelAndRespectsReversalAndReducedMotion() {
+        #expect(!ChatSidebarSlide.shouldSwitch(travel: 23, speed: 800, width: 350))
+        #expect(ChatSidebarSlide.shouldSwitch(travel: 24, speed: 550, width: 350))
+        #expect(ChatSidebarSlide.shouldSwitch(travel: 96, speed: 0, width: 350))
+        #expect(!ChatSidebarSlide.shouldSwitch(travel: 140, speed: -700, width: 350))
+        let slide = ChatSidebarSlide(from: 0.4, target: 1, velocity: 0, reduceMotion: false, start: 10)
+        #expect(slide.duration < MobileMotion.standardDuration)
+        #expect(slide.position(at: 10) == 0.4)
+        let interrupted = slide.position(at: 10 + slide.duration / 2)
+        #expect(interrupted > 0.4 && interrupted < 1)
+        #expect(slide.position(at: 11) == 1)
+        let reduced = ChatSidebarSlide(from: interrupted, target: 0, velocity: -1, reduceMotion: true, start: 11)
+        #expect(reduced.position(at: 11) == 0)
+    }
+
+    @Test func workbenchSwipeRequiresLeftwardIntentAndEnoughTravel() {
+        func begins(_ horizontal: CGFloat, _ vertical: CGFloat, canScrollRight: Bool = false) -> Bool {
+            HorizontalSwipeDecision.shouldBegin(
+                offset: CGPoint(x: horizontal, y: vertical), leftOnly: true, rightOnly: false,
+                canScrollLeft: false, canScrollRight: canScrollRight
+            )
+        }
+
+        #expect(begins(-40, 12))
+        #expect(!begins(40, 0))
+        #expect(!begins(-20, 26))
+        #expect(!begins(-40, 0, canScrollRight: true))
+        #expect(HorizontalSwipeDecision.shouldCommit(distance: -64, speed: 0))
+        #expect(HorizontalSwipeDecision.shouldCommit(distance: -24, speed: -550))
+        #expect(!HorizontalSwipeDecision.shouldCommit(distance: -23, speed: -800))
+        #expect(!HorizontalSwipeDecision.shouldCommit(distance: -40, speed: 600))
+    }
+
     @Test func horizontalSwipeCaptureArbitratesCleanlyWithoutSimultaneousScrollOrTapLeaks() throws {
         // Right-only sidebar swipe requires predominantly horizontal rightward drag and respects horizontal scroll.
         #expect(HorizontalSwipeDecision.shouldBegin(offset: CGPoint(x: 40, y: 12), leftOnly: false, rightOnly: true, canScrollLeft: false, canScrollRight: false))

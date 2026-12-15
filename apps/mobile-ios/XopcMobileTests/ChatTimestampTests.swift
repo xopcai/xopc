@@ -37,17 +37,27 @@ struct ChatTimestampTests {
         let calendar = utcCalendar()
         let first = epochMs(2026, 9, 22, 9, 0, 0)
         let now = Date(timeIntervalSince1970: Double(first + 10 * 60 * 1000) / 1000)
-        let labels = ChatTimestamp.separatorLabels(
-            timestamps: [nil, first, nil, first + 10 * 60 * 1000, first + 45 * 60 * 1000],
-            now: now,
-            locale: Locale(identifier: "zh-Hans"),
-            calendar: calendar
-        )
+        let timestamps: [Int64?] = [nil, first, nil, first + 10 * 60 * 1000, first + 45 * 60 * 1000]
+        let labels = timestamps.indices.map { index in
+            ChatTimestamp.separatorLabel(at: index, now: now, locale: Locale(identifier: "zh-Hans"), calendar: calendar) {
+                timestamps[$0]
+            }
+        }
         #expect(labels[0] == nil)
         #expect(labels[1]?.contains("今天") == true)
         #expect(labels[2] == nil)
         #expect(labels[3] == nil)
         #expect(labels[4]?.contains("今天") == true)
+    }
+
+    @Test func longTimelineReadsOnlyNeighboringTimestamps() {
+        var visited: [Int] = []
+        let label = ChatTimestamp.separatorLabel(at: 9999, calendar: utcCalendar()) { index in
+            visited.append(index)
+            return 1_700_000_000_000 + Int64(index)
+        }
+        #expect(label == nil)
+        #expect(visited == [9999, 9998])
     }
 
     @Test func formatsTodayYesterdaySameYearAndCrossYearAcrossLocales() {

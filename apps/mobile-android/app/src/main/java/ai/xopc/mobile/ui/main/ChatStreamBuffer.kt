@@ -214,31 +214,27 @@ data class AssistantRunProgress(
 
 /** Received offsets remain authoritative while UI publications are coalesced. */
 internal class ChatStreamBuffer {
-  private class Pending(val base: ConversationMessage) { val text = StringBuilder(base.text) }
+  private class Pending(var base: ConversationMessage) {
+    val suffix = StringBuilder()
+    val length get() = base.text.length + suffix.length
+    operator fun get(index: Int) = if (index < base.text.length) base.text[index] else suffix[index - base.text.length]
+  }
   private val pending = linkedMapOf<String, Pending>()
 
   fun append(id: String, runId: String, visible: List<ConversationMessage>, delta: String,
     offset: Int?, conversationSurface: Boolean = false): Boolean {
-    val nowMs = maxOf(System.currentTimeMillis(), visible.mapNotNull { it.timestampMs }.maxOrNull() ?: 0L)
-    val existing = pending[id]
-    val previous = if (existing != null) {
-      if (conversationSurface && !existing.base.conversationSurface) {
-        Pending(existing.base.copy(conversationSurface = true)).also { it.text.clear(); it.text.append(existing.text) }
-      } else existing
-    } else {
-      val base = visible.firstOrNull { it.id == id }
-        ?: ConversationMessage(id, "assistant", "", runId, answerConfirmed = false, timestampMs = nowMs,
-          conversationSurface = conversationSurface)
-      Pending(if (conversationSurface && !base.conversationSurface) base.copy(conversationSurface = true) else base)
-    }
-    val text = previous.text
-    val received = offset ?: text.length
-    if (received < 0 || received > text.length) return false
-    val overlap = minOf(text.length - received, delta.length)
-    if (overlap > 0 && text.substring(received, received + overlap) != delta.take(overlap)) return false
-    val remainder = delta.drop(overlap)
-    if (remainder.isNotEmpty() || (conversationSurface && existing?.base?.conversationSurface == false)) {
-      text.append(remainder)
+    val previous = pending[id] ?: Pending(visible.lastOrNull { it.id == id }
+      ?: ConversationMessage(id, "assistant", "", runId, answerConfirmed = false,
+        timestampMs = maxOf(System.currentTimeMillis(), visible.maxOfOrNull { it.timestampMs ?: 0L } ?: 0L),
+        conversationSurface = conversationSurface))
+    val received = offset ?: previous.length
+    if (received < 0 || received > previous.length) return false
+    val overlap = minOf(previous.length - received, delta.length)
+    for (i in 0 until overlap) if (previous[received + i] != delta[i]) return false
+    val promote = conversationSurface && !previous.base.conversationSurface
+    if (promote) previous.base = previous.base.copy(conversationSurface = true)
+    if (overlap < delta.length || promote) {
+      previous.suffix.append(delta, overlap, delta.length)
       pending[id] = previous
     }
     return true
@@ -246,11 +242,14 @@ internal class ChatStreamBuffer {
 
   fun drain(visible: List<ConversationMessage>): List<ConversationMessage> {
     if (pending.isEmpty()) return visible
-    val updates = pending.mapValues { (_, pending) -> pending.base.copy(text = pending.text.toString()) }
+    val rows = visible.toMutableList()
+    for ((id, entry) in pending) {
+      val next = entry.base.copy(text = entry.base.text + entry.suffix)
+      val index = rows.indexOfLast { it.id == id }
+      if (index < 0) rows.add(next) else rows[index] = next
+    }
     pending.clear()
-    val retained = visible.map { updates[it.id] ?: it }
-    val ids = retained.mapTo(hashSetOf()) { it.id }
-    return retained + updates.values.filter { it.id !in ids }
+    return rows
   }
 
   fun clear() { pending.clear() }
@@ -376,44 +375,84 @@ internal class AdaptiveStreamPacer(initialLength: Int = 0) {
   }
 }
 
-internal fun chatPresentationMessages(history: List<ConversationMessage>, live: List<ConversationMessage>): List<ConversationMessage> {
-  val saved = history.flatMapTo(hashSetOf()) { it.sourceIds }
-  val rows = history.filter { it.role != "assistant" || it.text.isNotBlank() || it.media.isNotEmpty() ||
-    it.references.isNotEmpty() || it.targets.isNotEmpty() || it.generatedMediaIds.isNotEmpty() || it.outcome != null ||
-    it.scheduleProposals.isNotEmpty() || it.projectComparisons.isNotEmpty() || it.a2uiSurfaces.isNotEmpty() }.toMutableList()
-  live.filter { it.isVisibleInTimeline() }.filterNot { it.id in saved }.forEach { part ->
-    val previous = rows.lastOrNull()
-    if (previous?.role == "assistant" && part.turnId != null && part.turnId == previous.turnId) {
-      // Gateway history uses transcript row IDs while realtime uses generated message IDs.
-      if (part.answerConfirmed && part.text.isNotBlank() && previous.text.trim() == part.text.trim() &&
-        previous.sourceIds.all { it in saved }) {
-        rows[rows.lastIndex] = previous.copy(sourceIds = previous.sourceIds + part.sourceIds,
-          executionStepCount = maxOf(previous.executionStepCount, part.executionStepCount))
-        return@forEach
-      }
-      rows[rows.lastIndex] = previous.copy(id = part.id, renderId = previous.renderId,
-        text = listOf(previous.text, part.text).filter(String::isNotBlank).joinToString("\n"),
-        sourceIds = previous.sourceIds + part.sourceIds,
-        generatedMediaIds = (previous.generatedMediaIds + part.generatedMediaIds).distinct(),
-        a2uiSurfaces = mergeChatA2uiSurfaces(previous.a2uiSurfaces, part.a2uiSurfaces),
-        timestampMs = previous.timestampMs ?: part.timestampMs,
-        conversationSurface = previous.conversationSurface || part.conversationSurface,
-        answerConfirmed = previous.answerConfirmed && part.answerConfirmed,
-        executionStepCount = maxOf(previous.executionStepCount, part.executionStepCount))
-    } else rows += part
+internal fun chatPresentationMessages(history: List<ConversationMessage>, live: List<ConversationMessage>): List<ConversationMessage> =
+  ChatPresentationHistory(history).withLive(live)
+
+/** Build the persisted projection only when history changes, independently of streaming deltas. */
+internal class ChatPresentationHistory(history: List<ConversationMessage>) {
+  private val saved = history.flatMapTo(hashSetOf()) { it.sourceIds }
+  private val prefix: List<ConversationMessage>
+  private val last: ConversationMessage?
+  init {
+    val visible = history.filterTo(ArrayList()) { it.role != "assistant" || it.text.isNotBlank() || it.media.isNotEmpty() ||
+      it.references.isNotEmpty() || it.targets.isNotEmpty() || it.generatedMediaIds.isNotEmpty() || it.outcome != null ||
+      it.scheduleProposals.isNotEmpty() || it.projectComparisons.isNotEmpty() || it.a2uiSurfaces.isNotEmpty() }
+    last = visible.removeLastOrNull()
+    prefix = ensureUniqueRenderIds(visible)
   }
-  return ensureUniqueRenderIds(rows)
+
+  private val prefixKeys = prefix.mapTo(hashSetOf()) { it.renderId }
+  private val persisted = joinTail(listOfNotNull(last))
+
+  private fun joinTail(tail: List<ConversationMessage>): List<ConversationMessage> {
+    val unique = ensureUniqueRenderIds(tail, prefixKeys, prefix.size)
+    return if (prefix.isEmpty()) unique else ProjectedRows(prefix, unique)
+  }
+
+  fun withLive(live: List<ConversationMessage>): List<ConversationMessage> {
+    if (live.isEmpty()) return persisted
+    val rows = ArrayList<ConversationMessage>(live.size + 1)
+    last?.let { rows.add(it) }
+    live.filter { it.isVisibleInTimeline() }.filterNot { it.id in saved }.forEach { part ->
+      val previous = rows.lastOrNull()
+      if (previous?.role == "assistant" && part.turnId != null && part.turnId == previous.turnId) {
+        // Gateway history uses transcript row IDs while realtime uses generated message IDs.
+        if (part.answerConfirmed && part.text.isNotBlank() && previous.text.trim() == part.text.trim() &&
+          previous.sourceIds.all { it in saved }) {
+          rows[rows.lastIndex] = previous.copy(sourceIds = previous.sourceIds + part.sourceIds,
+            executionStepCount = maxOf(previous.executionStepCount, part.executionStepCount))
+          return@forEach
+        }
+        rows[rows.lastIndex] = previous.copy(id = part.id, renderId = previous.renderId,
+          text = listOf(previous.text, part.text).filter(String::isNotBlank).joinToString("\n"),
+          sourceIds = previous.sourceIds + part.sourceIds,
+          generatedMediaIds = (previous.generatedMediaIds + part.generatedMediaIds).distinct(),
+          a2uiSurfaces = mergeChatA2uiSurfaces(previous.a2uiSurfaces, part.a2uiSurfaces),
+          timestampMs = previous.timestampMs ?: part.timestampMs,
+          conversationSurface = previous.conversationSurface || part.conversationSurface,
+          answerConfirmed = previous.answerConfirmed && part.answerConfirmed,
+          executionStepCount = maxOf(previous.executionStepCount, part.executionStepCount))
+      } else rows += part
+    }
+    return joinTail(rows)
+  }
+}
+
+private class ProjectedRows(
+  private val prefix: List<ConversationMessage>,
+  private val tail: List<ConversationMessage>,
+) : AbstractList<ConversationMessage>(), RandomAccess {
+  override val size = prefix.size + tail.size
+  override fun get(index: Int) = if (index < prefix.size) prefix[index] else tail[index - prefix.size]
+  override fun equals(other: Any?): Boolean =
+    if (other is ProjectedRows && other.prefix === prefix) tail == other.tail else super.equals(other)
+  override fun hashCode(): Int = super.hashCode()
 }
 
 /** Guarantees every LazyColumn item receives a distinct renderId even across split/overlap merges. */
-internal fun ensureUniqueRenderIds(messages: List<ConversationMessage>): List<ConversationMessage> {
-  if (messages.size <= 1) return messages
+internal fun ensureUniqueRenderIds(
+  messages: List<ConversationMessage>,
+  reserved: Set<String> = emptySet(),
+  offset: Int = 0,
+): List<ConversationMessage> {
+  if (messages.isEmpty() || (offset == 0 && messages.size == 1 && messages[0].renderId.isNotBlank())) return messages
   val used = HashSet<String>(messages.size)
+  fun claim(key: String) = key !in reserved && used.add(key)
   var changed = false
   val result = ArrayList<ConversationMessage>(messages.size)
   messages.forEachIndexed { index, message ->
-    val base = message.renderId.ifBlank { message.id.ifBlank { "msg-$index" } }
-    if (used.add(base)) {
+    val base = message.renderId.ifBlank { message.id.ifBlank { "msg-${offset + index}" } }
+    if (claim(base)) {
       if (base == message.renderId) result.add(message)
       else {
         changed = true
@@ -421,10 +460,10 @@ internal fun ensureUniqueRenderIds(messages: List<ConversationMessage>): List<Co
       }
     } else {
       changed = true
-      val unique = message.id.takeIf { it.isNotBlank() && used.add(it) } ?: run {
+      val unique = message.id.takeIf { it.isNotBlank() && claim(it) } ?: run {
         var suffix = 1
         var candidate = "$base#$suffix"
-        while (!used.add(candidate)) {
+        while (!claim(candidate)) {
           suffix++
           candidate = "$base#$suffix"
         }

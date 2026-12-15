@@ -1,8 +1,11 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { buildSessionTimeline } from '../../../session/transcript-outline.js';
+import { syncSessionTimeline } from '../timeline-sync.js';
 import { getSqliteDatabase } from '../transaction.js';
 import { seedTestDatabase } from '../../../../test/sqlite-fixture.js';
 
@@ -75,6 +78,51 @@ describe('sqlite repositories', () => {
     closeXopcDatabase();
     resetXopcDatabaseSingletonForTest();
     rmSync(stateDir, { recursive: true, force: true });
+  });
+
+  it('continues the timeline across appends and invalidates edited, reset and stale prefixes', () => {
+    ensureSessionRecord(CONVERSATION_ID, CWD, METADATA);
+    const all = () => buildSessionTimeline(loadTranscriptHistoryRowsForSession(CONVERSATION_ID));
+    appendTranscriptEntry(CONVERSATION_ID, userMessage('first'));
+    const first = syncSessionTimeline(CONVERSATION_ID);
+    expect(first.items).toEqual(all());
+    expect(syncSessionTimeline(CONVERSATION_ID, first.cursor)).toEqual({ append: true, cursor: first.cursor, items: [] });
+    appendTranscriptEntry(CONVERSATION_ID, assistantMessage('part one'));
+    const second = syncSessionTimeline(CONVERSATION_ID, first.cursor);
+    expect(second.append).toBe(true);
+    expect([...first.items, ...second.items]).toEqual(all());
+    appendTranscriptEntry(CONVERSATION_ID, assistantMessage('part two'));
+    appendTranscriptEntry(CONVERSATION_ID, userMessage('next'));
+    const third = syncSessionTimeline(CONVERSATION_ID, second.cursor);
+    expect([...first.items, ...second.items, ...third.items]).toEqual(all());
+    const db = getSqliteDatabase();
+    db.exec("BEGIN; DELETE FROM transcript_entries; ROLLBACK");
+    expect(syncSessionTimeline(CONVERSATION_ID, third.cursor).append).toBe(true);
+    db.prepare("UPDATE transcript_entries SET payload_json = replace(payload_json, 'first', 'edited') WHERE seq = 1").run();
+    const edit = syncSessionTimeline(CONVERSATION_ID, third.cursor);
+    expect(edit.append).toBe(false);
+    expect(edit.items).toEqual(all());
+    resetSessionRecord(CONVERSATION_ID, CWD);
+    appendTranscriptEntry(CONVERSATION_ID, userMessage('reset'));
+    const reset = syncSessionTimeline(CONVERSATION_ID, edit.cursor);
+    expect(reset.append).toBe(false);
+    expect(reset.items).toEqual(all());
+    expect(syncSessionTimeline(CONVERSATION_ID, first.cursor).append).toBe(false);
+  });
+
+  it('rechecks the prefix after a different SQLite connection writes', () => {
+    ensureSessionRecord(CONVERSATION_ID, CWD, METADATA);
+    appendTranscriptEntry(CONVERSATION_ID, userMessage('initial'));
+    const first = syncSessionTimeline(CONVERSATION_ID);
+    const remote = new DatabaseSync(join(stateDir, 'xopc.db'));
+    try {
+      remote.exec("UPDATE transcript_entries SET payload_json = replace(payload_json, 'initial', 'changed')");
+    } finally {
+      remote.close();
+    }
+    const result = syncSessionTimeline(CONVERSATION_ID, first.cursor);
+    expect(result.append).toBe(false);
+    expect(result.items[0]?.preview).toBe('changed');
   });
 
   it('creates and reads session metadata', () => {
@@ -440,6 +488,40 @@ describe('sqlite repositories', () => {
         (row) => (row as AgentMessage).content,
       ),
     ).toEqual(['before reset', 'after reset']);
+  });
+
+  it('keeps visible cursor boundaries across hidden rows and oversized turns in both scan directions', () => {
+    ensureSessionRecord(CONVERSATION_ID, CWD, { agentId: 'main' });
+    const rows = Array.from({ length: 69 }, (_, i) => i % 7 === 1
+      ? userMessage(String(i))
+      : assistantMessage(String(i)));
+    for (const [index, row] of rows.entries()) {
+      if (index % 4 === 0) appendTranscriptEntry(CONVERSATION_ID, {
+        ...assistantMessage('hidden'), metadata: { voiceConversation: true },
+      } as AgentMessage);
+      appendTranscriptEntry(CONVERSATION_ID, row);
+    }
+    for (const userTurns of [true, false]) {
+      for (const maxRows of [3, 14, 24]) {
+        let beforeIndex = rows.length;
+        const seen: string[] = [];
+        while (beforeIndex > 0) {
+          const page = paginateTranscriptMessages(CONVERSATION_ID, {
+            beforeIndex, userTurns, limit: 2, maxRows, includeContext: true,
+            excludeVoiceConversation: true, skipLlmMessages: true,
+          });
+          expect(page.total).toBe(rows.length);
+          expect(page.rows.length).toBeGreaterThan(0);
+          expect(page.rows.length).toBeLessThanOrEqual(userTurns ? maxRows : 2);
+          if (userTurns) {
+            expect(page.rows.filter(row => 'role' in row && row.role === 'user').length).toBeLessThanOrEqual(2);
+          }
+          seen.unshift(...page.rows.map(row => String((row as AgentMessage).content)));
+          beforeIndex -= page.rows.length;
+        }
+        expect(seen).toEqual(rows.map((_, index) => String(index)));
+      }
+    }
   });
 
   it('deletes session and cascades config', () => {

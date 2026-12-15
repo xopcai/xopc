@@ -34,6 +34,7 @@
     "browserDisabled": "Off",
     "manage": "Manage",
     "permissions": "Local access",
+    "setUpPermissions": "Set up permissions",
     "permissionsReadyBadge": "Ready",
     "permissionsPendingBadge": "Action needed",
     "refreshPermissions": "Refresh status",

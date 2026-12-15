@@ -7,7 +7,6 @@ import { dedupeTaskTriggerMessages } from '@/features/chat/messages/task-trigger
 import { claimLatestUnassignedUserTurn } from '@/features/chat/messages/user-message-from-stream';
 import { chatRunManager } from '@/features/chat/session/chat-run-manager';
 import {
-  getChatSessionSnapshot,
   useChatSessionStore,
   type SessionSnapshotRequest,
 } from '@/features/chat/session/chat-session-store';
@@ -24,7 +23,7 @@ import {
   appendThinkingDelta,
   appendReview,
   appendReviewDelta,
-  appendTextDelta,
+  cloneMessageForRender,
   appendToolStart,
   completeTool,
   finishTextSegment,
@@ -154,6 +153,7 @@ export function createAgentStreamMessagingCallbacks(opts: {
 
   const callbacks: MessagingCallbacks = {
     onTextSurface: (textSurface) => {
+      if (store().sessions[chatId]?.streamingMsg?.textSurface === textSurface) return;
       beforeAssistantDelta();
       store().mutateSessionStreaming(chatId, (message) => { message.textSurface = textSurface; });
     },
@@ -184,15 +184,7 @@ export function createAgentStreamMessagingCallbacks(opts: {
     onToken: (delta, messageId, offset) => {
       clearRecoveryProgress();
       beforeAssistantDelta();
-      store().mutateSessionStreaming(chatId, (msg) => {
-        appendTextDelta(msg.content, delta, messageId, {
-          offset,
-          reconcileHydratedSegment: reconcileHydratedAssistantText,
-        });
-      });
-      if (shouldApplyStreamUpdate(chatId)) {
-        store().setSessionFlags(chatId, { streaming: true });
-      }
+      store().appendStreamingText(chatId, delta, messageId, offset, reconcileHydratedAssistantText);
     },
     onAssistantMessageEnd: (messageId, presentation, usage) => {
       beforeAssistantDelta();
@@ -383,5 +375,6 @@ export function createAgentStreamMessagingCallbacks(opts: {
 
 /** Read streaming bubble from store (for finalize / tests). */
 export function readStreamingBubbleFromStore(chatId: string): Message | null {
-  return getChatSessionSnapshot(chatId)?.streamingMsg ?? null;
+  const bubble = useChatSessionStore.getState().sessions[chatId]?.streamingMsg;
+  return bubble ? cloneMessageForRender(bubble) : null;
 }

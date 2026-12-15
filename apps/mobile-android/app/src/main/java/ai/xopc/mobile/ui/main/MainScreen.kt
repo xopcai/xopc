@@ -435,10 +435,11 @@ private fun ChatRouteLoading(
   backTag: String,
   insets: PaddingValues,
   onBack: () -> Unit,
+  sidebarGesture: Modifier = Modifier,
   failed: Boolean = false,
   onRetry: () -> Unit = {},
 ) {
-  Column(Modifier.fillMaxSize().padding(insets)) {
+  Column(Modifier.fillMaxSize().then(sidebarGesture).padding(insets)) {
     IconButton(onClick = onBack, modifier = Modifier.testTag(backTag)) {
       Icon(painterResource(R.drawable.action_chevron_left), stringResource(R.string.progress_back))
     }
@@ -2819,7 +2820,7 @@ internal fun MainContent(
                 chatConn = connection.forAdaRoot(),
                 isAdaRootSurface = true,
               )
-              MobileTab.Conversations -> Column(Modifier.fillMaxSize().padding(tabRootInsets)) {
+              MobileTab.Conversations -> Column(Modifier.fillMaxSize().then(sidebarGesture).padding(tabRootInsets)) {
                 XopcPageHeader(backTag = "chat-header-sidebar", onBack = openSidebar,
                   title = stringResource(R.string.tab_conversations), leadingContent = {
                     IconButton(onClick = openSidebar, modifier = Modifier.testTag("chat-header-sidebar")) {
@@ -3009,7 +3010,8 @@ internal fun MainContent(
                     isOrdinaryRootSurface = target.tab == MobileTab.Conversations && navState.isAtRoot)
                 } else {
                   val atRoot = target.tab == MobileTab.Conversations && navState.isAtRoot
-                  ChatRouteLoading("session-chat-back", rootInsets, if (atRoot) openSidebar else ::popCurrentRoute)
+                  ChatRouteLoading("session-chat-back", rootInsets, if (atRoot) openSidebar else ::popCurrentRoute,
+                    sidebarGesture = if (atRoot) sidebarGesture else Modifier)
                 }
               }
               is MobileRoute.TaskChat -> {
@@ -3900,7 +3902,6 @@ private fun MainScaffoldLayout(
   overlays: @Composable androidx.compose.foundation.layout.BoxScope.(Dp) -> Unit,
 ) {
   // Pass independent slots so the layout lambda does not capture every screen callback.
-  val scope = rememberCoroutineScope()
   val swipeExclusions = remember { HorizontalSwipeExclusionRegistry() }
   CompositionLocalProvider(LocalHorizontalSwipeExclusions provides swipeExclusions) {
   BoxWithConstraints(modifier.fillMaxSize()) {
@@ -3910,9 +3911,6 @@ private fun MainScaffoldLayout(
     val leftBackEdge = maxOf(WindowInsets.systemGestures.getLeft(density, layoutDirection), backEdge)
     val rightBackEdge = maxOf(WindowInsets.systemGestures.getRight(density, layoutDirection), backEdge)
     val sidebarWidthPx = with(density) { sidebarWidth.toPx() }
-    val minimumOpenDrag = with(density) { 96.dp.toPx() }
-    val minimumFlickDistance = with(density) { 24.dp.toPx() }
-    val minimumFlickVelocity = with(density) { 550.dp.toPx() }
     Scaffold(
       modifier = Modifier.imePadding().then(if (sidebar.open) Modifier.semantics { hideFromAccessibility() } else Modifier),
       containerColor = MaterialTheme.colorScheme.background,
@@ -3922,26 +3920,13 @@ private fun MainScaffoldLayout(
         sidebarGestureEnabled && !sidebar.open && sidebarWidthPx > 0,
         leftBackEdge, rightBackEdge, allowLeft = false, respectExclusions = true,
         onDrag = { distance ->
-          if (sidebar.dragFraction == null) onCloseKeyboard()
-          sidebar.dragFraction = (distance / sidebarWidthPx).coerceIn(0f, 1f)
+          if (!sidebar.dragging) onCloseKeyboard()
+          sidebar.drag(distance, sidebarWidthPx)
         },
         onRelease = { distance, speed ->
-          val open = distance >= minOf(sidebarWidthPx * 0.32f, minimumOpenDrag) ||
-            distance >= minimumFlickDistance && speed >= minimumFlickVelocity
-          val fraction = sidebar.dragFraction ?: 0f
-          scope.launch {
-            sidebar.settled.snapTo(fraction)
-            if (open) onOpenSidebar()
-            sidebar.dragFraction = null
-          }
+          if (sidebar.release(distance, speed, sidebarWidthPx, density.density, opening = true)) onOpenSidebar()
         },
-        onCancel = {
-          val fraction = sidebar.dragFraction ?: 0f
-          scope.launch {
-            sidebar.settled.snapTo(fraction)
-            sidebar.dragFraction = null
-          }
-        },
+        onCancel = { sidebar.finishDrag() },
       )
       page(insets, sidebarGesture)
     }
@@ -4810,11 +4795,16 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
   val optimisticSentAtMs = remember(connection.chatSendMessageId) {
     maxOf(System.currentTimeMillis(), connection.messages.mapNotNull { it.timestampMs }.maxOrNull() ?: 0L)
   }
-  val optimisticUser = connection.chatSendMessageId?.takeIf { id ->
-    connection.optimisticText.isNotBlank() && connection.messages.none { it.renderId == id }
-  }?.let { ConversationMessage(it, "user", connection.optimisticText, timestampMs = optimisticSentAtMs) }
-  val displayMessages = remember(connection.messages, connection.liveMessages, optimisticUser) {
-    chatPresentationMessages(connection.messages + listOfNotNull(optimisticUser), connection.liveMessages)
+  val optimisticUser = remember(connection.chatSendMessageId, connection.optimisticText, connection.messages) {
+    connection.chatSendMessageId?.takeIf { id ->
+      connection.optimisticText.isNotBlank() && connection.messages.none { it.renderId == id }
+    }?.let { ConversationMessage(it, "user", connection.optimisticText, timestampMs = optimisticSentAtMs) }
+  }
+  val presentationHistory = remember(connection.messages, optimisticUser) {
+    ChatPresentationHistory(if (optimisticUser == null) connection.messages else connection.messages + optimisticUser)
+  }
+  val displayMessages = remember(presentationHistory, connection.liveMessages) {
+    presentationHistory.withLive(connection.liveMessages)
   }
   val is24HourFormat = DateFormat.is24HourFormat(context)
   var timestampNowMs by remember { mutableStateOf(System.currentTimeMillis()) }
@@ -4828,20 +4818,12 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
     timestampLifecycle.addObserver(observer)
     onDispose { timestampLifecycle.removeObserver(observer) }
   }
-  val messageTimeSeparators = remember(displayMessages, timestampNowMs, locale, is24HourFormat) {
-    ChatTimeFormatter.separatorLabels(
-      timestamps = displayMessages.map { it.timestampMs },
-      nowMs = timestampNowMs,
-      locale = locale,
-      is24Hour = is24HourFormat,
-    )
-  }
   val isAssistantChat = connection.me.agent?.let {
     it.state == "ready" && it.conversationId == connection.selectedConversationId
   } == true
   val showStagedProgress = !isAssistantChat && (connection.sending || connection.activeRunId != null ||
     connection.runProgress.terminalStatus != null)
-  val answerStarted = displayMessages.any { it.role == "assistant" && it.turnId == connection.runProgress.runId &&
+  val answerStarted = displayMessages.asReversed().any { it.role == "assistant" && it.turnId == connection.runProgress.runId &&
     it.answerConfirmed && it.text.isNotBlank() }
   val latestConnection by rememberUpdatedState(connection)
   val selectedMessageConversationId = connection.selectedConversationId
@@ -5482,7 +5464,9 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
         }?.id
         itemsIndexed(displayMessages, key = { _, message -> message.renderId }) { index, message ->
           val isLive = message.sourceIds.any(liveMessageIds::contains)
-          val timeSeparator = messageTimeSeparators.getOrNull(index)
+          val timeSeparator = ChatTimeFormatter.separatorLabel(index, timestampNowMs, locale, is24Hour = is24HourFormat) {
+            displayMessages[it].timestampMs
+          }
           val tailMeasurement = if (message.renderId == displayMessages.lastOrNull()?.renderId) {
             Modifier.onSizeChanged { timelineTailHeight = it.height }
           } else Modifier
@@ -5507,7 +5491,8 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
             selectingText = selectingMessageId == message.id,
             onEndSelection = { if (selectingMessageId == message.id) selectingMessageId = null },
             onDismissMenu = { messageActionsId = null },
-            menuContent = connection.messages.firstOrNull { it.id == messageActionsId && it.id == message.id }?.let { actionsMessage ->
+            menuContent = messageActionsId?.takeIf { it == message.id }
+              ?.let { id -> connection.messages.firstOrNull { it.id == id } }?.let { actionsMessage ->
               {
                 val hasText = actionsMessage.text.isNotBlank()
                 val codeText = remember(actionsMessage.text) { extractMarkdownCodeBlocks(actionsMessage.text) }
@@ -5593,7 +5578,7 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
               collapseLongMessages = ai.xopc.mobile.theme.LocalChatDisplayPreferences.current.collapseLongMessages,
               messageId = message.id,
               latestMessageId = latestMessageId,
-              isPersisted = connection.messages.any { it.id == message.id },
+              isPersisted = message.id in historyMessageIds,
             ),
             onViewMore = { messageDetailId = message.id },
             revealAnswer = connection.liveMessages.any { it.answerConfirmed && !it.conversationSurface && it.id in message.sourceIds },

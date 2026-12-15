@@ -2884,6 +2884,26 @@ final class MobileLayoutParityUITests: XCTestCase {
         }
     }
 
+    func testSidebarDragThresholdAndDismissal() {
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.55))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.78, dy: 0.55))
+        let close = app.buttons["chat-sidebar-close"]
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 42, dy: 0)),
+                    withVelocity: .slow, thenHoldForDuration: 0.2)
+        XCTAssertFalse(close.isHittable)
+        start.press(forDuration: 0.05, thenDragTo: end)
+        XCTAssertTrue(close.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        let inside = app.coordinate(withNormalizedOffset: CGVector(dx: 0.66, dy: 0.55))
+        inside.press(forDuration: 0.05, thenDragTo: start)
+        let header = app.buttons["chat-header-sidebar"]
+        XCTAssertTrue(header.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertFalse(close.isHittable)
+        header.tap()
+        XCTAssertTrue(close.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        close.tap()
+        XCTAssertTrue(header.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    }
+
     func testMoreCardSwipeOpensSidebarWithoutOpeningTheCard() {
         app.buttons["bottom-tab-more"].tap()
         let workshop = app.buttons["more-spaces"]
@@ -4486,11 +4506,11 @@ final class MobileLayoutParityUITests: XCTestCase {
         let openTasks = app.buttons["tasks-filter-open"]
         XCTAssertTrue(openTasks.waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["tasks-filter-all"].isSelected)
-        let filters = app.descendants(matching: .any)["tasks-filter-tabs"].firstMatch
-        let start = filters.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5))
-        let end = filters.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5))
+        let center = CGVector(dx: 0.5, dy: 0.5)
+        let start = app.buttons["tasks-filter-closed"].coordinate(withNormalizedOffset: center)
+        let end = app.buttons["tasks-filter-all"].coordinate(withNormalizedOffset: center)
         start.press(forDuration: 0.05, thenDragTo: end)
-        XCTAssertTrue(openTasks.isSelected)
+        XCTAssertTrue(openTasks.wait(for: \.isSelected, toEqual: true, timeout: 3))
         app.buttons["tasks-filter-closed"].tap()
         XCTAssertTrue(app.buttons["tasks-filter-closed"].isSelected)
         XCTAssertTrue(app.buttons["dock-search-open"].waitForExistence(timeout: 5))
@@ -4502,15 +4522,19 @@ final class MobileLayoutParityUITests: XCTestCase {
         XCTAssertTrue(app.buttons["dock-search-open"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.buttons["dock-search-open"].label, "搜索项目")
         XCTAssertFalse(app.buttons["tasks-open-search"].exists)
-        pager.swipeRight()
-        XCTAssertTrue(app.buttons["tasks-filter-open"].waitForExistence(timeout: 5))
+        app.selectPageOption("work-page-tasks", from: "work-page-menu")
+        XCTAssertTrue(openTasks.waitForExistence(timeout: 5))
+        XCTAssertTrue(openTasks.isSelected)
         XCTAssertTrue(app.buttons["dock-search-open"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.buttons["dock-search-open"].label, "搜索任务")
         XCTAssertFalse(app.buttons["projects-open-search"].exists)
-        app.navigationBars.buttons.firstMatch.tap()
-        XCTAssertTrue(app.buttons["chat-sidebar-workbench"].waitForExistence(timeout: 5))
+        app.buttons["bottom-tab-workbench"].tap()
+        XCTAssertTrue(app.buttons["dock-search-open"].wait(for: \.label, toEqual: "搜索进展", timeout: 5))
+        pager.swipeRight()
+        let closeSidebar = app.buttons["chat-sidebar-close"]
+        XCTAssertTrue(closeSidebar.waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["chat-sidebar-projects"].exists)
-        app.buttons["chat-sidebar-workbench"].tap()
+        closeSidebar.tap()
         XCTAssertTrue(menu.waitForExistence(timeout: 5))
         menu.tap()
         XCTAssertTrue(app.buttons["work-page-progress"].isSelected)

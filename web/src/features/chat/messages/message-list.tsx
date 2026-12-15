@@ -69,6 +69,7 @@ export const MessageList = memo(function MessageList({
   onEditUserMessage,
   onForkEditUserMessage,
   hasMoreHistory = false,
+  readingHistory = false,
   editingUserTurnId = null,
   stoppingForEditTurnId = null,
   editLatestUserOnly = false,
@@ -114,6 +115,7 @@ export const MessageList = memo(function MessageList({
   onEditUserMessage?: (message: Message, messageIndex: number) => void;
   onForkEditUserMessage?: (message: Message, previousTurnId: string | null) => Promise<void> | void;
   hasMoreHistory?: boolean;
+  readingHistory?: boolean;
   editingUserTurnId?: string | null;
   stoppingForEditTurnId?: string | null;
   editLatestUserOnly?: boolean;
@@ -131,7 +133,13 @@ export const MessageList = memo(function MessageList({
   const language = useLocaleStore((s) => s.language);
   const m = messages(language);
 
-  const [virtualized] = useState(Boolean(scrollRef && list.length >= 300));
+  // Start paginated sessions in the virtual list before the first prepend. Keep the
+  // same scroller when the oldest page arrives, even if many rows were hidden.
+  const needsWindow = Boolean(scrollRef && list.length && (hasMoreHistory || list.length >= 100));
+  const [windowed, setWindowed] = useState(needsWindow);
+  // Switching scrollers during a live append would pull a reader back to the tail.
+  const virtualized = Boolean(scrollRef && list.length && (windowed || (needsWindow && !readingHistory)));
+  if (windowed !== virtualized) setWindowed(virtualized);
   const lastCommittedIndex = list.findLastIndex(message => !message.pendingSteer);
   useChatReadAloud(managesReadAloud ? conversationId : null, list, streaming || sending, personal);
 
@@ -197,15 +205,15 @@ export const MessageList = memo(function MessageList({
       && list[index - 1]?.role === 'task' && msg.turnId === list[index - 1]?.turnId ? [index - 1] : [] }];
   });
   rows.push(...timelineEntries.map((entry, offset) => ({ key: entry.id, index: list.length + offset, aliases: [] })));
-  let lastTranscriptTime = 0;
-  const transcriptTimes = list.map(message => {
-    // Server-confirmed inputs can be newer than a client-created reply shell.
-    // Timeline interleaving must preserve the authoritative transcript order.
-    lastTranscriptTime = Math.max(message.timestamp ?? lastTranscriptTime, lastTranscriptTime);
-    return lastTranscriptTime;
-  });
   const entryFor = (index: number) => timelineEntries[index - list.length];
   if (timelineEntries.length) {
+    let lastTranscriptTime = 0;
+    const transcriptTimes = list.map(message => {
+      // Server-confirmed inputs can be newer than a client-created reply shell.
+      // Timeline interleaving must preserve the authoritative transcript order.
+      lastTranscriptTime = Math.max(message.timestamp ?? lastTranscriptTime, lastTranscriptTime);
+      return lastTranscriptTime;
+    });
     const position = (index: number) => entryFor(index)?.afterMessageIndex ?? index;
     const time = (index: number) => transcriptTimes[position(index)] ?? entryFor(index)?.timestamp ?? 0;
     rows.sort((a, b) => {
@@ -215,22 +223,20 @@ export const MessageList = memo(function MessageList({
       return order || (left && right ? left.timestamp - right.timestamp : 0) || a.index - b.index;
     });
   }
-  const previousVisibleIndex = new Map(rows.map((row, offset) => {
+  let lastMessageIndex: number | undefined;
+  for (const [offset, row] of rows.entries()) {
     const previous = rows[offset - 1];
     const anchor = entryFor(row.index)?.afterMessageIndex;
     if (previous && anchor !== undefined) {
       row.compactTop = previous.index === anchor || entryFor(previous.index)?.afterMessageIndex === anchor;
     }
-    return [row.index, previous?.index];
-  }));
-  const previousMessageIndex = new Map<number, number>();
-  let lastMessageIndex: number | undefined;
-  for (const { index } of rows) {
-    if (index >= list.length) continue;
-    if (lastMessageIndex !== undefined) previousMessageIndex.set(index, lastMessageIndex);
-    lastMessageIndex = index;
+    if (row.index < list.length) {
+      row.previousVisibleIndex = previous?.index;
+      row.previousMessageIndex = lastMessageIndex;
+      lastMessageIndex = row.index;
+    }
   }
-  const renderRow = ({ index, compactTop }: MessageRowDescriptor) => {
+  const renderRow = ({ index, compactTop, previousVisibleIndex, previousMessageIndex }: MessageRowDescriptor) => {
     if (index >= list.length) {
       const entry = entryFor(index);
       return <div key={entry.id} className={compactTop && !virtualized ? '-mt-5' : undefined}
@@ -284,9 +290,8 @@ export const MessageList = memo(function MessageList({
     const followUpTrigger = followUpTriggerFor(msg, index);
     const followUpAsyncHandleTrigger = followUpAsyncHandleTriggerFor(msg, index);
     const hasFollowUpTrigger = Boolean(followUpTrigger || followUpAsyncHandleTrigger);
-    const previousIndex = previousVisibleIndex.get(index);
-    const previousMessage = previousIndex === undefined ? undefined : list[previousIndex];
-    const priorMessageIndex = previousMessageIndex.get(index);
+    const previousMessage = previousVisibleIndex === undefined ? undefined : list[previousVisibleIndex];
+    const priorMessageIndex = previousMessageIndex;
     const priorMessage = priorMessageIndex === undefined ? undefined : list[priorMessageIndex];
     const previousTimestamp = priorMessage && priorMessageIndex !== undefined
       ? (followUpTriggerFor(priorMessage, priorMessageIndex) || followUpAsyncHandleTriggerFor(priorMessage, priorMessageIndex)

@@ -6,6 +6,7 @@ import { createPortal } from 'react-dom';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { PopoverSelect } from '@/components/ui/popover-select';
 import { Skeleton } from '@/components/ui/skeleton';
+import { chatVirtualScroll } from '@/features/chat/scroll/chat-virtual-scroll';
 import { cn } from '@/lib/cn';
 import { useLocaleStore } from '@/stores/locale-store';
 
@@ -35,7 +36,18 @@ export function GlobalReadAloudPlayer() {
       : ended && state.source?.conversationId ? (zh ? '等待下一条回复' : 'Waiting for the next reply')
         : ended ? (zh ? '播放完毕' : 'Finished') : playing ? (zh ? '正在朗读' : 'Reading aloud') : (zh ? '已暂停' : 'Paused');
   const returnToSource = (event: MouseEvent<HTMLAnchorElement>) => {
-    const target = state.source?.targetId ? document.getElementById(state.source.targetId) : null;
+    const source = state.source;
+    // Prepends change local indexes and a virtual list can unmount the source bubble.
+    if (source?.messageRenderKey && source.conversationId) {
+      const viewport = Array.from(document.querySelectorAll<HTMLElement>('[data-chat-scroll-viewport]'))
+        .find(root => root.dataset.chatConversationId === source.conversationId);
+      if (viewport && chatVirtualScroll(viewport)?.revealKey?.(source.messageRenderKey)) {
+        event.preventDefault();
+        return;
+      }
+    }
+    const target = source?.targetId ? document.getElementById(source.targetId) : null;
+    if (source?.messageRenderKey && target?.dataset.messageRenderKey !== source.messageRenderKey) return;
     if (!target) return;
     event.preventDefault();
     target.scrollIntoView({ behavior: 'smooth', block: 'center' });

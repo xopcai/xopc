@@ -26,7 +26,13 @@ export function createChatBlockParser(): (markdown: string) => string[] {
     if (markdown === previous) return blocks;
     const head = markdown.startsWith(previous) && !/\[\^|\]\[/m.test(markdown) ? blocks.slice(0, -2) : [];
     const offset = head.reduce((sum, block) => sum + block.length, 0);
-    blocks = [...head, ...parseChatMarkdownBlocks(markdown.slice(offset))];
+    let tail = parseChatMarkdownBlocks(markdown.slice(offset));
+    // Substrings held by memoized blocks can otherwise pin a different full
+    // response snapshot for each paragraph as the stream grows.
+    if (markdown.length >= 16_384 && tail.length > 1 && typeof structuredClone === 'function') {
+      tail = structuredClone(tail);
+    }
+    blocks = [...head, ...tail];
     previous = markdown;
     return blocks;
   };

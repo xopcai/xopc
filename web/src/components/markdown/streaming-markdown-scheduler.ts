@@ -23,7 +23,7 @@ export function classifyStreamingMarkdownTail(
 }
 
 const BASE_INTERVAL_MS: Record<StreamingMarkdownTailKind, number> = {
-  plain: 50,
+  plain: 16,
   long_text: 50,
   list: 50,
   table: 72,
@@ -38,7 +38,7 @@ export function streamingMarkdownCommitIntervalMs({
   latestParseMs: number;
 }): number {
   const base = BASE_INTERVAL_MS[tailKind];
-  if (!Number.isFinite(latestParseMs) || latestParseMs <= 16) return base;
+  if (!Number.isFinite(latestParseMs) || latestParseMs <= 8) return base;
   return Math.min(120, Math.max(base, Math.ceil(latestParseMs * 2)));
 }
 
