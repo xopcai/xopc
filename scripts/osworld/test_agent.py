@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from agent import XopcAgent, action_code, feedback_crop, next_cycle_input, png_size, repeated_pointer_actions, repeated_single_input, returned_to_blank_desktop, visual_stamp, window_context, DEFAULT_MODEL
+from agent import XopcAgent, action_code, feedback_crop, next_cycle_input, png_size, repeated_pointer_actions, repeated_single_input, returned_to_blank_desktop, visual_stamp, window_context, COMPONENT_NS, DEFAULT_MODEL, STATE_NS
 
 
 def image(width=800, height=600):
@@ -798,6 +798,89 @@ class BridgeTest(unittest.TestCase):
                 self.assertEqual(agent.settings_readback_observed, changed)
                 self.assertEqual(agent.claimed_success, changed)
 
+    def test_settings_completion_reuses_only_the_acknowledged_saved_view(self):
+        try:
+            from PIL import Image, ImageDraw
+        except ImportError:
+            self.skipTest("Pillow is unavailable")
+
+        def observation(view, *, checked=False, app="player", shifted=False, duplicate=False):
+            settings = view == "Preferences"
+            suffix = ""
+            if settings:
+                suffix = '''<push-button name="Save" s:showing="true" s:visible="true" s:enabled="true"
+                    c:screencoord="(400,420)" c:size="(76,24)" />'''
+                rows = [290 if shifted else 180]
+                if duplicate:
+                    rows.append(350)
+                for y in rows:
+                    suffix += f'''<check-box name="Automatically repeat" s:showing="true" s:visible="true"
+                        s:enabled="true" s:checked="{str(checked).lower()}" c:screencoord="(200,{y})" c:size="(140,24)" />'''
+            tag = "dialog" if view != "Player" else "frame"
+            tree = f'''<desktop-frame xmlns:s="{STATE_NS}" xmlns:c="{COMPONENT_NS}">
+                <application name="{app}"><{tag} name="{view}" s:active="true" s:showing="true">
+                {suffix}</{tag}></application></desktop-frame>'''
+            screenshot = Image.new("RGB", (800, 600), "#121212")
+            if settings:
+                ImageDraw.Draw(screenshot).rectangle((150, 150, 640, 500), fill="#eeeeee")
+                if shifted:
+                    ImageDraw.Draw(screenshot).rectangle((150, 150, 250, 500), fill="#111111")
+            with io.BytesIO() as stream:
+                screenshot.save(stream, "PNG")
+                return {"screenshot": stream.getvalue(), "accessibility_tree": tree}
+
+        save = {"proposal": {"kind": "action", "action": {"kind": "click",
+            "point": {"x": 437, "y": 433}, "button": "left", "count": 1}}}
+        reopen = {"proposal": {"kind": "action", "action": {"kind": "pressKeys", "keys": ["ctrl", "p"]}}}
+        success = {"proposal": {"kind": "finished", "claimedSuccess": True}}
+        for case, after_save, reopened, reused in (
+            ("verified", observation("Player"), observation("Preferences"), True),
+            ("value changed", observation("Player"), observation("Preferences", checked=True), False),
+            ("error dialog", observation("Unable to save"), observation("Preferences"), False),
+            ("different app", observation("Player"), observation("Preferences", app="other"), False),
+            ("no close event", observation("Preferences"), observation("Preferences"), False),
+        ):
+            with self.subTest(case=case):
+                agent = XopcAgent(save_receipt_guidance=True)
+                with patch.object(agent, "_request", side_effect=[save, reopen, success, success]) as request:
+                    agent.predict("Disable automatic repeat", observation("Preferences"))
+                    agent.predict("Disable automatic repeat", after_save)
+                    result, commands = agent.predict("Disable automatic repeat", reopened)
+                self.assertEqual(agent.settings_readback_reused, reused)
+                self.assertEqual(agent.settings_readback_observed, reused)
+                self.assertEqual(agent.settings_readback_requested, not reused)
+                self.assertEqual(request.call_count, 3 if reused else 4)
+                self.assertEqual(result["claimedSuccess"], reused)
+                self.assertEqual(commands, ["DONE" if reused else "FAIL"])
+                self.assertEqual(agent.settings_readback_evidence, "matching_view" if reused else None)
+
+        toggle = {"proposal": {"kind": "action", "action": {"kind": "click",
+            "point": {"x": 210, "y": 190}, "button": "left", "count": 1}}}
+        for case, initial, after_toggle, reopened, confirmed in (
+            ("same saved checkbox moved", observation("Preferences", checked=True), observation("Preferences"),
+             observation("Preferences", shifted=True), True),
+            ("checkbox value changed after reopen", observation("Preferences", checked=True), observation("Preferences"),
+             observation("Preferences", shifted=True, checked=True), False),
+            ("click did not change state", observation("Preferences"), observation("Preferences"),
+             observation("Preferences", shifted=True), False),
+            ("ambiguous before toggle", observation("Preferences", checked=True, duplicate=True), observation("Preferences"),
+             observation("Preferences", shifted=True), False),
+            ("ambiguous after reopen", observation("Preferences", checked=True), observation("Preferences"),
+             observation("Preferences", shifted=True, duplicate=True), False),
+        ):
+            with self.subTest(case=case):
+                agent = XopcAgent(save_receipt_guidance=True)
+                with patch.object(agent, "_request", side_effect=[toggle, save, reopen, success, success]) as request:
+                    agent.predict("Disable automatic repeat", initial)
+                    agent.predict("Disable automatic repeat", after_toggle)
+                    agent.predict("Disable automatic repeat", observation("Player"))
+                    result, commands = agent.predict("Disable automatic repeat", reopened)
+                self.assertEqual(agent.settings_readback_evidence, "checkbox" if confirmed else None)
+                self.assertEqual(agent.settings_readback_requested, not confirmed)
+                self.assertEqual(request.call_count, 4 if confirmed else 5)
+                self.assertEqual(result["claimedSuccess"], confirmed)
+                self.assertEqual(commands, ["DONE" if confirmed else "FAIL"])
+
     def test_document_format_guidance_uses_observed_paragraphs_and_preserves_other_formatting(self):
         agent = XopcAgent(document_text=True, document_format_guidance=True)
         result = {"proposal": {"kind": "finished", "claimedSuccess": True}}
@@ -880,8 +963,20 @@ class BridgeTest(unittest.TestCase):
         with patch.object(agent, "_request", return_value={"proposal": proposal}) as request:
             _, commands = agent.predict("Select a range", {"screenshot": image(), "accessibility_tree": tree}, remaining_steps=2)
             self.assertIs(request.call_args.args[0]["worksheetAddressBatch"], True)
+            self.assertIn("press Ctrl+D to fill relative formulas", request.call_args.args[0]["goal"])
         self.assertEqual(len(commands), 1)
-        self.assertTrue(commands[0].endswith("pyautogui.hotkey('enter')"))
+        self.assertEqual(commands[0], "pyautogui.click(60, 140); pyautogui.hotkey('ctrl', 'a'); "
+                         "pyautogui.write('B2:B30', interval=0.02); pyautogui.hotkey('enter')")
+        draft = tree.replace('<text ', '<text s:focused="true" ').replace('D30', 'D2B2:B30')
+        with patch.object(agent, "_request", return_value={"proposal": proposal}) as request:
+            _, commands = agent.predict("Select a range", {"screenshot": image(), "accessibility_tree": draft}, remaining_steps=2)
+            payload = request.call_args.args[0]
+            self.assertIs(payload["worksheetAddressBatch"], True)
+            self.assertIs(json.loads(payload["summary"])["worksheetNameBoxEditing"], True)
+            self.assertNotIn("worksheetNameBox", json.loads(payload["summary"]))
+            self.assertIn("replaces this draft", payload["goal"])
+        self.assertEqual(commands[0], "pyautogui.hotkey('ctrl', 'a'); "
+                         "pyautogui.write('B2:B30', interval=0.02); pyautogui.hotkey('enter')")
         for other_tree, budget in ((tree, 1), (tree.replace("Calc", "Writer"), 2),
                                    (tree.replace("frame", "dialog"), 2)):
             with self.subTest(other_tree=other_tree, budget=budget), patch.object(agent, "_request", return_value={"proposal": proposal}) as request:
@@ -890,10 +985,104 @@ class BridgeTest(unittest.TestCase):
                 self.assertNotIn("worksheetAddressBatch", request.call_args.args[0])
         box = {"x": 4, "y": 124, "width": 126, "height": 34}
         for actions in ([{**type_address, "text": "=SUM(A1)"}, enter], [type_address, enter, enter],
+                        [{**type_address, "unsupported": True}, enter],
                         [{**type_address, "point": {"x": 200, "y": 140}}, enter],
                         [type_address, {"kind": "pressKeys", "keys": ["ctrl", "d"]}]):
             with self.subTest(actions=actions), self.assertRaisesRegex(ValueError, "OSWORLD_UNSUPPORTED_ACTION"):
                 action_code({"kind": "batch", "actions": actions}, 800, 600, worksheet_address_box=box)
+
+    def test_worksheet_cell_entry_exposes_formula_line_for_only_one_focused_cell(self):
+        namespaces = ('xmlns:s="https://accessibility.ubuntu.example.org/ns/state" '
+                      'xmlns:c="https://accessibility.ubuntu.example.org/ns/component"')
+        visible = 's:enabled="true" s:showing="true" s:visible="true"'
+        focused = visible + ' s:editable="true" s:focused="true"'
+        cell = f'<table-cell name="C5" {focused} c:screencoord="(300, 240)" c:size="(100, 18)"/>'
+
+        def tree(address, cells=cell, line=visible):
+            return (f'<desktop {namespaces}><application>'
+                    f'<frame name="Book.xlsx - LibreOffice Calc" {visible} s:active="true">'
+                    f'<tool-bar name="Formula Tool Bar" {visible}>'
+                    f'<text {visible} s:editable="true" c:screencoord="(4, 124)" c:size="(126, 34)">{address}</text>'
+                    f'<viewport {visible} c:screencoord="(260, 131)" c:size="(400, 20)">'
+                    f'<panel name="Input line"><paragraph {line} c:screencoord="(267, 133)" '
+                    'c:size="(1, 16)"/></panel></viewport></tool-bar>'
+                    f'<document-spreadsheet><table name="Sheet Sheet1" {focused} '
+                    f'c:screencoord="(41, 222)" c:size="(700, 300)">{cells}</table></document-spreadsheet>'
+                    '</frame></application></desktop>')
+
+        args = {"worksheet_cell_edit": True}
+        context = json.loads(window_context(tree("C5"), 800, 600, **args))
+        entry = {"address": "C5", "bounds": {"x": 260, "y": 131, "width": 400, "height": 20},
+                 "point": {"x": 420, "y": 141}}
+        self.assertEqual(context["worksheetCellEntry"], entry)
+        self.assertEqual([field["bounds"] for field in context["elements"] if field["label"] == "Formula input for C5"],
+                         [entry["bounds"]])
+        self.assertFalse(any(field["bounds"]["y"] >= 222 for field in context["elements"]))
+        editing = json.loads(window_context(tree("C5", line=focused), 800, 600, **args))
+        self.assertEqual(editing["worksheetCellEntry"], entry)
+        self.assertEqual([field["keyboardFocusVerified"] for field in editing["elements"] if field["bounds"] == entry["bounds"]],
+                         [True])
+        for stale in (tree("D5"), tree("C5:C30"), tree("C5", cells=cell * 2),
+                      tree("C5", line=visible + ' s:protected="true"'), tree("C5", cells=cell.replace('s:focused="true"', ''))):
+            with self.subTest(stale=stale):
+                self.assertNotIn("worksheetCellEntry", json.loads(window_context(stale, 800, 600, **args)))
+        self.assertNotIn("worksheetCellEntry", json.loads(window_context(tree("C5"), 800, 600)))
+
+        agent = XopcAgent(worksheet_address_batch=True, document_text=True)
+        proposal = {"kind": "action", "action": {"kind": "typeText", "point": entry["point"], "text": "=A5+B5"}}
+        with patch.object(agent, "_request", return_value={"proposal": proposal}) as request:
+            result, commands = agent.predict("Enter a formula", {"screenshot": image(), "accessibility_tree": tree("C5")})
+            self.assertIn("worksheetCellEntry", request.call_args.args[0]["goal"])
+        self.assertEqual(result, proposal)
+        self.assertIn("'point': (420, 141), 'text': '=A5+B5'", commands[0])
+
+    def test_worksheet_save_continuation_uses_same_workbook_and_clears_after_editing(self):
+        def frame(title="Workbook.xlsx", enabled="true", sibling=""):
+            return ('<desktop xmlns:s="https://accessibility.ubuntu.example.org/ns/state" '
+                    'xmlns:c="https://accessibility.ubuntu.example.org/ns/component"><application name="soffice">'
+                    f'<frame name="{title} - LibreOffice Calc" s:active="true" s:showing="true">'
+                    '<document-spreadsheet/><tool-bar name="Standard" s:showing="true">'
+                    f'<push-button name="Save" s:enabled="{enabled}" s:showing="true" s:visible="true" '
+                    'c:screencoord="(92, 46)" c:size="(44, 35)"/>'
+                    f'</tool-bar></frame>{sibling}</application></desktop>')
+
+        keyboard = {"kind": "action", "action": {"kind": "pressKeys", "keys": ["ctrl", "s"]}}
+        button = {"kind": "action", "action": {"kind": "click", "point": {"x": 100, "y": 60},
+                                               "button": "left", "count": 1}}
+        wait = {"kind": "action", "action": {"kind": "wait", "durationMs": 500}}
+        edit = {"kind": "action", "action": {"kind": "pressKeys", "keys": ["ctrl", "d"]}}
+        unfinished = {"kind": "finished", "claimedSuccess": False}
+        for save in (keyboard, button):
+            with self.subTest(save=save):
+                agent = XopcAgent(worksheet_address_batch=True)
+                with patch.object(agent, "_request", side_effect=[{"proposal": proposal}
+                        for proposal in (save, wait, edit, unfinished)]) as request:
+                    for tree in (frame(), frame(enabled="false"), frame(enabled="false"), frame()):
+                        final, commands = agent.predict("Fill the requested cells", {"screenshot": image(), "accessibility_tree": tree})
+                payloads = [call.args[0] for call in request.call_args_list]
+                self.assertNotIn("recovery", payloads[0])
+                self.assertIn("returned to the same Calc workbook", payloads[1]["recovery"])
+                self.assertIn("Save toolbar button is disabled", payloads[1]["recovery"])
+                self.assertIn("If they are complete, return finished", payloads[2]["recovery"])
+                self.assertNotIn("recovery", payloads[3])
+                self.assertEqual((final, commands), (unfinished, ["FAIL"]))
+                self.assertFalse(agent.claimed_success)
+
+        for unavailable in (frame(title="Different.xlsx"),
+                            frame(sibling='<dialog name="Confirm File Format" s:showing="true" s:modal="true"/>'),
+                            frame(sibling='<dialog name="Unable to Save" s:showing="true" s:modal="true" s:active="true"/>')):
+            with self.subTest(unavailable=unavailable):
+                agent = XopcAgent(worksheet_address_batch=True)
+                with patch.object(agent, "_request", side_effect=[{"proposal": keyboard}, {"proposal": unfinished}]) as request:
+                    agent.predict("Fill the requested cells", {"screenshot": image(), "accessibility_tree": frame()})
+                    agent.predict("Fill the requested cells", {"screenshot": image(), "accessibility_tree": unavailable})
+                self.assertNotIn("recovery", request.call_args.args[0])
+
+        agent = XopcAgent()
+        with patch.object(agent, "_request", side_effect=[{"proposal": keyboard}, {"proposal": unfinished}]) as request:
+            agent.predict("Fill the requested cells", {"screenshot": image(), "accessibility_tree": frame()})
+            agent.predict("Fill the requested cells", {"screenshot": image(), "accessibility_tree": frame()})
+        self.assertNotIn("recovery", request.call_args.args[0])
 
     def test_in_place_edit_guidance_retains_explicit_output_requirements(self):
         for enabled in (False, True):
