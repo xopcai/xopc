@@ -60,11 +60,55 @@ function formatStructuredResult(value: unknown): string {
   return compact.length > 512 ? compact : JSON.stringify(value, null, 2);
 }
 
+// Only the model-facing view is compacted. Script callers retain named fields and absolute URLs.
+function formatQueryRows({ items, url }: BrowserDomQueryResult): string {
+  const limit = 10_000;
+  const original = formatStructuredResult(items);
+  if (original.length <= 512) return original;
+
+  const columns = [...new Set(items.flatMap(row => Object.keys(row)))];
+  const page = URL.parse(url);
+  const origin = page && ['http:', 'https:'].includes(page.protocol) ? page.origin : undefined;
+  // Shorten whole columns only, so a literal path can never be mistaken for a shortened URL.
+  const relative = new Set(origin ? columns.filter(key => {
+    let found = false;
+    for (const row of items) {
+      const value = Object.hasOwn(row, key) && row[key];
+      if (!value) continue;
+      if (!value.startsWith(origin + '/') || value.startsWith(origin + '//')
+        || URL.parse(value.slice(origin.length), origin)?.href !== value) return false;
+      found = true;
+    }
+    return found;
+  }) : []);
+  const header = { columns, ...(relative.size ? { relativeTo: origin, pathColumns: [...relative] } : {}) };
+  const rows: (string | null)[][] = [];
+  let size = JSON.stringify({ ...header, rows }).length;
+  for (const row of items) {
+    const cells = columns.map(key => {
+      if (!Object.hasOwn(row, key)) return null;
+      const value = row[key]!;
+      return origin && relative.has(key) ? value.slice(origin.length) : value;
+    });
+    size += JSON.stringify(cells).length + (rows.length ? 1 : 0);
+    if (size > limit) break;
+    rows.push(cells);
+  }
+  if (original.length <= limit && original.length <= size) return original;
+  if (!rows.length) {
+    const preview: Record<string, string> = Object.create(null);
+    for (const [key, value] of Object.entries(items[0]!)) {
+      if (JSON.stringify({ ...preview, [key]: value }).length <= limit) preview[key] = value;
+    }
+    return JSON.stringify(preview) + '\n... (partial first row; request fewer fields)';
+  }
+  const summary = rows.length < items.length
+    ? `\n... (showing ${rows.length} of ${items.length} rows; narrow the selector or fields)` : '';
+  return JSON.stringify({ ...header, rows }) + summary;
+}
+
 export function formatBrowserDomQuery(domQuery: BrowserDomQueryResult): string {
-  const serialized = formatStructuredResult(domQuery.items);
-  const clipped = serialized.length > 10_000
-    ? `${serialized.slice(0, 10_000)}\n... (truncated ${serialized.length - 10_000} chars)`
-    : serialized;
+  const clipped = formatQueryRows(domQuery);
   return [
     `Session: ${domQuery.sessionId}`,
     `Tab: ${domQuery.tabId}`,
@@ -192,6 +236,7 @@ export function formatBrowserScriptResult(
 }
 
 export interface FormatBrowserObservationOptions {
+  previous?: BrowserObservation;
   /** Emit a compact delta when matching the last full snapshot's documentId and changes are small. */
   deltaFromDocumentId?: string;
   /** Force full interactive element list (e.g. on explicit observe, navigate, or error recovery). */
@@ -207,6 +252,27 @@ export function shouldEmitDeltaObservation(
   if (observation.nodes.length < 25) return false;
   const deltaCount = observation.changes.added.length + observation.changes.changed.length;
   return deltaCount <= Math.floor(observation.nodes.length * 0.45);
+}
+
+// Keep a small, local change visible even when the preceding observation is folded.
+function changedText(before: BrowserObservation | undefined, after: BrowserObservation) {
+  if (!before?.textExcerpt || !after.textExcerpt || before.sessionId !== after.sessionId
+    || before.tabId !== after.tabId || before.documentId !== after.documentId || before.url !== after.url
+    || before.textExcerpt === after.textExcerpt) return;
+  const a = before.textExcerpt.split('\n');
+  const b = after.textExcerpt.split('\n');
+  let start = 0;
+  while (start < a.length && a[start] === b[start]) start++;
+  let endA = a.length;
+  let endB = b.length;
+  while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) {
+    endA--;
+    endB--;
+  }
+  const oldText = a.slice(start, endA).join(' ').trim();
+  const newText = b.slice(start, endB).join(' ').trim();
+  if (!oldText || !newText || oldText === newText || oldText.length + newText.length > 160) return;
+  return ('Visible text changed: ' + JSON.stringify(oldText) + ' → ' + JSON.stringify(newText)).replaceAll('<', '‹');
 }
 
 export function formatBrowserObservation(
@@ -275,6 +341,8 @@ export function formatBrowserObservation(
     }
   }
 
+  const change = changedText(opts?.previous, observation);
+  if (change) pageLines.push(change);
   if (observation.textExcerpt) {
     pageLines.push('Page text:');
     pageLines.push(observation.textExcerpt);

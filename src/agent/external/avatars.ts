@@ -17,4 +17,4 @@ export function parseExternalRuntimeAvatar(reference?: string | null): ExternalA
     : undefined;
 }
 
-export { renderExternalRuntimeAvatarSvg } from './avatar-artwork.js';
+export { renderExternalRuntimeAvatarAtlasSvg, renderExternalRuntimeAvatarSvg } from './avatar-artwork.js';

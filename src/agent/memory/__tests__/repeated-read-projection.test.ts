@@ -7,9 +7,9 @@ import { assessContext } from '../context-recovery.js';
 
 const body = 'Stable factual source line\n'.repeat(200);
 function read(id: string, toolName = 'read_file', text = body): AgentMessage[] {
-  const args = toolName === 'web_fetch' ? { url: 'https://example.com' } : { path: '/work/a', offset: 1 };
+  const args: Record<string, unknown> = toolName === 'web_fetch' ? { url: 'https://example.com' } : { path: '/work/a', offset: 1 };
   return [
-    { role: 'assistant', content: [{ type: 'toolCall', id, name: toolName, arguments: args }], timestamp: 0 } as AgentMessage,
+    { role: 'assistant', content: [{ type: 'toolCall', id, name: toolName, arguments: args }], stopReason: 'toolUse', timestamp: 0 } as AgentMessage,
     { role: 'toolResult', toolCallId: id, toolName, isError: false, timestamp: 0,
       content: [{ type: 'text', text }], details: toolName === 'web_fetch'
         ? { url: 'https://example.com', complete: true, truncated: false }
@@ -70,4 +70,19 @@ describe('repeated complete read projection', () => {
     expect(JSON.stringify(result.messages)).not.toContain('same request and response');
     expect(rows).toEqual(before);
   });
+});
+
+it.each(['read_file', 'web_fetch'])('anchors cached %s references to the first surviving full result', name => {
+  const rows = [...read('a', name), user(), ...read('b', name), ...read('c', name)];
+  const original = structuredClone(rows);
+  const project = (messages: AgentMessage[]) => projectRepeatedReadResults(messages, true);
+  const view = project(rows);
+  for (const count of [2, 5]) expect(view.slice(0, count)).toEqual(project(rows.slice(0, count)));
+  expect(view[1]).toBe(rows[1]);
+  for (const i of [4, 6]) expect(view[i]).toMatchObject({ content: [{ text: expect.stringContaining('"a"') }] });
+  const pruned = project(rows.slice(3));
+  expect(pruned[1]).toBe(rows[4]);
+  expect(pruned[3]).toMatchObject({ content: [{ text: expect.stringContaining('"b"') }] });
+  expect(project(view)).toEqual(view);
+  expect(rows).toEqual(original);
 });

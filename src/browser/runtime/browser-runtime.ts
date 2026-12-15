@@ -14,6 +14,7 @@ import type {
 
 import type { Config } from '../../config/schema.js';
 import { BrowserHostFactsLedger, type BrowserHostFacts } from '../host-facts.js';
+import { BrowserWriteGuard, currentBrowserWriteGuard } from './write-guard.js';
 import { resolveBrowserRuntimeProfile, type BrowserRuntimeProfile } from './browser-profile.js';
 import { checkPostRedirectUrl, assertBrowserUrlAllowed, containsApiKeyPattern, evaluateDomainPolicy } from '../url-policy.js';
 import { BrowserUploadStaging, isPathWithinAllowedRoots, isSensitiveUploadPath } from '../upload-staging.js';
@@ -65,6 +66,7 @@ export interface BrowserRuntimeOptions {
 }
 
 interface RuntimeSession {
+  writes?: BrowserWriteGuard;
   id: string;
   taskKey: string;
   observation?: BrowserObservation;
@@ -541,6 +543,13 @@ export class BrowserRuntime {
       if (invalidPath) return failure('INVALID_INPUT', invalidPath);
     }
     const actionPolicy = this.evaluateActionPolicy(input, risk);
+    const perform = async (execute: (onMutation?: () => void) => Promise<BrowserControlResult>) => {
+      const before = session.observation;
+      const guard = currentBrowserWriteGuard() ?? (session.writes ??= new BrowserWriteGuard());
+      const result = await guard.run(input, before, target, risk, execute,
+        () => driver.observe(session.id, { action: 'observe', sessionId: session.id, visual: 'never', target: input.target }, signal));
+      return withRisk(this.validateRedirect(before?.url ?? '', result, session.taskKey), risk);
+    };
     if (actionPolicy === 'ask') {
       const observation = session.observation;
       if (!input.target && observation && this.options.requestActionApproval && driver.prepareActionApproval
@@ -549,13 +558,16 @@ export class BrowserRuntime {
         if (prepared) {
           const blocked = this.validateUrl(prepared.approval.destination, session.taskKey);
           if (blocked) return failure(blocked.code, blocked.reason);
-          const decision = await this.options.requestActionApproval(session.taskKey, observation, prepared.approval);
-          if (decision === 'waiting') return failure('POLICY_REQUIRES_USER', 'Browser action approval is pending. Wait for the user’s decision.');
-          if (decision === 'denied') return failure('POLICY_REQUIRES_USER', 'The user did not approve this browser action.');
-          if (signal?.aborted || this.humanControlledTasks.has(session.taskKey) || this.options.isHumanControlled?.(session.taskKey)) {
-            return failure('STALE_OBSERVATION', 'Browser control changed after approval. Observe the current browser before continuing.');
-          }
-          return withRisk(this.validateRedirect(observation.url, await prepared.execute(), session.taskKey), risk);
+          const requestApproval = this.options.requestActionApproval;
+          return perform(async () => {
+            const decision = await requestApproval(session.taskKey, observation, prepared.approval);
+            if (decision === 'waiting') return failure('POLICY_REQUIRES_USER', 'Browser action approval is pending. Wait for the user’s decision.');
+            if (decision === 'denied') return failure('POLICY_REQUIRES_USER', 'The user did not approve this browser action.');
+            if (signal?.aborted || this.humanControlledTasks.has(session.taskKey) || this.options.isHumanControlled?.(session.taskKey)) {
+              return failure('STALE_OBSERVATION', 'Browser control changed after approval. Observe the current browser before continuing.');
+            }
+            return prepared.execute();
+          });
         }
       }
       return failure(
@@ -581,8 +593,9 @@ export class BrowserRuntime {
         return failure('POLICY_REQUIRES_USER', 'Cross-domain navigation requires user confirmation. Call request_user so the user can confirm switching sites.');
       }
     }
-    const result = await driver.perform(session.id, input, signal);
-    return withRisk(this.validateRedirect(session.observation?.url ?? '', result, session.taskKey), risk);
+    return perform(onMutation => onMutation
+      ? driver.perform(session.id, input, signal, onMutation)
+      : driver.perform(session.id, input, signal));
   }
 
   /**
@@ -726,7 +739,11 @@ export class BrowserRuntime {
       y: grounded.y,
       ...(params.expect ? { expect: params.expect } : {}),
     };
-    const raw = await driver.perform(session.id, clickInput, signal).catch((err) => failureFromError(err, signal));
+    const guard = currentBrowserWriteGuard() ?? (session.writes ??= new BrowserWriteGuard());
+    const raw = await guard.run(clickInput, obs, undefined, risk,
+      onMutation => driver.perform(obs.sessionId, clickInput, signal, onMutation),
+      () => driver.observe(obs.sessionId, { action: 'observe', sessionId: obs.sessionId, visual: 'never' }, signal),
+    ).catch((err) => failureFromError(err, signal));
     const checked = this.constrainResult(withRisk(this.validateRedirect(obs.url, raw, taskKey), risk));
     this.hostFacts.recordAction(taskKey, {
       sessionId: session.id,
@@ -1531,7 +1548,7 @@ function findActionTarget(
     : input.action === 'press'
       ? observation?.focused
       : undefined;
-  return ref ? observation?.nodes.find((node) => node.ref === ref) : undefined;
+  return ref ? observation?.nodes.find((node) => node.ref === ref || (/^e\d+$/.test(ref) && node.ref === 'xopc-' + ref)) : undefined;
 }
 
 function parseHttpOrigin(rawUrl: string | undefined): string | undefined {

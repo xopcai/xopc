@@ -175,3 +175,21 @@ it('allows a final checkpoint before handoff dispatch but no tools during the su
   budget.policy.beforeModelRequest?.();
   expect(await budget.policy.beforeToolCall(checkpoint)).toMatchObject({ block: true });
 });
+
+it('reserves a final response before another expensive turn would overshoot', async () => {
+  const budget = createDelegationBudgetPolicy(resolveDelegationBudget(), { finalizeFromEvidence: true });
+  for (const tokens of [12_000, 15_000, 17_000, 20_000]) budget.addTokens(tokens);
+  expect(budget.policy.shouldStopAfterTurn(turn)).toBe(false);
+  expect(budget.snapshot().handoffReason).toBe('total_tokens');
+  expect(await budget.policy.beforeToolCall(call)).toMatchObject({ block: true });
+  expect(budget.policy.beforeModelRequest?.()).toBeUndefined();
+  expect(budget.policy.beforeModelRequest?.()).toBeTruthy();
+});
+
+it('preserves the no-progress reason through the normal handoff path', () => {
+  const budget = createDelegationBudgetPolicy(resolveDelegationBudget(), { finalizeFromEvidence: true });
+  budget.requestHandoff('no_progress');
+  budget.policy.shouldStopAfterTurn(turn);
+  expect(budget.policy.takeContinuationMessage?.()).toContain('no new evidence');
+  expect(budget.snapshot().handoffReason).toBe('no_progress');
+});

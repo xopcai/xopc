@@ -1,5 +1,6 @@
 import { getSessionInteractionPolicy, PLAN_MODE_INSTRUCTIONS } from '../session/interaction-policy.js';
 import { getMcpSetupResumeInput } from '../mcp/continuation-input.js';
+import { withBrowserWriteGuard } from '../../browser/runtime/write-guard.js';
 import { browserAssistance, isBrowserAssistanceSuspended } from '../../browser/assistance.js';
 import { getComputerAssistance, isComputerAssistanceSuspended } from '../../computer/assistance.js';
 import { foldOlderBrowserObservations } from '../../browser/observation/fold-history.js';
@@ -43,7 +44,7 @@ import { createLogger } from '../../utils/logger.js';
 import { acquireEmbeddedRunLease, EmbeddedRunConflictError, restoreEmbeddedSteeringImages } from './runs.js';
 import { ensureEmbeddedAsyncHandleWakeup } from '../async-handles/wakeup.js';
 import { projectSourceContextsForLlm } from '../source-context/source-context-projection.js';
-import { projectRepeatedReadResults, retainReadProjectionDetails } from '../memory/repeated-read-projection.js';
+import { projectRepeatedReadResults, projectUnchangedBrowserReads, retainReadProjectionDetails } from '../memory/repeated-read-projection.js';
 import { subscribeEmbeddedSessionEvents, lastAssistantPlainText } from './subscribe-session.js';
 import { recallAnswerCorrection } from '../context/recall-grounding.js';
 import { implicitMemoryClaimCorrection } from '../context/memory-claim-grounding.js';
@@ -387,7 +388,7 @@ export async function runXopcEmbeddedTurn(params: RunXopcEmbeddedTurnParams): Pr
   return withCloudCreditBudget({ conversationId: params.conversationId, runId: params.runId, limitCreditMicro }, async () => {
     try {
       const result = await traceRun('agent.run', { conversationId: params.conversationId, runId: params.runId },
-        () => runWithEmbeddedExecutionSession(params.conversationId, () => runXopcEmbeddedTurnInner(params), params.runId, {
+        () => runWithEmbeddedExecutionSession(params.conversationId, () => withBrowserWriteGuard(() => runXopcEmbeddedTurnInner(params)), params.runId, {
           onUiSurfaceUpdate: payload => params.onEvent?.({ type: 'ui_surface', runId: params.runId, payload }),
         }), params.userMessage);
       if (result.errorMessage?.includes('provider_usage_scope_denied')) return { ...result, ok: false, retryable: false };
@@ -641,10 +642,11 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
           ...(message.sections ? { sections: Object.fromEntries(Object.entries(message.sections).map(([key, value]) =>
             [key, value === null ? null : projectSuppressedMemoryBlocks(value, historyContext)])) } : {}),
         });
+      const preservePrefix = promptCachePolicy.mode !== 'off';
       // Project using host tool-call ids before provider hygiene rewrites them.
       const computerMessages = foldOlderBrowserObservations(
         retainReadProjectionDetails(projectSourceContextsForLlm(sourceMessages)),
-        1, 3, promptCachePolicy.mode !== 'off',
+        1, 3, preservePrefix,
       ).map(message => {
         if (message.role !== 'toolResult' || message.toolName !== 'computer_use') return message;
         const images = computerImagesForRequest(conversationId, runId, message.toolCallId);
@@ -709,7 +711,8 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
         systemPrompt: effectiveSystemPrompt, tools: effectiveTools,
         reserveTokens: compactionPolicy.reserveTokens,
         minToolResultKeepChars: compactionPolicy.minToolResultKeepChars,
-      }, compactionPolicy.maxActiveTranscriptBytes, projectRepeatedReadResults);
+      }, compactionPolicy.maxActiveTranscriptBytes, messages =>
+        projectUnchangedBrowserReads(projectRepeatedReadResults(messages, preservePrefix), preservePrefix));
       if (!assessed.fits) {
         const errorMessage = `Context budget exceeded before provider request (${assessed.evaluation.estimatedTokens}/${assessed.evaluation.hardLimitTokens} tokens)`;
         log.error({ conversationId, runId, phase: 'provider_preflight',

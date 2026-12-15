@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Run from the repository root. Only use the official disposable Reddit fixture account.
-# bash scripts/browser-benchmark/webarena-regression.sh MODEL OUTPUT_DIR [ROUNDS] [core|extended]
+# bash scripts/browser-benchmark/webarena-regression.sh MODEL OUTPUT_DIR [ROUNDS] [core|extended|holdout]
 set -euo pipefail
 umask 077
 
@@ -17,7 +17,8 @@ digest=sha256:0594908059a03e5f610005689440a95c05e776e734006197c7b1eba12734cb46
 case "${4:-core}" in
   core) tasks=(27 399 405 582 596 67) ;;
   extended) tasks=(29 69 409 600 630 714) ;;
-  *) echo 'Expected core or extended' >&2; exit 2 ;;
+  holdout) tasks=(68 410 625 640) ;;
+  *) echo 'Expected core, extended or holdout' >&2; exit 2 ;;
 esac
 args=()
 for id in "${tasks[@]}"; do args+=(--task "$id"); done

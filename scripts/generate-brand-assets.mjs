@@ -13,7 +13,7 @@ import { Resvg } from '@resvg/resvg-js';
 import sharp from 'sharp';
 import { optimize } from 'svgo';
 
-import { renderExternalRuntimeAvatarSvg } from '../src/agent/external/avatar-artwork.ts';
+import { renderExternalRuntimeAvatarAtlasSvg, renderExternalRuntimeAvatarSvg } from '../src/agent/external/avatar-artwork.ts';
 import { renderStarterAvatarSvg, STARTER_AVATAR_ROLES } from '../src/agent/starter-avatar.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -660,10 +660,12 @@ if (mobileAvatars) {
 if (mobileAvatars || isEnabled('web')) {
   for (const kind of ['codex', 'agy', 'claude']) {
     const svg = renderExternalRuntimeAvatarSvg(kind);
-    const atlas = await mobileAvatarAtlas((size, frame) => renderExternalRuntimeAvatarSvg(kind, size, frame));
-    queueMobileAvatar('runtime-' + kind, new Resvg(svg).render().asPng(), atlas);
+    if (mobileAvatars) {
+      const atlas = await mobileAvatarAtlas((size, frame) => renderExternalRuntimeAvatarSvg(kind, size, frame));
+      queueMobileAvatar('runtime-' + kind, new Resvg(svg).render().asPng(), atlas);
+    }
     queue('web', `web/src/components/brand/artwork/${kind}.svg`, svg);
-    queue('web', `web/src/components/brand/artwork/${kind}-motion.png`, atlas);
+    queue('web', `web/src/components/brand/artwork/${kind}-motion.svg`, renderExternalRuntimeAvatarAtlasSvg(kind));
   }
 }
 

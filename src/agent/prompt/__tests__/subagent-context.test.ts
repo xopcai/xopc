@@ -60,6 +60,15 @@ describe('buildSubagentSystemPrompt', () => {
     expect(prompt).not.toMatch(/navigate|read_pages|click_at|request_user|sequence/);
   });
 
+  it('does not suggest selectors on extraction-only drivers', () => {
+    const prompt = buildSubagentSystemPrompt({
+      goal: 'Compare schedules', mode: 'browser',
+      browserProfile: { driver: 'playwright', label: 'Limited', capabilities: ['dom', 'extract'], constraints: [] },
+    });
+    expect(prompt).toContain('`read_pages`');
+    expect(prompt).not.toMatch(/query_dom|a\[href\]|run_script/);
+  });
+
   it('adapts browser subagent prompt to active browser runtime capabilities', () => {
     const embeddedPrompt = buildSubagentSystemPrompt({
       goal: 'Check the active side tab',

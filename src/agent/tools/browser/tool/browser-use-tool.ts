@@ -475,6 +475,8 @@ export function createBrowserUseTool(
       const taskId = deps.getTaskId();
       if (!input) return readPages(params, runtime.getLastObservationForTask(taskId), taskId, reads,
         (step, sig) => executeAction(step, runtime, sig), signal);
+      const previous = ['click', 'press', 'sequence', 'check', 'select'].includes(input.action)
+        ? runtime.getLastObservationForTask?.(taskId) : undefined;
       const result = await executeAction(input, runtime, signal);
       const facts = runtime.getHostFacts?.(taskId);
       const observation = result.ok ? result.receipt.observation : result.error.observation;
@@ -488,7 +490,7 @@ export function createBrowserUseTool(
       } : appendPlaybookHintIfNeeded(taskId, input.action, result, presentResult(
         result,
         input.action === 'navigate' && (input.maxChars !== undefined || Boolean(input.beforeHeading)),
-        resolveObservationFormatOpts(taskId, input.action, result),
+        { ...resolveObservationFormatOpts(taskId, input.action, result), previous },
       ));
       const response = input.action === 'close' ? baseResponse : attachProfileHeaderIfChanged(taskId, runtime, baseResponse);
       const issue = oauthError ? 'oauth_redirect' : result.ok ? undefined
@@ -621,7 +623,7 @@ function presentResult(
 ) {
   if (result.ok) {
     const { observation, extracted, domQuery, network, webMcpResult, scriptResult } = result.receipt;
-    const text = scriptResult
+    const body = scriptResult
       ? formatBrowserScriptResult(scriptResult, observation)
       : webMcpResult
         ? formatBrowserWebMcpResult(webMcpResult, observation)
@@ -636,6 +638,14 @@ function presentResult(
                 : result.receipt.tabs
                   ? formatTabs(result.receipt.tabs)
                   : `${result.receipt.action} completed and verified.`;
+    const evidence = result.receipt.writeEvidence;
+    const hasValues = result.receipt.action === 'observe' && observation?.nodes.some(n =>
+      n.value && !n.states.includes('sensitive') && ['textbox', 'spinbutton', 'combobox'].includes(n.role));
+    const text = evidence
+      ? body + '\nWrite attempted (' + evidence + '). Verify the requested outcome from evidence, never by repeating the write.'
+      : hasValues
+        ? body + '\nThis tab has populated inputs. Before submitting, set any retained values that differ from the current request, even for adjacent controls.'
+        : body;
     return {
       content: contentWithVisual(requestedExtraction && !extracted
         ? `${text}\nStructured extraction is unavailable on this browser. Use the page observation above.` : text, (extracted || domQuery || network || webMcpResult || scriptResult) ? undefined : observation),

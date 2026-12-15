@@ -142,7 +142,7 @@ export function buildSubagentSystemPrompt(params: {
         '- Start with `navigate` or `observe` on an open tab. For reading, use `navigate(maxChars: 2000)` or `extract` with `query`, `offset`, `beforeHeading`.',
       );
       if (!readOnly && profile?.driver !== 'electron_embedded_tab' && !profile?.constraints.includes('same_origin_only')) {
-        browsingRules.push('- For related pages, collect links once with query_dom, then batch 2–12 observed same-origin paths in `read_pages` instead of scripting a navigation loop. Use short relative paths. If more text is needed, immediately call `read_pages(resume=true)` without URLs to get unread ranges.');
+        browsingRules.push('- For related pages, batch 2–12 observed same-origin paths in `read_pages` instead of a navigation loop. Use short relative paths. If more text is needed, immediately call `read_pages(resume=true)` without URLs to get unread ranges.');
       }
     } else {
       browsingRules.push(

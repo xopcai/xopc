@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>xopc · 浏览器写入与缓存核验</title><style>
+*{box-sizing:border-box}
+body{margin:0;background:#f5f7fa;color:#172337;font:16px/1.72 system-ui,"PingFang SC",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1060px;margin:auto;padding:48px 22px}header{padding:0 4px 18px}
+h1,h2,h3,p{margin:0 0 12px}h1{font-size:clamp(27px,4vw,41px);letter-spacing:-.025em;line-height:1.25}h2{font-size:22px}h3{font-size:16px;margin-top:20px}
+small,footer,.note{color:#52627a;font-size:14px}small{display:block;letter-spacing:.08em;font-weight:650;margin-bottom:14px}
+section,article{border:1px solid #dae1ea;background:white;border-radius:15px;padding:24px;margin:18px 0}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}article{margin:0;padding:18px}strong{font-weight:650}
+article b{display:block;color:#1657ac;font-size:29px;line-height:1.4;margin:6px 0}
+div.scroll{overflow:auto;margin:12px 0 16px}table{width:100%;border-collapse:collapse;white-space:nowrap;font-size:15px}
+td,th{text-align:right;padding:10px 12px;border-bottom:1px solid #e3e9ef}th{color:#48576e;background:#f5f7fa;font-size:14px}
+td:first-child,th:first-child{text-align:left}tr:last-child td{border-bottom:0}
+summary{cursor:pointer;color:#1657ac}details{margin-top:16px}details p{margin-top:10px}
+code{overflow-wrap:anywhere}pre{font-size:13px;overflow:auto;padding:14px;background:#f5f7fa;border-radius:8px}p:last-child{margin-bottom:0}
+@media(max-width:690px){main{padding:24px 12px}.grid{grid-template-columns:1fr;gap:8px}section,article{padding:16px}article b{font-size:24px}td,th{padding:8px}h2{font-size:19px}}
+@media print{main{padding:0}body{background:white;font-size:11pt}article,table{break-inside:avoid}section{padding:12px}td,th{font-size:10pt;padding:6px}pre{white-space:pre-wrap}}
+
+
+a{color:#1657ac}article small{margin:0}article{font-size:14px}.grid{grid-template-columns:repeat(auto-fit,minmax(min(315px,100%),1fr))}
+summary{font-weight:600}details{margin:20px 0 4px}.scroll{border-radius:8px}article b{font-size:clamp(22px,3vw,29px)}
+:focus-visible{outline:2px solid #1657ac}details[open] summary{margin-bottom:12px}tr.mark{background:#eff6ff}
+td small{margin:0}.muted{color:#657285}pre{white-space:pre-wrap}footer{margin:26px 0}
+
+tbody tr:nth-child(even){background:#f5f9ff}td:first-child{font-weight:500}article b{font-size:27px}
+
+section h2{margin-top:0}.focus{border-left:4px solid #2563eb;padding-left:16px}td,th{font-variant-numeric:tabular-nums}
+</style></head><body><main>
+<header><small>XOPC　/　COMPUTER USE　　 2026.12.15</small>
+<h1>重复写入已拦截，成本仍有波动</h1>
+<p>同一条失败轨迹在 Chromium 中回放，服务端收到了正确的数量。两组模型的整套对照未显示稳定的性能提升。</p></header>
+<div class="grid"><article>单次加购的 POST 数<b>3 → 1</b>目标 2 件，最终数量从 6 件回到 2 件</article><article>Flash 通过数<b>23/24 → 22/24</b>Token +26.1%　耗时 +17.5%</article><article>Sol 通过数<b>24/24 → 24/24</b>Token +4.1%　耗时 +75.7%</article></div>
+<section><h2>写入结果如何核验</h2>
+<p>批量填入数量并点击，随后再点一次，刷新页面、填回原数量后再点一次。旧版三次均发送请求。新版拦住后两次并返回最新页面。另测了脚本重放、超时、并发、修改数量和新一轮独立操作。</p>
+<p>同一执行轮次内，通过标签页、地址、控件和表单状态识别疑似重放。Playwright 还会观察同源写请求。页面有变化、预期条件新达成、结果未确认分别记录。已经出现过的文案不能证明写入成功。</p>
+<p class="note">保护范围限于可识别的浏览器动作。异步请求、跨标签页重放或控件重命名可能漏判，同源后台请求可能误判。不能替代服务端幂等键。未在真实商户下单。</p></section>
+<section><h2>主对照 · 96 次真实模型执行</h2>
+<p>每个版本每个模型 24 次。工具调用按外层工具计数，一次脚本可含多个动作。Token 和耗时均为总和，保留失败任务。P95 按任务总 Token 的最近秩计算。</p>
+<div class="scroll"><table><thead><tr><th>模型与版本</th><th>通过</th><th>工具调用</th><th>总 Token</th><th>总耗时 s</th><th>P95 Token</th><th>最大 Token</th></tr></thead><tbody><tr><td>Flash · 基线</td><td>23/24</td><td>101</td><td>781,118</td><td>173.5</td><td>87,326</td><td>110,927</td></tr><tr><td>Flash · 首版</td><td>22/24</td><td>127</td><td>984,646</td><td>203.9</td><td>94,000</td><td>94,241</td></tr><tr><td>Sol · 基线</td><td>24/24</td><td>81</td><td>477,658</td><td>402.6</td><td>50,121</td><td>63,809</td></tr><tr><td>Sol · 首版</td><td>24/24</td><td>83</td><td>497,255</td><td>707.4</td><td>63,608</td><td>65,000</td></tr></tbody></table></div>
+<h3>WebArena-Verified · Reddit 六项</h3><div class="scroll"><table><thead><tr><th>模型与版本</th><th>通过</th><th>调用</th><th>Token</th><th>耗时 s</th><th>续轮命中率</th><th>未命中输入</th><th>可计量任务</th></tr></thead><tbody><tr><td>Flash · 基线</td><td>5/6</td><td>45</td><td>418,904</td><td>95.7</td><td>69.1%</td><td>117,486</td><td>6/6</td></tr><tr><td>Flash · 候选</td><td>5/6</td><td>49</td><td>432,071</td><td>97.6</td><td>70.5%</td><td>116,147</td><td>6/6</td></tr><tr><td>Sol · 基线</td><td>6/6</td><td>37</td><td>247,965</td><td>179.7</td><td>68.3%</td><td>72,283</td><td>6/6</td></tr><tr><td>Sol · 候选</td><td>6/6</td><td>40</td><td>272,648</td><td>286.2</td><td>65.1%</td><td>87,967</td><td>6/6</td></tr></tbody></table></div>
+<p>Flash 从任务 67 未通过变为通过，任务 596 在提交前触及预算收尾阈值，未完成订阅。按官方评分器计分，保留预算结束但外部评分通过的记录。</p>
+<details><summary>查看每项得分与成本</summary><div class="scroll"><table><thead><tr><th>任务</th><th>通过数变化</th><th>原 Token</th><th>新 Token</th><th>原耗时 s</th><th>新耗时 s</th></tr></thead><tbody><tr><td>Flash · 27</td><td>1/1 → 1/1</td><td>62,274</td><td>71,150</td><td>19.7</td><td>17.8</td></tr><tr><td>Flash · 399</td><td>1/1 → 1/1</td><td>31,334</td><td>29,678</td><td>7.1</td><td>6.8</td></tr><tr><td>Flash · 405</td><td>1/1 → 1/1</td><td>87,326</td><td>77,311</td><td>12.5</td><td>16.2</td></tr><tr><td>Flash · 582</td><td>1/1 → 1/1</td><td>46,807</td><td>69,260</td><td>9.3</td><td>14.2</td></tr><tr><td>Flash · 596</td><td>1/1 → 0/1</td><td>80,236</td><td>94,000</td><td>11.7</td><td>12.8</td></tr><tr><td>Flash · 67</td><td>0/1 → 1/1</td><td>110,927</td><td>90,672</td><td>35.5</td><td>29.8</td></tr><tr><td>Sol · 27</td><td>1/1 → 1/1</td><td>40,327</td><td>40,370</td><td>25.5</td><td>24.6</td></tr><tr><td>Sol · 399</td><td>1/1 → 1/1</td><td>27,221</td><td>27,228</td><td>25.2</td><td>21.1</td></tr><tr><td>Sol · 405</td><td>1/1 → 1/1</td><td>50,121</td><td>49,916</td><td>31.0</td><td>28.8</td></tr><tr><td>Sol · 582</td><td>1/1 → 1/1</td><td>26,484</td><td>26,526</td><td>25.5</td><td>51.7</td></tr><tr><td>Sol · 596</td><td>1/1 → 1/1</td><td>63,809</td><td>63,608</td><td>36.2</td><td>52.0</td></tr><tr><td>Sol · 67</td><td>1/1 → 1/1</td><td>40,003</td><td>65,000</td><td>36.3</td><td>108.0</td></tr></tbody></table></div></details>
+<h3>独立迁移集 · 六项各三轮</h3><div class="scroll"><table><thead><tr><th>模型与版本</th><th>通过</th><th>调用</th><th>Token</th><th>耗时 s</th><th>续轮命中率</th><th>未命中输入</th><th>可计量任务</th></tr></thead><tbody><tr><td>Flash · 基线</td><td>18/18</td><td>56</td><td>362,214</td><td>77.8</td><td>87.0%</td><td>26,891</td><td>15/18</td></tr><tr><td>Flash · 候选</td><td>17/18</td><td>78</td><td>552,575</td><td>106.3</td><td>78.3%</td><td>84,491</td><td>15/18</td></tr><tr><td>Sol · 基线</td><td>18/18</td><td>44</td><td>229,693</td><td>222.9</td><td>86.3%</td><td>15,598</td><td>15/18</td></tr><tr><td>Sol · 候选</td><td>18/18</td><td>43</td><td>224,607</td><td>421.3</td><td>84.7%</td><td>16,658</td><td>15/18</td></tr></tbody></table></div>
+<p>Flash 在一次状态切换中把已禁用的按钮误判为操作失败。多页汇总与长文检索也出现了获取证据后再次调用脚本的情况。</p>
+<details><summary>查看每项得分与成本</summary><div class="scroll"><table><thead><tr><th>任务</th><th>通过数变化</th><th>原 Token</th><th>新 Token</th><th>原耗时 s</th><th>新耗时 s</th></tr></thead><tbody><tr><td>Flash · 跨站查表</td><td>3/3 → 3/3</td><td>47,929</td><td>38,129</td><td>14.4</td><td>11.8</td></tr><tr><td>Flash · 五页记录汇总</td><td>3/3 → 3/3</td><td>50,417</td><td>99,958</td><td>9.3</td><td>16.7</td></tr><tr><td>Flash · 切换后核验</td><td>3/3 → 2/3</td><td>70,891</td><td>124,694</td><td>14.3</td><td>22.6</td></tr><tr><td>Flash · 长文定位</td><td>3/3 → 3/3</td><td>64,246</td><td>159,566</td><td>16.3</td><td>31.5</td></tr><tr><td>Flash · 跨域表单</td><td>3/3 → 3/3</td><td>38,310</td><td>38,067</td><td>7.0</td><td>6.2</td></tr><tr><td>Flash · 同页续办</td><td>3/3 → 3/3</td><td>90,421</td><td>92,161</td><td>16.4</td><td>17.4</td></tr><tr><td>Sol · 跨站查表</td><td>3/3 → 3/3</td><td>29,255</td><td>29,242</td><td>33.0</td><td>55.5</td></tr><tr><td>Sol · 五页记录汇总</td><td>3/3 → 3/3</td><td>38,943</td><td>33,692</td><td>35.6</td><td>50.8</td></tr><tr><td>Sol · 切换后核验</td><td>3/3 → 3/3</td><td>29,105</td><td>29,193</td><td>24.1</td><td>47.3</td></tr><tr><td>Sol · 长文定位</td><td>3/3 → 3/3</td><td>32,288</td><td>32,261</td><td>45.4</td><td>68.0</td></tr><tr><td>Sol · 跨域表单</td><td>3/3 → 3/3</td><td>29,673</td><td>29,731</td><td>24.2</td><td>45.5</td></tr><tr><td>Sol · 同页续办</td><td>3/3 → 3/3</td><td>70,429</td><td>70,488</td><td>60.7</td><td>154.0</td></tr></tbody></table></div></details></section>
+<section><h2>KV Cache · 第一个变化出现在哪里</h2>
+<p>首版捕获 265 次请求，227 次与模型计时记录逐任务等长。缓存路由键变化 0 次。下表只统计可对齐、服务商返回有效读数的续轮，命中率为缓存读取 Token 除以输入 Token。</p>
+<div class="scroll"><table><thead><tr><th>模型</th><th>最早变化</th><th>请求数</th><th>命中率</th><th>未命中输入</th><th>平均未命中</th></tr></thead><tbody><tr><td>Flash</td><td>只追加</td><td>55</td><td>88.2%</td><td>38,816</td><td>706</td></tr><tr><td>Flash</td><td>工具结果含折叠标记</td><td>58</td><td>64.3%</td><td>155,390</td><td>2,679</td></tr><tr><td>Flash</td><td>其他工具结果变化</td><td>2</td><td>67.8%</td><td>6,432</td><td>3,216</td></tr><tr><td>Sol</td><td>只追加</td><td>51</td><td>82.2%</td><td>41,382</td><td>811</td></tr><tr><td>Sol</td><td>工具结果含折叠标记</td><td>19</td><td>50.6%</td><td>63,243</td><td>3,329</td></tr></tbody></table></div>
+<p class="focus">两个模型在历史工具结果带折叠标记的请求中，都比仅追加内容的请求读到了更低比例的缓存。应优先检查折叠时机和历史改写范围。新增输入也会产生未命中，无法由差值直接推算可节省的 Token。</p>
+<details><summary>查看首段响应等待</summary><div class="scroll"><table><thead><tr><th>模型与版本</th><th>样本量</th><th>首段等待合计 s</th><th>模型请求合计 s</th><th>等待占比</th></tr></thead><tbody><tr><td>Flash · 基线</td><td>109</td><td>51.8</td><td>127.6</td><td>40.6%</td></tr><tr><td>Flash · 首版</td><td>136</td><td>59.4</td><td>157.3</td><td>37.8%</td></tr><tr><td>Sol · 基线</td><td>89</td><td>305.5</td><td>318.5</td><td>95.9%</td></tr><tr><td>Sol · 首版</td><td>91</td><td>505.7</td><td>526.1</td><td>96.1%</td></tr></tbody></table></div><p>只统计上报了首段计时的请求。服务商和并发负载会影响时间，未控制远端排队。</p></details></section>
+<section><h2>后续修正与独立补测</h2>
+<p>为同页短文本变化补充前后对照，随后在连续读取消耗较多预算时提醒一次，检查现有证据是否够用。只有反复返回相同证据且未恢复时才据此停止工具调用。保留最后一次答复空间。</p>
+<div class="scroll"><table><thead><tr><th>模型</th><th>补测项</th><th>通过</th><th>调用</th><th>总 Token</th><th>耗时 s</th><th>最大 Token</th></tr></thead><tbody><tr><td>Flash</td><td>单页变更核验</td><td>3/3</td><td>8</td><td>47,703</td><td>12.5</td><td>17,477</td></tr><tr><td>Sol</td><td>单页变更核验</td><td>3/3</td><td>6</td><td>29,214</td><td>84.2</td><td>9,754</td></tr><tr><td>Flash</td><td>跨站与迁移任务</td><td>16/18</td><td>67</td><td>477,619</td><td>116.7</td><td>110,551</td></tr><tr><td>Sol</td><td>跨站与迁移任务</td><td>6/6</td><td>14</td><td>73,718</td><td>70.8</td><td>22,212</td></tr></tbody></table></div>
+<p>Flash 迁移集补测对比基线，Token +31.9%，耗时 +50.0%。对比首版，Token -13.6%。Sol 迁移集补测只有一轮。以上不替换主对照样本，尚未对最终修订重跑完整 WebArena。</p>
+<h3>连续写入 · 单独复测</h3>
+<p>上面的 Flash 迁移补测中，两次同页续办失败。一次沿用旧值提交后改值重发，另一次恢复任务后再次执行了先前完成的写入。两轮总量分别达到 103,330 和 110,551 Token。续办按两次委托累计，每次独立计预算。</p>
+<p>随后对已填字段增加提醒。出现写请求且结果核验失败时，在当前任务暂停同一控件的再次提交，即使表单值已变。随后让同一父任务和内存续办共享防护记录。以下均由服务端商品数量和最终答案共同评分。</p>
+<div class="scroll"><table><thead><tr><th>模型</th><th>阶段</th><th>通过</th><th>调用</th><th>总 Token</th><th>耗时 s</th><th>最大 Token</th></tr></thead><tbody><tr><td>Flash</td><td>改值重试保护</td><td>3/3</td><td>12</td><td>85,449</td><td>22.5</td><td>34,802</td></tr><tr><td>Sol</td><td>改值重试保护</td><td>3/3</td><td>12</td><td>66,149</td><td>87.4</td><td>22,114</td></tr><tr><td>Flash</td><td>补充续办保护</td><td>1/3</td><td>31</td><td>256,147</td><td>75.2</td><td>116,980</td></tr></tbody></table></div>
+<p class="note">补测为相同配置下的独立样本。不同阶段按顺序启动，部分进程并行运行。这些小样本无法证明低概率错误已消失。</p>
+<h3>最终数量正确与整题通过分开统计</h3>
+<p>补充续办保护后，Flash 两次带着旧数量直接提交了另一种商品。后续在发现表单沿用上次提交的值时，先返回一次检查提示，并修复了短引用的可见性判断。再往后，针对写请求增加网络等待，将状态栏和告警纳入变化判断。用 140 毫秒延迟回放确认，页面正文不变时仍可读到更新后的金额。</p>
+<div class="scroll"><table><thead><tr><th>模型</th><th>阶段</th><th>最终状态正确</th><th>整题通过</th><th>调用</th><th>总 Token</th><th>耗时 s</th></tr></thead><tbody><tr><td>Flash</td><td>提交前检查</td><td>3/3</td><td>2/3</td><td>16</td><td>107,590</td><td>30.0</td></tr><tr><td>Sol</td><td>提交前检查</td><td>3/3</td><td>3/3</td><td>12</td><td>66,353</td><td>84.6</td></tr><tr><td>Flash</td><td>等待响应并核验状态栏</td><td>3/3</td><td>3/3</td><td>14</td><td>96,973</td><td>23.1</td></tr><tr><td>Sol</td><td>等待响应并核验状态栏</td><td>1/1</td><td>1/1</td><td>4</td><td>22,036</td><td>36.8</td></tr></tbody></table></div>
+<p class="note">状态正确要求服务端商品数量与总额均正确。整题还要求两轮都回答正确。提交前检查阶段 Flash 一次遗漏首轮小计，尽管最终状态和总额正确，仍按失败计。最后一轮 Sol 只做一次冒烟检查。随后又收窄了目标核验时的网络等待范围，排除无关的后台 GET，使用 Chromium 回归验证。</p></section>
+<footer>方法与限制　基线为 main 工作区本轮修改前快照，包含既有优化。首版为加入防重、无进展恢复及预算预留后的冻结快照。模型为 deepseek/deepseek-flash 与 xopc-cloud/openai-codex/gpt-6.1-sol。使用 standard 预算、最多 25 次迭代、每进程并发 1。WebArena-Verified 1.2.3 使用相同镜像与评分器。迁移集为本机多源测试环境。请求比较在 fetch 发送前对模型、指令、工具与历史消息逐项计算摘要，诊断结果不保存正文、密钥或摘要值。跨轮续办缺少逐请求计时，不计入缓存比率。样本有限，不能推断全量榜单成绩或稳定加速。</footer>
+</main></body></html>

@@ -1,6 +1,6 @@
-[data-runtime-avatar="agy"] { --runtime-frames: url("./artwork/agy-motion.png"); }
-[data-runtime-avatar="codex"] { --runtime-frames: url("./artwork/codex-motion.png"); }
-[data-runtime-avatar="claude"] { --runtime-frames: url("./artwork/claude-motion.png"); }
+[data-runtime-avatar="agy"] { --runtime-frames: url("./artwork/agy-motion.svg"); }
+[data-runtime-avatar="codex"] { --runtime-frames: url("./artwork/codex-motion.svg"); }
+[data-runtime-avatar="claude"] { --runtime-frames: url("./artwork/claude-motion.svg"); }
 
 .runtime-avatar-frames {
   background: var(--runtime-frames) 0 0 / 400% 400% no-repeat;

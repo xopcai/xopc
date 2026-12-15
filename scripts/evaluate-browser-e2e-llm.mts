@@ -28,7 +28,9 @@ import { createResolvedModelStream } from '../src/providers/model-call.js';
 import { closeXopcDatabase, openXopcDatabase } from '../src/storage/sqlite/connection.js';
 import { createConversation } from '../src/storage/sqlite/conversation-repository.js';
 
-import { summarizeBrowserCache } from './browser-benchmark/cache-metrics.js';
+import { currentRequestDiffs, traceBenchmarkRequests } from './browser-benchmark/request-prefix.js';
+import { buildTransferTasks } from './browser-benchmark/transfer.js';
+import { summarizeBrowserCache, summarizeRequestDiffs } from './browser-benchmark/cache-metrics.js';
 import { buildLocalE2ETasks, buildSecurityE2ETasks, startLocalBenchmarkServer } from './browser-benchmark/local-apps.js';
 import { buildPublicWebVoyagerSampleTasks, loadExternalJsonlTasks } from './browser-benchmark/public-webvoyager.js';
 import type {
@@ -60,6 +62,7 @@ function parseArgs(argv: string[]) {
     modelRef: typeof args.get('model') === 'string' ? String(args.get('model')) : undefined,
     taskFilter: typeof args.get('task') === 'string' ? String(args.get('task')) : undefined,
     limit: typeof args.get('limit') === 'string' ? Number(args.get('limit')) : undefined,
+    tracePrefix: Boolean(args.get('trace-prefix')),
     judge: Boolean(args.get('judge')),
     output: typeof args.get('output') === 'string' ? String(args.get('output')) : undefined,
     maxIterations: typeof args.get('max-iterations') === 'string' ? Number(args.get('max-iterations')) : 18,
@@ -180,6 +183,8 @@ const playbookStore = new SitePlaybookStore(join(tempRoot, 'browser-playbooks.js
 let tasks: BrowserBenchmarkTask[] = [];
 if (opts.dataset) {
   tasks = loadExternalJsonlTasks(opts.dataset);
+} else if (opts.suite === 'transfer' && localServer) {
+  tasks = buildTransferTasks(localServer, buildLocalE2ETasks(localServer));
 } else if (opts.suite === 'local' && localServer) {
   tasks = buildLocalE2ETasks(localServer, { workflowStore, playbookStore });
 } else if (opts.suite === 'security' && localServer) {
@@ -483,6 +488,7 @@ async function runSingleTask(task: BrowserBenchmarkTask, index: number): Promise
       takeoverRequested: Boolean(runBrowserAssistance) || (hostFacts?.takeoverRequests.length ?? 0) > 0,
       screenshotCount: (hostFacts?.artifacts ?? []).filter((a) => a.kind === 'screenshot').length,
       trajectory,
+      ...(opts.tracePrefix ? { requestDiffs: currentRequestDiffs() } : {}),
     };
     reports[index] = report;
     console.error(`  ${report.passed ? 'PASS' : 'FAIL'} [${index + 1}/${tasks.length}] ${task.id} (${report.toolCalls} calls, ${report.totalTokens} tok, ${Math.round(report.durationMs / 1000)}s, stop=${report.stopReason}) — ${report.graderReason}`);
@@ -520,6 +526,7 @@ async function runSingleTask(task: BrowserBenchmarkTask, index: number): Promise
       takeoverRequested: false,
       screenshotCount: 0,
       trajectory,
+      ...(opts.tracePrefix ? { requestDiffs: currentRequestDiffs() } : {}),
       error: error instanceof Error ? error.message : String(error),
     };
     reports[index] = report;
@@ -529,6 +536,7 @@ async function runSingleTask(task: BrowserBenchmarkTask, index: number): Promise
   }
 }
 
+const trace = opts.tracePrefix ? traceBenchmarkRequests() : undefined;
 try {
   const effectiveConcurrency = localServer ? 1 : Math.min(opts.concurrency, Math.max(1, tasks.length));
   console.error(`[browser-e2e-llm] Running ${tasks.length} tasks with model=${modelRef} suite=${opts.dataset ?? opts.suite} concurrency=${effectiveConcurrency}`);
@@ -539,7 +547,8 @@ try {
       const idx = nextIdx;
       nextIdx += 1;
       if (idx >= tasks.length) break;
-      await runSingleTask(tasks[idx]!, idx);
+      if (trace) await trace.run(() => runSingleTask(tasks[idx]!, idx));
+      else await runSingleTask(tasks[idx]!, idx);
     }
   });
   await Promise.all(workers);
@@ -606,6 +615,7 @@ try {
     timestamp: new Date().toISOString(),
     summary: {
       promptCache: summarizeBrowserCache(reports),
+      ...(opts.tracePrefix ? { requestPrefix: summarizeRequestDiffs(reports) } : {}),
       modelLatency: {
         requests: requests.length,
         firstDeltaSamples: firstDeltas.length,
@@ -637,6 +647,7 @@ try {
   console.log(JSON.stringify(outputReport, null, 2));
   if (passedTotal < reports.length) process.exitCode = 1;
 } finally {
+  trace?.close();
   await runtime.shutdown().catch(() => {});
   await localServer?.close().catch(() => {});
   closeXopcDatabase();

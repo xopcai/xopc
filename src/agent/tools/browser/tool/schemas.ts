@@ -181,16 +181,13 @@ export const BrowserUseActionSchema = Type.Union([
   Close,
 ]);
 
-// Compact provider-facing sequence step schema (runtime validation still enforces exact per-action fields via BrowserUseActionSchema).
+// Only the provider schema uses string enums. The action decoder above still validates literal unions.
+function providerEnum<const T extends string[]>(...values: T) {
+  return Type.Unsafe<T[number]>(Type.String({ enum: values }));
+}
+
 const ProviderSequenceStep = Type.Object({
-  action: Type.Union([
-    Type.Literal('click'),
-    Type.Literal('hover'),
-    Type.Literal('fill'),
-    Type.Literal('select'),
-    Type.Literal('press'),
-    Type.Literal('scroll'),
-  ]),
+  action: providerEnum('click', 'hover', 'fill', 'select', 'press', 'scroll'),
   ref: Type.Optional(Ref),
   value: Type.Optional(Type.String()),
   submit: Type.Optional(Type.Boolean()),
@@ -245,7 +242,7 @@ const BROWSER_USE_BASE_PROPERTIES = {
   revision: Type.Optional(Revision),
   ref: Type.Optional(Ref),
   expect: Type.Optional(ExpectationSchema),
-  visual: Type.Optional(Type.Union([Type.Literal('never'), Type.Literal('auto'), Type.Literal('always')])),
+  visual: Type.Optional(providerEnum('never', 'auto', 'always')),
   url: Type.Optional(Type.String({ minLength: 1 })),
   resume: Type.Optional(Type.Boolean({ description: 'read_pages only: true reads the next buffered ranges from the last batch without navigating. Omit urls and beforeHeading.' })),
   urls: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 2048 }), { minItems: 2, maxItems: MAX_READ_PAGES,
@@ -277,41 +274,27 @@ const BROWSER_USE_BASE_PROPERTIES = {
   }, { additionalProperties: false, description: 'Optional viewport crop region for action="visual_read".' })),
   toolName: Type.Optional(Type.String({ minLength: 1, maxLength: 80, description: 'Site-declared WebMCP tool name for action="webmcp_call".' })),
   args: Type.Optional(Type.Record(Type.String(), Type.Unknown(), { description: 'JSON arguments for action="webmcp_call".' })),
-  direction: Type.Optional(Type.Union([Type.Literal('back'), Type.Literal('forward'), Type.Literal('reload')])),
-  condition: Type.Optional(Type.Union([
-    Type.Literal('page_idle'),
-    Type.Literal('text'),
-    Type.Literal('visible'),
-    Type.Literal('hidden'),
-  ])),
+  direction: Type.Optional(providerEnum('back', 'forward', 'reload')),
+  condition: Type.Optional(providerEnum('page_idle', 'text', 'visible', 'hidden')),
   timeoutMs: Type.Optional(Type.Number({ minimum: 100, maximum: 120_000 })),
   paths: Type.Optional(Type.Array(Type.String({ minLength: 1 }), { minItems: 1, maxItems: 20 })),
-  operation: Type.Optional(Type.Union([
-    Type.Literal('list'),
-    Type.Literal('create'),
-    Type.Literal('activate'),
-    Type.Literal('close'),
-    Type.Literal('get'),
-    Type.Literal('save'),
-    Type.Literal('run'),
-    Type.Literal('delete'),
-  ])),
+  operation: Type.Optional(providerEnum('list', 'create', 'activate', 'close', 'get', 'save', 'run', 'delete')),
   tabId: Type.Optional(Type.String()),
   steps: Type.Optional(Type.Array(ProviderSequenceStep, { minItems: 1, maxItems: 10 })),
   query: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
   offset: Type.Optional(Type.Integer({ minimum: 0 })),
   maxChars: ExtractMaxChars,
   beforeHeading: BeforeHeading,
-  selector: Type.Optional(Type.String({ minLength: 1, maxLength: 400, description: 'CSS selector for query_dom (e.g. "[role=feed] article", ".product-card").' })),
-  fields: Type.Optional(Type.Record(Type.String(), Type.String(), { description: 'Field extractors for query_dom: "." for element text, "subSel" for child text, "subSel@attr" or "@attr" for attributes.' })),
-  limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100, description: 'Max matched items returned by query_dom (default 50, max 100) or network (default 10, max 30).' })),
+  selector: Type.Optional(Type.String({ minLength: 1, maxLength: 400, description: 'query_dom CSS selector. Scope to relevant rows or links.' })),
+  fields: Type.Optional(Type.Record(Type.String(), Type.String(), { description: 'query_dom: "." text, "css" child text, "@attr" or "css@attr" attribute. @href resolves HTTP links to absolute URLs.' })),
+  limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100, description: 'query_dom/queryDom: default 50, max 100. network: default 10, max 30.' })),
   urlIncludes: Type.Optional(Type.String({ minLength: 1, maxLength: 200, description: 'Case-insensitive URL substring filter for action="network".' })),
   method: Type.Optional(Type.String({ minLength: 1, maxLength: 16, description: 'HTTP method filter for action="network" (e.g. GET, POST).' })),
   statusMin: Type.Optional(Type.Integer({ minimum: 100, maximum: 599, description: 'Minimum HTTP status filter for action="network".' })),
   statusMax: Type.Optional(Type.Integer({ minimum: 100, maximum: 599, description: 'Maximum HTTP status filter for action="network".' })),
   includeBody: Type.Optional(Type.Boolean({ description: 'Include redacted JSON/text bodies in action="network" (default true).' })),
   maxBodyChars: Type.Optional(Type.Integer({ minimum: 200, maximum: 16_000, description: 'Per-entry body char cap for action="network" (default 4000).' })),
-  code: Type.Optional(Type.String({ minLength: 1, maxLength: 16_000, description: 'Isolated async JS body (NO document/window/fetch). Use browser.* helpers: navigate(url), observe()->{url,title,revision,nodes}, extract({query,offset,maxChars})->{text,hasMore,nextOffset}, queryDom(sel,fields?,limit?)->{items,totalMatched}, network({urlIncludes,method,limit})->{entries,totalBuffered}, mapTabs(urls,{selector,fields,maxChars,concurrency}), visualRead(question), downloads(), click(ref), drag(fromRef,toRef|{deltaX,deltaY}), fill(ref,val,{submit}), select(ref,val), press(key,ref?), scroll(deltaY), wait(cond,opts), history(dir), tabs(op,{tabId,url}); plus persistent `state`, log(...args), sleep(ms), parseUrl(url). Return a JSON value.' })),
+  code: Type.Optional(Type.String({ minLength: 1, maxLength: 16_000, description: 'Isolated async JS body (NO document/window/fetch). Use browser.* helpers: navigate(url), observe()->{url,title,revision,nodes}, extract({query,offset,maxChars})->{text,hasMore,nextOffset}, queryDom(sel,fields?,limit?)->{items,totalMatched}, network({urlIncludes,method,limit})->{entries,totalBuffered}, mapTabs(urls,{selector,fields,maxChars,concurrency}), visualRead(question), downloads(), click(ref), drag(fromRef,toRef|{deltaX,deltaY}), fill(ref,val,{submit}), select(ref,val), press(key,ref?), scroll(deltaY), wait(cond,opts), history(dir), tabs(op,{tabId,url}); plus persistent `state`, log(...args), sleep(ms), (await parseUrl(url)).pathname. Return a JSON value.' })),
   workflowId: Type.Optional(Type.String({ minLength: 1, maxLength: 80, description: 'Workflow slug ID for action="workflow" (save/run/delete).' })),
   name: Type.Optional(Type.String({ minLength: 1, maxLength: 120, description: 'Human-readable name for action="workflow", operation="save".' })),
   goal: Type.Optional(Type.String({ minLength: 1, maxLength: 2_000, description: 'Natural-language goal stored for self-healing when saving a workflow.' })),
@@ -481,7 +464,7 @@ export function buildBrowserUseSchema(options?: BuildBrowserUseSchemaOptions): T
 
   const properties: Record<string, TSchema> = {
     action: options?.compact
-      ? Type.Unsafe<BrowserUseToolActionName>(Type.String({ enum: actions }))
+      ? providerEnum(...actions)
       : actions.length === 1 ? Type.Literal(actions[0]!) : Type.Union(actions.map((name) => Type.Literal(name))),
   };
   for (const key of Object.keys(BROWSER_USE_BASE_PROPERTIES) as BrowserUsePropertyKey[]) {

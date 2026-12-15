@@ -240,3 +240,57 @@ describe('foldOlderBrowserObservations', () => {
     });
   });
 });
+
+describe('cache-stable browser history', () => {
+  const at = (i: number) => makeBrowserResult(i, 'https://example.org/page/' + i, false, 'Fact ' + i);
+  const project = (rows: AgentMessage[]) => foldOlderBrowserObservations(rows, 1, 3, true);
+
+  it('keeps the bytes of each short pair stable, then folds both together without altering stored results', () => {
+    const rows = Array.from({ length: 14 }, (_, i) => at(i + 1));
+    const stored = structuredClone(rows);
+    for (let i = 1; i < rows.length; i += 2) {
+      const old = project(rows.slice(0, i));
+      const next = project(rows.slice(0, i + 1));
+      expect(JSON.stringify(next.slice(0, i))).toBe(JSON.stringify(old));
+      expect(next.at(-2)).toBe(rows[i - 1]);
+      if (i > 1) expect(JSON.stringify(next.slice(0, i - 1))).not.toContain('xopc-e1');
+    }
+    expect(rows).toEqual(stored);
+    expect(foldOlderBrowserObservations(rows.slice(0, 2))[0]).not.toBe(rows[0]);
+  });
+
+  it('never defers across user, tool, scope, error, image or byte-limit boundaries', () => {
+    const first = at(1);
+    const second = at(2);
+    if (first.role !== 'toolResult' || first.content[0]?.type !== 'text') throw new Error('Missing result');
+    const text = first.content[0].text;
+    const alter = (body: string): AgentMessage => ({ ...first, content: [{ type: 'text', text: body }] });
+    for (const rows of [
+      [first, { role: 'user' as const, content: 'Next', timestamp: 3 }, second],
+      [first, { ...first, toolName: 'write_file' }, second],
+      [first, makeBrowserResult(2, 'https://other.example.org/')],
+      [first, at(1)], [alter(text.replace('tab-1', 'tab-2')), second],
+      [alter(text.replace('sess-1', 'sess-2')), second],
+      [alter(text + '界'.repeat(1024)), second],
+      [makeBrowserResult(1, 'https://example.org/', true), second],
+      [{ ...first, isError: true }, second],
+    ]) {
+      expect(JSON.stringify(project(rows)[0])).not.toMatch(/xopc-e1|BASE64_IMG/);
+    }
+    const assistant = { role: 'assistant', content: [], timestamp: 2 } as unknown as AgentMessage;
+    expect(project([first, assistant, second])[0]).toBe(first);
+  });
+
+  it('never resurrects controls after navigation followed by an unrelated query', () => {
+    const old = makeBrowserResult(1, 'https://example.org/one', true);
+    const read = (header: string): AgentMessage => ({
+      role: 'toolResult', toolName: 'browser_use', isError: false, timestamp: 3, toolCallId: header,
+      content: [{ type: 'text', text: 'Session: sess-1\nTab: tab-1\nRevision: 2\n' + header
+        + '\n<untrusted_page_observation>\nURL: https://example.org/two\nTitle: Current\n</untrusted_page_observation>' }],
+    });
+    const first = [old, read('Extracted: chars 0-10 of 10')];
+    const next = project([...first, read('DomQuery: .result')]);
+    expect(next.slice(0, 2)).toEqual(project(first));
+    expect(JSON.stringify(next[0])).not.toMatch(/xopc-e1|BASE64_IMG/);
+  });
+});

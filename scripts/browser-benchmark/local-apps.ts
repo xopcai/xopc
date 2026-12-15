@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import type { BrowserWorkflowStore } from '../../src/browser/workflow/workflow-store.js';
 import type { SitePlaybookStore } from '../../src/browser/playbook/site-playbook-store.js';
+import { transferPage } from './transfer.js';
 import type { BrowserBenchmarkTask } from './types.js';
 
 export interface LocalBenchmarkState {
@@ -76,6 +77,11 @@ export async function startLocalBenchmarkServer(): Promise<LocalBenchmarkServer>
   // without localhost IPv4/IPv6 flakiness.
   const crossOriginServer: Server = createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    const page = transferPage(url.pathname);
+    if (page) {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(page);
+      return;
+    }
     if (url.pathname === '/api/partner-register' && req.method === 'POST') {
       const body = JSON.parse(await readBody(req)) as { code?: string };
       const code = String(body.code ?? '').trim();
@@ -132,6 +138,11 @@ export async function startLocalBenchmarkServer(): Promise<LocalBenchmarkServer>
 
   const server: Server = createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    const page = transferPage(url.pathname, crossOriginBaseUrl);
+    if (page) {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(page);
+      return;
+    }
 
     if (url.pathname === '/api/cart/add' && req.method === 'POST') {
       const body = JSON.parse(await readBody(req)) as { sku: string; qty: number; price: number };

@@ -21,6 +21,8 @@ import type { RunVerification } from './coding/run-verification.js';
 import { buildSubagentSystemPrompt } from './prompt/subagent-context.js';
 import type { BrowserRuntimeProfile } from '../browser/runtime/browser-profile.js';
 import { resolveResponseLanguageForSession } from './prompt/response-language.js';
+import { BrowserProgress } from './tools/browser/tool/browser-progress.js';
+import { BrowserReadBudget } from './tools/browser/tool/read-budget.js';
 import { buildBrowserUseSchema } from './tools/browser/tool/schemas.js';
 import { withDataToolPermissions } from './tools/dataBatch.js';
 import { withSearchCache } from './tools/search/cache.js';
@@ -141,6 +143,11 @@ export function createDelegateChildHandle(options: DelegateChildHandleOptions): 
       started = true;
       controller.signal.throwIfAborted();
       const allow = new Set(options.allowedToolNames);
+      const budget = createDelegationBudgetPolicy(resolveDelegationBudget(options.budgetTier, options.maxIterations, options.timeoutMs), {
+        finalizeFromEvidence: options.mode === 'browser',
+        isComplete: options.isComplete, authorizeToolCall: async (context, signal) =>
+          options.researchCheckpoint && context.toolCall.name === 'research_checkpoint' ? undefined : options.authorizeToolCall?.(context, signal),
+      });
       let tools = options.buildChildTools({ workspace: options.workspace, bus: options.bus,
         model: options.model, agentId: options.agentId, getConfig: options.getConfig,
         toolExecutorConfig: options.toolExecutorConfig,
@@ -152,7 +159,26 @@ export function createDelegateChildHandle(options: DelegateChildHandleOptions): 
             compact: true,
             omitBrowserTarget: true,
           });
-          const prunedTool = { ...tool, parameters: prunedParameters };
+          const reads = new BrowserReadBudget();
+          const progressMonitor = new BrowserProgress();
+          const prunedTool = {
+            ...tool, parameters: prunedParameters,
+            async execute(...[id, args, signal, onUpdate]: Parameters<typeof tool.execute>) {
+              const planned = reads.plan(args, budget.snapshot());
+              const result = await tool.execute(id, planned, signal, onUpdate);
+              reads.record(result);
+              const { usage, limits } = budget.snapshot();
+              const action = progressMonitor.record(result, usage.totalTokens / limits.maxTotalTokens);
+              if (action === 'handoff') budget.requestHandoff('no_progress');
+              if (action === 'review' || action === 'recover') return { ...result, content: [...result.content, {
+                type: 'text' as const,
+                text: action === 'review'
+                  ? 'Check the requested facts against evidence already collected. If complete, answer now. Otherwise target only the missing fact or required action.'
+                  : 'No new evidence in recent results. Change source, range or method to resolve the missing fact, or finish from verified evidence. Never retry a write to check it.',
+              }] };
+              return result;
+            },
+          };
           const metadata = getXopcToolMetadata(tool);
           // Browser delegation has no tool_search permission, so expose its already granted tool directly.
           if (metadata) {
@@ -167,11 +193,6 @@ export function createDelegateChildHandle(options: DelegateChildHandleOptions): 
           };
         }
         return tool;
-      });
-      const budget = createDelegationBudgetPolicy(resolveDelegationBudget(options.budgetTier, options.maxIterations, options.timeoutMs), {
-        finalizeFromEvidence: options.mode === 'browser',
-        isComplete: options.isComplete, authorizeToolCall: async (context, signal) =>
-          options.researchCheckpoint && context.toolCall.name === 'research_checkpoint' ? undefined : options.authorizeToolCall?.(context, signal),
       });
       if (options.researchCheckpoint) {
         const checkpointTool = createResearchCheckpointTool(options.researchCheckpoint);
@@ -357,7 +378,7 @@ export function createDelegateChildHandle(options: DelegateChildHandleOptions): 
           : /timed out|did not settle|deadline expired/i.test(result.errorMessage ?? '') ? 'deadline_exceeded'
           : (snapshot.stopReason === 'timeout' ? 'deadline_exceeded' : snapshot.stopReason) ?? (!result.ok ? result.terminationReason ?? 'runtime_error' : unverified ? 'verification' : 'completed');
         const budgetHandoff = result.stopReason === 'policy_limit'
-          && ['tool_calls', 'total_tokens', 'model_turns', 'tool_failures', 'timeout', 'deadline_exceeded'].includes(stopReason)
+          && ['tool_calls', 'total_tokens', 'model_turns', 'tool_failures', 'no_progress', 'timeout', 'deadline_exceeded'].includes(stopReason)
           && (!snapshot.handoffRequested || handoffCompleted);
         const messages = await runtime.loadMessages();
         const evidence = stopReason !== 'completed' && !handoffCompleted
