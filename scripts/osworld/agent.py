@@ -15,6 +15,9 @@ import threading
 from typing import NamedTuple
 import xml.etree.ElementTree as ET
 
+from document_feedback import DocumentMenuFeedback, requests_text_case
+from image_edit import broad_image_change_region, image_transform_goal
+
 
 DEFAULT_MODEL = "xopc-cloud/openai-codex/gpt-6.1-sol"
 REPO = Path(__file__).resolve().parents[2]
@@ -35,6 +38,18 @@ SETTINGS_READBACK_REQUIRED = (
     "Completion is pending a fresh readback. Open the application's persistent Preferences or Settings, "
     "not a session-only menu toggle. If already correct, keep the value. Use Save or Apply when available, "
     "then reopen the setting and read its value before finishing."
+)
+IMAGE_EDIT_GUIDANCE = (
+    "For a visual transform, choose an image or canvas editing command and inspect the actual content after it. "
+    "A view command only changes the display. A menu click can open a submenu without editing. Do not reapply "
+    "a reversible transform once the canvas shows the requested result. For an in-app visual edit, finish "
+    "after verifying it. Use the app's file workflow if the user asks to save or export. "
+)
+IMAGE_EDIT_CHANGE = (
+    "The center of the workspace changed broadly after your previous input. Check whether the actual canvas "
+    "now shows the requested transformation or a menu, dialog, or view change. If it shows the requested "
+    "transform, do not reapply it. Return a successful finished proposal for an in-app edit or complete "
+    "the requested Save or Export."
 )
 WORKSHEET_SAVE_CONTINUATION = (
     "The Save input returned to the same Calc workbook and no dialog is visible. Verify the requested edits on "
@@ -1210,6 +1225,7 @@ class XopcAgent:
         self.loop_hints = 0
         self.loop_replans = 0
         self.previous_frame = None
+        self.document_menu_feedback = DocumentMenuFeedback()
         self.click_transition_steps = 0
         self.feedback = None
         self.feedback_steps = 0
@@ -1318,6 +1334,9 @@ class XopcAgent:
                 self.feedback = None
             elif previous_copy:
                 # Small changes in another app should not replace recently visible copy confirmation.
+                return
+            elif self.feedback.get("documentEdit") and self.feedback["inputsAgo"] <= 3:
+                # The Save sequence can momentarily obscure the verified text.
                 return
         if self.previous_frame is None or self.pending["action"] not in ("click", "pressKeys"):
             return
@@ -1448,11 +1467,24 @@ class XopcAgent:
         self.document_recall_steps += int("previousDocument" in context)
         digest = hashlib.sha256(image).hexdigest()
         stamp = visual_stamp(image)
+        image_edit = (self.model == "deepseek/deepseek-flash" and not obs.get("accessibility_tree")
+                      and image_transform_goal(instruction))
+        image_edit_region = None
+        image_edit_feedback = None
+        if image_edit and self.visual_feedback and self.pending and self.previous_frame:
+            previous_image, previous_stamp = self.previous_frame
+            image_edit_region = broad_image_change_region(
+                previous_stamp, stamp, (STAMP_WIDTH, STAMP_HEIGHT), (width, height))
+            if image_edit_region:
+                image_edit_feedback = feedback_crop(previous_image, image, previous_stamp, stamp, width, height,
+                                                    region=image_edit_region)
         readback = None
         if self.save_receipt_guidance:
             settings_view = settings_observations[0] if settings_observations else None
             readback = self.observe_settings_readback(settings_view, stamp)
         click_evidence = None
+        document_case_feedback = (self.model == "deepseek/deepseek-flash" and self.visual_feedback
+                                  and not obs.get("accessibility_tree") and requests_text_case(instruction))
         # Reaching predict with a new observation means the runner completed the preceding step.
         if self.pending is not None:
             if (self.settings_readback_requested and self.pending["action"] != "wait"
@@ -1461,6 +1493,14 @@ class XopcAgent:
                 self.settings_readback_observed = True
             if self.visual_feedback:
                 self.observe_feedback(image, stamp, width, height)
+            if document_case_feedback and self.previous_frame is not None:
+                previous_image, previous_stamp = self.previous_frame
+                kind = self.pending["action"]
+                action = json.loads(self.pending["actionPreview"]) if kind in ("click", "pressKeys") else {"kind": kind}
+                if crop := self.document_menu_feedback.observe(previous_image, image, action, FEEDBACK_MAX_BYTES):
+                    self.feedback = {"image": base64.b64encode(crop).decode(),
+                                     "afterInput": "the menu command (visible document text)", "inputsAgo": 1,
+                                     "beforeStamp": previous_stamp, "documentEdit": True}
             if (self.click_transition_evidence and self.pending["action"] == "click"
                     and self.previous_frame is not None):
                 previous_image, previous_stamp = self.previous_frame
@@ -1496,12 +1536,17 @@ class XopcAgent:
                 "responding to a safe action. If your recent input caused content to disappear or otherwise "
                 "changed it outside the requested edits, undo that unintended change using the app's enabled Undo "
                 "control or its normal Undo shortcut. Verify the restoration on a fresh frame before continuing. "
-                + ("Verify requested edits in the current view. Save to the same file through the normal in-place "
+                + (IMAGE_EDIT_GUIDANCE if image_edit else
+                   "Verify requested edits in the current view. Save to the same file through the normal in-place "
                    "command when the app supports it. For an in-app visual edit that would require a separate export "
                    "or a new-format copy, finish after verifying the visible change. Follow any explicit file, path, "
                    "export, or format requirement in the task. " if self.in_place_edit_guidance else
                    "For requested file edits, save the edited file in its existing format and verify the save "
                    "completed before claiming success. Follow any format or saving instructions in the task. ")
+                + ("For text case changes, choose the exact requested case command. When the menu closes, verify "
+                   "the letters in the visible text or before/after crop. If they match the requested case, save in "
+                   "the existing format and finish after the save settles. Reopen the menu only if the text is still wrong. "
+                   if document_case_feedback else "")
                 + ("If you observed the requested value in a settings dialog, then pressed its Save or Apply button "
                    "and the next frame shows the dialog closed without an error or pending confirmation, carry that "
                    "evidence forward. For persistent settings, verify the saved value in the application's actual "
@@ -1645,7 +1690,11 @@ class XopcAgent:
             request["desktopDocumentEvidence"] = True
         if self.presentation_review:
             request["desktopPresentationReview"] = True
-        if click_evidence is not None:
+        if image_edit_feedback is not None:
+            request["feedback"] = {"image": base64.b64encode(image_edit_feedback).decode(),
+                                   "afterInput": "an input that changed the center of the workspace", "inputsAgo": 1}
+            self.feedback_steps += 1
+        elif click_evidence is not None:
             request["feedback"] = click_evidence
         elif self.feedback is not None:
             request["feedback"] = {key: self.feedback[key] for key in ("image", "afterInput", "inputsAgo")}
@@ -1657,6 +1706,8 @@ class XopcAgent:
         elif cycle_input is not None:
             request["recovery"] = ("A sequence returned to this view twice. Choose a different next input from the one "
                                    "that would restart it: " + json.dumps(cycle_input) + ".")
+        if image_edit_region:
+            request["recovery"] = IMAGE_EDIT_CHANGE
         if worksheet_save_acknowledged:
             request["recovery"] = WORKSHEET_SAVE_CONTINUATION
             if worksheet_save_view[1] == "false":
