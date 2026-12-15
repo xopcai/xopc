@@ -204,10 +204,11 @@ export function runEmbeddedDomOperation(input: EmbeddedDomOperation): unknown {
       || legend
       || el.getAttribute('alt')
       || el.getAttribute('placeholder')
-      || buttonValue
+      || (el.tagName === 'INPUT' && buttonValue)
       || renderedText.trim()
       || imageLabel
       || el.getAttribute('title')
+      || buttonValue
       || '',
     );
   };
@@ -236,6 +237,10 @@ export function runEmbeddedDomOperation(input: EmbeddedDomOperation): unknown {
     if (inputEl.checked || el.getAttribute('aria-checked') === 'true') states.push('checked');
     if (el.getAttribute('aria-expanded') === 'true') states.push('expanded');
     if (el.getAttribute('aria-selected') === 'true') states.push('selected');
+    const pressed = el.getAttribute('aria-pressed');
+    if (pressed === 'true') states.push('pressed');
+    if (pressed === 'false') states.push('not-pressed');
+    if (pressed === 'mixed') states.push('mixed-pressed');
     if (el.getAttribute('contenteditable') === '' || el.getAttribute('contenteditable') === 'true' || el.getAttribute('contenteditable') === 'plaintext-only') {
       states.push('contenteditable');
     }

@@ -836,6 +836,8 @@ export async function* runExternalProjectTurn(
           continue;
         }
 
+        acceptingSteers = false;
+        notifyNativeSteerState();
         if (attemptFailure) failure = attemptFailure;
         break;
       }

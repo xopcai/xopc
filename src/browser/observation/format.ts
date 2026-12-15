@@ -54,8 +54,14 @@ export function formatBrowserExtractedText(
   ].join('\n');
 }
 
+// Keep short results easy to scan and avoid repeated indentation on large arrays.
+function formatStructuredResult(value: unknown): string {
+  const compact = JSON.stringify(value);
+  return compact.length > 512 ? compact : JSON.stringify(value, null, 2);
+}
+
 export function formatBrowserDomQuery(domQuery: BrowserDomQueryResult): string {
-  const serialized = JSON.stringify(domQuery.items, null, 2);
+  const serialized = formatStructuredResult(domQuery.items);
   const clipped = serialized.length > 10_000
     ? `${serialized.slice(0, 10_000)}\n... (truncated ${serialized.length - 10_000} chars)`
     : serialized;
@@ -75,7 +81,7 @@ export function formatBrowserDomQuery(domQuery: BrowserDomQueryResult): string {
 }
 
 export function formatBrowserNetwork(network: BrowserNetworkResult): string {
-  const serialized = JSON.stringify(network.entries, null, 2);
+  const serialized = formatStructuredResult(network.entries);
   const clipped = serialized.length > 14_000
     ? `${serialized.slice(0, 14_000)}\n... (truncated ${serialized.length - 14_000} chars)`
     : serialized;
@@ -145,7 +151,7 @@ export function formatBrowserScriptResult(
     try {
       formattedValue = typeof scriptResult.value === 'string'
         ? scriptResult.value
-        : JSON.stringify(scriptResult.value, null, 2);
+        : formatStructuredResult(scriptResult.value);
     } catch {
       formattedValue = String(scriptResult.value);
     }

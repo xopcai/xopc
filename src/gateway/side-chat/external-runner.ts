@@ -668,6 +668,8 @@ export async function runSideChatExternalTurn(
         continue;
       }
 
+      acceptingSteers = false;
+      notifyNativeSteerState();
       if (attemptFailure) failure = attemptFailure;
       break;
     }

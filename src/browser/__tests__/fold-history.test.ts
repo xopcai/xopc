@@ -29,6 +29,95 @@ function makeBrowserResult(rev: number, url: string, withImage = false, pageText
 }
 
 describe('foldOlderBrowserObservations', () => {
+  function extraction(revision: number, { tab = 'tab-1', offset = 0, total = 1400, body = 'a', url = 'https://example.org/detail' } = {}): AgentMessage {
+    const text = [
+      'Session: sess-1', `Tab: ${tab}`, `Revision: ${revision}`,
+      `Extracted: chars ${offset}-${offset + 700} of ${total}`,
+      '<untrusted_page_observation>', `URL: ${url}`, 'Title: Product details',
+      body.repeat(700), '</untrusted_page_observation>',
+    ].join('\n');
+    return {
+      role: 'toolResult', toolCallId: `read-${revision}`, toolName: 'browser_use', isError: false,
+      timestamp: revision, content: [{ type: 'text', text }],
+    };
+  }
+
+  it('keeps the serialized prefix stable between pairs of independent reads', () => {
+    const reads = Array.from({ length: 7 }, (_, i) => extraction(i, { total: 700, url: `https://example.org/${i}` }));
+    for (const n of [4, 6]) {
+      const prefix = foldOlderBrowserObservations(reads.slice(0, n), 1, 3, true);
+      const next = foldOlderBrowserObservations(reads.slice(0, n + 1), 1, 3, true);
+      expect(JSON.stringify(next.slice(0, n))).toBe(JSON.stringify(prefix));
+      expect(prefix.slice(-2)).toEqual(reads.slice(n - 2, n));
+      expect(prefix[n - 3]).not.toBe(reads[n - 3]);
+      expect(foldOlderBrowserObservations(reads.slice(0, n))[n - 3]).toBe(reads[n - 3]);
+    }
+  });
+
+  it('protects continuation ranges, batches and failures at a cache fold boundary', () => {
+    const second = extraction(2, { total: 700 });
+    if (second.role !== 'toolResult' || second.content[0]?.type !== 'text') throw new Error('Missing read');
+    const text = second.content[0].text;
+    const protectedReads = [
+      extraction(2, { offset: 700 }),
+      extraction(2),
+      { ...second, content: [{ type: 'text' as const, text: text.replace('of 700', 'of 1400 — next offset 700') }] },
+      { ...second, content: [...second.content, { type: 'text' as const, text: 'Another result' }] },
+      { ...second, isError: true },
+    ];
+    for (const protectedRead of protectedReads) {
+      const reads = [extraction(1), protectedRead, extraction(3, { body: 'b' }), extraction(4, { body: 'c' })];
+      expect(foldOlderBrowserObservations(reads, 1, 3, true)[1]).toBe(protectedRead);
+    }
+  });
+
+  it('keeps the newest copy of identical reads without modifying the source transcript', () => {
+    const earlier = extraction(3);
+    const latest = extraction(4);
+    const messages = [earlier, latest];
+    const projected = foldOlderBrowserObservations(messages);
+    expect(projected[0]).toMatchObject({ content: [{ text: expect.stringContaining('Identical read retained') }] });
+    expect(projected[1]).toBe(latest);
+    expect(JSON.stringify(projected).split('a'.repeat(700))).toHaveLength(2);
+    expect(JSON.stringify(earlier)).toContain('a'.repeat(700));
+  });
+
+  it('retains unique evidence alongside a duplicate in a batch', () => {
+    const batch = extraction(1);
+    const other = extraction(2, { body: 'b', url: 'https://example.org/other' });
+    if (batch.role !== 'toolResult' || other.role !== 'toolResult') throw new Error('Missing tool result');
+    batch.content = [...batch.content, ...other.content];
+    const [folded] = foldOlderBrowserObservations([batch, extraction(3)]);
+    expect(folded).toMatchObject({ content: [
+      { text: expect.stringContaining('Identical read retained') }, other.content[0],
+    ] });
+  });
+
+  it('does not merge different ranges, page contents, tabs, origins or failed reads', () => {
+    const earlier = extraction(1);
+    const failed = extraction(2);
+    if (failed.role !== 'toolResult') throw new Error('Missing tool result');
+    failed.isError = true;
+    for (const latest of [extraction(2, { offset: 700 }), extraction(2, { body: 'b' }),
+      extraction(2, { tab: 'tab-2' }), extraction(2, { url: 'https://example.net/detail' }), failed]) {
+      expect(foldOlderBrowserObservations([earlier, latest])[0]).toBe(earlier);
+    }
+  });
+
+  it('retires stale controls and images only after a newer same-tab extraction navigates away', () => {
+    const url = 'https://example.org/list';
+    const dom = makeBrowserResult(3, url, true, 'Keep this list evidence');
+    if (dom.role !== 'toolResult' || dom.content[0]?.type !== 'text') throw new Error('Missing observation');
+    dom.content[0].text = 'Browser: Playwright\n' + dom.content[0].text;
+    for (const latest of [extraction(2), extraction(3), extraction(4, { tab: 'other' }), extraction(4, { url })]) {
+      expect(foldOlderBrowserObservations([dom, latest])[0]).toBe(dom);
+    }
+    const [older, active] = foldOlderBrowserObservations([dom, extraction(4)]);
+    expect(older).toMatchObject({ content: [{ text: expect.stringContaining('Keep this list evidence') }] });
+    expect(JSON.stringify(older)).not.toMatch(/xopc-e1|BASE64_IMG/);
+    expect(JSON.stringify(active)).toContain('a'.repeat(700));
+  });
+
   it('preserves distinct sources when an older batch result is compacted', () => {
     const read = (id: string) => ({
       type: 'text' as const,

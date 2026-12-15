@@ -644,6 +644,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
       // Project using host tool-call ids before provider hygiene rewrites them.
       const computerMessages = foldOlderBrowserObservations(
         retainReadProjectionDetails(projectSourceContextsForLlm(sourceMessages)),
+        1, 3, promptCachePolicy.mode !== 'off',
       ).map(message => {
         if (message.role !== 'toolResult' || message.toolName !== 'computer_use') return message;
         const images = computerImagesForRequest(conversationId, runId, message.toolCallId);
@@ -1127,19 +1128,29 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
     session.agent.finishTurn = async (context, signal): Promise<AgentTurnDecision | undefined> => {
       computerStopped ||= isComputerAssistanceSuspended(conversationId, runId);
       browserStopped ||= isBrowserAssistanceSuspended(conversationId, runId);
-      if (computerStopped || browserStopped) return { action: 'end' };
+      if (computerStopped || browserStopped) {
+        runLease?.setAcceptingSteers(false);
+        return { action: 'end' };
+      }
       const baseDecision = await baseFinishTurn?.(context, signal);
-      if (baseDecision && baseDecision.action === 'end') return { action: 'end' };
+      if (baseDecision && baseDecision.action === 'end') {
+        runLease?.setAcceptingSteers(false);
+        return { action: 'end' };
+      }
       if (context.message && isRecoverableLengthForModel(context.message, resolvedModel)
         && recoveryState.interruptedAttempts >= 1) {
         log.warn({ conversationId, runId }, 'Stopping after the bounded truncated-response recovery attempt');
         lengthRecoveryExhausted = true;
+        runLease?.setAcceptingSteers(false);
         return { action: 'end' };
       }
       if (!clarificationStopped && !secretStopped && !taskWaitStopped) policyStopped ||= params.turnPolicy?.shouldStopAfterTurn(context) ?? false;
       policyCompleted ||= policyStopped && params.turnPolicy?.stopReason?.() === 'completed';
       if (policyStopped) policyStopReason ??= 'Agent execution policy stopped before completion';
-      if (policyStopped || connectionStopped || clarificationStopped || secretStopped || browserStopped || computerStopped || taskWaitStopped) return { action: 'end' };
+      if (policyStopped || connectionStopped || clarificationStopped || secretStopped || browserStopped || computerStopped || taskWaitStopped) {
+        runLease?.setAcceptingSteers(false);
+        return { action: 'end' };
+      }
       const continuation = params.turnPolicy?.takeContinuationMessage?.();
       if (continuation) {
         session.agent.steer({ role: 'user', content: continuation, timestamp: Date.now() });
@@ -1158,6 +1169,8 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
       wasToolExecuted: (toolCallId: string) => executedToolCallIds.has(toolCallId),
     };
     unsubscribe = subscribeEmbeddedSessionEvents(session, (event) => {
+      if (event.type === 'agent_start') runLease?.setAcceptingSteers(true);
+      if (event.type === 'agent_end') runLease?.setAcceptingSteers(false);
       const delta = event.type === 'message_update' ? event.assistantMessageEvent : undefined;
       if (!firstModelDeltaSeen && currentModelRequestAt !== undefined && firstModelRequestAt !== undefined
         && (delta?.type === 'text_delta' || delta?.type === 'thinking_delta' || delta?.type === 'toolcall_delta')
@@ -1357,6 +1370,21 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
           secretStopped ||= isSecretRequestSuspended(conversationId, runId);
           browserStopped ||= isBrowserAssistanceSuspended(conversationId, runId);
           computerStopped ||= isComputerAssistanceSuspended(conversationId, runId);
+          while (
+            !runAbortSignal.aborted
+            && !policyStopped && !connectionStopped && !clarificationStopped
+            && !secretStopped && !browserStopped && !computerStopped && !taskWaitStopped
+            && !isAssistantTurnFailed(session.agent) && !isAssistantTurnAborted(session.agent)
+            && (session.getSteeringMessages?.().length ?? 0) > 0
+          ) {
+            await session.agent.continue();
+            await session.agent.waitForIdle();
+            clarificationStopped ||= isClarificationSuspended(conversationId, runId);
+            secretStopped ||= isSecretRequestSuspended(conversationId, runId);
+            browserStopped ||= isBrowserAssistanceSuspended(conversationId, runId);
+            computerStopped ||= isComputerAssistanceSuspended(conversationId, runId);
+          }
+          runLease?.setAcceptingSteers(false);
           if (connectionStopped || clarificationStopped || secretStopped || browserStopped || computerStopped || taskWaitStopped) return;
           const recoverSettledTurn = async () => {
             if (policyStopped || connectionStopped || clarificationStopped || secretStopped || browserStopped || computerStopped || taskWaitStopped) return;

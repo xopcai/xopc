@@ -234,10 +234,11 @@ const OBSERVE_PAGE_FN = `((opts) => {
       || directLabel
       || el.getAttribute('alt')
       || el.getAttribute('placeholder')
-      || buttonValue
+      || (el.tagName === 'INPUT' && buttonValue)
       || renderedText.trim()
       || imageLabel
       || el.getAttribute('title')
+      || buttonValue
       || '',
       240,
     );
@@ -332,6 +333,27 @@ const OBSERVE_PAGE_FN = `((opts) => {
   const docEl = doc.documentElement;
   const vpWidth = Math.round(root.innerWidth || (docEl && docEl.clientWidth) || 1280);
   const vpHeight = Math.round(root.innerHeight || (docEl && docEl.clientHeight) || 720);
+  // A long feed can exhaust the scan before a visible sidebar or a portal dialog.
+  // Bound the extra layout reads independently of the page and keep the output budget.
+  if (collected.length >= maxScan) {
+    for (const landmark of ['dialog[open], [role="dialog"], [aria-modal="true"]', 'aside, [role="complementary"]', 'nav, [role="navigation"]']) {
+      let checked = 0;
+      let added = 0;
+      for (const region of Array.from(doc.querySelectorAll(landmark)).slice(0, 8)) {
+        if (region.closest('footer, [role="contentinfo"], [inert], [aria-hidden="true"]')) continue;
+        for (const el of region.querySelectorAll(UNIFIED_SELECTOR)) {
+          if (++checked > 64 || added >= 12) break;
+          if (seen.has(el) || el.closest('[inert], [aria-hidden="true"]') || !isVisible(el)) continue;
+          const r = el.getBoundingClientRect();
+          if (r.bottom <= 0 || r.top >= vpHeight || r.right <= 0 || r.left >= vpWidth) continue;
+          seen.add(el);
+          collected.push(el);
+          added++;
+        }
+        if (checked >= 64 || added >= 12) break;
+      }
+    }
+  }
   let scrollY = Math.round(root.scrollY || (docEl && docEl.scrollTop) || 0);
   let scrollHeight = Math.round(Math.max((docEl && docEl.scrollHeight) || 0, (doc.body && doc.body.scrollHeight) || 0, vpHeight));
   let viewportHeightForScroll = vpHeight;
@@ -461,6 +483,10 @@ const OBSERVE_PAGE_FN = `((opts) => {
     if (active === el) states.push('focused');
     if (el.getAttribute('aria-expanded') === 'true') states.push('expanded');
     if (el.getAttribute('aria-selected') === 'true') states.push('selected');
+    const pressed = el.getAttribute('aria-pressed');
+    if (pressed === 'true') states.push('pressed');
+    if (pressed === 'false') states.push('not-pressed');
+    if (pressed === 'mixed') states.push('mixed-pressed');
     if (sensitive) states.push('sensitive');
     if ((tag === 'BUTTON' || tag === 'INPUT') && String(el.type || '').toLowerCase() === 'submit') {
       states.push('submit');

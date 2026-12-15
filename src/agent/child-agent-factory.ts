@@ -8,6 +8,7 @@ import type { Config } from '../config/schema.js';
 import type { EndpointToolRuntime } from '../endpoint-tools/index.js';
 import type { MessageBus } from '../infra/bus/index.js';
 import { cloudCreditBudgetStopMessage, isCloudCreditBudgetExhausted } from '../providers/xopc-cloud-credit-budget.js';
+import { getCloudUsageReport } from '../usage/cloud-wire.js';
 import { createLogger } from '../utils/logger.js';
 import { startObservation } from '../observability/runtime.js';
 import { runXopcEmbeddedTurn } from './embedded/run-turn.js';
@@ -42,8 +43,20 @@ export interface BuildChildToolsOptions {
   conversationId: string;
 }
 
+export interface ChildModelTiming {
+  durationMs: number;
+  firstDeltaMs?: number;
+  /** Total prompt tokens include cache reads and writes. Missing means unreported. */
+  inputTokens?: number;
+  cacheRead?: number;
+  cacheWrite?: number;
+  outputTokens?: number;
+}
+
 export interface DelegateChildProgressHooks {
   mode: 'steps' | 'full';
+  /** Client-side request to assistant completion, including network time. No content is retained. */
+  onModelTiming?: (timing: ChildModelTiming) => void;
   onProgress: (event: {
     type: 'tool_start' | 'tool_end' | 'iteration' | 'text_delta' | 'thinking_delta';
     toolCallId?: string;
@@ -198,12 +211,19 @@ export function createDelegateChildHandle(options: DelegateChildHandleOptions): 
           return budget.policy.beforeToolCall(context, signal);
         },
       });
+      let modelStartedAt: number | undefined;
+      let firstDeltaMs: number | undefined;
       const policy = { ...budget.policy, beforeToolCall: expanded.beforeToolCall,
         beforeModelRequest: (signal?: AbortSignal) => {
           const creditStop = cloudCreditBudgetStopMessage();
           if (creditStop) budget.stop('credit_budget', creditStop);
           if (controller.signal.aborted) budget.stop(resolveAgentAbortReason(controller.signal.reason), 'Sub-agent cancelled');
-          return budget.policy.beforeModelRequest?.(signal);
+          const stop = budget.policy.beforeModelRequest?.(signal);
+          if (!stop && options.progressHooks?.onModelTiming) {
+            modelStartedAt = performance.now();
+            firstDeltaMs = undefined;
+          }
+          return stop;
         },
         shouldStopAfterTurn: (context: Parameters<typeof budget.policy.shouldStopAfterTurn>[0]) => {
           const creditStop = cloudCreditBudgetStopMessage();
@@ -252,7 +272,27 @@ export function createDelegateChildHandle(options: DelegateChildHandleOptions): 
             if (event.type === 'tool_execution_start') monitor.append(`\n[tool] ${event.toolName}\n`);
             if (event.type === 'message_update' && event.assistantMessageEvent?.type === 'text_delta') monitor.append(event.assistantMessageEvent.delta);
             const progress = options.progressHooks;
+            if (modelStartedAt !== undefined && firstDeltaMs === undefined && event.type === 'message_update') {
+              const delta = event.assistantMessageEvent;
+              if ((delta?.type === 'text_delta' || delta?.type === 'thinking_delta' || delta?.type === 'toolcall_delta') && delta.delta) {
+                firstDeltaMs = performance.now() - modelStartedAt;
+              }
+            }
             if (event.type === 'message_end' && event.message.role === 'assistant') {
+              if (modelStartedAt !== undefined) {
+                const cloud = getCloudUsageReport(event.message);
+                const usage = event.message.usage;
+                progress?.onModelTiming?.({
+                  durationMs: performance.now() - modelStartedAt, firstDeltaMs,
+                  ...(usage && {
+                    inputTokens: cloud ? cloud.totalInputTokens : usage.input + (usage.cacheRead ?? 0) + (usage.cacheWrite ?? 0),
+                    cacheRead: cloud ? cloud.cacheRead : usage.cacheRead,
+                    cacheWrite: cloud ? cloud.cacheWrite : usage.cacheWrite,
+                    outputTokens: usage.output,
+                  }),
+                });
+                modelStartedAt = undefined;
+              }
               const usage = event.message.usage;
               budget.addTokens(usage?.totalTokens ?? ((usage?.input ?? 0) + (usage?.output ?? 0)));
               if (budget.snapshot().handoffRequested && event.message.stopReason === 'stop'

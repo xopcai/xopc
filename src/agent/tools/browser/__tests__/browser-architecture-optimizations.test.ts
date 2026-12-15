@@ -18,6 +18,7 @@ describe('browser_use dynamic capability schema & unified actions', () => {
     expect(embeddedActions).toEqual(['observe', 'request_user', 'close']);
 
     const embeddedSchema = buildBrowserUseSchema({ profile: embeddedReadOnly, compact: true, omitBrowserTarget: true });
+    expect(embeddedSchema.properties.action).toMatchObject({ type: 'string', enum: embeddedActions });
     const embeddedKeys = Object.keys(embeddedSchema.properties);
     expect(embeddedKeys).toContain('action');
     expect(embeddedKeys).toContain('sessionId');

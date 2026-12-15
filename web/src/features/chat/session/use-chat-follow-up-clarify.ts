@@ -227,12 +227,13 @@ export function useChatFollowUpClarify(options: {
       activeRunId: state.activeRunId,
       preparation: state.preparation,
     });
-    const steers = projectPendingSteers(state.inputs);
+    const steers = state.activeRunId ? projectPendingSteers(state.inputs) : [];
     const store = useChatSessionStore.getState();
     if (steers.length || store.sessions[state.conversationId as string]?.messages.some(message => message.pendingSteer)) {
       const queuedIds = new Set(rows.map(row => row.clientMessageId));
       store.updateSessionMessages(state.conversationId as string, messages => {
-        const next = messages.filter(message => !message.pendingSteer || !message.clientMessageId || !queuedIds.has(message.clientMessageId));
+        const next = messages.filter(message => !message.pendingSteer
+          || (Boolean(state.activeRunId) && Boolean(message.clientMessageId) && !queuedIds.has(message.clientMessageId)));
         const present = new Set(next.map(message => message.clientMessageId));
         return [...next, ...steers.filter(message => !present.has(message.clientMessageId))];
       });
