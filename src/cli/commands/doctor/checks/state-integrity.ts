@@ -82,7 +82,7 @@ export async function checkStateIntegrity(ctx: DoctorContext): Promise<CheckResu
           label: 'State directory',
           status: 'warn',
           message: 'State directory permissions are not 700 (recommended for privacy).',
-          hints: [root, 'Run: xopc doctor --fix'],
+          hints: [root, REPAIR_HINT],
         };
       }
     } catch {
