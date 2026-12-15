@@ -266,7 +266,7 @@ private extension FloatingTabBar {
     private func label(for tab: MobileTab) -> String {
         switch tab {
         case .ada:
-            isZh ? "助理" : "Assistant"
+            "Ada"
         case .conversations:
             isZh ? "对话" : "Chats"
         case .workbench:
