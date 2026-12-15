@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { TaskOutboxItemSchema } from './task-outbox.js';
 import { ObservationStateSchema } from './observation.js';
 import { OneShotWorkbenchAlertSchema } from './proactivity.js';
 import { SpaceGlanceCardSchema } from './space-layout.js';
@@ -301,6 +302,30 @@ export const HomeOpportunityActionResponseSchema = z.discriminatedUnion('outcome
   z.strictObject({ outcome: z.literal('needs_setup'), preflight: HomeCapabilityPreflightSchema }),
 ]);
 
+export const HomeOvernightDeliverySummarySchema = z.object({
+  taskId: z.string(),
+  title: z.string(),
+  summary: z.string(),
+  phase: z.string(),
+  verdict: z.enum(['achieved', 'partial', 'not_achieved']).optional(),
+  criteriaPassed: z.number().int().nonnegative(),
+  criteriaTotal: z.number().int().nonnegative(),
+  costUsd: z.string().optional(),
+  costCompleteness: z.enum(['complete', 'partial', 'unknown']),
+  totalTokens: z.number().int().nonnegative(),
+  pendingOutboxCount: z.number().int().nonnegative(),
+  completedAt: z.number().int().nonnegative(),
+  projectName: z.string().optional(),
+});
+
+export const HomeEveningCandidateSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  objective: z.string(),
+  templateId: z.enum(['research_brief', 'weekly_digest', 'competitor_scan', 'data_synthesis', 'code_audit']),
+  projectName: z.string().optional(),
+});
+
 export const HomeResponseSchema = z.object({
   observation: ObservationStateSchema.optional(),
   runningConversations: z.array(HomeRunningConversationSchema).default([]),
@@ -315,6 +340,9 @@ export const HomeResponseSchema = z.object({
     read: z.boolean(),
     href: z.string(),
   })).default([]),
+  overnightDeliveries: z.array(HomeOvernightDeliverySummarySchema).optional(),
+  pendingOutbox: z.array(TaskOutboxItemSchema).optional(),
+  eveningCandidates: z.array(HomeEveningCandidateSchema).optional(),
   resumable: z.array(z.object({
     id: z.string(),
     kind: z.enum(['task', 'conversation']),
@@ -514,6 +542,8 @@ export type HomeOpportunityHistoryResponse = z.infer<typeof HomeOpportunityHisto
 export type HomeOpportunityActionRequest = z.infer<typeof HomeOpportunityActionRequestSchema>;
 export type HomeOpportunityActionResponse = z.infer<typeof HomeOpportunityActionResponseSchema>;
 export type HomeResponse = z.infer<typeof HomeResponseSchema>;
+export type HomeOvernightDeliverySummary = z.infer<typeof HomeOvernightDeliverySummarySchema>;
+export type HomeEveningCandidate = z.infer<typeof HomeEveningCandidateSchema>;
 export type HomeDelivery = HomeResponse['recentDeliveries'][number];
 export type HomeResumeItem = HomeResponse['resumable'][number];
 export type HomeAdviceMetrics = z.infer<typeof HomeAdviceMetricsSchema>;

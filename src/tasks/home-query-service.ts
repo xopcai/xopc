@@ -4,6 +4,8 @@ import type {
   HomeAdvisor,
   HomeDecision,
   HomeDelivery,
+  HomeEveningCandidate,
+  HomeOvernightDeliverySummary,
   HomeResponse,
   HomeResumeItem,
   HomeWorkbenchItem,
@@ -25,6 +27,9 @@ import {
   listSessionMetadata,
   type HomeAttentionSubjectKind,
 } from '../storage/sqlite/index.js';
+import { summarizeAiUsageForTask } from '../storage/sqlite/ai-usage-repository.js';
+import { inferOvernightTemplateId } from './overnight-templates.js';
+import { TaskOutboxRepository } from './task-outbox-repository.js';
 import { TaskRepository, type TaskAggregate } from './task-repository.js';
 import { TaskRunRepository } from './task-run-repository.js';
 import { TaskReadModelProjector, type TaskReadModel } from './task-read-model-projector.js';
@@ -533,12 +538,16 @@ export class HomeQueryService {
         summary: copy.runningTask, updatedAt: run.startedAtMs ?? run.createdAtMs,
         openAction: { type: 'open', label: copy.viewProgress, href: automationRunHref(run) }, secondaryActions: [],
       }));
+    const pendingOutbox = new TaskOutboxRepository().list({ status: 'pending', limit: 50 });
     return {
       needsUser: workbench.needsUser.map(attachUnreadAlert),
       background: [...runningAutomations, ...workbench.background.map(attachUnreadAlert)],
       backgroundCount: runningAutomations.length + workbench.backgroundCount,
       runningConversations,
       recentDeliveries: this.recentDeliveries(visibleRuns, automationsById),
+      overnightDeliveries: this.overnightDeliveries(projectsById, pendingOutbox, nowMs),
+      pendingOutbox: pendingOutbox.slice(0, 20),
+      eveningCandidates: this.eveningCandidates(models, projectsById),
       resumable: this.resumableWork(models, decisionCandidates, projectsById, activeRuns, nowMs),
       decisions,
       unreadFollowUps,
@@ -571,6 +580,84 @@ export class HomeQueryService {
       });
     }
     return deliveries.sort((a, b) => b.completedAt - a.completedAt).slice(0, DELIVERY_HISTORY_LIMIT);
+  }
+
+  private overnightDeliveries(
+    projects: Map<string, { name: string }>,
+    pendingOutbox: readonly { taskId: string }[],
+    now: number,
+  ): HomeOvernightDeliverySummary[] {
+    const cutoff = now - 24 * 60 * 60_000;
+    const pendingCountByTask = new Map<string, number>();
+    for (const item of pendingOutbox) {
+      pendingCountByTask.set(item.taskId, (pendingCountByTask.get(item.taskId) ?? 0) + 1);
+    }
+    const candidateTasks = this.#tasks.list({ excludeEphemeral: true, limit: 80 });
+    const seenTaskIds = new Set(candidateTasks.map((t) => t.id));
+    for (const taskId of pendingCountByTask.keys()) {
+      if (seenTaskIds.has(taskId)) continue;
+      const extra = this.#tasks.get(taskId);
+      if (extra) {
+        candidateTasks.push(extra);
+        seenTaskIds.add(taskId);
+      }
+    }
+    const items: HomeOvernightDeliverySummary[] = [];
+    for (const task of candidateTasks) {
+      const isOvernight = task.contract?.delegationPolicy?.executionMode === 'overnight';
+      const pendingOutboxCount = pendingCountByTask.get(task.id) ?? 0;
+      if (!isOvernight && pendingOutboxCount === 0) continue;
+      const run = this.#runs.getLatestRoot(task.id);
+      const receipt = run ? this.#runs.getReceipt(run.id) : undefined;
+      const hasDeliveredResult = Boolean(
+        receipt && (receipt.status === 'succeeded' || receipt.completionVerdict === 'partial' || task.phase === 'closed'),
+      );
+      if (!hasDeliveredResult && pendingOutboxCount === 0) continue;
+      const completedAt = receipt?.finalizedAt ?? task.updatedAt;
+      if (completedAt < cutoff && pendingOutboxCount === 0) continue;
+      const checks = receipt?.verification.checks ?? [];
+      const criteriaPassed = checks.filter((c) => c.status === 'passed').length;
+      const criteriaTotal = checks.length || task.contract?.acceptanceCriteria.length || 0;
+      const usage = summarizeAiUsageForTask(task.id);
+      items.push({
+        taskId: task.id,
+        title: task.title,
+        summary: deliverySummary(receipt?.summary || task.contract?.objective || task.title),
+        phase: task.phase,
+        ...(receipt?.completionVerdict ? { verdict: receipt.completionVerdict } : {}),
+        criteriaPassed,
+        criteriaTotal,
+        ...(usage.costCompleteness !== 'unknown' && usage.estimatedCostMicrousd > 0 ? { costUsd: usage.knownCostUsd } : {}),
+        costCompleteness: usage.costCompleteness,
+        totalTokens: usage.totalTokens,
+        pendingOutboxCount,
+        completedAt,
+        ...(task.projectId && projects.get(task.projectId)?.name ? { projectName: projects.get(task.projectId)!.name } : {}),
+      });
+    }
+    return items.sort((a, b) => b.completedAt - a.completedAt).slice(0, 10);
+  }
+
+  private eveningCandidates(
+    models: TaskReadModel[],
+    projects: Map<string, { name: string }>,
+  ): HomeEveningCandidate[] {
+    const candidates: HomeEveningCandidate[] = [];
+    for (const { task, operationalState } of models) {
+      if (task.phase !== 'backlog' && task.phase !== 'ready') continue;
+      if (operationalState !== 'idle') continue;
+      if (task.contract?.delegationPolicy?.executionMode === 'overnight') continue;
+      const objective = task.contract?.objective || task.title;
+      candidates.push({
+        id: task.id,
+        title: task.title,
+        objective,
+        templateId: inferOvernightTemplateId(objective),
+        ...(task.projectId && projects.get(task.projectId)?.name ? { projectName: projects.get(task.projectId)!.name } : {}),
+      });
+      if (candidates.length >= 3) break;
+    }
+    return candidates;
   }
 
   private resumableWork(

@@ -4,11 +4,21 @@ import { z } from 'zod';
 import type { CalendarOccurrence, HomeAdvisor } from '@xopcai/gateway-contract';
 
 import { CalendarService } from '../calendar/index.js';
+import { summarizeAiUsageForTask } from '../storage/sqlite/ai-usage-repository.js';
 import { DurableState } from '../storage/sqlite/durable-state.js';
+import { inferOvernightTemplateId } from '../tasks/overnight-templates.js';
+import { TaskOutboxRepository } from '../tasks/task-outbox-repository.js';
 import { TaskRepository } from '../tasks/task-repository.js';
 import { TaskReadModelProjector } from '../tasks/task-read-model-projector.js';
+import { TaskRunRepository } from '../tasks/task-run-repository.js';
 import { listFocusRules } from './focus-rules.js';
 import { listMatters, type FollowUpMatter } from './matters.js';
+import {
+  buildTaskDeliveryDedupeKey,
+  buildTaskSubjectKey,
+  isProactiveSubjectStopped,
+  recordDeliveredDedupeKey,
+} from './proactivity/delivery-governor.js';
 import { localDay } from './proactivity/settings.js';
 import { listBufferedDigestCandidates, listProactiveInboxItems } from './repository.js';
 import type { ProactiveItem } from './types.js';
@@ -16,11 +26,19 @@ import type { ProactiveItem } from './types.js';
 export const DAILY_BRIEFINGS_NAMESPACE = 'proactive.daily-briefings';
 const BRIEFING_RETENTION_MS = 14 * 86_400_000;
 const BRIEFING_TTL_MS = 18 * 3_600_000;
+const OVERNIGHT_DELIVERY_LOOKBACK_MS = 18 * 3_600_000;
 
 export const DailyBriefingWindowSchema = z.enum(['morning', 'evening']);
 export type DailyBriefingWindow = z.infer<typeof DailyBriefingWindowSchema>;
 
-export const DailyBriefingSectionKindSchema = z.enum(['schedule', 'attention', 'signals', 'recommended']);
+export const DailyBriefingSectionKindSchema = z.enum([
+  'completed',
+  'delegatable',
+  'schedule',
+  'attention',
+  'signals',
+  'recommended',
+]);
 export type DailyBriefingSectionKind = z.infer<typeof DailyBriefingSectionKindSchema>;
 
 export const DailyBriefingItemSchema = z.object({
@@ -48,7 +66,7 @@ export const DailyBriefingRecordSchema = z.object({
   locale: z.enum(['zh', 'en']),
   headline: z.string().trim().min(1).max(160),
   summary: z.string().trim().min(1).max(600),
-  sections: z.array(DailyBriefingSectionSchema).min(1).max(4),
+  sections: z.array(DailyBriefingSectionSchema).min(1).max(6),
   ctaLabel: z.string().trim().min(1).max(60),
   prefillPrompt: z.string().trim().min(1).max(3_500),
   focusTopics: z.array(z.string().trim().min(1).max(120)).max(8).default([]),
@@ -57,6 +75,26 @@ export const DailyBriefingRecordSchema = z.object({
   expiresAt: z.number().int().nonnegative(),
 }).strict();
 export type DailyBriefingRecord = z.infer<typeof DailyBriefingRecordSchema>;
+
+export interface DailyBriefingCompletedDelivery {
+  taskId: string;
+  title: string;
+  summary: string;
+  criteriaPassed?: number;
+  criteriaTotal?: number;
+  costUsd?: string;
+  pendingOutboxCount?: number;
+  projectId?: string;
+  resultVersion?: string;
+}
+
+export interface DailyBriefingDelegatableItem {
+  id: string;
+  title: string;
+  detail: string;
+  templateId?: string;
+  projectId?: string;
+}
 
 export interface GenerateDailyBriefingInput {
   ownerId: string;
@@ -70,6 +108,8 @@ export interface GenerateDailyBriefingInput {
   bufferedDigestItems?: readonly ProactiveItem[];
   matters?: readonly FollowUpMatter[];
   attentionTasks?: ReadonlyArray<{ id: string; title: string; detail: string; projectId?: string }>;
+  completedDeliveries?: readonly DailyBriefingCompletedDelivery[];
+  delegatableItems?: readonly DailyBriefingDelegatableItem[];
   focusTopics?: readonly string[];
   persist?: boolean;
 }
@@ -137,6 +177,100 @@ function collectDefaultAttentionTasks(locale: 'zh' | 'en'): Array<{ id: string; 
   }
 }
 
+function collectDefaultCompletedDeliveries(
+  ownerId: string,
+  now: number,
+): DailyBriefingCompletedDelivery[] {
+  try {
+    const cutoff = now - OVERNIGHT_DELIVERY_LOOKBACK_MS;
+    const tasks = new TaskRepository().list({ excludeEphemeral: true, limit: 60 });
+    const runs = new TaskRunRepository();
+    const outbox = new TaskOutboxRepository();
+    const items: DailyBriefingCompletedDelivery[] = [];
+    for (const task of tasks) {
+      if (isProactiveSubjectStopped(ownerId, buildTaskSubjectKey(task.id))) continue;
+      const run = runs.getLatestRoot(task.id);
+      if (!run) continue;
+      const receipt = runs.getReceipt(run.id);
+      if (!receipt || receipt.finalizedAt < cutoff) continue;
+      const isOvernight = task.contract?.delegationPolicy?.executionMode === 'overnight';
+      const pendingOutboxCount = outbox.countPending(task.id);
+      const completedLike = receipt.status === 'succeeded' || receipt.completionVerdict === 'partial';
+      if (!completedLike) continue;
+      if (!isOvernight && pendingOutboxCount === 0 && task.phase !== 'closed') continue;
+      const checks = receipt.verification.checks;
+      const criteriaPassed = checks.filter((c) => c.status === 'passed').length;
+      const criteriaTotal = checks.length || task.contract?.acceptanceCriteria.length || 0;
+      const usage = summarizeAiUsageForTask(task.id);
+      items.push({
+        taskId: task.id,
+        title: task.title,
+        summary: receipt.summary || task.contract?.objective || task.title,
+        criteriaPassed,
+        criteriaTotal,
+        ...(usage.costCompleteness !== 'unknown' && usage.estimatedCostMicrousd > 0 ? { costUsd: usage.knownCostUsd } : {}),
+        pendingOutboxCount,
+        ...(task.projectId ? { projectId: task.projectId } : {}),
+        resultVersion: run.id,
+      });
+      if (items.length >= 4) break;
+    }
+    return items;
+  } catch {
+    return [];
+  }
+}
+
+function collectDefaultDelegatableItems(
+  ownerId: string,
+  occurrences: readonly CalendarOccurrence[],
+  matters: readonly FollowUpMatter[],
+  locale: 'zh' | 'en',
+): DailyBriefingDelegatableItem[] {
+  try {
+    const zh = locale === 'zh';
+    const items: DailyBriefingDelegatableItem[] = [];
+    const tasks = new TaskRepository().list({ excludeClosed: true, excludeEphemeral: true, limit: 30 });
+    const runs = new TaskRunRepository();
+    for (const task of tasks) {
+      if (task.phase !== 'backlog' && task.phase !== 'ready') continue;
+      if (task.contract?.delegationPolicy?.executionMode === 'overnight') continue;
+      if (isProactiveSubjectStopped(ownerId, buildTaskSubjectKey(task.id))) continue;
+      if (runs.getActiveRoot(task.id)) continue;
+      const objective = task.contract?.objective || task.title;
+      items.push({
+        id: `task:${task.id}`,
+        title: task.title,
+        detail: objective,
+        templateId: inferOvernightTemplateId(objective),
+        ...(task.projectId ? { projectId: task.projectId } : {}),
+      });
+      if (items.length >= 3) return items;
+    }
+    for (const occ of occurrences) {
+      if (items.length >= 3) break;
+      items.push({
+        id: `cal:${occ.eventId}`,
+        title: zh ? `为「${occ.title}」准备资料简报` : `Prep research brief for "${occ.title}"`,
+        detail: occ.notes || (zh ? '整理背景资料、关键问题与待决策清单' : 'Compile context, key questions, and decision items'),
+        templateId: 'research_brief',
+      });
+    }
+    for (const matter of matters) {
+      if (items.length >= 3) break;
+      items.push({
+        id: `matter:${matter.id}`,
+        title: matter.title,
+        detail: matter.lastSummary || matter.goal,
+        templateId: inferOvernightTemplateId(matter.goal || matter.title),
+      });
+    }
+    return items;
+  } catch {
+    return [];
+  }
+}
+
 /**
  * Synthesizes a calm, bounded morning or evening Ada Daily Briefing from real local state.
  * Returns `null` when all sections are empty (quiet-by-default; zero noise).
@@ -153,6 +287,11 @@ export function generateDailyBriefing(input: GenerateDailyBriefingInput): DailyB
   const matters = (input.matters ?? (() => {
     try { return listMatters(input.ownerId, { includeClosed: false }); } catch { return []; }
   })()).filter((m) => m.status === 'waiting_user');
+
+  const completedDeliveries = input.completedDeliveries
+    ?? (input.window === 'morning' ? collectDefaultCompletedDeliveries(input.ownerId, now) : []);
+  const delegatableItems = input.delegatableItems
+    ?? (input.window === 'evening' ? collectDefaultDelegatableItems(input.ownerId, occurrences, matters, input.locale) : []);
 
   const inboxItems = (input.proactiveItems ?? (() => {
     try { return listProactiveInboxItems(input.ownerId, { includeActed: false, limit: 8 }); } catch { return []; }
@@ -176,6 +315,53 @@ export function generateDailyBriefing(input: GenerateDailyBriefingInput): DailyB
     })();
 
   const sections: DailyBriefingSection[] = [];
+
+  const displayedCompletedDeliveries = input.window === 'morning'
+    ? completedDeliveries.slice(0, 4)
+    : [];
+
+  if (displayedCompletedDeliveries.length > 0) {
+    sections.push({
+      kind: 'completed',
+      heading: zh ? '昨晚交付包' : 'Overnight deliveries',
+      items: displayedCompletedDeliveries.map((delivery) => {
+        const metaParts: string[] = [];
+        if (delivery.criteriaTotal && delivery.criteriaTotal > 0) {
+          metaParts.push(zh
+            ? `${delivery.criteriaPassed ?? 0}/${delivery.criteriaTotal} 自检通过`
+            : `${delivery.criteriaPassed ?? 0}/${delivery.criteriaTotal} checks passed`);
+        }
+        if (delivery.costUsd) metaParts.push(`$${delivery.costUsd}`);
+        if (delivery.pendingOutboxCount && delivery.pendingOutboxCount > 0) {
+          metaParts.push(zh
+            ? `${delivery.pendingOutboxCount} 条待放行`
+            : `${delivery.pendingOutboxCount} pending outbox`);
+        }
+        return {
+          id: `delivery:${delivery.taskId}`,
+          title: trimTo(delivery.title, 160),
+          detail: trimTo(delivery.summary, 360),
+          ...(metaParts.length > 0 ? { meta: metaParts.join(' · ').slice(0, 120) } : {}),
+          href: `/tasks/${encodeURIComponent(delivery.taskId)}`,
+          ...(delivery.projectId ? { projectId: delivery.projectId } : {}),
+        };
+      }),
+    });
+  }
+
+  if (input.window === 'evening' && delegatableItems.length > 0) {
+    sections.push({
+      kind: 'delegatable',
+      heading: zh ? '今晚可交出去的事' : 'Ready to delegate overnight',
+      items: delegatableItems.slice(0, 3).map((candidate) => ({
+        id: `delegate:${candidate.id}`,
+        title: trimTo(candidate.title, 160),
+        detail: trimTo(candidate.detail, 360),
+        meta: candidate.templateId || 'research_brief',
+        ...(candidate.projectId ? { projectId: candidate.projectId } : {}),
+      })),
+    });
+  }
 
   if (occurrences.length > 0) {
     sections.push({
@@ -296,6 +482,18 @@ export function generateDailyBriefing(input: GenerateDailyBriefingInput): DailyB
   if (input.persist !== false) {
     const store = storeFor(input.ownerId);
     store.set(`${dateKey}:${input.window}`, record);
+    if (input.window === 'morning') {
+      for (const delivery of displayedCompletedDeliveries) {
+        if (delivery.resultVersion) {
+          recordDeliveredDedupeKey(
+            input.ownerId,
+            buildTaskDeliveryDedupeKey(delivery.taskId, delivery.resultVersion),
+            'morning_briefing',
+            now,
+          );
+        }
+      }
+    }
     for (const [key, entry] of store.entries()) {
       if (entry && typeof entry.createdAt === 'number' && entry.createdAt < now - BRIEFING_RETENTION_MS) {
         store.delete(key);
