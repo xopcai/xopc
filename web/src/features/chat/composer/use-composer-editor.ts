@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MutableRefObject } from 'react';
 
 import {
+  scrollComposerCaretIntoView,
+  type AdjustComposerHeightOptions,
+} from '@/features/chat/composer/composer-editor-scroll';
+import {
   applyWireToEditor,
   getWireCaretOffset,
   setComposerExternalTokens,
@@ -61,7 +65,7 @@ export interface UseComposerEditorReturn {
   editorRef: MutableRefObject<HTMLDivElement | null>;
   valueRef: MutableRefObject<string>;
 
-  adjustHeight: () => void;
+  adjustHeight: (options?: AdjustComposerHeightOptions) => void;
   focusForExternalPaste: () => void;
   resetEditor: (opts?: ResetEditorOptions) => void;
   onWireInput: (wire: string, caret: number) => void;
@@ -113,13 +117,25 @@ export function useComposerEditor(options: UseComposerEditorOptions): UseCompose
   onValueChangeRef.current = onValueChange;
 
   const heightFrameRef = useRef<number | null>(null);
+  const pendingScrollToCaretRef = useRef(false);
   const resizeEditorNow = useCallback(() => {
     const el = editorRef.current;
     if (!el) return;
+    const prevScrollTop = el.scrollTop;
     el.style.height = 'auto';
-    el.style.height = `${Math.min(el.scrollHeight, TEXTAREA_MAX_HEIGHT_PX)}px`;
+    const scrollHeight = el.scrollHeight;
+    el.style.height = `${Math.min(scrollHeight, TEXTAREA_MAX_HEIGHT_PX)}px`;
+    if (pendingScrollToCaretRef.current) {
+      pendingScrollToCaretRef.current = false;
+      scrollComposerCaretIntoView(el, scrollHeight);
+    } else if (prevScrollTop > 0 && el.scrollTop !== prevScrollTop) {
+      el.scrollTop = prevScrollTop;
+    }
   }, []);
-  const adjustHeight = useCallback(() => {
+  const adjustHeight = useCallback((options?: AdjustComposerHeightOptions) => {
+    if (options?.scrollCaretIntoView) {
+      pendingScrollToCaretRef.current = true;
+    }
     if (heightFrameRef.current !== null) return;
     heightFrameRef.current = requestAnimationFrame(() => {
       heightFrameRef.current = null;
@@ -230,7 +246,9 @@ export function useComposerEditor(options: UseComposerEditorOptions): UseCompose
         applyWireToEditor(el, nextText, caretOffset, capabilities, currentExternalTokens());
         syncComposerPlaceholderClass(el, nextText);
       }
-      adjustHeight();
+      const shouldRevealCaret =
+        nextText.length > 0 && Boolean(opts?.focus || (el && document.activeElement === el));
+      adjustHeight(shouldRevealCaret ? { scrollCaretIntoView: true } : undefined);
     },
     [adjustHeight, capabilities, currentExternalTokens],
   );

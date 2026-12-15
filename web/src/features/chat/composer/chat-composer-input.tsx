@@ -2,6 +2,10 @@ import { recordStartupPhase } from '@/lib/performance/diagnostics';
 import { memo, useEffect, useRef, type MutableRefObject } from 'react';
 
 import {
+  insertComposerText,
+  type AdjustComposerHeightOptions,
+} from '@/features/chat/composer/composer-editor-scroll';
+import {
   getWireCaretOffset,
   handleComposerBackspace,
   normalizeOrphanComposerDom,
@@ -34,7 +38,7 @@ export interface ComposerKbdContext {
   contextRefsLen: number;
   isComposing: boolean;
   valueRef: MutableRefObject<string>;
-  adjustHeight: () => void;
+  adjustHeight: (options?: AdjustComposerHeightOptions) => void;
   editorRef: MutableRefObject<HTMLDivElement | null>;
   tryInputHistoryArrow?: (dir: 'up' | 'down') => boolean;
   acceptEmptySuggestion?: () => boolean;
@@ -63,7 +67,7 @@ export const ChatComposerInput = memo(function ChatComposerInput({
   placeholder: string;
   ariaLabel?: string;
   onWireInput: (wire: string, caret: number) => void;
-  adjustHeight: () => void;
+  adjustHeight: (options?: AdjustComposerHeightOptions) => void;
   processFiles: (files: File[]) => Promise<void>;
   processPastedText: (paste: PastedTextAttachment) => Promise<void>;
   setIsComposing: (v: boolean) => void;
@@ -144,7 +148,7 @@ export const ChatComposerInput = memo(function ChatComposerInput({
         await applyComposerPaste(action, {
           processFiles,
           processPastedText,
-          insertText: (text) => document.execCommand('insertText', false, text),
+          insertText: (text) => insertComposerText(editorRef.current, text, adjustHeight),
           onUnsupportedFiles: () =>
             showComposerNotification('warning', chatMessages.clipboardFileTypeUnsupported),
         });
@@ -227,7 +231,7 @@ export const ChatComposerInput = memo(function ChatComposerInput({
         }
         if (e.key === 'Enter' && e.shiftKey && !k.isComposing) {
           e.preventDefault();
-          document.execCommand('insertText', false, '\n');
+          insertComposerText(editorRef.current, '\n', k.adjustHeight);
           return;
         }
 
