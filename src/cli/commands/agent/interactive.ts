@@ -4,6 +4,7 @@
 
 import type { Interface as _Interface } from 'readline';
 import type { AgentService } from '../../../agent/index.js';
+import { maybePrintStarPrompt, recordCompletedConversationTurn } from '../../../infra/star-prompt.js';
 import { getSessionIndex } from '../../utils/session.js';
 import { listSessions } from './sessions.js';
 import { renderStreamToTerminal } from './stream-renderer.js';
@@ -76,13 +77,15 @@ export async function startInteractiveChat(
     }
 
     rl.pause();
-    await renderStreamToTerminal(agent, input, conversationId);
+    const response = await renderStreamToTerminal(agent, input, conversationId);
+    if (response.trim()) recordCompletedConversationTurn();
     rl.resume();
     rl.prompt();
   });
 
-  rl.on('close', async () => {
+  rl.on('close', () => {
     console.log('\n👋 Goodbye!');
+    maybePrintStarPrompt();
     process.exit(0);
   });
 
