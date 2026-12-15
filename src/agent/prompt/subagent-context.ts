@@ -194,7 +194,7 @@ export function buildSubagentSystemPrompt(params: {
       '',
       '## Efficient Browsing Rules',
       ...browsingRules,
-      '- Stop as soon as the task is fully verified and return a concise, complete, evidence-grounded answer.',
+      '- Stop once verified. Follow the assigned output format exactly, including on failure. For JSON-only tasks return one object or array without Markdown, evidence notes or other prose. Otherwise give a concise answer grounded in the observed evidence.',
       `- ${langLine}`,
       `If a completion event arrives AFTER you already sent your final answer, reply ONLY with ${NO_REPLY}.`,
     ];

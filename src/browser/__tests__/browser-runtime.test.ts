@@ -209,6 +209,32 @@ describe('BrowserRuntime', () => {
     expect(emit.mock.calls.some(([event]) => event === 'browser.approval.required')).toBe(false);
   });
 
+  it.each(['handback', 'tab', 'revision', 'missing', 'mismatch'])('stops a sequence at a %s boundary', async boundary => {
+    const { runtime, driver } = setup('allow');
+    const first = observation('https://example.com/form');
+    vi.mocked(driver.observe).mockResolvedValue(first);
+    vi.mocked(driver.perform).mockImplementation(async (_session, input) => {
+      if (boundary === 'handback') runtime.setHumanControlled('task-a', true);
+      return { ok: true, receipt: {
+        action: input.action, risk: 'draft', durationMs: 1, verified: true,
+        observation: boundary === 'missing' ? undefined : {
+          ...first, revision: boundary === 'revision' ? 1 : 2, tabId: boundary === 'tab' ? 'other' : first.tabId,
+        },
+      } };
+    });
+    await runtime.execute('task-a', { action: 'observe' });
+    const result = await runtime.execute('task-a', {
+      action: 'sequence', revision: 1, steps: [
+        { action: 'fill', ref: 'title', value: 'Draft', expect: boundary === 'mismatch' ? { textIncludes: 'Saved' } : undefined },
+        { action: 'click', ref: 'lookup' },
+      ],
+    });
+    expect(result).toMatchObject({ ok: false, error: {
+      code: ['mismatch', 'missing'].includes(boundary) ? 'EXPECTATION_FAILED' : 'STALE_OBSERVATION',
+    } });
+    expect(driver.perform).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps the tab binding on each step and verifies the final sequence expectation', async () => {
     const { runtime, driver } = setup('allow');
     const first = observation('https://example.com/form');

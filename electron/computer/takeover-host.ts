@@ -26,11 +26,12 @@ type Pending = {
   aligned: boolean;
   channelOpen: boolean;
   activatePending: boolean;
+  focusing?: boolean;
   active: boolean;
   finishing: boolean;
   timer?: ReturnType<typeof setTimeout>;
   sequence: number;
-  clicking: boolean;
+  inputDone?: Promise<boolean>;
   lastClickAt: number;
   lastClickError?: string;
 };
@@ -39,7 +40,7 @@ const PREAUTH_TTL_MS = 10 * 60_000;
 
 export class ComputerTakeoverHost {
   private session?: Pending;
-  private preAuth?: { conversationId: string; viewer: string; appId: string; expiresAt: number };
+  private preAuth?: { conversationId: string; viewerKey: string; appId: string; windowId: string; processIdentity: string; expiresAt: number };
 
   constructor(private readonly input: {
     broker: ComputerBroker;
@@ -55,7 +56,11 @@ export class ComputerTakeoverHost {
       return;
     }
     const session = this.session;
-    if (!session || session.id !== message.requestId || session.finishing) return;
+    if (!session || session.id !== message.requestId) return;
+    if (session.finishing) {
+      if (message.type === 'closed') session.controller.abort();
+      return;
+    }
     if (message.type === 'accepted' && session.reservation && !session.accepted) {
       session.accepted = true;
       void this.startMedia(session, session.reservation, message.ice);
@@ -90,31 +95,36 @@ export class ComputerTakeoverHost {
       return;
     }
     const session: Pending = { id, send, controller: new AbortController(), signals: [], accepted: false, aligned: false,
-      channelOpen: false, activatePending: false, active: false, finishing: false, sequence: 0, clicking: false, lastClickAt: 0 };
+      channelOpen: false, activatePending: false, active: false, finishing: false, sequence: 0, lastClickAt: 0 };
     this.session = session;
     const zh = this.input.language().startsWith('zh');
     try {
       const preAuthorized = this.preAuth
         && this.preAuth.expiresAt > Date.now()
         && this.preAuth.conversationId === message.conversationId
-        && this.preAuth.viewer === message.viewer
-        && this.preAuth.appId === authority.target.appId;
+        && this.preAuth.viewerKey === message.viewerKey
+        && this.preAuth.appId === authority.target.appId
+        && this.preAuth.processIdentity === authority.target.processIdentity
+        && this.preAuth.windowId === authority.target.windowId;
       if (!preAuthorized) {
         const answer = await dialog.showMessageBox(window, { type: 'question',
           title: zh ? '允许手机接管窗口？' : 'Allow the phone to control this window?',
           message: zh ? `允许「${message.viewer}」查看并操作「${authority.appName}」当前窗口？`
             : `Allow ${message.viewer} to view and control the current ${authority.appName} window?`,
-          buttons: zh ? ['取消', '允许本次', '允许 10 分钟'] : ['Cancel', 'Allow once', 'Allow for 10 min'],
+          buttons: zh ? ['取消', '允许本次', ...(message.viewerKey ? ['允许 10 分钟'] : [])]
+            : ['Cancel', 'Allow once', ...(message.viewerKey ? ['Allow for 10 min'] : [])],
           defaultId: 0, cancelId: 0, noLink: true, signal: session.controller.signal });
         if ((answer.response !== 1 && answer.response !== 2) || !this.input.available() || session.controller.signal.aborted) {
           await this.finish(session, false, true);
           return;
         }
-        if (answer.response === 2) {
+        if (answer.response === 2 && message.viewerKey) {
           this.preAuth = {
             conversationId: message.conversationId,
-            viewer: message.viewer,
+            viewerKey: message.viewerKey,
             appId: authority.target.appId,
+            windowId: authority.target.windowId,
+            processIdentity: authority.target.processIdentity,
             expiresAt: Date.now() + PREAUTH_TTL_MS,
           };
         }
@@ -133,11 +143,12 @@ export class ComputerTakeoverHost {
   }
 
   private activate(session: Pending): void {
-    if (!session.reservation || !session.channelOpen || !session.aligned || session.active || session.finishing) return;
+    if (!session.reservation || !session.channelOpen || !session.aligned || session.active || session.focusing || session.finishing) return;
     session.activatePending = false;
+    session.focusing = true;
     this.armLease(session);
     void this.input.driver.focusTakeoverWindow(session.reservation.target, session.controller.signal).then(() => {
-      if (!session.finishing && !session.controller.signal.aborted && this.input.available()) {
+      if (!session.finishing && !session.controller.signal.aborted && session.aligned && session.channelOpen && this.input.available()) {
         session.active = true;
         session.media?.sendControl(JSON.stringify({ type: 'active', requestId: session.id }));
       } else {
@@ -162,6 +173,7 @@ export class ComputerTakeoverHost {
           const target = reservation.target;
           session.aligned = Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0
             && Math.abs(width / height / (target.width / target.height) - 1) <= 0.03;
+          if (!session.aligned && session.channelOpen) void this.finish(session, false, true);
         },
         onSignal: signal => {
           try { session.send({ type: 'signal', requestId: session.id, signal }); }
@@ -184,7 +196,7 @@ export class ComputerTakeoverHost {
   }
 
   private async click(session: Pending, reservation: ComputerTakeoverReservation, text: string): Promise<void> {
-    if (session.finishing || !session.active || !this.input.available() || reservation.signal.aborted) return;
+    if (session.finishing || !session.active || !session.aligned || !session.channelOpen || !this.input.available() || reservation.signal.aborted) return;
     let command: unknown;
     try { command = JSON.parse(text); } catch { return; }
     const parsed = computerTakeoverInputSchema.safeParse(command);
@@ -192,8 +204,9 @@ export class ComputerTakeoverHost {
     session.sequence = parsed.data.seq;
     const reply = (ok: boolean) => session.media?.sendControl(JSON.stringify({ type: 'ack', seq: parsed.data.seq, ok }));
     const minIntervalMs = parsed.data.type === 'scroll' ? 20 : 25;
-    if (session.clicking || performance.now() - session.lastClickAt < minIntervalMs) { reply(false); return; }
-    session.clicking = true;
+    if (session.inputDone || performance.now() - session.lastClickAt < minIntervalMs) { reply(false); return; }
+    let complete!: (ok: boolean) => void;
+    session.inputDone = new Promise<boolean>(resolve => { complete = resolve; });
     session.lastClickAt = performance.now();
     try {
       if (typeof this.input.driver.dispatchTakeoverInput === 'function') {
@@ -203,8 +216,10 @@ export class ComputerTakeoverHost {
       } else {
         throw new Error('COMPUTER_INVALID_INPUT');
       }
+      complete(true);
       reply(true);
     } catch (error) {
+      complete(false);
       const code = error instanceof Error && /^COMPUTER_[A-Z_]+$/.test(error.message)
         ? error.message : 'COMPUTER_NATIVE_ACTION_FAILED';
       if (session.lastClickError !== code) {
@@ -213,18 +228,34 @@ export class ComputerTakeoverHost {
       }
       reply(false);
     } finally {
-      session.clicking = false;
+      session.inputDone = undefined;
     }
   }
 
   private async finish(session: Pending, returnToAgent: boolean, notify: boolean): Promise<void> {
-    if (session.finishing) return;
+    if (session.finishing) {
+      if (!returnToAgent) session.controller.abort();
+      return;
+    }
     session.finishing = true;
     clearTimeout(session.timer);
-    session.controller.abort();
     session.media?.close();
+    // Drain a single accepted input before handback. A timeout or rejection cannot authorize resume.
+    if (returnToAgent && session.inputDone) {
+      let timeout: ReturnType<typeof setTimeout> | undefined;
+      try {
+        returnToAgent = await Promise.race([session.inputDone, new Promise<false>(resolve => {
+          timeout = setTimeout(() => resolve(false), 2000);
+        })]);
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
+    if (session.controller.signal.aborted) returnToAgent = false;
+    session.controller.abort();
     let released = false;
     try {
+      if (returnToAgent && (!session.active || !session.aligned || !this.input.available())) returnToAgent = false;
       if (returnToAgent && session.reservation) await session.reservation.validateTarget();
       await session.reservation?.release(returnToAgent);
       released = Boolean(session.reservation && returnToAgent);

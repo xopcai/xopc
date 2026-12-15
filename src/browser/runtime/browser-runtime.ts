@@ -1207,7 +1207,10 @@ export class BrowserRuntime {
       return failure('INVALID_INPUT', `Sequence length must be between 1 and ${config.limits.maxSequenceLength}.`);
     }
     const startedAt = Date.now();
-    const initialDocument = session.observation?.documentId;
+    const initial = session.observation;
+    if (!initial || input.revision !== initial.revision) {
+      return failure('STALE_OBSERVATION', 'Sequence requires the latest browser observation.', initial);
+    }
     let revision = input.revision;
     let last: BrowserControlResult | undefined;
     let highestRisk: BrowserRiskLevel = 'draft';
@@ -1237,17 +1240,25 @@ export class BrowserRuntime {
       const expect = step.expect ?? (index === input.steps.length - 1 ? input.expect : undefined);
       const primitive: BrowserPrimitiveInput = { ...step, sessionId: session.id, target: input.target, revision, expect };
       if (signal?.aborted) return failure('ABORTED', 'Operation was aborted.');
+      if (session.closing || this.humanControlledTasks.has(session.taskKey) || this.options.isHumanControlled?.(session.taskKey)
+        || (session.boundTarget && !isDeepStrictEqual(session.boundTarget, this.options.resolveTarget?.(session.taskKey)))) {
+        return failure('STALE_OBSERVATION', 'Sequence stopped because control changed. Observe after handback before continuing.');
+      }
       last = await this.dispatch(driver, session, primitive, signal);
       if (!last.ok) return last;
       if (riskRank(last.receipt.risk) > riskRank(highestRisk)) highestRisk = last.receipt.risk;
       const observation = last.receipt.observation;
-      if (observation) {
-        session.observation = observation;
-        revision = observation.revision;
-        if (index < input.steps.length - 1 && initialDocument && observation.documentId !== initialDocument) {
-          return failure('STALE_OBSERVATION', 'Sequence stopped because navigation replaced the document.', observation);
-        }
+      if (!observation) {
+        return failure('EXPECTATION_FAILED', 'Sequence step did not return an observation. Check the page before continuing.');
       }
+      const mismatch = verifyBrowserExpectation(expect, observation);
+      if (mismatch) return failure('EXPECTATION_FAILED', mismatch, observation);
+      if (index < input.steps.length - 1 && (observation.documentId !== initial.documentId
+        || observation.tabId !== initial.tabId || observation.revision <= revision)) {
+        return failure('STALE_OBSERVATION', 'Sequence stopped because the document, tab or observation changed unexpectedly.', observation);
+      }
+      session.observation = observation;
+      revision = observation.revision;
     }
     if (!last?.ok) return failure('INVALID_INPUT', 'Sequence did not execute.');
     if (input.expect) {

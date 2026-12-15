@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { browserPreviewIceSchema, browserPreviewSignalSchema } from './browser-preview.js';
 
 export const COMPUTER_TAKEOVER_CAPABILITY = 'computer.takeover.v1' as const;
+export const COMPUTER_TAKEOVER_VIEWER_CAPABILITY = 'computer.takeover.viewer.v1' as const;
 export const COMPUTER_TAKEOVER_LEASE_MS = 12_000;
 
 const requestId = z.uuid();
@@ -24,7 +25,8 @@ export const computerTakeoverClientSchema = z.discriminatedUnion('type', [
 
 export const computerTakeoverServerSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('availability'), requestId, conversationId, available: z.boolean() }),
-  z.strictObject({ type: z.literal('requested'), requestId, conversationId, runId, viewer: z.string().min(1).max(160) }),
+  z.strictObject({ type: z.literal('requested'), requestId, conversationId, runId, viewer: z.string().min(1).max(160),
+    viewerKey: z.string().regex(/^[a-f0-9]{64}$/).optional() }),
   z.strictObject({ type: z.literal('waiting'), requestId }),
   z.strictObject({ type: z.literal('accepted'), requestId, ice: browserPreviewIceSchema }),
   z.strictObject({ type: z.literal('activate'), requestId }),

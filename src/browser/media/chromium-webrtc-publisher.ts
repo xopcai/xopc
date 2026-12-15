@@ -26,6 +26,23 @@ import type {
 
 const log = createLogger('ChromiumWebRtcPublisher');
 
+export interface ChromiumPublisherStats {
+  framesReceived: number;
+  framesCoalesced: number;
+  framesPainted: number;
+  decodeErrors: number;
+  refreshes: number;
+  framesEncoded: number;
+  framesSent: number;
+  bytesSent: number;
+  startupStalled: boolean;
+}
+
+export interface ChromiumPublisherSession extends ManagedWebRtcPublisherSession {
+  /** Local diagnostics only. RTP counters are sampled, not proof of receiver presentation. */
+  getStats(): Readonly<ChromiumPublisherStats>;
+}
+
 function buildPublisherHtml(wsUrl: string, token: string, ice: BrowserPreviewIce): string {
   const configJson = JSON.stringify({ wsUrl, token, ice });
   return `<!doctype html>
@@ -38,9 +55,7 @@ function buildPublisherHtml(wsUrl: string, token: string, ice: BrowserPreviewIce
   const cfg = ${configJson};
   const canvas = document.getElementById('stage');
   const ctx = canvas.getContext('2d', { alpha: false, desynchronized: true });
-  ctx.fillStyle = '#0b0d10';
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-
+  // Do not paint a synthetic first frame before the first source image.
   const stream = canvas.captureStream(30);
   const track = stream.getVideoTracks()[0];
   if (track && 'contentHint' in track) {
@@ -51,8 +66,13 @@ function buildPublisherHtml(wsUrl: string, token: string, ice: BrowserPreviewIce
   let sender = null;
   let dc = null;
   let privacyPaused = false;
-  let drawing = false;
-  let pendingBlob = null;
+  let generation = 0;
+  let stopped = false;
+  let privacyOwner;
+  let refreshes = 0;
+  let sampling = false;
+  let sentFrames = 0;
+  let startupStalled = false;
   let remoteCandidates = [];
   let ws = null;
   let quality = 'normal';
@@ -85,32 +105,102 @@ function buildPublisherHtml(wsUrl: string, token: string, ice: BrowserPreviewIce
     } catch {}
   }
 
-  function clearStage() {
-    ctx.fillStyle = '#0b0d10';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
+  function refresh() {
+    if (stopped || privacyPaused || !hasPaintedFrame || peer?.connectionState !== 'connected') return;
+    ctx.drawImage(canvas, 0, 0);
+    track.requestFrame();
+    refreshes++;
+    lastPaintAt = performance.now();
   }
 
-  async function pumpFrame() {
-    if (drawing || !pendingBlob || privacyPaused) return;
-    drawing = true;
-    const blob = pendingBlob;
-    pendingBlob = null;
+  async function sampleSender(attempt) {
+    if (!sender || sampling || stopped || privacyPaused) return;
+    sampling = true;
+    const version = generation;
     try {
-      const bitmap = await createImageBitmap(blob);
-      if (!privacyPaused) {
-        if (bitmap.width > 0 && bitmap.height > 0 && (canvas.width !== bitmap.width || canvas.height !== bitmap.height)) {
-          canvas.width = bitmap.width;
-          canvas.height = bitmap.height;
-        }
-        ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-        hasPaintedFrame = true;
-        lastPaintAt = performance.now();
-        track.requestFrame?.();
+      const report = await sender.getStats();
+      if (stopped || version !== generation) return;
+      const video = [...report.values()].find(s => s.type === 'outbound-rtp' && s.kind === 'video');
+      if (video) {
+        sentFrames = video.framesSent || 0;
+        if (attempt >= 10 && !video.framesEncoded) startupStalled = true;
+        sendWs({ type: 'stats', refreshes, startupStalled, framesEncoded: video.framesEncoded || 0,
+          framesSent: video.framesSent || 0, bytesSent: video.bytesSent || 0 });
       }
-      bitmap.close();
-    } catch {}
-    drawing = false;
-    if (pendingBlob && !privacyPaused) void pumpFrame();
+    } catch {} finally { sampling = false; }
+  }
+
+  function updateRefresh() {
+    clearTimeout(keepaliveTimer);
+    if (stopped || privacyPaused || !hasPaintedFrame || peer?.connectionState !== 'connected') return;
+    // A static page may paint before the encoder is ready. Briefly repeat
+    // the last real paint until two frames have left the sender. Cold hardware
+    // encoders then get the previous 500ms cadence, idle peers get fewer wakes.
+    let attempts = 0;
+    const baseline = sentFrames;
+    const tick = () => {
+      if (stopped || privacyPaused || peer?.connectionState !== 'connected') return;
+      if (performance.now() - lastPaintAt >= 80) refresh();
+      attempts++;
+      void sampleSender(attempts);
+      const delay = sentFrames - baseline >= 2 ? 1500 : attempts < 10 ? 100 : 500;
+      keepaliveTimer = setTimeout(tick, delay);
+    };
+    keepaliveTimer = setTimeout(tick, 100);
+  }
+
+  function sendPrivacy() {
+    if (dc?.readyState === 'open') {
+      dc.send(JSON.stringify({ type: 'privacy_pause', active: privacyPaused, controlOwner: privacyOwner }));
+    }
+  }
+
+  function setPrivacy(msg) {
+    generation++;
+    privacyPaused = Boolean(msg.active);
+    privacyOwner = msg.controlOwner;
+    hasPaintedFrame = false;
+    updateRefresh();
+    ctx.fillStyle = '#0b0d10';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    if (privacyPaused) track.requestFrame();
+    sendPrivacy();
+  }
+
+  function stop() {
+    if (stopped) return;
+    stopped = true;
+    generation++;
+    clearTimeout(keepaliveTimer);
+    try { dc?.close(); } catch {}
+    try { peer?.close(); } catch {}
+    track.stop();
+  }
+
+  async function paint(blob) {
+    const version = generation;
+    let bitmap;
+    let result = 'discarded';
+    try {
+      if (stopped || privacyPaused) return;
+      bitmap = await createImageBitmap(blob);
+      if (stopped || privacyPaused || version !== generation) return;
+      if (canvas.width !== bitmap.width || canvas.height !== bitmap.height) {
+        canvas.width = bitmap.width;
+        canvas.height = bitmap.height;
+      }
+      ctx.drawImage(bitmap, 0, 0);
+      track.requestFrame();
+      lastPaintAt = performance.now();
+      if (!hasPaintedFrame) {
+        hasPaintedFrame = true;
+        updateRefresh();
+      }
+      result = 'painted';
+    } catch { result = 'error'; } finally {
+      bitmap?.close();
+      sendWs({ type: 'frame_done', result });
+    }
   }
 
   async function attachVideo(p) {
@@ -151,6 +241,7 @@ function buildPublisherHtml(wsUrl: string, token: string, ice: BrowserPreviewIce
 
     peer.ondatachannel = (event) => {
       dc = event.channel;
+      dc.onopen = () => { if (privacyPaused) sendPrivacy(); };
       dc.onmessage = (ev) => {
         if (typeof ev.data !== 'string' || ev.data.length > 32768) return;
         try {
@@ -161,28 +252,9 @@ function buildPublisherHtml(wsUrl: string, token: string, ice: BrowserPreviewIce
     };
 
     peer.onconnectionstatechange = () => {
-      if (!peer) return;
-      if (peer.connectionState === 'connected' && !privacyPaused) {
-        // A static page may have finished painting before the receiver joined.
-        // Repaint immediately and keep a lightweight refresh heartbeat so decoders always receive an IDR/frame.
-        if (hasPaintedFrame) {
-          ctx.drawImage(canvas, 0, 0);
-          track.requestFrame?.();
-        }
-        if (!keepaliveTimer) {
-          keepaliveTimer = setInterval(() => {
-            if (!peer || peer.connectionState !== 'connected' || privacyPaused || !hasPaintedFrame) return;
-            if (performance.now() - lastPaintAt >= 450) {
-              ctx.drawImage(canvas, 0, 0);
-              track.requestFrame?.();
-              lastPaintAt = performance.now();
-            }
-          }, 500);
-        }
-      } else if (keepaliveTimer) {
-        clearInterval(keepaliveTimer);
-        keepaliveTimer = null;
-      }
+      if (stopped) return;
+      refresh();
+      updateRefresh();
       if (peer.connectionState === 'closed' || peer.connectionState === 'failed') {
         sendWs({ type: 'closed', reason: 'ended' });
       }
@@ -195,16 +267,27 @@ function buildPublisherHtml(wsUrl: string, token: string, ice: BrowserPreviewIce
     ws = new WebSocket(cfg.wsUrl + '?token=' + encodeURIComponent(cfg.token));
     ws.binaryType = 'blob';
     ws.onopen = () => sendWs({ type: 'ready' });
+    ws.onclose = stop;
     ws.onmessage = (ev) => {
+      if (stopped) return;
       if (ev.data instanceof Blob) {
-        if (privacyPaused) return;
-        pendingBlob = ev.data;
-        void pumpFrame();
+        void paint(ev.data);
         return;
       }
       if (typeof ev.data !== 'string') return;
+      const msg = JSON.parse(ev.data);
+      // Codec renegotiation can block for seconds. Keep privacy, input
+      // acknowledgements and lease status in arrival order outside that queue.
+      if (msg.type === 'privacy') return setPrivacy(msg);
+      if (msg.type === 'close') return stop();
+      if (msg.type === 'dc_send') {
+        if (msg.payload && dc?.readyState === 'open') {
+          try { dc.send(JSON.stringify(msg.payload)); } catch {}
+        }
+        return;
+      }
       signalQueue = signalQueue.then(async () => {
-        const msg = JSON.parse(ev.data);
+        if (stopped) return;
         if (msg.type === 'signal' && msg.signal) {
           const p = ensurePeer();
           if (msg.signal.type === 'offer') {
@@ -225,24 +308,6 @@ function buildPublisherHtml(wsUrl: string, token: string, ice: BrowserPreviewIce
           }
         } else if (msg.type === 'quality') {
           applySenderQuality(msg.quality);
-        } else if (msg.type === 'privacy') {
-          privacyPaused = Boolean(msg.active);
-          if (privacyPaused) {
-            pendingBlob = null;
-            clearStage();
-          }
-          if (dc && dc.readyState === 'open') {
-            dc.send(JSON.stringify({ type: 'privacy_pause', active: privacyPaused, controlOwner: msg.controlOwner }));
-          }
-        } else if (msg.type === 'dc_send' && msg.payload) {
-          if (dc && dc.readyState === 'open') {
-            dc.send(JSON.stringify(msg.payload));
-          }
-        } else if (msg.type === 'close') {
-          if (keepaliveTimer) { clearInterval(keepaliveTimer); keepaliveTimer = null; }
-          try { dc?.close(); } catch {}
-          try { peer?.close(); } catch {}
-          try { track?.stop(); } catch {}
         }
       }).catch((err) => {
         sendWs({ type: 'error', message: String(err) });
@@ -257,7 +322,7 @@ function buildPublisherHtml(wsUrl: string, token: string, ice: BrowserPreviewIce
 }
 
 /**
- * Generic loopback-bridged Chromium H.264 WebRTC publisher.
+ * Generic loopback-bridged Chromium WebRTC publisher.
  * Spins up an ephemeral token-authenticated 127.0.0.1 HTTP + WebSocket server and delegates
  * opening a sandboxed Chromium page (`openPage`) to the host driver (Playwright Browser or
  * Electron hidden BrowserWindow). Frames, SDP/ICE signaling, and DataChannel controls stream
@@ -267,19 +332,22 @@ export async function createLoopbackWebRtcPublisher(
   openPage: (pageUrl: string) => Promise<() => Promise<void>>,
   ice: BrowserPreviewIce,
   callbacks: ManagedWebRtcPublisherCallbacks,
-): Promise<ManagedWebRtcPublisherSession> {
+): Promise<ChromiumPublisherSession> {
   const token = randomBytes(32).toString('hex');
   const tokenBuf = Buffer.from(token, 'utf8');
   let closed = false;
   let socket: WebSocket | undefined;
   let closePage: (() => Promise<void>) | undefined;
+  const stats: ChromiumPublisherStats = {
+    framesReceived: 0, framesCoalesced: 0, framesPainted: 0, decodeErrors: 0,
+    refreshes: 0, framesEncoded: 0, framesSent: 0, bytesSent: 0, startupStalled: false,
+  };
+  let frameInFlight = false;
   let latestPendingFrame: Uint8Array | undefined;
   let privacyPaused = false;
   let readyResolve: (() => void) | undefined;
-  let readyReject: ((error: Error) => void) | undefined;
-  const readyPromise = new Promise<void>((resolve, reject) => {
+  const readyPromise = new Promise<void>((resolve) => {
     readyResolve = resolve;
-    readyReject = reject;
   });
   const pendingJsonQueue: string[] = [];
 
@@ -336,13 +404,13 @@ export async function createLoopbackWebRtcPublisher(
 
   const pumpFrame = () => {
     if (closed || privacyPaused || !latestPendingFrame || !socket || socket.readyState !== 1) return;
-    // Prevent loopback TCP buildup: if previous frame hasn't flushed, keep only the latest frame.
-    if (socket.bufferedAmount > 256 * 1024) return;
+    // A flushed TCP write can still be queued for decoding in Chromium.
+    // Bound each viewer to one decode in flight and one latest pending frame.
+    if (frameInFlight) return;
+    frameInFlight = true;
     const bytes = latestPendingFrame;
     latestPendingFrame = undefined;
-    socket.send(bytes, { binary: true }, () => {
-      if (latestPendingFrame && !closed && !privacyPaused) pumpFrame();
-    });
+    socket.send(bytes, { binary: true });
   };
 
   wss.on('connection', (ws, req) => {
@@ -351,11 +419,13 @@ export async function createLoopbackWebRtcPublisher(
       return;
     }
     socket = ws;
+    ws.on('error', () => ws.terminate());
     ws.on('message', (data, isBinary) => {
       if (isBinary || closed) return;
       try {
-        const msg = JSON.parse(data.toString('utf8')) as {
+        const msg = JSON.parse(data.toString('utf8')) as Partial<ChromiumPublisherStats> & {
           type?: string;
+          result?: string;
           signal?: BrowserPreviewSignal;
           payload?: ManagedDataChannelClientMessage;
           reason?: 'ended' | 'expired';
@@ -365,6 +435,17 @@ export async function createLoopbackWebRtcPublisher(
           readyResolve?.();
           flushJson();
           pumpFrame();
+        } else if (msg.type === 'frame_done' && frameInFlight) {
+          frameInFlight = false;
+          if (msg.result === 'painted') stats.framesPainted++;
+          if (msg.result === 'error') stats.decodeErrors++;
+          pumpFrame();
+        } else if (msg.type === 'stats') {
+          if (msg.startupStalled === true) stats.startupStalled = true;
+          for (const key of ['refreshes', 'framesEncoded', 'framesSent', 'bytesSent'] as const) {
+            const value = msg[key];
+            if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) stats[key] = value;
+          }
         } else if (msg.type === 'signal' && msg.signal) {
           callbacks.onSignal(msg.signal);
         } else if (msg.type === 'control' && msg.payload) {
@@ -386,6 +467,7 @@ export async function createLoopbackWebRtcPublisher(
   const close = async (): Promise<void> => {
     if (closed) return;
     closed = true;
+    log.debug({ ...stats }, 'Closed managed WebRTC publisher');
     latestPendingFrame = undefined;
     pendingJsonQueue.length = 0;
     try {
@@ -394,34 +476,44 @@ export async function createLoopbackWebRtcPublisher(
       }
       socket?.close();
     } catch {}
+    const activeSocket = socket;
     socket = undefined;
-    await new Promise<void>((resolve) => wss.close(() => resolve()));
-    await new Promise<void>((resolve) => httpServer.close(() => resolve()));
     const closer = closePage;
     closePage = undefined;
     await closer?.().catch(() => {});
+    activeSocket?.terminate();
+    await new Promise<void>((resolve) => wss.close(() => resolve()));
+    await new Promise<void>((resolve) => {
+      httpServer.close(() => resolve());
+      httpServer.closeAllConnections();
+    });
   };
 
+  let readyTimer: ReturnType<typeof setTimeout> | undefined;
   try {
     closePage = await openPage(pageUrl);
     await Promise.race([
       readyPromise,
-      new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error('WebRTC publisher page failed to initialize in time.')), 5000),
-      ),
+      new Promise<never>((_, reject) => {
+        readyTimer = setTimeout(() => reject(new Error('WebRTC publisher page failed to initialize in time.')), 5000);
+      }),
     ]);
   } catch (error) {
-    readyReject?.(error instanceof Error ? error : new Error(String(error)));
     await close();
     throw error;
+  } finally {
+    clearTimeout(readyTimer);
   }
 
   return {
+    getStats: () => ({ ...stats }),
     async handleSignal(signal: BrowserPreviewSignal): Promise<void> {
       sendJson({ type: 'signal', signal });
     },
     pushFrame(frame: ManagedBrowserFrame): void {
       if (closed || privacyPaused) return;
+      stats.framesReceived++;
+      if (latestPendingFrame) stats.framesCoalesced++;
       latestPendingFrame = frame.bytes;
       pumpFrame();
     },
@@ -432,7 +524,7 @@ export async function createLoopbackWebRtcPublisher(
     },
     setPrivacyPaused(active: boolean, controlOwner?: string): void {
       privacyPaused = active;
-      if (active) latestPendingFrame = undefined;
+      latestPendingFrame = undefined;
       sendJson({ type: 'privacy', active, controlOwner });
     },
     sendControl(message: ManagedDataChannelServerMessage): void {
@@ -443,13 +535,13 @@ export async function createLoopbackWebRtcPublisher(
 }
 
 /**
- * Isolated per-viewer Chromium-native H.264 WebRTC publisher backed by Playwright Browser.
+ * Isolated per-viewer Chromium-native WebRTC publisher backed by Playwright Browser.
  */
 export async function createChromiumWebRtcPublisher(
   browser: Browser,
   ice: BrowserPreviewIce,
   callbacks: ManagedWebRtcPublisherCallbacks,
-): Promise<ManagedWebRtcPublisherSession> {
+): Promise<ChromiumPublisherSession> {
   return createLoopbackWebRtcPublisher(async (pageUrl) => {
     // Serving the ephemeral publisher from http://127.0.0.1 (a secure context) with microphone
     // permission lets Chromium enumerate LAN/IPv6 ICE host interfaces even when a VPN/TUN default

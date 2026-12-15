@@ -1,9 +1,10 @@
 package ai.xopc.mobile.ui.main
 
 import ai.xopc.mobile.R
-import ai.xopc.mobile.gateway.RealtimeClient
+import ai.xopc.mobile.gateway.ComputerTakeoverTransport
 import android.net.Uri
 import android.os.SystemClock
+import android.view.ViewGroup.LayoutParams
 import android.webkit.WebMessage
 import android.webkit.WebMessagePort
 import android.webkit.WebResourceRequest
@@ -58,7 +59,7 @@ import org.json.JSONObject
 private enum class TakeoverPhase { Hidden, Requesting, Connecting, Active, Returning, Error }
 
 private class ComputerTakeoverState(
-  private val realtime: RealtimeClient,
+  private val realtime: ComputerTakeoverTransport,
   val conversationId: String,
 ) {
   var available by mutableStateOf(false)
@@ -248,7 +249,7 @@ private val LocalComputerTakeoverState = compositionLocalOf<ComputerTakeoverStat
 
 @Composable
 internal fun ComputerTakeoverHost(
-  realtime: RealtimeClient?,
+  realtime: ComputerTakeoverTransport?,
   connection: ConnectionUiState,
   content: @Composable () -> Unit,
 ) {
@@ -405,6 +406,8 @@ private fun ComputerTakeoverPlayer(state: ComputerTakeoverState, modifier: Modif
       val assets = WebViewAssetLoader.Builder()
         .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(context)).build()
       WebView(context).apply {
+        // WRAP_CONTENT can give WebView a zero-height CSS viewport inside a Compose dialog.
+        layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
         setOnTouchListener { _, _ -> state.phase != TakeoverPhase.Active }
         settings.javaScriptEnabled = true
         settings.allowFileAccess = false

@@ -14,6 +14,7 @@ import {
   BROWSER_MANAGED_LIVE_CAPABILITY,
   BROWSER_PREVIEW_CAPABILITY,
   COMPUTER_TAKEOVER_CAPABILITY,
+  COMPUTER_TAKEOVER_VIEWER_CAPABILITY,
   REALTIME_BACKGROUND_HEARTBEAT_TIMEOUT_MS,
   REALTIME_CAPABILITIES,
   REALTIME_HEARTBEAT_INTERVAL_MS,
@@ -608,6 +609,7 @@ export class RealtimeRuntime {
             && !desktopBinding && isDirectLoopbackUpgradeRequest(request)) {
             const desktopId = currentEndpoint.endpointId;
             takeoverPeer = { ...takeoverTransport, role: 'desktop', endpointId: desktopId,
+              supportsViewerKey: negotiatedCapabilities.includes(COMPUTER_TAKEOVER_VIEWER_CAPABILITY),
               active: () => socket.readyState === 1 && this.isPrincipalActive(claim.principalId)
                 && Boolean(this.endpointTools?.registry.isCurrentConnection(desktopId, activeConnection)) };
           } else if (claim.clientKind === 'mobile' && device

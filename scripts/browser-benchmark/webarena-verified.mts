@@ -11,19 +11,20 @@ import { writeTextAtomic } from '../../src/infra/write-file-atomic.js';
 import { readFixtureOrigin, startWebArenaTrace } from './webarena-trace.js';
 
 const evaluator = 'webarena-verified@1.2.3';
-const model = 'xopc-cloud/openai-codex/gpt-6.1-sol';
 const run = promisify(execFile);
 const repository = resolve(import.meta.dirname, '../..');
 const { values } = parseArgs({ options: {
-  origin: { type: 'string' }, surface: { type: 'string' }, site: { type: 'string' }, task: { type: 'string', multiple: true },
+  model: { type: 'string' }, origin: { type: 'string' }, surface: { type: 'string' }, site: { type: 'string' }, task: { type: 'string', multiple: true },
   output: { type: 'string' }, 'image-digest': { type: 'string' }, 'trace-port': { type: 'string' },
 } });
 const options = z.object({
-  origin: z.string(), surface: z.enum(['xopc', 'codex']), site: z.enum(['reddit', 'shopping_admin']).default('reddit'),
+  model: z.string().trim().min(1).optional(), origin: z.string(), surface: z.enum(['xopc', 'codex']), site: z.enum(['reddit', 'shopping_admin']).default('reddit'),
   task: z.array(z.string().regex(/^(?:0|[1-9]\d{0,5})$/)).min(1),
   'trace-port': z.coerce.number().int().min(1024).max(65535).optional(),
   output: z.string(), 'image-digest': z.string().regex(/^sha256:[a-f0-9]{64}$/),
 }).parse(values);
+if (options.model && options.surface !== 'xopc') throw new Error('--model requires --surface xopc');
+const model = options.model ?? 'xopc-cloud/openai-codex/gpt-6.1-sol';
 const autoLogin = options.site === 'reddit' ? process.env.WEBARENA_REDDIT_AUTO_LOGIN : process.env.WEBARENA_SHOPPING_ADMIN_AUTO_LOGIN;
 const environment = options.site === 'reddit' ? '__REDDIT__' : '__SHOPPING_ADMIN__';
 const ids = [...new Set(options.task.map(Number))];
@@ -37,7 +38,7 @@ const sourcePaths = ['scripts/browser-benchmark/webarena-verified.mts', 'scripts
     'src/agent/orchestration/delegation-budget.ts',
     'src/agent/prompt/subagent-context.ts', 'src/agent/tool-manuals/browser.ts', 'src/agent/tools/browser/tool/browser-use-tool.ts',
     'src/agent/tools/browser/tool/schemas.ts', 'src/browser/drivers/create-driver.ts',
-    'src/browser/drivers/playwright-driver.ts', 'src/browser/observation/fold-history.ts', 'src/browser/observation/format.ts',
+    'src/browser/drivers/playwright-driver.ts', 'src/browser/drivers/page-condition.ts', 'src/browser/observation/fold-history.ts', 'src/browser/observation/format.ts',
     'src/browser/runtime/browser-runtime.ts', 'packages/browser-control-contract/src/index.ts'] : []),
 ];
 const sourceHashes = Object.fromEntries(await Promise.all(sourcePaths.map(async path =>
@@ -51,7 +52,8 @@ const AgentResponse = z.object({
   retrieved_data: z.array(z.unknown()).nullable(), error_details: z.string().nullish(),
 }).strict();
 const EvalResult = z.object({ task_id: z.number(), status: z.string(), score: z.number().min(0).max(1).nullable() });
-type Row = { id: number; status: string; score: number | null; networkEntries: number; durationMs: number };
+type Usage = { toolCalls: number; modelTurns?: number; totalTokens: number; durationMs: number };
+type Row = { usage?: Usage; id: number; status: string; score: number | null; networkEntries: number; durationMs: number };
 const rows: Row[] = [];
 const reportPath = join(directory, 'report.json');
 const report = () => JSON.stringify({ evaluator, surface: options.surface, site: options.site, imageDigest: options['image-digest'],
@@ -72,6 +74,7 @@ try {
     const config = join(taskDirectory, 'evaluator_config.json');
     const taskFile = join(taskDirectory, 'input.json');
     const logFiles = { encoding: 'utf8', mode: 0o600 } as const;
+    let usage: Usage | undefined;
     const started = performance.now();
     try {
       await mkdir(taskDirectory, { mode: 0o700 });
@@ -107,10 +110,12 @@ try {
           // The browser harness exits nonzero when no heuristic grade is available. The official scorer owns the result.
         }
         const xopc = z.object({ modelRef: z.literal(model), tasks: z.tuple([z.object({ id: z.literal(String(id)),
+          toolCalls: z.number(), modelTurns: z.number().optional(), totalTokens: z.number(), durationMs: z.number(),
           finalAnswer: z.string().optional(), summary: z.string(),
         })]) })
           .parse(JSON.parse(await readFile(response, 'utf8')));
         const [result] = xopc.tasks;
+        usage = { toolCalls: result.toolCalls, modelTurns: result.modelTurns, totalTokens: result.totalTokens, durationMs: result.durationMs };
         rawAnswer = result.finalAnswer ?? result.summary;
       }
       const har = trace.archive();
@@ -124,9 +129,9 @@ try {
       await writeFile(join(taskDirectory, 'evaluator.log'), evaluation.stdout + evaluation.stderr, logFiles);
       const result = EvalResult.parse(JSON.parse(await readFile(join(taskDirectory, 'eval_result.json'), 'utf8')));
       if (result.task_id !== id) throw new Error(`Evaluator returned a different task ID for ${id}`);
-      rows.push({ id, status: result.status, score: result.score, networkEntries, durationMs: Math.round(performance.now() - started) });
+      rows.push({ id, usage, status: result.status, score: result.score, networkEntries, durationMs: Math.round(performance.now() - started) });
     } catch (error) {
-      rows.push({ id, status: 'error', score: null, networkEntries: trace.archive().log.entries.length, durationMs: Math.round(performance.now() - started) });
+      rows.push({ id, usage, status: 'error', score: null, networkEntries: trace.archive().log.entries.length, durationMs: Math.round(performance.now() - started) });
       console.error(`Task ${id} could not be graded: ${error instanceof Error ? error.message : String(error)}`);
     } finally {
       await trace.close();

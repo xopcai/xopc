@@ -196,6 +196,12 @@ internal sealed interface RealtimeSignal {
   data class Wakeup(val reason: WakeupReason) : RealtimeSignal
 }
 
+internal interface ComputerTakeoverTransport {
+  val computerTakeoverMessages: kotlinx.coroutines.flow.SharedFlow<JSONObject>
+  fun isComputerTakeoverSupported(): Boolean
+  fun sendComputerTakeover(payload: JSONObject): Boolean
+}
+
 /**
  * Single transport retry owner for the gateway realtime WebSocket.
  * Serializes Connect/Disconnect/RetryNow/NetworkChanged/Wakeup signals with a monotonic generation.
@@ -218,7 +224,7 @@ internal class RealtimeClient internal constructor(
   },
   private val helloTimeoutMs: Long = 10_000L,
   private val publishEnvironmentEnabled: Boolean = true,
-) {
+) : ComputerTakeoverTransport {
   constructor(
     gateway: GatewaySession,
     deviceTools: DeviceTools? = null,
@@ -309,7 +315,7 @@ internal class RealtimeClient internal constructor(
   private var browserManagedSupported = false
   private var computerTakeoverSupported = false
   val browserPreviewMessages = MutableSharedFlow<JSONObject>(extraBufferCapacity = 64)
-  val computerTakeoverMessages = MutableSharedFlow<JSONObject>(extraBufferCapacity = 64)
+  override val computerTakeoverMessages = MutableSharedFlow<JSONObject>(extraBufferCapacity = 64)
   val browserLiveUpdates = MutableSharedFlow<JSONObject>(extraBufferCapacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST)
   val sideChatEvents = MutableSharedFlow<SideChatRealtimeEvent>(extraBufferCapacity = 128, onBufferOverflow = BufferOverflow.DROP_OLDEST)
   private val extraTopics = mutableSetOf<String>()
@@ -418,10 +424,10 @@ internal class RealtimeClient internal constructor(
   fun isBrowserManagedSupported(): Boolean = browserManagedSupported
 
   @Synchronized
-  fun isComputerTakeoverSupported(): Boolean = appForeground && readySocket != null && computerTakeoverSupported
+  override fun isComputerTakeoverSupported(): Boolean = appForeground && readySocket != null && computerTakeoverSupported
 
   @Synchronized
-  fun sendComputerTakeover(payload: JSONObject): Boolean =
+  override fun sendComputerTakeover(payload: JSONObject): Boolean =
     computerTakeoverSupported && (appForeground || payload.optString("type") == "close") &&
       readySocket?.send(frame("computer.takeover", payload)) == true
 

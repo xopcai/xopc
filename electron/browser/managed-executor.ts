@@ -41,6 +41,7 @@ import {
   type EmbeddedDomObserveResult,
 } from '@xopcai/browser-control-contract/observe-script';
 
+import { EXPECTATION_SETTLE_MS, hasPageCondition, waitForPageCondition, withExpectedText } from '../../src/browser/drivers/page-condition.js';
 import { EMBEDDED_ISOLATED_WORLD_ID } from './native-executor.js';
 
 /** Maps remote takeover key names to Electron `sendInputEvent` key codes. */
@@ -970,7 +971,7 @@ export class ElectronManagedBrowserExecutor {
   private async observeInternal(
     target: ManagedWebContentsTarget,
     sessionId: string,
-    opts: { maxNodes?: number; visual?: 'auto' | 'always' | 'never'; visualFallback?: boolean } = {},
+    opts: { maxNodes?: number; visual?: 'auto' | 'always' | 'never'; visualFallback?: boolean; expectedText?: string } = {},
   ): Promise<BrowserObservation> {
     const wc = target.contents;
     await this.runIsolated(wc, TOGGLE_PILL_VISIBILITY_SCRIPT(false)).catch(() => {});
@@ -980,7 +981,9 @@ export class ElectronManagedBrowserExecutor {
         maxNodes: opts.maxNodes ?? 180,
         maxTextLength: 240,
       });
-      const raw = await this.runIsolated<EmbeddedDomObserveResult & { error?: string }>(wc, code);
+      const raw = await this.runIsolated<EmbeddedDomObserveResult & { error?: string; textExcerpt?: string }>(
+        wc, withExpectedText(code, opts.expectedText),
+      );
       if (!raw || raw.error) {
         throw new Error(raw?.error || 'Failed to observe page');
       }
@@ -1100,6 +1103,7 @@ export class ElectronManagedBrowserExecutor {
         documentId,
         url: raw.url,
         title: raw.title,
+        ...(raw.textExcerpt ? { textExcerpt: raw.textExcerpt } : {}),
         ...(viewport ? { viewport } : {}),
         ...(siteIssue ? { siteIssue } : {}),
         ...(raw.focused ? { focused: raw.focused } : {}),
@@ -1128,6 +1132,7 @@ export class ElectronManagedBrowserExecutor {
     const observation = await this.observeInternal(target, sessionId, {
       maxNodes: policy?.maxNodes,
       visual: input.action === 'navigate' ? 'auto' : 'never',
+      expectedText: input.action === 'navigate' ? input.expect?.textIncludes : undefined,
       visualFallback: policy?.visualFallback,
     });
     const content = await this.runIsolated<BrowserTextContent>(target.contents, EXTRACT_PAGE_SCRIPT({
@@ -1217,23 +1222,6 @@ export class ElectronManagedBrowserExecutor {
       wc.once('destroyed', onDestroyed);
       signal?.addEventListener('abort', onAbort, { once: true });
     });
-  }
-
-  private async waitForHydrationIfEmpty(wc: Electron.WebContents): Promise<void> {
-    const empty = await this.runIsolated<boolean>(
-      wc,
-      `(() => (document.body?.innerText?.trim().length ?? 0) < 20 && document.querySelectorAll('a[href],button,input,textarea,select').length === 0)()`,
-    ).catch(() => false);
-    if (!empty) return;
-    const deadline = Date.now() + 2500;
-    while (Date.now() < deadline && !wc.isDestroyed()) {
-      await new Promise((r) => setTimeout(r, 200));
-      const ready = await this.runIsolated<boolean>(
-        wc,
-        `(() => (document.body?.innerText?.trim().length ?? 0) >= 20 || document.querySelectorAll('a[href],button,input,textarea,select').length > 0)()`,
-      ).catch(() => true);
-      if (ready) break;
-    }
   }
 
   private async dispatchClickCoords(wc: Electron.WebContents, x: number, y: number): Promise<void> {
@@ -1565,6 +1553,22 @@ export class ElectronManagedBrowserExecutor {
     const wc = target.contents;
     const timeoutMs = policy?.actionTimeoutMs ?? 30_000;
     const label = formatActionLabel(input);
+    const expected = 'expect' in input && hasPageCondition(input.expect) ? input.expect : undefined;
+    const observeResult = () => this.observeInternal(target, sessionId, {
+      maxNodes: policy?.maxNodes, visual: 'never',
+      expectedText: input.action === 'wait' && input.condition === 'text' ? input.value : expected?.textIncludes,
+    });
+    const evaluate = (script: string) => this.runIsolated(wc, script);
+    const settle = async (fallbackMs?: number) => {
+      if (expected) {
+        await waitForPageCondition(evaluate, expected, Math.min(timeoutMs, EXPECTATION_SETTLE_MS), signal);
+      } else if (fallbackMs !== undefined) {
+        await new Promise(resolve => setTimeout(resolve, fallbackMs));
+      } else {
+        await this.settleActionNetwork(wc, signal);
+      }
+      signal?.throwIfAborted();
+    };
 
     try {
       signal?.throwIfAborted();
@@ -1726,7 +1730,8 @@ export class ElectronManagedBrowserExecutor {
         const cdpBlocked = this.blockedNavigations.get(wc);
         this.blockedNavigations.delete(wc);
         if (cdpBlocked) return fail(cdpBlocked.code, cdpBlocked.reason);
-        await this.waitForHydrationIfEmpty(wc);
+        if (expected) await settle();
+        else await waitForPageCondition(evaluate, 'hydration', Math.min(timeoutMs, 2_500), signal);
         await this.updateFloatingPill(wc, label);
         if (input.maxChars !== undefined || input.beforeHeading) {
           return await this.observeText(target, sessionId, input, startedAt, policy, signal);
@@ -1734,6 +1739,7 @@ export class ElectronManagedBrowserExecutor {
         const observation = await this.observeInternal(target, sessionId, {
           maxNodes: policy?.maxNodes,
           visual: input.visual ?? 'auto',
+          expectedText: expected?.textIncludes,
           visualFallback: policy?.visualFallback,
         });
         return {
@@ -1752,9 +1758,9 @@ export class ElectronManagedBrowserExecutor {
         if (input.direction === 'back' && wc.navigationHistory.canGoBack()) wc.navigationHistory.goBack();
         else if (input.direction === 'forward' && wc.navigationHistory.canGoForward()) wc.navigationHistory.goForward();
         else if (input.direction === 'reload') wc.reload();
-        await new Promise((r) => setTimeout(r, 250));
+        await settle(250);
         await this.waitForLoad(wc, Math.min(timeoutMs, 12_000), signal);
-        const observation = await this.observeInternal(target, sessionId, { maxNodes: policy?.maxNodes, visual: 'never' });
+        const observation = await observeResult();
         return {
           ok: true,
           receipt: { action: 'history', risk: 'read', durationMs: Date.now() - startedAt, verified: true, observation },
@@ -1766,26 +1772,28 @@ export class ElectronManagedBrowserExecutor {
         if (input.condition === 'page_idle') {
           await new Promise((r) => setTimeout(r, Math.min(waitTimeout, 1_500)));
         } else {
-          const deadline = Date.now() + waitTimeout;
-          while (Date.now() < deadline && !wc.isDestroyed()) {
-            const matched = await this.runIsolated<boolean>(
-              wc,
-              buildEmbeddedDomScript({
-                op: 'check_wait',
-                condition: input.condition,
-                value: input.value,
-                ref: input.ref ? normalizeRef(input.ref) : undefined,
-              }),
-            ).catch(() => false);
-            if (matched) break;
-            await new Promise((r) => setTimeout(r, 150));
+          const condition = input.condition === 'text'
+            ? { textIncludes: input.value }
+            : { ref: input.ref ? normalizeRef(input.ref) : undefined, state: input.condition };
+          if (!hasPageCondition(condition)) return fail('INVALID_INPUT', 'Wait requires text or an element ref.');
+          if (!await waitForPageCondition(evaluate, condition, waitTimeout, signal)) {
+            const fresh = await this.observeInternal(target, sessionId, { maxNodes: policy?.maxNodes, visual: 'never' });
+            return fail('TIMEOUT', 'Timed out waiting for the requested page condition.', fresh);
           }
         }
-        const observation = await this.observeInternal(target, sessionId, { maxNodes: policy?.maxNodes, visual: 'never' });
+        const observation = await observeResult();
         return {
           ok: true,
           receipt: { action: 'wait', risk: 'read', durationMs: Date.now() - startedAt, verified: true, observation },
         };
+      }
+
+      if ('revision' in input && typeof input.revision === 'number') {
+        const cached = this.caches.get(target.tabId);
+        if (!cached || cached.revision !== input.revision || cached.documentGeneration !== target.documentGeneration()) {
+          const fresh = await this.observeInternal(target, sessionId, { maxNodes: policy?.maxNodes, visual: 'never' });
+          return fail('STALE_OBSERVATION', 'The page changed since the last observation. Re-observe and retry with the latest ref.', fresh);
+        }
       }
 
       if (input.action === 'scroll') {
@@ -1803,8 +1811,8 @@ export class ElectronManagedBrowserExecutor {
             else window.scrollBy({ top: ${delta}, behavior: 'instant' });
           })()`,
         );
-        await new Promise((r) => setTimeout(r, 220));
-        const observation = await this.observeInternal(target, sessionId, { maxNodes: policy?.maxNodes, visual: 'never' });
+        await settle(220);
+        const observation = await observeResult();
         return {
           ok: true,
           receipt: { action: 'scroll', risk: 'read', durationMs: Date.now() - startedAt, verified: true, observation },
@@ -1824,12 +1832,12 @@ export class ElectronManagedBrowserExecutor {
         );
         this.flashActionRipple(wc, coords.x, coords.y);
         await this.dispatchClickCoords(wc, coords.x, coords.y);
-        await this.settleActionNetwork(wc, signal);
+        await settle();
         if (wc.isLoading()) await this.waitForLoad(wc, 8_000, signal);
         const cdpBlocked = this.blockedNavigations.get(wc);
         this.blockedNavigations.delete(wc);
         if (cdpBlocked) return fail(cdpBlocked.code, cdpBlocked.reason);
-        const observation = await this.observeInternal(target, sessionId, { maxNodes: policy?.maxNodes, visual: 'never' });
+        const observation = await observeResult();
         return {
           ok: true,
           receipt: { action: 'click_at', risk: 'draft', durationMs: Date.now() - startedAt, verified: true, observation },
@@ -1839,8 +1847,8 @@ export class ElectronManagedBrowserExecutor {
       if (input.action === 'hover_at') {
         const zoom = typeof wc.getZoomFactor === 'function' ? wc.getZoomFactor() : 1;
         wc.sendInputEvent({ type: 'mouseMove', x: Math.round(input.x * zoom), y: Math.round(input.y * zoom) });
-        await new Promise((r) => setTimeout(r, 120));
-        const observation = await this.observeInternal(target, sessionId, { maxNodes: policy?.maxNodes, visual: 'never' });
+        await settle(120);
+        const observation = await observeResult();
         return {
           ok: true,
           receipt: { action: 'hover_at', risk: 'read', durationMs: Date.now() - startedAt, verified: true, observation },
@@ -1875,8 +1883,8 @@ export class ElectronManagedBrowserExecutor {
         }
         if (!toPt) return fail('TARGET_NOT_FOUND', `Drag destination "${input.toRef ?? ''}" was not found.`);
         await this.dispatchDragCoords(wc, fromPt.x, fromPt.y, toPt.x, toPt.y, input.steps);
-        await this.settleActionNetwork(wc, signal);
-        const observation = await this.observeInternal(target, sessionId, { maxNodes: policy?.maxNodes, visual: 'never' });
+        await settle();
+        const observation = await observeResult();
         return {
           ok: true,
           receipt: { action: 'drag', risk: 'draft', durationMs: Date.now() - startedAt, verified: true, observation },
@@ -1885,26 +1893,18 @@ export class ElectronManagedBrowserExecutor {
 
       // Ref-based interactions: validate revision & locate element.
       const normalizedRef = 'ref' in input && input.ref ? normalizeRef(input.ref) : undefined;
-      if ('revision' in input && typeof input.revision === 'number') {
-        const cached = this.caches.get(target.tabId);
-        if (cached && cached.revision !== input.revision && cached.documentGeneration !== target.documentGeneration()) {
-          const fresh = await this.observeInternal(target, sessionId, { maxNodes: policy?.maxNodes, visual: 'never' });
-          return fail('STALE_OBSERVATION', 'The page changed since the last observation. Re-observe and retry with the latest ref.', fresh);
-        }
-      }
-
       let inspected: EmbeddedDomInspectResult | undefined;
       const cdpPiercedTarget = normalizedRef
         ? this.caches.get(target.tabId)?.cdpTargets.get(normalizedRef)
         : undefined;
       if (cdpPiercedTarget) {
         const risk = await this.performCdpPiercedAction(wc, cdpPiercedTarget, input);
-        await new Promise((r) => setTimeout(r, 220));
+        await settle(220);
         if (wc.isLoading()) await this.waitForLoad(wc, 8_000, signal);
         const cdpBlocked = this.blockedNavigations.get(wc);
         this.blockedNavigations.delete(wc);
         if (cdpBlocked) return fail(cdpBlocked.code, cdpBlocked.reason);
-        const observation = await this.observeInternal(target, sessionId, { maxNodes: policy?.maxNodes, visual: 'never' });
+        const observation = await observeResult();
         return {
           ok: true,
           receipt: { action: input.action, risk, durationMs: Date.now() - startedAt, verified: true, observation },
@@ -2031,14 +2031,14 @@ export class ElectronManagedBrowserExecutor {
         await dbg.sendCommand('DOM.setFileInputFiles', { nodeId: q.nodeId, files: input.paths });
       }
 
-      await this.settleActionNetwork(wc, signal);
+      await settle();
       if (wc.isLoading()) await this.waitForLoad(wc, 8_000, signal);
       const cdpBlocked = this.blockedNavigations.get(wc);
       this.blockedNavigations.delete(wc);
       if (cdpBlocked) return fail(cdpBlocked.code, cdpBlocked.reason);
 
       await this.updateFloatingPill(wc, label);
-      const observation = await this.observeInternal(target, sessionId, { maxNodes: policy?.maxNodes, visual: 'never' });
+      const observation = await observeResult();
       return {
         ok: true,
         receipt: {

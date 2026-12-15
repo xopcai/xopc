@@ -7,13 +7,25 @@
   let peer = null;
   let controlChannel = null;
   let timer = null;
+  let codecTimer = null;
   let monitor = null;
   let mode = 'normal';
   let restarted = false;
   let offered = false;
   let playing = false;
   let checking = false;
-  let privacyPaused = false;
+  let hostPrivacy = false;
+  let remotePrivacy = false;
+  let mediaState = '';
+  let startedAt = 0;
+  let firstFrameMs = null;
+  let lastPresentedAt = null;
+  let frameGeneration = 0;
+  let cancelFrame = null;
+  let geometryCheck = null;
+  let pendingPresentation = false;
+  let fallbackTime = null;
+  let stallSamples = 0;
   let bad = 0;
   let good = 0;
   let freezes = 0;
@@ -26,8 +38,6 @@
   let takeoverId = '';
   let takeoverActive = false;
   let takeoverInputDisabled = false;
-  let takeoverPresented = false;
-  let takeoverFramePending = false;
   let takeoverSequence = 0;
   let sessionToken = 0;
   const localCandidates = [];
@@ -49,10 +59,12 @@
     if (mode === next) return;
     mode = next;
     if (next === 'snapshot') {
+      invalidateFrame('snapshot');
       recovery = performance.now() + 15000;
       recoveryDeadline = 0;
     }
     sendToHost({ type: 'quality', quality: next });
+    if (next !== 'snapshot' && !playing) observeFrame();
   }
 
   function armTimeout(callback, delay) {
@@ -63,17 +75,139 @@
   function reportVideoSize() {
     const w = video.videoWidth || 0;
     const h = video.videoHeight || 0;
-    if (w > 0 && h > 0 && (w !== lastVideoWidth || h !== lastVideoHeight)) {
+    if (w > 0 && h > 0) {
       lastVideoWidth = w;
       lastVideoHeight = h;
       sendToHost({ type: 'video_size', width: w, height: h });
     }
   }
 
-  function setPrivacy(active) {
-    privacyPaused = Boolean(active);
-    video.style.visibility = privacyPaused ? 'hidden' : 'visible';
+  // Keep local presentation telemetry out of SDP, DataChannel and server logs.
+  function reportState(state) {
+    if (mediaState === state) return;
+    mediaState = state;
+    const now = performance.now();
+    sendToHost({
+      type: 'media_state', state, firstFrameMs,
+      sincePresentationMs: lastPresentedAt === null ? null : Math.max(0, Math.round(now - lastPresentedAt)),
+    });
   }
+
+  function invalidateFrame(state) {
+    if (geometryCheck !== null) cancelAnimationFrame(geometryCheck);
+    geometryCheck = null;
+    clearTimeout(codecTimer);
+    codecTimer = null;
+    frameGeneration++;
+    cancelFrame?.();
+    cancelFrame = null;
+    pendingPresentation = false;
+    if (playing) fallbackTime = video.currentTime;
+    playing = false;
+    stallSamples = 0;
+    reportState(state);
+  }
+
+  function visible() {
+    return !hostPrivacy && !remotePrivacy && !document.hidden;
+  }
+
+  function syncViewport() {
+    // Some Android WebViews resolve 100vh to zero during native layout.
+    // Size the actual player and still require a non-empty measured rect.
+    if (!video.style.height && video.getBoundingClientRect().height > 0) return;
+    const h = Math.floor(window.innerHeight);
+    if (h > 0 && video.style.height !== h + 'px') video.style.height = h + 'px';
+  }
+
+  window.addEventListener('resize', syncViewport);
+  window.visualViewport?.addEventListener('resize', syncViewport);
+
+  function hasGeometry() {
+    let rect = video.getBoundingClientRect();
+    if (!rect.height) {
+      syncViewport();
+      rect = video.getBoundingClientRect();
+    }
+    return video.videoWidth > 0 && video.videoHeight > 0 && rect.width > 0 && rect.height > 0;
+  }
+
+  function canInteract() {
+    return playing && visible() && peer?.connectionState === 'connected' && hasGeometry()
+      && video.videoWidth === lastVideoWidth && video.videoHeight === lastVideoHeight;
+  }
+
+  function present() {
+    if (!pendingPresentation || !visible() || peer?.connectionState !== 'connected') return;
+    // A single compositor callback can precede both video metadata and
+    // WebView layout. Retry only that pending frame, never infer a new one.
+    if (!playing && !hasGeometry()) {
+      reportState('waiting_geometry');
+      if (geometryCheck === null) {
+        geometryCheck = requestAnimationFrame(() => {
+          geometryCheck = null;
+          present();
+        });
+      }
+      return;
+    }
+    pendingPresentation = false;
+    lastPresentedAt = performance.now();
+    stallSamples = 0;
+    if (playing) return;
+    playing = true;
+    firstFrameMs ??= Math.max(0, Math.round(lastPresentedAt - startedAt));
+    clearTimeout(codecTimer);
+    codecTimer = null;
+    clearTimeout(timer);
+    recoveryDeadline = 0;
+    reportVideoSize();
+    reportState('presented');
+    sendToHost({ type: takeoverId ? 'presented' : 'playing' });
+  }
+
+  // Subscribe before play(): a static screen may produce just one frame. The
+  // HTML "playing" event and framesDecoded alone do not imply presentation.
+  function observeFrame() {
+    if (cancelFrame || !peer || !video.srcObject || !visible() || mode === 'snapshot'
+      || ['disconnected', 'failed', 'closed'].includes(peer.connectionState)) return;
+    const generation = frameGeneration;
+    const rvfc = typeof video.requestVideoFrameCallback === 'function';
+    if (!rvfc && playing) return;
+    const next = () => {
+      if (generation !== frameGeneration) return;
+      cancelFrame = null;
+      if (!visible() || !peer) return;
+      if (rvfc || (video.readyState >= 2 && video.currentTime !== fallbackTime)) {
+        pendingPresentation = true;
+        present();
+      }
+      observeFrame();
+    };
+    if (rvfc) {
+      const id = video.requestVideoFrameCallback(next);
+      cancelFrame = () => video.cancelVideoFrameCallback?.(id);
+    } else {
+      const id = requestAnimationFrame(next);
+      cancelFrame = () => cancelAnimationFrame(id);
+    }
+  }
+
+  function updateVisibility() {
+    video.style.visibility = visible() ? 'visible' : 'hidden';
+    if (!peer) return;
+    if (!visible()) {
+      invalidateFrame('privacy');
+      clearTimeout(timer);
+    } else if (mediaState === 'privacy') {
+      reportState('waiting');
+      const token = sessionToken;
+      armTimeout(() => failed(token), 6000);
+      observeFrame();
+    }
+  }
+
+  document.addEventListener('visibilitychange', updateVisibility);
 
   async function offer(iceRestart, token) {
     const currentPeer = peer;
@@ -85,14 +219,58 @@
     if (token !== sessionToken || peer !== currentPeer || !currentPeer.localDescription) return;
     sendToHost({ type: 'signal', signal: { type: 'offer', sdp: currentPeer.localDescription.sdp } });
     offered = true;
+    if (iceRestart) observeFrame();
     for (const candidate of localCandidates.splice(0)) {
       sendToHost({ type: 'signal', signal: candidate });
     }
   }
 
+  // A connected transport with no H.264 output can be a codec failure.
+  // Spend the existing one-shot retry on a codec-only offer, never both
+  // an ICE restart and codec retry. Keep the initial presentation deadline.
+  function scheduleCodecRetry(token, transceiver, codecs) {
+    const currentPeer = peer;
+    const eligible = () => token === sessionToken && currentPeer === peer && !restarted
+      && visible() && firstFrameMs === null && !pendingPresentation && mode !== 'snapshot'
+      && peer.connectionState === 'connected' && peer.signalingState === 'stable'
+      && (!controlChannel || controlChannel.readyState === 'open');
+    if (codecTimer !== null || !eligible() || !transceiver.setCodecPreferences) return;
+    const vp8 = codecs.filter(codec => codec.mimeType.toLowerCase() === 'video/vp8');
+    const section = currentPeer.remoteDescription?.sdp?.split(/^m=/m).find(part => part.startsWith('video '));
+    const primary = section?.split(/\s+/)[3];
+    if (!vp8.length || !section || !/^\d+$/.test(primary)
+      || !new RegExp('^a=rtpmap:' + primary + ' H264/', 'im').test(section)
+      || !/^a=rtpmap:\d+ VP8\//im.test(section)) return;
+    const generation = frameGeneration;
+    codecTimer = setTimeout(async () => {
+      codecTimer = null;
+      if (!eligible() || generation !== frameGeneration) return;
+      try {
+        const stats = await currentPeer.getStats();
+        if (!eligible() || generation !== frameGeneration) return;
+        for (const entry of stats.values()) {
+          if (entry.type === 'transport' && stats.get(entry.selectedCandidatePairId)?.currentRoundTripTime >= 0.25) return;
+          if (entry.type !== 'inbound-rtp' || (entry.kind ?? entry.mediaType) !== 'video') continue;
+          const mime = stats.get(entry.codecId)?.mimeType;
+          if ((mime && mime.toLowerCase() !== 'video/h264') || entry.framesDecoded > 0 || entry.packetsLost > 0
+            || (entry.packetsReceived > 0 && (!entry.framesReceived || entry.framesDecoded == null))) return;
+        }
+        // The answerer may also prefer H.264. Reordering alone is insufficient.
+        transceiver.setCodecPreferences([...vp8, ...codecs.filter(codec => /^video\/(rtx|red|ulpfec|flexfec-03)$/i.test(codec.mimeType))]);
+      } catch {
+        // Older WebViews may not expose stats or allow preference changes.
+        return;
+      }
+      restarted = true;
+      reportState('retry_vp8');
+      void offer(false, token).catch(() => failed(token));
+    }, 1500);
+  }
+
   function failed(token) {
     if (token !== undefined && token !== sessionToken) return;
     if (!peer && !takeoverId) return;
+    invalidateFrame('disconnected');
     if (takeoverId) {
       if (peer && peer.remoteDescription && peer.signalingState === 'stable' && !restarted) {
         const currentToken = sessionToken;
@@ -128,10 +306,11 @@
 
   async function sampleStats() {
     if (!peer || checking) return;
+    const currentPeer = peer;
     checking = true;
     try {
-      reportVideoSize();
-      const stats = await peer.getStats();
+      const stats = await currentPeer.getStats();
+      if (peer !== currentPeer || !visible()) return;
       const entries = [...stats.values()];
       const inbound = entries.find((entry) => entry.type === 'inbound-rtp' && entry.kind === 'video');
       const previousFrames = frames;
@@ -149,16 +328,23 @@
         return;
       }
       if (recoveryDeadline) {
-        if (frames > previousFrames) {
-          recoveryDeadline = 0;
-          playing = true;
-          sendToHost({ type: 'playing' });
-        } else if (performance.now() >= recoveryDeadline) {
+        if (performance.now() >= recoveryDeadline) {
           quality('snapshot');
         }
         return;
       }
       if (!playing) return;
+      // An idle page has neither new decodes nor presentations. Only count
+      // sustained decoded video without compositor progress as a render stall.
+      stallSamples = typeof video.requestVideoFrameCallback === 'function' && frames > previousFrames
+        && performance.now() - lastPresentedAt >= 1500 ? stallSamples + 1 : 0;
+      if (stallSamples >= 2) {
+        invalidateFrame('stalled');
+        if (takeoverId) failed(sessionToken);
+        else quality('snapshot');
+        return;
+      }
+      if (takeoverId) return;
       const transport = entries.find((entry) => entry.type === 'transport' && entry.selectedCandidatePairId);
       const pair = transport && stats.get(transport.selectedCandidatePairId);
       const nextFreeze = inbound && inbound.freezeCount != null ? inbound.freezeCount : freezes;
@@ -177,12 +363,16 @@
         quality('normal');
       }
     } finally {
-      checking = false;
+      if (currentPeer === peer) checking = false;
     }
   }
 
   function cleanup() {
     sessionToken += 1;
+    if (geometryCheck !== null) cancelAnimationFrame(geometryCheck);
+    geometryCheck = null;
+    clearTimeout(codecTimer);
+    codecTimer = null;
     clearTimeout(timer);
     clearInterval(monitor);
     timer = null;
@@ -221,8 +411,13 @@
     document.body.style.cursor = '';
     takeoverActive = false;
     takeoverInputDisabled = false;
-    takeoverPresented = false;
-    takeoverFramePending = false;
+    frameGeneration++;
+    cancelFrame?.();
+    cancelFrame = null;
+    hostPrivacy = remotePrivacy = pendingPresentation = false;
+    mediaState = '';
+    firstFrameMs = lastPresentedAt = fallbackTime = null;
+    stallSamples = 0;
     takeoverSequence = 0;
     localCandidates.length = 0;
     remoteCandidates.length = 0;
@@ -233,9 +428,10 @@
     const token = ++sessionToken;
     takeoverId = desktopRequest || '';
     takeoverInputDisabled = false;
-    takeoverFramePending = false;
+    startedAt = performance.now();
     document.body.style.cursor = takeoverId ? 'pointer' : '';
-    setPrivacy(false);
+    updateVisibility();
+    reportState(visible() ? 'waiting' : 'privacy');
     if (typeof RTCPeerConnection === 'undefined') {
       if (takeoverId) {
         cleanup();
@@ -249,15 +445,28 @@
     peer = currentPeer;
     const transceiver = currentPeer.addTransceiver('video', { direction: 'recvonly' });
     const codecs = (window.RTCRtpReceiver && RTCRtpReceiver.getCapabilities && RTCRtpReceiver.getCapabilities('video')?.codecs) || [];
-    const h264 = codecs.filter((codec) => String(codec.mimeType || '').toLowerCase() === 'video/h264');
-    if (h264.length && transceiver.setCodecPreferences) {
-      transceiver.setCodecPreferences([...h264, ...codecs.filter((codec) => String(codec.mimeType || '').toLowerCase() !== 'video/h264')]);
+    // Managed Chromium can block for seconds on the first hardware encoder.
+    // Keep native window and extension sessions on their existing codec order.
+    const preferredMime = enableDataChannel && !takeoverId ? 'video/vp8' : 'video/h264';
+    const preferred = codecs.filter(codec => codec.mimeType.toLowerCase() === preferredMime);
+    if (preferred.length && transceiver.setCodecPreferences) {
+      try {
+        transceiver.setCodecPreferences([...preferred, ...codecs.filter(codec => !preferred.includes(codec))]);
+      } catch { /* Keep the WebView's native codec order. */ }
     }
     if (enableDataChannel) {
       controlChannel = currentPeer.createDataChannel('control', { ordered: true });
-      controlChannel.onopen = () => { if (token === sessionToken) sendToHost({ type: 'dc_open' }); };
-      controlChannel.onclose = () => { if (token === sessionToken) sendToHost({ type: 'dc_close' }); };
-      controlChannel.onerror = () => { if (token === sessionToken) sendToHost({ type: 'dc_close' }); };
+      controlChannel.onopen = () => {
+        if (token !== sessionToken) return;
+        sendToHost({ type: 'dc_open' });
+        scheduleCodecRetry(token, transceiver, codecs);
+      };
+      controlChannel.onclose = controlChannel.onerror = () => {
+        if (token !== sessionToken) return;
+        takeoverActive = false;
+        takeoverInputDisabled = true;
+        sendToHost({ type: 'dc_close' });
+      };
       controlChannel.onmessage = (ev) => {
         if (token !== sessionToken) return;
         if (typeof ev.data !== 'string' || ev.data.length > 65536) return;
@@ -265,7 +474,11 @@
           const parsed = JSON.parse(ev.data);
           if (takeoverId && !takeoverInputDisabled && parsed?.type === 'active' && parsed.requestId === takeoverId) takeoverActive = true;
           if (parsed && parsed.type === 'privacy_pause') {
-            setPrivacy(Boolean(parsed.active));
+            remotePrivacy = Boolean(parsed.active);
+            updateVisibility();
+          } else if (parsed?.type === 'status' && typeof parsed.snapshot?.privacyPaused === 'boolean') {
+            remotePrivacy = parsed.snapshot.privacyPaused;
+            updateVisibility();
           }
           sendToHost({ type: 'dc_message', payload: parsed });
         } catch {
@@ -275,7 +488,11 @@
     }
     currentPeer.ontrack = (event) => {
       if (token !== sessionToken) return;
+      invalidateFrame(visible() ? 'waiting' : 'privacy');
+      fallbackTime = null;
       video.srcObject = (event.streams && event.streams[0]) || new MediaStream([event.track]);
+      observeFrame();
+      scheduleCodecRetry(token, transceiver, codecs);
       void video.play().catch(() => failed(token));
     };
     currentPeer.onicecandidate = ({ candidate }) => {
@@ -287,14 +504,21 @@
     currentPeer.onconnectionstatechange = () => {
       if (token !== sessionToken || peer !== currentPeer) return;
       if (currentPeer.connectionState === 'failed') failed(token);
-      else if (currentPeer.connectionState === 'disconnected') armTimeout(() => failed(token), 2500);
-      else if (currentPeer.connectionState === 'connected' && playing) clearTimeout(timer);
+      else if (currentPeer.connectionState === 'disconnected') {
+        invalidateFrame('disconnected');
+        armTimeout(() => failed(token), 2500);
+      } else if (currentPeer.connectionState === 'connected') {
+        if (mediaState === 'disconnected' && visible()) reportState('waiting');
+        present();
+        observeFrame();
+        scheduleCodecRetry(token, transceiver, codecs);
+      }
     };
-    armTimeout(() => failed(token), 6000);
+    if (visible()) armTimeout(() => failed(token), 6000);
     monitor = setInterval(() => {
       if (token !== sessionToken) return;
-      if (!takeoverId) { void sampleStats().catch(() => {}); return; }
-      if (!document.hidden && takeoverPresented && peer?.connectionState === 'connected' && controlChannel?.readyState === 'open') {
+      if (visible()) void sampleStats().catch(() => {});
+      if (takeoverId && canInteract() && controlChannel?.readyState === 'open') {
         sendToHost({ type: 'health' });
       }
     }, 1000);
@@ -314,17 +538,19 @@
       return;
     }
     if (message.type === 'privacy') {
-      setPrivacy(Boolean(message.active));
+      hostPrivacy = Boolean(message.active);
+      updateVisibility();
       return;
     }
     if (message.type === 'dc_send') {
+      if (takeoverId || (message.payload?.type === 'input' && (!canInteract() || takeoverInputDisabled))) return;
       if (controlChannel && controlChannel.readyState === 'open' && message.payload) {
         try { controlChannel.send(JSON.stringify(message.payload)); } catch {}
       }
       return;
     }
     if (message.type === 'takeover_input') {
-      if (!takeoverId || !takeoverActive || !takeoverPresented || document.hidden
+      if (!takeoverId || !takeoverActive || !canInteract()
         || controlChannel?.readyState !== 'open' || controlChannel.bufferedAmount > 4096) return;
       const input = message.input;
       if (!input || typeof input !== 'object') return;
@@ -371,48 +597,20 @@
     });
   }
 
+  video.addEventListener('loadedmetadata', present);
   video.addEventListener('playing', () => {
-    if (takeoverId) {
-      clearTimeout(timer);
-      if (takeoverPresented || takeoverFramePending) return;
-      const token = sessionToken;
-      const request = takeoverId;
-      const markPresented = () => {
-        takeoverFramePending = false;
-        if (token !== sessionToken || takeoverId !== request || takeoverPresented) return;
-        takeoverPresented = true;
-        playing = true;
-        clearTimeout(timer);
-        reportVideoSize();
-        sendToHost({ type: 'presented' });
-      };
-      takeoverFramePending = true;
-      if (typeof video.requestVideoFrameCallback === 'function') {
-        video.requestVideoFrameCallback(markPresented);
-      } else {
-        const pollFrame = () => {
-          if (token !== sessionToken || takeoverId !== request || takeoverPresented) {
-            takeoverFramePending = false;
-            return;
-          }
-          if (video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0) {
-            markPresented();
-            return;
-          }
-          requestAnimationFrame(pollFrame);
-        };
-        requestAnimationFrame(pollFrame);
-      }
-      return;
-    }
-    playing = true;
-    clearTimeout(timer);
-    reportVideoSize();
-    if (mode !== 'snapshot' && !recoveryDeadline) {
-      sendToHost({ type: 'playing' });
-    }
+    present();
+    observeFrame();
   });
-  video.addEventListener('resize', reportVideoSize);
+  video.addEventListener('resize', () => {
+    if (playing && (video.videoWidth !== lastVideoWidth || video.videoHeight !== lastVideoHeight)) {
+      invalidateFrame('waiting');
+      const token = sessionToken;
+      armTimeout(() => failed(token), 6000);
+    }
+    present();
+    observeFrame();
+  });
 
   function takeoverNormalizedPoint(clientX, clientY) {
     const viewport = video.getBoundingClientRect();
@@ -427,7 +625,7 @@
   }
 
   function sendTakeoverControl(payload) {
-    if (!takeoverId || !takeoverActive || !takeoverPresented || document.hidden
+    if (!takeoverId || !takeoverActive || !canInteract()
       || controlChannel?.readyState !== 'open' || controlChannel.bufferedAmount > 4096) return;
     try {
       controlChannel.send(JSON.stringify({ ...payload, requestId: takeoverId, seq: ++takeoverSequence }));

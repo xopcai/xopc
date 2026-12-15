@@ -49,6 +49,7 @@ import { writeTextAtomic } from '../../infra/write-file-atomic.js';
 import { verifyBrowserExpectation } from '../verification/expectation.js';
 import { useBrowserProfile } from '../profile-storage.js';
 import { containsApiKeyPattern } from '../url-policy.js';
+import { EXPECTATION_SETTLE_MS, hasPageCondition, waitForPageCondition, withExpectedText } from './page-condition.js';
 import { actionFingerprint, approvalDestination, inspectApprovalTarget, readApprovedUploadFiles } from './playwright-action-approval.js';
 import { createChromiumWebRtcPublisher } from '../media/chromium-webrtc-publisher.js';
 import type {
@@ -118,6 +119,15 @@ interface PageState {
   navigationGuardAttached?: boolean;
 }
 
+function invalidatePageRefs(state: PageState): void {
+  state.refs.clear();
+  state.knownRefs.clear();
+  state.cdpTargets.clear();
+  state.lastNodes = [];
+  state.documentMarker = '';
+  state.revision = 0;
+}
+
 interface SessionState {
   context: BrowserContext;
   activeTabId: string;
@@ -133,8 +143,6 @@ function containsUnsafeApprovalText(value: string): boolean {
 }
 
 const MAX_DIAGNOSTICS = 20;
-const EXPECTATION_SETTLE_MS = 1_000;
-const EXPECTATION_POLL_MS = 50;
 
 /**
  * Self-contained browser-side observation function stored as a string so
@@ -926,10 +934,7 @@ export class PlaywrightDriver implements BrowserDriver {
             }).catch(() => {});
             await cdp.detach().catch(() => {});
           }
-          tab.refs.clear();
-          tab.knownRefs.clear();
-          tab.lastNodes = [];
-          tab.documentMarker = '';
+          invalidatePageRefs(tab);
         }
         return getViewport();
       },
@@ -1054,10 +1059,7 @@ export class PlaywrightDriver implements BrowserDriver {
         const session = this.sessions.get(sessionId);
         if (!session) return;
         for (const tab of session.tabs.values()) {
-          tab.refs.clear();
-          tab.knownRefs.clear();
-          tab.lastNodes = [];
-          tab.documentMarker = '';
+          invalidatePageRefs(tab);
         }
         // Best-effort persist cookies/localStorage right after a user hands back control from human takeover.
         void this.persistStorageState(session.context);
@@ -1239,11 +1241,8 @@ export class PlaywrightDriver implements BrowserDriver {
         && (observation.textExcerpt?.length ?? 0) < 24
         && /^https?:\/\//i.test(observation.url)
       ) {
-        const hydrateDeadline = Date.now() + 2_500;
-        while (Date.now() < hydrateDeadline && observation.nodes.length === 0 && (observation.textExcerpt?.length ?? 0) < 24) {
-          await delay(300, undefined, { signal });
-          observation = await this.observePage(sessionId, state, 'auto', signal);
-        }
+        await waitForPageCondition(script => state.page.evaluate(script), 'hydration', 2_500, signal);
+        observation = await this.observePage(sessionId, state, input.visual ?? 'auto', signal, input.expect?.textIncludes);
       }
       const result = this.verifiedResult(input, observation, startedAt, 'read');
       if (!result.ok || input.maxChars === undefined && !input.beforeHeading) return result;
@@ -1270,7 +1269,7 @@ export class PlaywrightDriver implements BrowserDriver {
   }
 
   private async observePage(
-    sessionId: string, state: PageState, visualMode: BrowserObserveInput['visual'], signal?: AbortSignal,
+    sessionId: string, state: PageState, visualMode: BrowserObserveInput['visual'], signal?: AbortSignal, expectedText?: string,
   ): Promise<BrowserObservation> {
     throwIfAborted(signal);
     const marker = await this.evaluateWithNavRetry(state.page, () => {
@@ -1292,7 +1291,10 @@ export class PlaywrightDriver implements BrowserDriver {
 
     const observed = await this.evaluateWithNavRetry(
       state.page,
-      `${OBSERVE_PAGE_FN}(${JSON.stringify({ maxNodes: this.options.maxNodes, maxCharacters: this.options.maxCharacters })})`,
+      withExpectedText(
+        `${OBSERVE_PAGE_FN}(${JSON.stringify({ maxNodes: this.options.maxNodes, maxCharacters: this.options.maxCharacters })})`,
+        expectedText,
+      ),
       signal,
     ) as {
       nodes: BrowserNode[];
@@ -1449,7 +1451,8 @@ export class PlaywrightDriver implements BrowserDriver {
             state.approvedNavigationOrigin = undefined;
           }
         }
-        const next = await this.observePage(sessionId, state, 'never', signal);
+        await this.waitForExpectation(state, input, signal);
+        const next = await this.observePage(sessionId, state, 'never', signal, input.expect?.textIncludes);
         return this.verifiedResult(input, next, startedAt, snapshot.kind === 'form' ? 'external_effect' : 'sensitive');
       },
     };
@@ -1557,11 +1560,16 @@ export class PlaywrightDriver implements BrowserDriver {
         }
         state.blockedNavigation = undefined;
         const settleWebMcpNetwork = this.startActionNetworkTracker(state);
-        const raw = await this.evaluateWithNavRetry(
-          state.page,
-          buildWebMcpExecuteScript(toolName, input.args ?? {}),
-          signal,
-        ) as RawWebMcpExecResult;
+        // The tool may already have submitted its form when navigation destroys the context.
+        let raw: RawWebMcpExecResult;
+        try {
+          raw = await state.page.evaluate(buildWebMcpExecuteScript(toolName, input.args ?? {})) as RawWebMcpExecResult;
+        } catch (error) {
+          await settleWebMcpNetwork(signal, true);
+          const blocked = this.consumeBlockedNavigation(state);
+          if (blocked) return { ok: false, error: { code: blocked.code, message: blocked.reason } };
+          throw error;
+        }
         const blocked = this.consumeBlockedNavigation(state);
         if (blocked) {
           await settleWebMcpNetwork(signal, true);
@@ -1602,11 +1610,15 @@ export class PlaywrightDriver implements BrowserDriver {
         return stale(await this.observePage(sessionId, state, 'never', signal));
       }
       const handle = 'ref' in input && input.ref ? await this.resolveRefHandle(state, input.ref) : undefined;
+      if ('revision' in input && typeof input.revision === 'number' && input.revision !== state.revision) {
+        return stale(await this.observePage(sessionId, state, 'never', signal));
+      }
       const cdpTarget = !handle && 'ref' in input && input.ref
         ? state.cdpTargets.get(normalizeAxRef(input.ref))
         : undefined;
       if ('ref' in input && input.ref && !handle && !cdpTarget) return targetNotFound(input.ref);
 
+      const targeted = 'expect' in input && hasPageCondition(input.expect);
       if (cdpTarget) {
         state.blockedNavigation = undefined;
         const shouldSettleCdp = input.action === 'click'
@@ -1614,7 +1626,7 @@ export class PlaywrightDriver implements BrowserDriver {
           || input.action === 'check'
           || input.action === 'press'
           || (input.action === 'fill' && Boolean(input.submit));
-        const settleCdpNetwork = shouldSettleCdp ? this.startActionNetworkTracker(state) : undefined;
+        const settleCdpNetwork = !targeted && shouldSettleCdp ? this.startActionNetworkTracker(state) : undefined;
         try {
           await performCdpPiercedAction(state.page, cdpTarget, input, this.options.actionTimeoutMs, signal);
         } catch (cdpErr) {
@@ -1649,22 +1661,13 @@ export class PlaywrightDriver implements BrowserDriver {
         || input.action === 'check'
         || input.action === 'press'
         || (input.action === 'fill' && Boolean(input.submit));
-      const settleActionNetwork = shouldSettleNetwork ? this.startActionNetworkTracker(state) : undefined;
+      const settleActionNetwork = !targeted && shouldSettleNetwork ? this.startActionNetworkTracker(state) : undefined;
       try {
       switch (input.action) {
         case 'click':
           void this.flashHandleRipple(state.page, handle);
-          try {
-            await handle!.click({ timeout: Math.min(8_000, this.options.actionTimeoutMs) });
-          } catch (clickErr) {
-            const clickMsg = clickErr instanceof Error ? clickErr.message : String(clickErr);
-            if (/timeout|intercept|obscur/i.test(clickMsg)) {
-              await handle!.evaluate((el: any) => el.scrollIntoView?.({ block: 'center', inline: 'center' })).catch(() => {});
-              await handle!.click({ timeout: Math.min(5_000, this.options.actionTimeoutMs), force: true });
-            } else {
-              throw clickErr;
-            }
-          }
+          // A timeout can occur after dispatch (e.g. during navigation). Never replay the click.
+          await handle!.click({ timeout: Math.min(8_000, this.options.actionTimeoutMs) });
           break;
         case 'click_at':
           void this.flashActionRipple(state.page, Math.round(input.x), Math.round(input.y));
@@ -1808,7 +1811,7 @@ export class PlaywrightDriver implements BrowserDriver {
           if (handle) {
             await handle.evaluate((element, deltaY) => element.scrollBy({ top: deltaY }), dy);
           } else {
-            await this.evaluateWithNavRetry(state.page, `((deltaY) => {
+            await state.page.evaluate(`((deltaY) => {
               const before = globalThis.scrollY || (document.documentElement && document.documentElement.scrollTop) || 0;
               globalThis.scrollBy(0, deltaY);
               const after = globalThis.scrollY || (document.documentElement && document.documentElement.scrollTop) || 0;
@@ -1828,7 +1831,7 @@ export class PlaywrightDriver implements BrowserDriver {
                 }
               }
               if (scroller) scroller.scrollBy({ top: deltaY });
-            })(${dy})`, signal);
+            })(${dy})`);
           }
           break;
         }
@@ -1872,7 +1875,7 @@ export class PlaywrightDriver implements BrowserDriver {
       }
       if (settleActionNetwork) {
         await settleActionNetwork(signal);
-      } else if (!this.options.isolateSessions) {
+      } else if (!targeted && !this.options.isolateSessions) {
         await state.page.waitForTimeout(200);
       }
       const observation = await this.observeAfterAction(sessionId, state, input, signal);
@@ -2065,30 +2068,16 @@ export class PlaywrightDriver implements BrowserDriver {
       const targetText = input.value ?? ('expect' in input ? (input as { expect?: { textIncludes?: string } }).expect?.textIncludes : undefined);
       if (!targetText) throw new Error('wait text requires value');
       const text = state.page.getByText(targetText, { exact: false }).first();
-      if (!this.options.isolateSessions) {
-        await text.waitFor({ state: 'visible', timeout });
-        return;
-      }
-      const deadline = Date.now() + timeout;
-      do {
-        throwIfAborted(signal);
-        if (await text.isVisible()) return;
-        await delay(Math.min(EXPECTATION_POLL_MS, Math.max(0, deadline - Date.now())), undefined, { signal });
-      } while (Date.now() < deadline);
-      throw new Error('Timed out waiting for the requested text');
+      await text.waitFor({ state: 'visible', timeout });
+      throwIfAborted(signal);
+      return;
     }
     if (!input.ref) throw new Error(`wait ${input.condition} requires ref`);
     const handle = await this.resolveRefHandle(state, input.ref);
     if (!handle && input.condition === 'hidden') return;
     if (!handle) throw new Error(`Target ${input.ref} was not found`);
-    const deadline = Date.now() + timeout;
-    while (Date.now() < deadline) {
-      throwIfAborted(signal);
-      const visible = await handle.isVisible().catch(() => false);
-      if ((input.condition === 'visible' && visible) || (input.condition === 'hidden' && !visible)) return;
-      await state.page.waitForTimeout(100);
-    }
-    throw new Error(`Timed out waiting for ${input.ref} to become ${input.condition}`);
+    await handle.waitForElementState(input.condition, { timeout });
+    throwIfAborted(signal);
   }
 
   private verifiedResult(
@@ -2156,24 +2145,27 @@ export class PlaywrightDriver implements BrowserDriver {
     };
   }
 
+  private async waitForExpectation(state: PageState, input: BrowserActionInput, signal?: AbortSignal): Promise<void> {
+    if (!('expect' in input) || !hasPageCondition(input.expect)) return;
+    await waitForPageCondition(
+      script => state.page.evaluate(script), input.expect,
+      Math.min(EXPECTATION_SETTLE_MS, this.options.actionTimeoutMs), signal,
+    );
+    // An action can trigger a download as well as a visible result.
+    if (state.pendingDownloads.size > 0) {
+      await Promise.race([
+        Promise.allSettled([...state.pendingDownloads]),
+        delay(3_000, undefined, { signal }),
+      ]);
+    }
+  }
+
   private async observeAfterAction(
     sessionId: string, state: PageState, input: BrowserActionInput, signal?: AbortSignal,
   ): Promise<BrowserObservation> {
+    await this.waitForExpectation(state, input, signal);
     const visualMode = 'visual' in input && input.visual ? input.visual : 'auto';
-    const expectation = 'expect' in input ? input.expect : undefined;
-    if (!this.options.isolateSessions || !expectation) return this.observePage(sessionId, state, visualMode, signal);
-    const { lastNodes, documentId } = state;
-    const deadline = Date.now() + Math.min(EXPECTATION_SETTLE_MS, this.options.actionTimeoutMs);
-    let observation = await this.observePage(sessionId, state, 'never', signal);
-    while (verifyBrowserExpectation(expectation, observation) && Date.now() < deadline) {
-      await delay(Math.min(EXPECTATION_POLL_MS, Math.max(0, deadline - Date.now())), undefined, { signal });
-      observation = await this.observePage(sessionId, state, 'never', signal);
-    }
-    return {
-      ...observation,
-      changes: diffNodes(observation.documentId === documentId ? lastNodes : [], observation.nodes),
-      visual: await this.captureVisual(state.page, visualMode, observation.nodes.length, observation.nodes),
-    };
+    return this.observePage(sessionId, state, visualMode, signal, 'expect' in input ? input.expect?.textIncludes : undefined);
   }
 
   async captureRegion(
@@ -2669,6 +2661,8 @@ export class PlaywrightDriver implements BrowserDriver {
     };
     page.on?.('framenavigated', (frame) => {
       if (typeof page.mainFrame === 'function' && frame !== page.mainFrame()) return;
+      // A page can navigate between two steps, before the next observation refreshes its refs.
+      invalidatePageRefs(state);
       try {
         const nextOrigin = new URL(frame.url()).origin;
         if (state.networkOrigin && state.networkOrigin !== nextOrigin) {

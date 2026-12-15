@@ -186,6 +186,7 @@ interface DcViewportPayload {
 }
 
 interface InboundWebMessage {
+  state?: string;
   type?: string;
   signal?: Object;
   quality?: string;
@@ -446,6 +447,7 @@ export class XopcBrowserLiveController implements XopcLiveWebBridge {
   @Trace panOffsetY: number = 0;
   @Trace focusPulseRevision: number = 0;
 
+  private pendingTakeover?: BrowserLiveStatus;
   private readonly access: BrowserLiveAccess;
   private conversationStatuses: Map<string, BrowserLiveStatus> = new Map<string, BrowserLiveStatus>();
   private webBridgeSender?: (rawJson: string) => void;
@@ -530,6 +532,28 @@ export class XopcBrowserLiveController implements XopcLiveWebBridge {
   get showSnapshotFallback(): boolean {
     if (this.privacyPaused) return false;
     return !this.webrtcPlaying || this.quality === 'snapshot';
+  }
+
+  get hasControlFrame(): boolean {
+    if (this.privacyPaused || this.previewUnavailable || !this.status?.available || this.displayMode === 'closed') return false;
+    if (this.quality === 'snapshot') return !!this.snapshotPixelMap;
+    return this.webrtcPlaying && this.videoWidth > 0 && this.videoHeight > 0;
+  }
+
+  private resumePendingTakeover(): void {
+    const requested = this.pendingTakeover;
+    if (!requested || !this.hasControlFrame) return;
+    this.pendingTakeover = undefined;
+    if (this.displayMode === 'watch' && requested.browserSessionId === this.status?.browserSessionId) {
+      void this.startTakeover(this.conversationId, requested);
+    }
+  }
+
+  private interruptMedia(): void {
+    this.pendingTakeover = undefined;
+    this.webrtcPlaying = false;
+    this.releaseSnapshotPixelMap();
+    if (this.displayMode === 'takeover' && this.busyAction !== 'release') void this.pauseTakeover();
   }
 
   get contentWidth(): number {
@@ -808,12 +832,15 @@ export class XopcBrowserLiveController implements XopcLiveWebBridge {
     if (!conversationId || !requested?.browserSessionId || requested.mode !== 'managed' || this.busyAction) return;
     this.ensureListeners();
     this.clearDismissedForConversation(conversationId);
-    const switching = this.conversationId !== '' && this.conversationId !== conversationId;
-    if (switching) {
-      await this.releaseControlIfOwned();
-      this.teardownMediaTransport();
+    if (this.conversationId !== conversationId || !this.hasControlFrame) {
+      await this.openWatch(conversationId);
+      if (this.conversationId === conversationId && this.displayMode === 'watch' && !this.privacyPaused) {
+        this.pendingTakeover = requested;
+        this.resumePendingTakeover();
+      }
+      return;
     }
-    this.conversationId = conversationId;
+    if (this.status?.browserSessionId !== requested.browserSessionId) return;
     this.displayMode = 'takeover';
     this.stopInlineThumbnailLoop(true);
     this.busyAction = 'takeover';
@@ -823,6 +850,11 @@ export class XopcBrowserLiveController implements XopcLiveWebBridge {
     this.applyPrivacyMode(true);
     try {
       const next = await this.access.takeover(conversationId, this.clientId(), requested);
+      if (this.conversationId !== conversationId || this.displayMode !== 'takeover'
+        || !this.hasControlFrame || !next.ownControl || next.controlEpoch <= 0) {
+        if (next.ownControl) await this.access.release(conversationId, this.clientId(), next.controlEpoch);
+        return;
+      }
       this.inputSeq = 0;
       this.updateStatusCache(conversationId, next);
       this.ensureStreamStarted(next);
@@ -839,6 +871,7 @@ export class XopcBrowserLiveController implements XopcLiveWebBridge {
   }
 
   minimizeToPip(): void {
+    this.pendingTakeover = undefined;
     if (this.displayMode === 'closed') return;
     if (this.displayMode === 'takeover') {
       void this.pauseTakeover('mini');
@@ -948,10 +981,11 @@ export class XopcBrowserLiveController implements XopcLiveWebBridge {
   sendInteractiveInput(event: BrowserInteractiveEvent): void {
     const convId = this.conversationId;
     const st = this.status;
-    if (!convId || !st || !st.ownControl || st.controlEpoch <= 0) return;
+    if (!convId || !st || !st.ownControl || st.controlEpoch <= 0 || this.busyAction
+      || this.displayMode !== 'takeover' || !this.hasControlFrame) return;
     const seq = ++this.inputSeq;
     const epoch = st.controlEpoch;
-    if (this.dcOpen) {
+    if (this.dcOpen && this.webrtcPlaying) {
       const payload: DcInputPayload = { type: 'input', epoch, seq, event };
       if (this.sendDcControl(payload)) {
         return;
@@ -988,6 +1022,7 @@ export class XopcBrowserLiveController implements XopcLiveWebBridge {
   }
 
   onAppBackground(): void {
+    this.pendingTakeover = undefined;
     this.stopRunPollLoop();
     if (this.displayMode === 'takeover' || this.status?.ownControl) {
       this.applyPrivacyMode(false);
@@ -1047,11 +1082,23 @@ export class XopcBrowserLiveController implements XopcLiveWebBridge {
       realtimeClient.sendBrowserPreview(frame);
       return;
     }
+    if (message.type === 'media_state') {
+      if (message.state === 'privacy' || message.state === 'disconnected' || message.state === 'stalled') {
+        this.interruptMedia();
+      } else if (message.state === 'waiting' || message.state === 'snapshot') {
+        this.webrtcPlaying = false;
+      }
+      return;
+    }
     if (message.type === 'playing') {
+      if (!this.webrtcAccepted || this.privacyPaused || this.videoWidth <= 0 || this.videoHeight <= 0) return;
       this.webrtcPlaying = true;
       this.previewUnavailable = false;
-      this.quality = 'normal';
+      if (this.quality === 'snapshot') this.quality = 'normal';
       this.stopSnapshotLoop();
+      this.releaseSnapshotPixelMap();
+      this.snapshotSeq = 0;
+      this.resumePendingTakeover();
       return;
     }
     if (message.type === 'video_size') {
@@ -1089,6 +1136,8 @@ export class XopcBrowserLiveController implements XopcLiveWebBridge {
     }
     if (message.type === 'dc_close') {
       this.dcOpen = false;
+      this.pendingTakeover = undefined;
+      if (this.displayMode === 'takeover' && this.busyAction !== 'release') void this.pauseTakeover();
       return;
     }
     if (message.type === 'dc_message' && message.payload) {
@@ -1168,6 +1217,7 @@ export class XopcBrowserLiveController implements XopcLiveWebBridge {
       return;
     }
     if (msg.type === 'closed') {
+      if (this.webrtcPlaying || this.dcOpen) this.interruptMedia();
       this.stopRenewTimer();
       this.activeRequestId = '';
       this.webrtcRequestedConversation = '';
@@ -1375,7 +1425,7 @@ export class XopcBrowserLiveController implements XopcLiveWebBridge {
           await this.sleep(SNAPSHOT_RETRY_DELAY_MS);
           continue;
         }
-        if (result.kind === 'frame' && result.bytes) {
+        if (result.kind === 'frame' && result.bytes && !this.status?.privacyPaused) {
           this.privacyPaused = false;
           this.previewUnavailable = false;
           this.snapshotSeq = result.seq;
@@ -1402,12 +1452,13 @@ export class XopcBrowserLiveController implements XopcLiveWebBridge {
     try {
       source = image.createImageSource(bytes);
       const nextMap = await source.createPixelMap();
-      if (token !== this.snapshotLoopToken || this.displayMode === 'closed') {
+      if (token !== this.snapshotLoopToken || this.displayMode === 'closed' || this.privacyPaused) {
         await nextMap.release();
         return;
       }
       const oldMap = this.snapshotPixelMap;
       this.snapshotPixelMap = nextMap;
+      this.resumePendingTakeover();
       if (oldMap) {
         void oldMap.release().catch((): void => {});
       }
@@ -1478,6 +1529,7 @@ export class XopcBrowserLiveController implements XopcLiveWebBridge {
   }
 
   private teardownMediaTransport(): void {
+    this.pendingTakeover = undefined;
     this.stopRenewTimer();
     this.stopHeartbeatLoop();
     this.stopSnapshotLoop();

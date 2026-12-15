@@ -48,6 +48,8 @@ final class BrowserLiveStore {
     var isSliderDragMode = false
     var isKeyboardForcedOpen = false
 
+    private var pendingTakeover: BrowserPreviewStatus?
+    private var snapshotFallback = false
     private var activeRequestID: String?
     private var activeSnapshotToken: String?
     private var activePreviewMode: BrowserLiveMode = .managed
@@ -111,10 +113,17 @@ final class BrowserLiveStore {
         return false
     }
 
+    var hasControlFrame: Bool {
+        guard !isAppInactive, !shouldShowPrivacyShield, activeStatus?.available == true else { return false }
+        if streamPhase == .snapshot { return snapshotFallback && fallbackFrameImage != nil }
+        guard streamPhase == .playing, let videoSize else { return false }
+        return videoSize.width > 0 && videoSize.height > 0
+    }
+
     var shouldActivateKeyboard: Bool {
         presentation == .takeover
             && ownsControlLease
-            && !isAppInactive
+            && hasControlFrame
             && (isKeyboardForcedOpen || remoteFocus?.editable == true)
     }
 
@@ -241,8 +250,16 @@ final class BrowserLiveStore {
             webViewSessionID = UUID()
             startMediaSession(for: conversationID)
         }
+        pendingTakeover = target
+        resumePendingTakeover()
+    }
+
+    private func resumePendingTakeover() {
+        guard hasControlFrame, let target = pendingTakeover else { return }
+        pendingTakeover = nil
+        let session = webViewSessionID
         Task {
-            guard activeConversationID == conversationID else { return }
+            guard session == webViewSessionID, presentation == .takeover else { return }
             await takeover(target: target)
         }
     }
@@ -257,6 +274,7 @@ final class BrowserLiveStore {
     }
 
     func minimizeToPiP() {
+        pendingTakeover = nil
         guard activeConversationID != nil else { return }
         isKeyboardForcedOpen = false
         isSliderDragMode = false
@@ -286,6 +304,7 @@ final class BrowserLiveStore {
         snapshotPollTask = nil
 
         webBridge.tearDown()
+        pendingTakeover = nil
 
         activeRequestID = nil
         activeSnapshotToken = nil
@@ -328,7 +347,8 @@ final class BrowserLiveStore {
     func takeover(target: BrowserPreviewStatus? = nil) async {
         guard let conversationID = activeConversationID,
               let configuration, configuration.isUsableForNetwork,
-              !isBusy, let target = target ?? activeStatus, target.browserSessionId?.isEmpty == false
+              hasControlFrame, !isBusy, !ownsControlLease, let target = target ?? activeStatus,
+              target.browserSessionId?.isEmpty == false, target.browserSessionId == activeStatus?.browserSessionId
         else { return }
         isBusy = true
         errorMessage = nil
@@ -340,7 +360,11 @@ final class BrowserLiveStore {
                 clientID: clientID,
                 target: target
             )
-            guard activeConversationID == conversationID else {
+            guard activeConversationID == conversationID, hasControlFrame, snapshot.isOwnControl,
+                  (snapshot.controlEpoch ?? 0) > 0, snapshot.browserSessionId == target.browserSessionId
+            else {
+                if activeConversationID == conversationID { handleControlLost(message: nil) }
+                guard snapshot.isOwnControl else { return }
                 _ = try? await GatewayClient(configuration: configuration).releaseManagedBrowser(
                     conversationID: conversationID, clientID: clientID, epoch: snapshot.controlEpoch
                 )
@@ -348,7 +372,7 @@ final class BrowserLiveStore {
             }
             applyAuthoritativeStatus(snapshot, for: conversationID)
             ownsControlLease = snapshot.isOwnControl
-            controlEpoch = snapshot.controlEpoch ?? max(1, controlEpoch)
+            controlEpoch = snapshot.controlEpoch ?? 0
             inputSequence = 0
             presentation = .takeover
             startControlHeartbeat(conversationID: conversationID)
@@ -483,14 +507,14 @@ final class BrowserLiveStore {
 
     func sendInput(_ event: BrowserInteractiveEvent) {
         guard let conversationID = activeConversationID,
-              ownsControlLease, controlEpoch > 0
+              hasControlFrame, !isBusy, presentation == .takeover, ownsControlLease, controlEpoch > 0
         else { return }
 
         inputSequence += 1
         let seq = inputSequence
         let epoch = controlEpoch
 
-        if dataChannelOpen {
+        if dataChannelOpen, streamPhase == .playing {
             struct DataChannelInputFrame: Encodable {
                 let type = "input"
                 let epoch: Int
@@ -506,6 +530,8 @@ final class BrowserLiveStore {
         guard let configuration, configuration.isUsableForNetwork else { return }
         Task {
             do {
+                guard activeConversationID == conversationID, hasControlFrame, ownsControlLease,
+                      controlEpoch == epoch, presentation == .takeover else { return }
                 try await GatewayClient(configuration: configuration).sendManagedBrowserInput(
                     conversationID: conversationID,
                     clientID: clientID,
@@ -530,6 +556,7 @@ final class BrowserLiveStore {
     func handleScenePhaseChange(_ phase: ScenePhase) {
         isAppInactive = phase != .active
         if phase != .active {
+            pendingTakeover = nil
             webBridge.sendPrivacy(active: true)
             if phase == .background {
                 snapshotPollTask?.cancel()
@@ -593,6 +620,8 @@ final class BrowserLiveStore {
         snapshotPollTask?.cancel()
         snapshotPollTask = nil
         dataChannelOpen = false
+        snapshotFallback = false
+        videoSize = nil
         fallbackFrameImage = nil
         streamPhase = .connecting
 
@@ -609,6 +638,7 @@ final class BrowserLiveStore {
             }
 
             if status?.isManaged == true, status?.isWebRtcAvailable == false {
+                snapshotFallback = true
                 streamPhase = .snapshot
                 startManagedSnapshotLoop(conversationID: conversationID)
                 return
@@ -642,6 +672,7 @@ final class BrowserLiveStore {
             ])
         } catch {
             if mode == .managed, activeConversationID == conversationID {
+                snapshotFallback = true
                 streamPhase = .snapshot
                 startManagedSnapshotLoop(conversationID: conversationID)
             } else {
@@ -738,18 +769,20 @@ final class BrowserLiveStore {
                     switch response {
                     case let .frame(data, seq, width, height):
                         afterSeq = max(afterSeq, seq)
-                        if let image = UIImage(data: data) {
-                            fallbackFrameImage = image
-                        }
+                        guard activeStatus?.isPrivacyPaused != true, !isAppInactive,
+                              let image = UIImage(data: data) else { continue }
+                        fallbackFrameImage = image
                         if let width, let height, width > 0, height > 0 {
                             videoSize = CGSize(width: width, height: height)
                         }
                         if streamPhase != .playing {
                             streamPhase = .snapshot
+                            resumePendingTakeover()
                         }
                     case .empty:
                         try await Task.sleep(for: .milliseconds(120))
                     case .privacyPaused:
+                        fallbackFrameImage = nil
                         streamPhase = .privacyPaused
                         try await Task.sleep(for: .milliseconds(800))
                     case .unavailable:
@@ -831,6 +864,7 @@ final class BrowserLiveStore {
             webBridge.sendRawJSON(frame.rawPayloadJSON)
         case "quality":
             if frame.quality == "snapshot" {
+                snapshotFallback = true
                 streamPhase = .snapshot
                 if let token = frame.snapshotToken, activePreviewMode == .extension {
                     activeSnapshotToken = token
@@ -840,6 +874,9 @@ final class BrowserLiveStore {
                 }
             }
         case "closed":
+            webBridge.sendStop()
+            invalidateMedia()
+            snapshotFallback = true
             leaseRenewTask?.cancel()
             leaseRenewTask = nil
             dataChannelOpen = false
@@ -859,6 +896,21 @@ final class BrowserLiveStore {
             }
         default:
             break
+        }
+    }
+
+    private func invalidateMedia() {
+        if streamPhase == .playing { streamPhase = .connecting }
+        fallbackFrameImage = nil
+        pendingTakeover = nil
+        guard ownsControlLease, let conversationID = activeConversationID,
+              let configuration, controlEpoch > 0 else { return }
+        let epoch = controlEpoch
+        handleControlLost(message: nil)
+        Task {
+            _ = try? await GatewayClient(configuration: configuration).releaseManagedBrowser(
+                conversationID: conversationID, clientID: clientID, epoch: epoch
+            )
         }
     }
 
@@ -884,8 +936,19 @@ final class BrowserLiveStore {
                     try? await GatewayClient(configuration: configuration).sendBrowserPreviewPayloadData(payloadData)
                 }
             }
+        case let .mediaState(state):
+            if state == "disconnected" || state == "privacy" || state == "stalled" {
+                invalidateMedia()
+            } else if state == "waiting", streamPhase == .playing {
+                streamPhase = .connecting
+            }
         case .playing:
+            guard activeRequestID != nil, !isAppInactive, activeStatus?.isPrivacyPaused != true,
+                  videoSize != nil else { return }
             streamPhase = .playing
+            snapshotFallback = false
+            fallbackFrameImage = nil
+            resumePendingTakeover()
             snapshotPollTask?.cancel()
             snapshotPollTask = nil
         case .presented, .health, .failed:
@@ -894,6 +957,7 @@ final class BrowserLiveStore {
             videoSize = CGSize(width: width, height: height)
         case let .quality(quality):
             if quality == "snapshot" {
+                snapshotFallback = true
                 streamPhase = .snapshot
                 if activePreviewMode == .managed, let conversationID = activeConversationID {
                     startManagedSnapshotLoop(conversationID: conversationID)
@@ -914,10 +978,13 @@ final class BrowserLiveStore {
             dataChannelOpen = true
         case .dataChannelClose:
             dataChannelOpen = false
+            if ownsControlLease { invalidateMedia() }
         case let .dataChannelMessage(data):
             handleDataChannelMessage(data)
         case .processTerminated:
             dataChannelOpen = false
+            invalidateMedia()
+            snapshotFallback = true
             if activePreviewMode == .managed, let conversationID = activeConversationID {
                 streamPhase = .snapshot
                 startManagedSnapshotLoop(conversationID: conversationID)
@@ -953,7 +1020,8 @@ final class BrowserLiveStore {
             if active, !ownsControlLease {
                 streamPhase = .privacyPaused
             } else if !active, streamPhase == .privacyPaused {
-                streamPhase = dataChannelOpen ? .playing : .connecting
+                streamPhase = .connecting
+                webBridge.sendPrivacy(active: isAppInactive)
             }
         case "error":
             if message.code == "BROWSER_CONTROL_LOST" || message.code == "BROWSER_CONTROL_BUSY" {
@@ -1085,7 +1153,8 @@ final class BrowserLiveStore {
             handleControlLost(message: nil)
         }
 
-        webBridge.sendPrivacy(active: shouldShowPrivacyShield)
+        if !status.isPrivacyPaused, streamPhase == .privacyPaused { streamPhase = .connecting }
+        webBridge.sendPrivacy(active: isAppInactive || shouldShowPrivacyShield)
     }
 
     private func applyBroadcastStatus(_ status: BrowserPreviewStatus, for conversationID: String) {
@@ -1126,7 +1195,8 @@ final class BrowserLiveStore {
         statusesByConversation[conversationID] = preserved
         maybeAutoOpenMiniPiP(for: conversationID, status: preserved)
         if activeConversationID == conversationID {
-            webBridge.sendPrivacy(active: shouldShowPrivacyShield)
+            if !preserved.isPrivacyPaused, streamPhase == .privacyPaused { streamPhase = .connecting }
+            webBridge.sendPrivacy(active: isAppInactive || shouldShowPrivacyShield)
         }
     }
 

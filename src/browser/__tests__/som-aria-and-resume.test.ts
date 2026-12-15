@@ -98,6 +98,27 @@ describe('PlaywrightDriver Set-of-Mark overlay & ARIA combobox select', () => {
           <h2><span>Comments</span></h2><p>Comment text from a reader.</p><img alt="Comment attachment"></main>`);
         return;
       }
+      if (req.url === '/async-result') {
+        res.end(`<main><input aria-label="Search"><button type="button">Lookup</button>
+          </main><div id="async-result">Waiting</div><script>
+          let writes = 0;
+          document.querySelector('button').onclick = () => {
+            const count = ++writes;
+            // This unrelated request must not block a verified result.
+            fetch('/background');
+            setTimeout(() => {
+              document.querySelector('#async-result').textContent = 'Result: ' + document.querySelector('input').value;
+              document.title = 'Lookups: ' + count;
+              history.pushState({}, '', '/completed');
+            }, 125);
+          };
+        </script>`);
+        return;
+      }
+      if (req.url === '/background') {
+        setTimeout(() => res.end('done'), 2_000);
+        return;
+      }
       if (req.url === '/filters') {
         res.end(`<main><h1>Reviews</h1><form action="/filtered"><table><thead><tr><th>Nickname</th><th>Product</th><th>Password</th></tr>
           <tr><th><input aria-label="Reviewer"></th><th><input name="product"></th><th><input value="private-value"></th></tr></thead></table>
@@ -337,6 +358,25 @@ describe('PlaywrightDriver Set-of-Mark overlay & ARIA combobox select', () => {
       expect.objectContaining({ name: '', description: 'Table column: Password', states: ['sensitive'] }),
     ]));
     expect(JSON.stringify(result)).not.toContain('private-value');
+  });
+
+  it('verifies async DOM, URL and title changes with one observation per step despite unrelated traffic', async () => {
+    const task = 'conv-targeted-lookup';
+    const nav = await runtime.execute(task, { action: 'navigate', url: `${baseUrl}/async-result` });
+    if (!nav.ok || !nav.receipt.observation) throw new Error('Expected lookup form');
+    const { nodes, revision } = nav.receipt.observation;
+    const result = await runtime.execute(task, {
+      action: 'sequence', revision,
+      steps: [
+        { action: 'fill', ref: nodes.find(n => n.name === 'Search')!.ref, value: 'Lemon' },
+        { action: 'click', ref: nodes.find(n => n.name === 'Lookup')!.ref },
+      ],
+      expect: { textIncludes: 'Result: Lemon', titleIncludes: 'Lookups: 1', urlIncludes: '/completed' },
+    });
+    expect(result).toMatchObject({ ok: true, receipt: { verified: true,
+      observation: { revision: revision + 2, title: 'Lookups: 1', textExcerpt: expect.stringContaining('Result: Lemon') },
+    } });
+    if (result.ok) expect(result.receipt.durationMs).toBeLessThan(1_500);
   });
 
   it('returns the new observation for navigation on the last sequence step and stops before later inputs', async () => {

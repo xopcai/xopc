@@ -415,6 +415,7 @@ export class ManagedBrowserLiveRuntime {
     requestId: string,
     peer: ManagedWebRtcViewerPeer,
   ): Promise<boolean> {
+    if (!peer.isActive()) return false;
     const entry = this.entries.get(conversationId);
     if (!entry || entry.closed || !this.available(conversationId) || !entry.handle.createWebRtcPublisher) {
       peer.send({ type: 'closed', requestId, reason: 'unavailable' });
@@ -436,6 +437,17 @@ export class ManagedBrowserLiveRuntime {
 
     const ice = browserPreviewIce();
     try {
+      // Capture and negotiate in parallel. The source owns the only frame cache,
+      // invalidated on every privacy boundary, including while the page opens.
+      this.expireControlLeaseIfNeeded(entry);
+      if (!entry.controlOwner || entry.controlOwner.actorKey === peer.actor.actorKey) {
+        const generation = entry.screencastGeneration;
+        void this.ensureScreencast(entry).catch((err) => {
+          if (viewer.closed || entry.screencastGeneration !== generation) return;
+          this.closeWebRtcSessionInternal(entry, viewer, 'unavailable');
+          log.warn({ err, conversationId }, 'Failed to start managed screencast for WebRTC viewer');
+        });
+      }
       const publisher = await entry.handle.createWebRtcPublisher(ice, {
         onSignal: (signal) => {
           if (!viewer.closed && viewer.peer.isActive()) {
@@ -449,7 +461,8 @@ export class ManagedBrowserLiveRuntime {
           this.closeWebRtcSessionInternal(entry, viewer, reason);
         },
       });
-      if (!publisher || viewer.closed || entry.closed) {
+      if (!publisher || viewer.closed || entry.closed || !peer.isActive()
+        || viewer.expiresAt <= Date.now() || !this.available(conversationId)) {
         await publisher?.close().catch(() => {});
         this.closeWebRtcSessionInternal(entry, viewer, 'unavailable');
         return false;
@@ -459,16 +472,11 @@ export class ManagedBrowserLiveRuntime {
       const isPrivacyPaused = Boolean(entry.controlOwner && entry.controlOwner.actorKey !== peer.actor.actorKey);
       if (isPrivacyPaused) {
         publisher.setPrivacyPaused(true, entry.controlOwner?.deviceName);
+      } else if (entry.latestFrame) {
+        publisher.pushFrame(entry.latestFrame);
       }
       peer.send({ type: 'accepted', requestId, ice, mode: 'managed', dataChannel: true });
       peer.send({ type: 'lease', requestId });
-      void this.ensureScreencast(entry).then(() => {
-        if (!viewer.closed && (!entry.controlOwner || entry.controlOwner.actorKey === peer.actor.actorKey) && entry.latestFrame) {
-          publisher.pushFrame(entry.latestFrame);
-        }
-      }).catch((err) => {
-        log.warn({ err, conversationId }, 'Failed to start managed screencast for WebRTC viewer');
-      });
       return true;
     } catch (error) {
       log.warn({ err: error, conversationId }, 'Failed to open Chromium WebRTC publisher; viewer will fall back to snapshot');
@@ -523,7 +531,10 @@ export class ManagedBrowserLiveRuntime {
     }
   }
 
-  async takeover(conversationId: string, actor: ManagedBrowserActor, browserSessionId?: string, assistanceId?: string): Promise<ManagedBrowserLiveSnapshot> {
+  async takeover(
+    conversationId: string, actor: ManagedBrowserActor, browserSessionId?: string, assistanceId?: string,
+    stillViewing?: () => boolean,
+  ): Promise<ManagedBrowserLiveSnapshot> {
     const entry = this.requireLiveEntry(conversationId);
     this.checkTarget(entry, browserSessionId, assistanceId);
     if (entry.runId && activeBrowserApproval(conversationId, entry.runId)) {
@@ -551,6 +562,12 @@ export class ManagedBrowserLiveRuntime {
       }
       if (entry.closed || entry.stopped) throw new ManagedBrowserLiveError('BROWSER_SESSION_CLOSED', 'The managed browser session has ended.', 404);
       this.checkTarget(entry, browserSessionId, assistanceId);
+      if (stillViewing && !stillViewing()) {
+        throw new ManagedBrowserLiveError('BROWSER_CONTROL_LOST', 'Viewer disconnected before control was granted.', 409);
+      }
+      if (entry.runId && activeBrowserApproval(conversationId, entry.runId)) {
+        throw new ManagedBrowserLiveError('BROWSER_APPROVAL_PENDING', 'Review the pending website approval before taking control.', 409);
+      }
       const wait = browserAssistance(conversationId);
       if (wait?.status !== 'open' || wait.checkpoint.browserSessionId !== entry.browserSessionId) {
         this.deps.suspendForTakeover?.(conversationId, {
@@ -801,7 +818,7 @@ export class ManagedBrowserLiveRuntime {
     }
     entry.lastFramePollAt = Date.now();
     await this.ensureScreencast(entry);
-    if (entry.closed) return { kind: 'unavailable' };
+    if (entry.closed || entry.stopped || !this.available(conversationId)) return { kind: 'unavailable' };
     if (entry.controlOwner && entry.controlOwner.actorKey !== actorKey) {
       return { kind: 'privacy_paused' };
     }
@@ -831,10 +848,18 @@ export class ManagedBrowserLiveRuntime {
     viewer: WebRtcViewerSession,
     message: ManagedDataChannelClientMessage,
   ): Promise<void> {
-    if (entry.closed || viewer.closed) return;
+    const stillViewing = () => !entry.closed && !entry.stopped && !viewer.closed && viewer.peer.isActive()
+      && viewer.expiresAt > Date.now() && entry.webrtcViewers.get(viewer.requestId) === viewer;
+    if (!stillViewing()) return;
     const actor = viewer.peer.actor;
     const send = (payload: ManagedDataChannelServerMessage) => viewer.publisher?.sendControl(payload);
     try {
+      if (message.type === 'handback' || message.type === 'release') {
+        this.expireControlLeaseIfNeeded(entry);
+        if (!entry.controlOwner || entry.controlOwner.actorKey !== actor.actorKey || entry.controlOwner.epoch !== message.epoch) {
+          throw new ManagedBrowserLiveError('BROWSER_CONTROL_LOST', 'Browser control lease is no longer active.', 409);
+        }
+      }
       if (message.type === 'input') {
         const validated = validateDataChannelEvent(message.event);
         if (!validated) {
@@ -844,7 +869,8 @@ export class ManagedBrowserLiveRuntime {
         await this.input(entry.conversationId, actor.actorKey, message.epoch, message.seq, validated);
         send({ type: 'ack', seq: message.seq });
       } else if (message.type === 'takeover') {
-        const snapshot = await this.takeover(entry.conversationId, actor, message.browserSessionId ?? entry.browserSessionId, message.assistanceId);
+        const snapshot = await this.takeover(entry.conversationId, actor, message.browserSessionId ?? entry.browserSessionId,
+          message.assistanceId, stillViewing);
         send({ type: 'status', snapshot: snapshot as unknown as Record<string, unknown> });
       } else if (message.type === 'heartbeat') {
         const snapshot = this.heartbeat(entry.conversationId, actor.actorKey, message.epoch);
@@ -918,6 +944,10 @@ export class ManagedBrowserLiveRuntime {
     const publisher = viewer.publisher;
     viewer.publisher = undefined;
     if (publisher) void publisher.close().catch(() => {});
+    if (!entry.closed && !entry.stopped && !entry.controlOwner && !entry.webrtcViewers.size
+      && !entry.frameWaiters.size && Date.now() - entry.lastFramePollAt > SCREENCAST_IDLE_STOP_MS) {
+      this.stopScreencast(entry);
+    }
     if (viewer.peer.isActive()) {
       viewer.peer.send({ type: 'closed', requestId: viewer.requestId, reason });
     }
@@ -948,9 +978,11 @@ export class ManagedBrowserLiveRuntime {
   }
 
   private async ensureScreencast(entry: ManagedLiveEntry): Promise<void> {
-    if (entry.closed || entry.screencastStop) return;
+    if (entry.closed || entry.stopped || entry.screencastStop) return;
     if (entry.screencastStopping) {
+      const generation = entry.screencastGeneration;
       await entry.screencastStopping;
+      if (entry.screencastGeneration !== generation) return;
       return this.ensureScreencast(entry);
     }
     if (entry.screencastStarting) {
