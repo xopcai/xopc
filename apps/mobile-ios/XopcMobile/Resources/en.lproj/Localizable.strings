@@ -1011,7 +1011,7 @@
 "xopc 的推测" = "Inferred by xopc";
 "来自关联资料" = "From connected information";
 "来源未记录" = "Source not recorded";
-"所有对话" = "All conversations";
+"所有对话" = "All chats";
 "当前助手" = "This assistant";
 "当前项目" = "This project";
 "当前工作区" = "This workspace";
@@ -1275,7 +1275,7 @@
 "每 %lld 小时" = "Every %lld hr";
 "仅执行一次 · %@" = "Once on %@";
 "暂无专家" = "No experts";
-"暂无对话" = "No conversations";
+"暂无对话" = "No chats yet";
 
 "查看保存下来的工作事实、决定和经验。" = "View facts, decisions, and lessons saved from your work.";
 "暂时无法读取工作记忆。" = "Could not load work memory.";
@@ -1418,7 +1418,8 @@
 "关于我" = "About You";
 "sidebar_section_workspace" = "Work & Tools";
 "切换对话" = "Switch Chat";
-"全部对话" = "All Chats";
+"全部对话" = "All chats";
+"其他对话" = "Other chats";
 
 "secret_input_mode_value" = "Value";
 "secret_input_mode_one_password" = "1Password";
