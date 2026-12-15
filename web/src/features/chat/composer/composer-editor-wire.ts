@@ -240,14 +240,29 @@ export function updateComposerSkillLabels(root: HTMLElement, resolve: SkillLabel
   }
 }
 
+function setContextRefPillPresentation(
+  pill: HTMLElement,
+  presentation: ComposerContextRefPresentation | undefined,
+): void {
+  const labelText = presentation ? `@${presentation.title}` : '@reference';
+  let label = pill.querySelector<HTMLElement>('.chat-context-ref-pill-label');
+  if (!label) {
+    label = document.createElement('span');
+    label.className = 'chat-context-ref-pill-label';
+    pill.replaceChildren(label);
+  }
+  if (label.textContent !== labelText) {
+    label.textContent = labelText;
+  }
+  pill.title = presentation?.title ?? '';
+  pill.dataset.refKind = presentation?.kind ?? '';
+  pill.dataset.fileKind = presentation?.fileKind ?? '';
+}
+
 export function updateComposerContextRefLabels(root: HTMLElement, resolve: ComposerContextRefResolver): void {
   contextRefResolvers.set(root, resolve);
   for (const pill of root.querySelectorAll<HTMLElement>('[data-context-ref-id]')) {
-    const presentation = resolve(pill.dataset.contextRefId ?? '');
-    pill.textContent = presentation ? `@${presentation.title}` : '@reference';
-    pill.title = presentation?.title ?? '';
-    pill.dataset.refKind = presentation?.kind ?? '';
-    pill.dataset.fileKind = presentation?.fileKind ?? '';
+    setContextRefPillPresentation(pill, resolve(pill.dataset.contextRefId ?? ''));
   }
 }
 
@@ -278,11 +293,8 @@ function appendContextRefPill(root: HTMLElement, refId: string): void {
   const span = document.createElement('span');
   span.contentEditable = 'false';
   span.dataset.contextRefId = refId;
-  span.dataset.refKind = presentation?.kind ?? '';
-  span.dataset.fileKind = presentation?.fileKind ?? '';
   span.className = 'chat-context-ref-pill';
-  span.textContent = presentation ? `@${presentation.title}` : '@reference';
-  span.title = presentation?.title ?? '';
+  setContextRefPillPresentation(span, presentation);
   root.appendChild(span);
   root.appendChild(document.createTextNode(ZWSP));
 }

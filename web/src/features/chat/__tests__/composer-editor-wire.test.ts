@@ -115,6 +115,28 @@ describe('serializeEditorToWire', () => {
     expect(root.textContent).toContain('@Meeting Notes.docx');
     expect(serializeEditorToWire(root)).toBe(contextRefWireToken('meeting_notes'));
   });
+
+  it('wraps context ref pill text in a truncatable label span across render and label updates', () => {
+    const root = document.createElement('div');
+    const token = contextRefWireToken('note_1');
+    applyWireToEditor(root, `更新下 ${token} 这个文档`);
+
+    const pill = root.querySelector<HTMLElement>('.chat-context-ref-pill');
+    expect(pill).not.toBeNull();
+    expect(pill?.querySelector('.chat-context-ref-pill-label')?.textContent).toBe('@reference');
+
+    updateComposerContextRefLabels(root, () => ({
+      title: '一、实时公网交互榜（Live-Web Benchmark）',
+      kind: 'note',
+    }));
+
+    const label = pill?.querySelector('.chat-context-ref-pill-label');
+    expect(label).not.toBeNull();
+    expect(label?.textContent).toBe('@一、实时公网交互榜（Live-Web Benchmark）');
+    expect(pill?.dataset.refKind).toBe('note');
+    expect(pill?.title).toBe('一、实时公网交互榜（Live-Web Benchmark）');
+    expect(serializeEditorToWire(root)).toBe(`更新下 ${token} 这个文档`);
+  });
 });
 
 describe('normalizeOrphanComposerDom', () => {
