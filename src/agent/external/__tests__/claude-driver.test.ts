@@ -20,18 +20,14 @@ import {
 } from '../index.js';
 
 function createFakeClaudeBinary(dir: string, logPath: string): string {
-  const scriptPath = join(dir, 'fake-claude');
+  const binaryPath = join(dir, 'fake-claude');
+  const scriptPath = join(dir, 'fake-claude.mjs');
   const script = `#!${process.execPath}
 import { appendFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 
 const logPath = ${JSON.stringify(logPath)};
 const recordLog = (entry) => appendFileSync(logPath, JSON.stringify(entry) + '\\n');
-
-if (process.argv.includes('--version')) {
-  process.stdout.write('2.1.99 (Claude Code)\\n');
-  process.exit(0);
-}
 
 const argValue = (flag) => {
   const idx = process.argv.indexOf(flag);
@@ -241,7 +237,14 @@ rl.on('line', async (line) => {
 `;
   writeFileSync(scriptPath, script, 'utf8');
   chmodSync(scriptPath, 0o755);
-  return scriptPath;
+  writeFileSync(binaryPath, `#!/bin/sh
+if [ "$1" = "--version" ]; then
+  printf '%s\\n' '2.1.99 (Claude Code)'
+  exit 0
+fi
+exec "$(dirname "$0")/fake-claude.mjs" "$@"
+`, { mode: 0o755 });
+  return binaryPath;
 }
 
 let root: string | undefined;
