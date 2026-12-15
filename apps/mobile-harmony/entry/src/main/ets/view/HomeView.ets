@@ -1303,6 +1303,14 @@ export struct XopcHomeView {
         xopcToast(this.getUIContext(), userErrorMessage(sessions.actionError, 'save'));
       } else {
         this.sidebarDisplay.applyLocalMutation(item, action);
+        if ((action === 'pin' || action === 'unpin')
+          && this.sidebarDisplay.groupBy === 'projects' && !this.sidebarDisplay.archivedOnly) {
+          void this.sidebarDisplay.loadProjects(
+            this.visibleConversationId,
+            this.currentAssistantConversationId(),
+            this.sidebarSessions.items,
+          );
+        }
       }
     }
   }

@@ -95,4 +95,17 @@ class ChatSidebarModelsTest {
     assertFalse(activeLast.canToggle)
     assertFalse(activeLast.showLess)
   }
+
+  @Test
+  fun filterUnpinnedExcludesPinnedStatusAndIdsWhilePreservingOrder() {
+    val rows = listOf(
+      ConversationSummary("pin-status", "Pinned status", "2026-12-07T12:00:00Z", 2, "main", status = "pinned", projectId = "p1"),
+      ConversationSummary("pin-set", "Pinned set", "2026-12-07T11:30:00Z", 2, "main", status = "active", projectId = "p1"),
+      ConversationSummary("reg-new", "Regular new", "2026-12-07T11:00:00Z", 2, "main", status = "active", projectId = "p1"),
+      ConversationSummary("reg-old", "Regular old", "2026-12-07T09:00:00Z", 2, "main", status = "active", projectId = "p1"),
+    )
+
+    val filtered = SidebarOrdering.filterUnpinned(rows, setOf("pin-set"))
+    assertEquals(listOf("reg-new", "reg-old"), filtered.map { it.id })
+  }
 }

@@ -3,14 +3,15 @@ import { vibrator } from '@kit.SensorServiceKit';
 import { xopcConfirmDialog, xopcSheetOptions } from '../common/dialogActions';
 import { XOPC_MOTION_EXIT_MS, XOPC_MOTION_MICRO_MS, xopcClickEffect, xopcStandardCurve } from '../common/motionTokens';
 import {
-  ACTIVE_PROJECT_PREVIEW_LIMIT,
-  DEFAULT_PROJECT_PREVIEW_LIMIT,
+  filterUnpinnedSidebarSessions,
   formatCompactSidebarTime,
   groupSidebarRecentByPeriod,
   resolveSidebarPinnedVisibility,
+  resolveSidebarProjectVisibility,
   XopcSidebarGroupBy,
   XopcSidebarPinnedVisibility,
   XopcSidebarProjectGroup,
+  XopcSidebarProjectVisibility,
   XopcSidebarRecentBucket,
   XopcSidebarRecentPeriod,
   XopcSidebarSortBy,
@@ -132,8 +133,8 @@ export struct XopcChatSidebar {
     return this.hasActiveRunFor(item) || this.unreadCountFor(item) > 0;
   }
 
-  private projectHasIndicator(group: XopcSidebarProjectGroup): boolean {
-    for (const item of group.sessions) {
+  private projectHasIndicator(sessions: XopcSessionItem[]): boolean {
+    for (const item of sessions) {
       if (this.hasLiveIndicatorFor(item)) return true;
     }
     return false;
@@ -215,6 +216,14 @@ export struct XopcChatSidebar {
     return this.display.activeProjectIdFor(this.selectedConversationId, this.recentConversations);
   }
 
+  private activePinnedKeys(): Set<string> {
+    return new Set<string>(this.activePinnedItems().map((item: XopcSessionItem): string => item.key));
+  }
+
+  private visibleUnpinnedInboxItems(): XopcSessionItem[] {
+    return filterUnpinnedSidebarSessions(this.visibleItems(this.display.inboxSessions), this.activePinnedKeys());
+  }
+
   private visibleProjectGroup(group: XopcSidebarProjectGroup): XopcSidebarProjectGroup {
     const sessions = this.visibleItems(group.sessions);
     return {
@@ -225,17 +234,13 @@ export struct XopcChatSidebar {
     };
   }
 
-  private visibleProjectSessions(group: XopcSidebarProjectGroup, activeProjectId: string): XopcSessionItem[] {
-    if (this.display.expandedProjectIds.includes(group.project.id)) return group.sessions;
-    const limit = group.project.id === activeProjectId
-      ? ACTIVE_PROJECT_PREVIEW_LIMIT
-      : DEFAULT_PROJECT_PREVIEW_LIMIT;
-    return group.sessions.slice(0, limit);
-  }
-
-  private remainingProjectSessionCount(group: XopcSidebarProjectGroup, visibleCount: number): number {
-    const total = Math.max(group.sessionTotal, group.sessions.length);
-    return Math.max(0, total - visibleCount);
+  private projectVisibility(group: XopcSidebarProjectGroup): XopcSidebarProjectVisibility {
+    return resolveSidebarProjectVisibility(
+      group,
+      this.activePinnedKeys(),
+      this.selectedConversationId,
+      this.display.expandedProjectIds.includes(group.project.id),
+    );
   }
 
   private openDisplayOptions(): void {
@@ -642,7 +647,12 @@ export struct XopcChatSidebar {
   }
 
   @Builder
-  projectGroupBlock(group: XopcSidebarProjectGroup, index: number, activeProjectId: string, pinnedKeys: Set<string>) {
+  projectGroupBlock(
+    group: XopcSidebarProjectGroup,
+    index: number,
+    activeProjectId: string,
+    visibility: XopcSidebarProjectVisibility,
+  ) {
     Column({ space: 2 }) {
       Button({ type: ButtonType.Normal }) {
         Row({ space: 6 }) {
@@ -652,7 +662,7 @@ export struct XopcChatSidebar {
             .accessibilityLevel('no')
           SymbolGlyph($r('sys.symbol.folder'))
             .fontSize(15)
-            .fontColor([group.project.id === activeProjectId ? this.colors.accent : this.colors.secondary])
+            .fontColor([visibility.hasActiveSession ? this.colors.accent : this.colors.secondary])
             .accessibilityLevel('no')
           Text(group.project.name)
             .fontSize(14).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
@@ -662,11 +672,11 @@ export struct XopcChatSidebar {
             SymbolGlyph($r('sys.symbol.pin')).fontSize(11).fontColor([this.colors.tertiary]).accessibilityLevel('no')
           }
           if (this.display.isProjectCollapsed(group.project.id, index, activeProjectId)) {
-            if (this.projectHasIndicator(group)) {
+            if (this.projectHasIndicator(visibility.unpinnedSessions)) {
               Circle().width(6).height(6).fill(this.colors.accent).accessibilityLevel('no')
             }
-            if (Math.max(group.sessionTotal, group.sessions.length) > 0) {
-              Text(String(Math.max(group.sessionTotal, group.sessions.length)))
+            if (visibility.totalUnpinned > 0) {
+              Text(String(visibility.totalUnpinned))
                 .fontSize(11.5).fontColor(this.colors.tertiary)
             }
           }
@@ -678,16 +688,13 @@ export struct XopcChatSidebar {
           this.display.toggleProjectCollapsed(group.project.id, index, activeProjectId);
         }, SIDEBAR_TAP_SLOP_VP)
 
-      if (!this.display.isProjectCollapsed(group.project.id, index, activeProjectId)) {
+      if (!this.display.isProjectCollapsed(group.project.id, index, activeProjectId)
+        && (visibility.visibleSessions.length > 0 || visibility.canToggle)) {
         Column({ space: 2 }) {
           ForEach(
-            this.visibleProjectSessions(group, activeProjectId),
+            visibility.visibleSessions,
             (item: XopcSessionItem): void => {
-              this.historyEntry(
-                item,
-                false,
-                pinnedKeys.has(item.key) ? 'chat-sidebar-project-conv-' + group.project.id + '-' + item.key : '',
-              )
+              this.historyEntry(item, false)
             },
             (item: XopcSessionItem): string => 'proj:' + group.project.id + ':' + item.key,
           )
@@ -695,20 +702,13 @@ export struct XopcChatSidebar {
             Row() {
               LoadingProgress().width(16).height(16).color(this.colors.secondary)
             }.width('100%').height(32).justifyContent(FlexAlign.Center)
-          } else if (this.display.expandedProjectIds.includes(group.project.id)
-            && group.sessions.length > (group.project.id === activeProjectId ? ACTIVE_PROJECT_PREVIEW_LIMIT : DEFAULT_PROJECT_PREVIEW_LIMIT)) {
+          } else if (visibility.canToggle) {
             Button({ type: ButtonType.Normal }) {
-              Text($r('app.string.sidebar_show_less'))
-                .fontSize(12.5).fontColor(this.colors.secondary).width('100%').textAlign(TextAlign.Start)
-            }.width('100%').height(32).padding({ left: 10, right: 10 }).backgroundColor(Color.Transparent)
-              .onClick((): void => { this.onToggleProjectExpanded(group.project.id); }, SIDEBAR_TAP_SLOP_VP)
-          } else if (this.remainingProjectSessionCount(group, this.visibleProjectSessions(group, activeProjectId).length) > 0
-            || group.sessionHasMore) {
-            Button({ type: ButtonType.Normal }) {
-              Text(this.remainingProjectSessionCount(group, this.visibleProjectSessions(group, activeProjectId).length) > 0
-                ? $r('app.string.sidebar_show_more_count',
-                    this.remainingProjectSessionCount(group, this.visibleProjectSessions(group, activeProjectId).length))
-                : $r('app.string.sidebar_show_more'))
+              Text(visibility.showLess
+                ? $r('app.string.sidebar_show_less')
+                : visibility.remainingCount > 0
+                  ? $r('app.string.sidebar_show_more_count', visibility.remainingCount)
+                  : $r('app.string.sidebar_show_more'))
                 .fontSize(12.5).fontColor(this.colors.secondary).width('100%').textAlign(TextAlign.Start)
             }.width('100%').height(32).padding({ left: 10, right: 10 }).backgroundColor(Color.Transparent)
               .onClick((): void => { this.onToggleProjectExpanded(group.project.id); }, SIDEBAR_TAP_SLOP_VP)
@@ -822,7 +822,7 @@ export struct XopcChatSidebar {
                     this.visibleProjectGroup(group),
                     index,
                     this.activeProjectId(),
-                    new Set<string>(this.activePinnedItems().map((p: XopcSessionItem): string => p.key)),
+                    this.projectVisibility(this.visibleProjectGroup(group)),
                   )
                 }
               },
@@ -844,7 +844,7 @@ export struct XopcChatSidebar {
               }
             }
 
-            if (this.visibleItems(this.display.inboxSessions).length > 0) {
+            if (this.visibleUnpinnedInboxItems().length > 0) {
               ListItem() {
                 Button({ type: ButtonType.Normal }) {
                   Row({ space: 6 }) {
@@ -856,7 +856,7 @@ export struct XopcChatSidebar {
                       .fontSize(12).fontWeight(FontWeight.Medium).fontColor(this.colors.secondary)
                       .layoutWeight(1).textAlign(TextAlign.Start)
                     if (this.display.inboxCollapsed) {
-                      Text(String(this.visibleItems(this.display.inboxSessions).length)).fontSize(11.5).fontColor(this.colors.tertiary)
+                      Text(String(this.visibleUnpinnedInboxItems().length)).fontSize(11.5).fontColor(this.colors.tertiary)
                     }
                   }.width('100%').alignItems(VerticalAlign.Center)
                 }.id('chat-sidebar-standalone-toggle').width('100%').height(34)
@@ -865,7 +865,7 @@ export struct XopcChatSidebar {
               }
               if (!this.display.inboxCollapsed) {
                 ForEach(
-                  this.visibleItems(this.display.inboxSessions).filter((item: XopcSessionItem): boolean => item.status !== 'pinned'),
+                  this.visibleUnpinnedInboxItems(),
                   (item: XopcSessionItem): void => { ListItem() { this.historyEntry(item, false) } },
                   (item: XopcSessionItem): string => 'inbox:' + item.key,
                 )
@@ -873,7 +873,7 @@ export struct XopcChatSidebar {
             }
 
             if (!this.display.projectsLoading && this.display.projectsError.length === 0
-              && this.display.projectGroups.length === 0 && this.visibleItems(this.display.inboxSessions).length === 0
+              && this.display.projectGroups.length === 0 && this.visibleUnpinnedInboxItems().length === 0
               && this.activePinnedItems().length === 0) {
               ListItem() {
                 Text($r('app.string.sidebar_no_conversations')).fontSize(14).fontColor(this.colors.secondary)

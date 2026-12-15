@@ -204,7 +204,7 @@ struct ChatSidebarView: View {
             ForEach(Array(store.projectGroups.enumerated()), id: \.element.id) { idx, group in
                 projectGroupView(group: group, index: idx, pinnedIDs: pinnedIDs)
             }
-            let inbox = store.inboxSessions.filter { isVisible($0) && !pinnedIDs.contains($0.key) }
+            let inbox = SidebarOrdering.filterUnpinned(store.inboxSessions.filter(isVisible), pinnedIDs: pinnedIDs)
             if !inbox.isEmpty {
                 if !store.projectGroups.isEmpty {
                     Divider().padding(.horizontal, 8).padding(.vertical, 6)
@@ -308,7 +308,7 @@ private extension ChatSidebarView {
         let visible = group.sessions.filter(isVisible)
         group.sessionTotal = max(visible.count, group.sessionTotal - (group.sessions.count - visible.count))
         group.sessions = visible
-        let unpinned = visible.filter { !pinnedIDs.contains($0.key) }
+        let unpinned = SidebarOrdering.filterUnpinned(visible, pinnedIDs: pinnedIDs)
         return SidebarProjectGroupBlock(
             group: group,
             isCollapsed: store.isProjectCollapsed(group.id, index: index, activeProjectID: activeProjectID),

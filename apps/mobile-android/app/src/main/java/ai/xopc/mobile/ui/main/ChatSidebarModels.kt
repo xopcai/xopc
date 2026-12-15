@@ -224,6 +224,11 @@ internal object SidebarOrdering {
     }.map { it.value }
   }
 
+  fun filterUnpinned(
+    sessions: List<ConversationSummary>,
+    pinnedIds: Set<String>,
+  ): List<ConversationSummary> = sessions.filter { it.status != "pinned" && it.id !in pinnedIds }
+
   fun orderProjectGroups(
     groups: List<SidebarProjectGroup>,
     sortBy: SidebarSortBy,
