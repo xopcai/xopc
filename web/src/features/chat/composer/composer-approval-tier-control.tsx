@@ -25,6 +25,7 @@ interface InteractionPolicyResponse {
       mode?: 'default' | 'plan';
     };
     approvalTier: ApprovalTier;
+    usesAgentDefault?: boolean;
     nativeSandboxAvailable?: boolean;
     grants?: SessionApprovalGrantItem[];
   };
@@ -39,6 +40,7 @@ interface TrustPolicyResponse {
 
 export interface PreparedApprovalPolicy {
   approvalTier?: ApprovalTier;
+  defaultApprovalTier?: ApprovalTier;
   mode: 'default' | 'plan';
   onChange: (patch: { approvalTier?: ApprovalTier; mode?: 'default' | 'plan' }) => void;
 }
@@ -150,7 +152,9 @@ export function ComposerApprovalTierControl({
       if (activeConversationRef.current === conversationId && res.ok && res.payload) {
         setTier(res.payload.approvalTier);
         setMode(res.payload.policy?.mode === 'plan' ? 'plan' : 'default');
-        writeStickyApprovalTier(res.payload.approvalTier);
+        if (!res.payload.usesAgentDefault) {
+          writeStickyApprovalTier(res.payload.approvalTier);
+        }
         setGrants(res.payload.grants ?? []);
       }
     } catch {
@@ -203,7 +207,9 @@ export function ComposerApprovalTierControl({
     };
   }, [conversationId, loadPolicy]);
 
-  const effectiveTier = !conversationId && preparedPolicy?.approvalTier ? preparedPolicy.approvalTier : tier;
+  const effectiveTier = !conversationId
+    ? (preparedPolicy?.approvalTier ?? preparedPolicy?.defaultApprovalTier ?? tier)
+    : tier;
   const effectiveMode = !conversationId && preparedPolicy ? preparedPolicy.mode : mode;
 
   const selectTier = async (nextTier: ApprovalTier) => {
@@ -213,6 +219,10 @@ export function ComposerApprovalTierControl({
       return;
     }
     if (!conversationId) {
+      if (nextTier === effectiveTier && preparedPolicy?.approvalTier === undefined) {
+        setOpen(false);
+        return;
+      }
       preparedPolicy?.onChange({ approvalTier: nextTier });
       setOpen(false);
       return;

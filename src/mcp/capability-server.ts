@@ -63,7 +63,7 @@ export function createCapabilityMcpServer(client: Pick<GatewayHttpClient, 'getJs
         capability: item.id, majorVersion: item.majorVersion, descriptorDigest: item.descriptorDigest,
         ...args,
       }, signal);
-      return toolResult(data);
+      return toolResult(data, item.id);
     } catch (error) {
       if (error instanceof GatewayHttpError) {
         const code = error.code ?? ((error.status === 401 || error.status === 403) ? 'FORBIDDEN'

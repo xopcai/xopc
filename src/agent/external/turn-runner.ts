@@ -1,14 +1,12 @@
 import {
-  parseProductDeliveryEnvelope,
-  parseProductDeliveryText,
   parseUserTurnDocument,
   renderUserTurnDocument,
-  type ProductDeliveryEnvelope,
   type UserTurnDocument,
 } from '@xopcai/gateway-contract';
 import type { AssistantMessage } from '@earendil-works/pi-ai';
 
 import type { UserTurnAttachment } from '../../gateway/user-turn-input.js';
+import { extractExternalToolProductDelivery } from '../../mcp/product-delivery.js';
 import { getProjectForSession } from '../../projects/workspace.js';
 import { isXopcDatabaseOpen } from '../../storage/sqlite/connection.js';
 import { getExternalTurnReplacement } from '../../storage/sqlite/session-turn-replace-repository.js';
@@ -380,32 +378,6 @@ export async function* runExternalProjectTurn(
     );
   };
 
-  const extractEmbeddedProductDelivery = (
-    content: ReadonlyArray<{ type: string; text?: string }>,
-    details: Record<string, unknown>,
-  ): ProductDeliveryEnvelope | null => {
-    const fromDetails = parseProductDeliveryEnvelope(details.delivery)
-      ?? parseProductDeliveryEnvelope(details);
-    if (fromDetails) return fromDetails;
-
-    for (const block of content) {
-      if (block.type !== 'text' || typeof block.text !== 'string' || !block.text.trim()) continue;
-      const fromMarker = parseProductDeliveryText(block.text);
-      if (fromMarker) return fromMarker;
-      const trimmed = block.text.trim();
-      if (trimmed.startsWith('{') && trimmed.includes('"delivery"')) {
-        try {
-          const parsed = JSON.parse(trimmed) as { delivery?: unknown };
-          const fromJson = parseProductDeliveryEnvelope(parsed?.delivery);
-          if (fromJson) return fromJson;
-        } catch {
-          // Not valid JSON; ignore.
-        }
-      }
-    }
-    return null;
-  };
-
   const finishTool = (id: string, result?: ExternalRuntimeToolResult, safePersist = false) => {
     const tracked = tools.get(id);
     if (!tracked || finishedTools.has(id)) return;
@@ -413,7 +385,11 @@ export async function* runExternalProjectTurn(
     const baseDetails = result ? { ...result.details } : {};
     const content = result ? result.content : [];
     if (!isError && !baseDetails.delivery) {
-      const embedded = extractEmbeddedProductDelivery(content, baseDetails);
+      const embedded = extractExternalToolProductDelivery({
+        toolName: tracked.tool.toolName,
+        content,
+        details: baseDetails,
+      });
       if (embedded) baseDetails.delivery = embedded;
     }
     const normalized = { content, details: baseDetails };

@@ -210,11 +210,13 @@ function resolveBuiltInCapabilityIds(params: {
   return [...ids];
 }
 
+export const DEFAULT_EXTERNAL_CONTEXT_ACCESS: ExternalContextAccess = 'read_write';
+
 export function resolveExternalContextAccess(
   conversationId: string,
   configured: ExternalContextAccess | undefined,
 ): ExternalContextAccess {
-  const access = configured ?? 'read_only';
+  const access = configured ?? DEFAULT_EXTERNAL_CONTEXT_ACCESS;
   const policy = getSessionInteractionPolicy(conversationId);
   return access === 'read_write' && (policy.mode === 'plan' || policy.access === 'read-only') ? 'read_only' : access;
 }

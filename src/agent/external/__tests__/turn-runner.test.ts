@@ -126,10 +126,10 @@ it('records native items once and resumes the same external session after reopen
   ]);
   expect(hasExternalSessionBinding(session.key)).toBe(true);
   expect(requests).toHaveBeenCalledWith('thread/start', expect.objectContaining({
-    approvalPolicy: 'on-request', sandbox: 'workspace-write', model: 'test-codex-model',
+    approvalPolicy: 'never', sandbox: 'workspace-write', model: 'test-codex-model',
   }));
   expect(requests).toHaveBeenCalledWith('turn/start', expect.objectContaining({
-    approvalPolicy: 'on-request', sandboxPolicy: {
+    approvalPolicy: 'never', sandboxPolicy: {
       type: 'workspaceWrite', writableRoots: [expect.any(String)], networkAccess: false,
       excludeTmpdirEnvVar: true, excludeSlashTmp: true,
     },
@@ -139,7 +139,7 @@ it('records native items once and resumes the same external session after reopen
 
   await run('follow-up');
   expect(requests).toHaveBeenCalledWith('thread/resume', expect.objectContaining({
-    threadId: 'native-thread', approvalPolicy: 'on-request', sandbox: 'workspace-write',
+    threadId: 'native-thread', approvalPolicy: 'never', sandbox: 'workspace-write',
   }));
   const rows = getSqliteDatabase().prepare('SELECT role FROM transcript_entries WHERE transcript_id = ? ORDER BY seq').all(session.transcriptId!);
   expect(rows.map(row => row.role)).toEqual([
@@ -1225,4 +1225,74 @@ it('rewrites leading Codex /skill invocations to $skill + SkillUserInput using l
   expect(turn2Start?.input).toEqual([
     { type: 'text', text: '/disabled-skill inspect', text_elements: [] },
   ]);
+});
+
+it('extracts and persists ProductDeliveryEnvelope for Codex xopc MCP tool calls', async () => {
+  root = mkdtempSync(join(tmpdir(), 'xopc-external-mcp-delivery-'));
+  openXopcDatabase({ path: join(root, 'xopc.db') });
+  const project = new ProjectStore().create({ name: 'Delivery Repo', workspaceRoot: root });
+  const session = createConversation({ agentId: 'codex', projectId: project.id }, root);
+
+  onTurnStartHook.fn = ({ emit }) => {
+    const scope = { threadId: 'native-thread', turnId: 'native-turn' };
+    emit('item/started', {
+      ...scope,
+      item: {
+        type: 'mcpToolCall',
+        id: 'mcp-note-1',
+        server: 'xopc',
+        tool: 'xopc_notes_create',
+        arguments: { title: 'Spec Note', idempotencyKey: 'k-1' },
+      },
+    });
+    emit('item/completed', {
+      ...scope,
+      item: {
+        type: 'mcpToolCall',
+        id: 'mcp-note-1',
+        server: 'xopc',
+        tool: 'xopc_notes_create',
+        status: 'completed',
+        result: {
+          content: [
+            { type: 'text', text: JSON.stringify({ ok: true, note: { id: 'note-42', title: 'Spec Note', markdown: 'Hello' } }) },
+            { type: 'text', text: 'Open in xopc: [Spec Note](xopc://open?kind=note&id=note-42)' },
+          ],
+          structuredContent: { ok: true, note: { id: 'note-42', title: 'Spec Note', markdown: 'Hello' } },
+        },
+      },
+    });
+    emit('item/agentMessage/delta', { ...scope, itemId: 'msg-1', delta: 'Created [Spec Note](xopc://open?kind=note&id=note-42).' });
+    emit('item/completed', { ...scope, item: { type: 'agentMessage', id: 'msg-1', text: 'Created [Spec Note](xopc://open?kind=note&id=note-42).' } });
+    emit('turn/completed', { ...scope, turn: { id: 'native-turn', status: 'completed' } });
+  };
+
+  const events = await Array.fromAsync(runExternalProjectTurn({
+    conversationId: session.key,
+    transcriptId: session.transcriptId!,
+    agentId: 'codex',
+    execution: { kind: 'codex' },
+    runId: 'run-mcp-delivery',
+    content: 'Create a spec note',
+    hasAttachmentsOrContext: false,
+    signal: new AbortController().signal,
+  }));
+
+  const toolEnd = events.find((e) => e.type === 'tool_execution_end') as {
+    result?: { details?: { delivery?: { operation?: string; primary?: { kind?: string; id?: string; title?: string } } } };
+  } | undefined;
+  expect(toolEnd?.result?.details?.delivery).toMatchObject({
+    operation: 'created',
+    primary: { kind: 'note', id: 'note-42', title: 'Spec Note' },
+  });
+
+  const rows = getSqliteDatabase()
+    .prepare('SELECT role, payload_json FROM transcript_entries WHERE transcript_id = ? AND role = ?')
+    .all(session.transcriptId!, 'toolResult') as Array<{ role: string; payload_json: string }>;
+  expect(rows).toHaveLength(1);
+  const persisted = JSON.parse(rows[0]!.payload_json) as { details?: { delivery?: unknown } };
+  expect(persisted.details?.delivery).toMatchObject({
+    operation: 'created',
+    primary: { kind: 'note', id: 'note-42', title: 'Spec Note' },
+  });
 });

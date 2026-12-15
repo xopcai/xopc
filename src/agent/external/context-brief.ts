@@ -1,9 +1,14 @@
+import { productReferenceDeepLink } from '@xopcai/gateway-contract';
+
 import type { ExternalContextAccess } from '../../agent-config/schema.js';
+import { isExternalMessagingChannel } from '../../channels/internal-outbound.js';
+import { DEFAULT_EXTERNAL_CONTEXT_ACCESS } from './mcp-bridge.js';
 import { loadConfig } from '../../config/loader.js';
 import type { Config } from '../../config/schema.js';
 import { ProjectContextRepository } from '../../projects/project-context-repository.js';
 import { ProjectStore } from '../../projects/project-store.js';
 import { listCollaborationRules } from '../../storage/sqlite/collaboration-rule-repository.js';
+import { getSessionMetadata } from '../../storage/sqlite/session-read-repository.js';
 import { resolveUserContextSessionAccess } from '../../user-context/access-policy.js';
 import { getUserProfileSnapshot, listUserGoals } from '../../user-model/index.js';
 import { createLogger } from '../../utils/logger.js';
@@ -30,7 +35,7 @@ export function buildExternalWarmContextBrief(params: {
   builtInMcpMounted: boolean;
   cfg?: Config;
 }): string | undefined {
-  const accessTier: ExternalContextAccess = params.contextAccess ?? 'read_only';
+  const accessTier: ExternalContextAccess = params.contextAccess ?? DEFAULT_EXTERNAL_CONTEXT_ACCESS;
   if (accessTier === 'off') return undefined;
 
   const contextSections: string[] = [];
@@ -89,11 +94,23 @@ export function buildExternalWarmContextBrief(params: {
     log.debug({ err: error, conversationId: params.conversationId }, 'Skipped user context section in external brief');
   }
 
+  const sourceChannel = (() => {
+    try {
+      return getSessionMetadata(params.conversationId)?.sourceChannel;
+    } catch {
+      return undefined;
+    }
+  })();
+  const isExternalChannel = isExternalMessagingChannel(sourceChannel);
+
   if (params.projectId) {
     try {
       const project = new ProjectStore().get(params.projectId);
       if (project) {
-        const projectLines: string[] = [`Project: ${clip(project.name, 120)} (id: ${project.id})`];
+        const projectLink = !isExternalChannel
+          ? `, link: ${productReferenceDeepLink({ kind: 'project', id: project.id })}`
+          : '';
+        const projectLines: string[] = [`Project: ${clip(project.name, 120)} (id: ${project.id}${projectLink})`];
         const summary = clip(project.brief || project.description, 360);
         if (summary) projectLines.push(`Summary: ${summary}`);
         const outcome = clip(project.outcome, 200);
@@ -154,6 +171,11 @@ export function buildExternalWarmContextBrief(params: {
           '- Web Browsing (浏览器): prefer `xopc_browser_read` (navigate/observe/extract/query_dom/network), `xopc_browser_act` (click/fill/select/run_script), and `xopc_browser_workflow` (0-token cached replay) so the user sees live preview in xopc.',
         );
       }
+      lines.push(
+        isExternalChannel
+          ? `- External Messaging Channel (\`${sourceChannel}\`): do NOT output \`xopc://\` or \`file://\` links.`
+          : '- Clickable Links (可点击内部链接): when citing or delivering xopc objects (notes, projects, tasks, automations, sessions, calendar events, agents, apps), reuse the Markdown `Open in xopc:` link returned by `xopc_*` tools (format `[Title](xopc://open?kind=<note|project|task|automation|session|calendar_event|agent|local_app>&id=<id>)`). Link delivered or modified workspace files with `[filename](xopc://workspace/file?path=<url-encoded-relative-path>)` (optional `&line=<n>`); never invent HTTP or `file://` URLs.',
+      );
     } else {
       lines.push(
         'Read-only workspace tools available: `xopc_workspace_search`, `xopc_projects_*`, `xopc_notes_*`, `xopc_tasks_*`, `xopc_files_*`, `xopc_sessions_list` / `xopc_sessions_search` / `xopc_sessions_read`, `xopc_automations_list` / `get` / `history`, `xopc_calendar_agenda` / `list`, `xopc_user_context_profile` / `xopc_knowledge_search`, `xopc_agents_list` / `xopc_agent_runs_agents`, and `xopc_local_apps_list`.',
@@ -166,6 +188,11 @@ export function buildExternalWarmContextBrief(params: {
           'For live read-only web inspection, prefer `xopc_browser_read` (navigate/observe/extract/query_dom/network) backed by xopc’s built-in browser.',
         );
       }
+      lines.push(
+        isExternalChannel
+          ? `You are replying in an external messaging channel (\`${sourceChannel}\`). Do not output \`xopc://\` or \`file://\` links.`
+          : 'When referencing xopc objects returned by `xopc_*` tools, reuse their Markdown `Open in xopc:` link (`[Title](xopc://open?kind=...&id=...)`). Link workspace files with `[filename](xopc://workspace/file?path=<url-encoded-relative-path>)` (optional `&line=<n>`); never invent HTTP or `file://` URLs.',
+      );
     }
 
     mcpSection = lines.join('\n');

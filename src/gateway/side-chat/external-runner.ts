@@ -24,6 +24,7 @@ import {
 } from '../../agent/external/index.js';
 import { resolveExternalContextAccess } from '../../agent/external/mcp-bridge.js';
 import { getSessionInteractionPolicy } from '../../agent/session/interaction-policy-state.js';
+import { extractExternalToolProductDelivery } from '../../mcp/product-delivery.js';
 import { getProjectForSession } from '../../projects/workspace.js';
 import { isXopcDatabaseOpen } from '../../storage/sqlite/connection.js';
 import type { UserTurnAttachment } from '../user-turn-input.js';
@@ -327,9 +328,19 @@ export async function runSideChatExternalTurn(
     const tracked = tools.get(id);
     if (!tracked || finishedTools.has(id)) return;
     const isError = result ? result.isError : true;
+    const baseDetails = result ? { ...result.details } : {};
+    const content = result ? result.content : [];
+    if (!isError && !baseDetails.delivery) {
+      const embedded = extractExternalToolProductDelivery({
+        toolName: tracked.tool.toolName,
+        content,
+        details: baseDetails,
+      });
+      if (embedded) baseDetails.delivery = embedded;
+    }
     const normalized = {
-      content: result ? result.content : [],
-      details: result ? { ...result.details } : {},
+      content,
+      details: baseDetails,
     };
     const toolResultMsg: ToolResultMessage = {
       role: 'toolResult',

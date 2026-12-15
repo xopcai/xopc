@@ -42,7 +42,10 @@ export {
   rememberExternalSessionApproval,
 } from './approval-memory.js';
 export {
+  DEFAULT_EXTERNAL_PERMISSION_MODE,
   mapApprovalTierToExternalPermissionMode,
+  mapExternalPermissionModeToApprovalTier,
+  resolveExternalDisplayApprovalTier,
   resolveExternalPermissionMode,
 } from './permission-mode.js';
 export {
@@ -57,6 +60,7 @@ export {
   buildExternalWarmContextBrief,
 } from './context-brief.js';
 export {
+  DEFAULT_EXTERNAL_CONTEXT_ACCESS,
   getActiveExternalMcpGatewayPort,
   projectMcpServersForAcp,
   projectMcpServersForClaude,

@@ -25,6 +25,7 @@ export function usePreparedSessionModel(
   preparation: ProjectSessionPreparation | null,
   externalRuntime?: ExternalAgentKind,
   agentsReady = true,
+  defaultApprovalTier?: ApprovalTier,
 ) {
   const token = useGatewayStore((state) => state.conversationId);
   const baseUrl = useGatewayStore((state) => state.baseUrl);
@@ -154,10 +155,11 @@ export function usePreparedSessionModel(
     const active = approvalEdited?.preparation === preparation ? approvalEdited : null;
     return {
       approvalTier: active?.approvalTier,
+      ...(defaultApprovalTier ? { defaultApprovalTier } : {}),
       mode: active?.mode ?? 'default',
       onChange: changeApprovalPolicy,
     };
-  }, [preparation, approvalEdited, changeApprovalPolicy]);
+  }, [preparation, approvalEdited, changeApprovalPolicy, defaultApprovalTier]);
 
   const change = async (modelId: string, level?: string) => {
     if (!preparation || !data) throw new Error('Model configuration is not ready');

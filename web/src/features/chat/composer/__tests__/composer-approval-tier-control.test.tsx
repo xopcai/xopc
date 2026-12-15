@@ -310,4 +310,54 @@ describe('ComposerApprovalTierControl', () => {
     expect(container.textContent).toMatch(/Plan|只读规划/i);
     expect(container.textContent).not.toMatch(/Approve & run|批准并执行/i);
   });
+
+  it('shows the external agent default approval tier before any explicit override on a new conversation', async () => {
+    const onChange = vi.fn();
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({ ok: true, payload: { defaultApprovalTier: 'auto' } }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    await act(async () => {
+      root.render(
+        <ComposerApprovalTierControl
+          preparedPolicy={{ defaultApprovalTier: 'full', mode: 'default', onChange }}
+          onApprovePlan={vi.fn()}
+        />,
+      );
+    });
+    await flush();
+
+    expect(container.textContent).toMatch(/Full access|完全放行/i);
+
+    // Clicking the already-active agent default tier is a no-op (does not mark an explicit override)
+    const trigger = container.querySelector('button')!;
+    await act(async () => { trigger.click(); });
+    await flush();
+    const fullOption = Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="radio"]'))
+      .find((el) => /Full access|完全放行/i.test(el.textContent ?? ''));
+    await act(async () => { fullOption!.click(); });
+    await flush();
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('does not overwrite sticky local approval tier when viewing an external agent session using its default', async () => {
+    window.localStorage.setItem('xopc:last-approval-tier', 'auto');
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({ ok: true, payload: { approvalTier: 'full', usesAgentDefault: true, grants: [] } }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    await act(async () => {
+      root.render(<ComposerApprovalTierControl conversationId="conv-ext-default" />);
+    });
+    await flush();
+
+    expect(container.textContent).toMatch(/Full access|完全放行/i);
+    expect(window.localStorage.getItem('xopc:last-approval-tier')).toBe('auto');
+  });
 });

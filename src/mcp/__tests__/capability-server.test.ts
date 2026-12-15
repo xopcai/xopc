@@ -45,9 +45,16 @@ describe('stdio Gateway MCP tools', () => {
     expect(Object.keys(tools[0]!.inputSchema.properties!)).toEqual(['title', 'idempotencyKey']);
   });
 
-  it('passes the internal contract and stable key to Gateway and returns the domain payload', async () => {
+  it('passes the internal contract and stable key to Gateway and returns the domain payload with Open in xopc link hint', async () => {
     const { gateway, call } = await setup();
-    expect((await call()).structuredContent).toEqual({ id: 'note' });
+    gateway.postJson.mockResolvedValueOnce({ data: { ok: true, note: { id: 'note-1', title: 'Fixture' } } });
+    const result = await call() as {
+      structuredContent?: unknown;
+      content: Array<{ type: string; text: string }>;
+    };
+    expect(result.structuredContent).toEqual({ ok: true, note: { id: 'note-1', title: 'Fixture' } });
+    expect(JSON.parse(result.content[0]!.text)).toEqual({ ok: true, note: { id: 'note-1', title: 'Fixture' } });
+    expect(result.content[1]?.text).toBe('Open in xopc: [Fixture](xopc://open?kind=note&id=note-1)');
     expect(gateway.postJson).toHaveBeenCalledWith(MCP_BRIDGE_PATH, {
       capability: descriptor.id, majorVersion: 1, descriptorDigest: descriptor.descriptorDigest,
       input: { title: 'Fixture' }, idempotencyKey: args.idempotencyKey,

@@ -243,7 +243,7 @@ describe('SideChatRunService', () => {
       expect(runTurnSpy).toHaveBeenCalledTimes(1);
       const firstCall = runTurnSpy.mock.calls[0]![0];
       expect(firstCall.agentId).toBe('agy-1');
-      expect(firstCall.permissionMode).toBe('auto_edit');
+      expect(firstCall.permissionMode).toBe('full_access');
       expect(firstCall.existingBinding).toBeUndefined();
       expect(firstCall.content).toContain('<side_chat_context>');
       expect(firstCall.content).toContain('parent');
