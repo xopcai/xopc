@@ -47,7 +47,6 @@ export interface WelcomeConfigReadiness {
   hasWebSearch: boolean;
   hasVoice: boolean;
   hasBrowser: boolean;
-  hasComputer: boolean;
   hasCustomSkills: boolean;
   hasAutomations: boolean;
   hasNotes: boolean;
@@ -82,7 +81,6 @@ export const DEFAULT_WELCOME_READINESS: WelcomeConfigReadiness = {
   hasWebSearch: false,
   hasVoice: false,
   hasBrowser: false,
-  hasComputer: false,
   hasCustomSkills: false,
   hasAutomations: false,
   hasNotes: false,
@@ -331,7 +329,6 @@ export function extractWelcomeReadinessResponse(response: unknown): WelcomeConfi
     hasChannels: payload.hasChannels === true,
     hasVoice: payload.hasVoice === true,
     hasBrowser: payload.hasBrowser === true,
-    hasComputer: payload.hasComputer === true,
     hasCustomSkills: payload.hasCustomSkills === true,
     hasAutomations: payload.hasAutomations === true,
     hasNotes: payload.hasNotes === true,

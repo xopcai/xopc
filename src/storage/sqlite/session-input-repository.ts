@@ -313,7 +313,7 @@ export const INTERRUPTED_INPUT_BLOCKER_SQL = `blocker.kind = 'message' AND block
   )`;
 
 export function claimNextSessionInput(
-  conversationId: string, runId: string, expectedInputId?: string, prioritizeExpected = false,
+  conversationId: string, runId: string, expectedInputId?: string,
 ): SessionInput | undefined {
   return runSqliteWriteTransaction((db) => {
     const preparation = db.prepare('SELECT state FROM session_preparations WHERE conversation_id=?').get(conversationId) as { state: string } | undefined;
@@ -352,10 +352,9 @@ export function claimNextSessionInput(
         AND json_extract(barrier.payload_json, '$.connectionBarrier') = 1
         AND json_extract(barrier.payload_json, '$.waitId') = json_extract(session_inputs.payload_json, '$.waitId')
         AND json_extract(barrier.payload_json, '$.objectiveRevision') = json_extract(session_inputs.payload_json, '$.objectiveRevision')
-      )) ORDER BY CASE WHEN id = ? THEN 0 WHEN kind = 'connection_resume' THEN 2 ELSE 1 END,
+      )) ORDER BY CASE WHEN kind = 'connection_resume' THEN 2 ELSE 1 END,
       interrupt_requested DESC, position, created_at_ms, id LIMIT 1`).get(conversationId,
-        permittedId, permittedId, permittedId,
-        prioritizeExpected ? expectedInputId ?? null : null) as InputRow | undefined;
+        permittedId, permittedId, permittedId) as InputRow | undefined;
     if (!row) {
       if (control?.permitted_input_id) db.prepare('UPDATE session_input_control SET permitted_input_id = NULL WHERE conversation_id = ?').run(conversationId);
       return undefined;

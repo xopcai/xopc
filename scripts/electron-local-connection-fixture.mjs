@@ -80,7 +80,7 @@ export async function verifyLocalConnectionFunctions(page, fixture, until) {
       models: { chat: { primary: 'connection-e2e/connection', fallbacks: [] } },
     }, 'PATCH');
     const conversationId = crypto.randomUUID();
-    const origin = (await window.electronAPI.computer.status()).claim;
+    const origin = (await window.electronAPI.desktopEndpoint.status()).claim;
     const accepted = await api(`/api/sessions/${conversationId}/inputs`, {
       kind: 'start', clientMessageId: crypto.randomUUID(),
       creation: { agentId: agent.id, projectId: null, execution: null, temporary: false,

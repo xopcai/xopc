@@ -94,15 +94,9 @@ it('restricts model additions to the supplied candidate IDs', async () => {
   await act(async () => root.render(<Dialog.Root open><Dialog.Content><DefaultModelSuccessStep target={{providerId:'custom',modelIds:['new']}} zh onDone={done}/></Dialog.Content></Dialog.Root>));
   expect(api.preview).toHaveBeenCalledWith('custom',{modelIds:['new']});
 });
-it('still filters dedicated computer models and unrelated providers for legacy picker consumers', () => {
+it('filters unrelated providers for legacy picker consumers', () => {
   const model = {id:'custom/model',name:'Model',provider:'custom'};
-  expect(defaultModelCandidates([model,{...model,id:'custom/gui',computerUse:{profile:'structured-tools-v1'}},{...model,id:'other/model',provider:'other'}],{providerId:'custom'})).toEqual([model]);
-});
-
-it('retains general visual models with computer support as default chat candidates', () => {
-  const general = { id: 'openai/gpt-visual', name: 'GPT visual', provider: 'openai', vision: true,
-    computerUse: { profile: 'structured-tools-v1' as const, dedicated: false } };
-  expect(defaultModelCandidates([general], { providerId: 'openai' })).toEqual([general]);
+  expect(defaultModelCandidates([model,{...model,id:'other/model',provider:'other'}],{providerId:'custom'})).toEqual([model]);
 });
 
 it('finishes connection-only setup immediately after OAuth without asking for a key or another save', async () => {

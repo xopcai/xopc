@@ -71,7 +71,6 @@ import { XopcSecretRequestCard } from './SecretRequestCard';
 import { XopcChatBrowserActivityCard } from './BrowserTakeoverBanner';
 import { BrowserLiveStatus } from '../common/browserLiveCoordinate';
 import { browserLiveController, XopcBrowserLiveController } from '../service/browserLiveAccess';
-import { computerTakeover, XopcComputerTakeover } from '../service/computerTakeover';
 import { XopcChatConnectionWait } from './ChatConnectionWait';
 import { chatReadAloud, XopcChatReadAloud } from '../service/chatReadAloud';
 import { chatSessionCache } from '../service/chatSessionCache';
@@ -146,7 +145,6 @@ interface XopcGeneratedMediaReply {
 export struct XopcChatView {
   @Local generatedMedia: XopcGeneratedMediaViewModel = new XopcGeneratedMediaViewModel();
   @Local browserLive: XopcBrowserLiveController = browserLiveController;
-  @Local windowTakeover: XopcComputerTakeover = computerTakeover;
   @Local sideChats: XopcSideChatStore = sideChatStore;
   @Local generatedVideo?: XopcGeneratedMediaCard;
   @Local generatedVideoOpen: boolean = false;
@@ -1331,7 +1329,6 @@ export struct XopcChatView {
     const active = this.visible && this.activePage && this.layout.foreground && !this.disposed;
     const running = Boolean(this.chat.runId || this.chat.sending);
     this.browserLive.setObservedConversation(convId, active, running);
-    if (active || this.windowTakeover.isObserving(convId)) this.windowTakeover.observe(active && running ? convId : '');
   }
   private bindBack(): void {
     layoutState.dismissChatOverlay = (): boolean => this.activePage && !this.disposed && this.dismissOverlay();
@@ -2844,11 +2841,6 @@ export struct XopcChatView {
             this.sideChatCollarChip(entry, index)
           }, (entry: XopcSideChatView): string => entry.id)
           if (this.desktopChatTarget?.deviceName) { this.desktopTargetCollarChip() }
-          if (this.chat.selectedId && this.windowTakeover.availableConversation === this.chat.selectedId) {
-            Button(this.generatedMediaChinese ? '接管电脑窗口' : 'Take over desktop window')
-              .id('chat-computer-takeover').constraintSize({ minHeight: 32 }).fontSize(12)
-              .onClick((): void => { this.dismissComposer(); this.windowTakeover.open(this.chat.selectedId); })
-          }
         }.padding({ top: ROOT_DOCK_TOP_PADDING_VP, bottom: ROOT_DOCK_TOP_PADDING_VP }).alignItems(VerticalAlign.Center)
       }.id('chat-context-collar').width(`calc(100% - ${ROOT_DOCK_HORIZONTAL_PADDING_VP * 2}vp)`)
         .align(Alignment.TopStart).scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off)
@@ -3425,7 +3417,6 @@ export struct XopcChatView {
     if (this.focusedStarterBinding && (this.focusedStarterBinding.projectName || this.focusedStarterBinding.evidenceCount > 0)) {
       return true;
     }
-    if (this.chat.selectedId && this.windowTakeover.availableConversation === this.chat.selectedId) return true;
     if (this.assistantConversation || this.embedded) return false;
     const hasSideChats = this.sessionSideChats.length > 0;
     const hasContent = !!this.taskId || !!this.headerContextStrip || hasSideChats

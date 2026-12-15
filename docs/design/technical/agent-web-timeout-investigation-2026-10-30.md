@@ -4,7 +4,7 @@
 
 Reported window: 2026-10-30 11:24–11:34 GMT+8 (03:24–03:34 UTC). Four concurrent raw.githubusercontent.com reads timed out; later GitHub page/API tools still ran; the UI eventually showed `Request was aborted`, and a later “continue” produced the answer.
 
-The local app log contains only two unrelated ComputerRuntime records in that window, without the incident run. No incident run/conversation ID, deployed version, effective runtime timeout, or provider request ID is available. This investigation cannot attribute that historical run to a deadline, provider disconnect, or user cancellation.
+The local app log contains only two unrelated runtime records in that window, without the incident run. No incident run/conversation ID, deployed version, effective runtime timeout, or provider request ID is available. This investigation cannot attribute that historical run to a deadline, provider disconnect, or user cancellation.
 
 Codebase graph tools were unavailable in this session; source inspection used the repository search fallback.
 

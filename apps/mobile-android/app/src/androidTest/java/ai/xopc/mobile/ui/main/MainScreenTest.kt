@@ -7,9 +7,6 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.graphics.BitmapFactory
 import android.content.ContentUris
-import android.content.Intent
-import android.content.IntentFilter
-import android.os.PatternMatcher
 import android.provider.MediaStore
 import android.view.accessibility.AccessibilityNodeInfo
 import ai.xopc.mobile.R
@@ -38,8 +35,6 @@ import ai.xopc.mobile.gateway.ConversationTarget
 import ai.xopc.mobile.gateway.ConversationArtifact
 import ai.xopc.mobile.gateway.ConversationOutcome
 import ai.xopc.mobile.gateway.ManagedFile
-import ai.xopc.mobile.gateway.ExecutionDetail
-import ai.xopc.mobile.gateway.ExecutionStep
 import ai.xopc.mobile.gateway.ContextWorkItem
 import ai.xopc.mobile.gateway.ContextEnvironment
 import ai.xopc.mobile.gateway.ContextSource
@@ -78,6 +73,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -152,6 +148,22 @@ import java.io.ByteArrayOutputStream
 
 class MainScreenTest {
   @get:Rule val composeTestRule = createAndroidComposeRule<ComponentActivity>()
+
+  private val navigation by lazy {
+    composeTestRule.activity.getSharedPreferences("navigation", android.content.Context.MODE_PRIVATE)
+  }
+  private var savedSelections = emptyMap<String, String>()
+
+  @org.junit.Before fun resetNavigationSelections() {
+    savedSelections = navigation.all.mapValues { it.value as String }
+    navigation.edit().clear().apply()
+  }
+
+  @org.junit.After fun restoreNavigationSelections() {
+    val editor = navigation.edit().clear()
+    savedSelections.forEach { (key, value) -> editor.putString(key, value) }
+    editor.apply()
+  }
 
   @Test fun voiceToggleRespondsToBothIconAndLabel() {
     val active = mutableStateOf(false)
@@ -241,21 +253,14 @@ class MainScreenTest {
     composeTestRule.onNodeWithText("Reply paragraph 42").assertIsDisplayed()
   }
 
-  @Test fun meLoadingCentersLoopiInAvailableContent() {
+  @Test fun conversationCreationShowsLoadingAndPreventsAnotherDraft() {
     val profile = GatewayProfile("gateway", "Test", "key", "device", emptyList(), "")
     composeTestRule.setContent {
-      XopcTheme {
-        MainContent(selectedTab = HomeTab.Me, onSelectTab = {},
-          connection = ConnectionUiState(profile = profile,
-            me = MeUiState(gatewayId = "gateway", loading = true)))
-      }
+      MainContent(selectedTab = HomeTab.Conversations,
+        connection = ConnectionUiState(profile = profile, creatingConversation = true))
     }
-    val screen = composeTestRule.onNodeWithTag("me-screen").fetchSemanticsNode().boundsInRoot
-    val panel = composeTestRule.onNodeWithTag("me-loading").fetchSemanticsNode().boundsInRoot
-    val logo = composeTestRule.onNodeWithTag("brand-loading-logo").fetchSemanticsNode().boundsInRoot
-    assertTrue(kotlin.math.abs(logo.center.x - panel.center.x) < 2f)
-    assertTrue(panel.center.y > screen.top + screen.height * 0.35f)
-    assertTrue(panel.center.y < screen.bottom - screen.height * 0.15f)
+    composeTestRule.onNodeWithTag("brand-loading-logo").assertIsDisplayed()
+    composeTestRule.onNodeWithText(composeTestRule.activity.getString(R.string.assistant_action_new_chat)).assertDoesNotExist()
   }
 
   @Test fun assistantComposerSitsAboveTheNavigationInset() {
@@ -278,7 +283,7 @@ class MainScreenTest {
       .fetchSemanticsNodes().single().boundsInRoot
     val contentBounds = composeTestRule.onAllNodesWithTag("assistant-content-area")
       .fetchSemanticsNodes().single().boundsInRoot
-    val maskBounds = composeTestRule.onAllNodesWithTag("bottom-content-mask")
+    val maskBounds = composeTestRule.onAllNodesWithTag("floating-tab-bar")
       .fetchSemanticsNodes().single().boundsInRoot
     val lastMessageBounds = composeTestRule.onNodeWithTag("message-assistant-card-message-19")
       .fetchSemanticsNode().boundsInRoot
@@ -445,10 +450,10 @@ class MainScreenTest {
     }
 
     listOf(
-      HomeTab.Conversations to "conversations-list",
-      HomeTab.Progress to "progress-overview-list",
+      HomeTab.Conversations to "chat-header-sidebar",
+      HomeTab.Progress to "progress-header",
       HomeTab.Notes to "notes-list",
-      HomeTab.Me to "me-screen",
+      HomeTab.Me to "settings-screen",
     ).forEach { (tab, contentTag) ->
       composeTestRule.runOnUiThread { selectedTab.value = tab }
       composeTestRule.waitForIdle()
@@ -504,7 +509,7 @@ class MainScreenTest {
     composeTestRule.onNodeWithTag("message-reference-note-note-1").performClick()
     composeTestRule.runOnIdle {
       assertEquals("note-1", openedNote)
-      assertEquals(HomeTab.Notes, selectedTab)
+      assertEquals(HomeTab.Assistant, selectedTab)
     }
     composeTestRule.onNodeWithTag("notes-back").performClick()
     composeTestRule.onNodeWithTag("message-media-media-1").performClick()
@@ -614,7 +619,7 @@ class MainScreenTest {
     val link = composeTestRule.onNodeWithText("task", useUnmergedTree = true)
     link.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult) { it(layouts) }
     link.performTouchInput { click(layouts.single().getBoundingBox(0).center) }
-    assertEquals("task-1", openedTask)
+    composeTestRule.waitUntil(5_000) { openedTask == "task-1" }
   }
 
   @Test fun assistantSettingsAndMcpLinksOpenAndReturnToChat() {
@@ -810,7 +815,7 @@ class MainScreenTest {
     var added = 0
     composeTestRule.setContent {
       MainScreen(connection = ConnectionUiState(profile = profile,
-        selectedConversationId = conversationId, realtimeStatus = "connected"),
+        selectedConversationId = conversationId, chatNavigationId = conversationId, realtimeStatus = "connected"),
         onAddCapturedDraftAttachment = { _, _, _ -> added++ })
     }
     val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
@@ -841,7 +846,7 @@ class MainScreenTest {
     try {
       composeTestRule.setContent {
         MainScreen(connection = ConnectionUiState(profile = GatewayProfile(gatewayId,
-          "Test", "key", "device", emptyList(), ""), selectedConversationId = conversationId,
+          "Test", "key", "device", emptyList(), ""), selectedConversationId = conversationId, chatNavigationId = conversationId,
           realtimeStatus = "connected"),
           onAddCapturedDraftAttachment = { returnedGatewayId, returnedId, uri ->
             assertEquals(gatewayId, returnedGatewayId)
@@ -925,26 +930,29 @@ class MainScreenTest {
         onRefreshProgressHome = { homeRefreshes++ }, onRefreshProgressTasks = { taskRefreshes++ })
     }
     composeTestRule.runOnIdle { assert(homeRefreshes == 1 && taskRefreshes == 0) }
-    composeTestRule.onNodeWithTag("chat-header-sidebar").performClick()
-    composeTestRule.onNodeWithTag("progress-attention-badge", useUnmergedTree = true)
-      .assertTextEquals("1")
+    fun assertBadge(count: Int) {
+      val label = composeTestRule.activity.getString(R.string.progress_attention_count, count)
+      composeTestRule.onNode(hasTestTag("floating-tab-workbench") and
+        androidx.compose.ui.test.hasContentDescription(label, substring = true)).assertIsDisplayed()
+      composeTestRule.onNodeWithTag("floating-tab-workbench-badge", useUnmergedTree = true).assertIsDisplayed()
+    }
+    assertBadge(1)
     composeTestRule.runOnIdle {
       connection.value = connection.value.copy(progress = ProgressUiState(gatewayId = "gateway",
         needsUser = List(100) { index -> item.copy(id = "attention-$index") }))
     }
-    composeTestRule.onNodeWithTag("progress-attention-badge", useUnmergedTree = true)
-      .assertTextEquals("99+")
+    assertBadge(100)
     composeTestRule.runOnIdle {
       connection.value = connection.value.copy(progress = ProgressUiState(gatewayId = "other",
         needsUser = listOf(item)))
     }
-    composeTestRule.onNodeWithTag("progress-attention-badge", useUnmergedTree = true)
+    composeTestRule.onNodeWithTag("floating-tab-workbench-badge", useUnmergedTree = true)
       .assertDoesNotExist()
   }
 
   @Test fun unpairedConnectionKeepsSettingsReachableWithoutTabs() {
     var pairCalls = 0
-    val selectedTab = mutableStateOf(HomeTab.Me)
+    val selectedTab = mutableStateOf(HomeTab.Assistant)
     composeTestRule.setContent {
       MainContent(selectedTab = selectedTab.value, onSelectTab = { selectedTab.value = it },
         connection = ConnectionUiState(), onPair = { pairCalls++ })
@@ -989,8 +997,9 @@ class MainScreenTest {
     composeTestRule.onNodeWithTag("pairing-link").assertExists()
     composeTestRule.onNodeWithTag("pairing-submit").assertIsNotEnabled()
     composeTestRule.onNodeWithTag("pairing-link").performTextInput("  test-link  ")
-    composeTestRule.onNodeWithTag("pairing-submit").assertIsEnabled().performClick()
-    assertEquals("test-link", pairedLink)
+    Espresso.closeSoftKeyboard()
+    composeTestRule.onNodeWithTag("pairing-submit").assertIsEnabled().assertIsDisplayed().performClick()
+    composeTestRule.runOnIdle { assertEquals("test-link", pairedLink) }
     composeTestRule.onNodeWithTag("main-tab-dock").assertDoesNotExist()
     composeTestRule.onNodeWithTag("pairing-back").assertDoesNotExist()
     androidx.test.espresso.Espresso.closeSoftKeyboard()
@@ -1086,6 +1095,8 @@ class MainScreenTest {
     composeTestRule.onNodeWithTag("about-you-screen").assertExists()
     composeTestRule.onNodeWithTag("about-you-search-toggle").performClick()
     composeTestRule.onNodeWithTag("about-you-search").assertExists()
+    composeTestRule.onNodeWithTag("about-you-back").performClick()
+    composeTestRule.onNodeWithTag("about-you-search").assertDoesNotExist()
     composeTestRule.onNodeWithTag("about-you-back").performClick()
     composeTestRule.onNodeWithTag("settings-about").performScrollTo().performClick()
     composeTestRule.onNodeWithTag("settings-about-version").assertExists()
@@ -1252,7 +1263,7 @@ class MainScreenTest {
     composeTestRule.onNodeWithTag("settings-screen").assertExists()
   }
 
-  @Test fun onlyExplicitGatewaySwitchReturnsToAssistant() {
+  @Test fun onlyExplicitGatewaySwitchReturnsToConversations() {
     val first = GatewayProfile("gateway-a", "Home Gateway", "key", "device", emptyList(), "")
     val second = GatewayProfile("gateway-b", "Work Gateway", "key", "device", emptyList(), "")
     fun connection(active: GatewayProfile, available: GatewayProfile, change: GatewayChange? = null) =
@@ -1272,7 +1283,7 @@ class MainScreenTest {
     composeTestRule.onNodeWithTag("gateway-profiles-screen").assertExists()
     composeTestRule.onNodeWithTag("gateway-select-gateway-a").performClick()
     composeTestRule.onNodeWithTag("gateway-switch-gateway-a").assertIsEnabled().performClick()
-    composeTestRule.runOnIdle { assert(tab == HomeTab.Assistant) }
+    composeTestRule.onNodeWithText(composeTestRule.activity.getString(R.string.assistant_action_new_chat)).assertIsDisplayed()
     composeTestRule.onNodeWithTag("gateway-profiles-screen").assertDoesNotExist()
   }
 
@@ -1416,7 +1427,7 @@ class MainScreenTest {
   @Test fun sidebarAcceptsAnInContentSwipeAndReleasesTheSystemEdge() {
     val profile = GatewayProfile("gateway", "Test", "key", "device", emptyList(), "")
     composeTestRule.setContent {
-      MainScreen(connection = ConnectionUiState(profile = profile, selectedConversationId = "conversation"))
+      MainScreen(connection = ConnectionUiState(profile = profile, selectedConversationId = "conversation", chatNavigationId = "conversation"))
     }
     val content = composeTestRule.onNodeWithTag("assistant-content-area")
     content.performTouchInput {
@@ -1441,7 +1452,7 @@ class MainScreenTest {
       columns.joinToString(" | ", "| ", " |\n") { "---" } +
       columns.joinToString(" | ", "| ", " |") { "Value $it" }
     composeTestRule.setContent {
-      MainScreen(connection = ConnectionUiState(profile = profile, selectedConversationId = "conversation",
+      MainScreen(connection = ConnectionUiState(profile = profile, selectedConversationId = "conversation", chatNavigationId = "conversation",
         messages = listOf(ConversationMessage("table-answer", "assistant", table))))
     }
 
@@ -1560,18 +1571,16 @@ class MainScreenTest {
     composeTestRule.onNodeWithTag("automation-edit").assertExists()
   }
 
-  @Test fun progressOverviewOpensKnownChatAndShowsTaskDetails() {
+  @Test fun progressOverviewOpensKnownChatAndRoutesTaskSelectionToChat() {
     val task = ProgressTask("task-1", "Release checklist", "Verify build", "review", null, 10, null, null)
     val attention = ProgressItem("wait-1", "Review release", "Needs approval", "Needs you", null,
       ProgressAction("Open chat", "/chat/chat-1"))
     var openedChat: String? = null
     var openedTask: String? = null
-    val progress = mutableStateOf(ProgressUiState(needsUser = listOf(attention), tasks = listOf(task), taskTotal = 1))
+    val progress = ProgressUiState(needsUser = listOf(attention), tasks = listOf(task), taskTotal = 1)
     composeTestRule.setContent {
-      ProgressScreen(progress.value, androidx.compose.foundation.layout.PaddingValues(), {}, {}, {}, { id ->
-        openedTask = id
-        progress.value = progress.value.copy(detailTaskId = id, detailTask = task)
-      }, {}, {}, {}, {}, {}, {}, {}, {}, {}, { _, _, _ -> }, { openedChat = it })
+      ProgressScreen(progress, androidx.compose.foundation.layout.PaddingValues(), {}, {}, {}, {}, {}, {},
+        {}, {}, {}, {}, {}, {}, { openedTask = it }, { _, _, _ -> }, { openedChat = it })
     }
     composeTestRule.onNodeWithText("Review release").performClick()
     assert(openedChat == "chat-1")
@@ -1579,11 +1588,7 @@ class MainScreenTest {
     composeTestRule.onNodeWithTag("work-page-tasks").performClick()
     composeTestRule.onNodeWithTag("progress-task-task-1").performClick()
     assert(openedTask == "task-1")
-    composeTestRule.onNodeWithText("Verify build").assertExists()
-    composeTestRule.onNodeWithTag("progress-back").assertExists()
-    androidx.test.espresso.Espresso.closeSoftKeyboard()
-    androidx.test.espresso.Espresso.pressBack()
-    composeTestRule.onNodeWithTag("progress-task-task-1").assertExists()
+    composeTestRule.onNodeWithTag("progress-task-task-1").assertIsDisplayed()
   }
 
   @Test fun progressOverviewShowsAndOpensTheUpcomingAutomation() {
@@ -1867,6 +1872,8 @@ class MainScreenTest {
         },
         onCreateProjectConversation = { createdFor = it; "new-project-chat" })
     }
+    composeTestRule.onNodeWithTag("work-page-menu").performClick()
+    composeTestRule.onNodeWithTag("work-page-projects").performClick()
     composeTestRule.onNodeWithTag("progress-project-project-1").performClick()
     composeTestRule.onNodeWithTag("progress-project-tabs").performClick()
     composeTestRule.onNodeWithTag("progress-project-tab-sessions").performClick()
@@ -1875,10 +1882,7 @@ class MainScreenTest {
     composeTestRule.onNodeWithTag("chat-header-voice-call").assertDoesNotExist()
     composeTestRule.onNodeWithTag("chat-header-identity").assertIsDisplayed()
     composeTestRule.onNodeWithTag("assistant-options").assertDoesNotExist()
-    composeTestRule.onNodeWithTag("chat-header-sidebar").performClick()
-    composeTestRule.onNodeWithTag("chat-sidebar").assertIsDisplayed()
-    Espresso.pressBack()
-    composeTestRule.onNodeWithTag("project-chat-close").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("chat-header-sidebar").assertDoesNotExist()
     composeTestRule.runOnIdle {
       assertEquals(existing.id, connection.selectedConversationId)
       connection = connection.copy(progress = progress)
@@ -1888,7 +1892,7 @@ class MainScreenTest {
     composeTestRule.runOnIdle { assertEquals("main-chat", connection.selectedConversationId) }
     composeTestRule.onNodeWithTag("progress-project-new-chat").performClick()
     composeTestRule.onNodeWithTag("project-chat-close").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("chat-header-sidebar").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("chat-header-sidebar").assertDoesNotExist()
     composeTestRule.onNodeWithTag("chat-header-voice-call").assertDoesNotExist()
     Espresso.pressBack()
     composeTestRule.onNodeWithTag("progress-project-session-${existing.id}").assertIsDisplayed()
@@ -2081,24 +2085,18 @@ class MainScreenTest {
       MainScreen(connection = ConnectionUiState(profile = profile),
         onLoadProgressProjects = { projectReads++ }, onLoadAutomations = { automationReads++ })
     }
-    composeTestRule.onNodeWithTag("chat-header-sidebar").performClick()
-    composeTestRule.onNodeWithTag("chat-sidebar-projects").assertDoesNotExist()
-    composeTestRule.onNodeWithTag("chat-sidebar-workbench").performClick()
+    composeTestRule.onNodeWithTag("floating-tab-workbench").performClick()
     composeTestRule.onNodeWithTag("work-page-menu").performClick()
     composeTestRule.onNodeWithTag("work-page-progress").assertIsSelected()
     composeTestRule.onNodeWithTag("work-page-projects").performClick()
-    composeTestRule.onNodeWithTag("progress-project-search").assertDoesNotExist()
-    composeTestRule.onNodeWithTag("projects-open-search").performClick()
-    composeTestRule.onNodeWithTag("progress-project-search").assertIsFocused()
-    composeTestRule.onNodeWithTag("projects-open-search-close").performClick()
+    composeTestRule.onNodeWithTag("dock-search-input").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("dock-search-open").performClick()
+    composeTestRule.onNodeWithTag("dock-search-input").assertIsFocused()
+    composeTestRule.onNodeWithTag("dock-search-close").performClick()
     composeTestRule.runOnIdle { assertEquals(1, projectReads) }
-    composeTestRule.onNodeWithTag("progress-back").performClick()
-    composeTestRule.onNodeWithTag("chat-sidebar-workbench").performClick()
-    composeTestRule.onNodeWithTag("work-page-menu").performClick()
-    composeTestRule.onNodeWithTag("work-page-progress").assertIsSelected()
-    composeTestRule.onNodeWithTag("work-page-progress").performClick()
-    composeTestRule.onNodeWithTag("progress-back").performClick()
-    composeTestRule.onNodeWithTag("chat-sidebar-automations").performClick()
+    composeTestRule.onNodeWithTag("floating-tab-more").performClick()
+    composeTestRule.onNodeWithTag("more-list").performScrollToNode(hasTestTag("more-automations"))
+    composeTestRule.onNodeWithTag("more-automations").performClick()
     composeTestRule.onNodeWithTag("work-page-menu").assertDoesNotExist()
     composeTestRule.onNodeWithTag("automation-search").assertDoesNotExist()
     composeTestRule.onNodeWithTag("automation-open-search").performClick()
@@ -2106,14 +2104,14 @@ class MainScreenTest {
     composeTestRule.onNodeWithTag("automation-open-search-close").performClick()
     composeTestRule.runOnIdle { assertEquals(1, automationReads) }
     Espresso.pressBack()
-    composeTestRule.onNodeWithTag("chat-sidebar-workbench").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("more-list").assertIsDisplayed()
   }
 
   @Test fun conversationTargetsOpenTheirDetailsAndReturnToTheSameChat() {
     val project = ai.xopc.mobile.gateway.ProgressProject("project-1", "Target project", "", "active", "")
     val profile = GatewayProfile("gateway", "Test", "key", "device", emptyList(), "")
     val targets = listOf("project" to project.id, "automation" to "automation-1")
-    val state = mutableStateOf(ConnectionUiState(profile = profile, selectedConversationId = "origin",
+    val state = mutableStateOf(ConnectionUiState(profile = profile, selectedConversationId = "origin", chatNavigationId = "origin",
       progress = ProgressUiState(gatewayId = "gateway"), messages = listOf(
         ConversationMessage("reply", "assistant", "Review the results", targets = targets.map { (kind, id) ->
           ConversationTarget(kind, id, id, capabilities = listOf("open"))
@@ -2231,9 +2229,10 @@ class MainScreenTest {
     composeTestRule.onNodeWithTag("chat-header-sidebar").performClick()
     composeTestRule.onNodeWithTag("chat-sidebar-search").performClick()
     composeTestRule.onNodeWithTag("conversations-search").assertIsFocused().performTextInput("alpha")
-    assert(changes.last() == "alpha")
-    composeTestRule.onNodeWithTag("conversations-clear").performClick()
-    assert(query.value == "")
+    assertEquals("alpha", changes.last())
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("conversations-clear").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+    composeTestRule.waitUntil(3_000) { query.value.isEmpty() }
     composeTestRule.onNodeWithTag("conversations-clear").assertDoesNotExist()
     composeTestRule.onNodeWithTag("conversations-open-search").performClick()
     composeTestRule.onNodeWithTag("conversations-search").assertExists()
@@ -2525,8 +2524,12 @@ class MainScreenTest {
   @Test fun capabilitySetupOpensExplicitAuthorizationAndSavesScanOnlyQr() {
     val authorization = "https://example.com/authorize-device"
     val qrPayload = "https://example.com/scan/" + UUID.randomUUID()
+    var openedUrl: String? = null
+    val browser = object : androidx.compose.ui.platform.UriHandler {
+      override fun openUri(uri: String) { openedUrl = uri }
+    }
     composeTestRule.setContent {
-      XopcTheme {
+      CompositionLocalProvider(androidx.compose.ui.platform.LocalUriHandler provides browser) {
         CapabilitiesScreen(androidx.compose.foundation.layout.PaddingValues(), MeUiState(), emptyMap(),
           onLoad = { category ->
             ai.xopc.mobile.gateway.CapabilityPage(if (category == "channels") listOf(
@@ -2552,27 +2555,17 @@ class MainScreenTest {
     composeTestRule.onNodeWithTag("capability-row-direct").performClick()
     composeTestRule.onNodeWithTag("capability-panel-qr").assertDoesNotExist()
     val close = composeTestRule.onNodeWithTag("capability-panel-close")
-    val compactTop = close.fetchSemanticsNode().boundsInRoot.top
-    fun drawerTop() = close.fetchSemanticsNode().boundsInRoot.top
-    val instrumentation = InstrumentationRegistry.getInstrumentation()
-    val filter = IntentFilter(Intent.ACTION_VIEW).apply {
-      addDataScheme("https")
-      addDataAuthority("example.com", null)
-      addDataPath("/authorize-device", PatternMatcher.PATTERN_LITERAL)
-    }
-    val monitor = instrumentation.addMonitor(filter, null, true)
-    try {
-      composeTestRule.onNodeWithTag("capability-panel-open-authorization").performClick()
-      composeTestRule.waitUntil(5000) { monitor.hits == 1 }
-    } finally {
-      instrumentation.removeMonitor(monitor)
-    }
+    fun drawerTop() = close.fetchSemanticsNode().layoutInfo.coordinates.positionOnScreen().y
+    val compactTop = drawerTop()
+    composeTestRule.onNodeWithTag("capability-panel-open-authorization").performClick()
+    composeTestRule.runOnIdle { assertEquals(authorization, openedUrl) }
     val otherMethods = composeTestRule.onNodeWithTag("capability-panel-other-methods")
-    otherMethods.performClick()
-    composeTestRule.onNodeWithTag("capability-panel-qr").assertExists()
-    composeTestRule.waitUntil(5000) { drawerTop() < compactTop - 48f }
-    otherMethods.performClick()
-    composeTestRule.waitUntil(5000) { drawerTop() >= compactTop - 8f }
+    otherMethods.performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("capability-panel-qr").performScrollTo().assertIsDisplayed()
+    assertEquals(compactTop, drawerTop(), 2f)
+    otherMethods.performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("capability-panel-qr").assertDoesNotExist()
+    assertEquals(compactTop, drawerTop(), 2f)
     close.performClick()
 
     composeTestRule.onNodeWithTag("capability-row-scan").performClick()
@@ -2600,7 +2593,7 @@ class MainScreenTest {
     }
     close.performClick()
     composeTestRule.onNodeWithTag("capability-row-form").performClick()
-    composeTestRule.waitUntil(5000) { drawerTop() < compactTop - 48f }
+    assertEquals(compactTop, drawerTop(), 2f)
     val save = composeTestRule.onNodeWithTag("capability-panel-save")
     save.assertIsDisplayed()
     composeTestRule.onNodeWithTag("capability-field-option-10").performScrollTo().assertIsDisplayed()
@@ -2701,10 +2694,11 @@ class MainScreenTest {
     search.assertIsDisplayed()
     mode.performClick()
     composeTestRule.onNodeWithTag("sessions-mode-projects").performClick()
-    search.assertTextContains(context.getString(R.string.conversations_search_projects))
+    search.assertIsDisplayed()
+    composeTestRule.onNodeWithText(context.getString(R.string.conversations_search_projects), useUnmergedTree = true).assertIsDisplayed()
     mode.performClick()
     composeTestRule.onNodeWithTag("sessions-mode-recent").performClick()
-    search.assertTextContains(context.getString(R.string.conversations_search))
+    composeTestRule.onNodeWithText(context.getString(R.string.conversations_search), useUnmergedTree = true).assertIsDisplayed()
   }
 
   @Test fun sidebarKeepsCachedRecentsWhileSearchAndRefreshRun() {
@@ -2998,10 +2992,10 @@ class MainScreenTest {
     val childId = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
     val profile = GatewayProfile("gateway", "Test", "key", "device", emptyList(), "")
     var opened: String? = null
-    var selectedTab: HomeTab? = null
+    val navigation = MobileTabNavState()
     composeTestRule.setContent {
       XopcTheme {
-      MainContent(selectedTab = HomeTab.Conversations, onSelectTab = { selectedTab = it },
+      MainContent(selectedTab = HomeTab.Conversations, onSelectTab = {}, navState = navigation,
         connection = ConnectionUiState(profile = profile,
           conversations = listOf(ConversationSummary(parent, "Parent chat", Instant.now().toString(), 1, "main")),
           conversationTaskGroups = mapOf(parent to ConversationTaskGroup(1, 1,
@@ -3009,21 +3003,26 @@ class MainScreenTest {
         onSelectTaskChildConversation = { taskId, conversationId -> opened = "$taskId:$conversationId" })
       }
     }
+    openConversationHistory()
     composeTestRule.onNodeWithTag("conversation-task-task-1").assertDoesNotExist()
+    val parentRow = composeTestRule.onNodeWithTag("conversation-row-$parent")
+    val collapsedHeight = parentRow.fetchSemanticsNode().boundsInRoot.height
     composeTestRule.onNodeWithTag("conversation-tasks-$parent").performClick()
     composeTestRule.onNodeWithText("Research task").assertExists()
-    val parentBounds = composeTestRule.onNodeWithTag("conversation-row-$parent").fetchSemanticsNode().boundsInRoot
+    val parentBounds = parentRow.fetchSemanticsNode().boundsInRoot
     val buttonBounds = composeTestRule.onNodeWithTag("conversation-tasks-$parent").fetchSemanticsNode().boundsInRoot
     val arrowBounds = composeTestRule.onNodeWithTag("conversation-task-chevron-$parent", useUnmergedTree = true)
       .fetchSemanticsNode().boundsInRoot
-    assertTrue(kotlin.math.abs(arrowBounds.center.x - buttonBounds.center.x) < 1f)
-    assertTrue("Arrow $arrowBounds should be centered in parent $parentBounds",
-      kotlin.math.abs(arrowBounds.center.y - parentBounds.center.y) < 1f)
+    assertTrue(arrowBounds.center.x in buttonBounds.center.x..buttonBounds.right)
+    assertTrue("Arrow $arrowBounds should be centered vertically in $buttonBounds",
+      kotlin.math.abs(arrowBounds.center.y - buttonBounds.center.y) < 1f)
     val childBounds = composeTestRule.onNodeWithTag("conversation-task-task-1").fetchSemanticsNode().boundsInRoot
     val titleBounds = composeTestRule.onNodeWithTag("conversation-task-title-task-1", useUnmergedTree = true)
       .fetchSemanticsNode().boundsInRoot
     val density = composeTestRule.density.density
-    assertTrue("Parent rows should remain compact", parentBounds.height <= 65f * density)
+    assertEquals(collapsedHeight, parentBounds.height, 1f)
+    // Two lines include a 48 dp touch target for the task toggle.
+    assertTrue("Two-line parent row is too tall: $parentBounds", parentBounds.height <= 96f * density)
     assertTrue("Child titles should retain mobile reading space", titleBounds.left - childBounds.left <= 45f * density)
     composeTestRule.onNodeWithTag("conversation-tasks-$parent").performClick()
     composeTestRule.onNodeWithTag("conversation-task-task-1").assertDoesNotExist()
@@ -3033,8 +3032,9 @@ class MainScreenTest {
     saveAcceptanceScreenshot("conversation-task-expanded.png")
     composeTestRule.onNodeWithTag("conversation-task-task-1").performClick()
     composeTestRule.runOnIdle {
-      assert(opened == "task-1:$childId")
-      assert(selectedTab == HomeTab.Assistant)
+      assertEquals("task-1:$childId", opened)
+      assertEquals(MobileTab.Conversations, navigation.selectedTab)
+      assertEquals(childId, (navigation.topRoute as MobileRoute.TaskChat).conversationId)
     }
   }
 
@@ -3319,13 +3319,14 @@ class MainScreenTest {
     val profile = GatewayProfile("gateway", "Test", "key", "device", emptyList(), "")
     val agent = ai.xopc.mobile.gateway.AssistantRecord("ada", "assistant", "ready", "Ada", "loopi", null)
     val dark = mutableStateOf(false)
+    val nav = MobileTabNavState(MobileNavSnapshot(selectedTab = MobileTab.Ada))
     val selectedId = mutableStateOf("assistant")
     val messages = List(20) { index -> ConversationMessage("reply-$index", "assistant", "Reply $index") }
     composeTestRule.setContent {
       val density = LocalDensity.current.density
       CompositionLocalProvider(LocalDensity provides Density(density, 1.8f)) {
         XopcTheme(darkTheme = dark.value) {
-          MainContent(selectedTab = HomeTab.Assistant, onSelectTab = {},
+          MainContent(navState = nav,
             connection = ConnectionUiState(profile = profile, selectedConversationId = selectedId.value,
               me = MeUiState(gatewayId = "gateway", agent = agent), messages = messages, chatError = true,
               progress = ProgressUiState(gatewayId = "gateway",
@@ -3342,15 +3343,15 @@ class MainScreenTest {
     }
     checkHeader()
     val list = composeTestRule.onNodeWithTag("assistant-message-list")
-    list.performTouchInput { swipeDown() }
+    composeTestRule.onNodeWithTag("assistant-message-list").performTouchInput { swipeDown() }
     composeTestRule.runOnIdle { dark.value = true }
     checkHeader()
     composeTestRule.onNodeWithTag("chat-assistant-overview").assertIsDisplayed()
     composeTestRule.onNodeWithTag("assistant-actions-toggle").performClick()
     composeTestRule.onNodeWithTag("assistant-action-switch-agent").assertDoesNotExist()
     composeTestRule.onNodeWithTag("assistant-actions-toggle").performClick()
-    composeTestRule.runOnIdle { selectedId.value = "ordinary" }
-    list.performTouchInput { swipeDown() }
+    composeTestRule.runOnIdle { selectedId.value = "ordinary"; nav.openOrdinaryChat("ordinary") }
+    composeTestRule.onNodeWithTag("assistant-message-list").performTouchInput { swipeDown() }
     composeTestRule.runOnIdle { dark.value = false }
     checkHeader()
     composeTestRule.onNodeWithTag("chat-header-agent").assertDoesNotExist()
@@ -3400,7 +3401,8 @@ class MainScreenTest {
     composeTestRule.setContent {
       MainContent(selectedTab = HomeTab.Assistant, onSelectTab = {},
         connection = ConnectionUiState(profile = GatewayProfile("gateway", "Test", "key", "device", emptyList(), ""),
-          selectedConversationId = id))
+          selectedConversationId = id),
+        navState = rememberMobileTabNavState(MobileNavSnapshot().openOrdinaryChat(conversationId = id)))
     }
     composeTestRule.onNodeWithTag("assistant-actions-toggle").performClick()
     listOf("photos", "camera", "local-files", "voice", "reference-note", "reference-task", "reference-file", "switch-agent", "voice-call").forEach {
@@ -3417,7 +3419,8 @@ class MainScreenTest {
     composeTestRule.setContent {
       MainContent(selectedTab = HomeTab.Assistant, onSelectTab = {},
         connection = ConnectionUiState(profile = GatewayProfile("gateway", "Test", "key", "device", emptyList(), ""),
-          selectedConversationId = id, selectedAgentId = "main", selectedModelId = "test/one"))
+          selectedConversationId = id, selectedAgentId = "main", selectedModelId = "test/one"),
+        navState = rememberMobileTabNavState(MobileNavSnapshot().openOrdinaryChat(id)))
     }
     composeTestRule.onNodeWithTag("chat-ordinary-title").assertDoesNotExist()
     composeTestRule.onNodeWithTag("chat-header-agent").assertDoesNotExist()
@@ -3600,79 +3603,37 @@ class MainScreenTest {
     composeTestRule.onNodeWithTag("delete-conversation-$id").assertIsNotEnabled()
   }
 
-  @Test fun assistantMessageDetailShowsOnlyContentAndKeepsExecutionInChat() {
+  @Test fun assistantMessageDetailShowsAnswerAndDismissesOnBack() {
     val id = "11111111-2222-3333-4444-555555555555"
     val profile = GatewayProfile("gateway", "Test", "key", "device", emptyList(), "")
-    val ui = mutableStateOf(ConnectionUiState(profile = profile, selectedConversationId = id,
-      messages = listOf(ConversationMessage("message-1", "assistant", "Summary for user", "turn-1"))))
+    val message = ConversationMessage("message-1", "assistant", "Summary for user", "turn-1", executionStepCount = 2)
     composeTestRule.setContent {
-      MainContent(selectedTab = HomeTab.Assistant, onSelectTab = {}, connection = ui.value,
-        onOpenExecution = { ui.value = ui.value.copy(executionMessageId = it, executionLoading = true) },
-        onCloseExecution = { ui.value = ui.value.copy(executionMessageId = null, executionDetail = null) })
+      MainContent(selectedTab = HomeTab.Assistant, onSelectTab = {},
+        connection = ConnectionUiState(profile = profile, selectedConversationId = id, messages = listOf(message)))
     }
     composeTestRule.onNodeWithTag("message-assistant-card-message-1").performTouchInput { longClick() }
     composeTestRule.onNodeWithTag("message-detail-action").performScrollTo().performClick()
-    composeTestRule.onNodeWithText(composeTestRule.activity.getString(R.string.assistant_message_detail)).assertDoesNotExist()
-    composeTestRule.onNode(hasText(composeTestRule.activity.getString(R.string.tab_assistant)) and
-      hasAnyAncestor(hasTestTag("message-detail-panel"))).assertDoesNotExist()
-    composeTestRule.onNodeWithText(composeTestRule.activity.getString(R.string.assistant_close)).assertDoesNotExist()
-    composeTestRule.onNodeWithTag("message-execution").assertDoesNotExist()
-    composeTestRule.onNodeWithTag("message-detail-scroll").assertIsDisplayed()
+    composeTestRule.onNodeWithText(composeTestRule.activity.getString(R.string.assistant_message_detail)).assertIsDisplayed()
+    composeTestRule.onNode(hasText(message.text) and hasAnyAncestor(hasTestTag("message-detail-scroll"))).assertIsDisplayed()
+    composeTestRule.onNodeWithTag("message-detail-timestamp").assertDoesNotExist()
     Espresso.pressBack()
-    composeTestRule.onNodeWithTag("message-detail-scroll").assertDoesNotExist()
-    composeTestRule.onNodeWithTag("message-assistant-card-message-1").performTouchInput { longClick() }
-    composeTestRule.onNodeWithTag("message-execution-action").performScrollTo().performClick()
-    composeTestRule.onNodeWithTag("execution-loading").assertExists()
-    val sheetBounds = composeTestRule.onNodeWithTag("execution-sheet").fetchSemanticsNode().boundsInRoot
-    val closeBounds = composeTestRule.onNodeWithTag("execution-back").fetchSemanticsNode().boundsInRoot
-    fun assertStableExecutionSheet() {
-      composeTestRule.onNodeWithTag("execution-back").assertIsDisplayed()
-      assertEquals(sheetBounds, composeTestRule.onNodeWithTag("execution-sheet").fetchSemanticsNode().boundsInRoot)
-      assertEquals(closeBounds, composeTestRule.onNodeWithTag("execution-back").fetchSemanticsNode().boundsInRoot)
-    }
-    composeTestRule.runOnIdle {
-      ui.value = ui.value.copy(executionLoading = false, executionDetail = ExecutionDetail("turn-1", listOf(
-        ExecutionStep("step-1", "tool", "search", "", "first query", "", "done"),
-        ExecutionStep("step-2", "tool", "search", "", "second query", "", "done"))))
-    }
-    composeTestRule.onNodeWithTag("execution-group-step-1").performClick()
-    composeTestRule.onNodeWithTag("execution-preview-step-2").assertExists()
-    assertStableExecutionSheet()
-    composeTestRule.runOnIdle {
-      ui.value = ui.value.copy(executionDetail = ExecutionDetail("turn-1", (1..40).map {
-        ExecutionStep("many-$it", "tool", if (it % 2 == 0) "search" else "web", "", "Preview $it", "", "done")
-      }))
-    }
-    composeTestRule.onNodeWithTag("execution-scroll").performScrollToIndex(39)
-    composeTestRule.onNodeWithTag("execution-group-many-40").assertIsDisplayed()
-    assertStableExecutionSheet()
-    composeTestRule.runOnIdle { ui.value = ui.value.copy(executionDetail = null, executionError = true) }
-    composeTestRule.onNodeWithTag("execution-retry").assertIsDisplayed()
-    assertStableExecutionSheet()
-    composeTestRule.runOnIdle { ui.value = ui.value.copy(executionError = false) }
-    composeTestRule.onNodeWithText(composeTestRule.activity.getString(R.string.assistant_execution_empty)).assertIsDisplayed()
-    assertStableExecutionSheet()
-    composeTestRule.onNodeWithTag("execution-back").performClick()
-    composeTestRule.onNodeWithTag("message-detail-scroll").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("message-detail-panel").assertDoesNotExist()
   }
 
   @Test fun messageDetailLongAnswerScrollsAndDismissesWithoutFooter() {
     val id = "11111111-2222-3333-4444-555555555555"
     val profile = GatewayProfile("gateway", "Test", "key", "device", emptyList(), "")
     val answer = (1..24).joinToString("\n\n") { "Paragraph $it" }
-    val ui = mutableStateOf(ConnectionUiState(profile = profile, selectedConversationId = id,
+    val ui = ConnectionUiState(profile = profile, selectedConversationId = id,
       messages = listOf(ConversationMessage("long-answer", "assistant", answer, "turn-1"),
-        ConversationMessage("latest-answer", "assistant", "Later response", "turn-2"))))
+        ConversationMessage("latest-answer", "assistant", "Later response", "turn-2")))
     composeTestRule.setContent {
-      MainContent(selectedTab = HomeTab.Assistant, onSelectTab = {}, connection = ui.value,
-        onOpenExecution = { ui.value = ui.value.copy(executionMessageId = it) },
-        onCloseExecution = { ui.value = ui.value.copy(executionMessageId = null) })
+      MainContent(selectedTab = HomeTab.Assistant, onSelectTab = {}, connection = ui)
     }
     composeTestRule.onNodeWithTag("message-assistant-card-long-answer").performTouchInput { longClick() }
     composeTestRule.onNodeWithTag("message-detail-action").performScrollTo().performClick()
     val lastParagraph = hasText("Paragraph 24") and hasAnyAncestor(hasTestTag("message-detail-scroll"))
     composeTestRule.onNode(lastParagraph).performScrollTo().assertIsDisplayed()
-    composeTestRule.onNodeWithTag("message-execution").assertDoesNotExist()
     Espresso.pressBack()
     composeTestRule.onNodeWithTag("message-detail-scroll").assertDoesNotExist()
   }
@@ -3731,34 +3692,26 @@ class MainScreenTest {
     composeTestRule.onNodeWithTag("message-preview-answer-long", useUnmergedTree = true).assertExists()
     composeTestRule.onNodeWithTag("message-view-more-answer-long").assertDoesNotExist()
     composeTestRule.onNodeWithTag("message-assistant-card-answer-long").performTouchInput { click() }
-    composeTestRule.onNodeWithText(composeTestRule.activity.getString(R.string.assistant_message_detail)).assertDoesNotExist()
+    composeTestRule.onNodeWithText(composeTestRule.activity.getString(R.string.assistant_message_detail)).assertIsDisplayed()
     composeTestRule.onNode(hasText("第9行内容", substring = true) and
       hasAnyAncestor(hasTestTag("message-detail-scroll"))).assertExists()
     composeTestRule.onNodeWithTag("message-view-more-answer-latest").assertDoesNotExist()
   }
 
-  @Test fun assistantExecutionEntryOpensBottomSheetAndSingleToolExpands() {
+  @Test fun assistantMessageDetailDisplaysTimestampAndClosesToChat() {
     val id = "11111111-2222-3333-4444-555555555555"
     val profile = GatewayProfile("gateway", "Test", "key", "device", emptyList(), "")
-    val ui = mutableStateOf(ConnectionUiState(profile = profile, selectedConversationId = id,
-      messages = listOf(ConversationMessage("answer-1", "assistant", "完成", "turn-1"))))
+    val message = ConversationMessage("answer-1", "assistant", "完成", "turn-1", timestampMs = 1735689600000L)
     composeTestRule.setContent {
-      MainContent(selectedTab = HomeTab.Assistant, onSelectTab = {}, connection = ui.value,
-        onOpenExecution = { ui.value = ui.value.copy(executionMessageId = it,
-          executionDetail = ExecutionDetail("turn-1", listOf(
-            ExecutionStep("tool-1", "tool", "fetch", "", "https://example.com/result", "", "done")))) },
-        onCloseExecution = { ui.value = ui.value.copy(executionMessageId = null, executionDetail = null) })
+      MainContent(selectedTab = HomeTab.Assistant, onSelectTab = {},
+        connection = ConnectionUiState(profile = profile, selectedConversationId = id, messages = listOf(message)))
     }
     composeTestRule.onNodeWithTag("message-assistant-card-answer-1").performTouchInput { longClick() }
-    composeTestRule.onNodeWithTag("message-execution-action").performScrollTo().performClick()
-    composeTestRule.onNodeWithTag("execution-group-tool-1").assertExists()
-    composeTestRule.onNodeWithTag("execution-group-tool-1").performClick()
-    composeTestRule.onNodeWithTag("execution-detail-tool-1").assertExists()
-    composeTestRule.onNodeWithTag("execution-preview-tool-1").assertExists()
-    composeTestRule.onNodeWithTag("execution-preview-tool-1").performClick()
-    composeTestRule.onNodeWithText(composeTestRule.activity.getString(R.string.message_open_external_title)).assertExists()
-    composeTestRule.onNodeWithText(composeTestRule.activity.getString(R.string.progress_cancel)).performClick()
-    composeTestRule.onNodeWithTag("execution-detail-tool-1").assertExists()
+    composeTestRule.onNodeWithTag("message-detail-action").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("message-detail-timestamp").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("message-detail-close").performClick()
+    composeTestRule.onNodeWithTag("message-detail-panel").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("message-assistant-card-answer-1").assertIsDisplayed()
   }
 
   @Test fun assistantMessageMenuCopiesAnswerOrOnlyItsCodeBlocks() {
@@ -4261,7 +4214,11 @@ class MainScreenTest {
     composeTestRule.runOnIdle { assertEquals("P0 history", connection.value.conversationSearch) }
     composeTestRule.onNodeWithTag("conversation-row-$history").performClick()
     composeTestRule.onNodeWithTag("session-chat-back").performClick()
-    composeTestRule.onNodeWithTag("conversations-search").assertExists()
+    // IME dismissal can collapse the search field to an editable filter.
+    if (composeTestRule.onAllNodesWithTag("conversations-active-search-chip").fetchSemanticsNodes().isNotEmpty()) {
+      composeTestRule.onNodeWithTag("conversations-active-search-chip").assertIsDisplayed().performClick()
+    }
+    composeTestRule.onNodeWithTag("conversations-search").assertIsDisplayed()
     composeTestRule.runOnIdle { assertEquals("P0 history", connection.value.conversationSearch) }
     Espresso.closeSoftKeyboard()
     composeTestRule.onNodeWithTag("conversations-back").performClick()
@@ -4411,8 +4368,8 @@ class MainScreenTest {
           ) })
       }
     }
-    composeTestRule.onNodeWithTag("session-chat-back").performClick()
-    composeTestRule.onNodeWithTag("conversations-new").performClick()
+    composeTestRule.onNodeWithTag("chat-header-sidebar").performClick()
+    composeTestRule.onNodeWithTag("chat-sidebar-new").performClick()
     composeTestRule.runOnIdle {
       assertEquals(previous, connection.value.selectedConversationId)
       result.complete(draft)
@@ -4533,7 +4490,7 @@ class MainScreenTest {
     composeTestRule.onNodeWithTag("chat-header-identity").performClick()
     val tags = listOf("assistant-context", "assistant-agent", "assistant-model", "assistant-thinking", "assistant-new",
       "assistant-session-files")
-    val tops = tags.map { composeTestRule.onNodeWithTag(it).fetchSemanticsNode().boundsInRoot.top }
+    val tops = tags.map { composeTestRule.onNodeWithTag(it).fetchSemanticsNode().positionInRoot.y }
     assertTrue(tops.zipWithNext().all { (a, b) -> a < b })
     composeTestRule.onNodeWithText("Alpha · Worktree").assertExists()
   }
@@ -4574,7 +4531,7 @@ class MainScreenTest {
         onAddContextFile = { attached = true })
     }
     composeTestRule.onNodeWithTag("chat-header-identity").performClick()
-    composeTestRule.onNodeWithTag("assistant-session-files").performClick()
+    composeTestRule.onNodeWithTag("assistant-session-files").performScrollTo().performClick()
     composeTestRule.runOnIdle { assertEquals("files", loadedMode) }
     composeTestRule.onNodeWithTag("session-file-file-1").performClick()
     composeTestRule.waitUntil(5_000) {
@@ -4786,28 +4743,24 @@ class MainScreenTest {
   }
 
 
-  @Test fun sidebarShowsTheRealAssistantNameAndKeepsTheProfileInTheFooter() {
+  @Test fun assistantTabShowsTheRealNameAndSidebarOffersSettings() {
     val assistantId = "11111111-2222-3333-4444-555555555555"
     val agent = ai.xopc.mobile.gateway.AssistantRecord("assistant", assistantId, "ready", "Ada", "loopi", null)
     val profile = GatewayProfile("gateway", "Test", "key", "device", emptyList(), "")
-    var opens = 0
     composeTestRule.setContent {
       XopcTheme(darkTheme = true) {
-        MainScreen(connection = ConnectionUiState(profile = profile, selectedConversationId = assistantId,
-          me = MeUiState(gatewayId = "gateway", agent = agent),
-          conversations = listOf(ConversationSummary("ordinary", "Project discussion", "", 1, "main"))),
-          onOpenAssistant = { opens++ })
+        MainContent(selectedTab = HomeTab.Assistant, connection = ConnectionUiState(profile = profile,
+          selectedConversationId = assistantId, me = MeUiState(gatewayId = "gateway", agent = agent)))
       }
     }
-    composeTestRule.onNodeWithTag("chat-assistant-name").assertTextEquals("Ada")
+    composeTestRule.onNodeWithTag("chat-assistant-name", useUnmergedTree = true).assertTextEquals("Ada")
     saveAcceptanceScreenshot("android-assistant-chat.png")
     composeTestRule.onNodeWithTag("chat-header-sidebar").performClick()
-    composeTestRule.onNodeWithTag("chat-sidebar-assistant").assertTextContains("Ada")
     val newChat = composeTestRule.onNodeWithTag("chat-sidebar-new").fetchSemanticsNode().boundsInRoot
-    val profileBounds = composeTestRule.onNodeWithTag("chat-sidebar-profile").fetchSemanticsNode().boundsInRoot
-    assertTrue(kotlin.math.abs(newChat.center.y - profileBounds.center.y) < 2f)
+    val settings = composeTestRule.onNodeWithTag("chat-sidebar-settings")
+    assertTrue(kotlin.math.abs(newChat.center.y - settings.fetchSemanticsNode().boundsInRoot.center.y) < 2f)
     saveAcceptanceScreenshot("android-chat-sidebar.png")
-    composeTestRule.onNodeWithTag("chat-sidebar-assistant").performClick()
-    composeTestRule.runOnIdle { assertEquals(1, opens) }
+    settings.performClick()
+    composeTestRule.onNodeWithTag("settings-screen").assertIsDisplayed()
   }
 }

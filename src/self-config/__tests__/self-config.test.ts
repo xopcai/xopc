@@ -112,22 +112,23 @@ describe('self-configuration engine (pillars 1-5)', () => {
     expect(config.gateway.webchat.activityDetailDefault).toBe('on');
 
     // Tier 2: requires explicit confirm
+    const initialBrowserEnabled = config.browser.enabled;
     const tier2Blocked = await selfConfig.patch({
-      target: 'computer',
-      patch: { enabled: true },
+      target: 'browser',
+      patch: { enabled: !initialBrowserEnabled },
     });
     expect(tier2Blocked.ok).toBe(false);
     expect(tier2Blocked.requiresConfirmation).toBe(true);
-    expect(config.computer.enabled).toBe(false);
+    expect(config.browser.enabled).toBe(initialBrowserEnabled);
 
     const tier2Confirmed = await selfConfig.patch({
-      target: 'computer',
-      patch: { enabled: true },
+      target: 'browser',
+      patch: { enabled: !initialBrowserEnabled },
       confirm: true,
     });
     expect(tier2Confirmed.ok).toBe(true);
     expect(tier2Confirmed.tier).toBe(2);
-    expect(config.computer.enabled).toBe(true);
+    expect(config.browser.enabled).toBe(!initialBrowserEnabled);
 
     // Tier 3: rejects secret keys and points to guided setup
     const tier3 = await selfConfig.patch({
@@ -226,20 +227,6 @@ describe('self-configuration engine (pillars 1-5)', () => {
     );
     expect(saveProviderApiKey).toHaveBeenCalledWith('openai', 'sk-test-1234');
     expect(submitted.revision).toBeGreaterThan(1);
-
-    // Computer scene end-to-end enable + verify
-    const compStart = await setupScenes.command(
-      'computer',
-      'start',
-      { resumeObjective: 'Open Notes app' },
-      { conversationId: 'conv-comp', agentId: 'main', canConfigure: true },
-    );
-    const compId = (compStart.setup as { id: string }).id;
-    await expect(setupScenes.submitSecureInput('computer', compId, 'conv-comp', { enabled: true }))
-      .rejects.toThrow();
-    expect(config.computer.enabled).toBe(false);
-    await setupScenes.submitSecureInput('computer', compId, 'conv-comp', { enabled: true, permissionsConfirmed: true });
-    expect(config.computer.enabled).toBe(true);
   });
 
   it('enables voice services and switches their selected providers from an existing configuration', async () => {

@@ -15,7 +15,6 @@ const LIVE_STATUS_TRANSITION_MS: number = 220;
 
 function fallbackStatusResource(key: string): Resource {
   switch (key) {
-    case 'assistant_ambient_computer': return $r('app.string.assistant_ambient_computer');
     case 'assistant_ambient_browser': return $r('app.string.assistant_ambient_browser');
     case 'assistant_ambient_image': return $r('app.string.assistant_ambient_image');
     case 'assistant_ambient_music': return $r('app.string.assistant_ambient_music');
@@ -28,7 +27,6 @@ function fallbackStatusResource(key: string): Resource {
     case 'assistant_ambient_content': return $r('app.string.assistant_ambient_content');
     case 'assistant_ambient_working': return $r('app.string.assistant_ambient_working');
     case 'agent_live_preparing_tools': return $r('app.string.agent_live_preparing_tools');
-    case 'agent_live_computer': return $r('app.string.agent_live_computer');
     case 'agent_live_browser': return $r('app.string.agent_live_browser');
     case 'agent_live_image': return $r('app.string.agent_live_image');
     case 'agent_live_music': return $r('app.string.agent_live_music');

@@ -3,7 +3,6 @@ import crypto from 'node:crypto';
 import Ajv2020, { type ValidateFunction } from 'ajv/dist/2020.js';
 import { z } from 'zod';
 import { REMOTE_BROWSER_CONTROL_TOOL } from '@xopcai/browser-control-contract/remote';
-import { REMOTE_COMPUTER_CONTROL_TOOL } from '@xopcai/computer-control-contract';
 
 import {
   ENDPOINT_INVOCATION_RECEIPT_TIMEOUT_MS,
@@ -143,7 +142,6 @@ export class EndpointInvocationService {
     private readonly options: EndpointInvocationServiceOptions = {},
   ) {
     this.policy = options.policy ?? new EndpointToolPolicy();
-    // Match the z.url() format emitted by the Computer model-binding contract.
     this.ajv.addFormat('uri', { type: 'string', validate: (value: string) => z.url().safeParse(value).success });
   }
 
@@ -216,7 +214,7 @@ export class EndpointInvocationService {
     if (params.gatewayCapability && !deviceCapabilityAllowed(endpoint, params.toolName)) {
       return Promise.reject(new EndpointToolExecutionError('PERMISSION_DENIED', 'The device capability is not authorized for Gateway. Ask the user to enable this capability for the Gateway in the device settings.', true));
     }
-    if ([REMOTE_COMPUTER_CONTROL_TOOL, REMOTE_BROWSER_CONTROL_TOOL].includes(params.toolName) && !endpoint.executionAuthority) {
+    if (params.toolName === REMOTE_BROWSER_CONTROL_TOOL && !endpoint.executionAuthority) {
       return Promise.reject(new EndpointToolExecutionError('PERMISSION_DENIED', 'Remote device control requires independent desktop execution authority', true));
     }
     const tool = this.registry.getTool(params.endpointId, params.toolName);
@@ -314,7 +312,7 @@ export class EndpointInvocationService {
       return Promise.reject(new EndpointToolExecutionError('PERMISSION_DENIED', 'Artifact transfer is unavailable for this device, tool or conversation', true));
     }
     const uploadGrant = tool.descriptor.resultKinds.includes('file')
-      ? this.options.uploads?.createGrant(invocationId, params.endpointId, startedAt, ['desktop.computer.control', REMOTE_COMPUTER_CONTROL_TOOL, REMOTE_BROWSER_CONTROL_TOOL, 'desktop.screen.capture'].includes(params.toolName) ? 'computer-frame' : params.toolName.startsWith('mobile.') ? 'private' : 'durable', endpoint.principalId, params.invocationScope)
+      ? this.options.uploads?.createGrant(invocationId, params.endpointId, startedAt, [REMOTE_BROWSER_CONTROL_TOOL, 'desktop.screen.capture'].includes(params.toolName) ? 'ephemeral-frame' : params.toolName.startsWith('mobile.') ? 'private' : 'durable', endpoint.principalId, params.invocationScope)
       : undefined;
     try {
       this.options.audit?.started({
@@ -730,7 +728,7 @@ export class EndpointInvocationService {
     const pending = this.take(invocationId);
     if (!pending) return;
     this.finishAudit(pending, { id: invocationId, status: 'succeeded', completedAt: Date.now(), ...(pending.recovered ? { recovered: true } : {}) });
-    pending.resolve(['desktop.computer.control', REMOTE_COMPUTER_CONTROL_TOOL, REMOTE_BROWSER_CONTROL_TOOL, 'desktop.screen.capture'].includes(pending.toolName) ? { ...result, invocationId } : result);
+    pending.resolve([REMOTE_BROWSER_CONTROL_TOOL, 'desktop.screen.capture'].includes(pending.toolName) ? { ...result, invocationId } : result);
   }
 
   private fail(invocationId: string, error: Error, preserveInteraction = false): void {

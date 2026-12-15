@@ -44,7 +44,6 @@ it.each([
   ['models', `/settings/capabilities/models?returnTo=${encodeURIComponent(`/chat/${conversationId}`)}`, 'Models page'],
   ['voice', `/settings/capabilities/models?configure=speech&returnTo=${encodeURIComponent(`/chat/${conversationId}`)}`, 'Models page'],
   ['web_search', '/settings/capabilities/search', 'Search page'],
-  ['computer', '/settings/computer-use', 'Computer page'],
 ])('redirects managed %s setup routes straight to the real dedicated configuration page', async (scene, expectedLocation, label) => {
   await act(async () => root.render(
     <MemoryRouter initialEntries={[`/configuration/${scene}/setup-1?conversationId=${conversationId}`]}>
@@ -53,7 +52,6 @@ it.each([
         <Route path="/capabilities/channels" element={<p>Channels page</p>} />
         <Route path="/settings/capabilities/models" element={<p>Models page</p>} />
         <Route path="/settings/capabilities/search" element={<p>Search page</p>} />
-        <Route path="/settings/computer-use" element={<p>Computer page</p>} />
       </Routes>
       <LocationProbe />
     </MemoryRouter>,

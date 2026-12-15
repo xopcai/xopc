@@ -71,7 +71,6 @@ export type ElectronMenuMessages = {
     window: string;
   };
   tray: {
-    stopComputer: string;
     showWindow: string;
     newChat: string;
     quickCapture: string;
@@ -162,7 +161,6 @@ const messages: Record<ElectronUiLanguage, ElectronMenuMessages> = {
       window: 'Window',
     },
     tray: {
-      stopComputer: 'Stop Desktop Control · Ctrl+Alt+Esc',
       showWindow: 'Open xopc',
       newChat: 'New Chat',
       quickCapture: 'Quick Capture',
@@ -251,7 +249,6 @@ const messages: Record<ElectronUiLanguage, ElectronMenuMessages> = {
       window: '窗口',
     },
     tray: {
-      stopComputer: '停止桌面操作 · Ctrl+Alt+Esc',
       showWindow: '打开 xopc',
       newChat: '新建对话',
       quickCapture: '快速记录',

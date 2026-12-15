@@ -35,7 +35,7 @@ describe('packaged private renderer documents', () => {
     const response = await handler!(new Request(url));
     expect(response.headers.get('Content-Type')).toBe('text/html; charset=utf-8');
     expect(await response.text()).toBe('<!doctype html>');
-    expect((await handler!(new Request('xopc-renderer://computer-preview/'))).status).toBe(404);
+    expect((await handler!(new Request('xopc-renderer://other-worker/'))).status).toBe(404);
     expect((await handler!(new Request(url, { method: 'POST' }))).status).toBe(404);
     expect(readFile).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/[/\\]preload[/\\]screenshot-overlay\.html$/), 'utf8');
   });

@@ -5,7 +5,6 @@ export type SelfConfigDomain =
   | 'web_search'
   | 'channels'
   | 'browser'
-  | 'computer'
   | 'profile'
   | 'appearance'
   | 'compaction'
@@ -20,11 +19,10 @@ export type SetupSceneId =
   | 'web_search'
   | 'voice'
   | 'channels'
-  | 'computer'
   | 'browser'
   | 'mcp';
 
-export type ManagedSetupSceneId = 'models' | 'web_search' | 'voice' | 'channels' | 'computer';
+export type ManagedSetupSceneId = 'models' | 'web_search' | 'voice' | 'channels';
 
 export interface SelfConfigFieldDiff {
   field: string;

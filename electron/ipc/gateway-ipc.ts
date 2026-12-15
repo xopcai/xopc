@@ -12,7 +12,7 @@ import {
 
 import { getProviderAuthService } from '../../src/providers/provider-auth-service.js';
 import type { EmbeddedBrowserService } from '../browser/browser-host.js';
-import { DesktopEndpointHost } from '../computer/desktop-host.js';
+import { DesktopEndpointHost } from '../endpoint/desktop-host.js';
 import {
   ensureGatewayConfigForElectron,
   getElectronUserPaths,
@@ -112,7 +112,6 @@ export interface DesktopGatewayCoordinatorDeps {
   assertMainRenderer: (event: IpcMainInvokeEvent) => void;
   loadMainWindowUrl: (win: BrowserWindow, href: string) => Promise<void>;
   embeddedBrowser?: EmbeddedBrowserService;
-  onComputerActiveChange?: (active: boolean) => void;
 }
 
 export function createDesktopGatewayCoordinator(deps: DesktopGatewayCoordinatorDeps) {
@@ -141,7 +140,6 @@ export function createDesktopGatewayCoordinator(deps: DesktopGatewayCoordinatorD
       window: deps.getMainWindow,
       embeddedBrowser: deps.embeddedBrowser,
       launchSecret: () => (activeGateway?.scope === 'local' ? getEmbeddedGatewayLaunchSecret() : undefined),
-      onComputerActiveChange: deps.onComputerActiveChange,
     });
   }
 

@@ -9,7 +9,6 @@ import type { ChatAgentOption } from '@/features/chat/agent-selection/chat-agent
 import { SessionContextPanel, type SessionContextPanelProps } from '@/features/chat/context/session-context-panel';
 import { useSessionContext } from '@/features/chat/context/use-session-context';
 import { BrowserPreviewButton } from '@/features/browser-preview/browser-preview-button';
-import { ComputerChatButton } from '@/features/chat/computer/computer-chat-button';
 import { ChatExecutionTargetPill } from '@/features/endpoint-tools/chat-execution-target-pill';
 import { ExecutionDevicePicker } from '@/features/endpoint-tools/execution-device-picker';
 import { ChatWorkspaceControl } from '@/features/chat/workspace/chat-workspace-control';
@@ -267,7 +266,6 @@ export const ChatPageHeaderRegistration = memo(function ChatPageHeaderRegistrati
           /> : null}
           {showContextControls && !workspaceOpen ? <span aria-hidden className="mx-0.5 h-6 w-px shrink-0 bg-edge-subtle" /> : null}
           {activeConversationId ? <BrowserPreviewButton conversationId={activeConversationId} /> : null}
-          {activeConversationId ? <ComputerChatButton key={activeConversationId} conversationId={activeConversationId} /> : null}
           {showContextControls && !workspaceOpen ? (
             <ChatWorkspaceControl
               key={`workspace:${activeConversationId ?? projectId}`}

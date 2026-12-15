@@ -9,7 +9,6 @@ import sharp from 'sharp';
 
 import { deviceDataDescriptor, ENDPOINT_TEXT_OUTPUT_SCHEMA } from '@xopcai/endpoint-tools-protocol';
 import { REMOTE_BROWSER_DESCRIPTOR } from '@xopcai/browser-control-contract/remote';
-import { REMOTE_COMPUTER_DESCRIPTOR } from '@xopcai/computer-control-contract';
 
 import { EndpointToolRuntime } from '../../../endpoint-tools/index.js';
 import { EndpointToolProvider } from '../endpoint-provider.js';
@@ -67,7 +66,7 @@ function runtime(bound = false) {
 
 describe('EndpointToolProvider', () => {
   beforeEach(() => { requireXopcDatabase(); });
-  it.each([REMOTE_COMPUTER_DESCRIPTOR, REMOTE_BROWSER_DESCRIPTOR])('keeps dedicated $name out of generic discovery and raw execution', async descriptor => {
+  it.each([REMOTE_BROWSER_DESCRIPTOR])('keeps dedicated $name out of generic discovery and raw execution', async descriptor => {
     const selected = runtime();
     const original = selected.registry.get(endpointId)!;
     const tool = { descriptor, revision: 'a'.repeat(64) };

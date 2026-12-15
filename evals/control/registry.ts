@@ -14,7 +14,6 @@ export const registry: RegistryEntry[] = [
   { id: 'personal-memory', owner: 'xopc Personal', scenarios: ['continuity'], capabilities: ['learning', 'retrieval', 'forgetting'], level: 'L1/L2', lifecycle: 'available' },
   { id: 'codemode', owner: 'xopc tools', scenarios: ['data', 'research'], capabilities: ['tool-efficiency'], level: 'L1', lifecycle: 'available' },
   { id: 'conversational-setup', owner: 'xopc configuration', scenarios: ['configuration'], capabilities: ['scope', 'tool-use'], level: 'L1/L2', lifecycle: 'available' },
-  { id: 'computer-use', owner: 'xopc desktop', scenarios: ['external-apps'], capabilities: ['control', 'receipts'], level: 'L2', lifecycle: 'available' },
   { id: 'startup-performance', owner: 'xopc runtime', scenarios: ['startup'], capabilities: ['latency'], level: 'L0', lifecycle: 'available' },
   { id: 'locomo', owner: 'xopc Personal', scenarios: ['continuity'], capabilities: ['memory'], level: 'L1', lifecycle: 'planned' },
 ];

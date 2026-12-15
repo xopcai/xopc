@@ -82,12 +82,12 @@ internal fun PageSidebarButton(tag: String, onClick: () -> Unit, enabled: Boolea
 
 @Composable
 internal fun <T> PageTitleMenu(options: List<SegmentOption<T>>, selected: T, tag: String,
-  modifier: Modifier = Modifier, onSelect: (T) -> Unit) {
+  modifier: Modifier = Modifier, onOpen: () -> Unit = {}, onSelect: (T) -> Unit) {
   var expanded by remember { mutableStateOf(false) }
   val title = options.firstOrNull { it.value == selected }?.label.orEmpty()
   Box(modifier, contentAlignment = Alignment.Center) {
     Surface(
-      onClick = { expanded = true },
+      onClick = { onOpen(); expanded = true },
       shape = CircleShape,
       color = floatingPillSurfaceColor(MaterialTheme.colorScheme),
       modifier = Modifier.heightIn(min = 44.dp).testTag(tag),

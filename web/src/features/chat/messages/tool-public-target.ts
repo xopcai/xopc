@@ -150,16 +150,6 @@ export function getPublicToolTarget(block: Pick<ToolUseContent, 'name' | 'input'
     return '';
   }
 
-  if (id === 'computer_use' && input) {
-    for (const key of ['app', 'appName', 'application', 'windowTitle'] as const) {
-      const value = input[key];
-      if (typeof value === 'string' && value.trim()) {
-        return truncate(redactPublicText(value), 40);
-      }
-    }
-    return '';
-  }
-
   if (id === 'browser_use') {
     const url = extractNestedUrl(block.input);
     if (url) return compactUrlTarget(url);
@@ -257,15 +247,6 @@ export function getPublicToolInlineMeta(
   }
 
   return null;
-}
-
-export function isComputerPermissionFailure(block: ToolUseContent): boolean {
-  if (block.name !== 'computer_use' || block.status !== 'error') return false;
-  const parsed = parseToolResult(block.result);
-  const text = parsed.text.trim().replace(/^Error: /, '');
-  return [asRecord(block.details), parsed.details, asRecord(block.result), asRecord(text)]
-    .some(details => details?.errorCode === 'COMPUTER_OS_PERMISSION_REQUIRED')
-    || text === 'COMPUTER_OS_PERMISSION_REQUIRED';
 }
 
 /**

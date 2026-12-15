@@ -7,7 +7,8 @@ final class FileTransferIntegrationTests: XCTestCase {
         guard let token = ProcessInfo.processInfo.environment["XOPC_E2E_GATEWAY_TOKEN"], !token.isEmpty else {
             throw XCTSkip("Gateway token is required for a reversible file transfer test")
         }
-        let baseURL = try XCTUnwrap(URL(string: "http://127.0.0.1:18790"))
+        let gateway = ProcessInfo.processInfo.environment["XOPC_E2E_GATEWAY_URL"] ?? "http://127.0.0.1:18790"
+        let baseURL = try XCTUnwrap(URL(string: gateway))
         let configuration = GatewayConfiguration(baseURL: baseURL, token: token)
         let client = GatewayClient(configuration: configuration)
         let space = try await client.fetchDefaultFileSpace()

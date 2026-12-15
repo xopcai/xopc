@@ -63,7 +63,7 @@ Workflow 产品与执行子系统已从当前源码、共享契约、新库 sche
 1. `attachment-preview-local-app.test.tsx` 的 “opens the already-loaded workbook through the Electron bridge” 找不到按钮。在原始 HEAD 的独立只读基线中复现；本次没有修改该实现或测试。
 2. Web lint 在 `file-open-menu.test.tsx:56–59` 报四处不必要类型断言。原始 HEAD 基线复现，未修改该文件。
 3. depcheck 报八个循环依赖；原始 HEAD 基线同样为八个，包含 Task research/result delivery、memory capture 和 extension/config 等共享路径。
-4. docs:build 报七处死链接：`agent-plugins-compatibility.md` 的三处，以及中英文 `computer-use.md` 的各两处。目标文件存在，但位于 VitePress 既有 `srcExclude` 的 design 目录中。本次没有放宽链接检查或伪造通过。
+4. docs:build 报告了多处设计文档死链接。目标文件存在，但位于 VitePress 既有 `srcExclude` 的 design 目录中。本次没有放宽链接检查或伪造通过。
 
 这些问题没有通过关闭检查、删掉失败测试或改动验收阈值来掩盖。
 
@@ -83,7 +83,7 @@ Workflow 产品与执行子系统已从当前源码、共享契约、新库 sche
 
 ## 保留的架构决策与适用范围
 
-移除的是独立 Workflow 产品和预定义 DAG 引擎。领域方法归 Skills，按需独立研究归通用委派，后台执行归 Task/TaskRun，定时与事件触发归 Automation；权限、预算、取消、证据与结果交付继续由各自执行层负责。保留 Task 依赖图、浏览器录制、电脑操作导航提示和 GitHub Actions。
+移除的是独立 Workflow 产品和预定义 DAG 引擎。领域方法归 Skills，按需独立研究归通用委派，后台执行归 Task/TaskRun，定时与事件触发归 Automation；权限、预算、取消、证据与结果交付继续由各自执行层负责。保留 Task 依赖图、浏览器录制和 GitHub Actions。
 
 删除前的 16 个内置定义均采用三个分析 Agent 加一个汇总 Agent 的模板；本机四张专属表当时无记录。这是当时收敛维护面的依据，不能证明其他安装实例没有使用，也不是删除后质量或费用改善的 A/B 结论。
 

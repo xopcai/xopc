@@ -118,7 +118,6 @@ describe('XOPC Cloud onboard defaults', () => {
     });
     const updated = await setPrimaryModel(config, '/tmp/xopc-main', 'xopc-cloud/chat-model');
     expect(updated.tools.media?.audio).toMatchObject({ enabled: true, provider: 'xopc-cloud' });
-    expect(updated.computer.enabled).toBe(false);
     expect(updated.messages?.tts?.provider).toBe('edge');
   });
 });

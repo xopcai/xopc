@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { BROWSER_CONTROL_ENDPOINT_DESCRIPTOR } from '@xopcai/browser-control-contract';
 import { DESKTOP_MANAGED_BROWSER_DESCRIPTOR, EMBEDDED_BROWSER_DESCRIPTOR } from '@xopcai/browser-control-contract/embedded';
 import { REMOTE_BROWSER_DESCRIPTOR } from '@xopcai/browser-control-contract/remote';
-import { COMPUTER_DESCRIPTOR, REMOTE_COMPUTER_DESCRIPTOR } from '@xopcai/computer-control-contract';
 
 import {
   ENDPOINT_CONTACT_OUTPUT_SCHEMA,
@@ -21,17 +20,6 @@ import { EndpointRegistry } from '../registry.js';
 const policy = new EndpointToolPolicy();
 
 describe('EndpointToolPolicy', () => {
-  it('preserves the local Computer contract and requires separate native confirmation for the remote transport', () => {
-    expect(() => policy.validateDescriptor('desktop', COMPUTER_DESCRIPTOR as never)).not.toThrow();
-    expect(() => policy.validateDescriptor('desktop', REMOTE_COMPUTER_DESCRIPTOR as never)).not.toThrow();
-    expect(policy.evaluate(REMOTE_COMPUTER_DESCRIPTOR as never, 'foreground')).toEqual({ confirmationRequired: true });
-    expect(() => policy.evaluate(REMOTE_COMPUTER_DESCRIPTOR as never, 'background')).toThrow('not in the foreground');
-    for (const patch of [{ confirmation: 'never' }, { requiresForeground: false }, { timeoutMs: 60000 }, { maxConcurrency: 2 }, { policyId: 'computer.session-scoped' }]) {
-      expect(() => policy.validateDescriptor('desktop', { ...REMOTE_COMPUTER_DESCRIPTOR, ...patch } as never)).toThrow();
-    }
-    expect(COMPUTER_DESCRIPTOR.confirmation).toBe('never');
-    expect(COMPUTER_DESCRIPTOR.requiresForeground).toBe(false);
-  });
   it('keeps remote Browser independent from the existing browser extension policy', () => {
     expect(() => policy.validateDescriptor('desktop', REMOTE_BROWSER_DESCRIPTOR as never)).not.toThrow();
     expect(policy.evaluate(REMOTE_BROWSER_DESCRIPTOR as never, 'foreground')).toEqual({ confirmationRequired: true });
@@ -50,7 +38,7 @@ describe('EndpointToolPolicy', () => {
       connectionInstanceId: '11111111-1111-4111-8111-111111111111',
       displayName: 'xopc Desktop', kind: 'desktop', platform: 'darwin', appVersion: 'test',
       availability: 'foreground', nonce: 'test-nonce', signedAt: Date.now(), signature: 'test-signature-placeholder',
-      tools: [COMPUTER_DESCRIPTOR, EMBEDDED_BROWSER_DESCRIPTOR, DESKTOP_MANAGED_BROWSER_DESCRIPTOR],
+      tools: [EMBEDDED_BROWSER_DESCRIPTOR, DESKTOP_MANAGED_BROWSER_DESCRIPTOR],
     });
     const registered = registry.register(hello, 'connection', { readyState: 1, send: () => {}, close: () => {} });
     expect(registry.verifyTurnClaim(hello.endpointId, registered.turnToken)).toBe(true);

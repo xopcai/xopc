@@ -1,9 +1,7 @@
 import { cloudMediaManifestSchema } from './xopc-cloud-media-manifest.js';
 import { ImageGenerationCapabilitiesSchema } from '../config/models-json.js';
-import type { ComputerProfile } from '@xopcai/computer-control-contract';
 import { voiceManifestSchema } from '@xopcai/realtime-protocol/voice';
 
-import { isDedicatedComputerProfile } from '../computer/model-policy.js';
 import type { AvailableCatalogModel, CatalogSource } from './model-catalog-store.js';
 import { getProviderAuthService, type ProviderAuthService } from './provider-auth-service.js';
 import { resolveXopcModelRouterUrl } from './xopc-cloud-config.js';
@@ -59,8 +57,8 @@ export class XopcCloudModelSource {
           maxOutputTokens?: unknown;
           operations?: unknown;
           capabilities?: {
-            computerUse?: { profile?: unknown };
             phoneUse?: unknown;
+            computerUse?: unknown;
             input?: unknown;
             output?: unknown;
             operations?: unknown;
@@ -112,7 +110,7 @@ export class XopcCloudModelSource {
     }
     const models = [...new Map(body.data
       .filter((model): model is typeof model & { id: string } =>
-        typeof model.id === 'string' && model.id.length > 0 && !model.xopc?.capabilities?.phoneUse)
+        typeof model.id === 'string' && model.id.length > 0 && !model.xopc?.capabilities?.phoneUse && !model.xopc?.capabilities?.computerUse)
       .map((model) => {
         const declaredInput = model.xopc?.capabilities?.input;
         const parsedInput: Array<'text' | 'image' | 'audio'> = Array.isArray(declaredInput)
@@ -144,8 +142,6 @@ export class XopcCloudModelSource {
         const voice = voiceManifestSchema.safeParse(model.xopc?.voice);
         const catalogModel: AvailableCatalogModel = {
           ...(voice.success ? { voice: voice.data } : {}),
-          ...(['gui-plus-2026-02-26', 'structured-tools-v1'].includes(String(model.xopc?.capabilities?.computerUse?.profile))
-            ? { computerUse: { profile: model.xopc!.capabilities!.computerUse!.profile as ComputerProfile } } : {}),
           id: model.id,
           name: typeof model.xopc?.displayName === 'string' && model.xopc.displayName.trim() ? model.xopc.displayName.trim() : model.id,
           ...parseDisplayNames(model.xopc?.displayNames),
@@ -186,7 +182,7 @@ export class XopcCloudModelSource {
         baseUrl: this.routerUrl,
         api: 'openai-completions',
         etag: response.headers.get('x-xopc-model-catalog-version'),
-        recommendedModel: models.find(model => model.id === 'auto')?.id ?? models.find(model => !isDedicatedComputerProfile(model.computerUse?.profile))?.id ?? null,
+        recommendedModel: models.find(model => model.id === 'auto')?.id ?? models[0]?.id ?? null,
         ...(Object.keys(recommended).length > 0 ? { recommended } : {}),
         ...(search ? { search } : {}),
         ...(mediaGeneration ? { mediaGeneration } : {}),
@@ -258,7 +254,7 @@ function modelMatchesRecommendation(
   capability: 'vision' | 'image-generation' | 'stt' | 'tts',
 ): boolean {
   switch (capability) {
-    case 'vision': return model.kind === 'language' && model.input.includes('image') && !isDedicatedComputerProfile(model.computerUse?.profile);
+    case 'vision': return model.kind === 'language' && model.input.includes('image');
     case 'image-generation': return model.kind === 'image' && model.operations.includes('images.generate');
     case 'stt': return model.kind === 'stt' && model.operations.includes('audio.transcription');
     case 'tts': return model.kind === 'tts' && model.operations.includes('audio.speech');

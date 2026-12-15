@@ -126,8 +126,6 @@ import type { BrowserPreferredTarget } from './browser/tool/schemas.js';
 import { createBrowserActionApproval, createBrowserNavigationApproval } from './browser/tool/navigation-approval.js';
 import { defaultBrowserProfilePath } from '../../browser/profile-storage.js';
 import { activeBrowserApproval } from '../../browser/browser-approval.js';
-import { ComputerRuntime } from '../../computer/runtime.js';
-import { createComputerUseTool } from './computer-use-tool.js';
 import { createDeviceUseTool } from './device-use-tool.js';
 import { createReviewWorkspaceTool } from './review-workspace.js';
 import { createLanguageDiagnosticsTool } from './language-diagnostics.js';
@@ -296,7 +294,6 @@ export class AgentToolsFactory {
       candidate.toolAllowlist ?? null,
       candidate.tools,
       cfg?.browser?.enabled ?? null,
-      cfg?.computer?.enabled ?? null,
       this.hasBrowserEndpoint(),
       this.hasSandboxEndpoint(),
       this.hasArtifactCapableEndpoint(),
@@ -757,19 +754,6 @@ export class AgentToolsFactory {
     if (results.some(result => result.status === 'rejected')) throw new Error('BROWSER_REMOTE_RELEASE_UNCONFIRMED');
   }
 
-  private computerRuntime?: ComputerRuntime;
-  private ensureComputerRuntime(): ComputerRuntime {
-    if (!this.deps.endpointTools) throw new Error('Computer endpoint runtime is unavailable');
-    return this.computerRuntime ??= new ComputerRuntime(this.deps.endpointTools, () => {
-      const config = this.deps.getConfig?.();
-      if (!config) throw new Error('Computer configuration is unavailable');
-      return config;
-    }, owner => {
-      const context = this.deps.getCurrentContext();
-      return context?.conversationId === owner && context.origin.type === 'endpoint' ? context.origin.endpointId : undefined;
-    });
-  }
-
   hasBrowserSessions(): boolean {
     return Boolean(
       this.browserRuntime?.hasSessions() || this.builtinRuntime?.hasSessions()
@@ -789,7 +773,6 @@ export class AgentToolsFactory {
     await this.closeBrowserResources([
       ...(this.embeddedTabRuntimes.size ? [() => this.closeEmbeddedTabRuntimes()] : []),
       ...(this.deviceBrowserRuntimes.size ? [() => this.closeDeviceBrowserRuntimes()] : []),
-      async () => { await this.computerRuntime?.shutdown(); this.computerRuntime = undefined; },
       async () => { await this.attachedExtensionRuntime?.shutdown(); this.attachedExtensionRuntime = null; },
       async () => { await this.builtinRuntime?.shutdown(); this.builtinRuntime = null; },
       async () => { this.browserReadinessCache = null; await this.browserRuntime?.shutdown(); this.browserRuntime = null; },
@@ -801,7 +784,6 @@ export class AgentToolsFactory {
     await this.closeBrowserResources([
       ...(this.embeddedTabRuntimes.size ? [() => this.closeEmbeddedTabRuntimes(conversationId)] : []),
       ...(this.deviceBrowserRuntimes.size ? [() => this.closeDeviceBrowserRuntimes(conversationId)] : []),
-      async () => { await this.computerRuntime?.close(conversationId); },
       async () => { await this.attachedExtensionRuntime?.closeTaskSession(conversationId); },
       async () => { await this.builtinRuntime?.closeTaskSession(conversationId); },
       async () => { await this.browserRuntime?.closeTaskSession(conversationId); },
@@ -1376,17 +1358,6 @@ export class AgentToolsFactory {
               return id;
             },
           })
-        : []),
-      ...(cfg?.computer.enabled && this.deps.endpointTools
-        ? [createComputerUseTool({
-            runtime: this.ensureComputerRuntime(),
-            context: () => {
-              const conversationId = getEmbeddedExecutionSession() ?? currentConversationId();
-              const runId = getEmbeddedExecutionRunId();
-              if (!conversationId || !runId) throw new Error('Computer Use requires an active interactive run');
-              return { conversationId, runId };
-            },
-          })]
         : []),
       ...((browserEnabled || this.deps.getBrowserSetupService)
         ? [

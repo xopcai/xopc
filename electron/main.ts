@@ -105,7 +105,6 @@ import { ScreenshotManager } from './screenshot/screenshot-manager.js';
 import {
   createTray,
   destroyTray,
-  updateTrayComputerControlActive,
   updateTrayDesktopPetState,
   updateTrayLanguage,
   updateTrayShortcuts,
@@ -443,9 +442,6 @@ const gatewayCoordinator = createDesktopGatewayCoordinator({
   get embeddedBrowser() {
     return embeddedBrowserService;
   },
-  onComputerActiveChange: (active) => {
-    updateTrayComputerControlActive(active);
-  },
 });
 
 const startupRecovery = createStartupRecoveryController({
@@ -584,9 +580,6 @@ function createWindow(): void {
   win.on('focus', visibilityChanged);
   win.on('show', visibilityChanged);
   win.on('restore', visibilityChanged);
-  win.webContents.on('render-process-gone', () => {
-    void gatewayCoordinator.getDesktopEndpointHost()?.broker.stop();
-  });
   mainWindowNavigationReady = false;
   registerMainWindowStatePersistence(win);
   if (initialWindowState.isMaximized) {
@@ -662,9 +655,6 @@ function createWindow(): void {
       },
       quit: () => {
         app.quit();
-      },
-      stopComputer: () => {
-        void gatewayCoordinator.getDesktopEndpointHost()?.stopControl();
       },
     },
     menuMessages,

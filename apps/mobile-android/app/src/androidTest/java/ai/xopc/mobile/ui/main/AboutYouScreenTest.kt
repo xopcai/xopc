@@ -70,12 +70,14 @@ class AboutYouScreenTest {
       )
     }
     rule.onNodeWithTag("about-you-screen").assertExists()
-    rule.onNodeWithText("AI 眼中的你").assertExists()
+    rule.onNodeWithText("✦ AI 眼中的你").assertExists()
     rule.onNodeWithText("回答先给结论").assertExists()
-    rule.onNodeWithTag("memory-tab-timeline").performClick()
+    rule.onNodeWithTag("about-you-menu").performClick()
+    rule.onNodeWithTag("about-you-tab-timeline").performClick()
     rule.onNodeWithText("更新沟通偏好").assertExists()
-    rule.onNodeWithTag("memory-tab-settings").performClick()
-    rule.onNodeWithText("立即整理").assertExists()
+    rule.onNodeWithTag("about-you-menu").performClick()
+    rule.onNodeWithTag("about-you-tab-settings").performClick()
+    rule.onNodeWithText("✦ 立即整理记忆").assertExists()
   }
 
   @Test fun togglesGlobalSearchBar() {
@@ -91,7 +93,7 @@ class AboutYouScreenTest {
     }
     rule.onNodeWithTag("about-you-search-toggle").performClick()
     rule.onNodeWithTag("about-you-search").assertExists()
-    rule.onNodeWithTag("about-you-search-toggle").performClick()
+    rule.onNodeWithTag("about-you-search-toggle-close").performClick()
     rule.onNodeWithTag("about-you-search").assertDoesNotExist()
   }
 }

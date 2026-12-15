@@ -14,7 +14,6 @@ import type {
 } from '@/features/settings/types/agent-gateway';
 import { cn } from '@/lib/cn';
 import { useShowAdvancedSettings } from '@/stores/settings-mode-store';
-import { isComputerUseAvailable } from '@/lib/electron-env';
 
 type ToolFilter = 'all' | ToolPolicy['mode'];
 
@@ -44,7 +43,7 @@ export function AgentDefaultsToolsPanel({
   );
   const allTools = useMemo(
     () => [...new Set([...builtinTools.map((tool) => tool.id), ...Object.keys(draft.tools)])]
-      .filter((id) => id !== 'computer_use' || isComputerUseAvailable()).sort((a, b) => ['read', 'files', 'execute', 'external', 'devices', 'other'].indexOf(toolGroup(a)) - ['read', 'files', 'execute', 'external', 'devices', 'other'].indexOf(toolGroup(b)) || a.localeCompare(b)),
+      .sort((a, b) => ['read', 'files', 'execute', 'external', 'devices', 'other'].indexOf(toolGroup(a)) - ['read', 'files', 'execute', 'external', 'devices', 'other'].indexOf(toolGroup(b)) || a.localeCompare(b)),
     [builtinTools, draft.tools],
   );
   const counts = useMemo(() => ({

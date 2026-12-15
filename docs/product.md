@@ -132,7 +132,7 @@ The current product includes the foundations of this experience:
 | Governed understanding | Source-backed personalization separating facts from inferences, explicit collaboration rules, user edits and tombstone-protected deletion, quiet stale/conflict handling |
 | Visible work discovery | Bounded, read-only analysis of explicitly selected folders with evidence-backed next steps; optional native context on macOS |
 | Durable work & delivery | Conversations, Side Chat, Tasks with acceptance checks, Projects, Notes, versioned Library, editable Workbooks with AI diff review, and run history |
-| Controlled execution | Native built-in browser and `xopc-HCU` desktop Computer Use with real-time live view, high-impact approvals, one-click human takeover, bidirectional MCP & MCP Apps, Local Apps, and external agent runtimes |
+| Controlled execution | Native built-in browser with real-time live view, high-impact approvals, one-click human takeover, bidirectional MCP & MCP Apps, Local Apps, and external agent runtimes |
 | Access surfaces | Desktop, web, CLI, TUI, mobile (iOS, Android, HarmonyOS over embedded P2P `xopc Link`), WeChat, Feishu/Lark, DingTalk, WeCom, Telegram, Slack, Discord, and APIs |
 
 On macOS, the experimental Work Discovery onboarding can request separate operating-system access to Apple Notes, Calendar, and Reminders. It uses bounded, read-only scans and does not store raw native-source content in the xopc database. Availability and exact behavior may vary by release.

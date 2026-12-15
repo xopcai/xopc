@@ -10,7 +10,7 @@
 
 采用 **一个内置 `configure-xopc` Skill + 按场景渐进加载的 references + 必要脚本 + 受控产品工具 + 安全交互组件 + 后端配置流程记录**。
 
-Browser Use 是统一配置 Skill 的第一个完整场景。后续 Phone、Computer、模型和语音配置增加场景资料与领域工具适配，不随配置页面数量增加顶层内置 Skill。
+Browser Use 是统一配置 Skill 的第一个完整场景。后续 Phone、模型和语音配置增加场景资料与领域工具适配，不随配置页面数量增加顶层内置 Skill。
 
 - 主 Skill 承载公共流程和场景路由；各场景 references 承载推荐、问答、操作解释、故障处理与验收方法。
 - 产品工具负责读取、修改、安装、连接检查和受控验收；权限由服务端执行。
@@ -205,7 +205,6 @@ skills/tools/configure-xopc/
       troubleshooting.md
       acceptance.md
     phone/                 # 后续按需求增加
-    computer/
     models/
     voice/
   scripts/                 # 仅在领域服务缺少确定性能力时增加
@@ -239,7 +238,7 @@ configure-xopc/SKILL.md
   → 验收与交付
 ```
 
-- 当前任务不加载 Phone、Computer 等无关目录；未选择远程服务时不加载远程 Key 指引。
+- 当前任务不加载 Phone 等无关目录；未选择远程服务时不加载远程 Key 指引。
 - 小型故障文档通过明确条目标题定位；规模扩大后拆为独立文件，避免每次读取整本故障手册。
 - 同一执行上下文内相同内容版本不重复读取。恢复到新一轮或发生资源版本变化时，重新加载当前步骤需要的最小资料。
 - 允许跨场景引用明确的公共指引，例如安全交互；不做无边界递归加载。

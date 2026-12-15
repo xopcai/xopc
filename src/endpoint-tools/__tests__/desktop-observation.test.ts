@@ -1,7 +1,6 @@
 import { generateKeyPairSync, randomUUID, sign } from 'node:crypto';
 
 import { deviceStateDescriptor, screenCaptureDescriptor, SCREEN_CAPTURE_MAX_BYTES, type EndpointHelloPayload } from '@xopcai/endpoint-tools-protocol';
-import { COMPUTER_FRAME_MAX_BYTES } from '@xopcai/computer-control-contract';
 import { expect, it } from 'vitest';
 
 import { signDesktopGatewayFrame, verifyDesktopGatewayFrame } from '../desktop-frame.js';
@@ -39,7 +38,7 @@ it('requires the independently paired device key, explicit observation grant and
 });
 it('requires per-call foreground confirmation for screen capture within the unchanged frame budget', () => {
   const policy = new EndpointToolPolicy(), descriptor = screenCaptureDescriptor();
-  expect(SCREEN_CAPTURE_MAX_BYTES).toBe(COMPUTER_FRAME_MAX_BYTES);
+  expect(SCREEN_CAPTURE_MAX_BYTES).toBe(5 * 1024 * 1024);
   expect(() => policy.validateDescriptor('desktop', descriptor)).not.toThrow();
   expect(() => policy.validateDescriptor('desktop', { ...descriptor, confirmation: 'never' })).toThrow();
   expect(() => policy.evaluate(descriptor, 'background')).toThrow();

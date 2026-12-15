@@ -278,11 +278,6 @@ extension DeviceConnectionsView {
         } else {
             Text(word("本地文件", "Local files")).font(.subheadline.weight(.semibold))
             folderPermissions(device)
-            if device.platform == "darwin" || device.platform == "win32" {
-                Text(word("电脑控制", "Computer use")).font(.subheadline.weight(.semibold))
-                card(word("操作应用窗口", "Operate application windows"), word("在电脑的设置中授权", "Authorize in settings on the computer"),
-                     "macwindow", actionable: false)
-            }
             Button {
                 guard let endpoint = device.endpointId else { return }
                 run {

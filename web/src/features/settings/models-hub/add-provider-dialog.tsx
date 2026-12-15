@@ -659,7 +659,7 @@ function ConfigureCustomStep({
 
       await saveModelsJson(updatedConfig);
       const previousIds = new Set(existingProviders[trimmedId]?.models?.map(model => model.id) ?? []);
-      onSaved(trimmedId, newProvider.models?.filter(model => !previousIds.has(model.id) && !model.computerUse).map(model => model.id) ?? []);
+      onSaved(trimmedId, newProvider.models?.filter(model => !previousIds.has(model.id)).map(model => model.id) ?? []);
     } catch (e) {
       dispatch({ type: 'setError', value: e instanceof Error ? e.message : labels.saveError });
     } finally {

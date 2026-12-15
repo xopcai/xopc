@@ -23,7 +23,6 @@ function friendlyToolTitle(name: string): string | undefined {
   if (id === 'write_file' || id === 'write') return t('toolLabelWriteFile');
   if (id === 'edit_file' || id === 'edit') return t('toolLabelEditFile');
   if (id === 'exec' || id === 'bash' || id === 'shell' || id === 'run_command') return t('toolLabelCommand');
-  if (id === 'computer_use') return t('toolLabelComputer');
   if (id === 'codemode') return t('toolLabelCode');
   if (id.includes('memory') || id.includes('knowledge') || id.includes('user_context')) return t('toolLabelMemory');
   if (id.includes('skill')) return t('toolLabelSkill');

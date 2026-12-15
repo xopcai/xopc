@@ -46,12 +46,11 @@ createRoot(document.getElementById('root')).render(<MemoryRouter><div style={{he
   await page.getByRole('button', { name: '开始使用 XOPC', exact: true }).click();
   await page.waitForFunction(() => window.__onboardingDone === true);
   const saved = JSON.parse(await readFile(process.env.XOPC_CONFIG_PATH, 'utf8'));
-  assert.equal(saved.computer.enabled, false);
   assert.equal(saved.voice.realtime.enabled, true);
   assert.equal(saved.tools.media.audio.enabled, true);
   assert.equal(saved.messages.tts.enabled, true);
   assert.deepEqual(errors, []);
-  console.log(JSON.stringify({ passed: true, selected: applications[0].selected, computerEnabled: saved.computer.enabled }));
+  console.log(JSON.stringify({ passed: true, selected: applications[0].selected }));
 } finally {
   await browser?.close();
   server?.httpServer?.closeAllConnections();

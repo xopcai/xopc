@@ -60,7 +60,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
       - name: Test and build native Android
         working-directory: apps/mobile-android
-        run: ./gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleBeta
+        run: ./gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleBeta
       - uses: actions/upload-artifact@v7
         with:
           name: xopc-native-android-beta-ci

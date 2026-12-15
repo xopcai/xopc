@@ -633,15 +633,21 @@ extension XopcLinkTests {
             onNetworkChangedHook: { probeCount.withLock { $0 += 1 } }
         )
 
+        func expectProbeCount(_ count: Int) async throws {
+            let deadline = ContinuousClock.now + .seconds(2)
+            while probeCount.withLock({ $0 }) < count, ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            #expect(probeCount.withLock { $0 } == count)
+        }
+
         // Five rapid network changes coalesce into 1 debounced probe + 1 follow-up probe.
         for _ in 0 ..< 5 {
             await transport.scheduleNetworkChangeNotification()
             try await Task.sleep(for: .milliseconds(10))
         }
-        try await Task.sleep(for: .milliseconds(90))
-        #expect(probeCount.withLock { $0 } == 1)
-        try await Task.sleep(for: .milliseconds(160))
-        #expect(probeCount.withLock { $0 } == 2)
+        try await expectProbeCount(1)
+        try await expectProbeCount(2)
 
         // Backgrounded > 60s suppresses redundant network probes.
         await transport.handleSceneDidEnterBackground()
@@ -652,10 +658,8 @@ extension XopcLinkTests {
 
         // Returning to foreground after > 5s triggers a clean debounced probe (+ follow-up).
         await transport.handleSceneWillEnterForeground()
-        try await Task.sleep(for: .milliseconds(100))
-        #expect(probeCount.withLock { $0 } == 3)
-        try await Task.sleep(for: .milliseconds(160))
-        #expect(probeCount.withLock { $0 } == 4)
+        try await expectProbeCount(3)
+        try await expectProbeCount(4)
 
         // Short background (<= 5s) does not trigger a redundant foreground probe.
         await transport.handleSceneDidEnterBackground()

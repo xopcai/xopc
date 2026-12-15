@@ -131,9 +131,9 @@ describe('llm-turn-retry', () => {
   it.each([false, true])('recovers a connection error only with confirmed tool results (failed=%s)', async (failed) => {
     const controller = new AbortController();
     const toolCall = { role: 'assistant', stopReason: 'toolUse', content: [
-      { type: 'toolCall', id: 'input', name: 'computer_use', arguments: { keys: '123+945' } },
+      { type: 'toolCall', id: 'input', name: 'browser_use', arguments: { action: 'click' } },
     ] };
-    const toolResult = { role: 'toolResult', toolCallId: 'input', toolName: 'computer_use',
+    const toolResult = { role: 'toolResult', toolCallId: 'input', toolName: 'browser_use',
       isError: failed, content: [{ type: 'text', text: failed ? 'Outcome unknown' : 'Completed' }] };
     const failedMessage = { role: 'assistant', content: [], stopReason: 'error', errorMessage: 'Connection error.' };
     const history = [{ role: 'user', content: 'Calculate', timestamp: 1 }, toolCall, toolResult];

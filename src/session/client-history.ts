@@ -126,7 +126,7 @@ function isUiSurfaceContinuation(metadata: unknown): boolean {
   return typeof clientMessageId === 'string' && /^ui-surface:hc_[0-9a-f-]{36}$/i.test(clientMessageId);
 }
 
-function isDesktopOrBrowserContinuation(metadata: unknown): boolean {
+function isAssistanceContinuation(metadata: unknown): boolean {
   const clientMessageId = (metadata as { clientMessageId?: unknown } | null)?.clientMessageId;
   return typeof clientMessageId === 'string' && /^(?:browser|computer)-assistance:[0-9a-f-]{36}$/i.test(clientMessageId);
 }
@@ -473,7 +473,7 @@ export function messagesToClientHistory(
     if (m.role === 'user' || m.role === 'system') {
       const asyncWakeup = isAsyncHandleWakeup(m.metadata);
       if ((m.metadata as { hiddenFromClient?: boolean } | undefined)?.hiddenFromClient === true
-        || isUiSurfaceContinuation(m.metadata) || isDesktopOrBrowserContinuation(m.metadata) || asyncWakeup) {
+        || isUiSurfaceContinuation(m.metadata) || isAssistanceContinuation(m.metadata) || asyncWakeup) {
         const turnId = (m as { turnId?: string }).turnId;
         const trigger = turnId && assistantTurnIds.has(turnId)
           ? taskTriggerFromMetadata(m.metadata) : undefined;
@@ -1048,7 +1048,7 @@ export function transcriptRowsToClientHistory(
     if (messageRow.role === 'user' || messageRow.role === 'system') {
       const asyncWakeup = isAsyncHandleWakeup(messageRow.metadata);
       if ((messageRow.metadata as { hiddenFromClient?: boolean } | undefined)?.hiddenFromClient === true
-        || isUiSurfaceContinuation(messageRow.metadata) || isDesktopOrBrowserContinuation(messageRow.metadata) || asyncWakeup) {
+        || isUiSurfaceContinuation(messageRow.metadata) || isAssistanceContinuation(messageRow.metadata) || asyncWakeup) {
         const trigger = messageRow.turnId && assistantTurnIds.has(messageRow.turnId)
           ? taskTriggerFromMetadata(messageRow.metadata)
             ?? opts?.taskUpdateTriggers?.get(messageRow.turnId) : undefined;

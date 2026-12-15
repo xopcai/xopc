@@ -124,10 +124,26 @@ function stageSleepHelper(repoRoot, packDirPath, target) {
   }
 }
 
+function linkDaemonRustTarget(platform, arch) {
+  if (platform === 'darwin') {
+    if (arch === 'arm64') return 'aarch64-apple-darwin';
+    if (arch === 'x64') return 'x86_64-apple-darwin';
+  }
+  if (platform === 'win32') {
+    if (arch === 'x64') return 'x86_64-pc-windows-msvc';
+    if (arch === 'arm64') return 'aarch64-pc-windows-msvc';
+  }
+  if (platform === 'linux') {
+    if (arch === 'x64') return 'x86_64-unknown-linux-gnu';
+    if (arch === 'arm64') return 'aarch64-unknown-linux-gnu';
+  }
+  throw new Error(`[prepare-electron-pack-dir] Unsupported xopc Link target: ${platform}-${arch}`);
+}
+
 export function stageP2pLinkDaemon(repoRoot, packDirPath, target, verifyMacArch = spawnSync) {
   const destDir = join(packDirPath, '_pack-resources', 'p2p-link');
   mkdirSync(destDir, { recursive: true });
-  const rustTarget = computerDriverRustTarget(target.platform, target.arch);
+  const rustTarget = linkDaemonRustTarget(target.platform, target.arch);
   const name = target.platform === 'win32' ? 'xopc-link-daemon.exe' : 'xopc-link-daemon';
   const explicit = process.env.XOPC_LINK_DAEMON_BIN?.trim();
   const matchesHost = target.platform === process.platform && target.arch === process.arch;
@@ -172,64 +188,6 @@ export function stageP2pLinkDaemon(repoRoot, packDirPath, target, verifyMacArch 
   return true;
 }
 
-export function computerDriverRustTarget(platform, arch) {
-  if (platform === 'darwin') {
-    if (arch === 'arm64') return 'aarch64-apple-darwin';
-    if (arch === 'x64') return 'x86_64-apple-darwin';
-  }
-  if (platform === 'win32') {
-    if (arch === 'x64') return 'x86_64-pc-windows-msvc';
-    if (arch === 'arm64') return 'aarch64-pc-windows-msvc';
-  }
-  if (platform === 'linux') {
-    if (arch === 'x64') return 'x86_64-unknown-linux-gnu';
-    if (arch === 'arm64') return 'aarch64-unknown-linux-gnu';
-  }
-  throw new Error(`[prepare-electron-pack-dir] Unsupported Computer Use target: ${platform}-${arch}`);
-}
-
-export function stageComputerDriver(repoRoot, packDirPath, target, verifyMacArch = spawnSync) {
-  const computerDriverDir = join(packDirPath, '_pack-resources', 'computer-driver');
-  mkdirSync(computerDriverDir, { recursive: true });
-  const rustTarget = computerDriverRustTarget(target.platform, target.arch);
-  const binName = target.platform === 'win32' ? 'xopc-desktop-driver.exe' : 'xopc-desktop-driver';
-  const explicit = process.env.XOPC_DESKTOP_DRIVER_BIN?.trim();
-  const matchesHost = target.platform === process.platform && target.arch === process.arch;
-  const candidates = [
-    ...(explicit ? [explicit] : []),
-    join(repoRoot, 'native', 'xopc-desktop-driver', 'target', rustTarget, 'release', binName),
-    ...(matchesHost
-      ? [
-          join(repoRoot, 'native', 'xopc-desktop-driver', 'target', 'release', binName),
-          join(repoRoot, 'dist', 'electron', 'native', binName),
-        ]
-      : []),
-  ];
-  const source = candidates.find((candidate) => existsSync(candidate));
-  if (!source) {
-    throw new Error(
-      `[prepare-electron-pack-dir] Missing ${binName} for ${target.platform}-${target.arch} (${rustTarget}). Run pnpm run computer:driver:build -- --target ${rustTarget} before packaging.`,
-    );
-  }
-  const dest = join(computerDriverDir, binName);
-  cpSync(source, dest);
-  if (target.platform !== 'win32') {
-    chmodSync(dest, 0o755);
-  }
-  if (target.platform === 'darwin' && process.platform === 'darwin') {
-    const expectedSlice = target.arch === 'x64' ? 'x86_64' : target.arch;
-    const probe = verifyMacArch('lipo', ['-archs', dest], { encoding: 'utf8' });
-    if ((probe.status ?? 1) === 0) {
-      const slices = String(probe.stdout ?? '').trim().split(/\s+/).filter(Boolean);
-      if (!slices.includes(expectedSlice)) {
-        throw new Error(
-          `[prepare-electron-pack-dir] ${binName} slice mismatch for ${target.arch}: expected ${expectedSlice}, got ${slices.join(' ') || 'unknown'}`,
-        );
-      }
-    }
-  }
-}
-
 export function prepareElectronPackDir(
   repoRoot = root,
   target = { platform: process.platform, arch: process.arch },
@@ -265,7 +223,6 @@ export function prepareElectronPackDir(
   stageVoiceHotkeyHelper(repoRoot, packDir, target);
   stageSleepHelper(repoRoot, packDir, target);
   stageP2pLinkDaemon(repoRoot, packDir, target);
-  stageComputerDriver(repoRoot, packDir, target);
   rmSync(join(packDir, 'node_modules', '@vscode', `ripgrep-${target.platform}-${target.arch}`), {
     recursive: true,
     force: true,

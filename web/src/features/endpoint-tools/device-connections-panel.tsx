@@ -18,7 +18,6 @@ import {
   Loader2,
   MapPin,
   Monitor,
-  MousePointer2,
   Plus,
   ShieldCheck,
   Smartphone,
@@ -27,7 +26,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import useSWR, { useSWRConfig } from 'swr';
 import {
   DEVICE_FOLDER_PRESETS,
@@ -52,7 +51,7 @@ import { DevicePairingWizard } from './device-pairing-wizard';
 import { revokeManagedDevices } from './management-api';
 
 type LocalizedText = readonly [zh: string, en: string];
-type DesktopGroupId = 'files_clipboard' | 'system_actions' | 'desktop_control';
+type DesktopGroupId = 'files_clipboard' | 'system_actions';
 type MobileGroupId = 'files_media' | 'calendar_contacts' | 'location_status';
 
 const DEVICE_CONNECTIONS_PATH = '/api/endpoint-tools/device-connections';
@@ -60,7 +59,6 @@ const DEVICE_CONNECTIONS_PATH = '/api/endpoint-tools/device-connections';
 const DESKTOP_GROUPS: ReadonlyArray<{ id: DesktopGroupId; title: LocalizedText }> = [
   { id: 'files_clipboard', title: ['文件与剪贴板', 'Files & clipboard'] },
   { id: 'system_actions', title: ['通知与系统协同', 'Notifications & actions'] },
-  { id: 'desktop_control', title: ['桌面应用控制', 'Desktop app control'] },
 ];
 
 const MOBILE_GROUPS: ReadonlyArray<{ id: MobileGroupId; title: LocalizedText }> = [
@@ -129,14 +127,6 @@ const desktopTools: ReadonlyArray<readonly [
     Monitor,
     ['让智能体了解当前系统版本、语言与时区', 'Check the system version, language, and time zone'],
     ['请查询选中电脑的设备信息。', 'Check the selected computer’s device information.'],
-  ],
-  [
-    'desktop.computer.control',
-    'desktop_control',
-    MousePointer2,
-    ['在已授权的应用窗口中协助完成操作', 'Assist inside application windows you have allowed'],
-    ['请在选中的电脑上操作这个应用：', 'Use this app on the selected computer: '],
-    false,
   ],
 ];
 
@@ -398,6 +388,14 @@ export function DeviceConnectionsPanel({ zh }: { zh: boolean }) {
   const navigate = useNavigate();
   const desktop = window.electronAPI?.deviceFolders;
   const desktopCapabilities = window.electronAPI?.deviceCapabilities;
+  const endpoint = window.electronAPI?.desktopEndpoint;
+  const reenrollment = useSWR(
+    endpoint ? 'desktop-endpoint:reenrollment' : null,
+    async () => (await endpoint?.status())?.reenrollmentRequired === true,
+    { refreshInterval: 3_000 },
+  );
+  const [reenrolling, setReenrolling] = useState(false);
+  const [reenrollFailed, setReenrollFailed] = useState(false);
   const catalog = useSWR(
     apiUrl(DEVICE_CONNECTIONS_PATH),
     async (url) => (await fetchJson<{ payload: DeviceConnections }>(url)).payload,
@@ -566,6 +564,21 @@ export function DeviceConnectionsPanel({ zh }: { zh: boolean }) {
       if (status === 403 || status === 409) void catalog.mutate().catch(() => {});
     } finally {
       setStartingTool(undefined);
+    }
+  }
+
+  async function reenroll() {
+    if (!endpoint || reenrolling) return;
+    setReenrolling(true);
+    setReenrollFailed(false);
+    try {
+      const result = await endpoint.reenroll();
+      if (!result || result.error && !result.reenrollmentRequired) setReenrollFailed(true);
+      await Promise.allSettled([reenrollment.mutate(), local.mutate(), localCapabilities.mutate(), catalog.mutate()]);
+    } catch {
+      setReenrollFailed(true);
+    } finally {
+      setReenrolling(false);
     }
   }
 
@@ -775,14 +788,10 @@ export function DeviceConnectionsPanel({ zh }: { zh: boolean }) {
       const capability = device.capabilities?.find((item) => item.name === tool[0]);
       return capability ? [{ tool, capability }] : [];
     });
-    const showLegacyComputerUseRow = isLocal
-      && !device.capabilities?.some((capability) => capability.name === 'desktop.computer.control')
-      && (device.platform === 'darwin' || device.platform === 'win32');
-
     const groupedCapabilities = DESKTOP_GROUPS.map((group) => ({
       ...group,
       items: reported.filter(({ tool }) => tool[1] === group.id),
-    })).filter((group) => group.items.length > 0 || (group.id === 'desktop_control' && showLegacyComputerUseRow));
+    })).filter((group) => group.items.length > 0);
 
     const hasLeftColumn = groupedCapabilities.length > 0;
 
@@ -845,14 +854,6 @@ export function DeviceConnectionsPanel({ zh }: { zh: boolean }) {
                             <div className="min-w-0 flex-1">
                               <div className="flex flex-wrap items-center gap-2">
                                 <p className="text-sm font-medium text-fg [overflow-wrap:anywhere]">{title}</p>
-                                {capability.allowed && allowed && capability.needsSetup ? (
-                                  <Link
-                                    to="/settings/computer-use"
-                                    className="rounded-full bg-warning-soft px-2 py-0.5 text-[11px] font-medium text-warning-fg hover:underline"
-                                  >
-                                    {zh ? '需先启用电脑控制' : 'Enable in settings'}
-                                  </Link>
-                                ) : null}
                               </div>
                               <p className="mt-0.5 text-xs leading-5 text-fg-muted [overflow-wrap:anywhere]">
                                 {description[locale]}
@@ -860,13 +861,7 @@ export function DeviceConnectionsPanel({ zh }: { zh: boolean }) {
                             </div>
 
                             <div className="flex shrink-0 items-center gap-1.5">
-                              {id === 'desktop.computer.control' && isLocal ? (
-                                <Button asChild variant="ghost" className="h-8 px-2 text-xs text-fg-muted hover:text-fg">
-                                  <Link to="/settings/computer-use">{zh ? '应用权限' : 'App permissions'}</Link>
-                                </Button>
-                              ) : null}
-
-                              {capability.allowed && allowed && !capability.needsSetup && device.endpointId
+                              {capability.allowed && allowed && device.endpointId
                                 ? renderTryChatButton(
                                     device,
                                     id,
@@ -919,28 +914,6 @@ export function DeviceConnectionsPanel({ zh }: { zh: boolean }) {
                           </div>
                         );
                       })}
-
-                      {group.id === 'desktop_control' && group.items.length === 0 && showLegacyComputerUseRow ? (
-                        <div className="flex items-center gap-3 px-4 py-3">
-                          <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-surface-grouped text-fg-muted">
-                            <MousePointer2 className="size-[1.125rem]" strokeWidth={1.75} aria-hidden />
-                          </span>
-                          <div className="min-w-0 flex-1">
-                            <p className="text-sm font-medium text-fg">
-                              {zh ? '操作应用窗口' : 'Operate application windows'}
-                            </p>
-                            <p className="mt-0.5 text-xs leading-5 text-fg-muted">
-                              {zh ? '在设置中管理允许协助操作的应用窗口' : 'Manage allowed application windows in settings'}
-                            </p>
-                          </div>
-                          <Button asChild variant="ghost" className="h-8 shrink-0 gap-1 px-2 text-xs text-accent-fg hover:bg-accent-soft hover:text-accent-fg">
-                            <Link to="/settings/computer-use">
-                              {zh ? '前往设置' : 'Settings'}
-                              <ChevronRight className="size-3.5" aria-hidden />
-                            </Link>
-                          </Button>
-                        </div>
-                      ) : null}
                     </div>
                   </section>
                 );
@@ -1254,6 +1227,16 @@ export function DeviceConnectionsPanel({ zh }: { zh: boolean }) {
 
   return (
     <div ref={devicePanel} className="pt-3 lg:pt-4">
+      {reenrollment.data && (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-edge bg-surface-panel p-4 text-sm">
+          <p>{zh ? '此电脑的设备注册已撤销。重新注册后可恢复连接。' : 'This device was revoked. Register it again to reconnect.'}</p>
+          <Button variant="secondary" disabled={reenrolling} onClick={() => void reenroll()}>
+            {reenrolling && <Loader2 className="size-4 animate-spin" aria-hidden />}
+            {zh ? '重新注册此电脑' : 'Re-register this device'}
+          </Button>
+        </div>
+      )}
+      {reenrollFailed && <p role="alert" className="mb-4 text-sm text-danger">{zh ? '重新连接失败，请检查网关连接。' : 'Could not reconnect. Check the Gateway connection.'}</p>}
       {catalog.isLoading || local.isLoading || localCapabilities.isLoading ? (
         <DevicesPageSkeleton zh={zh} />
       ) : catalog.error ? (

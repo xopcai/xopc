@@ -122,8 +122,6 @@ extension DeviceEndpointHost {
             try await send("provider.catalog.replace", catalog)
         }
         guard self.socket === socket else { throw GatewayClientError.transport }
-        computerTakeoverEnabled = (ready["negotiatedCapabilities"] as? [String])?.contains("computer.takeover.v1") == true
-            && socket.originalRequest?.url.map(RouteKind.isP2pLink(url:)) == true
         setClaim(claim)
         setPairedDeviceID(bootstrap.compatibility.deviceId)
         markInboundFrameReceived(kind: nil)
@@ -158,8 +156,7 @@ extension DeviceEndpointHost {
                 "realtime.background-keepalive.v1",
                 "endpoint.background-tools.v1",
                 "browser.preview.v1",
-                "browser.managed.v1",
-                "computer.takeover.v1"
+                "browser.managed.v1"
             ]
         ])
         let ready = try await receive(socket).frame
@@ -351,11 +348,6 @@ extension DeviceEndpointHost {
                 guard self.socket === socket else { return }
                 markInboundFrameReceived(kind: frame["kind"] as? String)
                 dispatchBrowserLiveFrame(frame, data: data)
-                if frame["kind"] as? String == "computer.takeover", computerTakeoverEnabled {
-                    for observer in computerTakeoverObservers.values {
-                        observer.yield(.frame(data))
-                    }
-                }
                 if let topic = try runSubscriptions.receive(frame, data: data) {
                     try await send("realtime.unsubscribe", ["topics": [topic]])
                 }

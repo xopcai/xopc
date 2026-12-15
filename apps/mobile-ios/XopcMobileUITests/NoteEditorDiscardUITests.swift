@@ -9,13 +9,12 @@ final class NoteEditorDiscardUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments += ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launchEnvironment["XOPC_UI_TEST_LANGUAGE"] = "chinese"
-        app.launchEnvironment["XOPC_E2E_GATEWAY_URL"] = "http://127.0.0.1:18790"
+        app.launchEnvironment["XOPC_E2E_GATEWAY_URL"] = uiTestGatewayURL
         app.launchEnvironment["XOPC_E2E_GATEWAY_TOKEN"] = token
         app.launch()
         XCTAssertTrue(app.buttons["chat-header-sidebar"].waitForExistence(timeout: 10))
-        app.openHomeDestination("progress")
-        app.buttons["项目"].tap()
-        let project = app.cells.element(boundBy: 1)
+        app.openHomeDestination("projects")
+        let project = app.firstProject
         XCTAssertTrue(project.waitForExistence(timeout: 10))
         project.tap()
         app.selectPageOption("project-tab-notes", from: "project-tabs")

@@ -6,7 +6,7 @@ extension NoteRichCanvasView {
 
     @ViewBuilder
     func blockRow(block: NoteDocBlock, index: Int) -> some View {
-        let isFocused = focusedField == .block(block.id)
+        let isFocused = focusedField == .block(block.id) || pendingBlockFocus == block.id
         switch block.kind {
         case .paragraph:
             editableTextBlock(block: block, index: index, isFocused: isFocused, font: .body, placeholder: index == 0 ? "开始记录…" : "输入内容…")
@@ -135,7 +135,7 @@ extension NoteRichCanvasView {
         strikethrough: Bool = false,
         dimmed: Bool = false
     ) -> some View {
-        if isFocused {
+        if isFocused || block.text.isEmpty {
             TextField(placeholder, text: bindingForBlockText(index: index), axis: .vertical)
                 .font(font)
                 .foregroundStyle(dimmed ? mobileTheme.secondary : mobileTheme.foreground)
@@ -143,24 +143,22 @@ extension NoteRichCanvasView {
                 .focused($focusedField, equals: .block(block.id))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityIdentifier("note-block-editor-\(index)")
-        } else {
-            Group {
-                if block.text.isEmpty {
-                    Text(placeholder)
-                        .font(font)
-                        .foregroundStyle(mobileTheme.tertiary)
-                } else {
-                    Text(NoteMarkdownCodec.renderInlineAttributedString(
-                        block.text,
-                        dark: colorScheme == .dark,
-                        accentColor: mobileTheme.action,
-                        codeBackground: mobileTheme.grouped
-                    ))
-                    .font(font)
-                    .strikethrough(strikethrough)
-                    .foregroundStyle(dimmed ? mobileTheme.secondary : mobileTheme.foreground)
+                .task(id: pendingBlockFocus) {
+                    guard pendingBlockFocus == block.id else { return }
+                    await Task.yield()
+                    guard !Task.isCancelled, pendingBlockFocus == block.id else { return }
+                    focusedField = .block(block.id)
                 }
-            }
+        } else {
+            Text(NoteMarkdownCodec.renderInlineAttributedString(
+                block.text,
+                dark: colorScheme == .dark,
+                accentColor: mobileTheme.action,
+                codeBackground: mobileTheme.grouped
+            ))
+            .font(font)
+            .strikethrough(strikethrough)
+            .foregroundStyle(dimmed ? mobileTheme.secondary : mobileTheme.foreground)
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
             .onTapGesture {

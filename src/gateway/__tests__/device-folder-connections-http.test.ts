@@ -14,9 +14,9 @@ import { REALTIME_PROTOCOL_VERSION } from '@xopcai/realtime-protocol';
 import WebSocket from 'ws';
 import { expect, it, vi } from 'vitest';
 
-import { uploadDesktopFrame } from '../../../electron/computer/frame-upload.js';
+import { uploadDesktopFrame } from '../../../electron/endpoint/frame-upload.js';
 import { DesktopFolderStore } from '../../../electron/files/device-folders.js';
-import { DesktopCapabilityStore } from '../../../electron/computer/device-capability-store.js';
+import { DesktopCapabilityStore } from '../../../electron/endpoint/device-capability-store.js';
 import { EndpointToolProvider } from '../../agent/external-tools/endpoint-provider.js';
 import { seedTestAgentCatalog } from '../../agent-catalog/test-support.js';
 import { ConfigSchema } from '../../config/schema.js';

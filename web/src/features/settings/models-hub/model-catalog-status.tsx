@@ -1,12 +1,10 @@
 import { AlertTriangle, ArrowRight, CheckCircle2, ChevronRight, CircleDashed, Loader2, RefreshCw } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
 import useSWR from 'swr';
 
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/cn';
-import { isComputerUseAvailable } from '@/lib/electron-env';
 import { apiFetch } from '@/lib/fetch';
 import { apiUrl } from '@/lib/url';
 import { useLocaleStore } from '@/stores/locale-store';
@@ -46,11 +44,6 @@ interface CatalogPayload {
 
 function capabilityAction(capability: CapabilityId, zh: boolean) {
   switch (capability) {
-    case 'computer-use':
-      return {
-        guidance: zh ? '选择兼容的电脑控制模型；本机权限需单独授权' : 'Select a compatible computer model; local access requires separate approval',
-        action: zh ? '配置电脑控制' : 'Configure computer use',
-      };
     case 'vision':
       return {
         guidance: zh ? '接入支持图片理解的模型服务' : 'Connect a model service that supports vision',
@@ -131,7 +124,7 @@ export function ModelCatalogStatus({ showCapabilities = true, embedded = false }
   const capabilityEntries = (Object.entries(readiness?.capabilities ?? {}) as Array<[
     CapabilityId,
     CapabilityReadinessPayload['capabilities'][CapabilityId],
-  ]>).filter(([capability]) => capability !== 'computer-use' || isComputerUseAvailable());
+  ]>);
   const capabilityNeedsAttention = capabilityEntries.some(([, plan]) => {
     const status = deriveCapabilityDisplayStatus(plan);
     return status === 'degraded' || status === 'misconfigured';
@@ -218,12 +211,11 @@ export function ModelCatalogStatus({ showCapabilities = true, embedded = false }
               CapabilityId,
               CapabilityReadinessPayload['capabilities'][CapabilityId],
             ]>).map(([capability, plan]) => {
-              if (capability === 'computer-use' && !isComputerUseAvailable()) return null;
               const label = capability === 'vision'
                 ? (zh ? '图片理解' : 'Vision')
                 : capability === 'image-generation'
                   ? (zh ? '图片生成' : 'Image generation')
-                  : capability === 'computer-use' ? (zh ? '电脑控制模型' : 'Computer use model') : capability.toUpperCase();
+                  : capability.toUpperCase();
               const automatic = plan.selectionSource !== 'explicit-config';
               const displayStatus = deriveCapabilityDisplayStatus(plan);
               const needsAttention = displayStatus === 'degraded' || displayStatus === 'misconfigured';
@@ -238,7 +230,7 @@ export function ModelCatalogStatus({ showCapabilities = true, embedded = false }
                         ? 'shrink-0 text-xs text-fg-muted'
                         : 'shrink-0 text-xs text-amber-600 dark:text-amber-400'}>
                       {displayStatus === 'ready'
-                        ? capability === 'computer-use' ? (zh ? '已配置' : 'Configured') : (zh ? '可用' : 'Ready')
+                        ? (zh ? '可用' : 'Ready')
                         : displayStatus === 'off'
                           ? (zh ? '已关闭' : 'Off')
                           : displayStatus === 'not-configured'
@@ -281,7 +273,6 @@ export function ModelCatalogStatus({ showCapabilities = true, embedded = false }
                   'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent',
                 ),
               };
-              if (capability === 'computer-use') return <Link key={capability} to="/settings/computer-use" {...props}>{content}</Link>;
               const use = ({ vision: 'vision', 'image-generation': 'image', stt: 'transcription', tts: 'speech' } as const)[capability];
               return <button key={capability} type="button" aria-haspopup="dialog" {...props} onClick={() => openCapabilitySettings(use, needsAttention ? 'services' : 'settings')}>{content}</button>;
             })}

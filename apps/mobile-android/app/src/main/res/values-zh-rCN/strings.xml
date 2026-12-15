@@ -1415,7 +1415,6 @@
     <string name="notes_format_placeholder_italic">斜体</string>
     <string name="notes_format_placeholder_strike">删除线</string>
     <string name="notes_format_placeholder_highlight">高亮内容</string>
-    <string name="assistant_ambient_computer">正在操作电脑…</string>
     <string name="assistant_ambient_browser">正在浏览网页…</string>
     <string name="assistant_ambient_image">正在绘制图片…</string>
     <string name="assistant_ambient_music">正在创作音乐…</string>
@@ -1428,7 +1427,6 @@
     <string name="assistant_ambient_content">正在整理内容…</string>
     <string name="assistant_ambient_working">正在处理中…</string>
     <string name="agent_live_preparing_tools">正在准备工具…</string>
-    <string name="agent_live_computer">正在操作电脑…</string>
     <string name="agent_live_browser">正在浏览网页…</string>
     <string name="agent_live_image">正在生成图片…</string>
     <string name="agent_live_music">正在生成音乐…</string>

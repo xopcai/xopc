@@ -2,7 +2,6 @@ import { currentDeviceExecutionActor } from '../../endpoint-tools/execution-acto
 import { hasGatewayScope } from '../security/gateway-scopes.js';
 import type { RealtimeAudience } from '../../realtime/broker.js';
 import { isBrowserAssistanceSuspended } from '../../browser/assistance.js';
-import { isComputerAssistanceSuspended } from '../../computer/assistance.js';
 import { getConnectionResumeInput, isConnectionSuspended } from '../../storage/sqlite/connection-wait-repository.js';
 import { isClarificationSuspended } from '../../storage/sqlite/clarification-wait-repository.js';
 import { isSecretRequestSuspended } from '../../storage/sqlite/secret-request-repository.js';
@@ -524,8 +523,7 @@ export async function *runGatewayAgent(
         const clarificationSuspended = isClarificationSuspended(conversationId, runId);
         const secretSuspended = isSecretRequestSuspended(conversationId, runId);
         const browserSuspended = isBrowserAssistanceSuspended(conversationId, runId);
-        const computerSuspended = isComputerAssistanceSuspended(conversationId, runId);
-        const assistanceSuspended = browserSuspended || computerSuspended;
+        const assistanceSuspended = browserSuspended;
         const suspended = connectionSuspended || clarificationSuspended || secretSuspended || assistanceSuspended;
         const cancelled = !assistanceSuspended && (mergedSignal.aborted || embeddedAborted);
         const endStatus = cancelled ? 'cancelled' : suspended ? 'suspended' : streamError ? 'error' : 'success';
@@ -548,8 +546,7 @@ export async function *runGatewayAgent(
         };
       } catch (error) {
         if (mergedSignal.aborted) {
-          const assistanceSuspended = isBrowserAssistanceSuspended(conversationId, runId)
-            || isComputerAssistanceSuspended(conversationId, runId);
+          const assistanceSuspended = isBrowserAssistanceSuspended(conversationId, runId);
           if (assistanceSuspended) {
             terminalStatus = 'suspended';
             taskRunStatus = 'succeeded';

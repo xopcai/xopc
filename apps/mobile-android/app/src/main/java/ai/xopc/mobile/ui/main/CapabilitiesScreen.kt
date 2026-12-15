@@ -21,6 +21,8 @@ import android.os.PersistableBundle
 import android.provider.MediaStore
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -371,7 +373,10 @@ internal fun CapabilityCard(
   leading: @Composable () -> Unit, trailing: (@Composable () -> Unit)? = null,
 ) {
   val colors = MaterialTheme.colorScheme
-  val press = if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier
+  val press = if (onClick != null) Modifier
+    .clickable(onClick = onClick)
+    .pointerInput(Unit) { detectHorizontalDragGestures { change, _ -> change.consume() } }
+  else Modifier
   Row(modifier.fillMaxWidth().heightIn(min = 76.dp).clip(themedCorners(18)).background(colors.surface)
     .then(press).padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(14.dp)) {

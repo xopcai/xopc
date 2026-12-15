@@ -85,6 +85,7 @@ struct MessageDetailView: View {
             }
         }
         .background(mobileTheme.panel)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("message-detail-content")
         .mobileSheetPreset(.large)
     }

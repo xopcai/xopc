@@ -4,7 +4,7 @@ layout: home
 hero:
   name: xopc
   text: Keep what matters moving.
-  tagline: "Open-source, local-first personal AI agent for work and life. Governed memory, verifiable task delivery, and live browser & Computer Use with one-click takeover—running on your machine across desktop, mobile, and messengers."
+  tagline: "Open-source, local-first personal AI agent for work and life. Governed memory, verifiable task delivery, and live browser automation with one-click takeover—running on your machine across desktop, mobile, and messengers."
   image:
     src: /loopi.svg
     alt: Loopi, your friendly xopc companion

@@ -33,14 +33,12 @@ export const ImageGenerationRouteSchema = ModelRouteSchema.extend({
   autoProviderFallback: z.boolean().default(false),
 }).strict();
 
-export const ComputerModelRouteSchema = ModelRouteSchema.extend({
-  fallbacks: z.array(ModelRefSchema).max(0, 'Computer Use does not support fallback models').default([]),
-}).strict();
-
-/** Ignore retired `phoneUse` key in existing local agent model records before strict validation. */
+/** Ignore retired `phoneUse`, `computerUse`, and `computerGrounding` keys in existing local agent model records before strict validation. */
 function stripRetiredModelFields(value: unknown): unknown {
-  if (!value || typeof value !== 'object' || Array.isArray(value) || !('phoneUse' in value)) return value;
-  const { phoneUse: _retired, ...rest } = value as Record<string, unknown>;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+  const record = value as Record<string, unknown>;
+  if (!('phoneUse' in record) && !('computerUse' in record) && !('computerGrounding' in record)) return value;
+  const { phoneUse: _phone, computerUse: _computer, computerGrounding: _grounding, ...rest } = record;
   return rest;
 }
 
@@ -64,8 +62,6 @@ export const AgentModelsDefaultsSchema = z.preprocess(
     background: ModelRouteSchema.optional(),
     intents: ModelIntentRoutesSchema.default({}),
     imageUnderstanding: ModelRouteSchema.optional(),
-    computerUse: ComputerModelRouteSchema.optional(),
-    computerGrounding: ComputerModelRouteSchema.optional(),
     imageGeneration: ImageGenerationRouteSchema.optional(),
   }).strict(),
 );
@@ -77,8 +73,6 @@ export const AgentModelsOverrideSchema = z.preprocess(
     background: ModelRouteSchema.nullable().optional(),
     intents: ModelIntentOverridesSchema.optional(),
     imageUnderstanding: ModelRouteSchema.nullable().optional(),
-    computerUse: ComputerModelRouteSchema.nullable().optional(),
-    computerGrounding: ComputerModelRouteSchema.nullable().optional(),
     imageGeneration: ImageGenerationRouteSchema.nullable().optional(),
   }).strict(),
 );

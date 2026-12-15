@@ -1,7 +1,6 @@
 import { VIDEO_MODEL_REFS } from '@xopcai/gateway-contract';
 import { voiceSupportsMode, type VoiceModeCapability } from '@xopcai/realtime-protocol/voice';
 
-import { isComputerModel, isDedicatedComputerProfile } from '../computer/model-policy.js';
 import { ConfigSchema, type Config } from '../config/schema.js';
 import { DEFAULT_AGENT_MODEL_REF, type AgentDefaults } from '../agent-config/index.js';
 import { AgentCatalogRepository } from '../agent-catalog/repository.js';
@@ -39,7 +38,7 @@ export type ApplyXopcCloudCapabilitySetupResult =
   | { configured: false; error: string; missing?: CloudCapability[] };
 
 function supportsCapability(model: CatalogModel, capability: CloudCapability): boolean {
-  if (model.availability !== 'available' || isDedicatedComputerProfile(model.computerUse?.profile)) return false;
+  if (model.availability !== 'available') return false;
   if (capability === 'chat') {
     return model.kind === 'language'
       && (model.operations.includes('chat.completions') || model.operations.includes('responses'));
@@ -125,7 +124,7 @@ export function selectXopcCloudCapabilities(
   };
 }
 
-/** Fill model uses without enabling desktop control or replacing explicit routes. */
+/** Fill model uses without replacing explicit routes. */
 export function completeXopcCloudModelRoutes(models: AgentDefaults['models'], source: CatalogSource): AgentDefaults['models'] {
   const next = structuredClone(models);
   const chat = recommendedModel(source, 'chat');
@@ -142,10 +141,6 @@ export function completeXopcCloudModelRoutes(models: AgentDefaults['models'], so
     for (const intent of ['reasoning', 'coding', 'review'] as const) next.intents[intent] ??= route(reasoning);
   }
   if (vision) next.intents.vision ??= route(vision);
-  const computer = source.models.filter(model => model.availability === 'available'
-    && isComputerModel({ ...model, provider: source.providerId, api: source.api }))
-    .sort((left, right) => compareCatalogModels(left, right))[0];
-  if (computer) next.computerUse ??= route(computer);
   return next;
 }
 

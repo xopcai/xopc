@@ -526,7 +526,7 @@ describe('conversation communication preferences', () => {
     const fullPersonalTools = [
       'read_file', 'data_batch', 'write_file', 'apply_patch', 'grep', 'find', 'list_dir', 'exec_command',
       'review_workspace', 'language_diagnostics', 'managed_job', 'update_plan',
-      'web_search', 'web_fetch', 'web_extract', 'browser_use', 'computer_use', 'device_use',
+      'web_search', 'web_fetch', 'web_extract', 'browser_use', 'device_use',
       'send_message', 'send_media', 'publish_artifacts', 'read_media', 'create_share',
       'user_context_search', 'user_context_get', 'user_context_update',
       'knowledge_search', 'knowledge_get', 'knowledge_write',

@@ -26,7 +26,7 @@ try {
   const results = new Map<string, { id: string; passed: boolean; reason: string; summary: string }>();
   const report = () => JSON.stringify({
     suite: 'xopc-local-browser-state',
-    surface: 'codex-computer-use',
+    surface: 'codex-browser',
     plannedTaskIds: taskIds,
     completed: results.size,
     passed: [...results.values()].filter(result => result.passed).length,

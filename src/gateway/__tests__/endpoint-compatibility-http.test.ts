@@ -4,7 +4,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { serve } from '@hono/node-server';
-import { COMPUTER_DESCRIPTOR } from '@xopcai/computer-control-contract';
 import { REALTIME_CAPABILITIES, REALTIME_PROTOCOL_VERSION } from '@xopcai/realtime-protocol';
 import { expect, it } from 'vitest';
 
@@ -35,7 +34,6 @@ it('checks compatibility through a running authenticated Gateway and its lazy ro
     expect(response.status).toBe(200);
     expect(response.headers.get('cache-control')).toBe('no-store');
     expect(await response.json()).toMatchObject({ payload: {
-      computerControl: COMPUTER_DESCRIPTOR,
       gatewayId: expect.stringMatching(/^[0-9a-f-]{36}$/),
       deviceFolderGatewayAccessV1: true,
       clarificationVersions: process.env.XOPC_CLARIFY_MULTI_QUESTION === 'false' ? [1] : [1, 2],

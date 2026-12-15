@@ -1420,7 +1420,6 @@
     <string name="notes_format_placeholder_italic">italic</string>
     <string name="notes_format_placeholder_strike">strikethrough</string>
     <string name="notes_format_placeholder_highlight">highlight</string>
-    <string name="assistant_ambient_computer">Working on your computer…</string>
     <string name="assistant_ambient_browser">Browsing the web…</string>
     <string name="assistant_ambient_image">Creating an image…</string>
     <string name="assistant_ambient_music">Creating music…</string>
@@ -1433,7 +1432,6 @@
     <string name="assistant_ambient_content">Preparing content…</string>
     <string name="assistant_ambient_working">Working on it…</string>
     <string name="agent_live_preparing_tools">Preparing tools…</string>
-    <string name="agent_live_computer">Working on your computer…</string>
     <string name="agent_live_browser">Browsing the web…</string>
     <string name="agent_live_image">Generating image…</string>
     <string name="agent_live_music">Generating music…</string>

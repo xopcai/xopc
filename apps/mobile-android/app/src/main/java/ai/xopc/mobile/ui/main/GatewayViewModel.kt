@@ -700,7 +700,6 @@ class GatewayViewModel internal constructor(application: Application, private va
   private val assistantRepository = AssistantRepository(session)
   private val noteDraftStore = NoteDraftStore(application)
   private val realtime = RealtimeClient(session, ai.xopc.mobile.gateway.DeviceTools(application, session))
-  internal val computerTakeoverTransport get() = realtime
   internal val browserPreview = ai.xopc.mobile.gateway.BrowserPreviewAccess(session, realtime)
   internal val sideChats = SideChatController(application, session, realtime, viewModelScope)
   internal val chatStarters = ChatStartersController(application, session, viewModelScope)

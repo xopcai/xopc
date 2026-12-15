@@ -1,13 +1,16 @@
 import crypto from 'node:crypto';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { COMPUTER_FRAME_MAX_BYTES, COMPUTER_FRAME_MAX_PIXELS } from '@xopcai/computer-control-contract';
 
 import {
   ENDPOINT_MAX_FILE_BYTES,
   ENDPOINT_MAX_ARTIFACT_BYTES,
+  SCREEN_CAPTURE_MAX_BYTES,
   type EndpointToolContent,
 } from '@xopcai/endpoint-tools-protocol';
+
+const ENDPOINT_FRAME_MAX_BYTES = SCREEN_CAPTURE_MAX_BYTES;
+const ENDPOINT_FRAME_MAX_PIXELS = 16_777_216;
 
 const GRANT_TTL_MS = 5 * 60_000;
 export const ENDPOINT_UPLOAD_MAX_BYTES = ENDPOINT_MAX_FILE_BYTES;
@@ -37,7 +40,7 @@ interface ArtifactTransfer {
 }
 
 interface UploadGrantRecord {
-  profile: 'durable' | 'computer-frame' | 'private';
+  profile: 'durable' | 'ephemeral-frame' | 'private';
   invocationId: string;
   endpointId: string;
   principalId?: string;
@@ -70,7 +73,7 @@ export interface EndpointUploadGrant {
 }
 
 export class EndpointUploadError extends Error {
-  constructor(message: string, readonly code: 'INVALID_UPLOAD_GRANT' | 'UPLOAD_TOO_LARGE' | 'INVALID_COMPUTER_FRAME' | 'UPLOAD_BUSY' = 'INVALID_UPLOAD_GRANT') {
+  constructor(message: string, readonly code: 'INVALID_UPLOAD_GRANT' | 'UPLOAD_TOO_LARGE' | 'INVALID_ENDPOINT_FRAME' | 'UPLOAD_BUSY' = 'INVALID_UPLOAD_GRANT') {
     super(message);
   }
 }
@@ -91,7 +94,7 @@ export class EndpointUploadService {
     this.pruneTimer.unref();
   }
 
-  createGrant(invocationId: string, endpointId: string, now = Date.now(), profile: 'durable' | 'computer-frame' | 'private' = 'durable', principalId?: string, scope?: EndpointInvocationScope): EndpointUploadGrant {
+  createGrant(invocationId: string, endpointId: string, now = Date.now(), profile: 'durable' | 'ephemeral-frame' | 'private' = 'durable', principalId?: string, scope?: EndpointInvocationScope): EndpointUploadGrant {
     const token = crypto.randomUUID();
     const grant: UploadGrantRecord = {
       profile,
@@ -100,7 +103,7 @@ export class EndpointUploadService {
       endpointId,
       token,
       expiresAt: now + GRANT_TTL_MS,
-      maxBytes: profile === 'computer-frame' ? COMPUTER_FRAME_MAX_BYTES : profile === 'private' ? 10 * 1024 * 1024 : ENDPOINT_UPLOAD_MAX_BYTES,
+      maxBytes: profile === 'ephemeral-frame' ? ENDPOINT_FRAME_MAX_BYTES : profile === 'private' ? 10 * 1024 * 1024 : ENDPOINT_UPLOAD_MAX_BYTES,
       maxFiles: profile === 'durable' ? DEFAULT_MAX_FILES : 1,
       uploadedFileIds: [],
       scope,
@@ -135,7 +138,7 @@ export class EndpointUploadService {
       throw new EndpointUploadError('Upload grant is invalid');
     }
     if (grant.expiresAt <= now) throw new EndpointUploadError('Upload grant expired');
-    if (grant.profile === 'computer-frame' && !params.validatedFrame) throw new EndpointUploadError('Computer frame requires image validation');
+    if (grant.profile === 'ephemeral-frame' && !params.validatedFrame) throw new EndpointUploadError('Endpoint frame requires image validation');
     if (grant.uploadedFileIds.length >= grant.maxFiles) {
       throw new EndpointUploadError('Upload grant file limit exceeded');
     }
@@ -149,13 +152,13 @@ export class EndpointUploadService {
     const fileId = crypto.randomUUID();
     const path = join(this.rootDir, fileId);
     const sha256 = crypto.createHash('sha256').update(params.bytes).digest('hex');
-    if (grant.profile !== 'computer-frame') writeFileSync(path, params.bytes, { flag: 'wx', mode: 0o600 });
+    if (grant.profile !== 'ephemeral-frame') writeFileSync(path, params.bytes, { flag: 'wx', mode: 0o600 });
     else {
       this.pruneFrames(now);
       const frames = [...this.frames.values()];
       if (frames.reduce((n, f) => n + f.bytes.length, params.bytes.length) > 128 * 1024 * 1024
         || frames.filter((f) => f.endpointId === grant.endpointId).reduce((n, f) => n + f.bytes.length, params.bytes.length) > 32 * 1024 * 1024) {
-        throw new EndpointUploadError('Computer frame memory budget exceeded');
+        throw new EndpointUploadError('Endpoint frame memory budget exceeded');
       }
       this.frames.set(fileId, { bytes: Buffer.from(params.bytes), expiresAt: now + 120_000, endpointId: grant.endpointId });
     }
@@ -168,7 +171,7 @@ export class EndpointUploadService {
       mimeType: params.mimeType,
       size: params.bytes.byteLength,
       sha256,
-      path: grant.profile === 'computer-frame' ? '' : path,
+      path: grant.profile === 'ephemeral-frame' ? '' : path,
     };
     this.files.set(fileId, file);
     grant.uploadedFileIds.push(fileId);
@@ -189,7 +192,7 @@ export class EndpointUploadService {
     if (grant) {
       for (const fileId of grant.uploadedFileIds) {
         if (!referenced.some((item) => item.fileId === fileId)) this.deleteFile(fileId);
-        else if (grant.scope && grant.profile !== 'computer-frame') {
+        else if (grant.scope && grant.profile !== 'ephemeral-frame') {
           if (this.invocationScopes.size >= 2048) {
             const oldest = this.invocationScopes.keys().next().value;
             if (oldest) this.invocationScopes.delete(oldest);
@@ -293,23 +296,23 @@ export class EndpointUploadService {
   async uploadValidated(params: Parameters<EndpointUploadService['upload']>[0]): Promise<EndpointUploadedFile> {
     const grant = this.getGrantLimits(params.invocationId, params.endpointId, params.token);
     if (params.bytes.length > grant.maxBytes) throw new EndpointUploadError('Uploaded file is too large', 'UPLOAD_TOO_LARGE');
-    if (grant.profile === 'computer-frame') {
+    if (grant.profile === 'ephemeral-frame') {
       if (this.validatingFrames.has(params.invocationId) || this.validatingFrames.size >= 2) {
-        throw new EndpointUploadError('Computer frame validation is busy', 'UPLOAD_BUSY');
+        throw new EndpointUploadError('Endpoint frame validation is busy', 'UPLOAD_BUSY');
       }
       this.validatingFrames.add(params.invocationId);
       try {
         const { default: sharp } = await import('sharp');
-        const metadata = await sharp(params.bytes, { limitInputPixels: COMPUTER_FRAME_MAX_PIXELS }).metadata();
+        const metadata = await sharp(params.bytes, { limitInputPixels: ENDPOINT_FRAME_MAX_PIXELS }).metadata();
         const format = params.mimeType === 'image/png' ? 'png' : params.mimeType === 'image/jpeg' ? 'jpeg' : undefined;
         if (!format || metadata.format !== format || !metadata.width || !metadata.height
-          || metadata.width * metadata.height > COMPUTER_FRAME_MAX_PIXELS || (metadata.pages ?? 1) !== 1) throw new EndpointUploadError('Invalid computer frame image', 'INVALID_COMPUTER_FRAME');
+          || metadata.width * metadata.height > ENDPOINT_FRAME_MAX_PIXELS || (metadata.pages ?? 1) !== 1) throw new EndpointUploadError('Invalid endpoint frame image', 'INVALID_ENDPOINT_FRAME');
         // Force a bounded decode; valid headers alone do not prove a valid image payload.
-        const decoded = await sharp(params.bytes, { limitInputPixels: COMPUTER_FRAME_MAX_PIXELS, failOn: 'warning' }).raw().toBuffer();
+        const decoded = await sharp(params.bytes, { limitInputPixels: ENDPOINT_FRAME_MAX_PIXELS, failOn: 'warning' }).raw().toBuffer();
         decoded.fill(0);
       } catch (error) {
         if (error instanceof EndpointUploadError) throw error;
-        throw new EndpointUploadError('Computer frame could not be decoded', 'INVALID_COMPUTER_FRAME');
+        throw new EndpointUploadError('Endpoint frame could not be decoded', 'INVALID_ENDPOINT_FRAME');
       } finally { this.validatingFrames.delete(params.invocationId); }
       // Revalidate after async decode; cancellation may have revoked the grant.
       return this.upload({ ...params, validatedFrame: true });
@@ -332,7 +335,7 @@ export class EndpointUploadService {
   }
 
   /** Single-consumer handoff, inaccessible through generic attachment routes. */
-  takeComputerFrame(fileId: string, invocationId: string): Uint8Array | undefined {
+  takeEphemeralFrame(fileId: string, invocationId: string): Uint8Array | undefined {
     this.pruneFrames(Date.now());
     if (this.files.get(fileId)?.invocationId !== invocationId) return undefined;
     const frame = this.frames.get(fileId);

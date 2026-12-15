@@ -196,12 +196,6 @@ internal sealed interface RealtimeSignal {
   data class Wakeup(val reason: WakeupReason) : RealtimeSignal
 }
 
-internal interface ComputerTakeoverTransport {
-  val computerTakeoverMessages: kotlinx.coroutines.flow.SharedFlow<JSONObject>
-  fun isComputerTakeoverSupported(): Boolean
-  fun sendComputerTakeover(payload: JSONObject): Boolean
-}
-
 /**
  * Single transport retry owner for the gateway realtime WebSocket.
  * Serializes Connect/Disconnect/RetryNow/NetworkChanged/Wakeup signals with a monotonic generation.
@@ -224,7 +218,7 @@ internal class RealtimeClient internal constructor(
   },
   private val helloTimeoutMs: Long = 10_000L,
   private val publishEnvironmentEnabled: Boolean = true,
-) : ComputerTakeoverTransport {
+) {
   constructor(
     gateway: GatewaySession,
     deviceTools: DeviceTools? = null,
@@ -313,9 +307,7 @@ internal class RealtimeClient internal constructor(
   private var readySocket: WebSocket? = null
   private var browserPreviewSupported = false
   private var browserManagedSupported = false
-  private var computerTakeoverSupported = false
   val browserPreviewMessages = MutableSharedFlow<JSONObject>(extraBufferCapacity = 64)
-  override val computerTakeoverMessages = MutableSharedFlow<JSONObject>(extraBufferCapacity = 64)
   val browserLiveUpdates = MutableSharedFlow<JSONObject>(extraBufferCapacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST)
   val sideChatEvents = MutableSharedFlow<SideChatRealtimeEvent>(extraBufferCapacity = 128, onBufferOverflow = BufferOverflow.DROP_OLDEST)
   private val extraTopics = mutableSetOf<String>()
@@ -422,14 +414,6 @@ internal class RealtimeClient internal constructor(
 
   @Synchronized
   fun isBrowserManagedSupported(): Boolean = browserManagedSupported
-
-  @Synchronized
-  override fun isComputerTakeoverSupported(): Boolean = appForeground && readySocket != null && computerTakeoverSupported
-
-  @Synchronized
-  override fun sendComputerTakeover(payload: JSONObject): Boolean =
-    computerTakeoverSupported && (appForeground || payload.optString("type") == "close") &&
-      readySocket?.send(frame("computer.takeover", payload)) == true
 
   fun watchRun(runId: String?) {
     val topic = runId?.takeIf(String::isNotBlank)?.let { "run:$it" }
@@ -955,7 +939,6 @@ internal class RealtimeClient internal constructor(
               .put("mobile.mcp-setup-card.v1")
               .put("browser.preview.v1")
               .put("browser.managed.v1")
-              .put("computer.takeover.v1")
               .put("realtime.background-keepalive.v1")
               .put("endpoint.background-tools.v1"),
           )
@@ -1094,7 +1077,6 @@ internal class RealtimeClient internal constructor(
         val caps = (0 until negotiated.length()).mapTo(HashSet()) { negotiated.optString(it) }
         browserPreviewSupported = "browser.preview.v1" in caps
         browserManagedSupported = "browser.managed.v1" in caps
-        computerTakeoverSupported = "computer.takeover.v1" in caps && XopcLinkLoopback.guard(origin) != null
         watchedRunTopic?.let { topic ->
           val resumeCursor = cursorRegistry.snapshot(topic)?.cursor ?: watchedRunSeq
           cursorRegistry.subscribe(topic, afterSeq = resumeCursor)
@@ -1215,9 +1197,6 @@ internal class RealtimeClient internal constructor(
             require(message.getInt("protocolVersion") == 2) { "INVALID_REALTIME_FRAME" }
             when (message.getString("kind")) {
               "browser.preview" -> browserPreviewMessages.emit(message.getJSONObject("payload"))
-              "computer.takeover" -> if (isComputerTakeoverSupported()) {
-                computerTakeoverMessages.emit(message.getJSONObject("payload"))
-              }
               "endpoint.message" -> {
                 val inner = message.getJSONObject("payload")
                 require(inner.optInt("protocolVersion") == 3) { "INVALID_ENDPOINT_FRAME" }

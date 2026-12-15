@@ -62,7 +62,7 @@ export const ELECTRON_ONLY_SETTINGS_TABS = new Set<Tab>([
 export const SETTINGS_SHELL_NAV_GROUPS: readonly SettingsShellNavGroup[] = [
   { id: 'general', tabs: ['settingsOverview', 'settingsAppearance', 'settingsKeyboardShortcuts', 'settingsSystem', 'settingsUpdates', 'settingsDesktopPet'] },
   { id: 'capabilities', tabs: ['settingsAssistant', 'settingsModels', 'settingsSearch', 'settingsAgentDefaults'] },
-  { id: 'connection', tabs: ['settingsGateway', 'settingsDevices', 'settingsAgentBrowser', 'settingsComputerUse', 'settingsTunnel', 'settingsMcpServer'] },
+  { id: 'connection', tabs: ['settingsGateway', 'settingsDevices', 'settingsAgentBrowser', 'settingsTunnel', 'settingsMcpServer'] },
   { id: 'data', tabs: ['settingsImports', 'sessions', 'usage', 'settingsShares', 'settingsDesktopApp'] },
   { id: 'diagnostics', tabs: ['settingsRuntimes', 'tracing', 'logs'] },
 ] as const;
@@ -113,7 +113,6 @@ export function browserDocsUrl(language: StoredLanguage): string {
 export function pathForTab(tab: Tab): string {
   if (tab === 'settingsKeyboardShortcuts') return '/settings/keyboard-shortcuts';
   if (tab === 'settingsAgentBrowser') return '/settings/agent-browser';
-  if (tab === 'settingsComputerUse') return '/settings/computer-use';
   if (tab === 'settingsModels') return capabilitySettingsPath('models');
   if (tab === 'settingsSearch') return capabilitySettingsPath('search');
   const section = tabToSettingsSection(tab);

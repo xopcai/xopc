@@ -118,7 +118,6 @@ struct AssistantView<Dock: View>: View {
 
     @State private var desktopChatTarget: DesktopChatTarget?
     @State private var sideChats = SideChatStore.shared
-    @State private var computerTakeover = ComputerTakeoverController()
     @State private var desktopTargetRetry = 0
     @State private var chatConnectionPhase: ChatConnectionPhase = .reconnecting
     @State private var chatConnectionNoticeStage = 0
@@ -161,25 +160,9 @@ struct AssistantView<Dock: View>: View {
 
     var body: some View {
         chatBody
-            .fullScreenCover(isPresented: Binding(
-                get: { computerTakeover.phase != .hidden },
-                set: {
-                    if !$0 {
-                        computerTakeover.close()
-                    }
-                }
-            )) {
-                ComputerTakeoverView(controller: computerTakeover)
-                    .interactiveDismissDisabled()
-            }
-            .task(id: computerTakeoverObservationKey) {
-                await computerTakeover.watch(configuration: configuration, conversationID: computerTakeoverConversationID)
-            }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active {
                     timestampReferenceDate = Date()
-                } else {
-                    computerTakeover.stopWatching()
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
@@ -199,7 +182,6 @@ struct AssistantView<Dock: View>: View {
                 await state.refreshUnreadHistory(conversation, using: GatewayClient(configuration: configuration))
             }
             .onDisappear {
-                computerTakeover.stopWatching()
                 onSessionReadTargetChanged(nil)
             }
     }
@@ -244,15 +226,6 @@ struct AssistantView<Dock: View>: View {
 
     private var browserLiveObservationKey: String {
         "\(ComposerDraftStore.accountScope(configuration))|\(conversation?.id ?? "")|\(isActive && scenePhase == .active)|\(state.isRunActive)"
-    }
-
-    private var computerTakeoverConversationID: String? {
-        guard isActive, scenePhase == .active, let conversation, !conversation.isDraft else { return nil }
-        return conversation.id
-    }
-
-    private var computerTakeoverObservationKey: String {
-        "\(ComposerDraftStore.accountScope(configuration))|\(configuration.baseURL.absoluteString)|\(computerTakeoverConversationID ?? "")"
     }
 
     private var activeBrowserLiveStatus: BrowserPreviewStatus? {
@@ -642,6 +615,7 @@ struct AssistantView<Dock: View>: View {
                 .padding(.top, 8)
                 .padding(.bottom, isAssistantConversation ? 6 : 8)
                 .frame(maxWidth: .infinity)
+                .accessibilityHidden(!isActive)
             }
         })
     }
@@ -1352,7 +1326,7 @@ struct AssistantView<Dock: View>: View {
                         .frame(maxWidth: .infinity)
                         .frame(minHeight: max(0, viewport.size.height - 24))
                     }
-                    .accessibilityIdentifier("chat-message-timeline")
+                    .accessibilityIdentifier(isActive ? "chat-message-timeline" : "inactive-chat-message-timeline")
                     .contentMargins(.top, chatHeaderClearance, for: .scrollContent)
                     .contentMargins(.bottom, 24, for: .scrollContent)
                 }
@@ -1426,7 +1400,7 @@ struct AssistantView<Dock: View>: View {
             }
             .id(conversation?.id)
             .modifier(ChatTimelineAlignment(commands: timelineScrollCommands) { finishBottomJump($0, scroller: scroller) })
-            .accessibilityIdentifier("chat-message-timeline")
+            .accessibilityIdentifier(isActive ? "chat-message-timeline" : "inactive-chat-message-timeline")
             .contentMargins(.top, chatHeaderClearance, for: .scrollContent)
             .contentMargins(.bottom, 24, for: .scrollContent)
             .coordinateSpace(name: "chat-scroll")
@@ -1585,18 +1559,10 @@ struct AssistantView<Dock: View>: View {
     private func timelineContent(cards: [String: [GeneratedMediaCard]], maximumMessageWidth: CGFloat,
                                  viewportHeight: CGFloat, scroller: ScrollViewProxy) -> some View
     {
-        Group {
-            if #available(iOS 18, *) {
-                LazyVStack(spacing: ChatAppearance.messageSpacing) {
-                    timelineRows(cards: cards, maximumMessageWidth: maximumMessageWidth,
-                                 viewportHeight: viewportHeight, scroller: scroller)
-                }
-            } else {
-                VStack(spacing: ChatAppearance.messageSpacing) {
-                    timelineRows(cards: cards, maximumMessageWidth: maximumMessageWidth,
-                                 viewportHeight: viewportHeight, scroller: scroller)
-                }
-            }
+        // Lazy height estimates can leave SwiftUI in a layout loop on long Markdown rows.
+        VStack(spacing: ChatAppearance.messageSpacing) {
+            timelineRows(cards: cards, maximumMessageWidth: maximumMessageWidth,
+                         viewportHeight: viewportHeight, scroller: scroller)
         }
         .coordinateSpace(name: "chat-timeline-content")
         .padding(.horizontal, ChatAppearance.timelineHorizontalPadding)
@@ -2735,10 +2701,9 @@ struct AssistantView<Dock: View>: View {
                         }
                         if let onOpenSidebar {
                             headerButton("打开导航", icon: Image(systemName: "line.3.horizontal"), action: onOpenSidebar)
-                                .accessibilityIdentifier("chat-header-sidebar")
+                                .accessibilityIdentifier(isActive ? "chat-header-sidebar" : "inactive-chat-header-sidebar")
                         }
                         Spacer(minLength: 0)
-                        computerTakeoverHeaderButton
                         if let browserStatus = activeBrowserLiveStatus, browserStatus.available,
                            !(browserStatus.mode == .extension && browserStatus.resolvedStatus == .needsUser)
                         {
@@ -2746,7 +2711,7 @@ struct AssistantView<Dock: View>: View {
                         }
                         headerButton("语音通话", icon: Image(systemName: "phone"), action: startRealtimeVoice)
                             .disabled(!canStartRealtimeVoice)
-                            .accessibilityIdentifier("chat-header-voice-call")
+                            .accessibilityIdentifier(isActive ? "chat-header-voice-call" : "inactive-chat-header-voice-call")
                     }
                     assistantFloatingCenterHeader
                 }
@@ -2759,7 +2724,7 @@ struct AssistantView<Dock: View>: View {
                         }
                         if let onOpenSidebar {
                             headerButton("打开导航", icon: Image(systemName: "line.3.horizontal"), action: onOpenSidebar)
-                                .accessibilityIdentifier("chat-header-sidebar")
+                                .accessibilityIdentifier(isActive ? "chat-header-sidebar" : "inactive-chat-header-sidebar")
                         }
                     }
                     ChatHeaderIdentityButton(identity: chatHeaderIdentity, avatar: ConfiguredAgentAvatar(
@@ -2773,7 +2738,6 @@ struct AssistantView<Dock: View>: View {
                     }
                     .id(conversation?.id)
                     HStack(spacing: 8) {
-                        computerTakeoverHeaderButton
                         if let browserStatus = activeBrowserLiveStatus, browserStatus.available,
                            !(browserStatus.mode == .extension && browserStatus.resolvedStatus == .needsUser)
                         {
@@ -2785,17 +2749,6 @@ struct AssistantView<Dock: View>: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("chat-floating-header")
-    }
-
-    @ViewBuilder
-    private var computerTakeoverHeaderButton: some View {
-        if computerTakeover.available, computerTakeoverConversationID != nil {
-            headerButton("computer_takeover_open", icon: Image(systemName: "display")) {
-                composerFocused = false
-                computerTakeover.open()
-            }
-            .accessibilityIdentifier("chat-computer-takeover")
-        }
     }
 
     private var assistantFloatingCenterHeader: some View {
@@ -2814,7 +2767,7 @@ struct AssistantView<Dock: View>: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("助理概览")
-            .accessibilityIdentifier("chat-header-assistant")
+            .accessibilityIdentifier(isActive ? "chat-header-assistant" : "inactive-chat-header-assistant")
             AssistantChatActivityBar(
                 configuration: configuration,
                 conversationID: assistantRecord?.conversationId ?? conversation?.id ?? "",

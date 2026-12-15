@@ -41,7 +41,7 @@ function title(
 describe('getToolExecutionTitle', () => {
   it.each(['en', 'zh'] as const)('does not claim a blocked operation executed while waiting in %s', language => {
     const chat = messages(language).chat;
-    for (const name of ['exec_command', 'browser_use', 'computer_use']) {
+    for (const name of ['exec_command', 'browser_use']) {
       expect(getPublicToolExecutionTitle({ name, result: { details: { status: 'waiting', kind: 'approval' } } },
         'completed', chat.toolActivity, friendly(language), chat.stepsClusterIng)).toBe(chat.toolActivity.waitingApproval);
     }
@@ -104,22 +104,17 @@ describe('getToolExecutionTitle', () => {
     expect(title('zh', 'tool_search', {}, 'completed')).toBe('查找可用工具');
   });
 
-  it('uses recognized desktop operations, browser actions and manual topics without displaying their payloads', () => {
+  it('uses recognized browser actions and manual topics without displaying their payloads', () => {
     const chat = messages('zh').chat;
     const publicTitle = (block: Parameters<typeof getPublicToolExecutionTitle>[0]) =>
       getPublicToolExecutionTitle(block, 'completed', chat.toolActivity, friendly('zh'), chat.stepsClusterIng);
-    expect(publicTitle({ name: 'computer_use', input: { op: 'run', goal: 'private text' },
-      result: JSON.stringify({ run: { actionsExecuted: 3 } }) })).toBe('执行了 3 次界面操作');
     expect(publicTitle({ name: 'browser_use', input: { action: 'fill', value: 'private text' } }))
       .toBe('已填写网页表单字段');
-    expect(publicTitle({ name: 'tool_manual', input: { tool: 'computer_use' } }))
-      .toBe('已查看工具使用说明 · 电脑操作');
+    expect(publicTitle({ name: 'tool_manual', input: { tool: 'browser_use' } }))
+      .toBe('已查看工具使用说明 · 浏览器操作');
     expect(publicTitle({ name: 'automation', input: { action: 'run' } })).toBe('已触发自动化运行');
     expect(publicTitle({ name: 'managed_job', input: { action: 'wait' } })).toBe('已检查后台任务更新');
     expect(publicTitle({ name: 'todo', input: { todos: [] } })).toBe('已更新待办清单');
-    expect(publicTitle({ name: 'computer_use', input: { op: 'private text' } })).toBe('操作了电脑');
-    expect(publicTitle({ name: 'computer_use', input: { op: 'run' },
-      result: { details: { run: { actionsExecuted: 0 } } } })).toBe('未触发界面操作');
   });
 
   it('reports web search results from activity metadata without echoing the query', () => {

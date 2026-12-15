@@ -6,6 +6,7 @@ struct ChatHeaderIdentityButton: View {
     let action: () -> Void
 
     @Environment(\.mobileTheme) private var mobileTheme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         Button(action: action) {
@@ -14,7 +15,8 @@ struct ChatHeaderIdentityButton: View {
                 Text(verbatim: identity.primaryText)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(mobileTheme.foreground)
-                    .lineLimit(1)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 2)
+                    .fixedSize(horizontal: false, vertical: true)
                     .truncationMode(.tail)
             }
             .padding(.horizontal, 14)

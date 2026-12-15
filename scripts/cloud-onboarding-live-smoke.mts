@@ -131,12 +131,11 @@ try {
     assert.equal(persisted.messages?.tts?.enabled, true);
     assert.equal(persisted.voice?.realtime.enabled, true);
     assert.ok(persisted.voice?.realtime.stt && persisted.voice.realtime.tts && persisted.voice.realtime.omni);
-    assert.equal(persisted.computer.enabled, false);
     assert.equal(persisted.browser.enabled, true);
     const models = repository.getSettings().defaults.models;
     for (const intent of ['fast', 'reasoning', 'coding', 'review', 'vision', 'understanding'] as const) assert.ok(models.intents[intent], intent);
     assert.ok(models.background && models.imageUnderstanding && models.imageGeneration);
-    return { selected, models, computerEnabled: persisted.computer.enabled };
+    return { selected, models };
   });
   await check('authenticated-gateway-voice-readiness', async () => {
     assert.equal((await fetch(origin + '/api/voice/realtime/status')).status, 401);

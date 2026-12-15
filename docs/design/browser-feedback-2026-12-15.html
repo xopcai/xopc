@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>xopc · 浏览器反馈与移动接管验证</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f5f7fa;color:#172337;font:16px/1.72 system-ui,"PingFang SC",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1060px;margin:auto;padding:48px 22px}header{padding:0 4px 18px}
+h1,h2,h3,p{margin:0 0 12px}h1{font-size:clamp(27px,4vw,41px);letter-spacing:-.025em;line-height:1.25}h2{font-size:22px}h3{font-size:16px;margin-top:20px}
+small,footer,.note{color:#52627a;font-size:14px}small{display:block;letter-spacing:.08em;font-weight:650;margin-bottom:14px}
+section,article{border:1px solid #dae1ea;background:white;border-radius:15px;padding:24px;margin:18px 0}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}article{margin:0;padding:18px}strong{font-weight:650}
+article b{display:block;color:#1657ac;font-size:29px;line-height:1.4;margin:6px 0}
+div.scroll{overflow:auto;margin:12px 0 16px}table{width:100%;border-collapse:collapse;white-space:nowrap;font-size:15px}
+td,th{text-align:right;padding:10px 12px;border-bottom:1px solid #e3e9ef}th{color:#48576e;background:#f5f7fa;font-size:14px}
+td:first-child,th:first-child{text-align:left}tr:last-child td{border-bottom:0}
+summary{cursor:pointer;color:#1657ac}details{margin-top:16px}details p{margin-top:10px}
+code{overflow-wrap:anywhere}pre{font-size:13px;overflow:auto;padding:14px;background:#f5f7fa;border-radius:8px}p:last-child{margin-bottom:0}
+@media(max-width:690px){main{padding:24px 12px}.grid{grid-template-columns:1fr;gap:8px}section,article{padding:16px}article b{font-size:24px}td,th{padding:8px}h2{font-size:19px}}
+@media print{main{padding:0}body{background:white;font-size:11pt}article,table{break-inside:avoid}section{padding:12px}td,th{font-size:10pt;padding:6px}pre{white-space:pre-wrap}}
+</style>
+<main>
+<header>
+<small>xopc　/　BROWSER USE　　 2026.12.15</small>
+<h1>浏览器反馈与移动接管验证</h1>
+<p>页面已经明确显示保存成功时，浏览器现在可以立即继续。手机看到可用画面、获得控制权后才能输入。模型任务中 Flash 少用了 Token，Sol 的端到端耗时仍有波动。</p>
+</header>
+<div class="grid">
+<article>保存结果出现到下一次点击<b>1,533.5 → 25.4 ms</b><span class="note">各 20 轮中位数 · 含无关慢请求</span></article>
+<article>直连和本机 TURN 接管<b>6 / 6 通过</b><span class="note">每轮仅生效一次 · 交还后重新观察</span></article>
+<article>Flash 本地三项总 Token<b>−15.4%</b><span class="note">均通过 3 项 · 总耗时增加约 1%</span></article>
+</div>
+<section>
+<h2>01　等待页面结果</h2>
+<p>Playwright 与 Electron 共用页面条件检查。指定 <code>expect</code> 时，监听 DOM 和导航事件，并在观察结果中复核。未指定条件时沿用原来的稳定等待。页面切换、人工接管或版本失效会中止后续动作，结果不明的写操作不会自动重试。</p>
+<div class="scroll"><table>
+<thead><tr><th>耗时（毫秒）</th><th>原 P50</th><th>新 P50</th><th>原 P95</th><th>新 P95</th></tr></thead>
+<tbody><tr><td>保存提示 → 点击确认</td><td>1,533.5</td><td>25.4</td><td>1,543.1</td><td>27.3</td></tr>
+<tr><td>两步操作总计</td><td>1,795</td><td>167</td><td>1,812</td><td>174</td></tr></tbody>
+</table></div>
+<p class="note">本地 Chromium 在保存后延迟 100 ms 显示结果，同时发起 1,500 ms 的无关请求。两组都记录了 20 次保存、20 次确认，每轮页面版本增加 2。P95 取升序第 19 项。该实验专门放大了无关请求造成的等待，日常网页收益取决于页面行为。</p>
+</section>
+<section>
+<h2>02　从画面可见到安全交还</h2>
+<p>视频发布和页面采集并行启动，解码繁忙时只保留最近一帧等待处理。接收端区分已连接、画面已呈现和可输入。隐私暂停时清理旧帧，交还时检查持有人与控制版本，桌面端等待已派发的输入结束。</p>
+<div class="scroll"><table>
+<thead><tr><th>Chromium 路径</th><th>通过</th><th>画面与通道就绪 P50</th><th>点击到画面变化 P50</th></tr></thead>
+<tbody><tr><td>本机直连</td><td>3 / 3</td><td>77 ms</td><td>64 ms</td></tr>
+<tr><td>强制本机 TURN</td><td>3 / 3</td><td>216 ms</td><td>61 ms</td></tr></tbody>
+</table></div>
+<p>真实页面经 xopc 浏览器运行时和 WebRTC 发给另一 Chromium 中的共享播放器。每轮验证了人工控制期间代理让权、重复点击被拒、交还后旧输入被拒、恢复请求入队，以及重新观察时页面只记了一次点击。</p>
+<p class="note">信令和模拟任务在进程内运行。就绪时间从打开查看器开始，画面变化由视频帧回调读像素判定，不含实体屏幕显示延迟。TURN 两端均核实为 relay。每组只有 3 次，不能据此判断中继比直连更快。</p>
+<h3>静态画面和手机接管</h3>
+<p>单张 640 × 392 静态图冷启动实验中，优先 H.264 再恢复至 VP8 的首帧中位数为 5,017 ms（3 次）。托管浏览器优先 VP8 后为 231 ms（5 次）。两组均在同一台 Mac 的 Chromium 中运行。扩展仍优先 H.264。</p>
+<p>Android API 35 模拟器使用 xopc 的 Compose 入口与 WebView。单独复测时，正常路径从请求到呈现且通道就绪为 807 ms，模拟 H.264 零帧后恢复为 2,220 ms，各测 1 次。视频和数据通道真实运行，对端在本地，信令及交还确认由测试提供。</p>
+<details><summary>查看每轮原始计时（毫秒）</summary>
+<p>直连就绪 117 / 77 / 74，点击到画面变化 59 / 64 / 72。中继就绪 219 / 216 / 201，点击到画面变化 53 / 61 / 65。后续两次直连单独检查也通过，就绪 92 / 131，点击到画面变化 74 / 171，未并入配对批次。</p>
+<p>静态图 H.264 优先 4,681 / 5,017 / 5,471，VP8 优先 284 / 219 / 231 / 256 / 228。静态图记录首帧，接管实验要求首帧和控制通道都就绪，两者场景与启动条件不同。</p></details>
+</section>
+<section>
+<h2>03　两个模型的浏览器任务</h2>
+<p>对照为 <code>42fa0d9da</code>，优化组来自本轮开发中的 main 工作区。各任务每组只跑 1 次。下表的调用、Token 和耗时均按组求和，箭头左侧为对照。工具调用次数与模型轮次分开统计。</p>
+<div class="scroll"><table>
+<thead><tr><th>任务组 · 模型</th><th>通过情况</th><th>工具调用</th><th>Token</th><th>耗时（秒）</th></tr></thead>
+<tbody>
+<tr><td>本地 · Sol</td><td>3/3 → 3/3</td><td>9 → 9</td><td>41,675 → 41,584</td><td>39.09 → 37.58</td></tr>
+<tr><td>本地 · Flash</td><td>3/3 → 3/3</td><td>17 → 14</td><td>112,502 → 95,183</td><td>32.38 → 32.69</td></tr>
+<tr><td>Verified · Sol</td><td>2/2 → 2/2</td><td>11 → 11</td><td>66,147 → 65,997</td><td>41.91 → 45.55</td></tr>
+<tr><td>Verified · Flash</td><td>两项无法评分 → 2/2</td><td>17 → 18</td><td>163,964 → 152,202</td><td>40.10 → 34.55</td></tr>
+</tbody></table></div>
+<p><strong>Flash 的变化主要体现在输出格式和 Token 消耗。</strong>原先两份回答在 JSON 外附带文字，评分器返回空分。明确输出格式后两项都获满分。写入任务在两版各有一次 POST，不能把空分算成操作失败。本地关闭工单任务两版均触及 Token 预算，数据库验收通过。</p>
+<p><strong>Sol 还需查明慢在哪一步。</strong>本地总耗时减少 1.51 秒，Verified 增加 3.64 秒。两项 Verified 任务的模型轮次合计均为 13，Flash 从 19 增至 20。当前样本无法证明模型整体提速。</p>
+<details><summary>任务、环境与统计口径</summary>
+<p>模型为 <code>xopc-cloud/openai-codex/gpt-6.1-sol</code> 和 <code>deepseek/deepseek-flash</code>。本地任务依次为购物车、关闭工单、长页提取。WebArena-Verified 1.2.3 选择 Reddit #27 查询和 #399 个人简介更新，每组重建同镜像 Docker 环境，工具预算 25 次，使用原评分器与 HAR。计时取任务自身耗时，排除容器启动和外部评分。修正格式后复用原题，未进行盲测。</p>
+<p>镜像摘要 <code>sha256:0594908059a03e5f610005689440a95c05e776e734006197c7b1eba12734cb46</code></p></details>
+</section>
+<section>
+<h2>04　验证范围与下一关</h2>
+<p>相关 Vitest 49 个文件共 443 项通过。本地确定性浏览器回归通过 18/18。根项目、Electron 和本轮基准脚本通过 TypeScript 检查。Android 定向仪器测试 3 项通过。iOS arm64 模拟器与 HarmonyOS 完成构建检查，共享播放器资源一致。</p>
+<p>Android 全量仪器测试构建仍有既有接口错误，本次仅编译选定的两份测试文件。未覆盖手机真机配对、公网中继、网络切换、功耗和长时视频稳定性。下一轮应在真机交替跑直连与中继，记录首帧、接管、断线恢复与输入生效时间，并用新任务多轮复核两模型。</p>
+<details><summary>本地复跑命令</summary>
+<pre>node --import tsx scripts/browser-benchmark/feedback.mts 20
+node --import tsx scripts/browser-benchmark/live-takeover.mts
+node --import tsx scripts/evaluate-browser-e2e-llm.mts --model xopc-cloud/openai-codex/gpt-6.1-sol --suite local --limit 3 --concurrency 1
+node --import tsx scripts/evaluate-browser-e2e-llm.mts --model deepseek/deepseek-flash --suite local --limit 3 --concurrency 1</pre>
+<p>模型任务需要本地提供商配置。强制中继需另配可用的 TURN 服务，并设置 <code>XOPC_BROWSER_PREVIEW_FORCE_RELAY=1</code>。</p></details>
+</section>
+<footer>xopc · 工程验证记录　/　2026 年 12 月 15 日</footer>
+</main>
+</html>

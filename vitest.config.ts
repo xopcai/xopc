@@ -52,9 +52,9 @@ export default defineConfig({
       {
         extends: true,
         test: {
-          name: 'computer-desktop',
+          name: 'electron-desktop',
           include: [
-            'electron/computer/**/*.{test,spec}.{ts,tsx}',
+            'electron/endpoint/**/*.{test,spec}.{ts,tsx}',
             'electron/browser/**/*.{test,spec}.{ts,tsx}',
             'electron/screenshot/**/*.{test,spec}.{ts,tsx}',
             'electron/__tests__/gateway-process*.test.ts',

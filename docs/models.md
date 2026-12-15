@@ -18,7 +18,7 @@ In the desktop or web console, open **Settings → Capabilities → Models**.
 
 Built-in provider endpoints, model capabilities, and compatibility settings come from `@earendil-works/pi-ai`. xopc adds UI descriptions and setup flows without duplicating those catalogs. Anthropic, Kimi Coding, OpenAI, and GitHub Copilot OAuth use pi's provider-auth implementation.
 
-xopc maintains additional presets only for endpoints absent from pi, including DashScope ordinary APIs, Volcengine/BytePlus, StepFun, and Zhipu ordinary APIs. `zai` and `zai-coding-cn` are pi's international and China Coding Plan providers; `zai-api` and `zhipu-cn` are separate ordinary API endpoints. XOPC Cloud and dedicated Computer Use capabilities remain xopc additions. MiniMax uses pi's API-key authentication.
+xopc maintains additional presets only for endpoints absent from pi, including DashScope ordinary APIs, Volcengine/BytePlus, StepFun, and Zhipu ordinary APIs. `zai` and `zai-coding-cn` are pi's international and China Coding Plan providers; `zai-api` and `zhipu-cn` are separate ordinary API endpoints. XOPC Cloud remains an xopc addition. MiniMax uses pi's API-key authentication.
 
 ## Choose a model
 
@@ -60,7 +60,7 @@ The default **Fill missing** mode retains uses and task intents backed by config
 
 Recommendations come from a shared server-side engine over the existing pi catalog and media adapters. The preview includes the current routes and a configuration/catalog revision. Concurrent changes require a fresh review. Credentials and model assignments are saved separately, so a failed assignment can be retried with the saved connection. The flow does not make a billable test request or claim that account quota/model access has been verified.
 
-Only checked global uses change. Their fallback lists are cleared, and image auto-provider fallback is disabled. Agent/session overrides, unselected voice uses, Computer Use and the explicit `understanding` intent keep their existing configuration. Explicit empty Agent fallback lists remain empty; they do not acquire a global provider fallback.
+Only checked global uses change. Their fallback lists are cleared, and image auto-provider fallback is disabled. Agent/session overrides, unselected voice uses, and the explicit `understanding` intent keep their existing configuration. Explicit empty Agent fallback lists remain empty; they do not acquire a global provider fallback.
 
 ### Alibaba Bailian subscription
 
@@ -133,18 +133,15 @@ Use `xopc logs tail` to find the provider's first error. Do not post full reques
 
 ## XOPC Cloud public services
 
-After signing in to XOPC Cloud, choose `xopc-cloud/auto` for ordinary chat or `xopc-cloud/advanced` for the advanced tier. Images, recognition, synthesis and realtime voice use the public `image`, `stt`, `tts` and `realtime` entries. Computer Use has its own `xopc-cloud/computer` entry; select it in Computer Use settings, separately from chat. Availability depends on the signed-in catalog and account permissions. Codex retains its separate authorization and catalog entries.
+After signing in to XOPC Cloud, choose `xopc-cloud/auto` for ordinary chat or `xopc-cloud/advanced` for the advanced tier. Images, recognition, synthesis and realtime voice use the public `image`, `stt`, `tts` and `realtime` entries. Availability depends on the signed-in catalog and account permissions. Codex retains its separate authorization and catalog entries.
 
 1. Sign in through Model settings and wait for the catalog to load.
 2. Select a chat service and send a test message.
 3. Check Image and Voice settings separately; successful chat does not establish availability of every capability.
-4. For desktop Computer Use, select `xopc-cloud/computer` and complete the [native setup](./computer-use.md).
-5. Review displayed usage and limits before batch generation or long calls.
+4. Review displayed usage and limits before batch generation or long calls.
 
 New installations default to `xopc-cloud/auto`, which still requires authorization. You can choose your own API key or a local service instead. After upgrading and loading the cloud catalog, previous cloud references migrate by capability; third-party model choices are preserved. For an unavailable model, update the app, reload the catalog and explicitly select an available service instead of entering an old supplier model ID.
 
 Model and voice labels follow the interface language (`zh-CN` or `en`), with the original name as a fallback. Localized labels do not change model IDs. The hosted voice ID is `default`, displayed as “默认音色” or “Default voice”.
-
-The previous cloud Computer Use ID `computer-gui-plus-preview` migrates to `computer`; the GUI-Plus capability stays available through the dedicated entry.
 
 A public service name does not promise a fixed underlying supplier. Submitted context follows the cloud service's data boundary; connecting does not automatically upload the entire local database. See [XOPC Platform](./platform.md) for platform connection and private deployments.

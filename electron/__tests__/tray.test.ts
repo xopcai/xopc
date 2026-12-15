@@ -54,7 +54,6 @@ import {
   buildTrayMenuTemplate,
   createTray,
   destroyTray,
-  updateTrayComputerControlActive,
   updateTrayDesktopPetState,
   updateTrayShortcuts,
   updateTrayTunnelStatus,
@@ -70,7 +69,6 @@ function createActions(): TrayActions {
     toggleDesktopPet: vi.fn(),
     openDevTools: vi.fn(),
     quit: vi.fn(),
-    stopComputer: vi.fn(),
   };
 }
 
@@ -89,7 +87,6 @@ describe('buildTrayMenuTemplate', () => {
       t,
       {
         tunnelStatus: 'disconnected',
-        computerControlActive: false,
         desktopPet: { enabled: false, visible: false },
         toggleWindowAccelerator: 'Command+Shift+Space',
         screenshotAccelerator: 'Command+Control+A',
@@ -131,26 +128,6 @@ describe('buildTrayMenuTemplate', () => {
     expect(actions.quickCapture).toHaveBeenCalledTimes(1);
   });
 
-  it('pins Stop Desktop Control at the top only while computer control is active', () => {
-    const t = getElectronMenuMessages('en');
-    const actions = createActions();
-    const template = buildTrayMenuTemplate(
-      actions,
-      t,
-      {
-        tunnelStatus: 'connected',
-        computerControlActive: true,
-        desktopPet: { enabled: false, visible: false },
-      },
-      { showDeveloperItems: false },
-    );
-
-    expect(template[0]?.label).toBe('Stop Desktop Control · Ctrl+Alt+Esc');
-    expect(template[1]?.type).toBe('separator');
-    template[0]?.click?.(undefined as never, undefined, undefined as never);
-    expect(actions.stopComputer).toHaveBeenCalledTimes(1);
-  });
-
   it('shows dynamic desktop pet toggle only when enabled or visible', () => {
     const t = getElectronMenuMessages('zh');
     const actions = createActions();
@@ -160,7 +137,6 @@ describe('buildTrayMenuTemplate', () => {
       t,
       {
         tunnelStatus: 'disconnected',
-        computerControlActive: false,
         desktopPet: { enabled: true, visible: false },
       },
       { showDeveloperItems: false },
@@ -173,7 +149,6 @@ describe('buildTrayMenuTemplate', () => {
       t,
       {
         tunnelStatus: 'disconnected',
-        computerControlActive: false,
         desktopPet: { enabled: true, visible: true },
       },
       { showDeveloperItems: false },
@@ -189,17 +164,14 @@ describe('tray dynamic refresh & platform click behavior', () => {
     createTray('/tmp', actions, getElectronMenuMessages('en'));
     expect(trayState.setContextMenu).toHaveBeenCalledTimes(1);
 
-    updateTrayComputerControlActive(true);
+    updateTrayDesktopPetState({ enabled: true, visible: true });
     expect(trayState.setContextMenu).toHaveBeenCalledTimes(2);
 
-    updateTrayDesktopPetState({ enabled: true, visible: true });
+    updateTrayTunnelStatus('connected');
     expect(trayState.setContextMenu).toHaveBeenCalledTimes(3);
 
-    updateTrayTunnelStatus('connected');
-    expect(trayState.setContextMenu).toHaveBeenCalledTimes(4);
-
     updateTrayShortcuts({ screenshotAccelerator: 'Control+Alt+S' });
-    expect(trayState.setContextMenu).toHaveBeenCalledTimes(5);
+    expect(trayState.setContextMenu).toHaveBeenCalledTimes(4);
   });
 
   it('restores the window on single left-click on Windows only', () => {

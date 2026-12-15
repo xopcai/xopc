@@ -5,7 +5,6 @@ import zhAutomations from './zh/automations.json' with { type: 'json' };
 import zhCapabilities from './zh/capabilities.json' with { type: 'json' };
 import zhChannels from './zh/channels.json' with { type: 'json' };
 import zhChat from './zh/chat.json' with { type: 'json' };
-import zhComputer from './zh/computer.json' with { type: 'json' };
 import zhCron from './zh/cron.json' with { type: 'json' };
 import zhImports from './zh/imports.json' with { type: 'json' };
 import zhLogs from './zh/logs.json' with { type: 'json' };
@@ -26,7 +25,6 @@ import zhWorkspace from './zh/workspace.json' with { type: 'json' };
 
 /** Full Chinese message tree; assembled from `locales/zh/*.json` fragments. */
 export const zh = {
-  ...zhComputer,
   ...zhImports,
   ...zhAgents,
   ...zhAutomations,

@@ -153,7 +153,7 @@ describe('LocalAppService', () => {
       const execution = getExecutionAuthority()!;
       expect(execution.allowsTool('read_file')).toBe(true);
       expect(() => execution.assertTool?.('read_file', { path: 'SOUL.md' })).toThrow('outside this execution scope');
-      for (const tool of ['write_file', 'bash', 'exec_command', 'computer_use', 'xopc_use', 'tool_search']) expect(execution.allowsTool(tool)).toBe(false);
+      for (const tool of ['write_file', 'bash', 'exec_command', 'browser_use', 'xopc_use', 'tool_search']) expect(execution.allowsTool(tool)).toBe(false);
       const model = { id: 'priced', provider: 'fixture', baseUrl: 'http://127.0.0.1', contextWindow: 100, maxTokens: 10,
         cost: { input: 1, output: 1, cacheRead: 1, cacheWrite: 1 } };
       execution.reserveModel(model);

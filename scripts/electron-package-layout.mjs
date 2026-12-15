@@ -6,7 +6,6 @@ import { join, posix, relative, sep } from 'node:path';
 export const DESKTOP_PACKAGE_PATHS = [
   'out/main/index.js', 'out/main/main.js',
   'out/preload/index.cjs',
-  'out/preload/computer-preview.cjs', 'out/preload/computer-preview.html',
   'out/preload/permission-guide.cjs', 'out/preload/permission-guide.html',
   'out/preload/screenshot-overlay.cjs', 'out/preload/screenshot-overlay.html',
   'out/preload/screenshot-pin.cjs', 'out/preload/screenshot-pin.html',

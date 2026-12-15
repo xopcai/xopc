@@ -89,16 +89,20 @@ class ConversationRepositoryTest {
     assertEquals("A separate turn", messages[2].text)
   }
 
-  @Test fun executionDetailUsesOnlyBoundedPublicProjection() {
-    val detail = ConversationRepository.parseExecutionDetail("turn-1", """{"detail":{"turnId":"turn-1","steps":[{"id":"a","kind":"thinking"},{"id":"b","kind":"tool","category":"search","preview":"weather report","status":"done"},{"id":"c","kind":"tool","category":"search","preview":"latest forecast","status":"done"}]}}""")
-    assertEquals("weather report", detail.steps[1].preview)
-    assertEquals("search", detail.steps[2].category)
-    assertThrows(IllegalArgumentException::class.java) {
-      ConversationRepository.parseExecutionDetail("another-turn", """{"detail":{"turnId":"turn-1","steps":[]}}""")
-    }
-    assertThrows(IllegalArgumentException::class.java) {
-      ConversationRepository.parseExecutionDetail("turn-1", """{"detail":{"turnId":"turn-1","steps":[{"id":"x","kind":"raw"}]}}""")
-    }
+  @Test fun historyCountsToolCallsOnceAndKeepsBoundedNarrationSeparateFromAnswers() {
+    val id = "11111111-2222-3333-4444-555555555555"
+    val preview = "a".repeat(160)
+    val raw = """{"session":{"key":"$id","messages":[
+      {"id":"a1","role":"assistant","turnId":"turn-1","toolCalls":[{"id":"t1"}],
+        "rawContent":[{"type":"text","presentation":"narration","text":"${preview}overflow"},
+          {"type":"toolCall","id":"t1"},{"type":"thinking","text":"private"}]},
+      {"id":"a2","role":"assistant","turnId":"turn-1","rawContent":[
+        {"type":"tool_use","id":"t2"},{"type":"text","presentation":"answer","text":"Forecast"}]}
+    ]}}"""
+    val message = ConversationRepository.parseHistory(id, raw).messages.single()
+    assertEquals(2, message.executionStepCount)
+    assertEquals(preview, message.narrations.single().text)
+    assertEquals("Forecast", message.text)
   }
 
   @Test fun emptyPageEndsPaginationEvenIfGatewayClaimsMore() {
@@ -270,12 +274,15 @@ class ConversationRepositoryTest {
     assertEquals(listOf("off", "low", "high"), models.models.single().thinkingOptions)
   }
 
-  @Test fun agentCatalogRequiresDefaultToBeAnAvailableAgent() {
+  @Test fun agentCatalogFallsBackToFirstAvailableAgentWhenDefaultIsMissing() {
     val catalog = ConversationRepository.parseAgents("""{"ok":true,"payload":{"defaultId":"main","agents":[{"id":"main","name":"Main"},{"id":"research","name":"Research","description":"Explore sources"}]}}""")
     assertEquals("main", catalog.defaultId)
     assertEquals(listOf("main", "research"), catalog.agents.map { it.id })
+    val fallback = ConversationRepository.parseAgents(
+      """{"ok":true,"payload":{"defaultId":"missing","agents":[{"id":"research"},{"id":"main"}]}}""")
+    assertEquals("research", fallback.defaultId)
     assertThrows(IllegalArgumentException::class.java) {
-      ConversationRepository.parseAgents("""{"ok":true,"payload":{"defaultId":"missing","agents":[{"id":"main"}]}}""")
+      ConversationRepository.parseAgents("""{"ok":true,"payload":{"defaultId":"missing","agents":[]}}""")
     }
   }
 }

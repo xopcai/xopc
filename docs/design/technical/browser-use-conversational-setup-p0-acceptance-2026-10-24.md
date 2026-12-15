@@ -61,7 +61,7 @@ pnpm exec tsx scripts/verify-browser-setup.mts
 1. 引导读取工具原先也被延迟隐藏，模型可能无法开始读取 Skill。将 `skill_view`、`skills_list`、`tool_manual` 作为轻量引导工具预先声明，业务工具继续按需加载；加强引用内的精确工具发现指引。
 2. 扩展没有跟上设备请求签名协议。补齐刷新请求与签名的 `requestProofVersion`，校验签名响应版本，对 HTTP 请求的正文、目标、凭据与约定头部进行签名。
 3. 浏览器 WebSocket 无法设置 upgrade 自定义头。在 Realtime hello 中传递相同的密钥签名证明，Gateway 仍执行票据绑定、签名和防重放校验；没有无签名降级路径。原生客户端可继续使用 upgrade header。
-4. 启用 Browser 后旧聊天缓存了未启用时的工具列表。将 Browser/Computer/Phone 的启用开关纳入 Agent 工具快照版本，下一轮自动重建，避免要求用户新开聊天。
+4. 启用 Browser 后旧聊天缓存了未启用时的工具列表。将 Browser 的启用开关纳入 Agent 工具快照版本，下一轮自动重建，避免要求用户新开聊天。
 
 复现（macOS；从安全环境注入 `DASHSCOPE_API_KEY`，不把密钥写入命令或仓库）：
 

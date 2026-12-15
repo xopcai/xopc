@@ -17,7 +17,7 @@ import { createEndpointContextPublisher } from './context-publisher';
 export function EndpointToolBridge() {
   useEffect(() => {
     const desktop = isElectron();
-    if (desktop && window.electronAPI?.computer) {
+    if (desktop && window.electronAPI?.desktopEndpoint) {
       let stopped = false;
       let environmentSupported = false;
       let activeToken: string | undefined;
@@ -33,9 +33,9 @@ export function EndpointToolBridge() {
       }).catch(() => { if (!stopped) publishTurnEnvironmentSupport(false); });
       const sync = async () => {
         try {
-          const state = await window.electronAPI!.computer!.status();
+          const state = await window.electronAPI!.desktopEndpoint!.status();
           if (stopped) return;
-          if (state.claim) {
+          if (state?.claim) {
             publishEndpointTurnClaim(state.claim.endpointId, state.claim.token);
             if (environmentSupported && activeToken !== state.claim.token) {
               activeToken = state.claim.token;

@@ -41,6 +41,7 @@ struct NoteRichCanvasView: View {
     @State var linkAlertOpen = false
     @State var linkLabelDraft = ""
     @State var linkURLDraft = ""
+    @State var pendingBlockFocus: String?
     @FocusState var focusedField: FocusField?
 
     var activeBlock: NoteDocBlock? {
@@ -84,6 +85,14 @@ struct NoteRichCanvasView: View {
                 .frame(maxWidth: .infinity)
             }
             .scrollDismissesKeyboard(.interactively)
+            .onChange(of: focusedField) { _, focus in
+                if focus != nil {
+                    pendingBlockFocus = nil
+                }
+                if case let .block(id) = focus, let index = blocks.firstIndex(where: { $0.id == id }) {
+                    activeBlockIndex = index
+                }
+            }
             .onChange(of: activeBlockIndex) { _, newIndex in
                 onActiveBlockChange(newIndex)
                 if blocks.indices.contains(newIndex) {

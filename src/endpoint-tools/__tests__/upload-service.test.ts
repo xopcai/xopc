@@ -20,7 +20,7 @@ describe('EndpointUploadService', () => {
     try {
       const bytes = await sharp({ create: { width: 8, height: 8, channels: 3, background: 'blue' } }).png().toBuffer();
       const inputs = ['a', 'b', 'c'].map(invocationId => ({ invocationId, endpointId: 'desktop',
-        token: service.createGrant(invocationId, 'desktop', Date.now(), 'computer-frame').token,
+        token: service.createGrant(invocationId, 'desktop', Date.now(), 'ephemeral-frame').token,
         name: 'frame.png', mimeType: 'image/png', bytes }));
       const first = service.uploadValidated(inputs[0]).catch(error => error);
       const second = service.uploadValidated(inputs[1]);
@@ -32,7 +32,7 @@ describe('EndpointUploadService', () => {
       expect(await first).toMatchObject({ code: 'INVALID_UPLOAD_GRANT' });
       const file = await second;
       service.abort('b');
-      expect(service.takeComputerFrame(file.fileId, 'b')).toBeUndefined();
+      expect(service.takeEphemeralFrame(file.fileId, 'b')).toBeUndefined();
     } finally { service.close(); }
   });
   it('accepts grant-bound files and rejects forged result descriptors', () => {

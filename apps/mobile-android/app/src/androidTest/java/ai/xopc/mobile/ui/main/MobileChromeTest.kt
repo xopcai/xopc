@@ -13,6 +13,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.positionOnScreen
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
@@ -29,6 +32,10 @@ import org.junit.Rule
 import org.junit.Test
 
 class MobileChromeTest {
+  // Modal sheets and their hosts have separate window origins.
+  private fun androidx.compose.ui.semantics.SemanticsNode.screenBounds() =
+    layoutInfo.coordinates.run { boundsInWindow().translate(positionOnScreen() - positionInWindow()) }
+
   @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
 
   @Test fun pageTitleStaysBetweenTheBackAndActionsInANarrowHeader() {
@@ -65,7 +72,7 @@ class MobileChromeTest {
       }
     }
 
-    val host = rule.onNodeWithTag("sheet-host").fetchSemanticsNode().boundsInWindow
+    val host = rule.onNodeWithTag("sheet-host").fetchSemanticsNode().screenBounds()
     val sheet = rule.onNodeWithTag("sheet")
     val tolerancePx = with(rule.density) { 2.dp.toPx() }
     fun sheetHeight(): Float {
@@ -73,7 +80,7 @@ class MobileChromeTest {
       return (bounds.bottom - bounds.top).value
     }
     fun assertAnchoredToBottom(label: String) {
-      val bounds = sheet.assertIsDisplayed().fetchSemanticsNode().boundsInWindow
+      val bounds = sheet.assertIsDisplayed().fetchSemanticsNode().screenBounds()
       assertEquals("Sheet bottom ($label)", host.bottom, bounds.bottom, tolerancePx)
     }
     assertAnchoredToBottom("Immersive")
@@ -98,8 +105,8 @@ class MobileChromeTest {
       }
     }
 
-    val host = rule.onNodeWithTag("preview-host").fetchSemanticsNode().boundsInWindow
-    val drawer = rule.onNodeWithTag("preview-drawer").assertIsDisplayed().fetchSemanticsNode().boundsInWindow
+    val host = rule.onNodeWithTag("preview-host").fetchSemanticsNode().screenBounds()
+    val drawer = rule.onNodeWithTag("preview-drawer").assertIsDisplayed().fetchSemanticsNode().screenBounds()
     val tolerance = with(rule.density) { 2.dp.toPx() }
     assertEquals("Preview drawer bottom", host.bottom, drawer.bottom, tolerance)
     assertEquals("Preview drawer height", host.height * 0.92f, drawer.height, tolerance)

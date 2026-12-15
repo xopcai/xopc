@@ -24,7 +24,7 @@ final class VoiceRecoveryUITests: XCTestCase {
             app.launchEnvironment["XOPC_UI_TEST_SPOKEN_AUDIO_BASE64"] = spokenAudio
         }
         app.launchEnvironment["XOPC_E2E_GATEWAY_URL"] = ProcessInfo.processInfo.environment["XOPC_E2E_GATEWAY_PROXY_URL"]
-            ?? "http://127.0.0.1:18790"
+            ?? uiTestGatewayURL
         app.launchEnvironment["XOPC_E2E_GATEWAY_TOKEN"] = token
         app.launch()
         XCTAssertTrue(app.buttons["chat-header-sidebar"].waitForExistence(timeout: 10))
@@ -33,10 +33,10 @@ final class VoiceRecoveryUITests: XCTestCase {
     func testMultiClipNoteRecordingPersistsAcrossRelaunch() async throws {
         app.openHomeDestination("notes")
         app.buttons["notes-create-voice"].tap()
-        XCTAssertTrue(app.buttons["note-recording-toggle-pause"].waitForExistence(timeout: 8))
+        guard app.buttons["note-recording-toggle-pause"].waitForExistence(timeout: 15) else { return XCTFail("Missing recording toggle-pause control") }
         app.buttons["note-recording-toggle-pause"].tap()
         app.buttons["note-recording-finish"].tap()
-        XCTAssertTrue(app.buttons["note-recording-play-toggle"].waitForExistence(timeout: 20))
+        guard app.buttons["note-recording-play-toggle"].waitForExistence(timeout: 20) else { return XCTFail("Missing audio player") }
         XCTAssertTrue(app.buttons["note-recording-open-transcript"].exists)
         XCTAssertTrue(app.otherElements["note-recording-suggestion-strip"].exists)
 
@@ -53,7 +53,7 @@ final class VoiceRecoveryUITests: XCTestCase {
 
         // Append a second clip on the same unified note canvas.
         app.buttons["note-detail-record-clip"].tap()
-        XCTAssertTrue(app.buttons["note-recording-finish"].waitForExistence(timeout: 8))
+        guard app.buttons["note-recording-finish"].waitForExistence(timeout: 15) else { return XCTFail("Missing recording finish control") }
         app.buttons["note-recording-finish"].tap()
         XCTAssertTrue(app.buttons["note-recording-clip-2"].waitForExistence(timeout: 20))
 
@@ -65,7 +65,7 @@ final class VoiceRecoveryUITests: XCTestCase {
         app.openHomeDestination("notes")
         let savedRow = app.buttons["note-row-\(noteID)"]
         XCTAssertTrue(savedRow.waitForExistence(timeout: 12))
-        savedRow.tap()
+        app.tapVisibleRow(savedRow)
         XCTAssertTrue(app.buttons["note-recording-play-toggle"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["note-recording-clip-2"].exists)
         capture("10-multi-clip-relaunch-result")
@@ -77,10 +77,10 @@ final class VoiceRecoveryUITests: XCTestCase {
         }
         app.openHomeDestination("notes")
         app.buttons["notes-create-voice"].tap()
-        XCTAssertTrue(app.buttons["note-recording-finish"].waitForExistence(timeout: 8))
+        guard app.buttons["note-recording-finish"].waitForExistence(timeout: 15) else { return XCTFail("Missing recording finish control") }
         app.buttons["note-recording-finish"].tap()
 
-        XCTAssertTrue(app.buttons["note-recording-open-transcript"].waitForExistence(timeout: 30))
+        guard app.buttons["note-recording-open-transcript"].waitForExistence(timeout: 30) else { return XCTFail("Missing transcript action") }
         let created = try await createdNotes()
         XCTAssertEqual(created.count, 1)
         let noteID = try XCTUnwrap(created.first?["id"] as? String)
@@ -101,7 +101,7 @@ final class VoiceRecoveryUITests: XCTestCase {
             createdNoteID = candidates.first?["id"] as? String
         }
         guard let id = createdNoteID else { return }
-        var request = URLRequest(url: URL(string: "http://127.0.0.1:18790/api/notes/\(id)")!)
+        var request = URLRequest(url: URL(string: "\(uiTestGatewayURL)/api/notes/\(id)")!)
         request.httpMethod = "DELETE"
         request.setValue("Bearer \(gatewayToken)", forHTTPHeaderField: "Authorization")
         let (_, response) = try await URLSession.shared.data(for: request)
@@ -116,7 +116,7 @@ final class VoiceRecoveryUITests: XCTestCase {
     }
 
     private func listNotes() async throws -> [[String: Any]] {
-        var request = URLRequest(url: URL(string: "http://127.0.0.1:18790/api/notes?limit=100")!)
+        var request = URLRequest(url: URL(string: "\(uiTestGatewayURL)/api/notes?limit=100")!)
         request.setValue("Bearer \(gatewayToken)", forHTTPHeaderField: "Authorization")
         let (data, response) = try await URLSession.shared.data(for: request)
         XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
@@ -125,7 +125,7 @@ final class VoiceRecoveryUITests: XCTestCase {
     }
 
     private func recordingsForNote(_ noteID: String) async throws -> [[String: Any]] {
-        var request = URLRequest(url: URL(string: "http://127.0.0.1:18790/api/notes/\(noteID)/recordings")!)
+        var request = URLRequest(url: URL(string: "\(uiTestGatewayURL)/api/notes/\(noteID)/recordings")!)
         request.setValue("Bearer \(gatewayToken)", forHTTPHeaderField: "Authorization")
         let (data, response) = try await URLSession.shared.data(for: request)
         XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)

@@ -39,7 +39,7 @@ it('accepts an exact device-signed stop, revokes only its active grant and relea
   expect(getDesktopExecutionGrant(f.device.id)?.active).toBe(false); expect(getDevice(f.device.id)?.scopes).not.toContain('desktop.execute');
   expect(hasVerifiedDesktopExecutionStop(f.scope)).toBe(true);
   expect(recordDesktopExecutionStop(f.signed())).toMatchObject({ stopped: true, revokedCurrent: false });
-  for (const patch of [{ deviceId: randomUUID() }, { gatewayId: randomUUID() }, { authorizationRevision: 99 }, { toolRevision: 'f'.repeat(64) }, { tool: 'computer.control' }]) expect(hasVerifiedDesktopExecutionStop({ ...f.scope, ...patch })).toBe(false);
+  for (const patch of [{ deviceId: randomUUID() }, { gatewayId: randomUUID() }, { authorizationRevision: 99 }, { toolRevision: 'f'.repeat(64) }, { tool: 'desktop.other.tool' }]) expect(hasVerifiedDesktopExecutionStop({ ...f.scope, ...patch })).toBe(false);
   expect(getSqliteDatabase().prepare('SELECT count(*) AS n FROM capability_operations').get()?.n).toBe(0);
 });
 it('does not revoke a new grant when an old signed stop arrives late, and permits only stop metadata from a revoked device', () => {

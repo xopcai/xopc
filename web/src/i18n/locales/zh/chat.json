@@ -377,18 +377,6 @@
           "read": {"running": "正在查看待办清单…", "completed": "已查看待办清单"},
           "write": {"running": "正在更新待办清单…", "completed": "已更新待办清单"}
         },
-        "computer": {
-          "discover": {"running": "正在查找可用的桌面应用…", "completed": "已检查可用的桌面应用"},
-          "open": {"running": "正在连接应用窗口…", "completed": "已连接应用窗口"},
-          "observe": {"running": "正在查看应用窗口…", "completed": "已查看应用窗口"},
-          "step": {"running": "正在执行下一步界面操作…", "completed": "已尝试下一步界面操作"},
-          "run": {"running": "正在执行一组界面操作…", "completed": "已执行界面操作"},
-          "exec": {"running": "正在运行桌面界面脚本…", "completed": "已运行桌面界面脚本"},
-          "close": {"running": "正在结束桌面控制…", "completed": "已结束桌面控制"},
-          "report": {"running": "正在读取桌面操作报告…", "completed": "已检查桌面操作报告"},
-          "flows": {"running": "正在查找已保存的桌面流程…", "completed": "已检查保存的桌面流程"},
-          "forget_flow": {"running": "正在移除保存的桌面流程…", "completed": "已处理桌面流程移除请求"}
-        },
         "browser": {
           "observe": {"running": "正在查看网页内容…", "completed": "已查看网页内容"},
           "navigate": {"running": "正在打开网页…", "completed": "已打开网页"},
@@ -408,7 +396,7 @@
       "noResults": "未找到匹配结果",
       "noActionsExecuted": "未触发界面操作",
       "actionsExecuted": "执行了 {{count}} 次界面操作",
-      "manualSubjects": {"computer_use": "电脑操作", "browser_use": "浏览器操作", "xopc_use": "工作区操作", "web_search": "网页搜索"},
+      "manualSubjects": {"browser_use": "浏览器操作", "xopc_use": "工作区操作", "web_search": "网页搜索"},
       "manualFor": "{{title}} · {{tool}}",
       "stepFailed": "未完成 · {{operation}}",
       "waitingApproval": "等待批准",
@@ -419,7 +407,6 @@
         "automation": { "running": "正在管理自动化…", "completed": "管理了自动化" },
         "browser": { "running": "正在操作浏览器…", "completed": "操作了浏览器" },
         "clarification": { "running": "正在请求补充信息…", "completed": "请求了补充信息" },
-        "computer": { "running": "正在操作电脑…", "completed": "操作了电脑" },
         "connection": { "running": "正在连接账号…", "completed": "请求了账号连接" },
         "desktopPet": { "running": "正在创建桌面宠物…", "completed": "创建了桌面宠物" },
         "delegation": { "running": "正在安排相关工作…", "completed": "已安排相关工作" },

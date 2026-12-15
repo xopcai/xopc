@@ -4,7 +4,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import type { DesktopOperationIntent, DesktopOperationReview } from '@xopcai/endpoint-tools-protocol';
-import { REMOTE_COMPUTER_DESCRIPTOR } from '@xopcai/computer-control-contract';
 import { REMOTE_BROWSER_DESCRIPTOR } from '@xopcai/browser-control-contract/remote';
 import { endpointToolRevision } from '@xopcai/endpoint-tools-client';
 import { afterEach, beforeEach, expect, it } from 'vitest';
@@ -65,7 +64,7 @@ it('does not reuse a native review identity for another operation or silently re
   expect(() => reviewDesktopOperation(first.operationId, deviceId, gatewayId, { ...review, reviewId: randomUUID() })).toThrow('REVIEW_CONFLICT');
   expect(listDesktopOperationsForReview(deviceId, gatewayId)).toHaveLength(1);
 });
-it.each([REMOTE_COMPUTER_DESCRIPTOR, REMOTE_BROWSER_DESCRIPTOR])('releases only the exact old $name scope after every unknown has native review and old execution authority is inactive', async descriptor => {
+it.each([REMOTE_BROWSER_DESCRIPTOR])('releases only the exact old $name scope after every unknown has native review and old execution authority is inactive', async descriptor => {
   const toolRevision = endpointToolRevision(descriptor as never), nextGrantId = randomUUID();
   const grant = setDesktopExecutionGrant(deviceId, 1, { version: 1, grantId: nextGrantId, localApprovalId: randomUUID(), expiresAt: Date.now() + 60000,
     toolRevisions: { [descriptor.name]: toolRevision } });
@@ -90,7 +89,7 @@ it.each([REMOTE_COMPUTER_DESCRIPTOR, REMOTE_BROWSER_DESCRIPTOR])('releases only 
   reviewDesktopOperation(second.operationId, deviceId, gatewayId, body(second));
   expect(hasReviewedDesktopExecutionStop(scope)).toBe(true);
   for (const patch of [{ deviceId: randomUUID() }, { gatewayId: randomUUID() }, { authorizationRevision: grant.revision + 1 },
-    { toolRevision: 'e'.repeat(64) }, { tool: descriptor.name === REMOTE_COMPUTER_DESCRIPTOR.name ? REMOTE_BROWSER_DESCRIPTOR.name : REMOTE_COMPUTER_DESCRIPTOR.name }]) {
+    { toolRevision: 'e'.repeat(64) }, { tool: 'desktop.other.tool' }]) {
     expect(hasReviewedDesktopExecutionStop({ ...scope, ...patch })).toBe(false);
   }
   expect(getSqliteDatabase().prepare("SELECT count(*) AS count FROM capability_operations WHERE principal_id=? AND state='unknown'").get(deviceId)?.count).toBe(2);

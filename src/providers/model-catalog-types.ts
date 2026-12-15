@@ -1,10 +1,8 @@
 import type { CloudMediaManifest } from './xopc-cloud-media-manifest.js';
-import type { ComputerProfile } from '@xopcai/computer-control-contract';
 import type { VoiceManifest } from '@xopcai/realtime-protocol/voice';
 import type { CustomModel } from '../config/models-json.js';
 export interface CatalogModel {
   voice?: VoiceManifest;
-  computerUse?: { profile: ComputerProfile };
   id: string;
   name: string;
   displayNames?: Partial<Record<'zh-CN' | 'en', string>>;

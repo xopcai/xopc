@@ -462,7 +462,6 @@ internal fun MainScreen(
   modifier: Modifier = Modifier,
   connection: ConnectionUiState = ConnectionUiState(),
   browserPreviewAccess: ai.xopc.mobile.gateway.BrowserPreviewAccess? = null,
-  computerTakeoverTransport: ai.xopc.mobile.gateway.RealtimeClient? = null,
   mobilePush: ai.xopc.mobile.gateway.MobilePushClient? = null,
   onPair: (String) -> Unit = {},
   onCancelPairing: () -> Unit = {},
@@ -862,7 +861,6 @@ internal fun MainScreen(
       else R.string.assistant_save_note_error)
     onMessageNoteFeedbackHandled(feedback)
   }
-  ComputerTakeoverHost(computerTakeoverTransport, connection) {
   BrowserPreviewHost(browserPreviewAccess, connection) {
   androidx.compose.runtime.CompositionLocalProvider(
     LocalSideChatController provides gatewayVm?.sideChats,
@@ -1049,7 +1047,6 @@ internal fun MainScreen(
     appUpdateState = appUpdateState,
     appUpdateActions = appUpdateActions,
     modifier = modifier)
-  }
   }
   }
   if (pairingScannerOpen) PairingQrScannerDialog(
@@ -1836,7 +1833,7 @@ internal fun MainContent(
   }
 
   fun openProjectChat(id: String, projectId: String) {
-    navState.openProjectChat(projectId = projectId, conversationId = id)
+    navState.openProjectChat(projectId = projectId, conversationId = id, returnConversationId = connection.selectedConversationId)
     onSelectProjectConversation(id, projectId)
   }
 
@@ -1854,6 +1851,7 @@ internal fun MainContent(
         onShowAutomationConfiguration(id, prompt)
         navState.push(
           MobileRoute.AutomationSetupChat(
+            returnConversationId = sourceConversation,
             projectId = projectId,
             prompt = prompt,
             assistantSchedule = assistantSchedule,
@@ -1893,9 +1891,17 @@ internal fun MainContent(
     when (removed) {
       is MobileRoute.ShareCenter -> onCloseShares()
       is MobileRoute.AutomationSetupChat -> {
-        removed.projectId?.let(onOpenProgressProject) ?: onLoadAutomations()
+        if (removed.conversationId == connection.selectedConversationId) {
+          removed.returnConversationId?.let(onRestoreConversation)
+        }
+        removed.projectId?.let(onOpenProgressProject)
       }
-      is MobileRoute.ProjectChat -> onOpenProgressProject(removed.projectId)
+      is MobileRoute.ProjectChat -> {
+        if (removed.conversationId == connection.selectedConversationId) {
+          removed.returnConversationId?.let(onRestoreConversation)
+        }
+        onOpenProgressProject(removed.projectId)
+      }
       is MobileRoute.NoteEditor -> {
         removed.projectId?.takeIf { it == connection.progress.projectId }?.let(onOpenProgressProject)
       }
@@ -3461,7 +3467,6 @@ internal fun MainContent(
                     assistantSettings = {
                       AssistantSettings(meState, {
                         navState.openPushTarget(PushNavTarget.AdaHome)
-                        onOpenAssistant()
                       }, onLoadAssistantVoiceChoices,
                         onUpdateAssistantProfile, onUploadAssistantAvatar, onLoadAssistantModel, onSaveAssistantModel)
                     },
@@ -6011,11 +6016,6 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
       }
     }
   if (taskHeader) taskChrome({ onMessageSearchOpenChange(true) }, { optionsOpen = true })
-  if (!showConnectionWait && connection.clarification == null && connection.activeSecretRequest == null) {
-    Box(Modifier.align(Alignment.BottomStart).padding(start = 16.dp, bottom = bottomChromeHeight + 8.dp)) {
-      ComputerTakeoverEntry(connection.selectedConversationId)
-    }
-  }
   if (showConnectionWait && connection.clarification == null && connection.activeSecretRequest == null) Box(modifier = Modifier.align(Alignment.BottomCenter)
     .padding(start = 16.dp, end = 16.dp, bottom = bottomChromeHeight + 8.dp)) {
     ConnectionWaitCard(connection.connectionWait, onRefreshConnectionWait, onConnectionWaitAction)
@@ -6951,7 +6951,7 @@ private fun ConversationsScreen(
     else if (connection.conversationSearch.isNotEmpty()) onSearchChange("")
   }
   fun closeSearch() {
-    if (connection.conversationSearch.isNotEmpty()) onSearchChange("")
+    onSearchChange("")
     groupQuery = ""
     searchOpen = false
     focusManager.clearFocus(force = true)
@@ -6982,11 +6982,12 @@ private fun ConversationsScreen(
     initialPage = historyModes.indexOfFirst { it.value == mode }.coerceAtLeast(0),
     pageCount = { historyModes.size },
   )
+  var searchingBeforeMenu by remember { mutableStateOf(false) }
   fun selectMode(value: String) {
     if (mode == value) return
-    val keepSearching = searchOpen
-    clearGroup()
-    searchOpen = keepSearching
+    clearSearchFilter()
+    groupId = ""
+    groupName = ""
     mode = value
     navigation.rememberSelection("conversation-history", value)
   }
@@ -7037,7 +7038,11 @@ private fun ConversationsScreen(
           showBack = !selecting && sidebarAction == null && (groupId.isNotEmpty() || onExit != null),
           leadingContent = sidebarAction?.let { action -> ({ PageSidebarButton("conversations-sidebar", action) }) },
           title = if (selecting) stringResource(R.string.conversations_selected, selectedIds.size) else null,
-          titleContent = if (!selecting) ({ PageTitleMenu(historyModes, mode, "sessions-mode-menu", Modifier.fillMaxWidth(), ::selectMode) }) else null,
+          titleContent = if (!selecting) ({ PageTitleMenu(historyModes, mode, "sessions-mode-menu", Modifier.fillMaxWidth(),
+            onOpen = { searchingBeforeMenu = searchOpen }) {
+            selectMode(it)
+            if (searchingBeforeMenu) searchOpen = true
+          } }) else null,
         ) {
           if (selecting) {
             XopcHeaderPillButton(

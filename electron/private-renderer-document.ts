@@ -11,7 +11,7 @@ export function registerPrivateRendererScheme(): void {
 
 export function loadPrivateRendererDocument(
   window: BrowserWindow,
-  document: 'screenshot-overlay' | 'screenshot-pin' | 'computer-preview' | 'computer-takeover-media' | 'permission-guide',
+  document: 'screenshot-overlay' | 'screenshot-pin' | 'permission-guide',
 ): Promise<void> {
   const url = `${scheme}://${document}/`;
   const rendererProtocol = window.webContents.session.protocol;

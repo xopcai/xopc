@@ -52,7 +52,7 @@ try {
     if ($full.Length -gt [IO.Path]::GetPathRoot($full).Length) { $full = $full.TrimEnd('\', '/') }
     $full
   } | Sort-Object -Unique)
-  $relativeExecutables = @('xopc.exe', 'resources/bin/xopc-desktop-driver.exe',
+  $relativeExecutables = @('xopc.exe',
     'resources/bin/voice-hotkey-helper.exe', 'resources/bin/xopc-sleep-helper.exe', 'resources/bin/rg.exe')
   $executables = @($directories | ForEach-Object { $dir = $_; $relativeExecutables | ForEach-Object { [IO.Path]::Combine($dir, $_.Replace('/', [IO.Path]::DirectorySeparatorChar)) } })
   $names = @($executables | ForEach-Object { [IO.Path]::GetFileName($_) } | Sort-Object -Unique)

@@ -13,22 +13,6 @@ afterEach(() => {
 });
 
 describe('buildRouteSeeds', () => {
-  it('finds the dedicated computer use settings page', () => {
-    window.electronAPI = { platform: 'darwin' } as Window['electronAPI'];
-    const computer = buildRouteSeeds('zh').find(s => s.path === '/settings/computer-use');
-    expect(computer).toBeDefined();
-    expect(computer?.keywords).toContain('电脑控制');
-  });
-  it('finds computer use settings on Windows', () => {
-    window.electronAPI = { platform: 'win32' } as Window['electronAPI'];
-    expect(buildRouteSeeds('zh').find(seed => seed.path === '/settings/computer-use')).toBeDefined();
-  });
-  it.each(['linux', undefined])('hides computer use search on %s', (platform) => {
-    window.electronAPI = platform ? { platform } as Window['electronAPI'] : undefined;
-    const seeds = buildRouteSeeds('zh');
-    expect(seeds.find(seed => seed.path === '/settings/computer-use')).toBeUndefined();
-    expect(seeds.find(seed => seed.path === '/settings/agent-browser')).toBeDefined();
-  });
   it('maps browser settings to the standalone browser route', () => {
     const seeds = buildRouteSeeds('en');
     const browser = seeds.find((s) => s.id === 'route:settings:agent:settingsAgentBrowser');

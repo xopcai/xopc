@@ -1,19 +1,14 @@
 import type { ConfiguredModel } from '@/features/chat/api/registry-api';
 
-export type ModelCapabilitiesFilter = 'vision' | 'computer-use' | 'computer-grounding';
+export type ModelCapabilitiesFilter = 'vision';
 
 export function buildPickerModels(
   models: ConfiguredModel[],
   capabilitiesFilter: ModelCapabilitiesFilter | undefined,
   valueTrimmed: string,
 ): ConfiguredModel[] {
-  if (capabilitiesFilter === 'computer-use') return models.filter(m => Boolean(m.computerUse));
-  if (capabilitiesFilter === 'computer-grounding') return models.filter(m => m.vision === true);
-  const dedicatedComputer = (model: ConfiguredModel) => model.computerUse?.profile !== undefined
-    && model.computerUse.dedicated !== false
-    && model.computerUse.profile !== 'openai-responses-computer-v1';
-  if (capabilitiesFilter !== 'vision') return models.filter(m => !dedicatedComputer(m) || m.id === valueTrimmed);
-  const visionOk = models.filter((m) => m.vision === true && !dedicatedComputer(m));
+  if (capabilitiesFilter !== 'vision') return models;
+  const visionOk = models.filter((m) => m.vision === true);
   if (!valueTrimmed) return visionOk;
   if (visionOk.some((m) => m.id === valueTrimmed)) return visionOk;
   const current = models.find((m) => m.id === valueTrimmed);

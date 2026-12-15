@@ -608,7 +608,6 @@ describe('lazy route bundles', () => {
       '/api/setup/web_search',
       '/api/setup/voice',
       '/api/setup/channels',
-      '/api/setup/computer',
     ]) {
       expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('self-config');
     }

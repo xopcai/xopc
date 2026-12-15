@@ -2,11 +2,11 @@
 
 Updated December 11, 2026. This milestone summary highlights major user-facing updates since November 21, through the [core v0.0.561 release](https://github.com/xopcai/xopc/releases/tag/v0.0.561) and [Android / iOS v0.0.197 mobile tags](https://github.com/xopcai/xopc/releases/tag/mobile-android-v0.0.197). HarmonyOS remains in internal testing. Check your installed build and release notes for platform availability. [Mobile downloads](./mobile-app.md) · [Update xopc](./update.md) · [Compare v0.0.487…v0.0.561](https://github.com/xopcai/xopc/compare/v0.0.487...v0.0.561)
 
-## Live browser, Computer Use, and human takeover (late Nov – Dec 2026)
+## Live browser and human takeover (late Nov – Dec 2026)
 
 - **Native built-in browser and unified live takeover.** Desktop now defaults to an Electron native built-in browser (`WebContentsView`) alongside Chrome extension previews. Watch browser work live in chat, review sensitive input prompts, and hand control back and forth between yourself and the Agent with clear takeover cues across desktop, web, iOS, Android, and HarmonyOS (over H.264 WebRTC). [Browser extension](./browser-extension.md)
 - **Next-generation browser engine.** Added delta page observation, visual grounding (`visual_read` / zoom), drag-and-drop and download tracking, Site Playbooks, named browser profiles, stateful sandboxed `run_script` / `query_dom`, and MCP exposure of `browser_use` for external agents.
-- **Self-owned Computer Use runtime (`xopc-HCU`).** Replaced the legacy Cua stack with xopc's self-owned Rust desktop driver and `xopc-HCU` runtime, configurable visual grounding models, safer macOS emergency stop shortcuts, and remote Computer Use live view and takeover from mobile apps. Desktop also adds a cross-platform WeChat-style screenshot capture suite. [Computer Use](./computer-use.md)
+- **Cross-platform screenshot capture suite.** Desktop adds a cross-platform screenshot capture tool for quick visual Q&A.
 
 ## Embedded P2P connectivity (`xopc Link`) and mobile experience
 
@@ -27,8 +27,7 @@ Updated December 11, 2026. This milestone summary highlights major user-facing u
 
 ## Removals and upgrade notes
 
-- **Phone Use removed.** The experimental Phone Use feature was removed across runtime, Gateway, web, mobile, and documentation.
-- **Legacy Cua driver replaced.** Desktop Computer Use now runs on the bundled Rust `xopc-HCU` runtime; no external Cua driver setup is needed.
+- **Phone Use removed.** The experimental Phone Use feature was removed across runtime, Gateway, desktop, web, mobile, and documentation.
 - **Upgrading from November (`v0.0.487` or earlier).** Update both the Gateway/desktop app and any paired mobile clients so `xopc Link`, A2UI cards, and takeover protocols stay aligned. Verify your model call and channel connections after upgrading. [GitHub Releases](https://github.com/xopcai/xopc/releases) · [Upgrade and recovery](./update.md)
 
 ---

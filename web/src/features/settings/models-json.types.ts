@@ -15,15 +15,6 @@ export interface CustomModel {
   maxTokens?: number;
   cost?: ModelCost;
   reasoning?: boolean;
-  computerUse?: {
-    profile:
-      | 'gui-plus-2026-02-26'
-      | 'structured-tools-v1'
-      | 'openai-responses-computer-v1'
-      | 'anthropic-computer-v1'
-      | 'gemini-computer-v1'
-      | 'grounder-v1';
-  };
   headers?: Record<string, string>;
   compat?: Record<string, unknown>;
   overrides?: {

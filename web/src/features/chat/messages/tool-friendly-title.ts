@@ -23,7 +23,7 @@ export type ToolExecutionState = 'running' | 'completed';
 type ToolExecutionLabel = Record<ToolExecutionState, string>;
 
 export type ToolExecutionLabels = {
-  operations: Record<'computer' | 'browser' | 'automation' | 'job' | 'todo', Record<string, ToolExecutionLabel>>;
+  operations: Record<'browser' | 'automation' | 'job' | 'todo', Record<string, ToolExecutionLabel>>;
   manualSubjects: Record<string, string>;
   manualFor: string;
   resultsFound: string;
@@ -34,7 +34,7 @@ export type ToolExecutionLabels = {
   waitingApproval: string;
   waitingInput: string;
   builtins: Record<
-    'automation' | 'browser' | 'clarification' | 'codeExecution' | 'connectedAppLookup' | 'toolSearch' | 'computer' | 'connection' | 'desktopPet' | 'delegation' | 'diagnostics' | 'imageGeneration' | 'imageInspection' | 'job' | 'manual' | 'mediaRead' | 'mediaSend' | 'memoryMaintenance' | 'memoryRead' | 'memoryUpdate' | 'message' | 'musicGeneration' | 'publish' | 'planning' | 'review' | 'sessionRecall' | 'sessionSearch' | 'sessionStatus' | 'share' | 'skillInstall' | 'skillManage' | 'skillSearch' | 'skillView' | 'speech' | 'structuredOutput' | 'todo' | 'videoDraft' | 'webExtract' | 'workspaceRecordsRead',
+    'automation' | 'browser' | 'clarification' | 'codeExecution' | 'connectedAppLookup' | 'toolSearch' | 'connection' | 'desktopPet' | 'delegation' | 'diagnostics' | 'imageGeneration' | 'imageInspection' | 'job' | 'manual' | 'mediaRead' | 'mediaSend' | 'memoryMaintenance' | 'memoryRead' | 'memoryUpdate' | 'message' | 'musicGeneration' | 'publish' | 'planning' | 'review' | 'sessionRecall' | 'sessionSearch' | 'sessionStatus' | 'share' | 'skillInstall' | 'skillManage' | 'skillSearch' | 'skillView' | 'speech' | 'structuredOutput' | 'todo' | 'videoDraft' | 'webExtract' | 'workspaceRecordsRead',
     ToolExecutionLabel
   >;
   actions: Record<
@@ -103,10 +103,9 @@ function operationDetails(block: PublicTool): Record<string, unknown> | null {
 export function isPublicToolFailure(block: PublicTool & { status: string }): boolean {
   if (block.status === 'error' || block.activity?.status === 'failed') return true;
   const id = normalizedToolId(block.name);
-  if (block.status !== 'done' || (id !== 'browser_use' && id !== 'computer_use')) return false;
+  if (block.status !== 'done' || id !== 'browser_use') return false;
   const details = operationDetails(block);
-  return id === 'browser_use' ? details?.ok === false
-    : typeof details?.errorCode === 'string' || typeof details?.scriptError === 'string';
+  return details?.ok === false;
 }
 
 const BUILTIN_SEMANTICS: Readonly<Record<string, keyof ToolExecutionLabels['builtins']>> = {
@@ -115,7 +114,6 @@ const BUILTIN_SEMANTICS: Readonly<Record<string, keyof ToolExecutionLabels['buil
   clarify: 'clarification',
   codemode: 'codeExecution',
   tool_search: 'toolSearch',
-  computer_use: 'computer',
   create_desktop_pet: 'desktopPet',
   create_share: 'share',
   delegate_task: 'delegation',
@@ -177,19 +175,11 @@ export function getPublicToolExecutionTitle(
     const operations = labels.operations[group];
     if (typeof operation === 'string' && Object.hasOwn(operations, operation)) return operations[operation][state];
   }
-  if (id === 'computer_use' || id === 'browser_use') {
+  if (id === 'browser_use') {
     const input = asRecord(block.input);
-    const isComputer = id === 'computer_use';
-    const operations = labels.operations[isComputer ? 'computer' : 'browser'];
-    const operation = isComputer ? input?.op : input?.action;
+    const operations = labels.operations.browser;
+    const operation = input?.action;
     if (typeof operation === 'string' && Object.hasOwn(operations, operation)) {
-      if (state === 'completed' && isComputer && (operation === 'run' || operation === 'exec')) {
-        const count = asRecord(operationDetails(block)?.run)?.actionsExecuted;
-        if (count === 0) return labels.noActionsExecuted;
-        if (typeof count === 'number' && Number.isSafeInteger(count) && count > 0) {
-          return fill(labels.actionsExecuted, { count: String(count) });
-        }
-      }
       return operations[operation][state];
     }
   }

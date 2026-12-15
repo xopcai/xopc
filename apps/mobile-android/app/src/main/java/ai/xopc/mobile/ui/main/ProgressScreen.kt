@@ -562,7 +562,7 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
         },
         plainTitle = page == "automations" || (!isWorkbenchRoot && page in setOf("projects", "tasks")),
         titleContent = when {
-          workPageIndex >= 0 && (isWorkbenchRoot || page == "overview") -> ({ PageTitleMenu(workPages, page, "work-page-menu", Modifier.fillMaxWidth(), ::scrollToWorkPage) })
+          workPageIndex >= 0 && (isWorkbenchRoot || page == "overview") -> ({ PageTitleMenu(workPages, page, "work-page-menu", Modifier.fillMaxWidth(), onSelect = ::scrollToWorkPage) })
           page == "project" && selectedProjectId != null -> ({
             PageTitleMenu(projectSections, projectSection, "progress-project-tabs", Modifier.fillMaxWidth()) { target ->
               val index = projectSections.indexOfFirst { it.value == target }

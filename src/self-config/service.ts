@@ -56,7 +56,6 @@ export const SELF_CONFIG_TARGETS = [
   'defaults.models',
   'web_search',
   'browser',
-  'computer',
   'channels.telegram',
   'channels.weixin',
 ] as const;
@@ -118,8 +117,6 @@ const DefaultsModelsPatchSchema = z.strictObject({
   fast: ModelRouteInputSchema.optional(),
   image: ModelRouteInputSchema.optional(),
   imageGeneration: ModelRouteInputSchema.optional(),
-  computerUse: ModelRouteInputSchema.optional(),
-  computerGrounding: ModelRouteInputSchema.optional(),
 }).refine((value) => Object.keys(value).length > 0, 'Provide at least one default model field.');
 
 const WebSearchPatchSchema = z.strictObject({
@@ -131,10 +128,6 @@ const BrowserPatchSchema = z.strictObject({
   enabled: z.boolean().optional(),
   driverKind: z.enum(['extension', 'playwright', 'cdp']).optional(),
 }).refine((value) => Object.keys(value).length > 0, 'Provide at least one browser field.');
-
-const ComputerPatchSchema = z.strictObject({
-  enabled: z.boolean(),
-});
 
 const ChannelPolicyPatchSchema = z.strictObject({
   enabled: z.boolean().optional(),
@@ -370,15 +363,13 @@ export class SelfConfigService {
           : rawTarget.includes('telegram')
             ? '/capabilities/channels/telegram'
             : '/capabilities/channels',
-        computer: '/settings/computer-use',
         browser: '/settings/agent-browser',
         mcp: '/capabilities/connectors',
       };
       const settingsSection = tier3Match?.[1].settingsSection
         ?? (scene === 'web_search' ? 'capabilities/search'
           : scene === 'channels' ? 'capabilities/channels'
-            : scene === 'computer' ? 'computer-use'
-              : 'capabilities/models');
+            : 'capabilities/models');
       const settingsPath = tier3Match?.[1].settingsSection === 'gateway'
         ? '/settings/gateway'
         : settingsPathMap[scene];
@@ -754,16 +745,6 @@ export class SelfConfigService {
       changes.push({ field: 'models.imageGeneration', before: previousDefaults.models.imageGeneration?.primary ?? 'unset', after: route.primary });
       nextDefaults.models.imageGeneration = { autoProviderFallback: false, ...nextDefaults.models.imageGeneration, ...route };
     }
-    if (patch.computerUse !== undefined) {
-      const route = normalizeModelRoute(patch.computerUse);
-      changes.push({ field: 'models.computerUse', before: previousDefaults.models.computerUse?.primary ?? 'unset', after: route.primary });
-      nextDefaults.models.computerUse = route;
-    }
-    if (patch.computerGrounding !== undefined) {
-      const route = normalizeModelRoute(patch.computerGrounding);
-      changes.push({ field: 'models.computerGrounding', before: previousDefaults.models.computerGrounding?.primary ?? 'unset', after: route.primary });
-      nextDefaults.models.computerGrounding = route;
-    }
 
     const prepared = prepareUpdateGlobalDefaults({ defaults: nextDefaults, scope: 'models' });
     if (prepared.ok === false) {
@@ -983,17 +964,6 @@ export class SelfConfigService {
                 ? { kind: 'cdp', endpoint: 'http://127.0.0.1:9222' }
                 : { kind: 'extension' },
           };
-        }
-        break;
-      }
-      case 'computer': {
-        const parsed = ComputerPatchSchema.safeParse(rawPatch);
-        if (!parsed.success) return { ok: false, tier, error: parsed.error.issues[0]?.message ?? 'Invalid computer patch' };
-        title = 'Computer Use settings';
-        settingsSection = 'computer-use';
-        if (parsed.data.enabled !== current.computer.enabled) {
-          changes.push({ field: 'computer.enabled', before: String(current.computer.enabled), after: String(parsed.data.enabled) });
-          next.computer = { ...next.computer, enabled: parsed.data.enabled };
         }
         break;
       }

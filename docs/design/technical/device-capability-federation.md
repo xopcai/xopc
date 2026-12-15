@@ -34,7 +34,7 @@
 | Device Host SDK | 连接、发布、调用分发、取消、交互、回执、状态上报 | Web / Node / 原生平台实现共享语义的 SDK |
 | Device Adapter | 摄像头、文件、桌面、打印机、传感器、MCP Client 等实现 | 插件或设备固件；具体 SDK 和驱动留在端侧 |
 
-领域专用执行器可以继续存在，例如 Computer Runtime。它们属于通过公共接口调用的能力实现，不在 Gateway 的设备连接、目录或通用调用代码中增加 `if platform === ...` 的行为分支。
+领域专用执行器可以继续存在，例如 Browser Runtime。它们属于通过公共接口调用的能力实现，不在 Gateway 的设备连接、目录或通用调用代码中增加 `if platform === ...` 的行为分支。
 
 ### 1.2 固定控制面，开放能力面
 
@@ -127,13 +127,12 @@ Gateway 到设备的初版 wire protocol 是 xopc 设备协议，不应宣称为
 | `src/agent/embedded/tool-search-extension.ts` | native 按需加载和其他 connector 搜索共用入口 | 支持结构化的目标歧义和不可执行候选，不能把它们加载成可调用工具 |
 | `src/endpoint-tools/target-resolver.ts` | 候选仅来自来源、绑定与已有 grant | 可见目录与本次执行授权分离；发现可被用户选择的其他设备 |
 | `src/endpoint-tools/policy.ts` | 精确工具名和 schema 的中心白名单 | 内置契约保留，新增已安装 Provider manifest 的准入机制 |
-| `src/computer/runtime.ts` | 来源或显式绑定决定桌面 | 增加任务级目标；保留 Computer Runtime 的执行保护 |
 | `src/endpoint-tools/runtime.ts` | 认证、注册、撤销、调用、上传等 | 增加 Provider 目录、原子更新和能力状态，不另建平行设备运行时 |
 | `src/agent/mcp/native-mcp.ts`、`transport.ts` | Gateway 配置投影到 pi；pi 执行 MCP 和 OAuth | 保持所有权；不为设备再复制一套 Gateway 通用 MCP 管理器 |
 
 设备的实际路径是搜索后加载具体 native 工具。`xopc_tool_describe/execute` 面向其他 external sources，不能据它们的存在误判设备执行路径。
 
-当前 generic Endpoint provider 有意排除底层 Computer / Browser control 工具。开放新 Provider 时应保留这个保护，不能让通用 MCP 工具绕开已有专用运行时。
+当前 generic Endpoint provider 有意排除底层 Browser control 工具。开放新 Provider 时应保留这个保护，不能让通用 MCP 工具绕开已有专用运行时。
 
 ## 5. 总体结构
 
@@ -242,7 +241,7 @@ LLM 解释意图、提出候选选择；宿主验证候选引用、主体授权�
 
 为连续操作保留 `ExecutionTarget`，关联 conversation / run / step、provider、资源、授权版本、有效期及操作 handle。它是宿主内部状态，不能成为模型可自由转交的 bearer token。
 
-Computer / Browser 这类专用能力继续由对应 Runtime 管理会话、观察、控制和释放；其公开工具按需加载，底层 control RPC 不进入通用目录。其他工具只在需要时返回带主体、目标、资源范围和期限的 opaque handle，无状态读取不强制创建会话。
+Browser 这类专用能力继续由对应 Runtime 管理会话、观察、控制和释放；其公开工具按需加载，底层 control RPC 不进入通用目录。其他工具只在需要时返回带主体、目标、资源范围和期限的 opaque handle，无状态读取不强制创建会话。
 
 GUI、标签页、摄像头等排他资源使用资源级租约与 fencing；只读传感器可按策略并行，不锁整台设备。重连是否能恢复 handle 由执行器明确声明，默认不跨连接恢复活动控制。
 
@@ -359,7 +358,7 @@ Apple 对不同后台任务提供不同执行机制：[Choosing Background Strat
 - 扩展 `src/endpoint-tools`，新增 Provider registry / admission / capability state 组件；复用现有设备身份、调用和上传。
 - 扩展 `EndpointToolProvider` 与 `DeviceTargetResolver`，先根据 actor 的可见范围发现，再区分可执行与待选择候选。
 - 扩展 native materializer 和 tool search，支持 namespace 说明、设备目标、不可用原因以及目录安全刷新。
-- 删除旧会话绑定运行时与自动改绑；用任务目标接通 Computer / Browser Runtime 的明确目标入口。
+- 删除旧会话绑定运行时与自动改绑；用任务目标接通 Browser Runtime 的明确目标入口。
 - 用户可在原入口看到“执行于哪台设备”和进度；对任务开始后的目标变更清楚展示。
 
 ### M2：设备侧 MCP 联邦

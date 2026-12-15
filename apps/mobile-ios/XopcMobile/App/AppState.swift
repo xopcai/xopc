@@ -43,11 +43,15 @@ final class AppState {
     private var resolvedGatewayConfigurations: [String: GatewayConfiguration] = [:]
     private nonisolated(unsafe) var lifecycleObservers: [NSObjectProtocol] = []
 
-    init(configurationStore: GatewayConfigurationStore = GatewayConfigurationStore(), newSessionPreferences: NewSessionPreferencesStore = .shared) {
+    init(
+        configurationStore: GatewayConfigurationStore = GatewayConfigurationStore(),
+        newSessionPreferences: NewSessionPreferencesStore = .shared,
+        launchEnvironment: [String: String] = ProcessInfo.processInfo.environment
+    ) {
         self.configurationStore = configurationStore
         self.newSessionPreferences = newSessionPreferences
         #if DEBUG
-            let e2eConfiguration = Self.bootstrapGatewayForE2EIfNeeded(store: configurationStore)
+            let e2eConfiguration = Self.bootstrapGatewayForE2EIfNeeded(store: configurationStore, environment: launchEnvironment)
         #endif
         gatewayProfiles = configurationStore.loadProfiles()
         activeGatewayProfileID = configurationStore.activeProfileID()
@@ -267,15 +271,15 @@ final class AppState {
             connectionStorageError = nil
         } catch { connectionStorageError = error.localizedDescription }
     }
+}
 
+extension AppState {
     func notifyCacheCleared(_ result: MobileCacheClearResult) {
         if result.clearedCategories.contains(.chatAndMetadata) {
             listCacheRevision += 1
         }
     }
-}
 
-extension AppState {
     func openExternalIntake(_ batch: ExternalIntakeBatch, conversation: ConversationSelection) {
         guard batch.target?.scope == ComposerDraftStore.accountScope(gatewayConfiguration) else {
             externalIntakeRevision += 1
@@ -342,8 +346,7 @@ extension AppState {
 
 private extension AppState {
     #if DEBUG
-        static func bootstrapGatewayForE2EIfNeeded(store: GatewayConfigurationStore) -> GatewayConfiguration? {
-            let environment = ProcessInfo.processInfo.environment
+        static func bootstrapGatewayForE2EIfNeeded(store: GatewayConfigurationStore, environment: [String: String]) -> GatewayConfiguration? {
             guard let token = environment["XOPC_E2E_GATEWAY_TOKEN"]?.trimmingCharacters(in: .whitespacesAndNewlines),
                   !token.isEmpty
             else { return nil }

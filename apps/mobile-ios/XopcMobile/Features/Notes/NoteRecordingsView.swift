@@ -130,6 +130,7 @@ struct NoteRecordingLiveBanner: View {
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(mobileTheme.panel, in: .rect(cornerRadius: mobileTheme.corner(MobileDesignTokens.radiusMd)))
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("note-recording-live-banner")
     }
 
@@ -185,6 +186,7 @@ struct NoteRecordingsBar: View {
                 }
                 compactAudioPill(for: active)
             }
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("note-recordings-bar")
         }
     }
@@ -250,7 +252,7 @@ struct NoteRecordingsBar: View {
                         Text(clipLabel(recording.clipIndex))
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(mobileTheme.foreground)
-                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                         if recording.status == "recording" {
                             Text("录制中")
                                 .font(.caption2.weight(.medium))
@@ -470,6 +472,7 @@ struct NoteRecordingSuggestionStrip: View {
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(mobileTheme.panel, in: .rect(cornerRadius: mobileTheme.corner(MobileDesignTokens.radiusMd)))
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("note-recording-suggestion-strip")
     }
 }

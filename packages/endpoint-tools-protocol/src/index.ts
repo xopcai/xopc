@@ -110,7 +110,7 @@ export function isMobileBackgroundReadableTool(name: string): name is (typeof MO
 }
 export const desktopDeviceChatToolSchema = z.enum([
   'desktop.device.get_state', 'desktop.file.pick', 'desktop.file.save', 'desktop.notification.show',
-  'desktop.clipboard.read', 'desktop.clipboard.write', 'desktop.app.open_external', 'desktop.computer.control',
+  'desktop.clipboard.read', 'desktop.clipboard.write', 'desktop.app.open_external',
 ]);
 export type DesktopDeviceChatTool = z.infer<typeof desktopDeviceChatToolSchema>;
 export const desktopCapabilityTitles: Record<DesktopDeviceChatTool, readonly [zh: string, en: string]> = {
@@ -121,7 +121,6 @@ export const desktopCapabilityTitles: Record<DesktopDeviceChatTool, readonly [zh
   'desktop.clipboard.read': ['读取剪贴板', 'Read clipboard'],
   'desktop.clipboard.write': ['写入剪贴板', 'Write to clipboard'],
   'desktop.app.open_external': ['打开网页链接', 'Open web links'],
-  'desktop.computer.control': ['操作应用窗口', 'Operate application windows'],
 };
 const deviceChatToolSchema = z.union([mobileDeviceChatToolSchema, desktopDeviceChatToolSchema]);
 export type DeviceChatTool = z.infer<typeof deviceChatToolSchema>;

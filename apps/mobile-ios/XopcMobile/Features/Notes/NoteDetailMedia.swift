@@ -3,6 +3,14 @@ import QuickLook
 import SwiftUI
 import UniformTypeIdentifiers
 
+struct PendingNoteUpload {
+    let name: String
+    let mimeType: String
+    let data: Data
+    let duration: Double?
+    let key = UUID()
+}
+
 extension NoteDetailView {
     // MARK: - Media Uploads & Attachment Insertion
 
@@ -86,17 +94,22 @@ extension NoteDetailView {
 
     @MainActor
     func uploadInlineMedia(name: String, mimeType: String, data: Data, duration: Double?) async {
+        await uploadInlineMedia(PendingNoteUpload(name: name, mimeType: mimeType, data: data, duration: duration))
+    }
+
+    @MainActor
+    func uploadInlineMedia(_ upload: PendingNoteUpload) async {
         isUploadingMedia = true
         defer { isUploadingMedia = false }
         guard let targetNoteID = await ensureNoteExistsForAction() else { return }
         do {
             let uploaded = try await GatewayClient(configuration: configuration).uploadNoteAttachmentReturning(
                 noteID: targetNoteID,
-                name: name,
-                mimeType: mimeType,
-                data: data,
-                duration: duration,
-                idempotencyKey: UUID()
+                name: upload.name,
+                mimeType: upload.mimeType,
+                data: upload.data,
+                duration: upload.duration,
+                idempotencyKey: upload.key
             )
             // Refresh note detail so attachments metadata stays current
             if let refreshed = try? await GatewayClient(configuration: configuration).fetchNote(id: targetNoteID) {
@@ -114,8 +127,12 @@ extension NoteDetailView {
                 externalEditorRevision += 1
                 await flushAutoSave()
             }
+        } catch where !Task.isCancelled {
+            // The note already exists. Keep the payload and idempotency key for a safe retry.
+            failedUpload = upload
+            uploadFailureMessage = FileUploadFailureMessage.resolve(error)
         } catch {
-            self.error = error.localizedDescription
+            return
         }
     }
 

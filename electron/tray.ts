@@ -16,7 +16,6 @@ export type TrayDesktopPetState = {
 
 export type TrayMenuState = {
   tunnelStatus: TrayTunnelStatus;
-  computerControlActive: boolean;
   desktopPet: TrayDesktopPetState;
   toggleWindowAccelerator?: string;
   screenshotAccelerator?: string;
@@ -27,7 +26,6 @@ let currentActions: TrayActions | null = null;
 let currentMessages: ElectronMenuMessages | null = null;
 let currentState: TrayMenuState = {
   tunnelStatus: 'disconnected',
-  computerControlActive: false,
   desktopPet: { enabled: false, visible: false },
 };
 
@@ -42,7 +40,6 @@ export type TrayActions = {
   /** Main-process DevTools (works when the page is blank). */
   openDevTools: () => void;
   quit: () => void;
-  stopComputer?: () => void;
 };
 
 function tunnelStatusLabel(
@@ -69,15 +66,6 @@ export function buildTrayMenuTemplate(
     Boolean(actions.toggleDesktopPet) && (state.desktopPet.enabled || state.desktopPet.visible);
 
   return [
-    ...(state.computerControlActive && actions.stopComputer
-      ? [
-          {
-            label: t.tray.stopComputer,
-            click: actions.stopComputer,
-          },
-          { type: 'separator' as const },
-        ]
-      : []),
     {
       label: t.tray.showWindow,
       ...(state.toggleWindowAccelerator ? { accelerator: state.toggleWindowAccelerator } : {}),
@@ -164,12 +152,6 @@ function buildContextMenu(actions: TrayActions, t: ElectronMenuMessages): Menu {
 export function updateTrayTunnelStatus(status: TrayTunnelStatus): void {
   if (status === currentState.tunnelStatus) return;
   currentState = { ...currentState, tunnelStatus: status };
-  refreshTrayMenu();
-}
-
-export function updateTrayComputerControlActive(active: boolean): void {
-  if (active === currentState.computerControlActive) return;
-  currentState = { ...currentState, computerControlActive: active };
   refreshTrayMenu();
 }
 
@@ -274,7 +256,6 @@ export function destroyTray(): void {
   currentMessages = null;
   currentState = {
     tunnelStatus: 'disconnected',
-    computerControlActive: false,
     desktopPet: { enabled: false, visible: false },
   };
 }

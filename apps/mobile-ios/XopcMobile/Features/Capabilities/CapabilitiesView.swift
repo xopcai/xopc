@@ -243,6 +243,10 @@ struct CapabilitiesView: View {
                 .scrollTargetLayout()
                 .padding(.horizontal, 18)
             }
+            .background {
+                // Cancel pressed rows when a sideways drag ends inside the button.
+                HorizontalSwipeCapture(reserveBackEdge: true, respectsHorizontalScroll: true) { _, _ in }
+            }
             .accessibilityIdentifier("capability-catalog-\(category.id)")
             .scrollPosition(id: $scrollPosition)
             .onChange(of: query) { _, _ in

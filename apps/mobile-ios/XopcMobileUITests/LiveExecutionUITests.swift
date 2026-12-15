@@ -28,7 +28,6 @@ private struct ToolFailureCopy: Sendable {
 
 private struct ExecutionRetryCopy {
     let newChat: String
-    let more: String
     let messageDetail: String
     let execution: String
     let unavailable: String
@@ -37,11 +36,11 @@ private struct ExecutionRetryCopy {
     let screenshotSuffix: String
 
     static let chinese = ExecutionRetryCopy(
-        newChat: "新对话", more: "更多", messageDetail: "消息详情", execution: "执行过程",
+        newChat: "新对话", messageDetail: "消息详情", execution: "执行过程",
         unavailable: "暂时无法读取执行过程", retry: "重试", empty: "暂无执行步骤", screenshotSuffix: "zh"
     )
     static let english = ExecutionRetryCopy(
-        newChat: "New Chat", more: "More", messageDetail: "Message Details", execution: "Execution",
+        newChat: "New Chat", messageDetail: "Message Details", execution: "Execution",
         unavailable: "Execution Steps Unavailable", retry: "Retry", empty: "No Execution Steps", screenshotSuffix: "en"
     )
 }
@@ -69,7 +68,7 @@ final class LiveExecutionUITests: XCTestCase {
         app = XCUIApplication()
         app.launchArguments += ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launchEnvironment["XOPC_E2E_GATEWAY_URL"] = ProcessInfo.processInfo.environment["XOPC_E2E_GATEWAY_PROXY_URL"]
-            ?? "http://127.0.0.1:18790"
+            ?? uiTestGatewayURL
         app.launchEnvironment["XOPC_E2E_GATEWAY_TOKEN"] = value
         app.launchEnvironment["XOPC_UI_TEST_LANGUAGE"] = "chinese"
         app.launch()
@@ -86,10 +85,12 @@ final class LiveExecutionUITests: XCTestCase {
         composer.typeText(
             "\(marker) Search official SwiftUI, Swift Testing and AVAudioEngine docs separately. Summarize briefly."
         )
-        app.buttons["发送"].tap()
+        app.buttons["assistant-chat-send"].tap()
 
         let activity = app.buttons["assistant-execution-activity"]
-        XCTAssertTrue(activity.waitForExistence(timeout: 15), "A running reply needs an execution entry")
+        guard activity.waitForExistence(timeout: 15) else {
+            return XCTFail("A running reply needs an execution entry")
+        }
         let deadline = Date().addingTimeInterval(15)
         while !activity.isEnabled, Date() < deadline {
             try await Task.sleep(for: .milliseconds(200))
@@ -146,7 +147,7 @@ final class LiveExecutionUITests: XCTestCase {
         let marker = "iOS-tool-failure-\(UUID().uuidString.prefix(8))"
         self.marker = marker
         let missingFile = "missing-\(UUID().uuidString).txt"
-        openNewConversation(label: copy.newChat)
+        openNewConversation()
         let composer = app.descendants(matching: .any)["assistant-chat-composer"]
         XCTAssertTrue(composer.waitForExistence(timeout: 5))
         composer.tap()
@@ -154,7 +155,9 @@ final class LiveExecutionUITests: XCTestCase {
         app.buttons["assistant-chat-send"].tap()
 
         let activity = app.buttons["assistant-execution-activity"]
-        XCTAssertTrue(activity.waitForExistence(timeout: 20), "The failed tool call needs an execution entry")
+        guard activity.waitForExistence(timeout: 20) else {
+            return XCTFail("The failed tool call needs an execution entry")
+        }
         let deadline = Date().addingTimeInterval(15)
         while !activity.isEnabled, Date() < deadline {
             try await Task.sleep(for: .milliseconds(200))
@@ -177,6 +180,26 @@ final class LiveExecutionUITests: XCTestCase {
         app.buttons[copy.done].tap()
     }
 
+    func testFirstSentMessageAppearsBelowTheHeader() {
+        openNewConversation()
+        let composer = app.textFields["assistant-chat-composer"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 6))
+        let text = "Anchor the first question \(UUID().uuidString.prefix(8))"
+        marker = text
+        composer.tap()
+        composer.typeText(text)
+        let send = app.buttons["assistant-chat-send"]
+        XCTAssertTrue(send.waitForExistence(timeout: 5))
+        send.tap()
+        let row = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH %@", "chat-message-user-")
+        ).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 6))
+        let header = app.buttons["chat-header-sidebar"]
+        XCTAssertGreaterThanOrEqual(row.frame.minY, header.frame.maxY - 2)
+        XCTAssertLessThan(row.frame.minY, app.frame.height * 0.35)
+    }
+
     func testNewConversationSendsMessage() {
         let marker = "iOS-quick-dock-\(UUID().uuidString.prefix(8))"
         self.marker = marker
@@ -188,7 +211,7 @@ final class LiveExecutionUITests: XCTestCase {
         app.buttons["assistant-chat-send"].tap()
         XCTAssertTrue(app.buttons["chat-header-sidebar"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts[marker].waitForExistence(timeout: 12))
-        XCTAssertTrue(app.buttons["添加附件或引用"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["assistant-actions-toggle"].waitForExistence(timeout: 5))
         capture("quick-dock-sent")
     }
 
@@ -224,34 +247,37 @@ final class LiveExecutionUITests: XCTestCase {
         let conversationID = try await waitForSession(marker: marker)
         try await waitForAssistantMessage(conversationID, containing: "Markdown visual acceptance")
 
-        let image = app.buttons["markdown-image-preview"]
+        // The prompt itself contains the same Markdown as the reply.
+        let reply = app.otherElements.matching(NSPredicate(format: "identifier BEGINSWITH %@", "chat-message-assistant-")).firstMatch
+        let image = reply.buttons["markdown-image-preview"]
         guard image.waitForExistence(timeout: 20) else {
             XCTFail("The embedded Markdown image should decode")
             return
         }
         XCTAssertEqual(image.label, "预览图片：Parity pixel")
         image.tap()
-        XCTAssertTrue(app.navigationBars["Parity pixel"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars["图片"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.scrollViews["chat-image-pager"].exists)
         XCTAssertTrue(app.images["Parity pixel"].exists)
         capture("markdown-embedded-image-preview")
         app.buttons["关闭"].tap()
 
-        for _ in 0 ..< 4 where !app.descendants(matching: .any)["markdown-table"].exists {
+        for _ in 0 ..< 4 where !reply.descendants(matching: .any)["markdown-table"].exists {
             app.swipeDown()
         }
-        XCTAssertTrue(app.staticTexts["Markdown visual acceptance"].waitForExistence(timeout: 5))
-        let table = app.descendants(matching: .any)["markdown-table"]
+        XCTAssertTrue(reply.staticTexts["Markdown visual acceptance"].waitForExistence(timeout: 5))
+        let table = reply.descendants(matching: .any)["markdown-table"]
         guard table.waitForExistence(timeout: 5) else {
             XCTFail("The assistant Markdown table should render")
             return
         }
-        let headerRow = app.descendants(matching: .any)["markdown-table-row-0"]
+        let headerRow = reply.descendants(matching: .any)["markdown-table-row-0"]
         XCTAssertTrue(headerRow.exists)
         XCTAssertTrue(headerRow.label.contains("Feature"))
         XCTAssertTrue(headerRow.label.contains("Status"))
         XCTAssertTrue(headerRow.label.contains("Owner"))
-        XCTAssertTrue(app.descendants(matching: .any)["markdown-table-row-2"].exists)
-        let code = app.descendants(matching: .any)["markdown-code"]
+        XCTAssertTrue(reply.descendants(matching: .any)["markdown-table-row-2"].exists)
+        let code = reply.descendants(matching: .any)["markdown-code"]
         XCTAssertTrue(code.exists)
         XCTAssertTrue(code.label.contains("let parity = true"))
         table.swipeLeft()
@@ -277,7 +303,7 @@ final class LiveExecutionUITests: XCTestCase {
         }
         let marker = "iOS-execution-retry-\(UUID().uuidString.prefix(8))"
         self.marker = marker
-        openNewConversation(label: copy.newChat)
+        openNewConversation()
         let composer = app.descendants(matching: .any)["assistant-chat-composer"]
         XCTAssertTrue(composer.waitForExistence(timeout: 5))
         composer.tap()
@@ -287,15 +313,22 @@ final class LiveExecutionUITests: XCTestCase {
         sendButton.tap()
         XCTAssertTrue(app.staticTexts["retry-ready"].waitForExistence(timeout: 60))
 
-        let moreButtons = app.buttons.matching(identifier: copy.more)
-        XCTAssertGreaterThan(moreButtons.count, 0)
-        let more = moreButtons.element(boundBy: moreButtons.count - 1)
-        XCTAssertTrue(more.waitForExistence(timeout: 10))
-        more.tap()
+        let reply = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH %@", "chat-message-assistant-")
+        ).firstMatch
+        guard reply.waitForExistence(timeout: 8) else {
+            return XCTFail("Expected a completed assistant message")
+        }
+        reply.press(forDuration: 0.6)
         let detail = app.buttons.matching(NSPredicate(format: "label == %@", copy.messageDetail)).firstMatch
-        XCTAssertTrue(detail.waitForExistence(timeout: 5))
+        guard detail.waitForExistence(timeout: 5) else {
+            return XCTFail("Expected message details in the actions menu")
+        }
         detail.tap()
-        XCTAssertTrue(app.navigationBars[copy.messageDetail].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["message-detail-content"].waitForExistence(timeout: 5))
+        guard app.buttons[copy.execution].waitForExistence(timeout: 5) else {
+            return XCTFail("Expected an execution entry in message details")
+        }
         app.buttons[copy.execution].tap()
         XCTAssertTrue(app.navigationBars[copy.execution].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts[copy.unavailable].waitForExistence(timeout: 10))
@@ -384,7 +417,7 @@ final class LiveExecutionUITests: XCTestCase {
     }
 
     private func request(path: String, method: String = "GET", body: [String: Any]? = nil) async throws -> [String: Any] {
-        guard let url = URL(string: "http://127.0.0.1:18790\(path)") else { throw CleanupError.invalidResponse }
+        guard let url = URL(string: "\(uiTestGatewayURL)\(path)") else { throw CleanupError.invalidResponse }
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
@@ -411,12 +444,8 @@ final class LiveExecutionUITests: XCTestCase {
         guard (response as? HTTPURLResponse)?.statusCode == 204 else { throw CleanupError.invalidResponse }
     }
 
-    private func openNewConversation(label: String = "新建对话") {
-        app.openHomeDestination("conversations")
-        let create = app.buttons[label == "新对话" ? "新建对话" : label]
-        XCTAssertTrue(create.waitForExistence(timeout: 5))
-        create.tap()
-        XCTAssertTrue(app.buttons["chat-header-sidebar"].waitForExistence(timeout: 5))
+    private func openNewConversation() {
+        app.startNewChat()
     }
 
     private func capture(_ name: String) {

@@ -253,8 +253,7 @@ export async function runDirectAgentTurn(
   });
 
   if (!isResume && result.stopReason !== 'connection_required' && result.stopReason !== 'clarification_required'
-    && result.stopReason !== 'secret_request_required' && result.stopReason !== 'browser_assistance_required'
-    && result.stopReason !== 'computer_assistance_required') {
+    && result.stopReason !== 'secret_request_required' && result.stopReason !== 'browser_assistance_required') {
     deps.agentManager.scheduleBackgroundReviewAfterUserTurn(input.conversationId);
   }
 

@@ -1,6 +1,6 @@
 # Get started with xopc
 
-xopc is an open-source, local-first personal AI agent for work and everyday life. It keeps governed memory on your machine, delegates tasks for verifiable deliverables, supports live browser and Computer Use with one-click takeover, and syncs across desktop, mobile, and messengers. Start with the desktop app, connect one model, then talk with Ada or open your workspace for files and projects.
+xopc is an open-source, local-first personal AI agent for work and everyday life. It keeps governed memory on your machine, delegates tasks for verifiable deliverables, supports live browser automation with one-click takeover, and syncs across desktop, mobile, and messengers. Start with the desktop app, connect one model, then talk with Ada or open your workspace for files and projects.
 
 ## Choose a model and a starting point
 
@@ -10,7 +10,7 @@ xopc is an open-source, local-first personal AI agent for work and everyday life
 | Your API key | Connect a supported provider and choose a model |
 | Local model | Start and connect a compatible local model service such as Ollama |
 
-Once the model works, [talk with Ada](./personal-ai.md) or go directly to [files and projects](./workspace-guide.md). XOPC Cloud onboarding configures available image and voice services and enables supported realtime voice modes, while preserving existing explicit settings. Automatic reply playback stays off by default. Other model providers and Computer Use need their own compatible service configuration.
+Once the model works, [talk with Ada](./personal-ai.md) or go directly to [files and projects](./workspace-guide.md). XOPC Cloud onboarding configures available image and voice services and enables supported realtime voice modes, while preserving existing explicit settings. Automatic reply playback stays off by default. Other model providers need their own compatible service configuration.
 
 ## Choose how to start
 
@@ -64,7 +64,7 @@ Some desktop releases also offer experimental **Connect recent work** onboarding
 | Agent | A named agent with its own role, model choices, tools, and workspace | [Agents](./routing-system.md) |
 | Project and Task | Long-running work with an explicit result, status, and next action | [Projects, Tasks, and Notes](./projects-tasks-notes.md) |
 | Automation | A schedule, webhook, or manual trigger that starts work | [Automations](./automations.md) |
-| Browser & Computer Use | Live built-in browser and desktop screen control with approvals and one-click takeover | [Computer Use](./computer-use.md) |
+| Browser automation | Live built-in browser control with approvals and one-click takeover | [Browser extension](./browser-extension.md) |
 | Mobile & Remote access | Pair iOS, Android, or HarmonyOS over embedded P2P `xopc Link` or remote tunnels | [Mobile app](./mobile-app.md) |
 | Channel | WeChat, Feishu/Lark, DingTalk, WeCom, Telegram, Slack, or Discord access to the same agent | [Channels](./channels/index.md) |
 

@@ -284,7 +284,6 @@
   "toolLabelWriteFile": { "message": "Write file" },
   "toolLabelEditFile": { "message": "Edit file" },
   "toolLabelCommand": { "message": "Run command" },
-  "toolLabelComputer": { "message": "Computer action" },
   "toolLabelCode": { "message": "Run code" },
   "toolLabelMemory": { "message": "Memory lookup" },
   "toolLabelSkill": { "message": "Skill" },

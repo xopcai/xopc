@@ -35,16 +35,14 @@ space_item = space_seed()
 more_shortcut_layouts = {}
 task_space_origin = dict(space_origin, kind='task', taskId='task-header', label='任务顶部栏检查')
 task_space_item = dict(space_seed(), origin=task_space_origin, origins=[task_space_origin])
-goals = [
- {'id':'fixture-ongoing','title':'跟进移动端验收','desiredOutcome':'完成手势回归','status':'active','isPrimary':True},
- {'id':'fixture-achieved','title':'整理发布记录','desiredOutcome':'归档本次发布','status':'achieved'}
-]
-work_memory = [
- {'id':'fixture-work-decision','kind':'decision','scope':{'type':'project'},'status':'active','updatedAt':now,
-  'content':'移动端项目决定：验收须覆盖首屏布局。\n同时检查搜索和记录详情。\n验证返回路径。\n保留分页后的滚动位置。'},
- {'id':'fixture-work-lesson','kind':'task_lesson','scope':{'type':'global'},'status':'active','updatedAt':now-1,
-  'content':'验收经验：先使用独立数据。'}
-]
+memory_entries = [
+ {'entryKey':key, 'docId':'profile', 'sectionTitle':'目标', 'pinned':False, 'isHardRule':False,
+  'origin':'user','rawText':title, 'cleanText':title}
+ for key,title in [('fixture-ongoing','跟进移动端验收'),('fixture-achieved','整理发布记录')]]
+memory_doc = {'docId':'profile','relPath':'profile.md','frontmatter':{'id':'profile','title':'关于你',
+ 'kind':'profile','scope':'global','scopeType':'global','scopeId':'','summary':'','updated':'2026-12-01'},
+ 'narrativeSummary':'移动端测试','sections':[{'title':'目标','bodyText':'','entries':memory_entries}],
+ 'rawMarkdown':'','lineCount':2,'charCount':14,'updatedAt':now}
 shares = [
  {'id':f'fixture-share-{kind}','kind':kind,'fileName':name,'shareUrl':None if revoked else f'https://example.test/s/{kind}',
   'createdAt':'2026-10-05T09:00:00.000Z','expiresAt':'2026-10-06T09:00:00.000Z','expired':expired,'revoked':revoked}
@@ -454,6 +452,11 @@ class Handler(BaseHTTPRequestHandler):
    sidebar_actions=sidebar_action_rows(); data={'ok':True}
   elif sidebar_unread_fixture and path=='/fixture/reset' and self.command=='POST':
    sidebar_unread_count=2; data={'ok':True}
+  elif assistant_unread_fixture and path=='/api/sessions/unread-summary':
+   unread={'conversationId':assistant,'transcriptId':f'transcript-{assistant}','lastSeq':105,
+    'unreadCount':assistant_unread_count,'hasActiveRun':False}
+   data=envelope({'assistant':unread,'conversations':{'totalUnreadCount':0,
+    'unreadConversationCount':0,'activeRunCount':0,'byConversation':[]}})
   elif sidebar_unread_fixture and path=='/api/sessions/unread-summary':
    unread={'conversationId':parent,'transcriptId':f'transcript-{parent}','lastSeq':12,
     'unreadCount':sidebar_unread_count,'hasActiveRun':False}
@@ -620,10 +623,16 @@ class Handler(BaseHTTPRequestHandler):
    items=[note] if search in note['title'] or search in note['snippet'] else []
    data={'items':items,'total':len(items),'hasMore':False}
   elif path=='/api/notes/note-1': data={'note':{'id':'note-1','title':'布局检查笔记','markdown':'## 格式示例\n\n- [x] 完成示例','kind':'note','status':'active','createdAt':now,'updatedAt':now}}
-  elif path=='/api/user-model/mobile-summary': data={'profile':{'callName':'Tester','role':'工程师'},'settings':{'memoryEnabled':True,'showMemoryReferences':True,'sensitiveWritePolicy':'confirm'},'counts':{'total':0,'explicit':0,'learned':0,'review':0,'workMemory':len(work_memory)},'goals':goals,'recent':[]}
-  elif path=='/api/user-model/assertions': data={'items':[]}
-  elif path=='/api/knowledge-memory' and query.get('view')==['manage']:
-   data={'items':work_memory[1:]} if query.get('cursor')==['work-next'] else {'items':work_memory[:1],'nextCursor':'work-next'}
+  elif path=='/api/memory/tree':
+   data={'memoryDir':'memory','projects':[],'topics':[],'agents':[],'journals':[],
+    'recentRevisionCount':1,'totalEntries':2,'profileCharLimit':4000}
+  elif path=='/api/memory/docs/profile': data={'doc':memory_doc}
+  elif path=='/api/memory/revisions':
+   data={'revisions':[{'revisionId':'fixture-revision','batchId':'fixture-batch','docId':'profile',
+    'relPath':'profile.md','docTitle':'关于你','actor':'user','action':'append','createdAt':now,
+    'summary':'移动端项目决定：验收须覆盖首屏布局。','diffUnified':'@@ -1 +1 @@\n+验收经验：先使用独立数据。'}]}
+  elif path=='/api/user-model':
+   data={'settings':{'memoryEnabled':True,'showMemoryReferences':True,'sensitiveWritePolicy':'confirm'}}
   elif path=='/api/shares': data={'ok':True,'payload':{'shares':shares}}
   elif 'media' in path or path.endswith('voice.wav'):
    self.send_response(200);self.send_header('Content-Type','audio/wav');self.send_header('Content-Length',str(len(w.getvalue())));self.end_headers();self.wfile.write(w.getvalue());return

@@ -166,12 +166,6 @@ describe('product delivery contract', () => {
       capabilities: ['open'],
     })).toBe('/settings/capabilities/search');
     expect(productReferenceRoute({
-      kind: 'settings',
-      id: 'agent-computer',
-      title: 'Computer Use',
-      capabilities: ['open'],
-    })).toBe('/settings/computer-use');
-    expect(productReferenceRoute({
       kind: 'local_app',
       id: 'app/with spaces',
       title: 'Local app',

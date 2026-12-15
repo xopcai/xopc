@@ -136,8 +136,7 @@ final class ProjectComparisonUITests: XCTestCase {
         let selected = app.staticTexts["Selected Atlas · active · on track · Infrastructure migration"].firstMatch
         XCTAssertTrue(selected.waitForExistence(timeout: 15))
         capture(app, name: "iOS comparison action")
-        app.buttons["chat-header-sidebar"].tap()
-        app.buttons["chat-sidebar-personal"].tap()
+        app.startNewChat()
         XCTAssertTrue(selected.waitForNonExistence(timeout: 10))
         try openComparison(app, conversationId: conversationId)
         XCTAssertTrue(selected.waitForExistence(timeout: 10))

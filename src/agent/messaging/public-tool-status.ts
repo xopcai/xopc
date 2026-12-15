@@ -102,7 +102,6 @@ export function formatChannelAmbientToolStatus(toolName: string, _args?: unknown
   if (id === 'tool_search' || id === 'tool_manual' || id === 'skill_view') {
     return null;
   }
-  if (id === 'computer_use') return 'Working on your computer…';
   if (id === 'browser_use') return 'Browsing the web…';
   if (id === 'image_generate') return 'Creating an image…';
   if (id === 'delegate_task' || id === 'delegate_subagent') return 'Setting up the task…';
@@ -129,9 +128,6 @@ function cliActionVerb(toolName: string, state: 'start' | 'done' | 'error'): { i
   const id = toolActivityId(toolName);
   if (id === 'browser_use') {
     return { icon: '🌐', verb: state === 'start' ? 'Browsing' : state === 'done' ? 'Browsed' : 'Browser failed' };
-  }
-  if (id === 'computer_use') {
-    return { icon: '💻', verb: state === 'start' ? 'Using computer' : state === 'done' ? 'Used computer' : 'Computer action failed' };
   }
   if (id === 'update_plan') {
     return { icon: '📋', verb: state === 'start' ? 'Updating plan' : state === 'done' ? 'Updated plan' : 'Plan update failed' };

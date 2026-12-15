@@ -60,7 +60,12 @@ extension NoteRichCanvasView {
         if block.kind == .table {
             focusedField = .tableCell(block.id, 0, 0)
         } else if block.kind != .divider, block.kind != .image, block.kind != .attachment {
-            focusedField = .block(block.id)
+            if block.kind == .code || block.text.isEmpty || focusedField == .block(block.id) {
+                focusedField = .block(block.id)
+            } else {
+                // Mount the text field before asking SwiftUI to transfer focus from the title.
+                pendingBlockFocus = block.id
+            }
         } else {
             focusedField = nil
         }

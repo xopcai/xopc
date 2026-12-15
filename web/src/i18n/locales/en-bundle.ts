@@ -4,7 +4,6 @@ import enAutomations from './en/automations.json' with { type: 'json' };
 import enCapabilities from './en/capabilities.json' with { type: 'json' };
 import enChannels from './en/channels.json' with { type: 'json' };
 import enChat from './en/chat.json' with { type: 'json' };
-import enComputer from './en/computer.json' with { type: 'json' };
 import enCron from './en/cron.json' with { type: 'json' };
 import enImports from './en/imports.json' with { type: 'json' };
 import enLogs from './en/logs.json' with { type: 'json' };
@@ -25,7 +24,6 @@ import enWorkspace from './en/workspace.json' with { type: 'json' };
 
 /** Full English message tree; assembled from `locales/en/*.json` fragments. */
 export const en = {
-  ...enComputer,
   ...enImports,
   ...enAgents,
   ...enAutomations,

@@ -69,15 +69,6 @@ it('does not offer the default step for editing model metadata', async () => {
   expect(document.querySelector('[data-testid="success"]')).toBeNull();
 });
 
-it('does not offer the default step for a dedicated computer model', async () => {
-  mocks.model = { id: 'gui', computerUse: { profile: 'structured-tools-v1' }, input: ['text', 'image'] };
-  await render();
-  await click(messages('en').modelsSettings.addModel);
-  await click('Save test model');
-  expect(mocks.save).toHaveBeenCalledOnce();
-  expect(document.querySelector('[data-testid="success"]')).toBeNull();
-});
-
 it('does not show success when saving the model fails', async () => {
   mocks.save.mockRejectedValue(new Error('Save failed'));
   await render();

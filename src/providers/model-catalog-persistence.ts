@@ -5,7 +5,6 @@ import { readFileSync, rmSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 
 import { z } from 'zod';
-import { ComputerProfileSchema } from '@xopcai/computer-control-contract';
 
 import { resolveXopcCloudCatalogCachePath } from '../config/paths-state.js';
 import { writeTextAtomic } from '../infra/write-file-atomic.js';
@@ -66,7 +65,6 @@ const catalogModelSchema = z.preprocess(stripRetiredCatalogModelFields, z.object
   availability: z.enum(['available', 'unavailable']),
   kind: z.enum(['language', 'image', 'stt', 'tts', 'omni']),
   voice: voiceManifestSchema.optional(),
-  computerUse: z.object({ profile: ComputerProfileSchema }).strict().optional(),
   input: z.array(z.enum(['text', 'image', 'audio'])),
   output: z.array(z.enum(['text', 'image', 'audio'])),
   operations: z.array(z.enum([
@@ -114,7 +112,19 @@ export class ModelCatalogPersistence {
     try {
       const raw = readFileSync(this.path, 'utf8');
       if (Buffer.byteLength(raw) > MAX_CATALOG_BYTES) return undefined;
-      const parsed = persistedCatalogSchema.safeParse(JSON.parse(raw));
+      const cache = JSON.parse(raw);
+      // Older catalogs can contain dedicated models that cannot service chat or vision requests.
+      if (Array.isArray(cache?.models)) {
+        const retired = new Set<string>();
+        cache.models = cache.models.filter((model: Record<string, unknown>) => {
+          if (!model?.computerUse || typeof model.id !== 'string') return true;
+          retired.add(model.id);
+          return false;
+        });
+        if (retired.has(cache.recommendedModel)) cache.recommendedModel = null;
+        if (retired.has(cache.recommended?.vision)) delete cache.recommended.vision;
+      }
+      const parsed = persistedCatalogSchema.safeParse(cache);
       if (!parsed.success) return undefined;
       return {
         providerId: parsed.data.providerId,

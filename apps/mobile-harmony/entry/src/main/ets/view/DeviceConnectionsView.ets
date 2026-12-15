@@ -254,10 +254,6 @@ export struct XopcDeviceConnectionsView {
             this.card(folder.label, $r('app.string.device_connection_readonly'), $r('sys.symbol.folder'))
           }, (folder: XopcConnectionFolder): string => folder.id)
       }.width('100%')
-      if (this.selectedDevice?.platform === 'darwin' || this.selectedDevice?.platform === 'win32') {
-        Text($r('app.string.device_connection_computer_control')).fontSize(13).fontColor(this.colors.secondary)
-        this.card($r('app.string.device_connection_operate_window'), $r('app.string.device_connection_on_computer'), $r('sys.symbol.mouse'))
-      }
       Button($r('app.string.device_connection_use_chat')).width('100%').height(48)
         .backgroundColor(this.colors.chat.action).fontColor(this.colors.chat.onAction)
         .enabled(!this.actionBusy && !this.loadFailed && !!this.selectedDevice?.endpointId && (this.selectedDevice?.folders.length ?? 0) > 0)

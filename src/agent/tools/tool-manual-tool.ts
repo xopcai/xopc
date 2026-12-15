@@ -1,19 +1,17 @@
 import { Type, type Static } from '@sinclair/typebox';
 import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core';
 
-import { computerUseManualTopics, type ComputerUseManualTopic } from '../tool-manuals/computer.js';
 import { xopcConfigurationTopics, type XopcConfigurationTopic } from '../tool-manuals/xopc-configuration.js';
 import { getToolManual, listToolManuals } from '../tool-manuals/index.js';
 
 const ALL_TOPICS = [
   'mcp', 'skills', 'agent', 'settings', 'automation', 'connections', 'browser_setup',
-  'basic', 'exec', 'flows', 'diagnostics',
 ] as const;
 
 const ToolManualSchema = Type.Object({
-  tool: Type.String({ description: 'Built-in tool name, e.g. browser_use, computer_use, xopc_use, mcp_setup, skill_manage' }),
+  tool: Type.String({ description: 'Built-in tool name, e.g. browser_use, xopc_use, mcp_setup, skill_manage' }),
   topic: Type.Optional(Type.Union(ALL_TOPICS.map(t => Type.Literal(t)), {
-    description: 'Focused workflow slice: xopc_use (agent|settings|automation|connections|mcp|skills|browser_setup), computer_use (basic|exec|flows|diagnostics), or browser_use (browser_setup). Omit for the full manual.',
+    description: 'Focused workflow slice: xopc_use (agent|settings|automation|connections|mcp|skills|browser_setup), or browser_use (browser_setup). Omit for the full manual.',
   })),
 });
 
@@ -30,24 +28,17 @@ function isXopcTopic(topic: string): topic is XopcConfigurationTopic {
   return Object.hasOwn(xopcConfigurationTopics, topic);
 }
 
-function isComputerTopic(topic: string): topic is ComputerUseManualTopic {
-  return Object.hasOwn(computerUseManualTopics, topic);
-}
-
 export function createToolManualTool(): AgentTool<typeof ToolManualSchema, {}> {
   return {
     name: 'tool_manual',
     label: '📘 Tool Manual',
     description:
-      'Load focused usage manuals for complex tools. Supports topics on xopc_use (agent, settings, automation, connections, mcp, skills, browser_setup), computer_use (basic, exec, flows, diagnostics), browser_use (browser_setup), and direct topic lookup for mcp_setup, skill_manage, xopc_settings, and xopc_agent.',
+      'Load focused usage manuals for complex tools. Supports topics on xopc_use (agent, settings, automation, connections, mcp, skills, browser_setup), browser_use (browser_setup), and direct topic lookup for mcp_setup, skill_manage, xopc_settings, and xopc_agent.',
     parameters: ToolManualSchema,
     async execute(_toolCallId, rawParams): Promise<AgentToolResult<{}>> {
       const params = rawParams as Static<typeof ToolManualSchema>;
       const toolName = params.tool.trim().toLowerCase();
       if (params.topic) {
-        if (toolName === 'computer_use' && isComputerTopic(params.topic)) {
-          return { content: [{ type: 'text', text: computerUseManualTopics[params.topic] }], details: {} };
-        }
         if (toolName === 'browser_use' && params.topic === 'browser_setup') {
           return { content: [{ type: 'text', text: xopcConfigurationTopics.browser_setup }], details: {} };
         }
@@ -57,7 +48,7 @@ export function createToolManualTool(): AgentTool<typeof ToolManualSchema, {}> {
         return {
           content: [{
             type: 'text',
-            text: `Topic "${params.topic}" is not supported for "${params.tool.trim()}". Use xopc_use (agent|settings|automation|connections|mcp|skills|browser_setup), computer_use (basic|exec|flows|diagnostics), or omit topic.`,
+            text: `Topic "${params.topic}" is not supported for "${params.tool.trim()}". Use xopc_use (agent|settings|automation|connections|mcp|skills|browser_setup) or omit topic.`,
           }],
           details: {},
         };

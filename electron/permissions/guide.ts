@@ -10,7 +10,6 @@ import { assertMainRenderer } from '../ipc/trusted-renderer.js';
 import { loadPrivateRendererDocument } from '../private-renderer-document.js';
 
 const GUIDE_URL = 'xopc-renderer://permission-guide/';
-const COMPUTER_PERMISSIONS = ['accessibility', 'screen'] as const;
 
 type GuideWindow = {
   window: BrowserWindow;
@@ -32,7 +31,7 @@ export type PermissionGuideState = {
 };
 
 function permissionPanes(target: PermissionGuideTarget): readonly GuidedPrivacyPane[] {
-  return target === 'computer' ? COMPUTER_PERMISSIONS : [target];
+  return [target];
 }
 
 export function applicationBundle(executable: string): string | undefined {
@@ -73,7 +72,7 @@ export function registerPermissionGuideIpc(ipc: IpcMain, getMainWindow: () => Br
   ipc.handle('permission-guide:open', async (event, target: unknown) => {
     const main = getMainWindow();
     assertMainRenderer(event, main);
-    if (target !== 'computer' && target !== 'accessibility' && target !== 'screen' && target !== 'fullDisk') {
+    if (target !== 'accessibility' && target !== 'screen' && target !== 'fullDisk') {
       return { ok: false };
     }
     if (!guide) {
@@ -106,7 +105,7 @@ export function registerPermissionGuideIpc(ipc: IpcMain, getMainWindow: () => Br
       if (bundle && !icon) icon = await app.getFileIcon(bundle).catch(() => undefined);
       if (guide !== current || current.window.isDestroyed()) return { ok: false };
       if (current.request !== request) return { ok: true };
-      if (target !== 'computer') await openSettings(current, target);
+      await openSettings(current, target);
       if (current.window.isDestroyed()) return { ok: false };
       if (current.request !== request) return { ok: true };
       current.window.webContents.send('permission-guide:refresh');

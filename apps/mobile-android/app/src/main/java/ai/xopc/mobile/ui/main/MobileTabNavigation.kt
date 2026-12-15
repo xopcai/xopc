@@ -82,6 +82,7 @@ internal sealed interface MobileRoute {
     val projectId: String,
     val conversationId: String? = null,
     val title: String? = null,
+    val returnConversationId: String? = null,
   ) : MobileRoute {
     override val routeKey: String get() = "projectChat:$projectId:${conversationId.orEmpty()}"
   }
@@ -91,6 +92,7 @@ internal sealed interface MobileRoute {
     val prompt: String? = null,
     val assistantSchedule: Boolean = false,
     val conversationId: String? = null,
+    val returnConversationId: String? = null,
   ) : MobileRoute {
     override val routeKey: String get() = "automationSetupChat:${projectId.orEmpty()}:${conversationId.orEmpty()}"
   }
@@ -485,10 +487,12 @@ internal data class MobileNavSnapshot(
   /**
    * Opens a project chat in-place on the active tab stack.
    */
-  fun openProjectChat(projectId: String, conversationId: String? = null, title: String? = null): MobileNavSnapshot {
+  fun openProjectChat(
+    projectId: String, conversationId: String? = null, title: String? = null, returnConversationId: String? = null,
+  ): MobileNavSnapshot {
     val current = stackFor(selectedTab)
     val top = current.lastOrNull()
-    val route = MobileRoute.ProjectChat(projectId, conversationId, title)
+    val route = MobileRoute.ProjectChat(projectId, conversationId, title, returnConversationId)
     val next = if (top is MobileRoute.ProjectChat && top.projectId == projectId) {
       current.dropLast(1) + route
     } else {
@@ -747,8 +751,10 @@ internal class MobileTabNavState(initial: MobileNavSnapshot = MobileNavSnapshot(
     snapshot = snapshot.openTaskDetail(taskId)
   }
 
-  fun openProjectChat(projectId: String, conversationId: String? = null, title: String? = null) {
-    snapshot = snapshot.openProjectChat(projectId, conversationId, title)
+  fun openProjectChat(
+    projectId: String, conversationId: String? = null, title: String? = null, returnConversationId: String? = null,
+  ) {
+    snapshot = snapshot.openProjectChat(projectId, conversationId, title, returnConversationId)
   }
 
   fun openSpace(spaceId: String) {

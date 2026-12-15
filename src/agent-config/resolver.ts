@@ -90,14 +90,6 @@ export function resolveEffectiveAgentConfig(params: {
     intents,
     ...(agent.models?.background === null ? {} : (agent.models?.background ?? defaults.models.background)
       ? { background: structuredClone(agent.models?.background ?? defaults.models.background!) } : {}),
-    ...((agent.models?.computerUse ?? defaults.models.computerUse)
-      ? { computerUse: structuredClone(agent.models?.computerUse ?? defaults.models.computerUse) }
-      : {}),
-    ...(agent.models?.computerGrounding === null
-      ? {}
-      : (agent.models?.computerGrounding ?? defaults.models.computerGrounding)
-        ? { computerGrounding: structuredClone(agent.models?.computerGrounding ?? defaults.models.computerGrounding) }
-        : {}),
     ...(agent.models?.imageUnderstanding === null
       ? {}
       : agent.models?.imageUnderstanding
@@ -119,16 +111,6 @@ export function resolveEffectiveAgentConfig(params: {
     if (agent.models.background) markObjectSources(agent.models.background, 'agent', 'models.background', sources);
   }
   if (agent.models?.chat) markObjectSources(agent.models.chat, 'agent', 'models.chat', sources);
-  if (agent.models?.computerUse) {
-    clearSources('models.computerUse', sources);
-    markObjectSources(agent.models.computerUse, 'agent', 'models.computerUse', sources);
-  }
-  if (agent.models && Object.hasOwn(agent.models, 'computerGrounding')) {
-    clearSources('models.computerGrounding', sources);
-    if (agent.models.computerGrounding) {
-      markObjectSources(agent.models.computerGrounding, 'agent', 'models.computerGrounding', sources);
-    }
-  }
   if (agent.models && Object.hasOwn(agent.models, 'imageUnderstanding')) {
     clearSources('models.imageUnderstanding', sources);
     if (agent.models.imageUnderstanding) {
