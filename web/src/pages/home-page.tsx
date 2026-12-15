@@ -72,6 +72,12 @@ import { HomeDeliveriesDialog, HomeDeliveryRow } from '@/features/tasks/home-del
 import { currentTaskReceipt } from '@/features/tasks/task-detail-summary';
 import { HomeTaskReview } from '@/features/tasks/home-task-review';
 import { HomeWorkbenchLayout, type WorkbenchCard } from '@/features/tasks/home-workbench-layout';
+import { EveningDelegationCard } from '@/features/tasks/evening-delegation-card';
+import { OutboxBatchBar } from '@/features/tasks/outbox-batch-bar';
+import {
+  OvernightDeliveriesStrip,
+  OvernightDeliveryPackDialog,
+} from '@/features/tasks/overnight-delivery-pack-dialog';
 import { WorkbenchDialog } from '@/features/tasks/workbench-dialog';
 import { retryHomeTask, taskRetryMessage } from '@/features/tasks/home-task-actions';
 import { taskCopy } from '@/features/tasks/task-copy';
@@ -299,6 +305,7 @@ export function HomePage() {
   const work = t.home.workbench;
   const stageRef = useRef<HTMLDivElement>(null);
   const [deliveryView, setDeliveryView] = useState<HomeDelivery | 'history' | null>(null);
+  const [deliveryPackTaskId, setDeliveryPackTaskId] = useState<string | null>(null);
   const [readDeliveries, setReadDeliveries] = useState(loadReadDeliveries);
   const resultTrigger = useRef<HTMLElement | null>(null);
   const [suggestionOpen, setSuggestionOpen] = useState(false);
@@ -511,6 +518,9 @@ export function HomePage() {
   }), [t.home]);
 
   const deliveries = (home?.recentDeliveries ?? []).map((item) => readDeliveries.includes(item.id) ? { ...item, read: true } : item);
+  const overnightDeliveries = home?.overnightDeliveries ?? [];
+  const pendingOutbox = home?.pendingOutbox ?? [];
+  const eveningCandidates = home?.eveningCandidates ?? [];
   const now = Date.now();
   const unreadDeliveries = deliveries.filter((item) => !item.read && item.completedAt >= now - 7 * 24 * 60 * 60_000);
   const resumable = home?.resumable ?? [];
@@ -534,7 +544,7 @@ export function HomePage() {
     const timer = window.setTimeout(() => setAdvisorReceipt(undefined), 8_000);
     return () => window.clearTimeout(timer);
   }, [advisorReceipt]);
-  const mode = !home ? undefined : needsUserCount > 0 ? 'attention' : unreadDeliveries.length > 0 ? 'delivery'
+  const mode = !home ? undefined : (needsUserCount > 0 || pendingOutbox.length > 0) ? 'attention' : (unreadDeliveries.length > 0 || overnightDeliveries.length > 0) ? 'delivery'
     : resumable.length > 0 || moving.length > 0 || home.runningConversations?.length || advisorVisible || proactiveHasItems ? 'resume' : 'idle';
   const isIdle = mode === 'idle';
   const isLightResume = mode === 'resume'
@@ -1207,11 +1217,22 @@ export function HomePage() {
         }}
       />
 
+      <OvernightDeliveryPackDialog
+        taskId={deliveryPackTaskId}
+        language={language}
+        onClose={() => setDeliveryPackTaskId(null)}
+        onOpenTask={(taskId) => {
+          setDeliveryPackTaskId(null);
+          navigate(modalizeTaskDetailHref(WORK_PATH, `/tasks/${encodeURIComponent(taskId)}`));
+        }}
+        onChanged={() => void load()}
+      />
+
       <div role="status">{actionStatus}</div>
 
       {loading ? <HomeSkeleton /> : home ? (
         <div ref={stageRef} tabIndex={-1} className="flex min-h-0 w-full flex-1 flex-col gap-4 outline-none">
-          {needsUserCount === 0 && !isIdle ? <p className="text-xs font-medium text-fg-muted" aria-live="polite">{work.noAttention}</p> : null}
+          {needsUserCount === 0 && pendingOutbox.length === 0 && !isIdle ? <p className="text-xs font-medium text-fg-muted" aria-live="polite">{work.noAttention}</p> : null}
           {showInlineComposer ? (
             <section
               className={isIdle
@@ -1273,7 +1294,26 @@ export function HomePage() {
 
           {proactiveCompactStrip}
 
+          <OutboxBatchBar
+            items={pendingOutbox}
+            language={language}
+            onChanged={() => void load()}
+            onOpenTask={setDeliveryPackTaskId}
+          />
+
+          <OvernightDeliveriesStrip
+            items={overnightDeliveries}
+            language={language}
+            onOpenPack={setDeliveryPackTaskId}
+          />
+
           <TodayAgendaCard />
+
+          <EveningDelegationCard
+            candidates={eveningCandidates}
+            language={language}
+            onStarted={() => void load()}
+          />
 
           <HomeSpaceGlances language={language} />
 
