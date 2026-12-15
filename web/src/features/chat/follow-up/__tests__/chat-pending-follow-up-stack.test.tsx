@@ -45,14 +45,15 @@ describe('follow-up actions', () => {
   it('opens side chat with the selected message through a keyboard-accessible menu', async () => {
     const handlers = callbacks();
     act(() => root.render(<ChatPendingFollowUpStack items={[item]} {...handlers} />));
+    expect(container.querySelector<HTMLButtonElement>(`[aria-label="${chat.followUpQueueClickToEdit}"]`)).toBeTruthy();
     await openMenu();
-    expect(menuItem(chat.followUpQueueClickToEdit)).toBeTruthy();
+    expect(menuItem(chat.followUpQueueClickToEdit)).toBeUndefined();
     act(() => menuItem(chat.followUpQueueOpenSideChat).click());
     expect(handlers.onOpenSideChat).toHaveBeenCalledWith(item, item.text);
     expect(handlers.onRemove).not.toHaveBeenCalled();
   });
 
-  it('keeps focus in the composer after choosing edit', async () => {
+  it('keeps focus in the composer after clicking the inline edit icon', async () => {
     const editor = document.createElement('textarea');
     container.append(editor);
     const handlers = callbacks();
@@ -63,9 +64,9 @@ describe('follow-up actions', () => {
     host.append(editor);
     try {
       act(() => root.render(<ChatPendingFollowUpStack items={[item]} {...handlers} />));
-      await openMenu();
+      const editButton = container.querySelector<HTMLButtonElement>(`[aria-label="${chat.followUpQueueClickToEdit}"]`)!;
       await act(async () => {
-        menuItem(chat.followUpQueueClickToEdit).click();
+        editButton.click();
         await new Promise(resolve => setTimeout(resolve, 10));
       });
       expect(handlers.onEditInComposer).toHaveBeenCalledWith(item.id);
@@ -85,9 +86,10 @@ describe('follow-up actions', () => {
     expect(button.disabled).toBe(false);
     act(() => button.click());
     expect(handlers.onSteer).toHaveBeenCalledExactlyOnceWith(item.id);
+    const editButton = container.querySelector<HTMLButtonElement>(`[aria-label="${chat.followUpQueueClickToEdit}"]`)!;
+    expect(editButton.disabled).toBe(false);
     await openMenu();
     expect(menuItem(chat.followUpQueueOpenSideChat).hasAttribute('data-disabled')).toBe(true);
-    expect(menuItem(chat.followUpQueueClickToEdit).hasAttribute('data-disabled')).toBe(false);
   });
 
   it('blocks row actions while steering is being submitted', () => {
