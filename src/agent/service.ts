@@ -1091,6 +1091,33 @@ export class AgentService {
   }
 
   /**
+   * Execute a previously staged tool call after explicit user approval (e.g. Task Outbox).
+   */
+  async executeApprovedToolCall(
+    conversationId: string,
+    toolName: string,
+    args: Record<string, unknown>,
+    toolCallId: string,
+  ): Promise<unknown> {
+    const context: SessionContext = {
+      conversationId,
+      channel: 'gateway',
+      chatId: conversationId,
+      senderId: 'owner',
+      isGroup: false,
+      origin: { type: 'system', source: 'task' },
+    };
+    return await this.sessionContextManager.runWith(context, async () => {
+      const agent = this.agentManager.getOrCreateAgent(conversationId);
+      const tool = agent.state.tools.find((candidate) => candidate.name === toolName);
+      if (!tool) {
+        throw new Error(`Approved outbox tool is not available in session: ${toolName}`);
+      }
+      return await tool.execute(toolCallId, args, undefined, undefined);
+    });
+  }
+
+  /**
    * Persist inbound file attachments to the global media store.
    */
   async prepareInboundAttachments(

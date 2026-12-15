@@ -7,6 +7,7 @@ import type {
   Task,
   TaskAcceptancePolicy,
   TaskContract,
+  TaskDelegationPolicy,
   TaskPhase,
   TaskPriority,
   TaskResolution,
@@ -86,6 +87,7 @@ type TaskContractRow = {
   risks_json: string;
   acceptance_policy: TaskAcceptancePolicy;
   output_destinations_json: string;
+  delegation_policy_json: string | null;
   created_by_json: string;
   created_at: number;
 };
@@ -109,6 +111,9 @@ function contractFromRow(row: TaskContractRow): TaskContract {
     risks: parseJson<string[]>(row.risks_json),
     acceptancePolicy: row.acceptance_policy,
     outputDestinations: parseJson<Array<Record<string, unknown>>>(row.output_destinations_json),
+    ...(row.delegation_policy_json
+      ? { delegationPolicy: parseJson<TaskDelegationPolicy>(row.delegation_policy_json) }
+      : {}),
     createdBy: parseJson<ActorRef>(row.created_by_json),
     createdAt: row.created_at,
   };
@@ -165,6 +170,7 @@ export interface TaskCreateInput {
   risks?: string[];
   acceptancePolicy?: TaskAcceptancePolicy;
   outputDestinations?: Array<Record<string, unknown>>;
+  delegationPolicy?: TaskDelegationPolicy;
   createdBy?: ActorRef;
   now?: number;
 }
@@ -220,6 +226,7 @@ export class TaskRepository {
         risks: input.risks ?? [],
         acceptancePolicy: input.acceptancePolicy ?? 'verified_auto',
         outputDestinations: input.outputDestinations ?? [],
+        ...(input.delegationPolicy ? { delegationPolicy: input.delegationPolicy } : {}),
         createdBy: input.createdBy ?? { kind: 'system' },
         createdAt: now,
       });
@@ -499,6 +506,7 @@ export class TaskRepository {
     risks: string[];
     acceptancePolicy: TaskAcceptancePolicy;
     outputDestinations: Array<Record<string, unknown>>;
+    delegationPolicy?: TaskDelegationPolicy | null;
     createdBy: ActorRef;
     expectedVersion: number;
     now?: number;
@@ -509,6 +517,9 @@ export class TaskRepository {
     if (!objective) throw new Error('Task objective is required');
     const now = Math.max(input.now ?? Date.now(), current.updatedAt + 1);
     const contractVersion = current.latestContractVersion + 1;
+    const delegationPolicy = input.delegationPolicy === undefined
+      ? current.contract?.delegationPolicy
+      : input.delegationPolicy ?? undefined;
     return runSqliteWriteTransaction((db) => {
       this.insertContract(db, {
         taskId: input.taskId,
@@ -524,6 +535,7 @@ export class TaskRepository {
         risks: input.risks,
         acceptancePolicy: input.acceptancePolicy,
         outputDestinations: input.outputDestinations,
+        ...(delegationPolicy ? { delegationPolicy } : {}),
         createdBy: input.createdBy,
         createdAt: now,
       });
@@ -595,8 +607,8 @@ export class TaskRepository {
       `INSERT INTO task_contracts (
         task_id, version, objective, brief, result_policy, expected_outputs_json, acceptance_criteria_json,
         constraints_json, approval_required_json, assumptions_json, risks_json,
-        acceptance_policy, output_destinations_json, created_by_json, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        acceptance_policy, output_destinations_json, delegation_policy_json, created_by_json, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       contract.taskId,
       contract.version,
@@ -611,6 +623,7 @@ export class TaskRepository {
       JSON.stringify(contract.risks),
       contract.acceptancePolicy,
       JSON.stringify(contract.outputDestinations),
+      contract.delegationPolicy ? JSON.stringify(contract.delegationPolicy) : null,
       JSON.stringify(contract.createdBy),
       contract.createdAt,
     );

@@ -1,4 +1,9 @@
 import { createLogger } from '../utils/logger.js';
+import {
+  acquireOvernightKeepAlive,
+  releaseAllOvernightKeepAlives,
+  releaseOvernightKeepAlive,
+} from '../infra/overnight-keep-alive.js';
 
 import { TaskApplicationService } from './task-application-service.js';
 import { TaskRepository } from './task-repository.js';
@@ -44,6 +49,7 @@ export class TaskRunDispatcher {
     this.#stopped = true;
     for (const heartbeat of this.#heartbeats) clearInterval(heartbeat);
     this.#heartbeats.clear();
+    releaseAllOvernightKeepAlives();
   }
 
   async drain(): Promise<void> {
@@ -134,6 +140,8 @@ export class TaskRunDispatcher {
             continue;
           }
           this.#activeRunIds.add(run.id);
+          const isOvernightRun = task.contract?.delegationPolicy?.executionMode === 'overnight';
+          if (isOvernightRun) acquireOvernightKeepAlive(run.id);
           const runStartedAt = Date.now();
           let promotedForDuration = false;
           const heartbeat = setInterval(() => {
@@ -167,6 +175,7 @@ export class TaskRunDispatcher {
             clearInterval(heartbeat);
             this.#heartbeats.delete(heartbeat);
             this.#activeRunIds.delete(run.id);
+            if (isOvernightRun) releaseOvernightKeepAlive(run.id);
             if (!this.#stopped && isXopcDatabaseOpen()) {
               const after = this.#runs.get(run.id);
               if (after?.status === 'waiting' && after.leaseOwner === workerId) {

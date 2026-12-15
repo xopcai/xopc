@@ -10,11 +10,16 @@ import { hasPendingAssistantTaskReply } from './attention-repository.js';
 import { getProactivitySettings, isQuiet, localDay } from './settings.js';
 
 export const INFERRED_PROACTIVE_MESSAGES_NAMESPACE = 'proactivity-messages';
+export const PROACTIVE_DELIVERY_DEDUPE_NAMESPACE = 'proactivity-delivery-dedupe';
+export const PROACTIVE_STOPPED_SUBJECTS_NAMESPACE = 'proactivity-stopped-subjects';
+const DELIVERY_DEDUPE_RETENTION_MS = 7 * 86_400_000;
 
 export type ProactiveDeliveryAuthority = 'user_explicit' | 'inferred';
 
 export type ProactiveDeliveryBlockReason =
   | 'stopped'
+  | 'subject_stopped'
+  | 'duplicate_delivery'
   | 'personal_unavailable'
   | 'conversation_busy'
   | 'mode_off'
@@ -34,6 +39,81 @@ export interface ProactiveDeliveryGateParams {
   isAvailable: (conversationId: string) => boolean;
   now: number;
   stopped?: boolean;
+  /** Optional cross-surface deduplication key (e.g. `delivery:<taskId>:<version>` or `event:<id>`). */
+  dedupeKey?: string;
+  /** Optional canonical subject key (e.g. `task:<taskId>`) honored across Personal, Hub, and Briefings. */
+  subjectKey?: string;
+  /** Optional surface label recorded alongside a claimed dedupeKey. */
+  surface?: string;
+}
+
+export interface DeliveredDedupeRecord {
+  deliveredAt: number;
+  surface: string;
+}
+
+export interface StoppedSubjectRecord {
+  stoppedAt: number;
+  reason?: string;
+}
+
+export function buildTaskDeliveryDedupeKey(taskId: string, version: string | number): string {
+  return `delivery:${taskId}:${version}`;
+}
+
+export function buildEventDeliveryDedupeKey(eventId: string): string {
+  return `event:${eventId}`;
+}
+
+export function buildTaskSubjectKey(taskId: string): string {
+  return `task:${taskId}`;
+}
+
+export function hasDeliveredDedupeKey(ownerId: string, dedupeKey: string, now = Date.now()): boolean {
+  if (!dedupeKey) return false;
+  const store = new DurableState<DeliveredDedupeRecord>(PROACTIVE_DELIVERY_DEDUPE_NAMESPACE, ownerId);
+  const existing = store.get(dedupeKey);
+  return Boolean(existing && existing.deliveredAt > now - DELIVERY_DEDUPE_RETENTION_MS);
+}
+
+export function recordDeliveredDedupeKey(
+  ownerId: string,
+  dedupeKey: string,
+  surface: string,
+  now = Date.now(),
+): void {
+  if (!dedupeKey) return;
+  const store = new DurableState<DeliveredDedupeRecord>(PROACTIVE_DELIVERY_DEDUPE_NAMESPACE, ownerId);
+  store.set(dedupeKey, { deliveredAt: now, surface });
+  const cutoff = now - DELIVERY_DEDUPE_RETENTION_MS;
+  for (const [key, entry] of store.entries()) {
+    if (!entry || entry.deliveredAt < cutoff) {
+      store.delete(key);
+    }
+  }
+}
+
+export function stopProactiveSubject(
+  ownerId: string,
+  subjectKey: string,
+  reason?: string,
+  now = Date.now(),
+): void {
+  if (!subjectKey) return;
+  const store = new DurableState<StoppedSubjectRecord>(PROACTIVE_STOPPED_SUBJECTS_NAMESPACE, ownerId);
+  store.set(subjectKey, { stoppedAt: now, ...(reason ? { reason } : {}) });
+}
+
+export function resumeProactiveSubject(ownerId: string, subjectKey: string): void {
+  if (!subjectKey) return;
+  const store = new DurableState<StoppedSubjectRecord>(PROACTIVE_STOPPED_SUBJECTS_NAMESPACE, ownerId);
+  store.delete(subjectKey);
+}
+
+export function isProactiveSubjectStopped(ownerId: string, subjectKey: string): boolean {
+  if (!subjectKey) return false;
+  const store = new DurableState<StoppedSubjectRecord>(PROACTIVE_STOPPED_SUBJECTS_NAMESPACE, ownerId);
+  return Boolean(store.get(subjectKey));
 }
 
 export function isProactiveAccessible(config: Config, conversationId: string): boolean {
@@ -93,6 +173,12 @@ export class ProactiveDeliveryGovernor {
     if (params.stopped) {
       return { allowed: false, reason: 'stopped', settings };
     }
+    if (params.subjectKey && isProactiveSubjectStopped(params.ownerId, params.subjectKey)) {
+      return { allowed: false, reason: 'subject_stopped', settings };
+    }
+    if (params.dedupeKey && hasDeliveredDedupeKey(params.ownerId, params.dedupeKey, params.now)) {
+      return { allowed: false, reason: 'duplicate_delivery', settings };
+    }
     if (settings.mode === 'off') {
       return { allowed: false, reason: 'mode_off', settings };
     }
@@ -134,6 +220,9 @@ export class ProactiveDeliveryGovernor {
       for (const [oldDay] of budget.entries()) {
         if (oldDay !== day) budget.delete(oldDay);
       }
+    }
+    if (params.dedupeKey) {
+      recordDeliveredDedupeKey(params.ownerId, params.dedupeKey, params.surface ?? 'chat', params.now);
     }
     return checkResult;
   }

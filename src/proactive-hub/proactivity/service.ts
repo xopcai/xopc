@@ -29,6 +29,8 @@ import {
 } from '../../assistant/repository.js';
 import { PERSONAL_PERSONA_GUIDANCE } from '../../assistant/persona.js';
 import {
+  buildEventDeliveryDedupeKey,
+  buildTaskSubjectKey,
   isAssistantConversationDeliverable,
   isProactiveAccessible,
   proactiveDeliveryGovernor,
@@ -374,6 +376,9 @@ export class ProactivityService {
           isAvailable: this.deps.isAvailable,
           now,
           stopped: this.stopped,
+          dedupeKey: wakeup.source_event_id ? buildEventDeliveryDedupeKey(wakeup.source_event_id) : undefined,
+          subjectKey: thread.task_id ? buildTaskSubjectKey(thread.task_id) : undefined,
+          surface: 'personal',
         });
         if (!gate.allowed) continue;
         wakeup.lease_token = randomUUID();
@@ -542,6 +547,7 @@ export class ProactivityService {
         }
         const recentPublishedAt = getLatestPublishedOutreachAt(thread.id, db);
         if (thread.authority !== 'user_explicit' && recentPublishedAt && recentPublishedAt > now - 86_400_000) return false;
+        const sourceEventId = typeof provenance?.sourceEventId === 'string' ? provenance.sourceEventId : undefined;
         const reserved = proactiveDeliveryGovernor.tryReserveSlot({
           ownerId: thread.owner_id,
           conversationId: row.conversation_id,
@@ -550,6 +556,9 @@ export class ProactivityService {
           isAvailable: this.deps.isAvailable,
           now,
           stopped: this.stopped,
+          dedupeKey: sourceEventId ? buildEventDeliveryDedupeKey(sourceEventId) : undefined,
+          subjectKey: thread.task_id ? buildTaskSubjectKey(thread.task_id) : undefined,
+          surface: 'personal',
         });
         if (!reserved.allowed) return false;
         const message = ProactiveMessageSchema.parse({

@@ -45,6 +45,9 @@ import { materializeNativeExternalTools } from './external-tool-discovery.js';
 import { promptToolNames, resolveLoadedMcpAvailability } from './tool-availability.js';
 import { filterExecutionTools, resolveExecutionToolPolicy } from './execution-tool-policy.js';
 import { getTaskContinuation, getTaskExecutionDeadline } from '../../tasks/task-continuation.js';
+import { resolveTaskBudgetPolicyForSession } from '../../tasks/task-budget-policy.js';
+import { resolveTaskOutboxGuardForSession } from '../../tasks/task-outbox-guard.js';
+import { composeAgentTurnPolicies } from '../orchestration/agent-turn-policy.js';
 import { boundAutomationMcpSource, restrictAutomationMcpConfig } from '../../automations/mcp-source.js';
 
 const log = createLogger('EmbeddedTurnForSession');
@@ -266,7 +269,14 @@ async function runEmbeddedTurnForSessionInner(params: RunEmbeddedForSessionParam
     const turnToolNames = promptToolNames(tools, registeredToolNames, executionToolPolicy,
       effective?.runtime.codemode, resolveLoadedMcpAvailability(mcp?.servers));
     agentManager.setModelForSession(conversationId, modelRef, turnToolNames);
-    const turnPolicy = agentManager.createAgentTurnPolicy(conversationId);
+    const baseTurnPolicy = agentManager.createAgentTurnPolicy(conversationId);
+    const taskBudget = resolveTaskBudgetPolicyForSession(conversationId, runId);
+    const taskOutboxGuard = resolveTaskOutboxGuardForSession(conversationId, runId, workspaceDir);
+    // Run budget first, then Outbox staging BEFORE baseTurnPolicy so overnight external writes
+    // are staged with a synthetic receipt instead of blocking on live interactive approval.
+    const turnPolicy = (taskBudget || taskOutboxGuard)
+      ? composeAgentTurnPolicies(taskBudget?.policy, taskOutboxGuard, baseTurnPolicy)
+      : baseTurnPolicy;
     const thinkingLevel = (params.thinkingOverride as ThinkingLevel | undefined) ?? agent.state.thinkingLevel;
     const baseSystemPrompt = params.stableSystemContext
       ? appendStablePromptSection(agent.state.systemPrompt ?? '', params.stableSystemContext)

@@ -89,6 +89,42 @@ export const TaskWorkspaceDestinationSchema = z.object({
 }).strict();
 export type TaskWorkspaceDestination = z.infer<typeof TaskWorkspaceDestinationSchema>;
 
+export const TaskExecutionModeSchema = z.enum(['standard', 'overnight']);
+export const TaskRiskTierSchema = z.enum(['low', 'medium', 'high']);
+export const TaskOutboxPolicySchema = z.enum(['stage_all_external', 'confirm_high_impact']);
+export const TaskForbiddenActionSchema = z.enum([
+  'send_message',
+  'send_email',
+  'write_external_doc',
+  'git_push',
+  'delete_files',
+  'payment',
+]);
+
+export const TaskBudgetSpecSchema = z.object({
+  maxDurationMs: z.number().int().positive().max(24 * 60 * 60 * 1000).optional(),
+  maxTotalTokens: z.number().int().positive().max(50_000_000).optional(),
+  maxCostMicrousd: z.number().int().positive().max(1_000_000_000).optional(),
+  maxToolCalls: z.number().int().positive().max(5_000).optional(),
+  handoffRatio: z.number().min(0.5).max(0.95).optional(),
+}).strict();
+
+export const TaskPermissionScopeSchema = z.object({
+  readablePaths: z.array(z.string().trim().min(1).max(2048)).max(50).optional(),
+  writablePaths: z.array(z.string().trim().min(1).max(2048)).max(50).optional(),
+  allowedDomains: z.array(z.string().trim().min(1).max(255)).max(100).optional(),
+  outboxPolicy: TaskOutboxPolicySchema.optional(),
+}).strict();
+
+export const TaskDelegationPolicySchema = z.object({
+  executionMode: TaskExecutionModeSchema.default('standard'),
+  riskTier: TaskRiskTierSchema.optional(),
+  templateId: z.string().trim().min(1).max(120).optional(),
+  budget: TaskBudgetSpecSchema.optional(),
+  scope: TaskPermissionScopeSchema.optional(),
+  forbidden: z.array(TaskForbiddenActionSchema).max(20).optional(),
+}).strict();
+
 export const TaskContractSchema = z.object({
   taskId: z.string(),
   version: z.number().int().positive(),
@@ -103,6 +139,7 @@ export const TaskContractSchema = z.object({
   risks: z.array(z.string()),
   acceptancePolicy: TaskAcceptancePolicySchema,
   outputDestinations: z.array(z.record(z.string(), z.unknown())),
+  delegationPolicy: TaskDelegationPolicySchema.optional(),
   createdBy: ActorRefSchema,
   createdAt: z.number().int().nonnegative(),
 });
@@ -564,6 +601,13 @@ export const TaskRunReceiptListResponseSchema = z.object({
 
 export type TaskPriority = z.infer<typeof TaskPrioritySchema>;
 export type TaskAcceptancePolicy = z.infer<typeof TaskAcceptancePolicySchema>;
+export type TaskExecutionMode = z.infer<typeof TaskExecutionModeSchema>;
+export type TaskRiskTier = z.infer<typeof TaskRiskTierSchema>;
+export type TaskOutboxPolicy = z.infer<typeof TaskOutboxPolicySchema>;
+export type TaskForbiddenAction = z.infer<typeof TaskForbiddenActionSchema>;
+export type TaskBudgetSpec = z.infer<typeof TaskBudgetSpecSchema>;
+export type TaskPermissionScope = z.infer<typeof TaskPermissionScopeSchema>;
+export type TaskDelegationPolicy = z.infer<typeof TaskDelegationPolicySchema>;
 export type ActorRef = z.infer<typeof ActorRefSchema>;
 export type TaskContract = z.infer<typeof TaskContractSchema>;
 export type Task = z.infer<typeof TaskSchema>;

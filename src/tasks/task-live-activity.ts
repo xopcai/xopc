@@ -1,5 +1,16 @@
 import type { ToolActivity } from '@xopcai/gateway-contract';
 
+export interface TaskLiveBudgetSnapshot {
+  spentTokens: number;
+  spentCostMicrousd: number;
+  unknownCostCalls: number;
+  elapsedMs: number;
+  toolCalls: number;
+  maxPercent: number;
+  handoffRequested: boolean;
+  costAvailable: boolean;
+}
+
 export interface TaskLiveActivitySnapshot {
   taskId: string;
   runId: string;
@@ -7,6 +18,7 @@ export interface TaskLiveActivitySnapshot {
   toolName?: string;
   stepCount: number;
   summary: string;
+  budget?: TaskLiveBudgetSnapshot;
   updatedAt: number;
 }
 
@@ -118,6 +130,25 @@ export function recordTaskLiveResponding(taskId: string, runId: string, zh: bool
     summary: stepCount > 0
       ? (zh ? `正在汇总最终结果（已完成 ${stepCount} 步操作）` : `Composing result (${stepCount} steps completed)`)
       : (zh ? '正在生成结果' : 'Generating response'),
+    updatedAt: Date.now(),
+  });
+}
+
+export function recordTaskLiveBudget(
+  taskId: string,
+  runId: string,
+  budget: TaskLiveBudgetSnapshot,
+): void {
+  const prev = liveActivities.get(taskId);
+  if (prev && prev.runId !== runId) return;
+  liveActivities.set(taskId, {
+    taskId,
+    runId,
+    stage: prev?.stage ?? 'starting',
+    ...(prev?.toolName ? { toolName: prev.toolName } : {}),
+    stepCount: prev?.stepCount ?? 0,
+    summary: prev?.summary ?? 'Running task',
+    budget,
     updatedAt: Date.now(),
   });
 }

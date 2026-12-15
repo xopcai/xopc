@@ -104,3 +104,68 @@ export function createAgentTurnPolicy(options: AgentTurnPolicyOptions): AgentTur
     },
   };
 }
+
+/** Compose multiple turn policies sequentially while preserving optional lifecycle hooks. */
+export function composeAgentTurnPolicies(...policies: ReadonlyArray<AgentTurnPolicy | undefined>): AgentTurnPolicy {
+  const active = policies.filter((policy): policy is AgentTurnPolicy => Boolean(policy));
+  if (active.length === 1) return active[0]!;
+  let stoppedByLimit = false;
+  return {
+    reset() {
+      stoppedByLimit = false;
+      for (const policy of active) policy.reset();
+    },
+    beforeModelRequest(signal) {
+      for (const policy of active) {
+        const stop = policy.beforeModelRequest?.(signal);
+        if (stop) {
+          stoppedByLimit = true;
+          return stop;
+        }
+      }
+      return undefined;
+    },
+    async beforeToolCall(context, signal) {
+      for (const policy of active) {
+        const decision = await policy.beforeToolCall(context, signal);
+        if (decision?.block) {
+          if (decision.terminate) stoppedByLimit = true;
+          return decision;
+        }
+      }
+      return undefined;
+    },
+    async afterToolCall(context) {
+      for (const policy of active) {
+        await policy.afterToolCall(context);
+      }
+      return undefined;
+    },
+    shouldStopAfterTurn(context) {
+      let stopped = false;
+      for (const policy of active) {
+        if (policy.shouldStopAfterTurn(context)) {
+          stopped = true;
+          if (policy.stopReason?.() !== 'completed') {
+            stoppedByLimit = true;
+          }
+        }
+      }
+      return stopped;
+    },
+    takeContinuationMessage() {
+      for (const policy of active) {
+        const message = policy.takeContinuationMessage?.();
+        if (message) return message;
+      }
+      return undefined;
+    },
+    stopReason() {
+      if (stoppedByLimit) return 'limit';
+      for (const policy of active) {
+        if (policy.stopReason?.() === 'limit') return 'limit';
+      }
+      return 'completed';
+    },
+  };
+}
