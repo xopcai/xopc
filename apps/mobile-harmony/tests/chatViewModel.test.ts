@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => {
   Object.assign(globalThis, { ObservedV2: (value: unknown) => value, Trace: () => undefined });
-  return { history: vi.fn(), list: vi.fn(), activeRun: vi.fn(), send: vi.fn(), uuid: vi.fn(),
+  return { profile: vi.fn(() => ({ gatewayId: 'gateway', deviceId: 'device' })), queued: vi.fn(), enqueue: vi.fn(), deliverQueued: vi.fn(), failQueued: vi.fn(), history: vi.fn(), list: vi.fn(), activeRun: vi.fn(), send: vi.fn(), uuid: vi.fn(),
     replaceLatest: vi.fn(), nextTurnSuggestion: vi.fn(), reportSuggestion: vi.fn(),
     create: vi.fn(), draft: vi.fn(), pendingInput: vi.fn(), reconcile: vi.fn(),
     subscribe: vi.fn(), unsubscribe: vi.fn(), reconnect: vi.fn(), start: vi.fn(),
@@ -12,6 +12,8 @@ const mocks = vi.hoisted(() => {
     cachedHistory: vi.fn(), rememberHistory: vi.fn() };
 });
 vi.mock('../entry/src/main/ets/repository/chatRepository.ets', () => ({ XopcChatRepository: class {
+  queued = mocks.queued; enqueue = mocks.enqueue; deliverQueued = mocks.deliverQueued; failQueued = mocks.failQueued;
+  recoverableSend(error: Error) { return error.message === 'HTTP_503'; }
   history = mocks.history; list = mocks.list; activeRun = mocks.activeRun; send = mocks.send; uuid = mocks.uuid;
   replaceLatest = mocks.replaceLatest; nextTurnSuggestion = mocks.nextTurnSuggestion;
   reportNextTurnSuggestion = mocks.reportSuggestion;
@@ -26,7 +28,7 @@ vi.mock('../entry/src/main/ets/service/realtimeClient.ets', () => ({ realtimeCli
   currentState: mocks.currentState,
 } }));
 vi.mock('../entry/src/main/ets/service/gatewaySession.ets', () => ({ gatewaySession: {
-  currentProfile: () => ({ gatewayId: 'gateway', deviceId: 'device' }),
+  currentProfile: mocks.profile,
 } }));
 import { XopcChatViewModel } from '../entry/src/main/ets/viewmodel/chatViewModel.ets';
 import { realtimeClient } from '../entry/src/main/ets/service/realtimeClient.ets';
@@ -382,10 +384,92 @@ describe('chat history isolation', () => {
     expect(mocks.history).toHaveBeenLastCalledWith('one', 'oldest', 't');
     expect(chat.rows.map(row => row.id)).toEqual(['0', '1', '2', '3', '4', '5']); chat.dispose();
   });
-  beforeEach(() => { vi.resetAllMocks(); mocks.draft.mockResolvedValue(undefined); mocks.reconcile.mockResolvedValue(undefined);
+  beforeEach(() => { vi.resetAllMocks(); mocks.queued.mockResolvedValue([]); mocks.draft.mockResolvedValue(undefined); mocks.reconcile.mockResolvedValue(undefined);
     mocks.activeRun.mockResolvedValue({ active: false }); mocks.rememberHistory.mockResolvedValue(undefined);
     mocks.currentState.mockReturnValue('connected');
     mocks.currentTransportState.mockReturnValue({ phase: 'connected', generation: 1, networkStatus: 'online', attempt: 0 }); });
+  it('never enqueues an interrupted send under a newly selected gateway', async () => {
+    const chat = new XopcChatViewModel();
+    chat.selectedId = 'one'; chat.transcriptId = 't'; chat.connection = 'connected';
+    mocks.uuid.mockReturnValueOnce('local');
+    mocks.send.mockImplementationOnce(async () => {
+      mocks.profile.mockReturnValue({ gatewayId: 'other', deviceId: 'device' });
+      throw new Error('HTTP_503');
+    });
+    try {
+      expect(await chat.send('hello')).toBe(false);
+      expect(mocks.enqueue).not.toHaveBeenCalled();
+    } finally { chat.dispose(); }
+  });
+
+  it('retries a failed history sync while the transport remains connected', async () => {
+    vi.useFakeTimers();
+    const chat = new XopcChatViewModel();
+    try {
+      mocks.history.mockRejectedValueOnce(new Error('HTTP_503')).mockResolvedValue(page('one', 'restored'));
+      chat.activate();
+      await chat.open('one');
+      expect(chat.connectionError).toBe('HTTP_503');
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(mocks.history).toHaveBeenCalledTimes(2);
+      expect(chat.connectionError).toBe('');
+      expect(chat.subscriptionSyncState).toBe('live');
+      await vi.advanceTimersByTimeAsync(20000);
+      expect(mocks.history).toHaveBeenCalledTimes(2);
+    } finally { chat.dispose(); vi.useRealTimers(); }
+  });
+  it('queues a new chat before its first network request and pins task messages to their own session', async () => {
+    const chat = new XopcChatViewModel();
+    chat.connection = 'network_offline';
+    chat.selectedId = 'draft'; chat.localDraft = true;
+    mocks.uuid.mockReturnValueOnce('first').mockReturnValueOnce('follow').mockReturnValueOnce('task-input');
+    try {
+      expect(await chat.send('first')).toBe(true);
+      expect(await chat.send('second')).toBe(true);
+      expect(mocks.enqueue.mock.calls.slice(0, 2).map(([item]) => [item.id, item.startsConversation]))
+        .toEqual([['first', true], ['follow', true]]);
+      chat.localDraft = false;
+      chat.selectedId = 'task-chat'; chat.taskId = 'task-id'; chat.transcriptId = 'task-t';
+      expect(await chat.send('continue')).toBe(true);
+      expect(mocks.enqueue).toHaveBeenLastCalledWith(expect.objectContaining({
+        conversationId: 'task-chat', taskId: 'task-id', transcriptId: 'task-t', startsConversation: false,
+      }));
+      expect(chat.canQueue('/reset')).toBe(false);
+      expect(mocks.send).not.toHaveBeenCalled();
+    } finally { chat.dispose(); }
+  });
+  it('persists two offline sends and automatically resumes FIFO after a restart and a transient failure', async () => {
+    vi.useFakeTimers();
+    const rows: Array<{ id: string }> = [];
+    mocks.queued.mockImplementation(async () => [...rows]);
+    mocks.enqueue.mockImplementation(async item => { rows.push(item); });
+    mocks.uuid.mockReturnValueOnce('first').mockReturnValueOnce('second');
+    mocks.history.mockResolvedValue(page('one', 'history'));
+    const chat = new XopcChatViewModel();
+    const restored = new XopcChatViewModel();
+    try {
+      chat.activate();
+      await chat.open('one');
+      realtimeClient.onState('network_offline');
+      expect(await chat.send('same')).toBe(true);
+      expect(await chat.send('same')).toBe(true);
+      expect(chat.rows.slice(-2).map(row => row.sendState)).toEqual(['queued', 'queued']);
+      expect(mocks.send).not.toHaveBeenCalled();
+      chat.dispose();
+      mocks.currentState.mockReturnValue('network_offline');
+      restored.activate();
+      await restored.open('one');
+      expect(restored.rows.slice(-2).map(row => row.id)).toEqual(['first', 'second']);
+      mocks.deliverQueued.mockRejectedValueOnce(new Error('HTTP_503')).mockImplementation(async item => {
+        expect(rows.shift()?.id).toBe(item.id);
+        return '';
+      });
+      realtimeClient.onState('connected');
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(mocks.deliverQueued.mock.calls.map(([item]) => item.id)).toEqual(['first', 'first', 'second']);
+      expect(rows).toHaveLength(0);
+    } finally { restored.dispose(); vi.useRealTimers(); }
+  });
   it('keeps short interruptions quiet and offers a retry only for a sustained outage', () => {
     vi.useFakeTimers();
     const chat = new XopcChatViewModel(); chat.activate();

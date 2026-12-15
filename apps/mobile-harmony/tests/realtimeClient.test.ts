@@ -17,6 +17,7 @@ vi.mock('@kit.NetworkKit', () => ({
     createNetConnection: mocks.watch,
     getDefaultNetSync: () => ({ netId: mocks.networkId }),
     getNetCapabilitiesSync: ({ netId }: { netId: number }) => ({ bearerTypes: [netId === 2 ? 0 : 1] }),
+    NetCap: { NET_CAPABILITY_VALIDATED: 16 },
     NetBearType: { BEARER_CELLULAR: 0, BEARER_WIFI: 1, BEARER_ETHERNET: 3 },
   },
 }));
@@ -30,7 +31,12 @@ vi.mock('../entry/src/main/ets/service/deviceCrypto.ets', () => ({ XopcDeviceCry
   uuid() { return randomUUID(); } async publicKeyDer() { return 'public-key'; } async sign() { return 'signature'; }
 } }));
 vi.mock('../entry/src/main/ets/service/gatewaySession.ets', () => ({ gatewaySession: {
+  recoverRoute: async () => mocks.request('/api/health'),
   currentProfile: () => ({ deviceId: 'device-1' }), request: mocks.request,
+  requestWithOrigin: async (...args: unknown[]) => {
+    const origin = mocks.origin;
+    return { origin, result: await mocks.request(...args) };
+  },
   activeOrigin: () => mocks.origin, verifyRoute: async () => {},
   updateNetworkEnvironment: mocks.updateNetworkEnvironment, evaluateBestRoute: mocks.evaluateBestRoute,
   isForeground: () => mocks.foreground,
@@ -66,10 +72,21 @@ class FakeSocket {
 }
 
 class FakeNetworkWatch {
-  listeners = new Map<string, (handle: { netId: number }) => void>();
-  on(event: string, callback: (handle: { netId: number }) => void) { this.listeners.set(event, callback); }
+  listeners = new Map<string, (event: unknown) => void>();
+  on(event: string, callback: (event: unknown) => void) { this.listeners.set(event, callback); }
   register(callback: () => void) { callback(); }
   unregister = vi.fn();
+  capabilities(netId: number, validated: boolean, bandwidth: number) {
+    const message = { netHandle: { netId }, netCap: { bearerTypes: [1], networkCap: validated ? [16] : [], linkUpBandwidthKbps: bandwidth } };
+    this.listeners.get('netCapabilitiesChange')?.(message);
+  }
+  properties(netId: number, ip: string, dns: string[]) {
+    const message = { netHandle: { netId }, connectionProperties: {
+      interfaceName: 'wlan0', linkAddresses: [{ address: { address: ip }, prefixLength: 24 }],
+      routes: [{ isDefaultRoute: true, gateway: { address: '192.168.1.1' } }], dnses: dns.map(address => ({ address })),
+    } };
+    this.listeners.get('netConnectionPropertiesChange')?.(message);
+  }
   emit(event: string, netId: number) { this.listeners.get(event)?.({ netId }); }
 }
 
@@ -126,7 +143,57 @@ describe('Harmony realtime lifecycle', () => {
     expect(sockets).toHaveLength(2); expect(sockets[1]!.frames()[0].payload.subscriptions).toEqual([{ topic: 'run:r1', afterSeq: 1, view: 'compact' }]);
     expect(socket.listeners.size).toBe(0);
   });
-  it('keeps a healthy socket during a Wi-Fi to cellular handoff', async () => {
+  it('silently checks a network restored under the same id during the loss debounce', async () => {
+    const socket = await connect();
+    const states = vi.fn();
+    client.onState = states;
+    network.emit('netLost', 1);
+    await vi.advanceTimersByTimeAsync(200);
+    network.emit('netAvailable', 1);
+    network.emit('netAvailable', 1);
+    socket.frame('realtime.pong', {});
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(socket.frames().filter(frame => frame.kind === 'realtime.ping')).toHaveLength(1);
+    expect(states).not.toHaveBeenCalled();
+    expect(socket.close).not.toHaveBeenCalled();
+  });
+  it('coalesces changed paths on the same network without reacting to bandwidth or DNS order', async () => {
+    mocks.p2pHasActiveRuntime.mockReturnValue(true);
+    const socket = await connect();
+    const pings = () => socket.frames().filter(item => item.kind === 'realtime.ping').length;
+    network.capabilities(1, false, 100);
+    network.properties(1, '192.168.1.2', ['a', 'b']);
+    network.capabilities(1, false, 200);
+    network.properties(1, '192.168.1.2', ['b', 'a']);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(pings()).toBe(0);
+    network.properties(1, '192.168.1.3', ['a', 'b']);
+    network.capabilities(1, true, 300);
+    await vi.advanceTimersByTimeAsync(250);
+    expect(pings()).toBe(1);
+    expect(mocks.p2pScheduleNetworkChanged).toHaveBeenCalledOnce();
+    socket.frame('realtime.pong', {});
+    network.capabilities(1, false, 400);
+    await vi.advanceTimersByTimeAsync(250);
+    expect(pings()).toBe(2);
+    socket.frame('realtime.pong', {});
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(socket.close).not.toHaveBeenCalled();
+  });
+  it('discards pending property changes from a superseded network', async () => {
+    const socket = await connect();
+    network.properties(1, '192.168.1.2', []);
+    network.properties(1, '192.168.1.3', []);
+    mocks.networkId = 2;
+    network.emit('netAvailable', 2);
+    socket.frame('realtime.pong', {});
+    network.properties(1, '192.168.1.4', []);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(socket.frames().filter(item => item.kind === 'realtime.ping')).toHaveLength(1);
+    expect(socket.close).not.toHaveBeenCalled();
+  });
+  it('keeps a healthy socket when Wi-Fi to cellular handoff selects a new HTTP route', async () => {
+    mocks.evaluateBestRoute.mockResolvedValueOnce(true);
     const socket = await connect(); const states = vi.fn(); client.onState = states;
     network.emit('netLost', 1);
     await vi.advanceTimersByTimeAsync(200);
@@ -153,7 +220,7 @@ describe('Harmony realtime lifecycle', () => {
     for (const [netId, cursor] of [[2, 1], [1, 2]]) {
       mocks.networkId = netId;
       network.emit('netAvailable', netId);
-      await vi.advanceTimersByTimeAsync(1199);
+      await vi.advanceTimersByTimeAsync(2499);
       expect(socket.close).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(1);
       expect(socket.close).toHaveBeenCalledOnce();
@@ -169,6 +236,16 @@ describe('Harmony realtime lifecycle', () => {
     expect(client.cursorSeq('run:r1')).toBe(3);
     expect(mocks.p2pScheduleNetworkChanged).toHaveBeenCalledTimes(2);
   });
+  it('uses the ticket origin even if a concurrent request switches routes', async () => {
+    const original = mocks.request.getMockImplementation()!;
+    mocks.request.mockImplementation(async (path: string) => {
+      if (path.endsWith('/tickets')) mocks.origin = 'https://other.example';
+      return original(path);
+    });
+    const socket = await connect();
+    expect(socket.connect).toHaveBeenCalledWith('wss://gateway.example/api/realtime/v1/ws', expect.anything());
+  });
+
   it('reopens a stale socket on a new network and rediscovers the route before getting a ticket', async () => {
     const socket = await connect();
     mocks.request.mockClear();
@@ -304,7 +381,9 @@ describe('Harmony realtime lifecycle', () => {
 
       // Stay connected >= 30s -> resets failureCount=0, next loss uses 125..250ms again
       sockets[3].ready();
-      await vi.advanceTimersByTimeAsync(30000);
+      await vi.advanceTimersByTimeAsync(16000);
+      sockets[3].frame('realtime.pong', {});
+      await vi.advanceTimersByTimeAsync(14000);
       expect(client.currentTransportState().attempt).toBe(0);
       sockets[3].listeners.get('close')?.(null, { code: 1006 });
       await vi.advanceTimersByTimeAsync(250);
@@ -313,6 +392,55 @@ describe('Harmony realtime lifecycle', () => {
     } finally {
       randomSpy.mockRestore();
     }
+  });
+
+  it('recovers from congestion and handshake timeouts with bounded foreground delays', async () => {
+    const socket = await connect();
+    const random = vi.spyOn(Math, 'random').mockReturnValue(1);
+    try {
+      socket.listeners.get('close')?.(null, { code: 4413 });
+      for (const delay of [250, 4000, 8000, 15000, 15000]) {
+        const count = sockets.length;
+        expect(client.currentTransportState().phase).toBe('backoff');
+        await vi.advanceTimersByTimeAsync(delay - 1);
+        expect(sockets).toHaveLength(count);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(sockets).toHaveLength(count + 1);
+        sockets.at(-1)!.listeners.get('close')?.(null, { code: 4408 });
+      }
+      await vi.advanceTimersByTimeAsync(15000);
+      sockets.at(-1)!.ready();
+      expect(client.currentState()).toBe('connected');
+      sockets.at(-1)!.listeners.get('close')?.(null, { code: 1009 });
+      expect(client.currentTransportState().blockedReason).toBe('configuration');
+    } finally {
+      random.mockRestore();
+    }
+  });
+
+  it.each([false, true])('keeps the socket when a delayed pong follows HTTP success on resume (Link=%s)', async (link) => {
+    if (link) {
+      mocks.origin = 'http://127.0.0.1:45678';
+      mocks.p2pOwnsOrigin.mockReturnValue(true);
+    }
+    client.start();
+    await vi.advanceTimersByTimeAsync(0);
+    const socket = sockets[0];
+    socket.frame('realtime.ready', {
+      endpoint: { endpointId: 'harmonyos:device-1', turnToken: 'token' },
+      heartbeatTimeoutMs: 45000, backgroundHeartbeatTimeoutMs: 120000,
+    });
+    mocks.foreground = false;
+    client.onAppForegroundChanged(false);
+    await vi.advanceTimersByTimeAsync(49000);
+    mocks.foreground = true;
+    client.onAppForegroundChanged(true);
+    await vi.advanceTimersByTimeAsync(2000);
+    socket.frame('realtime.pong', {});
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(socket.close).not.toHaveBeenCalled();
+    expect(sockets).toHaveLength(1);
+    expect(client.currentState()).toBe('connected');
   });
 
   it('parks WS 4401/4403/4409 in blocked with zero retry timers and wakes on notifyCredentialsChanged', async () => {
@@ -362,7 +490,7 @@ describe('Harmony realtime lifecycle', () => {
     expect(sockets).toHaveLength(2);
   });
 
-  it('uses 15s foreground probe with 1-miss tolerance and 1.5s long-background probe', async () => {
+  it('tolerates one foreground miss and bounds the remote long-background probe at 3s', async () => {
     const socket = await connect();
 
     // Short background (<30s) -> 15s probe + 1 miss tolerance (30s total before closing)
@@ -380,14 +508,15 @@ describe('Harmony realtime lifecycle', () => {
     await vi.advanceTimersByTimeAsync(15000);
     expect(socket.close).not.toHaveBeenCalled();
 
-    // Long background (>=30s) -> 1.5s probe timeout (if /api/health fails, closes at 1.5s)
+    // Refresh the heartbeat before simulating a second background spell.
+    socket.frame('realtime.pong', {});
     mocks.request.mockRejectedValue(new Error('OFFLINE'));
     client.onAppForegroundChanged(false);
     await vi.advanceTimersByTimeAsync(31000);
     client.onAppForegroundChanged(true);
-    await vi.advanceTimersByTimeAsync(1400);
+    await vi.advanceTimersByTimeAsync(2999);
     expect(socket.close).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(200);
+    await vi.advanceTimersByTimeAsync(1);
     expect(socket.close).toHaveBeenCalledOnce();
   });
 
@@ -458,6 +587,34 @@ describe('Harmony realtime lifecycle', () => {
     expect(client.currentTransportState().phase).toBe('connected');
     expect(socket.close).not.toHaveBeenCalled();
     expect(client.subscriptionState('run:r1')).toMatchObject({ syncState: 'empty', error: 'APPLY_FAILED' });
+  });
+
+  it('gives a new network a full response window when the offline probe is about to expire', async () => {
+    const socket = await connect();
+    mocks.networkId = 0;
+    network.emit('netLost', 1);
+    await vi.advanceTimersByTimeAsync(400 + 2400);
+    mocks.networkId = 2;
+    network.emit('netAvailable', 2);
+    expect(socket.frames().filter((frame) => frame.kind === 'realtime.ping')).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(1800);
+    socket.frame('realtime.pong', {});
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(socket.close).not.toHaveBeenCalled();
+    expect(sockets).toHaveLength(1);
+    expect(client.currentState()).toBe('connected');
+  });
+
+  it('confirms a missed heartbeat, accepts late traffic and replaces a silent socket', async () => {
+    const socket = await connect();
+    await vi.advanceTimersByTimeAsync(21000);
+    expect(socket.frames().filter((frame) => frame.kind === 'realtime.ping')).toHaveLength(2);
+    socket.frame('realtime.pong', {});
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(socket.close).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(25000);
+    expect(socket.close).toHaveBeenCalledOnce();
+    expect(sockets).toHaveLength(2);
   });
 
   it('uses 15000ms network-changed probe on remote online routes vs 3000ms when offline', async () => {

@@ -318,6 +318,8 @@ describe('lazy route bundles', () => {
   });
 
   it('routes file versions through the authenticated files bundle', () => {
+    expect(findAuthenticatedLazyRouteBundle('/api/files/spaces/workspace/upload')?.id).toBe('files');
+    expect(findAuthenticatedLazyRouteBundle('/api/files-other/spaces/workspace/upload')?.id).not.toBe('files');
     expect(findAuthenticatedLazyRouteBundle('/api/files/file-id/versions')?.id).toBe('files');
     expect(findAuthenticatedLazyRouteBundle('/api/files/file-id/versions/version-id/content')?.id).toBe('files');
     expect(findAuthenticatedLazyRouteBundle('/api/files-other/file-id/versions')?.id).not.toBe('files');

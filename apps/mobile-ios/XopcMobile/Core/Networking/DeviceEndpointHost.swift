@@ -13,6 +13,7 @@ actor DeviceEndpointHost {
     var invocations: [String: Task<Void, Never>] = [:]
     var reader: Task<Void, Never>?
     var heartbeat: Task<Void, Never>?
+    var heartbeatWrite: Task<Void, Never>?
     var probeTask: Task<ProbeOutcome, Never>?
     var activeProbeToken: UUID?
     var environmentTask: Task<Void, Never>?
@@ -27,7 +28,7 @@ actor DeviceEndpointHost {
     var browserLiveObservers: [UUID: AsyncStream<BrowserLiveUpdatedEvent>.Continuation] = [:]
     var computerTakeoverObservers: [UUID: AsyncStream<ComputerTakeoverSocketEvent>.Continuation] = [:]
     var computerTakeoverEnabled = false
-    private var backgroundedAtMs: Int64?
+    private(set) var backgroundedAtMs: Int64?
     private var backgroundLeaseExpired = false
     var lastCloseCode: Int?
     var lastErrorCode: String?
@@ -188,6 +189,7 @@ actor DeviceEndpointHost {
         invocations.removeAll()
         reader?.cancel(); reader = nil
         heartbeat?.cancel(); heartbeat = nil
+        heartbeatWrite?.cancel(); heartbeatWrite = nil
         probeTask?.cancel(); probeTask = nil; activeProbeToken = nil
         environmentTask?.cancel(); environmentTask = nil
         socket?.cancel(with: .normalClosure, reason: nil)

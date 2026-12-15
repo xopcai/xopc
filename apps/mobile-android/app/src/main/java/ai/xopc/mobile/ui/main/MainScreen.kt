@@ -4560,7 +4560,7 @@ private fun AssistantComposerButtons(connection: ConnectionUiState,
     val sendLabel = stringResource(R.string.assistant_send)
     val sendEnabled = !voiceBusy && !connection.sending && !connection.taskScopeLoading &&
       !connection.attachmentLoading &&
-      connection.draftModelReady && connection.realtimeStatus == "connected" &&
+      (if (connection.realtimeStatus == "connected") connection.draftModelReady else connection.canQueueChat(connection.draftText)) &&
       connection.pendingInput == null && !connection.isConversationDeleting(connection.selectedConversationId)
     val sendCircleColor = when {
       connection.sending -> MaterialTheme.colorScheme.surfaceContainerHigh
@@ -5707,6 +5707,21 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
                   )
                 }
               }
+            }
+          }
+        }
+        val queued = connection.queuedInputs.filter { it.conversationId == connection.selectedConversationId }
+        if (queued.isNotEmpty()) item(key = "assistant-queued") {
+          val head = queued.first()
+          Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(if (head.failed) stringResource(R.string.assistant_unsent)
+              else stringResource(R.string.assistant_waiting_send, queued.size),
+              style = MaterialTheme.typography.labelMedium)
+            Text(head.input.content.ifBlank { head.input.attachments.firstOrNull()?.name.orEmpty() },
+              Modifier.weight(1f).padding(horizontal = 8.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (head.failed) TextButton(onClick = onRetryPendingInput, enabled = connection.draftText.isEmpty() &&
+              connection.draftRefs.isEmpty() && connection.draftAttachments.isEmpty() && connection.pendingInput == null) {
+              Text(stringResource(R.string.assistant_restore_queued))
             }
           }
         }

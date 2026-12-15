@@ -1776,11 +1776,12 @@ export struct XopcChatView {
   }
 
   private async send(): Promise<void> {
-    if (this.restoringDraft || this.pickingAttachment || this.chat.connection !== 'connected' || this.chat.cachedHistory) return;
+    const queue = !this.editingTurnId && this.chat.connection !== 'connected' && this.chat.canQueue(this.draft);
+    if (this.restoringDraft || this.pickingAttachment || (!queue && (this.chat.connection !== 'connected' || this.chat.cachedHistory))) return;
     // A local-first conversation becomes visible before its model catalog is loaded.
     // Do not create a doomed optimistic bubble during that short initialization window.
-    if (this.options.loading || this.options.saving) return;
-    if (!this.options.modelId) { this.chat.error = this.options.error || 'MODEL_UNAVAILABLE'; return; }
+    if ((!queue && this.options.loading) || this.options.saving) return;
+    if (!queue && !this.options.modelId) { this.chat.error = this.options.error || 'MODEL_UNAVAILABLE'; return; }
     const text = this.draft; const files = this.attachments; const refs = this.refs; const id = this.chat.selectedId;
     if (this.editingTurnId) {
       const replaced = await this.chat.replaceLatest(this.editingTurnId, text, files, refs);
@@ -1798,6 +1799,20 @@ export struct XopcChatView {
     });
     if (sent && this.visible && id === this.chat.selectedId) this.options.refreshPreparation();
   }
+  private async restoreQueuedDraft(id: string): Promise<void> {
+    const item = this.chat.failedQueued(id);
+    const scope = this.draftScope;
+    if (!item || !scope || this.restoringDraft || this.draft || this.refs.length || this.attachments.length || this.editingTurnId) return;
+    clearTimeout(this.draftTimer);
+    this.draft = item.text;
+    this.refs = item.refs.slice();
+    this.attachments = item.attachments.slice();
+    try {
+      await this.drafts.save(scope, { text: this.draft, refs: this.refs, files: this.attachments, intakeReceipts: this.intakeReceipts });
+      if (!this.disposed && this.draftScope === scope) await this.chat.removeRestored(id);
+    } catch (_) { this.chat.error = 'DRAFT_SAVE_FAILED'; }
+  }
+
   private async retryMessage(id: string): Promise<void> {
     if (await this.chat.retrySend(id)) { if (this.visible) this.options.refreshPreparation(); }
   }
@@ -2063,9 +2078,10 @@ export struct XopcChatView {
         }.id('chat-send').width(COMPOSER_TOOL_SIZE).height(COMPOSER_TOOL_SIZE).padding(0)
           .backgroundColor(this.colors.chat.action).responseRegion({ x: -4, y: -4, width: 44, height: 44 })
           .accessibilityText(this.chat.runId && !this.assistantConversation ? $r('app.string.chat_send_next') : $r('app.string.send'))
-          .enabled(!!this.chat.selectedId && !this.chat.loading && !this.chat.cachedHistory && !this.pickingAttachment
-            && this.chat.connection === 'connected' && this.voice.state === 'idle' && !this.voice.busy && !this.chat.sending
-            && !this.options.loading && !this.options.saving && !!this.options.modelId)
+          .enabled(!!this.chat.selectedId && !this.chat.loading && !this.pickingAttachment
+            && this.voice.state === 'idle' && !this.voice.busy && !this.chat.sending && !this.options.saving
+            && (this.chat.connection === 'connected' ? !this.chat.cachedHistory && !this.options.loading && !!this.options.modelId
+              : !this.editingTurnId && this.chat.canQueue(this.draft)))
           .onClick((): void => { this.send(); })
       }
       if (this.chat.runId) {
@@ -2420,6 +2436,12 @@ export struct XopcChatView {
               Row() {
                 if (item.item.sendState === 'sending') {
                   LoadingProgress().width(24).height(24).color(this.colors.secondary).flexShrink(0).margin({ right: 8 })
+                } else if (item.item.sendState === 'queued') {
+                  Text($r('app.string.chat_waiting_send')).fontSize(12).fontColor(this.colors.secondary).margin({ right: 8 })
+                } else if (item.item.sendState === 'failed' && this.chat.failedQueued(item.item.id)) {
+                  Button($r('app.string.chat_restore_queued')).fontSize(12).flexShrink(0).margin({ right: 8 })
+                    .enabled(!this.restoringDraft && !this.draft && !this.refs.length && !this.attachments.length && !this.editingTurnId)
+                    .onClick((): void => { void this.restoreQueuedDraft(item.item.id); })
                 } else if (item.item.sendState === 'failed') {
                   Button({ type: ButtonType.Circle }) {
                     Text('!').fontSize(18).fontWeight(FontWeight.Bold).fontColor(this.colors.danger)
@@ -3702,7 +3724,8 @@ export struct XopcChatView {
           : this.networkNotice === 'sync' ? $r('app.string.chat_sync_interrupted')
           : this.networkNotice === 'retry' ? $r('app.string.chat_gateway_unreachable') : $r('app.string.chat_network_reconnecting'))
           .fontSize(13).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
-        if (this.networkNotice === 'offline' || this.networkNotice === 'retry') {
+        if (this.networkNotice === 'offline' || this.networkNotice === 'retry' ||
+          (this.networkNotice === 'sync' && this.hasChatConnectionError)) {
           Text(this.networkNotice === 'offline' ? $r('app.string.chat_network_auto_resume') : $r('app.string.chat_network_auto_retry'))
             .fontSize(12).fontColor(this.colors.secondary)
         } else if (this.chat.cachedHistory) {

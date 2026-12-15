@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { WebSocket as WebSocketType } from 'ws';
 
-import { BACKGROUND_KEEPALIVE_CAPABILITY, BROWSER_PREVIEW_CAPABILITY, COMPUTER_TAKEOVER_CAPABILITY, MOBILE_MCP_SETUP_CARD_CAPABILITY, REALTIME_BACKGROUND_HEARTBEAT_TIMEOUT_MS, REALTIME_CAPABILITIES, REALTIME_HEARTBEAT_TIMEOUT_MS, REALTIME_MAX_CLIENT_FRAME_BYTES, REALTIME_PROTOCOL_VERSION, parseServerRealtimeMessage } from '@xopcai/realtime-protocol';
+import { BACKGROUND_KEEPALIVE_CAPABILITY, BROWSER_PREVIEW_CAPABILITY, COMPUTER_TAKEOVER_CAPABILITY, MOBILE_MCP_SETUP_CARD_CAPABILITY, REALTIME_BACKGROUND_HEARTBEAT_TIMEOUT_MS, REALTIME_CAPABILITIES, REALTIME_HEARTBEAT_TIMEOUT_MS, REALTIME_HELLO_TIMEOUT_MS, REALTIME_MAX_CLIENT_FRAME_BYTES, REALTIME_PROTOCOL_VERSION, parseServerRealtimeMessage } from '@xopcai/realtime-protocol';
 import { BrowserPreviewRuntime } from '../browser-preview.js';
 import { ComputerTakeoverRuntime } from '../computer-takeover.js';
 import { RealtimeRuntime } from '../runtime.js';
@@ -598,6 +598,25 @@ describe('RealtimeRuntime', () => {
       }
     },
   );
+
+  it('closes a stalled hello with a retryable timeout instead of an authentication failure', async () => {
+    runtime = new RealtimeRuntime();
+    server = createServer();
+    server.on('upgrade', (request, connection, head) => runtime!.handleUpgrade(request, connection, head));
+    await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('Missing address');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      socket = new WebSocket(`ws://127.0.0.1:${address.port}/api/realtime/v1/ws`);
+      await waitForOpen(socket);
+      const closed = new Promise<number>((resolve) => socket!.once('close', resolve));
+      vi.advanceTimersByTime(REALTIME_HELLO_TIMEOUT_MS);
+      await expect(closed).resolves.toBe(4408);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it('extends heartbeat timeout when background keepalive capability is negotiated and client is backgrounded', async () => {
     const intervals: Array<() => void> = [];

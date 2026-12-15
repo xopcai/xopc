@@ -40,7 +40,7 @@ describe('optimistic composer handoff', () => {
     const refs = [{ sourceId: 'note' }];
     const view = Object.assign(new Handler(), {
       restoringDraft: false, draft: 'draft', attachments: files, refs,
-      chat: { selectedId: 'one', connection: 'reconnecting', send: vi.fn() },
+      chat: { selectedId: 'one', connection: 'reconnecting', canQueue: () => false, send: vi.fn() },
       options: { loading: false, saving: false, modelId: 'provider/model' },
     });
     await view.send();

@@ -170,6 +170,19 @@ export interface XopcInput {
   attachments?: XopcChatAttachment[];
   contextRefs?: XopcContextRef[];
 }
+export interface XopcQueuedInput {
+  id: string;
+  taskId?: string;
+  startsConversation?: boolean;
+  conversationId: string;
+  transcriptId: string;
+  text: string;
+  attachments: XopcChatAttachment[];
+  refs: XopcContextRef[];
+  timestampMs?: number;
+  attempted: boolean;
+  failed: boolean;
+}
 export interface XopcChatAttachment { type: string; name: string; mimeType: string; size: number; data: string; workspaceRelativePath?: string; uri?: string; duration?: number; }
 export interface XopcInputState { conversationId?: string; activeRunId?: string; preparation?: XopcSessionPreparation; }
 export interface XopcInputResult { state: XopcInputState; }

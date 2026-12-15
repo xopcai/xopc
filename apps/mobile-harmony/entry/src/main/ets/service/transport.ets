@@ -57,7 +57,8 @@ export class XopcTransport {
     }
     const options: http.HttpRequestOptions = {
       method: http.RequestMethod.GET, customMethod: method, header: headers,
-      expectDataType: http.HttpDataType.STRING, connectTimeout: 8000, readTimeout: 30000,
+      expectDataType: http.HttpDataType.STRING, connectTimeout: 8000,
+      readTimeout: path === '/api/realtime/tickets' || path === '/api/health' ? 10000 : 30000,
       maxRedirects: 0, usingCache: false, maxLimit: MAX_RESPONSE_BYTES
     };
     if (body) options.extraData = body;

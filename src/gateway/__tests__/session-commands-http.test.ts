@@ -7,7 +7,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { fileSpaceId } from '../../files/file-service.js';
+import { TaskConversationRepository } from '../../tasks/task-conversation-repository.js';
 import { serve } from '@hono/node-server';
 import { expect, it, vi } from 'vitest';
 
@@ -167,6 +169,21 @@ it('receives strict first inputs through a listening authenticated Gateway, repl
     expect(execute).toHaveBeenCalledOnce();
     for (const [, , , options] of steer.mock.calls) options?.onHandled?.();
     const deferred = { ...append, clientMessageId: randomUUID(), interrupt: false, input: { content: 'Later' } };
+    const taskLink = vi.spyOn(TaskConversationRepository.prototype, 'getActiveSession')
+      .mockReturnValue({ conversationId: id } as NonNullable<ReturnType<TaskConversationRepository['getActiveSession']>>);
+    const taskSend = (expected: string, body = deferred) => fetch(base + '/api/tasks/test-task/inputs?view=compact', {
+      method: 'POST', headers: { ...headers, 'X-Xopc-Expected-Session-Key': expected }, body: JSON.stringify(body),
+    });
+    try {
+      expect((await taskSend(randomUUID())).status).toBe(409);
+      expect((await taskSend(id, { ...deferred, input: { content: '/reset' } })).status).toBe(400);
+      const accepted = await taskSend(id);
+      expect(accepted.status, await accepted.clone().text()).toBe(202);
+      const receipt = (await accepted.json()).payload.receipt;
+      expect((await (await taskSend(id)).json()).payload.receipt).toEqual(receipt);
+      const lookup = await fetch(base + '/api/sessions/' + id + '/input-receipts/' + deferred.clientMessageId, { headers });
+      expect((await lookup.json()).payload.receipt).toEqual(receipt);
+    } finally { taskLink.mockRestore(); }
     expect((await post(deferred)).status).toBe(202);
     expect(interrupt).not.toHaveBeenCalled();
     const priority = await post(append);
@@ -283,6 +300,29 @@ it('receives strict first inputs through a listening authenticated Gateway, repl
     finish({ status: 'ok', summary: '' });
     await vi.waitFor(() => expect(coordinator.snapshot(defaultConversationId).activeRunId).toBeUndefined());
     expect(execute).toHaveBeenCalledTimes(8);
+
+    const data = Buffer.alloc(256 * 1024 + 13, 43);
+    const target = join(workspaceRoot, 'resume.bin');
+    const url = base + '/api/files/spaces/' + fileSpaceId(project.workspaceRoot!) + '/upload';
+    const upload = { uploadId: randomUUID(), name: 'resume.bin', directory: '', size: data.length,
+      sha256: createHash('sha256').update(data).digest('hex') };
+    const sendChunk = (offset: number, changes = {}) => fetch(url, { headers, method: 'POST',
+      body: JSON.stringify({ ...upload, offset, data: data.subarray(offset, offset + 256 * 1024).toString('base64'), ...changes }) });
+    const last = 256 * 1024;
+    expect((await sendChunk(0, { name: '../resume.bin' })).status).toBe(400);
+    expect(await (await sendChunk(last)).json()).toMatchObject({ offset: 0 });
+    expect(await (await sendChunk(0)).json()).toEqual({ offset: last });
+    expect(existsSync(target)).toBe(false);
+    expect(await (await sendChunk(0, { uploadId: randomUUID() })).json()).toEqual({ offset: last });
+    expect((await sendChunk(0, { data: Buffer.alloc(last).toString('base64') })).status).toBe(409);
+    const final = await sendChunk(last);
+    expect(final.status, await final.clone().text()).toBe(201);
+    expect(await (await sendChunk(last)).json()).toEqual(await final.json());
+    expect(readFileSync(target).equals(data)).toBe(true);
+    expect((await sendChunk(0, { size: 1, data: 'YQ==', uploadId: randomUUID() })).status).toBe(400);
+    const smallUpload = { size: 1, data: 'YQ==', sha256: createHash('sha256').update('a').digest('hex'), uploadId: randomUUID() };
+    expect((await sendChunk(0, smallUpload)).status).toBe(409);
+    expect(readFileSync(target).equals(data)).toBe(true);
 
     // Direct non-Project conversation with an external runtime agent is accepted using its default workspace.
     new AgentCatalogRepository().create({

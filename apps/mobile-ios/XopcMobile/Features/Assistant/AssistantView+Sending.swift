@@ -1,11 +1,18 @@
 import Foundation
+import SwiftUI
+
+struct OutboxDeliveryKey: Equatable {
+    let configuration: GatewayConfiguration
+    let conversationID: String?
+    let ready: Bool
+}
 
 extension AssistantView {
     func send(voice: MessageAttachment? = nil, overrideText: String? = nil) {
         guard voice != nil || !importingChatPhotos,
               let conversation, let scope = composerDraftScope,
               scope == ComposerDraftStore.scope(configuration, conversationID: conversation.id) else { return }
-        guard canSendOnChatConnection else {
+        guard canSendOnChatConnection || (queueConversation != nil && voice == nil) else {
             if let voice {
                 restoreDraft("", attachments: [], references: [], scope: scope, voice: voice)
             }
@@ -14,6 +21,33 @@ extension AssistantView {
         let text = overrideText ?? (voice == nil ? draft : "")
         let selectedAttachments = voice.map { [$0] } ?? (overrideText == nil ? attachments : [])
         let selectedReferences = voice == nil && overrideText == nil ? references : []
+        let destination = queueConversation
+        let account = queueAccount
+        do { try outbox.load(account) } catch {
+            attachmentError = error.localizedDescription
+            return
+        }
+        let payload = SavedComposerDraft(text: text.trimmingCharacters(in: .whitespacesAndNewlines),
+                                         attachments: selectedAttachments, references: selectedReferences)
+        func queue(_ id: String, attempted: Bool) -> Bool {
+            guard let destination, !payload.text.hasPrefix("/"),
+                  !payload.text.isEmpty || !payload.attachments.isEmpty || !payload.references.isEmpty else { return false }
+            do {
+                try outbox.enqueue(.init(id: id, conversation: destination, draft: payload, attempted: attempted), account: account)
+                return true
+            } catch {
+                attachmentError = error.localizedDescription
+                return false
+            }
+        }
+        if !canSendOnChatConnection || !queuedHere.isEmpty {
+            guard voice == nil, overrideText == nil, queue(UUID().uuidString.lowercased(), attempted: false) else { return }
+            draft = ""
+            attachments = []
+            references = []
+            saveComposerDraft()
+            return
+        }
         let activeStarterCard = starterDeck.focusedCard ?? starterDeck.focusedContextCard
         let candidate = state.acceptedSuggestion
         let impression = voice == nil && candidate?.gateway.configuration == configuration &&
@@ -40,6 +74,7 @@ extension AssistantView {
                 to: conversation,
                 using: gateway,
                 onMaterialized: onConversationUpdated,
+                onInterrupted: { id in voice == nil && overrideText == nil && queue(id, attempted: true) },
                 onEnqueued: { _ in followLatestAfterSend() }
             )
             if materialized != nil {
@@ -49,6 +84,55 @@ extension AssistantView {
                 restoreDraft(text, attachments: selectedAttachments, references: selectedReferences, scope: scope, voice: voice)
             }
         }
+    }
+
+    func deliverOutbox() async {
+        let client = GatewayClient(configuration: configuration)
+        let account = queueAccount
+        var backoff = 1
+        while !Task.isCancelled, outbox.next(account) != nil {
+            do {
+                if let accepted = try await outbox.deliverNext(account, send: client.deliverQueuedInput) {
+                    backoff = 1
+                    if let conversation, accepted.id == conversation.id, state.isCurrentConversation(accepted.id) {
+                        if conversation.isDraft { onConversationUpdated(accepted) }
+                        // Removing the final item cancels the SwiftUI delivery task.
+                        Task { await state.synchronizeAfterConnection(accepted, using: client) }
+                    }
+                    continue
+                }
+            } catch is CancellationError { return }
+            catch { backoff = min(15, backoff * 2) }
+            do { try await Task.sleep(for: .seconds(backoff)) } catch { return }
+        }
+    }
+
+    func queuedNotice(_ head: QueuedChatInput) -> some View {
+        HStack {
+            Text(head.failed ? AppLocalization.resolve("未发送，请检查会话") :
+                String(format: AppLocalization.resolve("待发送（%d）"), queuedHere.count))
+            Text(head.draft.text.isEmpty ? head.draft.attachments.first?.name ?? "" : head.draft.text)
+                .lineLimit(1)
+            Spacer()
+            if head.failed {
+                Button("放回草稿") {
+                    guard let scope = composerDraftScope,
+                          scope == ComposerDraftStore.scope(configuration, conversationID: head.conversation.id) else { return }
+                    do {
+                        var restored = head.draft
+                        restored.intakeReceipts = intakeReceipts
+                        try ComposerDraftStore().save(restored, scope: scope)
+                        try outbox.remove(head.id, account: queueAccount)
+                        draft = head.draft.text
+                        attachments = head.draft.attachments
+                        references = head.draft.references
+                    } catch { attachmentError = error.localizedDescription }
+                }
+                .disabled(!draft.isEmpty || !attachments.isEmpty || !references.isEmpty)
+            }
+        }
+        .font(.caption)
+        .padding(.horizontal, 16)
     }
 
     private func restoreSuggestionAfterFailure(_ impression: AssistantState.SuggestionImpression?, scope: String) {

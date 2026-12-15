@@ -6,6 +6,73 @@ import Testing
 
 @Suite(.serialized)
 struct XopcLinkTests {
+    @Test @MainActor func durableQueueRestoresOrderAndReusesAmbiguousIdentity() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = ComposerDraftStore(baseDirectory: directory)
+        let first = ChatOutbox(store: store)
+        let chat = ConversationSelection.existing(id: "chat", title: "test", agentId: "main").materialized(transcriptId: "t1")
+        for id in ["a", "b"] {
+            try first.enqueue(.init(id: id, conversation: chat, draft: .init(text: "same")), account: "one")
+        }
+        do {
+            _ = try await first.deliverNext("one") { _ in throw GatewayClientError.transport }
+            Issue.record("Transport loss should preserve the input")
+        } catch GatewayClientError.transport {}
+        let restored = ChatOutbox(store: store)
+        try restored.load("one")
+        try restored.load("two")
+        #expect(restored.next("two") == nil)
+        #expect(restored.next("one")?.attempted == true)
+        var ids: [String] = []
+        _ = try await restored.deliverNext("one") { item in ids.append(item.id); return "t1" }
+        _ = try await restored.deliverNext("one") { item in
+            ids.append(item.id)
+            throw GatewayClientError.http(statusCode: 409, message: nil)
+        }
+        #expect(ids == ["a", "b"])
+        #expect(restored.next("one") == nil)
+        #expect(try store.queuedInputs("one").first?.failed == true)
+    }
+
+    @Test @MainActor func firstQueuedReceiptPromotesFollowupsAndPreservesTaskBinding() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = ComposerDraftStore(baseDirectory: directory)
+        let queue = ChatOutbox(store: store)
+        let draft = ConversationSelection.draft(agentId: "main")
+        try store.saveSelection(draft, configurationScope: "account")
+        for id in ["start", "follow"] {
+            try queue.enqueue(.init(id: id, conversation: draft, draft: .init(text: id)), account: "account")
+        }
+        let task = ConversationSelection.existing(id: "task-chat", title: "", agentId: "main", taskID: "task")
+            .materialized(transcriptId: "task-t")
+        try queue.enqueue(.init(id: "task", conversation: task, draft: .init(text: "task")), account: "account")
+        _ = try await queue.deliverNext("account") { item in
+            #expect(item.conversation.isDraft)
+            return "t1"
+        }
+        let rows = try store.queuedInputs("account")
+        #expect(rows.map { $0.conversation } == [draft.materialized(transcriptId: "t1"), task])
+        #expect(try store.readSelection(configurationScope: "account") == rows.first?.conversation)
+    }
+
+    @Test func fileTransferResumesAfterLostChunkResponse() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [UploadProtocol.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let url = try #require(URL(string: "https://gateway.example.com"))
+        let gateway = GatewayClient(configuration: .init(baseURL: url, token: ""), session: session)
+        UploadProtocol.parts.withLock { $0 = [] }
+        let file = try await gateway.uploadFile(spaceID: "space", directory: "", name: "data.bin",
+                                                mimeType: "application/octet-stream", data: Data(count: 262145))
+        #expect(file.size == 262145)
+        let requests = UploadProtocol.parts.withLock { $0 }
+        #expect(requests.map(\.offset) == [0, 262144, 262144])
+        #expect(Set(requests.map(\.id)).count == 1)
+    }
+
     @Test func lostSendResponseReadsOriginalReceiptWithoutResending() async throws {
         let proxy = try #require(URL(string: "http://127.0.0.1:38983"))
         let token = String(repeating: "c", count: 64)
@@ -29,6 +96,13 @@ struct XopcLinkTests {
         #expect(result.inputState.activeRunId == "r1")
         #expect(LinkSendReceiptProtocol.state.withLock { $0.requests } == [
             "POST /api/sessions/\(draft.id)/inputs", "GET /api/sessions/\(draft.id)/input-receipts/\(messageID)"
+        ])
+
+        LinkSendReceiptProtocol.state.withLock { $0.requests = [] }
+        _ = try await client.deliverQueuedInput(.init(id: messageID, conversation: draft.materialized(transcriptId: "t1"),
+                                                 draft: .init(text: "hello"), attempted: true))
+        #expect(LinkSendReceiptProtocol.state.withLock { $0.requests } == [
+            "GET /api/sessions/\(draft.id)/input-receipts/\(messageID)"
         ])
     }
 
@@ -113,7 +187,7 @@ struct XopcLinkTests {
             isP2pLink: RouteKind.isP2pLink(url: proxy)
         )
         #expect(handoff?.timeoutMs == 3000)
-        #expect(handoff?.remoteSilentFloorMs == 1200)
+        #expect(handoff?.remoteSilentFloorMs == 2500)
     }
 
     @Test func peerProxyPayloadIncludesRelayURLAndRuntimeKeyIsolatesConfigs() throws {
@@ -253,6 +327,50 @@ struct XopcLinkTests {
 }
 
 /// The shared stub state is accessed only under the lock. Requests are handled by URLSession.
+private final class UploadProtocol: URLProtocol, @unchecked Sendable {
+    static let parts = OSAllocatedUnfairLock(initialState: [(id: String, offset: Int)]())
+
+    override static func canInit(with _: URLRequest) -> Bool { true }
+    override static func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        guard let url = request.url else { return }
+        var data = request.httpBody ?? Data()
+        if let stream = request.httpBodyStream {
+            stream.open()
+            defer { stream.close() }
+            var buffer = [UInt8](repeating: 0, count: 8192)
+            while stream.hasBytesAvailable {
+                let count = stream.read(&buffer, maxLength: 8192)
+                guard count > 0 else { break }
+                data.append(contentsOf: buffer.prefix(count))
+            }
+        }
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let id = json["uploadId"] as? String, let offset = json["offset"] as? Int,
+              let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+            return
+        }
+        let attempt = Self.parts.withLock { parts in
+            parts.append((id, offset))
+            return parts.count
+        }
+        if attempt == 2 {
+            client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
+            return
+        }
+        let final = """
+        {"offset":262145,"resource":{"id":"f","spaceId":"space","name":"data.bin","relativePath":"data.bin",
+        "parentPath":"","kind":"file","mimeType":"application/octet-stream","size":262145,"modifiedAt":1,"revision":"r","capabilities":[]}}
+        """
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data((attempt == 1 ? #"{"offset":262144}"# : final).utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
+
 private final class LinkSendReceiptProtocol: URLProtocol, @unchecked Sendable {
     static let state = OSAllocatedUnfairLock(initialState: (requests: [String](), receipt: Data()))
 
@@ -490,7 +608,9 @@ extension XopcLinkTests {
 
         // Cellular uses a shorter Happy Eyeballs stagger than Wi-Fi for faster failover under CGNAT.
         #expect(NetworkEnvironment.cellular.happyEyeballsDelay < NetworkEnvironment.wifi.happyEyeballsDelay)
-        #expect(NetworkEnvironment.wifi.happyEyeballsDelay == .milliseconds(1500))
+        #expect(NetworkEnvironment.wifi.routeProbeDelay(recovering: false) == .milliseconds(1500))
+        #expect(NetworkEnvironment.wifi.routeProbeDelay(recovering: true) == .milliseconds(350))
+        #expect(NetworkEnvironment.cellular.routeProbeDelay(recovering: true) == .milliseconds(350))
         #expect(NetworkEnvironment.cellular.happyEyeballsDelay == .milliseconds(700))
     }
 

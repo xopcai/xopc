@@ -122,15 +122,12 @@ struct ConnectionSupervisor: Sendable {
         _ reason: WakeupReason,
         blockedReason: ConnectionBlockedReason
     ) -> SupervisorAction {
-        if reason == .retryRequested {
-            lastFailure = nil
-            return wakeNow(ignoreOffline: true)
+        guard reason == .retryRequested || (reason == .credentialsChanged && blockedReason == .authentication) else {
+            return .none
         }
-        if reason == .credentialsChanged, blockedReason == .authentication {
-            lastFailure = nil
-            return wakeNow(ignoreOffline: false)
-        }
-        return .none
+        phase = .available
+        lastFailure = nil
+        return wakeNow(ignoreOffline: reason == .retryRequested)
     }
 
     private mutating func receiveWakeupWhileIdle(_ reason: WakeupReason, isOffline: Bool) -> SupervisorAction {
@@ -184,7 +181,7 @@ struct ConnectionSupervisor: Sendable {
     }
 
     mutating func parkOfflineIfNeeded() -> Bool {
-        guard desired, effectiveNetwork == .offline, !ignoreOfflineForNextAttempt else { return false }
+        guard desired, !phase.isBlocked, effectiveNetwork == .offline, !ignoreOfflineForNextAttempt else { return false }
         connectedAtMs = nil
         isStableConnected = false
         phase = .offline
@@ -195,7 +192,8 @@ struct ConnectionSupervisor: Sendable {
         generation: Int,
         established: Bool,
         failedProbe: Bool,
-        classification: ConnectionFailureClassification
+        classification: ConnectionFailureClassification,
+        foreground: Bool = false
     ) -> DisconnectDecision {
         guard generation == self.generation else { return .ignoredStaleGeneration }
 
@@ -231,7 +229,7 @@ struct ConnectionSupervisor: Sendable {
             return .parkedOffline
         }
 
-        let delayMs = ConnectionBackoffPolicy.delayMs(failureCount: failureCount, established: established, random: random())
+        let delayMs = ConnectionBackoffPolicy.delayMs(failureCount: failureCount, established: established, random: random(), foreground: foreground)
         failureCount += 1
         attempt = failureCount
         phase = .backoff(attempt: attempt, retryAtMs: now + delayMs, reason: lastFailure)

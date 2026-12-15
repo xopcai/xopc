@@ -1,3 +1,4 @@
+import type { XopcQueuedInput } from '../model/chat';
 import { common } from '@kit.AbilityKit';
 import { relationalStore } from '@kit.ArkData';
 import { gatewaySession } from './gatewaySession';
@@ -11,6 +12,7 @@ export class XopcLocalSessionStore {
     });
     await this.database.executeSql('CREATE TABLE IF NOT EXISTS drafts (scope TEXT NOT NULL, id TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(scope,id))');
     await this.database.executeSql('CREATE TABLE IF NOT EXISTS commands (scope TEXT NOT NULL, id TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(scope,id))');
+    await this.database.executeSql('CREATE TABLE IF NOT EXISTS outbox (scope TEXT NOT NULL, id TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(scope,id))');
     await this.database.executeSql('CREATE TABLE IF NOT EXISTS composers (scope TEXT PRIMARY KEY, payload TEXT NOT NULL)');
   }
   private required(): relationalStore.RdbStore {
@@ -55,10 +57,29 @@ export class XopcLocalSessionStore {
   }
   async saveCommand(id: string, command: XopcSessionCommand, scope: string): Promise<void> {
     const row: relationalStore.ValuesBucket = { scope, id, payload: JSON.stringify(command) };
-    this.required().insert('commands', row, relationalStore.ConflictResolution.ON_CONFLICT_REPLACE);
+    await this.required().insert('commands', row, relationalStore.ConflictResolution.ON_CONFLICT_REPLACE);
   }
   async clearCommand(id: string, scope: string): Promise<void> {
     await this.required().delete(new relationalStore.RdbPredicates('commands').equalTo('scope', scope).and().equalTo('id', id));
+  }
+  async queued(scope: string): Promise<XopcQueuedInput[]> {
+    const result = await this.required().querySql('SELECT payload FROM outbox WHERE scope=? ORDER BY rowid', [scope]);
+    const rows: XopcQueuedInput[] = [];
+    try {
+      while (result.goToNextRow()) rows.push(JSON.parse(result.getString(0)) as XopcQueuedInput);
+      return rows;
+    } finally { result.close(); }
+  }
+  async enqueue(input: XopcQueuedInput, scope: string): Promise<void> {
+    await this.required().executeSql('INSERT OR IGNORE INTO outbox(scope,id,payload) VALUES(?,?,?)',
+      [scope, input.id, JSON.stringify(input)]);
+  }
+  async updateQueued(input: XopcQueuedInput, scope: string): Promise<void> {
+    await this.required().executeSql('UPDATE outbox SET payload=? WHERE scope=? AND id=?',
+      [JSON.stringify(input), scope, input.id]);
+  }
+  async dequeue(id: string, scope: string): Promise<void> {
+    await this.required().executeSql('DELETE FROM outbox WHERE scope=? AND id=?', [scope, id]);
   }
   async readComposer(scope: string): Promise<string | undefined> {
     const result = await this.required().querySql('SELECT payload FROM composers WHERE scope=?', [scope]);

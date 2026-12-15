@@ -813,6 +813,15 @@ mod integration_tests {
 
     #[tokio::test]
     async fn stalled_peer_after_network_change_redials_once_for_concurrent_requests() {
+        assert_stalled_peer_recovery(true).await;
+    }
+
+    #[tokio::test]
+    async fn silent_peer_without_network_notification_recovers_concurrent_health_checks() {
+        assert_stalled_peer_recovery(false).await;
+    }
+
+    async fn assert_stalled_peer_recovery(notify_network_change: bool) {
         use iroh::{
             endpoint::Connection,
             protocol::{AcceptError, ProtocolHandler, Router},
@@ -860,11 +869,16 @@ mod integration_tests {
             .await
             .unwrap();
         let proxy = client.ensure_peer_proxy(peer.clone()).await.unwrap();
-        client.network_change().await;
-        client.network_change().await;
+        let path = if notify_network_change {
+            client.network_change().await;
+            client.network_change().await;
+            "/chat"
+        } else {
+            "/api/health"
+        };
 
         let request = format!(
-            "GET /chat HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Xopc-Link-Guard: {}\r\n\r\n",
+            "GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Xopc-Link-Guard: {}\r\n\r\n",
             client.local_guard_token()
         );
         let results = tokio::time::timeout(Duration::from_secs(3), async {

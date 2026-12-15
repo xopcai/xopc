@@ -69,6 +69,8 @@ describe('Harmony realtime protocol', () => {
     expect(computeRetryDelayMs(1, true, 1)).toBe(4000);
     expect(computeRetryDelayMs(10, false, 0)).toBe(150000);
     expect(computeRetryDelayMs(10, false, 1)).toBe(300000);
+    expect(computeRetryDelayMs(10, false, 0, true)).toBe(7500);
+    expect(computeRetryDelayMs(10, false, 1, true)).toBe(15000);
 
     expect(isLoopbackOrigin('http://127.0.0.1:8080')).toBe(true);
     expect(isLoopbackOrigin('http://127.0.0.2:3000')).toBe(true);
@@ -99,7 +101,8 @@ describe('Harmony realtime protocol', () => {
     expect(resolveNetworkStatus('online', true)).toBe('online');
 
     expect(probeTimeoutMs('application-active', 'remote')).toBe(15000);
-    expect(probeTimeoutMs('application-active-long', 'remote')).toBe(1500);
+    expect(probeTimeoutMs('application-active-long', 'remote')).toBe(3000);
+    expect(probeTimeoutMs('application-active-long', 'lan')).toBe(1500);
     expect(probeTimeoutMs('application-active-probe', 'loopback')).toBe(3000);
     expect(probeTimeoutMs('application-active-probe', 'lan')).toBe(3000);
     expect(probeTimeoutMs('application-active-probe', 'remote')).toBe(15000);

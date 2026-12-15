@@ -171,16 +171,17 @@ enum RouteKind: String, Equatable, Sendable {
 struct ConnectionBackoffPolicy: Sendable {
     static let baseDelayMs: Int64 = 1000
     static let maxDelayMs: Int64 = 300_000
+    static let foregroundMaxDelayMs: Int64 = 15_000
     static let sessionLossDelayMs: Int64 = 250
     static let stabilityResetAfterMs: Int64 = 30000
 
-    static func delayMs(failureCount: Int, established: Bool, random: Double) -> Int64 {
+    static func delayMs(failureCount: Int, established: Bool, random: Double, foreground: Bool = false) -> Int64 {
         let clamped = min(max(random, 0.0), 1.0)
         if established, failureCount == 0 {
             return Int64((Double(sessionLossDelayMs) * (0.5 + clamped * 0.5)).rounded())
         }
         let exponent = min(max(failureCount, 0) + 1, 20)
-        let ceiling = min(maxDelayMs, baseDelayMs * Int64(1 << exponent))
+        let ceiling = min(foreground ? foregroundMaxDelayMs : maxDelayMs, baseDelayMs * Int64(1 << exponent))
         return Int64((Double(ceiling) / 2.0 + (Double(ceiling) / 2.0) * clamped).rounded())
     }
 }
@@ -193,7 +194,6 @@ struct ProbePlan: Equatable, Sendable {
     static let silentRecheckEveryMs: Int64 = 1000
     static let frameCheckEveryMs: Int64 = 100
     static let remoteSilentFloorMs: Int64 = 2500
-    static let p2pSilentFloorMs: Int64 = 1200
     static let longBackgroundThresholdMs: Int64 = 30000
 
     let timeoutMs: Int64
@@ -203,13 +203,20 @@ struct ProbePlan: Equatable, Sendable {
     let remoteSilentFloorMs: Int64?
     let isLongResume: Bool
 
+    static func shouldVerifyHeartbeat(
+        foreground: Bool, now: Date, lastReceived: Date, lastPing: Date
+    ) -> Bool {
+        foreground && lastPing > lastReceived && now.timeIntervalSince(lastReceived) >= 20
+            && now.timeIntervalSince(lastPing) >= 5
+    }
+
     static func forWakeup(
         _ reason: WakeupReason,
         routeKind: RouteKind,
         networkStatus: NetworkStatus = .unknown,
         isP2pLink: Bool = false
     ) -> ProbePlan? {
-        let silentFloor: Int64? = routeKind.answersQuickly ? nil : (isP2pLink ? p2pSilentFloorMs : remoteSilentFloorMs)
+        let silentFloor: Int64? = routeKind.answersQuickly ? nil : remoteSilentFloorMs
         switch reason {
         case .applicationActive:
             return ProbePlan(
@@ -219,9 +226,9 @@ struct ProbePlan: Equatable, Sendable {
             )
         case .applicationActiveLong:
             return ProbePlan(
-                timeoutMs: longResumeTimeoutMs, toleratesMiss: false,
+                timeoutMs: routeKind.answersQuickly ? longResumeTimeoutMs : quickTimeoutMs, toleratesMiss: false,
                 silentCheckAfterMs: silentCheckAfterMs, silentRecheckEveryMs: silentRecheckEveryMs,
-                remoteSilentFloorMs: nil, isLongResume: true
+                remoteSilentFloorMs: silentFloor, isLongResume: true
             )
         case .applicationActiveProbe, .retryRequested:
             let timeout = (reason == .retryRequested || routeKind.answersQuickly || isP2pLink) ? quickTimeoutMs : foregroundTimeoutMs
@@ -287,7 +294,7 @@ enum ConnectionFailureClassification: Equatable, Sendable {
         switch closeCode {
         case 4401, 4403: .blocked(reason: .authentication, detail: "Realtime authentication denied (\(closeCode ?? 0))")
         case 4409: .blocked(reason: .unsupported, detail: "Client or gateway update required (4409)")
-        case 1009, 4413: .blocked(reason: .configuration, detail: "Realtime frame or configuration rejected (\(closeCode ?? 0))")
+        case 1009: .blocked(reason: .configuration, detail: "Realtime frame or configuration rejected (\(closeCode ?? 0))")
         case 4400: .blocked(reason: .configuration, detail: "Invalid realtime protocol frame (4400)")
         default: nil
         }

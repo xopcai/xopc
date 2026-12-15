@@ -39,7 +39,7 @@ internal fun ChatConnectionNotice(status: String, stage: Int, syncFailed: Boolea
   val title = chatConnectionNoticeTitle(status, stage, syncFailed) ?: return
   val detail = when (title) {
     R.string.chat_network_offline -> R.string.chat_network_auto_resume
-    R.string.chat_gateway_unreachable -> R.string.chat_network_auto_retry
+    R.string.chat_gateway_unreachable, R.string.chat_sync_interrupted -> R.string.chat_network_auto_retry
     else -> null
   }
   val action = when (title) {

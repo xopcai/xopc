@@ -33,6 +33,8 @@ class ConnectionStateMachineTest {
 
     assertEquals(150_000L, BackoffPolicy.computeDelayMs(established = false, failureCount = 50, randomUnit = 0.0))
     assertEquals(300_000L, BackoffPolicy.computeDelayMs(established = false, failureCount = 50, randomUnit = 1.0))
+    assertEquals(7_500L, BackoffPolicy.computeDelayMs(false, 50, 0.0, foreground = true))
+    assertEquals(15_000L, BackoffPolicy.computeDelayMs(false, 50, 1.0, foreground = true))
   }
 
   @Test
@@ -112,10 +114,11 @@ class ConnectionStateMachineTest {
     assertFalse(active.runSilentSocketCheck)
 
     val longResume = ProbePlan.specFor(WakeupReason.APPLICATION_ACTIVE_LONG, RouteKind.REMOTE)!!
-    assertEquals(1_500L, longResume.timeoutMs)
+    assertEquals(3_000L, longResume.timeoutMs)
+    assertEquals(1_500L, ProbePlan.specFor(WakeupReason.APPLICATION_ACTIVE_LONG, RouteKind.LAN)?.timeoutMs)
     assertFalse(longResume.toleratesMiss)
     assertTrue(longResume.runSilentSocketCheck)
-    assertEquals(0L, longResume.silentFloorMs)
+    assertEquals(2_500L, longResume.silentFloorMs)
 
     val retryRemote = ProbePlan.specFor(WakeupReason.RETRY_REQUESTED, RouteKind.REMOTE)!!
     assertEquals(3_000L, retryRemote.timeoutMs)
@@ -134,7 +137,7 @@ class ConnectionStateMachineTest {
     assertEquals(2_500L, remoteNetwork.silentFloorMs)
     val p2pNetwork = ProbePlan.specFor(WakeupReason.NETWORK_CHANGED, RouteKind.REMOTE, NetworkStatus.ONLINE, isP2pLink = true)!!
     assertEquals(3_000L, p2pNetwork.timeoutMs)
-    assertEquals(1_200L, p2pNetwork.silentFloorMs)
+    assertEquals(2_500L, p2pNetwork.silentFloorMs)
 
     val offlineNetwork = ProbePlan.specFor(WakeupReason.NETWORK_CHANGED, RouteKind.REMOTE, NetworkStatus.OFFLINE)!!
     assertEquals(3_000L, offlineNetwork.timeoutMs)

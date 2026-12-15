@@ -1,4 +1,4 @@
-import type { XopcSessionHistoryScope } from '../model/chat';
+import type { XopcSessionHistoryScope, XopcQueuedInput } from '../model/chat';
 import { chatSessionCache } from '../service/chatSessionCache';
 import { gatewaySession } from '../service/gatewaySession';
 import { realtimeClient } from '../service/realtimeClient';
@@ -44,9 +44,6 @@ interface XopcCommandFailure { error?: XopcCommandFailureCode; }
 interface XopcCommandFailureCode { code?: string; }
 interface XopcSendNetworkError { code?: number; }
 interface XopcTaskConversationResult { ok: boolean; conversationId: string; }
-interface XopcTaskInputState { activeRunId?: string; }
-interface XopcTaskInputPayload { conversationId?: string; state?: XopcTaskInputState; }
-interface XopcTaskInputResponse { ok: boolean; payload?: XopcTaskInputPayload; }
 interface XopcAbortResult { aborted?: boolean; idle?: boolean; }
 interface XopcRecentConversationPage extends XopcSessionList { nextOffset: number | null; }
 interface XopcSidebarProjectWire {
@@ -99,21 +96,27 @@ export class XopcChatRepository {
     if (!result.ok || !result.conversationId) throw new Error('INVALID_TASK_CONVERSATION');
     return result.conversationId;
   }
-  private recoverableSend(error: Error): boolean {
-    if (error instanceof XopcHttpError) return error.status === 408 || error.status >= 500;
+  recoverableSend(error: Error): boolean {
+    if (['REALTIME_NOT_READY', 'OPERATION_CANCELLED', 'NO_VERIFIED_ROUTE'].includes(error.message)) return true;
+    if (error instanceof XopcHttpError) return error.status === 408 || error.status === 429 || error.status >= 500;
     return [2300006, 2300007, 2300028, 2300052, 2300055, 2300056].includes((error as XopcSendNetworkError).code ?? 0);
   }
 
-  private async submitInput(id: string, body: XopcSessionCommand, connection: number): Promise<string> {
+  private async submitInput(id: string, body: XopcSessionCommand, connection: number, taskId: string): Promise<string> {
     const path = '/api/sessions/' + encodeURIComponent(id);
     for (let attempt = 0; attempt < 2; attempt++) {
       gatewaySession.assertConnection(connection);
       body.origin = realtimeClient.turnClaim();
       try {
+        if (taskId) {
+          const headers: Record<string, string> = { 'X-Xopc-Expected-Session-Key': id };
+          return await gatewaySession.request('/api/tasks/' + encodeURIComponent(taskId) + '/inputs', 'POST',
+            JSON.stringify(body), '', headers);
+        }
         return await gatewaySession.request(path + '/inputs', 'POST', JSON.stringify(body));
       } catch (error) {
         gatewaySession.assertConnection(connection);
-        if (!this.recoverableSend(error as Error)) throw error as Error;
+        if ((error instanceof XopcHttpError && error.status === 429) || !this.recoverableSend(error as Error)) throw error as Error;
         // A timeout is not a rejection. Check durable acceptance before replaying the same identity.
         try {
           return await gatewaySession.request('/api/sessions/' + encodeURIComponent(id)
@@ -599,12 +602,94 @@ export class XopcChatRepository {
     if (!result.payload || typeof result.payload.active !== 'boolean') throw new Error('INVALID_RUN');
     return result.payload;
   }
-  async send(id: string, content: string, clientMessageId: string, transcriptId?: string, attachments: XopcChatAttachment[] = [], refs: XopcContextRef[] = [], taskId: string = ''): Promise<string> {
-    if (taskId) return this.sendTask(taskId, id, content, clientMessageId, transcriptId, attachments, refs);
+  async queued(): Promise<XopcQueuedInput[]> {
+    return localSessionStore.queued(localSessionStore.scope());
+  }
+
+  async enqueue(item: XopcQueuedInput): Promise<void> {
+    await localSessionStore.enqueue(item, localSessionStore.scope());
+  }
+
+  async removeQueued(item: XopcQueuedInput): Promise<void> {
+    const scope = localSessionStore.scope();
+    const pending = await localSessionStore.readCommand(item.conversationId, scope);
+    if (pending?.clientMessageId === item.id) await localSessionStore.clearCommand(item.conversationId, scope);
+    await localSessionStore.dequeue(item.id, scope);
+  }
+
+  async deliverQueued(item: XopcQueuedInput): Promise<string> {
+    const scope = localSessionStore.scope();
+    const revision = gatewaySession.connectionRevision();
+    const id = item.conversationId;
+    const draft = await this.draft(id);
+    if (item.startsConversation ? !!item.taskId : (!item.transcriptId || !!draft)) throw new Error('SESSION_CHANGED');
+    const pending = await localSessionStore.readCommand(id, scope);
+    gatewaySession.assertConnection(revision);
+    if (pending && (item.startsConversation ? pending.kind !== 'start' : pending.expectedTranscriptId !== item.transcriptId)) throw new Error('SESSION_CHANGED');
+    if (pending && pending.clientMessageId !== item.id) throw new Error('INPUT_PENDING');
+    if (item.attempted || pending) {
+      try {
+        const saved = JSON.parse(await gatewaySession.request('/api/sessions/' + encodeURIComponent(id)
+          + '/input-receipts/' + encodeURIComponent(item.id))) as XopcPayload<XopcSessionCommandResult>;
+        gatewaySession.assertConnection(revision);
+        if (!saved.payload || saved.payload.receipt.conversationId !== id || saved.payload.receipt.clientMessageId !== item.id
+          || !saved.payload.receipt.transcriptId || (!item.startsConversation && saved.payload.receipt.transcriptId !== item.transcriptId)) {
+          throw new Error('INVALID_INPUT_RECEIPT');
+        }
+        if (item.startsConversation) await this.bindQueuedConversation(item, scope, saved.payload.receipt.transcriptId);
+        if (pending) await localSessionStore.clearCommand(id, scope);
+        await localSessionStore.dequeue(item.id, scope);
+        return saved.payload.inputState.activeRunId ?? '';
+      } catch (error) {
+        if (!(error instanceof XopcHttpError) || error.status !== 404) throw error as Error;
+      }
+    }
+    if (item.startsConversation) {
+      if (!draft) throw new Error('SESSION_CHANGED');
+      if (!draft.creation.model) {
+        const catalog = await this.models(draft.creation.agentId);
+        gatewaySession.assertConnection(revision);
+        draft.creation.model = catalog.defaultId || (catalog.models ?? catalog.items ?? [])[0]?.id || '';
+        if (!draft.creation.model) throw new Error('SELECT_MODEL_FIRST');
+        await localSessionStore.save(draft, scope);
+      }
+    }
+    item.attempted = true;
+    await localSessionStore.updateQueued(item, scope);
+    gatewaySession.assertConnection(revision);
+    const run = await this.send(id, item.text, item.id, item.transcriptId, item.attachments, item.refs, item.taskId, item);
+    await localSessionStore.dequeue(item.id, scope);
+    return run;
+  }
+
+  private async bindQueuedConversation(item: XopcQueuedInput, scope: string, transcript: string): Promise<void> {
+    // Keep the first input until every dependent row has the accepted transcript.
+    for (const next of await localSessionStore.queued(scope)) {
+      if (next.id !== item.id && next.conversationId === item.conversationId && next.startsConversation) {
+        next.startsConversation = false;
+        next.transcriptId = transcript;
+        await localSessionStore.updateQueued(next, scope);
+      }
+    }
+    item.transcriptId = transcript;
+    await localSessionStore.remove(item.conversationId, scope);
+  }
+
+  async retryQueued(item: XopcQueuedInput): Promise<void> {
+    await localSessionStore.updateQueued(item, localSessionStore.scope());
+  }
+
+  async failQueued(item: XopcQueuedInput): Promise<void> {
+    item.failed = true;
+    await localSessionStore.updateQueued(item, localSessionStore.scope());
+  }
+
+  async send(id: string, content: string, clientMessageId: string, transcriptId?: string, attachments: XopcChatAttachment[] = [], refs: XopcContextRef[] = [], taskId: string = '', queued?: XopcQueuedInput): Promise<string> {
     const scope = localSessionStore.scope();
     const connection = gatewaySession.connectionRevision();
     const draft = await this.draft(id);
     gatewaySession.assertConnection(connection);
+    if ((taskId && draft) || (queued && !!draft !== !!queued.startsConversation)) throw new Error('SESSION_CHANGED');
     const input: XopcSessionInputContent = { content, attachments: attachments.length ? attachments.map((item: XopcChatAttachment): XopcInputAttachment => ({
       type: item.type, name: item.name, mimeType: item.mimeType, size: item.size, data: item.data,
       workspaceRelativePath: item.workspaceRelativePath, uri: item.uri, durationSeconds: item.duration
@@ -642,7 +727,7 @@ export class XopcChatRepository {
     gatewaySession.assertConnection(connection);
     let raw: string;
     try {
-      raw = await this.submitInput(id, body, connection);
+      raw = await this.submitInput(id, body, connection, taskId);
     } catch (error) {
       if (this.rejected(error as Error)) {
         await localSessionStore.clearCommand(id, scope);
@@ -654,30 +739,12 @@ export class XopcChatRepository {
     gatewaySession.assertConnection(connection);
     if (!result.payload?.inputState || result.payload.receipt.conversationId !== id
       || result.payload.receipt.clientMessageId !== body.clientMessageId) throw new Error('INVALID_INPUT_RESPONSE');
-    if (result.payload.receipt.transcriptId !== result.payload.session.transcriptId) throw new Error('SESSION_CHANGED');
+    if (result.payload.receipt.transcriptId !== result.payload.session.transcriptId ||
+      (body.expectedTranscriptId && body.expectedTranscriptId !== result.payload.receipt.transcriptId)) throw new Error('SESSION_CHANGED');
+    if (queued?.startsConversation) await this.bindQueuedConversation(queued, scope, result.payload.receipt.transcriptId);
     await localSessionStore.clearCommand(id, scope);
-    if (draft) await localSessionStore.remove(id, scope);
+    if (draft && !queued) await localSessionStore.remove(id, scope);
     return result.payload.inputState.activeRunId ?? '';
-  }
-  private async sendTask(taskId: string, id: string, content: string, clientMessageId: string,
-    transcriptId: string | undefined, attachments: XopcChatAttachment[],
-    refs: XopcContextRef[]): Promise<string> {
-    const connection = gatewaySession.connectionRevision();
-    const config = await this.config(id);
-    gatewaySession.assertConnection(connection);
-    const result = JSON.parse(await gatewaySession.request('/api/tasks/' + encodeURIComponent(taskId) + '/inputs', 'POST',
-      JSON.stringify({ clientMessageId, expectedTranscriptId: transcriptId || config.transcriptId, configVersion: config.configVersion,
-        delivery: 'steer', interrupt: false, content, origin: realtimeClient.turnClaim(),
-        attachments: attachments.length ? attachments.map((item: XopcChatAttachment): XopcInputAttachment => ({
-          type: item.type, name: item.name, mimeType: item.mimeType, size: item.size, data: item.data,
-          workspaceRelativePath: item.workspaceRelativePath, uri: item.uri, durationSeconds: item.duration
-        })) : undefined,
-        contextRefs: refs.length ? refs.map((ref: XopcContextRef): XopcContextRef => ({
-          kind: ref.kind, sourceId: ref.sourceId, expectedVersion: ref.expectedVersion
-        })) : undefined }))) as XopcTaskInputResponse;
-    gatewaySession.assertConnection(connection);
-    if (!result.ok || result.payload?.conversationId !== id) throw new Error('INVALID_TASK_INPUT_RESPONSE');
-    return result.payload.state?.activeRunId ?? '';
   }
   uuid(): string { return this.crypto.uuid(); }
   async models(agentId: string): Promise<XopcChatModels> {

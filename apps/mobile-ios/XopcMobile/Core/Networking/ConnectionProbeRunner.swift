@@ -48,17 +48,15 @@ struct ConnectionProbeRunner: Sendable {
     }
 
     private func runSingleAttempt(plan: ProbePlan) async -> ProbeOutcome {
-        do {
-            try await sendPing()
-        } catch {
-            return .failed
-        }
-
+        // An immediate response can arrive while the asynchronous send is still returning.
         let framesAtStart = await inboundFrameCount()
         let startedAt = nowMs()
         return await withTaskGroup(of: AttemptEvent.self) { group in
             group.addTask {
                 do {
+                    try Task.checkCancellation()
+                    try await sendPing()
+                    if await inboundFrameCount() > framesAtStart { return .frameReceived }
                     try await waitForPong()
                     return .pongReceived
                 } catch {

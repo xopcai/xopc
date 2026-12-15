@@ -17,7 +17,7 @@ struct ChatConnectionNotice: View {
 
     private var labels: Labels? {
         if phase == .connected {
-            return syncFailed ? Labels(title: "会话同步中断", action: "重试同步") : nil
+            return syncFailed ? Labels(title: "会话同步中断", detail: "会继续自动重试", action: "重试同步") : nil
         }
         guard stage > 0 else { return nil }
         if phase == .phoneOffline {

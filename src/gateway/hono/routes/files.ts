@@ -14,6 +14,8 @@ import { MAX_FILE_SPACE_UPLOAD_BYTES } from '../../chat-limits.js';
 import { getGatewayFileSpaceService } from '../../file-space-service.js';
 import { fuzzySubsequenceScore, fuzzySearchWorkspaceFiles } from '../../workspace-file-search.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
+import { getGatewayPrincipal } from '../../security/gateway-principal.js';
+import { FileUploadBuffer, parseUploadChunk } from './file-upload.js';
 import { registerFileReferenceRoutes } from './file-references.js';
 
 const mutationLocks = new Map<string, Promise<void>>();
@@ -56,6 +58,7 @@ function contentDisposition(disposition: 'inline' | 'attachment', fileName: stri
 
 export function registerFilesRoutes(authenticated: Hono, deps: AuthenticatedRouteDeps): void {
   const files = getGatewayFileSpaceService(deps.service);
+  const uploads = new FileUploadBuffer();
   registerFileReferenceRoutes(authenticated, deps);
 
   authenticated.get('/api/files/spaces', async (c) => {
@@ -267,6 +270,17 @@ export function registerFilesRoutes(authenticated: Hono, deps: AuthenticatedRout
     try {
       const space = await files.get(c.req.param('id'));
       if (!space.writable) throw new FileServiceError(403, 'File space is read-only');
+      if (c.req.header('content-type')?.split(';')[0] === 'application/json') {
+        const chunk = parseUploadChunk(await c.req.json().catch(() => null));
+        const principal = getGatewayPrincipal(c);
+        const parent = await resolveFilePath(space.root, chunk.directory);
+        const target = await resolveFilePath(space.root, join(chunk.directory, chunk.name), false);
+        if (parent === target) throw new FileServiceError(400, 'Invalid file name');
+        const owner = JSON.stringify([principal.principalId, principal.deviceId]);
+        const result = await withMutationLock(target, () => uploads.accept(owner, space, target, chunk));
+        if (!result) return c.json({ error: 'Upload capacity reached' }, 429);
+        return c.json(result, result.resource ? 201 : 200);
+      }
       const form = await c.req.formData();
       const upload = form.get('file');
       const directory = String(form.get('directory') ?? '');

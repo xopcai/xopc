@@ -20,6 +20,10 @@ enum NetworkEnvironment: String, Equatable, Sendable {
         return .other
     }
 
+    func routeProbeDelay(recovering: Bool) -> Duration {
+        recovering ? .milliseconds(350) : happyEyeballsDelay
+    }
+
     var happyEyeballsDelay: Duration {
         switch self {
         case .wifi: .milliseconds(1500)
@@ -656,6 +660,7 @@ final class GatewayPairingService {
         profileID: String,
         requiredOrigin: URL? = nil,
         networkEnvironment: NetworkEnvironment = .other,
+        recovering: Bool = false,
         pinManualSelection: Bool = false
     ) async throws -> GatewayPairedConnection? {
         while let previous = refreshTasks[profileID] {
@@ -673,7 +678,7 @@ final class GatewayPairingService {
             try await refreshStoredProfile(
                 profileID: profileID,
                 requiredOrigin: requiredOrigin,
-                networkEnvironment: networkEnvironment,
+                fallbackDelay: networkEnvironment.routeProbeDelay(recovering: recovering),
                 pinManualSelection: pinManualSelection
             )
         }
@@ -713,6 +718,7 @@ final class GatewayPairingService {
                 profileID: profileID,
                 requiredOrigin: nil,
                 networkEnvironment: networkEnvironment,
+                recovering: true,
                 pinManualSelection: false
             )
         }
@@ -750,6 +756,7 @@ final class GatewayPairingService {
                     profileID: profileID,
                     requiredOrigin: nil,
                     networkEnvironment: networkEnvironment,
+                    recovering: true,
                     pinManualSelection: false
                 )
             }
@@ -788,7 +795,7 @@ final class GatewayPairingService {
     private func refreshStoredProfile(
         profileID: String,
         requiredOrigin: URL?,
-        networkEnvironment: NetworkEnvironment,
+        fallbackDelay: Duration,
         pinManualSelection: Bool
     ) async throws -> GatewayPairedConnection? {
         guard let stored = storedPairing(profileID: profileID) else { return nil }
@@ -822,7 +829,7 @@ final class GatewayPairingService {
             publicKey: stored.publicKey, refreshToken: stored.refreshToken,
             nextToken: attempt.nextRefreshToken, requestID: attempt.requestID,
             routeKinds: stored.routeKinds, requiredOrigin: requiredOrigin, peer: stored.p2pLink,
-            fallbackDelay: networkEnvironment.happyEyeballsDelay
+            fallbackDelay: fallbackDelay
         )
         try Task.checkCancellation()
         let nextPinned: Bool? = if pinManualSelection, let requiredOrigin {

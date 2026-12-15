@@ -764,3 +764,6 @@
 "storage_protected_drafts" = "未发送的聊天/笔记草稿与待投递分享";
 "storage_protected_spaces" = "应用离线包中未同步的修改与本地数据";
 "storage_protected_transfers" = "跨设备传输文件与进行中的录音";
+"未发送，请检查会话" = "未发送，请检查会话";
+"待发送（%d）" = "待发送（%d）";
+"放回草稿" = "放回草稿";

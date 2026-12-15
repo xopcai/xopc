@@ -285,7 +285,7 @@ export class RealtimeRuntime {
       socket.terminate();
     });
 
-    const helloTimer = setTimeout(() => socket.close(4401, 'Realtime hello timeout'), REALTIME_HELLO_TIMEOUT_MS);
+    const helloTimer = setTimeout(() => socket.close(4408, 'Realtime hello timeout'), REALTIME_HELLO_TIMEOUT_MS);
     const heartbeatTimer = setInterval(() => guardConnection('heartbeat', () => {
       if (!executionActive() || principalId && !this.isPrincipalActive(principalId)) { socket.terminate(); return; }
       const availability = (endpointId && this.endpointTools?.registry.get(endpointId)?.availability) ?? connectionAvailability;

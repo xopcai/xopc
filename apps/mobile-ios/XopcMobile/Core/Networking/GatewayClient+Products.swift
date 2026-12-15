@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 // swiftlint:disable file_length
@@ -528,33 +529,55 @@ extension GatewayClient {
         return response.resource
     }
 
-    func uploadFile(spaceID: String, directory: String, name: String, mimeType: String, data: Data) async throws -> FileResource {
-        let boundary = "xopc-ios-\(UUID().uuidString.lowercased())"
-        let safeName = name.replacingOccurrences(of: "\"", with: "_")
-            .replacingOccurrences(of: "\r", with: "_")
-            .replacingOccurrences(of: "\n", with: "_")
-        var body = Data()
-        body.appendMultipart(name: "directory", value: directory, boundary: boundary)
-        body.append("--\(boundary)\r\n")
-        body.append("Content-Disposition: form-data; name=\"file\"; filename=\"\(safeName)\"\r\n")
-        body.append("Content-Type: \(mimeType)\r\n\r\n")
-        body.append(data)
-        body.append("\r\n--\(boundary)--\r\n")
+    private struct UploadProgress: Decodable {
+        let offset: Int
+        let resource: FileResource?
+    }
 
-        var request = try URLRequest(url: makeURL(path: "/api/files/spaces/\(spaceID)/upload", queryItems: []))
-        request.httpMethod = "POST"
-        request.httpBody = body
-        request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
-        if !configuration.token.isEmpty {
-            request.setValue("Bearer \(configuration.token)", forHTTPHeaderField: "Authorization")
+    func uploadFile(spaceID: String, directory: String, name: String, mimeType _: String, data: Data) async throws -> FileResource {
+        guard data.count <= FileTransferLimit.uploadBytes, FileUploadName.isValid(name) else {
+            throw GatewayClientError.invalidResponse
         }
-        let (responseData, response) = try await session.data(for: GatewayPairingService.shared.signedRequest(request))
-        guard let http = response as? HTTPURLResponse else { throw GatewayClientError.invalidResponse }
-        guard (200 ..< 300).contains(http.statusCode) else {
-            let payload = try? decoder.decode(GatewayErrorPayload.self, from: responseData)
-            throw GatewayClientError.http(statusCode: http.statusCode, message: payload?.message)
+        let path = try "/api/files/spaces/\(pathSegment(spaceID))/upload"
+        let chunkSize = 256 * 1024
+        let uploadID = UUID().uuidString.lowercased()
+        let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        var offset = 0
+        var failures = 0
+        var restarts = 0
+        while true {
+            try Task.checkCancellation()
+            let start = data.startIndex + offset
+            let chunk = data[start ..< min(start + chunkSize, data.endIndex)]
+            let body = try JSONSerialization.data(withJSONObject: [
+                "uploadId": uploadID, "name": name, "directory": directory, "sha256": digest,
+                "size": data.count, "offset": offset, "data": chunk.base64EncodedString()
+            ])
+            let reply: UploadProgress
+            do {
+                reply = try await request(path: path, method: "POST", body: body, timeout: 30)
+            } catch let error as GatewayClientError {
+                let transient: Bool
+                if case let .http(status, _) = error {
+                    transient = status == 408 || status == 429 || status >= 500
+                } else { transient = error.isConnectionInterruption }
+                guard transient, failures < 10 else { throw error }
+                try await Task.sleep(for: .milliseconds(min(8000, 500 << failures)))
+                failures += 1
+                continue
+            }
+            if let file = reply.resource {
+                let expected = [directory, name].filter { !$0.isEmpty }.joined(separator: "/")
+                guard reply.offset == data.count, file.size == data.count, file.spaceId == spaceID,
+                      file.relativePath == expected, file.kind == "file" else { throw GatewayClientError.invalidResponse }
+                return file
+            }
+            if reply.offset < offset { restarts += 1 }
+            guard reply.offset >= 0, reply.offset < data.count, reply.offset != offset, restarts <= 2,
+                  reply.offset % chunkSize == 0 else { throw GatewayClientError.invalidResponse }
+            failures = 0
+            offset = reply.offset
         }
-        return try decoder.decode(FileResourceEnvelope.self, from: responseData).resource
     }
 
     func downloadFile(_ file: FileResource) async throws -> URL {
