@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { SessionInputCoordinator } from '../session-input-coordinator.js';
+import { getSessionRecoveryState, listPendingSessionRecoveries, resolveSessionRecovery } from '../restart-recovery.js';
 import { closeXopcDatabase, ensureSessionRecord, openXopcDatabase, resetXopcDatabaseSingletonForTest, appendTranscriptEntry, loadTranscriptRowsForSession } from '../../../storage/sqlite/index.js';
 import { claimNextSessionInput, finishSessionInputRun, getSessionInputState, insertSessionInput, mutateQueuedSessionInput, recoverSessionInputState } from '../../../storage/sqlite/session-input-repository.js';
 import { acceptSessionInputControl, authorizeSessionInput, readSessionInputControl } from '../../../storage/sqlite/session-input-control-repository.js';
@@ -256,6 +257,41 @@ describe('durable session input control', () => {
     finishSessionInputRun(id, 'active-run', 'cancelled');
     expect(getSessionInputState(id).inputs).toMatchObject([{ id: row.id, status: 'interrupted' }]);
     expect(claimNextSessionInput(id, 'duplicate')).toBeUndefined();
+  });
+
+  it.each([false, true])('runs the next follow-up after success without replaying an unconfirmed steer (restart=%s)', async restart => {
+    enqueue('active');
+    claimNextSessionInput(id, 'active-run');
+    const steer = enqueue('steer');
+    enqueue('follow-up');
+    const execute = vi.fn(async () => ({ status: 'ok', summary: 'done' }));
+    const service = coordinator({ execute, steer: async () => true });
+    await service.control(id, { ...command('steer'), inputId: steer.id, inputVersion: steer.version });
+    finishSessionInputRun(id, 'active-run', 'completed');
+    if (restart) recoverSessionInputState();
+    await service.drain(id);
+    expect(execute).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ content: 'follow-up' }));
+    expect(getSessionInputState(id).inputs).toMatchObject([{ id: steer.id, status: 'interrupted' }]);
+    expect(getSessionRecoveryState(id).interruptedInputId).toBeUndefined();
+    expect(listPendingSessionRecoveries()).toEqual([]);
+
+    enqueue('later');
+    expect(claimNextSessionInput(id, 'later-run')?.id).toBe('later');
+    finishSessionInputRun(id, 'later-run', 'interrupted');
+    expect(getSessionRecoveryState(id).interruptedInputId).toBe('later');
+    expect(resolveSessionRecovery({ conversationId: id, action: 'abort' }).ok).toBe(true);
+    expect(getSessionInputState(id).inputs).toMatchObject([{ id: steer.id, status: 'interrupted' }]);
+  });
+
+  it('still blocks follow-ups when the steer target was interrupted', async () => {
+    enqueue('active');
+    claimNextSessionInput(id, 'active-run');
+    const steer = enqueue('steer');
+    enqueue('follow-up');
+    await coordinator({ steer: async () => true }).control(id,
+      { ...command('steer'), inputId: steer.id, inputVersion: steer.version });
+    finishSessionInputRun(id, 'active-run', 'interrupted');
+    expect(claimNextSessionInput(id, 'later-run')).toBeUndefined();
   });
 
   it('requeues and drains cleanly when control steer is rejected because the active reply already ended', async () => {

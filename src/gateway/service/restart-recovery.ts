@@ -27,7 +27,7 @@ import {
   type ToolSideEffectLevel,
 } from '../../storage/sqlite/index.js';
 import { readCurrentTranscriptId } from '../../storage/sqlite/session-instance-repository.js';
-import { bumpSessionInputRevision } from '../../storage/sqlite/session-input-repository.js';
+import { bumpSessionInputRevision, INTERRUPTED_INPUT_BLOCKER_SQL } from '../../storage/sqlite/session-input-repository.js';
 import { readSessionInputControl } from '../../storage/sqlite/session-input-control-repository.js';
 import { createLogger } from '../../utils/logger.js';
 
@@ -115,8 +115,8 @@ function computeHasUnconfirmedSideEffects(
 
 function clearAutoPauseIfUnblocked(conversationId: string): void {
   runSqliteWriteTransaction((db) => {
-    const remaining = db.prepare(`SELECT 1 FROM session_inputs
-      WHERE conversation_id = ? AND kind = 'message' AND status = 'interrupted' LIMIT 1`)
+    const remaining = db.prepare(`SELECT 1 FROM session_inputs blocker
+      WHERE blocker.conversation_id = ? AND ${INTERRUPTED_INPUT_BLOCKER_SQL} LIMIT 1`)
       .get(conversationId);
     if (remaining) return;
     db.prepare(`UPDATE session_input_control
@@ -330,8 +330,8 @@ export function getSessionRecoveryState(conversationId: string): SessionRecovery
   const unconfirmedEffect = readSentinelUnconfirmedEffect(sentinel);
   const streamCheckpoint = getLatestRunStreamCheckpointForConversation(conversationId);
   const control = readSessionInputControl(conversationId);
-  const interruptedRow = db.prepare(`SELECT id, content FROM session_inputs
-    WHERE conversation_id = ? AND kind = 'message' AND status = 'interrupted' AND task_run_id IS NULL
+  const interruptedRow = db.prepare(`SELECT id, content FROM session_inputs blocker
+    WHERE blocker.conversation_id = ? AND ${INTERRUPTED_INPUT_BLOCKER_SQL} AND blocker.task_run_id IS NULL
     ORDER BY position ASC, created_at_ms ASC LIMIT 1`)
     .get(conversationId) as { id: string; content: string } | undefined;
   const hasUnconfirmedSideEffects = computeHasUnconfirmedSideEffects(unresolvedTools, sentinel);
@@ -373,12 +373,11 @@ export function listPendingSessionRecoveries(): PendingSessionRecoverySummary[] 
       AND sentinel.status = 'paused_for_review'
     LEFT JOIN session_inputs input
       ON input.id = (
-        SELECT si.id FROM session_inputs si
-        WHERE si.conversation_id = s.conversation_id
-          AND si.kind = 'message'
-          AND si.status = 'interrupted'
-          AND si.task_run_id IS NULL
-        ORDER BY si.position ASC, si.created_at_ms ASC
+        SELECT blocker.id FROM session_inputs blocker
+        WHERE blocker.conversation_id = s.conversation_id
+          AND ${INTERRUPTED_INPUT_BLOCKER_SQL}
+          AND blocker.task_run_id IS NULL
+        ORDER BY blocker.position ASC, blocker.created_at_ms ASC
         LIMIT 1
       )
     WHERE s.status != 'archived'
@@ -446,8 +445,8 @@ export function resolveSessionRecovery(params: {
   const db = getSqliteDatabase();
   const transcriptId = readCurrentTranscriptId(db, conversationId) ?? undefined;
   const sentinel = getRestartSentinel(conversationId);
-  const interrupted = db.prepare(`SELECT id, run_id FROM session_inputs
-    WHERE conversation_id = ? AND kind = 'message' AND status = 'interrupted' AND task_run_id IS NULL
+  const interrupted = db.prepare(`SELECT id, run_id FROM session_inputs blocker
+    WHERE blocker.conversation_id = ? AND ${INTERRUPTED_INPUT_BLOCKER_SQL} AND blocker.task_run_id IS NULL
     ORDER BY position ASC, created_at_ms ASC LIMIT 1`)
     .get(conversationId) as { id: string; run_id: string | null } | undefined;
 
@@ -469,8 +468,8 @@ export function resolveSessionRecovery(params: {
       now,
     });
     runSqliteWriteTransaction((writeDb) => {
-      writeDb.prepare(`UPDATE session_inputs SET status = 'cancelled', error = NULL, version = version + 1, updated_at_ms = ?
-        WHERE conversation_id = ? AND kind = 'message' AND status = 'interrupted' AND task_run_id IS NULL`)
+      writeDb.prepare(`UPDATE session_inputs AS blocker SET status = 'cancelled', error = NULL, version = version + 1, updated_at_ms = ?
+        WHERE blocker.conversation_id = ? AND ${INTERRUPTED_INPUT_BLOCKER_SQL} AND blocker.task_run_id IS NULL`)
         .run(now, conversationId);
       bumpSessionInputRevision(writeDb, conversationId);
     });

@@ -300,6 +300,18 @@ export function insertSessionInput(input: {
   });
 }
 
+// Keep an unconfirmed steer available for manual retry. It belongs to the completed
+// turn and must not prevent independent follow-ups from starting.
+export const INTERRUPTED_INPUT_BLOCKER_SQL = `blocker.kind = 'message' AND blocker.status = 'interrupted'
+  AND NOT (
+    blocker.effective_delivery = 'steer' AND blocker.task_run_id IS NULL AND blocker.payload_json IS NULL
+    AND EXISTS (
+      SELECT 1 FROM session_inputs target
+      WHERE target.conversation_id = blocker.conversation_id
+        AND target.run_id = blocker.target_run_id AND target.status = 'completed'
+    )
+  )`;
+
 export function claimNextSessionInput(
   conversationId: string, runId: string, expectedInputId?: string, prioritizeExpected = false,
 ): SessionInput | undefined {
@@ -327,8 +339,7 @@ export function claimNextSessionInput(
         OR NOT EXISTS (
         SELECT 1 FROM session_inputs blocker
         WHERE blocker.conversation_id = session_inputs.conversation_id
-          AND blocker.kind = 'message'
-          AND blocker.status = 'interrupted'
+          AND ${INTERRUPTED_INPUT_BLOCKER_SQL}
           AND (
             blocker.position < session_inputs.position
             OR (blocker.position = session_inputs.position AND blocker.created_at_ms < session_inputs.created_at_ms)
@@ -593,18 +604,18 @@ export function recoverSessionInputState(now = Date.now()): string[] {
     db.prepare('UPDATE session_input_control SET stop_run_id = NULL').run();
     // Pause conversations where an interrupted head-of-line message blocks later queued messages
     // so the UI surfaces explicit review state rather than skipping ahead out of order.
-    const blockedConvs = db.prepare(`SELECT DISTINCT interrupted.conversation_id
-      FROM session_inputs interrupted
-      JOIN sessions session ON session.conversation_id = interrupted.conversation_id
-      WHERE interrupted.kind = 'message' AND interrupted.status = 'interrupted'
+    const blockedConvs = db.prepare(`SELECT DISTINCT blocker.conversation_id
+      FROM session_inputs blocker
+      JOIN sessions session ON session.conversation_id = blocker.conversation_id
+      WHERE ${INTERRUPTED_INPUT_BLOCKER_SQL}
         AND EXISTS (
           SELECT 1 FROM session_inputs later
-          WHERE later.conversation_id = interrupted.conversation_id
+          WHERE later.conversation_id = blocker.conversation_id
             AND later.kind = 'message' AND later.status = 'queued'
             AND (
-              later.position > interrupted.position
-              OR (later.position = interrupted.position AND later.created_at_ms > interrupted.created_at_ms)
-              OR (later.position = interrupted.position AND later.created_at_ms = interrupted.created_at_ms AND later.id > interrupted.id)
+              later.position > blocker.position
+              OR (later.position = blocker.position AND later.created_at_ms > blocker.created_at_ms)
+              OR (later.position = blocker.position AND later.created_at_ms = blocker.created_at_ms AND later.id > blocker.id)
             )
         )`).all() as Array<{ conversation_id: string }>;
     for (const { conversation_id: blockedId } of blockedConvs) {
