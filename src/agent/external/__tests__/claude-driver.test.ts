@@ -1,9 +1,10 @@
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 
 import { initializeTestAgentCatalog } from '../../../agent-catalog/test-support.js';
+import { runProcessChecked } from '../../../process/run-process.js';
 import { ProjectStore } from '../../../projects/project-store.js';
 import { closeXopcDatabase, openXopcDatabase } from '../../../storage/sqlite/connection.js';
 import { createConversation } from '../../../storage/sqlite/conversation-repository.js';
@@ -19,9 +20,13 @@ import {
   runExternalProjectTurn,
 } from '../index.js';
 
+vi.mock('../../../process/run-process.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../process/run-process.js')>();
+  return { ...actual, runProcessChecked: vi.fn(actual.runProcessChecked) };
+});
+
 function createFakeClaudeBinary(dir: string, logPath: string): string {
-  const binaryPath = join(dir, 'fake-claude');
-  const scriptPath = join(dir, 'fake-claude.mjs');
+  const scriptPath = join(dir, 'fake-claude');
   const script = `#!${process.execPath}
 import { appendFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
@@ -237,14 +242,7 @@ rl.on('line', async (line) => {
 `;
   writeFileSync(scriptPath, script, 'utf8');
   chmodSync(scriptPath, 0o755);
-  writeFileSync(binaryPath, `#!/bin/sh
-if [ "$1" = "--version" ]; then
-  printf '%s\\n' '2.1.99 (Claude Code)'
-  exit 0
-fi
-exec "$(dirname "$0")/fake-claude.mjs" "$@"
-`, { mode: 0o755 });
-  return binaryPath;
+  return scriptPath;
 }
 
 let root: string | undefined;
@@ -259,7 +257,12 @@ it('probes Claude Code account, models, commands, rateLimits and renders brand a
   const logPath = join(root, 'claude.log');
   const bin = createFakeClaudeBinary(root, logPath);
 
+  vi.mocked(runProcessChecked).mockResolvedValueOnce({
+    stdout: '2.1.99 (Claude Code)\n', stderr: '', exitCode: 0, signal: null,
+    timedOut: false, aborted: false, outputTruncated: false, terminationVerified: true,
+  });
   const probe = await probeExternalAgentRuntime({ kind: 'claude', binaryPath: bin });
+  expect(runProcessChecked).toHaveBeenCalledWith(expect.objectContaining({ program: bin, args: ['--version'] }));
   expect(probe.status).toBe('ready');
   expect(probe.version).toBe('2.1.99');
   expect(probe.account).toEqual({ label: 'claude@example.com', authMode: 'max' });
