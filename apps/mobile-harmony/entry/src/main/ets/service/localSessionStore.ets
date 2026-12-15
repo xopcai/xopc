@@ -57,7 +57,8 @@ export class XopcLocalSessionStore {
   }
   async saveCommand(id: string, command: XopcSessionCommand, scope: string): Promise<void> {
     const row: relationalStore.ValuesBucket = { scope, id, payload: JSON.stringify(command) };
-    await this.required().insert('commands', row, relationalStore.ConflictResolution.ON_CONFLICT_REPLACE);
+    return this.required().insert('commands', row, relationalStore.ConflictResolution.ON_CONFLICT_REPLACE)
+      .then((_rowId: number): void => {});
   }
   async clearCommand(id: string, scope: string): Promise<void> {
     await this.required().delete(new relationalStore.RdbPredicates('commands').equalTo('scope', scope).and().equalTo('id', id));
