@@ -414,6 +414,7 @@ export interface BrowserActionReceipt {
   risk: BrowserRiskLevel;
   durationMs: number;
   verified: boolean;
+  writeEvidence?: 'expectation_met' | 'page_changed' | 'unconfirmed';
   businessOutcome?: 'completed' | 'verified' | 'unknown';
   outputs?: Record<string, string>;
   observation?: BrowserObservation;

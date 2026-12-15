@@ -1484,7 +1484,7 @@ export class PlaywrightDriver implements BrowserDriver {
     };
   }
 
-  async perform(sessionId: string, input: BrowserPrimitiveInput, signal?: AbortSignal): Promise<BrowserControlResult> {
+  async perform(sessionId: string, input: BrowserPrimitiveInput, signal?: AbortSignal, onMutation?: () => void): Promise<BrowserControlResult> {
     const startedAt = Date.now();
     try {
       throwIfAborted(signal);
@@ -1645,6 +1645,8 @@ export class PlaywrightDriver implements BrowserDriver {
       if ('ref' in input && input.ref && !handle && !cdpTarget) return targetNotFound(input.ref);
 
       const targeted = 'expect' in input && hasPageCondition(input.expect);
+      // A condition that already held before a write cannot replace waiting for its request.
+      const trackNetwork = !targeted || Boolean(onMutation);
       if (cdpTarget) {
         state.blockedNavigation = undefined;
         const shouldSettleCdp = input.action === 'click'
@@ -1652,7 +1654,7 @@ export class PlaywrightDriver implements BrowserDriver {
           || input.action === 'check'
           || input.action === 'press'
           || (input.action === 'fill' && Boolean(input.submit));
-        const settleCdpNetwork = !targeted && shouldSettleCdp ? this.startActionNetworkTracker(state) : undefined;
+        const settleCdpNetwork = trackNetwork && shouldSettleCdp ? this.startActionNetworkTracker(state, onMutation, targeted) : undefined;
         try {
           await performCdpPiercedAction(state.page, cdpTarget, input, this.options.actionTimeoutMs, signal);
         } catch (cdpErr) {
@@ -1687,7 +1689,7 @@ export class PlaywrightDriver implements BrowserDriver {
         || input.action === 'check'
         || input.action === 'press'
         || (input.action === 'fill' && Boolean(input.submit));
-      const settleActionNetwork = !targeted && shouldSettleNetwork ? this.startActionNetworkTracker(state) : undefined;
+      const settleActionNetwork = trackNetwork && shouldSettleNetwork ? this.startActionNetworkTracker(state, onMutation, targeted) : undefined;
       try {
       switch (input.action) {
         case 'click':
@@ -2121,16 +2123,22 @@ export class PlaywrightDriver implements BrowserDriver {
     };
   }
 
-  private startActionNetworkTracker(state: PageState): (signal?: AbortSignal, cleanupOnly?: boolean) => Promise<void> {
+  private startActionNetworkTracker(
+    state: PageState, onMutation?: () => void, mutationsOnly = false,
+  ): (signal?: AbortSignal, cleanupOnly?: boolean) => Promise<void> {
     const page = state.page;
     if (typeof page.on !== 'function' || typeof page.off !== 'function') {
       return async () => {};
     }
+    const origin = onMutation && URL.parse(page.url())?.origin;
     const inFlight = new Set<unknown>();
     let sawAnyRequest = false;
     const onRequest = (req: any) => {
       const rt = typeof req?.resourceType === 'function' ? req.resourceType() : '';
       if (rt === 'fetch' || rt === 'xhr' || rt === 'document') {
+        if (origin && /^(POST|PUT|PATCH|DELETE)$/.test(req.method?.()) && URL.parse(req.url?.())?.origin === origin) {
+          onMutation?.();
+        } else if (mutationsOnly) return;
         sawAnyRequest = true;
         inFlight.add(req);
       }

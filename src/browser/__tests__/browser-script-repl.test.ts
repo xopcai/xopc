@@ -372,7 +372,10 @@ describe('BrowserScriptRepl security, isolation, and state persistence', () => {
       sessionId: 's1', tabId: 't1', revision: 4, url: 'https://example.test', title: 'Example',
       selector: '.card', totalMatched: rows.length, returnedCount: rows.length, items: rows,
     });
-    expect(compact).toContain(JSON.stringify(rows));
+    expect(compact).toContain(JSON.stringify({
+      columns: ['index', 'title'], rows: rows.map(row => [row.index, row.title]),
+    }));
+    expect(compact).not.toContain(JSON.stringify(rows));
     expect(compact).toContain('</untrusted_page_observation>');
 
     const formattedScript = formatBrowserScriptResult({
@@ -496,6 +499,7 @@ describe('Real-Chromium PlaywrightDriver E2E: query_dom redaction + 1-call run_s
           .sort((a, b) => a.numPrice - b.numPrice)[0];
         state.totalSalons = all.length;
         return {
+          path: (await parseUrl(bestFiveStar.href)).pathname,
           pwRedacted: pwCheck.items[0],
           totalSalons: all.length,
           bestFiveStar,
@@ -506,6 +510,7 @@ describe('Real-Chromium PlaywrightDriver E2E: query_dom redaction + 1-call run_s
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     const val = res.receipt.scriptResult?.value as {
+      path: string;
       pwRedacted: { val: string; text: string };
       totalSalons: number;
       bestFiveStar: { name: string; rating: string; numPrice: number; href: string };
@@ -514,9 +519,23 @@ describe('Real-Chromium PlaywrightDriver E2E: query_dom redaction + 1-call run_s
     expect(val.totalSalons).toBe(8);
     expect(val.bestFiveStar.name).toBe('Lumen Atelier');
     expect(val.bestFiveStar.numPrice).toBe(42);
+    expect(val.path).toBe('/salon/lumen-atelier');
+    expect(val.bestFiveStar.href).toContain(baseUrl + val.path);
     expect(val.bestFiveStar.href).toContain('token=%5BREDACTED%5D');
     expect(val.bestFiveStar.href).not.toContain('supersecret123');
     expect(res.receipt.scriptResult?.stateKeys).toEqual(['totalSalons']);
+
+    const rows = await runtime.execute('task-e2e-chromium', {
+      action: 'query_dom', selector: '.salon-card', fields: { name: 'h3', href: 'a@href' },
+    });
+    expect(rows.ok).toBe(true);
+    if (!rows.ok) return;
+    const query = rows.receipt.domQuery!;
+    const text = formatBrowserDomQuery(query);
+    expect(text).toContain('"pathColumns":["href"]');
+    expect(text).not.toContain('supersecret123');
+    expect(text).toContain(val.bestFiveStar.href.slice(baseUrl.length));
+    expect(query.items).toContainEqual(expect.objectContaining({ href: val.bestFiveStar.href }));
   }, 30_000);
 
   it('normalizes browser.press(ref, key) argument order and validates wait visible ref as INVALID_INPUT', async () => {

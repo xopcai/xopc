@@ -2,6 +2,7 @@ import type { AgentMessage } from '@earendil-works/pi-agent-core';
 
 const DEFAULT_KEEP_FULL_OBSERVATIONS = 1;
 const MAX_EARLIER_PAGE_EXCERPTS = 6;
+const MAX_DEFERRED_DOM_BYTES = 3072;
 const MAX_EARLIER_PAGE_EXCERPT_CHARS = 360;
 const MAX_EARLIER_EXTRACT_CHARS = 650;
 
@@ -83,36 +84,78 @@ function isFoldableBrowserDomResult(message: AgentMessage): boolean {
   return text.includes('<untrusted_page_observation>') || text.includes('Interactive elements:') || text.includes('Delta interactive elements (');
 }
 
+const DOM_HEADER = /^(?:Browser: [^\n]+\n)?Session: ([^\n]+)\nTab: ([^\n]+)\nRevision: (\d+)\b/;
+
+// Pair short, consecutive text observations. Never defer a screenshot, a delta
+// or an error, and never bring back a result already retired by another tool.
+function canPairDom(messages: AgentMessage[], previous: number, current: number): boolean {
+  const older = messages[previous]!;
+  const newer = messages[current]!;
+  if (older.role !== 'toolResult' || newer.role !== 'toolResult' || older.isError || newer.isError
+    || older.content.length !== 1 || older.content[0]?.type !== 'text'
+    || newer.content.some(part => part.type === 'image')) return false;
+  const text = older.content[0].text;
+  if (Buffer.byteLength(text) > MAX_DEFERRED_DOM_BYTES || isDeltaBrowserDomResult(older)
+    || isDeltaBrowserDomResult(newer)) return false;
+  const nextText = getMessageText(newer);
+  const a = DOM_HEADER.exec(text);
+  const b = DOM_HEADER.exec(nextText);
+  if (!a || !b || a[1] !== b[1] || a[2] !== b[2] || Number(a[3]) >= Number(b[3])) return false;
+  const url = extractLine(text, 'URL:');
+  // Same-page reads don't invalidate a control snapshot. A new user turn,
+  // a write, a batch or a different source always ends the pair.
+  for (let i = previous + 1; i < current; i++) {
+    const between = messages[i]!;
+    if (between.role === 'assistant') continue;
+    if (between.role !== 'toolResult' || between.toolName !== 'browser_use' || between.isError
+      || between.content.length !== 1 || between.content[0]?.type !== 'text') return false;
+    const body = between.content[0].text;
+    const read = /^(?:Browser: [^\n]+\n)?Session: ([^\n]+)\nTab: ([^\n]+)\nRevision: \d+\n(?:Extracted|DomQuery): /.exec(body);
+    if (!read || read[1] !== a[1] || read[2] !== a[2] || extractLine(body, 'URL:') !== url) return false;
+  }
+  const origin = URL.parse(url ?? '')?.origin;
+  return !!origin && origin !== 'null' && origin === URL.parse(extractLine(nextText, 'URL:') ?? '')?.origin;
+}
+
 // Only a newer extraction on the same tab can retire its current DOM baseline.
 // Match the host header, never a line embedded in page text.
 const READ_HEADER = /^Session: ([^\n]+)\nTab: ([^\n]+)\nRevision: (\d+)\nExtracted: /;
 function supersedesDom(read: string, dom: string): boolean {
   const next = READ_HEADER.exec(read);
-  const prior = /^(?:Browser: [^\n]+\n)?Session: ([^\n]+)\nTab: ([^\n]+)\nRevision: (\d+)\b/.exec(dom);
+  const prior = DOM_HEADER.exec(dom);
   return Boolean(next && prior && next[1] === prior[1] && next[2] === prior[2]
     && Number(next[3]) > Number(prior[3]) && extractLine(read, 'URL:') !== extractLine(dom, 'URL:'));
 }
 
-function repeatedReads(messages: AgentMessage[], indices: number[], cutoff: number) {
-  const seen = new Set<string>();
+// A short structured result can stay one extra turn. Never retire partial reads early.
+function smallQuery(message: AgentMessage): boolean {
+  if (message.role !== 'toolResult' || message.isError || message.content.length !== 1) return false;
+  const [text] = getMessageTextParts(message);
+  return !!text && text.length <= 2048 && /^Session: [^\n]+\nTab: [^\n]+\nRevision: \d+\nDomQuery: /.test(text);
+}
+
+function repeatedReads(messages: AgentMessage[], indices: number[], cutoff: number, preservePrefix: boolean) {
+  const seen = new Map<string, boolean>();
   const duplicates = new Map<number, Set<string>>();
   for (const index of indices.toReversed()) {
     if (index < cutoff) break;
     const message = messages[index]!;
     if (message.role !== 'toolResult' || message.isError) continue;
-    const keys: string[] = [];
+    const keys = new Map<string, boolean>();
     for (const text of getMessageTextParts(message)) {
       if (text.length < 512 || !READ_HEADER.test(text)) continue;
       // Include scope, offset, URL and all evidence. Never infer equality from a URL alone.
       const key = text.replace(/\nRevision: \d+\n/, '\n');
-      if (seen.has(key)) {
+      const later = seen.get(key);
+      // A single unchanged read can point backwards once we know the source survived pruning.
+      if (later !== undefined && !(preservePrefix && message.content.length === 1 && later)) {
         const parts = duplicates.get(index) ?? new Set<string>();
         parts.add(text);
         duplicates.set(index, parts);
       }
-      keys.push(key);
+      keys.set(key, message.content.length === 1);
     }
-    for (const key of keys) seen.add(key);
+    for (const [key, single] of keys) seen.set(key, single);
   }
   return duplicates;
 }
@@ -133,8 +176,8 @@ function groupableRead(message: AgentMessage): boolean {
 
 /**
  * Collapse older `browser_use` tool results before sending messages to the LLM.
- * - Keeps the most recent `keepFull` DOM observations completely intact.
- * - Keeps up to `keepExtracts` (default 3) reads. Only complete independent results may age out one slot early
+ * - Keeps the most recent `keepFull` DOM observations and at most one small predecessor in cache mode.
+ * - Keeps `keepExtracts` (default 3) reads, plus at most one small query in cache mode. Only complete independent results may age out one slot early
  *   so paginated reading (`offset=0`, `offset=3000`, ...) never forgets earlier chunks.
  * - Retains brief page text from up to six earlier distinct pages for cross-page reading.
  * - Drops base64 screenshots from any `browser_use` result older than the single most recent one.
@@ -160,8 +203,15 @@ export function foldOlderBrowserObservations(
   const latestDomIdx = domIndices.length > 0 ? domIndices[domIndices.length - 1]! : -1;
   const latestRead = extractIndices.at(-1) ?? -1;
   const latestDom = latestDomIdx >= 0 && latestRead > latestDomIdx ? getMessageText(messages[latestDomIdx]!) : '';
-  const retired = Boolean(latestDom) && getMessageTextParts(messages[latestRead]!).some(part => supersedesDom(part, latestDom));
-  const keepDomCutoff = !retired && domIndices.length > 0 ? domIndices[Math.max(0, domIndices.length - keepFull)]! : Infinity;
+  // Retirement is monotonic even when a later query has no navigation header.
+  const retired = Boolean(latestDom) && extractIndices.some(index => index > latestDomIdx
+    && getMessageTextParts(messages[index]!).some(part => supersedesDom(part, latestDom)));
+  let firstDom = Math.max(0, domIndices.length - keepFull);
+  if (groupReads && !retired && keepFull === 1 && firstDom % 2 === 1
+    && canPairDom(messages, domIndices[firstDom - 1]!, latestDomIdx)) {
+    firstDom--;
+  }
+  const keepDomCutoff = !retired ? domIndices[firstDom] ?? Infinity : Infinity;
   // When the latest DOM observation is a compact delta, preserve the most recent full baseline
   // observation right behind it so unchanged refs remain visible to the model.
   let baselineFullDomIdx = -1;
@@ -178,10 +228,13 @@ export function foldOlderBrowserObservations(
   if (groupReads && keepExtracts >= 3 && firstKept % 2 === 1
     && groupableRead(messages[extractIndices[firstKept]!]!)) {
     firstKept++;
+  } else if (groupReads && keepExtracts >= 3 && firstKept % 2 === 1
+    && smallQuery(messages[extractIndices[firstKept - 1]!]!)) {
+    firstKept--;
   }
   const keepExtractCutoff = extractIndices[firstKept] ?? Infinity;
 
-  const duplicates = repeatedReads(messages, extractIndices, keepExtractCutoff);
+  const duplicates = repeatedReads(messages, extractIndices, keepExtractCutoff, groupReads);
   if (!retired && !duplicates.size && domIndices.length <= 1 && extractIndices.length <= keepExtracts) return messages;
 
   const excerpts = new Map<number, Map<string, string>>();

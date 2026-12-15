@@ -147,6 +147,6 @@ export interface BrowserDriver {
   closeSession(sessionId: string, target?: BrowserTarget): Promise<void>;
   navigate(sessionId: string, input: BrowserNavigateInput, signal?: AbortSignal, approvedOrigin?: string): Promise<BrowserControlResult>;
   observe(sessionId: string, input: BrowserObserveInput, signal?: AbortSignal): Promise<BrowserObservation>;
-  perform(sessionId: string, input: BrowserPrimitiveInput, signal?: AbortSignal): Promise<BrowserControlResult>;
+  perform(sessionId: string, input: BrowserPrimitiveInput, signal?: AbortSignal, onMutation?: () => void): Promise<BrowserControlResult>;
   tabs(sessionId: string, input: BrowserTabsInput, signal?: AbortSignal): Promise<BrowserControlResult>;
 }

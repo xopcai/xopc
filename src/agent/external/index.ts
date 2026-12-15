@@ -80,6 +80,7 @@ export {
 export {
   externalRuntimeDefaultAvatar,
   parseExternalRuntimeAvatar,
+  renderExternalRuntimeAvatarAtlasSvg,
   renderExternalRuntimeAvatarSvg,
   XOPC_RUNTIME_AVATAR_PREFIX,
 } from './avatars.js';

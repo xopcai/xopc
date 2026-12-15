@@ -41,3 +41,29 @@ export function summarizeBrowserCache(tasks: readonly { modelTimings?: ChildMode
     continuation: summarizePromptCache(timed.flatMap(requests => requests.slice(1))),
   };
 }
+
+/** Retries or missing usage callbacks can break positional alignment. Exclude the entire task in that case. */
+export function summarizeRequestDiffs(tasks: readonly {
+  modelTimings?: ChildModelTiming[];
+  requestDiffs?: import('./request-prefix.js').RequestDiff[];
+}[]) {
+  const groups = new Map<string, ChildModelTiming[]>();
+  let captured = 0;
+  let paired = 0;
+  let routingKeyChanges = 0;
+  for (const { requestDiffs: diffs, modelTimings } of tasks) {
+    if (!diffs?.length) continue;
+    captured += diffs.length;
+    routingKeyChanges += diffs.filter(d => d.routingKeyChanged).length;
+    if (diffs.length !== modelTimings?.length) continue;
+    paired += modelTimings.length;
+    for (const [index, diff] of diffs.entries()) {
+      const label = diff.routingKeyChanged ? 'routing_key' : diff.folded ? 'folded_tool' : diff.firstChange;
+      const group = groups.get(label) ?? [];
+      group.push(modelTimings[index]!);
+      groups.set(label, group);
+    }
+  }
+  return { captured, paired, routingKeyChanges,
+    byFirstChange: Object.fromEntries([...groups].map(([key, timings]) => [key, summarizePromptCache(timings)])) };
+}

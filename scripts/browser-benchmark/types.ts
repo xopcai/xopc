@@ -71,6 +71,7 @@ export interface BrowserBenchmarkTask {
 }
 
 export interface BrowserEvalTaskReport {
+  requestDiffs?: import('./request-prefix.js').RequestDiff[];
   id: string;
   family: BrowserBenchmarkFamily;
   tags?: string[];

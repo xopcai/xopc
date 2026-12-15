@@ -28,7 +28,9 @@ export function verifyBrowserExpectation(
     }
   }
   if (expectation.ref && expectation.state) {
-    const present = observation.nodes.some((node) => node.ref === expectation.ref);
+    const ref = expectation.ref;
+    const alias = /^e[0-9]+$/.test(ref) ? 'xopc-' + ref : ref;
+    const present = observation.nodes.some(node => node.ref === ref || node.ref === alias);
     if (expectation.state === 'visible' && !present) return `Target ${expectation.ref} is not visible`;
     if (expectation.state === 'hidden' && present) return `Target ${expectation.ref} is still visible`;
   }

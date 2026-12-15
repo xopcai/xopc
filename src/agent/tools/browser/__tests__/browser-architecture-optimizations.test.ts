@@ -5,9 +5,25 @@ import { resolveBrowserRuntimeProfile } from '../../../../browser/runtime/browse
 import type { BrowserRuntime } from '../../../../browser/runtime/browser-runtime.js';
 import { browserDelegateContext } from '../../../../browser/subagent-registry.js';
 import { createBrowserUseTool } from '../tool/browser-use-tool.js';
-import { buildBrowserUseSchema, getAllowedBrowserActions } from '../tool/schemas.js';
+import { buildBrowserUseSchema, decodeBrowserUseInput, getAllowedBrowserActions } from '../tool/schemas.js';
 
 describe('browser_use dynamic capability schema & unified actions', () => {
+  it('uses compact enums while still rejecting unsupported values in the action decoder', () => {
+    const { properties } = buildBrowserUseSchema({ profile: resolveBrowserRuntimeProfile({ driverKind: 'playwright' }), compact: true });
+    expect(properties.visual).toMatchObject({ type: 'string', enum: ['never', 'auto', 'always'] });
+    expect(properties.direction).toMatchObject({ type: 'string', enum: ['back', 'forward', 'reload'] });
+    expect(properties.condition).toMatchObject({ type: 'string', enum: ['page_idle', 'text', 'visible', 'hidden'] });
+    expect(properties.operation).toMatchObject({ type: 'string', enum: ['list', 'create', 'activate', 'close', 'get', 'save', 'run', 'delete'] });
+    expect(properties.steps).toMatchObject({
+      items: { properties: { action: { type: 'string', enum: ['click', 'hover', 'fill', 'select', 'press', 'scroll'] } } },
+    });
+    expect(decodeBrowserUseInput({ action: 'observe', visual: 'sometimes' })).toBeNull();
+    expect(decodeBrowserUseInput({ action: 'history', direction: 'sideways' })).toBeNull();
+    expect(decodeBrowserUseInput({ action: 'tabs', operation: 'delete' })).toBeNull();
+    expect(decodeBrowserUseInput({ action: 'sequence', revision: 2, steps: [{ action: 'close' }] })).toBeNull();
+    expect(decodeBrowserUseInput({ action: 'history', direction: 'reload' })).toEqual({ action: 'history', direction: 'reload' });
+  });
+
   it('prunes actions and exclusive parameters according to driver profile', () => {
     const embeddedReadOnly = resolveBrowserRuntimeProfile({
       target: { kind: 'embedded_tab', grantId: 'g-1' },

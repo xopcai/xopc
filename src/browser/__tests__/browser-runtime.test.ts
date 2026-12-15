@@ -238,6 +238,7 @@ describe('BrowserRuntime', () => {
   it('keeps the tab binding on each step and verifies the final sequence expectation', async () => {
     const { runtime, driver } = setup('allow');
     const first = observation('https://example.com/form');
+    first.nodes.push({ ref: 'save', role: 'button', name: 'Preview changes', states: [] });
     const second = { ...first, revision: 2, textExcerpt: 'Draft' };
     const third = { ...first, revision: 3, textExcerpt: 'Submitting' };
     vi.mocked(driver.observe).mockResolvedValue(first);
@@ -255,7 +256,7 @@ describe('BrowserRuntime', () => {
 
     expect(driver.perform).toHaveBeenCalledTimes(2);
     expect(driver.perform).toHaveBeenNthCalledWith(1, expect.any(String), expect.objectContaining({ target, revision: 1 }), undefined);
-    expect(driver.perform).toHaveBeenNthCalledWith(2, expect.any(String), expect.objectContaining({ target, revision: 2, expect: expectation }), undefined);
+    expect(driver.perform).toHaveBeenNthCalledWith(2, expect.any(String), expect.objectContaining({ target, revision: 2, expect: expectation }), undefined, expect.any(Function));
     expect(result).toMatchObject({ ok: false, error: { code: 'EXPECTATION_FAILED', observation: third } });
     expect(runtime.getLastObservationForTask('task-a')).toEqual(third);
   });

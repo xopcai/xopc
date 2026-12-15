@@ -95,7 +95,8 @@ vi.mock('../subscribe-session.js', () => ({
   lastAssistantPlainText: vi.fn(() => mocks.lastText),
 }));
 
-vi.mock('../../orchestration/run-agent-turn-with-timeout.js', () => ({
+vi.mock('../../orchestration/run-agent-turn-with-timeout.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../orchestration/run-agent-turn-with-timeout.js')>()),
   runAgentTurnWithTimeout: vi.fn().mockImplementation(async (_agent, fn) => fn()),
   resolveAgentTurnTimeoutMs: vi.fn().mockReturnValue(60_000),
   isAgentTurnUnsettledError: vi.fn().mockReturnValue(false),
@@ -124,10 +125,11 @@ import { browserPageContextToAgentContext } from '../../source-context/browser-p
 import { HISTORICAL_SOURCE_CONTEXT_TTL_MS } from '../../source-context/source-context-projection.js';
 
 describe('runXopcEmbeddedTurn image input', () => {
-  it('shares repeated complete reads at the provider boundary without enabling coding verification', async () => {
+  it.each(['auto', 'off'] as const)('shares complete reads at the provider boundary with caching %s', async mode => {
     const model = { id: 'test', provider: 'test', contextWindow: 128_000 } as any;
     await runXopcEmbeddedTurn({
       conversationId: '259a62b5-df35-4b40-88ae-275ddf5f1ba0', runId: 'read-context',
+      promptCachePolicy: { mode, lifetime: 'short' },
       userMessage: { role: 'user', content: 'hello', timestamp: 1 }, model, modelRef: 'test/test',
       tools: [], systemPrompt: 'system', workspaceDir: '/tmp/workspace', sessionStore: {} as any, timeoutMs: 60_000,
     });
@@ -140,13 +142,19 @@ describe('runXopcEmbeddedTurn image input', () => {
         content: [{ type: 'text', text: body }], details: { path: '/work/a', offset: 1, totalLines: 200, truncated: false } },
     ]);
     const original = structuredClone(messages);
+    mocks.session.agent.streamFunction(model, { systemPrompt: 'system', messages: messages.slice(0, 2), tools: [] }, {});
+    const prefix = structuredClone(mocks.baseStreamFn.mock.calls[0]?.[1].messages);
+    mocks.baseStreamFn.mockClear();
     mocks.session.agent.streamFunction(model, { systemPrompt: 'system', messages, tools: [] }, {});
     const outgoing = mocks.baseStreamFn.mock.calls[0]?.[1].messages;
     expect(JSON.stringify(outgoing).match(/Repeated complete file contents/g)).toHaveLength(200);
     expect(JSON.stringify(outgoing)).toContain('same request and response');
     expect(outgoing.filter((message: any) => message.role === 'toolResult')).toHaveLength(2);
     const reads = outgoing.filter((message: any) => message.role === 'toolResult');
-    expect(reads[0].content[0].text).toContain(JSON.stringify(reads[1].toolCallId));
+    if (mode === 'auto') expect(outgoing.slice(0, prefix.length)).toEqual(prefix);
+    const [anchor, receipt] = mode === 'auto' ? reads : reads.toReversed();
+    expect(anchor.content[0].text).toBe(body);
+    expect(receipt.content[0].text).toContain(JSON.stringify(anchor.toolCallId));
     expect(reads.every((message: any) => Object.getOwnPropertySymbols(message).length === 0)).toBe(true);
     expect(messages).toEqual(original);
   });
@@ -250,6 +258,7 @@ describe('runXopcEmbeddedTurn image input', () => {
     mocks.leaseController = new AbortController();
     mocks.acquireRunLease.mockReturnValue({
       signal: mocks.leaseController.signal,
+      setAcceptingSteers: vi.fn(),
       prepareCommandWaits: vi.fn(),
       attach: vi.fn(),
       release: vi.fn(),
@@ -695,7 +704,7 @@ describe('runXopcEmbeddedTurn image input', () => {
 
   it('discards a truncated tool-call attempt and performs one full-history recovery', async () => {
     const truncated = {
-      role: 'assistant', provider: 'test', model: 'test', stopReason: 'length', timestamp: 2,
+      role: 'assistant', provider: 'test', model: 'test', api: 'openai-completions', stopReason: 'length', timestamp: 2,
       content: [{ type: 'toolCall', id: 'tool-1', name: 'read_file', arguments: { path: '/partial' } }],
       usage: { input: 100, output: 10, cacheRead: 0, cacheWrite: 0, totalTokens: 110,
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },

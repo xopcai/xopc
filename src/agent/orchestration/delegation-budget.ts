@@ -8,7 +8,7 @@ export const DELEGATION_BUDGETS = {
 
 export type DelegationBudgetTier = keyof typeof DELEGATION_BUDGETS;
 export type DelegationStopReason = 'completed' | 'needs_user' | 'tool_calls' | 'total_tokens' | 'model_turns'
-  | 'tool_failures' | 'timeout' | 'deadline_exceeded' | 'user_cancelled' | 'parent_cancelled' | 'gateway_restart' | 'provider_error' | 'cancelled' | 'parent_policy' | 'credit_budget' | 'runtime_error' | 'verification';
+  | 'no_progress' | 'tool_failures' | 'timeout' | 'deadline_exceeded' | 'user_cancelled' | 'parent_cancelled' | 'gateway_restart' | 'provider_error' | 'cancelled' | 'parent_policy' | 'credit_budget' | 'runtime_error' | 'verification';
 
 export function resolveDelegationBudget(tier: DelegationBudgetTier = 'standard', maxIterations?: number, timeoutMs?: number) {
   const preset = DELEGATION_BUDGETS[tier];
@@ -51,7 +51,9 @@ export function createDelegationBudgetPolicy(budget: ReturnType<typeof resolveDe
     handoffRequested = true;
     continuation = handoff();
   };
-  const handoff = () => `Delegation budget is approaching its ${handoffReason} limit. Do not call more tools. ${options.finalizeFromEvidence
+  const handoff = () => (handoffReason === 'no_progress'
+    ? 'Repeated actions returned no new evidence.'
+    : `Delegation budget is approaching its ${handoffReason} limit.`) + ` Do not call more tools. ${options.finalizeFromEvidence
     ? 'Return the final answer in the format requested by the task. Report success only if prior browser evidence already confirms every requested outcome. Otherwise report confirmed progress, the unresolved requirement, and the next step.'
     : 'Return a concise handoff now: findings with file/line or source evidence, incomplete work, and precise next steps (including unread ranges). Do not claim the task is complete.'}`;
   const policy: AgentTurnPolicy = {
@@ -95,7 +97,11 @@ export function createDelegationBudgetPolicy(budget: ReturnType<typeof resolveDe
       const hard = reasonAt(1);
       if (hard || stopReason) { stopReason ??= hard; return true; }
       if (handoffRequestStarted) { stopReason = handoffReason; return true; }
-      const near = reasonAt(0.8);
+      if (handoffRequested) return false;
+      // Leave room for a final answer when another tool turn would consume the reserve.
+      const reserve = options.finalizeFromEvidence && usage.totalTokens >= limits.maxTotalTokens * 0.6
+        && usage.totalTokens + 2 * lastRequestTokens >= limits.maxTotalTokens;
+      const near = reasonAt(0.8) ?? (reserve ? 'total_tokens' : undefined);
       if (near && context.toolResults.length) {
         requestHandoff(near);
       } else if (options.finalizeFromEvidence && !browserNoticeSent && context.toolResults.length

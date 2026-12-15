@@ -38,7 +38,7 @@ function conditionScript(condition: PageCondition, timeoutMs: number): string {
       if (expected.titleIncludes && !document.title.includes(expected.titleIncludes)) return false;
       if (expected.textIncludes && !document.body?.innerText.includes(expected.textIncludes)) return false;
       if (expected.ref && expected.state) {
-        const ref = expected.ref;
+        const ref = /^e[0-9]+$/.test(expected.ref) ? 'xopc-' + expected.ref : expected.ref;
         const el = globalThis.__xopcEmbeddedRefMap?.get(ref)?.deref()
           ?? globalThis.__xopcRefMap?.get(ref)?.deref()
           ?? document.querySelector('[data-xopc-ref="' + CSS.escape(ref) + '"]');
