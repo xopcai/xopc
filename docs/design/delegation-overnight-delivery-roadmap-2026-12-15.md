@@ -1,8 +1,8 @@
 # 面向委托与过夜交付的产品演进路线
 
-2026-12-15 · 产品提案（Draft）· 基于 main 分支 d787f61 的文档与源码审阅
+2026-12-15 · 产品提案（Draft）· 基于 main 分支 `28e27b6d4` 的文档与源码审阅（已结合现有任务、主动中枢、费用账本与 ADR 0004 现状校准）
 
-> 状态：提案（Draft）。本文是团队内部讨论稿，不表示任何能力已实现或已排期。依据是仓库文档、源码和官网；**没有使用数据，也没有运行产品**。涉及删除或降级的条目，必须先看埋点与用户分布再决定。
+> 状态：提案（Draft）。本文是团队内部讨论稿，不表示任何能力已实现或已排期。依据是仓库文档、源码和官网；**没有线上使用数据**。涉及删除或降级的条目，必须先看埋点与用户分布再决定。
 
 ## 结论
 
@@ -39,7 +39,7 @@
 
 xopc 的理念是“AI 承担执行，你保留方向”。同时，docs/zh/comparison.md 明确写过：目标是减少人的负担，**而不是把人压缩成派单和验收的角色**；docs/concepts/loops.md 也写明 Task 不是用户必须预先准备好的输入格式。
 
-因此本文的“委托单”和“验收”**不是让人填表和批改**，而是由 Ada 根据对话、记忆和项目起草，人只修改关键几处，并且随着信任建立越来越少地介入。这一点是本方案的前提约束，见第 7 节风险。
+因此本文的“委托单”和“验收”**不是让人填表和批改**，而是由 Ada 根据对话、记忆和项目起草，人只修改关键几处，并且随着信任建立越来越少地介入。这一点是本方案的前提约束，见第 9 节风险。
 
 ## 2. 现状盘点
 
@@ -48,8 +48,10 @@ xopc 的理念是“AI 承担执行，你保留方向”。同时，docs/zh/comp
 | 能力 | 现状 | 主要位置 |
 | --- | --- | --- |
 | 个人 Agent Ada | 文字 / 语音对话，实时语音；可交办多步任务并在后台继续聊；已确认的背景与偏好会被记住 | README.md、docs/personal-ai.md |
-| 任务委托与验收 | 任务卡含目标、验收条件、证据、执行记录；默认自动验收 + 有限次修补，也可人工验收；运行中可纠偏 | docs/task-review.md、docs/task-delegation.md、`src/tasks/` |
-| 主动中枢 | 四级漏斗、Agent Inbox、Pulse Digest、晨 / 晚简报、渐进授权、免打扰与打扰预算 | `src/proactive-hub/`、docs/personal-agent-proactivity.md |
+| 任务委托与验收 | 任务卡含目标、验收条件、证据、执行记录，`tasks` 表已有 `due_at`（`dueAt`）；默认自动验收 + 有限次修补，也可人工验收；日常轻任务走零 LLM 确定性契约规划（`DeterministicTaskContractPlanner`） | docs/task-review.md、docs/task-delegation.md、`src/tasks/` |
+| 持续目标（Continuing Goals） | 已有父/子 Task 持续推进链、自动步数上限（3–5 步）、缺资料停下、私有只读执行边界（禁 shell / 外部写入）、重启恢复取消意图与逐项最终验收 | docs/design/continuing-goals-product.md、`src/home-intelligence/follow-ups.ts` |
+| 主动中枢 | 四级漏斗、Agent Inbox、Pulse Digest、晨 / 晚简报、渐进授权、免打扰与打扰预算；与 Personal 主动跟进目前存在双链路计数与重复触达风险 | `src/proactive-hub/`、docs/personal-agent-proactivity.md、docs/design/proactivity-product-overlap-audit-2026-11-24.md |
+| AI 用量与费用账本 | 已有统一追加式 `ai_usage_events` 表，按 `conversation_id` / `trace_id` / `run_id` 记录每次物理模型调用的 token、耗时与微美元费用；首版尚未做任务级预算拦截 | docs/design/ai-usage-ledger-technical-design.md、`src/storage/sqlite/ai-usage-repository.ts` |
 | 自动化 | 手动 / 定时 / Webhook / 产品事件 → 事件中枢 → 自动化 → 执行器 → 结果投递 | `src/automations/`、docs/automations.md |
 | 浏览器与电脑操控 | 内置浏览器 + 桌面 Computer Use，实时可见、一键接管、高影响动作审批；目前为 macOS 与 Windows x64 预览 | `src/browser/`、`src/computer/`、docs/computer-use.md |
 | 外部 Agent 运行时 | 托管 Codex、Claude Code、Antigravity，共享记忆与项目，手机 / 渠道审批 | docs/external-agents.md |
@@ -64,14 +66,14 @@ xopc 的理念是“AI 承担执行，你保留方向”。同时，docs/zh/comp
 | 环节 | xopc 现状 | 判断与差距 |
 | --- | --- | --- |
 | 口述 → 委托单 | 部分 | Ada 可交办；首页能由重复请求生成任务草稿。没有“收工前一句话交出去”的入口。 |
-| 截止 / 预算 / 权限 / 禁止项 | 部分 | `TaskContractDefinition` 有约束、需审批动作、风险等字段，**均为文本**；没有截止时间和预算。 |
-| 夜间隔离、长时间自主执行 | 部分 | 任务运行默认 4 小时超时（`src/tasks/task-run-coordinator.ts`）；编码任务有 git worktree 隔离；本地优先意味着电脑要醒着。 |
-| 越界就停、留到早上问 | 部分 | 有“需要你”状态、等待授权和高影响动作审批；缺少统一的暂存与批量放行。 |
+| 截止 / 预算 / 权限 / 禁止项 | 部分 | `tasks` 表已有 `due_at`（`dueAt`），`TaskContractDefinition` 有约束、需审批动作、风险等字段但**均为文本**；`ai_usage_events` 已记底层费用但未聚合为任务级预算与拦截。 |
+| 夜间隔离、长时间自主执行 | 部分 | `TaskRunDispatcher` 已有 60s 租约 / 15s 心跳及进程重启自动续跑（含未确认副作用检查）；`continuing-goals` 已有父/子步数预算与私有只读边界；编码任务有 git worktree 隔离。缺睡眠/长断网恢复、预算替代 4 小时硬超时、统一阶段检查点；本地模式需机器唤醒（云端常开见 ADR 0004）。 |
+| 越界就停、留到早上问 | 部分 | 有“需要你”状态、等待授权、`browser/computer` 高影响动作审批、`continuing-goals` 私有只读边界；缺少跨工具统一的 Outbox 暂存与批量放行。 |
 | 晨间交付包 | 部分 | 首页有“需要你”队列、最近已验证结果、晨 / 晚简报；没有“每个任务一页结论 + 自检”的交付包。 |
-| 证据可点开 | 部分 | 验收卡能看文件、执行记录、证据；代码里有逐条验收评审与证据区间（`src/tasks/task-criterion-review-repository.ts`、`task-evidence-ranges.ts`）；屏幕 / 音频到秒级的回看在文档中未见到。 |
+| 证据可点开 | 部分 | 验收卡能看文件、执行记录、证据；代码里有逐条验收评审与证据区间（`src/tasks/task-criterion-review-repository.ts`、`task-evidence-ranges.ts`）；已核实 `src/computer/runtime.ts` 仅内存保留文本动作历史，像素不跨调用落盘，暂无截图时间线回看。 |
 | 约 3 分钟决策回放 | 缺 | 有执行记录，但没有“关键转折”提炼。 |
 | 分叉重跑 | 缺 | 每次运行已保存上下文快照和策略快照，是现成基础；任务层没有分叉。 |
-| 任务级预算 / 截止 | 缺 | 预算只存在于子智能体档位（docs/reference/delegation-budgets.md）和 Cloud 额度。 |
+| 任务级预算 / 截止 | 部分 | 已有 `tasks.due_at`、`ai_usage_events` 底层费用账本、子智能体预算档（`delegation-budget.ts`）和 Cloud 额度；缺少面向用户的统一任务级预算视图与软/硬上限拦截。 |
 
 ## 3. 主线设计
 
@@ -88,31 +90,31 @@ xopc 的理念是“AI 承担执行，你保留方向”。同时，docs/zh/comp
 
 ### E1　任务验收 → “晨间验收”：按风险分档，证据优先（P0）
 
-- **现状**：新委托默认自动验收：逐条核对验收条件，在同一次执行里有限次修补，通过后自动关闭；也可显式要求人工验收（docs/task-review.md）。但默认契约的验收条件很泛——“已交付：<目标>”和“结果有可检查的证据”（`src/tasks/task-contract-definition.ts`）。
-- **目标形态**：验收分三档（见第 3 节）。验收条件由 Ada 在委托时起草 3–5 条可检查标准，不再使用泛化默认值。
-- **为什么**：模型一次能工作数小时到一天，人审的只能是“结果 + 证据”，不是过程；而且更强的模型更容易越过警告 [1]，所以不能靠“任务跑完自动关闭”。
-- **第一步**：把 `task-contract-definition.ts` 的默认验收条件换成由 Ada 起草、至少含一条可核验标准（数字、文件、来源）的清单；评估在已有的 `src/tasks/task-value-metrics-service.ts` 上增加“验收耗时 / 一次通过率”两个指标，作为北极星。
+- **现状**：新委托默认自动验收：逐条核对验收条件，在同一次执行里有限次修补，通过后自动关闭；也可显式要求人工验收（docs/task-review.md）。但默认契约的验收条件很泛——“已交付：<目标>”和“结果有可检查的证据”（`src/tasks/task-contract-definition.ts`）。需要注意的是，团队此前已刻意将日常轻任务收敛为零 LLM 的 `DeterministicTaskContractPlanner`（`src/tasks/task-contract-planner.ts`），避免为简单任务凭空编造验收标准、引入延迟和误拒。
+- **目标形态**：验收分三档（见第 3 节）。**日常轻量即时委托继续保持零 LLM 快路径**；仅对过夜 / 长时程委托，由 Ada 结合高频模板起草 3–5 条可核验标准并经用户确认，不再使用泛化默认值。
+- **为什么**：模型一次能工作数小时到一天，人审的只能是“结果 + 证据”，不是过程；而且更强的模型更容易越过警告 [1]，长时程高影响任务不能靠“任务跑完自动关闭”。
+- **第一步**：为过夜 / 长时程委托增加“Ada 起草可核验标准（至少含数字、文件、来源中的一项）+ 确认”路径，不破坏轻任务的零 LLM 快路径；同时扩展 `src/tasks/task-value-metrics-service.ts`，联表 `ai_usage_events` 增加“验收耗时 / 一次通过率 / 单任务成本”三个北极星指标。
 
 ### E2　任务契约 → “委托单”：补上截止、预算、结构化权限、禁止项（P0）
 
-- **现状**：`TaskContractDefinition` 有 objective、expectedOutputs、acceptanceCriteria、constraints、approvalRequired、assumptions、risks，全是文本；没有截止时间、预算和结构化权限范围。任务运行时会带授权快照（grants，见 `task-run-coordinator.ts`）。
+- **现状**：`tasks` 表已有 `due_at`（`dueAt`，见 `src/tasks/task-repository.ts`）；`TaskContractDefinition` 有 objective、expectedOutputs、acceptanceCriteria、constraints、approvalRequired、assumptions、risks，但全是文本，缺少预算、结构化权限范围、风险分级与可机读禁止项。任务运行时会带授权快照（grants，见 `task-run-coordinator.ts`）。
 - **目标形态**：见第 3 节。禁止项由系统层强制执行，不靠提示词。
 - **为什么**：任务级的截止、花费上限和权限范围会成为标配；人的新活动正是“定边界、定标准”。但 Task 不是用户必须先准备的输入格式（docs/concepts/loops.md），所以委托单必须由 Ada 起草，而不是让人填表。
-- **第一步**：契约里先加 deadline / budget / scope / forbidden 四个结构化字段，第一版**只展示和记录，不拦截**；同时写 10 份常见委托模板（周报、竞品调研、数据汇总、代码迁移等）。
+- **第一步**：复用已有 `tasks.due_at`，在 `TaskContractDefinition` 中新增 `budget` / `scope` / `forbidden` / `riskTier` 结构化字段，第一版**只展示和记录，不拦截**；同时写 5–10 份高频委托模板（周报、竞品调研、数据汇总、代码迁移等）。
 
 ### E3　任务运行 → 长时程运行：预算约束 + 检查点 + 断点续跑（P0）
 
-- **现状**：任务运行默认超时 4 小时；子智能体预算档最多 60 次工具调用、20 万 token、10 分钟（docs/reference/delegation-budgets.md，实现在 `src/agent/orchestration/delegation-budget.ts`）；手机接续要求电脑保持唤醒、xopc 持续运行。
-- **目标形态**：由预算而不是固定超时约束；有检查点与进度心跳；预算用到 80% 时自动交出阶段性成果并询问是否续跑——子智能体已有这套语义，提升到任务级即可。
+- **现状**：底座已具备两部分关键能力：（1）`TaskRunDispatcher`（`src/tasks/task-run-dispatcher.ts`）已有 60s 租约 / 15s 心跳及 `reconcileExpiredRuns()` 的进程重启自动续跑（带 `findUnconfirmedJournalEffect` / `findUnconfirmedToolEffect` 防副作用重放）；（2）`continuing-goals`（`src/home-intelligence/follow-ups.ts`）已有父/子 Task 步数推进、缺资料停下和取消意图重启恢复。不足在于：任务运行仍以固定 4 小时 `timeoutAt` 约束（`task-run-coordinator.ts`），子智能体预算档仍停留在 60 次工具调用 / 20 万 token / 10 分钟（`src/agent/orchestration/delegation-budget.ts`），且本地模式尚未解决合盖睡眠 / 长时间断网后的平滑续跑。
+- **目标形态**：基于 `TaskRunDispatcher` + `continuing-goals` 统合演进（不另起第三套运行时）：由预算而非固定超时约束；有显式阶段检查点与进度心跳；预算用到 80% 时自动交出阶段性成果并询问是否续跑——直接把 `delegation-budget.ts` 已有语义提升到任务级。
 - **为什么**：现在的运行框架按“几分钟到几小时”设计，而旗舰模型在朝“数小时到一天”走 [1]。
-- **第一步**：拿一个 2 小时以上的调研类任务做端到端实测：合盖睡眠、Gateway 重启、断网各一次，列出断点清单；这份清单决定检查点怎么做。
+- **第一步**：拿一个 2 小时以上的调研类任务做端到端实测：合盖睡眠、Gateway 重启、断网各一次，对照 `TaskRunDispatcher` 现有恢复路径列出真实断点清单；这份清单决定检查点怎么补。
 
 ### E4　主动中枢 → “交付中心”：首屏是夜里完成了什么、需要你决定什么（P0）
 
-- **现状**：Proactive Hub 已有四级漏斗、Agent Inbox、Pulse Digest 和晨 / 晚简报（`src/proactive-hub/daily-briefing.ts`）；简报分日程、需关注、信号、推荐四类；首页有“需要你”决策队列和最近已验证结果。主动更新目前送到个人对话里，默认免打扰 22:00–08:00。
-- **目标形态**：首页首屏是交付中心。每个完成的委托生成一份交付包；送达时间由用户设定；聊天渠道只推摘要和“放行 / 打回”，细节回首页。
+- **现状**：Proactive Hub 已有四级漏斗、Agent Inbox、Pulse Digest 和晨 / 晚简报（`src/proactive-hub/daily-briefing.ts`）；简报分 `schedule` / `attention` / `signals` / `recommended` 四类；首页（`web/src/pages/home-page.tsx`）有“需要你”决策队列和最近已验证结果。但如 `docs/design/proactivity-product-overlap-audit-2026-11-24.md` 指出，Personal 主动跟进与 Proactive Hub 目前各自维护打扰计数，同一变化存在重复触达风险。
+- **目标形态**：保留 Personal（对话入口）与工作台（交付中心）两个默认界面，但工作台首屏以“今日交付与待决定”为主。每个完成的委托生成一份交付包；送达时间由用户设定；聊天渠道只推摘要和“放行 / 打回”，细节回首页，且同一事项跨入口去重。
 - **为什么**：同类产品的简报偏列表 [7] [8] [10]；xopc 的机会是把简报升级为可验收的成品，底座（Inbox、Digest、晨晚窗口、渐进授权）已在。
-- **第一步**：在简报里新增“已完成”分区，用已验证 Task 的结果版本组装；先只在晨间窗口对内部使用者试用。
+- **第一步**：**先按 11/24 审计收敛 Personal 与 Hub 的重复触达与统一计数**；再在 `daily-briefing.ts` 的 `DailyBriefingSectionKindSchema` 新增 `completed` 分区，用已验证 Task 的结果版本组装并直接投影到 `home-page.tsx`（不新造独立页面），先只在晨间窗口对内部使用者试用。
 
 ### E5　外部 Agent 运行时 → 模型 / 运行时中立的“执行器层”（P1）
 
@@ -126,7 +128,7 @@ xopc 的理念是“AI 承担执行，你保留方向”。同时，docs/zh/comp
 - **现状**：内置浏览器和桌面 Computer Use 实时可见，一键接管，高影响动作需审批，手机也能接管；需要兼容的 GUI 或视觉主模型。
 - **目标形态**：夜间模式遇到登录、付款、发布就停在待决定 / 待放行；早上可快速回看关键片段。接管体验继续保留，它是人与长时程智能体之间最有辨识度的界面。
 - **为什么**：“能不能操作”不再稀缺，“能不能被监督、被叫停”才是 [3] [4]。
-- **第一步**：先向团队确认是否已留存操作时间线（关键步骤截图 + 时间戳）——文档中没找到相关说明；没有的话先存这个最小版本。
+- **第一步**：源码已核实 `src/computer/runtime.ts` 仅保留会话内存态的文本动作历史（像素明确不跨调用留存）；先针对过夜 / 审计模式实现最小版“关键动作前后缩略图 + 时间戳”时间线落盘。
 
 ### E7　治理记忆 → “委托偏好”：记住你怎么验收（P1）
 
@@ -140,22 +142,22 @@ xopc 的理念是“AI 承担执行，你保留方向”。同时，docs/zh/comp
 ### A1　傍晚委托入口：一句话交出今晚的 3 件事（P0）
 
 - **现状**：首页能把重复请求整理成任务草稿；简报已有早、晚两个窗口；有日历与工作发现。没有“收工前把事情交出去”的专门入口。
-- **目标形态**：傍晚窗口（默认 17:30，可改）：Ada 从日历、项目、未决事项里提出“今晚可以交出去的 3 件事”，用户语音确认一句话，生成委托单并开始。
-- **第一步**：在简报 evening 窗口加“可委托事项”分区；确认动作复用现有实时语音。
+- **目标形态**：傍晚窗口（默认 17:30，可改）：Ada 从日历、项目、未决事项里提出“今晚可以交出去的 1–3 件事”，用户语音确认一句话，生成委托单并开始。
+- **第一步**：在 `daily-briefing.ts` 的 `evening` 窗口新增 `delegatable` 分区并投影到 `home-page.tsx`；确认动作复用现有实时语音。
 
 ### A2　任务预算治理：一个任务一个预算（P0）
 
-- **现状**：预算散在几处：子智能体预算档、任务 4 小时超时、XOPC Cloud 额度独立计量。没有面向用户的“这件事最多花多少时间 / 钱”。
-- **目标形态**：时间 + 金额（或 token）+ 工具调用，实时可见，80% 预警，超限暂停并交出阶段成果；档位（light / standard / deep）退到内部。
+- **现状**：底层计量底座已就绪——`ai_usage_events`（`src/storage/sqlite/ai-usage-repository.ts`）已记录每次模型调用的 token、微美元费用与耗时，但首版未做预算拦截；约束仍散在子智能体预算档（`delegation-budget.ts`）、任务 4 小时超时与 XOPC Cloud 额度三处，缺少面向用户的“这件事最多花多少时间 / 钱”。
+- **目标形态**：时间 + 金额（或 token）+ 工具调用，实时可见，80% 预警并交阶段成果，100% 硬停机；子智能体档位（light / standard / deep）退到内部。
 - **为什么**：用户自带密钥时，费用由服务商计，xopc 必须在自己这一层兜住。
-- **第一步**：抽出统一的 Budget 对象，**“只度量不拦截”跑两周**，看真实任务的耗时和 token 分布，再定默认值。
+- **第一步**：直接基于现有 `ai_usage_events` 按 `task_runs.conversation_id` / `run_id` 聚合历史任务的耗时、token 与费用分布定初始默认预算（无需从零空跑两周）；再抽象统一的 `TaskBudget` 对象接入 `TaskRunCoordinator`，复用 `delegation-budget.ts` 的 80% / 100% 停机语义。
 
 ### A3　外部动作暂存区（Outbox）：无人时不发生不可逆的事（P1）
 
-- **现状**：高影响动作可弹出跨端的结构化审批；主动中枢的预准备阶段严禁外发，外部变更一律表达成“先确认再应用”的待办（docs/design/proactive-event-driven-rsi-plan.md）。
-- **目标形态**：夜间所有外部副作用（发邮件、发消息、发布、提交）先进 Outbox，附草稿与理由；早上批量放行、修改或丢弃，放行后才执行。“不可逆的事不会在你不在时发生”成为产品承诺。
+- **现状**：已有三处分散的安全边界：`continuing-goals` 的私有只读执行边界（禁 shell 与外部写）、主动中枢预准备阶段的“先确认再应用”（docs/design/proactive-event-driven-rsi-plan.md），以及浏览器/电脑操控的高影响动作审批（`src/browser/browser-approval.ts`、`src/computer/action-safety.ts`）。尚未统一成任务级暂存区。
+- **目标形态**：夜间所有外部副作用（发邮件、发消息、发布、提交）统一进 Task Outbox，附草稿与理由；早上在交付中心和移动端批量放行、修改或丢弃，放行后才执行。“不可逆的事不会在你不在时发生”成为产品承诺。
 - **为什么**：模型越能长时间自主，越容易越过警告继续执行 [1]；边界要靠系统而不是模型自觉。
-- **第一步**：把“先确认再应用”从主动中枢推广到任务运行时，先覆盖发消息、发邮件、写外部文档三类。
+- **第一步**：把上述三处分散边界收敛为任务运行时统一的 Outbox 拦截层，先覆盖发消息、发邮件、写外部文档三类。
 
 ### A4　独立验证者：由另一个模型 / 另一份上下文复核（P1）
 
@@ -170,12 +172,12 @@ xopc 的理念是“AI 承担执行，你保留方向”。同时，docs/zh/comp
 - **目标形态**：回放：从运行记录提炼“关键转折”（考虑过的方案、放弃的原因、发现的矛盾），约 3 分钟看完。分叉：从某个节点改一个假设，用同一快照重跑，对比两份交付。
 - **第一步**：先做“关键转折”提取，用 20 个历史任务让人工评估可读性；通过后再做分叉。
 
-### A6　常开执行节点（xopc Node）：本地优先，但不要求电脑一直开着（P1）
+### A6　常开执行形态（对齐 ADR 0004：云端 Sandbox + 自托管 xopc Node）（P1）
 
-- **现状**：核心状态默认在本机 ~/.xopc/，手机接续要求电脑保持唤醒；仓库已有 Dockerfile 和 docker-compose.yml；ADR 0004 已讨论把 Agent Brain 与执行端点解耦（docs/adr/0004-cloud-brain-multi-endpoint.md）。
-- **目标形态**：一键把 Gateway 部署到用户自己的常开设备（NAS、云主机、家里的小主机），数据和密钥仍归用户；桌面端是控制与接管端。
-- **为什么**：同类产品都是云端常开 [7] [8] [10]，过夜交付对“电脑要开着”很敏感；本地优先不应等于机器必须醒着。
-- **第一步**：实测“Gateway 在一台 VPS 上跑一个整夜任务”，找出阻塞点——例如桌面操控依赖桌面会话、手机配对方式。
+- **现状**：纯本地模式默认状态在本机 `~/.xopc/`，合盖或断网会中断任务与手机接续；但已 Accepted 的 **ADR 0004**（`docs/adr/0004-cloud-brain-multi-endpoint.md`）已确立“Agent Brain（控制面）与 Execution Endpoints（执行面）解耦”架构：支持云端 `wakeable` Cloud Sandbox、Zero-Secret 代理以及 `desktop` / `bridge` 设备端点；仓库也已有 Dockerfile 和 docker-compose.yml。
+- **目标形态**：在同一套 ADR 0004 协议下提供两种常开形态，避免另起架构叙事：（1）**主流用户**：Cloud Brain + 按需唤醒的隔离 Cloud Sandbox，桌面端作为授权本地文件与 GUI 接管端点；（2）**本地优先 / 自托管用户（xopc Node）**：一键将 Gateway + Sandbox 部署到自己的常开设备（NAS、VPS、家里小主机），数据和密钥完全归用户。
+- **为什么**：同类产品都是云端常开 [7] [8] [10]，过夜交付对“电脑要开着”很敏感；本地优先不应等于笔记本必须通宵醒着。
+- **第一步**：沿 ADR 0004 实测“自托管 Gateway 在 VPS 上跑整夜调研任务”以及“Cloud Sandbox + 桌面端断线重连”，列出阻塞点（桌面 GUI 依赖、配对方式、离线 fail-closed 提示）。
 
 ### A7　任务级短期凭证与可导出的审计日志（P1）
 
@@ -189,19 +191,19 @@ xopc 的理念是“AI 承担执行，你保留方向”。同时，docs/zh/comp
 ### 6.1 合并与简化
 
 **S1　对用户只留一个工作对象：委托（P1）**
-- 现状：用户可见的容器有对话、任务、项目、自动化、聊天定时、主动跟进话题、本地应用的自动化提案等；设计文档写明“Task 是唯一权威状态机”，也已有一份盘点主动能力重叠的审计（docs/design/proactivity-product-overlap-audit-2026-11-24.md）。
-- 建议：一次性、定时、事件触发都只是“委托的触发方式”；自动化降为触发器，跟进话题与定时对话并入同一入口。
-- 第一步：按重叠审计选出重叠最大的两个入口先合并。
+- 现状：用户可见的容器有对话、任务、持续目标（`follow-ups`）、项目、自动化、聊天定时、主动跟进话题、本地应用的自动化提案等；设计文档写明“Task 是唯一权威状态机”，`docs/design/proactivity-product-overlap-audit-2026-11-24.md` 已明确指出 Personal 与 Proactive Hub 的重复触发、独立计数和分散停止问题。
+- 建议：一次性、持续推进、定时、事件触发都只是“委托的触发与推进方式”；自动化降为触发器，跟进话题与定时对话并入同一权威任务对象与统一停止语义。
+- 第一步：直接承接 11/24 重叠审计的第一优先级，先统一 Personal 主动跟进与 Proactive Hub 的去重、打扰上限和“就地停止”动作。
 
-**S2　首页即交付：对话降为入口，不再承载结果（P0）**
-- 现状：主叙事仍是对话优先（“交办后继续聊”）；主动更新送到对话里；默认侧栏是“Ada 一行 + 4 项 + 更多”。
-- 建议：首页首屏是交付中心；对话用来表达意图和追问，结果、待决定、预算消耗放在任务卡 / 交付包里；移动端同理。
-- 第一步：并入已在做的 P0 减负，把侧栏第一项改成“今日交付”。
+**S2　首页即交付：对话与工作台各司其职（P0）**
+- 现状：主叙事仍偏对话优先（“交办后继续聊”）；主动更新常直接送到对话里；默认侧栏是“Ada 一行 + 4 项 + 更多”。11/24 审查建议保留 Personal 和工作台两个默认界面，但同一事项两处指回同一结果、只提醒一次。
+- 建议：保留双入口但明确分工——工作台首页首屏是交付中心（今日交付、待决定、预算消耗），对话负责表达意图、追问和轻交互，结果卡片统一指向同一任务交付包；移动端同理。
+- 第一步：并入已在做的 P0 减负，把侧栏第一项改成“今日交付”，并确保 Personal 消息与工作台交付卡引用同一结果状态。
 
 **S3　设置：从拨盘到意图（P1）**
-- 现状：设置导航有 19 个固定入口，Electron 另加 3 个；模型路由、回退链、缓存、Codemode 和执行限制在全局智能体设置里都可见（docs/design/settings-complexity-audit.md）。已有自配置模块（`src/self-config/`）和 configure-xopc 技能；参见 docs/design/conversation-first-configuration-product-plan-2026-10-28.md。
-- 建议：说一句“夜里别超过 20 元、别碰我的邮箱”，由 Ada 改配置并展示改动；各种拨盘进入“高级”并默认隐藏。
-- 第一步：先把“预算 + 权限”两类设置做成对话式修改，其余不动。
+- 现状：设置导航基线较宽（`docs/design/settings-complexity-audit.md`），其中 **2026-10-12 实施记录已完成第一批显示层分层**（运行环境、追踪、压缩数值、浏览器底层参数、远程访问 SSH/反代已下沉高级模式），但全局 / 单独智能体的模型路由、回退链、缓存、Codemode 与执行限制仍待继续收口。已有自配置模块（`src/self-config/`）和 configure-xopc 技能；参见 docs/design/conversation-first-configuration-product-plan-2026-10-28.md。
+- 建议：补完剩余智能体技术拨盘的高级化；在此基础上支持说一句“夜里别超过 20 元、别碰我的邮箱”，由 Ada 改配置并展示改动。
+- 第一步：先把“预算 + 权限”两类设置做成对话式修改，同时收口智能体设置里剩余的路由/回退/缓存拨盘。
 
 ### 6.2 冻结：补偿弱模型的脚手架（R1–R4）
 
@@ -222,9 +224,9 @@ xopc 的理念是“AI 承担执行，你保留方向”。同时，docs/zh/comp
 - 现状：light / standard / deep 三档，最多 15 / 30 / 60 次工具调用，2 / 5 / 10 分钟；maxIterations 可在 1–60 间覆盖。
 - 建议：由 A2 的任务预算取代，档位变成内部实现细节，不再暴露给用户和模型。
 
-**R4　上下文 / 回退链 / 缓存拨盘，以及 Codemode 试点（P1）**
-- 现状：会话压缩阈值、摘要模型、质量保护、模型回退链和缓存在普通设置里可见；Codemode 读取试点默认关闭（docs/codemode.md）。
-- 建议：默认隐藏拨盘；Codemode 设决断期限（例如一个季度末）——要么转正为内部默认，要么下线，不要长期试点。
+**R4　剩余上下文 / 回退链 / 缓存拨盘，以及 Codemode 试点（P1）**
+- 现状：2026-10-12 设置分层已把压缩数值调参等收入高级模式，但全局/单智能体模型路由、回退链与缓存等技术项仍暴露在普通视图；Codemode 读取试点默认关闭（docs/codemode.md）。
+- 建议：收口剩余技术拨盘到高级模式；Codemode 设决断期限（例如一个季度末）——要么转正为内部默认，要么下线，不要长期试点。
 
 ### 6.3 待数据验证后再降级：不在主线上的功能（R5–R8）
 
@@ -249,29 +251,28 @@ xopc 的理念是“AI 承担执行，你保留方向”。同时，docs/zh/comp
 
 ## 7. 路线图（2026-12 至 2027-06）
 
-### 阶段 0：契约与减法（12 月中旬 – 1 月中旬）
+### 阶段 0：契约、度量与减法（12 月中旬 – 1 月中旬）
 
-- 委托单四个新字段（deadline / budget / scope / forbidden），**只记录**。
-- Budget 对象，**只度量**。
-- 默认验收条件改为 Ada 起草。
-- 首页第一项改为“今日交付”（并入已在做的 P0 减负）。
-- 冻结 R1 / R6 / R8 的新增。
-- 定北极星指标：每天验收耗时、一次通过率、每次交付的成本。
+- 委托单最小扩展：复用 `tasks.due_at`，在 `TaskContractDefinition` 增加 `budget` / `scope` / `forbidden` / `riskTier`，**第一版只展示与记录**。
+- 复用 `ai_usage_events` 联表 `TaskValueMetricsService`，**立即产出历史任务的成本 / token / 耗时基线**，并定北极星指标（每天验收耗时、一次通过率、单次交付成本）。
+- 仅对过夜 / 长时程委托启用“Ada 起草可核验验收标准 + 确认”；日常轻任务保持零 LLM `DeterministicTaskContractPlanner`。
+- 按 11/24 审计收敛 Personal 与 Proactive Hub 重复触达与计数；在 `daily-briefing.ts` + `home-page.tsx` 上增量加晨间 `completed` 与傍晚 `delegatable` 分区，并入 P0 减负把侧栏第一项改为“今日交付”。
+- 冻结 R1 / R6 / R8 的新增，在 `computer-evals.yml` 补原生 vs 脚手架对照指标，并补齐 R2 / R5–R8 决策所需埋点。
 - 选定第一个垂直场景（见第 8 节）。
 
 ### 阶段 1：能过夜，有早上（1 月中旬 – 2 月底）
 
-- 检查点与断点续跑；预算强制与 80% 预警。
-- 傍晚委托入口；交付中心与交付包。
-- 渠道里“摘要 + 放行 / 打回”。
-- Outbox 覆盖三类外部动作。
-- 内部用户跑 2 周“过夜委托”。
+- 基于 `TaskRunDispatcher` + `continuing-goals` 补齐检查点与睡眠/断网续跑；把 `delegation-budget.ts` 的 80% 预警 / 100% 硬停机提升到 TaskRun 级强制执行。
+- 傍晚委托入口与晨间交付包（基于现有简报与首页）；渠道里“摘要 + 放行 / 打回”。
+- 统一 Task Outbox（收敛私有边界 / 预准备确认 / 浏览器与桌面高影响审批），先覆盖发消息、发邮件、写外部文档三类。
+- 过夜模式补齐最小版关键动作截图时间线（E6）。
+- 内部用户跑 2 周“过夜委托”试点。
 
 ### 阶段 2：可信（3 月 – 4 月中旬）
 
-- 风险分档验收 + 抽查；独立验证者；决策回放（关键转折）。
+- 风险分档验收 + 抽查；先跑 `evals/` 对比漏检率，达标后上线独立验证者；决策回放（关键转折）。
 - 任务级短期凭证与审计导出。
-- xopc Node 测试版。
+- 沿 ADR 0004 推进常开执行形态（Cloud Sandbox + 自托管 xopc Node 测试版）。
 - 执行器层接入一个外部运行时。
 - R1 开始按评测逐层退出。
 
@@ -315,11 +316,11 @@ xopc 的理念是“AI 承担执行，你保留方向”。同时，docs/zh/comp
 
 1. **没有使用数据。** R2、R5–R8 都需要埋点或用户分布。建议先确认现有埋点能回答：看板拖拽使用率、Skill 预设使用率、各移动端活跃分布、桌宠 / 媒体生成 / Local Apps / 各渠道的使用占比。
 2. **鸿蒙是否冻结**取决于用户分布，本文不做判断。
-3. 是否已留存桌面 / 浏览器操作的时间线（关键截图 + 时间戳）？文档中没有找到。
+3. ~~是否已留存桌面 / 浏览器操作的时间线（关键截图 + 时间戳）？~~ **已代码核实**：`src/computer/runtime.ts` 仅在会话内存中保留动作文本记录，像素明确不跨调用留存（`Pixels live only inside this call, never in session history or across Agent turns`），需在阶段 1 为过夜/审计模式补最小版关键帧落盘。
 4. 代码行数（TUI 约 2.3 万、移动端合计约 29.6 万、src/tasks 约 1.3 万）是对非测试源码的粗略统计，仅用于说明量级，不是精确口径。
-5. 本地优先的承诺在 xopc Node（A6）下如何表述（数据、密钥、更新、配对）需要产品和安全共同确认。
-6. 委托单字段进入契约后，与现有 `approvalRequired` / `constraints` 的迁移与兼容方式，需要熟悉 `src/tasks` 的同学评估。
-7. 与已在进行的 P0 减负、主动能力重叠审计、设置复杂度审查的关系：本文只提出方向，具体排期应与它们对齐，避免重复或冲突。
+5. ADR 0004 下的双常开形态（Cloud Brain + Cloud Sandbox vs. 自托管 xopc Node）在产品叙事与本地优先承诺上的边界（数据、密钥、更新、配对）需要产品和安全共同确认。
+6. 委托单字段进入契约后，与现有 `tasks.due_at`、`approvalRequired` / `constraints` 的兼容方式，以及“轻任务走零 LLM `DeterministicTaskContractPlanner` vs. 长时程/过夜任务走 Ada 起草验收标准”的分流阈值，需要熟悉 `src/tasks` 的同学评估。
+7. 本文已完成与 `continuing-goals-product.md`、`ai-usage-ledger-technical-design.md`、`proactivity-product-overlap-audit-2026-11-24.md`、`settings-complexity-audit.md`（2026-10-12 实施记录）及 `ADR 0004` 的现状对齐；具体排期仍需与正在进行的 P0 减负对齐，避免冲突。
 8. 第 1.1 节的能力预期来自 2026-12 上旬的公开发布，若发布细节与实际能力不符，相关条目的优先级应重评。
 
 ## 参考
