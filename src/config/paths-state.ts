@@ -33,6 +33,11 @@ export function resolveUpdateCheckStatePath(env: NodeJS.ProcessEnv = process.env
   return join(resolveStateDir(env), 'update-check.json');
 }
 
+/** One-time GitHub star hint (`~/.xopc/star-prompt.json`). */
+export function resolveStarPromptPath(env: NodeJS.ProcessEnv = process.env): string {
+  return join(resolveStateDir(env), 'star-prompt.json');
+}
+
 /** Cross-process lock for one-click / CLI / auto npm updates (`~/.xopc/update.lock`). */
 export function resolveUpdateLockPath(env: NodeJS.ProcessEnv = process.env): string {
   return join(resolveStateDir(env), 'update.lock');
