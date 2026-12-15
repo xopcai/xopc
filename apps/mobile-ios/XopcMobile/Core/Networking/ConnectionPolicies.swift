@@ -171,7 +171,7 @@ enum RouteKind: String, Equatable, Sendable {
 struct ConnectionBackoffPolicy: Sendable {
     static let baseDelayMs: Int64 = 1000
     static let maxDelayMs: Int64 = 300_000
-    static let foregroundMaxDelayMs: Int64 = 15_000
+    static let foregroundMaxDelayMs: Int64 = 15000
     static let sessionLossDelayMs: Int64 = 250
     static let stabilityResetAfterMs: Int64 = 30000
 

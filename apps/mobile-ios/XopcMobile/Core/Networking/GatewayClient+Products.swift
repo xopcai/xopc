@@ -557,10 +557,11 @@ extension GatewayClient {
             do {
                 reply = try await request(path: path, method: "POST", body: body, timeout: 30)
             } catch let error as GatewayClientError {
-                let transient: Bool
-                if case let .http(status, _) = error {
-                    transient = status == 408 || status == 429 || status >= 500
-                } else { transient = error.isConnectionInterruption }
+                let transient: Bool = if case let .http(status, _) = error {
+                    status == 408 || status == 429 || status >= 500
+                } else {
+                    error.isConnectionInterruption
+                }
                 guard transient, failures < 10 else { throw error }
                 try await Task.sleep(for: .milliseconds(min(8000, 500 << failures)))
                 failures += 1
@@ -572,7 +573,9 @@ extension GatewayClient {
                       file.relativePath == expected, file.kind == "file" else { throw GatewayClientError.invalidResponse }
                 return file
             }
-            if reply.offset < offset { restarts += 1 }
+            if reply.offset < offset {
+                restarts += 1
+            }
             guard reply.offset >= 0, reply.offset < data.count, reply.offset != offset, restarts <= 2,
                   reply.offset % chunkSize == 0 else { throw GatewayClientError.invalidResponse }
             failures = 0

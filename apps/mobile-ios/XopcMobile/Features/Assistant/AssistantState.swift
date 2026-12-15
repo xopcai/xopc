@@ -355,21 +355,33 @@ final class AssistantState {
         } catch is CancellationError {
             return nil
         } catch {
-            if isChatConnectionError(error), onInterrupted?(optimisticID) == true {
-                messages.removeAll { $0.id == optimisticID }
-                if runID == nil { activityLabel = nil }
-                return conversation
-            }
-            guard loadedConversationID == conversation.id else { return nil }
-            failedSend = (optimisticID, input)
-            if let index = messages.firstIndex(where: { $0.id == optimisticID }) {
-                messages[index].isPending = false
-            }
-            errorMessage = error.localizedDescription
-            return nil
+            return recoverSendFailure(error, id: optimisticID, draft: input, conversation: conversation, onInterrupted: onInterrupted)
         }
         await followRun(of: materialized, using: gateway)
         return materialized
+    }
+
+    private func recoverSendFailure(
+        _ error: Error,
+        id: String,
+        draft: SendDraft,
+        conversation: ConversationSelection,
+        onInterrupted: ((String) -> Bool)?
+    ) -> ConversationSelection? {
+        if isChatConnectionError(error), onInterrupted?(id) == true {
+            messages.removeAll { $0.id == id }
+            if runID == nil {
+                activityLabel = nil
+            }
+            return conversation
+        }
+        guard loadedConversationID == conversation.id else { return nil }
+        failedSend = (id, draft)
+        if let index = messages.firstIndex(where: { $0.id == id }) {
+            messages[index].isPending = false
+        }
+        errorMessage = error.localizedDescription
+        return nil
     }
 
     private func enqueueOptimisticMessage(id: String, text: String, retry: Bool, onEnqueued: ((String) -> Void)?) {

@@ -18,17 +18,19 @@ extension AssistantView {
             }
             return
         }
-        let text = overrideText ?? (voice == nil ? draft : "")
-        let selectedAttachments = voice.map { [$0] } ?? (overrideText == nil ? attachments : [])
-        let selectedReferences = voice == nil && overrideText == nil ? references : []
+        let input = SavedComposerDraft(
+            text: overrideText ?? (voice == nil ? draft : ""),
+            attachments: voice.map { [$0] } ?? (overrideText == nil ? attachments : []),
+            references: voice == nil && overrideText == nil ? references : []
+        )
         let destination = queueConversation
         let account = queueAccount
         do { try outbox.load(account) } catch {
             attachmentError = error.localizedDescription
             return
         }
-        let payload = SavedComposerDraft(text: text.trimmingCharacters(in: .whitespacesAndNewlines),
-                                         attachments: selectedAttachments, references: selectedReferences)
+        let payload = SavedComposerDraft(text: input.text.trimmingCharacters(in: .whitespacesAndNewlines),
+                                         attachments: input.attachments, references: input.references)
         func queue(_ id: String, attempted: Bool) -> Bool {
             guard let destination, !payload.text.hasPrefix("/"),
                   !payload.text.isEmpty || !payload.attachments.isEmpty || !payload.references.isEmpty else { return false }
@@ -48,6 +50,17 @@ extension AssistantView {
             saveComposerDraft()
             return
         }
+        let onInterrupted: ((String) -> Bool)? = voice == nil && overrideText == nil ? { queue($0, attempted: true) } : nil
+        sendImmediately(input, to: conversation, scope: scope, voice: voice, onInterrupted: onInterrupted)
+    }
+
+    private func sendImmediately(
+        _ input: SavedComposerDraft,
+        to conversation: ConversationSelection,
+        scope: String,
+        voice: MessageAttachment?,
+        onInterrupted: ((String) -> Bool)?
+    ) {
         let activeStarterCard = starterDeck.focusedCard ?? starterDeck.focusedContextCard
         let candidate = state.acceptedSuggestion
         let impression = voice == nil && candidate?.gateway.configuration == configuration &&
@@ -58,7 +71,7 @@ extension AssistantView {
         }
         if voice == nil {
             state.acceptedSuggestion = nil
-            if overrideText == nil {
+            if onInterrupted != nil {
                 draft = ""
                 attachments = []
                 references = []
@@ -68,20 +81,20 @@ extension AssistantView {
         Task {
             let gateway = GatewayClient(configuration: configuration)
             let materialized = await state.send(
-                text,
-                attachments: selectedAttachments,
-                references: selectedReferences,
+                input.text,
+                attachments: input.attachments,
+                references: input.references,
                 to: conversation,
                 using: gateway,
                 onMaterialized: onConversationUpdated,
-                onInterrupted: { id in voice == nil && overrideText == nil && queue(id, attempted: true) },
+                onInterrupted: onInterrupted,
                 onEnqueued: { _ in followLatestAfterSend() }
             )
             if materialized != nil {
-                reportSuggestedSend(impression, text: text)
+                reportSuggestedSend(impression, text: input.text)
             } else {
                 restoreSuggestionAfterFailure(impression, scope: scope)
-                restoreDraft(text, attachments: selectedAttachments, references: selectedReferences, scope: scope, voice: voice)
+                restoreDraft(input.text, attachments: input.attachments, references: input.references, scope: scope, voice: voice)
             }
         }
     }
@@ -95,7 +108,9 @@ extension AssistantView {
                 if let accepted = try await outbox.deliverNext(account, send: client.deliverQueuedInput) {
                     backoff = 1
                     if let conversation, accepted.id == conversation.id, state.isCurrentConversation(accepted.id) {
-                        if conversation.isDraft { onConversationUpdated(accepted) }
+                        if conversation.isDraft {
+                            onConversationUpdated(accepted)
+                        }
                         // Removing the final item cancels the SwiftUI delivery task.
                         Task { await state.synchronizeAfterConnection(accepted, using: client) }
                     }

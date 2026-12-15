@@ -71,7 +71,7 @@ extension DeviceEndpointHost {
         endpointId: String
     ) async throws -> PreparedSocketConnection {
         // A route update can replace the host client while the ticket request is suspended.
-        let client = self.client
+        let client = client
         let ticketEnvelope: GatewayEnvelope<RealtimeTicket> = try await client.request(
             path: "/api/realtime/tickets",
             method: "POST",
@@ -235,7 +235,9 @@ extension DeviceEndpointHost {
     private func writeHeartbeat(_ socket: URLSessionWebSocketTask, foreground: Bool) async {
         guard self.socket === socket, !Task.isCancelled else { return }
         defer {
-            if self.socket === socket { heartbeatWrite = nil }
+            if self.socket === socket {
+                heartbeatWrite = nil
+            }
         }
         do {
             let pingInterval: TimeInterval = foreground ? 15 : 25

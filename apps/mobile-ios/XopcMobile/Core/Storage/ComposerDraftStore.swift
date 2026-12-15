@@ -119,10 +119,14 @@ final class ChatOutbox {
     private(set) var items: [String: [QueuedChatInput]] = [:]
     private var draining = Set<String>()
 
-    init(store: ComposerDraftStore = ComposerDraftStore()) { self.store = store }
+    init(store: ComposerDraftStore = ComposerDraftStore()) {
+        self.store = store
+    }
 
     func load(_ account: String) throws {
-        if items[account] == nil { items[account] = try store.queuedInputs(account) }
+        if items[account] == nil {
+            items[account] = try store.queuedInputs(account)
+        }
     }
 
     private func save(_ inputs: [QueuedChatInput], account: String) throws {
@@ -144,13 +148,17 @@ final class ChatOutbox {
     func next(_ account: String) -> QueuedChatInput? {
         var blocked = Set<String>()
         for item in items[account] ?? [] {
-            if item.failed { blocked.insert(item.conversation.id) }
-            if !blocked.contains(item.conversation.id) { return item }
+            if item.failed {
+                blocked.insert(item.conversation.id)
+            }
+            if !blocked.contains(item.conversation.id) {
+                return item
+            }
         }
         return nil
     }
 
-    // Persist the ambiguous state before the first POST, including across app restarts.
+    /// Persist the ambiguous state before the first POST, including across app restarts.
     func deliverNext(_ account: String, send: (QueuedChatInput) async throws -> String) async throws -> ConversationSelection? {
         guard !draining.contains(account), let head = next(account) else { return nil }
         draining.insert(account)
@@ -162,15 +170,23 @@ final class ChatOutbox {
             current[index].failed = failed
             try save(current, account: account)
         }
-        if !head.attempted { try update(failed: false) }
+        if !head.attempted {
+            try update(failed: false)
+        }
         let transcript: String
         do {
             transcript = try await send(head)
         } catch {
             try Task.checkCancellation()
-            if let failure = error as? GatewayClientError, failure.isConnectionInterruption { throw error }
-            if case GatewayClientError.http(let status, _) = error, status == 408 || status == 429 || status >= 500 { throw error }
-            if error is URLError || error is CancellationError { throw error }
+            if let failure = error as? GatewayClientError, failure.isConnectionInterruption {
+                throw error
+            }
+            if case let GatewayClientError.http(status, _) = error, status == 408 || status == 429 || status >= 500 {
+                throw error
+            }
+            if error is URLError || error is CancellationError {
+                throw error
+            }
             try update(failed: true)
             return nil
         }

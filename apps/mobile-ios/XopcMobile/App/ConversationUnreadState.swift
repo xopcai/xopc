@@ -275,8 +275,7 @@ extension ConversationUnreadState {
         if let previous, !previous.transcriptId.isEmpty {
             return .pending(transcriptID: previous.transcriptId, lastSeq: previous.lastSeq)
         }
-        guard let fetched = try await gateway.fetchAssistantUnread() else { return nil }
-        guard !Task.isCancelled, accountScope == expectedScope, !fetched.transcriptId.isEmpty else { return nil }
+        guard let fetched = try await gateway.fetchAssistantUnread(), !Task.isCancelled, accountScope == expectedScope, !fetched.transcriptId.isEmpty else { return nil }
         if fetched.unreadCount == 0 {
             applyConfirmedAssistantSnapshot(fetched, fallbackActiveRun: previous?.hasActiveRun ?? false)
             return .alreadyRead
