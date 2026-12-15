@@ -663,7 +663,7 @@ export class ChatCompletionsComputerAdapter implements ComputerStepAdapter {
     if (structured && !input.readOnly) {
       for (const shortcut of enabledDesktopShortcuts(input)) body.messages[0].content += ' ' + shortcut.instruction;
       if (addressBatch) body.messages[0].content +=
-        ' When using the Name Box to select a known worksheet cell or range, send one batch with typeText at worksheetAddressBox followed by pressKeys ["return"]. Read the resulting selection before filling or editing cells.';
+        ' To select a known worksheet cell or range, send one batch with typeText at worksheetAddressBox followed by pressKeys ["return"]. This replaces the Name Box text, so skip a separate click, select-all, or Enter. Read the resulting selection before filling or editing cells.';
       if (input.actionKinds && !addressBatch && !batchRecovery && input.history?.some(entry => entry.action === 'batch')) {
         body.messages[0].content += ' The worksheet batch used earlier is unavailable in this observation. Use one primitive action.';
       }

@@ -707,6 +707,9 @@ def main():
                         if args.save_receipt_guidance:
                             row["settingsReadbackRequested"] = agent.settings_readback_requested
                             row["settingsReadbackObservedTransition"] = agent.settings_readback_observed
+                            row["settingsReadbackReused"] = agent.settings_readback_reused
+                            if agent.settings_readback_evidence is not None:
+                                row["settingsReadbackEvidence"] = agent.settings_readback_evidence
                         if args.document_text:
                             row["documentObservationSteps"] = agent.document_observation_steps
                             row["documentRecallSteps"] = agent.document_recall_steps

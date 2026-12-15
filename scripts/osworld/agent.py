@@ -12,6 +12,7 @@ import re
 import struct
 import subprocess
 import threading
+from typing import NamedTuple
 import xml.etree.ElementTree as ET
 
 
@@ -32,8 +33,13 @@ OBSERVATION_NOTES_PER_KIND = 3
 PRESENTATION_TEXT_REVIEW_LIMIT = 32
 SETTINGS_READBACK_REQUIRED = (
     "Completion is pending a fresh readback. Open the application's persistent Preferences or Settings, "
-    "not a session-only menu toggle. Use the normal Save or Apply command for any correction. Reopen the "
-    "setting and read its value before finishing."
+    "not a session-only menu toggle. If already correct, keep the value. Use Save or Apply when available, "
+    "then reopen the setting and read its value before finishing."
+)
+WORKSHEET_SAVE_CONTINUATION = (
+    "The Save input returned to the same Calc workbook and no dialog is visible. Verify the requested edits on "
+    "this view. If they are complete, return finished now. Continue any remaining edit directly. Wait or save "
+    "again only when the current view shows pending work or an unsaved change."
 )
 CLIPBOARD_CHORDS = {("ctrl", "c"), ("ctrl", "shift", "c"), ("ctrl", "x")}
 CLIPBOARD_PASTE = """\
@@ -258,7 +264,7 @@ def screen_bounds(node, width, height):
 WORKSHEET_ADDRESS = re.compile(r"[A-Z]{1,3}[1-9][0-9]{0,6}(?::[A-Z]{1,3}[1-9][0-9]{0,6})?")
 
 
-def worksheet_name_box(window, width, height):
+def worksheet_name_box(window, width, height, *, include_editing=False):
     state = f"{{{STATE_NS}}}"
     toolbars = window.findall(f".//tool-bar[@name='Formula Tool Bar'][@{state}showing='true']")
     if len(toolbars) != 1:
@@ -266,14 +272,17 @@ def worksheet_name_box(window, width, height):
     fields = [node for node in toolbars[0].iter() if node.tag in ("entry", "text")
               and all(node.get(f"{state}{attr}") == "true" for attr in ("enabled", "editable", "showing", "visible"))
               and node.get(f"{state}protected") != "true"]
-    if len(fields) != 1 or fields[0].get(f"{state}focused") == "true":
+    if len(fields) != 1:
         return None
-    address = (fields[0].text or "").strip()
-    if not WORKSHEET_ADDRESS.fullmatch(address):
+    field = fields[0]
+    editing = field.get(f"{state}focused") == "true"
+    address = (field.text or "").strip()
+    if (editing and not include_editing) or (not editing and not WORKSHEET_ADDRESS.fullmatch(address)):
         return None
-    if bounds := screen_bounds(fields[0], width, height):
+    if bounds := screen_bounds(field, width, height):
         x, y, w, h = bounds
-        return {"address": address, "bounds": {"x": x, "y": y, "width": w, "height": h}}
+        return {**({"editing": True} if editing else {"address": address}),
+                "bounds": {"x": x, "y": y, "width": w, "height": h}}
     return None
 
 
@@ -305,6 +314,57 @@ def worksheet_formula_line(window, width, height):
                if re.fullmatch(r"Cell [A-Z]{1,3}[1-9][0-9]{0,6}", panel.get("name", ""))
                for paragraph in panel.findall("./paragraph")}
     return editor, bounds, mirrors
+
+
+def worksheet_cell_entry(window, width, height, address):
+    """Expose the formula input line when the focused grid confirms one cell."""
+    if not re.fullmatch(r"[A-Z]{1,3}[1-9][0-9]{0,6}", address):
+        return None
+    state = f"{{{STATE_NS}}}"
+    required = ("editable", "enabled", "focused", "showing", "visible")
+    tables = [table for doc in window.iter("document-spreadsheet") for table in doc.iter("table")
+              if table.get("name", "").startswith("Sheet ") and all(table.get(state + flag) == "true" for flag in required)]
+    if len(tables) != 1:
+        return None
+    cells = [cell for cell in tables[0].findall("./table-cell")
+             if all(cell.get(state + flag) == "true" for flag in required) and cell.get(state + "protected") != "true"]
+    viewports = window.findall(".//tool-bar[@name='Formula Tool Bar']//viewport")
+    if len(cells) != 1 or cells[0].get("name") != address or len(viewports) != 1:
+        return None
+    viewport = viewports[0]
+    editors = viewport.findall(".//panel[@name='Input line']/paragraph")
+    if (len(editors) != 1 or editors[0].get(state + "protected") == "true"
+            or any(node.get(state + flag) != "true" for node in (viewport, editors[0]) for flag in ("enabled", "showing", "visible"))):
+        return None
+    grid = screen_bounds(tables[0], width, height)
+    cell = screen_bounds(cells[0], width, height)
+    line = screen_bounds(viewport, width, height)
+    if not grid or not cell or not line:
+        return None
+    gx, gy, gw, gh = grid
+    x, y, w, h = cell
+    lx, ly, lw, lh = line
+    if not (gx <= x and gy <= y and x + w <= gx + gw and y + h <= gy + gh and ly + lh <= gy):
+        return None
+    return {"address": address, "bounds": dict(zip(("x", "y", "width", "height"), line)),
+            "point": {"x": int(lx + min(160, lw / 2)), "y": int(ly + lh / 2)}}
+
+
+def worksheet_save_view(app, window, width, height):
+    if (not app.get("name") or window.tag != "frame" or not window.get("name", "").endswith(" - LibreOffice Calc")
+            or window.find(".//document-spreadsheet") is None):
+        return None
+    state = f"{{{STATE_NS}}}"
+    if any(node is not window and (node.tag in ("dialog", "file-chooser") or node.get(state + "modal") == "true")
+           and node.get(state + "showing") == "true" for node in app.iter()):
+        return None
+    buttons = [button for toolbar in window.findall(".//tool-bar[@name='Standard']")
+               if toolbar.get(state + "showing") == "true"
+               for button in toolbar.findall("./push-button[@name='Save']")
+               if button.get(state + "showing") == "true" and button.get(state + "visible") == "true"]
+    button = buttons[0] if len(buttons) == 1 else None
+    return ((app.get("name"), window.get("name")), button.get(state + "enabled") if button is not None else None,
+            screen_bounds(button, width, height) if button is not None else None)
 
 
 def worksheet_tabs(window, width, height):
@@ -752,7 +812,8 @@ def foreground_choice_lists(window, width, height, instruction):
 
 def window_context(tree, width, height, *, terminal_text=False, document_text=False, previous_document=None,
                    presentation_review=False, presentation_text_review=False, foreground_controls=False, choice_lists=False, instruction="",
-                   worksheet_navigation=False, toolbar_controls=False, worksheet_address_batch=False):
+                   worksheet_navigation=False, toolbar_controls=False, worksheet_address_batch=False,
+                   worksheet_cell_edit=False, settings_observations=None, worksheet_save_observations=None):
     """Expose AT-SPI observations without inventing native action refs."""
     context = {"platform": "linux", "elements": [], "truncated": True}
     if not isinstance(tree, str) or len(tree) > 2 * 1024 * 1024 or "<!" in tree:
@@ -761,16 +822,30 @@ def window_context(tree, width, height, *, terminal_text=False, document_text=Fa
         root = ET.fromstring(tree)
     except ET.ParseError:
         return json.dumps(context)
-    active_windows = [window for app in root.findall("./application") for window in app
-                      if window.tag in ("frame", "dialog", "window", "file-chooser")
-                      and window.get(f"{{{STATE_NS}}}active") == "true"
-                      and window.get(f"{{{STATE_NS}}}showing") == "true"]
+    active = [(app, window) for app in root.findall("./application") for window in app
+              if window.tag in ("frame", "dialog", "window", "file-chooser")
+              and window.get(f"{{{STATE_NS}}}active") == "true"
+              and window.get(f"{{{STATE_NS}}}showing") == "true"]
+    active_windows = [window for _, window in active]
+    if settings_observations is not None and len(active) == 1:
+        app, window = active[0]
+        settings_observations.append(settings_observation(app, window, width, height))
+    if worksheet_save_observations is not None and len(active) == 1:
+        app, window = active[0]
+        worksheet_save_observations.append(worksheet_save_view(app, window, width, height))
     active_nodes = set(active_windows[0].iter()) if len(active_windows) == 1 else set()
     document_paragraphs = set(active_windows[0].findall(".//document-text/paragraph")) if document_text and active_nodes else set()
     formula_line = worksheet_formula_line(active_windows[0], width, height) if active_nodes else None
-    if worksheet_address_batch and active_nodes and active_windows[0].tag == "frame" and active_windows[0].get("name", "").endswith(" - LibreOffice Calc"):
-        if name_box := worksheet_name_box(active_windows[0], width, height):
-            context["worksheetAddressBox"] = name_box["bounds"]
+    cell_entry = None
+    if ((worksheet_address_batch or worksheet_cell_edit) and active_nodes and active_windows[0].tag == "frame"
+            and active_windows[0].get("name", "").endswith(" - LibreOffice Calc")):
+        if name_box := worksheet_name_box(active_windows[0], width, height, include_editing=True):
+            if worksheet_address_batch:
+                context["worksheetAddressBox"] = name_box["bounds"]
+                if name_box.get("editing"):
+                    context["worksheetNameBoxEditing"] = True
+            if worksheet_cell_edit and (address := name_box.get("address")):
+                cell_entry = worksheet_cell_entry(active_windows[0], width, height, address)
     if toolbar_controls and active_nodes:
         if buttons := foreground_toolbar_buttons(active_windows[0], width, height, instruction):
             context["foregroundToolbarButtons"] = buttons
@@ -884,6 +959,15 @@ def window_context(tree, width, height, *, terminal_text=False, document_text=Fa
     if len(foreground_focused) == 1:
         foreground_focused[0][1]["keyboardFocusVerified"] = True
         fields = foreground_fields
+    if cell_entry:
+        if not foreground_focused:
+            context["worksheetCellEntry"] = cell_entry
+            fields.append({"role": "AXTextField", "label": f"Formula input for {cell_entry['address']}",
+                           "bounds": cell_entry["bounds"], "enabled": True, "keyboardFocused": False,
+                           "semanticActions": []})
+        elif (len(foreground_focused) == 1 and foreground_focused[0][1]["label"] == "Formula input line"
+              and foreground_focused[0][1]["bounds"] == cell_entry["bounds"]):
+            context["worksheetCellEntry"] = cell_entry
     if controls:
         context["foregroundControls"] = controls
     # Retain the entire list or omit it. Keeping only some bounds may turn an
@@ -895,6 +979,57 @@ def window_context(tree, width, height, *, terminal_text=False, document_text=Fa
         if len(summary.encode("utf-16-le")) <= 24000:
             return summary
     return json.dumps(context)
+
+
+class SettingsCheckbox(NamedTuple):
+    label: str
+    bounds: tuple[int, int, int, int]
+    checked: bool
+    enabled: bool
+
+
+class SettingsView(NamedTuple):
+    app: str
+    title: str
+    role: str
+    save_controls: tuple[tuple[int, int, int, int], ...]
+    checkboxes: tuple[SettingsCheckbox, ...]
+
+    @property
+    def identity(self):
+        return self.app, self.title, self.role
+
+    def checkbox(self, label):
+        matches = [option for option in self.checkboxes if option.label == label]
+        return matches[0] if len(matches) == 1 else None
+
+
+def settings_observation(app, window, width, height):
+    owner = app.get("name", "")[:200]
+    title = window.get("name", "")[:200]
+    settings = re.search(r"\b(preferences|settings|options)\b", title, re.IGNORECASE)
+    buttons, checks = [], []
+    if settings:
+        for node in window.iter():
+            label = node.get("name", "")
+            if (node.tag not in ("push-button", "check-box") or not 0 < len(label) <= 120
+                    or node.get(f"{{{STATE_NS}}}showing") != "true"
+                    or node.get(f"{{{STATE_NS}}}visible") != "true"
+                    or not (bounds := screen_bounds(node, width, height))):
+                continue
+            if (node.tag == "push-button" and label.casefold() in ("save", "apply")
+                    and node.get(f"{{{STATE_NS}}}enabled") == "true"):
+                buttons.append(bounds)
+            elif node.tag == "check-box":
+                checks.append(SettingsCheckbox(label, bounds, node.get(f"{{{STATE_NS}}}checked") == "true",
+                                               node.get(f"{{{STATE_NS}}}enabled") == "true"))
+    if owner and title and len(checks) <= 128:
+        return SettingsView(owner, title, window.tag, tuple(buttons), tuple(sorted(checks)))
+
+
+def point_in_control(point, bounds):
+    left, top, width, height = bounds
+    return left <= point["x"] < left + width and top <= point["y"] < top + height
 
 
 def _point(point, width, height):
@@ -926,7 +1061,7 @@ def typing_route(point, focused_fields, text):
 
 
 def action_code(action, width, height, *, focused_fields=(), file_manager_shortcut=False, application_menu_shortcut=False,
-                verbatim_text=False, worksheet_address_box=None):
+                verbatim_text=False, worksheet_address_box=None, worksheet_name_box_editing=False):
     """Generate only fixed PyAutoGUI calls; model-authored code is never evaluated."""
     if not isinstance(action, dict):
         raise ValueError("OSWORLD_INVALID_ACTION")
@@ -935,6 +1070,7 @@ def action_code(action, width, height, *, focused_fields=(), file_manager_shortc
         steps = action.get("actions")
         if (worksheet_address_box is None or set(action) != {"kind", "actions"} or not isinstance(steps, list)
                 or len(steps) != 2 or not isinstance(steps[0], dict) or steps[0].get("kind") != "typeText"
+                or set(steps[0]) != {"kind", "text", "point"}
                 or not isinstance(steps[0].get("text"), str) or not WORKSHEET_ADDRESS.fullmatch(steps[0]["text"])
                 or steps[1] != {"kind": "pressKeys", "keys": ["return"]}):
             raise ValueError("OSWORLD_UNSUPPORTED_ACTION")
@@ -942,7 +1078,11 @@ def action_code(action, width, height, *, focused_fields=(), file_manager_shortc
         box = worksheet_address_box
         if not (box["x"] <= x < box["x"] + box["width"] and box["y"] <= y < box["y"] + box["height"]):
             raise ValueError("OSWORLD_UNSUPPORTED_ACTION")
-        return "; ".join(action_code(step, width, height, focused_fields=focused_fields, verbatim_text=verbatim_text) for step in steps)
+        # Replace a draft rather than inserting at its caret. ASCII addresses
+        # can use keystrokes without overwriting the user's clipboard.
+        focus = "" if worksheet_name_box_editing else f"pyautogui.click({x}, {y}); "
+        return (focus + f"pyautogui.hotkey('ctrl', 'a'); pyautogui.write({steps[0]['text']!r}, interval=0.02); "
+                "pyautogui.hotkey('enter')")
     fields = {"click": {"point", "button", "count"}, "drag": {"from", "to"},
               "typeText": {"point", "text"}, "pressKeys": {"keys"},
               "scroll": {"point", "deltaX", "deltaY"}, "wait": {"durationMs"}}
@@ -1049,6 +1189,8 @@ class XopcAgent:
         self.last_worksheet = None
         self.worksheet_transitions = []
         self.worksheet_cycle_hints = 0
+        self.worksheet_save_view = None
+        self.worksheet_save_acknowledged = False
         self.toolbar_control_steps = 0
         self.observation_notes = []
         self.observation_index = 0
@@ -1080,6 +1222,11 @@ class XopcAgent:
         self.settings_readback_requested = False
         self.settings_readback_start = None
         self.settings_readback_observed = False
+        self.settings_previous_view = None
+        self.settings_checkbox_edits = {}
+        self.settings_save_receipt = None
+        self.settings_readback_reused = False
+        self.settings_readback_evidence = None
         self.claimed_success = False
         self.takeover = False
 
@@ -1184,19 +1331,84 @@ class XopcAgent:
             self.feedback = {"image": base64.b64encode(crop).decode(), "afterInput": label,
                              "inputsAgo": 1, "beforeStamp": previous_stamp, "clipboard": copied}
 
+    def observe_settings_readback(self, current, stamp):
+        previous = self.settings_previous_view
+        self.settings_previous_view = (current, stamp) if current is not None else None
+        same_dialog = previous is not None and current is not None and previous[0].identity == current.identity
+        if previous is not None and self.pending is not None and self.pending["action"] == "click":
+            view, before = previous
+            click = json.loads(self.pending["actionPreview"])
+            if click["button"] == "left" and click["count"] == 1:
+                point = click["point"]
+                if any(point_in_control(point, bounds) for bounds in view.save_controls):
+                    self.settings_save_receipt = None
+                    # Save must return to the owning application without a new dialog.
+                    if (current is not None and current.app == view.app and current.role == "frame"
+                            and current.title != view.title and before is not None and stamp is not None
+                            and not equivalent_view(before, stamp)):
+                        edits = self.settings_checkbox_edits
+                        confirmed = edits if all((option := view.checkbox(label)) is not None and option.checked == value
+                                                 for label, value in edits.items()) else {}
+                        self.settings_save_receipt = (view, before, tuple(confirmed.items()))
+                elif same_dialog and view.save_controls and current.save_controls:
+                    targets = [option for option in view.checkboxes if point_in_control(point, option.bounds)]
+                    if len(targets) == 1:
+                        target = targets[0]
+                        reread = current.checkbox(target.label)
+                        if (target.enabled and view.checkbox(target.label) is not None and reread is not None
+                                and target.checked != reread.checked):
+                            self.settings_checkbox_edits[target.label] = reread.checked
+        if not same_dialog:
+            self.settings_checkbox_edits.clear()
+        receipt = self.settings_save_receipt
+        if receipt is None or current is None:
+            return None
+        saved, before, edits = receipt
+        if current.identity != saved.identity or not current.save_controls:
+            return None
+        # An exact label and an observed toggle bind the saved value to the
+        # same control after reopening, even if a different filter moves it.
+        if edits and all((option := current.checkbox(label)) is not None and option.checked == value
+                         for label, value in edits):
+            return "checkbox"
+        if current.checkboxes == saved.checkboxes and equivalent_view(before, stamp):
+            return "matching_view"
+
+    def observe_worksheet_save(self, current):
+        previous, self.worksheet_save_view = self.worksheet_save_view, current
+        if current is None or previous is None or previous[0] != current[0] or self.pending is None:
+            self.worksheet_save_acknowledged = False
+        elif self.pending["action"] != "wait":
+            action = json.loads(self.pending["actionPreview"]) if self.pending["action"] in ("pressKeys", "click") else {}
+            keyboard_save = action.get("keys") == ["ctrl", "s"]
+            button_save = False
+            if action.get("button") == "left" and action.get("count") == 1 and previous[1] == "true" and previous[2]:
+                left, top, width, height = previous[2]
+                x, y = action["point"]["x"], action["point"]["y"]
+                button_save = left <= x < left + width and top <= y < top + height
+            self.worksheet_save_acknowledged = keyboard_save or button_save
+        return self.worksheet_save_acknowledged
+
     def predict(self, instruction, obs, *, remaining_steps=1):
         step = self.observation_index
         self.observation_index += 1
         image = obs["screenshot"]
         width, height = png_size(image)
+        settings_observations = [] if self.save_receipt_guidance else None
+        worksheet_save_observations = [] if self.worksheet_address_batch else None
         summary = window_context(obs.get("accessibility_tree"), width, height, terminal_text=self.terminal_text,
                                  document_text=self.document_text, previous_document=self.last_document,
                                  presentation_review=self.presentation_review, presentation_text_review=self.presentation_text_review,
                                  foreground_controls=self.foreground_controls,
                                  choice_lists=self.choice_lists, instruction=instruction,
                                  worksheet_navigation=self.worksheet_name_box, toolbar_controls=self.toolbar_controls,
-                                 worksheet_address_batch=self.worksheet_address_batch and remaining_steps >= 2)
+                                 worksheet_address_batch=self.worksheet_address_batch and remaining_steps >= 2,
+                                 worksheet_cell_edit=self.worksheet_address_batch,
+                                 settings_observations=settings_observations,
+                                 worksheet_save_observations=worksheet_save_observations)
         context = json.loads(summary)
+        worksheet_save_view = worksheet_save_observations[0] if worksheet_save_observations else None
+        worksheet_save_acknowledged = self.observe_worksheet_save(worksheet_save_view) if self.worksheet_address_batch else False
         worksheet_cycle_input = self.observe_worksheet_transition(context)
         self.choice_list_steps += int("foregroundChoiceLists" in context)
         self.worksheet_name_box_steps += int("worksheetNameBox" in context)
@@ -1236,6 +1448,10 @@ class XopcAgent:
         self.document_recall_steps += int("previousDocument" in context)
         digest = hashlib.sha256(image).hexdigest()
         stamp = visual_stamp(image)
+        readback = None
+        if self.save_receipt_guidance:
+            settings_view = settings_observations[0] if settings_observations else None
+            readback = self.observe_settings_readback(settings_view, stamp)
         click_evidence = None
         # Reaching predict with a new observation means the runner completed the preceding step.
         if self.pending is not None:
@@ -1290,6 +1506,8 @@ class XopcAgent:
                    "and the next frame shows the dialog closed without an error or pending confirmation, carry that "
                    "evidence forward. For persistent settings, verify the saved value in the application's actual "
                    "Preferences or Settings. A menu shortcut may only change the current session. "
+                   "Read the current value before toggling; if it already matches, keep it. Use the settings "
+                   "search if available, then save, reopen the same page, and verify the displayed value. "
                    if self.save_receipt_guidance else "")
                 + ("For document formatting, distinguish edits to all body paragraphs from edits to one section. "
                    "Use visible paragraph starts and the editor's Find All with regular expressions to select "
@@ -1309,6 +1527,19 @@ class XopcAgent:
                 + ("worksheetNameBox is the settled address shown in the current Formula Tool Bar. Check it to "
                    "confirm navigation and selection. Use its bounds only in the current view. "
                    if context.get("worksheetNameBox") else "")
+                + ("For bulk formula filling, use the worksheet address batch directly, without clicking the Name Box first. "
+                   "Select the range including its existing seed formula and press Ctrl+D to fill relative formulas in one operation. "
+                   "If the task identifies the seed row, fill its range directly without visiting the seed separately. "
+                   "For a new calculated column, enter one formula in its first data cell through the formula input line, "
+                   "then select the full range and fill down. Format numbers within a concatenation using TEXT if needed. "
+                   "Save verified fills together with Ctrl+S before starting a new calculated column, and confirm the original format if prompted. "
+                   if "worksheetAddressBox" in context else "")
+                + ("The Name Box is editing an uncommitted draft. The address batch replaces this draft. "
+                   if context.get("worksheetNameBoxEditing") else "")
+                + ("worksheetCellEntry is the verified formula input line for the selected address. Use typeText at its point "
+                   "to enter a label or formula in that cell. Clicking the grid only selects a cell. If the input line remains "
+                   "in edit mode, press Enter before selecting another cell. "
+                   if context.get("worksheetCellEntry") else "")
                 + ("worksheetTabs supplies visible sheet labels and the selected sheet. Locate tabs in the current "
                    "screenshot and check the new selection after switching. "
                    if context.get("worksheetTabs") else "")
@@ -1423,7 +1654,14 @@ class XopcAgent:
         elif cycle_input is not None:
             request["recovery"] = ("A sequence returned to this view twice. Choose a different next input from the one "
                                    "that would restart it: " + json.dumps(cycle_input) + ".")
-        if self.settings_readback_requested:
+        if worksheet_save_acknowledged:
+            request["recovery"] = WORKSHEET_SAVE_CONTINUATION
+            if worksheet_save_view[1] == "false":
+                request["recovery"] += " The Save toolbar button is disabled."
+        if readback:
+            request["recovery"] = ("The saved setting is visible after reopening. Verify the value on this page and "
+                                   "finish if it matches the task. Do not toggle an already correct value or reopen again.")
+        elif self.settings_readback_requested:
             request["recovery"] = (SETTINGS_READBACK_REQUIRED if not self.settings_readback_observed else
                                    "Use the current view of the persistent setting for the final readback. Finish "
                                    "successfully only if the saved value matches the task. If the setting is not "
@@ -1431,7 +1669,7 @@ class XopcAgent:
         response = self._request(request)
         proposal = response["proposal"]
         if (self.save_receipt_guidance and not self.settings_readback_requested
-                and proposal["kind"] == "finished" and proposal["claimedSuccess"]):
+                and not readback and proposal["kind"] == "finished" and proposal["claimedSuccess"]):
             self.settings_readback_requested = True
             self.settings_readback_start = stamp
             request["recovery"] = SETTINGS_READBACK_REQUIRED
@@ -1447,7 +1685,12 @@ class XopcAgent:
             if proposal["kind"] == "action" and same_navigation_input(proposal["action"], cycle_input):
                 return {"kind": "finished", "claimedSuccess": False}, ["FAIL"]
         if proposal["kind"] == "finished":
-            if self.settings_readback_requested and not self.settings_readback_observed and proposal["claimedSuccess"]:
+            if readback and proposal["claimedSuccess"]:
+                self.settings_readback_reused = True
+                self.settings_readback_observed = True
+                self.settings_readback_evidence = readback
+            if (self.settings_readback_requested and proposal["claimedSuccess"] and not readback
+                    and (self.settings_save_receipt is not None or not self.settings_readback_observed)):
                 return {"kind": "finished", "claimedSuccess": False}, ["FAIL"]
             self.claimed_success = proposal["claimedSuccess"]
             return proposal, ["DONE" if self.claimed_success else "FAIL"]
@@ -1490,7 +1733,8 @@ class XopcAgent:
         code = action_code(action, width, height, focused_fields=focused_fields,
                            file_manager_shortcut=self.file_manager_shortcut,
                            application_menu_shortcut=self.application_menu_shortcut,
-                           verbatim_text=self.document_text, worksheet_address_box=context.get("worksheetAddressBox"))
+                           verbatim_text=self.document_text, worksheet_address_box=context.get("worksheetAddressBox"),
+                           worksheet_name_box_editing=context.get("worksheetNameBoxEditing", False))
         if slide and action == {"kind": "pressKeys", "keys": ["pagedown"]}:
             window, position, count = slide
             self.review_next_slide = window, position + 1, count
