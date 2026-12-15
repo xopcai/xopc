@@ -737,6 +737,17 @@
     </plurals>
     <string name="conversations_mark_read">标为已读</string>
     <string name="conversations_mark_all_read">全部已读</string>
+    <string name="unread_swipe_hint_up">上滑清除未读</string>
+    <plurals name="unread_swipe_release_conversations">
+        <item quantity="other">松手清除 %d 条未读</item>
+    </plurals>
+    <string name="unread_swipe_release_assistant">松手清除 %s 未读</string>
+    <plurals name="unread_swipe_cleared_conversations">
+        <item quantity="other">已清除 %d 条对话未读</item>
+    </plurals>
+    <string name="unread_swipe_cleared_assistant">已清除 %s 未读</string>
+    <string name="unread_swipe_clear_failed">网络异常，未读清除失败</string>
+    <string name="unread_swipe_a11y_clear">清除未读消息</string>
     <string name="conversations_replying">回复中…</string>
     <string name="conversations_active_run_desc">有对话正在回答</string>
     <string name="assistant_description">与你的个人助手持续对话。</string>

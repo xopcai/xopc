@@ -167,7 +167,8 @@ describe('Assistant on HarmonyOS', () => {
         },
       },
     }));
-    await model.markAllOrdinaryConversationsRead();
+    const ok = await model.markAllOrdinaryConversationsRead();
+    expect(ok).toBe(true);
     expect(model.conversationsTotalUnread).toBe(0);
     expect(model.unreadSummaryLoaded).toBe(true);
     // conv-1 is absent from the sparse map, yet must resolve to 0 instead of stale list fallback 3.
@@ -177,5 +178,103 @@ describe('Assistant on HarmonyOS', () => {
     // conv-2 remains in the map with active run preserved and unread count cleared.
     expect(resolveSessionRowUnreadCount(model.unreadItemFor('conv-2'), 2, model.unreadSummaryLoaded)).toBe(0);
     expect(resolveSessionRowActiveRun(model.unreadItemFor('conv-2'), false, model.unreadSummaryLoaded)).toBe(true);
+  });
+
+  it('rolls back ordinary conversations unread state and returns false on failure', async () => {
+    const model = new XopcAssistantViewModel();
+    mocks.request.mockResolvedValueOnce(JSON.stringify({
+      ok: true,
+      payload: {
+        assistant: null,
+        conversations: {
+          totalUnreadCount: 3,
+          unreadConversationCount: 1,
+          activeRunCount: 0,
+          byConversation: [
+            { conversationId: 'conv-1', transcriptId: 'tr-1', lastSeq: 5, unreadCount: 3, hasActiveRun: false },
+          ],
+        },
+      },
+    }));
+    await model.refreshUnread(() => undefined);
+
+    mocks.request.mockRejectedValueOnce(new Error('network_down'));
+    const ok = await model.markAllOrdinaryConversationsRead();
+    expect(ok).toBe(false);
+    expect(model.conversationsTotalUnread).toBe(3);
+    expect(model.unreadItemFor('conv-1')?.unreadCount).toBe(3);
+  });
+
+  it('marks Ada unread read optimistically while preserving assistantActiveRun', async () => {
+    const model = new XopcAssistantViewModel();
+    mocks.request.mockResolvedValueOnce(JSON.stringify({
+      ok: true,
+      payload: {
+        assistant: { conversationId: record.conversationId, transcriptId: 'tr-ada-1', lastSeq: 15, unreadCount: 4, hasActiveRun: true },
+        conversations: { totalUnreadCount: 2, unreadConversationCount: 1, activeRunCount: 0, byConversation: [] },
+      },
+    }));
+    await model.refreshUnread(() => undefined);
+    expect(model.unreadSnapshot?.unreadCount).toBe(4);
+    expect(model.assistantActiveRun).toBe(true);
+
+    let finishRead!: (value: string) => void;
+    mocks.request.mockImplementationOnce(() => new Promise<string>((resolve) => { finishRead = resolve; }));
+
+    const pending = model.markAssistantAllRead();
+    // Optimistically cleared immediately while preserving active run and ordinary conversations unread
+    expect(model.unreadSnapshot?.unreadCount).toBe(0);
+    expect(model.assistantActiveRun).toBe(true);
+    expect(model.conversationsTotalUnread).toBe(2);
+
+    finishRead(JSON.stringify({
+      ok: true,
+      payload: { conversationId: record.conversationId, transcriptId: 'tr-ada-1', lastSeq: 15, unreadCount: 0 },
+    }));
+    expect(await pending).toBe(true);
+    expect(mocks.request).toHaveBeenLastCalledWith('/api/assistant/read', 'POST',
+      JSON.stringify({ transcriptId: 'tr-ada-1', lastSeq: 15 }));
+    expect(model.unreadSnapshot?.unreadCount).toBe(0);
+    expect(model.assistantActiveRun).toBe(true);
+  });
+
+  it('fetches /api/assistant/unread first when unreadSnapshot is missing in markAssistantAllRead', async () => {
+    const model = new XopcAssistantViewModel();
+    mocks.request
+      .mockResolvedValueOnce(JSON.stringify({
+        ok: true,
+        payload: { conversationId: record.conversationId, transcriptId: 'tr-ada-cold', lastSeq: 7, unreadCount: 2 },
+      }))
+      .mockResolvedValueOnce(JSON.stringify({
+        ok: true,
+        payload: { conversationId: record.conversationId, transcriptId: 'tr-ada-cold', lastSeq: 7, unreadCount: 0 },
+      }));
+
+    const ok = await model.markAssistantAllRead();
+    expect(ok).toBe(true);
+    expect(mocks.request.mock.calls).toEqual([
+      ['/api/assistant/unread'],
+      ['/api/assistant/read', 'POST', JSON.stringify({ transcriptId: 'tr-ada-cold', lastSeq: 7 })],
+    ]);
+    expect(model.unreadSnapshot?.unreadCount).toBe(0);
+  });
+
+  it('rolls back Ada unreadSnapshot on markAssistantAllRead failure while keeping assistantActiveRun', async () => {
+    const model = new XopcAssistantViewModel();
+    mocks.request.mockResolvedValueOnce(JSON.stringify({
+      ok: true,
+      payload: {
+        assistant: { conversationId: record.conversationId, transcriptId: 'tr-ada-err', lastSeq: 9, unreadCount: 3, hasActiveRun: true },
+        conversations: { totalUnreadCount: 0, unreadConversationCount: 0, activeRunCount: 0, byConversation: [] },
+      },
+    }));
+    await model.refreshUnread(() => undefined);
+
+    mocks.request.mockRejectedValueOnce(new Error('timeout'));
+    const ok = await model.markAssistantAllRead();
+    expect(ok).toBe(false);
+    expect(model.unreadSnapshot?.unreadCount).toBe(3);
+    expect(model.unreadSnapshot?.transcriptId).toBe('tr-ada-err');
+    expect(model.assistantActiveRun).toBe(true);
   });
 });

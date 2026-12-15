@@ -740,6 +740,19 @@
     </plurals>
     <string name="conversations_mark_read">Mark as read</string>
     <string name="conversations_mark_all_read">Mark all read</string>
+    <string name="unread_swipe_hint_up">Swipe up to clear</string>
+    <plurals name="unread_swipe_release_conversations">
+        <item quantity="one">Release to clear %d unread</item>
+        <item quantity="other">Release to clear %d unread</item>
+    </plurals>
+    <string name="unread_swipe_release_assistant">Release to clear %s unread</string>
+    <plurals name="unread_swipe_cleared_conversations">
+        <item quantity="one">Cleared %d unread message</item>
+        <item quantity="other">Cleared %d unread messages</item>
+    </plurals>
+    <string name="unread_swipe_cleared_assistant">Cleared %s unread</string>
+    <string name="unread_swipe_clear_failed">Network error, failed to clear unread</string>
+    <string name="unread_swipe_a11y_clear">Clear unread messages</string>
     <string name="conversations_replying">Replying…</string>
     <string name="conversations_active_run_desc">Replying in a conversation</string>
     <string name="assistant_description">A lasting conversation with your personal assistant.</string>

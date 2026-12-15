@@ -473,6 +473,8 @@ internal fun MainScreen(
   onUpdateUnreadViewingContext: (String?, String?, String?, String?) -> Unit = { _, _, _, _ -> },
   onMarkConversationRead: (String, String?, Long?) -> Unit = { _, _, _ -> },
   onMarkAllConversationsRead: () -> Unit = {},
+  onClearConversationsUnread: (((Boolean) -> Unit)) -> Unit = { cb -> onMarkAllConversationsRead(); cb(true) },
+  onClearAssistantUnread: (((Boolean) -> Unit)) -> Unit = { cb -> cb(true) },
   onLoadMoreRecentConversations: () -> Unit = {},
   onLoadCapabilities: suspend (String) -> CapabilityPage = { CapabilityPage(emptyList()) },
   onCapabilitySetupChat: (String, Boolean) -> Unit = { _, _ -> },
@@ -876,6 +878,8 @@ internal fun MainScreen(
     onUpdateUnreadViewingContext = onUpdateUnreadViewingContext,
     onMarkConversationRead = onMarkConversationRead,
     onMarkAllConversationsRead = onMarkAllConversationsRead,
+    onClearConversationsUnread = onClearConversationsUnread,
+    onClearAssistantUnread = onClearAssistantUnread,
     onLoadMoreRecentConversations = onLoadMoreRecentConversations,
     onLoadCapabilities = onLoadCapabilities, onCapabilityPanel = onCapabilityPanel,
     onCapabilitySetupChat = onCapabilitySetupChat,
@@ -1103,6 +1107,8 @@ internal fun MainContent(
   onUpdateUnreadViewingContext: (String?, String?, String?, String?) -> Unit = { _, _, _, _ -> },
   onMarkConversationRead: (String, String?, Long?) -> Unit = { _, _, _ -> },
   onMarkAllConversationsRead: () -> Unit = {},
+  onClearConversationsUnread: (((Boolean) -> Unit)) -> Unit = { cb -> onMarkAllConversationsRead(); cb(true) },
+  onClearAssistantUnread: (((Boolean) -> Unit)) -> Unit = { cb -> cb(true) },
   onLoadMoreRecentConversations: () -> Unit = {},
   onLoadCapabilities: suspend (String) -> CapabilityPage = { CapabilityPage(emptyList()) },
   onCapabilitySetupChat: (String, Boolean) -> Unit = { _, _ -> },
@@ -2230,6 +2236,51 @@ internal fun MainContent(
     }
   }
 
+  val unreadSwipeController = rememberUnreadSwipeClearController()
+  LaunchedEffect(showBottomTabBar, sidebar.open) {
+    if (!showBottomTabBar || sidebar.open) {
+      unreadSwipeController.cancelAndReset()
+    }
+  }
+  LaunchedEffect(showBottomChrome) {
+    if (!showBottomChrome) {
+      unreadSwipeController.cancelAndReset()
+    }
+  }
+  LaunchedEffect(gatewayId) {
+    unreadSwipeController.cancelAndReset()
+  }
+  DisposableEffect(lifecycleOwner, unreadSwipeController) {
+    val observer = LifecycleEventObserver { _, event ->
+      if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+        unreadSwipeController.cancelAndReset()
+      }
+    }
+    lifecycleOwner.lifecycle.addObserver(observer)
+    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+  }
+  val clearUnreadFromTab: (MobileTab) -> Unit = { tab ->
+    val res = voiceContext.resources
+    val failMsg = res.getString(R.string.unread_swipe_clear_failed)
+    when (tab) {
+      MobileTab.Conversations -> {
+        val count = connection.conversationUnreadTotal.coerceAtLeast(1)
+        val successMsg = res.getQuantityString(R.plurals.unread_swipe_cleared_conversations, count, count)
+        onClearConversationsUnread { ok ->
+          xopcShowToast(voiceContext, if (ok) successMsg else failMsg)
+        }
+      }
+      MobileTab.Ada -> {
+        val assistantLabel = connection.me.agent?.displayName?.takeIf { it.isNotBlank() } ?: "Ada"
+        val successMsg = res.getString(R.string.unread_swipe_cleared_assistant, assistantLabel)
+        onClearAssistantUnread { ok ->
+          xopcShowToast(voiceContext, if (ok) successMsg else failMsg)
+        }
+      }
+      else -> Unit
+    }
+  }
+
   val floatingTabBarSlot: @Composable () -> Unit = {
     FloatingTabBar(
       selectedTab = activeTab,
@@ -2246,9 +2297,12 @@ internal fun MainContent(
       workbenchAttention = workbenchAttention,
       tabs = resolvedSpaceLayout.visibleBottomTabs,
       spaces = spaces,
+      swipeClearController = unreadSwipeController,
+      onClearUnread = clearUnreadFromTab,
     )
   }
 
+  Box(modifier = Modifier.fillMaxSize()) {
   MainScaffoldLayout(
     modifier = modifier,
     sidebar = sidebar,
@@ -3522,6 +3576,13 @@ internal fun MainContent(
       )
     },
   )
+  UnreadSwipeClearOverlay(
+    controller = unreadSwipeController,
+    conversationsUnread = connection.conversationUnreadTotal,
+    assistantUnread = connection.me.unreadCount,
+    assistantName = connection.me.agent?.displayName,
+  )
+  }
   tabEditorRequest?.let { editorReq ->
     BottomTabEditorSheet(
       spaces = spaces,

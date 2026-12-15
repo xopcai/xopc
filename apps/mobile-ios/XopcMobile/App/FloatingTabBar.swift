@@ -25,11 +25,15 @@ struct FloatingTabBar: View {
     var bottomPadding: CGFloat = 0
     let onSelect: (MobileTab) -> Void
     var onLongPressTab: ((MobileTab) -> Void)?
+    var swipeClearController: UnreadSwipeClearController?
+    var onClearUnread: ((MobileTab) -> Void)?
 
     @Namespace private var activePillNamespace
     @State private var longPressRevision = 0
     @State private var hoveredTab: MobileTab?
     @State private var pressedTab: MobileTab?
+    @GestureState private var activeSwipeDragTab: MobileTab?
+    @State private var handledTouchStartTab: MobileTab?
 
     private var isZh: Bool {
         locale.language.languageCode?.identifier == "zh"
@@ -77,6 +81,25 @@ struct FloatingTabBar: View {
         .animation(MobileMotion.animation(MobileMotion.emphasisDuration, reduceMotion: reduceMotion), value: conversationsUnread)
         .sensoryFeedback(.selection, trigger: selectedTab)
         .sensoryFeedback(.impact(weight: .medium), trigger: longPressRevision)
+        .onChange(of: conversationsUnread) { _, count in
+            swipeClearController?.syncLiveUnreadCount(for: .conversations, count: count)
+        }
+        .onChange(of: assistantUnread) { _, count in
+            swipeClearController?.syncLiveUnreadCount(for: .ada, count: count)
+        }
+        .onChange(of: activeSwipeDragTab) { previous, current in
+            guard let previous, current == nil else { return }
+            Task { @MainActor in
+                await Task.yield()
+                guard activeSwipeDragTab == nil else { return }
+                if handledTouchStartTab == previous {
+                    handledTouchStartTab = nil
+                }
+                if swipeClearController?.isInteracting(with: previous) == true {
+                    swipeClearController?.cancel()
+                }
+            }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("mobile-floating-tab-bar")
     }
@@ -84,47 +107,21 @@ struct FloatingTabBar: View {
     private func tabButton(for tab: MobileTab) -> some View {
         let isSelected = selectedTab == tab
         let title = label(for: tab)
-        let foreground = isSelected
-            ? (colorScheme == .dark ? mobileTheme.foreground : mobileTheme.action)
-            : mobileTheme.secondary
-        let activeFill = colorScheme == .dark
-            ? mobileTheme.active.opacity(0.92)
-            : mobileTheme.action.opacity(0.13)
+        let unreadCount = unreadCount(for: tab)
+        let isHighlighted = hoveredTab == tab || pressedTab == tab || (swipeClearController?.isTabPressing(tab) ?? false)
 
-        return tabIcon(for: tab, selected: isSelected)
-            .frame(width: 24, height: 24)
-            .overlay(alignment: .topTrailing) {
-                tabBadge(for: tab)
-                    .offset(x: 13, y: -4)
-            }
-            .foregroundStyle(foreground)
+        return tabIconWithBadge(for: tab, selected: isSelected)
+            .foregroundStyle(tabForeground(isSelected: isSelected))
             .padding(.horizontal, 6)
             .padding(.vertical, 4)
             .frame(minWidth: 0, maxWidth: .infinity, minHeight: Self.itemHeight)
             .background {
-                tabBackground(isSelected: isSelected, activeFill: activeFill,
-                              isHighlighted: hoveredTab == tab || pressedTab == tab)
+                tabBackground(isSelected: isSelected, activeFill: tabActiveFill, isHighlighted: isHighlighted)
             }
             .contentShape(Capsule())
             .hoverEffectDisabled()
-            .onContinuousHover { phase in
-                switch phase {
-                case .active:
-                    hoveredTab = tab
-                case .ended:
-                    if hoveredTab == tab {
-                        hoveredTab = nil
-                    }
-                }
-            }
-            .onTapGesture { onSelect(tab) }
-            .onLongPressGesture(minimumDuration: 0.35, perform: {
-                guard let onLongPressTab else { return }
-                longPressRevision += 1
-                onLongPressTab(tab)
-            }, onPressingChanged: { pressing in
-                updateTabPress(tab, pressing: pressing)
-            })
+            .onContinuousHover { handleHover($0, for: tab) }
+            .modifier(tabInteractionModifier(for: tab, unreadCount: unreadCount))
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(verbatim: title))
             .accessibilityValue(accessibilityValue(for: tab))
@@ -132,6 +129,12 @@ struct FloatingTabBar: View {
             .accessibilityAction(named: Text(isZh ? "编辑底部导航" : "Edit Bottom Bar")) {
                 onLongPressTab?(tab)
             }
+            .modifier(ClearUnreadAccessibilityActionModifier(
+                enabled: UnreadSwipeClearController.supportsSwipeClear(tab) && unreadCount > 0,
+                isZh: isZh
+            ) {
+                onClearUnread?(tab)
+            })
             .accessibilityIdentifier(tab.accessibilityID)
     }
 
@@ -161,9 +164,114 @@ struct FloatingTabBar: View {
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
+}
+
+private extension FloatingTabBar {
+    var tabActiveFill: Color {
+        colorScheme == .dark
+            ? mobileTheme.active.opacity(0.92)
+            : mobileTheme.action.opacity(0.13)
+    }
+
+    func tabForeground(isSelected: Bool) -> Color {
+        isSelected
+            ? (colorScheme == .dark ? mobileTheme.foreground : mobileTheme.action)
+            : mobileTheme.secondary
+    }
+
+    func unreadCount(for tab: MobileTab) -> Int {
+        switch tab {
+        case .conversations: conversationsUnread
+        case .ada: assistantUnread
+        default: 0
+        }
+    }
+
+    func tabIconWithBadge(for tab: MobileTab, selected: Bool) -> some View {
+        let isBadgeDetached = swipeClearController?.isBadgeDetached(for: tab) ?? false
+        let iconScale = swipeClearController?.tabIconScale(for: tab, reduceMotion: reduceMotion) ?? 1.0
+        return tabIcon(for: tab, selected: selected)
+            .scaleEffect(iconScale)
+            .animation(MobileMotion.animation(MobileMotion.microDuration, reduceMotion: reduceMotion), value: iconScale)
+            .frame(width: 24, height: 24)
+            .overlay(alignment: .topTrailing) {
+                tabBadge(for: tab)
+                    .opacity(isBadgeDetached ? 0 : 1)
+                    .onGeometryChange(for: CGPoint.self) { proxy in
+                        let frame = proxy.frame(in: .named(UnreadSwipeClearGeometry.coordinateSpaceName))
+                        return CGPoint(x: frame.midX, y: frame.midY)
+                    } action: { center in
+                        if UnreadSwipeClearController.supportsSwipeClear(tab) {
+                            swipeClearController?.updateBadgeAnchor(center, for: tab)
+                        }
+                    }
+                    .offset(x: 13, y: -4)
+            }
+    }
+
+    func handleHover(_ phase: HoverPhase, for tab: MobileTab) {
+        switch phase {
+        case .active:
+            hoveredTab = tab
+        case .ended:
+            if hoveredTab == tab {
+                hoveredTab = nil
+            }
+        }
+    }
+
+    func tabInteractionModifier(for tab: MobileTab, unreadCount: Int) -> TabInteractionModifier {
+        let isSwipeClearEnabled = swipeClearController != nil
+            && UnreadSwipeClearController.supportsSwipeClear(tab)
+            && (unreadCount > 0 || (swipeClearController?.isInteracting(with: tab) ?? false))
+        return TabInteractionModifier(
+            tab: tab,
+            useSwipeClear: isSwipeClearEnabled,
+            activeSwipeDragTab: $activeSwipeDragTab,
+            onSwipeChanged: { startLocation, currentLocation in
+                handleSwipeChanged(for: tab, startLocation: startLocation, currentLocation: currentLocation)
+            },
+            onSwipeEnded: { endLocation in
+                handleSwipeEnded(endLocation: endLocation)
+            },
+            onTap: { onSelect(tab) },
+            onLongPress: {
+                guard let onLongPressTab else { return }
+                longPressRevision += 1
+                onLongPressTab(tab)
+            },
+            onPressingChanged: { pressing in
+                updateTabPress(tab, pressing: pressing)
+            }
+        )
+    }
+
+    func handleSwipeChanged(for tab: MobileTab, startLocation: CGPoint, currentLocation: CGPoint) {
+        guard let controller = swipeClearController else { return }
+        let currentUnread = unreadCount(for: tab)
+        if handledTouchStartTab != tab {
+            handledTouchStartTab = tab
+            controller.beginPress(tab: tab, location: startLocation, unreadCount: currentUnread)
+        }
+        controller.updateDrag(location: currentLocation, unreadCount: currentUnread)
+    }
+
+    func handleSwipeEnded(endLocation: CGPoint) {
+        handledTouchStartTab = nil
+        guard let controller = swipeClearController else { return }
+        let result = controller.endDrag(location: endLocation, reduceMotion: reduceMotion)
+        switch result {
+        case let .tap(tappedTab):
+            onSelect(tappedTab)
+        case let .committed(clearedTab, _):
+            onClearUnread?(clearedTab)
+        case .rebounded, .none:
+            break
+        }
+    }
 
     @ViewBuilder
-    private func tabIcon(for tab: MobileTab, selected: Bool) -> some View {
+    func tabIcon(for tab: MobileTab, selected: Bool) -> some View {
         switch tab {
         case .ada:
             AssistantAvatar(
@@ -241,15 +349,13 @@ struct FloatingTabBar: View {
             .accessibilityHidden(true)
     }
 
-    private func dotBadge(color: Color) -> some View {
+    func dotBadge(color: Color) -> some View {
         Circle()
             .fill(color)
             .frame(width: 7, height: 7)
             .accessibilityHidden(true)
     }
-}
 
-private extension FloatingTabBar {
     func assetIcon(_ name: String) -> some View {
         Image(name)
             .renderingMode(.template)
@@ -303,5 +409,54 @@ private extension FloatingTabBar {
             return Text("\(count) 条未读消息")
         }
         return working ? Text(workingLabel) : Text("")
+    }
+}
+
+private struct TabInteractionModifier: ViewModifier {
+    let tab: MobileTab
+    let useSwipeClear: Bool
+    let activeSwipeDragTab: GestureState<MobileTab?>
+    let onSwipeChanged: (CGPoint, CGPoint) -> Void
+    let onSwipeEnded: (CGPoint) -> Void
+    let onTap: () -> Void
+    let onLongPress: () -> Void
+    let onPressingChanged: (Bool) -> Void
+
+    func body(content: Content) -> some View {
+        if useSwipeClear {
+            content.gesture(
+                DragGesture(minimumDistance: 0, coordinateSpace: .named(UnreadSwipeClearGeometry.coordinateSpaceName))
+                    .updating(activeSwipeDragTab) { _, state, _ in
+                        state = tab
+                    }
+                    .onChanged { value in
+                        onSwipeChanged(value.startLocation, value.location)
+                    }
+                    .onEnded { value in
+                        onSwipeEnded(value.location)
+                    }
+            )
+        } else {
+            content
+                .onTapGesture(perform: onTap)
+                .onLongPressGesture(minimumDuration: 0.35, perform: onLongPress, onPressingChanged: onPressingChanged)
+        }
+    }
+}
+
+private struct ClearUnreadAccessibilityActionModifier: ViewModifier {
+    let enabled: Bool
+    let isZh: Bool
+    let action: () -> Void
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.accessibilityAction(
+                named: Text(isZh ? "清除未读消息" : "Clear Unread Messages"),
+                action
+            )
+        } else {
+            content
+        }
     }
 }

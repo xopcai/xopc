@@ -21,6 +21,8 @@ struct AppRootView: View {
     @State private var projectChat = ProjectChatPresentation()
     @State private var assistantAgent = AssistantAgentState()
     @State private var unreadState = ConversationUnreadState()
+    @State private var unreadSwipeController = UnreadSwipeClearController()
+    @AppStorage("unread.swipeClearHintShown") private var unreadSwipeClearHintShown = false
     @State private var assistantReadTarget: AssistantReadTarget?
     @State private var sessionReadTarget: AssistantReadTarget?
     @State private var assistantWorking = false
@@ -79,6 +81,9 @@ struct AppRootView: View {
     var body: some View {
         rootPresentationShell
             .onChange(of: scenePhase) {
+                if scenePhase != .active {
+                    unreadSwipeController.cancel()
+                }
                 browserLive.handleScenePhaseChange(scenePhase)
                 Task {
                     await DeviceEndpointPool.shared.notifyAppLifecycle(
@@ -417,7 +422,9 @@ struct AppRootView: View {
                                 bottomPadding: tabBarBottomPadding,
                                 onSelect: { tab in
                                     appState.switchTab(tab)
-                                }
+                                },
+                                swipeClearController: unreadSwipeController,
+                                onClearUnread: handleSwipeClearUnread
                             )
                         }
                     }
@@ -485,10 +492,74 @@ struct AppRootView: View {
                 }
             }
             .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { bottomSafeAreaInset = $0 }
+            .onChange(of: showBottomTabBar) { _, visible in
+                if !visible {
+                    unreadSwipeController.cancel()
+                }
+            }
+            .onChange(of: sidebarOpen) { _, open in
+                if open {
+                    unreadSwipeController.cancel()
+                }
+            }
             .modifier(ChatSidebarPresentation(isOpen: sidebarPresented && !linkedProjectChat, canOpenBySwipe: canDragSidebar,
                                               onSetOpen: setSidebar) { sidebar })
             .background(mobileTheme.canvas.ignoresSafeArea())
+            .coordinateSpace(name: UnreadSwipeClearGeometry.coordinateSpaceName)
+            .overlay {
+                UnreadSwipeClearOverlay(
+                    controller: unreadSwipeController,
+                    assistantName: assistantAgent.record(using: appState.gatewayConfiguration)?.displayName,
+                    bottomInset: showBottomTabBar ? FloatingTabBar.pillHeight + tabBarBottomPadding + 14 : 24
+                )
+            }
         )
+    }
+
+    private var isZhLocale: Bool {
+        let resolvedLocale = (AppLanguage(rawValue: language) ?? .system).locale
+        return resolvedLocale.language.languageCode?.identifier == "zh"
+    }
+
+    private func handleSwipeClearUnread(_ tab: MobileTab) {
+        let configuration = appState.gatewayConfiguration
+        guard configuration.isUsableForNetwork else { return }
+        let startScope = ComposerDraftStore.accountScope(configuration)
+        let isZh = isZhLocale
+        switch tab {
+        case .conversations:
+            let clearedCount = unreadState.conversationsTotal(using: configuration)
+            guard clearedCount > 0 else { return }
+            Task {
+                let succeeded = await unreadState.markAllOrdinaryRead(using: configuration)
+                guard ComposerDraftStore.accountScope(appState.gatewayConfiguration) == startScope else { return }
+                if succeeded {
+                    let message = isZh ? "已清除 \(clearedCount) 条对话未读" : "Cleared \(clearedCount) unread chats"
+                    unreadSwipeController.showToast(message)
+                } else {
+                    let message = isZh ? "网络异常，未读清除失败" : "Network error, failed to clear unread"
+                    unreadSwipeController.showToast(message, isError: true)
+                }
+            }
+        case .ada:
+            let clearedCount = unreadState.assistantItem(using: configuration)?.unreadCount ?? 0
+            guard clearedCount > 0 else { return }
+            let trimmedName = (assistantAgent.record(using: configuration)?.displayName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let assistantName = trimmedName.isEmpty ? "Ada" : trimmedName
+            Task {
+                let succeeded = await unreadState.markAssistantAllRead(using: configuration)
+                guard ComposerDraftStore.accountScope(appState.gatewayConfiguration) == startScope else { return }
+                if succeeded {
+                    let message = isZh ? "已清除 \(assistantName) 未读" : "Cleared \(assistantName) unread"
+                    unreadSwipeController.showToast(message)
+                } else {
+                    let message = isZh ? "网络异常，未读清除失败" : "Network error, failed to clear unread"
+                    unreadSwipeController.showToast(message, isError: true)
+                }
+            }
+        default:
+            break
+        }
     }
 
     private var homeShell: AnyView {
@@ -614,6 +685,7 @@ struct AppRootView: View {
                     assistantWorking = false
                     assistantReadTarget = nil
                     sessionReadTarget = nil
+                    unreadSwipeController.cancel(dismissToast: true)
                     unreadState.reset(for: appState.gatewayConfiguration)
                     defaultAgentID = "main"
                     availableAgentIDs = []
@@ -1411,8 +1483,19 @@ struct AppRootView: View {
                     }
                 },
                 onMarkAllRead: {
+                    let isZh = isZhLocale
                     Task {
-                        await unreadState.markAllOrdinaryRead(using: configuration)
+                        let succeeded = await unreadState.markAllOrdinaryRead(using: configuration)
+                        if succeeded, !unreadSwipeClearHintShown {
+                            unreadSwipeClearHintShown = true
+                            let hint = isZh
+                                ? "已全部标为已读 · 长按底部「对话」上滑也可快捷清除"
+                                : "All marked read · Long-press Chats & swipe up next time"
+                            unreadSwipeController.showToast(hint, duration: 3.4)
+                        } else if !succeeded {
+                            let message = isZh ? "网络异常，未读清除失败" : "Network error, failed to clear unread"
+                            unreadSwipeController.showToast(message, isError: true)
+                        }
                     }
                 },
                 onDelete: handleConversationDeleted
