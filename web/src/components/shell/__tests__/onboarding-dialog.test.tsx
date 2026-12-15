@@ -6,7 +6,6 @@ import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
-  fetchWorkDiscoveryOnboarding: vi.fn(),
   cloudPending: false,
   needsSetup: false,
   desktop: false,
@@ -28,14 +27,7 @@ vi.mock('@/features/onboarding/use-needs-model-setup', () => ({
   }),
 }));
 
-vi.mock('@/features/onboarding/deep-understanding-onboarding', () => ({
-  DeepUnderstandingOnboarding: ({ onRequestClose }: { onRequestClose: () => void }) => (
-    <button data-testid="work-understanding-stage" onClick={onRequestClose}>Work understanding</button>
-  ),
-}));
-
 vi.mock('@/features/work-discovery/api', () => ({
-  fetchWorkDiscoveryOnboarding: mocks.fetchWorkDiscoveryOnboarding,
   dismissWorkDiscoveryOnboarding: mocks.dismissWorkDiscovery,
 }));
 
@@ -94,7 +86,6 @@ describe('OnboardingDialog', () => {
     mocks.desktop = true;
     mocks.needsSetup = true;
     mocks.cloudPending = true;
-    mocks.fetchWorkDiscoveryOnboarding.mockResolvedValue(null);
     const render = () => root.render(<MemoryRouter initialEntries={['/tasks']}><OnboardingDialog /><LocationProbe /></MemoryRouter>);
     await act(async () => { render(); });
     expect(document.body.querySelector('[data-testid="model-setup-stage"]')).not.toBeNull();
@@ -114,14 +105,14 @@ describe('OnboardingDialog', () => {
     expect(document.body.querySelector('[data-testid="cloud-onboarding-stage"]')).toBeNull();
   });
 
-  it('continues directly into work understanding after desktop setup when pending', async () => {
+  it('returns to chat after desktop setup without opening work understanding', async () => {
     mocks.desktop = true; mocks.needsSetup = true;
-    mocks.fetchWorkDiscoveryOnboarding.mockResolvedValue({ enabled: true, state: { status: 'not_started' } });
     mocks.refreshModels.mockImplementation(async () => { mocks.needsSetup = false; });
     await act(async () => root.render(<MemoryRouter initialEntries={['/tasks']}><OnboardingDialog /><LocationProbe /></MemoryRouter>));
     await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="model-setup-stage"]')!.click());
-    expect(document.querySelector('[data-testid="work-understanding-stage"]')).not.toBeNull();
-    expect(document.querySelector('[data-testid="cloud-onboarding-stage"]')).toBeNull();
+    expect(document.querySelector('[data-testid="work-understanding-stage"]')).toBeNull();
+    expect(document.querySelector('[data-testid="route"]')?.textContent).toBe('/chat');
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
   });
 
   it.each([
@@ -129,7 +120,6 @@ describe('OnboardingDialog', () => {
     ['Skip setup', () => document.querySelector<HTMLButtonElement>('[data-testid="skip-setup"]')!.click()],
   ])('handles %s with the same setup dismissal and save guard', async (_method, dismiss) => {
     mocks.desktop = true; mocks.needsSetup = true;
-    mocks.fetchWorkDiscoveryOnboarding.mockResolvedValue(null);
     await act(async () => root.render(<MemoryRouter><OnboardingDialog /></MemoryRouter>));
     await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="begin-setup-save"]')!.click());
     await act(async () => { dismiss(); });
@@ -156,12 +146,7 @@ describe('OnboardingDialog', () => {
     }
   });
 
-  it('opens work understanding on Day 0 when model setup is complete and work discovery is pending', async () => {
-    mocks.fetchWorkDiscoveryOnboarding.mockResolvedValue({
-      enabled: true,
-      state: { status: 'not_started' },
-    });
-
+  it('stays closed when neither model setup nor Cloud authorization is pending', async () => {
     await act(async () => {
       root.render(
         <MemoryRouter initialEntries={['/chat']}>
@@ -171,13 +156,12 @@ describe('OnboardingDialog', () => {
       await Promise.resolve();
     });
 
-    expect(document.body.querySelector('[data-testid="work-understanding-stage"]')).not.toBeNull();
     expect(document.body.querySelector('[data-testid="model-setup-stage"]')).toBeNull();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
   });
 
   it('shows Cloud authorization on the Gateway home route when a model is already configured', async () => {
     mocks.cloudPending = true;
-    mocks.fetchWorkDiscoveryOnboarding.mockResolvedValue(null);
 
     await act(async () => {
       root.render(
@@ -197,7 +181,6 @@ describe('OnboardingDialog', () => {
     ['/assistant', 'personal'],
   ])('uses %s context for the global Cloud guide', async (route, context) => {
     mocks.cloudPending = true;
-    mocks.fetchWorkDiscoveryOnboarding.mockResolvedValue(null);
 
     await act(async () => {
       root.render(

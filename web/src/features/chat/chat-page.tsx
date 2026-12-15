@@ -79,6 +79,7 @@ import {
   buildWelcomeSpotlight,
   type WelcomeSuggestionSelection,
 } from '@/features/chat/welcome/welcome-suggestions';
+import { WorkDiscoverySuggestion } from '@/features/onboarding/work-discovery-suggestion';
 import {
   useExternalRuntimesFast,
   useQuickConnectExternalRuntime,
@@ -1037,6 +1038,12 @@ export function ChatPage({
                           />
                         ) : (
                           <>
+                            <WorkDiscoverySuggestion
+                              active={!embedded && !readOnly && !personal && !automationWorkspace && !taskId}
+                              conversationId={session.conversationId || null}
+                              hasAssistantMessage={msgSlice.items.some((message) => message.role === 'assistant')}
+                              running={running}
+                            />
                             {!embedded && sessionMetadata?.handoffs.length ? (
                               <SessionHandoffOutgoingStrip
                                 handoffs={sessionMetadata.handoffs}

@@ -1,7 +1,7 @@
 import type { ModelSetupPreview } from '@xopcai/gateway-contract';
 
-import { Check, CheckCircle2, ChevronRight, LoaderCircle, Pencil } from 'lucide-react';
-import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { Check, ChevronRight, LoaderCircle, Pencil } from 'lucide-react';
+import { useEffect, useReducer, useRef, useState } from 'react';
 
 import { ExternalRuntimeAvatar } from '@/components/brand/external-runtime-avatar';
 import { externalRuntimeLabel } from '@/components/brand/external-runtime-badge';
@@ -38,10 +38,7 @@ interface OnboardingCardProps {
   onPendingChange?: (pending: boolean) => void;
 }
 
-type OnboardingStep = 'callName' | 'provider' | 'success';
-
 type OnboardingState = {
-  step: OnboardingStep;
   selectedProvider: string | null;
   busy: boolean;
   error: string | null;
@@ -53,7 +50,6 @@ type OnboardingAction =
   | { type: 'prefillCallName'; value: string };
 
 const initialOnboarding: OnboardingState = {
-  step: 'callName',
   selectedProvider: null,
   busy: false,
   error: null,
@@ -69,29 +65,6 @@ function onboardingReducer(state: OnboardingState, action: OnboardingAction): On
   }
 }
 
-const STEP_ORDER: OnboardingStep[] = ['callName', 'provider', 'success'];
-
-const stepNumber = (step: OnboardingStep): number => STEP_ORDER.indexOf(step) + 1;
-
-function OnboardingProgress({ step, label }: { step: OnboardingStep; label: string }) {
-  const current = stepNumber(step) - 1;
-  return (
-    <div className="flex items-center gap-1.5" aria-label={label}>
-      {STEP_ORDER.map((item, index) => (
-        <span
-          key={item}
-          className={cn(
-            'h-1.5 rounded-full transition-[width,background-color] duration-200 motion-reduce:transition-none',
-            index === current ? 'w-5 bg-accent' : 'w-1.5',
-            index < current ? 'bg-accent/45' : index > current ? 'bg-edge-strong' : undefined,
-          )}
-          aria-hidden
-        />
-      ))}
-    </div>
-  );
-}
-
 export function OnboardingCard({ onComplete, onDismiss, canDismiss = true, onPendingChange }: OnboardingCardProps) {
   const language = useLocaleStore((s) => s.language);
   const setLanguage = useLocaleStore((s) => s.setLanguage);
@@ -104,12 +77,14 @@ export function OnboardingCard({ onComplete, onDismiss, canDismiss = true, onPen
   const providerData = useConnectedProviders();
   const desktop = isElectron();
   const applyingCloud = useRef(false);
+  const callNameEdited = useRef(false);
+  const profileLoad = useRef<Promise<string>>(Promise.resolve(''));
   const [cloudAuthorized, setCloudAuthorized] = useState(false);
   const [cloudSetup, setCloudSetup] = useState<ModelSetupPreview | null>(null);
   const [detectedRuntimes, setDetectedRuntimes] = useState<ExternalRuntimeFastDetection[]>([]);
   const cloudConnected = cloudAuthorized || providerData.cards.some(provider => provider.id === 'xopc-cloud' && provider.configured);
   const {
-    step, selectedProvider, busy, error, callName,
+    selectedProvider, busy, error, callName,
   } = state;
 
   useEffect(() => { onPendingChange?.(busy); return () => onPendingChange?.(false); }, [busy, onPendingChange]);
@@ -122,24 +97,17 @@ export function OnboardingCard({ onComplete, onDismiss, canDismiss = true, onPen
     return () => { cancelled = true; };
   }, []);
 
-  const stepLabel = useMemo(
-    () => o.stepOf.replace('{{current}}', String(stepNumber(step))).replace('{{total}}', String(STEP_ORDER.length)),
-    [o.stepOf, step],
-  );
-
   useEffect(() => {
     let cancelled = false;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
-    void (async () => {
+    profileLoad.current = (async () => {
       for (let attempt = 0; attempt < 3; attempt += 1) {
         try {
           const { profile, suggestedCallName } = await fetchUserProfile();
-          if (cancelled) return;
-          const prefill = profile.callName.trim() || suggestedCallName?.trim();
-          if (prefill) {
-            dispatch({ type: 'prefillCallName', value: prefill });
-          }
-          return;
+          if (cancelled) return '';
+          const prefill = profile.callName.trim() || suggestedCallName?.trim() || '';
+          if (prefill) dispatch({ type: 'prefillCallName', value: prefill });
+          return prefill;
         } catch {
           if (attempt < 2) {
             await new Promise<void>((resolve) => {
@@ -148,6 +116,7 @@ export function OnboardingCard({ onComplete, onDismiss, canDismiss = true, onPen
           }
         }
       }
+      return '';
     })();
     return () => {
       cancelled = true;
@@ -156,35 +125,16 @@ export function OnboardingCard({ onComplete, onDismiss, canDismiss = true, onPen
   }, []);
 
   const persistProfileSilently = async () => {
-    const normalizedCallName = callName.trim();
     try {
+      const loadedName = await profileLoad.current;
+      const normalizedCallName = callNameEdited.current ? callName.trim() : (callName.trim() || loadedName);
       await updateUserProfile({
         ...(normalizedCallName ? { callName: normalizedCallName } : {}),
         timezone: detectBrowserTimezone(),
         locale: language === 'zh' ? 'zh-CN' : 'en-US',
       });
     } catch {
-      // Optional profile defaults must never block first-run setup on desktop.
-    }
-  };
-
-  const continueFromCallName = async () => {
-    const normalizedCallName = callName.trim();
-    dispatch({ type: 'patch', patch: { busy: true, error: null } });
-    try {
-      await updateUserProfile({
-        ...(normalizedCallName ? { callName: normalizedCallName } : {}),
-        timezone: detectBrowserTimezone(),
-        locale: language === 'zh' ? 'zh-CN' : 'en-US',
-      });
-      dispatch({ type: 'patch', patch: { step: 'provider' } });
-    } catch {
-      dispatch({
-        type: 'patch',
-        patch: { error: language === 'zh' ? '称呼暂未保存，可重试或稍后设置并继续连接模型。若登录已失效，请先重新连接本机服务。' : 'Your name was not saved. Retry or set it later and continue to model setup. Reconnect the service if your sign-in has expired.' },
-      });
-    } finally {
-      dispatch({ type: 'patch', patch: { busy: false } });
+      // Optional profile defaults must never block first-run setup.
     }
   };
 
@@ -217,7 +167,8 @@ export function OnboardingCard({ onComplete, onDismiss, canDismiss = true, onPen
         await completeDesktopSilently();
         return;
       }
-      dispatch({ type: 'patch', patch: { step: 'success' } });
+      await persistProfileSilently();
+      await onComplete();
     } catch (cause) {
       dispatch({ type: 'patch', patch: { error: cause instanceof Error ? cause.message : String(cause) } });
     } finally {
@@ -226,11 +177,16 @@ export function OnboardingCard({ onComplete, onDismiss, canDismiss = true, onPen
     }
   };
 
-  const completeOnboarding = async () => {
+  const completeWebSetup = async () => {
     dispatch({ type: 'patch', patch: { busy: true, error: null } });
-    try { await onComplete(); }
-    catch (cause) { dispatch({ type: 'patch', patch: { error: cause instanceof Error ? cause.message : String(cause) } }); }
-    finally { dispatch({ type: 'patch', patch: { busy: false } }); }
+    try {
+      await persistProfileSilently();
+      await onComplete();
+    } catch (cause) {
+      dispatch({ type: 'patch', patch: { error: cause instanceof Error ? cause.message : String(cause) } });
+    } finally {
+      dispatch({ type: 'patch', patch: { busy: false } });
+    }
   };
 
   const skipButton = canDismiss ? (
@@ -276,7 +232,10 @@ export function OnboardingCard({ onComplete, onDismiss, canDismiss = true, onPen
                     autoComplete="name"
                     aria-label={o.profileCallNameLabel}
                     value={callName}
-                    onChange={(event) => dispatch({ type: 'patch', patch: { callName: event.target.value } })}
+                    onChange={(event) => {
+                      callNameEdited.current = true;
+                      dispatch({ type: 'patch', patch: { callName: event.target.value } });
+                    }}
                     onBlur={() => setEditingName(false)}
                     onKeyDown={(event) => {
                       if (event.key === 'Enter') {
@@ -387,8 +346,8 @@ export function OnboardingCard({ onComplete, onDismiss, canDismiss = true, onPen
                 </span>
                 <span className="truncate">
                   {zh
-                    ? `已检测到本机 ${detectedRuntimes.map((entry) => externalRuntimeLabel(entry.kind, 'short')).join('、')}，下一步可一键接入并叠加记忆与手机远程控制`
-                    : `Detected ${detectedRuntimes.map((entry) => externalRuntimeLabel(entry.kind, 'short')).join(', ')} — connect in the next step for memory & mobile control`}
+                    ? `已检测到本机 ${detectedRuntimes.map((entry) => externalRuntimeLabel(entry.kind, 'short')).join('、')}，完成后可在设置中一键接入并叠加记忆与手机远程控制`
+                    : `Detected ${detectedRuntimes.map((entry) => externalRuntimeLabel(entry.kind, 'short')).join(', ')} — connect later in Settings for memory & mobile control`}
                 </span>
               </div>
             ) : null}
@@ -424,7 +383,7 @@ export function OnboardingCard({ onComplete, onDismiss, canDismiss = true, onPen
   }
 
   return (
-    <div className="xopc-onboarding-experience relative flex h-full min-h-0 w-full flex-col overflow-hidden" data-step={step}>
+    <div className="xopc-onboarding-experience relative flex h-full min-h-0 w-full flex-col overflow-hidden" data-step="provider">
       <header className="relative z-20 flex h-18 shrink-0 items-center justify-end px-5 sm:px-8 lg:px-10">
         <div className="flex items-center gap-2">
           <OnboardingLanguageSwitch
@@ -439,126 +398,52 @@ export function OnboardingCard({ onComplete, onDismiss, canDismiss = true, onPen
 
       <main className="xopc-onboarding-scroll relative z-10 grid min-h-0 flex-1 overflow-y-auto lg:grid-cols-[minmax(18rem,0.8fr)_minmax(30rem,1.2fr)]">
         <section className="xopc-onboarding-visual relative hidden min-h-0 items-center justify-center overflow-hidden lg:flex">
-          <Loopi className="size-72 text-fg-muted" interactive language={language} mood={error ? 'care' : busy ? 'work' : step === 'success' ? 'done' : step === 'callName' ? 'listen' : 'decision'} />
+          <Loopi className="size-72 text-fg-muted" interactive language={language} mood={error ? 'care' : busy ? 'work' : 'decision'} />
         </section>
 
         <section className="app-main-surface xopc-onboarding-scroll flex min-h-[30rem] items-center overflow-y-auto bg-surface-panel px-5 py-8 sm:px-10 lg:min-h-0 lg:px-[clamp(3rem,6vw,6rem)]">
-          <div className="xopc-onboarding-stage w-full max-w-[30rem]" key={step}>
-            <div className="mb-3 lg:hidden"><Loopi className="size-20" mood={error ? 'care' : busy ? 'work' : step === 'success' ? 'done' : 'listen'} /></div>
-            {step === 'callName' ? (
-              <div className="flex min-h-[30rem] flex-col">
-                <p className="text-xs font-medium tracking-wide text-accent-fg">{o.title}</p>
-                <h1 className="mt-3 text-[2rem] font-semibold leading-tight tracking-[-0.035em] text-fg sm:text-4xl">{o.step0Title}</h1>
-                <p className="mt-3 max-w-md text-sm leading-6 text-fg-muted">{o.step0Subtitle}</p>
-                <label className="mt-9 block">
-                  <span className="mb-2 flex items-center justify-between text-[13px] font-medium text-fg-muted">
-                    <span>{o.profileCallNameLabel}</span>
-                    <span className="font-normal text-fg-subtle">{language === 'zh' ? '可选' : 'Optional'}</span>
+          <div className="xopc-onboarding-stage w-full max-w-[30rem]">
+            <div className="mb-3 lg:hidden"><Loopi className="size-20" mood={error ? 'care' : busy ? 'work' : 'decision'} /></div>
+            <div className="flex min-h-[30rem] flex-col">
+              <h1 className="text-[2rem] font-semibold leading-tight tracking-[-0.035em] text-fg sm:text-4xl">{o.step1Title}</h1>
+              <p className="mt-3 max-w-md text-sm leading-6 text-fg-muted">{o.step1Subtitle}</p>
+              <div className="mt-8">
+                <OnboardingProviderGrid
+                  onSelect={(id) => {
+                    dispatch({ type: 'patch', patch: { selectedProvider: id, error: null } });
+                    setProviderDialogOpen(true);
+                  }}
+                  onBrowseProviders={() => { dispatch({ type: 'patch', patch: { selectedProvider: null } }); setProviderDialogOpen(true); }}
+                  disabled={busy}
+                  browseDisabled={providerData.loading}
+                />
+              </div>
+              {detectedRuntimes.length > 0 ? (
+                <div
+                  data-onboarding-detected-runtimes-hint
+                  className="mt-4 flex items-center gap-2 rounded-xl border border-edge bg-surface-base/70 px-3 py-2 text-xs text-fg-muted"
+                >
+                  <span className="flex shrink-0 items-center gap-1">
+                    {detectedRuntimes.map((entry) => (
+                      <ExternalRuntimeAvatar key={entry.kind} kind={entry.kind} size={16} />
+                    ))}
                   </span>
-                  <input
-                    autoFocus
-                    autoComplete="name"
-                    value={callName}
-                    onChange={(event) => dispatch({ type: 'patch', patch: { callName: event.target.value } })}
-                    onKeyDown={(event) => { if (event.key === 'Enter' && !busy) void continueFromCallName(); }}
-                    placeholder={o.profileCallNamePlaceholder}
-                    className="h-12 w-full rounded-xl border border-edge bg-surface-base/80 px-3.5 text-[15px] text-fg outline-none transition-[border-color,box-shadow,background-color] duration-200 placeholder:text-fg-subtle hover:border-edge-strong focus:border-accent focus:bg-surface-base focus:ring-4 focus:ring-accent/10 motion-reduce:transition-none"
-                  />
-                </label>
-                <div className="mt-3 min-h-5">{error ? <p className="text-sm text-danger" role="alert">{error}</p> : null}</div>
-                <Button variant="ghost" className="self-start" disabled={busy} onClick={() => dispatch({ type: 'patch', patch: { step: 'provider', error: null } })}>
-                  {language === 'zh' ? '稍后设置称呼' : 'Set name later'}
-                </Button>
-                <div className="mt-auto flex flex-wrap items-center justify-between gap-3 pt-10">
-                  <OnboardingProgress step={step} label={stepLabel} />
-                  <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
-                    {skipButton}
-                    <Button variant="primary" className="h-11 px-5" disabled={busy} onClick={() => void continueFromCallName()}>
-                      {busy ? <LoaderCircle className="size-4 animate-spin" aria-hidden /> : null}
-                      {busy ? o.savingProfile : o.continue}
-                      {!busy ? <ChevronRight className="size-4" aria-hidden /> : null}
-                    </Button>
-                  </div>
+                  <span className="min-w-0 truncate">
+                    {language === 'zh'
+                      ? `已检测到本机 ${detectedRuntimes.map((entry) => externalRuntimeLabel(entry.kind, 'short')).join('、')}，完成后可在设置中一键接入`
+                      : `Detected ${detectedRuntimes.map((entry) => externalRuntimeLabel(entry.kind, 'short')).join(', ')} locally — connect later in Settings`}
+                  </span>
                 </div>
+              ) : null}
+              <div className="mt-3 min-h-5">{error ? <p className="text-sm text-danger" role="alert">{error}</p> : null}</div>
+              <div className="mt-auto flex items-center justify-end gap-3 pt-8">
+                {skipButton}
               </div>
-            ) : null}
-
-            {step === 'provider' ? (
-              <div className="flex min-h-[30rem] flex-col">
-                <h1 className="text-[2rem] font-semibold leading-tight tracking-[-0.035em] text-fg sm:text-4xl">{o.step1Title}</h1>
-                <p className="mt-3 max-w-md text-sm leading-6 text-fg-muted">{o.step1Subtitle}</p>
-                <div className="mt-8">
-                  <OnboardingProviderGrid
-                    onSelect={(id) => {
-                      dispatch({ type: 'patch', patch: { selectedProvider: id, error: null } });
-                      setProviderDialogOpen(true);
-                    }}
-                    onBrowseProviders={() => { dispatch({ type: 'patch', patch: { selectedProvider: null } }); setProviderDialogOpen(true); }}
-                    disabled={busy}
-                    browseDisabled={providerData.loading}
-                  />
-                </div>
-                {detectedRuntimes.length > 0 ? (
-                  <div
-                    data-onboarding-detected-runtimes-hint
-                    className="mt-4 flex items-center gap-2 rounded-xl border border-edge bg-surface-base/70 px-3 py-2 text-xs text-fg-muted"
-                  >
-                    <span className="flex shrink-0 items-center gap-1">
-                      {detectedRuntimes.map((entry) => (
-                        <ExternalRuntimeAvatar key={entry.kind} kind={entry.kind} size={16} />
-                      ))}
-                    </span>
-                    <span className="min-w-0 truncate">
-                      {language === 'zh'
-                        ? `已检测到本机 ${detectedRuntimes.map((entry) => externalRuntimeLabel(entry.kind, 'short')).join('、')}，完成模型配置后可一键接入`
-                        : `Detected ${detectedRuntimes.map((entry) => externalRuntimeLabel(entry.kind, 'short')).join(', ')} locally — connect in the next step`}
-                    </span>
-                  </div>
-                ) : null}
-                <div className="mt-3 min-h-5">{error ? <p className="text-sm text-danger" role="alert">{error}</p> : null}</div>
-                <div className="mt-auto grid grid-cols-[1fr_auto_1fr] items-center gap-3 pt-8">
-                  <Button variant="ghost" className="justify-self-start" disabled={busy} onClick={() => dispatch({ type: 'patch', patch: { step: 'callName', error: null } })}>{o.back}</Button>
-                  <OnboardingProgress step={step} label={stepLabel} />
-                  <div className="justify-self-end">{skipButton}</div>
-                </div>
-              </div>
-            ) : null}
-
-            {step === 'success' ? (
-              <div className="flex min-h-[30rem] flex-col">
-                <span className="flex size-11 items-center justify-center rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
-                  <CheckCircle2 className="size-6" aria-hidden />
-                </span>
-                <p className="mt-6 text-xs font-medium tracking-wide text-accent-fg">
-                  {language === 'zh' ? '模型设置完成' : 'Model setup complete'}
-                </p>
-                <h1 className="mt-3 text-[2rem] font-semibold leading-tight tracking-[-0.035em] text-fg sm:text-4xl">
-                  {language === 'zh' ? '一切准备好了' : 'You’re ready to go'}
-                </h1>
-                <p className="mt-3 max-w-md text-sm leading-6 text-fg-muted">
-                  {cloudSetup
-                    ? (language === 'zh' ? '已配置并开启账号可用的模型能力，电脑操作默认关闭。' : 'Available model capabilities are configured and enabled. Computer control stays off by default.')
-                    : (language === 'zh' ? '模型服务配置已保存，可以开始对话。' : 'Model service settings are saved. You can start a conversation.')}
-                  {cloudSetup?.uses.some(use => !use.selected) ? (language === 'zh' ? ' 部分能力暂无可用模型，可稍后在模型设置中查看。' : ' Some capabilities have no available model. Review them in Model settings.') : null}
-                </p>
-                <div className="mt-3 min-h-5">{error ? <p className="text-sm text-danger" role="alert">{error}</p> : null}</div>
-                <div className="mt-auto flex flex-wrap items-center justify-between gap-3 pt-10">
-                  <OnboardingProgress step={step} label={stepLabel} />
-                  <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
-                    {skipButton}
-                    <Button variant="primary" className="h-11 px-5" disabled={busy} onClick={() => void completeOnboarding()}>
-                      {busy ? <LoaderCircle className="size-4 animate-spin" aria-hidden /> : null}
-                      {language === 'zh' ? '开始使用 XOPC' : 'Start using XOPC'}
-                      {!busy ? <ChevronRight className="size-4" aria-hidden /> : null}
-                    </Button>
-                  </div>
-                </div>
-              </div>
-            ) : null}
+            </div>
           </div>
         </section>
       </main>
-      {!desktop ? <AddProviderDialog
+      <AddProviderDialog
         open={providerDialogOpen}
         initialProviderId={selectedProvider ?? undefined}
         onOpenChange={setProviderDialogOpen}
@@ -573,9 +458,9 @@ export function OnboardingCard({ onComplete, onDismiss, canDismiss = true, onPen
             return;
           }
           setProviderDialogOpen(false);
-          dispatch({ type: 'patch', patch: { step: 'success', error: null } });
+          void completeWebSetup();
         }}
-      /> : null}
+      />
     </div>
   );
 }

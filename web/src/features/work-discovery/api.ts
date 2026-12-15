@@ -14,6 +14,7 @@ export type WorkDiscoveryOnboardingSnapshot = {
   state: {
     status: 'not_started' | 'in_progress' | 'completed' | 'dismissed';
     activeRunId?: string;
+    firstChatCompletedAt?: number;
   };
 };
 
@@ -269,6 +270,13 @@ export async function dismissWorkDiscoveryOnboarding(): Promise<void> {
   await fetchJson(apiUrl('/api/onboarding/work-discovery'), {
     method: 'PATCH',
     body: JSON.stringify({ status: 'dismissed' }),
+  });
+}
+
+export async function markWorkDiscoveryFirstChatCompleted(): Promise<void> {
+  await fetchJson(apiUrl('/api/onboarding/work-discovery'), {
+    method: 'PATCH',
+    body: JSON.stringify({ firstChatCompleted: true }),
   });
 }
 

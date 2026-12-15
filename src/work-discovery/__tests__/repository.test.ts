@@ -14,8 +14,11 @@ import {
 import { listUserAssertionSources, reconcileAssertion } from '../../user-model/index.js';
 import {
   createWorkDiscoveryRun,
+  getWorkDiscoveryOnboardingState,
   getWorkDiscoveryRun,
+  markWorkDiscoveryFirstChatCompleted,
   setWorkDiscoveryFeedback,
+  setWorkDiscoveryOnboardingState,
 } from '../repository.js';
 import {
   listWorkDiscoveryDirectorySources,
@@ -158,5 +161,29 @@ describe('work discovery repository', () => {
     ]);
     expect(revokeWorkDiscoveryDirectorySource(source.id, 20)).toMatchObject({ status: 'revoked', updatedAt: 20 });
     expect(listWorkDiscoveryDirectorySources()).toEqual([]);
+  });
+
+  it('records the first successful chat once and leaves finished onboarding unchanged', () => {
+    expect(getWorkDiscoveryOnboardingState()).toMatchObject({ status: 'not_started' });
+    expect(getWorkDiscoveryOnboardingState().firstChatCompletedAt).toBeUndefined();
+
+    expect(markWorkDiscoveryFirstChatCompleted(50)).toMatchObject({
+      status: 'not_started',
+      firstChatCompletedAt: 50,
+      updatedAt: 50,
+    });
+    expect(markWorkDiscoveryFirstChatCompleted(80).firstChatCompletedAt).toBe(50);
+
+    expect(setWorkDiscoveryOnboardingState({ status: 'dismissed', nowMs: 90 })).toMatchObject({
+      status: 'dismissed',
+      firstChatCompletedAt: 50,
+    });
+    expect(markWorkDiscoveryFirstChatCompleted(100).firstChatCompletedAt).toBe(50);
+  });
+
+  it('does not stamp a first chat onto onboarding that is already finished', () => {
+    setWorkDiscoveryOnboardingState({ status: 'completed', nowMs: 10 });
+    expect(markWorkDiscoveryFirstChatCompleted(20).firstChatCompletedAt).toBeUndefined();
+    expect(markWorkDiscoveryFirstChatCompleted(20).status).toBe('completed');
   });
 });

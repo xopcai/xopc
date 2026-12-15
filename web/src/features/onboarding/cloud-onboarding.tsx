@@ -23,6 +23,7 @@ export function useCloudOnboarding(enabled: boolean) {
   const { data, error, mutate } = useSWR(enabled ? KEY : null, fetchStatus, { revalidateOnFocus: false });
   return {
     ready: Boolean(data) && !error,
+    loading: enabled && !data && !error,
     pending: data?.status === 'unseen' && !data.hasGrant,
     refresh: () => mutate(),
     dismiss: async () => {
