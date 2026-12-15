@@ -441,4 +441,40 @@ describe('ChatPageHeaderRegistration', () => {
     act(() => window.dispatchEvent(new KeyboardEvent('keydown', { ctrlKey: true, key: 'b', shiftKey: true, bubbles: true, cancelable: true })));
     expect(useSideChatStore.getState().panes['session-1']?.open).toBe(false);
   });
+
+  it('shows a running dot on the collapsed workspace trigger and opens the active side chat on click', () => {
+    useSideChatStore.setState({
+      panes: { 'session-1': { open: false, activeId: 'side-run' } },
+      tabs: [
+        { id: 'side-run', parentConversationId: 'session-1', title: 'Side chat', runId: 'run-1' },
+      ],
+    });
+    act(() => {
+      root.render(
+        <MemoryRouter initialEntries={['/chat/session-1']}>
+          <ChatPageHeaderRegistration
+            chatHeadline="Project planning"
+            chatAgents={[]}
+            showChatAgentSelector={false}
+            chatAgentId="main"
+            onChatAgentChange={() => {}}
+            chatAgentDisabled={false}
+            conversationId="session-1"
+            hasMessages
+          />
+          <HeaderEnd />
+        </MemoryRouter>,
+      );
+    });
+
+    const trigger = container.querySelector<HTMLButtonElement>('[data-workspace-trigger]');
+    expect(trigger).not.toBeNull();
+    expect(trigger?.getAttribute('aria-label')).toContain('Side chat is still responding');
+    expect(trigger?.querySelector('[data-side-chat-running-indicator="running"]')).not.toBeNull();
+
+    act(() => trigger!.click());
+    expect(useRightWorkspaceStore.getState().panes['session-1']?.open).toBe(true);
+    expect(useRightWorkspaceStore.getState().panes['session-1']?.activeId).toBe('side:side-run');
+    expect(useSideChatStore.getState().panes['session-1']).toEqual({ open: true, activeId: 'side-run' });
+  });
 });

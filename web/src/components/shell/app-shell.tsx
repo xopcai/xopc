@@ -21,6 +21,7 @@ import { ElectronGatewayExitBanner } from '@/features/electron/electron-gateway-
 import { EndpointToolBridge } from '@/features/endpoint-tools/endpoint-tool-bridge';
 import { ElectronMenuListener } from '@/features/electron/electron-menu-listener';
 import { GatewayRestartBanner } from '@/features/gateway/gateway-restart-banner';
+import { GlobalSessionRecoveryBanner } from '@/features/gateway/session-recovery-banner-global';
 import { UpdateReminderBar } from '@/features/updater/update-reminder-bar';
 import { ExternalRuntimeHotDetectBanner } from '@/features/settings/agents/external-runtime-hot-detect-banner';
 import { useUpdateReminder } from '@/features/updater/use-update-reminder';
@@ -364,6 +365,7 @@ function AppShellContent() {
           <ElectronGatewayExitBanner />
           <UpdateReminderBar reminder={updateReminder} />
           <GatewayRestartBanner />
+          <GlobalSessionRecoveryBanner />
           <ExternalRuntimeHotDetectBanner />
         </TopBannerStack>
         <div className="flex min-h-0 min-w-0 flex-1 flex-row overflow-hidden">

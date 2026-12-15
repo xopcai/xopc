@@ -190,7 +190,7 @@ export class XopcAssistantViewModel {
     let rollbackSnapshot: XopcAssistantUnreadSnapshot | null = prev;
     try {
       let target = prev;
-      if (!target || !target.transcriptId) {
+      if (!target || !target.transcriptId || target.lastSeq <= 0) {
         const fetched = JSON.parse(
           await gatewaySession.request('/api/assistant/unread'),
         ) as XopcAssistantUnreadResponse;

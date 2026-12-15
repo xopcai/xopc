@@ -25,6 +25,7 @@ import {
   getElectronShellLanguage,
   shouldKeepAppInBackground,
 } from './system-settings-ipc.js';
+import { isTrustedElectronRendererUrl } from './trusted-renderer.js';
 import {
   appendWindowLifecycleLog,
   redactUrlForLog,
@@ -318,6 +319,49 @@ export function hideMainWindow(
     return;
   }
   win.hide();
+}
+
+export type HistoryNavigationDelta = -1 | 1;
+
+export type HistoryNavigationWindowTarget = Pick<BrowserWindow, 'isDestroyed' | 'on'> & {
+  webContents: Pick<BrowserWindow['webContents'], 'isDestroyed' | 'getURL' | 'send'>;
+};
+
+/**
+ * Map OS-level back/forward triggers to renderer history navigation:
+ * - Windows / Linux mouse side buttons & browser keys (`app-command`)
+ * - macOS trackpad 3-finger / utility swipe gestures (`swipe`)
+ */
+export function attachWindowHistoryNavigation(
+  win: HistoryNavigationWindowTarget,
+  deps: {
+    onEmbeddedBrowserNavigate?: (delta: HistoryNavigationDelta) => boolean;
+  } = {},
+): void {
+  const dispatch = (delta: HistoryNavigationDelta): void => {
+    if (win.isDestroyed()) return;
+    if (deps.onEmbeddedBrowserNavigate?.(delta)) return;
+    const wc = win.webContents;
+    if (wc.isDestroyed()) return;
+    if (!isTrustedElectronRendererUrl(wc.getURL())) return;
+    wc.send('menu:history-navigate', delta);
+  };
+
+  win.on('app-command', (_event, command) => {
+    if (command === 'browser-backward') {
+      dispatch(-1);
+    } else if (command === 'browser-forward') {
+      dispatch(1);
+    }
+  });
+
+  win.on('swipe', (_event, direction) => {
+    if (direction === 'left') {
+      dispatch(-1);
+    } else if (direction === 'right') {
+      dispatch(1);
+    }
+  });
 }
 
 export function attachMainWindowCloseHandler(

@@ -488,7 +488,7 @@ export function cancelQueuedSessionInput(conversationId: string, id: string, ver
   });
 }
 
-const CRASH_SENTINEL_WINDOW_MS = 2 * 60_000;
+const CRASH_SENTINEL_WINDOW_MS = 15 * 60_000;
 
 export function recoverSessionInputState(now = Date.now()): string[] {
   return runSqliteWriteTransaction((db) => {
@@ -506,7 +506,7 @@ export function recoverSessionInputState(now = Date.now()): string[] {
         OR session_inputs.created_at_ms >= json_extract(wait.data_json, '$.createdAt')) LIMIT 1
     ) WHERE kind = 'message' AND status IN ('running','injecting')
       AND (payload_json IS NULL OR json_extract(payload_json, '$.connectionBarrier') = 1)`).run();
-    // Synthesize short-window crash sentinels for recently interrupted ordinary runs that did not
+    // Synthesize crash sentinels for recently active ordinary runs that did not
     // go through graceful shutdown (e.g. OOM / SIGKILL / supervisor respawn) so restart recovery
     // evaluates them through the exact same L1/L2/L3 safety gate.
     const recentCrashed = db.prepare(`SELECT input.id, input.conversation_id, input.run_id,
@@ -518,8 +518,13 @@ export function recoverSessionInputState(now = Date.now()): string[] {
         AND input.status = 'running'
         AND input.task_run_id IS NULL
         AND input.run_id IS NOT NULL
-        AND input.payload_json IS NULL
-        AND input.updated_at_ms >= ?
+        AND (input.payload_json IS NULL OR json_extract(input.payload_json, '$.restartContinuation') = 1)
+        AND MAX(
+          input.updated_at_ms,
+          COALESCE(runtime.updated_at_ms, 0),
+          COALESCE((SELECT MAX(cp.updated_at_ms) FROM run_stream_checkpoints cp WHERE cp.run_id = input.run_id), 0),
+          COALESCE((SELECT MAX(j.updated_at_ms) FROM tool_execution_journal j WHERE j.run_id = input.run_id), 0)
+        ) >= ?
         AND NOT EXISTS (
           SELECT 1 FROM restart_sentinels sentinel
           WHERE sentinel.conversation_id = input.conversation_id AND sentinel.status = 'pending'

@@ -1080,5 +1080,15 @@ export class SessionInputCoordinator {
       this.publish(conversationId);
       void this.drain(conversationId);
     }
+    if (
+      interrupted.length > 0
+      || sentinelRecovery.resumedConversations.length > 0
+      || sentinelRecovery.pausedConversations.length > 0
+    ) {
+      this.deps.emit('session.recovery.changed', {
+        resumedConversations: sentinelRecovery.resumedConversations,
+        pausedConversations: sentinelRecovery.pausedConversations,
+      });
+    }
   }
 }

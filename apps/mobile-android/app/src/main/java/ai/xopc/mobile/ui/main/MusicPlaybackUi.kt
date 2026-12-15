@@ -84,11 +84,26 @@ internal fun MusicMiniPlayer(track: MusicTrack, onExpand: () -> Unit, modifier: 
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun MobilePreviewSheet(onClose: () -> Unit, modifier: Modifier = Modifier,
-  heightFraction: Float = 0.88f, content: @Composable ColumnScope.() -> Unit) {
-  XopcBottomSheet(XopcSheetPreset.Large, onDismissRequest = onClose,
-    modifier = modifier, containerColor = MaterialTheme.colorScheme.background) {
-    Column(Modifier.fillMaxWidth().fillMaxHeight(heightFraction), content = content)
+internal fun MobilePreviewSheet(
+  onClose: () -> Unit,
+  modifier: Modifier = Modifier,
+  heightFraction: Float = 0.92f,
+  content: @Composable ColumnScope.() -> Unit,
+) {
+  XopcBottomSheet(
+    drawerHeightFraction = heightFraction,
+    onDismissRequest = onClose,
+    modifier = modifier,
+    containerColor = MaterialTheme.colorScheme.background,
+    dragHandle = { BottomSheetDefaults.DragHandle() },
+  ) {
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .weight(1f)
+        .navigationBarsPadding(),
+      content = content,
+    )
   }
 }
 

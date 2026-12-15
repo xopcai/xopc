@@ -10,9 +10,14 @@ import { SidebarAgentsContext, TaskGroupsContext } from '@/components/shell/side
 import type { ChatAgentOption } from '@/features/chat/agent-selection/chat-agents-api';
 import type { SessionMetadata } from '@/features/sessions/session.types';
 import { messages } from '@/i18n/messages';
+import { useSideChatStore } from '@/stores/side-chat-store';
+
+const mockUseSidebarSessionAgentRun = vi.fn((_conversationId: string) => false);
 
 vi.mock('@/features/automations/automation-api', () => ({ automationApi: { runs: vi.fn(), getRun: vi.fn() } }));
-vi.mock('@/features/chat/session/use-sidebar-session-agent-run', () => ({ useSidebarSessionAgentRun: () => false }));
+vi.mock('@/features/chat/session/use-sidebar-session-agent-run', () => ({
+  useSidebarSessionAgentRun: (conversationId: string) => mockUseSidebarSessionAgentRun(conversationId),
+}));
 vi.mock('@/features/sessions/session-api', () => ({ pinSession: vi.fn(), unpinSession: vi.fn() }));
 vi.mock('@/stores/locale-store', () => ({ useLocaleStore: (select: (state: unknown) => unknown) => select({ language: 'en' }) }));
 
@@ -23,6 +28,9 @@ let root: ReturnType<typeof createRoot>;
 afterEach(async () => {
   await act(async () => root?.unmount());
   container?.remove();
+  useSideChatStore.setState({ panes: {}, tabs: [], drafts: {}, readings: {}, pendingCreate: null, creatingRequests: {} });
+  mockUseSidebarSessionAgentRun.mockReset();
+  mockUseSidebarSessionAgentRun.mockReturnValue(false);
   vi.clearAllMocks();
 });
 
@@ -189,5 +197,58 @@ describe('SidebarTaskRow Option A layout & trailing metadata', () => {
       archiveButton!.click();
     });
     expect(onRequestArchive).toHaveBeenCalledWith('sess-1');
+  });
+
+  it('shows the running indicator when only a side chat is active without disabling session archive', () => {
+    useSideChatStore.setState({
+      tabs: [{ id: 'side-1', parentConversationId: 'sess-1', title: 'Side chat', runId: 'run-side-1' }],
+    });
+    const onRequestArchive = vi.fn();
+    renderRow(makeSession({ key: 'sess-1', sourceChannel: 'webchat', name: 'Main idle' }), { onRequestArchive });
+
+    const indicator = container.querySelector<HTMLElement>(`[aria-label="${m.sidebar.taskSessionSideChatRunning}"]`);
+    expect(indicator).not.toBeNull();
+    expect(indicator?.getAttribute('title')).toBe(m.sidebar.taskSessionSideChatRunning);
+
+    act(() => {
+      container.querySelector<HTMLButtonElement>(`button[aria-label="${m.sidebar.taskSessionMenuAria}"]`)!.click();
+    });
+    const archiveButton = [...document.body.querySelectorAll('button')].find(
+      (btn) => btn.textContent?.trim() === m.sidebar.taskArchive,
+    );
+    expect(archiveButton?.disabled).toBe(false);
+  });
+
+  it('distinguishes side chat waiting state and ignores ended or other-parent side chats', () => {
+    useSideChatStore.setState({
+      tabs: [
+        { id: 'side-ended', parentConversationId: 'sess-1', title: 'Ended', runId: 'run-old', ended: 'idle' },
+        { id: 'side-other', parentConversationId: 'sess-2', title: 'Other', runId: 'run-other' },
+      ],
+    });
+    renderRow(makeSession({ key: 'sess-1', sourceChannel: 'webchat', name: 'Main idle' }));
+    expect(container.querySelector(`[aria-label="${m.sidebar.taskSessionSideChatRunning}"]`)).toBeNull();
+    expect(container.querySelector(`[aria-label="${m.sidebar.taskSessionSideChatWaiting}"]`)).toBeNull();
+
+    act(() => {
+      useSideChatStore.setState({
+        tabs: [
+          { id: 'side-running', parentConversationId: 'sess-1', title: 'Running', runId: 'run-1' },
+          { id: 'side-waiting', parentConversationId: 'sess-1', title: 'Waiting', runId: 'run-2', waiting: true },
+        ],
+      });
+    });
+    expect(container.querySelector(`[aria-label="${m.sidebar.taskSessionSideChatWaiting}"]`)).not.toBeNull();
+  });
+
+  it('prefers the main agent running label when both main chat and side chat are running', () => {
+    mockUseSidebarSessionAgentRun.mockReturnValue(true);
+    useSideChatStore.setState({
+      tabs: [{ id: 'side-1', parentConversationId: 'sess-1', title: 'Side chat', runId: 'run-side-1' }],
+    });
+    renderRow(makeSession({ key: 'sess-1', sourceChannel: 'webchat', name: 'Both running' }));
+
+    expect(container.querySelector(`[aria-label="${m.sidebar.taskSessionAgentRunning}"]`)).not.toBeNull();
+    expect(container.querySelector(`[aria-label="${m.sidebar.taskSessionSideChatRunning}"]`)).toBeNull();
   });
 });

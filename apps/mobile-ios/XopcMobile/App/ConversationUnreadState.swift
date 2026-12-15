@@ -272,7 +272,7 @@ extension ConversationUnreadState {
         previous: ConversationUnreadItem?,
         expectedScope: String
     ) async throws -> AssistantReadResolution? {
-        if let previous, !previous.transcriptId.isEmpty {
+        if let previous, !previous.transcriptId.isEmpty, previous.lastSeq > 0 {
             return .pending(transcriptID: previous.transcriptId, lastSeq: previous.lastSeq)
         }
         guard let fetched = try await gateway.fetchAssistantUnread(), !Task.isCancelled, accountScope == expectedScope, !fetched.transcriptId.isEmpty else { return nil }

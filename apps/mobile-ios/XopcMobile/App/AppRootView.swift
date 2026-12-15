@@ -523,9 +523,13 @@ struct AppRootView: View {
 
     private func handleSwipeClearUnread(_ tab: MobileTab) {
         let configuration = appState.gatewayConfiguration
-        guard configuration.isUsableForNetwork else { return }
-        let startScope = ComposerDraftStore.accountScope(configuration)
         let isZh = isZhLocale
+        guard configuration.isUsableForNetwork else {
+            let message = isZh ? "网络异常，未读清除失败" : "Network error, failed to clear unread"
+            unreadSwipeController.showToast(message, isError: true)
+            return
+        }
+        let startScope = ComposerDraftStore.accountScope(configuration)
         switch tab {
         case .conversations:
             let clearedCount = unreadState.conversationsTotal(using: configuration)

@@ -81,6 +81,7 @@ import {
   attachExternalUrlHandlers,
   attachMainWindowCloseHandler,
   attachMainWindowDiagnostics,
+  attachWindowHistoryNavigation,
   evaluateAppQuit,
   focusOrCreateWindow,
 } from './ipc/window-lifecycle.js';
@@ -691,6 +692,11 @@ function createWindow(): void {
     getMenuMessages: currentMenuMessages,
   });
 
+  attachWindowHistoryNavigation(win, {
+    onEmbeddedBrowserNavigate: (delta) =>
+      embeddedBrowserService?.navigateFocusedTab(delta < 0 ? 'back' : 'forward') ?? false,
+  });
+
   win.on('closed', () => {
     mainWindow = null;
     mainWindowNavigationReady = false;
@@ -712,6 +718,7 @@ function createWindow(): void {
   void (async () => {
     const embed = shouldEmbedGateway();
     try {
+      let showedStartupLoadingPage = false;
       if (embed || app.isPackaged) {
         await loadMainWindowUrl(
           win,
@@ -721,6 +728,7 @@ function createWindow(): void {
             getElectronShellColorScheme(),
           ),
         );
+        showedStartupLoadingPage = true;
       }
       const load = await gatewayCoordinator.resolveWindowLoad((detail) => {
         if (!win.isDestroyed()) {
@@ -741,6 +749,9 @@ function createWindow(): void {
           lastGatewayConsoleHref = load.href;
         }
         await loadMainWindowUrl(win, load.href);
+        if (showedStartupLoadingPage && !win.isDestroyed()) {
+          win.webContents.navigationHistory?.clear();
+        }
         if (load.openDevTools || shouldAutoOpenDevTools()) {
           openMainWindowDevTools(win);
         }

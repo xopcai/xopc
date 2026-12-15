@@ -20,6 +20,7 @@ import { insertComposerText } from '@/features/chat/composer/composer-editor-scr
 import { applyComposerPaste, resolveComposerPaste } from '@/features/chat/composer/composer-paste';
 import { ChatPendingFollowUpStack } from '@/features/chat/follow-up/chat-pending-follow-up-stack';
 import { SessionRecoveryBanner } from '@/features/chat/follow-up/session-recovery-banner';
+import { useSessionRecoveryStore } from '@/features/chat/session/session-recovery-store';
 import { useSidebarSessionAgentRun } from '@/features/chat/session/use-sidebar-session-agent-run';
 import { SessionPreparationStatus } from '@/features/chat/session/session-preparation-status';
 import { ComposerAttachmentChips } from '@/features/chat/composer/composer-attachment-chips';
@@ -262,6 +263,10 @@ export const ChatComposer = memo(function ChatComposer({
   disabled = disabled || call.conversationId === conversationId && call.active;
   const language = useLocaleStore((s) => s.language);
   const m = messages(language);
+  const pendingRecovery = useSessionRecoveryStore((s) => (conversationId ? s.byConversationId[conversationId] : undefined));
+  const hasInterruptedRecovery = Boolean(
+    pendingRecovery || pendingFollowUps.some((item) => item.status === 'interrupted'),
+  );
   const [searchParams, setSearchParams] = useSearchParams();
   const { state: locationState } = useLocation();
   useEffect(() => {
@@ -931,6 +936,7 @@ export const ChatComposer = memo(function ChatComposer({
       ) : null}
 
       {inputControl?.paused && !editingUserTurnId && !editingFollowUpId && !stoppingForEdit
+        && !hasInterruptedRecovery
         && (pendingFollowUps.length > 0 || inputControl.reviewRequired) ? (
         <div className="flex items-center justify-between gap-3 border-b border-edge-subtle px-4 py-2 text-xs text-fg-muted">
           <span>
@@ -956,7 +962,7 @@ export const ChatComposer = memo(function ChatComposer({
       <SessionPreparationStatus conversationId={conversationId} />
       <SessionRecoveryBanner
         conversationId={conversationId}
-        active={Boolean(inputControl?.reviewRequired || pendingFollowUps.some((item) => item.status === 'interrupted'))}
+        active={Boolean(inputControl?.reviewRequired || hasInterruptedRecovery)}
       />
 
       {pendingFollowUps.length > 0 ? (

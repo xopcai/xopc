@@ -14,6 +14,32 @@ export const SIDE_CHAT_WIDTH_MAX = 760;
 export const SIDE_CHAT_WIDTH_DEFAULT = 520;
 
 export type SessionSideChatPane = { open: boolean; activeId: string | null };
+export type SideChatParentRunState = 'idle' | 'running' | 'waiting';
+
+/** Finds the highest-priority in-flight side chat for a parent conversation (waiting takes precedence over running). */
+export function findActiveParentSideChat(
+  tabs: readonly SideChatTab[],
+  parentConversationId: string | null | undefined,
+): SideChatTab | undefined {
+  if (!parentConversationId) return undefined;
+  let runningTab: SideChatTab | undefined;
+  for (const tab of tabs) {
+    if (tab.parentConversationId !== parentConversationId || tab.ended || tab.promotedConversationId) continue;
+    if (tab.waiting) return tab;
+    if (tab.runId && !runningTab) runningTab = tab;
+  }
+  return runningTab;
+}
+
+/** Returns a primitive run state for Zustand selectors so sidebar rows avoid unrelated re-renders. */
+export function getParentSideChatRunState(
+  tabs: readonly SideChatTab[],
+  parentConversationId: string | null | undefined,
+): SideChatParentRunState {
+  const active = findActiveParentSideChat(tabs, parentConversationId);
+  if (!active) return 'idle';
+  return active.waiting ? 'waiting' : 'running';
+}
 type StoredState = {
   panes: Record<string, SessionSideChatPane>;
   tabs: SideChatTab[];
