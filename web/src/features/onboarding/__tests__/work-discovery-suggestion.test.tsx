@@ -8,13 +8,14 @@ const api = vi.hoisted(() => ({
   fetch: vi.fn(),
   mark: vi.fn(async () => {}),
   dismiss: vi.fn(async () => {}),
+  cloud: { ready: true, loading: false, pending: false },
 }));
 
 vi.mock('@/features/onboarding/use-needs-model-setup', () => ({
   useNeedsModelSetup: () => ({ ready: true, needsSetup: false, guideDismissed: false }),
 }));
 vi.mock('@/features/onboarding/cloud-onboarding', () => ({
-  useCloudOnboarding: () => ({ ready: true, pending: false }),
+  useCloudOnboarding: () => api.cloud,
 }));
 vi.mock('@/features/work-discovery/api', () => ({
   fetchWorkDiscoveryOnboarding: api.fetch,
@@ -57,6 +58,7 @@ const card = () => container.querySelector('[data-testid="work-discovery-suggest
 describe('work discovery suggestion', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    api.cloud = { ready: true, loading: false, pending: false };
     api.fetch.mockResolvedValue({ enabled: true, state: { status: 'not_started' } });
     api.mark.mockResolvedValue(undefined);
     api.dismiss.mockResolvedValue(undefined);
@@ -134,6 +136,26 @@ describe('work discovery suggestion', () => {
       state: { status: 'not_started', firstChatCompletedAt: 20 },
     });
     await renderSuggestion({ hasAssistantMessage: false });
+    expect(card()).toBeNull();
+  });
+
+  it('still shows the suggestion if cloud onboarding status fails to load', async () => {
+    api.cloud = { ready: false, loading: false, pending: false };
+    api.fetch.mockResolvedValue({
+      enabled: true,
+      state: { status: 'not_started', firstChatCompletedAt: 20 },
+    });
+    await renderSuggestion();
+    expect(card()).not.toBeNull();
+  });
+
+  it('waits while cloud onboarding status is still loading', async () => {
+    api.cloud = { ready: false, loading: true, pending: false };
+    api.fetch.mockResolvedValue({
+      enabled: true,
+      state: { status: 'not_started', firstChatCompletedAt: 20 },
+    });
+    await renderSuggestion();
     expect(card()).toBeNull();
   });
 });

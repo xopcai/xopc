@@ -3,11 +3,7 @@ import { lazy, Suspense, useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 
 import { deriveOnboardingExperienceState } from '@/features/onboarding/onboarding-experience-state';
-import {
-  dismissWorkDiscoveryOnboarding,
-  fetchWorkDiscoveryOnboarding,
-  type WorkDiscoveryOnboardingSnapshot,
-} from '@/features/work-discovery/api';
+import { dismissWorkDiscoveryOnboarding } from '@/features/work-discovery/api';
 import { useNeedsModelSetup } from '@/features/onboarding/use-needs-model-setup';
 import { useCloudOnboarding } from '@/features/onboarding/cloud-onboarding';
 import { messages } from '@/i18n/messages';
@@ -23,7 +19,7 @@ const CloudOnboardingCard = lazy(() =>
   import('@/features/onboarding/cloud-onboarding').then((m) => ({ default: m.CloudOnboardingCard })),
 );
 
-/** First-run model setup and work-understanding flow, mounted above every authenticated route. */
+/** First-run model setup and Cloud authorization flow, mounted above every authenticated route. */
 export function OnboardingDialog() {
   const token = useGatewayStore((s) => s.conversationId);
   const language = useLocaleStore((s) => s.language);
@@ -33,7 +29,6 @@ export function OnboardingDialog() {
   const modelSetup = useNeedsModelSetup(Boolean(token));
   const cloudOnboarding = useCloudOnboarding(Boolean(token));
   const isSettingsRoute = pathname.startsWith('/settings') || pathname === '/assistant';
-  const [workDiscovery, setWorkDiscovery] = useState<WorkDiscoveryOnboardingSnapshot | null>(null);
   const [experienceClosed, setExperienceClosed] = useState(false);
   const [setupInProgress, setSetupInProgress] = useState(false);
   const [setupPending, setSetupPending] = useState(false);
@@ -41,17 +36,6 @@ export function OnboardingDialog() {
   useEffect(() => {
     setExperienceClosed(false);
     setSetupInProgress(false);
-    if (!token) {
-      setWorkDiscovery(null);
-      return;
-    }
-    let cancelled = false;
-    void fetchWorkDiscoveryOnboarding()
-      .then((snapshot) => {
-        if (!cancelled) setWorkDiscovery(snapshot);
-      })
-      .catch(() => {});
-    return () => { cancelled = true; };
   }, [token]);
 
   const experience = deriveOnboardingExperienceState({
@@ -63,8 +47,8 @@ export function OnboardingDialog() {
     modelGuideDismissed: modelSetup.guideDismissed,
     cloudOnboardingReady: cloudOnboarding.ready,
     cloudOnboardingPending: cloudOnboarding.pending,
-    workDiscovery,
-    firstChatCompleted: workDiscovery?.state.firstChatCompletedAt != null,
+    workDiscovery: null,
+    firstChatCompleted: false,
     closed: experienceClosed,
   });
 
@@ -125,8 +109,6 @@ export function OnboardingDialog() {
             {experience.stage === 'setup' ? (
               <OnboardingCard
                 onComplete={async () => {
-                  const workDiscovery = await fetchWorkDiscoveryOnboarding().catch(() => null);
-                  setWorkDiscovery(workDiscovery);
                   await modelSetup.refresh();
                   const cloudStatus = await cloudOnboarding.refresh().catch(() => null);
                   let cloudPromptPending = cloudStatus?.status === 'unseen' && !cloudStatus.hasGrant;

@@ -87,13 +87,13 @@ describe('web onboarding card', () => {
     container.remove();
   });
 
-  it('uses a two-step provider and key flow, saves the suggested call name, and enters chat', async () => {
+  it('uses a two-step provider and key flow, saves the suggested call name once on completion, and enters chat', async () => {
     await renderCard();
     expect(container.querySelector('[data-step="provider"]')).not.toBeNull();
     expect(container.querySelector('h1')?.textContent).toBe('Choose an AI service');
     expect(container.querySelector('input')).toBeNull();
     expect(container.textContent).not.toContain('What should I call you?');
-    expect(api.profile).toHaveBeenCalledWith({ callName: 'Mic', timezone: 'Asia/Shanghai', locale: 'en-US' });
+    expect(api.profile).not.toHaveBeenCalled();
 
     await click('Choose provider');
     expect(container.querySelector('[role="dialog"]')).not.toBeNull();
@@ -102,6 +102,7 @@ describe('web onboarding card', () => {
     await click('Save key');
     expect(container.querySelector('[role="dialog"]')).toBeNull();
     expect(container.textContent).not.toContain('You’re ready to go');
+    expect(api.profile).toHaveBeenCalledExactlyOnceWith({ callName: 'Mic', timezone: 'Asia/Shanghai', locale: 'en-US' });
     expect(api.complete).toHaveBeenCalledOnce();
     expect(api.apply).not.toHaveBeenCalled();
   });
@@ -111,7 +112,18 @@ describe('web onboarding card', () => {
     await click('Choose provider');
     await click('Save cloud');
     expect(api.apply).toHaveBeenCalledOnce();
+    expect(api.profile).toHaveBeenCalledOnce();
     expect(api.complete).toHaveBeenCalledOnce();
     expect(container.textContent).not.toContain('You’re ready to go');
+  });
+
+  it('still completes web setup when silent profile save fails', async () => {
+    api.profile.mockRejectedValueOnce(new Error('HTTP 500'));
+    await renderCard();
+    await click('Choose provider');
+    await click('Save key');
+    expect(api.profile).toHaveBeenCalledOnce();
+    expect(api.complete).toHaveBeenCalledOnce();
+    expect(container.querySelector('[role="alert"]')).toBeNull();
   });
 });

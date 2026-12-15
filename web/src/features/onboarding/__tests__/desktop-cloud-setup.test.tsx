@@ -95,6 +95,7 @@ it('keeps setup dismissal beside the current desktop primary action', async () =
   expect(authorize?.previousElementSibling?.textContent).toBe('跳过引导');
   await click('跳过引导');
   expect(onDismiss).toHaveBeenCalledOnce();
+  expect(api.profile).not.toHaveBeenCalled();
   expect(api.complete).not.toHaveBeenCalled();
 
   api.connected = true;
@@ -116,7 +117,7 @@ it('takes Electron directly to single-screen Cloud setup, auto-initializes Ada, 
     { mode: 'replace', selected: ['chat', 'vision', 'image', 'background', 'transcription', 'speech', 'conversation'] },
     'fresh',
   );
-  expect(api.profile).toHaveBeenCalledWith({ callName: 'Mic', timezone: 'Asia/Shanghai', locale: 'zh-CN' });
+  expect(api.profile).toHaveBeenCalledExactlyOnceWith({ callName: 'Mic', timezone: 'Asia/Shanghai', locale: 'zh-CN' });
   expect(api.ensurePersonal).toHaveBeenCalledOnce();
   expect(api.prefetch).toHaveBeenCalledOnce();
   expect(api.complete).toHaveBeenCalledOnce();

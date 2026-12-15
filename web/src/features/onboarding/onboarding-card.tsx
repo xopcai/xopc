@@ -107,13 +107,6 @@ export function OnboardingCard({ onComplete, onDismiss, canDismiss = true, onPen
           if (cancelled) return '';
           const prefill = profile.callName.trim() || suggestedCallName?.trim() || '';
           if (prefill) dispatch({ type: 'prefillCallName', value: prefill });
-          if (!callNameEdited.current) {
-            await updateUserProfile({
-              ...(prefill ? { callName: prefill } : {}),
-              timezone: detectBrowserTimezone(),
-              locale: language === 'zh' ? 'zh-CN' : 'en-US',
-            });
-          }
           return prefill;
         } catch {
           if (attempt < 2) {
@@ -129,7 +122,7 @@ export function OnboardingCard({ onComplete, onDismiss, canDismiss = true, onPen
       cancelled = true;
       if (retryTimer !== undefined) clearTimeout(retryTimer);
     };
-  }, [language]);
+  }, []);
 
   const persistProfileSilently = async () => {
     try {
@@ -353,8 +346,8 @@ export function OnboardingCard({ onComplete, onDismiss, canDismiss = true, onPen
                 </span>
                 <span className="truncate">
                   {zh
-                    ? `已检测到本机 ${detectedRuntimes.map((entry) => externalRuntimeLabel(entry.kind, 'short')).join('、')}，下一步可一键接入并叠加记忆与手机远程控制`
-                    : `Detected ${detectedRuntimes.map((entry) => externalRuntimeLabel(entry.kind, 'short')).join(', ')} — connect in the next step for memory & mobile control`}
+                    ? `已检测到本机 ${detectedRuntimes.map((entry) => externalRuntimeLabel(entry.kind, 'short')).join('、')}，完成后可在设置中一键接入并叠加记忆与手机远程控制`
+                    : `Detected ${detectedRuntimes.map((entry) => externalRuntimeLabel(entry.kind, 'short')).join(', ')} — connect later in Settings for memory & mobile control`}
                 </span>
               </div>
             ) : null}
@@ -437,8 +430,8 @@ export function OnboardingCard({ onComplete, onDismiss, canDismiss = true, onPen
                   </span>
                   <span className="min-w-0 truncate">
                     {language === 'zh'
-                      ? `已检测到本机 ${detectedRuntimes.map((entry) => externalRuntimeLabel(entry.kind, 'short')).join('、')}，完成模型配置后可一键接入`
-                      : `Detected ${detectedRuntimes.map((entry) => externalRuntimeLabel(entry.kind, 'short')).join(', ')} locally — connect in the next step`}
+                      ? `已检测到本机 ${detectedRuntimes.map((entry) => externalRuntimeLabel(entry.kind, 'short')).join('、')}，完成后可在设置中一键接入`
+                      : `Detected ${detectedRuntimes.map((entry) => externalRuntimeLabel(entry.kind, 'short')).join(', ')} locally — connect later in Settings`}
                   </span>
                 </div>
               ) : null}

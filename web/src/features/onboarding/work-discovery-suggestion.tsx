@@ -102,7 +102,8 @@ export function WorkDiscoverySuggestion({
     firstChatCompleted: firstChatCompleted || snapshot?.state.firstChatCompletedAt != null,
     closed: false,
   });
-  if (!experience.workDiscoverySuggestion || !hasAssistantMessage || running || !cloudOnboarding.ready) return null;
+  const cloudLoading = cloudOnboarding.loading ?? !cloudOnboarding.ready;
+  if (!experience.workDiscoverySuggestion || !hasAssistantMessage || running || cloudLoading) return null;
 
   const dismiss = () => {
     const previous = snapshot;
