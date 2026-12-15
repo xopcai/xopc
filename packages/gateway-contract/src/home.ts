@@ -399,6 +399,13 @@ export const TaskValueMetricsSchema = z.object({
     correctionRate: z.number(),
     trusted: z.number(),
     trustedRate: z.number(),
+    firstPassAccepted: z.number().optional(),
+    firstPassAcceptanceRate: z.number().optional(),
+    avgReviewLatencyMs: z.number().nullable().optional(),
+    totalCostMicrousd: z.number().optional(),
+    avgCostMicrousdPerDelivery: z.number().nullable().optional(),
+    totalTokens: z.number().optional(),
+    unknownCostDeliveries: z.number().optional(),
   }),
 });
 

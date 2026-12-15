@@ -1,3 +1,4 @@
+import type { TaskDelegationPolicy } from '@xopcai/gateway-contract';
 import type { ExecutionCapability } from './task-execution-capabilities.js';
 
 export interface TaskContractDefinition {
@@ -9,6 +10,7 @@ export interface TaskContractDefinition {
   approvalRequired: string[];
   assumptions: string[];
   risks: string[];
+  delegationPolicy?: TaskDelegationPolicy;
   requiredCapabilities?: ExecutionCapability[];
   capabilityPlanning?: 'complete' | 'unavailable';
 }
@@ -40,8 +42,11 @@ export function isLightweightDefaultContract(contract: {
   acceptanceCriteria: readonly string[];
   approvalRequired?: readonly string[];
   risks?: readonly string[];
+  delegationPolicy?: TaskDelegationPolicy;
 } | undefined): boolean {
   if (!contract) return false;
+  if (contract.delegationPolicy?.executionMode === 'overnight') return false;
+  if (contract.delegationPolicy?.budget || (contract.delegationPolicy?.forbidden?.length ?? 0) > 0) return false;
   if ((contract.approvalRequired?.length ?? 0) > 0 || (contract.risks?.length ?? 0) > 0) return false;
   if (contract.acceptanceCriteria.length === 0) return true;
   const baseObjective = contract.objective.split(/\n(?:Current revision|Follow-up):/)[0]?.trim() ?? contract.objective.trim();

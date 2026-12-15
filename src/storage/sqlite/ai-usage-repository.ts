@@ -171,6 +171,18 @@ export type ConversationAiUsageTotals = Pick<
   'calls' | 'unknownCostCalls' | 'totalTokens' | 'knownCostUsd' | 'costCompleteness'
 >;
 
+export type TaskAiUsageTotals = {
+  calls: number;
+  succeededCalls: number;
+  failedCalls: number;
+  unknownCostCalls: number;
+  totalTokens: number;
+  estimatedCostMicrousd: number;
+  knownCostUsd: string;
+  durationMs: number;
+  costCompleteness: 'complete' | 'partial' | 'unknown';
+};
+
 function totalsFromRow(row: UsageRow): AiUsageTotals {
   const calls = Number(row.calls ?? 0);
   const unknownCostCalls = Number(row.unknown_cost_calls ?? 0);
@@ -247,6 +259,120 @@ export function summarizeAiUsageByConversations(
   }
 
   return result;
+}
+
+const EMPTY_TASK_USAGE: TaskAiUsageTotals = {
+  calls: 0,
+  succeededCalls: 0,
+  failedCalls: 0,
+  unknownCostCalls: 0,
+  totalTokens: 0,
+  estimatedCostMicrousd: 0,
+  knownCostUsd: '0',
+  durationMs: 0,
+  costCompleteness: 'unknown',
+};
+
+function taskTotalsFromRow(row: UsageRow | undefined): TaskAiUsageTotals {
+  if (!row) return { ...EMPTY_TASK_USAGE };
+  const calls = Number(row.calls ?? 0);
+  if (calls === 0) return { ...EMPTY_TASK_USAGE };
+  const unknownCostCalls = Number(row.unknown_cost_calls ?? 0);
+  const externalCalls = Number(row.external_calls ?? 0);
+  const cloudCalls = Number(row.cloud_calls ?? 0);
+  const cloudUnavailable = Number(row.cloud_unavailable_calls ?? 0);
+  const externalMicrousd = Number(row.known_cost_microusd ?? 0);
+  const cloudChargedMicro = Number(row.cloud_charged_micro ?? 0);
+  const estimatedCostMicrousd = externalMicrousd + cloudChargedMicro;
+  const pricedCalls = externalCalls + cloudCalls;
+  const unknownTotal = unknownCostCalls + cloudUnavailable;
+  return {
+    calls,
+    succeededCalls: Number(row.succeeded_calls ?? 0),
+    failedCalls: Number(row.failed_calls ?? 0),
+    unknownCostCalls: unknownTotal,
+    totalTokens: Number(row.total_tokens ?? 0),
+    estimatedCostMicrousd,
+    knownCostUsd: usd(estimatedCostMicrousd),
+    durationMs: Number(row.total_duration_ms ?? 0),
+    costCompleteness: pricedCalls === 0
+      ? (Number(row.local_calls ?? 0) > 0 ? 'complete' : 'unknown')
+      : unknownTotal >= pricedCalls
+        ? 'unknown'
+        : unknownTotal > 0 ? 'partial' : 'complete',
+  };
+}
+
+/**
+ * Aggregate retained AI usage events matched by run IDs and/or conversation IDs.
+ * Each physical ai_usage_events row is counted at most once.
+ */
+export function summarizeAiUsageForRuns(input: {
+  runIds?: readonly string[];
+  conversationIds?: readonly string[];
+}): TaskAiUsageTotals {
+  const runIds = [...new Set((input.runIds ?? []).filter(Boolean))];
+  const conversationIds = [...new Set((input.conversationIds ?? []).filter(Boolean))];
+  if (runIds.length === 0 && conversationIds.length === 0) {
+    return { ...EMPTY_TASK_USAGE };
+  }
+  const clauses: string[] = [];
+  const params: string[] = [];
+  if (runIds.length > 0) {
+    clauses.push(`run_id IN (${runIds.map(() => '?').join(', ')})`);
+    params.push(...runIds);
+  }
+  if (conversationIds.length > 0) {
+    clauses.push(`conversation_id IN (${conversationIds.map(() => '?').join(', ')})`);
+    params.push(...conversationIds);
+  }
+  const row = getSqliteDatabase().prepare(`SELECT ${TOTALS_SQL},
+      COALESCE(SUM(duration_ms), 0) AS total_duration_ms
+    FROM ai_usage_events
+    WHERE ${clauses.join(' OR ')}`).get(...params) as UsageRow | undefined;
+  return taskTotalsFromRow(row);
+}
+
+/**
+ * Aggregate retained AI usage for a single task across all of its task_runs (deduplicated per event).
+ * Conversation-level fallback matching is bounded to each run's active time window so unrelated turns
+ * in a shared conversation are never attributed to the task.
+ */
+export function summarizeAiUsageForTask(taskId: string): TaskAiUsageTotals {
+  if (!taskId) return { ...EMPTY_TASK_USAGE };
+  const row = getSqliteDatabase().prepare(`WITH matched_events AS (
+      SELECT DISTINCT e.id
+      FROM task_runs r
+      JOIN ai_usage_events e
+        ON e.run_id = r.run_id
+        OR (
+          r.conversation_id IS NOT NULL
+          AND e.conversation_id = r.conversation_id
+          AND e.started_at >= COALESCE(r.started_at, r.queued_at)
+          AND (r.completed_at IS NULL OR e.started_at <= r.completed_at)
+        )
+      WHERE r.task_id = ?
+    )
+    SELECT ${TOTALS_SQL},
+      COALESCE(SUM(e.duration_ms), 0) AS total_duration_ms
+    FROM matched_events m
+    JOIN ai_usage_events e ON e.id = m.id`).get(taskId) as UsageRow | undefined;
+  return taskTotalsFromRow(row);
+}
+
+/** Compute total prior wall-clock run duration (ms) for a task excluding an optional current run ID. */
+export function summarizeTaskPriorWallClockMs(taskId: string, excludeRunId?: string): number {
+  if (!taskId) return 0;
+  const row = getSqliteDatabase().prepare(
+    `SELECT COALESCE(SUM(
+       MAX(0, COALESCE(completed_at, heartbeat_at, started_at) - started_at)
+     ), 0) AS wall_ms
+     FROM task_runs
+     WHERE task_id = ?
+       AND started_at IS NOT NULL
+       AND (? IS NULL OR run_id <> ?)`,
+  ).get(taskId, excludeRunId ?? null, excludeRunId ?? null) as { wall_ms?: number | null } | undefined;
+  return Number(row?.wall_ms ?? 0);
 }
 
 export function summarizeAiUsage(query: AiUsageQuery): {

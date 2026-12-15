@@ -117,6 +117,42 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
     },
   },
   {
+    id: 'task-overnight',
+    samplePaths: [
+      '/api/tasks/overnight-templates',
+      '/api/tasks/overnight-draft',
+      '/api/tasks/overnight-start',
+      '/api/tasks/task-id/delivery-pack',
+    ],
+    match: anyOfMatchers(
+      exactPaths(
+        '/api/tasks/overnight-templates',
+        '/api/tasks/overnight-draft',
+        '/api/tasks/overnight-start',
+      ),
+      resourceSubpaths('/api/tasks', ['delivery-pack']),
+    ),
+    load: async () => {
+      const { registerTaskOvernightRoutes } = await import('./task-overnight.js');
+      return { register: registerTaskOvernightRoutes };
+    },
+  },
+  {
+    id: 'task-outbox',
+    samplePaths: [
+      '/api/outbox',
+      '/api/outbox/outbox-id',
+      '/api/outbox/outbox-id/approve',
+      '/api/outbox/outbox-id/discard',
+      '/api/outbox/batch-decide',
+    ],
+    match: prefixPaths('/api/outbox'),
+    load: async () => {
+      const { registerTaskOutboxRoutes } = await import('./task-outbox.js');
+      return { register: registerTaskOutboxRoutes };
+    },
+  },
+  {
     id: 'space',
     samplePaths: [
       '/api/spaces/items',

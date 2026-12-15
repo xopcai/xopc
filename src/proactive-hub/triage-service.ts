@@ -8,6 +8,9 @@ import type { Config } from '../config/schema.js';
 import { listKnowledgeItems } from '../knowledge-memory/index.js';
 import { assistantConversationState } from '../assistant/conversation-state.js';
 import {
+  buildEventDeliveryDedupeKey,
+  buildTaskDeliveryDedupeKey,
+  buildTaskSubjectKey,
   getUsedInferredDailyMessages,
   proactiveDeliveryGovernor,
 } from './proactivity/delivery-governor.js';
@@ -592,6 +595,13 @@ export class ProactiveHubService {
         continue;
       }
 
+      const dedupeKey = item.provenance.matchedTaskId
+        ? buildTaskDeliveryDedupeKey(item.provenance.matchedTaskId, item.provenance.matchedWaitId ?? item.id)
+        : buildEventDeliveryDedupeKey(item.id);
+      const subjectKey = item.provenance.matchedTaskId
+        ? buildTaskSubjectKey(item.provenance.matchedTaskId)
+        : undefined;
+
       const txResult = runSqliteWriteTransaction(db => {
         const reserved = proactiveDeliveryGovernor.tryReserveSlot({
           ownerId,
@@ -601,9 +611,13 @@ export class ProactiveHubService {
           isAvailable: this.deps.isConversationAvailable,
           now,
           stopped: this.stopped,
+          dedupeKey,
+          subjectKey,
+          surface: 'proactive_hub',
         });
         if (!reserved.allowed) {
-          return { entryId: null, stopBatch: true };
+          const perItemSkip = reserved.reason === 'duplicate_delivery' || reserved.reason === 'subject_stopped';
+          return { entryId: null, stopBatch: !perItemSkip };
         }
         const transcriptId = readCurrentTranscriptId(db, personal.conversationId);
         if (!transcriptId) {

@@ -121,13 +121,19 @@ export class TaskRunCoordinator {
         selectedItems: context.list(task.id),
         authorizationSnapshot: { grants: context.listActiveGrants(task.id) },
       });
+      const startNow = Date.now();
+      const budgetDurationMs = task.contract?.delegationPolicy?.budget?.maxDurationMs;
+      const durationTimeoutAt = startNow + (input.timeoutMs ?? budgetDurationMs ?? 4 * 60 * 60 * 1000);
+      const effectiveTimeoutAt = task.dueAt !== undefined
+        ? Math.min(durationTimeoutAt, task.dueAt)
+        : durationTimeoutAt;
       run = runs.start({
         runId: run.id,
         expectedVersion: run.version,
         contextSnapshotId: snapshot.id,
         policySnapshot: { executorKind: 'agent' },
         conversationId: input.context.conversationId,
-        timeoutAt: Date.now() + (input.timeoutMs ?? 4 * 60 * 60 * 1000),
+        timeoutAt: effectiveTimeoutAt,
       }) ?? run;
     }
     if (startingQueuedRun && run.status === 'running' && new TaskAllocationRepository().get(task.id) && !isEphemeralTask(task.id)) {

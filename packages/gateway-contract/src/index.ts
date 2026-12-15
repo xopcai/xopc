@@ -5,6 +5,7 @@ export * from './http-envelope.js';
 export * from './turn-outcome.js';
 export * from './task-research-result.js';
 export * from './tasks.js';
+export * from './task-outbox.js';
 export * from './task-lifecycle.js';
 export * from './task-runs.js';
 export * from './product-delivery.js';

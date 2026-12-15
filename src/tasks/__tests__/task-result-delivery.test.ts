@@ -1182,9 +1182,11 @@ describe('background task result delivery', () => {
       DROP TABLE session_agent_reactions;
       DROP TABLE space_search; DROP TABLE space_search_short; DROP TABLE space_origins;
       DROP TABLE space_versions; DROP TABLE space_items; DROP TABLE space_backfill; DROP TABLE space_media_cleanup;
+      DROP TABLE IF EXISTS task_outbox_items;
+      DROP INDEX IF EXISTS idx_ai_usage_events_run;
       DROP TABLE task_signoffs; DROP TABLE task_bound_criterion_reviews; DROP TABLE task_results;
       ALTER TABLE task_runs DROP COLUMN instruction_sequence_at_start;
-      ALTER TABLE task_contracts DROP COLUMN brief; ALTER TABLE task_contracts DROP COLUMN result_policy;
+      ALTER TABLE task_contracts DROP COLUMN brief; ALTER TABLE task_contracts DROP COLUMN result_policy; ALTER TABLE task_contracts DROP COLUMN delegation_policy_json;
       ALTER TABLE ai_usage_events DROP COLUMN total_input_tokens;
       DROP INDEX proactive_one_shot_active_contract;
       DROP INDEX proactive_one_shot_session_input;

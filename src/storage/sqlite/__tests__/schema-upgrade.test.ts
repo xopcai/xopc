@@ -463,4 +463,34 @@ describe('supported installed database upgrades', () => {
       db.close();
     }
   });
+
+  it('v313 adds task_outbox_items table and idx_ai_usage_events_run index from v312', () => {
+    const db = historicalDatabase(312, ':memory:', true);
+    try {
+      ensureXopcDatabaseSchema(db);
+      expect(readSchemaVersion(db)).toBe(XOPC_DB_SCHEMA_VERSION);
+      db.exec('PRAGMA foreign_keys = ON');
+      db.prepare(`INSERT INTO task_outbox_items(
+        id, task_id, task_run_id, conversation_id, category, tool_name, args_json,
+        target_summary, draft_preview, rationale, idempotency_key, status, created_at
+      ) VALUES (
+        'outbox-1', 'task-1', 'run-1', 'conversation-1', 'email', 'send_email', '{"to":"a@b.com"}',
+        'Send summary email', 'Hello', 'Overnight staged draft', 'idem-1', 'pending', 100
+      )`).run();
+      expect(db.prepare('SELECT id, status FROM task_outbox_items WHERE task_id = ?').get('task-1'))
+        .toEqual({ id: 'outbox-1', status: 'pending' });
+      expect(db.prepare('SELECT delegation_policy_json FROM task_contracts WHERE task_id = ? AND version = 1').get('task-1'))
+        .toEqual({ delegation_policy_json: null });
+      db.prepare(`INSERT INTO task_contracts(task_id, version, objective, delegation_policy_json, created_by_json, created_at)
+        VALUES ('task-1', 2, 'Overnight brief', '{"executionMode":"overnight","riskTier":"medium"}', '{"kind":"user"}', 100)`).run();
+      expect(db.prepare('SELECT delegation_policy_json FROM task_contracts WHERE task_id = ? AND version = 2').get('task-1'))
+        .toEqual({ delegation_policy_json: '{"executionMode":"overnight","riskTier":"medium"}' });
+      expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_ai_usage_events_run'").get())
+        .toEqual({ name: 'idx_ai_usage_events_run' });
+      expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+      expect(db.prepare('PRAGMA integrity_check').get()?.integrity_check).toBe('ok');
+    } finally {
+      db.close();
+    }
+  });
 });

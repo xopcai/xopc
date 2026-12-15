@@ -30,6 +30,32 @@ it('loads the media playback ticket issuer through the media bundle', () => {
   expect(findAuthenticatedLazyRouteBundle('/api/media-playback/playback-ticket')?.id).not.toBe('media');
 });
 
+it('routes task-overnight and task-outbox endpoints without capturing generic task routes', () => {
+  for (const path of [
+    '/api/tasks/overnight-templates',
+    '/api/tasks/overnight-draft',
+    '/api/tasks/overnight-start',
+    '/api/tasks/task-123/delivery-pack',
+  ]) {
+    expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('task-overnight');
+  }
+  for (const path of ['/api/tasks', '/api/tasks/task-123', '/api/tasks/task-123/retry', '/api/tasks/task-123/delivery-pack/extra']) {
+    expect(findAuthenticatedLazyRouteBundle(path)?.id).not.toBe('task-overnight');
+  }
+  for (const path of [
+    '/api/outbox',
+    '/api/outbox/outbox-1',
+    '/api/outbox/outbox-1/approve',
+    '/api/outbox/outbox-1/discard',
+    '/api/outbox/batch-decide',
+  ]) {
+    expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('task-outbox');
+  }
+  for (const path of ['/api/outbox-other', '/api/tasks/outbox']) {
+    expect(findAuthenticatedLazyRouteBundle(path)?.id).not.toBe('task-outbox');
+  }
+});
+
 it('routes each ticketed chat attachment type to its existing authenticated bundle', () => {
   expect(findAuthenticatedLazyRouteBundle('/api/media/read')?.id).toBe('media');
   expect(findAuthenticatedLazyRouteBundle('/api/files/space.ZmlsZQ/content')?.id).toBe('files');
