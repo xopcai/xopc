@@ -55,7 +55,7 @@ export struct XopcFloatingTabBar {
   }
 
   private adaLabel(): string {
-    return this.getUIContext().getHostContext()?.resourceManager.getStringSync($r('app.string.tab_assistant').id) ?? 'Assistant';
+    return this.getUIContext().getHostContext()?.resourceManager.getStringSync($r('app.string.tab_assistant').id) ?? 'Ada';
   }
 
   private spaceById(spaceId: string): XopcSpaceSummary | undefined {

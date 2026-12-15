@@ -96,7 +96,7 @@ final class ParityAcceptanceUITests: XCTestCase {
     }
 
     private func verifyDefaultBottomTabs() {
-        for (id, title) in [("conversations", "对话"), ("ada", "助理"), ("workbench", "进展"), ("more", "更多")] {
+        for (id, title) in [("conversations", "对话"), ("ada", "Ada"), ("workbench", "进展"), ("more", "更多")] {
             let tab = app.buttons["bottom-tab-\(id)"]
             XCTAssertTrue(tab.exists)
             XCTAssertTrue(tab.isHittable)
@@ -711,7 +711,7 @@ final class ParityAcceptanceUITests: XCTestCase {
         app.buttons["自动化"].tap()
         XCTAssertTrue(app.buttons["新建自动化"].waitForExistence(timeout: 8))
         app.buttons["新建自动化"].tap()
-        XCTAssertTrue(app.navigationBars["用对话创建定时任务"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.navigationBars["用对话创建自动化"].waitForExistence(timeout: 8))
         try performCoreAccessibilityAudit()
         capture("creation-editors-accessibility-audit")
     }
@@ -1062,7 +1062,7 @@ final class ParityAcceptanceUITests: XCTestCase {
         let newAutomation = app.buttons["New Automation"]
         XCTAssertTrue(newAutomation.waitForExistence(timeout: 8))
         newAutomation.tap()
-        XCTAssertTrue(app.navigationBars["Create a schedule in chat"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars["Create an automation in chat"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["assistant-chat-composer"].firstMatch.exists)
         XCTAssertFalse(app.textFields["Cron Expression"].exists)
         capture("english-automation-chat")
@@ -1199,7 +1199,7 @@ final class ParityAcceptanceUITests: XCTestCase {
         for (section, action, formTitle) in [
             ("tasks", "新建项目任务", "新建项目任务"),
             ("notes", "新建项目笔记", "新建笔记"),
-            ("automations", "新建项目自动化", "用对话创建定时任务")
+            ("automations", "新建项目自动化", "用对话创建自动化")
         ] {
             app.selectPageOption("project-tab-\(section)", from: "project-tabs")
             let create = app.buttons[action]
@@ -1635,7 +1635,7 @@ final class ParityAcceptanceUITests: XCTestCase {
 
     private func checkAutomationCreation() {
         app.buttons["新建自动化"].tap()
-        XCTAssertTrue(app.navigationBars["用对话创建定时任务"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars["用对话创建自动化"].waitForExistence(timeout: 5))
         app.buttons["automation-setup-close"].tap()
     }
 
@@ -2572,7 +2572,7 @@ final class MobileLayoutParityUITests: XCTestCase {
         }
         XCTAssertTrue(example.isHittable)
         example.tap()
-        let title = app.navigationBars["用对话创建定时任务"]
+        let title = app.navigationBars["用对话创建自动化"]
         XCTAssertTrue(title.waitForExistence(timeout: 8))
         let draft = app.descendants(matching: .any)["assistant-chat-composer"].firstMatch
         XCTAssertTrue(draft.waitForExistence(timeout: 5))
