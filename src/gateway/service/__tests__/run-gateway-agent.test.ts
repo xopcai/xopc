@@ -24,7 +24,10 @@ import { runGatewayAgent, type RunGatewayAgentDeps } from '../run-gateway-agent.
 import { getSqliteDatabase } from '../../../storage/sqlite/transaction.js';
 import { assistantAgentId } from '../../../assistant/repository.js';
 import { AgentCatalogRepository } from '../../../agent-catalog/repository.js';
+import { seedTestAgentCatalog } from '../../../agent-catalog/test-support.js';
 import { GatewayAgentRunner } from '../agent-runner.js';
+import { receiveSessionCommand } from '../session-command-service.js';
+import type { GatewayService } from '../../service.js';
 import { TaskCreateRequestSchema } from '@xopcai/gateway-contract';
 import { TaskApplicationService } from '../../../tasks/task-application-service.js';
 import { defineTaskContract } from '../../../tasks/task-contract-definition.js';
@@ -108,7 +111,7 @@ describe('runGatewayAgent', () => {
       const conversationId = 'd3dcfc3b-3238-4056-8feb-c95014705996';
       const catalog = new AgentCatalogRepository();
       catalog.ensureInitialized();
-      if (!catalog.get('main')) catalog.create({ id: 'main', profile: { name: 'Main' } }, { ready: true });
+      if (!catalog.get('main')) catalog.create({ id: 'main', enabled: true, profile: { name: 'Main' } }, { ready: true });
       catalog.markProvisioned('main');
       const created = new TaskApplicationService().create(TaskCreateRequestSchema.parse({
         idempotencyKey: 'gateway-origin-task', title: 'Origin task', contract: { ...defineTaskContract('Work'), acceptancePolicy: 'manual', outputDestinations: [] },
@@ -144,6 +147,78 @@ describe('runGatewayAgent', () => {
         expect(new TaskRunRepository().listByTask(taskId)).toEqual([]);
       } finally { start.mockRestore(); }
     });
+
+  it.each(['main', 'codex'])('starts queued follow-ups in order after %s finishes', async agentId => {
+    const conversationId = '9c3a76ef-a847-4a7a-a18f-2e5bc8d5d2b1';
+    const project = new ProjectStore().create({ name: 'Queue', workspaceRoot: stateDir });
+    seedTestAgentCatalog({ agents: [{ id: 'main', enabled: true }, { id: 'codex', enabled: true, execution: { kind: 'codex' } }] });
+    const session = ensureSessionRecord(conversationId, stateDir, { agentId, projectId: project.id });
+    const gate = Promise.withResolvers<void>();
+    const turns: string[] = [];
+    const run = async (content: string) => {
+      turns.push(content);
+      if (turns.length === 1) await gate.promise;
+    };
+    const driver = getExternalAgentDriver('codex');
+    const external = vi.spyOn(driver, 'runTurn').mockImplementation(async ctx => {
+      ctx.emit({ type: 'session_bound', nativeSessionId: 'native-thread' });
+      await run(ctx.content);
+      ctx.emit({ type: 'text_delta', itemId: 'msg', delta: 'Done' });
+      ctx.emit({ type: 'text_done', itemId: 'msg' });
+      ctx.emit({ type: 'turn_done', status: 'completed' });
+    });
+    const direct = vi.fn(async function* (content: string) {
+      await run(content);
+      yield { type: 'message_end', message: { role: 'assistant', content: [{ type: 'text', text: 'Done' }] } };
+    });
+    const publishRealtime = vi.fn();
+    const runner = new GatewayAgentRunner({
+      getConfig: () => ({}), getAgentService: () => ({
+        resolveUserTimezoneForSession: () => 'UTC', prepareInboundAttachments: async () => [],
+        sessionStore: { idleCompaction: { interrupt: () => {} } }, beginInboundTurn: () => {}, endInboundTurn: () => {},
+        enqueueProvisionalSessionTitle: () => {}, enqueueAutoSessionTitleAfterTurn: () => {},
+        sessionInspector: { agentConfig: async () => null },
+        turnDispatcher: { processDirectStreaming: direct }, getLastAssistantPlainText: () => '', takeTaskReviewStreamHint: () => undefined,
+        outboundCoordinator: { emitSessionTurnComplete: async () => {} },
+      }),
+      sessionIndex: { getSessionMetadata: async () => session, updateSessionMetadata: async () => {} },
+      emit: () => {}, publishRealtime, completeRealtimeTopic: () => {},
+    } as never);
+    const service = {
+      sessions: { getSession: async () => session, getAgentConfig: async () => ({ thinkingLevel: 'off' }) },
+      getSessionInputState,
+      withSessionInputSubmission: runner.inputs.withSubmission.bind(runner.inputs),
+      prepareSessionCommandInput: runner.inputs.prepareInput.bind(runner.inputs),
+      dispatchAcceptedSessionInput: runner.inputs.dispatchAcceptedInput.bind(runner.inputs),
+    } as unknown as GatewayService;
+    const send = (content: string) => receiveSessionCommand(service, conversationId,
+      { kind: 'owner', principalId: 'local-owner', scopes: ['gateway.admin'] }, {
+        kind: 'append', clientMessageId: content, expectedTranscriptId: session.transcriptId!,
+        configVersion: 0, controlVersion: 0, delivery: 'next', input: { content },
+        origin: { type: 'endpoint', endpointId: 'desktop', token: 'fixture' },
+      });
+    try {
+      await send('first');
+      await vi.waitFor(() => expect(turns).toHaveLength(1));
+      await send('second');
+      await send('third');
+      expect(getSessionInputState(conversationId).inputs.map(row => row.status)).toEqual(['running', 'queued', 'queued']);
+      gate.resolve();
+      await vi.waitFor(() => expect(getSessionInputState(conversationId).inputs).toEqual([]));
+      expect(turns).toEqual(['first', 'second', 'third'].map(text => expect.stringContaining(text)));
+      expect(publishRealtime.mock.calls.filter(([topic, event]) => topic === 'sessions' && event.startsWith('run.'))
+        .map(([, event, data]) => [event, data.clientMessageId, data.status])).toEqual(
+        ['first', 'second', 'third'].flatMap(id => [['run.started', id, undefined], ['run.completed', id, 'success']]));
+      if (agentId === 'codex') {
+        expect(direct).not.toHaveBeenCalled();
+        expect(external.mock.calls[1]![0].existingBinding?.nativeSessionId).toBe('native-thread');
+      } else expect(external).not.toHaveBeenCalled();
+    } finally {
+      gate.resolve();
+      external.mockRestore();
+      runner.disposeClarifications();
+    }
+  });
 
   it('honors Task cancellation during metadata startup and runs the next message only once', async () => {
     seedComposioCatalog(['slack']);
@@ -322,7 +397,7 @@ describe('runGatewayAgent', () => {
       const agentId = assistantAgentId('local-owner');
       const catalog = new AgentCatalogRepository();
       catalog.ensureInitialized();
-      catalog.create({ id: agentId, profile: { name: 'Personal' } }, { ready: true });
+      catalog.create({ id: agentId, enabled: true, profile: { name: 'Personal' } }, { ready: true });
       getSqliteDatabase().prepare("UPDATE sessions SET custom_data_json = ?, agent_id = ? WHERE conversation_id = ?")
         .run(JSON.stringify({ assistant: true }), agentId, conversationId);
     }
