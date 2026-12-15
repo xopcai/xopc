@@ -1,5 +1,5 @@
 import { ExternalLink, RefreshCw, Shield } from 'lucide-react';
-import { useCallback, useEffect, useReducer } from 'react';
+import { useCallback, useEffect, useReducer, useRef } from 'react';
 
 import { uiPatchReducer } from '@/lib/settings-form-draft';
 
@@ -222,6 +222,8 @@ type SystemPanelUi = {
   loadError: string | null;
   permFeedback: string | null;
   permBusy: boolean;
+  lidAwakeAction: 'toggling' | 'removing' | null;
+  lidAwakeFeedback: string | null;
   refreshing: boolean;
 };
 
@@ -231,6 +233,8 @@ const initialSystemPanelUi: SystemPanelUi = {
   loadError: null,
   permFeedback: null,
   permBusy: false,
+  lidAwakeAction: null,
+  lidAwakeFeedback: null,
   refreshing: false,
 };
 
@@ -240,7 +244,10 @@ export function SystemSettingsPanel() {
   const t = m.systemSettings;
 
   const [ui, dispatch] = useReducer(uiPatchReducer<SystemPanelUi>, initialSystemPanelUi);
-  const { behavior, perms, loadError, permFeedback, permBusy, refreshing } = ui;
+  const { behavior, perms, loadError, permFeedback, permBusy, lidAwakeAction, lidAwakeFeedback, refreshing } = ui;
+  const lidAwakeBusy = lidAwakeAction !== null;
+  const lidAwakeBusyRef = useRef(false);
+  lidAwakeBusyRef.current = lidAwakeBusy;
 
   const api = typeof window !== 'undefined' ? window.electronAPI?.system : undefined;
 
@@ -304,10 +311,19 @@ export function SystemSettingsPanel() {
 
   useEffect(() => {
     if (!isElectron() || !api) return;
-    const refresh = () => { void load(); };
-    refresh();
+    const refresh = () => {
+      if (lidAwakeBusyRef.current) return;
+      void load();
+    };
+    void load();
     window.addEventListener('focus', refresh);
-    return () => window.removeEventListener('focus', refresh);
+    const unsubscribe = api.onBehaviorChanged?.((next) => {
+      dispatch({ type: 'patch', patch: { behavior: next } });
+    });
+    return () => {
+      window.removeEventListener('focus', refresh);
+      unsubscribe?.();
+    };
   }, [api, load]);
 
   if (!isElectron() || !api) {
@@ -318,6 +334,7 @@ export function SystemSettingsPanel() {
     openAtLogin?: boolean;
     runInBackground?: boolean;
     keepAwakePreferred?: boolean;
+    keepAwakeWhenLidClosedPreferred?: boolean;
     notifyEnabled?: boolean;
     notifySoundEnabled?: boolean;
   }) => {
@@ -326,6 +343,50 @@ export function SystemSettingsPanel() {
       dispatch({ type: 'patch', patch: { behavior: next } });
     } catch (e) {
       dispatch({ type: 'patch', patch: { loadError: e instanceof Error ? e.message : String(e) } });
+    }
+  };
+
+  const handleLidAwakeToggle = async (checked: boolean) => {
+    if (lidAwakeBusy) return;
+    dispatch({ type: 'patch', patch: { lidAwakeAction: 'toggling', lidAwakeFeedback: null, loadError: null } });
+    try {
+      const { behavior: next } = await api.setBehavior({ keepAwakeWhenLidClosedPreferred: checked });
+      dispatch({ type: 'patch', patch: { behavior: next } });
+    } catch (e) {
+      dispatch({ type: 'patch', patch: { loadError: e instanceof Error ? e.message : String(e) } });
+    } finally {
+      dispatch({ type: 'patch', patch: { lidAwakeAction: null } });
+    }
+  };
+
+  const handleUninstallLidAwakeHelper = async () => {
+    if (lidAwakeBusy || !api.uninstallLidAwakeHelper) return;
+    dispatch({ type: 'patch', patch: { lidAwakeAction: 'removing', lidAwakeFeedback: null, loadError: null } });
+    try {
+      const res = await api.uninstallLidAwakeHelper();
+      dispatch({
+        type: 'patch',
+        patch: {
+          behavior: res.behavior,
+          ...(res.ok ? { lidAwakeFeedback: t.toggles.keepAwakeWhenLidClosedStatus.helperRemoved } : {}),
+        },
+      });
+    } catch (e) {
+      dispatch({ type: 'patch', patch: { loadError: e instanceof Error ? e.message : String(e) } });
+    } finally {
+      dispatch({ type: 'patch', patch: { lidAwakeAction: null } });
+    }
+  };
+
+  const handleOpenPowerSettings = async () => {
+    if (!api.openPowerSettings) return;
+    try {
+      const res = await api.openPowerSettings();
+      if (!res.ok) {
+        dispatch({ type: 'patch', patch: { permFeedback: t.openSettingsFailed } });
+      }
+    } catch {
+      dispatch({ type: 'patch', patch: { permFeedback: t.openSettingsFailed } });
     }
   };
 
@@ -543,6 +604,128 @@ export function SystemSettingsPanel() {
               }}
             />
           </div>
+          {behavior?.keepAwakeWhenLidClosedSupported ? (
+            <div className="rounded-xl bg-surface-hover/50 px-3 py-2.5 dark:bg-surface-hover/35">
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-medium text-fg">{t.toggles.keepAwakeWhenLidClosed}</span>
+                    {behavior.keepAwakeWhenLidClosedState.reason === 'active' ? (
+                      <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                        {t.toggles.keepAwakeWhenLidClosedStatus.active}
+                      </span>
+                    ) : null}
+                    {behavior.keepAwakeWhenLidClosedState.reason === 'paused-on-battery' ? (
+                      <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                        {t.toggles.keepAwakeWhenLidClosedStatus.pausedOnBattery}
+                      </span>
+                    ) : null}
+                  </div>
+                  <p className="mt-0.5 text-xs text-fg-muted">{t.toggles.keepAwakeWhenLidClosedDesc}</p>
+                  {behavior.platform === 'darwin' &&
+                  !behavior.keepAwakeWhenLidClosedState.helperInstalled &&
+                  !behavior.keepAwakeWhenLidClosedPreferred ? (
+                    <p className="mt-1 text-xs text-fg-muted">{t.toggles.keepAwakeWhenLidClosedMacAuthHint}</p>
+                  ) : null}
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  {lidAwakeBusy ? (
+                    <span className="inline-flex items-center gap-1 text-xs text-fg-muted">
+                      <RefreshCw className="size-3 animate-spin" />
+                      {lidAwakeAction === 'removing'
+                        ? t.toggles.keepAwakeWhenLidClosedStatus.removingHelper
+                        : behavior.platform === 'darwin' && !behavior.keepAwakeWhenLidClosedState.helperInstalled
+                          ? t.toggles.keepAwakeWhenLidClosedStatus.authorizing
+                          : null}
+                    </span>
+                  ) : null}
+                  <input
+                    type="checkbox"
+                    className="ui-checkbox"
+                    disabled={!behavior || lidAwakeBusy}
+                    checked={Boolean(behavior.keepAwakeWhenLidClosedPreferred)}
+                    onChange={(e) => {
+                      void handleLidAwakeToggle(e.target.checked);
+                    }}
+                  />
+                </div>
+              </div>
+              {behavior.keepAwakeWhenLidClosedState.reason === 'helper-not-installed' ? (
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-edge/60 pt-2">
+                  <span className="text-xs text-amber-600 dark:text-amber-400">
+                    {t.toggles.keepAwakeWhenLidClosedStatus.helperNotInstalled}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={lidAwakeBusy}
+                    className={cn(
+                      'rounded-lg border border-edge bg-surface-panel px-2.5 py-1 text-xs font-medium text-fg transition-colors hover:bg-surface-hover disabled:opacity-50',
+                      interaction.press,
+                    )}
+                    onClick={() => void handleLidAwakeToggle(true)}
+                  >
+                    {t.toggles.keepAwakeWhenLidClosedStatus.reauthorize}
+                  </button>
+                </div>
+              ) : null}
+              {behavior.keepAwakeWhenLidClosedState.reason === 'auth-cancelled' ? (
+                <p className="mt-1.5 text-xs text-fg-muted" role="status">
+                  {t.toggles.keepAwakeWhenLidClosedStatus.authCancelled}
+                </p>
+              ) : null}
+              {behavior.keepAwakeWhenLidClosedState.reason === 'access-denied' ? (
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-edge/60 pt-2">
+                  <span className="text-xs text-amber-600 dark:text-amber-400">
+                    {t.toggles.keepAwakeWhenLidClosedStatus.accessDenied}
+                  </span>
+                  {api.openPowerSettings ? (
+                    <button
+                      type="button"
+                      className={cn(
+                        'rounded-lg border border-edge bg-surface-panel px-2.5 py-1 text-xs font-medium text-fg transition-colors hover:bg-surface-hover',
+                        interaction.press,
+                      )}
+                      onClick={() => void handleOpenPowerSettings()}
+                    >
+                      {t.toggles.keepAwakeWhenLidClosedStatus.openPowerSettings}
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+              {behavior.keepAwakeWhenLidClosedState.reason === 'helper-missing' ? (
+                <p className="mt-1.5 text-xs text-amber-600 dark:text-amber-400" role="alert">
+                  {t.toggles.keepAwakeWhenLidClosedStatus.helperMissing}
+                </p>
+              ) : null}
+              {behavior.keepAwakeWhenLidClosedState.reason === 'error' ? (
+                <p className="mt-1.5 text-xs text-amber-600 dark:text-amber-400" role="alert">
+                  {behavior.keepAwakeWhenLidClosedState.errorMessage || t.toggles.keepAwakeWhenLidClosedStatus.error}
+                </p>
+              ) : null}
+              {lidAwakeFeedback ? (
+                <p className="mt-1.5 text-xs text-emerald-600 dark:text-emerald-400" role="status">
+                  {lidAwakeFeedback}
+                </p>
+              ) : null}
+              {behavior.platform === 'darwin' &&
+              behavior.keepAwakeWhenLidClosedState.helperInstalled &&
+              api.uninstallLidAwakeHelper ? (
+                <div className="mt-2 flex justify-end border-t border-edge/60 pt-2">
+                  <button
+                    type="button"
+                    disabled={lidAwakeBusy}
+                    className={cn(
+                      'rounded-lg border border-edge bg-surface-panel px-2.5 py-1 text-xs font-medium text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg disabled:opacity-50',
+                      interaction.press,
+                    )}
+                    onClick={() => void handleUninstallLidAwakeHelper()}
+                  >
+                    {t.toggles.keepAwakeWhenLidClosedStatus.removeHelper}
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
           <div className="flex items-center justify-between gap-3 rounded-xl bg-surface-hover/50 px-3 py-2.5 dark:bg-surface-hover/35">
             <div>
               <div className="text-sm font-medium text-fg">{t.toggles.notifyDesktop}</div>

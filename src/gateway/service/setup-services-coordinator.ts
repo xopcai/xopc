@@ -8,6 +8,7 @@ import type { ChannelManager } from '../../channels/manager.js';
 import { resolveEffectiveAgentConfigForAgent } from '../../config/agent-profile.js';
 import type { Config } from '../../config/schema.js';
 import type { EndpointToolRuntime } from '../../endpoint-tools/index.js';
+import type { DesktopPowerBridgeStore } from '../desktop-power-state.js';
 import { SelfConfigService, UnifiedSetupSceneService } from '../../self-config/index.js';
 import { withGatewayConfigWriteLock } from '../hono/lib/config-write-lock.js';
 import type { GatewayAgentRunner } from './agent-runner.js';
@@ -23,6 +24,7 @@ export interface GatewaySetupServicesDeps {
   getAgentRunner: () => GatewayAgentRunner;
   getOptionalAgentService: () => AgentService | null;
   endpointTools: EndpointToolRuntime;
+  desktopPower?: DesktopPowerBridgeStore;
   refreshAgentCatalog: () => void;
   emit: (type: string, payload: unknown) => void;
 }
@@ -70,6 +72,11 @@ export class GatewaySetupServicesCoordinator {
       getWorkspace: () => this.deps.getWorkspace(),
       onAgentCatalogMutate: () => this.deps.refreshAgentCatalog(),
       evictSessionAgent: (conversationId) => this.deps.getOptionalAgentService()?.evictSessionAgent(conversationId),
+      getDesktopPowerSnapshot: () => this.deps.desktopPower?.getSnapshot(),
+      requestDesktopPowerPatch: (patch) =>
+        this.deps.desktopPower
+          ? this.deps.desktopPower.requestPatch(patch)
+          : Promise.resolve({ ok: false, error: 'DESKTOP_HOST_NOT_CONNECTED' }),
       emitEvent: (event, payload) => this.deps.emit(event, payload),
     });
   }

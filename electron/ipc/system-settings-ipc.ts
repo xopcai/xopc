@@ -9,7 +9,7 @@ import { constants as fsConstants, access, readFile, writeFile } from 'node:fs/p
 import { promisify } from 'node:util';
 import { join } from 'node:path';
 
-import { type IpcMain, type IpcMainInvokeEvent, app, desktopCapturer, Notification, powerSaveBlocker, shell, systemPreferences } from 'electron';
+import { BrowserWindow, type IpcMain, type IpcMainInvokeEvent, app, desktopCapturer, Notification, powerSaveBlocker, shell, systemPreferences } from 'electron';
 import {
   NotificationTargetSchema,
   notificationTargetRoute,
@@ -24,6 +24,12 @@ import { hasSystemTray } from '../tray.js';
 import { normalizeElectronUiLanguage, type ElectronUiLanguage } from '../i18n.js';
 import { normalizeShellColorScheme, type ShellColorScheme } from '../generated/shell-tokens.js';
 import { productNotificationActivationRoute, productNotificationToastXml } from '../product-notification-activation.js';
+import {
+  type DesktopPowerPatchOutcome,
+  type DesktopPowerPatchPayload,
+  type DesktopPowerReportPayload,
+} from '../power/desktop-power-bridge.js';
+import { LidAwakeManager } from '../power/lid-awake-manager.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -35,6 +41,7 @@ const LINUX_HELP_URL = 'https://xopcai.github.io/xopc/';
 type ElectronShellPreferences = {
   runInBackground: boolean;
   keepAwakePreferred: boolean;
+  keepAwakeWhenLidClosedPreferred: boolean;
   notifyEnabled: boolean;
   notifySoundEnabled: boolean;
   language?: ElectronUiLanguage;
@@ -53,6 +60,7 @@ type ProductNotificationInput = EndpointNotificationInput & { id: string; target
 const defaultPrefs: ElectronShellPreferences = {
   runInBackground: process.platform === 'darwin',
   keepAwakePreferred: false,
+  keepAwakeWhenLidClosedPreferred: false,
   notifyEnabled: true,
   notifySoundEnabled: true,
 };
@@ -61,7 +69,144 @@ let prefs: ElectronShellPreferences = { ...defaultPrefs };
 let prefsPath: string | null = null;
 let powerBlockerId: number | null = null;
 let loaded = false;
+let lidAwakeManager: LidAwakeManager | null = null;
+const desktopPowerListeners = new Set<() => void>();
 const activeProductNotifications = new Set<Notification>();
+
+function notifyDesktopPowerListeners(): void {
+  for (const listener of desktopPowerListeners) {
+    try {
+      listener();
+    } catch {
+      /* ignore listener errors */
+    }
+  }
+}
+
+export function onDesktopPowerStateChanged(listener: () => void): () => void {
+  desktopPowerListeners.add(listener);
+  return () => desktopPowerListeners.delete(listener);
+}
+
+export function getDesktopPowerReport(): DesktopPowerReportPayload {
+  return {
+    platform: process.platform as 'darwin' | 'win32' | 'linux',
+    keepAwakeEnabled: powerBlockerId != null,
+    keepAwakePreferred: prefs.keepAwakePreferred,
+    lidAwake: getLidAwakeManager().getState(),
+  };
+}
+
+/**
+ * Applies an Agent-initiated power preference patch strictly without interactive
+ * administrator authorization prompts (`allowInteractiveInstall: false`).
+ */
+export async function applyAgentDesktopPowerPatch(
+  patch: DesktopPowerPatchPayload,
+): Promise<DesktopPowerPatchOutcome> {
+  // Validate lid-awake preconditions BEFORE mutating any preference so a rejected
+  // patch never leaves a partial state change on disk.
+  if (typeof patch.keepAwakeWhenLidClosedPreferred === 'boolean') {
+    const manager = getLidAwakeManager();
+    const refreshed = await manager.refreshStatus();
+    if (!refreshed.supported) {
+      return {
+        ok: false,
+        snapshot: getDesktopPowerReport(),
+        error: 'PLATFORM_UNSUPPORTED',
+      };
+    }
+    if (
+      patch.keepAwakeWhenLidClosedPreferred === true
+      && process.platform === 'darwin'
+      && !refreshed.helperInstalled
+    ) {
+      return {
+        ok: false,
+        requiresUserAuthorization: true,
+        snapshot: getDesktopPowerReport(),
+        error: 'MACOS_ADMIN_AUTH_REQUIRED',
+      };
+    }
+  }
+
+  const prevLidPreferred = prefs.keepAwakeWhenLidClosedPreferred;
+  if (typeof patch.keepAwakeWhenLidClosedPreferred === 'boolean') {
+    const manager = getLidAwakeManager();
+    const result = await manager.setPreferred(patch.keepAwakeWhenLidClosedPreferred, {
+      allowInteractiveInstall: false,
+    });
+    if (patch.keepAwakeWhenLidClosedPreferred === true) {
+      if (result.state.reason === 'helper-not-installed') {
+        if (!prevLidPreferred) {
+          await manager.setPreferred(false, { allowInteractiveInstall: false });
+        }
+        return {
+          ok: false,
+          requiresUserAuthorization: true,
+          snapshot: getDesktopPowerReport(),
+          error: 'MACOS_ADMIN_AUTH_REQUIRED',
+        };
+      }
+      if (
+        result.state.reason === 'access-denied'
+        || result.state.reason === 'helper-missing'
+        || result.state.reason === 'error'
+      ) {
+        prefs = { ...prefs, keepAwakeWhenLidClosedPreferred: result.appliedPreferred };
+        await writePrefsFile(prefs);
+        broadcastBehaviorChanged();
+        notifyDesktopPowerListeners();
+        return {
+          ok: false,
+          snapshot: getDesktopPowerReport(),
+          error: result.state.errorMessage ?? result.state.reason.toUpperCase(),
+        };
+      }
+    }
+
+    prefs = { ...prefs, keepAwakeWhenLidClosedPreferred: result.appliedPreferred };
+  }
+
+  if (typeof patch.keepAwakePreferred === 'boolean') {
+    prefs = { ...prefs, keepAwakePreferred: patch.keepAwakePreferred };
+    applyKeepAwakeFromPref();
+  }
+
+  await writePrefsFile(prefs);
+  broadcastBehaviorChanged();
+  notifyDesktopPowerListeners();
+  return {
+    ok: true,
+    snapshot: getDesktopPowerReport(),
+  };
+}
+
+function getLidAwakeManager(): LidAwakeManager {
+  if (!lidAwakeManager) {
+    lidAwakeManager = new LidAwakeManager({
+      onStateChanged: () => {
+        broadcastBehaviorChanged();
+        notifyDesktopPowerListeners();
+      },
+    });
+  }
+  return lidAwakeManager;
+}
+
+function broadcastBehaviorChanged(): void {
+  try {
+    if (typeof BrowserWindow?.getAllWindows !== 'function') return;
+    const behavior = getBehaviorState();
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) {
+        win.webContents.send('system-settings:behavior-changed', behavior);
+      }
+    }
+  } catch {
+    /* ignore when BrowserWindow is unavailable (e.g. unit tests) */
+  }
+}
 
 function resolvePrefsPath(): string {
   if (prefsPath) {
@@ -79,6 +224,10 @@ async function readPrefsFile(): Promise<ElectronShellPreferences> {
     return {
       runInBackground: typeof j.runInBackground === 'boolean' ? j.runInBackground : defaultPrefs.runInBackground,
       keepAwakePreferred: typeof j.keepAwakePreferred === 'boolean' ? j.keepAwakePreferred : defaultPrefs.keepAwakePreferred,
+      keepAwakeWhenLidClosedPreferred:
+        typeof j.keepAwakeWhenLidClosedPreferred === 'boolean'
+          ? j.keepAwakeWhenLidClosedPreferred
+          : defaultPrefs.keepAwakeWhenLidClosedPreferred,
       notifyEnabled: typeof j.notifyEnabled === 'boolean' ? j.notifyEnabled : defaultPrefs.notifyEnabled,
       notifySoundEnabled: typeof j.notifySoundEnabled === 'boolean' ? j.notifySoundEnabled : defaultPrefs.notifySoundEnabled,
       language: j.language === 'en' || j.language === 'zh' ? j.language : undefined,
@@ -111,6 +260,8 @@ export async function initElectronShellPreferences(): Promise<void> {
   loaded = true;
   prefs = await readPrefsFile();
   applyKeepAwakeFromPref();
+  // Startup initialization never prompts for macOS administrator privileges.
+  await getLidAwakeManager().init(prefs.keepAwakeWhenLidClosedPreferred);
 }
 
 export function getElectronShellLanguage(): ElectronUiLanguage {
@@ -171,6 +322,11 @@ export function stopAllPowerSaveBlockers(): void {
     powerSaveBlocker.stop(powerBlockerId);
     powerBlockerId = null;
   }
+}
+
+export async function stopLidAwakeManager(): Promise<void> {
+  if (!lidAwakeManager) return;
+  await lidAwakeManager.shutdown();
 }
 
 /** Used by main-process session permission handlers (renderer Notification API). */
@@ -640,6 +796,7 @@ async function requestNotificationAccess(): Promise<PermissionRequestResult> {
 
 function getBehaviorState(): SystemSettingsBehavior {
   const login = app.getLoginItemSettings();
+  const lidState = getLidAwakeManager().getState();
   return {
     platform: process.platform as 'darwin' | 'win32' | 'linux',
     packaged: app.isPackaged,
@@ -648,6 +805,10 @@ function getBehaviorState(): SystemSettingsBehavior {
     openAtLogin: login.openAtLogin,
     keepAwakeEnabled: powerBlockerId != null,
     keepAwakePreferred: prefs.keepAwakePreferred,
+    keepAwakeWhenLidClosedSupported: lidState.supported,
+    keepAwakeWhenLidClosedPreferred: prefs.keepAwakeWhenLidClosedPreferred,
+    keepAwakeWhenLidClosedActive: lidState.active,
+    keepAwakeWhenLidClosedState: lidState,
     notifyEnabled: prefs.notifyEnabled,
     notifySoundEnabled: prefs.notifySoundEnabled,
   };
@@ -669,8 +830,9 @@ export function registerSystemSettingsIpc(
     const route = productNotificationActivationRoute(details.arguments);
     if (route) options?.navigateMainWindow?.(route);
   });
-  ipcMain.handle('system-settings:get-behavior', (event): SystemSettingsBehavior => {
+  ipcMain.handle('system-settings:get-behavior', async (event): Promise<SystemSettingsBehavior> => {
     assertTrustedRenderer(event);
+    await getLidAwakeManager().refreshStatus();
     return getBehaviorState();
   });
 
@@ -739,6 +901,7 @@ export function registerSystemSettingsIpc(
         runInBackground: boolean;
         openAtLogin: boolean;
         keepAwakePreferred: boolean;
+        keepAwakeWhenLidClosedPreferred: boolean;
         notifyEnabled: boolean;
         notifySoundEnabled: boolean;
       }>,
@@ -758,6 +921,15 @@ export function registerSystemSettingsIpc(
         prefs = { ...prefs, keepAwakePreferred: patch.keepAwakePreferred };
         await writePrefsFile(prefs);
         applyKeepAwakeFromPref();
+        notifyDesktopPowerListeners();
+      }
+      if (typeof patch.keepAwakeWhenLidClosedPreferred === 'boolean') {
+        const result = await getLidAwakeManager().setPreferred(patch.keepAwakeWhenLidClosedPreferred, {
+          allowInteractiveInstall: true,
+        });
+        prefs = { ...prefs, keepAwakeWhenLidClosedPreferred: result.appliedPreferred };
+        await writePrefsFile(prefs);
+        notifyDesktopPowerListeners();
       }
       if (typeof patch.notifyEnabled === 'boolean' || typeof patch.notifySoundEnabled === 'boolean') {
         prefs = {
@@ -768,6 +940,52 @@ export function registerSystemSettingsIpc(
         await writePrefsFile(prefs);
       }
       return { ok: true, behavior: getBehaviorState() };
+    },
+  );
+
+  ipcMain.handle(
+    'system-settings:uninstall-lid-awake-helper',
+    async (
+      event: IpcMainInvokeEvent,
+    ): Promise<
+      | { ok: true; behavior: SystemSettingsBehavior }
+      | { ok: false; error: string; behavior: SystemSettingsBehavior }
+    > => {
+      assertTrustedRenderer(event);
+      const res = await getLidAwakeManager().uninstallHelper();
+      prefs = { ...prefs, keepAwakeWhenLidClosedPreferred: false };
+      await writePrefsFile(prefs);
+      notifyDesktopPowerListeners();
+      const behavior = getBehaviorState();
+      if (!res.ok) {
+        return { ok: false, error: res.error, behavior };
+      }
+      return { ok: true, behavior };
+    },
+  );
+
+  ipcMain.handle(
+    'system-settings:open-power-settings',
+    async (event: IpcMainInvokeEvent): Promise<{ ok: true } | { ok: false; error: string }> => {
+      assertTrustedRenderer(event);
+      try {
+        if (process.platform === 'win32') {
+          try {
+            await execFileAsync('control.exe', ['powercfg.cpl,,3'], { windowsHide: true, timeout: 5_000 });
+            return { ok: true };
+          } catch {
+            await shell.openExternal('ms-settings:powersleep');
+            return { ok: true };
+          }
+        }
+        if (process.platform === 'darwin') {
+          await shell.openExternal('x-apple.systempreferences:com.apple.Battery-Settings.extension');
+          return { ok: true };
+        }
+        return { ok: false, error: 'PLATFORM_UNSUPPORTED' };
+      } catch {
+        return { ok: false, error: 'OPEN_POWER_SETTINGS_FAILED' };
+      }
     },
   );
 

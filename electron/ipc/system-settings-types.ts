@@ -29,6 +29,27 @@ export type PrivacyPaneKind =
 export type GuidedPrivacyPane = Extract<PrivacyPaneKind, 'accessibility' | 'screen' | 'fullDisk'>;
 export type PermissionGuideTarget = GuidedPrivacyPane | 'computer';
 
+export type LidAwakeStatusReason =
+  | 'inactive'
+  | 'active'
+  | 'paused-on-battery'
+  | 'helper-not-installed'
+  | 'auth-cancelled'
+  | 'access-denied'
+  | 'helper-missing'
+  | 'unsupported'
+  | 'error';
+
+export type LidAwakeState = {
+  supported: boolean;
+  preferred: boolean;
+  active: boolean;
+  onBattery: boolean;
+  helperInstalled: boolean;
+  reason: LidAwakeStatusReason;
+  errorMessage?: string;
+};
+
 export type SystemSettingsBehavior = {
   platform: 'darwin' | 'win32' | 'linux';
   /** False when running unpackaged (e.g. electron:dev); macOS privacy lists may show "Electron". */
@@ -38,6 +59,10 @@ export type SystemSettingsBehavior = {
   openAtLogin: boolean;
   keepAwakeEnabled: boolean;
   keepAwakePreferred: boolean;
+  keepAwakeWhenLidClosedSupported: boolean;
+  keepAwakeWhenLidClosedPreferred: boolean;
+  keepAwakeWhenLidClosedActive: boolean;
+  keepAwakeWhenLidClosedState: LidAwakeState;
   notifyEnabled: boolean;
   notifySoundEnabled: boolean;
 };

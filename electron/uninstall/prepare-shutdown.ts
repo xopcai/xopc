@@ -3,7 +3,7 @@ import { app } from 'electron';
 import { hasPendingInstall, stopAutoUpdater } from '../auto-updater.js';
 import { stopGatewayProcess } from '../gateway-process.js';
 import { stopCronDisplayWakeBlocker } from '../ipc/cron-display-wake-ipc.js';
-import { stopAllPowerSaveBlockers } from '../ipc/system-settings-ipc.js';
+import { stopAllPowerSaveBlockers, stopLidAwakeManager } from '../ipc/system-settings-ipc.js';
 import { stopTunnelStatusPolling } from '../tunnel-main.js';
 
 import { UninstallError } from './errors.js';
@@ -30,5 +30,6 @@ export function prepareShutdown(): void {
   stopTunnelStatusPolling();
   stopAutoUpdater();
   stopAllPowerSaveBlockers();
+  void stopLidAwakeManager();
   stopCronDisplayWakeBlocker();
 }

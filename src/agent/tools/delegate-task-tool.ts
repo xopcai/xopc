@@ -24,6 +24,7 @@ import { TaskRepository } from '../../tasks/task-repository.js';
 import { TaskCollaborationRepository } from '../../tasks/task-collaboration-repository.js';
 import { TaskOriginRepository } from '../../tasks/task-origin-repository.js';
 import { TaskResultDeliveryRepository } from '../../tasks/task-result-delivery-repository.js';
+import { buildHostPowerGuidance } from '../../gateway/desktop-power-state.js';
 import { createXopcUseTool, type XopcUseToolDeps } from './xopc-use-tool.js';
 
 export const DELEGATE_TASK_COMMANDS = [
@@ -430,6 +431,7 @@ export function createDelegateTaskTool(deps: DelegateTaskToolDeps): AgentTool<ty
         const payload = result.details.result as Record<string, unknown> | undefined;
         if (payload?.ok === true) {
           const task = payload.task as Record<string, unknown>;
+          const hostPower = buildHostPowerGuidance(deps.getSelfConfigService?.()?.getDesktopPowerSnapshot());
           const confirmation = {
             ok: true,
             task: { id: task.id, title: task.title, phase: task.phase, version: task.version },
@@ -437,6 +439,7 @@ export function createDelegateTaskTool(deps: DelegateTaskToolDeps): AgentTool<ty
             operationalState: payload.operationalState,
             allocation: payload.allocation,
             runId: payload.runId,
+            ...(hostPower ? { hostPower } : {}),
             notificationPreference: input.notificationPreference,
             coordination: visibility === 'ephemeral'
               ? 'Quiet ephemeral background run accepted (no task card shown unless it needs input, produces files, or runs long). Acknowledge briefly and finish.'

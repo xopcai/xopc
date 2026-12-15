@@ -156,6 +156,7 @@ import { GatewayMarketplaceService } from './service/marketplace-service.js';
 import { GatewayProactiveAutomationCoordinator } from './service/proactive-automation-coordinator.js';
 import { SessionPreparationWorker } from './service/session-preparation-worker.js';
 import { GatewaySessionsApi } from './service/sessions-api.js';
+import { DesktopPowerBridgeStore } from './desktop-power-state.js';
 import { GatewaySetupServicesCoordinator } from './service/setup-services-coordinator.js';
 import {
   createGatewayTaskRunDispatcher,
@@ -208,6 +209,8 @@ export class GatewayService {
   });
 
   private auth: ResolvedGatewayAuth;
+
+  readonly desktopPower = new DesktopPowerBridgeStore();
 
   readonly artifactBroker: ArtifactBroker = new LocalGatewayArtifactBroker({
     rootDir: joinGatewayPath(resolveStateDir(), 'endpoint-artifacts'),
@@ -501,6 +504,7 @@ export class GatewayService {
       getAgentRunner: () => this.agentRunner,
       getOptionalAgentService: () => this._agentService,
       endpointTools: this.endpointTools,
+      desktopPower: this.desktopPower,
       refreshAgentCatalog: () => this.refreshAgentCatalog(),
       emit: (type, payload) => this.emit(type, payload),
     });
@@ -1295,6 +1299,7 @@ export class GatewayService {
       this.recordGracefulRestartSentinels(restartReason);
     }
     this.setupCoordinator.disposeMcpSetup();
+    this.desktopPower.dispose();
     this.noteRecordingLiveStreams.close();
     this.managedBrowserLive.close();
     const { cancelAllPluginCliAuthorizations } = await import('../extensions/agent-plugins/cli-authorization.js');

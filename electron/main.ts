@@ -68,6 +68,7 @@ import {
   registerSystemSettingsIpc,
   shouldKeepAppInBackground,
   stopAllPowerSaveBlockers,
+  stopLidAwakeManager,
 } from './ipc/system-settings-ipc.js';
 import {
   getShellTitlebarSymbolColor,
@@ -964,6 +965,7 @@ app.on('before-quit', (event) => {
         () => stopScreenshotShortcut?.(),
         () => globalShortcut.unregisterAll(),
         () => stopAllPowerSaveBlockers(),
+        () => stopLidAwakeManager(),
         () => stopCronDisplayWakeBlocker(),
         () => stopAllTerminals(),
         () => stopTunnelStatusPolling(),

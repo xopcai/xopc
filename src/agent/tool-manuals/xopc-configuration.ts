@@ -126,14 +126,18 @@ an ordinary link to interactionPath (settingsPath is the fallback). dryRun never
   settings: `# xopc settings, self-configuration and capability checks
 Use xopc_settings when available with command and fields at the top level. With xopc_use use mode="settings" and put fields under args. A rollback cannot be previewed. For a preview request, inspect changes without writing.
 settings inspect {domain?} returns a strictly redacted readiness snapshot across models, voice,
-web_search, channels, browser, computer, profile, appearance, and compaction.
-Use settings inspect first when diagnosing missing capabilities or answering "what is configured".
+web_search, channels, browser, computer, profile, appearance, compaction, and system (desktop power / lid-closed keep-awake).
+Use settings inspect first when diagnosing missing capabilities or answering "what is configured" or "will tasks keep running if I close my laptop lid".
 For avatars: settings set_avatar {target:"user"|"agent"|"personal_agent", agentId?, source?, preset?}
 supports media:// chat uploads, generated image paths under workspace/state, or presets;
 settings delete_avatar removes the custom avatar.
 For typed self-configuration: settings patch {target, patch, confirm?} enforces three risk tiers:
 - Tier 1 (low-risk reversible preferences, immediate apply + rollback receipt):
-  appearance.activity_detail, voice.tts, voice.stt, personal_agent.profile, compaction.
+  appearance.activity_detail, voice.tts, voice.stt, personal_agent.profile, compaction, system.power.
+  For desktop power (target:"system.power"): patch supports {keepAwakePreferred?, keepAwakeWhenLidClosedPreferred?}.
+  Lid-closed keep-awake is active on AC power only (pauses automatically on battery) and turns off the internal display (GUI/screenshot caveat).
+  If macOS has not yet installed the sleep helper (requiresInteraction:true), never claim it is enabled:
+  use settings open {section:"system"} and direct the user to [System Settings](/settings/system) to approve the one-time administrator prompt.
 - Tier 2 (broader operational policies, dryRun preview then confirm:true):
   defaults.models, web_search, browser, computer, channels.telegram, channels.weixin.
 - Tier 3 (secrets, API keys, tokens, QR pairing, OAuth, gateway.auth): never accepted in chat.
@@ -146,11 +150,12 @@ For typed self-configuration: settings patch {target, patch, confirm?} enforces 
   - Web Search: /settings/capabilities/search
   - Browser Use: /settings/agent-browser
   - Computer Use: /settings/computer-use
+  - System & Power (lid-closed keep-awake): /settings/system
   - Connectors/MCP: /capabilities/connectors · Skills: /capabilities/skills · Agents: /capabilities/agents
   Do not trap users in multi-turn in-chat setup modals for channels or full settings configuration.
 Every successful Tier 1/2 mutation returns a changeId; undo with settings rollback {changeId}
 or list recent changes with settings changes {limit?}.
-settings open remains available for navigation links (e.g. section:"capabilities/models",
+settings open remains available for navigation links (e.g. section:"system", "capabilities/models",
 "capabilities/search", "agent-browser", "computer-use"). Never edit storage files directly.
 Model names or credentials alone are not proof of readiness; distinguish saved, ready and tested.`,
   automation: `# xopc automations

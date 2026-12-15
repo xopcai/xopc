@@ -37,6 +37,7 @@ import type {
   PrivacyPaneKind,
   PermissionGuideTarget,
   StartupProgressDetail,
+  SystemSettingsBehavior,
 } from './ipc/electron-api-contract.js';
 
 const computerPreviewPorts = new Map<
@@ -698,9 +699,17 @@ const electronApi = {
       runInBackground?: boolean;
       openAtLogin?: boolean;
       keepAwakePreferred?: boolean;
+      keepAwakeWhenLidClosedPreferred?: boolean;
       notifyEnabled?: boolean;
       notifySoundEnabled?: boolean;
     }) => ipcRenderer.invoke('system-settings:set-behavior', patch),
+    onBehaviorChanged: (callback: (behavior: SystemSettingsBehavior) => void) => {
+      const handler = (_: unknown, behavior: SystemSettingsBehavior) => callback(behavior);
+      ipcRenderer.on('system-settings:behavior-changed', handler);
+      return () => ipcRenderer.removeListener('system-settings:behavior-changed', handler);
+    },
+    uninstallLidAwakeHelper: () => ipcRenderer.invoke('system-settings:uninstall-lid-awake-helper'),
+    openPowerSettings: () => ipcRenderer.invoke('system-settings:open-power-settings'),
     getPermissions: (options?: { probe?: boolean }) =>
       ipcRenderer.invoke('system-settings:get-permissions', options),
     openPrivacy: (kind: PrivacyPaneKind) =>

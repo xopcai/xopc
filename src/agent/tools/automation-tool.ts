@@ -22,6 +22,8 @@ import { createProductDispatcher } from '../../capabilities/runtime/product.js';
 import type { CapabilityContext } from '../../capabilities/runtime/dispatcher.js';
 import { prepareAutomationMcpSource } from '../../automations/mcp-source.js';
 import type { Config } from '../../config/schema.js';
+import { buildHostPowerGuidance } from '../../gateway/desktop-power-state.js';
+import type { SelfConfigService } from '../../self-config/service.js';
 
 const AutomationToolSchema = Type.Object({
   action: Type.Union([
@@ -100,6 +102,7 @@ export interface AutomationToolDeps {
   getCurrentConversationId?: () => string | undefined;
   getCurrentAgentId?: () => string | undefined;
   getProjectService?: () => ProjectService | undefined;
+  getSelfConfigService?: () => SelfConfigService | undefined;
 }
 
 function textResult(text: string, details: Record<string, unknown> = {}) {
@@ -200,8 +203,13 @@ export function createAutomationTool(deps: AutomationToolDeps): AgentTool<typeof
             return textResult('automation payload is required for create.', { ok: false });
           }
           const { automation } = await invoke('xopc.automations.create', params.automation);
-          return textResult(`Created automation ${automation.id}: ${automation.name}`, {
+          const hostPower = automation.enabled !== false
+            ? buildHostPowerGuidance(deps.getSelfConfigService?.()?.getDesktopPowerSnapshot())
+            : undefined;
+          const powerNote = hostPower ? `\nHost power: ${hostPower.summary}` : '';
+          return textResult(`Created automation ${automation.id}: ${automation.name}${powerNote}`, {
             automation,
+            ...(hostPower ? { hostPower } : {}),
             delivery: automationDelivery(automation, 'created'),
           });
         }

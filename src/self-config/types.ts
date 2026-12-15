@@ -8,7 +8,8 @@ export type SelfConfigDomain =
   | 'computer'
   | 'profile'
   | 'appearance'
-  | 'compaction';
+  | 'compaction'
+  | 'system';
 
 export type SelfConfigTier = 1 | 2 | 3;
 

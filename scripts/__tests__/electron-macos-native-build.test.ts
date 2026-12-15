@@ -12,6 +12,7 @@ const repo = fileURLToPath(new URL('../..', import.meta.url));
 describe.skipIf(process.platform !== 'darwin')('macOS release native architectures', () => {
   it.each([
     ['build-voice-hotkey-helper.mjs', 'voice-hotkey-macos.swift', 'voice-hotkey-helper'],
+    ['build-sleep-helper.mjs', 'sleep-helper-macos.swift', 'xopc-sleep-helper'],
   ])('builds %s with both Intel and Apple Silicon slices', (script, source, binary) => {
     const root = mkdtempSync(join(tmpdir(), 'xopc-native-release-'));
     try {
