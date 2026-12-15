@@ -1,4 +1,4 @@
-import { memo } from 'react';
+import { memo, useLayoutEffect, useRef } from 'react';
 import { useLocation } from 'react-router-dom';
 
 import { APP_CHROME_BAR_CLASS, APP_CHROME_DRAG_CLASS, APP_CHROME_NO_DRAG_CLASS } from '@/components/shell/app-chrome';
@@ -32,6 +32,95 @@ export const PrimaryAppHeader = memo(function PrimaryAppHeader() {
   });
   const chatHeaderDraggable = chatOverlay === 'controls' && (runtime === 'darwin' || runtime === 'win32');
   const slotNoDragClass = chatHeaderDraggable ? undefined : APP_CHROME_NO_DRAG_CLASS;
+  const showCollapsedActions =
+    !pathname.startsWith('/settings')
+    && sidebarCollapsed
+    && (Boolean(chromeLayout.mainHeaderLeadingInsetClass) || chromeLayout.mainHeaderQuickActionsVisible);
+
+  const actionsSlotRef = useRef<HTMLDivElement>(null);
+  const prevShowCollapsedActionsRef = useRef(showCollapsedActions);
+  const lastActionsWidthRef = useRef(0);
+
+  // Sync collapsed-actions width transition with `#app-sidebar` (280ms) so toggling
+  // the left navigation does not whip-saw the header title left/right on macOS/desktop.
+  useLayoutEffect(() => {
+    const el = actionsSlotRef.current;
+    const prevShow = prevShowCollapsedActionsRef.current;
+    prevShowCollapsedActionsRef.current = showCollapsedActions;
+
+    if (!el) return;
+    if (prevShow === showCollapsedActions) {
+      if (showCollapsedActions) {
+        const measured = Math.round(el.scrollWidth);
+        if (measured > 0) lastActionsWidthRef.current = measured;
+      }
+      return;
+    }
+
+    const clearInline = () => {
+      el.style.display = '';
+      el.style.transition = '';
+      el.style.width = '';
+      el.style.opacity = '';
+    };
+
+    const reducedMotion = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const isDesktop = typeof window !== 'undefined' && window.matchMedia?.('(min-width: 768px)').matches;
+    if (reducedMotion || !isDesktop) {
+      clearInline();
+      return;
+    }
+
+    const currentWidth = Math.round(el.getBoundingClientRect().width);
+    let timerId = 0;
+    const onTransitionEnd = (event: TransitionEvent) => {
+      if (event.target !== el || event.propertyName !== 'width') return;
+      window.clearTimeout(timerId);
+      el.removeEventListener('transitionend', onTransitionEnd);
+      clearInline();
+    };
+
+    if (showCollapsedActions) {
+      el.style.transition = 'none';
+      el.style.width = 'auto';
+      const targetWidth = Math.round(el.scrollWidth);
+      if (targetWidth <= 0) {
+        clearInline();
+        return;
+      }
+      lastActionsWidthRef.current = targetWidth;
+      el.style.width = `${currentWidth}px`;
+      el.style.opacity = currentWidth > 0 ? '1' : '0';
+      void el.offsetWidth;
+      el.style.transition = '';
+      el.style.width = `${targetWidth}px`;
+      el.style.opacity = '1';
+    } else {
+      const startWidth = currentWidth > 0 ? currentWidth : lastActionsWidthRef.current;
+      if (startWidth <= 0) {
+        clearInline();
+        return;
+      }
+      el.style.display = 'flex';
+      el.style.transition = 'none';
+      el.style.width = `${startWidth}px`;
+      el.style.opacity = '0';
+      void el.offsetWidth;
+      el.style.transition = '';
+      el.style.width = '0px';
+    }
+
+    el.addEventListener('transitionend', onTransitionEnd);
+    timerId = window.setTimeout(() => {
+      el.removeEventListener('transitionend', onTransitionEnd);
+      clearInline();
+    }, 320);
+
+    return () => {
+      window.clearTimeout(timerId);
+      el.removeEventListener('transitionend', onTransitionEnd);
+    };
+  }, [showCollapsedActions]);
 
   return (
     <header
@@ -51,13 +140,22 @@ export const PrimaryAppHeader = memo(function PrimaryAppHeader() {
     >
       {chatOverlay === 'identity' && chromeLayout.mainHeaderDraggable ? <div className={cn('pointer-events-auto absolute inset-x-0 top-0 h-2', APP_CHROME_DRAG_CLASS)} aria-hidden /> : null}
       <div className={cn('flex min-w-0 shrink-0 items-center gap-1 sm:gap-2.5', personal && 'self-start pt-2', slotNoDragClass)}>
-        {chromeLayout.mainHeaderLeadingInsetClass ? (
-          <ShellQuickActions
-            sidebarToggleVariant="main"
-            className={cn('hidden md:flex', chromeLayout.mainHeaderLeadingInsetClass)}
-          />
-        ) : null}
-        <MainRailExpandWhenCollapsed />
+        <div
+          ref={actionsSlotRef}
+          aria-hidden={!showCollapsedActions ? true : undefined}
+          className={cn(
+            'app-header-collapsed-actions hidden min-w-0 shrink-0 items-center overflow-hidden',
+            showCollapsedActions ? 'md:flex' : 'pointer-events-none',
+          )}
+        >
+          {chromeLayout.mainHeaderLeadingInsetClass ? (
+            <ShellQuickActions
+              sidebarToggleVariant="main"
+              className={cn('hidden md:flex', chromeLayout.mainHeaderLeadingInsetClass)}
+            />
+          ) : null}
+          <MainRailExpandWhenCollapsed />
+        </div>
         {showMobileNav ? <MobileNavMenuButton /> : null}
         {startExtra}
       </div>

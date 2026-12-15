@@ -26,7 +26,11 @@ vi.mock('../notes-api', () => ({
 }));
 
 vi.mock('../note-detail-panel', () => ({
-  NoteDetailPanel: () => <div data-testid="note-detail-panel" />,
+  NoteDetailPanel: ({ leadingHeaderAction }: { leadingHeaderAction?: React.ReactNode }) => (
+    <div data-testid="note-detail-panel">
+      <div data-testid="note-detail-leading-action">{leadingHeaderAction}</div>
+    </div>
+  ),
 }));
 
 vi.mock('../notes-home-composer', () => ({
@@ -80,38 +84,59 @@ async function renderNotesHome(selectedNoteId?: string, search = '') {
   });
 }
 
-describe('NotesHomePage navigation rail toggle layout', () => {
-  it('omits the rail toggle from the page header and toggles the rail from the notes pane', async () => {
+describe('NotesHomePage two-column layout and unified filtering', () => {
+  it('uses a full-bleed two-column layout without the legacy Views sidebar rail', async () => {
     await renderNotesHome();
-
-    expect(usePageHeaderStore.getState().startExtra).toBeNull();
-
-    const collapseButton = container.querySelector<HTMLButtonElement>('button[aria-label="收起分类侧栏"]');
-    expect(collapseButton).not.toBeNull();
-    expect(container.querySelector('button[aria-label="展开分类侧栏"]')).toBeNull();
-
-    act(() => {
-      collapseButton?.click();
-    });
 
     expect(usePageHeaderStore.getState().startExtra).toBeNull();
     expect(container.querySelector('aside')).toBeNull();
     expect(container.querySelector('button[aria-label="收起分类侧栏"]')).toBeNull();
-
-    const expandButton = container.querySelector<HTMLButtonElement>('button[aria-label="展开分类侧栏"]');
-    expect(expandButton).not.toBeNull();
-
-    act(() => {
-      expandButton?.click();
-    });
-
-    expect(usePageHeaderStore.getState().startExtra).toBeNull();
-    expect(container.querySelector('aside')).not.toBeNull();
-    expect(container.querySelector('button[aria-label="收起分类侧栏"]')).not.toBeNull();
     expect(container.querySelector('button[aria-label="展开分类侧栏"]')).toBeNull();
+    expect(container.firstElementChild?.className).not.toContain('workbench-content-width');
+    expect(container.querySelector('button[aria-label="筛选笔记"]')).not.toBeNull();
+    expect(container.querySelector('button[aria-label="收起笔记列表"]')).not.toBeNull();
   });
 
-  it('collapses rail tags by default and tucks empty projects behind a disclosure toggle', async () => {
+  it('collapses and expands the left notes list column with transition classes and header restore button', async () => {
+    await renderNotesHome();
+
+    const collapseBtn = container.querySelector<HTMLButtonElement>('button[aria-label="收起笔记列表"]');
+    expect(collapseBtn).not.toBeNull();
+    const listColumn = collapseBtn?.closest<HTMLElement>('[style*="--notes-stream-w"]');
+    expect(listColumn?.className).toContain('lg:transition-[width,opacity,visibility]');
+    expect(listColumn?.getAttribute('data-stream-collapsed')).toBeNull();
+    expect(usePageHeaderStore.getState().startExtra).toBeNull();
+
+    await act(async () => {
+      collapseBtn?.click();
+      await Promise.resolve();
+    });
+
+    expect(listColumn?.getAttribute('data-stream-collapsed')).toBe('true');
+    expect(listColumn?.className).toContain('lg:w-0');
+    expect(listColumn?.className).toContain('lg:invisible');
+    expect(window.localStorage.getItem('xopc.notes.homeStreamCollapsed')).toBe('true');
+    expect(usePageHeaderStore.getState().startExtra).not.toBeNull();
+
+    // When a note is selected while collapsed, the expand control is forwarded to NoteDetailPanel.
+    await renderNotesHome('n-1');
+    const detailExpandBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="note-detail-leading-action"] button[aria-label="展开笔记列表"]',
+    );
+    expect(detailExpandBtn).not.toBeNull();
+
+    await act(async () => {
+      detailExpandBtn?.click();
+      await Promise.resolve();
+    });
+
+    expect(window.localStorage.getItem('xopc.notes.homeStreamCollapsed')).toBe('false');
+    expect(
+      container.querySelector('[data-testid="note-detail-leading-action"] button[aria-label="展开笔记列表"]'),
+    ).toBeNull();
+  });
+
+  it('filters by view, project, and tag from the filter popover and renders removable active filter chips', async () => {
     vi.mocked(listNoteProjects).mockResolvedValue({
       items: [
         { id: 'p1', name: 'today-cloud', noteCount: 1, updatedAt: Date.now() },
@@ -128,44 +153,89 @@ describe('NotesHomePage navigation rail toggle layout', () => {
 
     await renderNotesHome();
 
-    const aside = container.querySelector('aside');
-    expect(aside).not.toBeNull();
-    // Active project is visible; empty projects are hidden behind disclosure.
-    expect(aside?.textContent).toContain('today-cloud');
-    expect(aside?.textContent).not.toContain('agent-browser');
-    expect(aside?.textContent).toContain('更多项目 (2)');
+    const filterTrigger = container.querySelector<HTMLButtonElement>('button[aria-label="筛选笔记"]');
+    expect(filterTrigger).not.toBeNull();
 
-    // Tags section is collapsed by default.
-    expect(container.querySelector('#notes-rail-tags')).toBeNull();
-    const tagsToggle = Array.from(aside?.querySelectorAll('button') ?? []).find(
-      (btn) => btn.getAttribute('aria-controls') === 'notes-rail-tags',
-    );
-    expect(tagsToggle?.getAttribute('aria-expanded')).toBe('false');
-
-    act(() => {
-      tagsToggle?.click();
+    await act(async () => {
+      filterTrigger?.click();
+      await Promise.resolve();
     });
-    expect(container.querySelector('#notes-rail-tags')).not.toBeNull();
-    expect(container.querySelector('#notes-rail-tags')?.textContent).toContain('#11127');
 
-    // Expanding more projects reveals empty projects.
-    const moreProjectsButton = Array.from(aside?.querySelectorAll('button') ?? []).find((btn) =>
+    const popover = document.body.querySelector<HTMLElement>('[aria-label="笔记筛选"]');
+    expect(popover).not.toBeNull();
+    // Active project is visible; empty projects are tucked behind the disclosure toggle.
+    expect(popover?.textContent).toContain('today-cloud');
+    expect(popover?.textContent).not.toContain('agent-browser');
+    expect(popover?.textContent).toContain('更多项目 (2)');
+    expect(popover?.textContent).toContain('#11127');
+
+    // Expand more projects to reveal empty projects.
+    const moreProjectsButton = Array.from(popover?.querySelectorAll('button') ?? []).find((btn) =>
       btn.textContent?.includes('更多项目'),
     );
-    act(() => {
+    await act(async () => {
       moreProjectsButton?.click();
+      await Promise.resolve();
     });
-    expect(aside?.textContent).toContain('agent-browser');
+    expect(popover?.textContent).toContain('agent-browser');
+
+    // Combine pinned view + project + tag filters.
+    const pinnedBtn = Array.from(popover?.querySelectorAll('button') ?? []).find((btn) =>
+      btn.textContent?.trim() === '已置顶',
+    );
+    const projectBtn = Array.from(popover?.querySelectorAll('button') ?? []).find((btn) =>
+      btn.textContent?.includes('today-cloud'),
+    );
+    const tagBtn = Array.from(popover?.querySelectorAll('button') ?? []).find((btn) =>
+      btn.textContent?.includes('#11127'),
+    );
+
+    await act(async () => {
+      pinnedBtn?.click();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      projectBtn?.click();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      tagBtn?.click();
+      await Promise.resolve();
+    });
+
+    expect(filterTrigger?.textContent).toContain('3');
+    expect(container.querySelector('[aria-label="当前筛选条件"]')?.textContent).toContain('已置顶');
+    expect(container.querySelector('[aria-label="当前筛选条件"]')?.textContent).toContain('today-cloud');
+    expect(container.querySelector('[aria-label="当前筛选条件"]')?.textContent).toContain('#11127');
+
+    const lastCall = vi.mocked(listNotes).mock.calls.at(-1)?.[0];
+    expect(lastCall).toMatchObject({
+      pinned: true,
+      projectId: 'p1',
+      tag: '11127',
+    });
+
+    // Removing one chip keeps the other active filters intact.
+    const removeTagChip = container.querySelector<HTMLButtonElement>('button[aria-label="移除标签筛选：#11127"]');
+    await act(async () => {
+      removeTagChip?.click();
+      await Promise.resolve();
+    });
+    expect(filterTrigger?.textContent).toContain('2');
+    expect(container.querySelector('[aria-label="当前筛选条件"]')?.textContent).not.toContain('#11127');
   });
 
-  it('auto-expands rail tags when a tag filter is active in the URL', async () => {
+  it('shows active tag chip and count when initialized with a URL tag filter', async () => {
     vi.mocked(listNoteTags).mockResolvedValue({
       items: [{ tag: 'focus', noteCount: 3, updatedAt: Date.now() }],
     });
 
     await renderNotesHome(undefined, '?tag=focus');
 
-    expect(container.querySelector('#notes-rail-tags')).not.toBeNull();
+    const activeBar = container.querySelector('[aria-label="当前筛选条件"]');
+    expect(activeBar).not.toBeNull();
+    expect(activeBar?.textContent).toContain('#focus');
+    expect(container.querySelector('button[aria-label="筛选笔记"]')?.textContent).toContain('1');
   });
 
   it('renders voice notes with compact duration instead of inline players at rest and omits single-page footer', async () => {
