@@ -18,6 +18,7 @@ import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
+import { maybePrintStarPrompt, recordCompletedConversationTurn } from '../infra/star-prompt.js';
 import { createLogger } from '../utils/logger.js';
 import { sandboxCommand } from '../agent/sandbox/native-command.js';
 import { createCapabilityControls } from './tui-capability-controls.js';
@@ -1142,6 +1143,7 @@ export async function runTui(opts: TuiOptions): Promise<TuiResult> {
       if (options?.showResumeHint !== false) {
         process.stdout.write(`\nTo resume this session: ${formatTuiResumeCommand(opts, state.currentConversationId)}\n`);
       }
+      maybePrintStarPrompt();
       finishTui?.();
       process.exit(0);
     })();
@@ -2762,6 +2764,9 @@ export async function runTui(opts: TuiOptions): Promise<TuiResult> {
     tui.requestRender();
   }, 5000);
 
+  const countedStarPromptRunIds = new Set<string>();
+  let starPromptRunHadReply = false;
+
   const onAgentRunEnded = () => {
     state.progressMessage = null;
     void refreshSessionInfoWithBorder().finally(() => {
@@ -2789,6 +2794,7 @@ export async function runTui(opts: TuiOptions): Promise<TuiResult> {
       return;
     }
 
+    const runId = typeof data.runId === 'string' ? data.runId.trim() : '';
     dispatchAgentEvent(
       evt.event,
       data,
@@ -2797,8 +2803,22 @@ export async function runTui(opts: TuiOptions): Promise<TuiResult> {
       tui,
       setActivityStatus,
       touchStreamingActivity,
-      onAgentRunEnded,
-      (message) => sessionSnapshot.appendMessage('assistant', assistantMessagePlainText(message)),
+      () => {
+        if (starPromptRunHadReply) {
+          starPromptRunHadReply = false;
+          if (!runId || !countedStarPromptRunIds.has(runId)) {
+            if (runId) countedStarPromptRunIds.add(runId);
+            recordCompletedConversationTurn();
+          }
+        }
+        onAgentRunEnded();
+      },
+      (message, options) => {
+        sessionSnapshot.appendMessage('assistant', assistantMessagePlainText(message));
+        if (!options?.errorMessage && assistantMessagePlainText(message).trim()) {
+          starPromptRunHadReply = true;
+        }
+      },
       evt.source,
     );
   };

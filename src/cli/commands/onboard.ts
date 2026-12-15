@@ -19,11 +19,6 @@ function isInteractive(): boolean {
   return process.stdin.isTTY && process.stdout.isTTY;
 }
 
-function printGitHubStarHint(): void {
-  console.log('\n⭐ If xopc helps you keep long-term AI work moving, please star the repo:');
-  console.log('   https://github.com/xopcai/xopc');
-}
-
 async function setupNonInteractive(_configPath: string, existingConfig: Config): Promise<Config> {
   console.log('\n🤖 AI Model Configuration (Non-Interactive Mode)\n');
   console.log('Current Agent overrides:', JSON.stringify(new AgentCatalogRepository().snapshot().agents, null, 2));
@@ -193,8 +188,6 @@ async function runOnboard(
   console.log('\n📁 Files:');
   console.log('  Config:', configPath);
   console.log('  Workspace:', workspacePath);
-
-  printGitHubStarHint();
 
   if (isInteractive() && didConfigurableSteps) {
     await promptLaunchAfterOnboard(config as Config, ctx, { doChannels });
