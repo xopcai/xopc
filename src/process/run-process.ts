@@ -18,6 +18,11 @@ export function spawnStdioProcess(spec: Pick<ProcessSpec, 'program' | 'args' | '
   });
 }
 
+/** Start a process with no stdio streams for its owner to keep open. */
+export function spawnProcessWithoutStdio(program: string, args: readonly string[]) {
+  return spawn(program, [...args], { stdio: 'ignore', windowsHide: true });
+}
+
 export function spawnProcess(spec: ProcessSpec): ProcessHandle {
   spec.signal?.throwIfAborted();
   const detached = spec.detached ?? (spec.terminationPolicy === 'tree' && process.platform !== 'win32');

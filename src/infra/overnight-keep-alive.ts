@@ -1,5 +1,6 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
 
+import { spawnProcessWithoutStdio } from '../process/run-process.js';
 import { createLogger } from '../utils/logger.js';
 
 const log = createLogger('OvernightKeepAlive');
@@ -92,8 +93,7 @@ export class OvernightKeepAliveManager {
     if (platform !== 'darwin') return;
 
     const pid = this.options.pid ?? process.pid;
-    const spawnFn = this.options.spawnProcess ?? ((cmd, args) =>
-      spawn(cmd, [...args], { stdio: 'ignore' }));
+    const spawnFn = this.options.spawnProcess ?? spawnProcessWithoutStdio;
     try {
       const child = spawnFn('caffeinate', ['-i', '-w', String(pid)]);
       child.unref?.();

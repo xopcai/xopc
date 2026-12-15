@@ -34,6 +34,8 @@ vi.mock('../menu.js', () => ({
   invokeAppMenuAction: vi.fn(() => ({ ok: true })),
 }));
 
+vi.mock('../auto-updater.js', () => ({ hasPendingInstall: () => false }));
+
 import { getElectronMenuMessages } from '../i18n.js';
 import {
   assertGatewayCredentialRenderer,

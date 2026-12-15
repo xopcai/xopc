@@ -57,16 +57,16 @@ function ElectronSwipeNavIndicator({ feedback }: { feedback: SwipeNavigationFeed
 
 export function ElectronMenuListener() {
   const navigate = useNavigate();
-  const location = useLocation();
+  const { key: locationKey, pathname } = useLocation();
   const navigationType = useNavigationType();
-  const pathnameRef = useRef(location.pathname);
-  pathnameRef.current = location.pathname;
+  const pathnameRef = useRef(pathname);
+  pathnameRef.current = pathname;
   const [swipeFeedback, setSwipeFeedback] = useState<SwipeNavigationFeedback | null>(null);
 
   useLayoutEffect(() => {
     if (!isElectron()) return;
-    syncElectronHistoryLocation(location.key, navigationType);
-  }, [location.key, navigationType]);
+    syncElectronHistoryLocation(locationKey, navigationType);
+  }, [locationKey, navigationType]);
 
   useEffect(() => {
     if (!isElectron()) return;
