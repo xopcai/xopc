@@ -376,4 +376,13 @@ extension UIArchitectureGuardTests {
             #expect(FileManager.default.fileExists(atPath: glyphURL.path), "\(iconName) asset must exist")
         }
     }
+
+    @Test func markdownPartViewStaysBorderless() throws {
+        let markdownPart = try String(
+            contentsOf: Self.iosSourceRoot.appendingPathComponent("Features/Assistant/MarkdownPartView.swift"),
+            encoding: .utf8
+        )
+        #expect(!markdownPart.contains(".border("), "MarkdownPartView must stay free of decorative .border() strokes")
+        #expect(!markdownPart.contains(".stroke("), "MarkdownPartView must stay free of decorative .stroke() outlines")
+    }
 }

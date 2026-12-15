@@ -98,6 +98,20 @@ class UiArchitectureGuardTest {
   }
 
   @Test
+  fun markdownRenderingAvoidsDecorativeBoxBorders() {
+    val markdown = File(uiMainDir(), "MarkdownContent.kt").readText()
+    val nonCheckboxBorders = Regex("""\.border\(([^)]*)\)""")
+      .findAll(markdown)
+      .map { it.value }
+      .filterNot { it.contains("CircleShape") }
+      .toList()
+    assertTrue(
+      "MarkdownContent must use borderless layered surfaces and hairline row dividers instead of box borders: $nonCheckboxBorders",
+      nonCheckboxBorders.isEmpty(),
+    )
+  }
+
+  @Test
   fun noDecorativeSurfaceBordersOrShadowsInUiMain() {
     val files = uiMainKotlinFiles()
     val borderStrokeOffenders = files.filter { it.readText().contains("BorderStroke(") }.map { it.name }

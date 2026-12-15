@@ -1,6 +1,7 @@
 package ai.xopc.mobile.ui.main
 
 import ai.xopc.mobile.R
+import ai.xopc.mobile.theme.themedCorners
 import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -126,11 +128,15 @@ internal fun ChartMarkdownView(source: String, closed: Boolean, modifier: Modifi
       if (showSource) Text(source.take(4096), style = MaterialTheme.typography.bodySmall)
     }
   }
-  Card(modifier.fillMaxWidth().testTag("markdown-chart").onGloballyPositioned { coordinates ->
-    if (!coordinates.isAttached) return@onGloballyPositioned
-    val bounds = coordinates.boundsInWindow()
-    visible = bounds.bottom > 0 && bounds.top < window.height && bounds.width > 0
-  }) {
+  Card(
+    modifier = modifier.fillMaxWidth().testTag("markdown-chart").onGloballyPositioned { coordinates ->
+      if (!coordinates.isAttached) return@onGloballyPositioned
+      val bounds = coordinates.boundsInWindow()
+      visible = bounds.bottom > 0 && bounds.top < window.height && bounds.width > 0
+    },
+    shape = themedCorners(12),
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.04f)),
+  ) {
     if (!expanded) content(false) else Text(stringResource(R.string.chart_opened_in_preview), Modifier.padding(16.dp))
   }
   if (expanded) Dialog(onDismissRequest = { expanded = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
