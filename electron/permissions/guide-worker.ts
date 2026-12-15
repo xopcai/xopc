@@ -4,7 +4,6 @@ import type { PermissionGuideState } from './guide.js';
 
 const copy = {
   en: {
-    computer: 'Set up Computer Use',
     title: 'System permission',
     close: 'Close permission guide',
     accessibility: 'Accessibility',
@@ -26,7 +25,6 @@ const copy = {
     failed: 'Open Privacy & Security in System Settings and select this permission.',
   },
   zh: {
-    computer: '设置电脑操作权限',
     title: '系统权限',
     close: '关闭权限引导',
     accessibility: '辅助功能',
@@ -76,7 +74,7 @@ window.addEventListener('DOMContentLoaded', () => {
       const opened = pane != null && state.openedPane === pane;
       const failed = pane != null && state.failedPane === pane;
       const showApp = opened || failed;
-      setText('title', state.target === 'computer' ? t.computer : t.title);
+      setText('title', t.title);
       close.setAttribute('aria-label', t.close);
       permissions.replaceChildren(...state.permissions.map(item => {
         const row = document.createElement('li');

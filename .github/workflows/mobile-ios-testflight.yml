@@ -113,7 +113,7 @@ jobs:
       - name: Install Rust toolchain for iOS
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-apple-ios,aarch64-apple-ios-sim
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2
         with:
@@ -168,7 +168,7 @@ jobs:
       - name: Install Rust toolchain for iOS
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-apple-ios,aarch64-apple-ios-sim
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2
         with:

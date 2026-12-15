@@ -107,7 +107,7 @@ export class RemoteDeviceBrowserDriver implements BrowserDriver {
     const json = reply.content.filter(item => item.type === 'json'), files = reply.content.filter(item => item.type === 'file');
     let bytes: Uint8Array | undefined;
     try {
-      if (files.length === 1 && reply.invocationId) bytes = this.endpoints.uploads.takeComputerFrame(files[0].fileId, reply.invocationId);
+      if (files.length === 1 && reply.invocationId) bytes = this.endpoints.uploads.takeEphemeralFrame(files[0].fileId, reply.invocationId);
       if (json.length !== 1 || files.length > 1) throw new Error('BROWSER_REMOTE_RESULT_INVALID');
       const result: BrowserControlResult = replySchema.parse(json[0].value).result;
       const state = 'error' in result ? result.error.observation : result.receipt.observation;

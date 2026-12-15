@@ -231,7 +231,6 @@ export function productReferenceRoute(reference: ProductReference & Pick<Product
         'capabilities/voice': '/settings/capabilities/models?configure=speech',
         'capabilities/image': '/settings/capabilities/models?configure=image',
         'capabilities/web-search': '/settings/capabilities/search',
-        'agent-computer': '/settings/computer-use',
         session: '/settings/sessions',
       };
       if (Object.hasOwn(capabilityHubRoutes, normalized)) {

@@ -23,8 +23,6 @@
 - Browser / Chrome / browser extension / 浏览器 / 浏览器控制:
   Direct the user to `/settings/agent-browser`, or when they explicitly ask for guided Chrome extension setup,
   read `browser/overview.md` and use `xopc_use({ mode: "browser_setup", command: "inspect|start" })`.
-- Computer Use / 电脑控制:
-  Inspect `domain: "computer"`, and direct the user to `/settings/computer-use` to enable Computer Use and check OS permissions.
 - Connectors & MCP / 外部工具:
   Direct the user to `/capabilities/connectors` (or use `mcp_setup` when connecting a specific named service/URL).
 - Skills / Agents:

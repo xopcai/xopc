@@ -25,9 +25,9 @@ td small{margin:0}.muted{color:#657285}pre{white-space:pre-wrap}footer{margin:26
 
 tbody tr:nth-child(even){background:#f5f9ff}td:first-child{font-weight:500}article b{font-size:27px}
 </style></head><body><main>
-<header><small>XOPC　/　COMPUTER USE　　 2026.12.15</small>
+<header><small>XOPC　/　BROWSER USE　　 2026.12.15</small>
 <h1>浏览器缓存与跨站回归</h1>
-<p>96 次真实模型任务，分开检查任务完成、上下文复用和运行成本。基线沿用<a href="computer-use-generalization-2026-12-15.html">上一轮通用压缩版本</a>，候选版增加历史折叠、重复结果引用和按预算读取。</p></header>
+<p>96 次真实模型任务，分开检查任务完成、上下文复用和运行成本。基线沿用<a href="browser-generalization-2026-12-15.html">上一轮通用压缩版本</a>，候选版增加历史折叠、重复结果引用和按预算读取。</p></header>
 <div class="grid"><article><small>Chromium 受控测试 · 完整保留旧前缀</small><b>2/5 → 4/5</b>连续六次相同查询，逐次比较追加前的序列化工具内容。</article>
 <article><small>Chromium 受控测试 · 累计展示字符</small><b>18,918 → 9,762</b>六次查询都实际执行。后五次仅在页面范围、版本与内容一致时引用之前的结果。</article></div>
 <section><h2>主要结论</h2><p><strong>短查询的前缀更稳定，真实任务的缓存收益仍不稳定。</strong> 核心集 Flash 多通过 1 题，续轮缓存命中率下降 6.9 个百分点。Sol 同样通过 6 题，缓存命中率增加 1.6 个百分点。样本有限，不能把通过率的变化归因于缓存。</p>

@@ -153,6 +153,7 @@ struct AssistantSessionActionsView: View {
             } label: {
                 optionRow("上下文", value: state.contextSummary?.work.project?.title ?? "Local", symbol: "folder")
             }
+            .accessibilityIdentifier("assistant-option-context")
             if !isTaskConversation {
                 NavigationLink {
                     List(state.agents) { agent in
@@ -218,7 +219,9 @@ struct AssistantSessionActionsView: View {
                                           state: options, pickingModel: false, onSave: onConversationUpdated)
                 } label: {
                     optionRow("思考档位", value: thinkingLabel(options.thinkingLevel), symbol: "slider.horizontal.3")
-                }.disabled(options.isLoading)
+                }
+                .disabled(options.isLoading)
+                .accessibilityIdentifier("assistant-option-thinking")
                 if options.fastTier != nil {
                     Toggle(isOn: Binding(
                         get: { options.isFastModeEnabled },
@@ -261,12 +264,14 @@ struct AssistantSessionActionsView: View {
                     dismiss()
                     onStartConversation(conversation?.agentId ?? state.selectedAgentID ?? "main")
                 } label: { optionRow("新建会话", symbol: "square.and.pencil") }
+                    .accessibilityIdentifier("assistant-option-new-conversation")
                 NavigationLink {
                     SessionEnvironmentSettingsView(configuration: configuration, conversation: conversation,
                                                    summary: state.contextSummary, onStartScopedConversation: { project, mode in
                                                        dismiss(); onStartScopedConversation(project, mode)
                                                    }, onDirectoryChanged: reloadContext)
                 } label: { optionRow("执行环境与范围", symbol: "folder.badge.gearshape") }
+                    .accessibilityIdentifier("assistant-option-environment")
             }
             if let error = options.errorMessage {
                 Text(error).foregroundStyle(.red)

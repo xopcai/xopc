@@ -16,7 +16,7 @@ import {
 import { XopcEvent } from '../model/realtime';
 import { gatewaySession } from './gatewaySession';
 import { realtimeClient } from './realtimeClient';
-import type { XopcLiveWebBridge } from './computerTakeover';
+import type { XopcLiveWebBridge } from '../view/BrowserLiveWebSurface';
 import { signedHttpRequest } from './requestProof';
 import { XopcHttpError } from './transport';
 

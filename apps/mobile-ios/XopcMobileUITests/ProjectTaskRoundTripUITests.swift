@@ -19,7 +19,7 @@ final class ProjectTaskRoundTripUITests: XCTestCase {
         app = XCUIApplication()
         app.launchArguments += ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launchEnvironment["XOPC_UI_TEST_LANGUAGE"] = "chinese"
-        app.launchEnvironment["XOPC_E2E_GATEWAY_URL"] = "http://127.0.0.1:18790"
+        app.launchEnvironment["XOPC_E2E_GATEWAY_URL"] = uiTestGatewayURL
         app.launchEnvironment["XOPC_E2E_GATEWAY_TOKEN"] = token
         app.launch()
         XCTAssertTrue(app.buttons["chat-header-sidebar"].waitForExistence(timeout: 10))
@@ -28,9 +28,8 @@ final class ProjectTaskRoundTripUITests: XCTestCase {
     func testProjectTaskCreateAndEditRoundTrip() {
         let title = "xopc-ios-parity-e2e-\(UUID().uuidString.lowercased())"
         createdTitle = title
-        app.openHomeDestination("progress")
-        app.buttons["项目"].tap()
-        let project = app.cells.element(boundBy: 1)
+        app.openHomeDestination("projects")
+        let project = app.firstProject
         XCTAssertTrue(project.waitForExistence(timeout: 10))
         project.tap()
         app.selectPageOption("project-tab-tasks", from: "project-tabs")
@@ -45,13 +44,15 @@ final class ProjectTaskRoundTripUITests: XCTestCase {
         XCTAssertTrue(created.waitForExistence(timeout: 15))
         created.tap()
         XCTAssertTrue(app.staticTexts[title].firstMatch.waitForExistence(timeout: 5))
-        app.buttons["编辑"].tap()
+        app.buttons["task-chat-details-tip"].tap()
+        app.buttons["task-chat-edit"].tap()
         XCTAssertTrue(app.navigationBars["编辑任务"].waitForExistence(timeout: 5))
         let description = app.textFields["任务说明"]
         XCTAssertTrue(description.waitForExistence(timeout: 5))
         description.tap()
         description.typeText("iOS parity task edit verified")
         app.buttons["保存"].tap()
+        app.buttons["任务信息与记录"].tap()
         XCTAssertTrue(app.staticTexts["iOS parity task edit verified"].waitForExistence(timeout: 12))
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = "17-task-create-edit-result"
@@ -59,43 +60,46 @@ final class ProjectTaskRoundTripUITests: XCTestCase {
         add(attachment)
 
         XCTAssertTrue(app.navigationBars["编辑任务"].waitForNonExistence(timeout: 10))
-        app.collectionViews.firstMatch.swipeUp()
-        let close = app.buttons["关闭任务"].firstMatch
+        app.buttons["task-chat-status"].tap()
+        let close = app.buttons["task-cancel"]
+        XCTAssertTrue(app.buttons["task-phase-closed"].waitForExistence(timeout: 5))
+        if !close.exists || !close.isHittable {
+            app.swipeUp()
+        }
         XCTAssertTrue(close.waitForExistence(timeout: 5))
         XCTAssertTrue(close.isHittable, app.debugDescription)
         close.tap()
-        let confirmClose = app.sheets.buttons["关闭任务"]
+        let confirmClose = app.sheets.buttons["取消任务"]
         XCTAssertTrue(confirmClose.waitForExistence(timeout: 5), app.debugDescription)
         confirmClose.tap()
-        let reopen = app.buttons["重新打开"].firstMatch
+        let reopen = app.buttons["task-primary-reopen"]
         XCTAssertTrue(reopen.waitForExistence(timeout: 12))
         reopen.tap()
-        XCTAssertTrue(app.buttons["关闭任务"].firstMatch.waitForExistence(timeout: 12))
+        XCTAssertTrue(app.buttons["task-chat-status"].waitForExistence(timeout: 12))
     }
 
     func testProjectNoteCreateAndOpenRoundTrip() {
         let title = "xopc-ios-project-note-e2e-\(UUID().uuidString.lowercased())"
         createdNoteTitle = title
-        app.openHomeDestination("progress")
-        app.buttons["项目"].tap()
-        let project = app.cells.element(boundBy: 1)
+        app.openHomeDestination("projects")
+        let project = app.firstProject
         XCTAssertTrue(project.waitForExistence(timeout: 10))
         project.tap()
         app.selectPageOption("project-tab-notes", from: "project-tabs")
         app.buttons["新建项目笔记"].tap()
         XCTAssertTrue(app.navigationBars["新建笔记"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.descendants(matching: .any)["note-markdown-toolbar"].exists)
-        XCTAssertTrue(app.buttons["添加附件"].exists)
-        XCTAssertTrue(app.buttons["完成"].exists)
+        XCTAssertTrue(app.buttons["note-toolbar-undo"].exists)
+        XCTAssertTrue(app.buttons["note-toolbar-record"].exists)
+        XCTAssertTrue(app.buttons["note-toolbar-done"].exists)
         let editorAttachment = XCTAttachment(screenshot: app.screenshot())
         editorAttachment.name = "34-project-note-editor"
         editorAttachment.lifetime = .keepAlways
         add(editorAttachment)
-        let titleField = app.textFields["标题"]
+        let titleField = app.descendants(matching: .any)["note-canvas-title"].firstMatch
         XCTAssertTrue(titleField.waitForExistence(timeout: 5))
         titleField.tap()
         titleField.typeText(title)
-        let body = app.textViews["笔记正文"]
+        let body = app.descendants(matching: .any)["note-block-editor-0"].firstMatch
         XCTAssertTrue(body.waitForExistence(timeout: 5))
         body.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
@@ -105,7 +109,7 @@ final class ProjectTaskRoundTripUITests: XCTestCase {
         XCTAssertEqual(body.value as? String, "iOS project")
         body.typeText(" note persistence verified")
         XCTAssertEqual(body.value as? String, "iOS project note persistence verified")
-        app.buttons["完成"].tap()
+        app.buttons["note-toolbar-done"].tap()
 
         let created = app.staticTexts[title].firstMatch
         XCTAssertTrue(created.waitForExistence(timeout: 15))
@@ -118,55 +122,67 @@ final class ProjectTaskRoundTripUITests: XCTestCase {
     }
 
     func testProjectAutomationCreatedPaused() async throws {
+        let token = try XCTUnwrap(gatewayToken)
         let name = "xopc-ios-project-automation-e2e-\(UUID().uuidString.lowercased())"
-        let instructionText = String(repeating: "iOS parity instruction; do not execute or change data. ", count: 10)
         createdAutomationName = name
-        app.openHomeDestination("progress")
-        app.buttons["项目"].tap()
-        let project = app.cells.element(boundBy: 1)
-        XCTAssertTrue(project.waitForExistence(timeout: 10))
+        app.openHomeDestination("projects")
+        let project = app.firstProject
+        guard project.waitForExistence(timeout: 10) else { return XCTFail("Missing project fixture") }
+        let projectID = String(project.identifier.dropFirst("project-".count))
         project.tap()
         app.selectPageOption("project-tab-automations", from: "project-tabs")
-        app.buttons["新建项目自动化"].tap()
-        XCTAssertTrue(app.navigationBars["新建自动化"].waitForExistence(timeout: 5))
-        let nameField = app.textFields["名称"]
-        XCTAssertTrue(nameField.waitForExistence(timeout: 5))
-        nameField.tap()
-        nameField.typeText(name)
-        let instruction = app.textFields["automation-instruction"]
-        XCTAssertTrue(instruction.waitForExistence(timeout: 5))
-        instruction.tap()
-        instruction.typeText(instructionText)
-        let cron = app.textFields["Cron 表达式"]
-        XCTAssertTrue(cron.waitForExistence(timeout: 5))
-        cron.tap()
-        cron.typeText("0 0 1 1 *")
-        let enabled = app.switches["创建后启用"]
-        XCTAssertTrue(enabled.waitForExistence(timeout: 5))
-        enabled.switches.firstMatch.tap()
-        XCTAssertEqual(enabled.value as? String, "0", app.debugDescription)
-        app.buttons["保存"].tap()
+        app.buttons["新建项目自动化"].firstMatch.tap()
+        let close = app.buttons["automation-setup-close"]
+        guard close.waitForExistence(timeout: 8) else { return XCTFail("Missing automation setup chat") }
+        XCTAssertTrue(app.descendants(matching: .any)["assistant-chat-composer"].firstMatch.exists)
+        XCTAssertFalse(app.textFields["Cron 表达式"].exists)
+        close.tap()
 
+        // The chat creates a draft. Seed a paused schedule for deterministic edit and lifecycle checks.
+        try await createPausedSchedule(projectID: projectID, name: name, token: token)
+        app.terminate()
+        app.launch()
+        app.openHomeDestination("projects")
+        app.buttons["project-\(projectID)"].tap()
+        app.selectPageOption("project-tab-automations", from: "project-tabs")
         let created = app.staticTexts[name].firstMatch
         XCTAssertTrue(created.waitForExistence(timeout: 15))
         created.tap()
         XCTAssertTrue(app.buttons["启用"].waitForExistence(timeout: 10))
-        let plan = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "0 0 1 1 *")).firstMatch
-        XCTAssertTrue(plan.exists, app.debugDescription)
+        XCTAssertTrue(app.staticTexts["自定义计划"].exists)
         verifyAutomationDefinitionExpansion()
         app.selectPageOption("automation-menu-edit", from: "automation-detail-menu")
         XCTAssertTrue(app.navigationBars["编辑自动化"].waitForExistence(timeout: 5))
+        app.buttons["高级排期"].tap()
+        XCTAssertEqual(app.textFields["Cron 表达式"].value as? String, "0 0 1 1 *")
         let updatedInstruction = app.textFields["automation-instruction"]
         XCTAssertTrue(updatedInstruction.waitForExistence(timeout: 5))
         updatedInstruction.tap()
         updatedInstruction.typeText(" edited")
         app.buttons["保存"].tap()
+        app.buttons["automation-definition-toggle"].tap()
         let edited = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "edited")).firstMatch
         XCTAssertTrue(edited.waitForExistence(timeout: 12))
         XCTAssertTrue(app.buttons["启用"].exists)
-        let token = try XCTUnwrap(gatewayToken)
         try await verifyPauseResume(name: name, token: token)
         captureAutomationScreenshot("23-project-automation-paused-result")
+    }
+
+    private func createPausedSchedule(projectID: String, name: String, token: String) async throws {
+        let url = try XCTUnwrap(URL(string: "\(uiTestGatewayURL)/api/automations"))
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let instruction = String(repeating: "iOS parity instruction. Do not change data. ", count: 12)
+        let body: [String: Any] = [
+            "name": name, "enabled": false, "projectId": projectID,
+            "trigger": ["kind": "schedule", "schedule": ["kind": "cron", "expr": "0 0 1 1 *"]] as [String: Any],
+            "action": ["kind": "agent", "instruction": instruction]
+        ]
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (_, response) = try await URLSession.shared.data(for: request)
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 201)
     }
 
     private func verifyAutomationDefinitionExpansion() {
@@ -217,9 +233,11 @@ final class ProjectTaskRoundTripUITests: XCTestCase {
             try await deleteCreatedAutomation(name: name, token: token)
         }
     }
+}
 
-    private func deleteCreatedTask(title: String, token: String) async throws {
-        var components = URLComponents(string: "http://127.0.0.1:18790/api/tasks")!
+private extension ProjectTaskRoundTripUITests {
+    func deleteCreatedTask(title: String, token: String) async throws {
+        var components = URLComponents(string: "\(uiTestGatewayURL)/api/tasks")!
         components.queryItems = [URLQueryItem(name: "search", value: title), URLQueryItem(name: "limit", value: "200")]
         var request = URLRequest(url: components.url!)
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
@@ -234,7 +252,7 @@ final class ProjectTaskRoundTripUITests: XCTestCase {
         XCTAssertLessThanOrEqual(matches.count, 1)
         for task in matches {
             let id = try XCTUnwrap(task["id"] as? String)
-            var delete = URLRequest(url: URL(string: "http://127.0.0.1:18790/api/tasks/\(id)")!)
+            var delete = URLRequest(url: URL(string: "\(uiTestGatewayURL)/api/tasks/\(id)")!)
             delete.httpMethod = "DELETE"
             delete.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
             let (deletedData, deletedResponse) = try await URLSession.shared.data(for: delete)
@@ -244,8 +262,8 @@ final class ProjectTaskRoundTripUITests: XCTestCase {
         }
     }
 
-    private func deleteCreatedNote(title: String, token: String) async throws {
-        var components = URLComponents(string: "http://127.0.0.1:18790/api/notes")!
+    func deleteCreatedNote(title: String, token: String) async throws {
+        var components = URLComponents(string: "\(uiTestGatewayURL)/api/notes")!
         components.queryItems = [URLQueryItem(name: "search", value: title), URLQueryItem(name: "limit", value: "100")]
         var request = URLRequest(url: components.url!)
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
@@ -259,7 +277,7 @@ final class ProjectTaskRoundTripUITests: XCTestCase {
         XCTAssertLessThanOrEqual(matches.count, 1)
         for note in matches {
             let id = try XCTUnwrap(note["id"] as? String)
-            var delete = URLRequest(url: URL(string: "http://127.0.0.1:18790/api/notes/\(id)")!)
+            var delete = URLRequest(url: URL(string: "\(uiTestGatewayURL)/api/notes/\(id)")!)
             delete.httpMethod = "DELETE"
             delete.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
             let (_, deletedResponse) = try await URLSession.shared.data(for: delete)
@@ -276,7 +294,7 @@ private extension ProjectTaskRoundTripUITests {
             let id = try XCTUnwrap(automation["id"] as? String)
             if automation["enabled"] as? Bool == true {
                 let revision = try XCTUnwrap(automation["updatedAtMs"] as? NSNumber).int64Value
-                var pause = URLRequest(url: URL(string: "http://127.0.0.1:18790/api/automations/\(id)/pause")!)
+                var pause = URLRequest(url: URL(string: "\(uiTestGatewayURL)/api/automations/\(id)/pause")!)
                 pause.httpMethod = "POST"
                 pause.httpBody = try JSONSerialization.data(withJSONObject: ["expectedRevision": revision])
                 pause.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -284,7 +302,7 @@ private extension ProjectTaskRoundTripUITests {
                 let (_, pausedResponse) = try await URLSession.shared.data(for: pause)
                 XCTAssertEqual((pausedResponse as? HTTPURLResponse)?.statusCode, 200)
             }
-            var delete = URLRequest(url: URL(string: "http://127.0.0.1:18790/api/automations/\(id)")!)
+            var delete = URLRequest(url: URL(string: "\(uiTestGatewayURL)/api/automations/\(id)")!)
             delete.httpMethod = "DELETE"
             delete.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
             let (_, deletedResponse) = try await URLSession.shared.data(for: delete)
@@ -297,7 +315,7 @@ private extension ProjectTaskRoundTripUITests {
     }
 
     func automationsByName(_ name: String, token: String) async throws -> [[String: Any]] {
-        var request = URLRequest(url: URL(string: "http://127.0.0.1:18790/api/automations")!)
+        var request = URLRequest(url: URL(string: "\(uiTestGatewayURL)/api/automations")!)
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         let (data, response) = try await URLSession.shared.data(for: request)
         XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)

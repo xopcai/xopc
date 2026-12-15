@@ -66,6 +66,24 @@ function waitFor(phase: string) {
     return rows.map(row => JSON.parse(row.data_json as string)).at(-1);
   } finally { db.close(); }
 }
+// The iOS history picker hides empty sessions. Seed through the running Gateway so
+// its session index and transcript stay in sync after a reset.
+async function seedVisibleConversation(phase: string) {
+  const base = `http://127.0.0.1:${port}/api/sessions/${conversations[phase]}`;
+  const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+  const { session } = await (await fetch(base, { headers })).json() as { session: { transcriptId: string } };
+  const { payload } = await (await fetch(base + '/agent-config', { headers })).json() as { payload: { configVersion: number } };
+  const response = await fetch(base + '/inputs', {
+    method: 'POST', headers,
+    body: JSON.stringify({
+      kind: 'append', clientMessageId: randomUUID(), expectedTranscriptId: session.transcriptId,
+      configVersion: payload.configVersion, delivery: 'next', origin: { type: 'system', source: 'cli' },
+      input: { content: `Approval ${phase} fixture ready.` },
+    }),
+  });
+  assert.equal(response.status, 202);
+}
+
 const lab = createServer(async (req, res) => {
   try {
     const url = new URL(req.url!, 'http://localhost');
@@ -86,7 +104,7 @@ const lab = createServer(async (req, res) => {
         db.prepare('DELETE FROM session_clarification_waits WHERE conversation_id = ?').run(conversations[phase]);
         db.prepare("DELETE FROM durable_state WHERE namespace = 'command-receipts' AND scope = ?").run(conversations[phase]); db.close();
         await rm(join(root, `${phase}.executed`), { force: true });
-        openXopcDatabase(); appendTranscriptEntry(conversations[phase], { role: 'user', content: `Approval ${phase} fixture ready.`, timestamp: Date.now() }); closeXopcDatabase();
+        if (phase.startsWith('ios_')) await seedVisibleConversation(phase);
       }
       if (url.pathname === '/lab/expire') {
         assert.equal(req.method, 'POST');

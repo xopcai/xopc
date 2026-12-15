@@ -24,7 +24,8 @@ struct ProgressRow: View {
             HStack(spacing: 10) {
                 MobileListGlyph(systemImage: symbol)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(title).mobileTextStyle(.rowTitle).foregroundStyle(mobileTheme.foreground).lineLimit(2)
+                    Text(title).mobileTextStyle(.rowTitle).foregroundStyle(mobileTheme.foreground)
+                        .fixedSize(horizontal: false, vertical: true)
                     Text(LocalizedStringKey(state)).mobileTextStyle(.caption)
                         .foregroundStyle(active ? mobileTheme.action : mobileTheme.secondary)
                 }

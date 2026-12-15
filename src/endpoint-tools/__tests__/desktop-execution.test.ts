@@ -5,7 +5,6 @@ import { join } from 'node:path';
 
 import { canonicalJson, ENDPOINT_TEXT_OUTPUT_SCHEMA, type EndpointHelloPayload, type EndpointToolDescriptor } from '@xopcai/endpoint-tools-protocol';
 import { REMOTE_BROWSER_DESCRIPTOR } from '@xopcai/browser-control-contract/remote';
-import { REMOTE_COMPUTER_DESCRIPTOR } from '@xopcai/computer-control-contract';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { executeExternalOperation } from '../../capabilities/runtime/external-operations.js';
@@ -23,7 +22,7 @@ let root: string;
 let service: EndpointInvocationService | undefined;
 beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'xopc-execution-gateway-')); resetXopcDatabaseSingletonForTest(); openXopcDatabase({ path: join(root, 'gateway.db') }); });
 afterEach(() => { service?.close(); service = undefined; vi.useRealTimers(); closeXopcDatabase(); resetXopcDatabaseSingletonForTest(); rmSync(root, { recursive: true, force: true }); });
-it.each([REMOTE_COMPUTER_DESCRIPTOR, REMOTE_BROWSER_DESCRIPTOR])('rejects $name from a legacy owner endpoint without independent device execution authority', async descriptor => {
+it.each([REMOTE_BROWSER_DESCRIPTOR])('rejects $name from a legacy owner endpoint without independent device execution authority', async descriptor => {
   const registry = new EndpointRegistry(), send = vi.fn();
   registry.register({ principalId: 'owner', endpointId: 'owner-desktop', connectionInstanceId: randomUUID(), displayName: 'Legacy owner', kind: 'desktop', platform: 'desktop',
     appVersion: 'fixture', availability: 'foreground', nonce: 'fixture', signedAt: Date.now(), signature: 'fixture', tools: [descriptor as never] }, randomUUID(), { readyState: 1, send, close: vi.fn() });

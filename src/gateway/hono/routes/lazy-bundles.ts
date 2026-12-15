@@ -216,7 +216,6 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
         '/api/setup/web_search',
         '/api/setup/voice',
         '/api/setup/channels',
-        '/api/setup/computer',
       ),
       resourceSubpaths('/api/self-config/changes', ['rollback']),
     ),

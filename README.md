@@ -7,7 +7,7 @@
 <p align="center">
   <strong>Keep what matters moving.</strong><br />
   Your open-source, local-first personal AI agent for work and everyday life.<br />
-  Governed memory, verifiable task delivery, and live browser &amp; Computer Use with one-click takeover.<br />
+  Governed memory, verifiable task delivery, and live browser automation with one-click takeover.<br />
   Runs on your machine—synced across desktop, mobile, and 7 messaging channels.
 </p>
 
@@ -42,7 +42,7 @@ https://github.com/user-attachments/assets/b9f96383-dac3-4071-96ce-9696ccb1e559
 
 - **Governed user memory.** Confirmed facts and unconfirmed inferences stay separate, traceable to evidence, editable, and tombstone-protected so deleted items are not silently re-learned. [User understanding](https://xopcai.github.io/xopc/user-understanding)
 - **Delegation with real delivery.** Hand off multi-step work with explicit acceptance criteria, steer running tasks mid-flight, and inspect actual files and checks on the Task card. [Task delegation](https://xopcai.github.io/xopc/task-delegation) · [Task review](https://xopcai.github.io/xopc/task-review)
-- **Progressive authority with live takeover.** Watch the Agent work in the built-in browser or desktop Computer Use in real time, approve high-impact actions, and take over or return control in one click—even from mobile. [Computer Use](https://xopcai.github.io/xopc/computer-use)
+- **Progressive authority with live takeover.** Watch the Agent work in the built-in browser in real time, approve high-impact actions, and take over or return control in one click—even from mobile.
 - **Local-first across every channel.** Core state stays on your machine under `~/.xopc/` with bring-your-own API keys or local models, reachable from desktop, web, terminal, mobile (over embedded P2P `xopc Link`), and WeChat, Feishu/Lark, DingTalk, WeCom, Telegram, Slack, and Discord. [Channels](https://xopcai.github.io/xopc/channels/)
 
 ## Our vision
@@ -61,7 +61,7 @@ Conversation and the workspace are two ways to begin; both can help with work an
 
 ## Recent product updates
 
-- **Live browser & Computer Use takeover.** Native Electron built-in browser (`WebContentsView`), self-owned Rust `xopc-HCU` desktop driver, and real-time H.264 WebRTC live view with one-click human takeover across desktop, web, iOS, Android, and HarmonyOS. [Computer Use](https://xopcai.github.io/xopc/computer-use)
+- **Live browser takeover.** Native Electron built-in browser (`WebContentsView`) and real-time H.264 WebRTC live view with one-click human takeover across desktop, web, iOS, Android, and HarmonyOS.
 - **Embedded P2P `xopc Link` & Rich UI.** Direct peer-to-peer connectivity between your mobile devices and local Gateway, plus interactive A2UI v1.0 cards, sandboxed MCP Apps, and cross-platform action approvals. [Remote access](https://xopcai.github.io/xopc/remote-access) · [MCP](https://xopcai.github.io/xopc/mcp)
 - **External agent runtimes, Side Chat & more.** Run Codex, Claude Code, or Antigravity alongside native agents with shared memory, built-in browser, and mobile/channel approvals; open parallel Side Chats, delegate background async subagents, and connect WeCom, Slack, or Discord. [External agents](https://xopcai.github.io/xopc/external-agents) · [What’s new](https://xopcai.github.io/xopc/whats-new)
 
@@ -83,11 +83,11 @@ File work requires the relevant access, tools, or skills. Voice, image generatio
 | **Governed memory** | Keep conversations, project context, and source-backed user understanding you can inspect, correct, or forget |
 | **Delegation and delivery** | Hand off multi-step tasks to Ada, background specialists, or external runtimes (Codex, Claude Code, Antigravity), steer mid-run, and check acceptance criteria |
 | **Workspace and Library** | Work with authorized files, notes, versioned deliverables, editable workbooks with AI diff review, and run history |
-| **Live browser & Computer Use** | Watch browser and desktop actions live in real time, approve high-impact steps, and take over or hand back control in one click |
+| **Live browser** | Watch browser actions live in real time, approve high-impact steps, and take over or hand back control in one click |
 | **Tools and open ecosystem** | Enable Skills, bidirectional MCP & sandboxed MCP Apps, 50+ Local Apps, Connectors, images, and voice as needed |
 | **One local hub, every surface** | Desktop, web, terminal, mobile (over embedded P2P `xopc Link`), and WeChat, Feishu/Lark, DingTalk, WeCom, Telegram, Slack, and Discord |
 
-[Computer Use](https://xopcai.github.io/xopc/computer-use) is currently a macOS and Windows x64 desktop preview requiring local application access and a compatible GUI or visual main model. Mobile capabilities vary by platform and version; the Agent runs on the connected computer.
+Mobile capabilities vary by platform and version; the Agent runs on the connected computer.
 
 <a id="desktop-app"></a>
 <a id="get-started"></a>

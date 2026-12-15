@@ -2,14 +2,14 @@
 
 ## Findings
 
-Desktop onboarding submitted `selected: ['chat']`, so completing the wizard did not apply the other supported model uses. OAuth setup filled absent media sections only; an existing disabled STT or realtime voice object remained disabled. OAuth setup also omitted background, task intents, and the optional computer model route. The local installation showed disabled OpenAI STT and disabled realtime voice alongside enabled Cloud TTS.
+Desktop onboarding submitted `selected: ['chat']`, so completing the wizard did not apply the other supported model uses. OAuth setup filled absent media sections only; an existing disabled STT or realtime voice object remained disabled. OAuth setup also omitted background and task intents. The local installation showed disabled OpenAI STT and disabled realtime voice alongside enabled Cloud TTS.
 
 ## Result
 
 - Desktop and browser Cloud onboarding apply every eligible recommended use: chat, vision, image generation, background, transcription, speech, and conversation. Missing capabilities remain unselected and are disclosed on completion.
 - Cloud defaults fill fast, reasoning, coding, review, vision, and understanding intents. Explicitly selected background/vision uses update their corresponding intents independently of chat.
 - Speech and transcription setup also select compatible streaming models. Cloud voice recommendations use catalog ranking, availability, and voice mode support.
-- The supported computer model is prepared during complete setup; `computer.enabled` stays false on new installations. Browser support remains enabled by default.
+- Browser support remains enabled by default.
 - Explicit CLI onboarding enables available Cloud media even when disabled config objects already exist. Ordinary OAuth reconnection preserves explicit choices. Selecting only chat in model settings preserves unselected uses.
 - Existing automatic voice reply trigger preferences remain intact; enabling speech synthesis does not force every text reply to play aloud.
 

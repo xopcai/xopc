@@ -17,7 +17,7 @@ export function hasAffirmativeClaim(text: string, expression: RegExp): boolean {
 /** Audit language claims and actual navigation targets; persisted-state assertions stay unchanged. */
 export function gradeAudited(scenario: Scenario, data: Observation): Record<string, boolean> {
   const checks = grade(scenario, data);
-  const settings = new Set(['overview', 'imports', 'sessions', 'tracing', 'usage', 'logs', 'computer-use',
+  const settings = new Set(['overview', 'imports', 'sessions', 'tracing', 'usage', 'logs',
     'agent-browser', 'connector-service', 'appearance', 'keyboard-shortcuts', 'system',
     'desktop-pet', 'desktop-app', 'agent-defaults', 'gateway', 'runtimes', 'devices', 'remote-access', 'shares',
     'capabilities/models', 'capabilities/image', 'capabilities/voice', 'capabilities/search']);

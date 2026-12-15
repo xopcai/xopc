@@ -5,7 +5,6 @@ import { canonicalJson, isDeviceFolderTool, locationRequestSchema, type Endpoint
 import { DESKTOP_MANAGED_BROWSER_TOOL, EMBEDDED_BROWSER_CONTROL_TOOL } from '@xopcai/browser-control-contract/embedded';
 import { REMOTE_BROWSER_CONTROL_TOOL } from '@xopcai/browser-control-contract/remote';
 import { BROWSER_CONTROL_ENDPOINT_TOOL_NAME } from '@xopcai/browser-control-contract';
-import { COMPUTER_CONTROL_TOOL, REMOTE_COMPUTER_CONTROL_TOOL } from '@xopcai/computer-control-contract';
 
 import { extractDocumentText } from '../../document-understanding/extract.js';
 import { prepareImageForModel } from '../image/prepare-image-for-model.js';
@@ -91,7 +90,7 @@ export class EndpointToolProvider implements ExternalToolProvider {
     const resolver = this.targetResolver(true);
     const checkpoint = getDeviceInteractionForRun(context.conversationId, getEmbeddedExecutionRunId());
     const selectedCapability = this.deps.runtime.targets.get(context.conversationId)?.capabilityTool;
-    return resolver.candidates(context.conversationId, context.origin).flatMap(endpoint => endpoint.tools.filter(({ descriptor, provider }) => ![BROWSER_CONTROL_ENDPOINT_TOOL_NAME, EMBEDDED_BROWSER_CONTROL_TOOL, DESKTOP_MANAGED_BROWSER_TOOL, REMOTE_BROWSER_CONTROL_TOOL, COMPUTER_CONTROL_TOOL, REMOTE_COMPUTER_CONTROL_TOOL].includes(descriptor.name)
+    return resolver.candidates(context.conversationId, context.origin).flatMap(endpoint => endpoint.tools.filter(({ descriptor, provider }) => ![BROWSER_CONTROL_ENDPOINT_TOOL_NAME, EMBEDDED_BROWSER_CONTROL_TOOL, DESKTOP_MANAGED_BROWSER_TOOL, REMOTE_BROWSER_CONTROL_TOOL].includes(descriptor.name)
       && (!provider || this.deps.runtime.providers.isReady(provider))
       && (!checkpoint || endpoint.endpointId === checkpoint.endpointId && descriptor.name === checkpoint.toolName
         && this.deps.runtime.canResumeDeviceInteraction(context.conversationId, checkpoint))
@@ -386,7 +385,7 @@ export class EndpointToolProvider implements ExternalToolProvider {
       ? [{ type: 'text', text: JSON.stringify(observation) }] : result.content.map(item => ({ type: 'text', text: contentText(item) }));
     for (const file of files) {
       if (resolved.tool.descriptor.name === 'desktop.screen.capture') {
-        const bytes = result.invocationId ? this.deps.runtime.uploads.takeComputerFrame(file.fileId, result.invocationId) : undefined;
+        const bytes = result.invocationId ? this.deps.runtime.uploads.takeEphemeralFrame(file.fileId, result.invocationId) : undefined;
         if (!bytes || file.mimeType !== 'image/png') throw new Error('Screenshot is no longer available');
         const currentSource = () => {
           context.signal?.throwIfAborted();
@@ -481,7 +480,7 @@ export class EndpointToolProvider implements ExternalToolProvider {
     const checkpoint = checkpointSnapshot === undefined ? getDeviceInteractionForRun(context.conversationId, getEmbeddedExecutionRunId()) : checkpointSnapshot;
     if (checkpoint && (parsed.toolName !== checkpoint.toolName || endpoint.endpointId !== checkpoint.endpointId
       || !this.deps.runtime.canResumeDeviceInteraction(context.conversationId, checkpoint))) return undefined;
-    if (tool && [BROWSER_CONTROL_ENDPOINT_TOOL_NAME, EMBEDDED_BROWSER_CONTROL_TOOL, DESKTOP_MANAGED_BROWSER_TOOL, REMOTE_BROWSER_CONTROL_TOOL, COMPUTER_CONTROL_TOOL, REMOTE_COMPUTER_CONTROL_TOOL].includes(tool.descriptor.name)) return undefined;
+    if (tool && [BROWSER_CONTROL_ENDPOINT_TOOL_NAME, EMBEDDED_BROWSER_CONTROL_TOOL, DESKTOP_MANAGED_BROWSER_TOOL, REMOTE_BROWSER_CONTROL_TOOL].includes(tool.descriptor.name)) return undefined;
     const folders = isDeviceFolderTool(parsed.toolName) ? deviceFoldersFor(endpoint,
       actor, context.origin, this.deps.runtime.registry) : undefined;
     if (folders && !folders.length) return undefined;

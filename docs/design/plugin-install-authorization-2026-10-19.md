@@ -4,7 +4,7 @@
 
 ## 从 Accio 借鉴的交互
 
-证据包括本轮提供的 12 张截图、此前通过 Computer Use 观察的安装流程，以及本机 Accio ASAR 的安装编排代码：`/tmp/xopc-accio-plugin-research/out/renderer/assets/plugin-install-dialog-CfPhtA-X.js`、`out/main/gateway-worker.js`。截图能证明可见状态与入口，不能单独证明第三方授权的后端实现。
+证据包括本轮提供的 12 张截图、此前观察的安装流程，以及本机 Accio ASAR 的安装编排代码：`/tmp/xopc-accio-plugin-research/out/renderer/assets/plugin-install-dialog-CfPhtA-X.js`、`out/main/gateway-worker.js`。截图能证明可见状态与入口，不能单独证明第三方授权的后端实现。
 
 | 观察 | xopc 的落地 |
 |---|---|

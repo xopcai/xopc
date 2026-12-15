@@ -25,7 +25,7 @@ struct AppRootTests {
         _ = try store.activateProfile(id: savedProfile.id)
 
         // Initial paired render (immediately after pairing completes).
-        let initialState = AppState(configurationStore: store)
+        let initialState = AppState(configurationStore: store, launchEnvironment: [:])
         #expect(!initialState.gatewayConfiguration.token.isEmpty)
         renderRootView(appState: initialState) { state in
             state.switchTab(.ada)
@@ -37,7 +37,7 @@ struct AppRootTests {
         }
 
         // Cold relaunch loading the saved profile from persistent storage.
-        let relaunchedState = AppState(configurationStore: store)
+        let relaunchedState = AppState(configurationStore: store, launchEnvironment: [:])
         #expect(relaunchedState.activeGatewayProfileID == savedProfile.id)
         #expect(relaunchedState.gatewayConfiguration.token == "paired-session-token")
         renderRootView(appState: relaunchedState)

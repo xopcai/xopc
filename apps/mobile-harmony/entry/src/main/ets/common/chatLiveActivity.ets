@@ -34,7 +34,6 @@ export function chatAssistantAmbientStatus(row: XopcChatRow): XopcAssistantAmbie
   if (!tool) return undefined;
   const id = normalizedToolId(tool.toolName || '');
   if (isInternalDiscoveryTool(id)) return undefined;
-  if (id === 'computer_use') return { emoji: '💻', key: 'assistant_ambient_computer' };
   if (id === 'browser_use') return { emoji: '🌐', key: 'assistant_ambient_browser' };
   if (id === 'image_generate' || id === 'image_generation') return { emoji: '🎨', key: 'assistant_ambient_image' };
   if (id === 'music_generation') return { emoji: '🎵', key: 'assistant_ambient_music' };
@@ -75,7 +74,6 @@ export function chatAgentLiveStatusKey(row: XopcChatRow): string {
   if (tool) {
     const id = normalizedToolId(tool.toolName || '');
     if (isInternalDiscoveryTool(id)) return 'agent_live_preparing_tools';
-    if (id === 'computer_use') return 'agent_live_computer';
     if (id === 'browser_use') return 'agent_live_browser';
     if (id === 'image_generate' || id === 'image_generation') return 'agent_live_image';
     if (id === 'music_generation') return 'agent_live_music';

@@ -1012,24 +1012,6 @@ export class LiveStatusProjector {
     const id = tool.toolId;
 
     // 1. Creative, personal assistant & specialized built-in tools
-    if (id === 'computer_use') {
-      const input = asRecord(tool.args);
-      const app = [input?.app, input?.appName, input?.application].find(
-        (v): v is string => typeof v === 'string' && v.trim().length > 0 && !isSensitiveLiveStatusText(v),
-      );
-      return zh
-        ? {
-            phase: 'running',
-            text: app ? `正在操作 ${truncateText(app, 20)}` : '正在操作电脑',
-            ambientText: '正在操作电脑',
-          }
-        : {
-            phase: 'running',
-            text: app ? `Working in ${truncateText(app, 24)}` : 'Working on your computer',
-            ambientText: 'Working on your computer',
-          };
-    }
-
     if (id === 'device_use') {
       return zh
         ? { phase: 'running', text: '正在连接并查看设备信息', ambientText: '正在查看设备信息' }

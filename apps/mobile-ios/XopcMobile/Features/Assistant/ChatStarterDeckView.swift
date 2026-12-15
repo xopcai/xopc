@@ -87,7 +87,7 @@ struct ChatStarterWelcomeView: View {
                     Text(verbatim: topCard.title)
                         .mobileTextStyle(.rowTitle)
                         .foregroundStyle(mobileTheme.foreground)
-                        .lineLimit(1)
+                        .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     if cards.count > 1 {
                         Text(verbatim: "\(cards.count)")
@@ -104,7 +104,7 @@ struct ChatStarterWelcomeView: View {
                 Text(verbatim: topCard.teaser)
                     .mobileTextStyle(.secondary)
                     .foregroundStyle(mobileTheme.secondary)
-                    .lineLimit(1)
+                    .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }

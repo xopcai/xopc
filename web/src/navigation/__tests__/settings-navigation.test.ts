@@ -12,7 +12,7 @@ describe('settings navigation information architecture', () => {
     expect(SETTINGS_SHELL_NAV_GROUPS.map(group => [group.id, group.tabs])).toEqual([
       ['general', ['settingsOverview', 'settingsAppearance', 'settingsKeyboardShortcuts', 'settingsSystem', 'settingsUpdates', 'settingsDesktopPet']],
       ['capabilities', ['settingsAssistant', 'settingsModels', 'settingsSearch', 'settingsAgentDefaults']],
-      ['connection', ['settingsGateway', 'settingsDevices', 'settingsAgentBrowser', 'settingsComputerUse', 'settingsTunnel', 'settingsMcpServer']],
+      ['connection', ['settingsGateway', 'settingsDevices', 'settingsAgentBrowser', 'settingsTunnel', 'settingsMcpServer']],
       ['data', ['settingsImports', 'sessions', 'usage', 'settingsShares', 'settingsDesktopApp']],
       ['diagnostics', ['settingsRuntimes', 'tracing', 'logs']],
     ]);
@@ -37,9 +37,8 @@ describe('settings navigation information architecture', () => {
   it('maps each intelligence destination directly and keeps image models under Models', () => {
     expect(pathForTab('settingsModels')).toBe('/settings/capabilities/models');
     expect(pathForTab('settingsSearch')).toBe('/settings/capabilities/search');
-    expect(pathForTab('settingsComputerUse')).toBe('/settings/computer-use');
-    expect(isSettingsTabActiveAtPath('settingsComputerUse', '/settings/computer-use')).toBe(true);
-    expect(isSettingsTabActiveAtPath('settingsAgentBrowser', '/settings/computer-use')).toBe(false);
+    expect(pathForTab('settingsAgentBrowser')).toBe('/settings/agent-browser');
+    expect(isSettingsTabActiveAtPath('settingsAgentBrowser', '/settings/agent-browser')).toBe(true);
     expect(isSettingsTabActiveAtPath('settingsModels', '/settings/capabilities/models')).toBe(true);
     expect(isSettingsTabActiveAtPath('settingsModels', '/settings/capabilities/voice')).toBe(false);
   });

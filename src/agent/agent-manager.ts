@@ -480,12 +480,11 @@ export class AgentManager implements AgentInstanceGateway {
    * of dependency wiring) on every reload. The factory's deps are now built from
    * a single helper ({@link buildToolsFactoryDeps}) and read `this.*` through
    * closures, so existing instances automatically see the new config without
-   * reconstruction. Browser and computer resources are released when their
+   * reconstruction. Browser resources are released when their
    * configuration changes or an active agent's tool policy changes.
    */
   updateRuntimeConfiguration(config: Config): void {
-    let resetBrowser = !isDeepStrictEqual(this.config.config?.browser, config.browser)
-      || !isDeepStrictEqual(this.config.config?.computer, config.computer);
+    let resetBrowser = !isDeepStrictEqual(this.config.config?.browser, config.browser);
     this.config.config = config;
     for (const instance of this.agents.values()) {
       const before = instance.effectiveProfile.config;
@@ -1165,7 +1164,7 @@ export class AgentManager implements AgentInstanceGateway {
     const existing = this.agents.get(conversationId);
     const pluginRuntimeAccessVersion = pluginRuntimeAccessKey(new AgentPluginStore(), targetPath, resolveEffectiveAgentProfileForSession(conversationId).agentId);
     const executionToolPolicyVersion = JSON.stringify(resolveExecutionToolPolicy(conversationId));
-    const toolAvailabilityVersion = JSON.stringify([this.config.config?.browser.enabled, this.config.config?.computer.enabled]);
+    const toolAvailabilityVersion = JSON.stringify([this.config.config?.browser.enabled]);
     if (existing) {
       const currentConfig = resolveEffectiveAgentProfileForSession(conversationId).config;
       if (!existing.agent.state.isStreaming && !isEmbeddedRunActive(conversationId) && (

@@ -141,7 +141,6 @@ export async function buildSafeWebConfigPayload(service: GatewayService, options
         })),
       defaults: agentCatalog.defaults,
     },
-    computer: config.computer,
     channels: channelsPayload,
     providers: Object.fromEntries(
       await Promise.all(

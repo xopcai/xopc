@@ -4,7 +4,6 @@ import { join } from 'node:path';
 import { getModel as getPiModel } from '@earendil-works/pi-ai/compat';
 import { describe, expect, it, vi } from 'vitest';
 
-import { computerModelProfile } from '../../computer/model-policy.js';
 import { validateModelsConfig } from '../../config/models-json.js';
 import { getAllModels, getAllProviders, getAvailableModels, isProviderConfigured, isProviderConfiguredSync, providerSupportsApiKey, providerSupportsOAuth, resolveModel } from '../index.js';
 import { ModelRegistry } from '../model-registry.js';
@@ -39,13 +38,6 @@ describe('resolveModel', () => {
       expect(result.errors).toContainEqual(expect.objectContaining({ path: `providers.${provider}`, severity: 'error' }));
     }
     expect(validateModelsConfig({ providers: { azure: { baseUrl: 'https://example.com/v1', api: 'azure-openai-responses' } } }).valid).toBe(true);
-  });
-
-  it('infers visual function tools without a GPT model allowlist', () => {
-    for (const id of ['gpt-6-astra', 'gpt-6-sol', 'gpt-6-luna']) {
-      const model = resolveModel(`openai/${id}`);
-      expect(computerModelProfile(model)).toBe('structured-tools-v1');
-    }
   });
 
   it('ignores Antigravity in installed model configs and still loads other providers', async () => {

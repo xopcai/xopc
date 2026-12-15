@@ -8,20 +8,6 @@ import type { ModelRegistry } from '../model-registry.js';
 describe('auditModelReferences', () => {
   afterEach(() => closeXopcDatabase());
 
-  it('audits GUI bindings without suggesting ordinary chat models', () => {
-    const repository = initializeTestAgentCatalog();
-    const settings = repository.getSettings();
-    repository.updateDefaults({
-      ...settings.defaults,
-      models: { ...settings.defaults.models, computerUse: { primary: 'cloud/gui', fallbacks: [] } },
-    }, settings.revision);
-    const registry = { resolve: () => ({ api: 'openai-completions', input: ['text'] }) } as unknown as ModelRegistry;
-    const report = auditModelReferences(new Map(), { registry, catalog: { sources: {} } });
-    expect(report).toEqual(expect.arrayContaining([
-      { ref: 'cloud/gui', availability: 'unavailable', locations: ['agentCatalog.defaults.models.computerUse.primary'] },
-    ]));
-    expect(report.find((entry) => entry.ref === 'cloud/gui')).not.toHaveProperty('suggestedRef');
-  });
   it('reports unavailable references with their locations and replacement', () => {
     const repository = initializeTestAgentCatalog();
     const settings = repository.getSettings();

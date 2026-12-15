@@ -89,7 +89,6 @@ export function registerHomeRoutes(authenticated: Hono, deps: AuthenticatedRoute
     const channels = byDomain.get('channels');
     const voice = byDomain.get('voice');
     const browser = byDomain.get('browser');
-    const computer = byDomain.get('computer');
 
     const mcpServers = normalizeConfiguredMcpServers(config.mcp?.servers);
     const hasMcpServers = Object.keys(mcpServers).length > 0;
@@ -204,7 +203,6 @@ export function registerHomeRoutes(authenticated: Hono, deps: AuthenticatedRoute
       hasChannels: channels?.ready === true || channels?.configured === true || hasCatalogChannelReady,
       hasVoice: hasRealtimeVoice || hasSttReady || hasExplicitTts,
       hasBrowser: browser?.configured === true,
-      hasComputer: computer?.configured === true,
       hasCustomSkills,
       hasAutomations,
       hasNotes: (notesResult?.total ?? 0) > 0,

@@ -66,6 +66,8 @@ struct NoteDetailView: View {
     @State private var selectedPhotoItem: PhotosPickerItem?
     @State var isScanningDocument = false
     @State var isUploadingMedia = false
+    @State var failedUpload: PendingNoteUpload?
+    @State var uploadFailureMessage = ""
 
     @State var readingParts: [MarkdownPart] = []
     @State var readingToolsOpen = false
@@ -124,6 +126,21 @@ struct NoteDetailView: View {
     }
 
     var body: some View {
+        noteContent
+            .alert("笔记已保存，附件待上传", isPresented: Binding(
+                get: { failedUpload != nil },
+                set: {
+                    if !$0 {
+                        failedUpload = nil
+                    }
+                }
+            ), presenting: failedUpload) { upload in
+                Button("重试") { Task { await uploadInlineMedia(upload) } }
+                Button("取消", role: .cancel) {}
+            } message: { _ in Text(uploadFailureMessage) }
+    }
+
+    private var noteContent: some View {
         Group {
             if isLoading {
                 MobileListSkeleton(rows: 4)

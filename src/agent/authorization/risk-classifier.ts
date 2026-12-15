@@ -27,8 +27,7 @@ export type EscalationReason =
   | 'tool_policy_ask'
   | 'external_write'
   | 'destructive_action'
-  | 'browser_consequential'
-  | 'computer_consequential';
+  | 'browser_consequential';
 
 export interface RiskClassification {
   tier: ActionRiskTier;

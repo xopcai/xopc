@@ -1,6 +1,6 @@
 # Where xopc fits
 
-xopc is an open-source, local-first personal AI agent combining Ada, a workspace for files and projects, governed memory, and live browser & Computer Use with one-click takeover. It sits between a personal knowledge system, a long-running work manager, and an agent runtime—but its product is not any one of those parts. It develops a reviewable understanding of one person and helps move important work forward across conversations, tools, devices, and time.
+xopc is an open-source, local-first personal AI agent combining Ada, a workspace for files and projects, governed memory, and live browser automation with one-click takeover. It sits between a personal knowledge system, a long-running work manager, and an agent runtime—but its product is not any one of those parts. It develops a reviewable understanding of one person and helps move important work forward across conversations, tools, devices, and time.
 
 This page explains product boundaries rather than ranking vendors.
 

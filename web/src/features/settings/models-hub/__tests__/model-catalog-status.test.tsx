@@ -37,7 +37,6 @@ const mockState = vi.hoisted(() => {
       'image-generation': { status: 'ready', selectionSource: 'explicit-config', primary: { provider: 'cloud', model: 'image' } },
       stt: { status: 'ready', selectionSource: 'explicit-config', primary: { provider: 'cloud', model: 'stt' } },
       tts: { status: 'ready', selectionSource: 'explicit-config', primary: { provider: 'cloud', model: 'tts' } },
-      'computer-use': { status: 'unavailable', selectionSource: 'explicit-config', rejected: [{ provider: 'cloud', model: 'gui' }] },
     },
   };
 });
@@ -72,19 +71,7 @@ afterEach(async () => {
     'image-generation': { status: 'ready', selectionSource: 'explicit-config', primary: { provider: 'cloud', model: 'image' } },
     stt: { status: 'ready', selectionSource: 'explicit-config', primary: { provider: 'cloud', model: 'stt' } },
     tts: { status: 'ready', selectionSource: 'explicit-config', primary: { provider: 'cloud', model: 'tts' } },
-    'computer-use': { status: 'unavailable', selectionSource: 'explicit-config', rejected: [{ provider: 'cloud', model: 'gui' }] },
   });
-});
-
-it.each(['darwin', 'win32', 'linux', undefined])('shows computer setup and its warning on supported desktops: %s', async platform => {
-  window.electronAPI = platform ? { platform } as Window['electronAPI'] : undefined;
-  const container = document.createElement('div');
-  root = createRoot(container);
-  await act(async () => root!.render(<MemoryRouter><ModelCatalogStatus /></MemoryRouter>));
-  const supported = platform === 'darwin' || platform === 'win32';
-  expect(Boolean(container.querySelector('a[href="/settings/computer-use"]'))).toBe(supported);
-  expect(Boolean(container.querySelector('.lucide-triangle-alert'))).toBe(supported);
-  expect(container.textContent).toMatch(/Vision|图片理解/);
 });
 
 it('opens each model capability in its settings dialog instead of navigating', async () => {

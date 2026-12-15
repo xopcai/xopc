@@ -57,7 +57,7 @@ export default defineConfig({
         // fixes pino transport worker path (see electron/thread-stream-bundle-shim.ts).
         // `@vscode/ripgrep` resolves a platform optionalDep at import time; packaged apps use extraResources `bin/rg`.
         // `node-pty` must resolve from its real package directory so it can load native binaries and spawn-helper.
-        external: ['electron', '@vscode/ripgrep', 'node-pty', '@trycua/cua-driver'],
+        external: ['electron', '@vscode/ripgrep', 'node-pty'],
         input: {
           index: resolve(__dirname, 'electron/index.ts'),
           // Keep main's import.meta.dirname at out/main for preload and native helper paths.
@@ -76,9 +76,7 @@ export default defineConfig({
     },
   },
   preload: {
-    plugins: [dependencyInventoryPlugin(__dirname), { name: 'computer-preview-document', async generateBundle() {
-      this.emitFile({ type: 'asset', fileName: 'computer-preview.html', source: readFileSync(resolve(__dirname, 'electron/computer/preview-worker.html'), 'utf8') });
-      this.emitFile({ type: 'asset', fileName: 'computer-takeover-media.html', source: readFileSync(resolve(__dirname, 'electron/computer/preview-worker.html'), 'utf8') });
+    plugins: [dependencyInventoryPlugin(__dirname), { name: 'private-renderer-documents', async generateBundle() {
       this.emitFile({ type: 'asset', fileName: 'screenshot-overlay.html', source: readFileSync(resolve(__dirname, 'electron/screenshot/overlay.html'), 'utf8') });
       this.emitFile({ type: 'asset', fileName: 'screenshot-pin.html', source: readFileSync(resolve(__dirname, 'electron/screenshot/pin.html'), 'utf8') });
       this.emitFile({ type: 'asset', fileName: 'permission-guide.html', source: readFileSync(resolve(__dirname, 'electron/permissions/guide.html'), 'utf8') });
@@ -90,8 +88,6 @@ export default defineConfig({
         external: ['electron'],
         input: {
           index: resolve(__dirname, 'electron/preload.ts'),
-          'computer-preview': resolve(__dirname, 'electron/computer/preview-worker.ts'),
-          'computer-takeover-media': resolve(__dirname, 'electron/computer/takeover-media-worker.ts'),
           'screenshot-overlay': resolve(__dirname, 'electron/screenshot/overlay-worker.ts'),
           'screenshot-pin': resolve(__dirname, 'electron/screenshot/pin-worker.ts'),
           'permission-guide': resolve(__dirname, 'electron/permissions/guide-worker.ts'),

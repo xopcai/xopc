@@ -33,12 +33,11 @@ const desktopDeviceFixture: DeviceConnections['devices'][number] = {
   name: 'xopc Desktop',
   endpointId: 'ep-desktop-1',
   availability: 'foreground',
-  tools: ['desktop.file.pick', 'desktop.clipboard.read', 'desktop.notification.show', 'desktop.computer.control'],
+  tools: ['desktop.file.pick', 'desktop.clipboard.read', 'desktop.notification.show'],
   capabilities: [
     { name: 'desktop.file.pick', title: 'Choose file', titleZh: '选择文件', requiresForeground: true, allowed: false },
     { name: 'desktop.clipboard.read', title: 'Read clipboard', titleZh: '读取剪贴板', requiresForeground: false, allowed: true },
     { name: 'desktop.notification.show', title: 'System notification', titleZh: '系统通知', requiresForeground: false, allowed: false },
-    { name: 'desktop.computer.control', title: 'Operate app windows', titleZh: '操作应用窗口', requiresForeground: true, allowed: false },
   ],
   folders: [],
 };
@@ -97,6 +96,22 @@ describe('DeviceConnectionsPanel', () => {
     vi.clearAllMocks();
   });
 
+  it('offers native re-registration after revocation even when the device list is empty', async () => {
+    const status = vi.fn().mockResolvedValue({ reenrollmentRequired: true });
+    const reenroll = vi.fn(async () => {
+      status.mockResolvedValue({ connected: true });
+      return { connected: true };
+    });
+    Object.assign(window, { electronAPI: { desktopEndpoint: { status, reenroll } } });
+    await renderPanel({ devices: [] });
+    const button = Array.from(container.querySelectorAll('button')).find(b => b.textContent === '重新注册此电脑');
+    expect(button).toBeDefined();
+    expect(reenroll).not.toHaveBeenCalled();
+    await act(async () => button!.click());
+    expect(reenroll).toHaveBeenCalledTimes(1);
+    expect(container.textContent).not.toContain('重新注册此电脑');
+  });
+
   it('renders single desktop with scenario groups, folder controls, and integrated mobile onboarding', async () => {
     const changeCapability = vi.fn().mockResolvedValue(undefined);
     const changeFolder = vi.fn().mockResolvedValue(undefined);
@@ -118,12 +133,11 @@ describe('DeviceConnectionsPanel', () => {
     // Single device uses summary header instead of multi-device shelf
     expect(container.querySelector('section[aria-label="已配对设备"]')).toBeNull();
     expect(container.textContent).toContain('xopc Desktop');
-    expect(container.textContent).toContain('已开启 1/4 项能力');
+    expect(container.textContent).toContain('已开启 1/3 项能力');
 
     // Capabilities are organized by scenario groups
     expect(container.querySelector('section[aria-label="文件与剪贴板"]')).not.toBeNull();
     expect(container.querySelector('section[aria-label="通知与系统协同"]')).not.toBeNull();
-    expect(container.querySelector('section[aria-label="桌面应用控制"]')).not.toBeNull();
 
     // Folders use natural copy without technical Gateway wording
     const foldersSection = container.querySelector('section[aria-label="文件夹访问"]');

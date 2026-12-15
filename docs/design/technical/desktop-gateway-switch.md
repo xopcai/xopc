@@ -12,7 +12,7 @@ Upstream cookies and redirects are not inherited by the renderer. Upstream HTML 
 
 The existing `DesktopEndpointHost` registers its tools with the selected Gateway and serves
 native invocations through its realtime connection. Remote identities are scoped to Gateway
-origins. Local computer access policy remains client-owned and survives switching. Remote
+origins. Remote
 workspace paths cannot be opened as local filesystem paths or local terminals.
 
 A switch validates the target, stops native work and terminal sessions, disconnects old HTTP
@@ -24,4 +24,4 @@ remains separate from selection: switching never stops an independently managed 
 Run `node scripts/verify-electron-local-connection.mjs` after building Node, Web and Electron
 artifacts. It exercises two real Gateways, one window, native Endpoint registration,
 encrypted credential persistence, switching back, restart and offline recovery in isolated
-state directories. It does not invoke a paid model or native computer actions.
+state directories. It does not invoke a paid model.

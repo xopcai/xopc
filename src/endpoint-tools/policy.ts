@@ -6,7 +6,6 @@ import {
   EMBEDDED_BROWSER_DESCRIPTOR,
 } from '@xopcai/browser-control-contract/embedded';
 import { REMOTE_BROWSER_DESCRIPTOR, REMOTE_BROWSER_CONTROL_TOOL } from '@xopcai/browser-control-contract/remote';
-import { COMPUTER_INPUT_SCHEMA, COMPUTER_OUTPUT_SCHEMA, REMOTE_COMPUTER_CONTROL_TOOL } from '@xopcai/computer-control-contract';
 
 import {
   BROWSER_CONTROL_ENDPOINT_DESCRIPTOR,
@@ -128,8 +127,6 @@ const POLICY_BY_TOOL: Readonly<Record<string, TrustedToolContract>> = {
     const descriptor = locationDescriptor(kind);
     return [descriptor.name, contract(descriptor.policyId, LOCATION_OUTPUT_SCHEMA, ['json'], ['location-read-once'], LOCATION_INPUT_SCHEMA)];
   })),
-  'desktop.computer.control': contract('computer.session-scoped', COMPUTER_OUTPUT_SCHEMA, ['json', 'file'], ['computer-control'], COMPUTER_INPUT_SCHEMA),
-  [REMOTE_COMPUTER_CONTROL_TOOL]: contract('computer.remote-session-scoped', COMPUTER_OUTPUT_SCHEMA, ['json', 'file'], ['computer-control'], COMPUTER_INPUT_SCHEMA),
   'web.file.pick': contract('device.foreground-read', ENDPOINT_FILE_OUTPUT_SCHEMA, ['file'], ['file-read']),
   'web.file.download': contract('user.foreground-write', ENDPOINT_TEXT_OUTPUT_SCHEMA, ['text'], ['file-download']),
   'web.page.get_selection': contract('public.foreground-read', ENDPOINT_TEXT_OUTPUT_SCHEMA, ['text'], []),
@@ -295,12 +292,10 @@ export class EndpointToolPolicy {
         }
         return;
       case 'browser.remote-session-scoped':
-      case 'computer.remote-session-scoped':
-      case 'computer.session-scoped':
-        this.assertFields(descriptor, 'write', descriptor.policyId !== 'computer.session-scoped' ? 'always' : 'never', descriptor.policyId !== 'computer.session-scoped', 'private');
+        this.assertFields(descriptor, 'write', 'always', true, 'private');
         if (descriptor.timeoutMs !== 30_000 || descriptor.maxConcurrency !== 1
           || !descriptor.supportsCancellation || descriptor.idempotent) {
-          throw new EndpointToolPolicyError('Computer transport violates its trusted policy');
+          throw new EndpointToolPolicyError('Remote browser transport violates its trusted policy');
         }
         return;
       case 'bridge.authorized-artifact':

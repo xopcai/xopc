@@ -13,7 +13,6 @@
  * after every gateway-touching patch lands, so it sees the merged shape.
  */
 import type { Config } from '../../../../config/schema.js';
-import { ComputerConfigSchema } from '../../../../computer/config.js';
 import { BrowserConfigSchema, McpConfigSchema, VoiceConfigSchema } from '../../../../config/schema.js';
 import { BindingsSchema } from '../../../../routing/binding-schema.js';
 import { AgentCatalogService } from '../../../../agent-catalog/service.js';
@@ -195,12 +194,6 @@ export async function applyMiscPatch(config: Config, body: any): Promise<PatchRe
       return patchError(parsed.error.issues.map((i) => i.message).join('; '));
     }
     config.browser = parsed.data;
-  }
-  if (body.computer !== undefined) {
-    if (!body.computer || typeof body.computer !== 'object' || Array.isArray(body.computer)) return patchError('computer must be an object');
-    const parsed = ComputerConfigSchema.safeParse({ ...config.computer, ...body.computer });
-    if (!parsed.success) return patchError(parsed.error.issues.map(issue => issue.message).join('; '));
-    config.computer = parsed.data;
   }
 
   if (

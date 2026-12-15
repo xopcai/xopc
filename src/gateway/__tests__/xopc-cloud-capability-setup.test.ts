@@ -216,7 +216,6 @@ describe('XOPC Cloud capability setup', () => {
     expect(saved.tools.media?.audio).toMatchObject({ enabled: true, provider: 'xopc-cloud' });
     expect(saved.messages?.tts).toMatchObject({ enabled: true, provider: 'xopc-cloud' });
     expect(saved.voice?.realtime).toMatchObject({ enabled: true, stt: { model: 'stt-live' }, omni: { model: 'omni-live' } });
-    expect(saved.computer.enabled).toBe(false);
   });
 
   it('keeps explicit voice choices while filling missing modes on enabled realtime', async () => {

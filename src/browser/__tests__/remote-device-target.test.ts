@@ -70,7 +70,7 @@ function localFixture() {
   return { ...f, endpoint, origin, binding };
 }
 
-it('keeps the current local managed desktop on the regular browser path when Computer Use selected it', () => {
+it('keeps the current local managed desktop on the regular browser path when selected', () => {
   const f = localFixture();
   expect(remoteBrowserEndpoint(f.runtime as never, 'owner', f.origin)).toBeUndefined();
   expect(getDevice).not.toHaveBeenCalled();
@@ -84,7 +84,7 @@ it.each(['remote-transport', 'different-origin', 'stale-connection', 'explicit-c
     if (condition === 'remote-transport') f.endpoint.localTransport = false;
     if (condition === 'not-managed') f.endpoint.tools = [];
     if (condition === 'stale-connection') f.runtime.targets.get.mockReturnValue({ ...f.binding, connectionId: 'previous' });
-    if (condition === 'explicit-capability') f.runtime.targets.get.mockReturnValue({ ...f.binding, capabilityTool: 'desktop.computer.control' });
+    if (condition === 'explicit-capability') f.runtime.targets.get.mockReturnValue({ ...f.binding, capabilityTool: 'desktop.browser.control' });
     if (condition === 'different-managed-desktop') {
       f.entries.set('another-desktop', { ...f.endpoint, endpointId: 'another-desktop', lastHeartbeatAt: 20 });
     }

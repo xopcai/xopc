@@ -1,10 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type {
-  ComputerPreviewFrame,
-  ComputerPreviewPreset,
-  ComputerPreviewState,
-} from '@xopcai/computer-control-contract';
-import type {
   DesktopDeviceCapabilityGrant,
   DeviceFolderChange,
 } from '@xopcai/endpoint-tools-protocol';
@@ -20,7 +15,6 @@ import type {
   DesktopPetState,
   ElectronAPI,
   ElectronCloseActivePayload,
-  ElectronComputerPreviewAPI,
   ElectronMenuGroupModel,
   ElectronPreloadAPI,
   ElectronRecentOpenWithApp,
@@ -39,96 +33,6 @@ import type {
   StartupProgressDetail,
   SystemSettingsBehavior,
 } from './ipc/electron-api-contract.js';
-
-const computerPreviewPorts = new Map<
-  string,
-  {
-    port?: MessagePort;
-    subscriptionId?: string;
-    receive(message: ComputerPreviewState | ComputerPreviewFrame): Promise<void> | void;
-  }
->();
-
-ipcRenderer.on('computer-preview:port', (event, data: { requestId: string }) => {
-  const entry = computerPreviewPorts.get(data?.requestId);
-  const port = event.ports[0];
-  if (!entry || !port) {
-    port?.close();
-    return;
-  }
-  entry.port = port;
-  port.addEventListener('close', () => {
-    computerPreviewPorts.delete(data.requestId);
-    entry.port = undefined;
-  });
-  port.onmessage = async (msgEvent) => {
-    const message = msgEvent.data as ComputerPreviewFrame | ComputerPreviewState;
-    try {
-      await entry.receive(message);
-    } catch {
-      /* A presentation error must not stall the capture acknowledgement. */
-    } finally {
-      if ('sequence' in message) {
-        port.postMessage({
-          kind: 'ack',
-          streamEpoch: message.streamEpoch,
-          sequence: message.sequence,
-        });
-      }
-    }
-  };
-  port.start();
-});
-
-const computerPreview: ElectronComputerPreviewAPI = {
-  current: (conversationId: string) =>
-    ipcRenderer.invoke('computer-preview:current', conversationId) as Promise<
-      ComputerPreviewState | undefined
-    >,
-  onState: (callback: (state: ComputerPreviewState) => void) => {
-    const listener = (_event: unknown, state: ComputerPreviewState) => callback(state);
-    ipcRenderer.on('computer-preview:state', listener);
-    return () => ipcRenderer.removeListener('computer-preview:state', listener);
-  },
-  subscribe: async (
-    input: { conversationId: string; runId?: string; preset: 'compact' | 'expanded' },
-    receive: (message: ComputerPreviewState | ComputerPreviewFrame) => Promise<void> | void,
-  ) => {
-    const requestId = crypto.randomUUID();
-    const entry: {
-      port?: MessagePort;
-      subscriptionId?: string;
-      receive: typeof receive;
-    } = { receive };
-    computerPreviewPorts.set(requestId, entry);
-    try {
-      const result = (await ipcRenderer.invoke(
-        'computer-preview:subscribe',
-        input,
-        requestId,
-      )) as { subscriptionId: string };
-      entry.subscriptionId = result.subscriptionId;
-      return result;
-    } catch (error) {
-      entry.port?.close();
-      computerPreviewPorts.delete(requestId);
-      throw error;
-    }
-  },
-  setPreset: (id: string, preset: ComputerPreviewPreset) =>
-    ipcRenderer.invoke('computer-preview:preset', id, preset) as Promise<void>,
-  unsubscribe: async (id: string) => {
-    for (const [key, entry] of computerPreviewPorts) {
-      if (entry.subscriptionId === id) {
-        computerPreviewPorts.delete(key);
-        entry.port?.close();
-      }
-    }
-    await ipcRenderer.invoke('computer-preview:unsubscribe', id);
-  },
-  stopControl: (id: string) =>
-    ipcRenderer.invoke('computer-preview:stop-control', id) as Promise<void>,
-};
 
 const menuNavigationListeners = new Set<(path: string) => void>();
 let pendingMenuNavigation: string | null = null;
@@ -209,18 +113,9 @@ const electronApi = {
       return () => ipcRenderer.removeListener('browser:event', listener);
     },
   },
-  computer: {
-    preview: computerPreview,
-    focusTarget: (conversationId: string, previewId: string) =>
-      ipcRenderer.invoke('computer:focus-target', conversationId, previewId),
-    status: () => ipcRenderer.invoke('computer:status'),
-    access: () => ipcRenderer.invoke('computer:access'),
-    setAllAppAccess: (allowed: boolean) =>
-      ipcRenderer.invoke('computer:set-all-app-access', allowed),
-    setAppAccess: (appId: string, allowed: boolean) =>
-      ipcRenderer.invoke('computer:set-app-access', appId, allowed),
-    stop: () => ipcRenderer.invoke('computer:stop'),
-    reenroll: () => ipcRenderer.invoke('computer:reenroll'),
+  desktopEndpoint: {
+    status: () => ipcRenderer.invoke('desktop-endpoint:status'),
+    reenroll: () => ipcRenderer.invoke('desktop-endpoint:reenroll'),
   },
   clipboard: {
     writeText: (text: string) =>

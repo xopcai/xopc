@@ -16,12 +16,10 @@
 | 语音识别 | stt | xopc-cloud/stt | stt | 是 |
 | 语音合成 | tts | xopc-cloud/tts | tts | 是 |
 | 实时语音对话 | realtime | xopc-cloud/realtime | omni | 是 |
-| 电脑操作 | computer | xopc-cloud/computer | language + computerUse | 专用设置选择 |
 | Codex | 当前 ID | 当前引用 | 当前类型 | 当前规则 |
 
 客户端 provider 为 xopc-cloud，云端请求仅携带表中的 model ID。保留内部 kind=omni，避免把对外命名调整扩大为协议类型迁移。图片生成和编辑通过 operation 区分。
 
-电脑操作通过 computer 公共入口继续提供原 Computer Use · GUI-Plus Preview 服务，保持专用 profile、固定部署和现有价格/限额。它是独立专用能力，不进入普通聊天或普通视觉推荐。
 
 ## 现有代码与设计约束
 
@@ -52,21 +50,13 @@
 ### 聊天 auto / advanced
 
 - 继续使用 ModelRepository、ModelCatalog 和当前聊天执行链。
-- 目录只输出两个普通聊天产品服务；Codex 分支单独追加，专用 computer 模型单独分类。
+- 目录只输出两个普通聊天产品服务；Codex 分支单独追加。
 - auto/advanced 分别绑定独立的已发布路由、价格和限额。不要在迁移时擅自更改现有 advanced 的产品定价或目标。
 - auto 显式成为默认聊天入口，不依赖返回顺序或按名字排序。
 - 路由按文本、视觉、工具、推理、协议等请求要求筛选实际目标。选不到兼容目标时明确失败。
 - 同一次流式响应固定实际目标；已经向客户端输出内容后不自动切换目标重放。
 - JSON 与流式响应中的 model 返回请求的公共 ID，底层身份保存在内部诊断。
 - 文件：platform app.ts、model-services.ts、model-catalog.ts、adaptive-routing.ts、canonical-protocol.ts 及相关序列化代码。
-
-### 电脑操作 computer
-
-- 原服务 `computer-gui-plus-preview` 的已发布目标、密钥池、价格和限额迁移到 `computer`；旧服务归档。对外仅返回 `xopc-cloud/computer`。
-- 目录保留 `capabilities.computerUse.profile` 和 `computerLimits`，客户端在 Computer Use 设置独立选择该服务。
-- `computerDeployment` 对外仅保留不透明的 `revision`；不公开实际供应商、模型或上游 origin。客户端允许缺省 origin，仍将 revision 放入 `x-xopc-computer-deployment` 请求头。
-- 执行时验证固定部署的 revision；目标或发布版本变化后返回 409，客户端重新拉取目录并打开会话。不取消版本校验，也不对 GUI 操作自动换目标重放。
-- 客户端升级将 `computerUse` 模型字段以及旧云端 `computer-gui-plus-preview` / `gui-plus-2026-02-26` 引用迁移到 `xopc-cloud/computer`；提示词、历史正文与第三方模型引用保持原样。
 
 ### 图片 image
 
@@ -120,7 +110,7 @@
 
 产品目录与内部供应商库存分离：供应商实际模型保留在库存和 targets，执行 catalog 只加载允许调用的公共服务。HTTP、WebSocket、ticket 和测试执行路径均校验公共 ID，避免仅隐藏目录却仍允许旧模型调用。目录版本包含公共产品、发布版本、能力/音色版本和 Codex 用户访问版本；可见性变化也要导致版本变化。
 
-普通客户端只看到公共模型、公共能力、价格/档位、公共音色和 requestId。真实模型、provider、路由 profile、computer deployment 内部信息及上游错误留在受权运营后台。HTTP、SSE、WebSocket 分别做结构化规范化；保留必要的协议行为，不对响应内容做全局字符串替换。
+普通客户端只看到公共模型、公共能力、价格/档位、公共音色和 requestId。真实模型、provider、路由 profile及上游错误留在受权运营后台。HTTP、SSE、WebSocket 分别做结构化规范化；保留必要的协议行为，不对响应内容做全局字符串替换。
 
 工作区授权按公共产品执行，同时保留已有租户隔离与目标可用性检查。迁移工作区模型 allowlist/denylist 时显式处理旧 ID；存在冲突时采用不扩大权限的策略并要求运营处理，不能把所有历史模型授权无条件合并成一个新权限。
 
@@ -167,7 +157,7 @@
 
 迁移规则随新版内置，覆盖现网全部旧云端产品 ID、已退场历史 ID 和旧音色映射；云端发布预检导出清单，用于确认客户端映射完整。依据明确旧 ID 到能力的映射替换：普通云端聊天 -> auto，图片 -> image，STT -> stt，TTS -> tts，实时语音 -> realtime。auto/advanced/Codex/第三方供应商引用保留。未知引用结合能力字段识别并记录；不能因请求失败或目录缺项猜测迁移，也不能把未识别引用默默计为迁移成功。
 
-覆盖 AgentCatalog 全局默认和独立覆盖、chat/intents/imageUnderstanding/imageGeneration、session_config.model_override、语音设置直接引用和自动化覆盖。fallback 去重并去除与 primary 相同的引用，保留顺序。电脑操作按专用策略单独处理。
+覆盖 AgentCatalog 全局默认和独立覆盖、chat/intents/imageUnderstanding/imageGeneration、session_config.model_override、语音设置直接引用和自动化覆盖。fallback 去重并去除与 primary 相同的引用，保留顺序。
 
 DB 修改在事务中完成并更新 revision。xopc.json 等文件使用备份与原子写，跨 DB/文件迁移通过 application_migrations 阶段状态恢复，不能假设二者同一事务。迁移记录旧值与新值，重启恢复必须防止覆盖用户迁移后修改。
 
@@ -183,7 +173,6 @@ DB 修改在事务中完成并更新 revision。xopc.json 等文件使用备份�
 | stt | XOPC 云端语音识别 | XOPC Cloud Transcription |
 | tts | XOPC 云端语音合成 | XOPC Cloud Speech |
 | realtime | XOPC 云端实时语音 | XOPC Cloud Realtime |
-| computer | XOPC 云端电脑操作 | XOPC Cloud Computer |
 | 默认音色 | 默认音色 | Default voice |
 
 Gateway 语音目录保留翻译字段，界面在渲染时按当前语言选取名称；切换语言不需要重新拉取目录。缺少翻译时回退 `name`，本地配置与调用始终保存稳定 ID。云端补充名称作为新发布修订，保留已有自定义翻译和未发布草稿的路由修改。
@@ -230,5 +219,4 @@ Gateway 语音目录保留翻译字段，界面在渲染时按当前语言选取
 - 阿里云首选：STT HTTP `qwen-audio-3.1-asr-flash`、WS `qwen-audio-3.1-asr-flash-streaming`；TTS HTTP `qwen-audio-3.0-tts-plus`、WS `qwen3-tts-instruct-flash-realtime`；实时对话 `qwen3.8-omni-flash-realtime`。现有密钥连接验证通过。
 - 客户端专项测试 29 项通过，TypeScript 检查通过。云端专项测试、控制台测试通过；全量测试中的 2 个并行超时用单 worker 重跑通过。
 - i18n 补充：云端提交 `68a5e30`，公共能力名称通过 `xopc.displayNames` 返回 `zh-CN`/`en`，音色通过 `displayNames` 返回“默认音色 / Default voice”。客户端透传元数据，按界面语言在渲染时选择名称，缺少翻译时回退 `name`，调用 ID 不变。线上目录和音色接口验证通过。
-- Computer Use 修复：云端提交 `3b046d3` 已部署，目录返回不透明部署 revision；客户端允许不返回上游 origin。真实认证接口验证：缺失 revision 返回 409，带正确 revision 的 `computer` 请求返回 200，GUI-Plus 正确识别合成图片中的蓝色矩形，响应 model 为 `computer`。客户端专项测试、云端 Gateway 请求测试、类型检查与客户端构建通过。
 - 客户端尚未发版；用户升级到包含本次实现的新版本后，首次启动自动迁移。

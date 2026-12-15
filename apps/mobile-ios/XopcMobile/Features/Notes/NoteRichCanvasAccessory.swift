@@ -129,6 +129,7 @@ extension NoteRichCanvasView {
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
         .background(.ultraThinMaterial, in: .capsule)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("note-accessory-capsule")
     }
 

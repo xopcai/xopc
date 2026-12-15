@@ -1,7 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { initializeTestAgentCatalog } from '../../../agent-catalog/test-support.js';
-import { AgentCatalogRepository } from '../../../agent-catalog/repository.js';
 import { ConfigSchema } from '../../../config/schema.js';
 import type { ModelCatalogSnapshot } from '../../../providers/model-catalog-store.js';
 import { closeXopcDatabase } from '../../../storage/sqlite/index.js';
@@ -29,25 +28,6 @@ function catalog(): ModelCatalogSnapshot {
 }
 
 describe('buildCapabilityPlansForConfig', () => {
-  it('requires explicit GUI selection and never uses a different recipient or vision fallback', () => {
-    const snapshot = catalog();
-    const cloud = snapshot.sources['xopc-cloud'];
-    cloud.models = [{ ...cloud.models[0], id: 'gui', computerUse: { profile: 'gui-plus-2026-02-26' } }];
-    const config = ConfigSchema.parse({});
-    const options = { catalog: snapshot, providerReady: () => true };
-    expect(buildCapabilityPlansForConfig(config, options)['computer-use'].primary).toBeUndefined();
-    expect(buildCapabilityPlansForConfig(config, options).vision.primary).toBeUndefined();
-    const repository = new AgentCatalogRepository();
-    const settings = repository.getSettings();
-    repository.updateDefaults({
-      ...settings.defaults,
-      models: { ...settings.defaults.models, computerUse: { primary: 'xopc-cloud/gui', fallbacks: [] } },
-    }, settings.revision);
-    expect(buildCapabilityPlansForConfig(config, options)['computer-use']).toMatchObject({ status: 'ready', fallbacks: [], primary: { model: 'gui' } });
-    cloud.models[0].availability = 'unavailable';
-    expect(buildCapabilityPlansForConfig(config, options)['computer-use']).toMatchObject({ status: 'unavailable', fallbacks: [] });
-    expect(buildCapabilityPlansForConfig(config, options)['computer-use'].primary).toBeUndefined();
-  });
   it('makes every cloud capability ready without persisted modality config', () => {
     const config = ConfigSchema.parse({});
     const plans = buildCapabilityPlansForConfig(config, {

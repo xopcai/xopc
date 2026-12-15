@@ -1,5 +1,4 @@
 import { verify } from 'node:crypto';
-import { COMPUTER_CONTROL_TOOL } from '@xopcai/computer-control-contract';
 import { DEVICE_FOLDER_SEARCH, desktopCapabilitySigningPayload, desktopCapabilitySnapshotSchema, deviceConnectionChatRequestSchema, deviceFolderSnapshotSchema, deviceFolderSigningPayload, endpointTurnClaimSchema, mobileDeviceCapabilityGrantSchema, type DeviceConnection, type DeviceConnections } from '@xopcai/endpoint-tools-protocol';
 import type { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
@@ -66,8 +65,7 @@ export function registerDeviceConnectionRoutes(app: Hono, deps: AuthenticatedRou
           if (!isManagedDeviceCapability(endpoint, name)) return [];
           const [titleZh, title] = deviceCapabilityTitles[name];
           const effectiveRequiresForeground = requiresForeground && !mobileToolAllowsBackground(endpoint, name);
-          return [{ name, title, titleZh, requiresForeground: effectiveRequiresForeground, allowed: deviceCapabilityAllowed(endpoint, name),
-            ...(name === COMPUTER_CONTROL_TOOL && !deps.service.currentConfig.computer.enabled && { needsSetup: true as const }) }];
+          return [{ name, title, titleZh, requiresForeground: effectiveRequiresForeground, allowed: deviceCapabilityAllowed(endpoint, name) }];
         }) ?? [] : undefined;
       return {
         id, ...metadata, name: getEndpointDeviceSettings(id)?.nickname ?? metadata.name,
@@ -124,8 +122,7 @@ export function registerDeviceConnectionRoutes(app: Hono, deps: AuthenticatedRou
       }
       const tool = runtime.registry.getTool(endpointId, toolName);
       const effectiveRequiresForeground = Boolean(tool?.descriptor.requiresForeground && !mobileToolAllowsBackground(endpoint, toolName));
-      if (!tool || effectiveRequiresForeground && endpoint.availability !== 'foreground'
-        || toolName === COMPUTER_CONTROL_TOOL && !deps.service.currentConfig.computer.enabled) {
+      if (!tool || effectiveRequiresForeground && endpoint.availability !== 'foreground') {
         return c.json({ ok: false, error: { code: 'TARGET_UNAVAILABLE' } }, 409);
       }
       if (!deviceCapabilityAllowed(endpoint, toolName)) {

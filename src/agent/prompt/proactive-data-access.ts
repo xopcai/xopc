@@ -28,9 +28,8 @@ export function buildProactiveDataAccessGuide(params: ProactiveDataAccessParams)
   const hasRequireConnection = tools.has('xopc_require_connection');
   const hasMcpSetup = tools.has('mcp_setup');
   const hasBrowser = tools.has('browser_use');
-  const hasComputer = tools.has('computer_use');
 
-  if (!hasToolSearch && !hasRequireConnection && !hasMcpSetup && !hasBrowser && !hasComputer) return '';
+  if (!hasToolSearch && !hasRequireConnection && !hasMcpSetup && !hasBrowser) return '';
 
   const capabilities: string[] = [];
   if (hasToolSearch) {
@@ -51,11 +50,6 @@ export function buildProactiveDataAccessGuide(params: ProactiveDataAccessParams)
   if (hasBrowser) {
     capabilities.push(
       '- Honor an explicit UI request or bound tab. Otherwise prefer a ready service tool in the correct account. Use `browser_use` per Tooling when needed, without asking for pre-confirmation to open the browser. Pause via `browser_use(action="request_user")` only on a supported target.',
-    );
-  }
-  if (hasComputer) {
-    capabilities.push(
-      '- Use `computer_use` for native desktop applications that have no CLI, API, or web equivalent.',
     );
   }
 

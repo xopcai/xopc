@@ -8,7 +8,7 @@
 
 ## 1. 交付范围和顺序
 
-目标：新增一种设备或普通工具能力，通过端侧适配器、manifest 和用户授权接入，通常无需修改 Gateway 核心。现有来源验证、deferred tool search、Computer / Browser 专用运行时和 pi MCP 所有权继续保留。
+目标：新增一种设备或普通工具能力，通过端侧适配器、manifest 和用户授权接入，通常无需修改 Gateway 核心。现有来源验证、deferred tool search、Browser 专用运行时和 pi MCP 所有权继续保留。
 
 两个交付点：
 
@@ -50,10 +50,9 @@ P5 和 P6 在契约明确后可以独立开发；P4 的各平台适配也可独�
 | `src/agent/embedded/external-tool-discovery.ts` | 物化具体 `device__...` 工具，deferred，内部执行走受保护的 registry | 保留；扩展 Provider 身份、namespace 说明和契约指纹 | P3 |
 | `src/agent/embedded/tool-search-extension.ts` | native 按需加载与 connector 搜索共用入口 | 保留；增加结构化设备候选与不可执行状态，不新增第二个搜索入口 | P3 |
 | `src/agent/embedded/session-runner.ts`、`tool-metadata.ts` | 目录在 runner 创建前物化；连接和授权变化触发失效，活动回合对连接变化延迟刷新 | 重构失效分类及安全刷新；新工具进来与授权撤销不能用相同粗粒度处理 | P3 |
-| `src/computer/runtime.ts` | 显式 binding 优先于 turn endpoint；创建的 Session 已保存 endpointId | 复用 Session、观察与动作保护；替换初始目标解析并加强资源上下文 | P3 |
-| `src/browser/remote/device-target.ts` | 新的 Desktop 来源优先于历史 binding，与 Computer 优先级不同 | 接入共享目标上下文，明确迁移优先级 | P3 |
+| `src/browser/remote/device-target.ts` | 新的 Desktop 来源优先于历史 binding | 接入共享目标上下文，明确迁移优先级 | P3 |
 | `packages/endpoint-tools-client/src/index.ts` | registry 构造后静态；controller 提供进度、确认、上传和取消，断线清内存；拒绝 execution / operationQuery | 分层演进为 Device Host SDK；可靠执行另做 feature，不向原 controller 偷塞后台任务 | P1、P4、P6 |
-| `electron/computer/desktop-host.ts` | 管理身份、连接、原生工具与 broker；endpointId 带随机实例 ID；当前连接使用基础 controller | 复用系统适配器与 broker；抽离 Host 组装，按稳定 Provider ID 关联连接 | P1、P3–P4 |
+| `electron/endpoint/desktop-host.ts` | 管理身份、连接、原生工具与 broker；endpointId 带随机实例 ID；当前连接使用基础 controller | 复用系统适配器与 broker；抽离 Host 组装，按稳定 Provider ID 关联连接 | P1、P3–P4 |
 | `electron/gateway/selected-gateway.ts`、`desktop-transport.ts` | 本地 / 远端 Gateway 选择与传输已存在 | 复用；增加切换隔离验收，不重做连接设置 | P4 |
 | `web/src/features/endpoint-tools/host.ts`、`endpoint-tool-bridge.tsx` | Web Host 和 Electron main Host 桥接已存在 | 复用生命周期入口，接入新 SDK；避免渲染进程重复注册原生 Provider | P4 |
 | `src/endpoint-tools/bridge.ts`、`bridge-host.ts` | 已有传感器适配、签名 Node Bridge；桥接身份目前以 desktop 方式接入 | 复用驱动接口，改为通用 Provider 声明，停止将新硬件绑定 desktop 语义 | P4 |
@@ -155,7 +154,7 @@ P5 和 P6 在契约明确后可以独立开发；P4 的各平台适配也可独�
 建议拆成三个 PR：
 
 1. **P3.1 设备发现**：`EndpointToolProvider` 使用经过主体过滤的统一目录；分开 executable tools、targetCandidates、capabilityCandidates 和 sourceErrors。保留现有 nativeSources，增加 namespace summary / instructions 和设备可检索字段；不走旧 `xopc_tool_execute` 公开路径。
-2. **P3.2 任务目标**：新增宿主 TaskTarget / ExecutionContext 服务，选择引用可由 deferred 的通用目标选择工具或 UI 消费；执行前验证范围。把 Computer 和 Browser 初次目标解析接到共享规则上，持续操作使用已有 Session 并关联 executionRef；保留底层 broker 和安全检查。
+2. **P3.2 任务目标**：新增宿主 TaskTarget / ExecutionContext 服务，选择引用可由 deferred 的通用目标选择工具或 UI 消费；执行前验证范围。把 Browser 初次目标解析接到共享规则上，持续操作使用已有 Session 并关联 executionRef；保留底层 broker 和安全检查。
 3. **P3.3 动态加载与界面闭环**：补齐目录版本事件和 runner 刷新；设备管理 UI 显示可用原因，聊天显示真实执行设备并提供歧义选择，不要求切换聊天入口。
 
 关键实施细节：
@@ -167,7 +166,7 @@ P5 和 P6 在契约明确后可以独立开发；P4 的各平台适配也可独�
 - 新增目录或普通状态变化不随意 abort 无关回复；授权撤销和已删除工具立即阻断后续下发，不能等活动回合结束。
 - 通用 provider 拆出结果 adapter 接口；已有位置最小投影、图片清理和终端专用控制继续保留。
 
-涉及路径：`src/agent/embedded/external-tool-discovery.ts`、`tool-search-extension.ts`、`tool-metadata.ts`、`session-runner.ts`、`run-for-session.ts`、`src/agent/external-tools/endpoint-provider.ts`、`types.ts`、`index.ts`、`src/computer/runtime.ts`、`src/browser/remote/device-target.ts`、`device-runtime.ts`、Web 设备管理和聊天组件。
+涉及路径：`src/agent/embedded/external-tool-discovery.ts`、`tool-search-extension.ts`、`tool-metadata.ts`、`session-runner.ts`、`run-for-session.ts`、`src/agent/external-tools/endpoint-provider.ts`、`types.ts`、`index.ts`、`src/browser/remote/device-target.ts`、`device-runtime.ts`、Web 设备管理和聊天组件。
 
 验收：
 
@@ -177,10 +176,10 @@ P5 和 P6 在契约明确后可以独立开发；P4 的各平台适配也可独�
 - [ ] 明确设备离线、没有可见匹配、缺少能力、无授权和目录失败能分别反馈；“未找到”不伪称物理设备不存在。
 - [x] 任意默认 prompt 不出现完整设备 schema；tool search 只加载匹配契约，恢复历史 loaded state 时验证当前指纹。
 - [x] 同一回合出现新授权 / 新能力后可以继续发现并执行；旧契约调用被拒绝，刷新不丢用户输入、不重复副作用。
-- [x] Computer / Browser 不再各自隐式套用不同目标优先级；通用搜索仍不暴露底层 control RPC。
+- [x] Browser 使用统一目标优先级；通用搜索仍不暴露底层 control RPC。
 - [ ] 最小 GUI 操作闭环走现有专用保护，不能通过 arbitrary MCP / shell 绕过本地拒绝。
 
-主要测试：`src/agent/embedded/__tests__/external-tool-discovery.test.ts`、`tool-search-extension.test.ts`、`session-runner.test.ts`、`src/agent/external-tools/__tests__/endpoint-provider.test.ts`、Computer / Browser runtime 与 remote-device-target 测试；扩展现有 Gateway native tools smoke。
+主要测试：`src/agent/embedded/__tests__/external-tool-discovery.test.ts`、`tool-search-extension.test.ts`、`session-runner.test.ts`、`src/agent/external-tools/__tests__/endpoint-provider.test.ts`、Browser runtime 与 remote-device-target 测试；扩展现有 Gateway native tools smoke。
 
 ## 7. P4：多端宿主 SDK 与硬件桥接
 
@@ -203,7 +202,7 @@ P5 和 P6 在契约明确后可以独立开发；P4 的各平台适配也可独�
 - [x] 原移动端工具目录生成 `--check` 通过，三端签名与 descriptor hash 测试向量一致。
 - [ ] Node bridge 正常关闭和信号退出能撤回目录、取消本地调用；退出异常由在线租约过期处理。
 
-主要验证：package tests、`electron/computer/__tests__/desktop-host.test.ts`、Web Host / management 测试、现有 Electron local-connection 验证脚本；各平台原生构建、单元测试及真机 / 模拟器记录。
+主要验证：package tests、`electron/endpoint/__tests__/desktop-host.test.ts`、Web Host / management 测试、现有 Electron local-connection 验证脚本；各平台原生构建、单元测试及真机 / 模拟器记录。
 
 ## 8. P5：设备侧 MCP 联邦
 
@@ -278,7 +277,7 @@ P5 和 P6 在契约明确后可以独立开发；P4 的各平台适配也可独�
 
 ## 11. 检查方式与证据
 
-以下命令是实施阶段使用的验证入口，不代表本次已经执行。按改动范围选定项目与文件，避免只运行默认 unit 而漏掉 component、integration、packages 和 computer-desktop。
+以下命令是实施阶段使用的验证入口，不代表本次已经执行。按改动范围选定项目与文件，避免只运行默认 unit 而漏掉 component、integration、packages 和 electron-desktop。
 
 ```bash
 pnpm run typecheck
@@ -286,7 +285,7 @@ pnpm vitest run --project=packages packages/endpoint-tools-protocol/src/index.te
 pnpm vitest run --project=unit src/endpoint-tools/__tests__ src/agent/embedded/__tests__/external-tool-discovery.test.ts src/agent/embedded/__tests__/tool-search-extension.test.ts
 pnpm vitest run --project=component src/gateway/hono/routes/__tests__/lazy-bundles.test.ts src/gateway/hono/routes/__tests__/endpoint-tools-routes.test.ts
 pnpm vitest run --project=integration src/endpoint-tools/__tests__/runtime-e2e.test.ts
-pnpm vitest run --project=computer-desktop electron/computer/__tests__/desktop-host.test.ts
+pnpm vitest run --project=electron-desktop electron/endpoint/__tests__/desktop-host.test.ts
 pnpm run test:web
 pnpm -C web run type-check
 pnpm -C web run lint

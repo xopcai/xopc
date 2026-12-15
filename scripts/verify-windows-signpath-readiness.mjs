@@ -142,24 +142,11 @@ try {
   assert.equal(inventory.signPathReady, false);
   const boundary = JSON.parse(await readFile(join(installed, 'resources/compliance/signing-boundary.json')));
   assert(boundary.binaries.filter(b => /rg\.exe|\.node$/.test(b.file)).every(b => b.signing === 'third-party-do-not-resign'));
-  const driverPath = 'resources/bin/xopc-desktop-driver.exe';
-  assert(boundary.binaries.some(b => b.installedPath === driverPath && b.signing === 'project-built-helper'));
   report.checks.inventory = { packages: inventory.packages.length, files: Object.keys(inventory.files).length, reviewRequired: inventory.reviewRequired.length };
-  const driverArch = { x64: 'x86_64', arm64: 'aarch64' }[process.arch];
-  assert(driverArch, `Unsupported Windows readiness architecture: ${process.arch}`);
-  const driverRequest = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'metadata', params: {} });
-  const driverReply = JSON.parse(run(join(installed, driverPath), [], 10_000, `${driverRequest}\n`));
-  assert.equal(driverReply.jsonrpc, '2.0', `${driverPath} returned an invalid JSON-RPC version`);
-  assert.equal(driverReply.id, 1, `${driverPath} returned an unexpected reply ID`);
-  const { protocolVersion, platform, arch, embedded } = driverReply.result ?? {};
-  report.checks.desktopDriverMetadata = { protocolVersion, platform, arch, embedded };
-  assert.deepEqual(report.checks.desktopDriverMetadata, {
-    protocolVersion: 'xopc-hcu-driver.v1', platform: 'win32', arch: driverArch, embedded: true,
-  }, `${driverPath} did not report the expected desktop driver metadata`);
   const probe = createServer(); probe.listen(0, '127.0.0.1'); await once(probe, 'listening');
   const port = probe.address().port; await new Promise(r => probe.close(r));
   const config = join(state, 'xopc.json'), workspace = join(state, 'workspace'); await mkdir(workspace);
-  const token = randomUUID(); await writeFile(config, JSON.stringify({ gateway: { bind: 'loopback', port, auth: { mode: 'token', token } }, browser: { enabled: false }, computer: { enabled: false } }));
+  const token = randomUUID(); await writeFile(config, JSON.stringify({ gateway: { bind: 'loopback', port, auth: { mode: 'token', token } }, browser: { enabled: false } }));
   const env = packagedAcceptanceEnvironment(localConnectionEnvironment(process.env, root, state, config, workspace));
   env.XOPC_UPDATE_FEED_URL = 'https://updates.invalid.example/signpath-readiness';
   app = await launchInstalledApplication({ executablePath: installedExecutable, application: installed,

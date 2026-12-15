@@ -55,7 +55,7 @@
 | 源码 lint | 0 错误；其他源码已有 6 项 unused 警告；本轮 Personal/SQLite 专项 0 警告 |
 | Web lint | 既有 file-open-menu.tsx 第 56–59 行 4 项错误仍存在 |
 | docs:check | 通过 |
-| VitePress build | 既有 7 处死链接仍失败，位于 agent-plugins-compatibility 与中英文 computer-use；未放宽检查 |
+| VitePress build | 既有设计文档死链接仍失败；未放宽检查 |
 
 本轮 Android 使用 gradle-run 管理器运行 `:app:assembleDebug :app:testDebugUnitTest`，问题 “Does Android build and pass unit tests with current-only storage?”：通过。运行定向 `:app:connectedDebugAndroidTest`，问题 “Do Android gateway and current-only draft device tests pass?”：25 项通过。已执行 finish，仅移除管理器拥有的日志。
 

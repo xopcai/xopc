@@ -79,7 +79,6 @@ describe('WelcomeIdeasList and HomeStarterCapsules', () => {
         hasChannels: true,
         hasVoice: false,
         hasBrowser: false,
-        hasComputer: false,
         hasCustomSkills: false,
         hasAutomations: false,
         hasNotes: false,

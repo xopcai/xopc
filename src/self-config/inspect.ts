@@ -37,7 +37,6 @@ const ALL_DOMAINS: readonly Exclude<SelfConfigDomain, 'all'>[] = [
   'web_search',
   'channels',
   'browser',
-  'computer',
   'profile',
   'appearance',
   'compaction',
@@ -182,8 +181,6 @@ export async function inspectSelfConfig(
               fast: models?.intents?.fast?.primary ?? null,
               vision: models?.intents?.vision?.primary ?? null,
               imageGeneration: models?.imageGeneration?.primary ?? null,
-              computerUse: models?.computerUse?.primary ?? null,
-              computerGrounding: models?.computerGrounding?.primary ?? null,
             },
             readiness: {
               vision: visionPlan?.status ?? 'unknown',
@@ -361,34 +358,6 @@ export async function inspectSelfConfig(
         };
       }
 
-      case 'computer': {
-        const enabled = config.computer?.enabled === true;
-        const plan = plans?.['computer-use'];
-        const blockers: string[] = [];
-        if (!enabled) blockers.push('Computer Use is disabled in configuration.');
-        if (enabled && plan && plan.status !== 'ready') {
-          blockers.push('Computer Use model is not ready.');
-        }
-        return {
-          domain: 'computer',
-          configured: enabled,
-          ready: enabled && (plan?.status === 'ready' || Boolean(catalog?.defaults.models.computerUse?.primary)),
-          blockers,
-          summary: `Computer Use ${enabled ? 'enabled' : 'disabled'}; model=${catalog?.defaults.models.computerUse?.primary ?? 'none'}.`,
-          details: {
-            enabled,
-            model: catalog?.defaults.models.computerUse?.primary ?? null,
-            readiness: plan?.status ?? 'unknown',
-          },
-          settingsSection: 'computer-use',
-          settingsPath: '/settings/computer-use',
-          setupScene: 'computer',
-          ...(blockers.length > 0
-            ? { nextAction: 'Direct the user to [Computer Use settings](/settings/computer-use) to enable Computer Use and check OS permissions.' }
-            : {}),
-        };
-      }
-
       case 'profile': {
         return {
           domain: 'profile',
@@ -527,7 +496,7 @@ export async function inspectSelfConfig(
             keepAwakeEnabled: power.keepAwakeEnabled,
             lidAwake,
             canToggleLidAwakeInChat,
-            lidClosedCaveat: 'Closing the laptop lid turns off the internal display, which may affect GUI screen capture or computer_use.',
+            lidClosedCaveat: 'Closing the laptop lid turns off the internal display, which may affect local display capture.',
           },
           settingsSection: 'system',
           settingsPath: '/settings/system',

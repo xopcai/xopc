@@ -7,7 +7,7 @@
 <p align="center">
   <strong>让重要的事持续向前。</strong><br />
   开源、本地优先的个人 AI 助理，陪你推进工作与日常。<br />
-  透明可治理的长期记忆、可验收的任务交付，以及实时可见、一键接管的浏览器与电脑控制。<br />
+  透明可治理的长期记忆、可验收的任务交付，以及实时可见、一键接管的浏览器自动化。<br />
   运行在你的电脑上，桌面、手机与 7 个常用聊天软件无缝接续。
 </p>
 
@@ -42,7 +42,7 @@ https://github.com/user-attachments/assets/b9f96383-dac3-4071-96ce-9696ccb1e559
 
 - **受治理的用户记忆。** 已确认事实与待核实推断分离存放，可追溯来源、随时编辑，并具备删除墓碑保护，避免被悄悄重新学回。[用户理解与隐私](https://xopcai.github.io/xopc/zh/user-understanding)
 - **可验收的任务委派。** 用明确的验收条件交办多步骤事务，执行中随时纠偏或补充要求，并在任务卡上核对真实文件与检查结果。[交办与接收结果](https://xopcai.github.io/xopc/zh/task-delegation) · [任务验收](https://xopcai.github.io/xopc/zh/task-review)
-- **渐进式授权与实时接管。** 实时观看 Agent 在内置浏览器或桌面电脑控制中的每一步操作，高影响动作停下确认，桌面或手机端均可一键「我来操作」与交还控制。[电脑控制](https://xopcai.github.io/xopc/zh/computer-use)
+- **渐进式授权与实时接管。** 实时观看 Agent 在内置浏览器中的每一步操作，高影响动作停下确认，桌面或手机端均可一键「我来操作」与交还控制。
 - **本地优先，多端直达。** 核心状态默认保存在本机 `~/.xopc/`，支持自带 API Key 或本地模型；可通过桌面、网页、终端、手机端（内置 P2P `xopc Link` 直连）以及微信、飞书/Lark、钉钉、企业微信、Telegram、Slack 与 Discord 随时协作。[消息通道](https://xopcai.github.io/xopc/zh/channels/)
 
 ## 我们的愿景
@@ -61,7 +61,7 @@ https://github.com/user-attachments/assets/b9f96383-dac3-4071-96ce-9696ccb1e559
 
 ## 近期产品更新
 
-- **内置浏览器与电脑控制实时接管。** 默认采用 Electron 原生内置浏览器（`WebContentsView`）与自研 Rust 桌面驱动 `xopc-HCU`，并在桌面、网页及 iOS / Android / HarmonyOS 上支持 H.264 WebRTC 实时画面与一键接管。[电脑控制](https://xopcai.github.io/xopc/zh/computer-use)
+- **内置浏览器实时接管。** 默认采用 Electron 原生内置浏览器（`WebContentsView`），并在桌面、网页及 iOS / Android / HarmonyOS 上支持 H.264 WebRTC 实时画面与一键接管。
 - **内置 P2P `xopc Link` 与交互式富界面。** 移动端可通过内嵌 Iroh P2P 通道直连本机 Gateway；新增 A2UI v1.0 交互卡片、沙箱化 MCP Apps 及跨端高风险动作审批。[远程访问](https://xopcai.github.io/xopc/zh/remote-access) · [MCP](https://xopcai.github.io/xopc/zh/mcp)
 - **外部 Agent 运行时、侧边对话与异步子代理。** 支持一键接入 Codex、Claude Code 与 Antigravity，叠加记忆上下文、内置浏览器与手机/消息渠道审批，并新增并行侧边对话（Side Chat）、异步后台子代理与企业微信/Slack/Discord 支持。[外部编程智能体](https://xopcai.github.io/xopc/zh/external-agents) · [近期变化](https://xopcai.github.io/xopc/zh/whats-new)
 
@@ -83,11 +83,11 @@ https://github.com/user-attachments/assets/b9f96383-dac3-4071-96ce-9696ccb1e559
 | **透明可治理的记忆** | 保存会话、项目背景和有据可查的用户理解，随时查看、纠正或彻底遗忘 |
 | **委派与可验收交付** | 将多步骤任务交给 Ada、后台专家或外部运行时（Codex、Claude Code、Antigravity），中途随时纠偏并按验收条件核对成果 |
 | **工作空间与资料库** | 处理授权文件、笔记、多版本资料库成品、支持 AI 改动审阅的可编辑工作簿与运行记录 |
-| **实时浏览器与电脑控制** | 实时观看浏览器和桌面操作过程，高影响动作停下确认，桌面或手机端随时一键接管与交还 |
+| **实时浏览器** | 实时观看浏览器操作过程，高影响动作停下确认，桌面或手机端随时一键接管与交还 |
 | **工具与开放生态** | 按需启用技能、双向 MCP 与沙箱化 MCP Apps、50+ 本地应用、连接器、图像与语音 |
 | **一台本地中枢，全端接续** | 桌面、网页、终端、手机（内置 P2P `xopc Link` 直连），以及微信、飞书/Lark、钉钉、企业微信、Telegram、Slack 和 Discord |
 
-[电脑控制](https://xopcai.github.io/xopc/zh/computer-use)在 macOS 和 Windows x64 上提供桌面预览，需要本机应用授权和兼容的 GUI 模型或视觉主模型。移动端能力随平台与版本变化，Agent 仍在连接的电脑上运行。
+移动端能力随平台与版本变化，Agent 仍在连接的电脑上运行。
 
 <a id="desktop-app"></a>
 <a id="get-started"></a>

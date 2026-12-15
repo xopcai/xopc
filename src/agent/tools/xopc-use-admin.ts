@@ -179,7 +179,7 @@ export async function handleDirectAdminCommand(
 
   if (mode === 'setup') {
     const sceneRaw = trimString(args.scene);
-    if (!sceneRaw) return errorText('args.scene is required (models | web_search | voice | channels | computer | browser | mcp).', details);
+    if (!sceneRaw) return errorText('args.scene is required (models | web_search | voice | channels | browser | mcp).', details);
     if (sceneRaw === 'browser') {
       return executeBrowserSetupCommand(command, args, dryRun, deps, details, 'Browser setup requires a Gateway conversation.');
     }
@@ -187,7 +187,7 @@ export async function handleDirectAdminCommand(
       return executeMcpSetupCommand(command, args, dryRun, deps, toolCallId, signal, details, false);
     }
     if (!isManagedSetupScene(sceneRaw)) {
-      return errorText(`Unsupported setup scene "${sceneRaw}". Supported scenes: models, web_search, voice, channels, computer, browser, mcp.`, details);
+      return errorText(`Unsupported setup scene "${sceneRaw}". Supported scenes: models, web_search, voice, channels, browser, mcp.`, details);
     }
     const setupScenes = deps.getSetupSceneService?.();
     const conversationId = deps.getCurrentConversationId?.();

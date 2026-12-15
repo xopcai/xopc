@@ -230,7 +230,7 @@ internal fun AboutYouScreen(
               activeSection,
               "about-you-menu",
               Modifier.fillMaxWidth(),
-              ::showSection,
+              onSelect = ::showSection,
             )
           }) else null,
         ) {

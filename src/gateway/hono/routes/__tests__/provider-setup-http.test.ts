@@ -134,13 +134,12 @@ describe('model setup authenticated Gateway HTTP', () => {
     const stale = await request(provider, '/apply', { mode: 'replace', selected: ['chat'], revision: payload.revision });
     expect(stale.status).toBe(409);
   });
-  it('repairs initialized but disabled media and configures every Cloud use while keeping desktop control off', async () => {
+  it('repairs initialized but disabled media and configures every Cloud use', async () => {
     const store = getModelCatalogStore();
     const source = store.getSource('xopc-cloud')!;
     const template = source.models[0]!;
     store.saveSource('xopc-cloud', { ...source, models: [
       ...source.models,
-      { ...template, id: 'gui', computerUse: { profile: 'gui-plus-2026-02-26' }, priority: 1000 },
       { ...template, id: 'image', kind: 'image', output: ['image'], operations: ['images.generate'], imageGeneration: { generate: { maxCount: 1 }, edit: { enabled: false } } },
       { ...template, id: 'stt', kind: 'stt', input: ['audio'], operations: ['audio.transcription'], voice: voiceFixture(['transcription', 'transcription.stream']) },
       { ...template, id: 'tts', kind: 'tts', output: ['audio'], operations: ['audio.speech'], voice: voiceFixture(['speech', 'speech.stream']) },
@@ -160,10 +159,8 @@ describe('model setup authenticated Gateway HTTP', () => {
     expect(config.tools.media?.audio).toMatchObject({ enabled: true, provider: 'xopc-cloud', models: [{ model: 'stt' }] });
     expect(config.messages?.tts).toMatchObject({ enabled: true, provider: 'xopc-cloud' });
     expect(config.voice?.realtime).toMatchObject({ enabled: true, stt: { model: 'stt' }, omni: { model: 'omni' } });
-    expect(config.computer.enabled).toBe(false);
     expect(config.browser.enabled).toBe(true);
     const models = listGlobalDefaults().defaults.models;
-    expect(models.computerUse?.primary).toBe('xopc-cloud/gui');
     expect(models.chat.primary).toBe('xopc-cloud/auto');
     expect(models.imageUnderstanding?.primary).toBe('xopc-cloud/auto');
     for (const intent of ['fast', 'browser', 'reasoning', 'coding', 'review', 'vision', 'understanding'] as const) expect(models.intents[intent]?.primary).toMatch(/^xopc-cloud\//);

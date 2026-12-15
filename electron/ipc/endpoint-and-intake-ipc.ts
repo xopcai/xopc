@@ -1,36 +1,22 @@
 import {
-  globalShortcut,
   powerMonitor,
   type BrowserWindow,
   type IpcMain,
   type IpcMainInvokeEvent,
 } from 'electron';
 
-import type { DesktopEndpointHost } from '../computer/desktop-host.js';
-import { registerComputerPreviewIpc } from '../computer/preview-ipc.js';
+import type { DesktopEndpointHost } from '../endpoint/desktop-host.js';
 import type { ExternalIntakeQueue } from '../external-intake.js';
 import { assertTrustedRenderer } from './trusted-renderer.js';
 
 export function registerEndpointHostSystemHooks(
   getEndpointHost: () => DesktopEndpointHost | undefined,
 ): void {
-  if (
-    !globalShortcut.register('Control+Alt+Escape', () => {
-      void getEndpointHost()?.stopControl();
-    })
-  ) {
-    console.warn(
-      '[Computer] Emergency shortcut unavailable; use the tray or settings Stop control.',
-    );
-  }
   powerMonitor.on('lock-screen', () => {
     getEndpointHost()?.setScreenLocked(true);
   });
   powerMonitor.on('unlock-screen', () => {
     getEndpointHost()?.setScreenLocked(false);
-  });
-  powerMonitor.on('suspend', () => {
-    void getEndpointHost()?.stopControl();
   });
 }
 
@@ -61,34 +47,11 @@ export function registerEndpointAndIntakeIpc(
     deps.assertMainRenderer(event);
     return deps.getEndpointHost()?.changeDeviceCapability(input);
   });
-
-  ipcMain.handle('computer:status', (event) => {
+  ipcMain.handle('desktop-endpoint:status', (event) => {
     deps.assertMainRenderer(event);
     return deps.getEndpointHost()?.snapshot();
   });
-  registerComputerPreviewIpc(deps.getEndpointHost, deps.assertMainRenderer);
-  ipcMain.handle('computer:access', async (event) => {
-    deps.assertMainRenderer(event);
-    return deps.getEndpointHost()?.computerAccess();
-  });
-  ipcMain.handle('computer:set-all-app-access', async (event, allowed: boolean) => {
-    deps.assertMainRenderer(event);
-    if (typeof allowed !== 'boolean') throw new Error('Invalid computer access request');
-    return deps.getEndpointHost()?.setComputerAllAppAccess(allowed);
-  });
-  ipcMain.handle('computer:set-app-access', async (event, appId: string, allowed: boolean) => {
-    deps.assertMainRenderer(event);
-    if (typeof appId !== 'string' || typeof allowed !== 'boolean') {
-      throw new Error('Invalid computer access request');
-    }
-    return deps.getEndpointHost()?.setComputerAppAccess(appId, allowed);
-  });
-  ipcMain.handle('computer:stop', async (event) => {
-    deps.assertMainRenderer(event);
-    await deps.getEndpointHost()?.stopControl();
-    return { ok: true };
-  });
-  ipcMain.handle('computer:reenroll', async (event) => {
+  ipcMain.handle('desktop-endpoint:reenroll', async (event) => {
     deps.assertMainRenderer(event);
     await deps.getEndpointHost()?.reenroll();
     return deps.getEndpointHost()?.snapshot();

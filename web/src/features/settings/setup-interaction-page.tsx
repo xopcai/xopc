@@ -37,7 +37,6 @@ const MANAGED_SCENE_REDIRECTS: Record<string, (conversationId: string) => string
       : '/settings/capabilities/models?configure=speech'
   ),
   channels: () => '/capabilities/channels',
-  computer: () => '/settings/computer-use',
 };
 
 /**

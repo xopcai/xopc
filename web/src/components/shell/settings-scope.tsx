@@ -8,7 +8,7 @@ export function SettingsScope({ tab }: { tab?: Tab }) {
   if (!tab || tab === 'settingsOverview' || tab === 'settingsGateway') return null;
   const local = tab === 'settingsSystem';
   const client = ['settingsKeyboardShortcuts', 'settingsDesktopPet'].includes(tab);
-  const mixed = ['settingsAppearance', 'settingsComputerUse', 'settingsDesktopApp'].includes(tab);
+  const mixed = ['settingsAppearance', 'settingsDesktopApp'].includes(tab);
   if (!local && !client && !mixed) return null;
   const Icon = local ? ShieldCheck : Monitor;
   const label = local ? (zh ? '本机权限' : 'Local permissions') : client ? (zh ? '此客户端' : 'This client') : (zh ? '客户端与服务设置' : 'Client and server settings');

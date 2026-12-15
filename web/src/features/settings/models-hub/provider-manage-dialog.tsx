@@ -225,7 +225,6 @@ function ManageBuiltinProvider({
   const row = builtinRows.find((r) => r.id === activeProviderId) ?? initialRow;
   const enrichment = PROVIDER_ENRICHMENT[activeProviderId];
   const providerModels = allModels.filter((m) => m.provider === activeProviderId);
-  const [computerOnly, setComputerOnly] = useState(false);
 
   const [apiKey, setApiKey] = useState(row?.apiKey ?? '');
   const [saving, setSaving] = useState(false);
@@ -616,16 +615,14 @@ function ManageBuiltinProvider({
               {language === 'zh' ? '模型目录' : 'Model catalog'} ({providerModels.length})
             </span>
             <p className="text-xs text-fg-muted">{language === 'zh' ? '此服务的模型目录；实际访问权限取决于当前生效的凭据和账号。' : 'Models registered for this provider. Access depends on the active credentials and account.'}</p>
-            <label className="mb-2 flex items-center gap-2 text-xs text-fg-muted"><input type="checkbox" className="ui-checkbox" checked={computerOnly} onChange={event => setComputerOnly(event.target.checked)} />{language === 'zh' ? '仅电脑控制模型' : 'Computer Use only'}</label>
             <div className="max-h-40 overflow-y-auto rounded-lg border border-edge-subtle bg-surface-panel/40 p-2">
               <div className="flex flex-wrap gap-1.5">
-                {providerModels.filter(model => !computerOnly || model.computerUse).map((model) => (
+                {providerModels.map((model) => (
                   <span
                     key={model.id}
                     className="inline-block rounded-md bg-surface-hover px-2 py-1 text-xs text-fg-muted"
                   >
                     {modelDisplayName(model, language)}
-                    {model.computerUse ? ' · Computer Use' : ''}
                   </span>
                 ))}
               </div>
@@ -720,7 +717,6 @@ function ManageCustomProvider({
   const [baseUrl, setBaseUrl] = useState(existingProvider?.baseUrl ?? '');
   const [apiKey, setApiKey] = useState(existingProvider?.apiKey ?? '');
   const [models, setModels] = useState<CustomModel[]>(existingProvider?.models ?? []);
-  const [computerOnly, setComputerOnly] = useState(false);
   const [modelDiscoveryEnabled, setModelDiscoveryEnabled] = useState(
     existingProvider?.modelDiscovery?.enabled === true,
   );
@@ -797,7 +793,7 @@ function ManageCustomProvider({
     try {
       await saveModelsJson(config);
       onSaved();
-      if (isNew && !updated.computerUse) onModelAdded(updated.id);
+      if (isNew) onModelAdded(updated.id);
     } catch (e) {
       setError(e instanceof Error ? e.message : labels.saveError);
     }
@@ -910,19 +906,17 @@ function ManageCustomProvider({
               {ms.addModel}
             </Button>
           </div>
-          <label className="mb-2 flex items-center gap-2 text-xs text-fg-muted"><input type="checkbox" className="ui-checkbox" checked={computerOnly} onChange={event => setComputerOnly(event.target.checked)} />{language === 'zh' ? '仅电脑控制模型' : 'Computer Use only'}</label>
-          {models.filter(model => !computerOnly || model.computerUse).length === 0 ? (
+          {models.length === 0 ? (
             <p className="text-xs text-fg-muted">{ms.modelsEmpty}</p>
           ) : (
             <ul className="space-y-2">
-              {models.filter(model => !computerOnly || model.computerUse).map((mod) => (
+              {models.map((mod) => (
                 <li
                   key={mod.id}
                   className="flex items-center justify-between gap-2 rounded-lg border border-edge-subtle bg-surface-panel/40 px-3 py-2"
                 >
                   <div className="min-w-0">
                     <div className="truncate text-sm font-medium text-fg">{mod.id}</div>
-                    {mod.computerUse && <span className="text-xs text-fg-muted">Computer Use</span>}
                     {mod.name && mod.name !== mod.id ? (
                       <div className="truncate text-xs text-fg-muted">{mod.name}</div>
                     ) : null}

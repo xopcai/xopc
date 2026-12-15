@@ -57,7 +57,7 @@ fun MainNavigation(appearanceMode: String, onAppearanceModeChange: (String) -> U
             LocalProjectComparisonAction provides gateway::inspectProjectComparison,
             LocalChatA2uiRequest provides gateway::requestA2uiSurface,
           ) {
-          MainScreen(browserPreviewAccess = gateway.browserPreview, computerTakeoverTransport = gateway.computerTakeoverTransport,
+          MainScreen(browserPreviewAccess = gateway.browserPreview,
             mobilePush = gateway.mobilePush, connection = connection, onPair = gateway::pair,
             onCancelPairing = gateway::cancelPairing,
             onSearchExternalConversations = gateway::searchExternalConversations,

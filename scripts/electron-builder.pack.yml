@@ -47,11 +47,6 @@ extraResources:
     to: compliance
     filter:
       - "**/*"
-  - from: _pack-resources/computer-driver
-    to: bin
-    filter:
-      - xopc-desktop-driver
-      - xopc-desktop-driver.exe
   - from: _pack-resources/rg
     to: bin
     filter:

@@ -39,7 +39,7 @@ function CreditRunLimit({ draft, setDraft, zh }: { draft: AgentDefaults; setDraf
     <span className={`mt-2 block font-normal ${invalid ? 'text-danger' : 'text-fg-subtle'}`}>
       {invalid
         ? (zh ? '请输入大于零、最多四位小数的 Credits。无效输入不会保存。' : 'Enter positive Credits with up to four decimals. Invalid input is not saved.')
-        : (zh ? '模型、图片和文件语音调用共享上限；不支持实时语音或 Cloud 电脑控制，不包含运行前后的后台调用。达到上限后停止，调整后需手动继续。' : 'Shared by model, image and file audio calls during a run. Does not support realtime voice or Cloud computer use; excludes background calls outside the run. Stops at the limit; continue manually after adjusting it.')}
+        : (zh ? '模型、图片和文件语音调用共享上限；不支持实时语音，不包含运行前后的后台调用。达到上限后停止，调整后需手动继续。' : 'Shared by model, image and file audio calls during a run. Does not support realtime voice; excludes background calls outside the run. Stops at the limit; continue manually after adjusting it.')}
     </span>
   </label>;
 }

@@ -1,4 +1,3 @@
-import { COMPUTER_DESCRIPTOR, COMPUTER_FRAME_MAX_BYTES } from '@xopcai/computer-control-contract';
 import { ENDPOINT_PROTOCOL_VERSION } from '@xopcai/endpoint-tools-protocol';
 import { REALTIME_CAPABILITIES, REALTIME_PROTOCOL_VERSION } from '@xopcai/realtime-protocol';
 import type { Hono } from 'hono';
@@ -35,8 +34,6 @@ export function registerEndpointCompatibilityRoutes(authenticated: Hono): void {
       embeddedBrowserControlV1: true,
       ...(principal.kind === 'device' ? { deviceId: principal.deviceId } : {}),
       endpointProtocolVersion: ENDPOINT_PROTOCOL_VERSION,
-      computerControl: COMPUTER_DESCRIPTOR,
-      computerFrameUploadMaxBytes: COMPUTER_FRAME_MAX_BYTES,
     } });
   });
 }

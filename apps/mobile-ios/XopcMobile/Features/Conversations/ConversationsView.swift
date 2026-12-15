@@ -109,7 +109,14 @@ struct ConversationsView: View {
                     .accessibilityHidden(!active)
                 }
             }
+            .background {
+                if !searchOpen {
+                    HorizontalSwipeCapture(reserveBackEdge: true, respectsHorizontalScroll: true) { _, _ in }
+                }
+            }
             .accessibilityIdentifier("sessions-mode-pager")
+            .pageSelectionSwipe(ConversationHistoryMode.allCases, selected: mode, enabled: searchOpen,
+                                prioritizeSelection: true, onSelect: selectMode)
         }
         .background(mobileTheme.canvas)
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -507,6 +514,7 @@ struct ConversationsView: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
+        .accessibilityIdentifier("conversation-row-\(conversation.key)")
         .disabled(state.operatingConversationID != nil)
         .contextMenu {
             if rowUnreadCount > 0, let onMarkRead {
@@ -964,7 +972,8 @@ private struct ConversationRow: View {
                             .font(.callout.weight(unreadCount > 0 ? .semibold : .medium))
                             .foregroundStyle((conversation.status == "archived" || isUntitledPlaceholder)
                                 ? mobileTheme.secondary : mobileTheme.foreground)
-                            .lineLimit(1)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 8)
                     Text(verbatim: ConversationRowPresentation.formatTimestamp(

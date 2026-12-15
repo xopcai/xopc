@@ -6,9 +6,13 @@ The app icon uses the HarmonyOS artwork with a slightly smaller ring, matching A
 
 ## Local build
 
+From the repository root, generate the bundled resources, the Rust XCFramework
+(arm64 for devices, arm64 and x86_64 for simulators), and the Xcode project.
+This requires Xcode, XcodeGen, rustup, and the workspace dependencies.
+
 ```bash
+pnpm run mobile:ios:generate
 cd apps/mobile-ios
-xcodegen generate
 xcodebuild -skipPackagePluginValidation -project XopcMobile.xcodeproj -scheme XopcMobile \
   -destination 'platform=iOS Simulator,name=iPhone 17 Pro' \
   CODE_SIGNING_ALLOWED=NO build

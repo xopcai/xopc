@@ -71,7 +71,6 @@ import {
   getPublicToolFailureHint,
   getPublicToolInlineMeta,
   getPublicToolTarget,
-  isComputerPermissionFailure,
 } from './tool-public-target';
 
 function activityItemKey(block: AssistantWorkLogItem, index = 0): string {
@@ -1122,8 +1121,6 @@ function StepRow({
   const publicFailureHint = isError && !calmSelfHealed
     ? getPublicToolFailureHint(block, outputLanguage === 'zh' ? 'zh' : 'en', cardLabels)
     : null;
-  const permissionGuide = !calmSelfHealed && window.electronAPI?.platform === 'darwin' && isComputerPermissionFailure(block)
-    ? window.electronAPI.system?.openPermissionGuide : undefined;
 
   const paramsJson = block.input !== undefined ? formatParamsJson(block.input) : '';
 
@@ -1249,16 +1246,6 @@ function StepRow({
             {publicFailureHint}
           </p>
         ) : null}
-        {permissionGuide && <Link className="ml-6 w-fit text-xs font-medium text-accent-fg hover:underline"
-          to="/settings/computer-use" onClick={event => {
-            if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-            event.preventDefault();
-            const href = event.currentTarget.href;
-            const goToSettings = () => { window.location.assign(href); };
-            void permissionGuide('computer').then(result => { if (!result.ok) goToSettings(); }, goToSettings);
-          }}>
-          {messages(outputLanguage).computerSettings.setUpPermissions}
-        </Link>}
         {failureSummary && showRawToolData ? (
           <p className="pl-6 text-xs leading-relaxed text-fg-subtle">
             {failureSummary}

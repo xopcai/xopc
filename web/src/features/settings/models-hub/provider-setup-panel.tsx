@@ -210,7 +210,7 @@ export function ProviderSetupPanel({ providerId, row, modelIds, existingConnecti
         </div>
         : null}
         {!done ? <Button variant="ghost" disabled={busy} onClick={() => setAttempt(value => value + 1)}>{zh ? '刷新目录' : 'Refresh catalog'}</Button> : null}
-        {!connectOnly && !inline ? <details><summary className="text-xs text-accent-fg">{zh ? '任务模型与其他用途' : 'Task models and other uses'}</summary><div className="mt-2 space-y-1 text-xs text-fg-muted">{Object.entries(preview.taskModels).map(([intent, ref]) => <p key={intent}>{intent}: {ref}</p>)}<p>{zh ? '未选用途与电脑操作保留当前配置；所选用途清除跨服务回退。' : 'Unselected uses and Computer Use keep their settings. Selected uses clear cross-service fallbacks.'}</p></div></details> : null}
+        {!connectOnly && !inline ? <details><summary className="text-xs text-accent-fg">{zh ? '任务模型与其他用途' : 'Task models and other uses'}</summary><div className="mt-2 space-y-1 text-xs text-fg-muted">{Object.entries(preview.taskModels).map(([intent, ref]) => <p key={intent}>{intent}: {ref}</p>)}<p>{zh ? '未选用途保留当前配置；所选用途清除跨服务回退。' : 'Unselected uses keep their settings. Selected uses clear cross-service fallbacks.'}</p></div></details> : null}
         {!connectOnly ? <p className="text-xs leading-5 text-fg-muted">{preview.profile.interactiveOnly ? (zh ? '此套餐仅用于交互任务。后台调用会检查使用范围，不会自动切换到其他收费来源。' : 'This plan is for interactive tasks. Background calls check usage scope and do not automatically switch billing sources.') : (zh ? '仅更新勾选的全局用途，智能体和会话的独立设置继续生效。' : 'Only selected global uses change. Agent and session overrides remain effective.')}</p> : null}
         <p className="text-xs text-fg-muted">{zh ? '配置保存与模型真实调用验证分别显示；此操作不会发送测试请求。' : 'Saving settings does not perform a model test request.'}</p>
       </> : null}

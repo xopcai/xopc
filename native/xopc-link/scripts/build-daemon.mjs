@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Cross-platform builder for native/xopc-link (`xopc-link-daemon` desktop sidecar).
- * Mirrors native/xopc-desktop-driver/scripts/build-driver.mjs so dev, local packaging,
+ * Ensures development, local packaging,
  * and multi-arch Electron CI always build and stage the exact matching architecture.
  *
  * Flags / env:

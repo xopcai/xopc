@@ -21,7 +21,6 @@ export interface WelcomeReadinessSnapshot {
   hasChannels: boolean;
   hasVoice: boolean;
   hasBrowser: boolean;
-  hasComputer: boolean;
   hasCustomSkills: boolean;
   hasAutomations: boolean;
   hasNotes: boolean;

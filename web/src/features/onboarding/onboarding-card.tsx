@@ -278,8 +278,8 @@ export function OnboardingCard({ onComplete, onDismiss, canDismiss = true, onPen
             </h1>
             <p className="mt-2.5 max-w-[24rem] text-sm leading-6 text-fg-muted">
               {zh
-                ? '连接即可使用，电脑操作默认关闭。'
-                : 'Ready once connected. Computer control stays off.'}
+                ? '连接即可使用。'
+                : 'Ready once connected.'}
             </p>
 
             <div className="mt-8 w-full text-left">

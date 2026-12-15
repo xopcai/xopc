@@ -1,6 +1,11 @@
 import { webview } from '@kit.ArkWeb';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import type { XopcLiveWebBridge } from '../service/computerTakeover';
+
+export interface XopcLiveWebBridge {
+  attachWebBridge(sender: (rawJson: string) => void): void;
+  detachWebBridge(): void;
+  handleWebMessage(rawJson: string): void;
+}
 
 @ComponentV2
 export struct XopcBrowserLiveWebSurface {

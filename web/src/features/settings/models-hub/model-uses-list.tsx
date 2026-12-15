@@ -171,7 +171,7 @@ export function ModelUsesList({ data, zh, onChange, onSettings, onlyUse, disable
         </ModelUseGroup>;
     })}</div>
     {(!onSettings || onlyUse) && (catalog?.failed || media?.failed || mediaError) ? <p role="alert" className="mt-2 text-xs text-danger">{zh ? '部分服务的模型加载失败' : 'Some model services could not be loaded'}<Button variant="ghost" onClick={() => void Promise.all([refreshMedia(), refreshCatalog()])}>{zh ? '重试' : 'Retry'}</Button></p> : null}
-    {onlyUse || onSettings ? null : <p className="mt-2 text-xs text-fg-muted">{zh ? '快速与复杂任务模型随对话配置；音色、流式听写及电脑操作可在详细设置中调整。' : 'Fast and complex task models follow chat setup. Voices, streaming dictation and Computer Use have detailed settings.'}</p>}
+    {onlyUse || onSettings ? null : <p className="mt-2 text-xs text-fg-muted">{zh ? '快速与复杂任务模型随对话配置；音色与流式听写可在详细设置中调整。' : 'Fast and complex task models follow chat setup. Voices and streaming dictation have detailed settings.'}</p>}
   </section>;
 }
 

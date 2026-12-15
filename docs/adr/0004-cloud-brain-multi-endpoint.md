@@ -50,7 +50,7 @@ To avoid tool-schema explosion and nondeterministic target guessing, tool routin
 
 1. **P0 — Control-Plane Fast Path**: Memory, knowledge, tasks, notes, schedules, web search, SaaS connectors, and multimodal generation execute directly in the Brain without waking or contacting any Endpoint.
 2. **P1 — Explicit Affinity (Fail-Closed)**: User `@device/folder` mentions, Project-bound desktop roots, active `browser_tab_binding` targets, or explicit tool `endpointId` arguments pin execution to that Endpoint. If the target is `offline`, execution fails closed into a user decision card (`wait_for_online`, `switch_to_cloud_sandbox`, or `notify_user`) and **never** silently substitutes another Endpoint.
-3. **P2 — Exclusive Capability Match**: Hardware- or session-bound capabilities (`desktop.computer.control`, `mobile.location`, logged-in `browser.control`) route to the matching online Endpoint or request disambiguation via `clarify` when multiple candidates exist.
+3. **P2 — Exclusive Capability Match**: Hardware- or session-bound capabilities (`mobile.location`, logged-in `browser.control`) route to the matching online Endpoint or request disambiguation via `clarify` when multiple candidates exist.
 4. **P3 — Default Compute Sink**: General file processing, code execution, data analysis, Git operations, and unauthenticated headless browsing route to `sandbox:default` in cloud mode (or the in-process local Endpoint in standalone mode).
 
 ### Endpoint lifecycle and trust asymmetry

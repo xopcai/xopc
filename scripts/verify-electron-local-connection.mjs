@@ -34,8 +34,6 @@ try {
   await writeFile(clientConfig, JSON.stringify({ gateway: { port: localPort, bind: 'loopback', auth: { mode: 'token', token: localToken } }, browser: { enabled: false } }));
   await writeFile(serverConfig, JSON.stringify({ gateway: { port: remotePort, bind: 'loopback', auth: { mode: 'token', token: remoteToken } }, browser: { enabled: false } }));
   await mkdir(join(client, 'electron'), { recursive: true });
-  const policyPath = join(client, 'electron/computer-access-policy.json');
-  const policy = JSON.stringify({ version: 1, authorizedAppIds: ['com.example.PreviouslyAuthorized'] }); await writeFile(policyPath, policy);
   remote = spawn(process.execPath, [join(root, 'dist/src/cli/bin.js'), 'gateway', '--foreground', '--bind', 'loopback', '--port', String(remotePort), '--no-hot-reload'], {
     cwd: root, env: localConnectionEnvironment(process.env, root, server, serverConfig, join(server, 'workspace')), stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -51,8 +49,8 @@ try {
   const before = await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(window => window.webContents.getURL().startsWith('http:')).id);
   const rendererOrigin = new URL(page.url()).origin;
   const localSession = await page.evaluate(() => fetch('/api/browser-session').then(response => response.json()));
-  await until(() => page.evaluate(async () => (await window.electronAPI.computer.status()).connected));
-  const localClaim = await page.evaluate(async () => (await window.electronAPI.computer.status()).claim.endpointId);
+  await until(() => page.evaluate(async () => (await window.electronAPI.desktopEndpoint.status()).connected));
+  const localClaim = await page.evaluate(async () => (await window.electronAPI.desktopEndpoint.status()).claim.endpointId);
   const local = await page.evaluate(() => window.electronAPI.gateway.connection()); assert.equal(local.mode, 'local');
   assert.equal(new URL(local.origin).port, String(localPort));
   report.checks.localRendererAndEndpointReady = true;
@@ -98,11 +96,10 @@ try {
     report.checks.settingsNavigationAndGatewayDesign = true;
   }
   report.checks.sameWindowAndBundledUiAcrossGateways = true;
-  await until(() => page.evaluate(async () => (await window.electronAPI.computer.status()).connected));
-  const remoteClaim = await page.evaluate(async () => (await window.electronAPI.computer.status()).claim.endpointId); assert.notEqual(remoteClaim, localClaim);
+  await until(() => page.evaluate(async () => (await window.electronAPI.desktopEndpoint.status()).connected));
+  const remoteClaim = await page.evaluate(async () => (await window.electronAPI.desktopEndpoint.status()).claim.endpointId); assert.notEqual(remoteClaim, localClaim);
   const devices = await (await fetch(remoteOrigin + '/api/endpoint-tools/devices', { headers: { Authorization: `Bearer ${remoteToken}` } })).json();
   assert(JSON.stringify(devices).includes(remoteClaim));
-  assert.equal(await readFile(policyPath, 'utf8'), policy);
   report.checks.authorizedLocalEndpointRegisteredOnRemote = true;
   const persisted = await readFile(join(client, 'electron/desktop-gateway.json'), 'utf8'); assert(!persisted.includes(remoteToken));
   report.checks.credentialEncrypted = true;
@@ -114,8 +111,7 @@ try {
   await until(() => page.evaluate(async () => (await fetch('/api/browser-session')).ok));
   const again = await page.evaluate(() => fetch('/api/browser-session').then(response => response.json()));
   assert.equal(again.conversationId, localSession.conversationId); assert.equal(new URL(page.url()).origin, rendererOrigin);
-  await until(() => page.evaluate(async () => (await window.electronAPI.computer.status()).connected));
-  assert.equal(await readFile(policyPath, 'utf8'), policy);
+  await until(() => page.evaluate(async () => (await window.electronAPI.desktopEndpoint.status()).connected));
   report.checks.switchBackPreservesLocalDataAndPermissions = true;
   const reconnect = await page.evaluate(({ origin, credential }) => window.electronAPI.gateway.switchConnection({ mode: 'remote', origin, credential }), { origin: remoteOrigin, credential: remoteToken });
   assert(reconnect.ok, reconnect.error);

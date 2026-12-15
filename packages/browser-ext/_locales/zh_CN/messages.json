@@ -284,7 +284,6 @@
   "toolLabelWriteFile": { "message": "写入文件" },
   "toolLabelEditFile": { "message": "编辑文件" },
   "toolLabelCommand": { "message": "执行命令" },
-  "toolLabelComputer": { "message": "桌面操作" },
   "toolLabelCode": { "message": "执行代码" },
   "toolLabelMemory": { "message": "记忆检索" },
   "toolLabelSkill": { "message": "技能" },

@@ -7,7 +7,7 @@ const DISCOVERY_TOOLS = [
   'apply_patch', 'list_dir', 'grep', 'find', 'publish_artifacts', 'skill_view',
   'session_search', 'knowledge_search', 'knowledge_get',
   'image', 'image_generate', 'read_media', 'automation', 'xopc_use',
-  'tool_search', 'xopc_tool_describe', 'xopc_tool_execute', 'computer_use', 'send_message', 'text_to_speech',
+  'tool_search', 'xopc_tool_describe', 'xopc_tool_execute', 'send_message', 'text_to_speech',
 ] as const;
 
 export function allowsAssistantTool(config: EffectiveAgentConfig, name: string): boolean {

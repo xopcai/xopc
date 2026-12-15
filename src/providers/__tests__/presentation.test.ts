@@ -50,10 +50,6 @@ describe('provider presentation catalog', () => {
     expect(recommendations[0]).toMatchObject({ id: 'deepseek-flash', vision: true });
   });
 
-  it('does not recommend a GUI actor even when its public alias matches a chat recommendation', () => {
-    expect(modelToCatalogView({ provider: 'openai', id: 'gpt-5', name: 'GUI alias', api: 'openai-completions',
-      input: ['text', 'image'], computerUse: { profile: 'structured-tools-v1' } } as never).recommended).toBe(false);
-  });
   it('does not expose tunnel authorization as a model provider', () => {
     expect(getAllProviders()).not.toContain('xopc-tunnel');
   });

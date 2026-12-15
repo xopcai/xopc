@@ -133,7 +133,7 @@ export function ModelSelector({
     [models, capabilitiesFilter, valueTrimmed],
   );
 
-  const showSearch = capabilitiesFilter === 'computer-use' || capabilitiesFilter === 'computer-grounding' || pickerModels.length > 10;
+  const showSearch = pickerModels.length > 10;
   const filtered = useMemo(
     () => modelsMatchingQuery(pickerModels, showSearch ? query : ''),
     [pickerModels, query, showSearch],
@@ -314,7 +314,7 @@ export function ModelPickerList({ models, value, onChange, searchPlaceholder, no
             className={cn('flex min-h-11 w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm text-fg hover:bg-surface-hover disabled:opacity-50', interaction.focusRingPanel, model.id === value && 'bg-surface-hover')}
             onClick={() => onChange(model.id)}>
             <span className="min-w-0 flex-1">
-              <span className="flex items-center gap-2"><span className="truncate font-medium">{modelDisplayName(model, language)}</span>{(model.computerUse?.dedicated || model.reasoning) && <span className="shrink-0 text-xs text-fg-muted">{model.computerUse?.dedicated ? (language === 'zh' ? '电脑控制' : 'Computer control') : (language === 'zh' ? '推理' : 'Reasoning')}</span>}</span>
+              <span className="flex items-center gap-2"><span className="truncate font-medium">{modelDisplayName(model, language)}</span>{model.reasoning && <span className="shrink-0 text-xs text-fg-muted">{language === 'zh' ? '推理' : 'Reasoning'}</span>}</span>
               {!groupByProvider && <span className="block truncate text-xs text-fg-muted">{model.provider}</span>}
               {outOfFilterNote && !model.vision && model.id === value && <span className="block text-xs text-fg-muted">{outOfFilterNote}</span>}
             </span>

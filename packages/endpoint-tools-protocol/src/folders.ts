@@ -37,7 +37,7 @@ export type DeviceConnection = {
   endpointId?: string;
   availability: 'foreground' | 'background' | 'offline';
   tools: string[];
-  capabilities?: Array<{ name: DeviceChatTool; title: string; titleZh: string; allowed: boolean; requiresForeground: boolean; needsSetup?: true }>;
+  capabilities?: Array<{ name: DeviceChatTool; title: string; titleZh: string; allowed: boolean; requiresForeground: boolean }>;
   folders: Array<Pick<DeviceFolderGrant, 'id' | 'kind' | 'label' | 'access'>>;
 };
 export type DeviceConnections = {

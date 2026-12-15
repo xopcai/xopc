@@ -100,6 +100,20 @@ class GatewaySessionTest {
     val fake = object : GatewayHttp by base {
       override fun requestWithHeaders(origin: String, path: String, method: String, body: String, bearer: String,
         headers: Map<String, String>): String = when {
+        path == "/api/files/spaces/space-test/upload" && method == "POST" -> {
+          assertEquals("https://gateway.example", origin)
+          val chunk = JSONObject(body)
+          assertEquals("Reports", chunk.getString("directory"))
+          assertEquals("report.txt", chunk.getString("name"))
+          assertEquals(0, chunk.getInt("offset"))
+          val data = Base64.getDecoder().decode(chunk.getString("data"))
+          assertEquals("test payload", data.decodeToString())
+          assertEquals(data.size, chunk.getInt("size"))
+          val digest = java.security.MessageDigest.getInstance("SHA-256").digest(data)
+          assertEquals(digest.joinToString("") { "%02x".format(it) }, chunk.getString("sha256"))
+          """{"offset":${data.size},"resource":{"id":"file-test","spaceId":"space-test","name":"report.txt",
+            "relativePath":"Reports/report.txt","size":${data.size},"kind":"file"}}"""
+        }
         path == "/api/notes/note-test/recordings" && method == "POST" -> {
           val request = JSONObject(body)
           assertEquals("mobile", request.getString("source"))
@@ -152,13 +166,6 @@ class GatewaySessionTest {
         contentType: String, parts: List<ByteArray>, headers: Map<String, String>): String {
         assertEquals("https://gateway.example", origin)
         assertEquals("POST", method)
-        if (path == "/api/files/spaces/space-test/upload") {
-          check(contentType.startsWith("multipart/form-data; boundary="))
-          check(parts.first().decodeToString().contains("name=\"directory\"\r\n\r\nReports"))
-          check(parts.first().decodeToString().contains("filename=\"report.txt\""))
-          assertEquals("test payload", parts[1].decodeToString())
-          return """{"resource":{"id":"file-test","spaceId":"space-test","name":"report.txt","relativePath":"Reports/report.txt","kind":"file"}}"""
-        }
         assertEquals("/api/notes/note-test/recordings/rec-1/finish", path)
         check(contentType.startsWith("multipart/form-data; boundary="))
         val fields = parts.first().decodeToString()
@@ -700,61 +707,39 @@ class GatewaySessionTest {
     } finally { clear(store) }
   }
 
-  @Test fun userGoalWritesFollowHarmonyRequestShapeAndConfirmIdentity() {
+  @Test fun memorySettingsWriteOnlyChangedFields() {
     val context = ApplicationProvider.getApplicationContext<Context>()
-    val store = AndroidSecureStore(context, "goal_credentials_test_v1", "xopc.gateway.credentials.goal.test.v1")
+    val store = AndroidSecureStore(context, "settings_credentials_test_v1", "xopc.gateway.credentials.settings.test.v1")
     clear(store)
     try {
       val fake = FakeGateway()
-      val session = GatewaySession(context, fake, DeviceIdentity("xopc.gateway.device.goal.p256.test.v1"), store)
+      val session = GatewaySession(context, fake, DeviceIdentity("xopc.gateway.device.settings.p256.test.v1"), store)
       session.pair(invitation()) {}
-      val repository = UserModelRepository(session)
-      assertThrows(IllegalArgumentException::class.java) {
-        repository.saveGoal(null, " ", "Outcome", "active", null)
-      }
-      assertThrows(IllegalArgumentException::class.java) {
-        repository.saveGoal("../bad", "Title", "Outcome", "active", null)
-      }
-      assertEquals("goal-created", repository.saveGoal(null, " New goal ", " Done ", "active", 9000L))
-      assertEquals("goal-created", repository.saveGoal("goal-created", "New goal", "Done", "paused", null))
-      assertEquals(listOf("POST /api/user-model/goals", "PATCH /api/user-model/goals/goal-created"),
-        fake.goalWrites)
+      val repository = MemoryRepository(session)
+      assertEquals(MemoryPrivacySettings(true, false, "deny"), repository.fetchSettings())
+      repository.updateSettings(memoryEnabled = false)
+      val patch = requireNotNull(fake.settingsPatch)
+      assertEquals(1, patch.length())
+      assertEquals(false, patch.getBoolean("memoryEnabled"))
     } finally { clear(store) }
   }
 
-  @Test fun understandingReadsUseMobileFilterSearchCursorAndVerifiedDetail() {
+  @Test fun memorySearchEncodesQueryAndQuickCorrectionReturnsUpdatedProfile() {
     val context = ApplicationProvider.getApplicationContext<Context>()
-    val store = AndroidSecureStore(context, "understanding_credentials_test_v1",
-      "xopc.gateway.credentials.understanding.test.v1")
+    val store = AndroidSecureStore(context, "memory_credentials_test_v1", "xopc.gateway.credentials.memory.test.v1")
     clear(store)
     try {
       val fake = FakeGateway()
-      val session = GatewaySession(context, fake,
-        DeviceIdentity("xopc.gateway.device.understanding.p256.test.v1"), store)
+      val session = GatewaySession(context, fake, DeviceIdentity("xopc.gateway.device.memory.p256.test.v1"), store)
       session.pair(invitation()) {}
-      val repository = UserModelRepository(session)
-      assertThrows(IllegalArgumentException::class.java) { repository.assertions("invalid", "") }
-      assertThrows(IllegalArgumentException::class.java) { repository.assertion("../bad") }
-      assertEquals("assertion-1", repository.assertions("review", "alpha beta", "next+page")
-        .items.single().id)
-      assertEquals("Project chat", repository.assertion("assertion-1").sources.single())
-      assertThrows(java.time.DateTimeException::class.java) {
-        repository.updateProfile(UserProfile("Mia", "Designer", "they", "Not/AZone", "zh"))
-      }
-      assertEquals("Mia", repository.updateProfile(UserProfile(" Mia ", " Designer ",
-        "they", "Asia/Shanghai", "zh")).callName)
-      assertEquals(1, fake.profileWrites)
-      assertThrows(IllegalArgumentException::class.java) {
-        repository.updateStatement("assertion-1", " ")
-      }
-      val corrected = repository.updateStatement("assertion-1", "Prefers short answers")
-      assertEquals("assertion-2", corrected.id)
-      repository.deleteAssertion(corrected.id)
-      assertEquals(listOf("PATCH /api/user-model/assertions/assertion-1",
-        "DELETE /api/user-model/assertions/assertion-2"), fake.assertionWrites)
-      assertEquals(listOf("/api/user-model/assertions?view=mobile&limit=20&filter=review&q=alpha+beta&cursor=next%2Bpage",
-        "/api/user-model/assertions/assertion-1", "/api/user-model/assertions/assertion-2"),
-        fake.assertionReadPaths)
+      val repository = MemoryRepository(session)
+      val hit = repository.search("alpha + beta").single()
+      assertEquals("profile", hit.docId)
+      assertEquals("entry-1", hit.entryKey)
+      val result = repository.quickCorrect("Prefer short answers")
+      assertEquals("revision-1", result.receipts.single().revisionId)
+      assertEquals(hit.docId, result.doc.docId)
+      assertEquals("Prefers short answers", result.doc.rawMarkdown)
     } finally { clear(store) }
   }
 
@@ -798,6 +783,7 @@ class GatewaySessionTest {
       restored.saveComposerDraft(retryDraft.conversationId, fake.expectedInputContent)
       restored.saveComposerRefs(retryDraft.conversationId, listOf(ref))
       val messageId = UUID.randomUUID().toString()
+      fake.restoredReceipt = retryDraft.conversationId to messageId
       local.write("pending-input.$gatewayId.${retryDraft.conversationId}", JSONObject()
         .put("kind", "start").put("clientMessageId", messageId)
         .put("input", JSONObject().put("content", fake.expectedInputContent)
@@ -856,6 +842,7 @@ class GatewaySessionTest {
       val retryItem = attachmentStore.addBytes(gatewayId.toString(), retryDraft.conversationId,
         "retry.png", "image/png", byteArrayOf(1, 2, 3))
       val messageId = UUID.randomUUID().toString()
+      fake.restoredReceipt = retryDraft.conversationId to messageId
       local.write("pending-input.$gatewayId.${retryDraft.conversationId}", JSONObject()
         .put("kind", "start").put("clientMessageId", messageId)
         .put("localAttachments", ConversationRepository.attachmentsJson(listOf(retryItem)))
@@ -966,6 +953,7 @@ class GatewaySessionTest {
       val pendingKey = "pending-input.$gatewayId.$conversationId"
       val messageId = "99999999-aaaa-bbbb-cccc-dddddddddddd"
       try {
+        fake.restoredReceipt = conversationId to messageId
         pendingStore.write(pendingKey, JSONObject().put("kind", "append").put("clientMessageId", messageId)
           .put("input", JSONObject().put("content", "Unconfirmed message")).toString())
         val repository = ConversationRepository(restored, context)
@@ -978,9 +966,6 @@ class GatewaySessionTest {
         repository.setArchived(conversationId, true)
         repository.setArchived(conversationId, false)
         assertEquals(listOf("archive", "unarchive"), fake.archiveActions)
-        val execution = repository.executionDetail(conversationId, "turn-1")
-        assertEquals("turn-1", execution.turnId)
-        assertEquals("search", execution.steps.single().category)
         val projectWelcome = repository.projectWelcome(ContextWorkItem("project-1", "Alpha"))
         assertEquals("Approval needed", projectWelcome.blockedReason)
         assertEquals("Ship release", projectWelcome.recommendedAction)
@@ -1206,9 +1191,13 @@ class GatewaySessionTest {
     val store = AndroidSecureStore(context, "gateway_credentials_test_v1", "xopc.gateway.credentials.test.v1")
     clear(store)
     try {
-      assertThrows(IllegalStateException::class.java) {
-        GatewaySession(context, FakeGateway(corruptSignature = true), DeviceIdentity("xopc.gateway.device.p256.test.v1"), store).pair(invitation())
+      val error = assertThrows(IllegalArgumentException::class.java) {
+        GatewaySession(context, FakeGateway(corruptSignature = true),
+          DeviceIdentity("xopc.gateway.device.p256.test.v1"), store).pair(invitation())
       }
+      assertEquals("GATEWAY_IDENTITY_MISMATCH", error.message)
+      assertNull(store.read("identity.$gatewayId"))
+      assertNull(store.read("gateway-catalog"))
       assertNull(store.read("pairing"))
       assertNull(store.read("profile"))
       assertNull(store.read("refresh.$gatewayId"))
@@ -1330,6 +1319,7 @@ class GatewaySessionTest {
     var rejectPairingStatus = false
     var pairingFinalStatus = "approved"
     var lastBearer = ""
+    var restoredReceipt: Pair<String, String>? = null
     var inputPostCount = 0
     var expectedInputContent = "Quick topic"
     var projectWorkspaceRoot: String? = null
@@ -1383,12 +1373,9 @@ class GatewaySessionTest {
     var shareRevoked = false
     var shareExpiresAt: String = java.time.Instant.now().plusSeconds(7 * 86_400).toString()
     val automationRunActionPaths = mutableListOf<String>()
-    val goalWrites = mutableListOf<String>()
-    val assertionReadPaths = mutableListOf<String>()
-    val assertionWrites = mutableListOf<String>()
+    var settingsPatch: JSONObject? = null
     var sessionShareReads = 0
     var sessionShareWrites = 0
-    var profileWrites = 0
     private var deviceKey: DevicePublicKey? = null
     override fun requestWithHeaders(origin: String, path: String, method: String, body: String,
       bearer: String, headers: Map<String, String>): String {
@@ -1483,53 +1470,18 @@ class GatewaySessionTest {
           lastBearer = bearer
           "{\"status\":\"ok\"}"
         }
-        path == "/api/user-model/goals" && method == "POST" -> {
-          goalWrites += "$method $path"
-          assertEquals("global", input.getJSONObject("scope").getString("type"))
-          assertEquals("New goal", input.getString("title"))
-          assertEquals("Done", input.getString("desiredOutcome"))
-          assertEquals(9000L, input.getLong("targetAt"))
-          """{"goal":{"id":"goal-created","title":"New goal","desiredOutcome":"Done","status":"active"}}"""
+        path == "/api/user-model?view=about" && method == "GET" ->
+          """{"settings":{"memoryEnabled":true,"showMemoryReferences":false,"sensitiveWritePolicy":"deny"}}"""
+        path == "/api/user-model/settings" && method == "PATCH" -> {
+          settingsPatch = input
+          """{"settings":{"memoryEnabled":false,"showMemoryReferences":false,"sensitiveWritePolicy":"deny"}}"""
         }
-        path == "/api/user-model/goals/goal-created" && method == "PATCH" -> {
-          goalWrites += "$method $path"
-          assertEquals("paused", input.getString("status"))
-          assertEquals(true, input.isNull("targetAt"))
-          """{"goal":{"id":"goal-created","title":"New goal","desiredOutcome":"Done","status":"paused"}}"""
-        }
-        path.startsWith("/api/user-model/assertions?view=mobile") && method == "GET" -> {
-          assertionReadPaths += path
-          """{"items":[{"id":"assertion-1","statement":"Prefers concise answers",
-            "authority":"user_explicit","status":"needs_review","scope":{"type":"global"},
-            "confidence":0.9,"sources":[{"label":"Project chat"}]}]}"""
-        }
-        path == "/api/user-model/assertions/assertion-1" && method == "GET" -> {
-          assertionReadPaths += path
-          """{"assertion":{"id":"assertion-1","statement":"Prefers concise answers",
-            "authority":"user_explicit","status":"needs_review","scope":{"type":"global"},
-            "confidence":0.9,"sources":[{"label":"Project chat"}]}}"""
-        }
-        path == "/api/user-model/assertions/assertion-1" && method == "PATCH" -> {
-          assertionWrites += "$method $path"
-          assertEquals("Prefers short answers", input.getString("statement"))
-          """{"action":"superseded","assertion":{"id":"assertion-2"}}"""
-        }
-        path == "/api/user-model/assertions/assertion-2" && method == "GET" -> {
-          assertionReadPaths += path
-          """{"assertion":{"id":"assertion-2","statement":"Prefers short answers",
-            "authority":"user_explicit","status":"active","scope":{"type":"global"},
-            "confidence":1,"sources":[{"label":"Project chat"}]}}"""
-        }
-        path == "/api/user-model/assertions/assertion-2" && method == "DELETE" -> {
-          assertionWrites += "$method $path"
-          """{"ok":true}"""
-        }
-        path == "/api/user-model/profile" && method == "PATCH" -> {
-          profileWrites++
-          assertEquals("Mia", input.getString("callName"))
-          assertEquals("Asia/Shanghai", input.getString("timezone"))
-          """{"profile":{"callName":"Mia","role":"Designer","pronouns":"they",
-            "timezone":"Asia/Shanghai","locale":"zh"}}"""
+        path == "/api/memory/search?q=alpha+%2B+beta" && method == "GET" ->
+          """{"hits":[{"entryKey":"entry-1","docId":"profile","cleanText":"Original"}]}"""
+        path == "/api/memory/quick-correct" && method == "POST" -> {
+          assertEquals("Prefer short answers", input.getString("instruction"))
+          """{"batchId":"batch-1","receipts":[{"docId":"profile","revisionId":"revision-1"}],
+            "doc":{"docId":"profile","frontmatter":{},"rawMarkdown":"Prefers short answers"}}"""
         }
         path == "/api/projects/project-1/environment-options" && method == "GET" ->
           """{"ok":true,"options":{"localAvailable":true,"worktreeUnavailableReason":"uncommitted_changes"}}"""
@@ -1853,18 +1805,21 @@ class GatewaySessionTest {
         }
         path == "/api/tasks/task-2/inputs" && method == "POST" -> {
           taskInputPostCount++
-          assertEquals("Task instruction", input.getString("content"))
-          assertEquals("task attachment", String(Base64.getDecoder().decode(input
+          assertEquals("append", input.getString("kind"))
+          assertEquals(false, input.has("taskId"))
+          val taskInput = input.getJSONObject("input")
+          assertEquals("Task instruction", taskInput.getString("content"))
+          assertEquals("task attachment", String(Base64.getDecoder().decode(taskInput
             .getJSONArray("attachments").getJSONObject(0).getString("data"))))
-          assertEquals("note", input.getJSONArray("contextRefs").getJSONObject(0).getString("kind"))
-          assertEquals("43", input.getJSONArray("contextRefs").getJSONObject(0).getString("expectedVersion"))
-          assertEquals(false, input.getJSONArray("contextRefs").getJSONObject(0).has("title"))
+          assertEquals("note", taskInput.getJSONArray("contextRefs").getJSONObject(0).getString("kind"))
+          assertEquals("43", taskInput.getJSONArray("contextRefs").getJSONObject(0).getString("expectedVersion"))
+          assertEquals(false, taskInput.getJSONArray("contextRefs").getJSONObject(0).has("title"))
           assertEquals("transcript-task", input.getString("expectedTranscriptId"))
           assertEquals(13, input.getInt("configVersion"))
           assertEquals("steer", input.getString("delivery"))
           assertEquals("endpoint", input.getJSONObject("origin").getString("endpointId"))
-          """{"ok":true,"payload":{"conversationId":"bbbbbbbb-cccc-dddd-eeee-ffffffffffff",
-            "state":{"activeRunId":"run-task"}}}"""
+          inputResponse("bbbbbbbb-cccc-dddd-eeee-ffffffffffff", input.getString("clientMessageId"),
+            "transcript-task", "run-task")
         }
         path == "/api/tasks/task-start" && method == "GET" -> {
           progressReadPaths += path
@@ -1926,13 +1881,6 @@ class GatewaySessionTest {
           lastRename = input.getString("name")
           JSONObject().put("renamed", true).toString()
         }
-        path.contains("/execution-detail?turnId=") && method == "GET" -> {
-          assertEquals("turn-1", path.substringAfter("turnId="))
-          JSONObject().put("detail", JSONObject().put("turnId", "turn-1")
-            .put("steps", org.json.JSONArray().put(JSONObject().put("id", "step-1")
-              .put("kind", "tool").put("category", "search").put("preview", "public query")
-              .put("status", "done")))).toString()
-        }
         (path.endsWith("/pin") || path.endsWith("/unpin")) && method == "POST" -> {
           val action = path.substringAfterLast('/')
           pinActions += action
@@ -1953,24 +1901,24 @@ class GatewaySessionTest {
           assertEquals("start", input.getString("kind"))
           assertEquals(expectedInputContent, input.getJSONObject("input").getString("content"))
           val conversationId = path.removePrefix("/api/sessions/").substringBefore('/')
-          JSONObject().put("ok", true).put("payload", JSONObject()
-            .put("receipt", JSONObject().put("conversationId", conversationId)
-              .put("clientMessageId", input.getString("clientMessageId")).put("transcriptId", "transcript-restored"))
-            .put("session", JSONObject().put("transcriptId", "transcript-restored"))
-            .put("inputState", JSONObject().put("activeRunId", "run-restored"))).toString()
+          inputResponse(conversationId, input.getString("clientMessageId"), "transcript-restored", "run-restored")
         }
-        path.contains("/input-receipts/") -> {
+        path.contains("/input-receipts/") && method == "GET" -> {
           val conversationId = path.removePrefix("/api/sessions/").substringBefore('/')
           val messageId = path.substringAfterLast('/')
-          JSONObject().put("ok", true).put("payload", JSONObject()
-            .put("receipt", JSONObject().put("conversationId", conversationId)
-              .put("clientMessageId", messageId).put("transcriptId", "transcript-restored"))
-            .put("session", JSONObject().put("transcriptId", "transcript-restored"))
-            .put("inputState", JSONObject().put("activeRunId", "run-restored"))).toString()
+          assertEquals(restoredReceipt, conversationId to messageId)
+          inputResponse(conversationId, messageId, "transcript-restored", "run-restored")
         }
         else -> error("Unexpected API path: $path")
       }
     }
+
+    private fun inputResponse(conversationId: String, messageId: String, transcriptId: String, runId: String): String =
+      JSONObject().put("ok", true).put("payload", JSONObject()
+        .put("receipt", JSONObject().put("conversationId", conversationId)
+          .put("clientMessageId", messageId).put("transcriptId", transcriptId))
+        .put("session", JSONObject().put("transcriptId", transcriptId))
+        .put("inputState", JSONObject().put("activeRunId", runId))).toString()
 
     private fun verifyDeviceProof(path: String, input: JSONObject) {
       val action = when {

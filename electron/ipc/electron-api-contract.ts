@@ -1,9 +1,4 @@
 import type {
-  ComputerPreviewFrame,
-  ComputerPreviewPreset,
-  ComputerPreviewState,
-} from '@xopcai/computer-control-contract';
-import type {
   DesktopCapabilitySnapshot,
   DesktopDeviceCapabilityGrant,
   DeviceFolderChange,
@@ -143,58 +138,17 @@ export type EmbeddedBrowserAPI = {
   onEvent(listener: (event: EmbeddedBrowserEvent) => void): () => void;
 };
 
-export interface ElectronComputerPreviewAPI {
-  current(conversationId: string): Promise<ComputerPreviewState | undefined>;
-  onState(callback: (state: ComputerPreviewState) => void): () => void;
-  subscribe(
-    input: { conversationId: string; runId?: string; preset: 'compact' | 'expanded' },
-    receive: (message: ComputerPreviewState | ComputerPreviewFrame) => void | Promise<void>,
-  ): Promise<{ subscriptionId: string }>;
-  setPreset(id: string, preset: ComputerPreviewPreset): Promise<void>;
-  unsubscribe(id: string): Promise<void>;
-  stopControl(id: string): Promise<void>;
-}
-
-export interface ElectronComputerStatus {
+export interface ElectronDesktopEndpointStatus {
   connected: boolean;
   platform?: string;
-  capabilities?: { supported: boolean; delivery: string; textInput: boolean };
   claim?: { type: 'endpoint'; endpointId: string; token: string };
   error?: string;
   reenrollmentRequired?: boolean;
-  session?: {
-    status: string;
-    errorCode?: string;
-    appId?: string;
-    preparation?: { startedAt: number };
-    dispatch?: 'notStarted' | 'started' | 'completed' | 'unknown';
-  };
-  permissions: { accessibility: boolean; screenRecording: string };
 }
 
-export interface ElectronComputerAccessSnapshot {
-  authorizedAppIds: string[];
-  allowAllApps: boolean;
-  appsBusy: boolean;
-  appsUnavailable: boolean;
-  apps: Array<{ appId: string; name: string; running: boolean }>;
-}
-
-export interface ElectronComputerAPI {
-  focusTarget(conversationId: string, previewId: string): Promise<void>;
-  preview?: ElectronComputerPreviewAPI;
-  status(): Promise<ElectronComputerStatus>;
-  access(): Promise<ElectronComputerAccessSnapshot>;
-  setAllAppAccess(allowed: boolean): Promise<ElectronComputerAccessSnapshot>;
-  setAppAccess(
-    appId: string,
-    allowed: boolean,
-  ): Promise<{
-    authorizedAppIds: string[];
-    apps: Array<{ appId: string; name: string; running: boolean }>;
-  }>;
-  stop(): Promise<{ ok: boolean }>;
-  reenroll(): Promise<ElectronComputerStatus>;
+export interface ElectronDesktopEndpointAPI {
+  status(): Promise<ElectronDesktopEndpointStatus | undefined>;
+  reenroll(): Promise<ElectronDesktopEndpointStatus | undefined>;
 }
 
 export interface ElectronDeviceFoldersAPI {
@@ -1026,7 +980,7 @@ export interface ElectronScreenshotShortcutAPI {
 export interface ElectronAPI {
   intake?: ElectronIntakeAPI;
   browser?: EmbeddedBrowserAPI;
-  computer?: ElectronComputerAPI;
+  desktopEndpoint?: ElectronDesktopEndpointAPI;
   deviceFolders?: ElectronDeviceFoldersAPI;
   deviceCapabilities?: ElectronDeviceCapabilitiesAPI;
   clipboard?: ElectronClipboardAPI;
@@ -1063,13 +1017,11 @@ export type ElectronPreloadAPI = {
     ? Required<ElectronScreenshotAPI> | undefined
     : K extends 'screenshotShortcut'
       ? ElectronScreenshotShortcutAPI | undefined
-      : K extends 'computer'
-        ? Required<ElectronComputerAPI>
-        : K extends 'gateway'
-          ? Required<ElectronGatewayShellAPI>
-          : K extends 'startup'
-            ? Required<ElectronStartupAPI>
-            : K extends 'understandingSources'
-              ? Required<ElectronUnderstandingSourcesAPI>
-              : NonNullable<ElectronAPI[K]>;
+      : K extends 'gateway'
+        ? Required<ElectronGatewayShellAPI>
+        : K extends 'startup'
+          ? Required<ElectronStartupAPI>
+          : K extends 'understandingSources'
+            ? Required<ElectronUnderstandingSourcesAPI>
+            : NonNullable<ElectronAPI[K]>;
 };

@@ -27,7 +27,7 @@ export type PrivacyPaneKind =
   | 'camera';
 
 export type GuidedPrivacyPane = Extract<PrivacyPaneKind, 'accessibility' | 'screen' | 'fullDisk'>;
-export type PermissionGuideTarget = GuidedPrivacyPane | 'computer';
+export type PermissionGuideTarget = GuidedPrivacyPane;
 
 export type LidAwakeStatusReason =
   | 'inactive'

@@ -25,7 +25,6 @@ describe('public-tool-status', () => {
     expect(formatChannelAmbientToolStatus('skill_view')).toBeNull();
     expect(formatChannelAmbientToolStatus('web_search')).toBe('Searching the web…');
     expect(formatChannelAmbientToolStatus('read_file')).toBe('Reading files…');
-    expect(formatChannelAmbientToolStatus('computer_use')).toBe('Working on your computer…');
     expect(formatChannelAmbientToolStatus('browser_use')).toBe('Browsing the web…');
   });
 

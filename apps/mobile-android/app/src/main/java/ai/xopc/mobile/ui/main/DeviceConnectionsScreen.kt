@@ -137,11 +137,6 @@ private fun DeviceConnectionsContent(
         selected.folders.filter { it.kind == "custom" }.forEach { folder ->
           DeviceConnectionRow(folder.label, authorized, R.drawable.material_folder_open)
         }
-        if (selected.platform in setOf("darwin", "win32")) {
-          Text(if (zh) "电脑控制" else "Computer use", style = MaterialTheme.typography.titleSmall)
-          DeviceConnectionRow(if (zh) "操作应用窗口" else "Operate application windows",
-            if (zh) "在电脑的设置中授权" else "Authorize in settings on the computer", R.drawable.material_select_window)
-        }
         Button(onClick = { selected.endpointId?.let(useComputer) }, enabled = !busy && !failed && selected.endpointId != null && selected.folders.isNotEmpty(),
           modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("device-use-in-chat")) {
           Text(if (zh) "在聊天中使用" else "Use in chat")

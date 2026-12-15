@@ -57,7 +57,6 @@ ipcMain.handle('electron-locale:set', (_event, language) => ({ ok: true, languag
 ipcMain.handle('updater:get-status', () => ({ state: 'idle' }));
 ipcMain.handle('system-settings:get-behavior', () => ({ platform: 'darwin', packaged: false, runInBackground: false, backgroundSupported: false, openAtLogin: false, openAsHidden: false, keepAwakeEnabled: false, keepAwakePreferred: false, notifyEnabled: false, notifySoundEnabled: false }));
 ipcMain.handle('understanding-sources:catalog', () => []);
-ipcMain.handle('computer:status', () => ({ connected: false, permissions: { accessibility: false, screenRecording: 'unknown' } }));
 window.on('closed', () => { stopAllTerminals(); app.quit(); });
 app.on('before-quit', stopAllTerminals);
 await window.loadURL(fixture.url);

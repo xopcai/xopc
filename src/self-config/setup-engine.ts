@@ -15,7 +15,6 @@ export const MANAGED_SETUP_SCENES: readonly ManagedSetupSceneId[] = [
   'web_search',
   'voice',
   'channels',
-  'computer',
 ] as const;
 
 export function isManagedSetupScene(value: string): value is ManagedSetupSceneId {
@@ -27,7 +26,6 @@ const SCENE_TO_DOMAIN: Record<ManagedSetupSceneId, Exclude<SelfConfigDomain, 'al
   web_search: 'web_search',
   voice: 'voice',
   channels: 'channels',
-  computer: 'computer',
 };
 
 const SCENE_TO_SETTINGS_PATH: Record<ManagedSetupSceneId, string> = {
@@ -35,7 +33,6 @@ const SCENE_TO_SETTINGS_PATH: Record<ManagedSetupSceneId, string> = {
   web_search: '/settings/capabilities/search',
   voice: '/settings/capabilities/models?configure=speech',
   channels: '/capabilities/channels',
-  computer: '/settings/computer-use',
 };
 
 function resolveSceneSettingsPath(
@@ -111,14 +108,6 @@ const ChannelsSecretSchema = z.strictObject({
   groupPolicy: z.enum(['open', 'disabled', 'allowlist']).optional(),
 });
 
-const ComputerConfirmSchema = z.strictObject({
-  enabled: z.boolean().default(true),
-  permissionsConfirmed: z.boolean().optional(),
-}).refine(
-  (value) => !value.enabled || value.permissionsConfirmed === true,
-  'Confirm the required permissions before enabling Computer Use.',
-);
-
 export interface UnifiedSetupSceneDeps {
   getConfig: () => Config | undefined;
   saveConfig?: (next: Config, expected?: Config) => Promise<{ saved: boolean; error?: string; conflict?: boolean }>;
@@ -129,7 +118,7 @@ export interface UnifiedSetupSceneDeps {
 const MAX_RUNS = 200;
 
 /**
- * Unified guided setup engine for models, web_search, voice, channels, and computer.
+ * Unified guided setup engine for models, web_search, voice, and channels.
  * Keeps Tier-3 secrets strictly inside owner-authenticated HTTP modals (`POST /api/setup/:scene`),
  * never accepting credentials from LLM tool arguments.
  */
@@ -473,16 +462,6 @@ export class UnifiedSetupSceneService {
       const saved = await this.deps.saveConfig(validated, expected);
       if (!saved.saved) throw new Error(saved.error ?? 'Failed to save channel config.');
       this.deps.emitEvent?.('config.reload', { section: 'channels', source: 'setup-modal' });
-    } else if (scene === 'computer') {
-      const parsed = ComputerConfirmSchema.parse(payload);
-      if (!this.deps.saveConfig) throw new Error('Configuration save is unavailable.');
-      const expected = structuredClone(config);
-      const next = structuredClone(config);
-      next.computer = { ...next.computer, enabled: parsed.enabled };
-      const validated = ConfigSchema.parse(next);
-      const saved = await this.deps.saveConfig(validated, expected);
-      if (!saved.saved) throw new Error(saved.error ?? 'Failed to save Computer Use config.');
-      this.deps.emitEvent?.('config.reload', { section: 'computer', source: 'setup-modal' });
     }
 
     const { status } = await this.evaluateScene(scene);

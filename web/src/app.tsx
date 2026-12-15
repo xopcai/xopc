@@ -1,9 +1,7 @@
-import { ResourceUnavailable } from '@/components/ui/resource-unavailable';
 import { lazy, Suspense, useEffect } from 'react';
 import { createHashRouter, Link, Navigate, RouterProvider, useLocation, useParams } from 'react-router-dom';
 
 import { AppShell } from '@/components/shell/app-shell';
-import { isComputerUseAvailable } from '@/lib/electron-env';
 import { RouteErrorFallback } from '@/components/errors/app-error-boundary';
 import { SettingsPageLayout } from '@/components/shell/settings-page-layout';
 import { SettingsSheet } from '@/components/shell/settings-sheet';
@@ -15,7 +13,6 @@ import { ExtensionProvider } from '@/features/extensions/extension-provider';
 import { TASK_DETAIL_MODAL_PARAM, WORK_TASK_REVIEW_PARAM } from '@/features/tasks/task-detail-route';
 import {
   loadAgentBrowserSettingsPage,
-  loadComputerSettingsPage,
   loadAutomationsPage,
   loadCalendarPage,
   loadHomePage,
@@ -71,7 +68,6 @@ const CapabilitiesSettingsPanel = lazy(() =>
 const AgentBrowserSettingsPage = lazy(() =>
   loadAgentBrowserSettingsPage().then((m) => ({ default: m.AgentBrowserSettingsPage })),
 );
-const ComputerSettingsPage = lazy(() => loadComputerSettingsPage().then(m => ({ default: m.ComputerSettingsPage })));
 const ExtensionPage = lazy(() => loadExtensionPage().then((m) => ({ default: m.ExtensionPage })));
 const ExtensionSettingsPage = lazy(() =>
   loadExtensionSettingsPage().then((m) => ({ default: m.ExtensionSettingsPage })),
@@ -462,14 +458,6 @@ const router = createHashRouter([
                 <LogsPage />
               </Suspense>
             ),
-          },
-          {
-            path: 'computer-use',
-            element: isComputerUseAvailable() ? (
-              <Suspense fallback={<SettingsRouteFallback />}>
-                <ComputerSettingsPage />
-              </Suspense>
-            ) : <ResourceUnavailable kind="desktop" backTo="/settings/overview" />,
           },
           {
             path: 'agent-browser',

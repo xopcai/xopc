@@ -2,11 +2,11 @@
 
 更新于 2026 年 12 月 11 日。本文按里程碑梳理 11 月 21 日以来的主要产品变化，发布基准为[核心 v0.0.561 发布](https://github.com/xopcai/xopc/releases/tag/v0.0.561)以及 [Android / iOS v0.0.197 移动端标签](https://github.com/xopcai/xopc/releases/tag/mobile-android-v0.0.197)。HarmonyOS 仍处于内测阶段，请以实际安装版本和发布说明为准。[移动端下载](./mobile-app.md) · [更新 xopc](./update.md) · [查看 v0.0.487…v0.0.561 变更](https://github.com/xopcai/xopc/compare/v0.0.487...v0.0.561)
 
-## 内置浏览器、电脑控制与实时接管（2026 年 11 月下旬 – 12 月）
+## 内置浏览器与实时接管（2026 年 11 月下旬 – 12 月）
 
 - **原生内置浏览器与跨端实时接管。** 桌面端默认启用 Electron 原生内置浏览器（`WebContentsView`），并继续支持 Chrome 扩展实时预览。可在聊天中实时查看浏览器进展、处理敏感输入提示，并在桌面、网页以及 iOS / Android / HarmonyOS（通过 H.264 WebRTC）上一键「我来操作」与交还给 Agent。[浏览器扩展](./browser-extension.md)
 - **新一代浏览器引擎。** 新增页面增量观测、视觉定位（`visual_read` / 缩放）、拖拽与下载追踪、Site Playbook、具名浏览器 Profile、沙箱化有状态 `run_script` / `query_dom`，并支持通过 MCP 向外部 Agent 暴露 `browser_use` 能力。
-- **自研电脑控制运行时（`xopc-HCU`）。** 使用自研 Rust 桌面驱动与 `xopc-HCU` 运行时替代旧版 Cua 栈，支持配置视觉定位模型、更安全的 macOS 紧急停止快捷键，并在移动端支持电脑控制实时画面与远程接管；桌面端同时新增跨平台微信风格截图套件。[电脑控制](./computer-use.md)
+- **跨平台截图套件。** 桌面端新增跨平台微信风格截图套件，支持快速截图提问。
 
 ## 内置 P2P 通道（`xopc Link`）与移动端体验
 
@@ -27,8 +27,7 @@
 
 ## 移除项与升级说明
 
-- **移除 Phone Use。** 实验性 Phone Use 功能已从运行时、Gateway、网页端、移动端及文档中全面移除。
-- **替换旧版 Cua 驱动。** 桌面电脑控制已切换至内置 Rust `xopc-HCU` 运行时，不再需要外部 Cua 驱动。
+- **移除 Phone Use。** 实验性 Phone Use 功能已从运行时、Gateway、桌面端、网页端、移动端及文档中全面移除。
 - **从 11 月版本（`v0.0.487` 及更早版本）升级。** 请同步更新 Gateway / 桌面应用以及已配对的手机客户端，以保持 `xopc Link`、A2UI 卡片与接管协议一致；升级后验证一次模型调用与关键通道连接。[GitHub Releases](https://github.com/xopcai/xopc/releases) · [升级与恢复](./update.md)
 
 ---

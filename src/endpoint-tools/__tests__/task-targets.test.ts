@@ -26,12 +26,12 @@ describe('task execution targets', () => {
   it('blocks target replacement and release until every active resource confirms stop', () => {
     const { targets } = fixture();
     const target = targets.select('conversation', 'mac');
-    const closeComputer = targets.hold('conversation', 'computer');
+    const closeJob = targets.hold('conversation', 'active-job');
     const closeBrowser = targets.hold('conversation', 'browser');
     expect(targets.select('conversation', 'mac').executionRef).toBe(target.executionRef);
     expect(() => targets.clear('conversation')).toThrow('TARGET_RESOURCE_BUSY');
     expect(() => targets.select('conversation', 'mac', Date.now(), 'another-actor')).toThrow('TARGET_RESOURCE_BUSY');
-    closeComputer();
+    closeJob();
     expect(() => targets.clear('conversation')).toThrow('TARGET_RESOURCE_BUSY');
     closeBrowser();
     const newResource = targets.hold('conversation', 'new-resource');
@@ -81,7 +81,7 @@ describe('task execution targets', () => {
 
     // Pinning mac makes mac the default step target, while explicit sandbox step still resolves cleanly
     targets.select('conv', 'mac');
-    const releaseMacGui = targets.hold('conv', 'computer', 'mac');
+    const releaseMacJob = targets.hold('conv', 'active-job', 'mac');
     const releaseSandboxJob = targets.hold('conv', 'job-1', 'sandbox:default');
 
     expect(targets.resolveForStep('conv')?.endpointId).toBe('mac');
@@ -90,7 +90,7 @@ describe('task execution targets', () => {
 
     // Holding a resource on sandbox does not block clearing mac once mac's own resource is released
     expect(() => targets.clear('conv')).toThrow('TARGET_RESOURCE_BUSY');
-    releaseMacGui();
+    releaseMacJob();
     expect(targets.hasActiveResources('conv', 'mac')).toBe(false);
     expect(targets.hasActiveResources('conv', 'sandbox:default')).toBe(true);
     expect(targets.clear('conv')).toBe(true);

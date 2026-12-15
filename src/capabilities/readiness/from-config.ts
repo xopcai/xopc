@@ -1,4 +1,3 @@
-import { isComputerModel, isDedicatedComputerProfile } from '../../computer/model-policy.js';
 import { AgentCatalogRepository } from '../../agent-catalog/repository.js';
 import type { Config } from '../../config/schema.js';
 import {
@@ -43,7 +42,6 @@ export function buildCapabilityPlansForConfig(
   const tts = config.messages?.tts;
   const policies: Record<CapabilityId, CapabilityPolicy> = {
     vision: { explicit: refs(getAgentDefaultImageModelConfig()) },
-    'computer-use': { explicit: refs(agentCatalog.defaults.models.computerUse) },
     'image-generation': {
       explicit: refs(getAgentDefaultImageGenerationModelConfig(agentId)),
     },
@@ -138,9 +136,6 @@ function explicitReady(
   providerReady: (providerId: string) => boolean,
 ): boolean {
   if (!providerReady(provider)) return false;
-  if (capability === 'computer-use' && provider !== 'xopc-cloud') {
-    try { return isComputerModel(resolveModel(`${provider}/${model}`)); } catch { return false; }
-  }
   if (provider !== 'xopc-cloud') return true;
   return (catalog.sources['xopc-cloud']?.models ?? []).some((entry) =>
     entry.id === model && matchesCapability(entry, capability));
@@ -176,12 +171,7 @@ function matchesCapability(model: CatalogModel, capability: CapabilityId): boole
   if (model.availability !== 'available') return false;
   switch (capability) {
     case 'vision':
-      return model.kind === 'language' && model.input.includes('image') && !isDedicatedComputerProfile(model.computerUse?.profile);
-    case 'computer-use':
-      if (!model.computerUse) return false;
-      if (model.computerUse.profile === 'openai-responses-computer-v1' && !model.operations.includes('responses')) return false;
-      if (model.computerUse.profile !== 'openai-responses-computer-v1' && !model.operations.includes('chat.completions')) return false;
-      return isComputerModel({ ...model, api: model.computerUse.profile === 'openai-responses-computer-v1' ? 'openai-responses' : 'openai-completions' });
+      return model.kind === 'language' && model.input.includes('image');
     case 'image-generation':
       return model.kind === 'image' && model.operations.includes('images.generate');
     case 'stt':

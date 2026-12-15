@@ -15,6 +15,6 @@ it('does not forward external return destinations',()=>{
 it.each(['/automations?projectId=sample'])('retains the task context for %s', path => {
   expect(capabilityReturnPath(path)).toBe(path);
 });
-it.each(['//evil.example', '/settings/computer-use\\evil', 'javascript:alert(1)'])('rejects unsafe return paths %s', path => {
+it.each(['//evil.example', '/settings/agent-browser\\evil', 'javascript:alert(1)'])('rejects unsafe return paths %s', path => {
   expect(capabilityReturnPath(path)).toBeUndefined();
 });

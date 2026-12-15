@@ -30,7 +30,7 @@ Agent 配置保存在 SQLite Agent catalog 中。使用控制台或现有 Agent 
 
 脚本可以使用当前会话中已启用且来自 xopc 核心工厂的 `read_file`、`list_dir`、`grep`、`find`、`knowledge_search`、`knowledge_get`、`web_search`、`web_fetch` 和 `data_batch`。每次调用仍经过原有权限、目录指令、工具执行器和取消逻辑。
 
-`ALL_TOOLS`、`searchTools()` 和 `describeTool()` 仅包含同一份授权读取集合。通过猜名字也不能调用 shell、写文件、发消息、任务修改、浏览器或桌面控制；`models.*` 不可用。`data_batch` 同时受底层工具权限交集限制，因此 Git 和外部操作在本试点中不可用。
+`ALL_TOOLS`、`searchTools()` 和 `describeTool()` 仅包含同一份授权读取集合。通过猜名字也不能调用 shell、写文件、发消息、任务修改、浏览器控制；`models.*` 不可用。`data_batch` 同时受底层工具权限交集限制，因此 Git 和外部操作在本试点中不可用。
 
 第三阶段另提供默认关闭的 [按需工具发现与 MCP 试点](./tool-discovery.md)。同时开启后，所选 MCP 服务中由宿主明确设置 `readOnly: true` 且当前已授权的工具也可供脚本搜索和调用。远端 `readOnlyHint` 不授予权限；未获宿主读取授权的 MCP 工具仍不能在脚本中执行。
 

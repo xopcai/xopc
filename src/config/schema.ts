@@ -1,6 +1,5 @@
 import { z } from 'zod';
 
-import { ComputerConfigSchema } from '../computer/config.js';
 import { TracingConfigSchema } from '../observability/config.js';
 import { PlatformConfigSchema } from '../platform/contracts.js';
 import { UserContextConfigSchema } from '../user-context/config.js';
@@ -51,10 +50,12 @@ export * from './schema/providers-mcp-extensions.js';
 export * from './schema/session-and-tools.js';
 export * from './schema/voice-and-tts.js';
 
-/** Ignore retired top-level `phone` key in existing local xopc.json files before strict validation. */
+/** Ignore retired top-level `phone` and `computer` keys in existing local xopc.json files before strict validation. */
 function stripRetiredConfigKeys(value: unknown): unknown {
-  if (!value || typeof value !== 'object' || Array.isArray(value) || !('phone' in value)) return value;
-  const { phone: _retired, ...rest } = value as Record<string, unknown>;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+  const record = value as Record<string, unknown>;
+  if (!('phone' in record) && !('computer' in record)) return value;
+  const { phone: _phone, computer: _computer, ...rest } = record;
   return rest;
 }
 
@@ -65,7 +66,6 @@ const BaseConfigSchema = z.object({
   channels: ChannelsConfigSchema,
   gateway: GatewayConfigSchema,
   browser: BrowserConfigSchema,
-  computer: ComputerConfigSchema.prefault({}),
   tunnel: TunnelConfigSchema.optional(),
   p2pLink: P2pLinkConfigSchema.optional(),
   workspace: WorkspaceConfigSchema,

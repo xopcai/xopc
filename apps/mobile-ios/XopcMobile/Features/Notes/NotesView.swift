@@ -7,6 +7,7 @@ struct NotesView: View {
     let onOpenConversation: (String, String, String) -> Void
     var onOpenSidebar: (() -> Void)?
     var retapToken = 0
+    var tabBarClearance: CGFloat = 0
     var dockSearchQuery: String?
     var onSearchOpenChange: ((Bool) -> Void)?
 
@@ -160,6 +161,7 @@ extension NotesView {
                 NotesCaptureActions(onRecord: { collapseSearchKeepingFilter(); pushedDestination = .createRecording },
                                     onCreate: { collapseSearchKeepingFilter(); pushedDestination = .create })
             }
+            .padding(.bottom, tabBarClearance)
         }
         .onChange(of: searchOpen) { _, open in onSearchOpenChange?(open) }
         .onDisappear { onSearchOpenChange?(false) }

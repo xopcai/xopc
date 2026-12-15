@@ -5,7 +5,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
-import { COMPUTER_DESCRIPTOR, COMPUTER_FRAME_MAX_BYTES } from '@xopcai/computer-control-contract';
 import { ENDPOINT_PROTOCOL_VERSION } from '@xopcai/endpoint-tools-protocol';
 import { REALTIME_PROTOCOL_VERSION } from '@xopcai/realtime-protocol';
 import { expect, it, vi } from 'vitest';
@@ -26,7 +25,6 @@ it('uses an authenticated compatible older Gateway catalog without upgrading or 
     if (req.headers.authorization !== 'Bearer test-owner') { res.writeHead(401).end('{}'); return; }
     const value = req.url === '/api/endpoint-tools/compatibility' ? { ok: true, payload: {
       realtimeProtocolVersion: REALTIME_PROTOCOL_VERSION, endpointProtocolVersion: ENDPOINT_PROTOCOL_VERSION,
-      computerFrameUploadMaxBytes: COMPUTER_FRAME_MAX_BYTES, computerControl: COMPUTER_DESCRIPTOR,
     } } : req.url === '/api/agents' ? { ok: true, payload: { defaultId: 'main', agents: [{ id: 'main', workspace }] } } : { ok: true };
     res.end(JSON.stringify(value));
   });

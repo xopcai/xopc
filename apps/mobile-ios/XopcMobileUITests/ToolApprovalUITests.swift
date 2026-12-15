@@ -45,7 +45,9 @@ import XCTest
         try await verify("expire")
     }
 
-    private func openConversation(_ phase: String) {
+    private enum ApprovalError: Error { case missingConversation }
+
+    private func openConversation(_ phase: String) throws {
         XCTAssertTrue(app.openHomeSidebar(), "Could not open chat navigation")
         app.buttons["chat-sidebar-search"].tap()
         let search = app.textFields["conversations-search-field"]
@@ -54,15 +56,20 @@ import XCTest
             search.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: value.count))
         }
         search.typeText("Approval ios_\(phase)")
-        let conversation = app.staticTexts["Approval ios_\(phase)"].firstMatch
-        XCTAssertTrue(conversation.waitForExistence(timeout: 15)); conversation.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["assistant-chat-composer"].waitForExistence(timeout: 10))
+        let conversation = app.buttons.matching(NSPredicate(
+            format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "conversation-row-", "Approval ios_\(phase)"
+        )).firstMatch
+        guard conversation.waitForExistence(timeout: 15) else { throw ApprovalError.missingConversation }
+        app.tapVisibleRow(conversation)
+        guard app.descendants(matching: .any)["assistant-chat-composer"].firstMatch.waitForExistence(timeout: 10) else {
+            throw ApprovalError.missingConversation
+        }
     }
 
     private func verify(_ phase: String) async throws {
         let key = "ios_\(phase)"
         _ = try await request(lab, "/lab/reset?phase=\(key)", method: "POST")
-        openConversation(phase)
+        try openConversation(phase)
         let composer = app.descendants(matching: .any)["assistant-chat-composer"]
         composer.tap()
         if let value = composer.value as? String, value.contains("APPROVAL_MOBILE_") {
@@ -113,7 +120,7 @@ import XCTest
     private func verifyExpiry(_ key: String, phase: String, approve: XCUIElement) async throws {
         let expiredState = try await request(lab, "/lab/expire?phase=\(key)", method: "POST")
         let wait = try XCTUnwrap(expiredState["wait"] as? [String: Any])
-        app.terminate(); app.launch(); openConversation(phase)
+        app.terminate(); app.launch(); try openConversation(phase)
         let expiresAt = try XCTUnwrap(wait["expiresAt"] as? Double)
         while Date().timeIntervalSince1970 * 1000 <= expiresAt + 1000 {
             try await Task.sleep(for: .milliseconds(250))

@@ -365,8 +365,12 @@ struct AppRootView: View {
                 }
                 tabStack(for: .more) { morePage(in: .more, showsSidebar: true) }
                 tabStack(for: .workbench) { workbenchRoot }
-                tabStack(for: .notes) { notesRoot }
-                tabStack(for: .library) { libraryRoot }
+                if appState.selectedTab == .notes || appState.visibleBottomTabs.contains(.notes) {
+                    tabStack(for: .notes) { notesRoot }
+                }
+                if appState.selectedTab == .library || appState.visibleBottomTabs.contains(.library) {
+                    tabStack(for: .library) { libraryRoot }
+                }
                 ForEach(appState.pinnedSpaceTabs, id: \.self) { spaceTab in
                     if case let .pinnedSpace(extensionID) = spaceTab,
                        let space = appState.space(forExtensionID: extensionID)
@@ -704,8 +708,10 @@ struct AppRootView: View {
         return AnyView(
             NavigationStack(path: appState.pathBinding(for: tab)) {
                 root()
+                    .accessibilityHidden(!isSelected)
                     .navigationDestination(for: HomeDestination.self) { route in
                         destination(route, in: tab)
+                            .accessibilityHidden(!isSelected)
                     }
             }
             .opacity(isSelected ? 1 : 0)
@@ -1388,6 +1394,7 @@ struct AppRootView: View {
             onOpenConversation: appState.openConversation,
             onOpenSidebar: { setSidebar(true) },
             retapToken: appState.retapRevision(for: .notes),
+            tabBarClearance: showBottomTabBar ? max(0, rootComposerBottomSpacing - MobileDockLayout.searchTabPadding) : 0,
             onSearchOpenChange: { notesSearchOpen = $0 }
         )
     }

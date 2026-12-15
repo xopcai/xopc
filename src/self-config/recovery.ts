@@ -15,7 +15,6 @@ const SCENE_TO_SETTINGS_SECTION: Record<SetupSceneId, string> = {
   web_search: 'capabilities/search',
   voice: 'capabilities/models',
   channels: 'capabilities/channels',
-  computer: 'computer-use',
   browser: 'agent-browser',
   mcp: 'capabilities/connectors',
 };
@@ -25,7 +24,6 @@ const SCENE_TO_SETTINGS_PATH: Record<SetupSceneId, string> = {
   web_search: '/settings/capabilities/search',
   voice: '/settings/capabilities/models?configure=speech',
   channels: '/capabilities/channels',
-  computer: '/settings/computer-use',
   browser: '/settings/agent-browser',
   mcp: '/capabilities/connectors',
 };

@@ -21,7 +21,7 @@ Official reference:
   explicitly for Codex CLI. Do not apply it to the desktop app without evidence.
 
 The exact current desktop alternate shortcut is not specified by these pages.
-Computer Use refused access to `com.openai.codex`; no desktop shortcut or visual
+No desktop shortcut or visual
 parity is claimed from direct inspection. The mappings below describe xopc.
 
 ## Required product exception
