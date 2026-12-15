@@ -151,13 +151,13 @@ export function SpaceSharePage() {
         setSubmitResult({
           tone: 'ok',
           text: zh
-            ? '已提交，等待空间主人审核通过后展示'
-            : 'Submitted — waiting for the Space owner to approve it',
+            ? '已提交，等待应用主人审核通过后展示'
+            : 'Submitted — waiting for the app owner to approve it',
         });
       } else {
         setSubmitResult({
           tone: 'ok',
-          text: zh ? '已提交并同步到空间列表' : 'Submitted and added to the live Space',
+          text: zh ? '已提交并同步到应用列表' : 'Submitted and added to the live app',
         });
         await loadShare(true);
       }
@@ -188,7 +188,7 @@ export function SpaceSharePage() {
         ) : error || !view ? (
           <div className="rounded-2xl border border-edge bg-surface-card p-6 text-center">
             <p className="text-base font-semibold text-fg">
-              {zh ? '无法打开分享空间' : 'Shared Space unavailable'}
+              {zh ? '无法打开分享的应用' : 'Shared app unavailable'}
             </p>
             <p className="mt-2 text-sm text-fg-muted">
               {error ?? (zh ? '该链接可能已过期或已被撤销。' : 'This link may have expired or been revoked.')}

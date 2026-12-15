@@ -81,7 +81,7 @@ export class ExtensionMessageRouter {
   private handlers = new Map<string, MethodHandler>();
   private extensionPermissions = new Map<string, Set<string>>();
   private releaseBindings = new Map<string, { digest: string; grantRevision?: string; previewSessionId?: string; localApp: boolean; baseUrl: string; namespace: string | undefined }>();
-  /** Ephemeral in-memory records per previewSessionId so App Studio previews support full CRUD without touching production SQLite. */
+  /** Ephemeral in-memory records per previewSessionId so app previews support full CRUD without touching production SQLite. */
   private previewRecords = new Map<string, Map<string, Map<string, {
     extensionId: string;
     collection: string;

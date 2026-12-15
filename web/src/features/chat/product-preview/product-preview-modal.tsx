@@ -56,8 +56,8 @@ function AutomationTaskDetailsDialog({ target, backgroundPath, onClose }: { targ
   return <Dialog.Root open onOpenChange={open => { if (!open) onClose(); }}><Dialog.Portal>
     <Dialog.Overlay className="fixed inset-0 z-65 bg-scrim" />
     <Dialog.Content className="fixed left-1/2 top-1/2 z-70 flex h-[min(600px,calc(100dvh-2rem))] w-[min(680px,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-edge bg-surface-overlay p-5">
-      <Dialog.Title className="mb-5 font-medium">{zh ? '定时任务详情' : 'Scheduled task details'}</Dialog.Title>
-      <Dialog.Description className="sr-only">{zh ? '查看和编辑定时任务。' : 'View and edit the scheduled task.'}</Dialog.Description>
+      <Dialog.Title className="mb-5 font-medium">{zh ? '自动化详情' : 'Automation details'}</Dialog.Title>
+      <Dialog.Description className="sr-only">{zh ? '查看和编辑自动化。' : 'View and edit the automation.'}</Dialog.Description>
       {error ? <div role="alert" className="text-sm text-fg-muted"><p>{zh ? '任务已不存在或暂时无法读取。' : 'This task is unavailable.'}</p><Button variant="secondary" onClick={() => void mutate()}>{zh ? '重试' : 'Retry'}</Button></div> : <ProductPreviewSkeleton />}
       <Button className="mt-auto self-end" variant="ghost" onClick={onClose}>{zh ? '关闭' : 'Close'}</Button>
     </Dialog.Content>

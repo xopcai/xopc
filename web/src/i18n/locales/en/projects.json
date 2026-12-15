@@ -240,7 +240,7 @@
       "files": "Files",
       "notes": "Notes",
       "skills": "Skills",
-      "sessions": "Sessions",
+      "sessions": "Chats",
       "settings": "Settings"
     },
     "skills": {
@@ -367,8 +367,8 @@
       },
       "recommendedNext": "Next: {{action}}",
       "noNextActions": "No next actions yet. Create a task or continue the project chat to establish one.",
-      "recentSessions": "Recent sessions",
-      "noSessions": "No sessions yet.",
+      "recentSessions": "Recent chats",
+      "noSessions": "No chats yet.",
       "attention": "Attention",
       "attentionKinds": {
         "blocked_task": "Blocked task",
@@ -556,14 +556,14 @@
       "nextStepHint": "Create a task when you want xopc to inspect or modify this workspace."
     },
     "sessions": {
-      "empty": "No sessions in this project.",
-      "emptyTitle": "No project sessions yet",
+      "empty": "No chats in this project.",
+      "emptyTitle": "No project chats yet",
       "emptyDescription": "Start a chat from the page header to keep its work, tasks, and summaries in this project.",
-      "searchPlaceholder": "Search sessions",
-      "clearSearch": "Clear session search",
-      "noMatches": "No matching sessions",
-      "fallbackTitle": "Chat session",
-      "conversationId": "Conversation ID",
+      "searchPlaceholder": "Search chats",
+      "clearSearch": "Clear chat search",
+      "noMatches": "No matching chats",
+      "fallbackTitle": "Chat",
+      "conversationId": "Chat ID",
       "agent": "Agent",
       "updated": "Updated",
       "meta": "{{agent}} · {{messages}}",

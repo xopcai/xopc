@@ -847,9 +847,9 @@
     "browserExtensionNudgeTitle": "Let xopc use your signed-in Chrome",
     "browserExtensionNudgeBody": "Install the extension so xopc can work with your existing tabs and signed-in sessions.",
     "browserExtensionNudgeInstall": "Install",
-    "browserExtensionReconnectTitle": "Reconnect the Chrome extension",
-    "browserExtensionReconnectBody": "The extension files are installed, but browser control is not connected to this gateway yet.",
-    "browserExtensionNudgeReconnect": "Reconnect",
+    "browserExtensionReconnectTitle": "Pair the Chrome extension again",
+    "browserExtensionReconnectBody": "The extension files are installed, but browser control is not paired with this gateway yet.",
+    "browserExtensionNudgeReconnect": "Pair again",
     "browserExtensionNudgeDismiss": "Dismiss browser extension setup",
     "browserSetupRequiredReasons": {
       "generic": "The configured browser driver isn't ready yet. Finish setup in Settings → Browser to continue.",

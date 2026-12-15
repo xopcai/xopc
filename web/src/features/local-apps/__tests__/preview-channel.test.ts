@@ -51,7 +51,7 @@ describe('local app preview channel', () => {
     expect(receive).not.toHaveBeenCalled();
   });
 
-  it('exposes onPortReady so App Studio can toggle inspect_mode on the active preview port', () => {
+  it('exposes onPortReady so the app preview can toggle inspect_mode on the active preview port', () => {
     const sent: unknown[] = [];
     vi.stubGlobal('MessageChannel', class {
       port1 = { close() {}, start() {}, onmessage: null, postMessage(msg: unknown) { sent.push(msg); } };
