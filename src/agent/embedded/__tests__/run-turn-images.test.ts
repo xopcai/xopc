@@ -260,6 +260,7 @@ describe('runXopcEmbeddedTurn image input', () => {
       signal: mocks.leaseController.signal,
       setAcceptingSteers: vi.fn(),
       prepareCommandWaits: vi.fn(),
+      setAcceptingSteers: vi.fn(),
       attach: vi.fn(),
       release: vi.fn(),
     });

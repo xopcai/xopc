@@ -153,7 +153,7 @@ describe('AssistantStepsBlock on-demand tool-output subscription & lazy tool det
       expect(openPermissionGuide).not.toHaveBeenCalled();
       const actions = container.querySelectorAll<HTMLAnchorElement>('a[href="/settings/computer-use"]');
       expect(actions).toHaveLength(1);
-      act(() => actions[0]!.click());
+      act(() => actions[0].click());
       expect(openPermissionGuide).toHaveBeenCalledExactlyOnceWith('computer');
     } finally {
       window.electronAPI = previous;
