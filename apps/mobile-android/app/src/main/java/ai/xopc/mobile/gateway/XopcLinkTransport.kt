@@ -2,7 +2,6 @@ package ai.xopc.mobile.gateway
 
 import android.content.Context
 import android.net.ConnectivityManager
-import android.net.Network
 import java.io.IOException
 import java.net.Proxy
 import java.net.ProxySelector
@@ -308,10 +307,7 @@ internal class XopcLinkTransport internal constructor(
   private var pendingDebounceTask: ScheduledFuture<*>? = null
   private var pendingFollowUpTask: ScheduledFuture<*>? = null
 
-  private val networkCallback = object : ConnectivityManager.NetworkCallback() {
-    override fun onAvailable(network: Network) = scheduleNetworkChanged()
-    override fun onLost(network: Network) = scheduleNetworkChanged()
-  }
+  private val networkCallback = defaultPathCallback { scheduleNetworkChanged() }
 
   private fun normalizeSettings(peer: P2pLinkInvitation): Pair<RuntimeKey, Pair<String, String>> {
     val relayUrl = peer.relayUrl.trim()

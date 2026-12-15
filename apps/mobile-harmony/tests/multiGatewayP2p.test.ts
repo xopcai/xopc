@@ -55,6 +55,57 @@ describe('two xopc-link gateways', () => {
     for (const id of ['a', 'b']) mocks.records.set(gatewayCredentialKey(id, 'refresh'), `xopc_rt_${id}_secret`);
     mocks.records.set('xopc-link-key', '22'.repeat(32));
   });
+  it('uses one recovery race and starts HTTPS after 350ms of P2P silence', async () => {
+    const gateway = profile('a', 'aa'.repeat(32));
+    const https = { id: 'https', kind: 'custom-https', url: 'https://fallback.example' };
+    mocks.records.set('gateway-catalog', JSON.stringify({
+      profiles: [{ ...gateway, routes: [...gateway.routes, https] }], activeGatewayId: 'a',
+    }));
+    const session = new XopcGatewaySession();
+    await session.restore();
+    await session.accessToken();
+    mocks.request.mockClear();
+    mocks.request.mockImplementation((origin: string, path: string, method: string, body: string) => {
+      if (path === '/api/health' && origin !== https.url) return new Promise(() => {});
+      return respond('http://127.0.0.1:40001', path, method, body);
+    });
+    vi.useFakeTimers();
+    try {
+      const recovery = session.recoverRoute('wifi');
+      await vi.advanceTimersByTimeAsync(349);
+      expect(mocks.request.mock.calls.some(call => call[0] === https.url)).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(JSON.parse(await recovery).status).toBe('ok');
+      expect(session.currentProfile()?.activeRouteId).toBe('https');
+      expect(mocks.request.mock.calls.filter(call => call[1] === '/api/health')).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it('moves an interrupted upload chunk to HTTPS but never replays an ordinary write', async () => {
+    const gateway = profile('a', 'aa'.repeat(32));
+    const https = { id: 'https', kind: 'custom-https', url: 'https://fallback.example' };
+    mocks.records.set('gateway-catalog', JSON.stringify({
+      profiles: [{ ...gateway, routes: [...gateway.routes, https] }], activeGatewayId: 'a',
+    }));
+    const session = new XopcGatewaySession();
+    await session.restore();
+    await session.accessToken();
+    const upload = '/api/files/spaces/work/upload';
+    const input = '/api/sessions/selected/inputs';
+    mocks.request.mockImplementation(async (origin: string, path: string, method: string, body: string) => {
+      if (path === upload || path === input) {
+        if (origin !== https.url) throw new Error('NETWORK_TIMEOUT');
+        return '{"offset":262144}';
+      }
+      return respond('http://127.0.0.1:40001', path, method, body);
+    });
+    await expect(session.request(input, 'POST', '{}')).rejects.toThrow('NETWORK_TIMEOUT');
+    await expect(session.request(upload, 'POST', '{"offset":0}')).resolves.toBe('{"offset":262144}');
+    expect(mocks.request.mock.calls.filter(call => call[1] === input)).toHaveLength(1);
+    expect(mocks.request.mock.calls.filter(call => call[1] === upload).map(call => call[3]))
+      .toEqual(['{"offset":0}', '{"offset":0}']);
+  });
   it('probes both XOPC Link gateways concurrently', async () => {
     const s = new XopcGatewaySession(); await s.restore();
     const r = await Promise.allSettled([s.probeProfile('a'), s.probeProfile('b')]);

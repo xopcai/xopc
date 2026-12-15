@@ -1759,3 +1759,6 @@
 "storage_protected_drafts" = "Unsent chat/note drafts and pending shares";
 "storage_protected_spaces" = "Unsynced app bundle edits and local app data";
 "storage_protected_transfers" = "Cross-device transferred files and active recordings";
+"未发送，请检查会话" = "Unsent · Check conversation";
+"待发送（%d）" = "Queued (%d)";
+"放回草稿" = "Restore draft";

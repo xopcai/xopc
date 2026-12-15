@@ -499,7 +499,7 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
     newSessionPrefs.removeGateway(gatewayId)
     val store = pendingStore ?: return
     listOf("composer.$gatewayId.", "composer-refs.$gatewayId.",
-      "pending-input.$gatewayId.", "draft.$gatewayId.").forEach(store::removeMatchingPrefix)
+      "pending-input.$gatewayId.", "outbox.$gatewayId.", "draft.$gatewayId.").forEach(store::removeMatchingPrefix)
     store.remove("draft-index.$gatewayId")
     store.remove("quick-composer.$gatewayId")
     store.remove("quick-handoff.$gatewayId")
@@ -564,9 +564,13 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
     }
   }
 
+  internal val outbox = pendingStore?.let { ChatOutbox(it::read, it::write) }
+
   fun composerAttachments(conversationId: String): List<ChatAttachment> {
-    val gatewayId = gateway.currentProfile()?.gatewayId ?: return emptyList()
-    return attachmentStore?.list(gatewayId, conversationId) ?: emptyList()
+    val profile = gateway.currentProfile() ?: return emptyList()
+    val reserved = outbox?.list(profile).orEmpty().filter { it.conversationId == conversationId }
+      .flatMap { it.input.attachments }.mapTo(hashSetOf()) { it.id }
+    return attachmentStore?.list(profile.gatewayId, conversationId)?.filterNot { it.id in reserved } ?: emptyList()
   }
 
   fun composerImagePreview(conversationId: String, item: ChatAttachment): Bitmap? {
@@ -680,11 +684,14 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
     return recoverQuickHandoff() ?: throw IllegalStateException("QUICK_HANDOFF_FAILED")
   }
 
-  fun pendingInput(conversationId: String): PendingInput? {
+  fun pendingInput(conversationId: String, includeQueued: Boolean = true): PendingInput? {
     require(conversationId.matches(Regex("[0-9a-fA-F-]{36}"))) { "INVALID_CONVERSATION_ID" }
     val gatewayId = gateway.currentProfile()?.gatewayId ?: return null
     val raw = pendingStore?.read("pending-input.$gatewayId.$conversationId") ?: return null
-    return parsePendingInput(raw)
+    val pending = parsePendingInput(raw)
+    if (includeQueued) return pending
+    val profile = gateway.currentProfile() ?: return null
+    return pending.takeUnless { outbox?.list(profile)?.any { it.input.clientMessageId == pending.clientMessageId } == true }
   }
 
   fun saveComposerDraft(conversationId: String, content: String) {
@@ -1614,11 +1621,48 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
   }
 
   /** Replays the same command identity after an uncertain transport result. */
+  fun restoreQueuedDraft(profile: GatewayProfile, entry: QueuedChatInput) {
+    require(entry.failed)
+    val key = "pending-input.${profile.gatewayId}.${entry.conversationId}"
+    val saved = pendingStore?.read(key)
+    if (saved != null && parsePendingInput(saved).clientMessageId == entry.input.clientMessageId) {
+      pendingStore.remove(key)
+    }
+    checkNotNull(outbox).finish(profile, entry.input.clientMessageId)
+  }
+
+  fun sendQueued(profile: GatewayProfile, entry: QueuedChatInput, claim: TurnClaim): String {
+    val id = entry.conversationId
+    val input = entry.input
+    return gateway.withActiveGateway(profile.gatewayId) {
+      check(gateway.currentProfile()?.deviceId == profile.deviceId) { "GATEWAY_CHANGED" }
+      if (pendingInput(id) == null && entry.attempted) {
+        try {
+          val raw = gateway.request("/api/sessions/$id/input-receipts/" + input.clientMessageId)
+          val receipt = JSONObject(raw).getJSONObject("payload").getJSONObject("receipt")
+          require(receipt.getString("conversationId") == id && receipt.getString("clientMessageId") == input.clientMessageId &&
+            (entry.startsConversation || receipt.getString("transcriptId") == entry.transcriptId)) { "INVALID_INPUT_RESPONSE" }
+          val transcript = receipt.getString("transcriptId")
+          require(transcript.isNotBlank())
+          if (entry.startsConversation) removeDraft(id, profile.gatewayId)
+          return@withActiveGateway transcript
+        } catch (error: GatewayHttpException) {
+          if (error.status != 404) throw error
+        }
+      }
+      if (entry.startsConversation && draft(id)?.model?.isBlank() == true) prepareDraftModel(id)
+      send(id, input.content, claim, input.contextRefs, input.attachments, input.clientMessageId,
+        entry.transcriptId, input.taskId)
+    }
+  }
+
   fun send(conversationId: String, content: String, claim: TurnClaim,
     refs: List<ConversationContextRef> = emptyList(),
-    attachments: List<ChatAttachment> = emptyList(), clientMessageId: String = UUID.randomUUID().toString()): String {
+    attachments: List<ChatAttachment> = emptyList(), clientMessageId: String = UUID.randomUUID().toString(),
+    queuedTranscript: String? = null, taskId: String? = null): String {
     require(conversationId.matches(Regex("[0-9a-fA-F-]{36}"))) { "INVALID_CONVERSATION_ID" }
     require(content.isNotBlank() || refs.isNotEmpty() || attachments.isNotEmpty()) { "EMPTY_INPUT" }
+    require(taskId == null || taskId.matches(Regex("[A-Za-z0-9_-]{1,128}"))) { "INVALID_TASK_INPUT" }
     val contextRefs = contextRefsJson(refs, includeTitle = false)
     val localAttachments = attachmentsJson(attachments)
     val profile = gateway.currentProfile() ?: throw IllegalStateException("NOT_PAIRED")
@@ -1626,13 +1670,20 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
     val saved = pendingStore?.read(key)?.let(::JSONObject)
     require(saved == null || saved.getJSONObject("input").getString("content") == content) { "INPUT_PENDING" }
     if (saved != null) {
-      require(saved.optString("kind") != "task") { "TASK_INPUT_PENDING" }
+      require(parsePendingInput(saved.toString()).taskId == taskId) { "TASK_INPUT_PENDING" }
       require(parsePendingInput(saved.toString()).contextRefs == refs.map { it.copy(title = "") }) {
         "INPUT_PENDING"
       }
       require(parsePendingInput(saved.toString()).attachments == attachments) { "INPUT_PENDING" }
     }
+    if (queuedTranscript != null) {
+      require(saved == null || (saved.optString("clientMessageId") == clientMessageId &&
+        saved.optString("expectedTranscriptId") == queuedTranscript &&
+        (saved.optString("kind") == "start") == queuedTranscript.isEmpty())) { "INPUT_PENDING" }
+      require((draft(conversationId) != null) == queuedTranscript.isEmpty()) { "SESSION_CHANGED" }
+    }
     val command = saved ?: (draft(conversationId)?.let { existing ->
+      require(taskId == null) { "SESSION_CHANGED" }
       val local = if (existing.projectId != null && existing.executionMode == null) {
         existing.copy(executionMode = defaultProjectExecutionMode(existing.projectId)).also {
           pendingStore?.write(draftKey(profile.gatewayId, conversationId), draftJson(it).toString())
@@ -1650,8 +1701,9 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
       val transcriptId = parseConfigTranscriptId(configRaw)
         ?: history(conversationId).transcriptId
         ?: throw IllegalStateException("SESSION_IDENTITY_UNAVAILABLE")
-      JSONObject().put("kind", "append").put("clientMessageId", clientMessageId)
-        .put("localAttachments", localAttachments)
+      require(queuedTranscript == null || transcriptId == queuedTranscript) { "SESSION_CHANGED" }
+      JSONObject().put("kind", if (taskId == null) "append" else "task").putOpt("taskId", taskId)
+        .put("clientMessageId", clientMessageId).put("localAttachments", localAttachments)
         .put("expectedTranscriptId", transcriptId).put("configVersion", configVersion)
         .put("delivery", "steer").put("interrupt", false).put("input", JSONObject().put("content", content)
           .apply { if (refs.isNotEmpty()) put("contextRefs", contextRefs) })
@@ -1664,6 +1716,8 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
     }
     val messageId = command.getString("clientMessageId")
     val path = "/api/sessions/$conversationId"
+    val postPath = if (taskId == null) "$path/inputs" else "/api/tasks/$taskId/inputs"
+    val headers = if (taskId == null) emptyMap() else mapOf("X-Xopc-Expected-Session-Key" to conversationId)
     var result: String? = null
     if (saved != null) {
       try {
@@ -1677,12 +1731,17 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
       if (result != null) break
       val wire = JSONObject(command.toString()).apply {
         remove("localAttachments")
+        if (taskId != null) {
+          remove("taskId")
+          put("kind", "append")
+          put("interrupt", false)
+        }
         put("origin", claim.json())
         if (attachments.isNotEmpty()) getJSONObject("input").put("attachments",
           attachmentPayloads(profile.gatewayId, conversationId, attachments))
       }
       try {
-        result = gateway.request("$path/inputs", "POST", wire.toString())
+        result = gateway.request(postPath, "POST", wire.toString(), headers)
         break
       } catch (error: GatewayHttpException) {
         if (error.status in setOf(400, 409, 410)) pendingStore?.remove(key)
@@ -1705,72 +1764,23 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
     val payload = JSONObject(result ?: throw IllegalStateException("INPUT_NOT_CONFIRMED")).getJSONObject("payload")
     val receipt = payload.getJSONObject("receipt")
     require(receipt.getString("conversationId") == conversationId && receipt.getString("clientMessageId") == messageId &&
-      receipt.getString("transcriptId") == payload.getJSONObject("session").getString("transcriptId")) { "INVALID_INPUT_RESPONSE" }
-    if (composerDraft(conversationId) == content) saveComposerDraft(conversationId, "")
-    if (composerRefs(conversationId).map { it.copy(title = "") } == parsePendingInput(command.toString()).contextRefs)
+      receipt.getString("transcriptId") == payload.getJSONObject("session").getString("transcriptId") &&
+      (queuedTranscript.isNullOrEmpty() || receipt.getString("transcriptId") == queuedTranscript)) { "INVALID_INPUT_RESPONSE" }
+    if (queuedTranscript == null && composerDraft(conversationId) == content) saveComposerDraft(conversationId, "")
+    if (queuedTranscript == null && composerRefs(conversationId).map { it.copy(title = "") } == parsePendingInput(command.toString()).contextRefs)
       saveComposerRefs(conversationId, emptyList())
     attachments.forEach { attachmentStore?.remove(profile.gatewayId, conversationId, it.id) }
     pendingStore?.remove(key)
     if (command.getString("kind") == "start") removeDraft(conversationId, profile.gatewayId)
-    return payload.getJSONObject("inputState").optString("activeRunId")
+    return if (queuedTranscript != null) receipt.getString("transcriptId")
+      else payload.getJSONObject("inputState").optString("activeRunId")
   }
 
   /** Task input uses the active Task conversation and replays one durable client message ID on retry. */
   fun sendTask(taskId: String, conversationId: String, content: String, claim: TurnClaim,
     refs: List<ConversationContextRef> = emptyList(),
     attachments: List<ChatAttachment> = emptyList(), clientMessageId: String = UUID.randomUUID().toString()): String {
-    require(taskId.matches(Regex("[A-Za-z0-9_-]{1,128}")) &&
-      runCatching { UUID.fromString(conversationId) }.isSuccess &&
-      (content.isNotBlank() || refs.isNotEmpty() || attachments.isNotEmpty())) { "INVALID_TASK_INPUT" }
-    val contextRefs = contextRefsJson(refs, includeTitle = false)
-    val localAttachments = attachmentsJson(attachments)
-    val profile = gateway.currentProfile() ?: throw IllegalStateException("NOT_PAIRED")
-    val key = "pending-input.${profile.gatewayId}.$conversationId"
-    val saved = pendingStore?.read(key)?.let(::JSONObject)
-    require(saved == null || saved.optString("kind") == "task" &&
-      saved.optString("taskId") == taskId && saved.getJSONObject("input").getString("content") == content &&
-      parsePendingInput(saved.toString()).contextRefs == refs.map { it.copy(title = "") } &&
-      parsePendingInput(saved.toString()).attachments == attachments) {
-      "INPUT_PENDING"
-    }
-    val command = saved ?: run {
-      val configRaw = gateway.request("/api/sessions/$conversationId/agent-config")
-      val configVersion = parseModelConfig(configRaw).second
-      val transcriptId = parseConfigTranscriptId(configRaw)
-        ?: history(conversationId).transcriptId
-        ?: throw IllegalStateException("SESSION_IDENTITY_UNAVAILABLE")
-      JSONObject().put("kind", "task").put("taskId", taskId).put("localAttachments", localAttachments)
-        .put("clientMessageId", clientMessageId)
-        .put("expectedTranscriptId", transcriptId).put("configVersion", configVersion)
-        .put("delivery", "steer").put("input", JSONObject().put("content", content)
-          .apply { if (refs.isNotEmpty()) put("contextRefs", contextRefs) })
-        .also { pendingStore?.write(key, it.toString()) }
-    }
-    val body = JSONObject().put("clientMessageId", command.getString("clientMessageId"))
-      .put("expectedTranscriptId", command.getString("expectedTranscriptId"))
-      .put("configVersion", command.getLong("configVersion"))
-      .put("delivery", command.getString("delivery")).put("content", content).put("origin", claim.json())
-      .apply { if (command.getString("delivery") == "steer") put("interrupt", false) }
-      .apply { if (refs.isNotEmpty()) put("contextRefs", contextRefs) }
-      .apply { if (attachments.isNotEmpty()) put("attachments",
-        attachmentPayloads(profile.gatewayId, conversationId, attachments)) }
-    val raw = try {
-      gateway.request("/api/tasks/$taskId/inputs", "POST", body.toString(),
-        mapOf("X-Xopc-Expected-Session-Key" to conversationId))
-    } catch (error: GatewayHttpException) {
-      if (error.status in setOf(400, 409, 410)) pendingStore?.remove(key)
-      throw error
-    }
-    val root = JSONObject(raw)
-    require(root.optBoolean("ok")) { "INVALID_TASK_INPUT_RESPONSE" }
-    val payload = root.getJSONObject("payload")
-    require(payload.getString("conversationId") == conversationId) { "MISMATCHED_TASK_CONVERSATION" }
-    if (composerDraft(conversationId) == content) saveComposerDraft(conversationId, "")
-    if (composerRefs(conversationId).map { it.copy(title = "") } == refs.map { it.copy(title = "") })
-      saveComposerRefs(conversationId, emptyList())
-    attachments.forEach { attachmentStore?.remove(profile.gatewayId, conversationId, it.id) }
-    pendingStore?.remove(key)
-    return payload.getJSONObject("state").optString("activeRunId")
+    return send(conversationId, content, claim, refs, attachments, clientMessageId, taskId = taskId)
   }
 
   private fun attachmentPayloads(gatewayId: String, conversationId: String,

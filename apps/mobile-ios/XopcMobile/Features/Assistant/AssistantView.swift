@@ -58,6 +58,7 @@ struct AssistantView<Dock: View>: View {
     @FocusState private var composerFocused: Bool
     @State private var externalCaretRequest: ComposerCaretRequest?
     @State var state = AssistantState()
+    @State var outbox = ChatOutbox.shared
     @State var draft = ""
     @State var composerDraftScope: String?
     @State var intakeReceipts: [UUID] = []
@@ -122,9 +123,23 @@ struct AssistantView<Dock: View>: View {
     @State private var chatConnectionPhase: ChatConnectionPhase = .reconnecting
     @State private var chatConnectionNoticeStage = 0
     @State private var chatConnectionRetry = 0
+    @State private var syncRetrySeconds = 2
 
     var canSendOnChatConnection: Bool {
         chatConnectionPhase == .connected
+    }
+
+    var queueConversation: ConversationSelection? {
+        guard let conversation else { return nil }
+        if conversation.isDraft { return conversation }
+        guard let transcript = state.historyTranscriptID(for: conversation), !transcript.isEmpty else { return nil }
+        return conversation.materialized(transcriptId: transcript)
+    }
+
+    var queueAccount: String { ComposerDraftStore.accountScope(configuration) }
+
+    var queuedHere: [QueuedChatInput] {
+        (outbox.items[queueAccount] ?? []).filter { $0.conversation.id == conversation?.id }
     }
 
     private var chatConnectionObservation: ChatConnectionObservationKey {
@@ -512,6 +527,9 @@ struct AssistantView<Dock: View>: View {
                 .ignoresSafeArea(.container, edges: .top)
             VStack(spacing: 0) {
                 if chatConnectionObservation.active {
+                    if let head = queuedHere.first {
+                        queuedNotice(head)
+                    }
                     ChatConnectionNotice(phase: chatConnectionPhase, stage: chatConnectionNoticeStage,
                                          syncFailed: state.historyConnectionError, onRetry: retryChatConnection)
                         .padding(.horizontal, 12)
@@ -803,6 +821,23 @@ struct AssistantView<Dock: View>: View {
     private var chatObservation: AnyView {
         let key = suggestionKey
         return AnyView(chatLayout
+            .task(id: queueAccount) {
+                do { try outbox.load(queueAccount) } catch { attachmentError = error.localizedDescription }
+            }
+            .task(id: OutboxDeliveryKey(configuration: configuration, conversationID: conversation?.id, ready: chatConnectionObservation.active &&
+                canSendOnChatConnection && outbox.next(queueAccount) != nil)) {
+                guard chatConnectionObservation.active && canSendOnChatConnection else { return }
+                await deliverOutbox()
+            }
+            .task(id: chatConnectionObservation.active && canSendOnChatConnection && state.historyConnectionError
+                ? conversation?.id : nil) {
+                guard chatConnectionObservation.active, canSendOnChatConnection, state.historyConnectionError,
+                      let conversation else { return }
+                do { try await Task.sleep(for: .seconds(syncRetrySeconds)) } catch { return }
+                guard !Task.isCancelled, state.historyConnectionError, state.isCurrentConversation(conversation.id) else { return }
+                syncRetrySeconds = min(15, syncRetrySeconds * 2)
+                synchronizeChatConnection()
+            }
             .task(id: chatConnectionObservation) {
                 guard chatConnectionObservation.active else { return }
                 let host = await DeviceEndpointPool.shared.host(for: GatewayClient(configuration: configuration))
@@ -829,6 +864,7 @@ struct AssistantView<Dock: View>: View {
                 } catch { return }
             }
             .onChange(of: chatConnectionPhase) { previous, phase in
+                syncRetrySeconds = 2
                 if phase == .connected, chatConnectionObservation.active {
                     synchronizeChatConnection()
                 }
@@ -968,6 +1004,7 @@ struct AssistantView<Dock: View>: View {
         guard !conversation.isDraft else { return }
         Task {
             await state.synchronizeAfterConnection(conversation, using: client)
+            if !state.historyConnectionError { syncRetrySeconds = 2 }
         }
     }
 
@@ -2347,7 +2384,8 @@ struct AssistantView<Dock: View>: View {
             isActive: isActive,
             rootChat: rootChat,
             focusAllowed: isActive && !sidebarOpen && !startingVoice && !state.isLoadingHistory && state.clarification?.kind != "approval",
-            connectionReady: canSendOnChatConnection,
+            connectionReady: (canSendOnChatConnection && queuedHere.isEmpty) ||
+                (queueConversation != nil && !draft.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("/")),
             importingPhotos: importingChatPhotos,
             assistantName: isAssistantConversation ? assistantRecord?.displayName : nil,
             draft: $draft,

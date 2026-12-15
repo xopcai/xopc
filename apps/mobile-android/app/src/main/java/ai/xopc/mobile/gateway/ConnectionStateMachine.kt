@@ -93,16 +93,18 @@ data class TopicSubscriptionState(
 object BackoffPolicy {
   const val FIRST_SESSION_LOSS_MAX_MS: Long = 250L
   const val RETRY_BASE_DELAY_MS: Long = 1_000L
+  const val FOREGROUND_RETRY_MAX_DELAY_MS: Long = 15_000L
   const val RETRY_MAX_DELAY_MS: Long = 300_000L
   const val BACKOFF_RESET_AFTER_MS: Long = 30_000L
 
-  fun computeDelayMs(established: Boolean, failureCount: Int, randomUnit: Double): Long {
+  fun computeDelayMs(established: Boolean, failureCount: Int, randomUnit: Double, foreground: Boolean = false): Long {
     val u = randomUnit.coerceIn(0.0, 1.0)
     if (established && failureCount == 0) {
       return (FIRST_SESSION_LOSS_MAX_MS * (0.5 + u * 0.5)).roundToLong()
     }
     val shift = (failureCount.coerceAtLeast(0) + 1).coerceIn(1, 20)
-    val ceiling = minOf(RETRY_MAX_DELAY_MS, RETRY_BASE_DELAY_MS shl shift)
+    val maxDelay = if (foreground) FOREGROUND_RETRY_MAX_DELAY_MS else RETRY_MAX_DELAY_MS
+    val ceiling = minOf(maxDelay, RETRY_BASE_DELAY_MS shl shift)
     val half = ceiling / 2.0
     return (half + half * u).roundToLong()
   }
@@ -127,7 +129,6 @@ object ProbePlan {
   const val SILENT_SOCKET_CHECK_AFTER_MS: Long = 500L
   const val SILENT_SOCKET_RECHECK_EVERY_MS: Long = 1_000L
   const val REMOTE_SILENT_SOCKET_AFTER_MS: Long = 2_500L
-  const val P2P_SILENT_SOCKET_AFTER_MS: Long = 1_200L
   const val FRAME_CHECK_EVERY_MS: Long = 100L
 
   fun specFor(
@@ -137,11 +138,7 @@ object ProbePlan {
     isP2pLink: Boolean = false,
   ): ProbeSpec? {
     val answersQuickly = routeKind == RouteKind.LOOPBACK || routeKind == RouteKind.LAN
-    val remoteFloor = when {
-      isP2pLink -> P2P_SILENT_SOCKET_AFTER_MS
-      routeKind == RouteKind.REMOTE -> REMOTE_SILENT_SOCKET_AFTER_MS
-      else -> 0L
-    }
+    val remoteFloor = if (answersQuickly) 0L else REMOTE_SILENT_SOCKET_AFTER_MS
     return when (reason) {
       WakeupReason.APPLICATION_ACTIVE -> ProbeSpec(
         timeoutMs = CONNECTION_PROBE_TIMEOUT_MS,
@@ -156,10 +153,10 @@ object ProbePlan {
         silentFloorMs = remoteFloor,
       )
       WakeupReason.APPLICATION_ACTIVE_LONG -> ProbeSpec(
-        timeoutMs = LONG_RESUME_PROBE_TIMEOUT_MS,
+        timeoutMs = if (answersQuickly) LONG_RESUME_PROBE_TIMEOUT_MS else QUICK_CONNECTION_PROBE_TIMEOUT_MS,
         toleratesMiss = false,
         runSilentSocketCheck = true,
-        silentFloorMs = 0L,
+        silentFloorMs = remoteFloor,
       )
       WakeupReason.RETRY_REQUESTED -> ProbeSpec(
         timeoutMs = QUICK_CONNECTION_PROBE_TIMEOUT_MS,
@@ -258,7 +255,7 @@ object ConnectionStateMachine {
   fun classifyCloseCode(code: Int?): BlockedReason? = when (code) {
     4401, 4403 -> BlockedReason.AUTHENTICATION
     4409 -> BlockedReason.UNSUPPORTED
-    4400, 4413, 1009 -> BlockedReason.CONFIGURATION
+    4400, 1009 -> BlockedReason.CONFIGURATION
     else -> null
   }
 

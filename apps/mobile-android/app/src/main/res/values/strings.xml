@@ -161,6 +161,9 @@
     <string name="assistant_send_error">Could not confirm this message. Check the pending input before sending another.</string>
     <string name="assistant_send_rejected">Gateway rejected this message. Check the chat settings and try again.</string>
     <string name="assistant_send_rejected_detail">Gateway rejected this message: %1$s</string>
+    <string name="assistant_unsent">Unsent</string>
+    <string name="assistant_waiting_send">Waiting to send (%1$d)</string>
+    <string name="assistant_restore_queued">Restore draft</string>
     <string name="assistant_pending_input">Pending confirmation</string>
     <string name="assistant_retry">Check and retry</string>
     <string name="assistant_older_messages">Earlier messages</string>

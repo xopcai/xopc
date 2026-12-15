@@ -42,6 +42,7 @@ struct DeviceEndpointConnectionState {
     var networkPathObservation: Task<Void, Never>?
     var networkPath: NWPath?
     var networkLoss: Task<Void, Never>?
+    var handoffDeadline: Task<Void, Never>?
 
     init(
         routeKind: RouteKind = .remote,
@@ -197,6 +198,12 @@ extension DeviceEndpointHost {
     func handleWakeup(_ reason: WakeupReason) {
         guard !retired else { return }
         let previousPhase = connectionState.supervisor.phase
+        // Let the parked loop consume the wakeup exactly once and leave the blocked phase.
+        if previousPhase.isBlocked {
+            ensureSupervisorRunning()
+            enqueueSignal(.wakeup(reason))
+            return
+        }
         switch connectionState.supervisor.receiveWakeup(reason) {
         case .none:
             break
@@ -211,7 +218,7 @@ extension DeviceEndpointHost {
                 }
                 connectionState.activeAttemptTask?.cancel()
                 teardownSocketResources(failSubscriptions: false, error: CancellationError())
-            } else if previousPhase == .offline || previousPhase.isBackoff || previousPhase.isBlocked {
+            } else if previousPhase == .offline || previousPhase.isBackoff {
                 ensureSupervisorRunning()
                 enqueueSignal(.wakeup(reason))
             } else {
@@ -267,6 +274,7 @@ extension DeviceEndpointHost {
 
     private func networkPathChanged(_ path: NWPath, monitorID: UUID) {
         guard connectionState.networkMonitorID == monitorID else { return }
+        let recoveredDuringDebounce = connectionState.networkLoss != nil
         connectionState.networkLoss?.cancel()
         connectionState.networkLoss = nil
         if path.status == .unsatisfied {
@@ -279,7 +287,7 @@ extension DeviceEndpointHost {
         let previous = connectionState.networkPath
         connectionState.networkPath = path
         let status: NetworkStatus = path.status == .satisfied ? .online : .unknown
-        let pathChanged = previous != path
+        let pathChanged = recoveredDuringDebounce || previous != path
         applyObservedNetworkStatus(status, hadPreviousPath: previous != nil, pathChanged: pathChanged)
         if previous != nil, pathChanged, path.status == .satisfied, let profileID = client.configuration.localIdentity {
             let env = NetworkEnvironment.from(path)
@@ -299,11 +307,28 @@ extension DeviceEndpointHost {
             return
         }
         guard pathChanged else { return }
+        if status == .online, case .connecting = previousPhase, claim == nil,
+           let generation = connectionState.activeAttemptGeneration, connectionState.handoffDeadline == nil {
+            // Keep a migrating handshake if it can finish promptly on the replacement path.
+            connectionState.handoffDeadline = Task { [weak self] in
+                do { try await Task.sleep(for: .milliseconds(1500)) } catch { return }
+                await self?.expireHandoffAttempt(generation: generation)
+            }
+            return
+        }
         if let socket, claim != nil {
             Task { await self.probeRoute(socket, reason: .networkChanged) }
             return
         }
         applyNetworkAction(action, status: status, previousPhase: previousPhase)
+    }
+
+    private func expireHandoffAttempt(generation: Int) {
+        guard !Task.isCancelled, connectionState.activeAttemptGeneration == generation,
+              claim == nil, let attempt = connectionState.activeAttemptTask else { return }
+        connectionState.resetRetryRequested = true
+        attempt.cancel()
+        teardownSocketResources(failSubscriptions: false, error: CancellationError())
     }
 
     private func applyNetworkLoss(_ path: NWPath, monitorID: UUID) {
@@ -342,6 +367,9 @@ extension DeviceEndpointHost {
             }
         case .parkOffline:
             if connectionState.supervisor.parkOfflineIfNeeded() {
+                if case .connecting = previousPhase, let generation = connectionState.activeAttemptGeneration {
+                    expireHandoffAttempt(generation: generation)
+                }
                 publishConnectionState()
             }
             if case .backoff = previousPhase {

@@ -67,6 +67,46 @@ class XopcLinkStabilityTest {
   }
 
   @Test
+  fun defaultPathChangesIgnoreInitialSnapshotsDuplicatesAndStaleCallbacks() {
+    val tracker = DefaultPathTracker<Int>()
+    assertTrue(tracker.available(1))
+    assertFalse(tracker.updateProperties(1, setOf("ip1", "gateway1")))
+    assertFalse(tracker.updateCapabilities(1, setOf(1)))
+    assertFalse(tracker.updateProperties(1, setOf("gateway1", "ip1")))
+    assertTrue(tracker.updateProperties(1, setOf("ip2", "gateway1")))
+    assertTrue(tracker.updateCapabilities(1, setOf(1, -1)))
+    assertFalse(tracker.updateCapabilities(1, setOf(1, -1)))
+    assertTrue(tracker.available(2))
+    assertFalse(tracker.lost(1))
+    assertFalse(tracker.updateProperties(1, setOf("ip3")))
+    assertFalse(tracker.updateProperties(2, setOf("ip4")))
+    assertTrue(tracker.lost(2))
+    assertFalse(tracker.updateCapabilities(2, setOf(0)))
+  }
+
+  @Test
+  fun recoverySupersedesSlowRouteEvaluationAndIgnoresItsLateResult() {
+    val gate = RouteEvaluationGate()
+    val slow = checkNotNull(gate.begin(recovering = false))
+    val recovery = checkNotNull(gate.begin(recovering = true))
+    assertFalse(gate.isCurrent(slow))
+    gate.finish(slow)
+    assertTrue(gate.isCurrent(recovery))
+    assertEquals(null, gate.begin(recovering = false))
+    gate.invalidate()
+    assertFalse(gate.isCurrent(recovery))
+    assertNotNull(gate.begin(recovering = false))
+  }
+
+  @Test
+  fun recoveryShortensOnlyTheFallbackDelay() {
+    assertEquals(350L, routeProbeDelayMs(NetworkEnvironment.WIFI.happyEyeballsStaggerMs, true))
+    assertEquals(350L, routeProbeDelayMs(NetworkEnvironment.CELLULAR.happyEyeballsStaggerMs, true))
+    assertEquals(1_500L, routeProbeDelayMs(NetworkEnvironment.WIFI.happyEyeballsStaggerMs, false))
+    assertEquals(40L, routeProbeDelayMs(40L, true))
+  }
+
+  @Test
   fun happyEyeballsPrefersFastP2pWithoutTouchingHttpsFallback() {
     val httpsCalled = AtomicBoolean(false)
     val winner = raceRoutesStaggered(

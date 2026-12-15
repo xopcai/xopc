@@ -14,6 +14,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.trySendBlocking
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -144,36 +145,37 @@ data class RunStreamEvent(
 internal interface RealtimeGatewayAdapter {
   fun currentProfile(): GatewayProfile?
   fun request(path: String, method: String = "GET", body: String = "", expectedGatewayId: String? = null): String
-  fun activeVerifiedOrigin(): String
+  fun requestWithOrigin(path: String, method: String, body: String, expectedGatewayId: String): RoutedGatewayResponse
   fun connectionProof(origin: String, path: String, ticket: String): String
   fun selectBestRoute(forceFailover: Boolean = false): Boolean = false
-  suspend fun probeLinkHealth(origin: String, expectedGatewayId: String): Boolean {
+  suspend fun probeRouteHealth(origin: String, expectedGatewayId: String): Boolean {
     request("/api/health", expectedGatewayId = expectedGatewayId)
     return true
   }
 }
 
 private class SessionGatewayAdapter(private val gateway: GatewaySession, http: OkHttpClient) : RealtimeGatewayAdapter {
-  private val linkHealthHttp = http.newBuilder().withLoopbackNoProxy()
+  private val routeHealthHttp = http.newBuilder().withLoopbackNoProxy()
     .followRedirects(false).followSslRedirects(false).build()
 
   override fun currentProfile(): GatewayProfile? = gateway.currentProfile()
   override fun request(path: String, method: String, body: String, expectedGatewayId: String?): String =
     gateway.request(path, method, body, expectedGatewayId = expectedGatewayId)
-  override fun activeVerifiedOrigin(): String = gateway.activeVerifiedOrigin()
+  override fun requestWithOrigin(path: String, method: String, body: String, expectedGatewayId: String): RoutedGatewayResponse =
+    gateway.requestWithOrigin(path, method, body, expectedGatewayId = expectedGatewayId)
   override fun connectionProof(origin: String, path: String, ticket: String): String =
     DeviceRequestProof.connection(origin, path, ticket)
 
   override fun selectBestRoute(forceFailover: Boolean): Boolean =
     gateway.evaluateBestRoute(gateway.currentNetworkEnvironment(), forceFailover)
 
-  override suspend fun probeLinkHealth(origin: String, expectedGatewayId: String): Boolean {
+  override suspend fun probeRouteHealth(origin: String, expectedGatewayId: String): Boolean {
     if (gateway.currentProfile()?.gatewayId != expectedGatewayId) return false
-    val guard = XopcLinkLoopback.guard(origin) ?: return false
-    val request = Request.Builder().url("$origin/api/health")
-      .header(XopcLinkLoopback.GUARD_HEADER, guard).build()
+    val request = Request.Builder().url("$origin/api/health").apply {
+      XopcLinkLoopback.guard(origin)?.let { header(XopcLinkLoopback.GUARD_HEADER, it) }
+    }.build()
     return suspendCancellableCoroutine { continuation ->
-      val call = linkHealthHttp.newCall(request)
+      val call = routeHealthHttp.newCall(request)
       call.timeout().timeout(2, TimeUnit.SECONDS)
       continuation.invokeOnCancellation { call.cancel() }
       call.enqueue(object : Callback {
@@ -249,8 +251,14 @@ internal class RealtimeClient internal constructor(
     data class Failed(val established: Boolean, val connectedForMs: Long, val error: String) : AttemptResult
   }
 
+  private sealed interface HandshakeEvent {
+    data class Message(val text: String?) : HandshakeEvent
+    data class Signal(val signal: RealtimeSignal) : HandshakeEvent
+  }
+
   private enum class ProbeOutcome {
     ALIVE,
+    CANCELLED,
     SILENT,
     TIMED_OUT,
     FAILED,
@@ -258,8 +266,8 @@ internal class RealtimeClient internal constructor(
   }
 
   private sealed interface ProbeRaceEvent {
-    data class ProbeCompleted(val alive: Boolean) : ProbeRaceEvent
-    data object SocketSilent : ProbeRaceEvent
+    data class ProbeCompleted(val probeId: Int, val outcome: ProbeOutcome) : ProbeRaceEvent
+    data class SocketSilent(val probeId: Int) : ProbeRaceEvent
     data class TimedOut(val token: Int) : ProbeRaceEvent
   }
 
@@ -289,7 +297,7 @@ internal class RealtimeClient internal constructor(
   @Volatile private var appForeground = true
   @Volatile private var reportedNetwork = NetworkStatus.UNKNOWN
   @Volatile private var activeOrigin: String? = null
-  @Volatile private var pendingProbe: CompletableDeferred<Boolean>? = null
+  @Volatile private var pendingProbe: CompletableDeferred<ProbeOutcome>? = null
   @Volatile private var bootstrapCache: BootstrapCache? = null
   @Volatile private var transportSnapshot = TransportStateSnapshot()
   @Volatile private var subscriptionObserver: ((Map<String, TopicSubscriptionState>) -> Unit)? = null
@@ -369,7 +377,7 @@ internal class RealtimeClient internal constructor(
   @Synchronized
   fun notifyBackground() {
     appForeground = false
-    pendingProbe?.complete(false)
+    pendingProbe?.complete(ProbeOutcome.CANCELLED)
     pendingProbe = null
     readySocket?.send(endpointFrame("endpoint.availability_changed", JSONObject().put("availability", "background")))
   }
@@ -377,10 +385,10 @@ internal class RealtimeClient internal constructor(
   suspend fun probeOrReconnect(timeoutMs: Long = 1_500L, foreground: Boolean = true): Boolean {
     appForeground = foreground
     val availability = if (foreground) "foreground" else "background"
-    val deferred = CompletableDeferred<Boolean>()
+    val deferred = CompletableDeferred<ProbeOutcome>()
     val socket = synchronized(this) {
       val current = readySocket ?: return false
-      pendingProbe?.complete(false)
+      pendingProbe?.complete(ProbeOutcome.FAILED)
       pendingProbe = deferred
       current
     }
@@ -393,7 +401,7 @@ internal class RealtimeClient internal constructor(
       return false
     }
     return try {
-      withTimeoutOrNull(timeoutMs) { deferred.await() } == true
+      withTimeoutOrNull(timeoutMs) { deferred.await() } == ProbeOutcome.ALIVE
     } finally {
       synchronized(this) { if (pendingProbe === deferred) pendingProbe = null }
     }
@@ -717,6 +725,7 @@ internal class RealtimeClient internal constructor(
               established = result.established,
               failureCount = failureCount,
               randomUnit = randomUnit(),
+              foreground = appForeground,
             )
             failureCount += 1
             recoveringNow = true
@@ -808,15 +817,14 @@ internal class RealtimeClient internal constructor(
     val profile = hostGateway.currentProfile() ?: return AttemptResult.Blocked(BlockedReason.AUTHENTICATION, "NOT_PAIRED")
     val clientId = "android:${profile.deviceId}"
     val displayName = "xopc Android"
-    val origin = runInterruptible(ioDispatcher) {
+    val (bootstrapOrigin, health) = runInterruptible(ioDispatcher) {
       if (failureCount > 0 || recovering) {
         runCatching { hostGateway.selectBestRoute(forceFailover = true) }
       }
-      hostGateway.request("/api/health", expectedGatewayId = profile.gatewayId)
-      hostGateway.activeVerifiedOrigin()
+      hostGateway.requestWithOrigin("/api/health", "GET", "", profile.gatewayId)
     }
-    activeOrigin = origin
-    val cacheKey = "${profile.gatewayId}:${profile.deviceId}:$origin"
+    activeOrigin = bootstrapOrigin
+    val cacheKey = "${profile.gatewayId}:${profile.deviceId}:$bootstrapOrigin"
     val bootstrap = bootstrapCache?.takeIf { it.key == cacheKey } ?: run {
       val registration = JSONObject()
         .put("principalId", profile.deviceId)
@@ -825,18 +833,16 @@ internal class RealtimeClient internal constructor(
         .put("platform", "android")
         .put("publicKey", identityPublicKeyDer())
       val compatibility = runInterruptible(ioDispatcher) {
-        JSONObject(hostGateway.request("/api/endpoint-tools/compatibility"))
+        JSONObject(hostGateway.request("/api/endpoint-tools/compatibility", expectedGatewayId = profile.gatewayId))
       }
       val compatPayload = compatibility.optJSONObject("payload")
-      val supportsClarificationV2 = runInterruptible(ioDispatcher) {
-        runCatching {
-          JSONObject(hostGateway.request("/api/health")).optJSONArray("clarificationVersions")?.let { versions ->
-            (0 until versions.length()).any { versions.optInt(it) == 2 }
-          } == true
-        }.getOrDefault(false)
-      }
+      val supportsClarificationV2 = runCatching {
+        JSONObject(health).optJSONArray("clarificationVersions")?.let { versions ->
+          (0 until versions.length()).any { versions.optInt(it) == 2 }
+        } == true
+      }.getOrDefault(false)
       runInterruptible(ioDispatcher) {
-        val registered = JSONObject(hostGateway.request("/api/endpoint-tools/principals", "POST", registration.toString()))
+        val registered = JSONObject(hostGateway.request("/api/endpoint-tools/principals", "POST", registration.toString(), profile.gatewayId))
         require(registered.optBoolean("ok")) { "ENDPOINT_REGISTRATION_FAILED" }
       }
       BootstrapCache(
@@ -851,15 +857,17 @@ internal class RealtimeClient internal constructor(
       ).also { bootstrapCache = it }
     }
 
-    val ticketResponse = runInterruptible(ioDispatcher) {
-      JSONObject(
-        hostGateway.request(
-          "/api/realtime/tickets",
-          "POST",
-          JSONObject().put("clientId", clientId).put("clientKind", "mobile").put("protocolVersion", 2).toString(),
-        ),
+    // A concurrent route evaluation can switch the active route during bootstrap.
+    val (origin, ticketBody) = runInterruptible(ioDispatcher) {
+      hostGateway.requestWithOrigin(
+        "/api/realtime/tickets",
+        "POST",
+        JSONObject().put("clientId", clientId).put("clientKind", "mobile").put("protocolVersion", 2).toString(),
+        profile.gatewayId,
       )
     }
+    activeOrigin = origin
+    val ticketResponse = JSONObject(ticketBody)
     val ticketPayload = ticketResponse.getJSONObject("payload")
     require(
       ticketResponse.optBoolean("ok") &&
@@ -955,12 +963,15 @@ internal class RealtimeClient internal constructor(
         inboundFrames.incrementAndGet()
         synchronized(this@RealtimeClient) {
           if (attemptGen == currentGeneration && readySocket === webSocket) {
-            pendingProbe?.complete(true)
+            pendingProbe?.complete(ProbeOutcome.ALIVE)
           }
         }
-        if (text.length > 4 * 1024 * 1024 || events.trySend(text).isFailure) {
+        if (text.length > 4 * 1024 * 1024) {
           webSocket.close(1009, "Frame too large")
+          return
         }
+        // Backpressure the OkHttp reader during replay bursts, preserving the bounded queue and order.
+        events.trySendBlocking(text)
       }
 
       override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
@@ -973,7 +984,7 @@ internal class RealtimeClient internal constructor(
         if (code == 4401 || code == 4403 || code == 4409) bootstrapCache = null
         synchronized(this@RealtimeClient) {
           if (attemptGen == currentGeneration && readySocket === webSocket) {
-            pendingProbe?.complete(false)
+            pendingProbe?.complete(ProbeOutcome.FAILED)
           }
         }
         events.close()
@@ -984,7 +995,7 @@ internal class RealtimeClient internal constructor(
         wsFailureError.set(t)
         synchronized(this@RealtimeClient) {
           if (attemptGen == currentGeneration && readySocket === webSocket) {
-            pendingProbe?.complete(false)
+            pendingProbe?.complete(ProbeOutcome.FAILED)
           }
         }
         events.close()
@@ -1007,7 +1018,43 @@ internal class RealtimeClient internal constructor(
 
     try {
       emitPhase(TransportPhase.CONNECTING, ConnectingStage.SYNCHRONIZING)
-      val first = withTimeoutOrNull(helloTimeoutMs) { events.receiveCatching().getOrNull() }
+      var helloDeadline = clockMs() + helloTimeoutMs
+      var handoff = false
+      var first: String? = null
+      while (true) {
+        val event = withTimeoutOrNull(helloDeadline - clockMs()) {
+          select<HandshakeEvent> {
+            events.onReceiveCatching { HandshakeEvent.Message(it.getOrNull()) }
+            signals.onReceive { HandshakeEvent.Signal(it) }
+          }
+        }
+        when (event) {
+          null -> {
+            if (handoff) return AttemptResult.ReplaceNow(resetRetry = true, ignoreOffline = false)
+            break
+          }
+          is HandshakeEvent.Message -> {
+            first = event.text
+            break
+          }
+          is HandshakeEvent.Signal -> when (val signal = event.signal) {
+            is RealtimeSignal.Disconnect -> return AttemptResult.Disconnected
+            is RealtimeSignal.RetryNow -> return AttemptResult.ReplaceNow(resetRetry = true, ignoreOffline = true)
+            is RealtimeSignal.NetworkChanged -> {
+              reportedNetwork = signal.status
+              if (ConnectionStateMachine.resolveNetworkStatus(signal.status, origin) == NetworkStatus.OFFLINE && !ignoreOffline) {
+                return AttemptResult.NetworkOffline
+              }
+              if (signal.status == NetworkStatus.ONLINE) {
+                // Give a migrating handshake a short chance without extending its original deadline.
+                handoff = true
+                helloDeadline = minOf(helloDeadline, clockMs() + 1_500L)
+              }
+            }
+            is RealtimeSignal.Connect, is RealtimeSignal.Wakeup -> Unit
+          }
+        }
+      }
       if (first == null) {
         val code = wsCloseCode.get()
         val failure = wsFailureError.get()
@@ -1077,6 +1124,7 @@ internal class RealtimeClient internal constructor(
           if (attemptGen == currentGeneration) onStabilityReached()
         }
 
+        val missedHeartbeat = Channel<Long>(Channel.CONFLATED)
         val eventsJob = launch {
           var providerAccepted = false
           var providerSequence = 0L
@@ -1113,7 +1161,7 @@ internal class RealtimeClient internal constructor(
               val now = clockMs()
               val foreground = appForeground && isAppForeground()
               val activeTimeout = if (foreground) foregroundTimeoutMs else backgroundTimeoutMs
-              if (now - lastReceived > activeTimeout) {
+              if (pendingProbe == null && now - lastReceived > activeTimeout) {
                 leaseResult.complete(
                   AttemptResult.Failed(
                     established = true,
@@ -1124,7 +1172,10 @@ internal class RealtimeClient internal constructor(
                 break
               }
               val pingInterval = if (foreground) 15_000L else 25_000L
-              if (now - lastPingSent >= pingInterval) {
+              if (foreground && pendingProbe == null && lastPingSent > lastReceived &&
+                now - lastReceived >= 20_000L && now - lastPingSent >= 5_000L) {
+                missedHeartbeat.trySend(inboundFrames.get())
+              } else if (now - lastPingSent >= pingInterval) {
                 lastPingSent = now
                 socket.send(frame("realtime.ping", JSONObject().put("availability", if (foreground) "foreground" else "background")))
               }
@@ -1313,7 +1364,15 @@ internal class RealtimeClient internal constructor(
 
         val signalMonitorJob = launch {
           while (isActive && attemptGen == currentGeneration) {
-            when (val signal = signals.receive()) {
+            val signal = select<RealtimeSignal?> {
+              signals.onReceive { it }
+              missedHeartbeat.onReceive { frames ->
+                if (appForeground && frames == inboundFrames.get()) {
+                  RealtimeSignal.Wakeup(WakeupReason.APPLICATION_ACTIVE_PROBE)
+                } else null
+              }
+            } ?: continue
+            when (signal) {
               is RealtimeSignal.Disconnect -> {
                 leaseResult.complete(AttemptResult.Disconnected)
                 break
@@ -1333,6 +1392,7 @@ internal class RealtimeClient internal constructor(
                     onAvailabilityUpdated = { appForeground = it },
                   )
                 ) {
+                  ProbeOutcome.CANCELLED -> continue
                   ProbeOutcome.ALIVE -> onConnectionVerified()
                   ProbeOutcome.DISCONNECTED -> {
                     leaseResult.complete(AttemptResult.Disconnected)
@@ -1359,6 +1419,7 @@ internal class RealtimeClient internal constructor(
                     onAvailabilityUpdated = { appForeground = it },
                   )
                 ) {
+                  ProbeOutcome.CANCELLED -> continue
                   ProbeOutcome.ALIVE -> onConnectionVerified()
                   ProbeOutcome.DISCONNECTED -> {
                     leaseResult.complete(AttemptResult.Disconnected)
@@ -1397,6 +1458,7 @@ internal class RealtimeClient internal constructor(
                     onAvailabilityUpdated = { appForeground = it },
                   )
                 ) {
+                  ProbeOutcome.CANCELLED -> continue
                   ProbeOutcome.ALIVE -> onConnectionVerified()
                   ProbeOutcome.DISCONNECTED -> {
                     leaseResult.complete(AttemptResult.Disconnected)
@@ -1433,15 +1495,15 @@ internal class RealtimeClient internal constructor(
       claim = null
       synchronized(this) {
         if (readySocket === socket) readySocket = null
-        pendingProbe?.complete(false)
+        pendingProbe?.complete(ProbeOutcome.FAILED)
         pendingProbe = null
       }
       if (established) {
         cursorRegistry.markDisconnected(hasCachedData)
         notifySubscriptions()
       }
-      socket.close(1000, "Closing")
-      events.close()
+      events.cancel()
+      if (established) socket.close(1000, "Closing") else socket.cancel()
     }
   }
 
@@ -1460,10 +1522,10 @@ internal class RealtimeClient internal constructor(
     val isP2pLink = ConnectionStateMachine.isP2pLinkOrigin(origin)
     var currentSpec = ProbePlan.specFor(initialReason, routeKind, initialReportedNetwork, isP2pLink) ?: return ProbeOutcome.ALIVE
     var toleratesMiss = currentSpec.toleratesMiss
-    var longResume = initialReason == WakeupReason.APPLICATION_ACTIVE_LONG
 
     return coroutineScope {
       val raceChannel = Channel<ProbeRaceEvent>(Channel.UNLIMITED)
+      var probeId = 0
       var timeoutToken = 0
       var timeoutJob: Job? = null
       var probeAwaiterJob: Job? = null
@@ -1480,11 +1542,12 @@ internal class RealtimeClient internal constructor(
       }
 
       fun startPing(): Boolean {
+        val id = ++probeId
         probeAwaiterJob?.cancel()
-        val deferred = CompletableDeferred<Boolean>()
+        val deferred = CompletableDeferred<ProbeOutcome>()
         synchronized(this@RealtimeClient) {
           if (attemptGen != currentGeneration || readySocket !== socket) return false
-          pendingProbe?.complete(false)
+          pendingProbe?.complete(ProbeOutcome.FAILED)
           pendingProbe = deferred
         }
         val availability = if (appForeground) "foreground" else "background"
@@ -1497,37 +1560,30 @@ internal class RealtimeClient internal constructor(
           return false
         }
         probeAwaiterJob = launch {
-          val ok = deferred.await()
-          raceChannel.trySend(ProbeRaceEvent.ProbeCompleted(ok))
+          raceChannel.trySend(ProbeRaceEvent.ProbeCompleted(id, deferred.await()))
         }
         return true
       }
 
       fun startSilentCheckIfNeeded(spec: ProbeSpec) {
         if (!spec.runSilentSocketCheck || silentJob?.isActive == true) return
+        val id = probeId
         silentJob = launch {
           val checkStartedAt = clockMs()
           delay(ProbePlan.SILENT_SOCKET_CHECK_AFTER_MS)
           val framesAtCheckStart = inboundFrames.get()
           while (isActive && attemptGen == currentGeneration) {
             val hostAnswered = runCatching {
-              if (isP2pLink) {
-                hostGateway.probeLinkHealth(origin, expectedGatewayId)
-              } else {
-                withContext(ioDispatcher) {
-                  hostGateway.request("/api/health", expectedGatewayId = expectedGatewayId)
-                }
-                true
-              }
+              hostGateway.probeRouteHealth(origin, expectedGatewayId)
             }.getOrDefault(false)
             if (hostAnswered) {
-              if (spec.silentFloorMs > 0L && !longResume) {
+              if (spec.silentFloorMs > 0L) {
                 val elapsed = clockMs() - checkStartedAt
                 val remainingFloor = spec.silentFloorMs - elapsed
                 if (remainingFloor > 0L) delay(remainingFloor)
               }
               if (inboundFrames.get() == framesAtCheckStart) {
-                raceChannel.trySend(ProbeRaceEvent.SocketSilent)
+                raceChannel.trySend(ProbeRaceEvent.SocketSilent(id))
               }
               break
             }
@@ -1552,10 +1608,10 @@ internal class RealtimeClient internal constructor(
           when (step) {
             is ProbeLoopStep.Event -> when (val ev = step.event) {
               is ProbeRaceEvent.ProbeCompleted -> {
-                return@coroutineScope if (ev.alive) ProbeOutcome.ALIVE else ProbeOutcome.FAILED
+                if (ev.probeId == probeId) return@coroutineScope ev.outcome
               }
               is ProbeRaceEvent.SocketSilent -> {
-                return@coroutineScope ProbeOutcome.SILENT
+                if (ev.probeId == probeId) return@coroutineScope ProbeOutcome.SILENT
               }
               is ProbeRaceEvent.TimedOut -> {
                 if (ev.token != timeoutToken) continue
@@ -1587,20 +1643,20 @@ internal class RealtimeClient internal constructor(
                 onNetworkUpdated(sig.status)
                 toleratesMiss = false
                 val nextSpec = ProbePlan.specFor(WakeupReason.NETWORK_CHANGED, routeKind, sig.status, isP2pLink)!!
+                // The old ping and HTTP health check may both belong to the lost network.
+                silentJob?.cancel()
+                silentJob = null
+                if (!startPing()) return@coroutineScope ProbeOutcome.FAILED
                 currentSpec = nextSpec
+                deadline = clockMs() + nextSpec.timeoutMs
+                scheduleTimeout(deadline)
                 startSilentCheckIfNeeded(nextSpec)
-                val nextDeadline = clockMs() + nextSpec.timeoutMs
-                if (nextDeadline < deadline) {
-                  deadline = nextDeadline
-                  scheduleTimeout(deadline)
-                }
               }
               is RealtimeSignal.Wakeup -> {
                 if (sig.reason == WakeupReason.CREDENTIALS_CHANGED) continue
                 onAvailabilityUpdated(true)
                 val nextSpec = ProbePlan.specFor(sig.reason, routeKind, isP2pLink = isP2pLink) ?: continue
                 if (sig.reason != WakeupReason.APPLICATION_ACTIVE) toleratesMiss = false
-                if (sig.reason == WakeupReason.APPLICATION_ACTIVE_LONG) longResume = true
                 currentSpec = nextSpec
                 startSilentCheckIfNeeded(nextSpec)
                 val nextDeadline = clockMs() + nextSpec.timeoutMs
@@ -1619,7 +1675,7 @@ internal class RealtimeClient internal constructor(
         silentJob?.cancel()
         synchronized(this@RealtimeClient) {
           if (pendingProbe?.isCompleted == false) {
-            pendingProbe?.complete(false)
+            pendingProbe?.complete(ProbeOutcome.FAILED)
           }
           pendingProbe = null
         }

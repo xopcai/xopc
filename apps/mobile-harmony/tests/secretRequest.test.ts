@@ -51,6 +51,7 @@ vi.mock('../entry/src/main/ets/service/localSessionStore.ets', () => ({
   localSessionStore: {
     read: vi.fn().mockResolvedValue(undefined),
     scope: () => 'gateway:device',
+    queued: async () => [],
     readCommand: vi.fn().mockResolvedValue(undefined),
     clearCommand: vi.fn().mockResolvedValue(undefined),
     remove: vi.fn().mockResolvedValue(undefined),

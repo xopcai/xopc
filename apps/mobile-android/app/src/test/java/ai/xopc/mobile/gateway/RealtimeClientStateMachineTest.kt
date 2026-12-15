@@ -3,6 +3,9 @@ package ai.xopc.mobile.gateway
 import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -203,7 +206,11 @@ class RealtimeClientStateMachineTest {
     var compatError: Throwable? = null
 
     override fun currentProfile(): GatewayProfile? = profile
-    override fun activeVerifiedOrigin(): String = origin
+    var ticketOrigin: String? = null
+    override fun requestWithOrigin(path: String, method: String, body: String, expectedGatewayId: String): RoutedGatewayResponse {
+      val route = if (path == "/api/realtime/tickets") ticketOrigin ?: origin else origin
+      return RoutedGatewayResponse(route, request(path, method, body, expectedGatewayId))
+    }
     override fun connectionProof(origin: String, path: String, ticket: String): String = "proof"
     override fun request(path: String, method: String, body: String, expectedGatewayId: String?): String {
       return when {
@@ -286,6 +293,145 @@ class RealtimeClientStateMachineTest {
     }
 
     fun latestSocket(): FakeWebSocket = sockets.last()
+  }
+
+  @Test
+  fun handoffDuringHandshakeKeepsTheSocketIfReadyArrivesWithinGrace() = runTest {
+    val h = TestHarness(this)
+    val job = h.start(this)
+    runCurrent()
+    val socket = h.latestSocket()
+    socket.emitOpen()
+    h.client.onNetworkChanged(NetworkStatus.ONLINE)
+    advanceTimeBy(1_200L)
+    socket.emitReady()
+    runCurrent()
+    advanceTimeBy(2_000L)
+    runCurrent()
+    assertEquals(TransportPhase.CONNECTED, h.client.transportState().phase)
+    assertEquals(1, h.sockets.size)
+    assertFalse(socket.closed)
+    job.cancel()
+  }
+
+  @Test
+  fun handoffReplacesStalledHandshakeOnceWithoutWaitingForHelloTimeout() = runTest {
+    val h = TestHarness(this)
+    val job = h.start(this)
+    runCurrent()
+    val stale = h.latestSocket()
+    h.client.onNetworkChanged(NetworkStatus.ONLINE)
+    advanceTimeBy(1_000L)
+    h.client.onNetworkChanged(NetworkStatus.ONLINE)
+    advanceTimeBy(500L)
+    runCurrent()
+    assertTrue(stale.closed)
+    assertEquals(2, h.sockets.size)
+    stale.emitReady()
+    runCurrent()
+    assertFalse(h.client.isSocketOpen())
+    h.latestSocket().emitOpen()
+    h.latestSocket().emitReady()
+    runCurrent()
+    assertTrue(h.client.isSocketOpen())
+    job.cancel()
+  }
+
+  @Test
+  fun opensWebSocketOnTheTicketRouteWhenBootstrapUsedAnotherRoute() = runTest {
+    val h = TestHarness(this)
+    h.gateway.ticketOrigin = "https://fallback.example"
+    val job = h.start(this)
+    runCurrent()
+    assertEquals("fallback.example", h.latestSocket().request().url.host)
+    job.cancel()
+  }
+
+  @Test
+  fun replayBurstDrainsInOrderWithoutClosingTheSocket() = runTest {
+    val h = TestHarness(this)
+    var applied = 0
+    val job = h.start(this, onTopicEventApplied = { _, _, _ -> applied++; true })
+    runCurrent()
+    val socket = h.latestSocket()
+    socket.emitOpen()
+    socket.emitReady()
+    runCurrent()
+    // Model the separate OkHttp reader thread while the consumer is temporarily busy.
+    val batches = List(4) { CountDownLatch(1) }
+    val reader = launch(Dispatchers.IO) {
+      for (seq in 1L..256L) {
+        socket.emitSessionInvalidation(seq)
+        if (seq % 64 == 0L) batches[(seq / 64).toInt() - 1].countDown()
+      }
+    }
+    try {
+      for (batch in batches) {
+        assertTrue(batch.await(2, TimeUnit.SECONDS))
+        runCurrent()
+      }
+      reader.join()
+      assertFalse(socket.closed)
+      assertEquals(256, applied)
+      assertEquals(256L, h.client.topicState("sessions")?.cursor)
+    } finally {
+      job.cancel()
+      runCurrent()
+    }
+  }
+
+  @Test
+  fun congestionAndHelloTimeoutRecoverWithoutUserIntervention() = runTest {
+    val h = TestHarness(this)
+    val job = h.start(this)
+    runCurrent()
+    val first = h.latestSocket()
+    first.emitOpen()
+    first.emitReady()
+    runCurrent()
+    assertEquals(1, h.gateway.healthCallCount)
+    first.simulateDrop(4413)
+    runCurrent()
+    assertEquals(TransportPhase.BACKOFF, h.client.transportState().phase)
+    advanceTimeBy(125)
+    runCurrent()
+    h.latestSocket().emitClosing(4408, "Realtime hello timeout")
+    runCurrent()
+    advanceTimeBy(2_000)
+    runCurrent()
+    assertEquals(3, h.sockets.size)
+    h.latestSocket().emitOpen()
+    h.latestSocket().emitReady()
+    runCurrent()
+    assertEquals("connected", h.statusLog.last())
+    job.cancel()
+  }
+
+  @Test
+  fun backgroundCancelsProbeAndRemoteResumeAcceptsDelayedPong() = runTest {
+    val h = TestHarness(this)
+    val job = h.start(this)
+    runCurrent()
+    val socket = h.latestSocket()
+    socket.emitOpen()
+    socket.emitReady()
+    runCurrent()
+    h.client.onWakeup(WakeupReason.APPLICATION_ACTIVE)
+    runCurrent()
+    h.client.notifyBackground()
+    runCurrent()
+    assertEquals(0, h.verifiedCount)
+    h.client.onWakeup(WakeupReason.APPLICATION_ACTIVE_LONG)
+    runCurrent()
+    advanceTimeBy(2_000)
+    socket.emitPong()
+    runCurrent()
+    advanceTimeBy(2_000)
+    runCurrent()
+    assertFalse(socket.closed)
+    assertEquals(1, h.sockets.size)
+    assertEquals(1, h.verifiedCount)
+    job.cancel()
   }
 
   @Test
@@ -374,7 +520,9 @@ class RealtimeClientStateMachineTest {
     h.latestSocket().emitOpen()
     h.latestSocket().emitReady()
     runCurrent()
-    advanceTimeBy(29_000L)
+    advanceTimeBy(16_000L)
+    h.latestSocket().emitPong()
+    advanceTimeBy(13_000L)
     h.latestSocket().simulateDrop()
     runCurrent()
     val backoffAt29s = h.transportLog.last { it.phase == TransportPhase.BACKOFF }
@@ -387,7 +535,9 @@ class RealtimeClientStateMachineTest {
     h.latestSocket().emitOpen()
     h.latestSocket().emitReady()
     runCurrent()
-    advanceTimeBy(30_000L)
+    advanceTimeBy(16_000L)
+    h.latestSocket().emitPong()
+    advanceTimeBy(14_000L)
     runCurrent()
     h.latestSocket().simulateDrop()
     runCurrent()
@@ -514,7 +664,49 @@ class RealtimeClientStateMachineTest {
   }
 
   @Test
-  fun applicationActiveLongUses1500msProbeTimeoutAndSilentSocketCheck() = runTest {
+  fun replacementNetworkGetsAFreshPingAndDeadline() = runTest {
+    val h = TestHarness(this)
+    val job = h.start(this)
+    runCurrent()
+    val socket = h.latestSocket()
+    socket.emitOpen()
+    socket.emitReady()
+    runCurrent()
+    h.client.onNetworkChanged(NetworkStatus.OFFLINE)
+    advanceTimeBy(2_400)
+    h.client.onNetworkChanged(NetworkStatus.ONLINE)
+    advanceTimeBy(1_800)
+    assertEquals(2, socket.countSent("realtime.ping"))
+    socket.emitPong()
+    advanceTimeBy(2_000)
+    assertEquals(1, h.verifiedCount)
+    assertFalse(socket.closed)
+    assertEquals(1, h.sockets.size)
+    job.cancel()
+  }
+
+  @Test
+  fun confirmsMissedForegroundPingAndAcceptsLateTrafficBeforeReplacingSilentSocket() = runTest {
+    val h = TestHarness(this)
+    val job = h.start(this)
+    runCurrent()
+    val socket = h.latestSocket()
+    socket.emitOpen()
+    socket.emitReady()
+    advanceTimeBy(21_000)
+    assertEquals(2, socket.countSent("realtime.ping"))
+    socket.emitSessionInvalidation(1)
+    advanceTimeBy(3_000)
+    assertFalse(socket.closed)
+    assertEquals(1, h.sockets.size)
+    advanceTimeBy(25_000)
+    assertTrue(socket.closed)
+    assertEquals(2, h.sockets.size)
+    job.cancel()
+  }
+
+  @Test
+  fun remoteLongResumeReplacesUnresponsiveSocketAfterThreeSeconds() = runTest {
     val h = TestHarness(this)
     val job = h.start(this)
     runCurrent()
@@ -523,16 +715,16 @@ class RealtimeClientStateMachineTest {
     runCurrent()
     val gen1 = h.client.generation()
 
-    // Host health fails during the probe so silent-socket check doesn't short-circuit before 1500ms.
+    // Host health fails during the probe so silent-socket check doesn't short-circuit before 3000ms.
     h.gateway.healthError = IOException("timeout")
     h.client.onWakeup(WakeupReason.APPLICATION_ACTIVE_LONG)
     runCurrent()
-    advanceTimeBy(1_499L)
+    advanceTimeBy(2_999L)
     runCurrent()
     assertEquals(1, h.sockets.size)
     assertEquals(gen1, h.client.generation())
 
-    // Allow the replacement connection's /api/health to succeed right at the 1500ms timeout.
+    // Allow the replacement connection's /api/health to succeed right at the 3000ms timeout.
     h.gateway.healthError = null
     advanceTimeBy(1L)
     runCurrent()

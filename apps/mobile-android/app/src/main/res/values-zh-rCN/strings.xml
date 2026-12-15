@@ -160,6 +160,9 @@
     <string name="assistant_send_error">无法确认消息是否送达，请先处理待确认消息。</string>
     <string name="assistant_send_rejected">网关拒绝了这条消息，请检查对话设置后重试。</string>
     <string name="assistant_send_rejected_detail">网关拒绝了这条消息：%1$s</string>
+    <string name="assistant_unsent">未发送</string>
+    <string name="assistant_waiting_send">待发送（%1$d）</string>
+    <string name="assistant_restore_queued">放回草稿</string>
     <string name="assistant_pending_input">待确认消息</string>
     <string name="assistant_retry">检查并重试</string>
     <string name="assistant_older_messages">更早消息</string>

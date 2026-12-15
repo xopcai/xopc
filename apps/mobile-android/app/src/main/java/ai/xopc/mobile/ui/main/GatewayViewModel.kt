@@ -47,6 +47,8 @@ import ai.xopc.mobile.gateway.LocalConversationDraft
 import ai.xopc.mobile.gateway.ConversationMessage
 import ai.xopc.mobile.gateway.mergeChatA2uiSurfaces
 import ai.xopc.mobile.gateway.ConversationMedia
+import ai.xopc.mobile.gateway.ChatOutbox
+import ai.xopc.mobile.gateway.QueuedChatInput
 import ai.xopc.mobile.gateway.PendingInput
 import ai.xopc.mobile.gateway.ConversationModel
 import ai.xopc.mobile.gateway.ModelSelection
@@ -131,6 +133,9 @@ import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
@@ -362,6 +367,7 @@ data class ConnectionUiState(
   val taskConversationTaskId: String? = null,
   val automationConfigurationChat: Boolean = false,
   val taskScopeLoading: Boolean = false,
+  val localChatDraft: Boolean = false,
   val messages: List<ConversationMessage> = emptyList(),
   val handoffFrom: SessionHandoffFromMeta? = null,
   val handoffs: List<SessionHandoffLinkMeta> = emptyList(),
@@ -415,6 +421,7 @@ data class ConnectionUiState(
   val chatSyncError: Boolean = false,
   val realtimeStatus: String = "offline",
   val realtimeNoticeStage: Int = 0,
+  val queuedInputs: List<QueuedChatInput> = emptyList(),
   val transportPhase: TransportPhase = TransportPhase.AVAILABLE,
   val blockedReason: BlockedReason? = null,
   val subscriptionSyncState: SubscriptionSyncState = SubscriptionSyncState.EMPTY,
@@ -649,6 +656,10 @@ data class ShareCenterUiState(val gatewayId: String? = null, val items: List<Sha
 data class GatewayProbeUiState(val phase: String = "checking", val result: GatewayProbe? = null,
   val error: String? = null)
 
+internal fun ConnectionUiState.canQueueChat(content: String): Boolean =
+  (!historyTranscriptId.isNullOrBlank() || (localChatDraft && taskConversationTaskId == null)) && !taskScopeLoading &&
+    blockedReason == null && !content.trimStart().startsWith("/")
+
 private data class PendingNoteDeletion(val gatewayId: String, val id: String,
   val revision: Long, val mutationId: String)
 
@@ -665,6 +676,7 @@ class GatewayViewModel internal constructor(application: Application, private va
   val spaceLibraryAccess = ai.xopc.mobile.gateway.SpaceLibraryAccess(session)
   val spacesAccess = ai.xopc.mobile.gateway.SpacesAccess(session)
   private val conversations = ConversationRepository(session, application)
+  private val outboxWake = Channel<Unit>(Channel.CONFLATED)
   private val clarificationRepository = ClarificationRepository(session)
   private val chatScheduleRepository = ChatScheduleRepository(session)
   private var chatScheduleJob: Job? = null
@@ -782,8 +794,39 @@ class GatewayViewModel internal constructor(application: Application, private va
   private var backgroundedAtMs: Long? = null
 
   init {
+    viewModelScope.launch {
+      mutableState.map { Triple(it.profile?.gatewayId, it.profile?.deviceId, it.realtimeStatus) }
+        .distinctUntilChanged().collect { outboxWake.trySend(Unit) }
+    }
+    viewModelScope.launch { drainOutbox() }
+    viewModelScope.launch {
+      var retryMs = 2_000L
+      mutableState.map { state ->
+        state.selectedConversationId?.takeIf { state.chatSyncError && state.realtimeStatus == "connected" &&
+          !state.historyLoading && !state.draftModelLoading && !state.sending }
+      }.distinctUntilChanged().collectLatest { id ->
+        if (id == null) {
+          // Briefly clearing the error during a retry must not reset the backoff.
+          delay(15_000)
+          retryMs = 2_000L
+          return@collectLatest
+        }
+        while (realtimeEnabled && mutableState.value.chatSyncError && mutableState.value.selectedConversationId == id) {
+          delay(retryMs)
+          if (!realtimeEnabled) break
+          if (returnedFromBackground) {
+            retryMs = 15_000L
+            continue
+          }
+          retryMs = (retryMs * 2).coerceAtMost(15_000L)
+          refreshChatAfterConnection(id)
+        }
+      }
+    }
     application.getSystemService(ConnectivityManager::class.java)?.let { connectivity ->
       viewModelScope.launch {
+        var routeCheck: Job? = null
+        var pendingNetworkLoss = false
         var previous = connectivity.activeNetwork
         phoneOffline = previous == null
         session.updateNetworkEnvironment(connectivity.classifyNetworkEnvironment(previous))
@@ -793,27 +836,39 @@ class GatewayViewModel internal constructor(application: Application, private va
           session.updateNetworkEnvironment(NetworkEnvironment.OTHER)
           if (realtimeEnabled) realtime.onNetworkChanged(NetworkStatus.UNKNOWN)
         }.collectLatest { event ->
-          val network = if (event == null) {
-            delay(400)
-            connectivity.activeNetwork
-          } else event
-          val changed = network != previous
+          val network = when {
+            event.network == null -> {
+              pendingNetworkLoss = true
+              delay(400)
+              connectivity.activeNetwork
+            }
+            event.pathChanged -> {
+              delay(250)
+              connectivity.activeNetwork
+            }
+            else -> event.network
+          }
+          val changed = event.pathChanged || network != previous || (pendingNetworkLoss && network != null)
+          pendingNetworkLoss = false
           previous = network
           phoneOffline = network == null
           val environment = connectivity.classifyNetworkEnvironment(network)
-          session.updateNetworkEnvironment(environment)
+          if (changed) session.updateNetworkEnvironment(environment)
           if (changed && realtimeEnabled) {
+            routeCheck?.cancel()
+            val frames = realtime.inboundFrameCount()
             realtime.onNetworkChanged(if (network == null) NetworkStatus.OFFLINE else NetworkStatus.ONLINE)
-            if (network != null) {
+            // A slow route check must not hold up observation of the next network.
+            if (network != null) routeCheck = launch {
               delay(700)
-              val switched = withContext(Dispatchers.IO) {
+              val switched = runInterruptible(Dispatchers.IO) {
                 runCatching { session.evaluateBestRoute(environment, forceFailover = false) }.getOrDefault(false)
               }
               if (switched) {
                 session.currentProfile()?.let { updated ->
                   mutableState.update { it.copy(profile = updated) }
                 }
-                realtime.retryNow()
+                if (realtimeEnabled && frames == realtime.inboundFrameCount()) realtime.retryNow()
               }
             }
           }
@@ -4293,7 +4348,7 @@ class GatewayViewModel internal constructor(application: Application, private va
     mutableState.update { it.copy(selectedConversationId = id, desktopChatTarget = cached?.desktopChatTarget,
       approvalTier = "auto", interactionMode = "default", approvalGrants = emptyList(),
       approvalSaving = false, approvalError = null,
-      taskConversationTaskId = taskId, restoringHomeChat = false,
+      taskConversationTaskId = taskId, localChatDraft = false, restoringHomeChat = false,
       automationConfigurationChat = automationConfiguration,
       projectChatOriginId = projectChatOriginId ?: it.projectChatOriginId.takeIf { taskId != null || automationConfiguration },
       clarification = cached?.clarification, clarificationBusy = false, clarificationError = null,
@@ -4366,13 +4421,13 @@ class GatewayViewModel internal constructor(application: Application, private va
             text = runCatching { conversations.composerDraft(id) }.getOrDefault(""),
             refs = runCatching { conversations.composerRefs(id) }.getOrDefault(emptyList()),
             attachments = runCatching { conversations.composerAttachments(id) }.getOrDefault(emptyList()),
-            pending = runCatching { conversations.pendingInput(id) }.getOrNull(),
+            pending = runCatching { conversations.pendingInput(id, includeQueued = false) }.getOrNull(),
           )
         }
         val (local, composer, refs, attachments, pending) = restored
         if (revision == historyRevision) mutableState.update {
           it.copy(draftText = composer, draftRefs = refs, draftAttachments = attachments, pendingInput = pending,
-            taskConversationTaskId = taskId ?: pending?.taskId,
+            taskConversationTaskId = taskId ?: pending?.taskId, localChatDraft = local != null,
             taskScopeLoading = local == null && taskId == null && pending?.taskId == null,
             selectedAgentId = local?.agentId.orEmpty())
         }
@@ -5456,7 +5511,7 @@ class GatewayViewModel internal constructor(application: Application, private va
         val (history, pending) = runInterruptible(Dispatchers.IO) {
           val isLocalDraft = runCatching { conversations.draft(id) != null }.getOrDefault(false)
           val loadedHistory = if (isLocalDraft) null else conversations.history(id)
-          val loadedPending = runCatching { conversations.pendingInput(id) }.getOrNull()
+          val loadedPending = runCatching { conversations.pendingInput(id, includeQueued = false) }.getOrNull()
           loadedHistory to loadedPending
         }
         if (revision == historyRevision && history != null) wakeRealtimeIfAuthBlocked()
@@ -5531,13 +5586,31 @@ class GatewayViewModel internal constructor(application: Application, private va
     }
   }
 
+  private suspend fun fetchActiveRunAfterInterruption(id: String): String? {
+    var retryMs = 2_000L
+    while (true) {
+      try {
+        return runInterruptible(Dispatchers.IO) { conversations.activeRun(id) }
+      } catch (error: Exception) {
+        if (!error.isChatConnectionError()) throw error
+        val current = mutableState.value
+        if (current.selectedConversationId != id || !realtimeEnabled ||
+          current.realtimeStatus != "connected" || returnedFromBackground) throw error
+        delay(retryMs)
+        retryMs = (retryMs * 2).coerceAtMost(15_000L)
+        if (mutableState.value.selectedConversationId != id || !realtimeEnabled ||
+          mutableState.value.realtimeStatus != "connected" || returnedFromBackground) throw error
+      }
+    }
+  }
+
   private fun refreshRunState(id: String) {
     if (mutableState.value.selectedConversationId != id) return
     runStateJob?.cancel()
     runStateJob = viewModelScope.launch {
       try {
         val previousRunId = mutableState.value.activeRunId
-        val runId = runInterruptible(Dispatchers.IO) { conversations.activeRun(id) }
+        val runId = fetchActiveRunAfterInterruption(id)
         wakeRealtimeIfAuthBlocked()
         if (mutableState.value.selectedConversationId == id && mutableState.value.activeRunId == previousRunId) {
           mutableState.update {
@@ -6804,6 +6877,79 @@ class GatewayViewModel internal constructor(application: Application, private va
     }
   }
 
+  private suspend fun drainOutbox() {
+    val outbox = conversations.outbox ?: return
+    var retryMs = 1_000L
+    for (wake in outboxWake) {
+      val profile = mutableState.value.profile ?: continue
+      fun current(): Boolean = mutableState.value.profile?.let {
+        it.gatewayId == profile.gatewayId && it.deviceId == profile.deviceId
+      } == true
+      try {
+        val rows = withContext(Dispatchers.IO) { outbox.list(profile) }
+        if (!current()) continue
+        mutableState.update { it.copy(queuedInputs = rows) }
+        val head = ChatOutbox.next(rows) ?: continue
+        if (mutableState.value.realtimeStatus != "connected") continue
+        val transcript = try {
+          runInterruptible(Dispatchers.IO) {
+            if (!head.attempted) outbox.markAttempted(profile, head.input.clientMessageId)
+            conversations.sendQueued(profile, head, realtime.turnClaim())
+          }
+        } catch (error: CancellationException) {
+          throw error
+        } catch (error: Exception) {
+          if (!current()) continue
+          if (ChatOutbox.interrupted(error)) throw error
+          withContext(Dispatchers.IO) { outbox.finish(profile, head.input.clientMessageId, failed = true) }
+          outboxWake.trySend(Unit)
+          continue
+        }
+        withContext(Dispatchers.IO) { outbox.finish(profile, head.input.clientMessageId, transcript = transcript) }
+        retryMs = 1_000L
+        if (current() && mutableState.value.selectedConversationId == head.conversationId) {
+          if (head.startsConversation) mutableState.update {
+            it.copy(localChatDraft = false, historyTranscriptId = transcript, draftModelReady = true, draftModelLoading = false)
+          }
+          refreshSelectedHistory(head.conversationId)
+          refreshRunState(head.conversationId)
+        }
+        outboxWake.trySend(Unit)
+      } catch (error: CancellationException) {
+        throw error
+      } catch (_: Exception) {
+        // A new route or account can become available during backoff.
+        withTimeoutOrNull(retryMs) { outboxWake.receive() }
+        retryMs = (retryMs * 2).coerceAtMost(15_000L)
+        outboxWake.trySend(Unit)
+      }
+    }
+  }
+
+  private suspend fun enqueueChat(profile: GatewayProfile, entry: QueuedChatInput) {
+    val outbox = checkNotNull(conversations.outbox)
+    val input = entry.input
+    val id = entry.conversationId
+    val rows = withContext(Dispatchers.IO) {
+      check(session.currentProfile()?.gatewayId == profile.gatewayId && session.currentProfile()?.deviceId == profile.deviceId)
+      outbox.enqueue(profile, entry)
+      runCatching {
+        if (conversations.composerDraft(id) == input.content) conversations.saveComposerDraft(id, "")
+        if (conversations.composerRefs(id) == input.contextRefs) conversations.saveComposerRefs(id, emptyList())
+      }
+      outbox.list(profile)
+    }
+    mutableState.update { state ->
+      if (state.profile?.gatewayId != profile.gatewayId || state.profile.deviceId != profile.deviceId) state
+      else if (state.selectedConversationId != id) state.copy(queuedInputs = rows)
+      else state.copy(queuedInputs = rows, sending = false, optimisticText = "", pendingInput = null,
+        draftText = if (state.draftText == input.content) "" else state.draftText,
+        draftRefs = state.draftRefs - input.contextRefs.toSet(),
+        draftAttachments = state.draftAttachments - input.attachments.toSet())
+    }
+    outboxWake.trySend(Unit)
+  }
+
   fun sendMessage(conversationId: String) {
     val current = mutableState.value
     if (current.selectedConversationId != conversationId || current.pendingInput != null) return
@@ -6813,6 +6959,28 @@ class GatewayViewModel internal constructor(application: Application, private va
   fun retryPendingInput() {
     val current = mutableState.value
     val id = current.selectedConversationId ?: return
+    val failed = current.queuedInputs.firstOrNull { it.conversationId == id && it.failed }
+    if (failed != null && current.pendingInput == null) {
+      val profile = current.profile ?: return
+      if (current.draftText.isNotEmpty() || current.draftRefs.isNotEmpty() || current.draftAttachments.isNotEmpty()) return
+      viewModelScope.launch {
+        try {
+          withContext(Dispatchers.IO) {
+            check(session.currentProfile()?.gatewayId == profile.gatewayId && session.currentProfile()?.deviceId == profile.deviceId)
+            conversations.saveComposerDraft(id, failed.input.content)
+            conversations.saveComposerRefs(id, failed.input.contextRefs)
+            conversations.restoreQueuedDraft(profile, failed)
+          }
+          if (mutableState.value.selectedConversationId == id && mutableState.value.profile?.gatewayId == profile.gatewayId) {
+            mutableState.update { it.copy(draftText = failed.input.content, draftRefs = failed.input.contextRefs,
+              draftAttachments = failed.input.attachments) }
+          }
+          outboxWake.trySend(Unit)
+        } catch (error: CancellationException) { throw error }
+        catch (_: Exception) { mutableState.update { it.copy(sendError = true) } }
+      }
+      return
+    }
     val pending = current.pendingInput ?: return
     sendContent(id, pending.content)
   }
@@ -6820,6 +6988,10 @@ class GatewayViewModel internal constructor(application: Application, private va
   private fun sendContent(id: String, content: String, modelPrepared: Boolean = false,
     refsOverride: List<ConversationContextRef>? = null,
     attachmentsOverride: List<ChatAttachment>? = null, preserveDraft: Boolean = false): Boolean {
+    val original = mutableState.value
+    val profile = original.profile ?: return false
+    val queueable = !preserveDraft && original.canQueueChat(content) && original.pendingInput == null
+    val waiting = original.queuedInputs.any { it.conversationId == id }
     val refs = refsOverride ?: mutableState.value.pendingInput?.contextRefs ?: mutableState.value.draftRefs
     val attachments = attachmentsOverride ?: mutableState.value.pendingInput?.attachments ?: mutableState.value.draftAttachments
     if ((content.isBlank() && refs.isEmpty() && attachments.isEmpty()) ||
@@ -6827,13 +6999,16 @@ class GatewayViewModel internal constructor(application: Application, private va
       mutableState.value.attachmentLoading ||
       mutableState.value.isConversationDeleting(id) ||
       mutableState.value.taskScopeLoading ||
-      (!modelPrepared && !mutableState.value.draftModelReady) ||
-      mutableState.value.realtimeStatus != "connected") return false
+      (!modelPrepared && !original.draftModelReady && !(queueable && original.realtimeStatus != "connected")) ||
+      ((original.realtimeStatus != "connected" || waiting) && !queueable)) return false
     val accepted = acceptedSuggestion?.takeIf { !preserveDraft && content.isNotBlank() &&
       it.gatewayId == mutableState.value.profile?.gatewayId && it.deviceId == mutableState.value.profile?.deviceId &&
       it.suggestion.conversationId == id &&
       it.suggestion.transcriptId == mutableState.value.historyTranscriptId }
     val clientMessageId = mutableState.value.pendingInput?.clientMessageId ?: UUID.randomUUID().toString()
+    val queued = QueuedChatInput(id, if (original.localChatDraft) "" else original.historyTranscriptId.orEmpty(),
+      PendingInput(clientMessageId, content, original.taskConversationTaskId, refs, attachments),
+      startsConversation = original.localChatDraft)
     val optimisticText = content.ifBlank { (attachments.map { it.name } + refs.map { it.title }).joinToString("\n") }
     mutableState.update { it.copy(sending = true, sendError = false, sendErrorDetail = null,
       runProgress = if (it.activeRunId == null) AssistantRunProgress() else it.runProgress,
@@ -6845,7 +7020,12 @@ class GatewayViewModel internal constructor(application: Application, private va
       try {
         draftWriteJob?.join()
         refWriteJob?.join()
-        val taskId = mutableState.value.taskConversationTaskId
+        if (queueable && (original.realtimeStatus != "connected" || waiting ||
+            withContext(Dispatchers.IO) { conversations.outbox?.list(profile)?.any { it.conversationId == id } == true })) {
+          enqueueChat(profile, queued)
+          return@launch
+        }
+        val taskId = original.taskConversationTaskId
         val runId = runInterruptible(Dispatchers.IO) {
           if (taskId != null) conversations.sendTask(taskId, id, content, realtime.turnClaim(), refs, attachments, clientMessageId)
           else conversations.send(id, content, realtime.turnClaim(), refs, attachments, clientMessageId)
@@ -6863,7 +7043,7 @@ class GatewayViewModel internal constructor(application: Application, private va
             draftRefs = if (clearDraft && it.draftRefs.map { ref -> ref.copy(title = "") } ==
               refs.map { ref -> ref.copy(title = "") }) emptyList() else it.draftRefs,
             draftAttachments = it.draftAttachments.filterNot { item -> attachments.any { sent -> sent.id == item.id } },
-            pendingInput = null, activeRunId = runId.takeIf(String::isNotBlank),
+            pendingInput = null, localChatDraft = false, activeRunId = runId.takeIf(String::isNotBlank),
             runError = false, liveMessages = if (sameRun) it.liveMessages else emptyList(),
             runProgress = if (runId.isNotBlank()) it.runProgress.forRun(runId) else AssistantRunProgress()) }
           realtime.watchRun(runId.takeIf(String::isNotBlank))
@@ -6875,8 +7055,15 @@ class GatewayViewModel internal constructor(application: Application, private va
       } catch (error: CancellationException) {
         throw error
       } catch (error: Exception) {
+        if (queueable && ChatOutbox.interrupted(error)) {
+          try {
+            enqueueChat(profile, queued.copy(attempted = true))
+            return@launch
+          } catch (cancelled: CancellationException) { throw cancelled }
+          catch (_: Exception) { /* Preserve the draft if local storage fails. */ }
+        }
         Log.w("XopcAndroid", "Send failed: ${error.javaClass.simpleName}:${error.message}")
-        val pending = try { runInterruptible(Dispatchers.IO) { conversations.pendingInput(id) } }
+        val pending = try { runInterruptible(Dispatchers.IO) { conversations.pendingInput(id, includeQueued = false) } }
           catch (cancelled: CancellationException) { throw cancelled }
           catch (_: Exception) { null }
         if (mutableState.value.selectedConversationId == id) mutableState.update {

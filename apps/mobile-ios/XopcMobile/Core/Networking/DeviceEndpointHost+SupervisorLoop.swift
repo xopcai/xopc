@@ -76,6 +76,8 @@ extension DeviceEndpointHost {
             outcome = .failure(error)
         }
         if connectionState.activeAttemptGeneration == attemptGen {
+            connectionState.handoffDeadline?.cancel()
+            connectionState.handoffDeadline = nil
             connectionState.activeAttemptTask = nil
             connectionState.activeAttemptGeneration = nil
         }
@@ -112,7 +114,8 @@ extension DeviceEndpointHost {
             error: sessionEnd.error, closeCode: sessionEnd.closeCode, errorCode: sessionEnd.errorCode
         )
         let decision = connectionState.supervisor.recordDisconnect(
-            generation: generation, established: true, failedProbe: sessionEnd.failedProbe, classification: classification
+            generation: generation, established: true, failedProbe: sessionEnd.failedProbe, classification: classification,
+            foreground: backgroundedAtMs == nil
         )
         publishConnectionState()
         if sessionEnd.failedProbe, classification.blockedReason == nil,
@@ -131,6 +134,8 @@ extension DeviceEndpointHost {
         }
         if connectionState.resetRetryRequested {
             connectionState.resetRetryRequested = false
+            lastCloseCode = nil
+            lastErrorCode = nil
             connectionState.supervisor.resetBackoffState()
             return
         }
@@ -141,7 +146,8 @@ extension DeviceEndpointHost {
         lastCloseCode = nil
         lastErrorCode = nil
         let decision = connectionState.supervisor.recordDisconnect(
-            generation: generation, established: false, failedProbe: false, classification: classification
+            generation: generation, established: false, failedProbe: false, classification: classification,
+            foreground: backgroundedAtMs == nil
         )
         publishConnectionState()
         if classification.blockedReason == nil,
@@ -395,6 +401,7 @@ extension DeviceEndpointHost {
         connectionState.supervisor.stop()
         cancelStabilityReset()
         connectionState.backoffTimerTask?.cancel(); connectionState.backoffTimerTask = nil
+        connectionState.handoffDeadline?.cancel(); connectionState.handoffDeadline = nil
         connectionState.activeAttemptTask?.cancel(); connectionState.activeAttemptTask = nil
         connectionState.supervisorTask?.cancel(); connectionState.supervisorTask = nil
         stopNetworkMonitor()

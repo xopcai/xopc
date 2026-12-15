@@ -303,6 +303,7 @@ final class AssistantState {
         to conversation: ConversationSelection,
         using gateway: any GatewayServing,
         onMaterialized: ((ConversationSelection) -> Void)? = nil,
+        onInterrupted: ((String) -> Bool)? = nil,
         onEnqueued: ((String) -> Void)? = nil
     ) async -> ConversationSelection? {
         let content = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -354,6 +355,11 @@ final class AssistantState {
         } catch is CancellationError {
             return nil
         } catch {
+            if isChatConnectionError(error), onInterrupted?(optimisticID) == true {
+                messages.removeAll { $0.id == optimisticID }
+                if runID == nil { activityLabel = nil }
+                return conversation
+            }
             guard loadedConversationID == conversation.id else { return nil }
             failedSend = (optimisticID, input)
             if let index = messages.firstIndex(where: { $0.id == optimisticID }) {

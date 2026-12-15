@@ -17,7 +17,7 @@ export const LONG_BACKGROUND_AFTER_MS: number = 30000;
 export const SILENT_SOCKET_CHECK_AFTER_MS: number = 500;
 export const SILENT_SOCKET_RECHECK_EVERY_MS: number = 1000;
 export const REMOTE_SILENT_SOCKET_AFTER_MS: number = 2500;
-export const P2P_SILENT_SOCKET_AFTER_MS: number = 1200;
+const FOREGROUND_RETRY_MAX_MS: number = 15000;
 
 export interface XopcTransportState {
   phase: TransportPhase;
@@ -39,14 +39,14 @@ export interface XopcSubscriptionState {
   error?: string;
 }
 
-export function computeRetryDelayMs(failureCount: number, established: boolean, random: number = Math.random()): number {
+export function computeRetryDelayMs(failureCount: number, established: boolean, random: number = Math.random(), foreground: boolean = false): number {
   const rand = Number.isFinite(random) ? Math.min(1, Math.max(0, random)) : 0;
   const count = Number.isFinite(failureCount) && failureCount > 0 ? Math.floor(failureCount) : 0;
   if (established && count === 0) {
     return Math.round(250 * (0.5 + rand * 0.5));
   }
   const exponent = Math.min(30, count + 1);
-  const ceiling = Math.min(300000, 1000 * Math.pow(2, exponent));
+  const ceiling = Math.min(foreground ? FOREGROUND_RETRY_MAX_MS : 300000, 1000 * Math.pow(2, exponent));
   return Math.round(ceiling / 2 + (ceiling / 2) * rand);
 }
 
@@ -146,7 +146,7 @@ export function probeTimeoutMs(
   networkStatus: NetworkStatus = 'unknown',
   isP2pLink: boolean = false
 ): number {
-  if (reason === 'application-active-long') return 1500;
+  if (reason === 'application-active-long') return routeKind === 'remote' ? 3000 : 1500;
   if (reason === 'application-active') return 15000;
   if (reason === 'application-active-probe') {
     return isP2pLink || routeKind === 'loopback' || routeKind === 'lan' ? 3000 : 15000;

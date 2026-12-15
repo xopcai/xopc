@@ -19,6 +19,7 @@ import {
 export const HAPPY_EYEBALLS_FALLBACK_DELAY_MS: number = 1800;
 export const HAPPY_EYEBALLS_WIFI_DELAY_MS: number = 1500;
 export const HAPPY_EYEBALLS_CELLULAR_DELAY_MS: number = 700;
+const RECOVERY_FALLBACK_DELAY_MS: number = 350;
 const PROACTIVE_ROUTE_SWITCH_COOLDOWN_MS: number = 10000;
 
 // Refresh tokens rotate one-shot; any two sessions of the same Gateway (active + isolated probe/activation
@@ -43,7 +44,7 @@ async function withRefreshLock<T>(gatewayId: string, job: () => Promise<T>): Pro
 
 interface XopcStatusPayload { status: string; version?: string; }
 interface XopcRefreshCandidate { route: XopcRoute; origin: string; tokens: XopcTokens; }
-interface XopcRequestCandidate { route: XopcRoute; result: string; }
+interface XopcRequestCandidate { route: XopcRoute; origin: string; result: string; }
 interface XopcSendState { sent: boolean; }
 
 function raceStaggered<T>(
@@ -229,20 +230,29 @@ export class XopcGatewaySession {
         }
       }
 
-      await this.request('/api/health', 'GET');
+      await this.recoverRoute(environment);
       this.assertGeneration(generation);
-      const nextRouteId = this.profile?.activeRouteId ?? previousRouteId;
-      if (nextRouteId !== previousRouteId && this.profile) {
-        const updated = await this.profiles.setActiveRoute(this.profile.gatewayId, nextRouteId, false);
-        if (generation === this.generation) this.profile = updated;
-        return true;
-      }
-      return false;
+      return this.profile?.activeRouteId !== previousRouteId;
     } catch (_) {
       return false;
     } finally {
       this.evaluatingBestRoute = false;
     }
+  }
+
+  async recoverRoute(environment: XopcNetworkEnvironment): Promise<string> {
+    this.networkEnvironment = environment;
+    const generation = this.generation;
+    const previousRouteId = this.profile?.activeRouteId;
+    const winner = await this.requestWithOrigin('/api/health', 'GET', '', '', undefined, RECOVERY_FALLBACK_DELAY_MS);
+    this.assertGeneration(generation);
+    const current = this.profile;
+    if (current && current.activeRouteId === winner.route.id && previousRouteId !== winner.route.id) {
+      const updated = await this.profiles.setActiveRoute(current.gatewayId, winner.route.id, false);
+      this.assertGeneration(generation);
+      if (this.profile === current && current.activeRouteId === winner.route.id) this.profile = updated;
+    }
+    return winner.result;
   }
 
   constructor(store: XopcSecureStore = new XopcSecureStore(), crypto: XopcDeviceCrypto = new XopcDeviceCrypto(),
@@ -910,11 +920,12 @@ export class XopcGatewaySession {
           this.assertGeneration(generation);
           if (isCancelled()) throw new Error('OPERATION_CANCELLED');
           this.bindRequestProof(token, profile, retryOrigin);
-          result = await this.transport.request(retryOrigin, path, method, body, token, idempotencyKey, extraHeaders);
+          origin = retryOrigin;
+          result = await this.transport.request(origin, path, method, body, token, idempotencyKey, extraHeaders);
         }
         this.assertGeneration(generation);
         if (isCancelled()) throw new Error('OPERATION_CANCELLED');
-        return { route, result };
+        return { route, origin, result };
       } catch (error) {
         this.assertGeneration(generation);
         const err = error as Error;
@@ -932,6 +943,12 @@ export class XopcGatewaySession {
 
   async request(path: string, method: string = 'GET', body: string = '', idempotencyKey: string = '',
     extraHeaders?: Record<string, string>): Promise<string> {
+    const response = await this.requestWithOrigin(path, method, body, idempotencyKey, extraHeaders);
+    return response.result;
+  }
+
+  async requestWithOrigin(path: string, method: string, body: string, idempotencyKey: string = '',
+    extraHeaders?: Record<string, string>, fallbackDelayMs?: number): Promise<XopcRequestCandidate> {
     const generation = this.generation;
     const token = await this.accessToken();
     this.assertGeneration(generation);
@@ -960,12 +977,12 @@ export class XopcGatewaySession {
               this.attemptRequestRoute(profile, primaryRoute, path, method, body, token, idempotencyKey, generation, { sent: false }, isCancelled, extraHeaders),
             (isCancelled: () => boolean): Promise<XopcRequestCandidate> =>
               this.attemptRequestRoute(profile, fallbackRoute, path, method, body, token, idempotencyKey, generation, { sent: false }, isCancelled, extraHeaders),
-            this.effectiveHappyEyeballsDelayMs(),
+            fallbackDelayMs ?? this.effectiveHappyEyeballsDelayMs(),
             isFatalGetError
           );
           this.assertGeneration(generation);
           profile.activeRouteId = winner.route.id;
-          return winner.result;
+          return winner;
         } catch (error) {
           this.assertGeneration(generation);
           lastError = error as Error;
@@ -984,12 +1001,16 @@ export class XopcGatewaySession {
         const winner = await this.attemptRequestRoute(profile, route, path, method, body, token, idempotencyKey, generation, sendState, (): boolean => false, extraHeaders);
         this.assertGeneration(generation);
         profile.activeRouteId = winner.route.id;
-        return winner.result;
+        return winner;
       } catch (error) {
         this.assertGeneration(generation);
         lastError = error as Error;
-        // Never replay an ambiguous mutation on another route once sent; pre-send route failures may fall back.
-        if ((sendState.sent && method !== 'GET') || (error instanceof XopcHttpError && error.status < 500)) throw lastError;
+        // JSON upload chunks can repeat the same offset on another verified route.
+        const retryChunk = method === 'POST' && /^\/api\/files\/spaces\/[^/]+\/upload$/.test(path) &&
+          (lastError.message === 'NETWORK_TIMEOUT' || lastError.message === 'NETWORK_UNREACHABLE' ||
+          (error instanceof XopcHttpError && error.status >= 500));
+        if (!retryChunk && ((sendState.sent && method !== 'GET') ||
+          (error instanceof XopcHttpError && error.status < 500))) throw lastError;
       }
     }
     throw lastError;

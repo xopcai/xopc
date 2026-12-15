@@ -70,10 +70,13 @@ extension DeviceEndpointHost {
         bootstrap: Bootstrap,
         endpointId: String
     ) async throws -> PreparedSocketConnection {
+        // A route update can replace the host client while the ticket request is suspended.
+        let client = self.client
         let ticketEnvelope: GatewayEnvelope<RealtimeTicket> = try await client.request(
             path: "/api/realtime/tickets",
             method: "POST",
-            body: client.encoder.encode(RealtimeTicketCommand(clientId: endpointId, clientKind: "mobile", protocolVersion: 2))
+            body: client.encoder.encode(RealtimeTicketCommand(clientId: endpointId, clientKind: "mobile", protocolVersion: 2)),
+            timeout: 10
         )
         guard let ticket = ticketEnvelope.payload else {
             throw GatewayClientError.server(ticketEnvelope.error?.message ?? "无法建立实时连接")
@@ -138,6 +141,14 @@ extension DeviceEndpointHost {
         endpointId: String,
         endpoint: [String: Any]
     ) async throws -> [String: Any] {
+        // The first send also waits for the WebSocket upgrade.
+        let timeout = Task {
+            try? await Task.sleep(for: .seconds(10))
+            if !Task.isCancelled {
+                socket.cancel(with: .goingAway, reason: nil)
+            }
+        }
+        defer { timeout.cancel() }
         try await send("realtime.hello", [
             "ticket": ticket, "clientId": endpointId, "clientKind": "mobile", "subscriptions": [],
             "endpoint": endpoint,
@@ -151,13 +162,6 @@ extension DeviceEndpointHost {
                 "computer.takeover.v1"
             ]
         ])
-        let timeout = Task {
-            try? await Task.sleep(for: .seconds(10))
-            if !Task.isCancelled {
-                socket.cancel(with: .goingAway, reason: nil)
-            }
-        }
-        defer { timeout.cancel() }
         let ready = try await receive(socket).frame
         if ready["kind"] as? String == "realtime.error", let errPayload = ready["payload"] as? [String: Any] {
             let code = errPayload["code"] as? String
@@ -211,23 +215,43 @@ extension DeviceEndpointHost {
                     try Task.checkCancellation()
                     guard self.socket === socket else { break }
                     let foreground = await MainActor.run { UIApplication.shared.applicationState != .background }
+                    guard self.socket === socket, !Task.isCancelled else { break }
                     let activeTimeout = foreground ? foregroundTimeoutSeconds : backgroundTimeoutSeconds
-                    if Date().timeIntervalSince(lastReceivedAt) > activeTimeout {
+                    let waitingForProbe = probeTask != nil && Date().timeIntervalSince(lastPingSentAt) < 5
+                    if !waitingForProbe, Date().timeIntervalSince(lastReceivedAt) > activeTimeout {
                         teardownLiveSocket(error: GatewayClientError.transport, failedProbe: false, closeCode: nil, errorCode: nil)
                         break
                     }
-                    let pingInterval: TimeInterval = foreground ? 15 : 25
-                    if Date().timeIntervalSince(lastPingSentAt) >= pingInterval {
-                        lastPingSentAt = Date()
-                        try await send("realtime.ping", ["availability": foreground ? "foreground" : "background"])
-                    }
-                    try await publishAppProviderState(socket, force: false, foregroundOverride: foreground)
+                    // A stalled socket write must not stop the receive deadline from firing.
+                    guard heartbeatWrite == nil else { continue }
+                    heartbeatWrite = Task { await writeHeartbeat(socket, foreground: foreground) }
                 } catch {
-                    if self.socket === socket, !Task.isCancelled {
-                        teardownLiveSocket(error: error, failedProbe: false, closeCode: nil, errorCode: nil)
-                    }
                     break
                 }
+            }
+        }
+    }
+
+    private func writeHeartbeat(_ socket: URLSessionWebSocketTask, foreground: Bool) async {
+        guard self.socket === socket, !Task.isCancelled else { return }
+        defer {
+            if self.socket === socket { heartbeatWrite = nil }
+        }
+        do {
+            let pingInterval: TimeInterval = foreground ? 15 : 25
+            if foreground, backgroundedAtMs == nil, probeTask == nil, ProbePlan.shouldVerifyHeartbeat(
+                foreground: foreground, now: Date(), lastReceived: lastReceivedAt, lastPing: lastPingSentAt
+            ) {
+                await probeRoute(socket)
+                guard self.socket === socket, backgroundedAtMs == nil else { return }
+            } else if Date().timeIntervalSince(lastPingSentAt) >= pingInterval {
+                lastPingSentAt = Date()
+                try await send("realtime.ping", ["availability": foreground ? "foreground" : "background"])
+            }
+            try await publishAppProviderState(socket, force: false, foregroundOverride: foreground)
+        } catch {
+            if self.socket === socket, !Task.isCancelled {
+                teardownLiveSocket(error: error, failedProbe: false, closeCode: nil, errorCode: nil)
             }
         }
     }

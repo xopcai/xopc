@@ -33,6 +33,7 @@ import { getGatewayPrincipal, type GatewayPrincipal } from '../../security/gatew
 import { getDevice, isDeviceAccessSessionActive } from '../../../storage/sqlite/device-access-repository.js';
 import { ProjectOperatingViewService } from '../../../tasks/project-operating-view-service.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
+import { handleSessionCommand } from './session-command-handler.js';
 import { submitSessionInput } from './session-input-handler.js';
 
 function canReviewTask(principal: GatewayPrincipal): boolean {
@@ -275,6 +276,9 @@ export function registerTaskRoutes(authenticated: Hono, deps: AuthenticatedRoute
     const expectedConversationId = c.req.header('X-Xopc-Expected-Session-Key')?.trim();
     if (expectedConversationId && expectedConversationId !== active.conversationId) {
       return c.json({ ok: false, error: { code: 'CONFLICT', message: 'Task executor changed; refresh the conversation' } }, 409);
+    }
+    if (expectedConversationId && (await c.req.json().catch(() => null))?.kind === 'append') {
+      return handleSessionCommand(c, deps, false, active.conversationId);
     }
     return submitSessionInput(c, deps, active.conversationId, { taskConversation: true });
   });

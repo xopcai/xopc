@@ -440,27 +440,45 @@ async fn handle_local_request(
     let mut response = if can_replay {
         drop(body);
         let replay_head = ReplayableRequestHead::from_parts(&parts);
-        match forward_over_quic_stream(
+        let first = forward_over_quic_stream(
             peer_id,
             quic_send,
             quic_recv,
             replay_head.clone().into_empty_request(),
             shutdown_rx.clone(),
-        )
-        .await
-        {
-            Ok(resp) => resp,
-            Err(first_err)
-                if used_cached_conn
-                    && is_retryable_connection_error(first_err.hyper_error(), &quic_conn) =>
+        );
+        tokio::pin!(first);
+        // Only a public health read can trigger a speculative repair. Slow business
+        // requests and upgraded streams keep their own deadlines.
+        let check_path = used_cached_conn
+            && replay_head.method == Method::GET
+            && replay_head.uri.path() == "/api/health";
+        let response = tokio::select! {
+            biased;
+            result = &mut first => Some(result),
+            changed = peer.check_stalled_path(&quic_conn), if check_path => match changed {
+                Ok(false) => Some(first.await),
+                Ok(true) => None,
+                Err(err) => {
+                    warn!(%peer_id, %err, "failed to recover stalled health request");
+                    return proxy_status(StatusCode::BAD_GATEWAY, true);
+                }
+            },
+        };
+        match response {
+            Some(Ok(resp)) => resp,
+            Some(Err(err))
+                if !used_cached_conn
+                    || !is_retryable_connection_error(err.hyper_error(), &quic_conn) =>
             {
-                debug!(
-                    %peer_id,
-                    method = %replay_head.method,
-                    uri = %replay_head.uri,
-                    err = %first_err.hyper_error(),
-                    "idempotent request failed on stale cached QUIC connection, reconnecting and replaying once"
-                );
+                if is_retryable_connection_error(err.hyper_error(), &quic_conn) {
+                    peer.invalidate(&quic_conn);
+                }
+                warn!(%peer_id, err = %err.hyper_error(), "{} failed", err.stage());
+                return proxy_status(StatusCode::BAD_GATEWAY, true);
+            }
+            Some(Err(_)) | None => {
+                debug!(%peer_id, method = %replay_head.method, "retrying read on replacement QUIC connection");
                 peer.invalidate(&quic_conn);
                 let (fresh_conn, fresh_send, fresh_recv) = match open_bi_after_clear(peer).await {
                     Ok(triple) => triple,
@@ -487,13 +505,6 @@ async fn handle_local_request(
                         return proxy_status(StatusCode::BAD_GATEWAY, true);
                     }
                 }
-            }
-            Err(err) => {
-                if is_retryable_connection_error(err.hyper_error(), &quic_conn) {
-                    peer.invalidate(&quic_conn);
-                }
-                warn!(%peer_id, err = %err.hyper_error(), "{} failed", err.stage());
-                return proxy_status(StatusCode::BAD_GATEWAY, true);
             }
         }
     } else {

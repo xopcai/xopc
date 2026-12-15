@@ -35,8 +35,9 @@ extension GatewayClient {
         let compact = [URLQueryItem(name: "view", value: "compact")]
         let envelope: GatewayEnvelope<SessionCommandResult>
         do {
-            envelope = try await request(path: inputPath, queryItems: compact, method: "POST", body: body)
-        } catch let error as GatewayClientError where error.isConnectionInterruption && RouteKind.isP2pLink(url: configuration.baseURL) {
+            let headers = conversation.taskID == nil ? [:] : ["X-Xopc-Expected-Session-Key": conversation.id]
+            envelope = try await request(path: inputPath, queryItems: compact, method: "POST", body: body, extraHeaders: headers)
+        } catch let error as GatewayClientError where error.isConnectionInterruption {
             try Task.checkCancellation()
             let receiptPath = try "\(sessionPath)/input-receipts/\(pathSegment(clientMessageID))"
             let saved: GatewayEnvelope<SessionCommandResult>? = try? await request(path: receiptPath, queryItems: compact, timeout: 4)
@@ -52,6 +53,39 @@ extension GatewayClient {
         return result
     }
 
+    func deliverQueuedInput(_ item: QueuedChatInput) async throws -> String {
+        let conversation = item.conversation
+        let transcript = conversation.transcriptId
+        guard (conversation.isDraft && conversation.taskID == nil) || transcript?.isEmpty == false,
+              !item.draft.text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("/") else {
+            throw GatewayClientError.invalidResponse
+        }
+        var result: SessionCommandResult?
+        if item.attempted {
+            do {
+                let path = try "/api/sessions/\(conversation.id)/input-receipts/\(pathSegment(item.id))"
+                let saved: GatewayEnvelope<SessionCommandResult> = try await request(
+                    path: path, queryItems: [URLQueryItem(name: "view", value: "compact")], timeout: 5
+                )
+                guard saved.isSuccessful, let payload = saved.payload else { throw GatewayClientError.invalidResponse }
+                result = payload
+            } catch GatewayClientError.http(404, _) { /* No durable receipt yet. */ }
+        }
+        if result == nil {
+            try Task.checkCancellation()
+            let body = try await messageBody(
+                item.draft.text, attachments: item.draft.attachments, references: item.draft.references,
+                conversation: conversation, clientMessageID: item.id, expectedTranscript: transcript
+            )
+            try Task.checkCancellation()
+            result = try await submitMessageBody(body, conversation: conversation, clientMessageID: item.id)
+        }
+        guard let result, result.receipt.clientMessageId == item.id, result.receipt.conversationId == conversation.id,
+              !result.receipt.transcriptId.isEmpty, conversation.isDraft || result.receipt.transcriptId == transcript
+        else { throw GatewayClientError.invalidResponse }
+        return result.receipt.transcriptId
+    }
+
     static func isTaskDestructiveCommand(_ text: String) -> Bool {
         let token = text.trimmingCharacters(in: .whitespacesAndNewlines)
             .split(whereSeparator: \.isWhitespace).first.map(String.init) ?? ""
@@ -65,7 +99,8 @@ extension GatewayClient {
         attachments: [MessageAttachment],
         references: [ContextReference],
         conversation: ConversationSelection,
-        clientMessageID: String
+        clientMessageID: String,
+        expectedTranscript: String? = nil
     ) async throws -> Data {
         async let origin = DeviceEndpointPool.shared.origin(for: self)
         if conversation.isDraft {
@@ -98,6 +133,9 @@ extension GatewayClient {
         }
         guard let transcriptID, let configVersion = config.configVersion else {
             throw GatewayClientError.server("会话配置尚未就绪")
+        }
+        if let expectedTranscript, transcriptID != expectedTranscript {
+            throw GatewayClientError.http(statusCode: 409, message: nil)
         }
         let readyOrigin = try await origin
         let input = inputCommand(text: text, attachments: attachments, references: references, origin: readyOrigin)

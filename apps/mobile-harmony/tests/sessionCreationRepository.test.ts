@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mock = vi.hoisted(() => ({
-  request: vi.fn(), read: vi.fn(), save: vi.fn(), remove: vi.fn(), readCommand: vi.fn(),
+  queued: vi.fn(), dequeue: vi.fn(), updateQueued: vi.fn(), request: vi.fn(), read: vi.fn(), save: vi.fn(), remove: vi.fn(), readCommand: vi.fn(),
   saveCommand: vi.fn(), clearCommand: vi.fn(), uuid: vi.fn(), turnClaim: vi.fn(), assertConnection: vi.fn(), scope: 'gateway:device',
 }));
 
@@ -15,7 +15,7 @@ vi.mock('../entry/src/main/ets/service/deviceCrypto.ets', () => ({ XopcDeviceCry
 vi.mock('../entry/src/main/ets/service/secureStore.ets', () => ({ XopcSecureStore: class {} }));
 vi.mock('../entry/src/main/ets/service/chatHistoryCache.ets', () => ({ chatHistoryCache: { revision: () => 0 } }));
 vi.mock('../entry/src/main/ets/service/localSessionStore.ets', () => ({ localSessionStore: {
-  scope: () => mock.scope,
+  scope: () => mock.scope, queued: mock.queued, dequeue: mock.dequeue, updateQueued: mock.updateQueued,
   read: mock.read, save: mock.save, remove: mock.remove, readCommand: mock.readCommand,
   saveCommand: mock.saveCommand, clearCommand: mock.clearCommand,
 } }));
@@ -26,14 +26,64 @@ import { XopcHttpError } from '../entry/src/main/ets/service/transport.ets';
 
 const creation = { agentId: 'main', projectId: null, execution: null, temporary: false, model: 'provider/model', thinkingLevel: 'off' };
 const draft = () => ({ conversationId: 'draft-1', creation: { ...creation }, createdAt: '2026-09-27T00:00:00.000Z' });
-const response = (clientMessageId: string, activeRunId = 'run-1') => JSON.stringify({ payload: {
-  receipt: { conversationId: 'draft-1', clientMessageId, transcriptId: 'transcript-1', lifecycle: 'ready' },
-  session: { key: 'draft-1', transcriptId: 'transcript-1', messages: [] }, agentConfig: {}, inputState: { activeRunId },
+const response = (clientMessageId: string, activeRunId = 'run-1', transcriptId = 'transcript-1') => JSON.stringify({ payload: {
+  receipt: { conversationId: 'draft-1', clientMessageId, transcriptId, lifecycle: 'ready' },
+  session: { key: 'draft-1', transcriptId, messages: [] }, agentConfig: {}, inputState: { activeRunId },
 } });
 const timeout = () => Object.assign(new Error('request timed out'), { code: 2300028 });
 const httpError = (status: number) => Object.assign(new XopcHttpError(status), { status });
 
 describe('local-first session creation', () => {
+  const queued = () => ({ id: 'message-1', conversationId: 'draft-1', transcriptId: 'transcript-1',
+    text: 'hello', attachments: [], refs: [], attempted: true, failed: false });
+
+  it('recovers an accepted queued input after process restart with only a receipt lookup', async () => {
+    mock.request.mockResolvedValueOnce(response('message-1'));
+    await expect(new XopcChatRepository().deliverQueued(queued())).resolves.toBe('run-1');
+    expect(mock.request.mock.calls).toEqual([['/api/sessions/draft-1/input-receipts/message-1']]);
+    expect(mock.dequeue).toHaveBeenCalledWith('message-1', mock.scope);
+  });
+
+  it('creates a draft once and binds the next offline message to the returned transcript', async () => {
+    const first = { ...queued(), attempted: false, transcriptId: '', startsConversation: true };
+    const next = { ...first, id: 'next' };
+    mock.queued.mockResolvedValue([first, next]);
+    mock.read.mockResolvedValue(draft());
+    mock.request.mockResolvedValueOnce(response(first.id));
+    await expect(new XopcChatRepository().deliverQueued(first)).resolves.toBe('run-1');
+    expect(JSON.parse(mock.request.mock.calls[0][2])).toMatchObject({ kind: 'start', clientMessageId: first.id });
+    expect(mock.updateQueued).toHaveBeenCalledWith(expect.objectContaining({
+      id: 'next', startsConversation: false, transcriptId: 'transcript-1',
+    }), mock.scope);
+    expect(mock.remove).toHaveBeenCalledWith(first.conversationId, mock.scope);
+    expect(mock.dequeue).toHaveBeenCalledWith(first.id, mock.scope);
+  });
+
+  it('only submits a queued input after a missing receipt and keeps the same identity', async () => {
+    const item = queued();
+    mock.request.mockRejectedValueOnce(httpError(404))
+      .mockResolvedValueOnce(JSON.stringify({ payload: { configVersion: 4 } }))
+      .mockResolvedValueOnce(response(item.id));
+    await expect(new XopcChatRepository().deliverQueued(item)).resolves.toBe('run-1');
+    expect(mock.request.mock.calls.map(call => call[1] ?? 'GET')).toEqual(['GET', 'GET', 'POST']);
+    expect(JSON.parse(mock.request.mock.calls[2][2])).toMatchObject({
+      clientMessageId: item.id, expectedTranscriptId: item.transcriptId,
+    });
+    expect(mock.updateQueued.mock.invocationCallOrder[0]).toBeLessThan(mock.request.mock.invocationCallOrder[2]);
+    expect(mock.dequeue).toHaveBeenCalledOnce();
+  });
+
+  it('does not replay or discard an ambiguous input on receipt errors or transcript changes', async () => {
+    const repository = new XopcChatRepository();
+    mock.request.mockRejectedValueOnce(httpError(503)).mockResolvedValueOnce(response('other-message'));
+    await expect(repository.deliverQueued(queued())).rejects.toMatchObject({ status: 503 });
+    await expect(repository.deliverQueued(queued())).rejects.toThrow('INVALID_INPUT_RECEIPT');
+    mock.read.mockResolvedValueOnce(draft());
+    await expect(repository.deliverQueued(queued())).rejects.toThrow('SESSION_CHANGED');
+    expect(mock.request.mock.calls.map(call => call[1] ?? 'GET')).toEqual(['GET', 'GET']);
+    expect(mock.dequeue).not.toHaveBeenCalled();
+  });
+
   it('recovers a lost acceptance without submitting the first input again', async () => {
     mock.read.mockResolvedValue(draft());
     mock.request.mockRejectedValueOnce(timeout()).mockResolvedValueOnce(response('message-1'));
@@ -240,22 +290,24 @@ describe('local-first session creation', () => {
     expect(mock.request.mock.calls[0][0]).toBe('/api/tasks/task%2F1/conversation');
     mock.request.mockResolvedValueOnce(JSON.stringify({ payload: { configVersion: 4 } }))
       .mockResolvedValueOnce(JSON.stringify({ ok: true, payload: {
-        conversationId: 'task-chat', state: { activeRunId: 'task-run' }
+        receipt: { conversationId: 'task-chat', clientMessageId: 'message-1', transcriptId: 'transcript-1' },
+        session: { transcriptId: 'transcript-1' }, inputState: { activeRunId: 'task-run' }
       } }));
     await expect(repository.send('task-chat', 'continue task', 'message-1', 'transcript-1', [], [], 'task/1'))
       .resolves.toBe('task-run');
     expect(mock.request.mock.calls[2][0]).toBe('/api/tasks/task%2F1/inputs');
     expect(JSON.parse(mock.request.mock.calls[2][2])).toMatchObject({
       clientMessageId: 'message-1', expectedTranscriptId: 'transcript-1', configVersion: 4,
-      content: 'continue task', delivery: 'steer', interrupt: false, origin: { type: 'endpoint', endpointId: 'phone', token: 'claim' }
+      kind: 'append', input: { content: 'continue task' }, delivery: 'steer', interrupt: false,
+      origin: { type: 'endpoint', endpointId: 'phone', token: 'claim' }
     });
-    expect(JSON.parse(mock.request.mock.calls[2][2])).not.toHaveProperty('kind');
+    expect(mock.request.mock.calls[2][4]).toEqual({ 'X-Xopc-Expected-Session-Key': 'task-chat' });
   });
 
   it('sends using transcriptId from agent-config without fetching history when history failed to load', async () => {
     mock.request
       .mockResolvedValueOnce(JSON.stringify({ payload: { configVersion: 7, transcriptId: 'transcript-from-config' } }))
-      .mockResolvedValueOnce(response('message-1'));
+      .mockResolvedValueOnce(response('message-1', 'run-1', 'transcript-from-config'));
     await expect(new XopcChatRepository().send('draft-1', 'hello', 'message-1')).resolves.toBe('run-1');
     expect(mock.request.mock.calls.map(call => call[0])).toEqual([
       '/api/sessions/draft-1/agent-config',
@@ -273,7 +325,7 @@ describe('local-first session creation', () => {
     mock.request
       .mockResolvedValueOnce(JSON.stringify({ payload: { configVersion: 7 } }))
       .mockResolvedValueOnce(JSON.stringify({ session: { key: 'draft-1', transcriptId: 'transcript-from-history', messages: [] }, pagination: { hasMore: false } }))
-      .mockResolvedValueOnce(response('message-1'));
+      .mockResolvedValueOnce(response('message-1', 'run-1', 'transcript-from-history'));
     await expect(new XopcChatRepository().send('draft-1', 'hello', 'message-1')).resolves.toBe('run-1');
     expect(mock.request.mock.calls.map(call => call[0])).toEqual([
       '/api/sessions/draft-1/agent-config',

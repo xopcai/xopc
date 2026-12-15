@@ -2,7 +2,7 @@ import { XopcChatRepository } from '../repository/chatRepository';
 import { realtimeClient } from '../service/realtimeClient';
 import { gatewaySession } from '../service/gatewaySession';
 import {
-  XopcAgentReaction, XopcChatRow, XopcStreamEvent, XopcChatAttachment, XopcContextRef, XopcInputState,
+  XopcQueuedInput, XopcAgentReaction, XopcChatRow, XopcStreamEvent, XopcChatAttachment, XopcContextRef, XopcInputState,
   XopcHistoryMedia, XopcMessage, XopcHistory, XopcStreamPayload, XopcNextTurnSuggestion,
   XopcSessionHandoffFromMeta, XopcSessionHandoffLinkMeta, XopcSecretRequestView, XopcSecretSubmission,
   XopcSecretStreamPayload, extractSecretRequestErrorMessage, sanitizeSecretRequestView, upsertSecretRequest
@@ -23,12 +23,14 @@ const CONNECTION_NOTICE_DELAY_MS = 1500;
 const CONNECTION_RETRY_DELAY_MS = 8000;
 
 interface XopcPendingChatSend {
+  scope: string;
   conversationId: string;
   transcriptId?: string;
   row: XopcChatRow;
   attachments: XopcChatAttachment[];
   refs: XopcContextRef[];
   suggestion?: XopcSuggestionImpression;
+  durable?: XopcQueuedInput;
 }
 
 interface XopcSuggestionImpression {
@@ -118,6 +120,11 @@ export class XopcChatViewModel {
   private onUnavailable?: (id: string) => void;
   private disposed: boolean = false;
   private recoveryRequest: number = 0;
+  private queueTimer: number = -1;
+  private syncRetryTimer: number = -1;
+  private syncRetryDelay: number = 2000;
+  private static delivering: boolean = false;
+  private queueDelay: number = 1000;
   private recoverAfterLoad: boolean = false;
   private connectionNoticeTimer: number = -1;
   private hasNetworkHistory: boolean = false;
@@ -163,6 +170,8 @@ export class XopcChatViewModel {
   }
 
   deactivate(): void {
+    this.resetSyncRetry();
+    clearTimeout(this.queueTimer); this.queueTimer = -1;
     this.flushStream();
     clearTimeout(this.refreshTimer); this.refreshTimer = -1;
     this.observeNextTurnSuggestion('');
@@ -199,6 +208,7 @@ export class XopcChatViewModel {
       return;
     }
     this.clearConnectionNotice();
+    if (state === 'connected') this.wakeQueue();
     if (recover && state === 'connected' && this.selectedId) {
       if (this.loading) this.recoverAfterLoad = true;
       else this.recoverConnection();
@@ -251,14 +261,34 @@ export class XopcChatViewModel {
     }
   }
 
+  private resetSyncRetry(): void {
+    clearTimeout(this.syncRetryTimer);
+    this.syncRetryTimer = -1;
+    this.syncRetryDelay = 2000;
+  }
+
+  private scheduleSyncRetry(): void {
+    if (!this.connectionError || this.disposed || this.connection !== 'connected' || !this.selectedId
+      || XopcChatViewModel.owner !== this || this.syncRetryTimer !== -1) return;
+    this.syncRetryTimer = setTimeout((): void => {
+      this.syncRetryTimer = -1;
+      if (!this.connectionError || this.disposed || this.connection !== 'connected' || XopcChatViewModel.owner !== this) return;
+      if (this.loading || this.sending) { this.scheduleSyncRetry(); return; }
+      this.syncRetryDelay = Math.min(15000, this.syncRetryDelay * 2);
+      void this.recover();
+    }, this.syncRetryDelay);
+  }
+
   private setSyncError(raw: string): void {
     this.connectionError = classifyUserError(raw) === 'offline' || /^HTTP_50[234]$/.test(raw) ? raw : '';
     this.error = raw;
+    this.scheduleSyncRetry();
     this.subscriptionSyncState = this.hasVisibleHistoryData() ? 'cached' : 'empty';
   }
 
   private finishLoading(): void {
     this.loading = false;
+    this.wakeQueue();
     const recover = this.recoverAfterLoad;
     this.recoverAfterLoad = false;
     if (recover && this.connection === 'connected' && this.connectionError && this.error === this.connectionError) {
@@ -335,6 +365,7 @@ export class XopcChatViewModel {
       realtimeClient.unsubscribe(this.secretSessionTopic);
       this.secretSessionTopic = '';
     }
+    this.resetSyncRetry();
     this.selection++; this.historyRequest++; this.olderPending = false;
     this.clearAcceptedSuggestion();
     this.observeNextTurnSuggestion('');
@@ -359,6 +390,7 @@ export class XopcChatViewModel {
       const local = await this.repository.draft(id);
       if (this.disposed || selection !== this.selection) return;
       if (local) { this.agentId = local.creation.agentId; this.projectId = local.creation.projectId || ''; }
+      await this.restoreQueued(id, selection);
       await this.restorePendingInput(id, selection);
       if (this.disposed || selection !== this.selection) return;
       await this.repository.reconcile(id);
@@ -413,6 +445,7 @@ export class XopcChatViewModel {
       }
       const run = await this.repository.activeRun(id);
       if (request !== this.recoveryRequest || selection !== this.selection || this.disposed) return;
+      if (!this.connectionError) this.resetSyncRetry();
       // A terminal event received during recovery must not resurrect its run.
       if (this.runId !== previousRun) return;
       if (!run.active && previousRun) {
@@ -521,7 +554,7 @@ export class XopcChatViewModel {
       }
       if (result.session.transcriptId) {
         this.outbox.forEach((input: XopcPendingChatSend, id: string): void => {
-          if (input.conversationId === this.selectedId && input.transcriptId && input.transcriptId !== result.session.transcriptId) this.outbox.delete(id);
+          if (!input.durable && input.conversationId === this.selectedId && input.transcriptId && input.transcriptId !== result.session.transcriptId) this.outbox.delete(id);
         });
       }
       const syncMode = !older ? result.pagination.syncMode : undefined;
@@ -727,9 +760,103 @@ export class XopcChatViewModel {
     }
   }
 
+  canQueue(content: string): boolean {
+    return (this.localDraft ? !this.taskId : !!this.transcriptId) && !content.trimStart().startsWith('/')
+      && realtimeClient.currentTransportState().phase !== 'blocked';
+  }
+
+  private async restoreQueued(id: string, selection: number): Promise<void> {
+    const scope = this.suggestionScope();
+    let queued: XopcQueuedInput[] = [];
+    try { queued = await this.repository.queued(); }
+    catch (_) { return; }
+    if (this.disposed || selection !== this.selection || scope !== this.suggestionScope()) return;
+    for (const item of queued) {
+      if (item.conversationId !== id) continue;
+      const media = item.attachments.map((file: XopcChatAttachment, index: number): XopcHistoryMedia => ({
+        id: item.id + ':attachment:' + index, name: file.name, type: file.type, mimeType: file.mimeType,
+        size: file.size, uri: file.uri || '', data: file.data, workspaceRelativePath: file.workspaceRelativePath, duration: file.duration }));
+      const row: XopcChatRow = { id: item.id, role: 'user', text: item.text, media: chatAttachments(media, item.id),
+        refs: item.refs, timestampMs: item.timestampMs, sendState: item.failed ? 'failed' : 'queued' };
+      this.outbox.set(item.id, { scope, conversationId: id, transcriptId: item.transcriptId, row, attachments: item.attachments,
+        refs: item.refs, durable: item });
+      if (!this.rows.some((saved: XopcChatRow): boolean => saved.id === item.id)) this.rows = this.rows.concat([row]);
+    }
+  }
+
+  private async queueInput(input: XopcPendingChatSend, attempted: boolean): Promise<boolean> {
+    const item: XopcQueuedInput = { id: input.row.id, conversationId: input.conversationId,
+      transcriptId: input.transcriptId || '', startsConversation: this.localDraft, taskId: this.taskId || undefined, text: input.row.text, attachments: input.attachments,
+      refs: input.refs, timestampMs: input.row.timestampMs, attempted, failed: false };
+    try {
+      await this.repository.enqueue(item);
+      input.durable = item;
+      this.updateSendState(input, 'queued');
+      this.wakeQueue();
+      return true;
+    } catch (error) {
+      this.error = (error as Error).message;
+      this.updateSendState(input, 'failed');
+      return false;
+    }
+  }
+
+  private wakeQueue(delayMs: number = 0): void {
+    if (this.disposed || XopcChatViewModel.owner !== this || this.connection !== 'connected') return;
+    clearTimeout(this.queueTimer);
+    this.queueTimer = setTimeout((): void => {
+      this.queueTimer = -1;
+      void this.flushQueue();
+    }, delayMs);
+  }
+
+  private async flushQueue(): Promise<void> {
+    if (this.disposed || XopcChatViewModel.owner !== this || this.connection !== 'connected') return;
+    if (this.sending || this.loading || XopcChatViewModel.delivering) { this.wakeQueue(500); return; }
+    XopcChatViewModel.delivering = true;
+    const scope = this.suggestionScope();
+    try {
+      const queued = await this.repository.queued();
+      if (this.disposed || XopcChatViewModel.owner !== this || scope !== this.suggestionScope() || this.connection !== 'connected') return;
+      const blocked: Set<string> = new Set<string>();
+      for (const item of queued) {
+        if (item.failed) blocked.add(item.conversationId);
+        if (blocked.has(item.conversationId)) continue;
+        const input = this.outbox.get(item.id);
+        try {
+          const run = await this.repository.deliverQueued(item);
+          if (scope !== this.suggestionScope()) return;
+          if (input) { input.durable = undefined; this.updateSendState(input, 'sent'); }
+          if (!this.disposed && this.selectedId === item.conversationId && XopcChatViewModel.owner === this) {
+            if (item.startsConversation) {
+              this.localDraft = false;
+              this.transcriptId = item.transcriptId;
+              this.trackSession(item.conversationId);
+            }
+            if (run && item.transcriptId === this.transcriptId) this.trackRun(run);
+            void this.recover();
+          }
+        } catch (error) {
+          if (scope !== this.suggestionScope()) return;
+          if (this.repository.recoverableSend(error as Error) || this.connection !== 'connected'
+            || classifyUserError((error as Error).message) === 'offline') throw error as Error;
+          await this.repository.failQueued(item);
+          if (input) { input.durable = item; this.updateSendState(input, 'failed'); }
+        }
+        this.queueDelay = 1000;
+        this.wakeQueue();
+        return;
+      }
+    } catch (_) {
+      this.wakeQueue(this.queueDelay);
+      this.queueDelay = Math.min(15000, this.queueDelay * 2);
+    } finally { XopcChatViewModel.delivering = false; }
+  }
+
   private async restorePendingInput(id: string, selection: number): Promise<void> {
+    const scope = this.suggestionScope();
     const command = await this.repository.pendingInput(id);
-    if (!command || this.disposed || selection !== this.selection || this.outbox.has(command.clientMessageId)) return;
+    if (!command || scope !== this.suggestionScope() || this.disposed || selection !== this.selection || this.outbox.has(command.clientMessageId)) return;
     const attachments = (command.input.attachments || []).map((file: XopcInputAttachment): XopcChatAttachment => ({
       type: file.type, name: file.name, mimeType: file.mimeType, size: file.size, data: file.data,
       uri: file.uri, workspaceRelativePath: file.workspaceRelativePath, duration: file.durationSeconds }));
@@ -739,15 +866,16 @@ export class XopcChatViewModel {
     const refs = command.input.contextRefs || [];
     const row: XopcChatRow = { id: command.clientMessageId, role: 'user', text: command.input.content,
       media: chatAttachments(media, command.clientMessageId), refs, sendState: 'failed' };
-    this.outbox.set(row.id, { conversationId: id, transcriptId: command.expectedTranscriptId,
+    this.outbox.set(row.id, { scope, conversationId: id, transcriptId: command.expectedTranscriptId,
       row, attachments, refs });
     this.rows = this.rows.concat([row]);
   }
 
   private pendingRows(): XopcChatRow[] {
     const rows: XopcChatRow[] = [];
+    const scope = this.suggestionScope();
     this.outbox.forEach((input: XopcPendingChatSend): void => {
-      if (input.conversationId === this.selectedId) rows.push(input.row);
+      if (input.scope === scope && input.conversationId === this.selectedId) rows.push(input.row);
     });
     return rows;
   }
@@ -853,7 +981,9 @@ export class XopcChatViewModel {
 
   async send(content: string, attachments: XopcChatAttachment[] = [], refs: XopcContextRef[] = [],
     onEnqueued: (rowId: string) => void = (_rowId: string): void => {}): Promise<boolean> {
-    if (this.disposed || this.loading || this.sending || this.cachedHistory || !this.selectedId || (!content.trim() && !attachments.length && !refs.length)) return false;
+    const queue = this.canQueue(content) && (this.connection !== 'connected' ||
+      this.pendingRows().some((row: XopcChatRow): boolean => !!this.outbox.get(row.id)?.durable));
+    if (this.disposed || this.loading || this.sending || (this.cachedHistory && !queue) || !this.selectedId || (!content.trim() && !attachments.length && !refs.length)) return false;
     const id = this.repository.uuid();
     const media = attachments.map((file: XopcChatAttachment, index: number): XopcHistoryMedia => ({
       id: id + ':attachment:' + index, name: file.name, type: file.type, mimeType: file.mimeType,
@@ -865,18 +995,50 @@ export class XopcChatViewModel {
       && accepted.suggestion.conversationId === this.selectedId && accepted.suggestion.transcriptId === this.transcriptId
       ? accepted : undefined;
     if (suggestion) this.clearAcceptedSuggestion();
-    const input: XopcPendingChatSend = { conversationId: this.selectedId, transcriptId: this.transcriptId,
+    const input: XopcPendingChatSend = { scope: this.suggestionScope(), conversationId: this.selectedId, transcriptId: this.transcriptId,
       row, attachments: attachments.slice(), refs: refs.slice(), suggestion };
     this.outbox.set(id, input);
     this.rows = this.rows.concat([row]);
     this.historyRequest++; this.recoveryRequest++; this.olderPending = false;
+    if (queue) {
+      this.sending = true;
+      try {
+        const saved = await this.queueInput(input, false);
+        if (saved && this.selectedId === input.conversationId && !this.disposed) onEnqueued(id);
+        return saved;
+      } finally { this.sending = false; }
+    }
     onEnqueued(id);
     return this.deliver(input);
   }
 
+  failedQueued(id: string): XopcQueuedInput | undefined {
+    const input = this.outbox.get(id);
+    if (!input || input.scope !== this.suggestionScope()) return undefined;
+    const item = input.durable;
+    return item && item.failed && item.conversationId === this.selectedId ? item : undefined;
+  }
+
+  async removeRestored(id: string): Promise<void> {
+    const item = this.failedQueued(id);
+    if (!item) return;
+    await this.repository.removeQueued(item);
+    this.outbox.delete(id);
+    this.rows = this.rows.filter((row: XopcChatRow): boolean => row.id !== id);
+    this.wakeQueue();
+  }
+
   async retrySend(id: string): Promise<boolean> {
     const input = this.outbox.get(id);
-    if (!input || input.conversationId !== this.selectedId || input.row.sendState !== 'failed' || this.sending || this.disposed || this.loading || this.cachedHistory) return false;
+    if (!input || input.scope !== this.suggestionScope() || input.conversationId !== this.selectedId || input.row.sendState !== 'failed' || this.sending || this.disposed || this.loading || this.cachedHistory) return false;
+    if (input.durable) {
+      if (input.transcriptId !== this.transcriptId) { this.error = 'SESSION_CHANGED'; return false; }
+      input.durable.failed = false;
+      await this.repository.retryQueued(input.durable);
+      this.updateSendState(input, 'queued');
+      this.wakeQueue();
+      return true;
+    }
     return this.deliver(input);
   }
 
@@ -923,9 +1085,13 @@ export class XopcChatViewModel {
       if (!run) await this.recover();
       return true;
     } catch (error) {
+      if (input.scope !== this.suggestionScope()) return false;
       // A matching history row is authoritative even if the HTTP acknowledgement was lost.
       if (!this.outbox.has(input.row.id)) return true;
       this.executionInputIds.delete(input.row.id);
+      if (selection === this.selection && input.transcriptId === this.transcriptId && this.canQueue(input.row.text) &&
+        (this.connection !== 'connected' || classifyUserError((error as Error).message) === 'offline'
+          || this.repository.recoverableSend(error as Error))) return await this.queueInput(input, true);
       this.setSyncError((error as Error).message);
       this.updateSendState(input, 'failed'); return false;
     }

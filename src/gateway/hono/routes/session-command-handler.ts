@@ -1,3 +1,4 @@
+import { isTaskDestructiveCommand } from '../../../session/reset-triggers.js';
 import { SessionInputControlConflict } from '../../../storage/sqlite/session-input-control-repository.js';
 import type { Context } from 'hono';
 import { conversationIdSchema, sessionInputCommandSchema, sessionMaterializeCommandSchema, parseUserTurnDocument, userTurnDocumentRefIds } from '@xopcai/gateway-contract';
@@ -38,13 +39,17 @@ function commandError(c: Context, error: unknown): Response {
   throw error;
 }
 
-export async function handleSessionCommand(c: Context, deps: AuthenticatedRouteDeps, materialize = false) {
+export async function handleSessionCommand(c: Context, deps: AuthenticatedRouteDeps, materialize = false, taskConversationId?: string) {
   const receivedAt = performance.now();
-  const id = conversationIdSchema.safeParse(c.req.param('conversationId'));
+  const id = conversationIdSchema.safeParse(taskConversationId ?? c.req.param('conversationId'));
   const body: unknown = await c.req.json().catch(() => null);
   const parsed = materialize ? sessionMaterializeCommandSchema.safeParse(body) : sessionInputCommandSchema.safeParse(body);
   if (!id.success || !parsed.success) return c.json({ ok: false, error: { code: 'BAD_REQUEST', message: 'Invalid session command' } }, 400);
   const command = parsed.data;
+  if (taskConversationId && (!('input' in command) || command.kind !== 'append' ||
+      command.origin.type !== 'endpoint' || isTaskDestructiveCommand(command.input.content))) {
+    return c.json({ ok: false, error: { code: 'BAD_REQUEST', message: 'Invalid task input' } }, 400);
+  }
   const principal = getGatewayPrincipal(c);
   const externalAgent = 'creation' in command
     ? getExternalAgent(command.creation.agentId)

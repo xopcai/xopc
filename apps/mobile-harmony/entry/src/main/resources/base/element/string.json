@@ -218,6 +218,8 @@
     {"name":"chat_response_failed","value":"Unable to complete this reply. Check the model or try again later."},
     {"name":"chat_response_interrupted","value":"Execution stopped or incomplete. Completed work is retained."},
     {"name":"chat_response_waiting","value":"Waiting for your input. Complete the requested action to continue."},
+    {"name":"chat_restore_queued","value":"Restore draft"},
+    {"name":"chat_waiting_send","value":"Queued"},
     {"name":"chat_retry_send","value":"Send failed. Tap to resend this message"},
     {"name":"chat_continuous_start","value":"Read new replies aloud"},
     {"name":"chat_continuous_stop","value":"Stop reading replies aloud"},

@@ -25,6 +25,20 @@ struct ConnectionStateMachineTests {
         #expect(ConnectionBackoffPolicy.delayMs(failureCount: 20, established: false, random: 1.0) == 300_000)
     }
 
+    @Test func congestionRetriesWithBoundedForegroundBackoff() {
+        var supervisor = ConnectionSupervisor(routeKind: .remote, nowMs: { 0 }, random: { 1 })
+        supervisor.setDesired(true)
+        for attempt in 1 ... 10 {
+            let generation = supervisor.beginAttempt()
+            let decision = supervisor.recordDisconnect(
+                generation: generation, established: false, failedProbe: false,
+                classification: .classify(error: nil, closeCode: 4413), foreground: true
+            )
+            #expect(decision == .backoff(delayMs: min(15_000, 1000 << attempt), attempt: attempt))
+        }
+        #expect(ConnectionFailureClassification.classify(error: nil, closeCode: 1009).blockedReason == .configuration)
+    }
+
     @Test func supervisorMonotonicGenerationAndStaleCallbacksIgnored() {
         let now: Int64 = 1000
         var supervisor = ConnectionSupervisor(routeKind: .remote, nowMs: { now }, random: { 0.5 })
@@ -133,6 +147,7 @@ struct ConnectionStateMachineTests {
         #expect(fgBlocked == .none)
         let credBlocked = supervisor.receiveWakeup(.credentialsChanged)
         #expect(credBlocked == .wakeForReconnect(resetBackoff: true, ignoreOffline: false))
+        #expect(supervisor.phase == .available)
 
         let compatGen = supervisor.beginAttempt()
         let compatDecision = supervisor.recordDisconnect(
@@ -144,6 +159,7 @@ struct ConnectionStateMachineTests {
         #expect(credCompat == .none)
         let retryCompat = supervisor.receiveWakeup(.retryRequested)
         #expect(retryCompat == .wakeForReconnect(resetBackoff: true, ignoreOffline: true))
+        #expect(supervisor.phase == .available)
     }
 
     @Test func loopbackCoercesOfflineToUnknownAndNeverParksOffline() throws {
@@ -174,10 +190,11 @@ struct ProbeAndIsolationTests {
         #expect(fgPlan?.silentCheckAfterMs == nil)
 
         let longPlan = ProbePlan.forWakeup(.applicationActiveLong, routeKind: .remote)
-        #expect(longPlan?.timeoutMs == 1500)
+        #expect(longPlan?.timeoutMs == 3000)
         #expect(longPlan?.toleratesMiss == false)
         #expect(longPlan?.silentCheckAfterMs == 500)
-        #expect(longPlan?.remoteSilentFloorMs == nil)
+        #expect(longPlan?.remoteSilentFloorMs == 2500)
+        #expect(ProbePlan.forWakeup(.applicationActiveLong, routeKind: .lan)?.timeoutMs == 1500)
 
         let retryRemote = ProbePlan.forWakeup(.retryRequested, routeKind: .remote)
         #expect(retryRemote?.timeoutMs == 3000)
@@ -195,6 +212,52 @@ struct ProbeAndIsolationTests {
 
         #expect(ProbePlan.forWakeup(.applicationFocused, routeKind: .remote) == nil)
         #expect(ProbePlan.forWakeup(.credentialsChanged, routeKind: .remote) == nil)
+    }
+
+    @Test func foregroundChecksOnlyUnansweredHeartbeatsAfterGracePeriod() {
+        let received = Date(timeIntervalSince1970: 1000)
+        let ping = received.addingTimeInterval(15)
+        func shouldProbe(_ elapsed: TimeInterval, foreground: Bool = true, lastFrame: Date? = nil) -> Bool {
+            ProbePlan.shouldVerifyHeartbeat(
+                foreground: foreground, now: received.addingTimeInterval(elapsed),
+                lastReceived: lastFrame ?? received, lastPing: ping
+            )
+        }
+        #expect(!shouldProbe(19.9))
+        #expect(shouldProbe(20))
+        #expect(!shouldProbe(40, foreground: false))
+        #expect(!shouldProbe(40, lastFrame: ping.addingTimeInterval(1)))
+    }
+
+    @Test func probeTimeoutIncludesStalledPingWrite() async throws {
+        let plan = try #require(ProbePlan.forWakeup(.retryRequested, routeKind: .remote))
+        let runner = ConnectionProbeRunner(
+            sleepMs: { _ in try await Task.sleep(for: .milliseconds(10)) },
+            sendPing: {
+                try await Task.sleep(for: .milliseconds(500))
+                throw GatewayClientError.transport
+            },
+            waitForPong: { throw GatewayClientError.transport },
+            inboundFrameCount: { 0 },
+            checkHost: { false }
+        )
+        #expect(await runner.run(plan: plan) == .timedOut)
+    }
+
+    @Test func responseDuringPingSendKeepsSocketAlive() async throws {
+        actor Frames {
+            var count = 0
+            func receive() { count += 1 }
+        }
+        let frames = Frames()
+        let plan = try #require(ProbePlan.forWakeup(.applicationActiveLong, routeKind: .remote))
+        let runner = ConnectionProbeRunner(
+            sendPing: { await frames.receive() },
+            waitForPong: { throw CancellationError() },
+            inboundFrameCount: { await frames.count },
+            checkHost: { true }
+        )
+        #expect(await runner.run(plan: plan) == .alive)
     }
 
     @Test func foregroundProbeToleratesOneMissAndKeepsHealthySocketAlive() async throws {

@@ -16,7 +16,7 @@ import { gatewayWebSocketOrigin, XopcHttpError } from './transport';
 import { xopcAppVersion } from '../common/appInfo';
 import {
   BACKOFF_RESET_AFTER_MS, BlockedReason, classifyRouteKind, computeRetryDelayMs, ConnectingStage,
-  endpointProof, isLoopbackOrigin, LONG_BACKGROUND_AFTER_MS, NetworkStatus, P2P_SILENT_SOCKET_AFTER_MS, probeTimeoutMs,
+  endpointProof, isLoopbackOrigin, LONG_BACKGROUND_AFTER_MS, NetworkStatus, probeTimeoutMs,
   REMOTE_SILENT_SOCKET_AFTER_MS, resolveNetworkStatus, shouldTolerateProbeMiss,
   SILENT_SOCKET_CHECK_AFTER_MS, SILENT_SOCKET_RECHECK_EVERY_MS, TransportPhase, WakeupReason,
   XOPC_REALTIME_PROTOCOL_VERSION, XopcCursors, XopcSubscriptionState, XopcTransportState
@@ -41,6 +41,7 @@ interface XopcDeviceCompatibility { turnDeviceContextV1?: boolean; endpointEnvir
 export class XopcRealtimeClient {
   private crypto: XopcDeviceCrypto = new XopcDeviceCrypto('endpoint-key');
   private socket?: webSocket.WebSocket;
+  private socketOrigin: string = '';
   private generation: number = 0;
   private stopped: boolean = true;
   private ready: boolean = false;
@@ -52,6 +53,9 @@ export class XopcRealtimeClient {
   private silentCheckTimer: number = -1;
   private stabilityTimer: number = -1;
   private networkLossTimer: number = -1;
+  private pathChangeTimer: number = -1;
+  private pathCapabilities?: string;
+  private pathProperties?: string;
   private routeEvalTimer: number = -1;
   private errorRetryTimer: number = -1;
   private networkWatch?: connection.NetConnection;
@@ -71,7 +75,6 @@ export class XopcRealtimeClient {
   private activeProbeSeq: number = 0;
   private activeProbeDeadlineMs: number = 0;
   private activeProbeToleratesMiss: boolean = false;
-  private activeProbeLongResume: boolean = false;
   private activeProbeTimeoutMs: number = 0;
   private activeProbeStartedAt: number = 0;
   private silentCheckRunning: boolean = false;
@@ -182,6 +185,7 @@ export class XopcRealtimeClient {
   subscriptionState(topic: string): XopcSubscriptionState | undefined { return this.cursors.stateOf(topic); }
 
   private activeOriginSafe(): string {
+    if (this.socketOrigin) return this.socketOrigin;
     try { return gatewaySession.activeOrigin(); } catch (_) { return ''; }
   }
 
@@ -332,7 +336,6 @@ export class XopcRealtimeClient {
     this.silentCheckRunning = false;
     this.activeProbeDeadlineMs = 0;
     this.activeProbeToleratesMiss = false;
-    this.activeProbeLongResume = false;
     this.activeProbeTimeoutMs = 0;
     this.activeProbeStartedAt = 0;
   }
@@ -375,22 +378,21 @@ export class XopcRealtimeClient {
     try {
       await gatewaySession.request('/api/health');
     } catch (_) {
-      this.silentCheckRunning = false;
       if (generation !== this.generation || probeSeq !== this.activeProbeSeq || this.stopped || !this.ready) return;
+      this.silentCheckRunning = false;
       if (this.probeTimer !== -1) this.scheduleSilentCheck(probeSeq, SILENT_SOCKET_RECHECK_EVERY_MS);
       return;
     }
-    this.silentCheckRunning = false;
     if (generation !== this.generation || probeSeq !== this.activeProbeSeq || this.stopped || !this.ready) return;
+    this.silentCheckRunning = false;
     if (this.inboundFrames > framesBefore) return;
     const origin = this.activeOriginSafe();
     const isP2pLink = this.isP2pProxyOrigin(origin);
     const routeKind = classifyRouteKind(origin, isP2pLink);
     const answersQuickly = routeKind === 'loopback' || routeKind === 'lan';
-    if (!answersQuickly && !this.activeProbeLongResume) {
+    if (!answersQuickly) {
       const elapsed = Date.now() - this.activeProbeStartedAt;
-      const silentFloor = isP2pLink ? P2P_SILENT_SOCKET_AFTER_MS : REMOTE_SILENT_SOCKET_AFTER_MS;
-      const remaining = silentFloor - elapsed;
+      const remaining = REMOTE_SILENT_SOCKET_AFTER_MS - elapsed;
       if (remaining > 0) {
         clearTimeout(this.silentCheckTimer);
         this.silentCheckTimer = setTimeout((): void => {
@@ -424,15 +426,13 @@ export class XopcRealtimeClient {
     const origin = this.activeOriginSafe();
     const isP2pLink = this.isP2pProxyOrigin(origin);
     const routeKind = classifyRouteKind(origin, isP2pLink);
+    // An earlier probe may have only milliseconds left when a replacement network appears.
+    if (reason === 'network-changed') this.clearProbe();
     const timeoutMs = probeTimeoutMs(reason, routeKind, this.currentNetworkStatus(), isP2pLink);
     const now = Date.now();
     const candidateDeadline = now + timeoutMs;
     if (this.probeTimer !== -1) {
       if (reason !== 'application-active') this.activeProbeToleratesMiss = false;
-      if (reason === 'application-active-long' && !this.activeProbeLongResume) {
-        this.activeProbeLongResume = true;
-        this.activeProbeStartedAt = now;
-      }
       if (candidateDeadline < this.activeProbeDeadlineMs) {
         this.activeProbeTimeoutMs = timeoutMs;
         this.armProbeTimer(candidateDeadline - now);
@@ -445,7 +445,6 @@ export class XopcRealtimeClient {
     const probeSeq = ++this.activeProbeSeq;
     this.activeProbeStartedAt = now;
     this.activeProbeTimeoutMs = timeoutMs;
-    this.activeProbeLongResume = reason === 'application-active-long';
     this.activeProbeToleratesMiss = shouldTolerateProbeMiss(reason);
     this.armProbeTimer(timeoutMs);
     this.lastPingSent = now;
@@ -483,13 +482,17 @@ export class XopcRealtimeClient {
     this.routeEvalTimer = -1;
     if (environment === 'offline' || this.stopped) return;
     const generation = this.generation;
+    const framesBefore = this.inboundFrames;
     this.routeEvalTimer = setTimeout((): void => {
       this.routeEvalTimer = -1;
       if (this.stopped || generation !== this.generation) return;
       void gatewaySession.evaluateBestRoute(environment, false).then((switched: boolean): void => {
-        if (switched && !this.stopped && generation === this.generation) {
-          this.restartConnection(true);
+        // A better HTTP route does not invalidate a socket that survived the handoff.
+        if (switched && !this.stopped && generation === this.generation && this.inboundFrames === framesBefore) {
+          this.probeRoute('retry-requested');
         }
+      }).catch((_error: Error): void => {
+        // The live socket probe owns recovery when route discovery fails.
       });
     }, 700);
   }
@@ -502,8 +505,32 @@ export class XopcRealtimeClient {
       gatewaySession.updateNetworkEnvironment(this.classifyNetworkEnvironment());
       watcher.on('netAvailable', (handle: connection.NetHandle): void => {
         if (this.networkWatch !== watcher || !handle.netId) return;
+        const recoveredDuringDebounce = this.networkLossTimer !== -1;
         clearTimeout(this.networkLossTimer); this.networkLossTimer = -1;
-        this.networkChanged(handle.netId, handle);
+        this.networkChanged(handle.netId, handle, recoveredDuringDebounce);
+      });
+      watcher.on('netCapabilitiesChange', (info: connection.NetCapabilityInfo): void => {
+        if (this.networkWatch !== watcher || !info.netHandle.netId || info.netHandle.netId !== this.networkId) return;
+        const validated = info.netCap.networkCap?.includes(connection.NetCap.NET_CAPABILITY_VALIDATED) === true;
+        const signature = info.netCap.bearerTypes.slice().sort().join(',') + '/' + String(validated);
+        if (this.pathCapabilities !== undefined && this.pathCapabilities !== signature) {
+          this.schedulePathChange(watcher, info.netHandle);
+        }
+        this.pathCapabilities = signature;
+      });
+      watcher.on('netConnectionPropertiesChange', (info: connection.NetConnectionPropertyInfo): void => {
+        if (this.networkWatch !== watcher || !info.netHandle.netId || info.netHandle.netId !== this.networkId) return;
+        const properties = info.connectionProperties;
+        const addresses = properties.linkAddresses.map((link: connection.LinkAddress): string =>
+          link.address.address + '/' + link.prefixLength).sort();
+        const gateways = properties.routes.filter((route: connection.RouteInfo): boolean => route.isDefaultRoute)
+          .map((route: connection.RouteInfo): string => route.gateway.address).sort();
+        const dns = properties.dnses.map((item: connection.NetAddress): string => item.address).sort();
+        const signature = properties.interfaceName + '|' + addresses.join(',') + '|' + gateways.join(',') + '|' + dns.join(',');
+        if (this.pathProperties !== undefined && this.pathProperties !== signature) {
+          this.schedulePathChange(watcher, info.netHandle);
+        }
+        this.pathProperties = signature;
       });
       watcher.on('netLost', (handle: connection.NetHandle): void => {
         if (this.networkWatch !== watcher || (this.networkId !== undefined && handle.netId !== this.networkId)) return;
@@ -521,18 +548,36 @@ export class XopcRealtimeClient {
     } catch (_) { this.stopNetworkWatch(); }
   }
 
+  private schedulePathChange(watcher: connection.NetConnection, handle: connection.NetHandle): void {
+    if (this.pathChangeTimer !== -1) return;
+    this.pathChangeTimer = setTimeout((): void => {
+      this.pathChangeTimer = -1;
+      if (this.networkWatch !== watcher || this.networkId !== handle.netId || this.networkLossTimer !== -1) return;
+      this.networkChanged(handle.netId, handle, true);
+    }, 250);
+  }
+
+  private clearPathState(): void {
+    clearTimeout(this.pathChangeTimer); this.pathChangeTimer = -1;
+    this.pathCapabilities = undefined;
+    this.pathProperties = undefined;
+  }
+
   private checkNetworkAfterLoss(watcher: connection.NetConnection): void {
     if (this.networkWatch !== watcher) return;
     // HarmonyOS can deliver netLost immediately before the replacement network becomes available.
     clearTimeout(this.networkLossTimer);
     this.networkLossTimer = setTimeout((): void => {
       this.networkLossTimer = -1;
-      this.networkChanged(this.defaultNetworkId() ?? 0);
+      const next = this.defaultNetworkId() ?? 0;
+      this.networkChanged(next, undefined, next > 0);
     }, 400);
   }
 
-  private networkChanged(id: number, handle?: connection.NetHandle): void {
-    if (id === this.networkId) return;
+  private networkChanged(id: number, handle?: connection.NetHandle, pathChanged: boolean = false): void {
+    if (id === this.networkId && !pathChanged) return;
+    if (id !== this.networkId) this.clearPathState();
+    clearTimeout(this.pathChangeTimer); this.pathChangeTimer = -1;
     const previous = this.networkId;
     this.networkId = id;
     const environment: XopcNetworkEnvironment = id === 0 ? 'offline' : this.classifyNetworkEnvironment(handle);
@@ -567,6 +612,7 @@ export class XopcRealtimeClient {
   }
 
   private stopNetworkWatch(): void {
+    this.clearPathState();
     clearTimeout(this.networkLossTimer); this.networkLossTimer = -1;
     clearTimeout(this.routeEvalTimer); this.routeEvalTimer = -1;
     const watcher = this.networkWatch;
@@ -634,6 +680,7 @@ export class XopcRealtimeClient {
     clearTimeout(this.errorRetryTimer); this.errorRetryTimer = -1;
     this.clearProbe();
     const old = this.socket; this.socket = undefined;
+    this.socketOrigin = '';
     if (old) {
       old.off('open'); old.off('message'); old.off('close'); old.off('error');
       old.close().catch((_error: Error): void => {});
@@ -646,7 +693,7 @@ export class XopcRealtimeClient {
       this.failureCount = 0;
     }
     const established = this.sessionEstablished;
-    const delay = computeRetryDelayMs(this.failureCount, established);
+    const delay = computeRetryDelayMs(this.failureCount, established, Math.random(), gatewaySession.isForeground());
     this.failureCount++;
     this.sessionEstablished = false;
     this.connectedAtMs = 0;
@@ -676,11 +723,9 @@ export class XopcRealtimeClient {
       if (recovering || !this.activeOriginSafe()) {
         // Resolve the best reachable route via environment-aware Happy Eyeballs before requesting a one-time ticket.
         phase = 'route';
-        if (recovering) {
-          await gatewaySession.evaluateBestRoute(this.classifyNetworkEnvironment(), true);
-          if (generation !== this.generation) return;
-        }
-        health = await gatewaySession.request('/api/health');
+        health = recovering
+          ? await gatewaySession.recoverRoute(this.classifyNetworkEnvironment())
+          : await gatewaySession.request('/api/health');
         if (generation !== this.generation) return;
       }
       const origin = gatewaySession.activeOrigin();
@@ -719,9 +764,9 @@ export class XopcRealtimeClient {
         protocolVersion: XOPC_REALTIME_PROTOCOL_VERSION
       };
       phase = 'ticket';
-      const response = JSON.parse(await gatewaySession.request('/api/realtime/tickets', 'POST', JSON.stringify(ticketRequest))) as XopcPayload<XopcTicket>;
+      const ticket = await gatewaySession.requestWithOrigin('/api/realtime/tickets', 'POST', JSON.stringify(ticketRequest));
       if (generation !== this.generation) return;
-      const socketOrigin = gatewaySession.activeOrigin();
+      const response = JSON.parse(ticket.result) as XopcPayload<XopcTicket>;
       if (!response.payload?.ticket || !response.payload.realtime) {
         this.failBlocked('authentication', 'unauthorized', 'INVALID_REALTIME_TICKET');
         return;
@@ -751,10 +796,11 @@ export class XopcRealtimeClient {
       endpoint.signature = await this.crypto.sign(endpointProof(endpoint));
       if (generation !== this.generation || this.stopped) return;
       phase = 'verify-route';
-      await gatewaySession.verifyRoute(profile, socketOrigin);
+      await gatewaySession.verifyRoute(profile, ticket.origin);
       if (generation !== this.generation || this.stopped) return;
       this.setTransport('connecting', undefined, 'opening');
       const socket = webSocket.createWebSocket(); this.socket = socket;
+      this.socketOrigin = ticket.origin;
       socket.on('open', (_error: BusinessError, _value: Object): void => {
         if (generation !== this.generation) return;
         this.setTransport('connecting', undefined, 'synchronizing');
@@ -797,7 +843,7 @@ export class XopcRealtimeClient {
           this.failBlocked('unsupported', 'gateway_update_required', 'WS_4409');
         } else if (value.code === 4401 || value.code === 4403) {
           this.failBlocked('authentication', 'unauthorized', 'WS_' + value.code);
-        } else if (value.code === 1009 || value.code === 4413 || value.code === 4400) {
+        } else if (value.code === 1009 || value.code === 4400) {
           this.failBlocked('configuration', 'error:WS_' + value.code, 'WS_' + value.code);
         } else {
           this.retry(generation);
@@ -821,13 +867,16 @@ export class XopcRealtimeClient {
         const current = Date.now();
         const foreground = gatewaySession.isForeground();
         const activeTimeout = foreground ? this.foregroundTimeoutMs : this.backgroundTimeoutMs;
-        if (current - this.lastReceived > activeTimeout || (!this.ready && current - this.lastReceived > 10000)) {
+        if (this.probeTimer === -1 && current - this.lastReceived > (this.ready ? activeTimeout : 10000)) {
           this.retry(generation);
           return;
         }
         if (this.ready) {
           const pingInterval = foreground ? 15000 : 25000;
-          if (current - this.lastPingSent >= pingInterval) {
+          if (foreground && this.probeTimer === -1 && this.lastPingSent > this.lastReceived
+            && current - this.lastReceived >= 20000 && current - this.lastPingSent >= 5000) {
+            this.probeRoute('application-active-probe');
+          } else if (current - this.lastPingSent >= pingInterval) {
             this.lastPingSent = current;
             const ping: XopcPingPayload = { availability: foreground ? 'foreground' : 'background' };
             this.send('realtime.ping', ping);
@@ -836,7 +885,7 @@ export class XopcRealtimeClient {
         }
       }, 5000);
       phase = 'socket';
-      const socketUrl = gatewayWebSocketOrigin(socketOrigin) + '/api/realtime/v1/ws';
+      const socketUrl = gatewayWebSocketOrigin(ticket.origin) + '/api/realtime/v1/ws';
       const header = await connectionProof(socketUrl, response.payload.ticket);
       if (generation !== this.generation) return;
       await socket.connect(socketUrl, { header });

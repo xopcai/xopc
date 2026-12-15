@@ -148,6 +148,39 @@ struct RemediationRegressionTests {
         #expect(supervisor.ignoreOfflineForNextAttempt == false)
     }
 
+    @Test func handoffDeadlinePreservesAnAttemptThatHasAlreadyReceivedReady() async throws {
+        let url = try #require(URL(string: "https://gateway.example.com"))
+        let host = DeviceEndpointHost(client: GatewayClient(configuration: GatewayConfiguration(baseURL: url, token: "t")))
+        await host.setTestConnectingState(with: try #require(URL(string: "wss://gateway.example.com")))
+        let attempt = await host.holdTestAttempt()
+        await host.applyObservedNetworkStatus(.online, hadPreviousPath: true, pathChanged: true)
+        let deadline = try #require(await host.connectionState.handoffDeadline)
+        await host.setClaim(DeviceEndpointOrigin(endpointId: "ios:test", token: "tok"))
+        await deadline.value
+        #expect(!attempt.isCancelled)
+        #expect(await host.socket != nil)
+        #expect(await !host.connectionState.resetRetryRequested)
+        await host.stop()
+    }
+
+    @Test func pathChangeGivesPendingHandshakeTimeToMigrateThenCancelsIt() async throws {
+        let url = try #require(URL(string: "https://gateway.example.com"))
+        let host = DeviceEndpointHost(client: GatewayClient(configuration: GatewayConfiguration(baseURL: url, token: "t")))
+        await host.setTestConnectingState(with: try #require(URL(string: "wss://gateway.example.com")))
+        let attempt = await host.holdTestAttempt()
+        await host.applyObservedNetworkStatus(.online, hadPreviousPath: true, pathChanged: false)
+        #expect(await host.connectionState.handoffDeadline == nil)
+        await host.applyObservedNetworkStatus(.online, hadPreviousPath: true, pathChanged: true)
+        #expect(!attempt.isCancelled)
+        let deadline = try #require(await host.connectionState.handoffDeadline)
+        await deadline.value
+        #expect(attempt.isCancelled)
+        #expect(await host.socket == nil)
+        #expect(await host.connectionState.resetRetryRequested)
+        #expect(await host.connectionState.signalQueue.isEmpty)
+        await host.stop()
+    }
+
     @Test func connectingWakeupAndPreReadyNetworkLossAvoidStaleSignalsAndEarlyPing() async throws {
         let url = try #require(URL(string: "https://gateway.example.com"))
         let wsURL = try #require(URL(string: "wss://gateway.example.com"))
@@ -169,6 +202,16 @@ struct RemediationRegressionTests {
 }
 
 private extension DeviceEndpointHost {
+    func holdTestAttempt() -> Task<DeviceEndpointOrigin, Error> {
+        let attempt = Task<DeviceEndpointOrigin, Error> {
+            try await Task.sleep(for: .seconds(10))
+            throw CancellationError()
+        }
+        connectionState.activeAttemptGeneration = connectionState.supervisor.generation
+        connectionState.activeAttemptTask = attempt
+        return attempt
+    }
+
     func setTestConnectingState(with url: URL) {
         connectionState.supervisor.setDesired(true)
         _ = connectionState.supervisor.beginAttempt()

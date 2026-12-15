@@ -91,6 +91,24 @@ impl PeerConnection {
         }
     }
 
+    /// A silent path can remain open even when the OS never reports a network change.
+    pub(super) async fn check_stalled_path(self: &Arc<Self>, stalled: &Connection) -> Result<bool> {
+        tokio::time::sleep(Duration::from_millis(1200)).await;
+        {
+            let mut state = self.state.lock().expect("peer state lock poisoned");
+            if state.pending.is_none()
+                && state
+                    .active
+                    .as_ref()
+                    .is_some_and(|conn| conn.stable_id() == stalled.stable_id())
+            {
+                self.start_dial(&mut state, true);
+            }
+        }
+        let (current, _) = self.get().await?;
+        Ok(current.stable_id() != stalled.stable_id())
+    }
+
     fn bump_generation(&self) {
         self.network_generation
             .send_modify(|generation| *generation = generation.wrapping_add(1));
@@ -206,13 +224,13 @@ impl PeerConnection {
         };
         let rtt_ms = inspect_connection_path(&active).rtt_ms.unwrap_or(0);
         let migration_window = Duration::from_millis((rtt_ms.saturating_mul(3)).clamp(450, 1200));
-        let existing = probe_gateway(&active);
+        let existing = timeout(MAX_HEALTH_PROBE_TIME, probe_gateway(&active));
         tokio::pin!(existing);
         tokio::select! {
             result = &mut existing => {
                 return match result {
-                    Ok(()) => Ok(active.clone()),
-                    Err(_) => self.dial_fresh(address, true).await,
+                    Ok(Ok(())) => Ok(active.clone()),
+                    _ => self.dial_fresh(address, true).await,
                 };
             }
             _ = tokio::time::sleep(migration_window) => {}
@@ -223,10 +241,14 @@ impl PeerConnection {
         tokio::select! {
             biased;
             result = &mut existing => match result {
-                Ok(()) => Ok(active.clone()),
-                Err(_) => candidate.await,
+                Ok(Ok(())) => Ok(active.clone()),
+                _ => candidate.await,
             },
-            result = &mut candidate => result,
+            result = &mut candidate => match result {
+                // A failed dial can finish before the old path has completed migration.
+                Err(_) if matches!(existing.await, Ok(Ok(()))) => Ok(active.clone()),
+                other => other,
+            },
         }
     }
 

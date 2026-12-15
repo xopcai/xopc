@@ -1,6 +1,8 @@
 package ai.xopc.mobile.gateway
 
 import java.net.URLEncoder
+import java.security.MessageDigest
+import java.util.Base64
 import org.json.JSONObject
 import java.util.UUID
 
@@ -44,15 +46,15 @@ class FileRepository(private val gateway: GatewaySession) {
     require(name.isNotBlank() && name.length <= 255 && name != "." && name != ".." &&
       name.none { it.isISOControl() || it in "/\\\"" })
     require(bytes.size <= FILE_UPLOAD_LIMIT && mime.matches(Regex("[A-Za-z0-9.+-]+/[A-Za-z0-9.+-]+")))
-    val boundary = "xopc-${UUID.randomUUID()}"
-    val prefix = ("--$boundary\r\nContent-Disposition: form-data; name=\"directory\"\r\n\r\n$directory\r\n" +
-      "--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"$name\"\r\n" +
-      "Content-Type: $mime\r\n\r\n").toByteArray()
-    val raw = gateway.writeProductMedia("/api/files/spaces/${encodeSegment(spaceId)}/upload", "POST",
-      "multipart/form-data; boundary=$boundary", listOf(prefix, bytes, "\r\n--$boundary--\r\n".toByteArray()))
-    return parseFile(JSONObject(raw).getJSONObject("resource")).also {
-      require(it.spaceId == spaceId && it.kind == "file" && it.relativePath == listOf(directory, name)
-        .filter(String::isNotEmpty).joinToString("/")) { "INVALID_UPLOAD_RESULT" }
+    val profile = checkNotNull(gateway.currentProfile())
+    val path = "/api/files/spaces/${encodeSegment(spaceId)}/upload"
+    val raw = uploadChunks(directory, name, bytes) { body ->
+      check(gateway.currentProfile()?.deviceId == profile.deviceId) { "GATEWAY_CHANGED" }
+      gateway.request(path, "POST", body, expectedGatewayId = profile.gatewayId)
+    }
+    return parseFile(raw).also {
+      require(it.size == bytes.size.toLong() && it.spaceId == spaceId && it.kind == "file" &&
+        it.relativePath == listOf(directory, name).filter(String::isNotEmpty).joinToString("/")) { "INVALID_UPLOAD_RESULT" }
     }
   }
 
@@ -118,3 +120,35 @@ class FileRepository(private val gateway: GatewaySession) {
 }
 
 internal const val FILE_UPLOAD_LIMIT = 32 * 1024 * 1024
+
+internal fun uploadChunks(directory: String, name: String, bytes: ByteArray,
+  sleep: (Long) -> Unit = Thread::sleep, post: (String) -> String): JSONObject {
+  val chunkSize = 256 * 1024
+  val digest = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+  val message = JSONObject().put("uploadId", UUID.randomUUID().toString()).put("directory", directory)
+    .put("name", name).put("size", bytes.size).put("sha256", digest)
+  var offset = 0
+  var failures = 0
+  var restarts = 0
+  while (true) {
+    if (Thread.currentThread().isInterrupted) throw InterruptedException()
+    val chunk = bytes.copyOfRange(offset, minOf(bytes.size, offset + chunkSize))
+    message.put("offset", offset).put("data", Base64.getEncoder().encodeToString(chunk))
+    val reply = try {
+      JSONObject(post(message.toString()))
+    } catch (error: Exception) {
+      if (!ChatOutbox.interrupted(error) || failures >= 10) throw error
+      sleep(minOf(8_000L, 500L shl failures++))
+      continue
+    }
+    val next = reply.getInt("offset")
+    reply.optJSONObject("resource")?.let {
+      require(next == bytes.size) { "INVALID_UPLOAD_RESULT" }
+      return it
+    }
+    if (next < offset) restarts++
+    require(next in bytes.indices && next != offset && next % chunkSize == 0 && restarts <= 2) { "INVALID_UPLOAD_OFFSET" }
+    failures = 0
+    offset = next
+  }
+}
