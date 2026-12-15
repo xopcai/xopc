@@ -781,6 +781,21 @@ describe('useChatSessionStore', () => {
     expect(messageRowKey(persistedFinal, 1)).toBe(rowKey);
   });
 
+  it('clearStreamingState removes leftover pendingSteer placeholders', () => {
+    const store = useChatSessionStore.getState();
+    store.initSessionSnapshot(conversationId, {
+      ...idleSlice,
+      streaming: true,
+      messages: [
+        userMsg,
+        { role: 'user', content: [{ type: 'text', text: 'Late steer' }], timestamp: 2, clientMessageId: 'steer-1', pendingSteer: true },
+      ],
+    });
+    store.clearStreamingState(conversationId);
+    expect(getChatSessionSnapshot(conversationId)?.streaming).toBe(false);
+    expect(getChatSessionSnapshot(conversationId)?.messages.some((row) => row.pendingSteer)).toBe(false);
+  });
+
   it('clearSession removes slice', () => {
     useChatSessionStore.getState().initSessionSnapshot(conversationId, idleSlice);
     useChatSessionStore.getState().clearSession(conversationId);

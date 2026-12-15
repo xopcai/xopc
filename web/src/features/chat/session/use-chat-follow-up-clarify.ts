@@ -233,7 +233,7 @@ export function useChatFollowUpClarify(options: {
       const queuedIds = new Set(rows.map(row => row.clientMessageId));
       store.updateSessionMessages(state.conversationId as string, messages => {
         const next = messages.filter(message => !message.pendingSteer
-          || (Boolean(state.activeRunId) && Boolean(message.clientMessageId) && !queuedIds.has(message.clientMessageId)));
+          || (Boolean(state.activeRunId) && (!message.clientMessageId || !queuedIds.has(message.clientMessageId))));
         const present = new Set(next.map(message => message.clientMessageId));
         return [...next, ...steers.filter(message => !present.has(message.clientMessageId))];
       });

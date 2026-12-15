@@ -279,6 +279,48 @@ describe('EmbeddedRunRegistry', () => {
       expect(persistedSteer).toEqual(steered);
     } finally { lease.release(); }
   });
+
+  it('rejects steering once the lease stops accepting steers and clears unconsumed queues on release', async () => {
+    const registry = new EmbeddedRunRegistry();
+    const lease = registry.acquire(identity);
+    const steer = vi.fn(async () => 'queued' as const);
+    const clearQueue = vi.fn();
+    await lease.attach({ steer, clearQueue } as never, vi.fn());
+    try {
+      lease.setAcceptingSteers(false);
+      expect(await registry.steerByConversationId(identity.conversationId, 'too late', identity.runId)).toBe(false);
+      expect(steer).not.toHaveBeenCalled();
+    } finally {
+      lease.release();
+    }
+    expect(clearQueue).toHaveBeenCalledOnce();
+  });
+
+  it('rejects and clears a steer whose run stops accepting steers mid-await', async () => {
+    const registry = new EmbeddedRunRegistry();
+    const lease = registry.acquire(identity);
+    let resolveSteer!: (value: 'queued') => void;
+    const clearQueue = vi.fn();
+    await lease.attach({
+      steer: () => new Promise<'queued'>((resolve) => { resolveSteer = resolve; }),
+      clearQueue,
+    } as never, vi.fn());
+    const message = { role: 'user' as const, content: 'raced steer', metadata: { steered: true, clientMessageId: 'cm-race' } };
+    try {
+      const pending = registry.steerByConversationId(identity.conversationId, message.content, identity.runId, {
+        transcriptMessage: message,
+      });
+      await Promise.resolve();
+      lease.setAcceptingSteers(false);
+      resolveSteer('queued');
+      await expect(pending).resolves.toBe(false);
+      expect(clearQueue).toHaveBeenCalled();
+      const fresh = { role: 'user' as const, content: message.content, timestamp: 1 };
+      expect(transformUserMessageForPersistence(identity.conversationId, fresh)).toEqual(fresh);
+    } finally {
+      lease.release();
+    }
+  });
 });
 
 it('propagates explicit user cancellation through the execution lease', async () => {

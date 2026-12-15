@@ -258,6 +258,23 @@ describe('durable session input control', () => {
     expect(claimNextSessionInput(id, 'duplicate')).toBeUndefined();
   });
 
+  it('requeues and drains cleanly when control steer is rejected because the active reply already ended', async () => {
+    enqueue('active'); claimNextSessionInput(id, 'active-run');
+    const row = enqueue('steer');
+    const execute = vi.fn(async () => ({ status: 'ok', summary: 'done' }));
+    const service = coordinator({
+      execute,
+      steer: async () => {
+        finishSessionInputRun(id, 'active-run', 'completed');
+        return false;
+      },
+    });
+    await service.control(id, { ...command('steer'), inputId: row.id, inputVersion: row.version });
+    await vi.waitFor(() => expect(execute).toHaveBeenCalledOnce());
+    expect(execute).toHaveBeenCalledWith(expect.objectContaining({ content: 'steer' }));
+    await vi.waitFor(() => expect(getSessionInputState(id).inputs).toEqual([]));
+  });
+
   it('rejects a stale edit after another device resumes and preserves the queued input', async () => {
     appendTranscriptEntry(id, { role: 'user', content: 'old', turnId: 'old' } as never);
     enqueue('next'); acceptSessionInputControl(id, command('pause'));

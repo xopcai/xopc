@@ -1,6 +1,6 @@
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { CornerDownRight, ChevronDown, ChevronUp, Ellipsis, FileIcon, GripVertical, MessageCirclePlus, NotebookPen, Pencil, Trash2 } from 'lucide-react';
-import { memo, useRef } from 'react';
+import { memo } from 'react';
 import { parseUserTurnDocument, renderUserTurnDocument, taskDescriptionForDisplay, userTurnDocumentRefIds } from '@xopcai/gateway-contract';
 
 import { useFollowUpRowDrag } from './use-follow-up-row-drag';
@@ -40,7 +40,6 @@ export const ChatPendingFollowUpStack = memo(function ChatPendingFollowUpStack({
   const language = useLocaleStore((s) => s.language);
   const m = messages(language);
 
-  const keepComposerFocus = useRef(false);
   const queuedItems = items.filter((row) => row.status === 'queued');
   const busy = Boolean(disabled || steeringBusyId);
   const drag = useFollowUpRowDrag({ items, disabled: busy, onReorder });
@@ -72,6 +71,7 @@ export const ChatPendingFollowUpStack = memo(function ChatPendingFollowUpStack({
         const sendSingle = queueIdle && (queuePaused || item.status === 'interrupted');
         const canSteer = removable && Boolean(item.text.trim() || item.attachments?.length || item.contextRefs?.length);
         const canOpenSideChat = removable && !item.attachments?.length && !item.contextRefs?.length && item.text.trim().length > 0;
+        const hasMoreMenu = Boolean(onOpenSideChat) || queuedItems.length > 1;
         const isSteering = steeringBusyId === item.id;
         const statusText = item.status === 'interrupted' ? m.chat.followUpStatusInterrupted : null;
         const document = parseUserTurnDocument(item.text);
@@ -119,7 +119,6 @@ export const ChatPendingFollowUpStack = memo(function ChatPendingFollowUpStack({
               data-follow-up-drag-surface
               disabled={busy || !mutable}
               title={m.chat.followUpQueueClickToEdit}
-              aria-label={m.chat.followUpQueueClickToEdit}
               className={cn(
                 'min-h-8 min-w-0 flex-1 cursor-grab rounded-md px-1.5 text-left text-sm text-fg',
                 interaction.focusRingPanel,
@@ -157,50 +156,46 @@ export const ChatPendingFollowUpStack = memo(function ChatPendingFollowUpStack({
                 <CornerDownRight className={cn('size-4', isSteering && 'motion-safe:animate-pulse')} aria-hidden />
                 <span className="hidden text-xs sm:inline">{sendSingle ? m.chat.sendThisMessage : m.chat.followUpQueueSteerNow}</span>
               </button>
+              <button type="button" className={cn(actionClass, 'px-1.5')}
+                disabled={busy || !mutable} title={m.chat.followUpQueueClickToEdit}
+                aria-label={m.chat.followUpQueueClickToEdit} onClick={() => onEditInComposer(item.id)}>
+                <Pencil className="size-4" aria-hidden />
+              </button>
               <button type="button" className={cn(actionClass, 'px-1.5 hover:text-danger')}
                 disabled={busy || !removable} title={m.chat.followUpQueueRemove}
                 aria-label={m.chat.followUpQueueRemove} onClick={() => onRemove(item.id)}>
                 <Trash2 className="size-4" aria-hidden />
               </button>
-              <DropdownMenu.Root modal={false}>
-                <DropdownMenu.Trigger asChild>
-                  <button type="button" className={cn(actionClass, 'px-1.5')} disabled={busy}
-                    title={m.chat.followUpQueueMore} aria-label={m.chat.followUpQueueMore}>
-                    <Ellipsis className="size-4" aria-hidden />
-                  </button>
-                </DropdownMenu.Trigger>
-                <DropdownMenu.Portal>
-                  <DropdownMenu.Content side="top" align="end" sideOffset={6}
-                    onCloseAutoFocus={(event) => {
-                      if (keepComposerFocus.current) event.preventDefault();
-                      keepComposerFocus.current = false;
-                    }}
-                    className="z-50 min-w-52 max-w-[calc(100vw-2rem)] rounded-xl border border-edge bg-surface-overlay p-1 shadow-popover">
-                    <DropdownMenu.Item className={menuItemClass} disabled={!mutable}
-                      onSelect={() => {
-                        keepComposerFocus.current = true;
-                        onEditInComposer(item.id);
-                      }}>
-                      <Pencil className="size-4" aria-hidden />{m.chat.followUpQueueClickToEdit}
-                    </DropdownMenu.Item>
-                    {onOpenSideChat ? <DropdownMenu.Item className={menuItemClass} disabled={!canOpenSideChat}
-                      onSelect={() => onOpenSideChat(item, preview)}>
-                      <MessageCirclePlus className="size-4" aria-hidden />{m.chat.followUpQueueOpenSideChat}
-                    </DropdownMenu.Item> : null}
-                    {queuedItems.length > 1 ? <>
-                      <DropdownMenu.Separator className="my-1 h-px bg-edge-subtle" />
-                      <DropdownMenu.Item className={menuItemClass} disabled={!mutable || queuedIndex === 0}
-                        onSelect={() => onMove(item.id, 'up')}>
-                        <ChevronUp className="size-4" aria-hidden />{m.chat.followUpQueueMoveUp}
-                      </DropdownMenu.Item>
-                      <DropdownMenu.Item className={menuItemClass} disabled={!mutable || queuedIndex >= queuedItems.length - 1}
-                        onSelect={() => onMove(item.id, 'down')}>
-                        <ChevronDown className="size-4" aria-hidden />{m.chat.followUpQueueMoveDown}
-                      </DropdownMenu.Item>
-                    </> : null}
-                  </DropdownMenu.Content>
-                </DropdownMenu.Portal>
-              </DropdownMenu.Root>
+              {hasMoreMenu ? (
+                <DropdownMenu.Root modal={false}>
+                  <DropdownMenu.Trigger asChild>
+                    <button type="button" className={cn(actionClass, 'px-1.5')} disabled={busy}
+                      title={m.chat.followUpQueueMore} aria-label={m.chat.followUpQueueMore}>
+                      <Ellipsis className="size-4" aria-hidden />
+                    </button>
+                  </DropdownMenu.Trigger>
+                  <DropdownMenu.Portal>
+                    <DropdownMenu.Content side="top" align="end" sideOffset={6}
+                      className="z-50 min-w-52 max-w-[calc(100vw-2rem)] rounded-xl border border-edge bg-surface-overlay p-1 shadow-popover">
+                      {onOpenSideChat ? <DropdownMenu.Item className={menuItemClass} disabled={!canOpenSideChat}
+                        onSelect={() => onOpenSideChat(item, preview)}>
+                        <MessageCirclePlus className="size-4" aria-hidden />{m.chat.followUpQueueOpenSideChat}
+                      </DropdownMenu.Item> : null}
+                      {queuedItems.length > 1 ? <>
+                        {onOpenSideChat ? <DropdownMenu.Separator className="my-1 h-px bg-edge-subtle" /> : null}
+                        <DropdownMenu.Item className={menuItemClass} disabled={!mutable || queuedIndex === 0}
+                          onSelect={() => onMove(item.id, 'up')}>
+                          <ChevronUp className="size-4" aria-hidden />{m.chat.followUpQueueMoveUp}
+                        </DropdownMenu.Item>
+                        <DropdownMenu.Item className={menuItemClass} disabled={!mutable || queuedIndex >= queuedItems.length - 1}
+                          onSelect={() => onMove(item.id, 'down')}>
+                          <ChevronDown className="size-4" aria-hidden />{m.chat.followUpQueueMoveDown}
+                        </DropdownMenu.Item>
+                      </> : null}
+                    </DropdownMenu.Content>
+                  </DropdownMenu.Portal>
+                </DropdownMenu.Root>
+              ) : null}
             </div>
           </div>
         );

@@ -379,4 +379,26 @@ describe('unified input editing', () => {
     expect(hook.composerMode).toEqual({ kind: 'editTurn', turnId: 'turn-42', draft: undefined });
   });
 
+  it('clears stale pendingSteer placeholders when session-input-state reports no active run', async () => {
+    const store = useChatSessionStore.getState();
+    store.mergeCommittedFromServer(id, sessionWireToUiMessages([{ role: 'user', content: 'Hello', turnId: 'active', timestamp: 1 }]));
+    store.setSessionFlags(id, { streaming: true });
+    state = {
+      ...state,
+      activeRunId: 'active',
+      revision: 1,
+      inputs: [{
+        id: 'steer-1', clientMessageId: 'steer-1', content: 'Fix and push', status: 'injecting',
+        effectiveDelivery: 'steer', origin: { type: 'endpoint', endpointId: 'browser' }, targetRunId: 'active',
+        createdAtMs: 2, version: 1,
+      }],
+    };
+    await act(async () => { window.dispatchEvent(new CustomEvent('session-input-state', { detail: state })); });
+    expect(useChatSessionStore.getState().sessions[id].messages.some(row => row.pendingSteer)).toBe(true);
+
+    state = { ...state, activeRunId: undefined, revision: 2, inputs: [] };
+    await act(async () => { window.dispatchEvent(new CustomEvent('session-input-state', { detail: state })); });
+    expect(useChatSessionStore.getState().sessions[id].messages.some(row => row.pendingSteer)).toBe(false);
+  });
+
 });
