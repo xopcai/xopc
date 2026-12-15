@@ -5517,6 +5517,10 @@
                       "type": "string",
                       "minLength": 1,
                       "maxLength": 160
+                    },
+                    "viewerKey": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{64}$"
                     }
                   },
                   "required": [
