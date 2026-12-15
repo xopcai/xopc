@@ -1,5 +1,6 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
+import * as Popover from '@radix-ui/react-popover';
 import {
   Archive,
   ArchiveRestore,
@@ -7,6 +8,7 @@ import {
   ArrowRight,
   AudioLines,
   Bookmark,
+  Check,
   ChevronDown,
   ChevronRight,
   FileText,
@@ -16,12 +18,14 @@ import {
   Mic,
   MoreHorizontal,
   NotebookText,
-  PanelLeft,
+  PanelLeftClose,
+  PanelLeftOpen,
   Pin,
   PinOff,
   Plus,
   RotateCcw,
   Search,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   X,
@@ -43,9 +47,7 @@ import { useDebounce } from 'use-debounce';
 
 import { APP_CHROME_NO_DRAG_CLASS } from '@/components/shell/app-chrome';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import { PopoverSelect } from '@/components/ui/popover-select';
 import { Skeleton } from '@/components/ui/skeleton';
-import { SlidingTabList } from '@/components/ui/sliding-tab-list';
 import { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
 import { htmlLangAttribute } from '@/lib/locale-default';
@@ -75,12 +77,12 @@ const quietButton =
   'touch-target inline-flex min-h-8 items-center justify-center gap-2 rounded-lg px-2.5 text-xs text-fg-muted hover:bg-surface-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-50';
 
 const STREAM_WIDTH_KEY = 'xopc.notes.homeStreamWidth';
-const RAIL_OPEN_KEY = 'xopc.notes.homeRailOpen';
+const STREAM_COLLAPSED_KEY = 'xopc.notes.homeStreamCollapsed';
 const STREAM_MIN_W = 272;
 const STREAM_DEFAULT_W = 336;
 const STREAM_MAX_W = 480;
-const RAIL_PROJECT_LIMIT = 5;
-const RAIL_TAG_LIMIT = 12;
+const FILTER_PROJECT_LIMIT = 5;
+const FILTER_TAG_LIMIT = 12;
 
 function formatClockTime(ts: number, locale: string): string {
   return new Date(ts).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' });
@@ -98,12 +100,12 @@ function readStreamWidth(): number {
   }
 }
 
-function readRailOpen(): boolean {
-  if (typeof globalThis.localStorage === 'undefined') return true;
+function readStreamCollapsed(): boolean {
+  if (typeof globalThis.localStorage === 'undefined') return false;
   try {
-    return globalThis.localStorage.getItem(RAIL_OPEN_KEY) !== 'false';
+    return globalThis.localStorage.getItem(STREAM_COLLAPSED_KEY) === 'true';
   } catch {
-    return true;
+    return false;
   }
 }
 
@@ -132,11 +134,12 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
   const autoStartRecording = Boolean(selectedNoteId) && params.get('record') === '1';
   const [debouncedSearch] = useDebounce(search, 220);
 
-  const [railOpen, setRailOpen] = useState(readRailOpen);
-  const [tagsExpanded, setTagsExpanded] = useState(() => Boolean(activeTag));
+  const [filterOpen, setFilterOpen] = useState(false);
   const [showAllTags, setShowAllTags] = useState(false);
   const [showAllProjects, setShowAllProjects] = useState(false);
   const [streamWidth, setStreamWidth] = useState(readStreamWidth);
+  const [streamCollapsed, setStreamCollapsed] = useState(readStreamCollapsed);
+  const [resizingStream, setResizingStream] = useState(false);
   const activeVoiceNoteId = useVoicePlayerStore((s) => s.noteId);
   const activeVoiceAttachmentId = useVoicePlayerStore((s) => s.attachmentId);
   const voicePlaying = useVoicePlayerStore((s) => s.playing);
@@ -184,14 +187,20 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
     return [...active, ...empty];
   }, [projects, projectId]);
   const visibleProjects = useMemo(() => {
+    const trimmed = projectSearch.trim().toLowerCase();
+    if (trimmed) {
+      return orderedProjects.filter((p) => p.name.toLowerCase().includes(trimmed));
+    }
     if (showAllProjects) return orderedProjects;
     const withNotes = orderedProjects.filter((p) => p.noteCount > 0 || p.id === projectId);
-    if (withNotes.length > 0) return withNotes.slice(0, RAIL_PROJECT_LIMIT);
-    return orderedProjects.slice(0, RAIL_PROJECT_LIMIT);
-  }, [orderedProjects, projectId, showAllProjects]);
-  const hiddenProjectCount = Math.max(0, orderedProjects.length - visibleProjects.length);
+    if (withNotes.length > 0) return withNotes.slice(0, FILTER_PROJECT_LIMIT);
+    return orderedProjects.slice(0, FILTER_PROJECT_LIMIT);
+  }, [orderedProjects, projectId, projectSearch, showAllProjects]);
+  const hiddenProjectCount = projectSearch.trim()
+    ? 0
+    : Math.max(0, orderedProjects.length - visibleProjects.length);
   const visibleTags = useMemo(
-    () => (showAllTags ? tags : tags.slice(0, RAIL_TAG_LIMIT)),
+    () => (showAllTags ? tags : tags.slice(0, FILTER_TAG_LIMIT)),
     [showAllTags, tags],
   );
   const selectedProject = projects.find((p) => p.id === projectId);
@@ -199,10 +208,6 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
   const notes = useMemo(() => data?.items ?? [], [data?.items]);
   const total = data?.total ?? 0;
   const loading = isLoading || search !== debouncedSearch;
-
-  useEffect(() => {
-    if (activeTag) setTagsExpanded(true);
-  }, [activeTag]);
 
   const timeLabels: NoteTimeLabels = useMemo(
     () => ({
@@ -224,18 +229,6 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 60_000);
     return () => window.clearInterval(timer);
-  }, []);
-
-  const toggleRail = useCallback(() => {
-    setRailOpen((prev) => {
-      const next = !prev;
-      try {
-        globalThis.localStorage?.setItem(RAIL_OPEN_KEY, String(next));
-      } catch {
-        /* ignore */
-      }
-      return next;
-    });
   }, []);
 
   const refresh = useCallback(() => {
@@ -385,13 +378,24 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
     }
   }, [createBlank, launchActionParam, setParams, startVoiceNote, token]);
 
-  function chooseScope(id: string, nextView = 'all') {
-    const next = new URLSearchParams();
-    if (id) next.set('projectId', id);
-    if (nextView === 'unassigned') next.set('unassigned', 'true');
-    else if (nextView !== 'all') next.set('view', nextView);
-    setDestination(id);
-    setParams(next);
+  function setProjectScope(scope: 'all' | 'unassigned' | string) {
+    setParams((current) => {
+      const next = new URLSearchParams(current);
+      if (next.get('view') === 'unassigned') next.delete('view');
+      if (scope === 'all') {
+        next.delete('projectId');
+        next.delete('unassigned');
+      } else if (scope === 'unassigned') {
+        next.delete('projectId');
+        next.set('unassigned', 'true');
+      } else {
+        next.set('projectId', scope);
+        next.delete('unassigned');
+      }
+      next.delete('page');
+      return next;
+    });
+    setDestination(scope === 'all' || scope === 'unassigned' ? '' : scope);
   }
 
   function chooseTag(tag: string) {
@@ -413,6 +417,20 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
       next.delete('page');
       return next;
     });
+  }
+
+  function clearAllFilters(includeSearch = false) {
+    setParams((current) => {
+      const next = new URLSearchParams(current);
+      next.delete('view');
+      next.delete('projectId');
+      next.delete('unassigned');
+      next.delete('tag');
+      next.delete('page');
+      if (includeSearch) next.delete('search');
+      return next;
+    });
+    setDestination('');
   }
 
   async function toggleFavorite(id: string, pinned: boolean) {
@@ -475,6 +493,35 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
     }
   }
 
+  const setStreamCollapsedPersisted = useCallback((next: boolean) => {
+    setStreamCollapsed(next);
+    if (next) setFilterOpen(false);
+    try {
+      globalThis.localStorage?.setItem(STREAM_COLLAPSED_KEY, String(next));
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
+  const expandStreamButton = useMemo(
+    () => (
+      <button
+        type="button"
+        onClick={() => setStreamCollapsedPersisted(false)}
+        title={zh ? '展开笔记列表' : 'Expand notes list'}
+        aria-label={zh ? '展开笔记列表' : 'Expand notes list'}
+        aria-expanded={false}
+        className={cn(
+          'hidden size-8 shrink-0 items-center justify-center rounded-lg text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent lg:inline-flex',
+          APP_CHROME_NO_DRAG_CLASS,
+        )}
+      >
+        <PanelLeftOpen className="size-4" aria-hidden />
+      </button>
+    ),
+    [setStreamCollapsedPersisted, zh],
+  );
+
   useLayoutEffect(() => {
     if (!token) {
       clearPageHeader();
@@ -485,7 +532,7 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
       return;
     }
     setPageHeader({
-      startExtra: null,
+      startExtra: streamCollapsed ? expandStreamButton : null,
       main: <h1 className="truncate text-base font-semibold text-fg">{n.title}</h1>,
       end: (
         <div className={cn('flex min-w-0 items-center gap-2', APP_CHROME_NO_DRAG_CLASS)}>
@@ -512,10 +559,12 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
     clearPageHeader,
     createBlank,
     creatingBlank,
+    expandStreamButton,
     h.blankNote,
     n.title,
     selectedNoteId,
     setPageHeader,
+    streamCollapsed,
     token,
   ]);
 
@@ -530,19 +579,26 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
       }
       if (event.key.toLowerCase() === 'f') {
         event.preventDefault();
-        searchRef.current?.focus();
+        if (streamCollapsed) {
+          setStreamCollapsedPersisted(false);
+          window.requestAnimationFrame(() => searchRef.current?.focus());
+        } else {
+          searchRef.current?.focus();
+        }
       }
     };
     window.addEventListener('keydown', keydown);
     return () => window.removeEventListener('keydown', keydown);
-  }, [createBlank]);
+  }, [createBlank, setStreamCollapsedPersisted, streamCollapsed]);
 
   const handleStreamResizeStart = useCallback(
     (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (streamCollapsed) return;
       event.preventDefault();
       const target = event.currentTarget;
       const pointerId = event.pointerId;
       target.setPointerCapture(pointerId);
+      setResizingStream(true);
       const startX = event.clientX;
       const startW = target.previousElementSibling?.getBoundingClientRect().width ?? streamWidth;
       let latestW = streamWidth;
@@ -557,6 +613,7 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
         } catch {
           /* ignore */
         }
+        setResizingStream(false);
         try {
           globalThis.localStorage?.setItem(STREAM_WIDTH_KEY, String(latestW));
         } catch {
@@ -570,7 +627,7 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
       window.addEventListener('pointerup', onEnd);
       window.addEventListener('pointercancel', onEnd);
     },
-    [streamWidth],
+    [streamCollapsed, streamWidth],
   );
 
   const handleListKeyDown = useCallback(
@@ -627,325 +684,396 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
     );
   }
 
-  const primaryViews = [
+  const filterViews = [
     { id: 'all', label: h.homeNav, Icon: NotebookText },
     { id: 'favorites', label: h.favorites, Icon: Pin },
     { id: 'voice', label: zh ? '录音' : 'Recordings', Icon: AudioLines },
-  ];
-  const lifecycleViews = [
     { id: 'archived', label: n.filterArchived, Icon: Archive },
     { id: 'trashed', label: zh ? '回收站' : 'Trash', Icon: Trash2 },
   ];
 
-  const scopeValue = projectId ? `project:${projectId}` : unassigned ? 'unassigned' : 'all';
-  const streamHeading = activeTag
-    ? `#${activeTag}`
-    : view === 'favorites' || view === 'pinned'
+  const effectiveView = view === 'unassigned' ? 'all' : view === 'pinned' ? 'favorites' : view;
+  const activeViewLabel =
+    effectiveView === 'favorites'
       ? h.favorites
-      : view === 'voice'
+      : effectiveView === 'voice'
         ? zh
           ? '录音'
           : 'Recordings'
-        : view === 'agent'
+        : effectiveView === 'agent'
           ? h.agentEdited
-          : view === 'archived'
+          : effectiveView === 'archived'
             ? n.filterArchived
-            : view === 'trashed'
+            : effectiveView === 'trashed'
               ? zh
                 ? '回收站'
                 : 'Trash'
-              : projectId
-                ? currentProjectLabel
-                : unassigned
-                  ? h.unassigned
-                  : h.allNotes;
+              : null;
+  const activeFilterCount =
+    (effectiveView !== 'all' ? 1 : 0) +
+    (projectId || unassigned ? 1 : 0) +
+    (activeTag ? 1 : 0);
+  const hasActiveFilters = activeFilterCount > 0;
+
+  const streamHeading = activeTag
+    ? `#${activeTag}`
+    : activeViewLabel
+      ? activeViewLabel
+      : projectId
+        ? currentProjectLabel
+        : unassigned
+          ? h.unassigned
+          : h.allNotes;
 
   return (
-    <div className="workbench-content-width flex h-full min-h-0 flex-1 overflow-hidden">
-      {/* Column 1: Collapsible Navigation Rail (Views -> Projects -> Collapsible Tags -> Lifecycle) */}
-      {railOpen ? (
-        <aside
-          aria-label={h.homeNav}
-          className="hidden w-48 shrink-0 flex-col border-r border-edge-subtle bg-surface-grouped px-2.5 py-3 lg:flex"
-        >
-          <div className="mb-1.5 flex items-center justify-between px-2">
-            <span className="text-[11px] font-medium text-fg-subtle">
-              {zh ? '视图' : 'Views'}
-            </span>
-            <button
-              type="button"
-              onClick={toggleRail}
-              title={zh ? '收起分类侧栏' : 'Collapse navigation rail'}
-              aria-label={zh ? '收起分类侧栏' : 'Collapse navigation rail'}
-              aria-expanded={true}
-              className="inline-flex size-6 items-center justify-center rounded-md text-fg-subtle transition-colors hover:bg-surface-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-            >
-              <PanelLeft className="size-3.5" aria-hidden />
-            </button>
-          </div>
-
-          <div className="flex flex-col gap-0.5">
-            {primaryViews.map(({ id, label, Icon }) => {
-              const isCurrent =
-                !projectId &&
-                !activeTag &&
-                !unassigned &&
-                (id === 'favorites' ? view === 'favorites' || view === 'pinned' : view === id);
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => chooseScope('', id)}
-                  aria-current={isCurrent ? 'page' : undefined}
-                  className={cn(
-                    quietButton,
-                    'min-h-8 justify-start px-2.5 text-left text-xs',
-                    isCurrent && 'bg-surface-hover font-medium text-fg',
-                  )}
-                >
-                  <Icon
-                    className={cn('size-3.5 shrink-0', isCurrent ? 'text-fg' : 'text-fg-subtle')}
-                    aria-hidden
-                  />
-                  <span className="truncate">{label}</span>
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="min-h-0 flex-1 overflow-y-auto pt-5">
-            <div className="mb-1.5 flex items-center justify-between px-2">
-              <span className="text-[11px] font-medium text-fg-subtle">
-                {h.projects}
-              </span>
-              <button
-                type="button"
-                onClick={() => navigate('/projects')}
-                className="text-[11px] text-fg-subtle transition-colors hover:text-fg"
-              >
-                {zh ? '全部' : 'All'}
-              </button>
-            </div>
-            <div className="flex flex-col gap-0.5">
-              <button
-                type="button"
-                onClick={() => chooseScope('', 'unassigned')}
-                aria-current={!projectId && !activeTag && unassigned ? 'page' : undefined}
-                className={cn(
-                  quietButton,
-                  'min-h-7 justify-start px-2.5 text-left text-xs',
-                  !projectId && !activeTag && unassigned && 'bg-surface-hover font-medium text-fg',
-                )}
-              >
-                <Inbox
-                  className={cn(
-                    'size-3.5 shrink-0',
-                    !projectId && !activeTag && unassigned ? 'text-fg' : 'text-fg-subtle',
-                  )}
-                  aria-hidden
-                />
-                <span className="min-w-0 flex-1 truncate">{h.unassigned}</span>
-              </button>
-              {projectsLoading
-                ? [0, 1, 2].map((i) => <Skeleton key={i} className="mb-1.5 h-7 w-full rounded-md" />)
-                : visibleProjects.map((project) => (
-                    <button
-                      key={project.id}
-                      type="button"
-                      onClick={() => chooseScope(project.id)}
-                      aria-current={projectId === project.id ? 'page' : undefined}
-                      className={cn(
-                        quietButton,
-                        'min-h-7 justify-start px-2.5 text-left text-xs',
-                        projectId === project.id && 'bg-surface-hover font-medium text-fg',
-                      )}
-                    >
-                      <Folder
-                        className={cn(
-                          'size-3.5 shrink-0',
-                          projectId === project.id ? 'text-fg' : 'text-fg-subtle',
-                        )}
-                        aria-hidden
-                      />
-                      <span className="min-w-0 flex-1 truncate">{project.name}</span>
-                      {project.noteCount > 0 ? (
-                        <span className="text-[11px] tabular-nums text-fg-subtle">{project.noteCount}</span>
-                      ) : null}
-                    </button>
-                  ))}
-              {!projectsLoading && (hiddenProjectCount > 0 || showAllProjects) ? (
-                <button
-                  type="button"
-                  onClick={() => setShowAllProjects((prev) => !prev)}
-                  className="mt-0.5 flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-left text-[11px] text-fg-subtle transition-colors hover:bg-surface-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                >
-                  <ChevronRight
-                    className={cn('size-3 shrink-0 transition-transform', showAllProjects && 'rotate-90')}
-                    aria-hidden
-                  />
-                  <span>
-                    {showAllProjects
-                      ? zh
-                        ? '收起项目'
-                        : 'Show fewer'
-                      : zh
-                        ? `更多项目 (${hiddenProjectCount})`
-                        : `More projects (${hiddenProjectCount})`}
-                  </span>
-                </button>
-              ) : null}
-            </div>
-
-            {tags.length > 0 ? (
-              <div className="mt-5">
-                <div className="mb-1 flex items-center justify-between px-1">
-                  <button
-                    type="button"
-                    onClick={() => setTagsExpanded((prev) => !prev)}
-                    aria-expanded={tagsExpanded}
-                    aria-controls="notes-rail-tags"
-                    className="inline-flex items-center gap-1 rounded-md px-1 py-0.5 text-[11px] font-medium text-fg-subtle transition-colors hover:bg-surface-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                  >
-                    <ChevronRight
-                      className={cn('size-3 shrink-0 transition-transform', tagsExpanded && 'rotate-90')}
-                      aria-hidden
-                    />
-                    <span>{zh ? '标签' : 'Tags'}</span>
-                    <span className="tabular-nums text-fg-disabled">{tags.length}</span>
-                  </button>
-                  {activeTag ? (
-                    <button
-                      type="button"
-                      onClick={() => chooseTag(activeTag)}
-                      className="px-1 text-[11px] text-accent-fg hover:underline"
-                    >
-                      {zh ? '清除' : 'Clear'}
-                    </button>
-                  ) : null}
-                </div>
-                {tagsExpanded ? (
-                  <div id="notes-rail-tags" className="px-1.5 pt-1">
-                    <div className="flex flex-wrap gap-1">
-                      {visibleTags.map((item) => {
-                        const active = activeTag === item.tag;
-                        return (
-                          <button
-                            key={item.tag}
-                            type="button"
-                            onClick={() => chooseTag(item.tag)}
-                            aria-pressed={active}
-                            title={`#${item.tag} (${item.noteCount})`}
-                            className={cn(
-                              'inline-flex max-w-full items-center gap-1 rounded-md px-2 py-1 text-[11px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent',
-                              active
-                                ? 'bg-accent-soft font-medium text-accent-fg'
-                                : 'bg-surface-hover/65 text-fg-muted hover:bg-surface-hover hover:text-fg',
-                            )}
-                          >
-                            <span className="truncate">#{item.tag}</span>
-                            {item.noteCount > 1 ? (
-                              <span className="shrink-0 text-[10px] tabular-nums opacity-70">{item.noteCount}</span>
-                            ) : null}
-                          </button>
-                        );
-                      })}
-                    </div>
-                    {tags.length > RAIL_TAG_LIMIT ? (
-                      <button
-                        type="button"
-                        onClick={() => setShowAllTags((prev) => !prev)}
-                        className="mt-1.5 text-[11px] text-fg-subtle transition-colors hover:text-fg"
-                      >
-                        {showAllTags
-                          ? zh
-                            ? '收起标签'
-                            : 'Show fewer'
-                          : zh
-                            ? `展开全部 (${tags.length})`
-                            : `Show all (${tags.length})`}
-                      </button>
-                    ) : null}
-                  </div>
-                ) : null}
-              </div>
-            ) : null}
-          </div>
-
-          <div className="mt-2 flex flex-col gap-0.5 border-t border-edge-subtle pt-2.5">
-            {lifecycleViews.map(({ id, label, Icon }) => {
-              const isCurrent = !projectId && !activeTag && !unassigned && view === id;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => chooseScope('', id)}
-                  aria-current={isCurrent ? 'page' : undefined}
-                  className={cn(
-                    quietButton,
-                    'min-h-7 justify-start px-2.5 text-left text-xs text-fg-subtle',
-                    isCurrent && 'bg-surface-hover font-medium text-fg',
-                  )}
-                >
-                  <Icon className="size-3.5 shrink-0" aria-hidden />
-                  <span className="truncate">{label}</span>
-                </button>
-              );
-            })}
-          </div>
-        </aside>
-      ) : null}
-
-      {/* Column 2: Resizable Pinned + Date-Grouped Note Stream */}
+    <div className="@container/notes-shell flex h-full min-h-0 w-full flex-1 overflow-hidden border-t border-edge-subtle bg-surface-panel">
+      {/* Column 1: Collapsible & Resizable Pinned + Date-Grouped Note Stream with Unified Filtering */}
       <div
         onKeyDown={handleListKeyDown}
         style={{ '--notes-stream-w': `${streamWidth}px` } as React.CSSProperties}
+        data-stream-collapsed={streamCollapsed ? 'true' : undefined}
         className={cn(
-          'flex h-full min-h-0 min-w-0 flex-col border-edge-subtle bg-surface-panel lg:w-[min(var(--notes-stream-w),45%)] lg:shrink-0 lg:border-r',
+          'flex h-full min-h-0 min-w-0 flex-col overflow-hidden border-edge-subtle bg-surface-panel lg:shrink-0',
+          !resizingStream && 'lg:transition-[width,opacity,visibility] lg:duration-[280ms] lg:ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:lg:transition-none',
+          streamCollapsed
+            ? 'lg:invisible lg:pointer-events-none lg:w-0 lg:border-r-0 lg:opacity-0'
+            : 'lg:visible lg:w-[min(var(--notes-stream-w),45cqw)] lg:border-r lg:opacity-100',
           selectedNoteId ? 'hidden lg:flex' : 'w-full flex-1 lg:flex-none',
         )}
       >
-        {/* Stream Header: Scope Heading + Quiet Actions + Full-Width Search */}
-        <div className="shrink-0 space-y-2 border-b border-edge-subtle py-2.5 lg:px-3">
+        <div
+          className={cn(
+            'flex h-full min-h-0 w-full flex-1 flex-col lg:w-[min(var(--notes-stream-w),45cqw)] lg:shrink-0',
+            !resizingStream && 'lg:transition-transform lg:duration-[280ms] lg:ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:lg:transition-none',
+            streamCollapsed ? 'lg:-translate-x-2' : 'lg:translate-x-0',
+          )}
+        >
+        {/* Stream Header: Scope Heading + Quiet Actions + Full-Width Search + Filter Popover */}
+        <div className="shrink-0 space-y-2 border-b border-edge-subtle px-3 py-2.5">
           <div className="flex items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-1.5">
-              {!railOpen ? (
-                <button
-                  type="button"
-                  onClick={toggleRail}
-                  title={zh ? '展开分类侧栏' : 'Expand navigation rail'}
-                  aria-label={zh ? '展开分类侧栏' : 'Expand navigation rail'}
-                  aria-expanded={false}
-                  className="hidden size-7 shrink-0 items-center justify-center rounded-lg text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent lg:inline-flex"
-                >
-                  <PanelLeft className="size-4" aria-hidden />
-                </button>
-              ) : null}
               <h2 className="truncate text-sm font-semibold text-fg">{streamHeading}</h2>
               {!loading && total > 0 ? (
                 <span className="text-xs tabular-nums text-fg-subtle">{total}</span>
               ) : null}
             </div>
             <div className="flex shrink-0 items-center gap-0.5">
-              {activeTag ? (
-                <button
-                  type="button"
-                  onClick={() => chooseTag(activeTag)}
-                  className="mr-1 inline-flex items-center gap-1 rounded-md bg-accent-soft px-1.5 py-0.5 text-[11px] text-accent-fg"
-                >
-                  <span className="max-w-20 truncate">#{activeTag}</span>
-                  <X className="size-2.5 shrink-0" aria-hidden />
-                </button>
-              ) : null}
-              {projectId ? (
-                <button
-                  type="button"
-                  onClick={() => navigate(`/projects/${encodeURIComponent(projectId)}`)}
-                  className="mr-1 inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[11px] text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg"
-                >
-                  <span>{h.openProject}</span>
-                  <ArrowRight className="size-3" aria-hidden />
-                </button>
-              ) : null}
+              <button
+                type="button"
+                onClick={() => setStreamCollapsedPersisted(true)}
+                title={zh ? '收起笔记列表' : 'Collapse notes list'}
+                aria-label={zh ? '收起笔记列表' : 'Collapse notes list'}
+                aria-expanded={!streamCollapsed}
+                className="hidden size-7 shrink-0 items-center justify-center rounded-lg text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent lg:inline-flex"
+              >
+                <PanelLeftClose className="size-3.5" aria-hidden />
+              </button>
+              <Popover.Root
+                open={filterOpen}
+                onOpenChange={(nextOpen) => {
+                  setFilterOpen(nextOpen);
+                  if (!nextOpen) setProjectSearch('');
+                }}
+              >
+                <Popover.Trigger asChild>
+                  <button
+                    type="button"
+                    title={zh ? '筛选笔记' : 'Filter notes'}
+                    aria-label={zh ? '筛选笔记' : 'Filter notes'}
+                    aria-expanded={filterOpen}
+                    className={cn(
+                      'inline-flex h-8 shrink-0 items-center justify-center gap-1 rounded-lg text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:h-7',
+                      hasActiveFilters
+                        ? 'bg-accent-soft px-2 font-medium text-accent-fg hover:bg-accent-soft'
+                        : filterOpen
+                          ? 'w-8 bg-surface-hover text-fg sm:w-7'
+                          : 'w-8 text-fg-muted hover:bg-surface-hover hover:text-fg sm:w-7',
+                    )}
+                  >
+                    <SlidersHorizontal className="size-3.5 shrink-0" aria-hidden />
+                    {hasActiveFilters ? (
+                      <span className="tabular-nums">{activeFilterCount}</span>
+                    ) : null}
+                  </button>
+                </Popover.Trigger>
+                <Popover.Portal>
+                  <Popover.Content
+                    align="end"
+                    side="bottom"
+                    sideOffset={6}
+                    collisionPadding={12}
+                    onCloseAutoFocus={(event) => event.preventDefault()}
+                    aria-label={zh ? '笔记筛选' : 'Note filters'}
+                    className="z-50 flex max-h-[min(32rem,var(--radix-popover-content-available-height))] w-72 flex-col overflow-hidden rounded-xl border border-edge bg-surface-overlay shadow-popover"
+                  >
+                    <div className="flex shrink-0 items-center justify-between border-b border-edge-subtle px-3 py-2">
+                      <span className="text-xs font-semibold text-fg">
+                        {zh ? '筛选' : 'Filter'}
+                      </span>
+                      {hasActiveFilters ? (
+                        <button
+                          type="button"
+                          onClick={() => clearAllFilters(false)}
+                          className="text-[11px] font-medium text-accent-fg hover:underline"
+                        >
+                          {zh ? '清除筛选' : 'Reset'}
+                        </button>
+                      ) : null}
+                    </div>
+
+                    <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-3">
+                      {/* View / Status Filter */}
+                      <div>
+                        <div className="mb-1.5 text-[11px] font-medium text-fg-subtle">
+                          {zh ? '类型' : 'Type'}
+                        </div>
+                        <div className="flex flex-wrap gap-1.5" role="group" aria-label={zh ? '按类型筛选' : 'Filter by type'}>
+                          {filterViews.map(({ id, label, Icon }) => {
+                            const active = effectiveView === id;
+                            return (
+                              <button
+                                key={id}
+                                type="button"
+                                aria-pressed={active}
+                                onClick={() => chooseView(id)}
+                                className={cn(
+                                  'inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent',
+                                  active
+                                    ? 'border-accent/35 bg-accent-soft font-medium text-accent-fg'
+                                    : 'border-edge-subtle bg-surface-grouped text-fg-muted hover:bg-surface-hover hover:text-fg',
+                                )}
+                              >
+                                <Icon className="size-3 shrink-0" aria-hidden />
+                                <span>{label}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* Project Filter */}
+                      <div>
+                        <div className="mb-1.5 flex items-center justify-between">
+                          <span className="text-[11px] font-medium text-fg-subtle">
+                            {h.projects}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setFilterOpen(false);
+                              navigate('/projects');
+                            }}
+                            className="text-[11px] text-fg-subtle transition-colors hover:text-fg"
+                          >
+                            {zh ? '全部' : 'All'}
+                          </button>
+                        </div>
+
+                        {orderedProjects.length > FILTER_PROJECT_LIMIT ? (
+                          <label className="mb-1.5 flex h-7 items-center gap-1.5 rounded-md border border-edge-subtle bg-surface-grouped px-2 focus-within:border-edge-strong focus-within:bg-surface-panel">
+                            <Search className="size-3 shrink-0 text-fg-subtle" aria-hidden />
+                            <input
+                              type="search"
+                              value={projectSearch}
+                              onChange={(event) => setProjectSearch(event.target.value)}
+                              placeholder={h.projectSearch}
+                              aria-label={h.projectSearch}
+                              className="min-w-0 flex-1 bg-transparent text-xs text-fg outline-none placeholder:text-fg-subtle"
+                            />
+                            {projectSearch ? (
+                              <button
+                                type="button"
+                                onClick={() => setProjectSearch('')}
+                                aria-label={zh ? '清空项目搜索' : 'Clear project search'}
+                                className="text-fg-subtle hover:text-fg"
+                              >
+                                <X className="size-3" aria-hidden />
+                              </button>
+                            ) : null}
+                          </label>
+                        ) : null}
+
+                        <div className="flex flex-col gap-0.5" role="group" aria-label={zh ? '按项目筛选' : 'Filter by project'}>
+                          {!projectSearch.trim() ? (
+                            <>
+                              <button
+                                type="button"
+                                aria-pressed={!projectId && !unassigned}
+                                onClick={() => setProjectScope('all')}
+                                className={cn(
+                                  quietButton,
+                                  'min-h-7 justify-start px-2 text-left text-xs',
+                                  !projectId && !unassigned && 'bg-surface-hover font-medium text-fg',
+                                )}
+                              >
+                                <NotebookText
+                                  className={cn(
+                                    'size-3.5 shrink-0',
+                                    !projectId && !unassigned ? 'text-fg' : 'text-fg-subtle',
+                                  )}
+                                  aria-hidden
+                                />
+                                <span className="min-w-0 flex-1 truncate">{h.allProjects}</span>
+                                {!projectId && !unassigned ? (
+                                  <Check className="size-3.5 shrink-0 text-accent-fg" aria-hidden />
+                                ) : null}
+                              </button>
+                              <button
+                                type="button"
+                                aria-pressed={!projectId && unassigned}
+                                onClick={() => setProjectScope('unassigned')}
+                                className={cn(
+                                  quietButton,
+                                  'min-h-7 justify-start px-2 text-left text-xs',
+                                  !projectId && unassigned && 'bg-surface-hover font-medium text-fg',
+                                )}
+                              >
+                                <Inbox
+                                  className={cn(
+                                    'size-3.5 shrink-0',
+                                    !projectId && unassigned ? 'text-fg' : 'text-fg-subtle',
+                                  )}
+                                  aria-hidden
+                                />
+                                <span className="min-w-0 flex-1 truncate">{h.unassigned}</span>
+                                {!projectId && unassigned ? (
+                                  <Check className="size-3.5 shrink-0 text-accent-fg" aria-hidden />
+                                ) : null}
+                              </button>
+                            </>
+                          ) : null}
+
+                          {projectsLoading
+                            ? [0, 1, 2].map((i) => <Skeleton key={i} className="mb-1 h-7 w-full rounded-md" />)
+                            : visibleProjects.map((project) => {
+                                const selected = projectId === project.id;
+                                return (
+                                  <button
+                                    key={project.id}
+                                    type="button"
+                                    aria-pressed={selected}
+                                    onClick={() => setProjectScope(selected ? 'all' : project.id)}
+                                    className={cn(
+                                      quietButton,
+                                      'min-h-7 justify-start px-2 text-left text-xs',
+                                      selected && 'bg-surface-hover font-medium text-fg',
+                                    )}
+                                  >
+                                    <Folder
+                                      className={cn(
+                                        'size-3.5 shrink-0',
+                                        selected ? 'text-fg' : 'text-fg-subtle',
+                                      )}
+                                      aria-hidden
+                                    />
+                                    <span className="min-w-0 flex-1 truncate">{project.name}</span>
+                                    {project.noteCount > 0 ? (
+                                      <span className="text-[11px] tabular-nums text-fg-subtle">
+                                        {project.noteCount}
+                                      </span>
+                                    ) : null}
+                                    {selected ? (
+                                      <Check className="size-3.5 shrink-0 text-accent-fg" aria-hidden />
+                                    ) : null}
+                                  </button>
+                                );
+                              })}
+
+                          {!projectsLoading && projectSearch.trim() && visibleProjects.length === 0 ? (
+                            <p className="px-2 py-1.5 text-xs text-fg-subtle">
+                              {zh ? '没有匹配的项目' : 'No matching projects'}
+                            </p>
+                          ) : null}
+
+                          {!projectsLoading && (hiddenProjectCount > 0 || (showAllProjects && !projectSearch.trim())) ? (
+                            <button
+                              type="button"
+                              onClick={() => setShowAllProjects((prev) => !prev)}
+                              className="mt-0.5 flex items-center gap-1.5 rounded-lg px-2 py-1 text-left text-[11px] text-fg-subtle transition-colors hover:bg-surface-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                            >
+                              <ChevronRight
+                                className={cn('size-3 shrink-0 transition-transform', showAllProjects && 'rotate-90')}
+                                aria-hidden
+                              />
+                              <span>
+                                {showAllProjects
+                                  ? zh
+                                    ? '收起项目'
+                                    : 'Show fewer'
+                                  : zh
+                                    ? `更多项目 (${hiddenProjectCount})`
+                                    : `More projects (${hiddenProjectCount})`}
+                              </span>
+                            </button>
+                          ) : null}
+                        </div>
+                      </div>
+
+                      {/* Tag Filter */}
+                      {tags.length > 0 ? (
+                        <div>
+                          <div className="mb-1.5 flex items-center justify-between">
+                            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-fg-subtle">
+                              <span>{zh ? '标签' : 'Tags'}</span>
+                              <span className="tabular-nums text-fg-disabled">{tags.length}</span>
+                            </span>
+                            {activeTag ? (
+                              <button
+                                type="button"
+                                onClick={() => chooseTag(activeTag)}
+                                className="text-[11px] text-accent-fg hover:underline"
+                              >
+                                {zh ? '清除' : 'Clear'}
+                              </button>
+                            ) : null}
+                          </div>
+                          <div id="notes-filter-tags" className="flex flex-wrap gap-1">
+                            {visibleTags.map((item) => {
+                              const active = activeTag === item.tag;
+                              return (
+                                <button
+                                  key={item.tag}
+                                  type="button"
+                                  onClick={() => chooseTag(item.tag)}
+                                  aria-pressed={active}
+                                  title={`#${item.tag} (${item.noteCount})`}
+                                  className={cn(
+                                    'inline-flex max-w-full items-center gap-1 rounded-md px-2 py-1 text-[11px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent',
+                                    active
+                                      ? 'bg-accent-soft font-medium text-accent-fg'
+                                      : 'bg-surface-hover/65 text-fg-muted hover:bg-surface-hover hover:text-fg',
+                                  )}
+                                >
+                                  <span className="truncate">#{item.tag}</span>
+                                  {item.noteCount > 1 ? (
+                                    <span className="shrink-0 text-[10px] tabular-nums opacity-70">{item.noteCount}</span>
+                                  ) : null}
+                                </button>
+                              );
+                            })}
+                          </div>
+                          {tags.length > FILTER_TAG_LIMIT ? (
+                            <button
+                              type="button"
+                              onClick={() => setShowAllTags((prev) => !prev)}
+                              className="mt-1.5 text-[11px] text-fg-subtle transition-colors hover:text-fg"
+                            >
+                              {showAllTags
+                                ? zh
+                                  ? '收起标签'
+                                  : 'Show fewer'
+                                : zh
+                                  ? `展开全部 (${tags.length})`
+                                  : `Show all (${tags.length})`}
+                            </button>
+                          ) : null}
+                        </div>
+                      ) : null}
+                    </div>
+                  </Popover.Content>
+                </Popover.Portal>
+              </Popover.Root>
+
               <button
                 type="button"
                 onClick={startVoiceNote}
@@ -1006,88 +1134,78 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
             ) : null}
           </label>
 
-          {/* Mobile/Tablet compact scope + view controls */}
-          <div className="space-y-2 lg:hidden">
-            <PopoverSelect
-              value={scopeValue}
-              allowEmpty={false}
-              ariaLabel={h.projects}
-              placeholder={h.allNotes}
-              options={[
-                { value: 'all', label: h.allNotes },
-                { value: 'unassigned', label: h.unassigned },
-                ...projects
-                  .filter((p) => p.name.toLowerCase().includes(projectSearch.toLowerCase()))
-                  .map((p) => ({ value: `project:${p.id}`, label: p.name })),
-              ]}
-              selectedLabel={projectId ? currentProjectLabel : unassigned ? h.unassigned : h.allNotes}
-              triggerClassName="h-8 bg-surface-panel text-xs"
-              loading={projectsLoading}
-              searchPlaceholder={h.projectSearch}
-              searchValue={projectSearch}
-              onSearchChange={setProjectSearch}
-              onChange={(value) =>
-                chooseScope(
-                  value.startsWith('project:') ? value.slice(8) : '',
-                  value === 'unassigned' ? value : 'all',
-                )
-              }
-            />
-            <SlidingTabList
-              className="flex flex-wrap items-center gap-x-4 border-b border-edge-subtle"
-              aria-label={n.libraryTitle}
-              role="group"
+          {/* Active filter chips (only rendered when 1+ filters are active) */}
+          {hasActiveFilters ? (
+            <div
+              className="flex flex-wrap items-center gap-1.5"
+              aria-label={zh ? '当前筛选条件' : 'Active filters'}
             >
-              {[
-                { id: 'all', label: n.filterAll },
-                { id: 'favorites', label: h.favorites },
-                { id: 'voice', label: zh ? '录音' : 'Recordings' },
-                { id: 'archived', label: n.filterArchived },
-                { id: 'trashed', label: zh ? '回收站' : 'Trash' },
-              ].map(({ id, label }) => (
+              {activeViewLabel ? (
                 <button
                   type="button"
-                  key={id}
-                  aria-pressed={view === id || (id === 'all' && view === 'unassigned')}
-                  onClick={() => chooseView(id)}
-                  className={cn(
-                    'touch-target border-b-2 border-transparent py-2 text-xs text-fg-muted hover:text-fg',
-                    (view === id || (id === 'all' && view === 'unassigned')) &&
-                      'border-fg font-medium text-fg',
-                  )}
+                  onClick={() => chooseView('all')}
+                  aria-label={zh ? `移除筛选：${activeViewLabel}` : `Remove filter: ${activeViewLabel}`}
+                  className="inline-flex max-w-full items-center gap-1 rounded-md bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent-fg transition-colors hover:bg-accent-soft/80"
                 >
-                  {label}
+                  <span className="truncate">{activeViewLabel}</span>
+                  <X className="size-2.5 shrink-0" aria-hidden />
                 </button>
-              ))}
-            </SlidingTabList>
-            {tags.length > 0 ? (
-              <div
-                aria-label={zh ? '标签筛选' : 'Filter by tag'}
-                className="flex items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-              >
-                {tags.slice(0, 14).map((item) => {
-                  const active = activeTag === item.tag;
-                  return (
-                    <button
-                      key={item.tag}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => chooseTag(item.tag)}
-                      className={cn(
-                        'inline-flex h-7 shrink-0 items-center gap-1 rounded-full border px-2.5 text-xs transition-colors',
-                        active
-                          ? 'border-accent/40 bg-accent-soft font-medium text-accent-fg'
-                          : 'border-edge-subtle bg-surface-inset text-fg-muted hover:text-fg',
-                      )}
-                    >
-                      <span>#{item.tag}</span>
-                      <span className="text-[10px] tabular-nums opacity-75">{item.noteCount}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            ) : null}
-          </div>
+              ) : null}
+              {projectId ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setProjectScope('all')}
+                    aria-label={zh ? `移除项目筛选：${currentProjectLabel}` : `Remove project filter: ${currentProjectLabel}`}
+                    className="inline-flex max-w-full items-center gap-1 rounded-md bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent-fg transition-colors hover:bg-accent-soft/80"
+                  >
+                    <Folder className="size-2.5 shrink-0" aria-hidden />
+                    <span className="max-w-32 truncate">{currentProjectLabel}</span>
+                    <X className="size-2.5 shrink-0" aria-hidden />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigate(`/projects/${encodeURIComponent(projectId)}`)}
+                    className="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[11px] text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg"
+                  >
+                    <span>{h.openProject}</span>
+                    <ArrowRight className="size-2.5" aria-hidden />
+                  </button>
+                </>
+              ) : unassigned ? (
+                <button
+                  type="button"
+                  onClick={() => setProjectScope('all')}
+                  aria-label={zh ? `移除筛选：${h.unassigned}` : `Remove filter: ${h.unassigned}`}
+                  className="inline-flex max-w-full items-center gap-1 rounded-md bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent-fg transition-colors hover:bg-accent-soft/80"
+                >
+                  <Inbox className="size-2.5 shrink-0" aria-hidden />
+                  <span className="truncate">{h.unassigned}</span>
+                  <X className="size-2.5 shrink-0" aria-hidden />
+                </button>
+              ) : null}
+              {activeTag ? (
+                <button
+                  type="button"
+                  onClick={() => chooseTag(activeTag)}
+                  aria-label={zh ? `移除标签筛选：#${activeTag}` : `Remove tag filter: #${activeTag}`}
+                  className="inline-flex max-w-full items-center gap-1 rounded-md bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent-fg transition-colors hover:bg-accent-soft/80"
+                >
+                  <span className="max-w-28 truncate">#{activeTag}</span>
+                  <X className="size-2.5 shrink-0" aria-hidden />
+                </button>
+              ) : null}
+              {activeFilterCount > 1 ? (
+                <button
+                  type="button"
+                  onClick={() => clearAllFilters(false)}
+                  className="ml-auto px-1 text-[11px] text-fg-subtle transition-colors hover:text-fg"
+                >
+                  {zh ? '清除全部' : 'Clear all'}
+                </button>
+              ) : null}
+            </div>
+          ) : null}
         </div>
 
         {/* Stream Body */}
@@ -1095,7 +1213,7 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
           onClick={() => {
             if (swipedNoteId) setSwipedNoteId(null);
           }}
-          className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain pb-16 pt-2 lg:px-2 lg:pb-2"
+          className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-16 pt-2 lg:pb-2"
         >
           {actionError ? (
             <p
@@ -1144,20 +1262,30 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
             <div className="flex flex-col items-center px-4 py-12 text-center">
               <NotebookText className="mb-3 size-8 text-fg-muted" strokeWidth={1.3} aria-hidden />
               <h4 className="text-sm font-medium text-fg">
-                {search || activeTag || (view !== 'all' && view !== 'unassigned')
+                {search || activeTag || effectiveView !== 'all' || unassigned
                   ? h.noMatches
                   : projectId
                     ? h.projectEmpty
                     : h.emptyTitle}
               </h4>
               <p className="mt-1.5 max-w-xs text-xs leading-5 text-fg-muted">
-                {search || activeTag || (view !== 'all' && view !== 'unassigned')
+                {search || activeTag || effectiveView !== 'all' || unassigned
                   ? h.noMatchesHint
                   : projectId
                     ? h.projectEmptyHint
                     : h.emptyDescription}
               </p>
-              {!search && view !== 'trashed' && view !== 'archived' ? (
+              {search || activeTag || effectiveView !== 'all' || unassigned ? (
+                <button
+                  type="button"
+                  onClick={() => clearAllFilters(true)}
+                  className="mt-4 inline-flex items-center gap-1.5 rounded-lg border border-edge px-3 py-1.5 text-xs font-medium text-fg transition-colors hover:bg-surface-hover"
+                >
+                  <RotateCcw className="size-3.5 text-fg-muted" aria-hidden />
+                  {zh ? '清除筛选' : 'Clear filters'}
+                </button>
+              ) : null}
+              {!search && !activeTag && effectiveView === 'all' && !unassigned ? (
                 <div className="mt-4 flex flex-wrap justify-center gap-2">
                   <button
                     type="button"
@@ -1185,7 +1313,7 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
                 <section key={section.key} aria-label={section.label}>
                   <div
                     className={cn(
-                      'sticky top-0 z-10 bg-surface-panel/95 px-2.5 pb-1 pt-2 text-[11px] font-medium text-fg-subtle backdrop-blur-xs',
+                      'sticky top-0 z-10 bg-surface-panel px-2.5 pb-1 pt-2 text-[11px] font-medium text-fg-subtle',
                       sectionIdx === 0 && 'pt-0.5',
                     )}
                   >
@@ -1555,7 +1683,7 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
         {/* Stream Footer: Pagination (only when multi-page) */}
         {!loading && !error && (total > NOTES_HOME_PAGE_SIZE || page > 0) ? (
           <div
-            className="flex shrink-0 items-center justify-between gap-2 border-t border-edge-subtle py-2 text-xs text-fg-muted lg:px-3"
+            className="flex shrink-0 items-center justify-between gap-2 border-t border-edge-subtle px-3 py-2 text-xs text-fg-muted"
             aria-live="polite"
           >
             <span>{n.noteCount.replace('{{count}}', String(total))}</span>
@@ -1596,17 +1724,23 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
             </div>
           </div>
         ) : null}
+        </div>
       </div>
 
       {/* Resizable Divider between Stream and Canvas (Desktop) */}
       <div
         role="separator"
         aria-orientation="vertical"
+        aria-hidden={streamCollapsed ? true : undefined}
         onPointerDown={handleStreamResizeStart}
-        className="hidden w-1 shrink-0 cursor-col-resize bg-transparent transition-colors hover:bg-accent/35 active:bg-accent/60 lg:block"
+        className={cn(
+          'hidden shrink-0 cursor-col-resize bg-transparent hover:bg-accent/35 active:bg-accent/60 lg:block',
+          !resizingStream && 'transition-[width,opacity,background-color] duration-[280ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
+          streamCollapsed ? 'pointer-events-none w-0 opacity-0' : 'w-1 opacity-100',
+        )}
       />
 
-      {/* Column 3: Instant Note Detail / Recording Canvas or Calm Empty Workspace */}
+      {/* Column 2: Instant Note Detail / Recording Canvas or Calm Empty Workspace */}
       <main
         className={cn(
           '@container/notes-canvas min-h-0 min-w-0 flex-1 flex-col overflow-hidden',
@@ -1621,6 +1755,7 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
             onSaved={refresh}
             showBackButton
             backButtonClassName="lg:hidden"
+            leadingHeaderAction={streamCollapsed ? expandStreamButton : null}
             clearHeaderOnCleanup
             onOpenSearch={() => {
               if (typeof window !== 'undefined' && window.innerWidth < 1024) {
@@ -1628,6 +1763,11 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
                 next.delete('edit');
                 next.set('focusSearch', '1');
                 navigate(`/notes?${next.toString()}`);
+                return;
+              }
+              if (streamCollapsed) {
+                setStreamCollapsedPersisted(false);
+                window.requestAnimationFrame(() => searchRef.current?.focus());
                 return;
               }
               searchRef.current?.focus();

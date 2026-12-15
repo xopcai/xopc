@@ -135,7 +135,7 @@ export function BlockEditorToolbar({
 
   return (
     <div role="group" aria-label={zh ? '排版工具' : 'Formatting controls'}
-      className="order-last flex shrink-0 items-center gap-0.5 overflow-x-auto overscroll-x-contain border-t border-edge-subtle bg-surface-panel/95 px-3 py-1.5 backdrop-blur-sm [scrollbar-width:none] md:order-first md:border-b md:border-t-0 [&::-webkit-scrollbar]:hidden">
+      className="order-last flex shrink-0 items-center gap-0.5 overflow-x-auto overscroll-x-contain border-t border-edge-subtle bg-surface-panel px-3 py-1.5 [scrollbar-width:none] md:order-first md:border-b md:border-t-0 [&::-webkit-scrollbar]:hidden">
       {/* Undo / Redo */}
       <ToolbarButton
         onClick={() => editor.chain().focus().undo().run()}

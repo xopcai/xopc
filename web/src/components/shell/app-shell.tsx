@@ -66,7 +66,7 @@ import { useRightWorkspaceStore } from '@/stores/right-workspace-store';
 import { useLocaleStore } from '@/stores/locale-store';
 import { useSettingsNavigationOrigin } from '@/features/settings/use-settings-navigation-origin';
 
-const WORKBENCH_CANVAS_PATHS = new Set([WORK_PATH, '/projects', '/tasks', '/space', '/notes', '/apps', '/local-apps', '/automations']);
+const WORKBENCH_CANVAS_PATHS = new Set([WORK_PATH, '/projects', '/tasks', '/space', '/apps', '/local-apps', '/automations']);
 
 const WorkDiscoveryOverlay = lazy(() =>
   loadWorkDiscoveryOverlay().then((module) => ({ default: module.WorkDiscoveryOverlay })),
@@ -275,7 +275,7 @@ function AppShellContent() {
   const usesWorkbenchCanvas = routeKey === 'capabilities' || WORKBENCH_CANVAS_PATHS.has(pathname.replace(/\/+$/, '') || '/');
   /** Routes that scroll inside the page (not on this shell wrapper). */
   const routeUsesInternalScroll = routeKey === 'chat' || routeKey === 'notes' || routeKey === 'space' || routeKey === 'assistant' || routeKey === 'automations' || routeKey === 'calendar' || routeKey === 'tasks' || routeKey === 'user-model' || routeKey === 'debug';
-  const reservePageScrollGutters = !isSettingsRoute && (!routeUsesInternalScroll || usesWorkbenchCanvas || routeKey === 'notes');
+  const reservePageScrollGutters = !isSettingsRoute && (!routeUsesInternalScroll || usesWorkbenchCanvas);
 
   if (isWorkDiscoveryRoute) {
     return (

@@ -31,11 +31,13 @@ export const SidebarColumn = memo(function SidebarColumn() {
   const mobileNavOpen = useAppShellStore((s) => s.mobileNavOpen);
   const setMobileNavOpen = useAppShellStore((s) => s.setMobileNavOpen);
   const [widthResizing, setWidthResizing] = useState(false);
+  const runtime = getShellChromeRuntime();
   const chromeLayout = resolveShellChromeLayout({
-    runtime: getShellChromeRuntime(),
+    runtime,
     sidebarCollapsed,
     mobileNavOpen,
   });
+  const reserveDesktopChromeHeight = runtime !== 'win32';
 
   const onSidebarResizePointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
@@ -141,11 +143,9 @@ export const SidebarColumn = memo(function SidebarColumn() {
         aria-hidden={sidebarCollapsed && !mobileNavOpen ? true : undefined}
         data-collapsed={sidebarCollapsed && !mobileNavOpen ? true : undefined}
         style={
-          !sidebarCollapsed
-            ? ({
-                '--sidebar-expanded-px': `${expandedWidthPx}px`,
-              } as CSSProperties)
-            : undefined
+          {
+            '--sidebar-expanded-px': `${expandedWidthPx}px`,
+          } as CSSProperties
         }
       >
         {chromeLayout.sidebarChromeVisible ? (
@@ -162,7 +162,6 @@ export const SidebarColumn = memo(function SidebarColumn() {
                     'justify-start gap-1',
                     chromeLayout.sidebarLeadingInsetClass ? 'sidebar-chrome-row-darwin pr-3' : 'px-3',
                   ),
-              sidebarCollapsed && 'md:hidden',
             )}
           >
             {mobileNavOpen ? (
@@ -181,6 +180,8 @@ export const SidebarColumn = memo(function SidebarColumn() {
               <ShellQuickActions sidebarToggleVariant="sidebar" className="overflow-hidden" />
             ) : null}
           </div>
+        ) : reserveDesktopChromeHeight ? (
+          <div aria-hidden="true" className={cn('hidden shrink-0 md:block', APP_CHROME_BAR_CLASS)} />
         ) : null}
         <SidebarNav collapsed={false} onNavigate={() => setMobileNavOpen(false)} />
         {!sidebarCollapsed ? (

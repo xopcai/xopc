@@ -11,6 +11,7 @@ import {
   Eye,
   FileText,
   History,
+  Maximize2,
   Mic,
   MonitorSpeaker,
   MoreHorizontal,
@@ -21,7 +22,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import useSWR from 'swr';
 import type { NoteRecording } from '@xopcai/gateway-contract';
@@ -52,6 +53,7 @@ import {
   type NoteSnapshot,
   type NoteSnapshotEntry,
 } from './notes-api';
+import { NoteFullscreenReader } from './note-fullscreen-reader';
 import { NoteHistoryPanel } from './note-history-panel';
 import { NoteImageLightboxProvider, useNoteImageLightbox } from './note-image-lightbox';
 import { NoteMarkdownView, toggleMarkdownTaskAtIndex } from './note-markdown-view';
@@ -100,6 +102,7 @@ export type NoteDetailPanelProps = {
   onSaved?: () => void;
   showBackButton?: boolean;
   backButtonClassName?: string;
+  leadingHeaderAction?: ReactNode;
   clearHeaderOnCleanup?: boolean;
   onOpenSearch?: () => void;
   autoFocus?: boolean;
@@ -115,6 +118,7 @@ export function NoteDetailPanel({
   onSaved,
   showBackButton = true,
   backButtonClassName,
+  leadingHeaderAction,
   clearHeaderOnCleanup = true,
   onOpenSearch,
   autoFocus = false,
@@ -135,6 +139,7 @@ export function NoteDetailPanel({
         onSaved={onSaved}
         showBackButton={showBackButton}
         backButtonClassName={backButtonClassName}
+        leadingHeaderAction={leadingHeaderAction}
         clearHeaderOnCleanup={clearHeaderOnCleanup}
         onOpenSearch={onOpenSearch}
         autoFocus={autoFocus}
@@ -153,6 +158,7 @@ function NoteDetailPanelInner({
   onSaved,
   showBackButton = true,
   backButtonClassName,
+  leadingHeaderAction,
   clearHeaderOnCleanup = true,
   onOpenSearch,
   autoFocus = false,
@@ -202,6 +208,7 @@ function NoteDetailPanelInner({
       : null;
 
   const [actionError, setActionError] = useState<string | null>(null);
+  const [fullscreenReading, setFullscreenReading] = useState(false);
   const [shareDialogOpen, setShareDialogOpen] = useState(false);
   const [shareNote, setShareNote] = useState<Note | null>(null);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
@@ -279,6 +286,7 @@ function NoteDetailPanelInner({
     setTextSelection(null);
     setTitle('');
     setPreviewSnapshot(null);
+    setFullscreenReading(false);
     titleComposingRef.current = false;
     didAutoFocusRef.current = null;
     didAutoRecordRef.current = null;
@@ -674,24 +682,32 @@ function NoteDetailPanelInner({
       })
     : '';
 
-  const headerStart = useMemo(
-    () =>
-      showBackButton ? (
-        <button
-          type="button"
-          onClick={onBack}
-          aria-label={n.back}
-          className={cn(
-            'rounded-lg p-1.5 text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg',
-            APP_CHROME_NO_DRAG_CLASS,
-            backButtonClassName,
-          )}
-        >
-          <ArrowLeft className="size-4" aria-hidden />
-        </button>
-      ) : null,
-    [backButtonClassName, n.back, onBack, showBackButton],
-  );
+  const headerStart = useMemo(() => {
+    const backBtn = showBackButton ? (
+      <button
+        type="button"
+        onClick={onBack}
+        aria-label={n.back}
+        className={cn(
+          'rounded-lg p-1.5 text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg',
+          APP_CHROME_NO_DRAG_CLASS,
+          backButtonClassName,
+        )}
+      >
+        <ArrowLeft className="size-4" aria-hidden />
+      </button>
+    ) : null;
+    if (!backBtn && !leadingHeaderAction) return null;
+    if (backBtn && leadingHeaderAction) {
+      return (
+        <div className={cn('flex items-center gap-1', APP_CHROME_NO_DRAG_CLASS)}>
+          {leadingHeaderAction}
+          {backBtn}
+        </div>
+      );
+    }
+    return leadingHeaderAction ?? backBtn;
+  }, [backButtonClassName, leadingHeaderAction, n.back, onBack, showBackButton]);
 
   const headerMain = useMemo(
     () => (
@@ -722,6 +738,17 @@ function NoteDetailPanelInner({
             <Search className="size-4" aria-hidden />
           </button>
         ) : null}
+
+        <button
+          type="button"
+          onClick={() => setFullscreenReading(true)}
+          title={zh ? '全屏阅读' : 'Fullscreen reading'}
+          aria-label={zh ? '全屏阅读' : 'Fullscreen reading'}
+          data-note-fullscreen-trigger=""
+          className="inline-flex size-8 items-center justify-center rounded-lg text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        >
+          <Maximize2 className="size-4" aria-hidden />
+        </button>
 
         {/* Start or Append Recording (always available on every note when not actively recording) */}
         {!recorder.isActive && note?.status !== 'trashed' ? (
@@ -1637,6 +1664,42 @@ function NoteDetailPanelInner({
           </div>
         </div>
       </div>
+
+      <NoteFullscreenReader
+        open={fullscreenReading}
+        onOpenChange={setFullscreenReading}
+        noteId={noteId}
+        title={displayTitle}
+        untitledLabel={n.titlePlaceholder}
+        time={time}
+        tags={note.tags}
+        attachments={note.attachments}
+        content={displayText}
+        emptyPreviewLabel={n.emptyPreview}
+        outlineLabel={n.outline}
+        zh={zh}
+        onToggleTaskIndex={
+          !isPreviewingSnapshot && note.status !== 'trashed'
+            ? (taskIdx, checked) => {
+                const next = toggleMarkdownTaskAtIndex(displayText, taskIdx, checked);
+                if (next !== displayText) {
+                  handleSave(next);
+                  setPopulatedGen((c) => c + 1);
+                }
+              }
+            : undefined
+        }
+        onOpenImage={openImage}
+        readAloudInput={getNoteReadAloudInput}
+        readAloudLabels={{
+          read: n.readAloud,
+          preparing: n.readAloudPreparing,
+          pause: n.readAloudPause,
+          resume: n.readAloudResume,
+          retry: n.readAloudRetry,
+          stop: n.readAloudStop,
+        }}
+      />
 
       {shareNote ? <NoteShareDialog open={shareDialogOpen} onOpenChange={setShareDialogOpen} note={shareNote} /> : null}
 
