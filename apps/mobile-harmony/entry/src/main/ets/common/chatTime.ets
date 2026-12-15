@@ -1,3 +1,5 @@
+import type { XopcChatRow } from '../model/chat';
+
 export const CHAT_TIME_SEPARATOR_GAP_MS: number = 30 * 60 * 1000;
 const SECOND_TIMESTAMP_THRESHOLD: number = 1_000_000_000_000;
 const scratchCurrentDate: Date = new Date(0);
@@ -65,16 +67,21 @@ export function formatChatTimeSeparator(
   return day + ' ' + time;
 }
 
-export function chatTimeSeparatorLabels(
-  timestamps: Array<number | undefined>,
+export function chatTimeSeparatorLabel(
+  rows: XopcChatRow[],
+  index: number,
   nowMs: number,
   language: string,
-): string[] {
-  let previousValid: number | undefined = undefined;
-  return timestamps.map((current: number | undefined): string => {
-    if (current === undefined || !Number.isFinite(current) || current <= 0) return '';
-    const show = shouldShowChatTimeSeparator(current, previousValid);
-    previousValid = current;
-    return show ? formatChatTimeSeparator(current, nowMs, language) : '';
-  });
+): string {
+  const current = rows[index]?.timestampMs;
+  if (current === undefined || !Number.isFinite(current) || current <= 0) return '';
+  let previous: number | undefined = undefined;
+  for (let i = index - 1; i >= 0; i--) {
+    const value = rows[i].timestampMs;
+    if (value !== undefined && Number.isFinite(value) && value > 0) {
+      previous = value;
+      break;
+    }
+  }
+  return shouldShowChatTimeSeparator(current, previous) ? formatChatTimeSeparator(current, nowMs, language) : '';
 }

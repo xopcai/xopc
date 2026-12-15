@@ -88,7 +88,12 @@ export function ComputerSettingsPanel({ zh }: { zh: boolean }) {
     };
     void refresh();
     const timer = window.setInterval(() => { void refresh(); }, 2000);
-    return () => { stopped = true; window.clearInterval(timer); };
+    window.addEventListener('focus', refresh);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', refresh);
+    };
   }, [native]);
   useEffect(() => {
     if (!native?.access) return;
@@ -110,6 +115,23 @@ export function ComputerSettingsPanel({ zh }: { zh: boolean }) {
       body: JSON.stringify({ computer: patch }),
     });
     await mutate();
+    if (patch.enabled && system?.openPermissionGuide && native) {
+      const permissions = desktop?.permissions ?? (await native.status().catch(() => null))?.permissions;
+      if (permissions && (!permissions.accessibility || permissions.screenRecording !== 'granted')) {
+        await system.openPermissionGuide('computer');
+      }
+    }
+  });
+  const openPermission = (pane: 'accessibility' | 'screen') => perform(async () => {
+    if (!system) return;
+    if ((await system.openPermissionGuide?.(pane))?.ok) return;
+    if (pane === 'accessibility') await system.requestAccessibility();
+    else await system.requestScreen();
+  });
+  const openSetup = () => perform(async () => {
+    if ((await system?.openPermissionGuide?.('computer'))?.ok) return;
+    if (!desktop?.permissions.accessibility) await system?.requestAccessibility();
+    else await system?.requestScreen();
   });
   const refreshDesktopStatus = async () => {
     if (!native || refreshingPermissions) return;
@@ -177,13 +199,17 @@ export function ComputerSettingsPanel({ zh }: { zh: boolean }) {
         </SettingRow>
         {windows && <SettingRow icon={<ShieldCheck className="size-5" />} title={t.windowsAccess} description={t.windowsAccessDescription} />}
         {system && <>
+          {system.openPermissionGuide && (!desktop.permissions.accessibility || desktop.permissions.screenRecording !== 'granted') &&
+            <SettingRow icon={<ShieldCheck className="size-5" />} title={t.systemPermissions}>
+              <Button disabled={busy} onClick={() => { void openSetup(); }}>{t.setUpPermissions}</Button>
+            </SettingRow>}
           <SettingRow icon={<ShieldCheck className="size-5" />} title={t.accessibility}>
             <span className="text-xs text-fg-muted">{desktop.permissions.accessibility ? t.granted : t.notGranted}</span>
-            {!desktop.permissions.accessibility && <Button disabled={busy} aria-label={`${t.openSettings}: ${t.accessibility}`} onClick={() => { void perform(() => system.requestAccessibility()); }}>{t.openSettings}</Button>}
+            {!desktop.permissions.accessibility && <Button disabled={busy} aria-label={`${t.openSettings}: ${t.accessibility}`} onClick={() => { void openPermission('accessibility'); }}>{t.openSettings}</Button>}
           </SettingRow>
           <SettingRow icon={<Monitor className="size-5" />} title={t.screen}>
             <span className="text-xs text-fg-muted">{desktop.permissions.screenRecording === 'granted' ? t.granted : t.notGranted}</span>
-            {desktop.permissions.screenRecording !== 'granted' && <Button disabled={busy} aria-label={`${t.openSettings}: ${t.screen}`} onClick={() => { void perform(() => system.requestScreen()); }}>{t.openSettings}</Button>}
+            {desktop.permissions.screenRecording !== 'granted' && <Button disabled={busy} aria-label={`${t.openSettings}: ${t.screen}`} onClick={() => { void openPermission('screen'); }}>{t.openSettings}</Button>}
           </SettingRow>
         </>}
         {permissionsReady && <div className="flex justify-end px-4 py-2 sm:px-5"><Button variant="ghost" onClick={() => setShowPermissionDetails(false)}>{t.hideDetails}</Button></div>}

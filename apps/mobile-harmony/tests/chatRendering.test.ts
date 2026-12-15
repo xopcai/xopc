@@ -43,6 +43,14 @@ describe('mobile chat rendering', () => {
     expect(buffer.drain()).toEqual([{ messageId: 'm', offset: 0, delta: '你😀好' }]);
     expect(buffer.drain()).toEqual([]);
   });
+  it('replays across a long displayed prefix and the pending suffix', () => {
+    const buffer = new XopcChatStreamBuffer();
+    const text = '甲😀'.repeat(100_000);
+    expect(buffer.append('a', text, { delta: '乙', offset: text.length })).toBe('accepted');
+    expect(buffer.append('a', text, { delta: '😀错', offset: text.length - 2 })).toBe('gap');
+    expect(buffer.append('a', text, { delta: '😀乙丙', offset: text.length - 2 })).toBe('accepted');
+    expect(buffer.drain()[0].delta).toEqual('乙丙');
+  });
   it('keeps distinct message segments in order', () => {
     const buffer = new XopcChatStreamBuffer();
     buffer.append('a', 'hi', { messageId: 'a', delta: 'A', offset: 2 });

@@ -35,6 +35,7 @@ import type {
   EmbeddedBrowserEvent,
   PetSessionUpdate,
   PrivacyPaneKind,
+  PermissionGuideTarget,
   StartupProgressDetail,
 } from './ipc/electron-api-contract.js';
 
@@ -704,6 +705,8 @@ const electronApi = {
       ipcRenderer.invoke('system-settings:get-permissions', options),
     openPrivacy: (kind: PrivacyPaneKind) =>
       ipcRenderer.invoke('system-settings:open-privacy', kind),
+    openPermissionGuide: (target: PermissionGuideTarget) =>
+      ipcRenderer.invoke('permission-guide:open', target),
     requestMicrophone: () => ipcRenderer.invoke('system-settings:request-microphone'),
     requestAccessibility: () => ipcRenderer.invoke('system-settings:request-accessibility'),
     requestNotifications: () => ipcRenderer.invoke('system-settings:request-notifications'),

@@ -4,6 +4,58 @@ import Testing
 
 @MainActor
 struct AssistantRecoveryTests {
+    @Test func visibleHistorySkipsSilentFragmentsAcrossThePageBoundary() {
+        let user = TimelineMessage(id: "user", role: "user", text: "hello", isPending: false)
+        let hidden = TimelineMessage(id: "a", role: "assistant", text: " NO_RE", isPending: true,
+                                     answerConfirmed: false, conversationSurface: true)
+        let live = TimelineMessage(id: "b", role: "assistant", text: "你好", isPending: true,
+                                   answerConfirmed: false, conversationSurface: true)
+        let rows = VisibleTimeline([user, hidden, live, hidden])
+        #expect(rows.count == 2)
+        #expect(rows.message(at: 0).id == "user")
+        #expect(rows.message(at: 1).id == "b")
+        #expect(VisibleTimeline([hidden]).isEmpty)
+    }
+
+    @Test func longReplayAcrossPendingSuffix() {
+        let buffer = ChatStreamBuffer()
+        let text = String(repeating: "甲😀", count: 100_000)
+        var rows: [TimelineMessage] = []
+        _ = buffer.append(recoveryDelta(text, offset: 0), runID: "run", visible: rows)
+        buffer.drain(into: &rows)
+        _ = buffer.append(recoveryDelta("乙", offset: text.utf16.count), runID: "run", visible: rows)
+        #expect(buffer.append(recoveryDelta("😀错", offset: text.utf16.count - 2), runID: "run", visible: rows) == "gap")
+        #expect(buffer.append(recoveryDelta("😀乙丙", offset: text.utf16.count - 2), runID: "run", visible: rows) == "accepted")
+        buffer.drain(into: &rows)
+        #expect(rows.last?.text == text + "乙丙")
+    }
+
+    @Test func longHistoryStreamingPreservesIdentityAndReplays() {
+        let buffer = ChatStreamBuffer()
+        var history = (0 ..< 10_000).map { index in
+            TimelineMessage(id: "row-\(index)", role: "user", text: "消息 \(index)", isPending: false)
+        }
+        let clock = ContinuousClock()
+        var durations: [Duration] = []
+        for frame in 0 ..< 120 {
+            let elapsed = clock.measure {
+                for token in 0 ..< 16 {
+                    _ = buffer.append(recoveryDelta("a", offset: frame * 16 + token), runID: "run",
+                                      visible: history, conversationSurface: true)
+                }
+                buffer.drain(into: &history)
+            }
+            durations.append(elapsed)
+        }
+        let rows = VisibleTimeline(history)
+        #expect(rows.count == 10_001)
+        #expect(rows[0].id == "row-0")
+        #expect(rows[10_000].id == "answer")
+        #expect(rows.message(at: 10_000).text == String(repeating: "a", count: 1920))
+        #expect(buffer.append(recoveryDelta("a", offset: 0), runID: "run", visible: history) == "replay")
+        print("LongChatBench streamBatchP95=\(durations.sorted()[113])")
+    }
+
     @Test func aGenericA2uiCardSurvivesCompletionAndReopening() async throws {
         let state = AssistantState()
         let conversation = ConversationSelection.existing(id: "history", title: "A2UI", agentId: "main")

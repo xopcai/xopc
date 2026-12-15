@@ -2,10 +2,13 @@ import Foundation
 
 @MainActor final class ChatStreamBuffer {
     private final class Pending {
-        let base: TimelineMessage
-        let text: NSMutableString
+        var base: TimelineMessage
+        let prefixLength: Int
+        var suffix = ""
+        var length: Int { prefixLength + suffix.utf16.count }
         init(_ base: TimelineMessage) {
-            self.base = base; text = NSMutableString(string: base.text)
+            self.base = base
+            prefixLength = base.text.utf16.count
         }
     }
 
@@ -33,31 +36,33 @@ import Foundation
     func append(_ event: RunStreamEvent, runID: String, visible: [TimelineMessage], conversationSurface: Bool = false) -> String {
         guard let delta = event.delta, !delta.isEmpty else { return "replay" }
         let id = event.messageId ?? runID
-        if narrations.contains(id) || visible.contains(where: { !$0.isPending && $0.id == id }) {
-            return "replay"
-        }
+        if narrations.contains(id) { return "replay" }
         let isConversation = conversationSurface || event.textSurface == "conversation"
         let retained = pending[id]
-        let displayed = retained == nil ? visible.first { $0.id == id } : nil
-        let timestampMs = max(Int64(Date().timeIntervalSince1970 * 1000), visible.compactMap(\.timestampMs).max() ?? 0)
-        var base = displayed ?? TimelineMessage(
+        let displayed = visible.last?.id == id ? visible.last : visible.last { $0.id == id }
+        if displayed?.isPending == false { return "replay" }
+        // Neither a buffered delta nor an already displayed row needs a new timestamp.
+        let base = retained?.base ?? displayed ?? TimelineMessage(
             id: id, role: "assistant", text: "", isPending: true, answerConfirmed: false,
-            conversationSurface: isConversation, turnId: runID, timestampMs: timestampMs
+            conversationSurface: isConversation, turnId: runID,
+            timestampMs: max(Int64(Date().timeIntervalSince1970 * 1000), visible.lazy.compactMap(\.timestampMs).max() ?? 0)
         )
-        if isConversation {
-            base.conversationSurface = true
-        }
         let next = retained ?? Pending(base)
-        let offset = event.offset ?? next.text.length
-        guard offset >= 0, offset <= next.text.length else { liveIDs.insert(id); return "gap" }
-        let overlap = min(next.text.length - offset, delta.utf16.count)
+        let offset = event.offset ?? next.length
+        guard offset >= 0, offset <= next.length else { liveIDs.insert(id); return "gap" }
+        let overlap = min(next.length - offset, delta.utf16.count)
         if overlap > 0 {
-            let prior = next.text.substring(with: NSRange(location: offset, length: overlap))
-            guard Array(prior.utf16) == Array(delta.utf16.prefix(overlap)) else { return "gap" }
+            let prefixCount = max(0, min(overlap, next.prefixLength - offset))
+            if prefixCount > 0 && !next.base.text.utf16.dropFirst(offset).prefix(prefixCount)
+                .elementsEqual(delta.utf16.prefix(prefixCount)) { return "gap" }
+            if overlap > prefixCount && !next.suffix.utf16.dropFirst(max(0, offset - next.prefixLength))
+                .prefix(overlap - prefixCount).elementsEqual(delta.utf16.dropFirst(prefixCount).prefix(overlap - prefixCount)) {
+                return "gap"
+            }
         }
-        let remainder = String(decoding: delta.utf16.dropFirst(overlap), as: UTF16.self)
-        guard !remainder.isEmpty else { return "replay" }
-        next.text.append(remainder)
+        guard overlap < delta.utf16.count else { return "replay" }
+        if isConversation { next.base.conversationSurface = true }
+        next.suffix.append(overlap == 0 ? delta : String(decoding: delta.utf16.dropFirst(overlap), as: UTF16.self))
         if retained == nil {
             order.append(id)
         }
@@ -66,21 +71,28 @@ import Foundation
     }
 
     func drain(_ visible: [TimelineMessage]) -> [TimelineMessage] {
-        guard !order.isEmpty else { return visible }
         var rows = visible
+        drain(into: &rows)
+        return rows
+    }
+
+    var hasPending: Bool { !order.isEmpty }
+
+    func drain(into rows: inout [TimelineMessage]) {
+        guard hasPending else { return }
         for id in order {
             guard let next = pending[id] else { continue }
-            if let index = rows.firstIndex(where: { $0.id == id }) {
-                rows[index].text = next.text as String
+            if let index = rows.lastIndex(where: { $0.id == id }) {
+                rows[index].text = next.base.text + next.suffix
                 if next.base.conversationSurface {
                     rows[index].conversationSurface = true
                 }
             } else {
-                var row = next.base; row.text = next.text as String; rows.append(row)
+                var row = next.base; row.text = next.base.text + next.suffix; rows.append(row)
             }
         }
-        pending = [:]; order = []
-        return rows
+        pending.removeAll(keepingCapacity: true)
+        order.removeAll(keepingCapacity: true)
     }
 
     func finish(_ visible: [TimelineMessage]) -> [TimelineMessage] {

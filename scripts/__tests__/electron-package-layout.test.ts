@@ -25,7 +25,11 @@ describe('desktop package resource gate', () => {
     value.files.set('out/preload/index.cjs', Buffer.from('different bytes'));
     expect(value.verify().files['out/preload/index.cjs']).not.toBe(before.files['out/preload/index.cjs']);
   });
-  it.each(['out/preload/index.cjs', 'out/server/schema.sql', 'out/server/upgrades/261_schema.sql', 'out/server/runtime/zod.js', 'dist/gateway/static/root/assets/app-123.js'])('rejects incomplete package: %s', path => {
+  it.each([
+    'out/preload/index.cjs', 'out/preload/permission-guide.cjs', 'out/preload/permission-guide.html',
+    'out/server/schema.sql', 'out/server/upgrades/261_schema.sql', 'out/server/runtime/zod.js',
+    'dist/gateway/static/root/assets/app-123.js',
+  ])('rejects incomplete package: %s', path => {
     const value = fixture(); value.files.delete(path);
     expect(value.verify).toThrow(/Missing or empty/);
   });

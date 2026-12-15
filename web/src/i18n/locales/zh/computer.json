@@ -34,6 +34,7 @@
     "browserDisabled": "已关闭",
     "manage": "管理",
     "permissions": "本机权限",
+    "setUpPermissions": "设置权限",
     "permissionsReadyBadge": "已就绪",
     "permissionsPendingBadge": "需配置",
     "refreshPermissions": "刷新状态",

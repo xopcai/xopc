@@ -37,6 +37,8 @@ type MutableStreamingRenderMetrics = {
 
 const MAX_TRACKED_STREAMS = 40;
 const metrics = new Map<string, MutableStreamingRenderMetrics>();
+// Production pacing needs only one number per active response, even with diagnostics off.
+const activeParseMs = new Map<string, number>();
 const activeKeys = new Set<string>();
 let performanceObserversStarted = false;
 
@@ -117,6 +119,7 @@ function startPerformanceObservers(): void {
 }
 
 export function startStreamingRenderMetrics(key: string): void {
+  activeParseMs.set(key, 0);
   const metric = metricFor(key);
   if (!metric) return;
   metric.active = true;
@@ -125,6 +128,7 @@ export function startStreamingRenderMetrics(key: string): void {
 }
 
 export function finishStreamingRenderMetrics(key: string): void {
+  activeParseMs.delete(key);
   const metric = metrics.get(key);
   if (!metric) return;
   metric.active = false;
@@ -155,6 +159,7 @@ export function recordStreamingTerminalFlush(key: string, backlogChars: number):
 }
 
 export function recordStreamingParse(key: string, durationMs: number): void {
+  if (activeParseMs.has(key)) activeParseMs.set(key, durationMs);
   const metric = metricFor(key);
   if (!metric) return;
   metric.parseCount += 1;
@@ -205,12 +210,13 @@ export function getStreamingRenderMetrics(): StreamingRenderMetricsSnapshot[] {
 }
 
 export function getLatestStreamingParseMs(key: string): number {
-  return metrics.get(key)?.latestParseMs ?? 0;
+  return activeParseMs.get(key) ?? metrics.get(key)?.latestParseMs ?? 0;
 }
 
 export function resetStreamingRenderMetrics(): void {
   metrics.clear();
   activeKeys.clear();
+  activeParseMs.clear();
   Object.assign(pageMetrics, { layoutShiftScore: 0, longTaskCount: 0, longestTaskMs: 0 });
 }
 

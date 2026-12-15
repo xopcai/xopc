@@ -341,8 +341,8 @@ export struct XopcUnreadClearOverlay {
   }
 
   build() {
-    Stack({ alignContent: Alignment.TopStart }) {
-      if (this.swipeState.isOverlayActive()) {
+    if (this.swipeState.isOverlayActive()) {
+      Stack({ alignContent: Alignment.TopStart }) {
         Canvas(this.canvasContext)
           .id('unread-clear-overlay-canvas')
           .width('100%')
@@ -398,19 +398,19 @@ export struct XopcUnreadClearOverlay {
             .hitTestBehavior(HitTestMode.None)
         }
       }
-    }
-    .width('100%')
-    .height('100%')
-    .hitTestBehavior(HitTestMode.None)
-    .accessibilityLevel('no')
-    .onAreaChange((_previous: Area, current: Area): void => {
-      this.overlayOriginX = Number(current.globalPosition.x ?? 0);
-      this.overlayOriginY = Number(current.globalPosition.y ?? 0);
-      this.overlayWidth = Number(current.width ?? 0);
-      this.overlayHeight = Number(current.height ?? 0);
-      if (this.swipeState.isOverlayActive()) {
+      // Keep zIndex on the non-interactive Stack. A custom component modifier adds a touchable wrapper.
+      .zIndex(80)
+      .width('100%')
+      .height('100%')
+      .hitTestBehavior(HitTestMode.None)
+      .accessibilityLevel('no')
+      .onAreaChange((_previous: Area, current: Area): void => {
+        this.overlayOriginX = Number(current.globalPosition.x ?? 0);
+        this.overlayOriginY = Number(current.globalPosition.y ?? 0);
+        this.overlayWidth = Number(current.width ?? 0);
+        this.overlayHeight = Number(current.height ?? 0);
         this.drawCanvas();
-      }
-    })
+      })
+    }
   }
 }

@@ -17,7 +17,7 @@ import { fetchProject, type Project } from '@/features/projects/api';
 import { useGatewayStore } from '@/stores/gateway-store';
 import type { Message } from '@/features/chat/messages/messages.types';
 import {
-  getChatSessionSnapshot,
+  useChatSessionStore,
   getSessionMessages,
 } from '@/features/chat/session/chat-session-store';
 import {
@@ -216,13 +216,13 @@ export function useChatSessionInit(opts: {
       if (!isLive()) return Promise.resolve();
       runtime.restoreLiveCacheIfNeeded(key);
       const resolvedSeed =
-        getChatSessionSnapshot(key)?.messages ?? seed ?? getSessionMessages(key);
+        useChatSessionStore.getState().sessions[key]?.messages ?? seed ?? getSessionMessages(key);
       return runtime.tryResumeAgentRun(key, resolvedSeed);
     };
 
     const initDecodedKey = (key: string): Promise<void> => {
       if (!isLive()) return Promise.resolve();
-      if (getChatSessionSnapshot(key)?.historyStatus === 'ready') {
+      if (useChatSessionStore.getState().sessions[key]?.historyStatus === 'ready') {
         applyResolvedSessionConfig(key);
         return resumeSessionRun(key, getSessionMessages(key));
       }
@@ -243,7 +243,7 @@ export function useChatSessionInit(opts: {
           return runtime.loadSessionById(target.key, 0).then((loaded) => {
             if (!isLive()) return;
             runtime.restoreLiveCacheIfNeeded(target.key);
-            const seed = getChatSessionSnapshot(target.key)?.messages ?? loaded ?? getSessionMessages(target.key);
+            const seed = useChatSessionStore.getState().sessions[target.key]?.messages ?? loaded ?? getSessionMessages(target.key);
             const keyFromUrl = runtime.sessionMgrRef.current.parseSessionFromHash();
             if (!keyFromUrl) runtime.navigateToSession(target.key, true);
             return runtime.tryResumeAgentRun(target.key, seed);

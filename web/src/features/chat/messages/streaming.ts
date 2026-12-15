@@ -108,8 +108,8 @@ function appendStreamDelta(base: string | undefined, delta: string): string {
 
 /**
  * Apply a delta at its authoritative message offset. A matching slice means a
- * hydrated session snapshot already contains this event; an exact end offset
- * means the delta is new. Other shapes cannot be reconciled safely.
+ * hydrated session snapshot already contains some or all of the event. An
+ * exact end offset means the entire delta is new.
  */
 function reconcileStreamDeltaAtOffset(
   base: string | undefined,
@@ -118,8 +118,13 @@ function reconcileStreamDeltaAtOffset(
 ): string | null {
   const current = base ?? '';
   if (!Number.isInteger(offset) || offset == null || offset < 0) return null;
-  if (current.slice(offset, offset + delta.length) === delta) return current;
   if (current.length === offset) return appendStreamDelta(current, delta);
+  if (offset < current.length) {
+    const overlap = Math.min(current.length - offset, delta.length);
+    if (current.startsWith(delta.slice(0, overlap), offset)) {
+      return overlap === delta.length ? current : appendStreamDelta(current, delta.slice(overlap));
+    }
+  }
   return null;
 }
 

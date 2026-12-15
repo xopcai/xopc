@@ -6,7 +6,7 @@ import { apiFetch } from '@/lib/fetch';
 import { apiFetchWithStartupRetry } from '@/lib/gateway-startup-retry';
 import type { Message } from '@/features/chat/messages/messages.types';
 import {
-  SessionManager, SessionModelRequiredError,
+  SessionManager, SessionModelRequiredError, clearToolCallDetailCache, getCachedToolCallDetail, seedToolCallDetailCache,
 } from '@/features/chat/session/session-manager';
 
 vi.mock('@/lib/fetch', () => ({
@@ -289,6 +289,18 @@ describe('SessionManager.loadSession', () => {
   });
 });
 
+it('limits cached tool output by text size including nested details', () => {
+  clearToolCallDetailCache();
+  const large = 'x'.repeat(1_100_000);
+  seedToolCallDetailCache('a', { toolCallId: 'one', name: 'read', result: large });
+  seedToolCallDetailCache('a', { toolCallId: 'two', name: 'read', details: { nested: [large] } });
+  expect(getCachedToolCallDetail('a', 'one')).toBeUndefined();
+  expect(getCachedToolCallDetail('a', 'two')?.name).toBe('read');
+  seedToolCallDetailCache('a', { toolCallId: 'two', name: 'read', result: large + large });
+  expect(getCachedToolCallDetail('a', 'two')).toBeUndefined();
+  clearToolCallDetailCache();
+});
+
 describe('SessionManager.loadTimeline', () => {
   beforeEach(() => {
     mockedApiFetchWithStartupRetry.mockReset();
@@ -308,6 +320,22 @@ describe('SessionManager.loadTimeline', () => {
     expect(mockedApiFetchWithStartupRetry).toHaveBeenCalledWith(
       expect.stringContaining(`/api/sessions/${conversationId}/timeline`),
     );
+  });
+
+  it('appends timeline deltas, reuses unchanged items and accepts full resyncs', async () => {
+    const api = new SessionManager();
+    const key = '2b2f86c0-3819-4874-9d79-e75bbff18f71';
+    for (const response of [
+      { cursor: 'a', items: [{ id: '1' }] },
+      { cursor: 'a', append: true, items: [] },
+      { cursor: 'b', append: true, items: [{ id: '2' }] },
+      { items: [{ id: '3' }] },
+    ]) mockedApiFetchWithStartupRetry.mockResolvedValueOnce(jsonResponse({ ok: true, ...response }));
+    const first = await api.loadTimeline(key);
+    expect(await api.loadTimeline(key)).toBe(first);
+    expect(mockedApiFetchWithStartupRetry).toHaveBeenLastCalledWith(expect.stringContaining('since=a'));
+    expect(await api.loadTimeline(key)).toEqual([{ id: '1' }, { id: '2' }]);
+    expect(await api.loadTimeline(key)).toEqual([{ id: '3' }]);
   });
 
   it('rejects timeline responses that do not match the current contract', async () => {

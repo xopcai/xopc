@@ -1,10 +1,12 @@
 import { Wrench } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { Virtuoso } from 'react-virtuoso';
 
 import type { SessionTimelineItem } from '@/features/chat/session/session-manager';
 import { formatChatMessageTime } from '@/features/chat/messages/message-time';
 import {
-  buildTimeline,
+  activeTimelineIndex,
+  createTimelineBuilder,
   formatToolCount,
   type ChatTimelineLabels,
   type TimelineTurn,
@@ -115,7 +117,8 @@ export function ChatTimelineRail({
   labels: ChatTimelineLabels;
   onSelectMessage: (messageIndex: number) => void;
 }) {
-  const turns = useMemo(() => buildTimeline(items, labels), [items, labels]);
+  const [build] = useState(createTimelineBuilder);
+  const turns = useMemo(() => build(items, labels), [items, labels, build]);
   const [previewTurnId, setPreviewTurnId] = useState<string | null>(null);
   const railRef = useRef<HTMLElement | null>(null);
 
@@ -144,19 +147,46 @@ export function ChatTimelineRail({
 
   if (turns.length < 4) return null;
 
-  let activeTurnId = turns[0]?.id;
-  for (const turn of turns) {
-    if (turn.messageIndex <= activeMessageIndex) {
-      activeTurnId = turn.id;
-    }
-  }
-  const selectedTurnId = previewTurnId ?? activeTurnId;
-  const previewTurn = previewTurnId ? turns.find((turn) => turn.id === previewTurnId) : null;
-  const scrubbing = previewTurnId !== null;
-  const selectedTurnIndex = Math.max(
-    0,
-    turns.findIndex((turn) => turn.id === selectedTurnId),
-  );
+  const activeIndex = activeTimelineIndex(turns, activeMessageIndex);
+  const activeTurnId = turns[activeIndex].id;
+  const previewIndex = previewTurnId ? turns.findIndex(turn => turn.id === previewTurnId) : -1;
+  const previewTurn = turns[previewIndex];
+  const scrubbing = previewIndex >= 0;
+  const selectedTurnIndex = scrubbing ? previewIndex : activeIndex;
+  const selectedTurnId = turns[selectedTurnIndex].id;
+  const windowed = turns.length > 80;
+  const Tick = windowed ? 'div' : 'li';
+  const renderTick = (index: number, turn: TimelineTurn) => {
+    const active = turn.id === selectedTurnId;
+    const distance = Math.abs(index - selectedTurnIndex);
+    return (
+      <Tick
+        key={turn.id}
+        className="group relative flex h-3.5 w-full shrink-0 items-center justify-end"
+        onMouseEnter={() => setPreviewTurnId(turn.id)}
+        onFocus={() => setPreviewTurnId(turn.id)}
+      >
+        <button
+          type="button"
+          className={cn(
+            'flex h-3.5 w-full items-center justify-end rounded-sm pr-1.5',
+            'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent',
+          )}
+          onClick={() => onSelectMessage(turn.messageIndex)}
+          aria-label={`${turn.title}: ${turn.preview}`}
+        >
+          <span
+            className={cn(
+              'block h-0.5 rounded-full transition-[width,background-color] duration-150 ease-out',
+              tickClass({ active, scrubbing, distance }),
+              'group-hover:bg-fg',
+            )}
+            aria-hidden
+          />
+        </button>
+      </Tick>
+    );
+  };
 
   return (
     <aside
@@ -174,44 +204,24 @@ export function ChatTimelineRail({
       }}
     >
       <div className="relative z-[90] flex h-full min-h-0 w-full flex-col justify-center overflow-visible">
-        <div className="chat-timeline-scroll flex min-h-0 w-full flex-col">
-          <ol
-            className="my-auto flex w-full shrink-0 flex-col items-end py-1"
-            onMouseEnter={() => setPreviewTurnId((current) => current ?? activeTurnId ?? null)}
-          >
-            {turns.map((turn, index) => {
-              const active = turn.id === selectedTurnId;
-              const distance = Math.abs(index - selectedTurnIndex);
-              return (
-                <li
-                  key={turn.id}
-                  className="group relative flex h-3.5 w-full shrink-0 items-center justify-end"
-                  onMouseEnter={() => setPreviewTurnId(turn.id)}
-                  onFocus={() => setPreviewTurnId(turn.id)}
-                >
-                  <button
-                    type="button"
-                    className={cn(
-                      'flex h-3.5 w-full items-center justify-end rounded-sm pr-1.5',
-                      'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent',
-                    )}
-                    onClick={() => onSelectMessage(turn.messageIndex)}
-                    aria-label={`${turn.title}: ${turn.preview}`}
-                  >
-                    <span
-                      className={cn(
-                        'block h-0.5 rounded-full transition-[width,background-color] duration-150 ease-out',
-                        tickClass({ active, scrubbing, distance }),
-                        'group-hover:bg-fg',
-                      )}
-                      aria-hidden
-                    />
-                  </button>
-                </li>
-              );
-            })}
-          </ol>
-        </div>
+        {windowed ? (
+          <Virtuoso
+            className="chat-timeline-scroll"
+            data={turns}
+            increaseViewportBy={140}
+            computeItemKey={(_, turn) => turn.id}
+            itemContent={renderTick}
+          />
+        ) : (
+          <div className="chat-timeline-scroll flex min-h-0 w-full flex-col">
+            <ol
+              className="my-auto flex w-full shrink-0 flex-col items-end py-1"
+              onMouseEnter={() => setPreviewTurnId((current) => current ?? activeTurnId ?? null)}
+            >
+              {turns.map((turn, index) => renderTick(index, turn))}
+            </ol>
+          </div>
+        )}
         {previewTurn ? <TimelinePreviewCard turn={previewTurn} labels={labels} /> : null}
       </div>
     </aside>

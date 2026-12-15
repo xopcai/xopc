@@ -53,6 +53,7 @@ import { useChatProjectScope } from '@/features/chat/scope/use-chat-project-scop
 import { useChatScrollViewport } from '@/features/chat/scroll/use-chat-scroll-viewport';
 import { useChatRunPresenceStore } from '@/features/chat/session/chat-run-presence-store';
 import { useSessionUnreadAck } from '@/features/chat/session/use-session-unread-ack';
+import { useReadAloudStore } from '@/features/voice/read-aloud-store';
 import { useChatSessionStore } from '@/features/chat/session/chat-session-store';
 import { useChatSession } from '@/features/chat/session/use-chat-session';
 import { useChatSessionMetadata } from '@/features/chat/session/use-chat-session-metadata';
@@ -383,6 +384,20 @@ export function ChatPage({
     const frame = requestAnimationFrame(() => scrollToBottom(false));
     return () => cancelAnimationFrame(frame);
   }, [automationWorkspace, automationTimelineEntries, atBottom, scrollToBottom]);
+
+  useEffect(() => {
+    const id = session.conversationId;
+    if (!id || !atBottom || stream.streaming || session.loadingMore || session.showSessionLoading) return;
+    const timer = window.setTimeout(() => {
+      const viewport = scrollRef.current;
+      if (!viewport || viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight > 8
+        || window.getSelection()?.isCollapsed === false) return;
+      const playback = useReadAloudStore.getState();
+      if (playback.source?.conversationId === id && playback.status !== 'ended') return;
+      useChatSessionStore.getState().compactHistoryAtBottom(id);
+    }, 2000);
+    return () => window.clearTimeout(timer);
+  }, [session.conversationId, atBottom, stream.streaming, session.loadingMore, session.showSessionLoading, msgSlice.items.length, scrollRef]);
 
   const onPersonalSendDispatched = useAssistantSendTransition({
     enabled: personal,
@@ -891,6 +906,7 @@ export function ChatPage({
             <div
               ref={scrollRef}
               data-chat-scroll-viewport
+              data-chat-conversation-id={session.decodedKey ?? session.conversationId ?? undefined}
               data-app-chat-scroll={usesHeaderOverlay ? '' : undefined}
               className={cn(
                 'chat-messages chat-messages--wide-viewport chat-messages--composer-fade relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden [overflow-anchor:none] [scrollbar-gutter:stable_both-edges]',
@@ -1002,6 +1018,7 @@ export function ChatPage({
                             : undefined
                         }
                         hasMoreHistory={session.hasMore}
+                        readingHistory={!atBottom}
                         editingUserTurnId={editingUserTurn?.turnId ?? null}
                         stoppingForEditTurnId={followUp.stoppingForEditTurnId}
                         editLatestUserOnly

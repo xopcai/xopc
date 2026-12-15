@@ -162,6 +162,7 @@ describe('HarmonyOS unread swipe-clear geometry & state machine', () => {
     const tapToken = state.beginPress('conversations', 3, 80, 760);
     expect(tapToken).toBeGreaterThan(0);
     expect(state.phase).toBe('pressing');
+    expect(state.isOverlayActive()).toBe(false);
     const tapResult = state.endTouch(false);
     expect(tapResult).toEqual({ action: 'tap', tab: 'conversations', count: 3 });
     expect(state.phase).toBe('idle');
@@ -181,6 +182,7 @@ describe('HarmonyOS unread swipe-clear geometry & state machine', () => {
     const token = state.beginPress('conversations', 4, 80, 760);
     expect(state.armPress(token, 80, 760)).toBe(true);
     expect(state.phase).toBe('armed');
+    expect(state.isOverlayActive()).toBe(true);
     expect(state.isDetached('conversations')).toBe(true);
     expect(state.tabIconScale('conversations')).toBeCloseTo(0.94, 6);
     expect(state.badgeY).toBeCloseTo(746, 6);
@@ -254,6 +256,15 @@ describe('HarmonyOS unread swipe-clear geometry & state machine', () => {
     const reducedCommit = state.endTouch(true);
     expect(reducedCommit).toEqual({ action: 'commit', tab: 'ada', count: 2 });
     expect(state.phase).toBe('idle');
+  });
+
+  it('keeps the full-screen overlay out of the idle hit path and avoids a touchable ArkUI wrapper', () => {
+    const home = readFileSync(new URL('../entry/src/main/ets/view/HomeView.ets', import.meta.url), 'utf8');
+    const overlay = readFileSync(new URL('../entry/src/main/ets/view/UnreadClearOverlay.ets', import.meta.url), 'utf8');
+
+    expect(home).not.toMatch(/XopcUnreadClearOverlay\(\{[^}]*\}\)\s*\./);
+    expect(overlay).toMatch(/if \(this\.swipeState\.isOverlayActive\(\)\) \{\s*Stack\(/);
+    expect(overlay).toMatch(/\.zIndex\(80\)[^{}]*\.hitTestBehavior\(HitTestMode\.None\)/);
   });
 
   it('wires FloatingTabBar, UnreadClearOverlay, and HomeView cleanly without violating guard rails', () => {

@@ -17,6 +17,7 @@ export type ReadAloudSource = {
   conversationId?: string;
   href?: string;
   targetId?: string;
+  messageRenderKey?: string;
 };
 
 export type ReadAloudInput = {
@@ -85,7 +86,7 @@ type ChatReading = {
   finished: boolean;
   position?: PlaybackPosition;
 };
-type ChatSurface = { conversationId: string; replies: ReadAloudInput[] };
+type ChatSurface = { conversationId: string; replies: () => ReadAloudInput[] };
 const chatReadings = new Map<string, ChatReading>();
 const chatSurfaces = new Set<ChatSurface>();
 let activeChatSurface: ChatSurface | undefined;
@@ -103,11 +104,11 @@ export function clearReadAloudSession(): void {
 }
 
 export function bindChatReadAloud(conversationId: string) {
-  const surface: ChatSurface = { conversationId, replies: [] };
+  const surface: ChatSurface = { conversationId, replies: () => [] };
   chatSurfaces.add(surface);
   focusChatSurface(surface);
   return {
-    update(replies: ReadAloudInput[]) {
+    update(replies: () => ReadAloudInput[]) {
       surface.replies = replies;
       if (activeChatSurface === surface) syncChatReading(surface);
     },
@@ -148,7 +149,7 @@ function focusChatSurface(surface: ChatSurface | undefined): void {
 function syncChatReading(surface: ChatSurface): void {
   const reading = chatReadings.get(surface.conversationId);
   if (!reading) return;
-  const { replies } = surface;
+  const replies = surface.replies();
   // Matching the most recent known reply keeps prepended history out of the queue.
   const anchor = replies.findLastIndex(reply => reading.seen.has(reply.source.id));
   for (const reply of replies.slice(anchor + 1)) {
@@ -192,7 +193,7 @@ function startReading(input: ReadAloudInput): void {
   const surface = activeChatSurface?.conversationId === id
     ? activeChatSurface : Array.from(chatSurfaces).findLast(item => item.conversationId === id);
   if (surface) focusChatSurface(surface);
-  const replies = surface?.replies ?? [];
+  const replies = surface?.replies() ?? [];
   const index = replies.findIndex(reply => reply.source.id === input.source.id);
   const queue = [input, ...(index === -1 ? [] : replies.slice(index + 1))];
   const reading = { queue, seen: new Set([...replies.map(reply => reply.source.id), input.source.id]), finished: false };

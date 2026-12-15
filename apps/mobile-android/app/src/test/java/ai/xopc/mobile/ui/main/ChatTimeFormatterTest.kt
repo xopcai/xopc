@@ -34,18 +34,26 @@ class ChatTimeFormatterTest {
   fun separatorLabelsSkipMissingTimestampsWithoutResettingAnchor() {
     val first = epochMs(2026, 9, 22, 9, 0)
     val now = first + 10L * 60_000L
-    val labels = ChatTimeFormatter.separatorLabels(
-      timestamps = listOf(null, first, null, first + 10L * 60_000L, first + 45L * 60_000L),
-      nowMs = now,
-      locale = Locale.SIMPLIFIED_CHINESE,
-      zone = ZoneOffset.UTC,
-      is24Hour = true,
-    )
+    val timestamps = listOf(null, first, null, first + 10L * 60_000L, first + 45L * 60_000L)
+    val labels = timestamps.indices.map { index ->
+      ChatTimeFormatter.separatorLabel(index, now, Locale.SIMPLIFIED_CHINESE, ZoneOffset.UTC, true) { timestamps[it] }
+    }
     assertNull(labels[0])
     assertTrue(labels[1]?.startsWith("今天 ") == true)
     assertNull(labels[2])
     assertNull(labels[3])
     assertTrue(labels[4]?.startsWith("今天 ") == true)
+  }
+
+  @Test
+  fun longTimelineReadsOnlyNeighboringTimestamps() {
+    val visited = mutableListOf<Int>()
+    val label = ChatTimeFormatter.separatorLabel(9999, 1_700_000_000_000L, Locale.US, ZoneOffset.UTC, true) {
+      visited.add(it)
+      1_700_000_000_000L + it
+    }
+    assertNull(label)
+    assertEquals(listOf(9999, 9998), visited)
   }
 
   @Test

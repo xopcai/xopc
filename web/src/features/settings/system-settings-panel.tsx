@@ -303,9 +303,11 @@ export function SystemSettingsPanel() {
   }, [permFeedback, t.openSettingsDone, t.openSettingsFailed, t.refreshDone, t.desktopNotify.testShown]);
 
   useEffect(() => {
-    if (isElectron() && api) {
-      void load();
-    }
+    if (!isElectron() || !api) return;
+    const refresh = () => { void load(); };
+    refresh();
+    window.addEventListener('focus', refresh);
+    return () => window.removeEventListener('focus', refresh);
   }, [api, load]);
 
   if (!isElectron() || !api) {
@@ -364,6 +366,8 @@ export function SystemSettingsPanel() {
     dispatch({ type: 'patch', patch: { permFeedback: null } });
     dispatch({ type: 'patch', patch: { loadError: null } });
     try {
+      if (behavior?.platform === 'darwin' && (kind === 'accessibility' || kind === 'screen' || kind === 'fullDisk')
+        && (await api.openPermissionGuide?.(kind))?.ok) return;
       const r = await api.openPrivacy(kind);
       if (!r.ok) {
         dispatch({ type: 'patch', patch: { permFeedback: t.openSettingsFailed } });
@@ -604,6 +608,8 @@ export function SystemSettingsPanel() {
             {visiblePermRows(behavior.platform).map(({ key, pane }) => {
               const st = triStateFromMessages(language, perms[key]);
               const permLabel = t.perm[key];
+              const guided = behavior.platform === 'darwin' && api.openPermissionGuide != null
+                && (key === 'accessibility' || key === 'screen' || key === 'fullDisk');
               const unknownHint =
                 perms[key] === 'unknown' ? permUnknownHint(language, key, behavior.platform) : null;
               if (!permLabel) {
@@ -649,7 +655,7 @@ export function SystemSettingsPanel() {
                         {t.requestAccess}
                       </button>
                     ) : null}
-                    {key === 'accessibility' &&
+                    {!guided && key === 'accessibility' &&
                     canRequestAccess(key, perms[key], behavior.platform) ? (
                       <button
                         type="button"
@@ -663,7 +669,7 @@ export function SystemSettingsPanel() {
                         {t.requestAccess}
                       </button>
                     ) : null}
-                    {key === 'screen' && canRequestAccess(key, perms[key], behavior.platform) ? (
+                    {!guided && key === 'screen' && canRequestAccess(key, perms[key], behavior.platform) ? (
                       <button
                         type="button"
                         disabled={permBusy}
@@ -676,7 +682,7 @@ export function SystemSettingsPanel() {
                         {t.requestAccess}
                       </button>
                     ) : null}
-                    {canOpenSettings(key, perms[key], behavior.platform) ? (
+                    {(guided ? perms[key] !== 'granted' : canOpenSettings(key, perms[key], behavior.platform)) ? (
                       <button
                         type="button"
                         className={cn(

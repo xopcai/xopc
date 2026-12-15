@@ -18,7 +18,8 @@ describe('streaming Markdown scheduler', () => {
   it('slows expensive tails and applies parse backpressure', () => {
     expect(
       streamingMarkdownCommitIntervalMs({ tailKind: 'plain', latestParseMs: 4 }),
-    ).toBe(50);
+    ).toBe(16);
+    expect(streamingMarkdownCommitIntervalMs({ tailKind: 'plain', latestParseMs: 14 })).toBe(28);
     expect(
       streamingMarkdownCommitIntervalMs({ tailKind: 'table', latestParseMs: 4 }),
     ).toBe(72);

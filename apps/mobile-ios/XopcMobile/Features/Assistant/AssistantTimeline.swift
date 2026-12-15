@@ -1,5 +1,36 @@
 import Foundation
 
+/// SwiftUI needs stable IDs and a random-access index, not a second array of message payloads.
+struct VisibleTimeline: RandomAccessCollection {
+    struct Row: Identifiable {
+        let id: String
+        let offset: Int
+    }
+
+    private let messages: [TimelineMessage]
+    private let prefixCount: Int
+    private let visibleSuffix: [Int]
+    init(_ messages: [TimelineMessage]) {
+        self.messages = messages
+        // A pending, silent fragment is usually at the tail. Index only the
+        // portion whose visible offsets differ from the stored positions.
+        if let hidden = messages.firstIndex(where: { !$0.isVisibleInTimeline }) {
+            prefixCount = hidden
+            visibleSuffix = ((hidden + 1) ..< messages.count).filter { messages[$0].isVisibleInTimeline }
+        } else {
+            prefixCount = messages.count
+            visibleSuffix = []
+        }
+    }
+
+    var startIndex: Int { 0 }
+    var endIndex: Int { prefixCount + visibleSuffix.count }
+    func message(at index: Int) -> TimelineMessage {
+        messages[index < prefixCount ? index : visibleSuffix[index - prefixCount]]
+    }
+    subscript(index: Int) -> Row { Row(id: message(at: index).scrollID, offset: index) }
+}
+
 extension AssistantState {
     func projectHistory(_ history: ConversationHistory) async -> [TimelineMessage] {
         let previous = messages
@@ -18,7 +49,7 @@ extension AssistantState {
 
     nonisolated static func browserActivityMessageID(in messages: [TimelineMessage], runID: String?) -> String? {
         guard let runID, !runID.isEmpty else { return nil }
-        let anchor = messages.last { $0.role == "assistant" && $0.turnId == runID }
+        let anchor = messages.last { $0.role == "assistant" && $0.turnId == runID && $0.isVisibleInTimeline }
             ?? messages.last { $0.role == "user" && $0.turnId == runID }
         return anchor?.scrollID
     }

@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>xopc</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --panel: light-dark(#fbfaf8, #222325);
+      --text: light-dark(#252623, #f2f1ed);
+      --muted: light-dark(#565952, #bebfba);
+      --edge: light-dark(#dedfda, #484945);
+      --surface: light-dark(#f0f0eb, #2e302d);
+      --accent: light-dark(#1253a0, #8fc0ff);
+      --success: light-dark(#286642, #9cd5ac);
+    }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body { margin: 0; background: var(--panel); color: var(--text); font: 13px/1.44 -apple-system, BlinkMacSystemFont, sans-serif; }
+    header { -webkit-app-region: drag; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 13px 17px 8px; }
+    h1 { margin: 0; font-size: 14px; font-weight: 650; }
+    button { -webkit-app-region: no-drag; font: inherit; color: inherit; cursor: pointer; }
+    button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    #close { border: 0; border-radius: 7px; background: transparent; color: var(--muted); width: 28px; height: 28px; font-size: 19px; }
+    #close:hover { background: var(--surface); }
+    main { padding: 0 17px 16px; }
+    #permissions { display: flex; flex-wrap: wrap; gap: 5px 14px; list-style: none; margin: 0 0 10px; padding: 0; font-size: 12px; }
+    #permissions li { color: var(--muted); }
+    #permissions .granted { color: var(--success); }
+    h2 { margin: 0 0 3px; font-size: 16px; font-weight: 650; letter-spacing: -0.2px; }
+    p { margin: 0; color: var(--muted); }
+    #app { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 45px; margin: 11px 0 8px; padding: 7px 10px; border: 1px solid var(--edge); border-radius: 9px; background: var(--surface); cursor: grab; text-align: start; transition: border-color 120ms ease-out; }
+    #app:hover { border-color: var(--accent); }
+    #app:active { cursor: grabbing; }
+    #icon { width: 26px; height: 26px; object-fit: contain; }
+    #app-name { font-weight: 600; user-select: none; }
+    #grip { margin-inline-start: auto; color: var(--muted); font-size: 17px; line-height: 1; }
+    #hint, #status { font-size: 11px; }
+    #status { min-height: 16px; margin-top: 5px; color: var(--accent); }
+    footer { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+    footer button { min-height: 30px; border-radius: 7px; padding: 4px 9px; border: 1px solid var(--edge); background: transparent; }
+    footer button:hover { background: var(--surface); }
+    #settings { color: var(--accent); font-weight: 600; }
+    @media (prefers-reduced-motion: reduce) { #app { transition: none; } }
+  </style>
+</head>
+<body>
+  <header><h1 id="title">xopc</h1><button id="close" type="button">×</button></header>
+  <main hidden>
+    <ul id="permissions" aria-live="polite"></ul>
+    <h2 id="heading" aria-live="polite"></h2>
+    <p id="description"></p>
+    <button id="app" type="button" draggable="true">
+      <img id="icon" alt="" draggable="false" hidden>
+      <span id="app-name"></span><span id="grip" aria-hidden="true">⠿</span>
+    </button>
+    <p id="hint"></p>
+    <p id="status" role="status"></p>
+    <footer><button type="button" id="settings"></button></footer>
+  </main>
+</body>
+</html>

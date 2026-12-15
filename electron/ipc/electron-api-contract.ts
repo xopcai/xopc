@@ -10,6 +10,8 @@ import type {
   DeviceFolderSnapshot,
 } from '@xopcai/endpoint-tools-protocol';
 import type { NotificationTarget } from '@xopcai/gateway-contract';
+import type { PermissionGuideTarget } from './system-settings-types.js';
+export type { GuidedPrivacyPane, PermissionGuideTarget } from './system-settings-types.js';
 
 export interface ExternalIntakeItem {
   id: string;
@@ -848,6 +850,7 @@ export interface ElectronSystemSettingsAPI {
   }): Promise<{ ok: true; behavior: SystemSettingsBehavior }>;
   getPermissions(options?: { probe?: boolean }): Promise<ShellPermissionSnapshot>;
   openPrivacy(kind: PrivacyPaneKind): Promise<{ ok: true } | { ok: false; error: string }>;
+  openPermissionGuide?(target: PermissionGuideTarget): Promise<{ ok: boolean }>;
   requestMicrophone(): Promise<PermissionRequestResult>;
   requestAccessibility(): Promise<PermissionRequestResult>;
   requestNotifications(): Promise<PermissionRequestResult>;

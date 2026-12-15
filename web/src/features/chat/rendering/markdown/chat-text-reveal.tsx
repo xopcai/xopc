@@ -54,17 +54,23 @@ export function createRevealPlugin(ledger: RevealLedger, animate: boolean, initi
     let units = 0;
     const available = MAX_ACTIVE_SEGMENTS - (budget?.size ?? 0);
     const now = performance.now();
+    // Settled text cannot acquire another fade. Skip segmentation of that prefix on every tick.
+    let revealFrom = ledger.length;
+    for (const [id, at] of ledger.starts) if (now - at < REVEAL_DURATION_MS) revealFrom = Math.min(revealFrom, id);
     visitParents(tree, 'text', (node: Text, ancestors) => {
       if (ancestors.some(n => n.type === 'element' && (['pre', 'svg', 'math', 'annotation'].includes(n.tagName)
         || (n.properties.dataXopcMath !== undefined || n.properties['data-xopc-math'] !== undefined)
         || n.properties['data-xopc-segment'] !== undefined))) return;
       const start = cursor;
       cursor += node.value.length;
-      if (!enabled) return;
+      if (!enabled || initial || cursor <= revealFrom) return;
       const parent = ancestors.at(-1);
       if (!parent || !('children' in parent)) return;
       const output: (Text | Element)[] = [];
-      const segments = splitRevealText(node.value).flatMap(segment => {
+      const offset = graphemeCommitBoundary(node.value, Math.max(0, revealFrom - start));
+      if (offset) output.push({ type: 'text', value: node.value.slice(0, offset) });
+      const segments = splitRevealText(node.value.slice(offset)).flatMap(local => {
+        const segment = { text: local.text, offset: offset + local.offset };
         const boundary = ledger.length - start - segment.offset;
         if (boundary <= 0 || boundary >= segment.text.length) return [segment];
         const cut = graphemeCommitBoundary(segment.text, boundary);

@@ -259,6 +259,15 @@ export function getPublicToolInlineMeta(
   return null;
 }
 
+export function isComputerPermissionFailure(block: ToolUseContent): boolean {
+  if (block.name !== 'computer_use' || block.status !== 'error') return false;
+  const parsed = parseToolResult(block.result);
+  const text = parsed.text.trim().replace(/^Error: /, '');
+  return [asRecord(block.details), parsed.details, asRecord(block.result), asRecord(text)]
+    .some(details => details?.errorCode === 'COMPUTER_OS_PERMISSION_REQUIRED')
+    || text === 'COMPUTER_OS_PERMISSION_REQUIRED';
+}
+
 /**
  * Plain-language failure / boundary explanation safe for non-developer users.
  * Never echoes arbitrary internal error strings verbatim; falls back to null when

@@ -8,6 +8,8 @@ import {
 } from '@/features/chat/session/chat-session-view';
 import { useChatSessionStore } from '@/features/chat/session/chat-session-store';
 
+import { pinChatHistory } from './history-residency';
+
 /** Latest routed session key (safe to read during render; updated synchronously from URL). */
 const routedFocusedConversationIdRef = { current: null as string | null };
 
@@ -46,6 +48,7 @@ export function useChatSessionRoute(fixedConversationId?: string) {
     if (current !== routedFocusedConversationId) {
       useChatSessionStore.getState().setFocusedConversationId(routedFocusedConversationId);
     }
+    if (routedFocusedConversationId) return pinChatHistory(routedFocusedConversationId);
   }, [routedFocusedConversationId]);
 
   return {

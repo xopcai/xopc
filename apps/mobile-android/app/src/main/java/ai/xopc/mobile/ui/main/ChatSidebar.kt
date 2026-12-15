@@ -5,7 +5,8 @@ import ai.xopc.mobile.gateway.ConversationSummary
 import ai.xopc.mobile.gateway.ConversationUnreadItem
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
-import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -57,8 +58,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import kotlinx.coroutines.launch
 import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 internal enum class HorizontalSwipeMoveDecision {
   StartDrag,
@@ -193,13 +195,70 @@ internal fun Modifier.horizontalSwipe(
   }
 }
 
+private val sidebarEaseOut = CubicBezierEasing(0f, 0f, 0.58f, 1f)
+
+internal fun shouldSwitchSidebar(travelDp: Float, speedDp: Float, widthDp: Float): Boolean =
+  widthDp > 0f && speedDp > -550f &&
+    (travelDp >= minOf(widthDp * 0.32f, 96f) || travelDp >= 24f && speedDp >= 550f)
+
+internal fun sidebarSettleMillis(remaining: Float, velocity: Float): Int {
+  val distance = abs(remaining)
+  if (distance == 0f) return 0
+  val duration = XopcMotionTokens.StandardMs * sqrt(distance)
+  val flick = if (remaining * velocity > 0f) 1600f * distance / abs(velocity) else duration
+  return minOf(duration, flick).roundToInt().coerceIn(80, XopcMotionTokens.StandardMs)
+}
+
 @Stable
 internal class ChatSidebarState {
   var open by mutableStateOf(false)
-  var dragFraction by mutableStateOf<Float?>(null)
-  val settled = Animatable(0f)
-  val visible: Boolean get() = open || dragFraction != null || settled.value > 0f
-  val progress: Float get() = dragFraction ?: settled.value
+  var progress by mutableFloatStateOf(0f)
+    private set
+  private var dragOrigin: Float? = null
+  private var releaseVelocity = 0f
+  // A short drag can start and end between frames without changing the open flag.
+  var motionRevision by mutableIntStateOf(0)
+    private set
+  val visible by derivedStateOf { open || progress > 0f }
+  val dragging: Boolean get() = dragOrigin != null
+
+  fun drag(distance: Float, width: Float) {
+    if (!dragging) {
+      dragOrigin = progress
+      motionRevision++
+    }
+    progress = (requireNotNull(dragOrigin) + distance / width).coerceIn(0f, 1f)
+  }
+
+  fun release(distance: Float, speed: Float, width: Float, density: Float, opening: Boolean): Boolean {
+    drag(distance, width)
+    val direction = if (opening) 1f else -1f
+    val travel = if (opening) progress else 1f - progress
+    val commit = shouldSwitchSidebar(travel * width / density, direction * speed / density, width / density)
+    finishDrag(speed / width)
+    return commit
+  }
+
+  fun finishDrag(velocity: Float = 0f) {
+    dragOrigin = null
+    releaseVelocity = velocity
+    motionRevision++
+  }
+
+  suspend fun settle(motionAllowed: Boolean) {
+    if (dragging) return
+    val revision = motionRevision
+    val target = if (open) 1f else 0f
+    val duration = sidebarSettleMillis(target - progress, releaseVelocity)
+    releaseVelocity = 0f
+    if (!motionAllowed || duration == 0) {
+      progress = target
+      return
+    }
+    animate(progress, target, animationSpec = tween(duration, easing = sidebarEaseOut)) { value, _ ->
+      if (motionRevision == revision) progress = value
+    }
+  }
 }
 
 @Composable
@@ -230,19 +289,18 @@ internal fun ChatSidebar(
   hiddenConversationIds: Set<String> = emptySet(),
   displayActions: SidebarDisplayActions = SidebarDisplayActions(),
 ) {
-  val recentRows = recentConversations.filterNot { it.id in hiddenConversationIds }
-  val archivedRows = sidebarDisplay.archivedConversations.filterNot { it.id in hiddenConversationIds }
   val listState = rememberLazyListState()
   val motionAllowed = rememberMotionAllowed()
-  LaunchedEffect(state.open, state.dragFraction != null, motionAllowed) {
-    val fraction = state.dragFraction
-    if (fraction != null) return@LaunchedEffect
-    val target = if (state.open) 1f else 0f
-    val duration = xopcMotionDuration(XopcMotionTokens.StandardMs, motionAllowed)
-    if (duration == 0) state.settled.snapTo(target)
-    else state.settled.animateTo(target, tween(duration, easing = XopcMotionTokens.StandardEasing))
+  LaunchedEffect(state, state.open, state.motionRevision, motionAllowed) {
+    state.settle(motionAllowed)
   }
   if (!state.visible) return
+  val recentRows = remember(recentConversations, hiddenConversationIds) {
+    recentConversations.filterNot { it.id in hiddenConversationIds }
+  }
+  val archivedRows = remember(sidebarDisplay.archivedConversations, hiddenConversationIds) {
+    sidebarDisplay.archivedConversations.filterNot { it.id in hiddenConversationIds }
+  }
   var menuId by remember { mutableStateOf<String?>(null) }
   var deleteTarget by remember { mutableStateOf<ConversationSummary?>(null) }
   LaunchedEffect(state.open) {
@@ -271,34 +329,17 @@ internal fun ChatSidebar(
   val dismissLabel = stringResource(R.string.assistant_close)
   val density = LocalDensity.current
   val widthPx = with(density) { width.toPx() }
-  val closeDistance = with(density) { 96.dp.toPx() }
-  val flickDistance = with(density) { 24.dp.toPx() }
-  val flickVelocity = with(density) { 550.dp.toPx() }
-  val scope = rememberCoroutineScope()
-  val settleDrag: (Boolean) -> Unit = { close ->
-    state.dragFraction?.let { fraction ->
-      scope.launch {
-        state.settled.snapTo(fraction)
-        if (close) onClose()
-        state.dragFraction = null
-      }
-    }
-  }
-
   Box(
     Modifier
       .fillMaxSize()
       .horizontalSwipe(
         enabled = state.open && widthPx > 0f && menuId == null,
         allowRight = false,
-        onDrag = { state.dragFraction = (1f + it / widthPx).coerceIn(0f, 1f) },
+        onDrag = { state.drag(it, widthPx) },
         onRelease = { distance, speed ->
-          settleDrag(
-            -distance >= minOf(widthPx * 0.32f, closeDistance) ||
-              -distance >= flickDistance && -speed >= flickVelocity,
-          )
+          if (state.release(distance, speed, widthPx, density.density, opening = false)) onClose()
         },
-        onCancel = { settleDrag(false) },
+        onCancel = { state.finishDrag() },
       ),
   ) {
     Box(

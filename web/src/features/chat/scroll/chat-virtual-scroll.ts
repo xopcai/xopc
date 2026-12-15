@@ -1,5 +1,6 @@
 export interface ChatVirtualScroll {
   reveal: (messageIndex: number) => boolean;
+  revealKey?: (key: string) => boolean;
   end: (smooth: boolean) => void;
 }
 

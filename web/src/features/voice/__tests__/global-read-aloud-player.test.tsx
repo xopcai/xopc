@@ -3,6 +3,8 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { registerChatVirtualScroll } from '@/features/chat/scroll/chat-virtual-scroll';
+
 const playerState = vi.hoisted(() => ({
   source: { type: 'chat-message', id: 'message-1', title: 'Read this message', href: '#/chat/chat-1', targetId: 'chat-message-1' },
   status: 'playing',
@@ -56,6 +58,27 @@ describe('GlobalReadAloudPlayer', () => {
 
     expect(container.querySelector('div[aria-hidden="true"]')).toBeNull();
     expect(container.querySelector('input[type="range"]')).not.toBeNull();
+  });
+
+  it('reveals an unmounted source by its stable key after a prepend', () => {
+    const viewport = document.createElement('div');
+    viewport.dataset.chatScrollViewport = '';
+    viewport.dataset.chatConversationId = 'chat-1';
+    document.body.append(viewport);
+    const revealKey = vi.fn(() => true);
+    const unregister = registerChatVirtualScroll(viewport, { revealKey, reveal: () => false, end: vi.fn() });
+    const original = playerState.source;
+    try {
+      playerState.source = Object.assign({}, original, { messageRenderKey: 'row-91', conversationId: 'chat-1' });
+      act(() => root.render(<GlobalReadAloudPlayer />));
+      act(() => container.querySelector('button')!.click());
+      act(() => container.querySelector('a')!.click());
+      expect(revealKey).toHaveBeenCalledWith('row-91');
+    } finally {
+      unregister();
+      viewport.remove();
+      playerState.source = original;
+    }
   });
 
   it('scrolls back to the source message', () => {

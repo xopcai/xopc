@@ -135,6 +135,31 @@ describe('AssistantStepsBlock on-demand tool-output subscription & lazy tool det
     expect(container.textContent).toBe('');
   });
 
+  it('opens the permission guide from an explicit click on a Computer Use system denial', () => {
+    const previous = window.electronAPI;
+    const openPermissionGuide = vi.fn().mockResolvedValue({ ok: true });
+    window.electronAPI = { platform: 'darwin', system: { openPermissionGuide } } as unknown as Window['electronAPI'];
+    try {
+      act(() => {
+        root.render(
+          <MemoryRouter>
+            <AssistantStepsTimeline blocks={[
+              { type: 'tool_use', id: 'unrelated', name: 'browser_use', status: 'error', details: { errorCode: 'COMPUTER_OS_PERMISSION_REQUIRED' } },
+              { type: 'tool_use', id: 'blocked', name: 'computer_use', status: 'error', result: 'Error: {"errorCode":"COMPUTER_OS_PERMISSION_REQUIRED"}' },
+            ]} toolLabels={toolLabels} stepLabels={{ ...stepLabels, runningActions: clusterLabels.ing }} cardLabels={cardLabels} />
+          </MemoryRouter>,
+        );
+      });
+      expect(openPermissionGuide).not.toHaveBeenCalled();
+      const actions = container.querySelectorAll<HTMLAnchorElement>('a[href="/settings/computer-use"]');
+      expect(actions).toHaveLength(1);
+      act(() => actions[0]!.click());
+      expect(openPermissionGuide).toHaveBeenCalledExactlyOnceWith('computer');
+    } finally {
+      window.electronAPI = previous;
+    }
+  });
+
   it('subscribes to tool-output:<runId>:<toolCallId> only when expanded while streaming and unsubscribes on collapse', async () => {
     const convId = 'conv-stream-1';
     const unsubscribeMock = vi.fn();

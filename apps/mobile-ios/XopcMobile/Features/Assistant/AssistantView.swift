@@ -1616,16 +1616,15 @@ struct AssistantView<Dock: View>: View {
         }
         assistantConnectionCard
         handoffIncomingBanner
-        let visibleMessages = state.messages.filter(\.isVisibleInTimeline)
+        let visibleMessages = VisibleTimeline(state.messages)
         let browserStatus = activeBrowserLiveStatus
-        let browserActivityAnchor = AssistantState.browserActivityMessageID(in: visibleMessages, runID: browserStatus?.runId)
-        let separatorLabels = ChatTimestamp.separatorLabels(
-            timestamps: visibleMessages.map(\.timestampMs),
-            now: timestampReferenceDate,
-            locale: locale
-        )
-        ForEach(Array(visibleMessages.enumerated()), id: \.element.scrollID) { index, message in
-            let label = separatorLabels.indices.contains(index) ? separatorLabels[index] : nil
+        let browserActivityAnchor = AssistantState.browserActivityMessageID(in: state.messages, runID: browserStatus?.runId)
+        ForEach(visibleMessages) { row in
+            let index = row.offset
+            let message = visibleMessages.message(at: index)
+            let label = ChatTimestamp.separatorLabel(at: index, now: timestampReferenceDate, locale: locale) {
+                visibleMessages.message(at: $0).timestampMs
+            }
             let separator = label.map { (label: $0, topPadding: CGFloat(index == 0 ? 0 : 4)) }
             timelineMessageRow(
                 message,
@@ -2335,8 +2334,8 @@ struct AssistantView<Dock: View>: View {
         scheduleSheetPresentation = ChatScheduleSheetPresentation()
     }
 
-    private func activeNextTurnSuggestion(for visibleMessages: [TimelineMessage]) -> NextTurnSuggestion? {
-        guard visibleMessages.last?.role == "assistant" else { return nil }
+    private func activeNextTurnSuggestion(for visibleMessages: VisibleTimeline) -> NextTurnSuggestion? {
+        guard let last = visibleMessages.last, visibleMessages.message(at: last.offset).role == "assistant" else { return nil }
         let key = suggestionKey
         return state.visibleNextTurnSuggestion(using: configuration).flatMap { item in
             item.conversationId == key.conversationID && item.transcriptId == key.transcriptID &&
@@ -2376,7 +2375,7 @@ struct AssistantView<Dock: View>: View {
     }
 
     private func sendNextTurnSuggestion(_ item: NextTurnSuggestion) {
-        let visibleMessages = state.messages.filter(\.isVisibleInTimeline)
+        let visibleMessages = VisibleTimeline(state.messages)
         guard canSendOnChatConnection, !importingChatPhotos,
               draft.isEmpty, attachments.isEmpty, references.isEmpty,
               item == activeNextTurnSuggestion(for: visibleMessages),

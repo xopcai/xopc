@@ -16,7 +16,6 @@ import {
   useChatSessionStore,
   isSessionSliceLive,
   type SessionSnapshotRequest,
-  findHistoryPageStart,
 } from '@/features/chat/session/chat-session-store';
 import { buildSessionNotFoundErrorPayload } from '@/features/chat/messages/agent-run-error-parser';
 import { openNewChatHandoff } from '@/features/chat/session/new-chat-handoff';
@@ -69,7 +68,6 @@ export function useChatSessionLoad(deps: {
 
   const loadQueueRef = useRef(new SessionLoadQueue());
   const activeLoadsRef = useRef(0);
-  const historyBeforeCursorRef = useRef<string | null>(null);
   const sessionNamePollGenRef = useRef(0);
 
   const refreshModelThinkingSupport = useCallback((modelId: string): Promise<void> => {
@@ -157,18 +155,13 @@ export function useChatSessionLoad(deps: {
       // A request begun during a run may finish after its final message was committed.
       // Applying that older snapshot would briefly remove the completed turn.
       if (request && snap?.messages !== request.messages && !isSessionSliceLive(snap)) return false;
-      const retainedPrefix = data.hasMore && findHistoryPageStart(snap?.messages ?? [], data.messages) > 0;
-      store().mergeCommittedFromServer(chatId, data.messages, data.hasMore, request?.completedRunId, request?.recoveringRunId);
+      store().mergeCommittedFromServer(chatId, data.messages, data.hasMore, request?.completedRunId, request?.recoveringRunId, data.nextBeforeCursor);
       if (data.name !== undefined) {
         store().patchSessionMeta(chatId, { name: data.name || null });
       }
-      if (!isStillViewingSession(chatId)) {
-        return true;
-      }
-      if (!retainedPrefix) historyBeforeCursorRef.current = data.nextBeforeCursor ?? null;
       return true;
     },
-    [isStillViewingSession],
+    [],
   );
 
   const loadSessionById = useCallback(
@@ -225,14 +218,17 @@ export function useChatSessionLoad(deps: {
           if (!isStillViewingSession(k)) {
             return undefined;
           }
-          historyBeforeCursorRef.current = nextBeforeCursor ?? null;
-          store().prependHistoryMessages(k, loaded, more);
+          // A reset, compaction or second reader may have replaced this page while in flight.
+          // Live appends and completion keep the leading row and cursor intact.
+          const current = store().sessions[k];
+          if (current?.beforeCursor !== (cursor ?? undefined)
+            || current?.messages[0]?.renderKey !== request.messages?.[0]?.renderKey) return undefined;
+          store().prependHistoryMessages(k, loaded, more, nextBeforeCursor);
           return undefined;
         } catch (error) {
           mark('failed');
           if (routeConversationIdRef.current && !isStillViewingSession(k)) return undefined;
           if (o === 0 && !cursor) {
-            historyBeforeCursorRef.current = null;
             const message = error instanceof Error ? error.message : 'Failed to load session';
             store().setShellError(
               /^HTTP 404\b/.test(message)
@@ -250,7 +246,6 @@ export function useChatSessionLoad(deps: {
               navigateToSession(target.key, true);
               return await runBody(target.key, 0, null);
             } else {
-              historyBeforeCursorRef.current = null;
               const aid = resolveAgentIdForPost();
               void openNewChatHandoff({
                 sessionMgr: sessionMgrRef.current,
@@ -299,7 +294,7 @@ export function useChatSessionLoad(deps: {
     if (!key || store().loadingMore || !hasMore) return;
     store().setLoadingMore(true);
     try {
-      await loadSessionById(key, messagesLenRef.current, historyBeforeCursorRef.current);
+      await loadSessionById(key, messagesLenRef.current, store().sessions[key]?.beforeCursor);
     } finally {
       store().setLoadingMore(false);
     }
@@ -408,7 +403,6 @@ export function useChatSessionLoad(deps: {
         navigateToSession,
         onOpened: (key) => {
           detachForNewConversation();
-          historyBeforeCursorRef.current = null;
           store().setCommittedSnapshot(key, { messages: [], hasMore: false, name: null });
           void applySessionAgentConfig(key);
         },
@@ -431,7 +425,6 @@ export function useChatSessionLoad(deps: {
     try {
       await sessionMgrRef.current.resetSession(conversationId);
       detachForNewConversation();
-      historyBeforeCursorRef.current = null;
       store().setCommittedSnapshot(conversationId, {
         messages: [],
         hasMore: false,

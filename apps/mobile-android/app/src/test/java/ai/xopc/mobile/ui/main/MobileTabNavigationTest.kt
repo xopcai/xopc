@@ -532,6 +532,35 @@ class MobileTabNavigationTest {
   }
 
   @Test
+  fun sidebarFollowsTheFingerAndCanReverseBeforeSettling() {
+    val sidebar = ChatSidebarState()
+    sidebar.drag(90f, 900f)
+    assertEquals(0.1f, sidebar.progress, 0.001f)
+    assertFalse(sidebar.release(90f, 0f, 900f, 3f, opening = true))
+    assertFalse(sidebar.dragging)
+    sidebar.drag(270f, 900f)
+    assertEquals(0.4f, sidebar.progress, 0.001f)
+    assertFalse(sidebar.release(270f, -2100f, 900f, 3f, opening = true))
+    sidebar.drag(900f, 900f)
+    assertTrue(sidebar.release(900f, 0f, 900f, 3f, opening = true))
+    sidebar.open = true
+    sidebar.drag(-150f, 900f)
+    assertTrue(sidebar.release(-150f, -1800f, 900f, 3f, opening = false))
+  }
+
+  @Test
+  fun sidebarFlickHasMinimumTravelAndShorterSettlingTime() {
+    assertFalse(shouldSwitchSidebar(23f, 900f, 350f))
+    assertTrue(shouldSwitchSidebar(24f, 550f, 350f))
+    assertTrue(shouldSwitchSidebar(96f, 0f, 350f))
+    assertFalse(shouldSwitchSidebar(140f, -700f, 350f))
+    assertEquals(0, sidebarSettleMillis(0f, 0f))
+    assertEquals(XopcMotionTokens.StandardMs, sidebarSettleMillis(1f, 0f))
+    assertTrue(sidebarSettleMillis(-0.25f, 0f) < sidebarSettleMillis(-1f, 0f))
+    assertTrue(sidebarSettleMillis(0.5f, 8f) < sidebarSettleMillis(0.5f, 0f))
+  }
+
+  @Test
   fun horizontalSwipeArbitratesDirectionDiagonalTapSuppressionAndExclusions() {
     val slop = 24f
     // Clear rightward drag begins sidebar swipe

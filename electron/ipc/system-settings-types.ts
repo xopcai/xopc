@@ -26,6 +26,9 @@ export type PrivacyPaneKind =
   | 'location'
   | 'camera';
 
+export type GuidedPrivacyPane = Extract<PrivacyPaneKind, 'accessibility' | 'screen' | 'fullDisk'>;
+export type PermissionGuideTarget = GuidedPrivacyPane | 'computer';
+
 export type SystemSettingsBehavior = {
   platform: 'darwin' | 'win32' | 'linux';
   /** False when running unpackaged (e.g. electron:dev); macOS privacy lists may show "Electron". */

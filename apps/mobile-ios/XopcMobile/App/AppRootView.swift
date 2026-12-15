@@ -1366,6 +1366,7 @@ struct AppRootView: View {
             configuration: configuration,
             initialPage: .progress,
             isTabActive: appState.selectedTab == .workbench && appState.path(for: .workbench).isEmpty,
+            canSwipeToTasks: canDragSidebar && !sidebarPresented,
             retapToken: appState.retapRevision(for: .workbench),
             dockSearchQuery: appState.selectedTab == .workbench ? dockSearchQuery : "",
             onDockSearchPage: { dockWorkPage = $0 },

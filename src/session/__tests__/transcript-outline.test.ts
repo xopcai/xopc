@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { buildSessionTimeline } from '../transcript-outline.js';
+import { buildSessionTimeline, startTimeline } from '../transcript-outline.js';
 import type { TranscriptStoredRow } from '../session-context-for-llm.js';
 
 describe('transcript-outline', () => {
@@ -59,6 +59,8 @@ describe('transcript-outline', () => {
 
     const timeline = buildSessionTimeline(rows);
 
+    const continuation = startTimeline();
+    expect(rows.flatMap(row => buildSessionTimeline([row], continuation))).toEqual(timeline);
     expect(timeline.map((item) => item.kind)).toEqual([
       'turn',
       'turn',
