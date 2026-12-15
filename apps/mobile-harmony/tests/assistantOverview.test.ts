@@ -219,14 +219,14 @@ it('builds exact chat-first creation and adjustment prompts in zh and en', () =>
   expect(assistantNewFollowUpPrompt('zh-CN')).toBe('帮我持续跟进一下「」，有进展或到时间再提醒我');
   expect(assistantNewFollowUpPrompt('en-US')).toBe('Keep following up on "", and remind me when there is an update or when it is due');
 
-  expect(assistantNewSchedulePrompt('zh-CN')).toBe('帮我设一个定时任务：每');
-  expect(assistantNewSchedulePrompt('en-US')).toBe('Set up a scheduled task for me: every ');
+  expect(assistantNewSchedulePrompt('zh-CN')).toBe('帮我设一个自动化：每');
+  expect(assistantNewSchedulePrompt('en-US')).toBe('Set up an automation for me: every ');
 
   expect(assistantAdjustFollowUpPrompt('发布窗口', 'zh-CN')).toBe('关于「发布窗口」的跟进，我想调整为：');
   expect(assistantAdjustFollowUpPrompt('Launch window', 'en-US')).toBe('For the follow-up "Launch window", please update it to: ');
 
-  expect(assistantAdjustSchedulePrompt('每日简报', 'zh-CN')).toBe('关于定时任务「每日简报」，我想调整为：');
-  expect(assistantAdjustSchedulePrompt('Daily digest', 'en-US')).toBe('For the scheduled task "Daily digest", please update it to: ');
+  expect(assistantAdjustSchedulePrompt('每日简报', 'zh-CN')).toBe('关于自动化「每日简报」，我想调整为：');
+  expect(assistantAdjustSchedulePrompt('Daily digest', 'en-US')).toBe('For the automation "Daily digest", please update it to: ');
 
   expect(assistantAddFocusRulePrompt('zh-CN')).toBe('以后重点帮我盯着「」相关的动态');
   expect(assistantAddFocusRulePrompt('en-US')).toBe('Keep a close watch on updates about "" for me');

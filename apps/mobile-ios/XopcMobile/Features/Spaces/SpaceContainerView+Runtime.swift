@@ -49,7 +49,7 @@ extension SpaceContainerView {
         }
 
         guard let activeReleaseID = space.activeReleaseId else {
-            loadError = "请先在应用工坊发布一个稳定版本后再在手机打开。"
+            loadError = "请先在应用中发布一个稳定版本后再在手机打开。"
             loading = false
             return
         }

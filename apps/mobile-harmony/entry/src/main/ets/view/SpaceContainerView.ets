@@ -150,7 +150,7 @@ export struct XopcSpaceContainerView {
     const targetRelease = this.space.activeReleaseId ?? '';
     if (!targetRelease) {
       this.loading = false;
-      this.loadError = '该应用尚未发布可用版本，请先在应用工坊发布或通过对话微调生成。';
+      this.loadError = '该应用尚未发布可用版本，请先在应用中发布或通过对话微调生成。';
       return;
     }
 

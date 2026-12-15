@@ -262,8 +262,8 @@ export function assistantNewFollowUpPrompt(language: string): string {
 
 export function assistantNewSchedulePrompt(language: string): string {
   return isZhLanguage(language)
-    ? '帮我设一个定时任务：每'
-    : 'Set up a scheduled task for me: every ';
+    ? '帮我设一个自动化：每'
+    : 'Set up an automation for me: every ';
 }
 
 export function assistantAdjustFollowUpPrompt(title: string, language: string): string {
@@ -276,8 +276,8 @@ export function assistantAdjustFollowUpPrompt(title: string, language: string): 
 export function assistantAdjustSchedulePrompt(name: string, language: string): string {
   const cleanName = name.trim();
   return isZhLanguage(language)
-    ? '关于定时任务「' + cleanName + '」，我想调整为：'
-    : 'For the scheduled task "' + cleanName + '", please update it to: ';
+    ? '关于自动化「' + cleanName + '」，我想调整为：'
+    : 'For the automation "' + cleanName + '", please update it to: ';
 }
 
 export function assistantAddFocusRulePrompt(language: string): string {
@@ -315,13 +315,13 @@ export function assistantFollowingStarterPrompts(language: string): string[] {
   if (isZhLanguage(language)) {
     return [
       '帮我持续跟进一下「本周关键进度」，有进展或到时间再提醒我',
-      '帮我设一个定时任务：每天早上 9 点整理今日重点',
+      '帮我设一个自动化：每天早上 9 点整理今日重点',
       '以后重点帮我盯着「重要邮件与截止日期」相关的动态',
     ];
   }
   return [
     'Keep following up on "key milestones this week", and remind me when there is an update or when it is due',
-    'Set up a scheduled task for me: every morning at 9:00 summarize today\'s priorities',
+    'Set up an automation for me: every morning at 9:00 summarize today\'s priorities',
     'Keep a close watch on updates about "important emails and deadlines" for me',
   ];
 }

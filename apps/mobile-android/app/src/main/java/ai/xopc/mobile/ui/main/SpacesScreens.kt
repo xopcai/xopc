@@ -219,7 +219,7 @@ internal fun SpaceContainerScreen(
     }
     val activeReleaseId = space.activeReleaseId
     if (activeReleaseId == null) {
-      loadError = "请先在应用工坊发布稳定版本后再在手机打开。"
+      loadError = "请先在应用中发布稳定版本后再在手机打开。"
       loading = false
       return@LaunchedEffect
     }
