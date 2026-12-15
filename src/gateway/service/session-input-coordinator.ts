@@ -259,7 +259,8 @@ export class SessionInputCoordinator {
               this.deps.onSecretRequestsUpdated?.(cancelledSecrets);
             }
           } else {
-            setSessionInputStatus(row.id, 'interrupted', { effectiveDelivery: 'next', targetRunId: null, error: 'Current reply ended before steering' });
+            setSessionInputStatus(row.id, 'queued', { effectiveDelivery: 'next', targetRunId: null, error: null });
+            void this.drain(conversationId);
           }
         } catch (err) {
           log.warn({ err, conversationId, inputId: row.id }, 'Steering delivery is awaiting confirmation');
@@ -380,7 +381,8 @@ export class SessionInputCoordinator {
       setSessionInputStatus(row.id, 'injecting', { effectiveDelivery: 'steer', targetRunId: state.activeRunId });
       try {
         if (!await this.steerInput(row, state.activeRunId)) {
-          setSessionInputStatus(row.id, 'queued', { effectiveDelivery: 'next', targetRunId: null });
+          setSessionInputStatus(row.id, 'queued', { effectiveDelivery: 'next', targetRunId: null, error: null });
+          void this.drain(row.conversationId);
         }
       } catch (error) {
         // An ambiguous injection must not be executed again as a queued turn.
@@ -747,7 +749,7 @@ export class SessionInputCoordinator {
     if (canSteer) {
       const accepted = await this.steerInput(row, runtime.activeRunId);
       if (!accepted) {
-        setSessionInputStatus(row.id, 'queued', { effectiveDelivery: 'next', targetRunId: null });
+        setSessionInputStatus(row.id, 'queued', { effectiveDelivery: 'next', targetRunId: null, error: null });
         void this.drain(conversationId);
         return { ok: true, effectiveDelivery: 'next', state: this.publish(conversationId) };
       }

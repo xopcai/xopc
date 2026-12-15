@@ -35,6 +35,40 @@ describe('research child deadlines and checkpoint tool', () => {
     await createDelegateChildHandle({ ...options, isWorkspaceTrusted }).run();
     expect(embedded.run.mock.calls[0][0].isWorkspaceTrusted).toBe(isWorkspaceTrusted);
   });
+  it('measures the first nonempty model delta once per request, excluding intervening tools', async () => {
+    const { options } = setup();
+    const timing = vi.fn();
+    const clock = vi.spyOn(performance, 'now');
+    try {
+      embedded.run.mockImplementationOnce(async params => {
+        const delta = (text: string) => params.onEvent({ type: 'message_update',
+          assistantMessageEvent: { type: 'toolcall_delta', delta: text } });
+        const done = (usage?: unknown) => params.onEvent({ type: 'message_end', message: { role: 'assistant', content: [], usage } });
+        clock.mockReturnValue(0);
+        params.turnPolicy.beforeModelRequest();
+        delta('');
+        clock.mockReturnValue(10);
+        delta('first');
+        clock.mockReturnValue(15);
+        delta('second');
+        done({ input: 100, cacheRead: 200, cacheWrite: 20, output: 8, totalTokens: 328 });
+        clock.mockReturnValue(200);
+        params.turnPolicy.beforeModelRequest();
+        clock.mockReturnValue(220);
+        done();
+        return { ok: true, lastAssistantText: 'Done' };
+      });
+      await createDelegateChildHandle({ ...options, progressHooks: {
+        mode: 'steps', onProgress: vi.fn(), onModelTiming: timing,
+      } }).run();
+      expect(timing.mock.calls).toEqual([
+        [{ firstDeltaMs: 10, durationMs: 15, inputTokens: 320, cacheRead: 200, cacheWrite: 20, outputTokens: 8 }],
+        [{ firstDeltaMs: undefined, durationMs: 20 }],
+      ]);
+    } finally {
+      clock.mockRestore();
+    }
+  });
   it('persists findings through its scoped internal tool without asking for external write access', async () => {
     const { options, sink, parentPolicy } = setup();
     embedded.run.mockImplementationOnce(async params => {

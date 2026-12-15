@@ -36,8 +36,8 @@ export async function browserDom(input: {
       || element.getAttribute('aria-label') || element.labels?.[0]?.textContent
       || (element.tagName === 'FIELDSET' ? element.querySelector('legend')?.textContent : '')
       || element.getAttribute('alt') || element.getAttribute('placeholder')
-      || (['submit', 'button', 'reset'].includes(element.type) ? element.value : '')
-      || renderedText || imageLabel || element.getAttribute('title') || '',
+      || (element.tagName === 'INPUT' && ['submit', 'button', 'reset'].includes(element.type) ? element.value : '')
+      || renderedText || imageLabel || element.getAttribute('title') || (element.tagName === 'BUTTON' ? element.value : '') || '',
     );
   };
   const describe = (element: any): BrowserSemanticTarget => {

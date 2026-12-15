@@ -367,6 +367,14 @@ describe('BrowserScriptRepl security, isolation, and state persistence', () => {
     expect(formattedDom).toContain('<untrusted_page_observation>');
     expect(formattedDom).toContain('DomQuery:');
 
+    const rows = Array.from({ length: 40 }, (_, i) => ({ index: String(i), title: 'A  spaced title' }));
+    const compact = formatBrowserDomQuery({
+      sessionId: 's1', tabId: 't1', revision: 4, url: 'https://example.test', title: 'Example',
+      selector: '.card', totalMatched: rows.length, returnedCount: rows.length, items: rows,
+    });
+    expect(compact).toContain(JSON.stringify(rows));
+    expect(compact).toContain('</untrusted_page_observation>');
+
     const formattedScript = formatBrowserScriptResult({
       value: { winner: 'Salon A' },
       logs: ['step 1 ok'],

@@ -664,10 +664,13 @@ export const useChatSessionStore = create<ChatSessionStoreState & ChatSessionSto
         const current = state.sessions[key];
         if (!current) return state;
         if (options?.preservePendingResponse && current.streamingMsg?.pendingResponseStatus) return state;
+        const messages = current.messages.some(row => row.pendingSteer)
+          ? current.messages.filter(row => !row.pendingSteer)
+          : current.messages;
         return {
           sessions: {
             ...state.sessions,
-            [key]: { ...current, ...IDLE_STREAM },
+            [key]: { ...current, messages, ...IDLE_STREAM },
           },
         };
       });

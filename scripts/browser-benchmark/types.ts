@@ -1,6 +1,6 @@
 import type { BrowserHostFacts } from '../../src/browser/host-facts.js';
 import type { DelegationBudgetTier, DelegationStopReason } from '../../src/agent/orchestration/delegation-budget.js';
-import type { DelegateChildBrowserAssistance } from '../../src/agent/child-agent-factory.js';
+import type { ChildModelTiming, DelegateChildBrowserAssistance } from '../../src/agent/child-agent-factory.js';
 
 export type BrowserBenchmarkFamily =
   | 'webarena'
@@ -80,6 +80,7 @@ export interface BrowserEvalTaskReport {
   durationMs: number;
   toolCalls: number;
   modelTurns?: number;
+  modelTimings?: ChildModelTiming[];
   totalTokens: number;
   modelRef: string;
   graderReason: string;

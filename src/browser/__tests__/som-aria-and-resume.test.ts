@@ -80,6 +80,25 @@ describe('PlaywrightDriver Set-of-Mark overlay & ARIA combobox select', () => {
         res.end('<main><h1>Most recent posts</h1><article><h2><a href="/first">First post</a></h2><p>First description</p></article><article><h2><a href="/second">Second post</a></h2><p>Second description</p></article></main>');
         return;
       }
+      if (req.url === '/toggle') {
+        res.end(`<script>window.writes = 0</script>
+          <button type="button" title="Pin" value="1" aria-pressed="false" style="width:80px;height:42px"
+            onclick="this.title='Unpin';this.setAttribute('aria-pressed','true');document.title='Clicks '+(++window.writes)"></button>
+          <button value="hidden-code">Publish</button><input type="submit" value="Send">`);
+        return;
+      }
+      if (req.url?.startsWith('/oversized-feed')) {
+        res.end(`<main>${'<article style="height:120px"><button>Reply</button></article>'.repeat(1750)}</main>
+          <aside style="position:fixed;right:0;top:50px">
+            <a href="/first">Manage alerts</a>
+            <div inert><button>Inert action</button></div>
+            <div aria-hidden="true"><button>Hidden action</button></div>
+          </aside>
+          <nav style="position:fixed;top:0"><a href="/second">Reports</a></nav>
+          <aside><button>Offscreen action</button></aside>
+          ${req.url.endsWith('?dialog') ? '<dialog><button>Close overlay</button></dialog><script>document.querySelector("dialog").showModal()</script>' : ''}`);
+        return;
+      }
       if (req.url === '/long-page' || req.url === '/long-page?dialog') {
         res.end(`<header style="position:sticky;top:0;background:white"><nav><a href="/first">Create item</a></nav></header>
           <main><h1>Inventory</h1><button>Filter inventory</button>
@@ -237,6 +256,24 @@ describe('PlaywrightDriver Set-of-Mark overlay & ARIA combobox select', () => {
     expect(result.receipt.extracted.text).toMatch(/Most recent posts[\s\S]*First post[\s\S]*First description[\s\S]*Second post[\s\S]*Second description/);
   });
 
+  it('reports the changed toggle label and pressed state after a single click', async () => {
+    const owner = 'toggle';
+    const result = await runtime.execute(owner, { action: 'navigate', url: `${baseUrl}/toggle` });
+    if (!result.ok || !result.receipt.observation) throw new Error('Expected a browser observation');
+    const { nodes, revision } = result.receipt.observation;
+    expect(nodes.map(node => node.name)).toEqual(expect.arrayContaining(['Publish', 'Send']));
+    const pin = nodes.find(node => node.name === 'Pin');
+    expect(pin?.states).toContain('not-pressed');
+    const clicked = await runtime.execute(owner, { action: 'click', revision, ref: pin!.ref });
+    if (!clicked.ok) throw new Error(JSON.stringify(clicked.error));
+    expect(clicked.receipt.observation).toMatchObject({
+      title: 'Clicks 1',
+      nodes: expect.arrayContaining([expect.objectContaining({
+        name: 'Unpin', states: expect.arrayContaining(['pressed']),
+      })]),
+    });
+  });
+
   it('keeps visible navigation controls ahead of offscreen list entries', async () => {
     const owner = 'conv-long-page';
     const result = await runtime.execute(owner, { action: 'navigate', url: `${baseUrl}/long-page` });
@@ -251,6 +288,26 @@ describe('PlaywrightDriver Set-of-Mark overlay & ARIA combobox select', () => {
     expect(nodes.some(node => node.name === 'Footer help')).toBe(false);
     const clicked = await runtime.execute(owner, { action: 'click', revision, ref: nodes[create]!.ref });
     expect(clicked.ok && clicked.receipt.observation?.url).toBe(`${baseUrl}/first`);
+  });
+
+  it('finds visible controls beyond the scan limit and returns usable refs within the observation budget', async () => {
+    const owner = 'oversized';
+    const result = await runtime.execute(owner, { action: 'navigate', url: `${baseUrl}/oversized-feed` });
+    if (!result.ok || !result.receipt.observation) throw new Error('Expected a browser observation');
+    const { nodes, revision } = result.receipt.observation;
+    expect(nodes.length).toBeLessThanOrEqual(BrowserConfigSchema.parse({}).observation.maxNodes);
+    expect(nodes.map(node => node.name)).toContain('Reports');
+    expect(nodes.filter(node => node.name.endsWith(' action'))).toHaveLength(0);
+    const alerts = nodes.filter(node => node.name === 'Manage alerts');
+    expect(alerts).toHaveLength(1);
+    const clicked = await runtime.execute(owner, { action: 'click', revision, ref: alerts[0]!.ref });
+    expect(clicked.ok && clicked.receipt.observation?.url).toBe(`${baseUrl}/first`);
+  });
+
+  it('prioritizes an open dialog beyond the scan limit', async () => {
+    const result = await runtime.execute('oversized-dialog', { action: 'navigate', url: `${baseUrl}/oversized-feed?dialog` });
+    if (!result.ok || !result.receipt.observation) throw new Error('Expected a browser observation');
+    expect(result.receipt.observation.nodes[0]?.name).toBe('Close overlay');
   });
 
   it('keeps native dialog controls ahead of background navigation', async () => {
@@ -310,6 +367,56 @@ describe('PlaywrightDriver Set-of-Mark overlay & ARIA combobox select', () => {
     ] });
     expect(runtime.getLastObservationForTask(task)?.url).toBe(`${baseUrl}/second`);
   });
+
+  it('continues only the unread snapshot ranges, without moving the live tab or returning hidden text', async () => {
+    const task = 'resume-reading';
+    const tool = createBrowserUseTool({ getRuntime: () => runtime, getTaskId: () => task });
+    await tool.execute('start', { action: 'navigate', url: `${baseUrl}/forum-list` });
+    const batch = await tool.execute('batch', {
+      action: 'read_pages', urls: ['/scoped', '/second'], beforeHeading: 'Comments', maxChars: 500,
+    });
+    expect(batch.details).toMatchObject({ ok: true, buffered: 1, pages: [
+      { nextOffset: 500, returnedChars: 500 }, { hasMore: false },
+    ] });
+    expect(JSON.stringify(batch)).not.toContain('Last sentence');
+    const active = runtime.getLastObservationForTask(task);
+    expect(active?.url).toBe(`${baseUrl}/second`);
+    const next = await tool.execute('continue', { action: 'read_pages', resume: true });
+    expect(next.details).toMatchObject({ ok: true, resumed: true, buffered: 0, pages: [{
+      url: `${baseUrl}/scoped`, offset: 500, hasMore: false, text: expect.stringContaining('Last sentence'),
+    }] });
+    expect(JSON.stringify(next)).not.toContain('Comment text from a reader');
+    expect(runtime.getLastObservationForTask(task)).toBe(active);
+    expect((await tool.execute('again', { action: 'read_pages', resume: true })).details).toMatchObject({ ok: false });
+  });
+
+  it('discards unread text after another action and rejects mixed fresh/resume requests', async () => {
+    const task = 'reject-stale-read';
+    const tool = createBrowserUseTool({ getRuntime: () => runtime, getTaskId: () => task });
+    await tool.execute('start', { action: 'navigate', url: `${baseUrl}/forum-list` });
+    await tool.execute('batch', { action: 'read_pages', urls: ['/scoped', '/second'], maxChars: 500 });
+    const mixed = await tool.execute('mixed', { action: 'read_pages', resume: true, urls: ['/first', '/second'] });
+    expect(mixed.details).toMatchObject({ ok: false, error: { code: 'INVALID_INPUT' } });
+    await tool.execute('read', { action: 'extract' });
+    expect((await tool.execute('resume', { action: 'read_pages', resume: true })).details).toMatchObject({ ok: false });
+  });
+
+  it('bounds a twelve-page read and validates every target before navigating', async () => {
+    const task = 'conv-large-page-reading';
+    const tool = createBrowserUseTool({ getRuntime: () => runtime, getTaskId: () => task });
+    await tool.execute('start', { action: 'navigate', url: `${baseUrl}/forum-list` });
+    const urls = Array.from({ length: 12 }, (_, i) => `/scoped#part-${i}`);
+    for (const batch of [[...urls, '/first'], [...urls.slice(0, 11), 'https://example.net/'], [...urls.slice(0, 11), urls[0]!]]) {
+      const result = await tool.execute('blocked', { action: 'read_pages', urls: batch });
+      expect(result.details).toMatchObject({ ok: false, error: { code: 'INVALID_INPUT' } });
+      expect(runtime.getLastObservationForTask(task)?.url).toBe(`${baseUrl}/forum-list`);
+    }
+    const result = await tool.execute('batch', { action: 'read_pages', urls, maxChars: 16000 });
+    const { pages } = result.details as { pages: Array<{ url: string; text: string; nextOffset?: number }> };
+    expect(pages.map(page => page.url)).toEqual(urls.map(url => baseUrl + url));
+    expect(pages.reduce((sum, page) => sum + page.text.length, 0)).toBeLessThanOrEqual(10400);
+    expect(pages.every(page => page.nextOffset === 866)).toBe(true);
+  }, 30_000);
 
   it('paginates the full original paragraph before the named visible heading', async () => {
     const task = 'conv-scoped-reading';

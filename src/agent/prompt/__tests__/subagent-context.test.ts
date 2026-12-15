@@ -36,6 +36,17 @@ describe('buildSubagentSystemPrompt', () => {
     expect(prompt).toContain('Write all user-facing prose in Simplified Chinese.');
   });
 
+  it('keeps browser goals out of the reusable system message without dropping context', () => {
+    const common = { mode: 'browser', context: 'Existing tab' };
+    const prompt = buildSubagentSystemPrompt({ ...common, goal: 'Search for cats' });
+    expect(prompt).toContain('Existing tab');
+    const alternate = buildSubagentSystemPrompt({ ...common, context: 'Another tab', goal: 'Find a bird' });
+    expect(prompt.split('## Context')[0]).toEqual(alternate.split('## Context')[0]);
+    expect(prompt.indexOf('## Efficient Browsing Rules')).toBeLessThan(prompt.indexOf('Existing tab'));
+    expect(prompt).not.toContain('Search for cats');
+    expect(prompt).toEqual(buildSubagentSystemPrompt({ ...common, goal: 'Search for dogs' }));
+  });
+
   it('keeps read-only Chrome guidance scoped to the attached document', () => {
     const prompt = buildSubagentSystemPrompt({
       mode: 'browser', goal: 'Read the current document',
@@ -67,6 +78,7 @@ describe('buildSubagentSystemPrompt', () => {
     expect(embeddedPrompt).not.toContain('action="webmcp_call"');
     expect(embeddedPrompt).not.toContain('click(target=');
     expect(embeddedPrompt).not.toContain('`run_script`');
+    expect(embeddedPrompt).not.toContain('`read_pages`');
 
     const managedPrompt = buildSubagentSystemPrompt({
       goal: 'Compare flight prices',
@@ -79,6 +91,8 @@ describe('buildSubagentSystemPrompt', () => {
       },
     });
     expect(managedPrompt).toContain('electron_managed');
+    expect(managedPrompt).toContain('2–12 observed same-origin paths');
+    expect(managedPrompt).toContain('Never repeat a write');
     expect(managedPrompt).toContain('`query_dom');
     expect(managedPrompt).toContain('`network');
     expect(managedPrompt).toContain('click(target=..., zoom=true)');

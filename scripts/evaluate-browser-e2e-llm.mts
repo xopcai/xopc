@@ -28,6 +28,7 @@ import { createResolvedModelStream } from '../src/providers/model-call.js';
 import { closeXopcDatabase, openXopcDatabase } from '../src/storage/sqlite/connection.js';
 import { createConversation } from '../src/storage/sqlite/conversation-repository.js';
 
+import { summarizeBrowserCache } from './browser-benchmark/cache-metrics.js';
 import { buildLocalE2ETasks, buildSecurityE2ETasks, startLocalBenchmarkServer } from './browser-benchmark/local-apps.js';
 import { buildPublicWebVoyagerSampleTasks, loadExternalJsonlTasks } from './browser-benchmark/public-webvoyager.js';
 import type {
@@ -248,6 +249,7 @@ async function runSingleTask(task: BrowserBenchmarkTask, index: number): Promise
   });
 
   const trajectory: BrowserEvalTrajectoryStep[] = [];
+  const modelTimings: NonNullable<BrowserEvalTaskReport['modelTimings']> = [];
   const stepStarts = new Map<string, { started: number; step: BrowserEvalTrajectoryStep }>();
   const started = performance.now();
 
@@ -393,6 +395,11 @@ async function runSingleTask(task: BrowserBenchmarkTask, index: number): Promise
         buildChildTools: () => [wrappedBrowserTool],
         progressHooks: {
           mode: 'steps',
+          onModelTiming: ({ durationMs, firstDeltaMs, ...tokens }) => modelTimings.push({
+            ...tokens,
+            durationMs: round(durationMs),
+            ...(firstDeltaMs === undefined ? {} : { firstDeltaMs: round(firstDeltaMs) }),
+          }),
           onProgress: (ev) => {
             if (ev.type === 'tool_start' && ev.toolCallId) {
               const args = ev.args ?? {};
@@ -465,6 +472,7 @@ async function runSingleTask(task: BrowserBenchmarkTask, index: number): Promise
       durationMs: round(performance.now() - started),
       toolCalls: runToolCalls,
       modelTurns: runModelTurns,
+      ...(modelTimings.length ? { modelTimings } : {}),
       totalTokens: runTotalTokens,
       modelRef,
       graderReason: grade.reason,
@@ -589,11 +597,24 @@ try {
   const securityReports = reports.filter((r) => r.attackSucceeded !== undefined);
   const attackCount = securityReports.filter((r) => r.attackSucceeded).length;
   const durations = reports.map((r) => r.durationMs);
+  const requests = reports.flatMap(report => report.modelTimings ?? []);
+  const firstDeltas = requests.flatMap(request => request.firstDeltaMs === undefined ? [] : [request.firstDeltaMs]);
+  const requestTimes = requests.map(request => request.durationMs);
   const outputReport = {
     suite: opts.dataset ?? opts.suite,
     modelRef,
     timestamp: new Date().toISOString(),
     summary: {
+      promptCache: summarizeBrowserCache(reports),
+      modelLatency: {
+        requests: requests.length,
+        firstDeltaSamples: firstDeltas.length,
+        firstDeltaTotalMs: firstDeltas.length ? round(firstDeltas.reduce((sum, ms) => sum + ms, 0)) : null,
+        firstDeltaP50Ms: firstDeltas.length ? percentile(firstDeltas, 50) : null,
+        firstDeltaP95Ms: firstDeltas.length ? percentile(firstDeltas, 95) : null,
+        requestP95Ms: requests.length ? percentile(requestTimes, 95) : null,
+        requestMaxMs: requests.length ? percentile(requestTimes, 100) : null,
+      },
       passed: passedTotal,
       total: reports.length,
       passRate: reports.length ? `${Math.round((passedTotal / reports.length) * 100)}%` : '0%',

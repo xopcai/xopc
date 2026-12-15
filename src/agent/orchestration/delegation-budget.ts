@@ -35,6 +35,8 @@ export function createDelegationBudgetPolicy(budget: ReturnType<typeof resolveDe
   let handoffRequested = false;
   let continuation: string | undefined;
   let handoffRequestStarted = false;
+  let lastRequestTokens = 0;
+  let browserNoticeSent = false;
   const reasonAt = (ratio: number): DelegationStopReason | undefined => {
     if (usage.totalTokens >= limits.maxTotalTokens * ratio) return 'total_tokens';
     if (now() - startedAt >= limits.timeoutMs * ratio) return 'timeout';
@@ -96,6 +98,14 @@ export function createDelegationBudgetPolicy(budget: ReturnType<typeof resolveDe
       const near = reasonAt(0.8);
       if (near && context.toolResults.length) {
         requestHandoff(near);
+      } else if (options.finalizeFromEvidence && !browserNoticeSent && context.toolResults.length
+        && usage.totalTokens >= limits.maxTotalTokens * 0.45
+        && usage.totalTokens + 3 * lastRequestTokens >= limits.maxTotalTokens * 0.8) {
+        // One advisory before the tool-free handoff. Do not reserve, waive or reprice any tokens.
+        browserNoticeSent = true;
+        continuation = 'Browser budget is nearing the tool cutoff. Use the shortest grounded path. '
+          + 'For an authorized edit, leave room to verify the result. Never repeat a write to check it. '
+          + 'If the evidence is sufficient, return the requested output now. Keep the original response format.';
       }
       return false;
     },
@@ -105,7 +115,7 @@ export function createDelegationBudgetPolicy(budget: ReturnType<typeof resolveDe
   return { policy, requestHandoff,
     remainingMs: () => Math.max(0, limits.timeoutMs - (now() - startedAt)),
     researchRemainingMs: () => Math.max(0, limits.timeoutMs - limits.handoffReserveMs - (now() - startedAt)),
-    addTokens(tokens: number) { usage.totalTokens += Math.max(0, tokens); },
+    addTokens(tokens: number) { lastRequestTokens = Math.max(0, tokens); usage.totalTokens += lastRequestTokens; },
     stop(reason: DelegationStopReason, message?: string) { stopReason = reason; stopMessage = message; },
     snapshot() { return { ...budget, usage: { ...usage, elapsedMs: now() - startedAt },
       stopReason, stopMessage, handoffRequested, handoffRequestStarted, handoffReason }; } };

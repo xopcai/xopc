@@ -23,7 +23,7 @@ Start with \`observe\`, \`navigate\`, or \`run_script\`. Every observation retur
 - \`extract\`: read readable page text with \`query\`, \`offset\`, \`maxChars\`, and \`beforeHeading\` (supported on Electron built-in, Playwright, and Chrome extension).
 - \`query_dom\`: run a structured CSS selector query (\`selector\`, \`fields\`, \`limit\`) for fast table/card extraction (supported on Electron built-in, Playwright, and Chrome extension).
 - \`history\`: \`back\`, \`forward\`, or \`reload\`.
-- \`read_pages\`: sequentially extract 2–8 same-origin detail URLs without intermediate LLM calls.
+- \`read_pages\`: sequentially extract 2–12 distinct same-origin detail URLs or paths in order, sharing 10,400 text characters. When buffered text is available, immediately call \`read_pages(resume=true)\` without URLs to read just the unread ranges from the same snapshots. Any other action discards them.
 - \`run_script\`: run isolated async JS using \`browser.*\` helpers (\`navigate\`, \`observe\`, \`extract\`, \`queryDom\`, \`network\`, \`mapTabs\`, \`click\`, \`fill\`, \`select\`, \`scroll\`, \`wait\`, \`history\`, \`tabs\`) with persistent \`state\` (no \`document\`/\`window\`/\`fetch\`).
 - \`network\`: inspect redacted XHR/Fetch/GraphQL JSON responses already loaded by the page (Electron built-in / Playwright).
 - \`click_visual\`, \`hover_visual\`, \`drag_visual\`, \`visual_read\`: visual grounding & visual transcription for icon-only controls, canvas, maps, charts, or formulas (Electron built-in / Playwright).

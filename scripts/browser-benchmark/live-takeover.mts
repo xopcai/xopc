@@ -22,7 +22,13 @@ import { createConversation } from '../../src/storage/sqlite/conversation-reposi
 const root = await mkdtemp(join(tmpdir(), 'xopc-live-takeover-'));
 const id = randomUUID();
 const run = randomUUID();
-const viewer = await playwright.chromium.launch();
+// The Android test holds a dedicated app WebView open. ADB carries signaling only.
+const serial = process.env.XOPC_PROBE_ANDROID_SERIAL;
+const devices = serial ? await playwright._android.devices({ omitDriverInstall: true }) : [];
+const device = devices.find(d => d.serial() === serial);
+const viewer = serial ? undefined : await playwright.chromium.launch();
+let verified = false;
+let mobilePage: import('playwright-core').Page | undefined;
 const server = createServer((_req, res) => {
   res.setHeader('Content-Type', 'text/html');
   res.end(`<!doctype html><title>Login fixture</title>
@@ -63,35 +69,48 @@ try {
   const before = initial.receipt.observation;
   const browserSessionId = live.status(id)?.browserSessionId;
   assert(browserSessionId);
-  const page = await viewer.newPage({ viewport: { width: 412, height: 745 } });
+  if (serial) {
+    assert(device, 'The selected Android test device is not connected');
+    const webView = await device.webView({ pkg: 'ai.xopc.xopc' }, { timeout: 20_000 });
+    const target = await webView.page();
+    await target.waitForURL('https://appassets.androidplatform.net/assets/managed-browser-rtc.html', { timeout: 5000 });
+    await target.waitForFunction('window.xopcNetworkProbe === true', undefined, { timeout: 5000 });
+    mobilePage = target;
+  }
+  const page = mobilePage ?? await viewer!.newPage({ viewport: { width: 412, height: 745 } });
+  if (!mobilePage) {
+    await page.goto(pathToFileURL(join(import.meta.dirname, '../../packages/browser-control-contract/webrtc-player/managed-browser-rtc.html')).href);
+  }
   await page.exposeFunction('fromPlayer', (raw: string) => {
     const message = JSON.parse(raw);
     if (message.type === 'signal') return live.handleWebRtcSignal('view', 'peer', message.signal);
   });
-  await page.addInitScript(`{
+  await page.evaluate(`{
     window.events = [];
     window.RTCPeerConnection = class extends RTCPeerConnection {
       constructor(...args) { super(...args); window.receiver = this; }
     };
-    window.webkit = { messageHandlers: { xopcBrowserLive: { postMessage: raw => {
-      const msg = JSON.parse(raw);
-      if (msg.type === 'signal') return window.fromPlayer(raw);
+    const channel = new MessageChannel();
+    window.__xopcReceive = msg => channel.port1.postMessage(JSON.stringify(msg));
+    channel.port1.onmessage = ({data}) => {
+      const msg = JSON.parse(data);
+      if (msg.type === 'signal') return window.fromPlayer(data);
       window.events.push(msg.type === 'dc_message' ? msg.payload : msg);
-    } } } };
-  }`);
-  await page.goto(pathToFileURL(join(import.meta.dirname, '../../packages/browser-control-contract/webrtc-player/managed-browser-rtc.html')).href);
-  await page.evaluate(`{
+    };
+    window.postMessage('xopc-browser-preview', '*', [channel.port2]);
     const video = document.getElementById('video');
     const ctx = document.createElement('canvas').getContext('2d', {willReadFrequently:true});
     function paint() {
-      ctx.drawImage(video, 0, 0, 1, 1);
+      ctx.drawImage(video, Math.floor(video.videoWidth / 4), Math.floor(video.videoHeight / 4), 1, 1, 0, 0, 1, 1);
       const [r,g] = ctx.getImageData(0,0,1,1).data;
+      window.pixel = [r, g];
       if (r > 100 && g < 50) window.red = true;
       if (g > 100 && r < 50) window.green = performance.now();
       else video.requestVideoFrameCallback(paint);
     }
     video.requestVideoFrameCallback(paint);
   }`);
+  await page.waitForFunction("events.some(e=>e.type==='ready')", undefined, { timeout: 3000 });
   let signals = Promise.resolve();
   const start = performance.now();
   const actor = { actorKey: 'mobile', principalId: 'fixture', deviceName: 'Test viewer' };
@@ -99,6 +118,13 @@ try {
     peerId: 'peer', actor, isActive: () => true,
     send: msg => {
       if (msg.type !== 'accepted' && msg.type !== 'signal') return;
+      if (msg.type === 'accepted' && msg.ice && serial?.startsWith('emulator-')) {
+        // Only remap receiver URLs. The publisher uses the original host address.
+        const iceServers = msg.ice.iceServers.map(server => ({
+          ...server, urls: server.urls.map(url => url.replace(/^turn:127[.]0[.]0[.]1:/, 'turn:10.0.2.2:')),
+        }));
+        msg = { ...msg, ice: { ...msg.ice, iceServers } };
+      }
       signals = signals.then(() => page.evaluate(message => {
         (globalThis as unknown as { __xopcReceive(m: unknown): void }).__xopcReceive(message);
       }, msg));
@@ -107,7 +133,13 @@ try {
   const wait = async (check: string) => {
     const deadline = performance.now() + 8000;
     while (!await page.evaluate(check)) {
-      if (performance.now() >= deadline) throw new Error('Timed out waiting for ' + check);
+      if (performance.now() >= deadline) {
+        const diagnostic = await page.evaluate(`JSON.stringify({
+          pixel: window.pixel, width: document.getElementById('video').videoWidth,
+          state: window.receiver?.connectionState, events: events.slice(-5).map(e => e.type),
+        })`);
+        throw new Error(`Timed out waiting for ${check} (${diagnostic})`);
+      }
       await delay(10);
     }
   };
@@ -139,7 +171,7 @@ try {
   assert(result.receipt.observation.revision > before.revision);
   assert(result.receipt.observation.nodes.some(n => n.name === 'Signed in 1'));
   await signals;
-  const path = await page.evaluate<{ local?: string; remote?: string; codec?: string }>(`(async () => {
+  const path = await page.evaluate<{ local?: string; remote?: string; codec?: string; rttMs?: number }>(`(async () => {
     const stats = await receiver.getStats();
     const values = [...stats.values()];
     const pair = stats.get(values.find(s => s.type === 'transport' && s.selectedCandidatePairId)?.selectedCandidatePairId);
@@ -148,17 +180,23 @@ try {
       local: stats.get(pair?.localCandidateId)?.candidateType,
       remote: stats.get(pair?.remoteCandidateId)?.candidateType,
       codec: stats.get(video?.codecId)?.mimeType,
+      rttMs: pair?.currentRoundTripTime == null ? undefined : Math.round(pair.currentRoundTripTime * 1000),
     };
   })()`);
+  assert(path.local && path.remote && path.codec, 'Missing selected ICE pair or video codec');
   if (process.env.XOPC_BROWSER_PREVIEW_FORCE_RELAY === '1') {
     assert(path.local === 'relay' && path.remote === 'relay', 'Forced TURN requires two relay candidates');
   }
-  console.log(JSON.stringify({ path, readyMs, clickToPixelMs: await page.evaluate('Math.round(window.green-window.clickTime)'),
+  verified = true;
+  console.log(JSON.stringify({ receiver: serial ? 'android-webview' : 'chromium', path, readyMs, clickToPixelMs: await page.evaluate('Math.round(window.green-window.clickTime)'),
     duplicateRejected: true, staleInputRejected: true, queued: true, verifiedClicks: 1 }));
 } finally {
   live.close();
   await runtime.shutdown();
-  await viewer.close();
+  const title = verified ? 'xopc-probe-complete' : 'xopc-probe-failed';
+  await mobilePage?.evaluate(`document.title = '${title}'`).catch(() => {});
+  await Promise.all(devices.map(d => d.close()));
+  await viewer?.close();
   closeXopcDatabase();
   server.closeAllConnections();
   server.close();

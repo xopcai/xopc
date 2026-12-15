@@ -415,7 +415,7 @@ export function finishSessionInputRun(conversationId: string, runId: string, sta
   });
 }
 
-export function setSessionInputStatus(id: string, status: SessionInputStatus, patch?: { effectiveDelivery?: SessionInputDelivery; targetRunId?: string | null; error?: string }): boolean {
+export function setSessionInputStatus(id: string, status: SessionInputStatus, patch?: { effectiveDelivery?: SessionInputDelivery; targetRunId?: string | null; error?: string | null }): boolean {
   return runSqliteWriteTransaction((db) => {
     const row = db.prepare(`${SELECT_INPUTS} WHERE id = ?`).get(id) as InputRow | undefined;
     if (!row) return false;
@@ -423,7 +423,7 @@ export function setSessionInputStatus(id: string, status: SessionInputStatus, pa
       error = ?, version = version + 1, updated_at_ms = ? WHERE id = ?`)
       .run(status, patch?.effectiveDelivery ?? row.effective_delivery,
         patch?.targetRunId !== undefined ? patch.targetRunId : row.target_run_id,
-        patch?.error ?? row.error, Date.now(), id);
+        patch?.error !== undefined ? patch.error : row.error, Date.now(), id);
     bumpSessionInputRevision(db, row.conversation_id);
     return true;
   });

@@ -237,6 +237,8 @@ const ALL_BROWSER_USE_ACTIONS = [
 
 export type BrowserUseToolActionName = (typeof ALL_BROWSER_USE_ACTIONS)[number];
 
+export const MAX_READ_PAGES = 12;
+
 const BROWSER_USE_BASE_PROPERTIES = {
   sessionId: SessionId,
   browserTarget: BrowserPreferredTargetSchema,
@@ -245,8 +247,9 @@ const BROWSER_USE_BASE_PROPERTIES = {
   expect: Type.Optional(ExpectationSchema),
   visual: Type.Optional(Type.Union([Type.Literal('never'), Type.Literal('auto'), Type.Literal('always')])),
   url: Type.Optional(Type.String({ minLength: 1 })),
-  urls: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 2048 }), { minItems: 2, maxItems: 8,
-    description: '2–8 known URLs on the current site for read_pages, in reading order.' })),
+  resume: Type.Optional(Type.Boolean({ description: 'read_pages only: true reads the next buffered ranges from the last batch without navigating. Omit urls and beforeHeading.' })),
+  urls: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 2048 }), { minItems: 2, maxItems: MAX_READ_PAGES,
+    description: `2–${MAX_READ_PAGES} distinct observed same-origin URLs or paths, in reading order. Total text budget 10,400 characters.` })),
   value: Type.Optional(Type.String()),
   submit: Type.Optional(Type.Boolean()),
   key: Type.Optional(Type.String({ minLength: 1 })),
@@ -375,7 +378,7 @@ const ACTION_SCHEMA_PROPERTIES: Record<BrowserUseToolActionName, readonly Browse
   webmcp_call: ['toolName', 'args'],
   workflow: ['operation', 'workflowId', 'name', 'goal', 'startUrl', 'url', 'code', 'timeoutMs', 'expectKeys', 'expectNonEmpty', 'params'],
   playbook: ['operation', 'url', 'searchUrlTemplate', 'usefulSelectors', 'apiHints', 'quirks'],
-  read_pages: ['urls', 'maxChars', 'beforeHeading'],
+  read_pages: ['urls', 'maxChars', 'beforeHeading', 'resume'],
   request_user: ['reason'],
   close: [],
 };
@@ -477,9 +480,9 @@ export function buildBrowserUseSchema(options?: BuildBrowserUseSchemaOptions): T
   }
 
   const properties: Record<string, TSchema> = {
-    action: actions.length === 1
-      ? Type.Literal(actions[0]!)
-      : Type.Union(actions.map((name) => Type.Literal(name))),
+    action: options?.compact
+      ? Type.Unsafe<BrowserUseToolActionName>(Type.String({ enum: actions }))
+      : actions.length === 1 ? Type.Literal(actions[0]!) : Type.Union(actions.map((name) => Type.Literal(name))),
   };
   for (const key of Object.keys(BROWSER_USE_BASE_PROPERTIES) as BrowserUsePropertyKey[]) {
     if (keepKeys.has(key)) {

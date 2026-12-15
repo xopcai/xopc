@@ -31,6 +31,7 @@ export type EmbeddedRunHandle = EmbeddedRunIdentity & {
 
 type PendingEmbeddedRun = EmbeddedRunIdentity & {
   handle?: EmbeddedRunHandle;
+  acceptingSteers: boolean;
   abortController: AbortController;
   commandYield: AbortController;
   steeringCleanup: Array<() => void>;
@@ -48,6 +49,7 @@ export class EmbeddedRunConflictError extends Error {
 export type EmbeddedRunLease = {
   signal: AbortSignal;
   prepareCommandWaits(): void;
+  setAcceptingSteers(accepting: boolean): void;
   attach(session: AgentSession, abort: () => Promise<void>): Promise<void>;
   release(): void;
 };
@@ -77,7 +79,7 @@ export class EmbeddedRunRegistry {
     if (active) throw new EmbeddedRunConflictError(identity.conversationId, active.runId);
 
     const controller = this.prepared.get(JSON.stringify([identity.conversationId, identity.runId]));
-    const entry: PendingEmbeddedRun = { ...identity, abortController: controller ?? new AbortController(),
+    const entry: PendingEmbeddedRun = { ...identity, acceptingSteers: true, abortController: controller ?? new AbortController(),
       commandYield: new AbortController(), steeringCleanup: [], steeringImages: new Map(), attachWaiters: [] };
     this.byConversationId.set(identity.conversationId, entry);
     const wakeAttachWaiters = () => {
@@ -94,12 +96,21 @@ export class EmbeddedRunRegistry {
           entry.commandYield = new AbortController();
         }
       },
+      setAcceptingSteers: (accepting: boolean) => {
+        entry.acceptingSteers = accepting;
+      },
       attach: async (session, abort) => {
         entry.handle = { ...identity, session, abort };
         wakeAttachWaiters();
         if (entry.abortController.signal.aborted) await abort();
       },
       release: () => {
+        entry.acceptingSteers = false;
+        try {
+          entry.handle?.session.clearQueue?.();
+        } catch {
+          /* ignore queue cleanup failure during shutdown */
+        }
         for (const cleanup of entry.steeringCleanup) cleanup();
         entry.steeringCleanup.length = 0;
         entry.steeringImages.clear();
@@ -169,11 +180,11 @@ export class EmbeddedRunRegistry {
       });
     }
     const handle = this.getByConversationId(conversationId);
-    if (!handle || (expectedRunId !== undefined && handle.runId !== expectedRunId)
-      || this.byConversationId.get(conversationId)?.abortController.signal.aborted) {
+    const entry = this.byConversationId.get(conversationId);
+    if (!handle || !entry || (expectedRunId !== undefined && handle.runId !== expectedRunId)
+      || !entry.acceptingSteers || entry.abortController.signal.aborted) {
       return false;
     }
-    const entry = this.byConversationId.get(conversationId)!;
     if (options?.voiceAgentInstruction) {
       const wasStreaming = handle.session.isStreaming;
       await handle.session.sendCustomMessage({ customType: VOICE_AGENT_INSTRUCTION_TYPE, content: text, display: false },
@@ -193,6 +204,16 @@ export class EmbeddedRunRegistry {
       if (disposition === 'handled') {
         cleanup();
         options?.onHandled?.();
+        return true;
+      }
+      if (!entry.acceptingSteers || entry.abortController.signal.aborted || this.byConversationId.get(conversationId) !== entry) {
+        cleanup();
+        try {
+          handle.session.clearQueue?.();
+        } catch {
+          /* ignore */
+        }
+        return false;
       }
       if (disposition === 'queued') entry.commandYield.abort();
     } catch (error) {

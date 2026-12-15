@@ -13,6 +13,36 @@ describe('delegation budgets', () => {
     expect(resolveDelegationBudget('light', 100, 500000).limits).toMatchObject({ maxToolCalls: 60, timeoutMs: 120000 });
   });
 
+  it('warns browser tasks once while there is still room to act and verify', async () => {
+    const budget = createDelegationBudgetPolicy(resolveDelegationBudget(), { finalizeFromEvidence: true });
+    for (let n = 0; n < 4; n++) {
+      budget.addTokens(10_000);
+      budget.policy.shouldStopAfterTurn(turn);
+      expect(budget.policy.takeContinuationMessage?.()).toBeUndefined();
+    }
+    budget.addTokens(10_000);
+    expect(budget.policy.shouldStopAfterTurn(turn)).toBe(false);
+    expect(budget.policy.takeContinuationMessage?.()).toContain('leave room to verify');
+    expect(budget.snapshot().handoffRequested).toBe(false);
+    expect(await budget.policy.beforeToolCall(call)).toBeUndefined();
+    budget.addTokens(10_000);
+    budget.policy.shouldStopAfterTurn(turn);
+    expect(budget.policy.takeContinuationMessage?.()).toBeUndefined();
+    budget.addTokens(20_000);
+    budget.policy.shouldStopAfterTurn(turn);
+    expect(budget.policy.takeContinuationMessage?.()).toContain('Do not call more tools');
+    expect(await budget.policy.beforeToolCall(call)).toMatchObject({ block: true });
+  });
+
+  it('does not steer non-browser work or restart a completed response', () => {
+    for (const browser of [true, false]) {
+      const budget = createDelegationBudgetPolicy(resolveDelegationBudget(), { finalizeFromEvidence: browser });
+      budget.addTokens(60_000);
+      budget.policy.shouldStopAfterTurn(browser ? { toolResults: [] } as any : turn);
+      expect(budget.policy.takeContinuationMessage?.()).toBeUndefined();
+    }
+  });
+
   it('counts underlying batch reads rather than one wrapper call', async () => {
     const budget = createDelegationBudgetPolicy(resolveDelegationBudget(), {});
     const expanded = createAgentTurnPolicy({ authorizeToolCall: budget.policy.beforeToolCall });
