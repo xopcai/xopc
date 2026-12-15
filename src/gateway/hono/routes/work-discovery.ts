@@ -24,6 +24,9 @@ export function registerWorkDiscoveryRoutes(authenticated: Hono, deps: Authentic
 
   authenticated.patch('/api/onboarding/work-discovery', async (c) => {
     const body = await c.req.json().catch(() => null);
+    if (body && typeof body === 'object' && (body as { firstChatCompleted?: unknown }).firstChatCompleted === true) {
+      return c.json({ ok: true, state: service.markFirstChatCompleted() });
+    }
     if (stringField(body, 'status') !== 'dismissed') {
       return c.json({ ok: false, error: 'Only dismissed status is accepted' }, 400);
     }
