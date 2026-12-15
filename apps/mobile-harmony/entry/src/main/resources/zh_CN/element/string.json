@@ -1401,7 +1401,7 @@
     {"name":"sidebar_archived_empty","value":"暂无已归档对话"},
     {"name":"sidebar_projects_heading","value":"项目"},
     {"name":"sidebar_new_project","value":"新建项目"},
-    {"name":"sidebar_standalone_heading","value":"独立对话"},
+    {"name":"sidebar_standalone_heading","value":"其他对话"},
     {"name":"sidebar_collapse_all","value":"全部折叠"},
     {"name":"sidebar_expand_all","value":"全部展开"},
     {"name":"sidebar_show_more","value":"展开更多"},

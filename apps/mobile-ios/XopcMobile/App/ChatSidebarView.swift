@@ -211,7 +211,7 @@ struct ChatSidebarView: View {
                 }
                 Button { store.inboxCollapsed.toggle() } label: {
                     HStack(spacing: 6) {
-                        Text("独立会话").font(.caption.weight(.semibold)).foregroundStyle(mobileTheme.secondary)
+                        Text("其他对话").font(.caption.weight(.semibold)).foregroundStyle(mobileTheme.secondary)
                         Image(systemName: "chevron.right")
                             .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(mobileTheme.secondary)

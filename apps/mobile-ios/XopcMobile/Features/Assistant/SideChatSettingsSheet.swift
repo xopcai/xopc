@@ -291,7 +291,7 @@ private extension SideChatSettingsSheet {
                 groupSection(title: isZh ? "当前对话" : "Current conversation", items: currentParentItems, isCurrentParent: true)
             }
             if !otherParentItems.isEmpty {
-                groupSection(title: isZh ? "其他对话" : "Other conversations", items: otherParentItems, isCurrentParent: false)
+                groupSection(title: isZh ? "其他对话" : "Other chats", items: otherParentItems, isCurrentParent: false)
             }
             if idleCount > 0 {
                 Button {
