@@ -60,9 +60,17 @@ struct StreamingMarkdownText: View {
         let bounded: Bool
     }
 
-    private nonisolated static func parseInline(_ text: String) -> ParsedInline {
-        let parsed = (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+    nonisolated static func parseInlineAttributedString(_ text: String) -> AttributedString {
+        var parsed = (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
             ?? AttributedString(text)
+        for run in parsed.runs where run.inlinePresentationIntent?.contains(.code) == true {
+            parsed[run.range].backgroundColor = Color.primary.opacity(0.07)
+        }
+        return parsed
+    }
+
+    private nonisolated static func parseInline(_ text: String) -> ParsedInline {
+        let parsed = parseInlineAttributedString(text)
         let plain = String(parsed.characters)
         return ParsedInline(parsed: parsed, plain: plain, count: parsed.characters.count, bounded: text.utf16.count <= 8192)
     }

@@ -21,8 +21,8 @@ struct MarkdownPartView: View {
 
     @State private var expanded = false
     @State private var tableViewport: CGFloat = 0
-    @ScaledMetric(relativeTo: .body) private var tableFontSize: CGFloat = 17
-    private let cellInset: CGFloat = 6
+    @ScaledMetric(relativeTo: .subheadline) private var tableFontSize: CGFloat = 14
+    private let cellInset: CGFloat = 10
 
     private static let compactTableNumber = try? NSRegularExpression(
         pattern: #"^[+−-]?(?:\p{Sc}\s?|v)?\p{Nd}+(?:[.,:/\u00a0\u202f-]\p{Nd}+)*(?:\s?(?:[%％‰]|\p{Sc}|ms|s|KB|MB|GB|TB))?$"#,
@@ -144,24 +144,7 @@ struct MarkdownPartView: View {
         case let .chart(source, closed):
             ChartMarkdownView(source: source, closed: closed)
         case let .code(text):
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Spacer()
-                    Button("复制代码") { UIPasteboard.general.string = text }
-                }
-                ScrollView(.horizontal) {
-                    Text(expanded ? text : codePreview(text))
-                        .font(.system(.footnote, design: .monospaced))
-                        .chatTextSelection(textSelectable)
-                        .padding(12)
-                }
-                .background(Color.secondary.opacity(0.09), in: .rect(cornerRadius: 10))
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("markdown-code")
-                if codePreview(text) != text {
-                    Button(expanded ? "收起" : "查看更多") { expanded.toggle() }.frame(minHeight: 44)
-                }
-            }
+            codeBlockView(text)
         case let .image(alt, source):
             let compact = alt.hasSuffix("|thumb")
             let displayAlt = compact ? String(alt.dropLast(6)) : alt
@@ -176,7 +159,10 @@ struct MarkdownPartView: View {
             table(rows, alignments: alignments)
                 .modifier(OptionalBlockTapModifier(index: entry.blockIndex, onBlockTap: onBlockTap))
         case .divider:
-            Divider().padding(.vertical, 4)
+            Rectangle()
+                .fill(mobileTheme.border.opacity(0.55))
+                .frame(height: 0.5)
+                .padding(.vertical, 4)
         }
     }
 
@@ -259,6 +245,46 @@ struct MarkdownPartView: View {
 }
 
 private extension MarkdownPartView {
+    func codeBlockView(_ text: String) -> some View {
+        let radius = mobileTheme.corner(MobileDesignTokens.radiusSm)
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Spacer()
+                Button {
+                    UIPasteboard.general.string = text
+                } label: {
+                    Label("复制代码", systemImage: "doc.on.doc")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(mobileTheme.secondary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+            }
+            .background(Color.primary.opacity(0.04))
+            ScrollView(.horizontal) {
+                Text(expanded ? text : codePreview(text))
+                    .font(.system(.footnote, design: .monospaced))
+                    .lineSpacing(3)
+                    .chatTextSelection(textSelectable)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("markdown-code")
+            if codePreview(text) != text {
+                Button(expanded ? "收起" : "查看更多") { expanded.toggle() }
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(mobileTheme.action)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 38)
+            }
+        }
+        .background(Color.primary.opacity(0.035), in: .rect(cornerRadius: radius))
+        .clipShape(.rect(cornerRadius: radius))
+    }
+
     func resolvedInlineAttachment(from text: String) -> ResolvedMarkdownAttachment? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.hasPrefix("["), trimmed.hasSuffix(")"),
@@ -279,9 +305,13 @@ private extension MarkdownPartView {
     func table(_ rows: [MarkdownTableRow], alignments: [MarkdownTableAlignment]) -> some View {
         let visibleRows = rows.prefix(expanded ? rows.count : 40)
         let widths = tableColumnWidths(visibleRows)
+        let radius = mobileTheme.corner(MobileDesignTokens.radiusSm)
+        let totalWidth = widths.reduce(0, +)
+        let safeViewport = tableViewport.isFinite ? max(0, tableViewport) : 0
+        let tableWidth = max(safeViewport, totalWidth)
         return VStack(alignment: .leading, spacing: 4) {
             ScrollView(.horizontal) {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(visibleRows.enumerated()), id: \.element.id) { rowIndex, row in
                         HStack(alignment: .top, spacing: 0) {
                             ForEach(Array(row.cells.enumerated()), id: \.element.id) { columnIndex, cell in
@@ -291,20 +321,29 @@ private extension MarkdownPartView {
                                 inline(cell.text, fontSize: tableFontSize, animated: false)
                                     .font(.system(size: tableFontSize))
                                     .fontWeight(row.isHeader ? .semibold : .regular)
+                                    .foregroundStyle(row.isHeader ? mobileTheme.foreground : mobileTheme.foreground.opacity(0.92))
                                     .multilineTextAlignment(textAlignment(alignment))
                                     .fixedSize(horizontal: false, vertical: true)
                                     .frame(width: cellWidth, alignment: frameAlignment(alignment))
                                     .padding(.horizontal, cellInset)
-                                    .padding(.vertical, 8)
+                                    .padding(.vertical, 9)
                             }
                         }
-                        .background(row.isHeader ? Color.secondary.opacity(0.12) : Color.secondary.opacity(0.06))
-                        .clipShape(.rect(cornerRadius: 6))
+                        .frame(minWidth: tableWidth, alignment: .leading)
+                        .background(row.isHeader ? Color.primary.opacity(0.055) : Color.clear)
                         .accessibilityElement(children: .combine)
                         .accessibilityIdentifier("markdown-table-row-\(rowIndex)")
+                        if rowIndex < visibleRows.count - 1 {
+                            Rectangle()
+                                .fill(mobileTheme.border.opacity(0.5))
+                                .frame(height: 0.5)
+                                .frame(minWidth: tableWidth)
+                        }
                     }
                 }
             }
+            .background(Color.primary.opacity(0.035), in: .rect(cornerRadius: radius))
+            .clipShape(.rect(cornerRadius: radius))
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { tableViewport = $0 }
             .accessibilityIdentifier("markdown-table")
             if rows.count > 40 {
@@ -353,9 +392,7 @@ private extension MarkdownPartView {
                 codeBackground: mobileTheme.grouped
             ))
         } else if !animated {
-            let parsed = (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
-                ?? AttributedString(text)
-            Text(parsed)
+            Text(StreamingMarkdownText.parseInlineAttributedString(text))
         } else {
             StreamingMarkdownText(source: text, streaming: streaming)
         }

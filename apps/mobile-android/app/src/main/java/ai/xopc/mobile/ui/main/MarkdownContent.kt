@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -24,9 +25,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -44,7 +44,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalDensity
@@ -431,6 +436,7 @@ private fun MarkdownDocument(
                   semanticColors = semanticColors,
                   onOpenLink = onOpenLink,
                   onCopyCode = onCopyCode,
+                  isFirstBlock = visibleIndex == 0,
                   headingCollapsed = headingCollapsed,
                   onToggleHeadingCollapse = onToggleCollapse,
                   headingToggleTag = if (onToggleCollapse != null) "markdown-heading-toggle-$visibleIndex" else null,
@@ -453,6 +459,7 @@ private fun MarkdownDocument(
                   semanticColors = semanticColors,
                   onOpenLink = onOpenLink,
                   onCopyCode = onCopyCode,
+                  isFirstBlock = visibleIndex == 0,
                   headingCollapsed = headingCollapsed,
                   onToggleHeadingCollapse = onToggleCollapse,
                   headingToggleTag = if (onToggleCollapse != null) "markdown-heading-toggle-$visibleIndex" else null,
@@ -474,6 +481,7 @@ private fun MarkdownBlock(
   semanticColors: NoteSemanticColors,
   onOpenLink: ((String) -> Unit)?,
   onCopyCode: ((String) -> Unit)?,
+  isFirstBlock: Boolean = false,
   headingCollapsed: Boolean = false,
   onToggleHeadingCollapse: (() -> Unit)? = null,
   headingToggleTag: String? = null,
@@ -484,14 +492,15 @@ private fun MarkdownBlock(
     is Paragraph -> MarkdownParagraph(node, linkColor, semanticColors, onOpenLink)
     is Heading -> {
       val headingStyle = when (node.level) {
-        1 -> MaterialTheme.typography.bodyLarge.copy(fontSize = 24.sp, lineHeight = 33.sp)
-        2 -> MaterialTheme.typography.bodyLarge.copy(fontSize = 20.sp, lineHeight = 29.sp)
-        3 -> MaterialTheme.typography.bodyLarge.copy(fontSize = 18.sp, lineHeight = 27.sp)
-        else -> MaterialTheme.typography.bodyLarge.copy(lineHeight = 26.sp)
+        1 -> MaterialTheme.typography.bodyLarge.copy(fontSize = 22.sp, lineHeight = 30.sp)
+        2 -> MaterialTheme.typography.bodyLarge.copy(fontSize = 19.sp, lineHeight = 27.sp)
+        3 -> MaterialTheme.typography.bodyLarge.copy(fontSize = 17.sp, lineHeight = 25.sp)
+        else -> MaterialTheme.typography.bodyLarge.copy(lineHeight = 25.sp)
       }
+      val topPadding = if (isFirstBlock) 0.dp else if (node.level <= 2) 6.dp else 2.dp
       if (onToggleHeadingCollapse != null) {
         Row(
-          modifier = Modifier.fillMaxWidth(),
+          modifier = Modifier.fillMaxWidth().padding(top = topPadding),
           horizontalArrangement = Arrangement.spacedBy(4.dp),
           verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -525,7 +534,7 @@ private fun MarkdownBlock(
           linkColor = linkColor,
           semanticColors = semanticColors,
           onOpenLink = onOpenLink,
-          modifier = Modifier.fillMaxWidth().testTag("markdown-heading"),
+          modifier = Modifier.fillMaxWidth().padding(top = topPadding).testTag("markdown-heading"),
           style = headingStyle,
           bold = true,
         )
@@ -542,7 +551,11 @@ private fun MarkdownBlock(
     is BulletList, is OrderedList -> MarkdownList(node, linkColor, semanticColors, onOpenLink, onCopyCode)
     is BlockQuote -> MarkdownBlockQuoteOrCallout(node, linkColor, semanticColors, onOpenLink, onCopyCode)
     is TableBlock -> MarkdownTable(node, linkColor, semanticColors, onOpenLink, streaming = streamingTable)
-    is ThematicBreak -> HorizontalDivider()
+    is ThematicBreak -> HorizontalDivider(
+      modifier = Modifier.padding(vertical = 4.dp),
+      thickness = 0.5.dp,
+      color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+    )
     is HtmlBlock -> MarkdownSelection { Text(node.literal) }
     else -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
       node.children().forEach { MarkdownBlock(it, linkColor, semanticColors, onOpenLink, onCopyCode) }
@@ -566,22 +579,31 @@ private fun MarkdownBlockQuoteOrCallout(
     val (kind, remainderOnFirstLine) = callout
     val accent = semanticColors.calloutAccent(kind)
     val fill = semanticColors.calloutFill(kind)
+    val codeBackground = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f)
     Surface(
-      shape = themedCorners(14),
+      shape = themedCorners(12),
       color = fill,
       modifier = Modifier.fillMaxWidth().testTag("markdown-callout"),
     ) {
       Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier
+          .fillMaxWidth()
+          .drawBehind {
+            val barWidth = 3.dp.toPx()
+            val inset = 10.dp.toPx()
+            val barHeight = (size.height - inset * 2).coerceAtLeast(0f)
+            val radius = 1.5.dp.toPx()
+            drawRoundRect(
+              color = accent,
+              topLeft = Offset(10.dp.toPx(), inset),
+              size = Size(barWidth, barHeight),
+              cornerRadius = CornerRadius(radius, radius),
+            )
+          }
+          .padding(start = 22.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.Top,
       ) {
-        Box(
-          modifier = Modifier
-            .width(3.dp)
-            .heightIn(min = 24.dp)
-            .background(accent, RoundedCornerShape(2.dp)),
-        )
         ActionIcon(
           calloutIconRes(kind),
           size = 16.dp,
@@ -592,7 +614,7 @@ private fun MarkdownBlockQuoteOrCallout(
           modifier = Modifier.weight(1f),
           verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-          val firstInline = remember(firstParagraph, linkColor, semanticColors, onOpenLink, remainderOnFirstLine) {
+          val firstInline = remember(firstParagraph, linkColor, codeBackground, semanticColors, onOpenLink, remainderOnFirstLine) {
             buildAnnotatedString {
               var skipLeadingBreak = remainderOnFirstLine.isEmpty()
               firstParagraph.children().forEachIndexed { idx, child ->
@@ -604,7 +626,7 @@ private fun MarkdownBlockQuoteOrCallout(
                   skipLeadingBreak = false
                 } else {
                   skipLeadingBreak = false
-                  appendInline(child, linkColor, semanticColors, onOpenLink)
+                  appendInline(child, linkColor, codeBackground, semanticColors, onOpenLink)
                 }
               }
             }
@@ -628,12 +650,27 @@ private fun MarkdownBlockQuoteOrCallout(
     }
     return
   }
-  Column(modifier = Modifier.fillMaxWidth()
-    .border(width = 2.dp, color = MaterialTheme.colorScheme.outlineVariant,
-      shape = RoundedCornerShape(2.dp))
-    .padding(start = 12.dp, top = 8.dp, end = 8.dp, bottom = 8.dp)
-    .testTag("markdown-quote"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-    children.forEach { MarkdownBlock(it, linkColor, semanticColors, onOpenLink, onCopyCode) }
+  val quoteBarColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+  Column(
+    modifier = Modifier
+      .fillMaxWidth()
+      .drawBehind {
+        val barWidth = 3.dp.toPx()
+        val radius = 1.5.dp.toPx()
+        drawRoundRect(
+          color = quoteBarColor,
+          topLeft = Offset.Zero,
+          size = Size(barWidth, size.height),
+          cornerRadius = CornerRadius(radius, radius),
+        )
+      }
+      .padding(start = 13.dp, top = 2.dp, bottom = 2.dp)
+      .testTag("markdown-quote"),
+    verticalArrangement = Arrangement.spacedBy(6.dp),
+  ) {
+    CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurfaceVariant) {
+      children.forEach { MarkdownBlock(it, linkColor, semanticColors, onOpenLink, onCopyCode) }
+    }
   }
 }
 
@@ -669,7 +706,8 @@ private fun MarkdownParagraph(
         val alt = buildString { image.children().forEach { if (it is MarkdownTextNode) append(it.literal) } }
         renderImage(image.destination, alt)
       } else {
-        val text = buildAnnotatedString { group.forEach { appendInline(it, linkColor, semanticColors, onOpenLink) } }
+        val codeBackground = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f)
+        val text = buildAnnotatedString { group.forEach { appendInline(it, linkColor, codeBackground, semanticColors, onOpenLink) } }
         if (text.text.isNotBlank()) MarkdownSelection {
           StreamingMarkdownText(text, LocalStreamingMarkdown.current, Modifier.fillMaxWidth(),
             MaterialTheme.typography.bodyLarge.copy(lineHeight = 26.sp), null)
@@ -699,9 +737,13 @@ private fun MarkdownInlineText(
     if (!hasMath) NativeMathMode.NONE
     else classifyNativeInlineMath(node, readingText)
   }
-  val content = remember(node, linkColor, semanticColors, onOpenLink, prefix, taskMarker, nativeMathMode, readingText) {
+  val codeBackground = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f)
+  val markerColor = MaterialTheme.colorScheme.onSurfaceVariant
+  val content = remember(node, linkColor, codeBackground, markerColor, semanticColors, onOpenLink, prefix, taskMarker, nativeMathMode, readingText) {
     buildAnnotatedString {
-      append(prefix)
+      if (prefix.isNotEmpty()) {
+        withStyle(SpanStyle(color = markerColor)) { append(prefix) }
+      }
       if (nativeMathMode == NativeMathMode.RAW_TEXT) {
         appendTextWithSimpleMath(readingText, semanticColors)
       } else {
@@ -712,7 +754,7 @@ private fun MarkdownInlineText(
             if (renderSimpleMath) appendTextWithSimpleMath(cleaned, semanticColors)
             else appendTextWithHighlights(cleaned, semanticColors)
           } else {
-            appendInline(child, linkColor, semanticColors, onOpenLink, renderSimpleMath = renderSimpleMath)
+            appendInline(child, linkColor, codeBackground, semanticColors, onOpenLink, renderSimpleMath = renderSimpleMath)
           }
         }
       }
@@ -755,25 +797,73 @@ private fun MarkdownCodeBlock(code: String, info: String, onCopyCode: ((String) 
   var expanded by remember { mutableStateOf(false) }
   val raw = code.trimEnd('\n', '\r')
   val preview = remember(raw) { markdownCodePreview(raw) }
-  Card(modifier = Modifier.fillMaxWidth().testTag("markdown-code-block"),
-    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest)) {
-    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-      if (language.isNotEmpty() || onCopyCode != null) Row(
-        modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        if (language.isNotEmpty()) Text(language, style = MaterialTheme.typography.labelSmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (onCopyCode != null) TextButton(onClick = { onCopyCode(code.trimEnd('\n', '\r')) }) {
-          Text(stringResource(R.string.assistant_copy_code))
+  val codeSurface = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.045f)
+  val headerSurface = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.045f)
+  Surface(
+    modifier = Modifier.fillMaxWidth().testTag("markdown-code-block"),
+    shape = themedCorners(12),
+    color = codeSurface,
+  ) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+      if (language.isNotEmpty() || onCopyCode != null) {
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .background(headerSurface)
+            .padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text(
+            text = language,
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+          if (onCopyCode != null) {
+            TextButton(
+              onClick = { onCopyCode(raw) },
+              contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+              modifier = Modifier.heightIn(min = 30.dp),
+            ) {
+              Text(
+                text = stringResource(R.string.assistant_copy_code),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+          }
         }
       }
       val codeScroll = rememberScrollState()
       MarkdownSelection {
-        Text(if (expanded) raw else preview, modifier = Modifier.claimSidebarRightSwipe(codeScroll.value > 0).horizontalScroll(codeScroll)
-          .testTag("markdown-code-text"), fontFamily = FontFamily.Monospace,
-          style = MaterialTheme.typography.bodySmall, softWrap = false)
+        Text(
+          text = if (expanded) raw else preview,
+          modifier = Modifier
+            .fillMaxWidth()
+            .claimSidebarRightSwipe(codeScroll.value > 0)
+            .horizontalScroll(codeScroll)
+            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .testTag("markdown-code-text"),
+          fontFamily = FontFamily.Monospace,
+          style = MaterialTheme.typography.bodySmall.copy(lineHeight = 20.sp),
+          color = MaterialTheme.colorScheme.onSurface,
+          softWrap = false,
+        )
       }
-      if (preview.length < raw.length) TextButton(onClick = { expanded = !expanded }) {
-        Text(stringResource(if (expanded) R.string.message_collapse_content else R.string.assistant_view_more))
+      if (preview.length < raw.length) {
+        TextButton(
+          onClick = { expanded = !expanded },
+          contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+          modifier = Modifier.heightIn(min = 36.dp),
+        ) {
+          Text(
+            text = stringResource(if (expanded) R.string.message_collapse_content else R.string.assistant_view_more),
+            style = MaterialTheme.typography.labelMedium,
+          )
+        }
       }
     }
   }
@@ -885,12 +975,16 @@ private fun MarkdownTable(
   streaming: Boolean = false,
 ) {
   var expanded by remember { mutableStateOf(false) }
+  val codeBackground = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f)
+  val tableSurface = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.035f)
+  val headerSurface = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)
+  val rowDividerColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
   val rows = remember(node) { node.children().flatMap { it.children() } }
-  val visibleRows = remember(rows, expanded, streaming, linkColor, semanticColors, onOpenLink) {
+  val visibleRows = remember(rows, expanded, streaming, linkColor, codeBackground, semanticColors, onOpenLink) {
     val mapped = (if (expanded) rows else rows.take(40)).map { row ->
       row.children().filterIsInstance<TableCell>().map { cell ->
         val content = buildAnnotatedString {
-          cell.children().forEach { appendInline(it, linkColor, semanticColors, onOpenLink, renderSimpleMath = true) }
+          cell.children().forEach { appendInline(it, linkColor, codeBackground, semanticColors, onOpenLink, renderSimpleMath = true) }
         }
         val alignment = when (cell.alignment) {
           TableCell.Alignment.CENTER -> TextAlign.Center
@@ -908,8 +1002,8 @@ private fun MarkdownTable(
   }
   val measure = rememberTextMeasurer()
   val density = LocalDensity.current
-  val style = MaterialTheme.typography.bodySmall
-  val inset = 6.dp
+  val style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 20.sp)
+  val inset = 10.dp
   BoxWithConstraints(Modifier.fillMaxWidth()) {
     val viewport = constraints.maxWidth
     val widths = remember(visibleRows, viewport, measure, density, style) {
@@ -938,17 +1032,51 @@ private fun MarkdownTable(
         with(density) { width.toDp() }
       }
     }
+    val totalWidth = widths.fold(0.dp) { acc, w -> acc + w }
+    val tableWidth = maxOf(maxWidth, totalWidth)
     val tableScroll = rememberScrollState()
-    Column {
+    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
       MarkdownSelection {
-        Column(modifier = Modifier.fillMaxWidth().claimSidebarRightSwipe(tableScroll.value > 0).horizontalScroll(tableScroll).testTag("markdown-table")) {
-          visibleRows.forEach { row ->
-            Row {
-              row.forEachIndexed { column, cell ->
-                Text(cell.content, modifier = Modifier.width(widths[column])
-                  .border(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                  .padding(horizontal = inset, vertical = 8.dp), style = style,
-                  textAlign = cell.alignment, fontWeight = cell.weight)
+        Box(
+          modifier = Modifier
+            .fillMaxWidth()
+            .clip(themedCorners(12))
+            .background(tableSurface),
+        ) {
+          Column(
+            modifier = Modifier
+              .fillMaxWidth()
+              .claimSidebarRightSwipe(tableScroll.value > 0)
+              .horizontalScroll(tableScroll)
+              .testTag("markdown-table"),
+          ) {
+            visibleRows.forEachIndexed { rowIndex, row ->
+              val isHeaderRow = row.any { it.header }
+              Row(
+                modifier = Modifier
+                  .width(tableWidth)
+                  .background(if (isHeaderRow) headerSurface else Color.Transparent),
+                verticalAlignment = Alignment.Top,
+              ) {
+                row.forEachIndexed { column, cell ->
+                  Text(
+                    text = cell.content,
+                    modifier = Modifier
+                      .width(widths[column])
+                      .padding(horizontal = inset, vertical = 9.dp),
+                    style = style,
+                    color = if (cell.header) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.92f),
+                    textAlign = cell.alignment,
+                    fontWeight = cell.weight,
+                  )
+                }
+              }
+              if (rowIndex < visibleRows.lastIndex) {
+                HorizontalDivider(
+                  modifier = Modifier.width(tableWidth),
+                  thickness = 0.5.dp,
+                  color = rowDividerColor,
+                )
               }
             }
           }
@@ -1051,6 +1179,7 @@ private fun AnnotatedString.Builder.appendTextWithSimpleMath(
 private fun AnnotatedString.Builder.appendInline(
   node: Node,
   linkColor: Color,
+  codeBackground: Color = Color.Gray.copy(alpha = 0.12f),
   semanticColors: NoteSemanticColors?,
   onOpenLink: ((String) -> Unit)?,
   renderSimpleMath: Boolean = false,
@@ -1058,29 +1187,29 @@ private fun AnnotatedString.Builder.appendInline(
   when (node) {
     is MarkdownTextNode -> if (renderSimpleMath) appendTextWithSimpleMath(node.literal, semanticColors)
       else appendTextWithHighlights(node.literal, semanticColors)
-    is Code -> withStyle(SpanStyle(fontFamily = FontFamily.Monospace, fontSize = 0.9.em,
-      background = Color.Gray.copy(alpha = 0.12f))) { append(node.literal) }
+    is Code -> withStyle(SpanStyle(fontFamily = FontFamily.Monospace, fontSize = 0.88.em,
+      background = codeBackground)) { append(node.literal) }
     is Emphasis -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) {
-      node.children().forEach { appendInline(it, linkColor, semanticColors, onOpenLink, renderSimpleMath) }
+      node.children().forEach { appendInline(it, linkColor, codeBackground, semanticColors, onOpenLink, renderSimpleMath) }
     }
     is StrongEmphasis -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
-      node.children().forEach { appendInline(it, linkColor, semanticColors, onOpenLink, renderSimpleMath) }
+      node.children().forEach { appendInline(it, linkColor, codeBackground, semanticColors, onOpenLink, renderSimpleMath) }
     }
     is Strikethrough -> withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) {
-      node.children().forEach { appendInline(it, linkColor, semanticColors, onOpenLink, renderSimpleMath) }
+      node.children().forEach { appendInline(it, linkColor, codeBackground, semanticColors, onOpenLink, renderSimpleMath) }
     }
     is Link -> if (onOpenLink != null && safeMarkdownLink(node.destination)) {
       withLink(LinkAnnotation.Url(node.destination,
         TextLinkStyles(style = SpanStyle(color = linkColor,
           textDecoration = TextDecoration.Underline))) { onOpenLink(node.destination) }) {
-        node.children().forEach { appendInline(it, linkColor, semanticColors, onOpenLink, renderSimpleMath) }
+        node.children().forEach { appendInline(it, linkColor, codeBackground, semanticColors, onOpenLink, renderSimpleMath) }
       }
-    } else node.children().forEach { appendInline(it, linkColor, semanticColors, onOpenLink, renderSimpleMath) }
-    is Image -> node.children().forEach { appendInline(it, linkColor, semanticColors, onOpenLink, renderSimpleMath) }
+    } else node.children().forEach { appendInline(it, linkColor, codeBackground, semanticColors, onOpenLink, renderSimpleMath) }
+    is Image -> node.children().forEach { appendInline(it, linkColor, codeBackground, semanticColors, onOpenLink, renderSimpleMath) }
     is SoftLineBreak -> append(' ')
     is HardLineBreak -> append('\n')
     is HtmlInline -> append(node.literal)
-    else -> node.children().forEach { appendInline(it, linkColor, semanticColors, onOpenLink, renderSimpleMath) }
+    else -> node.children().forEach { appendInline(it, linkColor, codeBackground, semanticColors, onOpenLink, renderSimpleMath) }
   }
 }
 
@@ -1113,13 +1242,13 @@ private fun AnnotatedString.Builder.appendPreview(
       append("• "); appendPreview(child, linkColor, onOpenLink, forSelection, semanticColors)
     }
     is Heading -> withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) {
-      node.children().forEach { appendInline(it, linkColor, semanticColors, onOpenLink) }
+      node.children().forEach { appendInline(it, linkColor, semanticColors = semanticColors, onOpenLink = onOpenLink) }
     }
     is TableCell -> {
-      node.children().forEach { appendInline(it, linkColor, semanticColors, onOpenLink) }
+      node.children().forEach { appendInline(it, linkColor, semanticColors = semanticColors, onOpenLink = onOpenLink) }
       append(if (forSelection) "  " else " · ")
     }
-    is Paragraph -> node.children().forEach { appendInline(it, linkColor, semanticColors, onOpenLink) }
+    is Paragraph -> node.children().forEach { appendInline(it, linkColor, semanticColors = semanticColors, onOpenLink = onOpenLink) }
     else -> node.children().forEach { appendPreview(it, linkColor, onOpenLink, forSelection, semanticColors) }
   }
   if (node is Paragraph || node is Heading || node is FencedCodeBlock || node is IndentedCodeBlock ||

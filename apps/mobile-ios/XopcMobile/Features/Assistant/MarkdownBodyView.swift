@@ -179,16 +179,9 @@ struct MarkdownBodyView: View {
                 continue
             }
 
-            if let callout = groupedCallout(in: parts, at: index) {
-                entries.append(MarkdownRenderEntry(
-                    id: part.id,
-                    blockIndex: blockIndex,
-                    block: part.block,
-                    callout: callout.content,
-                    taskIndex: nil,
-                    hidden: hiddenBelowLevel != nil
-                ))
-                index = callout.nextIndex
+            if let grouped = groupedQuoteOrCallout(in: parts, at: index, blockIndex: blockIndex, hidden: hiddenBelowLevel != nil) {
+                entries.append(grouped.entry)
+                index = grouped.nextIndex
                 continue
             }
 
@@ -217,7 +210,15 @@ struct MarkdownBodyView: View {
 
     private func blockTopSpacing(at index: Int, in entries: [MarkdownRenderEntry]) -> CGFloat {
         guard let previous = entries[..<index].last(where: { !$0.hidden }) else { return 0 }
-        return Self.isListBlock(entries[index].block) && Self.isListBlock(previous.block) ? 5 : 12
+        if Self.isListBlock(entries[index].block), Self.isListBlock(previous.block) {
+            return 5
+        }
+        if case .quote = entries[index].block, case .quote = previous.block,
+           entries[index].callout == nil, previous.callout == nil
+        {
+            return 4
+        }
+        return 12
     }
 
     private static func isListBlock(_ block: MarkdownBlock) -> Bool {
@@ -230,8 +231,32 @@ struct MarkdownBodyView: View {
     private func headingEntry(_ part: MarkdownPart, blockIndex: Int, hidden: Bool) -> MarkdownRenderEntry {
         MarkdownRenderEntry(id: part.id, blockIndex: blockIndex, block: part.block, callout: nil, taskIndex: nil, hidden: hidden)
     }
+}
 
-    private func groupedCallout(in parts: [MarkdownPart], at index: Int) -> (content: MarkdownCalloutContent, nextIndex: Int)? {
+private extension MarkdownBodyView {
+    func groupedQuoteOrCallout(
+        in parts: [MarkdownPart],
+        at index: Int,
+        blockIndex: Int,
+        hidden: Bool
+    ) -> (entry: MarkdownRenderEntry, nextIndex: Int)? {
+        let part = parts[index]
+        if let callout = groupedCallout(in: parts, at: index) {
+            return (
+                MarkdownRenderEntry(id: part.id, blockIndex: blockIndex, block: part.block, callout: callout.content, taskIndex: nil, hidden: hidden),
+                callout.nextIndex
+            )
+        }
+        if onBlockTap == nil, let quote = groupedQuote(in: parts, at: index) {
+            return (
+                MarkdownRenderEntry(id: part.id, blockIndex: blockIndex, block: .quote(quote.text), callout: nil, taskIndex: nil, hidden: hidden),
+                quote.nextIndex
+            )
+        }
+        return nil
+    }
+
+    func groupedCallout(in parts: [MarkdownPart], at index: Int) -> (content: MarkdownCalloutContent, nextIndex: Int)? {
         guard case let .quote(firstLine) = parts[index].block,
               let header = parseCalloutMarker(firstLine)
         else { return nil }
@@ -247,7 +272,22 @@ struct MarkdownBodyView: View {
         return (MarkdownCalloutContent(kind: header.kind, body: bodyLines.joined(separator: "\n")), nextIndex)
     }
 
-    private func parseCalloutMarker(_ line: String) -> (kind: NoteCalloutKind, trailing: String)? {
+    func groupedQuote(in parts: [MarkdownPart], at index: Int) -> (text: String, nextIndex: Int)? {
+        guard case let .quote(firstLine) = parts[index].block,
+              parseCalloutMarker(firstLine) == nil
+        else { return nil }
+        var lines = [firstLine]
+        var nextIndex = index + 1
+        while nextIndex < parts.count, case let .quote(nextLine) = parts[nextIndex].block,
+              parseCalloutMarker(nextLine) == nil
+        {
+            lines.append(nextLine)
+            nextIndex += 1
+        }
+        return (lines.joined(separator: "\n"), nextIndex)
+    }
+
+    func parseCalloutMarker(_ line: String) -> (kind: NoteCalloutKind, trailing: String)? {
         let trimmed = line.trimmingCharacters(in: .whitespaces)
         guard trimmed.hasPrefix("[!"), let close = trimmed.firstIndex(of: "]"),
               let start = trimmed.index(trimmed.startIndex, offsetBy: 2, limitedBy: close)
