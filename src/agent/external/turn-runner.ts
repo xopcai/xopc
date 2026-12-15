@@ -370,12 +370,24 @@ export async function* runExternalProjectTurn(
   const updateTool = (tool: ExternalRuntimeToolCall) => {
     const tracked = tools.get(tool.id);
     if (!tracked || finishedTools.has(tool.id)) return;
-    const mergedArgs = { ...tracked.tool.args, ...tool.args };
-    tracked.tool = { ...tracked.tool, toolName: tool.toolName || tracked.tool.toolName, args: mergedArgs };
+    const prevName = tracked.tool.toolName;
+    const prevArgs = tracked.tool.args;
+    const nextName = tool.toolName || prevName;
+    const mergedArgs = { ...prevArgs, ...tool.args };
+    const changed = nextName !== prevName
+      || Object.entries(tool.args).some(([key, value]) => prevArgs[key] !== value);
+    tracked.tool = { ...tracked.tool, toolName: nextName, args: mergedArgs };
     tryUpdatePersisted(
       `call:${tool.id}`,
       assistant([{ type: 'toolCall', id: tracked.toolCallId, name: tracked.tool.toolName, arguments: mergedArgs }], 'toolUse'),
     );
+    if (changed) {
+      emit('tool_execution_update', {
+        toolCallId: tracked.toolCallId,
+        toolName: tracked.tool.toolName,
+        args: mergedArgs,
+      });
+    }
   };
 
   const finishTool = (id: string, result?: ExternalRuntimeToolResult, safePersist = false) => {

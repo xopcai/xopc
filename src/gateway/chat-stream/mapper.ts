@@ -328,7 +328,7 @@ export class ChatStreamMapper {
 
   private appendAssistantText(messageId: string, delta: string): ChatStreamEvent[] {
     if (!delta) return [];
-    const responding = !this.currentAssistantText && delta.trim()
+    const responding = delta.trim()
       ? this.statusProjector.onResponseStart()
       : undefined;
     const offset = this.currentAssistantText.length;
@@ -435,13 +435,30 @@ export class ChatStreamMapper {
     if (!toolCallId) return [];
     const messageId = this.toolCallToMessageId.get(toolCallId) ?? this.ensureAssistantMessageId();
     const partial = event.partialResult;
+    const toolName = String(event.toolName ?? 'unknown');
+    const liveStatusEvent = event.args !== undefined
+      ? (() => {
+          const liveStatus = this.statusProjector.onToolUpdate(toolCallId, toolName, event.args);
+          return liveStatus
+            ? this.make('progress', {
+                stage: 'tool_update',
+                message: '',
+                toolName,
+                liveStatus,
+                petFeedback: createPetFeedback('progress'),
+              })
+            : undefined;
+        })()
+      : undefined;
+    if (partial === undefined && event.args !== undefined) {
+      return liveStatusEvent ? [liveStatusEvent] : [];
+    }
     const partialRec = asRecord(partial);
     const details = extractDetails(partial);
     const textDelta = extractText(partial)
       ?? (partialRec
         ? extractText(partialRec.content) ?? (typeof partialRec.text === 'string' ? partialRec.text : undefined)
         : undefined);
-    const toolName = String(event.toolName ?? 'unknown');
     if (this.opts.toolOutputHub) {
       const rec = asRecord(details);
       const chunk = toolName === 'exec_command' && rec?.kind === 'command_output_delta'
@@ -450,7 +467,7 @@ export class ChatStreamMapper {
       if (chunk) {
         this.opts.toolOutputHub.append({ runId: this.opts.runId, toolCallId, chunk });
       }
-      return [];
+      return liveStatusEvent ? [liveStatusEvent] : [];
     }
     const events: ChatStreamEvent[] = [
       this.make('tool_update', {
@@ -471,6 +488,9 @@ export class ChatStreamMapper {
           events.push(this.make('command_output_delta', { messageId, toolCallId, stream, delta }));
         }
       }
+    }
+    if (liveStatusEvent) {
+      events.push(liveStatusEvent);
     }
     return events;
   }

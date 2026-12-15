@@ -113,6 +113,7 @@ export async function *runGatewayAgent(
   const runStartedMonotonic = performance.now();
   const inputReceivedAtMs = runOptions?.inputReceivedAtMs ?? runStartedAtMs;
   let firstTextSeen = false;
+  let awaitingAnswerText = true;
   let reactionWindow: AbortController | undefined;
   let narrationWindow: AbortController | undefined;
   let activeToolCount = 0;
@@ -254,8 +255,15 @@ export async function *runGatewayAgent(
   const emitAndYield = function *(events: ChatStreamEvent[]): Generator<ChatStreamEvent> {
     for (const event of events) {
       const firstText = !firstTextSeen && event.type === 'assistant_delta' && Boolean(event.payload.delta.trim());
-      if (event.type === 'tool_start') activeToolCount += 1;
+      if (event.type === 'tool_start') {
+        activeToolCount += 1;
+        awaitingAnswerText = true;
+      }
       if (event.type === 'tool_end') activeToolCount = Math.max(0, activeToolCount - 1);
+      if (event.type === 'thinking_delta') awaitingAnswerText = true;
+      if (event.type === 'assistant_delta' && event.payload.delta.trim() && activeToolCount === 0) {
+        awaitingAnswerText = false;
+      }
       const reactionClosed = firstText || event.type === 'clarify_request' || event.type === 'secret_request' || event.type === 'review'
         || event.type === 'error' || event.type === 'run_end';
       if (reactionClosed) reactionWindow?.abort();
@@ -390,7 +398,7 @@ export async function *runGatewayAgent(
             runId,
             agentId: webchatMetadata.agentId,
             signal: narratorSignal,
-            isActive: () => !firstTextSeen || activeToolCount > 0,
+            isActive: () => awaitingAnswerText || activeToolCount > 0,
             getSnapshot: () => mapper.getLiveStatusSnapshot(),
             emit: (narrated) => {
               const event = mapper.emitNarratedLiveStatus(narrated);
