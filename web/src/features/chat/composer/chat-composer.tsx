@@ -16,6 +16,7 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { ChatComposerInput, type ComposerKbdContext } from '@/features/chat/composer/chat-composer-input';
 import { ComposerFrame } from '@/features/chat/composer/composer-frame';
 import { shouldRouteGlobalComposerPaste } from '@/features/chat/composer/composer-global-paste';
+import { insertComposerText } from '@/features/chat/composer/composer-editor-scroll';
 import { applyComposerPaste, resolveComposerPaste } from '@/features/chat/composer/composer-paste';
 import { ChatPendingFollowUpStack } from '@/features/chat/follow-up/chat-pending-follow-up-stack';
 import { SessionRecoveryBanner } from '@/features/chat/follow-up/session-recovery-banner';
@@ -575,7 +576,7 @@ export const ChatComposer = memo(function ChatComposer({
       void applyComposerPaste(action, {
         processFiles: att.processFiles,
         processPastedText: att.processPastedText,
-        insertText: (text) => document.execCommand('insertText', false, text),
+        insertText: (text) => insertComposerText(editor.editorRef.current, text, editor.adjustHeight),
         onUnsupportedFiles: () =>
           showComposerNotification('warning', m.chat.clipboardFileTypeUnsupported),
       });
@@ -587,6 +588,8 @@ export const ChatComposer = memo(function ChatComposer({
     att.processFiles,
     att.processPastedText,
     disabled,
+    editor.adjustHeight,
+    editor.editorRef,
     editor.focusForExternalPaste,
     m.chat.clipboardFileTypeUnsupported,
     voiceActive,

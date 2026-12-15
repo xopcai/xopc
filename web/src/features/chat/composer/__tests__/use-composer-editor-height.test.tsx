@@ -146,4 +146,37 @@ describe('composer height scheduling', () => {
     flush();
   });
 
+  it('scrolls to the bottom after resizing when scrollCaretIntoView is requested', () => {
+    const el = editor.editorRef.current!;
+    height = 520;
+    el.scrollTop = 0;
+
+    // Simulate onInput scheduling adjustHeight() first, followed by paste requesting caret reveal.
+    editor.adjustHeight();
+    editor.adjustHeight({ scrollCaretIntoView: true });
+    expect(reads).toBe(0);
+
+    flush();
+    expect(reads).toBe(1);
+    expect(el.style.height).toBe('128px');
+    expect(el.scrollTop).toBe(520);
+  });
+
+  it('scrolls to the bottom after resetEditor focuses long text at the end', () => {
+    const el = editor.editorRef.current!;
+    height = 460;
+    el.scrollTop = 0;
+
+    act(() => {
+      editor.resetEditor({
+        nextText: Array.from({ length: 15 }, (_, i) => `Paragraph ${i + 1}`).join('\n'),
+        focus: true,
+      });
+    });
+    flush();
+
+    expect(el.style.height).toBe('128px');
+    expect(el.scrollTop).toBe(460);
+  });
+
 });

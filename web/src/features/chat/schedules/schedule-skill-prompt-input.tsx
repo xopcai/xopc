@@ -20,6 +20,7 @@ import {
   agentRuntimeModelsSwrKey,
   fetchAgentRuntimeModelsCached,
 } from '@/features/chat/api/registry-api';
+import { insertComposerText } from '@/features/chat/composer/composer-editor-scroll';
 import {
   applyWireToEditor,
   getWireCaretOffset,
@@ -597,7 +598,7 @@ export function ScheduleSkillPromptInput({
                 const text = e.clipboardData.getData('text/plain');
                 if (!text) return;
                 e.preventDefault();
-                document.execCommand('insertText', false, text);
+                insertComposerText(editorRef.current, text);
               }}
               onKeyDown={(e) => {
                 if (isComposingRef.current || e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) {

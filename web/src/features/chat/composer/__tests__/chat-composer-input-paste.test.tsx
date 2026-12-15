@@ -4,6 +4,7 @@ import { act, type MutableRefObject } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import type { AdjustComposerHeightOptions } from '@/features/chat/composer/composer-editor-scroll';
 import {
   ChatComposerInput,
   type ComposerKbdContext,
@@ -35,7 +36,10 @@ describe('ChatComposerInput paste handling', () => {
     container.remove();
   });
 
-  function renderInput(processPastedText: ProcessPastedText) {
+  function renderInput(
+    processPastedText: ProcessPastedText,
+    adjustHeight = vi.fn<(options?: AdjustComposerHeightOptions) => void>(),
+  ) {
     const valueRef = { current: '' };
     const kbdRef = {
       current: {
@@ -49,7 +53,7 @@ describe('ChatComposerInput paste handling', () => {
         contextRefsLen: 0,
         isComposing: false,
         valueRef,
-        adjustHeight: vi.fn(),
+        adjustHeight,
         editorRef,
       },
     } as MutableRefObject<ComposerKbdContext>;
@@ -61,7 +65,7 @@ describe('ChatComposerInput paste handling', () => {
           disabled={false}
           placeholder="Message"
           onWireInput={() => {}}
-          adjustHeight={() => {}}
+          adjustHeight={adjustHeight}
           processFiles={async () => {}}
           processPastedText={processPastedText}
           setIsComposing={() => {}}
@@ -70,6 +74,7 @@ describe('ChatComposerInput paste handling', () => {
         />,
       );
     });
+    return { adjustHeight };
   }
 
   async function paste(text: string) {
@@ -104,11 +109,44 @@ describe('ChatComposerInput paste handling', () => {
 
   it('inserts a short plain-text paste normally', async () => {
     const processPastedText = vi.fn<ProcessPastedText>(async () => {});
-    renderInput(processPastedText);
+    const { adjustHeight } = renderInput(processPastedText);
 
     await paste('hello');
 
     expect(processPastedText).not.toHaveBeenCalled();
     expect(document.execCommand).toHaveBeenCalledWith('insertText', false, 'hello');
+    expect(adjustHeight).toHaveBeenCalledWith({ scrollCaretIntoView: true });
+  });
+
+  it('scrolls the editor to the bottom when pasting long inline text', async () => {
+    const processPastedText = vi.fn<ProcessPastedText>(async () => {});
+    const { adjustHeight } = renderInput(processPastedText);
+    const el = editorRef.current!;
+    Object.defineProperty(el, 'scrollHeight', { configurable: true, value: 480 });
+    el.scrollTop = 0;
+
+    const longInlineText = Array.from({ length: 20 }, (_, i) => `Line ${i + 1} text`).join('\n');
+    await paste(longInlineText);
+
+    expect(processPastedText).not.toHaveBeenCalled();
+    expect(document.execCommand).toHaveBeenCalledWith('insertText', false, longInlineText);
+    expect(el.scrollTop).toBe(480);
+    expect(adjustHeight).toHaveBeenCalledWith({ scrollCaretIntoView: true });
+  });
+
+  it('scrolls the editor to the bottom on Shift+Enter newline insertion', () => {
+    const processPastedText = vi.fn<ProcessPastedText>(async () => {});
+    const { adjustHeight } = renderInput(processPastedText);
+    const el = editorRef.current!;
+    Object.defineProperty(el, 'scrollHeight', { configurable: true, value: 320 });
+    el.scrollTop = 100;
+
+    act(() => {
+      el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', shiftKey: true, bubbles: true, cancelable: true }));
+    });
+
+    expect(document.execCommand).toHaveBeenCalledWith('insertText', false, '\n');
+    expect(el.scrollTop).toBe(320);
+    expect(adjustHeight).toHaveBeenCalledWith({ scrollCaretIntoView: true });
   });
 });
