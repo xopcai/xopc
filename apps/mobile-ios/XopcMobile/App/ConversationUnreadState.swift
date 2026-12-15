@@ -187,7 +187,8 @@ extension ConversationUnreadState {
         }
     }
 
-    func markAllOrdinaryRead(using configuration: GatewayConfiguration) async {
+    @discardableResult
+    func markAllOrdinaryRead(using configuration: GatewayConfiguration) async -> Bool {
         reset(for: configuration)
         let scope = ComposerDraftStore.accountScope(configuration)
         let previousMap = byConversation
@@ -209,8 +210,9 @@ extension ConversationUnreadState {
         hasLoadedSummary = true
         do {
             let summary = try await GatewayClient(configuration: configuration).markAllOrdinaryConversationsRead()
-            guard !Task.isCancelled, accountScope == scope else { return }
+            guard !Task.isCancelled, accountScope == scope else { return false }
             applySummary(summary)
+            return true
         } catch {
             if accountScope == scope {
                 byConversation = previousMap
@@ -218,6 +220,92 @@ extension ConversationUnreadState {
                 conversationsUnreadCount = previousUnreadConvCount
                 hasLoadedSummary = previousHasLoadedSummary
             }
+            return false
+        }
+    }
+
+    private enum AssistantReadResolution {
+        case alreadyRead
+        case pending(transcriptID: String, lastSeq: Int)
+    }
+
+    @discardableResult
+    func markAssistantAllRead(using configuration: GatewayConfiguration) async -> Bool {
+        reset(for: configuration)
+        let scope = ComposerDraftStore.accountScope(configuration)
+        let gateway = GatewayClient(configuration: configuration)
+        let previous = assistant
+        optimisticallyClearAssistantUnread()
+
+        do {
+            guard let resolution = try await resolveAssistantReadTarget(using: gateway, previous: previous, expectedScope: scope) else {
+                restoreAssistantAfterFailure(previous, expectedScope: scope)
+                return false
+            }
+            guard case let .pending(transcriptID, lastSeq) = resolution else { return true }
+
+            let confirmed = try await gateway.markAssistantRead(transcriptID: transcriptID, lastSeq: lastSeq)
+            guard !Task.isCancelled, accountScope == scope else { return false }
+            if let confirmed {
+                applyConfirmedAssistantSnapshot(confirmed, fallbackActiveRun: previous?.hasActiveRun ?? false)
+            }
+            return true
+        } catch {
+            restoreAssistantAfterFailure(previous, expectedScope: scope)
+            return false
+        }
+    }
+
+    private func optimisticallyClearAssistantUnread() {
+        guard let current = assistant else { return }
+        assistant = ConversationUnreadItem(
+            conversationId: current.conversationId,
+            transcriptId: current.transcriptId,
+            lastSeq: current.lastSeq,
+            unreadCount: 0,
+            hasActiveRun: current.hasActiveRun
+        )
+    }
+
+    private func resolveAssistantReadTarget(
+        using gateway: GatewayClient,
+        previous: ConversationUnreadItem?,
+        expectedScope: String
+    ) async throws -> AssistantReadResolution? {
+        if let previous, !previous.transcriptId.isEmpty {
+            return .pending(transcriptID: previous.transcriptId, lastSeq: previous.lastSeq)
+        }
+        guard let fetched = try await gateway.fetchAssistantUnread() else { return nil }
+        guard !Task.isCancelled, accountScope == expectedScope, !fetched.transcriptId.isEmpty else { return nil }
+        if fetched.unreadCount == 0 {
+            applyConfirmedAssistantSnapshot(fetched, fallbackActiveRun: previous?.hasActiveRun ?? false)
+            return .alreadyRead
+        }
+        return .pending(transcriptID: fetched.transcriptId, lastSeq: fetched.lastSeq)
+    }
+
+    private func applyConfirmedAssistantSnapshot(_ snapshot: AssistantUnreadSnapshot, fallbackActiveRun: Bool) {
+        assistant = ConversationUnreadItem(
+            conversationId: snapshot.conversationId,
+            transcriptId: snapshot.transcriptId,
+            lastSeq: snapshot.lastSeq,
+            unreadCount: snapshot.unreadCount,
+            hasActiveRun: assistant?.hasActiveRun ?? fallbackActiveRun
+        )
+    }
+
+    private func restoreAssistantAfterFailure(_ previous: ConversationUnreadItem?, expectedScope: String) {
+        guard accountScope == expectedScope else { return }
+        if let previous {
+            assistant = ConversationUnreadItem(
+                conversationId: previous.conversationId,
+                transcriptId: previous.transcriptId,
+                lastSeq: previous.lastSeq,
+                unreadCount: previous.unreadCount,
+                hasActiveRun: assistant?.hasActiveRun ?? previous.hasActiveRun
+            )
+        } else {
+            assistant = nil
         }
     }
 

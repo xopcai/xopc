@@ -179,7 +179,85 @@ export class XopcAssistantViewModel {
     }
   }
 
-  async markAllOrdinaryConversationsRead(): Promise<void> {
+  async markAssistantAllRead(): Promise<boolean> {
+    const connection = gatewaySession.connectionRevision();
+    const prev: XopcAssistantUnreadSnapshot | null = this.unreadSnapshot ? {
+      conversationId: this.unreadSnapshot.conversationId,
+      transcriptId: this.unreadSnapshot.transcriptId,
+      lastSeq: this.unreadSnapshot.lastSeq,
+      unreadCount: this.unreadSnapshot.unreadCount,
+    } : null;
+    let rollbackSnapshot: XopcAssistantUnreadSnapshot | null = prev;
+    try {
+      let target = prev;
+      if (!target || !target.transcriptId) {
+        const fetched = JSON.parse(
+          await gatewaySession.request('/api/assistant/unread'),
+        ) as XopcAssistantUnreadResponse;
+        gatewaySession.assertConnection(connection);
+        if (!fetched.ok || !fetched.payload) {
+          return false;
+        }
+        target = fetched.payload;
+        rollbackSnapshot = {
+          conversationId: target.conversationId,
+          transcriptId: target.transcriptId,
+          lastSeq: target.lastSeq,
+          unreadCount: target.unreadCount,
+        };
+        this.unreadSnapshot = {
+          conversationId: target.conversationId,
+          transcriptId: target.transcriptId,
+          lastSeq: target.lastSeq,
+          unreadCount: target.unreadCount,
+        };
+        this.unreadVersion++;
+        if (target.unreadCount <= 0) {
+          return true;
+        }
+        if (!target.transcriptId) {
+          return false;
+        }
+      }
+
+      this.unreadSnapshot = {
+        conversationId: target.conversationId,
+        transcriptId: target.transcriptId,
+        lastSeq: target.lastSeq,
+        unreadCount: 0,
+      };
+      this.unreadVersion++;
+
+      const body: XopcAssistantReadRequest = {
+        transcriptId: target.transcriptId,
+        lastSeq: target.lastSeq,
+      };
+      const confirmed = JSON.parse(
+        await gatewaySession.request('/api/assistant/read', 'POST', JSON.stringify(body)),
+      ) as XopcAssistantUnreadResponse;
+      gatewaySession.assertConnection(connection);
+      if (!confirmed.ok) {
+        if (gatewaySession.connectionRevision() === connection) {
+          this.unreadSnapshot = rollbackSnapshot;
+          this.unreadVersion++;
+        }
+        return false;
+      }
+      if (confirmed.payload) {
+        this.unreadSnapshot = confirmed.payload;
+        this.unreadVersion++;
+      }
+      return true;
+    } catch (_) {
+      if (gatewaySession.connectionRevision() === connection) {
+        this.unreadSnapshot = rollbackSnapshot;
+        this.unreadVersion++;
+      }
+      return false;
+    }
+  }
+
+  async markAllOrdinaryConversationsRead(): Promise<boolean> {
     const connection = gatewaySession.connectionRevision();
     const prevMap = new Map<string, XopcConversationUnreadItem>(this.unreadByConversation);
     const prevTotal = this.conversationsTotalUnread;
@@ -206,7 +284,11 @@ export class XopcAssistantViewModel {
         await gatewaySession.request('/api/sessions/read-all', 'POST', JSON.stringify(body)),
       ) as XopcConversationUnreadSummaryResponse;
       gatewaySession.assertConnection(connection);
-      if (response.ok && response.payload) this.applySummary(response.payload);
+      if (!response.ok) {
+        throw new Error('CONVERSATIONS_READ_ALL_FAILED');
+      }
+      if (response.payload) this.applySummary(response.payload);
+      return true;
     } catch (_) {
       if (gatewaySession.connectionRevision() === connection) {
         this.unreadByConversation = prevMap;
@@ -214,6 +296,7 @@ export class XopcAssistantViewModel {
         this.unreadSummaryLoaded = prevLoaded;
         this.unreadVersion++;
       }
+      return false;
     }
   }
 

@@ -58,6 +58,8 @@ import { XopcSidebarDisplayViewModel } from '../viewmodel/sidebarDisplayViewMode
 import { XopcSidebarGroupBy, XopcSidebarSortBy } from '../common/sidebarPreferences';
 import { XopcSessionItem } from '../model/chat';
 import { XopcFloatingTabBar } from './FloatingTabBar';
+import { XopcUnreadClearOverlay } from './UnreadClearOverlay';
+import { XopcUnreadSwipeState } from '../common/unreadSwipeClear';
 import { XopcEvent } from '../model/realtime';
 import { realtimeClient } from '../service/realtimeClient';
 import {
@@ -294,6 +296,7 @@ export struct XopcHomeView {
   @Local attention: XopcProgressViewModel = new XopcProgressViewModel();
   @Computed get pendingAttention(): number { return this.attention.pendingCount; }
   @Local assistant: XopcAssistantViewModel = new XopcAssistantViewModel();
+  @Local unreadSwipeState: XopcUnreadSwipeState = new XopcUnreadSwipeState();
   @Local assistantReadTarget: XopcAssistantReadTarget | undefined = undefined;
   @Local intake: XopcShareIntake = shareIntake;
   private chatRepository: XopcChatRepository = new XopcChatRepository();
@@ -769,6 +772,7 @@ export struct XopcHomeView {
   }
 
   aboutToDisappear(): void {
+    this.unreadSwipeState.reset();
     if (this.moreEditing) this.finishMoreEditing(false);
     registerMobileAppToolHooks(undefined);
     chatDraftIntake.clear();
@@ -791,6 +795,42 @@ export struct XopcHomeView {
     this.layout.bottomChromeInset = this.bottomChromeInset;
   }
 
+  @Monitor('showBottomTabBar', 'layout.foreground')
+  onUnreadSwipeVisibilityChanged(): void {
+    if (!this.showBottomTabBar || !this.layout.foreground) {
+      this.unreadSwipeState.reset();
+    }
+  }
+
+  private async handleClearTabUnread(tab: XopcMobileTab): Promise<void> {
+    const isZh = appSettings.effectiveLanguage().startsWith('zh');
+    if (tab === 'conversations') {
+      const count = this.assistant.conversationsTotalUnread;
+      const ok = await this.assistant.markAllOrdinaryConversationsRead();
+      if (this.disposed) return;
+      if (ok) {
+        const message = isZh
+          ? (count > 0 ? '已清除 ' + count.toString() + ' 条对话未读' : '已清除对话未读')
+          : (count > 0 ? 'Cleared ' + count.toString() + ' unread messages' : 'Cleared unread messages');
+        xopcToast(this.getUIContext(), message);
+      } else {
+        xopcToast(this.getUIContext(), isZh ? '网络异常，未读清除失败' : 'Network error, failed to clear unread');
+      }
+      return;
+    }
+    if (tab === 'ada') {
+      const rawName = (this.assistant.record?.displayName ?? '').trim();
+      const assistantName = rawName.length > 0 ? rawName : 'Ada';
+      const ok = await this.assistant.markAssistantAllRead();
+      if (this.disposed) return;
+      if (ok) {
+        xopcToast(this.getUIContext(), isZh ? '已清除 ' + assistantName + ' 未读' : 'Cleared ' + assistantName + ' unread');
+      } else {
+        xopcToast(this.getUIContext(), isZh ? '网络异常，未读清除失败' : 'Network error, failed to clear unread');
+      }
+    }
+  }
+
   @Monitor('gatewayId')
   onGatewayIdChanged(): void {
     if (!this.gatewayId) return;
@@ -804,6 +844,7 @@ export struct XopcHomeView {
   }
 
   private resetForGatewaySwitch(): void {
+    this.unreadSwipeState.reset();
     this.navigationRevision++;
     this.tabNav.resetForGatewaySwitch();
     this.adaStack.clear(false);
@@ -2460,7 +2501,9 @@ export struct XopcHomeView {
                 visibleTabs: this.visibleBottomTabs,
                 spaces: this.spaces,
                 spaceLabels: this.spaceLabels,
+                swipeState: this.unreadSwipeState,
                 onSelectTab: (tab: XopcMobileTab): void => { this.selectTab(tab); },
+                onClearUnread: (tab: XopcMobileTab): void => { void this.handleClearTabUnread(tab); },
               })
             }
             }.width('100%').hitTestBehavior(HitTestMode.None)
@@ -2597,6 +2640,12 @@ export struct XopcHomeView {
           this.navigate({ page: 'notes', itemId: noteId });
         },
       })
+
+      XopcUnreadClearOverlay({
+        swipeState: this.unreadSwipeState,
+        assistantName: this.assistant.record?.displayName ?? 'Ada',
+      })
+        .zIndex(80)
     }.width('100%').height('100%')
       .onAreaChange((_previous: Area, current: Area): void => {
         this.recordingViewportWidth = Number(current.width);

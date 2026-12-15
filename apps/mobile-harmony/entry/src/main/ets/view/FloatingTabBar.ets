@@ -1,3 +1,4 @@
+import { vibrator } from '@kit.SensorServiceKit';
 import { tabDisplayLabel } from '../common/bottomTabLayoutEditor';
 import { ROOT_DOCK_HORIZONTAL_PADDING_VP } from '../common/composerLayout';
 import {
@@ -15,9 +16,15 @@ import {
 import { XOPC_MOTION_MICRO_MS, xopcMotionDuration, xopcStandardCurve } from '../common/motionTokens';
 import { XopcSpaceSummary } from '../common/spacesModels';
 import { appThemeColors, xopcSurfaceBackgroundHex, XopcThemeColors } from '../common/themePalette';
+import { isUnreadClearableTab, UNREAD_SWIPE_ARM_DELAY_MS, XopcUnreadSwipeState } from '../common/unreadSwipeClear';
 import { XopcAssistantRecord } from '../model/assistant';
+import { layoutState } from '../service/layoutState';
+import { appSettings } from '../service/settings';
 import { XopcSpaceAppIcon } from './CapabilityLogo';
 import { XopcAssistantAvatar } from './AssistantAvatar';
+
+const TAB_BADGE_OFFSET_X_VP: number = 13;
+const TAB_BADGE_OFFSET_Y_VP: number = -4;
 
 @ComponentV2
 export struct XopcFloatingTabBar {
@@ -32,11 +39,243 @@ export struct XopcFloatingTabBar {
   @Param visibleTabs: XopcMobileTab[] = PRIMARY_MOBILE_TABS;
   @Param spaces: XopcSpaceSummary[] = [];
   @Param spaceLabels: Record<string, string> = {};
+  @Param swipeState: XopcUnreadSwipeState | null = null;
   @Event onSelectTab: (tab: XopcMobileTab) => void = (_tab: XopcMobileTab): void => {};
   @Event onLongPressTab: (tab: XopcMobileTab) => void = (_tab: XopcMobileTab): void => {};
+  @Event onClearUnread: (tab: XopcMobileTab) => void = (_tab: XopcMobileTab): void => {};
   @Local colors: XopcThemeColors = appThemeColors;
   @Local private hoveredTab: XopcMobileTab = '';
   @Local private pressedTab: XopcMobileTab = '';
+  @Local private echoTab: XopcMobileTab = '';
+  @Local private echoScale: number = 1;
+  private armTimer: number = -1;
+  private suppressResetTimer: number = -1;
+  private echoTimers: number[] = [];
+  private activeTouchTab: XopcMobileTab = '';
+  private suppressNextClickTab: XopcMobileTab = '';
+  private swipeArmedOnTouch: boolean = false;
+  private latestTouchX: number = 0;
+  private latestTouchY: number = 0;
+
+  aboutToDisappear(): void {
+    this.clearArmTimer();
+    this.clearSuppressResetTimer();
+    this.clearEchoTimers();
+  }
+
+  @Monitor('conversationsUnread')
+  onConversationsUnreadChanged(): void {
+    this.swipeState?.updateLiveUnread('conversations', this.conversationsUnread);
+  }
+
+  @Monitor('assistantUnread')
+  onAssistantUnreadChanged(): void {
+    this.swipeState?.updateLiveUnread('ada', this.assistantUnread);
+  }
+
+  private clearArmTimer(): void {
+    if (this.armTimer !== -1) {
+      clearTimeout(this.armTimer);
+      this.armTimer = -1;
+    }
+  }
+
+  private clearSuppressResetTimer(): void {
+    if (this.suppressResetTimer !== -1) {
+      clearTimeout(this.suppressResetTimer);
+      this.suppressResetTimer = -1;
+    }
+  }
+
+  private scheduleSuppressClickReset(tab: XopcMobileTab): void {
+    this.clearSuppressResetTimer();
+    this.suppressResetTimer = setTimeout((): void => {
+      this.suppressResetTimer = -1;
+      if (this.suppressNextClickTab === tab) {
+        this.suppressNextClickTab = '';
+      }
+    }, 80);
+  }
+
+  private clearEchoTimers(): void {
+    for (let i = 0; i < this.echoTimers.length; i++) {
+      clearTimeout(this.echoTimers[i]);
+    }
+    this.echoTimers = [];
+  }
+
+  private canSwipeClear(tab: XopcMobileTab): boolean {
+    if (!this.swipeState || !isUnreadClearableTab(tab)) return false;
+    return this.unreadCountFor(tab) > 0;
+  }
+
+  private unreadCountFor(tab: XopcMobileTab): number {
+    if (tab === 'conversations') return this.conversationsUnread;
+    if (tab === 'ada') return this.assistantUnread;
+    return 0;
+  }
+
+  private triggerHaptic(stage: 'armed' | 'threshold' | 'commit'): void {
+    const duration = stage === 'threshold' ? 24 : (stage === 'commit' ? 16 : 10);
+    try {
+      vibrator.startVibration({ type: 'time', duration }, { id: 0, usage: 'touch' }).catch((): void => {});
+    } catch (_) {
+      // Ignore on devices or emulators without vibrator support.
+    }
+  }
+
+  private triggerCommitEcho(tab: XopcMobileTab): void {
+    this.clearEchoTimers();
+    if (layoutState.reduceMotion) {
+      this.echoTab = '';
+      this.echoScale = 1;
+      return;
+    }
+    this.echoTab = tab;
+    this.echoScale = 0.96;
+    const t1 = setTimeout((): void => {
+      if (this.echoTab === tab) this.echoScale = 1.04;
+    }, 60);
+    const t2 = setTimeout((): void => {
+      if (this.echoTab === tab) {
+        this.echoScale = 1;
+        this.echoTab = '';
+      }
+    }, 190);
+    this.echoTimers.push(t1, t2);
+  }
+
+  private tabIconScale(tab: XopcMobileTab): number {
+    if (this.echoTab === tab) return this.echoScale;
+    return this.swipeState ? this.swipeState.tabIconScale(tab) : 1;
+  }
+
+  private handleTabTouch(tab: XopcMobileTab, event: TouchEvent): void {
+    this.setTabPress(tab, event);
+    if (!isUnreadClearableTab(tab)) return;
+    const touch = event.touches.length > 0
+      ? event.touches[0]
+      : (event.changedTouches.length > 0 ? event.changedTouches[0] : undefined);
+    const wx = touch ? touch.windowX : this.latestTouchX;
+    const wy = touch ? touch.windowY : this.latestTouchY;
+
+    if (event.type === TouchType.Down) {
+      this.clearArmTimer();
+      this.clearSuppressResetTimer();
+      this.suppressNextClickTab = '';
+      this.swipeArmedOnTouch = false;
+      this.activeTouchTab = tab;
+      this.latestTouchX = wx;
+      this.latestTouchY = wy;
+      if (!this.canSwipeClear(tab)) {
+        const downX = wx;
+        const downY = wy;
+        this.armTimer = setTimeout((): void => {
+          this.armTimer = -1;
+          if (this.activeTouchTab !== tab) return;
+          if (Math.hypot(this.latestTouchX - downX, this.latestTouchY - downY) <= 10) {
+            this.suppressNextClickTab = tab;
+            this.scheduleSuppressClickReset(tab);
+            this.activeTouchTab = '';
+            this.onLongPressTab(tab);
+          }
+        }, 350);
+        return;
+      }
+      if (!this.swipeState) return;
+      const count = this.unreadCountFor(tab);
+      const token = this.swipeState.beginPress(tab, count, wx, wy);
+      if (token > 0) {
+        this.armTimer = setTimeout((): void => {
+          this.armTimer = -1;
+          if (this.swipeState && this.swipeState.armPress(token, this.latestTouchX, this.latestTouchY)) {
+            this.swipeArmedOnTouch = true;
+            this.suppressNextClickTab = tab;
+            this.triggerHaptic('armed');
+          }
+        }, UNREAD_SWIPE_ARM_DELAY_MS);
+      }
+      return;
+    }
+
+    if (event.type === TouchType.Move) {
+      if (this.activeTouchTab !== tab) return;
+      this.latestTouchX = wx;
+      this.latestTouchY = wy;
+      if (!this.swipeState || this.swipeState.activeTab !== tab) return;
+      if (this.swipeArmedOnTouch) {
+        event.stopPropagation();
+      }
+      const signal = this.swipeState.updateTouchMove(wx, wy);
+      if (signal === 'cancelled') {
+        this.clearArmTimer();
+        this.activeTouchTab = '';
+      } else if (signal === 'threshold_entered') {
+        this.triggerHaptic('threshold');
+      }
+      return;
+    }
+
+    if (event.type === TouchType.Up) {
+      if (this.activeTouchTab !== tab) return;
+      this.clearArmTimer();
+      this.activeTouchTab = '';
+      if (!this.swipeState || this.swipeState.activeTab !== tab) {
+        this.swipeArmedOnTouch = false;
+        return;
+      }
+      const result = this.swipeState.endTouch(layoutState.reduceMotion);
+      if (result.action === 'commit') {
+        this.suppressNextClickTab = tab;
+        this.scheduleSuppressClickReset(tab);
+        this.triggerHaptic('commit');
+        this.triggerCommitEcho(tab);
+        this.onClearUnread(tab);
+      } else if (result.action === 'rebound') {
+        this.suppressNextClickTab = tab;
+        this.scheduleSuppressClickReset(tab);
+      }
+      this.swipeArmedOnTouch = false;
+      return;
+    }
+
+    if (event.type === TouchType.Cancel) {
+      if (this.activeTouchTab !== tab) return;
+      this.clearArmTimer();
+      this.clearSuppressResetTimer();
+      this.activeTouchTab = '';
+      this.suppressNextClickTab = '';
+      this.swipeArmedOnTouch = false;
+      if (this.swipeState && (this.swipeState.phase === 'pressing'
+        || this.swipeState.phase === 'armed'
+        || this.swipeState.phase === 'stretching'
+        || this.swipeState.phase === 'thresholdReached')) {
+        this.swipeState.reset();
+      }
+    }
+  }
+
+  private handleTabClick(tab: XopcMobileTab): void {
+    if (this.suppressNextClickTab === tab) {
+      this.suppressNextClickTab = '';
+      return;
+    }
+    this.onSelectTab(tab);
+  }
+
+  private handleLongPressTab(tab: XopcMobileTab): void {
+    if (this.swipeArmedOnTouch || this.suppressNextClickTab === tab || this.canSwipeClear(tab)) {
+      return;
+    }
+    this.onLongPressTab(tab);
+  }
+
+  private swipeClearAccessibilityDescription(tab: XopcMobileTab): string {
+    if (!this.canSwipeClear(tab)) return '';
+    return appSettings.effectiveLanguage().startsWith('zh')
+      ? '长按并上滑可清除未读消息'
+      : 'Long press and swipe up to clear unread messages';
+  }
 
   private setTabHovered(tab: XopcMobileTab, hovering: boolean): void {
     if (hovering) {
@@ -78,7 +317,7 @@ export struct XopcFloatingTabBar {
   }
 
   @Builder
-  tabBadge(count: number, attention: boolean) {
+  tabBadge(tab: XopcMobileTab, count: number, attention: boolean) {
     if (count > 0) {
       Text(this.badgeText(count))
         .fontSize(10)
@@ -90,7 +329,22 @@ export struct XopcFloatingTabBar {
         .borderRadius(8)
         .textAlign(TextAlign.Center)
         .maxLines(1)
-        .offset({ x: 13, y: -4 })
+        .offset({ x: TAB_BADGE_OFFSET_X_VP, y: TAB_BADGE_OFFSET_Y_VP })
+        .opacity(this.swipeState?.isDetached(tab) ? 0 : 1)
+        .onAreaChange((_previous: Area, current: Area): void => {
+          if (!this.swipeState || !isUnreadClearableTab(tab)) return;
+          const w = Number(current.width ?? 0);
+          const h = Number(current.height ?? 0);
+          if (w > 0 && h > 0) {
+            const gx = Number(current.globalPosition.x ?? 0);
+            const gy = Number(current.globalPosition.y ?? 0);
+            this.swipeState.updateAnchor(
+              tab,
+              gx + TAB_BADGE_OFFSET_X_VP + w / 2,
+              gy + TAB_BADGE_OFFSET_Y_VP + h / 2,
+            );
+          }
+        })
         .accessibilityLevel('no')
     }
   }
@@ -126,16 +380,20 @@ export struct XopcFloatingTabBar {
       Stack() {
         this.tabPillBackground('ada')
         Stack({ alignContent: Alignment.TopEnd }) {
-          XopcAssistantAvatar({
-            extent: 22,
-            compact: true,
-            activePage: false,
-            agentId: this.assistant?.agentId ?? '',
-            appearance: this.assistant?.appearance ?? 'loopi',
-            revision: this.assistant?.revision ?? 0,
-          })
+          Column() {
+            XopcAssistantAvatar({
+              extent: 22,
+              compact: true,
+              activePage: false,
+              agentId: this.assistant?.agentId ?? '',
+              appearance: this.assistant?.appearance ?? 'loopi',
+              revision: this.assistant?.revision ?? 0,
+            })
+          }
+          .scale({ x: this.tabIconScale('ada'), y: this.tabIconScale('ada') })
+          .animation({ duration: xopcMotionDuration(XOPC_MOTION_MICRO_MS), curve: xopcStandardCurve() })
           if (this.assistantUnread > 0) {
-            this.tabBadge(this.assistantUnread, false)
+            this.tabBadge('ada', this.assistantUnread, false)
           } else if (this.assistantActive) {
             this.tabActiveDot(this.colors.accent)
           }
@@ -148,11 +406,62 @@ export struct XopcFloatingTabBar {
     .backgroundColor(Color.Transparent)
     .hoverEffect(HoverEffect.None)
     .onHover((hovering: boolean): void => { this.setTabHovered('ada', hovering); })
-    .onTouch((event: TouchEvent): void => { this.setTabPress('ada', event); })
+    .onTouch((event: TouchEvent): void => { this.handleTabTouch('ada', event); })
     .accessibilitySelected(this.selectedTab === 'ada')
     .accessibilityText(this.adaAccessibilityLabel())
-    .onClick((): void => { this.onSelectTab('ada'); })
-    .gesture(LongPressGesture({ duration: 350 }).onAction((): void => { this.onLongPressTab('ada'); }))
+    .accessibilityDescription(this.swipeClearAccessibilityDescription('ada'))
+    .onClick((): void => { this.handleTabClick('ada'); })
+  }
+
+  @Builder
+  iconTabContent(
+    tab: XopcMobileTab,
+    icon: Resource,
+    badgeCount: number,
+    showRecordingDot: boolean,
+    attentionBadge: boolean,
+  ) {
+    Stack() {
+      this.tabPillBackground(tab)
+      Stack({ alignContent: Alignment.TopEnd }) {
+        if (tab === 'conversations' || tab === 'workbench' || tab === 'more') {
+          Image(icon)
+            .width(22).height(22)
+            .fillColor(this.selectedTab === tab ? this.colors.accent : this.colors.secondary)
+            .scale({ x: this.tabIconScale(tab), y: this.tabIconScale(tab) })
+            .animation({ duration: xopcMotionDuration(XOPC_MOTION_MICRO_MS), curve: xopcStandardCurve() })
+            .accessibilityLevel('no')
+        } else {
+          SymbolGlyph(icon)
+            .fontSize(20)
+            .fontColor([this.selectedTab === tab ? this.colors.accent : this.colors.secondary])
+            .accessibilityLevel('no')
+        }
+        if (badgeCount > 0) {
+          this.tabBadge(tab, badgeCount, attentionBadge)
+        } else if (showRecordingDot) {
+          this.tabActiveDot(this.recordingActive ? this.colors.danger : this.colors.accent)
+        }
+      }.width(24).height(24).alignContent(Alignment.Center)
+    }.width('100%').height(FLOATING_TAB_ITEM_HEIGHT_VP)
+  }
+
+  @Builder
+  conversationsTab() {
+    Button({ type: ButtonType.Normal, stateEffect: false }) {
+      this.iconTabContent('conversations', $r('app.media.chat_dock_conversations'), this.conversationsUnread, false, false)
+    }
+    .id('floating-tab-conversations')
+    .layoutWeight(1)
+    .constraintSize({ minWidth: 44 }).height(FLOATING_TAB_ITEM_HEIGHT_VP).padding(0)
+    .backgroundColor(Color.Transparent)
+    .hoverEffect(HoverEffect.None)
+    .onHover((hovering: boolean): void => { this.setTabHovered('conversations', hovering); })
+    .onTouch((event: TouchEvent): void => { this.handleTabTouch('conversations', event); })
+    .accessibilitySelected(this.selectedTab === 'conversations')
+    .accessibilityText($r('app.string.sessions'))
+    .accessibilityDescription(this.swipeClearAccessibilityDescription('conversations'))
+    .onClick((): void => { this.handleTabClick('conversations'); })
   }
 
   @Builder
@@ -165,27 +474,7 @@ export struct XopcFloatingTabBar {
     attentionBadge: boolean = true,
   ) {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
-      Stack() {
-        this.tabPillBackground(tab)
-        Stack({ alignContent: Alignment.TopEnd }) {
-          if (tab === 'conversations' || tab === 'workbench' || tab === 'more') {
-            Image(icon)
-              .width(22).height(22)
-              .fillColor(this.selectedTab === tab ? this.colors.accent : this.colors.secondary)
-              .accessibilityLevel('no')
-          } else {
-            SymbolGlyph(icon)
-              .fontSize(20)
-              .fontColor([this.selectedTab === tab ? this.colors.accent : this.colors.secondary])
-              .accessibilityLevel('no')
-          }
-          if (badgeCount > 0) {
-            this.tabBadge(badgeCount, attentionBadge)
-          } else if (showRecordingDot) {
-            this.tabActiveDot(this.recordingActive ? this.colors.danger : this.colors.accent)
-          }
-        }.width(24).height(24).alignContent(Alignment.Center)
-      }.width('100%').height(FLOATING_TAB_ITEM_HEIGHT_VP)
+      this.iconTabContent(tab, icon, badgeCount, showRecordingDot, attentionBadge)
     }
     .id('floating-tab-' + tab)
     .layoutWeight(1)
@@ -196,8 +485,8 @@ export struct XopcFloatingTabBar {
     .onTouch((event: TouchEvent): void => { this.setTabPress(tab, event); })
     .accessibilitySelected(this.selectedTab === tab)
     .accessibilityText(label)
-    .onClick((): void => { this.onSelectTab(tab); })
-    .gesture(LongPressGesture({ duration: 350 }).onAction((): void => { this.onLongPressTab(tab); }))
+    .onClick((): void => { this.handleTabClick(tab); })
+    .gesture(LongPressGesture({ duration: 350 }).onAction((): void => { this.handleLongPressTab(tab); }))
   }
 
   @Builder
@@ -266,8 +555,7 @@ export struct XopcFloatingTabBar {
             if (tab === 'ada') {
               this.adaTab()
             } else if (tab === 'conversations') {
-              this.iconTab('conversations', $r('app.string.sessions'), $r('app.media.chat_dock_conversations'),
-                this.conversationsUnread, false, false)
+              this.conversationsTab()
             } else if (tab === 'workbench') {
               this.iconTab('workbench', $r('app.string.progress'), $r('app.media.chat_dock_progress'),
                 this.pendingAttention)

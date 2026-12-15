@@ -360,6 +360,7 @@ data class ConnectionUiState(
   val conversationsActiveRunCount: Int = 0,
   val spacesSyncRevision: Int = 0,
   val adaActiveRun: Boolean = false,
+  val assistantUnreadSnapshot: ConversationUnreadItem? = null,
   val conversationTaskGroups: Map<String, ConversationTaskGroup> = emptyMap(),
   val conversationSearch: String = "",
   val selectedConversationId: String? = null,
@@ -743,6 +744,8 @@ class GatewayViewModel internal constructor(application: Application, private va
   private var contextJob: Job? = null
   private var contextPanelJob: Job? = null
   private var contextPanelRevision = 0
+  private var markAllOrdinaryReadSeq = 0L
+  private var markAssistantReadSeq = 0L
   private var connectionWaitJob: Job? = null
   private var connectionWaitRevision = 0
   private var referenceJob: Job? = null
@@ -1038,9 +1041,13 @@ class GatewayViewModel internal constructor(application: Application, private va
     }
   }
 
-  fun markAllOrdinaryConversationsRead() {
-    val profile = mutableState.value.profile ?: return
+  fun markAllOrdinaryConversationsRead(onResult: ((Boolean) -> Unit)? = null) {
+    val profile = mutableState.value.profile ?: run {
+      onResult?.invoke(false)
+      return
+    }
     val gatewayId = profile.gatewayId
+    val requestSeq = ++markAllOrdinaryReadSeq
     val prevMap = mutableState.value.conversationUnreadById
     val prevTotal = mutableState.value.conversationUnreadTotal
     val prevLoaded = mutableState.value.conversationUnreadSummaryLoaded
@@ -1057,10 +1064,13 @@ class GatewayViewModel internal constructor(application: Application, private va
         val summary = runInterruptible(Dispatchers.IO) {
           assistantRepository.markAllOrdinaryConversationsRead(gatewayId)
         }
-        if (mutableState.value.profile == profile) applyUnreadSummary(summary)
+        if (mutableState.value.profile == profile && requestSeq == markAllOrdinaryReadSeq) {
+          applyUnreadSummary(summary)
+          onResult?.invoke(true)
+        }
       } catch (error: CancellationException) { throw error }
       catch (_: Exception) {
-        if (mutableState.value.profile == profile) {
+        if (mutableState.value.profile == profile && requestSeq == markAllOrdinaryReadSeq) {
           mutableState.update {
             it.copy(
               conversationUnreadById = prevMap,
@@ -1068,6 +1078,85 @@ class GatewayViewModel internal constructor(application: Application, private va
               conversationUnreadSummaryLoaded = prevLoaded,
             )
           }
+          onResult?.invoke(false)
+        }
+      }
+    }
+  }
+
+  fun markAssistantAllRead(onResult: ((Boolean) -> Unit)? = null) {
+    val profile = mutableState.value.profile ?: run {
+      onResult?.invoke(false)
+      return
+    }
+    val gatewayId = profile.gatewayId
+    val requestSeq = ++markAssistantReadSeq
+    val prevUnreadCount = mutableState.value.me.unreadCount
+    val prevSnapshot = mutableState.value.assistantUnreadSnapshot
+    mutableState.update { state ->
+      state.copy(
+        me = state.me.copy(unreadCount = 0),
+        assistantUnreadSnapshot = state.assistantUnreadSnapshot?.copy(unreadCount = 0),
+      )
+    }
+    viewModelScope.launch {
+      try {
+        val cachedTranscriptId = prevSnapshot?.transcriptId?.takeIf { it.isNotBlank() }
+        val cachedLastSeq = prevSnapshot?.lastSeq ?: 0L
+        val target = if (cachedTranscriptId != null && cachedLastSeq > 0L) {
+          cachedTranscriptId to cachedLastSeq
+        } else {
+          val fetched = runInterruptible(Dispatchers.IO) {
+            assistantRepository.unread(gatewayId)
+          }
+          if (fetched != null && fetched.transcriptId.isNotBlank() && fetched.lastSeq > 0L) {
+            fetched.transcriptId to fetched.lastSeq
+          } else {
+            null
+          }
+        }
+        if (target == null) {
+          if (mutableState.value.profile == profile && requestSeq == markAssistantReadSeq) {
+            onResult?.invoke(true)
+          }
+          return@launch
+        }
+        val (transcriptId, lastSeq) = target
+        val result = runInterruptible(Dispatchers.IO) {
+          assistantRepository.markRead(gatewayId, transcriptId, lastSeq)
+        }
+        if (mutableState.value.profile == profile && requestSeq == markAssistantReadSeq) {
+          mutableState.update { state ->
+            val nextSnap = result?.let {
+              ConversationUnreadItem(
+                conversationId = it.conversationId,
+                transcriptId = it.transcriptId,
+                lastSeq = it.lastSeq,
+                unreadCount = it.unreadCount,
+                hasActiveRun = state.adaActiveRun,
+              )
+            } ?: state.assistantUnreadSnapshot?.copy(
+              transcriptId = transcriptId,
+              lastSeq = lastSeq,
+              unreadCount = 0,
+            )
+            state.copy(
+              me = state.me.copy(unreadCount = result?.unreadCount ?: 0),
+              assistantUnreadSnapshot = nextSnap,
+            )
+          }
+          onResult?.invoke(true)
+        }
+      } catch (error: CancellationException) { throw error }
+      catch (_: Exception) {
+        if (mutableState.value.profile == profile && requestSeq == markAssistantReadSeq) {
+          mutableState.update { state ->
+            state.copy(
+              me = state.me.copy(unreadCount = prevUnreadCount),
+              assistantUnreadSnapshot = prevSnapshot,
+            )
+          }
+          onResult?.invoke(false)
         }
       }
     }
@@ -1078,6 +1167,7 @@ class GatewayViewModel internal constructor(application: Application, private va
       state.copy(
         me = state.me.copy(unreadCount = summary.assistant?.unreadCount ?: 0),
         adaActiveRun = summary.assistant?.hasActiveRun ?: false,
+        assistantUnreadSnapshot = summary.assistant,
         conversationUnreadTotal = summary.totalUnreadCount,
         conversationUnreadById = summary.byConversation,
         conversationUnreadSummaryLoaded = true,
@@ -1167,7 +1257,25 @@ class GatewayViewModel internal constructor(application: Application, private va
     val isIncoming = reason in setOf("assistant_reply", "proactive", "task_result") && unreadCount > 0
 
     if (domain == "assistant") {
-      mutableState.update { it.copy(me = it.me.copy(unreadCount = unreadCount)) }
+      mutableState.update { state ->
+        val prevSnap = state.assistantUnreadSnapshot
+        val resolvedCid = cid.ifBlank { prevSnap?.conversationId ?: state.me.agent?.conversationId.orEmpty() }
+        val resolvedTranscriptId = transcriptId.ifBlank { prevSnap?.transcriptId.orEmpty() }
+        val resolvedLastSeq = if (lastSeq > 0L) lastSeq else (prevSnap?.lastSeq ?: 0L)
+        val nextSnap = if (resolvedCid.isNotBlank() || resolvedTranscriptId.isNotBlank()) {
+          ConversationUnreadItem(
+            conversationId = resolvedCid,
+            transcriptId = resolvedTranscriptId,
+            lastSeq = resolvedLastSeq,
+            unreadCount = unreadCount,
+            hasActiveRun = state.adaActiveRun,
+          )
+        } else prevSnap
+        state.copy(
+          me = state.me.copy(unreadCount = unreadCount),
+          assistantUnreadSnapshot = nextSnap,
+        )
+      }
       val viewingAda = cid.isNotBlank() && cid == viewedAdaConversationId
       if (viewingAda && unreadCount > 0) {
         viewModelScope.launch {
@@ -1239,8 +1347,20 @@ class GatewayViewModel internal constructor(application: Application, private va
             val result = runInterruptible(Dispatchers.IO) {
               assistantRepository.markRead(gatewayId, assistantSnap.transcriptId, lastSeq)
             }
-            if (mutableState.value.profile == profile) mutableState.update {
-              it.copy(me = it.me.copy(unreadCount = result?.unreadCount ?: 0))
+            if (mutableState.value.profile == profile) mutableState.update { state ->
+              val nextSnap = result?.let {
+                ConversationUnreadItem(
+                  conversationId = it.conversationId,
+                  transcriptId = it.transcriptId,
+                  lastSeq = it.lastSeq,
+                  unreadCount = it.unreadCount,
+                  hasActiveRun = state.adaActiveRun,
+                )
+              } ?: state.assistantUnreadSnapshot?.copy(unreadCount = 0)
+              state.copy(
+                me = state.me.copy(unreadCount = result?.unreadCount ?: 0),
+                assistantUnreadSnapshot = nextSnap,
+              )
             }
           }
         }
