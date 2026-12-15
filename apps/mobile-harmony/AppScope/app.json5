@@ -2,8 +2,8 @@
   "app": {
     "bundleName": "ai.xopc.xopc",
     "vendor": "xopcai",
-    "versionCode": 123,
-    "versionName": "0.1.122",
+    "versionCode": 124,
+    "versionName": "0.1.123",
     "icon": "$media:app_icon",
     "label": "$string:app_name"
   }
