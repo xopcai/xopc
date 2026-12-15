@@ -126,6 +126,26 @@ describe('native browser host', () => {
     expect(win.webContents.focus).toHaveBeenCalledTimes(1);
     expect(win.webContents.send).toHaveBeenCalledWith('menu:close-active', { embeddedBrowserFocused: true });
   });
+  it('routes history navigation to a focused editable guest tab and blocks it while read-only', () => {
+    const host = new EmbeddedBrowserHost(win), a = host.ensure(owner());
+    host.present(a.id, { x: 0, y: 0, width: 300, height: 300 });
+    const history = mocks.views[0].webContents.navigationHistory;
+    history.canGoBack = () => true;
+    history.canGoForward = () => true;
+
+    expect(host.navigateFocusedTab('back')).toBe(false);
+    expect(history.goBack).not.toHaveBeenCalled();
+
+    mocks.views[0].webContents.focused = true;
+    expect(host.navigateFocusedTab('back')).toBe(true);
+    expect(host.navigateFocusedTab('forward')).toBe(true);
+    expect(history.goBack).toHaveBeenCalledTimes(1);
+    expect(history.goForward).toHaveBeenCalledTimes(1);
+
+    host.present(a.id, { x: 0, y: 0, width: 300, height: 300 }, { readOnly: true });
+    expect(host.navigateFocusedTab('back')).toBe(true);
+    expect(history.goBack).toHaveBeenCalledTimes(1);
+  });
   it('rejects a guest or iframe even when it navigates to a loopback URL', () => {
     const handlers = new Map(); registerBrowserIpc({ handle: (name: string, fn: any) => handlers.set(name, fn) } as any, () => win);
     const guest = { getURL: () => 'http://localhost:5173/' };

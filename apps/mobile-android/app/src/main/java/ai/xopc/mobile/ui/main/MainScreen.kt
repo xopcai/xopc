@@ -257,6 +257,7 @@ import java.util.Locale
 import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
@@ -1823,7 +1824,11 @@ internal fun MainContent(
     if (isPaired && activeTab == MobileTab.Conversations && topRoute == null) openNewOrdinaryDraft(fromRoot = true)
   }
   LaunchedEffect(sidebar.open, gatewayScope) {
-    if (isPaired && sidebar.open) onRefreshRecentConversations()
+    if (isPaired && sidebar.open) {
+      // Wait for the drawer settle spring to land so the refresh state update does not stutter mid-slide.
+      snapshotFlow { sidebar.progress >= 0.995f && !sidebar.dragging }.first { it }
+      onRefreshRecentConversations()
+    }
   }
 
   fun openTaskConversation(taskId: String) {
@@ -3500,13 +3505,16 @@ internal fun MainContent(
             })
         }
       }
+      val sidebarRecents = remember(connection.recentConversations, assistantConversationId) {
+        connection.recentConversations.orEmpty().filter {
+          it.id != assistantConversationId && it.status != "archived"
+        }
+      }
       ChatSidebar(
         state = sidebar,
         width = sidebarWidth,
         creatingConversation = connection.creatingConversation,
-        recentConversations = connection.recentConversations.orEmpty().filter {
-          it.id != assistantConversationId && it.status != "archived"
-        },
+        recentConversations = sidebarRecents,
         unreadByConversation = connection.conversationUnreadById,
         hasUnreadSummary = connection.conversationUnreadSummaryLoaded,
         selectedConversationId = conversationId,
@@ -3889,6 +3897,7 @@ private fun VoiceCallOverlay(
   }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MainScaffoldLayout(
   modifier: Modifier,
@@ -3911,23 +3920,43 @@ private fun MainScaffoldLayout(
     val leftBackEdge = maxOf(WindowInsets.systemGestures.getLeft(density, layoutDirection), backEdge)
     val rightBackEdge = maxOf(WindowInsets.systemGestures.getRight(density, layoutDirection), backEdge)
     val sidebarWidthPx = with(density) { sidebarWidth.toPx() }
-    Scaffold(
-      modifier = Modifier.imePadding().then(if (sidebar.open) Modifier.semantics { hideFromAccessibility() } else Modifier),
-      containerColor = MaterialTheme.colorScheme.background,
-      bottomBar = bottomBar,
-    ) { insets ->
-      val sidebarGesture = Modifier.horizontalSwipe(
-        sidebarGestureEnabled && !sidebar.open && sidebarWidthPx > 0,
-        leftBackEdge, rightBackEdge, allowLeft = false, respectExclusions = true,
+    val latestGestureEnabled by rememberUpdatedState(sidebarGestureEnabled)
+    val latestCloseKeyboard by rememberUpdatedState(onCloseKeyboard)
+    val latestOpenSidebar by rememberUpdatedState(onOpenSidebar)
+    val imeVisible by rememberUpdatedState(WindowInsets.isImeVisible)
+    val sidebarGesture = remember(leftBackEdge, rightBackEdge, sidebarWidthPx, sidebar, density) {
+      Modifier.horizontalSwipe(
+        leftGestureEdge = leftBackEdge,
+        rightGestureEdge = rightBackEdge,
+        allowLeft = false,
+        respectExclusions = true,
+        enabledProvider = { latestGestureEnabled && !sidebar.open && sidebarWidthPx > 0f },
+        onPrepare = { sidebar.prepareDrag() },
+        onCancelPrepare = { sidebar.cancelPrepare() },
         onDrag = { distance ->
-          if (!sidebar.dragging) onCloseKeyboard()
+          if (!sidebar.dragging && imeVisible) latestCloseKeyboard()
           sidebar.drag(distance, sidebarWidthPx)
         },
         onRelease = { distance, speed ->
-          if (sidebar.release(distance, speed, sidebarWidthPx, density.density, opening = true)) onOpenSidebar()
+          if (sidebar.release(distance, speed, sidebarWidthPx, density.density, opening = true)) {
+            latestOpenSidebar()
+          }
         },
         onCancel = { sidebar.finishDrag() },
       )
+    }
+    Scaffold(
+      modifier = Modifier
+        .imePadding()
+        .graphicsLayer {
+          // Pure draw-phase GPU parallax shift as the drawer slides in.
+          val p = sidebar.progress
+          translationX = if (p > 0f) p * sidebarWidthPx * SIDEBAR_CONTENT_PARALLAX_FRACTION else 0f
+        }
+        .then(if (sidebar.open) Modifier.semantics { hideFromAccessibility() } else Modifier),
+      containerColor = MaterialTheme.colorScheme.background,
+      bottomBar = bottomBar,
+    ) { insets ->
       page(insets, sidebarGesture)
     }
     overlays(sidebarWidth)
@@ -4208,18 +4237,14 @@ private fun DraftAttachmentStrip(items: List<ChatAttachment>, scopeKey: String?,
     }
   }
   if (previewItem != null) {
-    XopcBottomSheet(XopcSheetPreset.Large, onDismissRequest = { previewId = null },
+    MobilePreviewSheet(onClose = { previewId = null },
       modifier = Modifier.testTag("$tagPrefix-attachment-preview")) {
       val loaded by produceState<Pair<Boolean, Bitmap?>>(false to null,
         scopeKey, previewItem.id, previewItem.size) {
         value = true to runCatching { onPreviewImage(previewItem) }.getOrNull()
       }
-      Text(previewItem.name, modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
-        style = MaterialTheme.typography.titleMedium, maxLines = 2,
-        overflow = TextOverflow.Ellipsis)
-      Box(modifier = Modifier.fillMaxWidth()
-        .height((LocalConfiguration.current.screenHeightDp * 0.6f).dp)
-        .padding(16.dp), contentAlignment = Alignment.Center) {
+      PreviewHeader(previewItem.name, onClose = { previewId = null })
+      Box(modifier = Modifier.weight(1f).fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
         if (loaded.second != null) Image(loaded.second!!.asImageBitmap(),
           contentDescription = previewItem.name, modifier = Modifier.fillMaxSize()
             .testTag("$tagPrefix-attachment-preview-image"), contentScale = ContentScale.Fit)
@@ -4230,16 +4255,17 @@ private fun DraftAttachmentStrip(items: List<ChatAttachment>, scopeKey: String?,
     }
   }
   if (previewFile != null) {
-    XopcBottomSheet(XopcSheetPreset.Large, onDismissRequest = { previewId = null },
+    MobilePreviewSheet(onClose = { previewId = null },
       modifier = Modifier.testTag("$tagPrefix-file-preview")) {
       val loaded by produceState<Pair<Boolean, ByteArray?>>(false to null, scopeKey, previewFile.id) {
         value = true to runCatching { onPreviewFile(previewFile) }.getOrNull()
       }
-      Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(previewFile.name, style = MaterialTheme.typography.titleMedium)
+      PreviewHeader(previewFile.name, onClose = { previewId = null })
+      Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+        contentAlignment = Alignment.Center) {
         if (!loaded.first) BrandLoadingIndicator()
         else if (loaded.second != null) FilePreviewContent(previewFile.name, previewFile.mimeType, loaded.second!!,
-          modifier = Modifier.fillMaxWidth().heightIn(max = 480.dp))
+          modifier = Modifier.fillMaxSize())
         else Text(stringResource(R.string.message_preview_unavailable))
       }
     }

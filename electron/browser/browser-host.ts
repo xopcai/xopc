@@ -222,6 +222,16 @@ export class EmbeddedBrowserHost {
     return typeof tab.contents.isFocused === 'function' ? tab.contents.isFocused() : false;
   }
 
+  navigateFocusedTab(direction: 'back' | 'forward'): boolean {
+    if (!this.active || !this.hasFocusedTab()) return false;
+    const tab = this.tabs.get(this.active);
+    if (!tab || tab.contents.isDestroyed()) return false;
+    if (!tab.readOnly) {
+      this.command(tab.state.id, direction);
+    }
+    return true;
+  }
+
   private emit(event: EmbeddedBrowserEvent) {
     if (!this.win.isDestroyed() && !this.win.webContents.isDestroyed()) {
       this.win.webContents.send('browser:event', event);
@@ -1512,6 +1522,11 @@ export class EmbeddedBrowserService {
   hasFocusedTab(): boolean {
     if (!this.currentWindow || this.currentWindow.isDestroyed()) return false;
     return this.hosts.get(this.currentWindow)?.hasFocusedTab() ?? false;
+  }
+
+  navigateFocusedTab(direction: 'back' | 'forward'): boolean {
+    if (!this.currentWindow || this.currentWindow.isDestroyed()) return false;
+    return this.hosts.get(this.currentWindow)?.navigateFocusedTab(direction) ?? false;
   }
 
   setScreenLocked(locked: boolean): void {

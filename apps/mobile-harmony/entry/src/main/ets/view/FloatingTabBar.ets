@@ -115,6 +115,17 @@ export struct XopcFloatingTabBar {
     return 0;
   }
 
+  private badgeCountForTab(tab: XopcMobileTab): number {
+    if (tab === 'ada') return this.assistantUnread;
+    if (tab === 'conversations') return this.conversationsUnread;
+    if (tab === 'workbench') return this.pendingAttention;
+    return 0;
+  }
+
+  private showRecordingDotForTab(tab: XopcMobileTab): boolean {
+    return tab === 'notes' && this.recordingAvailable;
+  }
+
   private triggerHaptic(stage: 'armed' | 'threshold' | 'commit'): void {
     const duration = stage === 'threshold' ? 24 : (stage === 'commit' ? 16 : 10);
     try {
@@ -317,9 +328,9 @@ export struct XopcFloatingTabBar {
   }
 
   @Builder
-  tabBadge(tab: XopcMobileTab, count: number, attention: boolean) {
-    if (count > 0) {
-      Text(this.badgeText(count))
+  tabBadge(tab: XopcMobileTab, attention: boolean) {
+    if (this.badgeCountForTab(tab) > 0) {
+      Text(this.badgeText(this.badgeCountForTab(tab)))
         .fontSize(10)
         .fontWeight(FontWeight.Medium)
         .fontColor(attention ? this.colors.attentionForeground : this.colors.onAccent)
@@ -350,11 +361,11 @@ export struct XopcFloatingTabBar {
   }
 
   @Builder
-  tabActiveDot(color: ResourceColor) {
+  tabActiveDot(isRecordingDot: boolean = false) {
     Circle()
       .width(7)
       .height(7)
-      .fill(color)
+      .fill(isRecordingDot && this.recordingActive ? this.colors.danger : this.colors.accent)
       .offset({ x: 4, y: -2 })
       .accessibilityLevel('no')
   }
@@ -393,9 +404,9 @@ export struct XopcFloatingTabBar {
           .scale({ x: this.tabIconScale('ada'), y: this.tabIconScale('ada') })
           .animation({ duration: xopcMotionDuration(XOPC_MOTION_MICRO_MS), curve: xopcStandardCurve() })
           if (this.assistantUnread > 0) {
-            this.tabBadge('ada', this.assistantUnread, false)
+            this.tabBadge('ada', false)
           } else if (this.assistantActive) {
-            this.tabActiveDot(this.colors.accent)
+            this.tabActiveDot(false)
           }
         }.width(24).height(24).alignContent(Alignment.Center)
       }.width('100%').height(FLOATING_TAB_ITEM_HEIGHT_VP)
@@ -417,8 +428,6 @@ export struct XopcFloatingTabBar {
   iconTabContent(
     tab: XopcMobileTab,
     icon: Resource,
-    badgeCount: number,
-    showRecordingDot: boolean,
     attentionBadge: boolean,
   ) {
     Stack() {
@@ -437,10 +446,10 @@ export struct XopcFloatingTabBar {
             .fontColor([this.selectedTab === tab ? this.colors.accent : this.colors.secondary])
             .accessibilityLevel('no')
         }
-        if (badgeCount > 0) {
-          this.tabBadge(tab, badgeCount, attentionBadge)
-        } else if (showRecordingDot) {
-          this.tabActiveDot(this.recordingActive ? this.colors.danger : this.colors.accent)
+        if (this.badgeCountForTab(tab) > 0) {
+          this.tabBadge(tab, attentionBadge)
+        } else if (this.showRecordingDotForTab(tab)) {
+          this.tabActiveDot(true)
         }
       }.width(24).height(24).alignContent(Alignment.Center)
     }.width('100%').height(FLOATING_TAB_ITEM_HEIGHT_VP)
@@ -449,7 +458,7 @@ export struct XopcFloatingTabBar {
   @Builder
   conversationsTab() {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
-      this.iconTabContent('conversations', $r('app.media.chat_dock_conversations'), this.conversationsUnread, false, false)
+      this.iconTabContent('conversations', $r('app.media.chat_dock_conversations'), false)
     }
     .id('floating-tab-conversations')
     .layoutWeight(1)
@@ -469,12 +478,10 @@ export struct XopcFloatingTabBar {
     tab: XopcMobileTab,
     label: Resource,
     icon: Resource,
-    badgeCount: number = 0,
-    showRecordingDot: boolean = false,
     attentionBadge: boolean = true,
   ) {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
-      this.iconTabContent(tab, icon, badgeCount, showRecordingDot, attentionBadge)
+      this.iconTabContent(tab, icon, attentionBadge)
     }
     .id('floating-tab-' + tab)
     .layoutWeight(1)
@@ -557,14 +564,13 @@ export struct XopcFloatingTabBar {
             } else if (tab === 'conversations') {
               this.conversationsTab()
             } else if (tab === 'workbench') {
-              this.iconTab('workbench', $r('app.string.progress'), $r('app.media.chat_dock_progress'),
-                this.pendingAttention)
+              this.iconTab('workbench', $r('app.string.progress'), $r('app.media.chat_dock_progress'), true)
             } else if (tab === 'notes') {
-              this.iconTab('notes', $r('app.string.notes'), $r('sys.symbol.doc_text'), 0, this.recordingAvailable)
+              this.iconTab('notes', $r('app.string.notes'), $r('sys.symbol.doc_text'), false)
             } else if (tab === 'more') {
-              this.iconTab('more', $r('app.string.more'), $r('app.media.chat_dock_more'))
+              this.iconTab('more', $r('app.string.more'), $r('app.media.chat_dock_more'), false)
             } else if (tab === 'library') {
-              this.iconTab('library', $r('app.string.library_title'), $r('sys.symbol.doc'))
+              this.iconTab('library', $r('app.string.library_title'), $r('sys.symbol.doc'), false)
             } else if (isPinnedSpaceTab(tab)) {
               this.pinnedSpaceTab(tab, pinnedSpaceIdFromTab(tab))
             }

@@ -21,6 +21,7 @@ import { sidebarSectionLabelClass } from '@/components/shell/sidebar-create-sect
 import { showComposerNotification } from '@/features/chat/composer/composer-notifications';
 import { useChatRunPresenceStore } from '@/features/chat/session/chat-run-presence-store';
 import { isSessionSliceLive, useChatSessionStore } from '@/features/chat/session/chat-session-store';
+import { useSessionRecoveryStore } from '@/features/chat/session/session-recovery-store';
 import type { Project } from '@/features/projects/api';
 import { ProjectUnderstandingAction } from '@/features/projects/project-understanding';
 import type { SessionMetadata } from '@/features/sessions/session.types';
@@ -284,9 +285,15 @@ export function SidebarProjectSection({
     if (!isCollapsed) return false;
     return unpinnedSessions.some((session) => isSessionSliceLive(state.sessions[session.key]));
   });
+  const projectRecoveryPending = useSessionRecoveryStore((state) => {
+    if (!isCollapsed) return false;
+    return unpinnedSessions.some((session) => Boolean(state.byConversationId[session.key]));
+  });
   const bubbledStatus = projectLiveRun || projectRunPresence === 'running'
     ? 'running'
-    : projectRunPresence;
+    : projectRecoveryPending
+      ? 'recovery'
+      : projectRunPresence;
 
   const hasExpandedBody = !isCollapsed && (visibleSessions.length > 0 || canToggleSessionLimit);
 
@@ -368,6 +375,13 @@ export function SidebarProjectSection({
                     <span className="absolute size-full animate-ping rounded-full bg-accent/70" aria-hidden />
                     <span className="relative size-1.5 rounded-full bg-accent" aria-hidden />
                   </span>
+                ) : bubbledStatus === 'recovery' ? (
+                  <span
+                    data-project-recovery="pending"
+                    className="size-2 rounded-full bg-amber-500 ring-2 ring-amber-500/25"
+                    title={sb.taskSessionRecoveryPending}
+                    aria-label={sb.taskSessionRecoveryPending}
+                  />
                 ) : bubbledStatus ? (
                   <span
                     className={cn(

@@ -995,55 +995,65 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
     DisposableEffect(noteId, attachmentToPreview.id) { onDispose {
       runCatching { audioPlayer?.stop() }; audioPlayer?.release(); audioFile.delete()
     } }
-    AlertDialog(onDismissRequest = { previewAttachment = null },
+    MobilePreviewSheet(
+      onClose = { previewAttachment = null },
       modifier = Modifier.testTag("note-attachment-preview"),
-      title = { Text(attachmentToPreview.fileName) },
-      text = { when {
-        !preview.first -> BrandLoadingPanel(minHeight = 120.dp)
-        content == null -> Text(stringResource(R.string.notes_file_preview_unavailable))
-        attachmentToPreview.type == "image" -> {
-          val decoded by produceState<Pair<Boolean, android.graphics.Bitmap?>>(false to null, content) {
-            value = true to kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-              decodeChatThumbnail(content, 1200)
+    ) {
+      PreviewHeader(attachmentToPreview.fileName, onClose = { previewAttachment = null })
+      Box(
+        modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+        contentAlignment = Alignment.Center,
+      ) {
+        when {
+          !preview.first -> BrandLoadingPanel(minHeight = 120.dp)
+          content == null -> Text(stringResource(R.string.notes_file_preview_unavailable))
+          attachmentToPreview.type == "image" -> {
+            val decoded by produceState<Pair<Boolean, android.graphics.Bitmap?>>(false to null, content) {
+              value = true to kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                decodeChatThumbnail(content, 2048)
+              }
             }
+            val image = decoded.second
+            if (!decoded.first) BrandLoadingPanel(minHeight = 120.dp)
+            else if (image != null) ZoomableMessageImage(
+              image,
+              attachmentToPreview.fileName,
+              attachmentToPreview.id,
+              active = true,
+              modifier = Modifier.fillMaxSize(),
+            ) {}
+            else Text(stringResource(R.string.notes_file_preview_unavailable))
           }
-          val image = decoded.second
-          if (!decoded.first) BrandLoadingPanel(minHeight = 120.dp)
-          else if (image != null) Image(image.asImageBitmap(), contentDescription = attachmentToPreview.fileName,
-            modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp), contentScale = ContentScale.Fit)
-          else Text(stringResource(R.string.notes_file_preview_unavailable))
-        }
-        attachmentToPreview.type == "audio" -> Button(enabled = !audioPreparing, onClick = {
-          if (audioPlayer != null) {
-            runCatching { audioPlayer?.stop() }; audioPlayer?.release(); audioPlayer = null
-          } else scope.launch {
-            audioPreparing = true
-            val prepared = runCatching {
-              kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                audioFile.writeBytes(content)
-                MediaPlayer().apply {
-                  setDataSource(audioFile.absolutePath)
-                  prepare()
+          attachmentToPreview.type == "audio" -> Button(enabled = !audioPreparing, onClick = {
+            if (audioPlayer != null) {
+              runCatching { audioPlayer?.stop() }; audioPlayer?.release(); audioPlayer = null
+            } else scope.launch {
+              audioPreparing = true
+              val prepared = runCatching {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                  audioFile.writeBytes(content)
+                  MediaPlayer().apply {
+                    setDataSource(audioFile.absolutePath)
+                    prepare()
+                  }
+                }
+              }.getOrNull()
+              audioPreparing = false
+              if (prepared != null) {
+                prepared.setOnCompletionListener { player -> player.release(); audioPlayer = null }
+                audioPlayer = prepared
+                runCatching { prepared.start() }.onFailure {
+                  prepared.release(); audioPlayer = null
                 }
               }
-            }.getOrNull()
-            audioPreparing = false
-            if (prepared != null) {
-              prepared.setOnCompletionListener { player -> player.release(); audioPlayer = null }
-              audioPlayer = prepared
-              runCatching { prepared.start() }.onFailure {
-                prepared.release(); audioPlayer = null
-              }
             }
-          }
-        }) { Text(stringResource(if (audioPlayer == null) R.string.voice_preview
-          else R.string.voice_record_stop)) }
-        else -> FilePreviewContent(attachmentToPreview.fileName, attachmentToPreview.mimeType,
-          content, modifier = Modifier.heightIn(max = 420.dp))
-      } },
-      confirmButton = { TextButton(onClick = { previewAttachment = null }) {
-        Text(stringResource(R.string.assistant_close))
-      } })
+          }) { Text(stringResource(if (audioPlayer == null) R.string.voice_preview
+            else R.string.voice_record_stop)) }
+          else -> FilePreviewContent(attachmentToPreview.fileName, attachmentToPreview.mimeType,
+            content, modifier = Modifier.fillMaxSize())
+        }
+      }
+    }
   }
   if (aiOpen) XopcBottomSheet(XopcSheetPreset.Medium, onDismissRequest = { aiOpen = false },
     modifier = Modifier.testTag("note-ai-sheet")) {

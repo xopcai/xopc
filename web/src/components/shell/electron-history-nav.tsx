@@ -1,11 +1,14 @@
 import { ArrowLeft, ArrowRight } from 'lucide-react';
-import { memo, useLayoutEffect, useState } from 'react';
+import { memo, useLayoutEffect, useSyncExternalStore } from 'react';
 import { useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 
 import { APP_CHROME_NO_DRAG_CLASS } from '@/components/shell/app-chrome';
 import {
   advanceElectronHistory,
-  type ElectronHistorySnapshot,
+  getElectronHistorySnapshot,
+  getHistoryAvailabilityFromSnapshot,
+  subscribeElectronHistory,
+  syncElectronHistoryLocation,
 } from '@/components/shell/electron-history-state';
 import { Button } from '@/components/ui/button';
 import { messages } from '@/i18n/messages';
@@ -13,25 +16,21 @@ import { cn } from '@/lib/cn';
 import { isElectron } from '@/lib/electron-env';
 import { useLocaleStore } from '@/stores/locale-store';
 
-let sharedHistorySnapshot: ElectronHistorySnapshot | undefined;
-
 function useHashHistoryNavAvailability() {
   const location = useLocation();
   const navigationType = useNavigationType();
-  const [snapshot, setSnapshot] = useState(() => {
-    sharedHistorySnapshot = advanceElectronHistory(sharedHistorySnapshot, location.key, navigationType);
-    return sharedHistorySnapshot;
-  });
+  const snapshot = useSyncExternalStore(
+    subscribeElectronHistory,
+    getElectronHistorySnapshot,
+    getElectronHistorySnapshot,
+  );
 
   useLayoutEffect(() => {
-    sharedHistorySnapshot = advanceElectronHistory(sharedHistorySnapshot, location.key, navigationType);
-    setSnapshot(sharedHistorySnapshot);
+    syncElectronHistoryLocation(location.key, navigationType);
   }, [location.key, navigationType]);
 
-  return {
-    canGoBack: snapshot.index > 0,
-    canGoForward: snapshot.index < snapshot.entries.length - 1,
-  };
+  const effective = advanceElectronHistory(snapshot, location.key, navigationType);
+  return getHistoryAvailabilityFromSnapshot(effective);
 }
 
 export const ElectronHistoryNav = memo(function ElectronHistoryNav({

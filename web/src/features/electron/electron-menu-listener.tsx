@@ -1,8 +1,17 @@
-import { useEffect, useRef } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { ArrowLeft, ArrowRight } from 'lucide-react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 
+import {
+  canNavigateElectronHistory,
+  syncElectronHistoryLocation,
+} from '@/components/shell/electron-history-state';
 import { useChatSessionStore } from '@/features/chat/session/chat-session-store';
 import { navigateToNewChat } from '@/features/chat/session/new-chat-navigation';
+import {
+  createElectronPointerNavigationController,
+  type SwipeNavigationFeedback,
+} from '@/features/electron/electron-pointer-navigation';
 import { createNoteAndStartRecording } from '@/features/notes/recordings/start-voice-note';
 import {
   classifyChatRouteForClose,
@@ -10,19 +19,66 @@ import {
   focusPrimaryChatComposer,
   hasBlockingAlertDialog,
 } from '@/lib/close-active-shortcut';
+import { cn } from '@/lib/cn';
 import { isElectron } from '@/lib/electron-env';
 import { useSidebarStore } from '@/stores/sidebar-store';
 
+function ElectronSwipeNavIndicator({ feedback }: { feedback: SwipeNavigationFeedback }) {
+  const isBack = feedback.direction < 0;
+  const offsetPx = Math.round((1 - feedback.progress) * 28);
+  const translateX = isBack ? -offsetPx : offsetPx;
+
+  return (
+    <div
+      aria-hidden="true"
+      data-testid="electron-swipe-nav-indicator"
+      data-direction={isBack ? 'back' : 'forward'}
+      data-committed={feedback.committed ? 'true' : 'false'}
+      className={cn(
+        'pointer-events-none fixed top-1/2 z-[75] flex size-10 items-center justify-center rounded-full border shadow-elevated backdrop-blur-md transition-[opacity,background-color,border-color,color] duration-150 motion-reduce:transition-none',
+        isBack ? 'left-3' : 'right-3',
+        feedback.committed
+          ? 'border-accent bg-accent text-on-accent opacity-0'
+          : 'border-edge bg-surface-overlay/95 text-fg',
+      )}
+      style={{
+        opacity: feedback.committed ? 0 : Math.min(1, 0.35 + feedback.progress * 0.65),
+        transform: `translate3d(${translateX}px, -50%, 0) scale(${feedback.committed ? 1.06 : 0.92 + feedback.progress * 0.08})`,
+      }}
+    >
+      {isBack ? (
+        <ArrowLeft className="size-4" strokeWidth={1.75} />
+      ) : (
+        <ArrowRight className="size-4" strokeWidth={1.75} />
+      )}
+    </div>
+  );
+}
+
 export function ElectronMenuListener() {
   const navigate = useNavigate();
-  const { pathname } = useLocation();
-  const pathnameRef = useRef(pathname);
-  pathnameRef.current = pathname;
+  const location = useLocation();
+  const navigationType = useNavigationType();
+  const pathnameRef = useRef(location.pathname);
+  pathnameRef.current = location.pathname;
+  const [swipeFeedback, setSwipeFeedback] = useState<SwipeNavigationFeedback | null>(null);
+
+  useLayoutEffect(() => {
+    if (!isElectron()) return;
+    syncElectronHistoryLocation(location.key, navigationType);
+  }, [location.key, navigationType]);
 
   useEffect(() => {
     if (!isElectron()) return;
     const api = window.electronAPI;
     if (!api?.menu) return;
+
+    const pointerNav = createElectronPointerNavigationController({
+      platform: api.platform,
+      canNavigate: canNavigateElectronHistory,
+      onNavigate: (delta) => navigate(delta),
+      onSwipeFeedback: setSwipeFeedback,
+    });
 
     const openFreshChat = () => {
       navigateToNewChat(navigate, '/chat/new', { state: { forceNewChat: true } });
@@ -59,7 +115,7 @@ export function ElectronMenuListener() {
     });
 
     const offHistory = api.menu.onHistoryNavigate((delta) => {
-      navigate(delta);
+      pointerNav.handleExternalNavigation(delta);
     });
 
     const offCloseActive = api.menu.onCloseActive?.((payload) => {
@@ -78,7 +134,15 @@ export function ElectronMenuListener() {
       void api.menu?.invoke('window.close');
     });
 
+    window.addEventListener('mousedown', pointerNav.handleMouseDown);
+    window.addEventListener('mouseup', pointerNav.handleMouseUp);
+    window.addEventListener('wheel', pointerNav.handleWheel, { passive: true });
+
     return () => {
+      window.removeEventListener('mousedown', pointerNav.handleMouseDown);
+      window.removeEventListener('mouseup', pointerNav.handleMouseUp);
+      window.removeEventListener('wheel', pointerNav.handleWheel);
+      pointerNav.dispose();
       offNav();
       offPalette();
       offQuickCapture();
@@ -88,5 +152,5 @@ export function ElectronMenuListener() {
     };
   }, [navigate]);
 
-  return null;
+  return swipeFeedback ? <ElectronSwipeNavIndicator feedback={swipeFeedback} /> : null;
 }

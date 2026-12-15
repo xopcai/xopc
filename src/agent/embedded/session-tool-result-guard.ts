@@ -601,11 +601,20 @@ class ToolResultGuard {
     }
     if (this.allowSyntheticToolResults) {
       for (const [id, name] of this.pending.entries()) {
-        const synthetic = makeMissingToolResult({
+        const syntheticBase = makeMissingToolResult({
           toolCallId: id,
           toolName: name,
           text: this.opts.missingToolResultText,
         });
+        const synthetic = this.interruptedByRestart
+          ? ({
+              ...syntheticBase,
+              metadata: {
+                ...((syntheticBase as { metadata?: Record<string, unknown> }).metadata ?? {}),
+                interruptedByRestart: true,
+              },
+            } as unknown as AgentMessage)
+          : syntheticBase;
         const flushed = this.applyBeforeWriteHook(
           this.persistToolResult(this.withActiveTurnId(this.persistMessage(synthetic)), {
             toolCallId: id,

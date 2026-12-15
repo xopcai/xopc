@@ -47,7 +47,7 @@ function mapSentinel(row: SentinelRow): RestartSentinelRecord {
   };
 }
 
-export const DEFAULT_RESTART_SENTINEL_TTL_MS = 5 * 60_000;
+export const DEFAULT_RESTART_SENTINEL_TTL_MS = 30 * 60_000;
 
 export function upsertRestartSentinel(input: {
   conversationId: string;

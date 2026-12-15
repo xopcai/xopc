@@ -24,6 +24,7 @@ import {
   assertTrustedRenderer,
   isTrustedElectronRendererUrl,
 } from './trusted-renderer.js';
+import { attachWindowHistoryNavigation } from './window-lifecycle.js';
 
 export function redactUrlForLog(href: string): string {
   if (href.startsWith('data:')) {
@@ -304,6 +305,7 @@ export function registerWindowShellIpc(ipcMain: IpcMain, deps: WindowShellIpcDep
       },
     });
     spacePopoutWindows.set(extensionId, popout);
+    attachWindowHistoryNavigation(popout);
     popout.on('closed', () => {
       if (spacePopoutWindows.get(extensionId) === popout) {
         spacePopoutWindows.delete(extensionId);

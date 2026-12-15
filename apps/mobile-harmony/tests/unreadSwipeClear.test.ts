@@ -278,6 +278,10 @@ describe('HarmonyOS unread swipe-clear geometry & state machine', () => {
     expect(overlay).toContain('XopcUnreadClearOverlay');
     expect(overlay).toContain('HitTestMode.None');
     expect(overlay).toContain('quadraticCurveTo');
+    // Guard against ArkUI V2 @Builder pass-by-value freezing tab badge counts after unread clears.
+    expect(tabBar).toContain('if (this.badgeCountForTab(tab) > 0)');
+    expect(tabBar).toContain('Text(this.badgeText(this.badgeCountForTab(tab)))');
+    expect(tabBar).not.toMatch(/this\.(?:tabBadge|iconTabContent|iconTab)\([^)]*this\.(?:conversationsUnread|assistantUnread|pendingAttention)/);
     expect(overlay).not.toMatch(/['"]#[0-9a-fA-F]{6,8}['"]/);
     expect(home).toContain('XopcUnreadClearOverlay(');
     expect(home).toContain('handleClearTabUnread(');

@@ -8,6 +8,7 @@ import { clearChatSkillsCache, clearSkillPaletteCaches } from '@/features/chat/p
 import { invalidateConfiguredModelsCache } from '@/features/chat/api/registry-api';
 import { clearConnectorPaletteCache } from '@/features/search/global-command-palette/connector-palette-api';
 import { startChatRunStateBridge } from '@/features/chat/session/chat-run-state-bridge';
+import { startSessionRecoverySync } from '@/features/chat/session/session-recovery-store';
 import { startAgentRunStreamEventBridge } from '@/features/gateway/agent-run-stream-event-bridge';
 import { bumpAgentAvatarCacheRevision } from '@/features/settings/agents/agent-avatar-cache';
 import { isAgentCatalogCacheKey } from '@/features/gateway/agent-catalog-cache';
@@ -27,6 +28,10 @@ export function GatewayRealtimeBridge() {
   const identity = useGatewayStore(state => state.conversationId);
   useEffect(() => startAgentRunStreamEventBridge(), []);
   useEffect(() => startChatRunStateBridge(), [identity]);
+  useEffect(() => {
+    if (!identity) return;
+    return startSessionRecoverySync();
+  }, [identity]);
   useEffect(() => {
     let disposed = false;
     let flushScheduled = false;

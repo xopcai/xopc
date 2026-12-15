@@ -1,12 +1,14 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { Hono } from 'hono';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { rotateGatewayBootId, getGatewayBootId } from '../../../infra/gateway-boot-id.js';
 import { classifyToolSideEffect, isAutoReplaySafeTool } from '../../../agent/orchestration/tool-side-effect.js';
 import { findUnconfirmedToolEffect } from '../../../agent/orchestration/turn-recovery.js';
 import {
+  appendTranscriptEntry,
   beginToolExecutionJournal,
   claimNextSessionInput,
   claimResearchCheckpoint,
@@ -32,11 +34,14 @@ import { readCurrentTranscriptId } from '../../../storage/sqlite/session-instanc
 import { getSqliteDatabase } from '../../../storage/sqlite/transaction.js';
 import { TaskApplicationService } from '../../../tasks/task-application-service.js';
 import { TaskRunRepository } from '../../../tasks/task-run-repository.js';
+import { registerSessionsRoutes } from '../../hono/routes/sessions.js';
 import { SessionInputCoordinator } from '../session-input-coordinator.js';
 import {
   getSessionRecoveryState,
+  listPendingSessionRecoveries,
   reconcileRestartSentinels,
   resolveSessionRecovery,
+  resolveSessionRecoveryBatch,
 } from '../restart-recovery.js';
 
 describe('durable restart recovery (P0-P2)', () => {
@@ -443,5 +448,285 @@ describe('durable restart recovery (P0-P2)', () => {
     const summary = reconcileRestartSentinels(now + 10_000);
     expect(summary.resumedConversations).toContain(conversationId);
     expect(getSessionInputById(conversationId, recent.id)?.status).toBe('queued');
+  });
+
+  it('auto-resumes read-only shell commands like gh pr diff and git status without pausing for review', () => {
+    const transcriptId = readCurrentTranscriptId(getSqliteDatabase(), conversationId)!;
+    expect(classifyToolSideEffect('exec_command', { cmd: 'gh pr diff 14499 | head -n 50' })).toBe('read_only');
+    expect(classifyToolSideEffect('exec_command', { cmd: 'git status && git diff --stat' })).toBe('read_only');
+    expect(classifyToolSideEffect('exec_command', { cmd: 'pnpm test' })).toBe('reconcilable');
+    expect(classifyToolSideEffect('exec_command', { cmd: 'curl -X POST https://example.com/pay' })).toBe('irreversible');
+    expect(classifyToolSideEffect('exec_command', { cmd: 'git diff > /tmp/out.txt' })).toBe('irreversible');
+
+    const input = insertSessionInput({
+      id: 'msg-pr-review', conversationId, clientMessageId: 'c-pr-review',
+      requestedDelivery: 'next', effectiveDelivery: 'next', status: 'queued',
+      content: '/code-review https://github.com/org/repo/pull/14499', origin,
+    });
+    claimNextSessionInput(conversationId, 'run-pr-review');
+
+    beginToolExecutionJournal({
+      conversationId,
+      transcriptId,
+      runId: 'run-pr-review',
+      toolCallId: 'call-gh-diff',
+      toolName: 'exec_command',
+      args: { cmd: 'gh pr diff 14499 | head -n 50' },
+      sideEffectLevel: classifyToolSideEffect('exec_command', { cmd: 'gh pr diff 14499 | head -n 50' }),
+    });
+
+    upsertRestartSentinel({
+      conversationId,
+      runId: 'run-pr-review',
+      inputId: input.id,
+      transcriptId,
+      bootId: 'boot-gen-1',
+      reason: 'graceful_restart',
+    });
+
+    rotateGatewayBootId('boot-gen-2');
+    recoverSessionInputState();
+    const summary = reconcileRestartSentinels();
+
+    expect(summary.resumedConversations).toContain(conversationId);
+    expect(summary.pausedConversations).toEqual([]);
+    expect(getSessionInputById(conversationId, input.id)?.status).toBe('queued');
+  });
+
+  it('does not falsely pause when an earlier failed tool call in the turn was already acknowledged by a later assistant turn', () => {
+    const transcriptId = readCurrentTranscriptId(getSqliteDatabase(), conversationId)!;
+    const input = insertSessionInput({
+      id: 'msg-ack-err', conversationId, clientMessageId: 'c-ack-err',
+      requestedDelivery: 'next', effectiveDelivery: 'next', status: 'queued',
+      content: 'review PR 14499', origin,
+    });
+    claimNextSessionInput(conversationId, 'run-ack-err');
+
+    // Transcript contains an earlier failed tool call followed by a later completed assistant step.
+    appendTranscriptEntry(conversationId, { role: 'user', content: 'review PR 14499', timestamp: 1 });
+    appendTranscriptEntry(conversationId, {
+      role: 'assistant',
+      content: [{ type: 'toolCall', id: 'tc-old', name: 'exec_command', arguments: { cmd: 'git show missing-ref' } }],
+      stopReason: 'toolUse',
+      timestamp: 2,
+    });
+    appendTranscriptEntry(conversationId, {
+      role: 'toolResult',
+      toolCallId: 'tc-old',
+      toolName: 'exec_command',
+      content: [{ type: 'text', text: 'fatal: bad object missing-ref' }],
+      isError: true,
+      timestamp: 3,
+    });
+    appendTranscriptEntry(conversationId, {
+      role: 'assistant',
+      content: [{ type: 'text', text: 'Ref not found locally, fetching diff via gh instead.' }],
+      stopReason: 'stop',
+      timestamp: 4,
+    });
+    appendTranscriptEntry(conversationId, {
+      role: 'assistant',
+      content: [],
+      stopReason: 'aborted',
+      metadata: { interruptedByRestart: true },
+      timestamp: 5,
+    });
+
+    upsertRestartSentinel({
+      conversationId,
+      runId: 'run-ack-err',
+      inputId: input.id,
+      transcriptId,
+      bootId: 'boot-gen-1',
+      reason: 'graceful_restart',
+    });
+
+    rotateGatewayBootId('boot-gen-2');
+    recoverSessionInputState();
+    const summary = reconcileRestartSentinels();
+
+    expect(summary.resumedConversations).toContain(conversationId);
+    expect(summary.pausedConversations).toEqual([]);
+    expect(getSessionInputById(conversationId, input.id)?.status).toBe('queued');
+  });
+
+  it('auto-resumes reconcilable local edits with a workspace verification recovery note', () => {
+    const transcriptId = readCurrentTranscriptId(getSqliteDatabase(), conversationId)!;
+    const input = insertSessionInput({
+      id: 'msg-edit', conversationId, clientMessageId: 'c-edit',
+      requestedDelivery: 'next', effectiveDelivery: 'next', status: 'queued',
+      content: 'update README', origin,
+    });
+    claimNextSessionInput(conversationId, 'run-edit');
+
+    beginToolExecutionJournal({
+      conversationId,
+      transcriptId,
+      runId: 'run-edit',
+      toolCallId: 'call-edit-1',
+      toolName: 'edit_file',
+      args: { path: 'README.md', oldText: 'a', newText: 'b' },
+      sideEffectLevel: classifyToolSideEffect('edit_file'),
+    });
+
+    upsertRestartSentinel({
+      conversationId,
+      runId: 'run-edit',
+      inputId: input.id,
+      transcriptId,
+      bootId: 'boot-gen-1',
+      reason: 'graceful_restart',
+    });
+
+    rotateGatewayBootId('boot-gen-2');
+    recoverSessionInputState();
+    const summary = reconcileRestartSentinels();
+
+    expect(summary.resumedConversations).toContain(conversationId);
+    expect(summary.pausedConversations).toEqual([]);
+    const requeued = getSessionInputById(conversationId, input.id)!;
+    expect(requeued.status).toBe('queued');
+    expect(requeued.restartContinuation?.recoveryNote).toContain('edit_file');
+    expect(getSessionRecoveryState(conversationId).unresolvedTools).toEqual([]);
+  });
+
+  it('recovers long-running runs that had recent stream activity even when input was claimed over 2 minutes ago', () => {
+    const startMs = 1_000_000;
+    const input = insertSessionInput({
+      id: 'msg-long', conversationId, clientMessageId: 'c-long',
+      requestedDelivery: 'next', effectiveDelivery: 'next', status: 'queued',
+      content: 'long code review', origin,
+    });
+    claimNextSessionInput(conversationId, 'run-long');
+    // Simulate input claimed 10 minutes ago, but stream checkpoint updated 30 seconds before crash.
+    getSqliteDatabase()
+      .prepare('UPDATE session_inputs SET updated_at_ms = ? WHERE id = ?')
+      .run(startMs - 10 * 60_000, input.id);
+    getSqliteDatabase()
+      .prepare('UPDATE session_input_runtime SET updated_at_ms = ? WHERE conversation_id = ?')
+      .run(startMs - 10 * 60_000, conversationId);
+    upsertRunStreamCheckpoint({
+      runId: 'run-long',
+      conversationId,
+      lastSeq: 99,
+      snapshot: { phase: 'responding', textPreview: 'Still reviewing...' },
+      now: startMs - 30_000,
+    });
+
+    recoverSessionInputState(startMs);
+    expect(getRestartSentinel(conversationId)).toMatchObject({ reason: 'crash', status: 'pending' });
+    const summary = reconcileRestartSentinels(startMs);
+    expect(summary.resumedConversations).toContain(conversationId);
+    expect(getSessionInputById(conversationId, input.id)?.status).toBe('queued');
+  });
+
+  it('lists all pending recoveries across sessions and resolves them in a single batch call and via HTTP routes', async () => {
+    const convA = conversationId;
+    const convB = 'a1b2c3d4-0000-4000-8000-000000000002';
+    ensureSessionRecord(convB, dir, { agentId: 'main', name: 'PR #14499 Review' });
+    const transcriptA = readCurrentTranscriptId(getSqliteDatabase(), convA)!;
+
+    // Session A: paused for review due to irreversible curl POST
+    const inputA = insertSessionInput({
+      id: 'msg-a', conversationId: convA, clientMessageId: 'c-a',
+      requestedDelivery: 'next', effectiveDelivery: 'next', status: 'queued', content: 'deploy prod', origin,
+    });
+    claimNextSessionInput(convA, 'run-a');
+    beginToolExecutionJournal({
+      conversationId: convA,
+      transcriptId: transcriptA,
+      runId: 'run-a',
+      toolCallId: 'call-a',
+      toolName: 'exec_command',
+      args: { cmd: 'curl -X POST https://api.example.com/deploy' },
+      sideEffectLevel: 'irreversible',
+    });
+    upsertRestartSentinel({
+      conversationId: convA,
+      runId: 'run-a',
+      inputId: inputA.id,
+      transcriptId: transcriptA,
+      bootId: 'boot-gen-1',
+      reason: 'update',
+    });
+
+    // Session B: interrupted input whose sentinel expired (no unconfirmed side effects)
+    const inputB = insertSessionInput({
+      id: 'msg-b', conversationId: convB, clientMessageId: 'c-b',
+      requestedDelivery: 'next', effectiveDelivery: 'next', status: 'queued', content: 'review pull request', origin,
+    });
+    claimNextSessionInput(convB, 'run-b');
+    upsertRestartSentinel({
+      conversationId: convB,
+      runId: 'run-b',
+      inputId: inputB.id,
+      transcriptId: readCurrentTranscriptId(getSqliteDatabase(), convB)!,
+      bootId: 'boot-gen-1',
+      reason: 'graceful_restart',
+      now: 1_000,
+      ttlMs: 5_000,
+    });
+
+    rotateGatewayBootId('boot-gen-2');
+    recoverSessionInputState(100_000);
+    reconcileRestartSentinels(100_000);
+
+    const pending = listPendingSessionRecoveries();
+    expect(pending).toHaveLength(2);
+    const byId = new Map(pending.map((item) => [item.conversationId, item]));
+    expect(byId.get(convA)).toMatchObject({
+      hasUnconfirmedSideEffects: true,
+      pausedForReview: true,
+      unresolvedTools: [expect.objectContaining({ toolName: 'exec_command' })],
+    });
+    expect(byId.get(convB)).toMatchObject({
+      title: 'PR #14499 Review',
+      hasUnconfirmedSideEffects: false,
+      unresolvedTools: [],
+    });
+
+    // Verify HTTP routes GET /api/session-recoveries & POST /api/session-recoveries/resolve
+    const emit = vi.fn();
+    const drainSessionInputs = vi.fn(async () => {});
+    const app = new Hono();
+    registerSessionsRoutes(app, {
+      service: {
+        isGatewayReady: () => true,
+        emit,
+        getSessionInputState: (key: string) => getSessionInputState(key),
+        drainSessionInputs,
+        sessions: { getSession: async () => ({}) },
+      } as never,
+    });
+
+    const listRes = await app.request('/api/session-recoveries');
+    expect(listRes.status).toBe(200);
+    const listBody = await listRes.json() as { ok: boolean; payload: { recoveries: unknown[] } };
+    expect(listBody.ok).toBe(true);
+    expect(listBody.payload.recoveries).toHaveLength(2);
+
+    const batchRes = await app.request('/api/session-recoveries/resolve', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'mark_completed_and_resume' }),
+    });
+    expect(batchRes.status).toBe(200);
+    const batchBody = await batchRes.json() as {
+      ok: boolean;
+      payload: { resolved: string[]; drained: string[]; recoveries: unknown[] };
+    };
+    expect(batchBody.ok).toBe(true);
+    expect(new Set(batchBody.payload.resolved)).toEqual(new Set([convA, convB]));
+    expect(new Set(batchBody.payload.drained)).toEqual(new Set([convA, convB]));
+    expect(batchBody.payload.recoveries).toEqual([]);
+    expect(drainSessionInputs).toHaveBeenCalledTimes(2);
+    expect(emit).toHaveBeenCalledWith('session.recovery.changed', expect.objectContaining({ pendingCount: 0 }));
+
+    // Re-running batch resolve when empty is a clean no-op
+    expect(resolveSessionRecoveryBatch({ action: 'retry_and_resume' })).toEqual({
+      resolved: [],
+      drained: [],
+      failed: [],
+    });
   });
 });

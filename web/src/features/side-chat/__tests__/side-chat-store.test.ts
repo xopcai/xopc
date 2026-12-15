@@ -144,4 +144,29 @@ describe('side chat store session isolation', () => {
     expect(useSideChatStore.getState().tabs.map((t) => t.id)).toEqual(['c', 'a', 'b', 'other']);
   });
 
+  it('derives parent side-chat run state with waiting priority and excludes ended or promoted tabs', async () => {
+    const { findActiveParentSideChat, getParentSideChatRunState } = await import('@/stores/side-chat-store');
+    const tabs = [
+      { id: 'ended', parentConversationId: 'parent-1', title: 'Ended', runId: 'r-ended', ended: 'idle' as const },
+      { id: 'promoted', parentConversationId: 'parent-1', title: 'Promoted', runId: 'r-promoted', promotedConversationId: 'conv-2' },
+      { id: 'other', parentConversationId: 'parent-2', title: 'Other', runId: 'r-other' },
+    ];
+    expect(getParentSideChatRunState(tabs, 'parent-1')).toBe('idle');
+    expect(findActiveParentSideChat(tabs, 'parent-1')).toBeUndefined();
+
+    const withRunning = [
+      ...tabs,
+      { id: 'running', parentConversationId: 'parent-1', title: 'Running', runId: 'r-1' },
+    ];
+    expect(getParentSideChatRunState(withRunning, 'parent-1')).toBe('running');
+    expect(findActiveParentSideChat(withRunning, 'parent-1')?.id).toBe('running');
+
+    const withWaiting = [
+      ...withRunning,
+      { id: 'waiting', parentConversationId: 'parent-1', title: 'Waiting', runId: 'r-2', waiting: true },
+    ];
+    expect(getParentSideChatRunState(withWaiting, 'parent-1')).toBe('waiting');
+    expect(findActiveParentSideChat(withWaiting, 'parent-1')?.id).toBe('waiting');
+  });
+
 });

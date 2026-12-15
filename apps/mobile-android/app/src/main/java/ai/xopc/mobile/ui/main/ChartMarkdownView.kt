@@ -45,8 +45,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
 import androidx.webkit.WebViewAssetLoader
 import org.json.JSONObject
@@ -139,8 +137,19 @@ internal fun ChartMarkdownView(source: String, closed: Boolean, modifier: Modifi
   ) {
     if (!expanded) content(false) else Text(stringResource(R.string.chart_opened_in_preview), Modifier.padding(16.dp))
   }
-  if (expanded) Dialog(onDismissRequest = { expanded = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-    Card(Modifier.fillMaxWidth().padding(12.dp).verticalScroll(rememberScrollState())) { content(true) }
+  if (expanded) MobilePreviewSheet(
+    onClose = { expanded = false },
+    modifier = Modifier.testTag("chart-preview-drawer"),
+  ) {
+    Column(
+      Modifier
+        .fillMaxWidth()
+        .weight(1f)
+        .verticalScroll(rememberScrollState())
+        .padding(horizontal = 12.dp, vertical = 8.dp),
+    ) {
+      content(true)
+    }
   }
 }
 

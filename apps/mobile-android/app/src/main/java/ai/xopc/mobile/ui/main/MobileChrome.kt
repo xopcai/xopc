@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -290,32 +291,42 @@ internal fun XopcBottomSheet(
   content: @Composable ColumnScope.() -> Unit,
 ) {
   val heightFraction = xopcSheetHeightFraction(preset)
-  val sheetModifier = if (preset == XopcSheetPreset.Immersive) {
-    modifier.fillMaxHeight(heightFraction)
-  } else {
-    modifier.layout { measurable, constraints ->
-      val limited = if (constraints.hasBoundedHeight) {
-        constraints.copy(maxHeight = (constraints.maxHeight * heightFraction).roundToInt()
-          .coerceAtLeast(constraints.minHeight))
-      } else {
-        constraints
-      }
-      val sheet = measurable.measure(limited)
-      layout(sheet.width, sheet.height) { sheet.placeRelative(0, 0) }
-    }
-  }
   ModalBottomSheet(
     onDismissRequest = onDismissRequest,
     sheetState = sheetState,
-    shape = themedCorners(XopcDesignTokens.RadiusLg),
+    sheetMaxWidth = Dp.Unspecified,
+    shape = themedGroupItemCorners(XopcDesignTokens.RadiusLg, isFirst = true, isLast = false),
     containerColor = containerColor,
-    dragHandle = dragHandle,
-    modifier = sheetModifier,
+    dragHandle = null,
+    contentWindowInsets = { WindowInsets(0) },
+    modifier = modifier,
   ) {
-    if (preset == XopcSheetPreset.Compact) {
-      Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), content = content)
+    // Size the content inside the sheet so Material calculates its bottom anchor from the full window.
+    val heightModifier = if (preset == XopcSheetPreset.Immersive) {
+      Modifier.fillMaxWidth().fillMaxHeight(heightFraction)
     } else {
-      content()
+      Modifier.fillMaxWidth().layout { measurable, constraints ->
+        val limited = if (constraints.hasBoundedHeight) {
+          constraints.copy(maxHeight = (constraints.maxHeight * heightFraction).roundToInt()
+            .coerceAtLeast(constraints.minHeight))
+        } else {
+          constraints
+        }
+        val sheet = measurable.measure(limited)
+        layout(sheet.width, sheet.height) { sheet.placeRelative(0, 0) }
+      }
+    }
+    Column(heightModifier.navigationBarsPadding()) {
+      if (dragHandle != null) {
+        Box(Modifier.align(Alignment.CenterHorizontally)) {
+          dragHandle()
+        }
+      }
+      if (preset == XopcSheetPreset.Compact) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), content = content)
+      } else {
+        content()
+      }
     }
   }
 }
@@ -326,6 +337,9 @@ internal fun XopcBottomSheet(
 internal fun XopcBottomSheet(
   drawerHeightFraction: Float,
   onDismissRequest: () -> Unit,
+  modifier: Modifier = Modifier,
+  containerColor: Color? = null,
+  dragHandle: (@Composable () -> Unit)? = null,
   content: @Composable ColumnScope.() -> Unit,
 ) {
   ModalBottomSheet(
@@ -333,11 +347,20 @@ internal fun XopcBottomSheet(
     sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     sheetMaxWidth = Dp.Unspecified,
     shape = themedGroupItemCorners(XopcDesignTokens.RadiusComposer, isFirst = true, isLast = false),
+    containerColor = containerColor ?: BottomSheetDefaults.ContainerColor,
     dragHandle = null,
     contentWindowInsets = { WindowInsets(0) },
+    modifier = modifier,
   ) {
     // Size the content so Material can calculate its bottom anchor from the full window.
-    Column(Modifier.fillMaxWidth().fillMaxHeight(drawerHeightFraction), content = content)
+    Column(Modifier.fillMaxWidth().fillMaxHeight(drawerHeightFraction)) {
+      if (dragHandle != null) {
+        Box(Modifier.align(Alignment.CenterHorizontally)) {
+          dragHandle()
+        }
+      }
+      content()
+    }
   }
 }
 

@@ -340,4 +340,31 @@ class UiArchitectureGuardTest {
     val sideChat = File(uiMainDir(), "SideChatSheet.kt").readText()
     assertTrue(sideChat.contains(".size(COMPOSER_ACTION_CIRCLE_SIZE)"))
   }
+
+  @Test
+  fun bottomSheetsAndPreviewsAnchorAsBottomDrawers() {
+    val chrome = File(uiMainDir(), "MobileChrome.kt").readText()
+    assertTrue(
+      "XopcBottomSheet must round only the top corners so sheets sit flush at the bottom edge",
+      chrome.contains("shape = themedGroupItemCorners(XopcDesignTokens.RadiusLg, isFirst = true, isLast = false)") &&
+        !chrome.contains("shape = themedCorners(XopcDesignTokens.RadiusLg)"),
+    )
+    val musicUi = File(uiMainDir(), "MusicPlaybackUi.kt").readText()
+    assertTrue(
+      "MobilePreviewSheet must delegate to the full-width bottom drawer XopcBottomSheet",
+      musicUi.contains("drawerHeightFraction = heightFraction"),
+    )
+    val notes = File(uiMainDir(), "NotesScreen.kt").readText()
+    val noteAttachmentSection = notes.substringAfter("val attachmentToPreview = previewAttachment")
+      .substringBefore("if (aiOpen)")
+    assertTrue(
+      "NotesScreen attachment preview must use MobilePreviewSheet drawer instead of AlertDialog",
+      noteAttachmentSection.contains("MobilePreviewSheet(") && !noteAttachmentSection.contains("AlertDialog("),
+    )
+    val chart = File(uiMainDir(), "ChartMarkdownView.kt").readText()
+    assertTrue(
+      "ChartMarkdownView expanded preview must use MobilePreviewSheet drawer instead of Dialog",
+      chart.contains("MobilePreviewSheet(") && !chart.contains("Dialog("),
+    )
+  }
 }

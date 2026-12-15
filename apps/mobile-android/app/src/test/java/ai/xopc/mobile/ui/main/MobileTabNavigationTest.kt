@@ -534,6 +534,11 @@ class MobileTabNavigationTest {
   @Test
   fun sidebarFollowsTheFingerAndCanReverseBeforeSettling() {
     val sidebar = ChatSidebarState()
+    assertFalse(sidebar.visible)
+    sidebar.prepareDrag()
+    assertTrue(sidebar.visible)
+    sidebar.cancelPrepare()
+    assertFalse(sidebar.visible)
     sidebar.drag(90f, 900f)
     assertEquals(0.1f, sidebar.progress, 0.001f)
     assertFalse(sidebar.release(90f, 0f, 900f, 3f, opening = true))
@@ -549,15 +554,32 @@ class MobileTabNavigationTest {
   }
 
   @Test
-  fun sidebarFlickHasMinimumTravelAndShorterSettlingTime() {
-    assertFalse(shouldSwitchSidebar(23f, 900f, 350f))
-    assertTrue(shouldSwitchSidebar(24f, 550f, 350f))
-    assertTrue(shouldSwitchSidebar(96f, 0f, 350f))
-    assertFalse(shouldSwitchSidebar(140f, -700f, 350f))
-    assertEquals(0, sidebarSettleMillis(0f, 0f))
-    assertEquals(XopcMotionTokens.StandardMs, sidebarSettleMillis(1f, 0f))
-    assertTrue(sidebarSettleMillis(-0.25f, 0f) < sidebarSettleMillis(-1f, 0f))
-    assertTrue(sidebarSettleMillis(0.5f, 8f) < sidebarSettleMillis(0.5f, 0f))
+  fun sidebarMomentumAndSpringPhysicsAreResponsiveWithoutOvershoot() {
+    // Micro-nudges stay closed even with high speed.
+    assertFalse(shouldSwitchSidebar(12f, 900f, 350f))
+    // Short intentional flick opens effortlessly.
+    assertTrue(shouldSwitchSidebar(18f, 300f, 350f))
+    // Moderate relaxed swipe commits via projected momentum.
+    assertTrue(shouldSwitchSidebar(42f, 180f, 350f))
+    // Slow deliberate drag needs only ~68dp (capped at 22% of width).
+    assertTrue(shouldSwitchSidebar(68f, 0f, 350f))
+    assertFalse(shouldSwitchSidebar(35f, 90f, 350f))
+    // Pulling back strongly cancels even after dragging past threshold.
+    assertFalse(shouldSwitchSidebar(140f, -400f, 350f))
+
+    // Spring specs use critical damping (no bounce) and sub-pixel visibility threshold.
+    val openSpec = sidebarSpringSpec(opening = true)
+    val closeSpec = sidebarSpringSpec(opening = false)
+    assertEquals(1f, openSpec.dampingRatio, 0.001f)
+    assertEquals(1f, closeSpec.dampingRatio, 0.001f)
+    assertTrue(closeSpec.stiffness > openSpec.stiffness)
+    assertEquals(SIDEBAR_VISIBILITY_THRESHOLD, openSpec.visibilityThreshold ?: 0f, 0.0001f)
+
+    // Initial velocity is preserved for normal flicks and bounded to avoid overshoot near edges.
+    assertEquals(0f, sidebarSettleInitialVelocity(1f, 1f, 5f, SIDEBAR_OPEN_SPRING_STIFFNESS), 0.001f)
+    assertEquals(4.5f, sidebarSettleInitialVelocity(0.2f, 1f, 4.5f, SIDEBAR_OPEN_SPRING_STIFFNESS), 0.001f)
+    val nearEdge = sidebarSettleInitialVelocity(0.95f, 1f, 12f, SIDEBAR_OPEN_SPRING_STIFFNESS)
+    assertTrue("Near-edge velocity must be capped to critical non-overshoot bound", nearEdge > 0f && nearEdge < 2f)
   }
 
   @Test

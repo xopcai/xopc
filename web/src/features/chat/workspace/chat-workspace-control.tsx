@@ -10,6 +10,11 @@ import { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
 import { useLocaleStore } from '@/stores/locale-store';
 import { useRightWorkspaceStore } from '@/stores/right-workspace-store';
+import {
+  findActiveParentSideChat,
+  getParentSideChatRunState,
+  useSideChatStore,
+} from '@/stores/side-chat-store';
 import { useWorkspacePanelStore } from '@/stores/workspace-panel-store';
 
 export function ChatWorkspaceControl({
@@ -33,6 +38,12 @@ export function ChatWorkspaceControl({
   const m = messages(language);
   const openWorkspacePanelForSession = useWorkspacePanelStore((state) => state.openForSession);
   const workspacePanelOpen = useRightWorkspaceStore((state) => state.panes[conversationId ?? 'new']?.open === true);
+  const sideChatRunState = useSideChatStore((state) => getParentSideChatRunState(state.tabs, conversationId));
+  const showSideChatRunningDot = !workspacePanelOpen && sideChatRunState !== 'idle';
+  const baseWorkspaceTriggerLabel = language === 'zh' ? '打开工具' : 'Open workspace tools';
+  const workspaceTriggerLabel = showSideChatRunningDot
+    ? `${baseWorkspaceTriggerLabel} · ${sideChatRunState === 'waiting' ? m.sidebar.taskSessionSideChatWaiting : m.sidebar.taskSessionSideChatRunning}`
+    : baseWorkspaceTriggerLabel;
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const normalizedPath = workspacePath?.trim() ?? '';
   const workspaceName = normalizedPath ? folderDisplayName(normalizedPath) : m.chat.workingDirectory.notSet;
@@ -54,6 +65,18 @@ export function ChatWorkspaceControl({
     const workspace = useRightWorkspaceStore.getState();
     const scope = conversationId ?? 'new';
     workspace.setScope(scope);
+    if (!workspacePanelOpen && conversationId) {
+      const activeSideChat = findActiveParentSideChat(useSideChatStore.getState().tabs, conversationId);
+      if (activeSideChat) {
+        const workspaceTabId = `side:${activeSideChat.id}`;
+        if (!workspace.panes[scope]?.tabs.some((tab) => tab.id === workspaceTabId)) {
+          workspace.addSideChat(activeSideChat.id, activeSideChat.title, scope, true);
+        }
+        useSideChatStore.getState().setActive(activeSideChat.id);
+        openWorkspacePanelForSession(conversationId);
+        return;
+      }
+    }
     const home = workspace.panes[scope]?.tabs.find((tab) => tab.kind === 'home');
     if (home) workspace.activate(home.id, scope);
     else workspace.openTools(scope);
@@ -66,18 +89,28 @@ export function ChatWorkspaceControl({
         {!directoryOnly ? <button
           type="button"
           className={cn(
-            'inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-fg-muted transition-colors',
+            'relative inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-fg-muted transition-colors',
             'hover:bg-surface-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent',
             workspacePanelOpen && 'bg-surface-hover text-fg',
           )}
-          title={language === 'zh' ? '打开工具' : 'Open workspace tools'}
-          aria-label={language === 'zh' ? '打开工具' : 'Open workspace tools'}
+          title={workspaceTriggerLabel}
+          aria-label={workspaceTriggerLabel}
           aria-pressed={workspacePanelOpen}
           aria-controls="app-workspace-panel"
           data-workspace-trigger
           onClick={toggleWorkspace}
         >
           <SquarePlus className="size-4 shrink-0" strokeWidth={1.75} aria-hidden />
+          {showSideChatRunningDot ? (
+            <span
+              data-side-chat-running-indicator={sideChatRunState}
+              className="pointer-events-none absolute right-1 top-1 flex size-2 items-center justify-center"
+              aria-hidden
+            >
+              <span className="absolute size-full animate-ping rounded-full bg-accent/70" />
+              <span className="relative size-1.5 rounded-full bg-accent" />
+            </span>
+          ) : null}
         </button> : null}
         {directoryOnly && canChangeWorkspace ? (
           <button

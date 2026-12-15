@@ -27,8 +27,10 @@ vi.mock('../tray.js', () => ({ hasSystemTray: () => true }));
 import { getElectronMenuMessages } from '../i18n.js';
 import {
   attachMainWindowCloseHandler,
+  attachWindowHistoryNavigation,
   focusOrCreateWindow,
   hideMainWindow,
+  type HistoryNavigationWindowTarget,
   type MainWindowFocusTarget,
   type MainWindowHideTarget,
 } from '../ipc/window-lifecycle.js';
@@ -144,5 +146,84 @@ describe('hideMainWindow & attachMainWindowCloseHandler', () => {
     expect(preventDefault).toHaveBeenCalledTimes(1);
     expect(win.hide).not.toHaveBeenCalled();
     expect(mocks.appQuit).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('attachWindowHistoryNavigation', () => {
+  function createHistoryWindowStub(url = 'http://127.0.0.1:18790/#/assistant') {
+    const emitter = new EventEmitter();
+    const send = vi.fn();
+    let currentUrl = url;
+    let destroyed = false;
+    const win = Object.assign(emitter, {
+      isDestroyed: vi.fn(() => destroyed),
+      webContents: {
+        isDestroyed: vi.fn(() => destroyed),
+        getURL: vi.fn(() => currentUrl),
+        send,
+      },
+      setUrl(next: string) {
+        currentUrl = next;
+      },
+      setDestroyed(value: boolean) {
+        destroyed = value;
+      },
+    });
+    return { win, send };
+  }
+
+  it('forwards Windows/Linux app-command browser-backward and browser-forward events', () => {
+    const { win, send } = createHistoryWindowStub();
+    attachWindowHistoryNavigation(win as unknown as HistoryNavigationWindowTarget);
+
+    win.emit('app-command', {}, 'browser-backward');
+    win.emit('app-command', {}, 'browser-forward');
+    win.emit('app-command', {}, 'media-play-pause');
+
+    expect(send).toHaveBeenNthCalledWith(1, 'menu:history-navigate', -1);
+    expect(send).toHaveBeenNthCalledWith(2, 'menu:history-navigate', 1);
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
+  it('forwards macOS horizontal swipe events and ignores vertical swipes', () => {
+    const { win, send } = createHistoryWindowStub();
+    attachWindowHistoryNavigation(win as unknown as HistoryNavigationWindowTarget);
+
+    win.emit('swipe', {}, 'left');
+    win.emit('swipe', {}, 'right');
+    win.emit('swipe', {}, 'up');
+    win.emit('swipe', {}, 'down');
+
+    expect(send).toHaveBeenNthCalledWith(1, 'menu:history-navigate', -1);
+    expect(send).toHaveBeenNthCalledWith(2, 'menu:history-navigate', 1);
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
+  it('routes navigation to a focused embedded browser tab before the main window', () => {
+    const { win, send } = createHistoryWindowStub();
+    const onEmbeddedBrowserNavigate = vi.fn(() => true);
+    attachWindowHistoryNavigation(win as unknown as HistoryNavigationWindowTarget, {
+      onEmbeddedBrowserNavigate,
+    });
+
+    win.emit('app-command', {}, 'browser-backward');
+    win.emit('swipe', {}, 'right');
+
+    expect(onEmbeddedBrowserNavigate).toHaveBeenNthCalledWith(1, -1);
+    expect(onEmbeddedBrowserNavigate).toHaveBeenNthCalledWith(2, 1);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('ignores untrusted renderer pages and destroyed windows', () => {
+    const { win, send } = createHistoryWindowStub('data:text/html,loading');
+    attachWindowHistoryNavigation(win as unknown as HistoryNavigationWindowTarget);
+
+    win.emit('app-command', {}, 'browser-backward');
+    expect(send).not.toHaveBeenCalled();
+
+    win.setUrl('http://127.0.0.1:18790/#/notes');
+    win.setDestroyed(true);
+    win.emit('swipe', {}, 'left');
+    expect(send).not.toHaveBeenCalled();
   });
 });

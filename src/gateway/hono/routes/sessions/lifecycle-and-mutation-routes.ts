@@ -29,12 +29,58 @@ import { SessionEnvironmentService } from '../../../../execution-environments/se
 import { deleteBrowserTabBinding } from '../../../../storage/sqlite/browser-tab-binding-repository.js';
 import { isXopcDatabaseOpen } from '../../../../storage/sqlite/index.js';
 import { TaskConversationRepository } from '../../../../tasks/task-conversation-repository.js';
-import { getSessionRecoveryState, resolveSessionRecovery } from '../../../service/restart-recovery.js';
+import {
+  getSessionRecoveryState,
+  listPendingSessionRecoveries,
+  resolveSessionRecovery,
+  resolveSessionRecoveryBatch,
+} from '../../../service/restart-recovery.js';
 import { ensureGatewayReadyForSessions, sessionsRouteLog } from './shared.js';
 
 export function registerSessionLifecycleAndMutationRoutes(authenticated: Hono, deps: AuthenticatedRouteDeps): void {
   const { service } = deps;
   const environments = new SessionEnvironmentService();
+
+  // GET /api/session-recoveries - List all sessions awaiting interruption recovery across the Gateway
+  authenticated.get('/api/session-recoveries', (c) => {
+    const blocked = ensureGatewayReadyForSessions(c, service, 'sessions.list');
+    if (blocked) return blocked;
+    c.header('Cache-Control', 'no-store');
+    return c.json({ ok: true, payload: { recoveries: listPendingSessionRecoveries() } });
+  });
+
+  // POST /api/session-recoveries/resolve - Batch-resolve pending interrupted sessions in one action
+  const resolveBatchRecoverySchema = z.object({
+    conversationIds: z.array(z.string().trim().min(1)).max(200).optional(),
+    action: z.enum(['mark_completed_and_resume', 'retry_and_resume', 'abort']),
+    note: z.string().trim().max(1000).optional(),
+  });
+  authenticated.post('/api/session-recoveries/resolve', async (c) => {
+    const blocked = ensureGatewayReadyForSessions(c, service, 'sessions.run');
+    if (blocked) return blocked;
+    const parsed = resolveBatchRecoverySchema.safeParse(await c.req.json().catch(() => ({})));
+    if (!parsed.success) {
+      return c.json({ ok: false, error: 'Invalid batch recovery resolution request' }, 400);
+    }
+    const result = resolveSessionRecoveryBatch({
+      conversationIds: parsed.data.conversationIds,
+      action: parsed.data.action,
+      note: parsed.data.note,
+    });
+    for (const conversationId of result.resolved) {
+      service.emit('session.input-state', service.getSessionInputState(conversationId));
+    }
+    for (const conversationId of result.drained) {
+      void service.drainSessionInputs(conversationId);
+    }
+    const recoveries = listPendingSessionRecoveries();
+    service.emit('session.recovery.changed', {
+      resolved: result.resolved,
+      drained: result.drained,
+      pendingCount: recoveries.length,
+    });
+    return c.json({ ok: true, payload: { ...result, recoveries } });
+  });
 
   // GET /api/sessions/:key/recovery - Inspect restart sentinel, unresolved L2/L3 tool journal, and stream checkpoint
   authenticated.get('/api/sessions/:key/recovery', async (c) => {
@@ -70,6 +116,10 @@ export function registerSessionLifecycleAndMutationRoutes(authenticated: Hono, d
       return c.json({ ok: false, error: result.error ?? 'Recovery resolution failed' }, 409);
     }
     service.emit('session.input-state', service.getSessionInputState(key));
+    service.emit('session.recovery.changed', {
+      conversationId: key,
+      action: parsed.data.action,
+    });
     if (result.shouldDrain) {
       void service.drainSessionInputs(key);
     }

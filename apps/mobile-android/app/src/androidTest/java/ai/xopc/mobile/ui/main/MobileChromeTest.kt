@@ -3,6 +3,7 @@ package ai.xopc.mobile.ui.main
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -57,17 +58,25 @@ class MobileChromeTest {
   @Test fun sheetPresetsLimitHeightAndCompactContentCanScroll() {
     val preset = mutableStateOf(XopcSheetPreset.Immersive)
     rule.setContent {
+      Box(Modifier.fillMaxSize().testTag("sheet-host"))
       XopcBottomSheet(preset.value, onDismissRequest = {}, modifier = Modifier.testTag("sheet")) {
         Spacer(Modifier.height(1200.dp))
         Text("Last action")
       }
     }
 
+    val host = rule.onNodeWithTag("sheet-host").fetchSemanticsNode().boundsInWindow
     val sheet = rule.onNodeWithTag("sheet")
+    val tolerancePx = with(rule.density) { 2.dp.toPx() }
     fun sheetHeight(): Float {
       val bounds = sheet.getUnclippedBoundsInRoot()
       return (bounds.bottom - bounds.top).value
     }
+    fun assertAnchoredToBottom(label: String) {
+      val bounds = sheet.assertIsDisplayed().fetchSemanticsNode().boundsInWindow
+      assertEquals("Sheet bottom ($label)", host.bottom, bounds.bottom, tolerancePx)
+    }
+    assertAnchoredToBottom("Immersive")
     val immersiveHeight = sheetHeight()
     for ((size, fraction) in listOf(
       XopcSheetPreset.Large to 0.90f,
@@ -75,8 +84,24 @@ class MobileChromeTest {
       XopcSheetPreset.Compact to 0.50f,
     )) {
       rule.runOnIdle { preset.value = size }
+      assertAnchoredToBottom(size.name)
       assertEquals(immersiveHeight * fraction / 0.94f, sheetHeight(), 2f)
     }
     rule.onNodeWithText("Last action").performScrollTo().assertIsDisplayed()
+  }
+
+  @Test fun mobilePreviewSheetAnchorsToBottomAtDrawerHeight() {
+    rule.setContent {
+      Box(Modifier.fillMaxSize().testTag("preview-host"))
+      MobilePreviewSheet(onClose = {}, modifier = Modifier.testTag("preview-drawer"), heightFraction = 0.92f) {
+        Text("Preview content")
+      }
+    }
+
+    val host = rule.onNodeWithTag("preview-host").fetchSemanticsNode().boundsInWindow
+    val drawer = rule.onNodeWithTag("preview-drawer").assertIsDisplayed().fetchSemanticsNode().boundsInWindow
+    val tolerance = with(rule.density) { 2.dp.toPx() }
+    assertEquals("Preview drawer bottom", host.bottom, drawer.bottom, tolerance)
+    assertEquals("Preview drawer height", host.height * 0.92f, drawer.height, tolerance)
   }
 }

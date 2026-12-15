@@ -19,6 +19,12 @@ export type UnconfirmedToolEffect = {
 type RecoveryOptions = {
   allowFailedReadTools?: ReadonlySet<string>;
   allowMissingReadTools?: ReadonlySet<string>;
+  /** Custom predicate allowing restart-safe / self-reconcilable tool calls based on name & args. */
+  isAutoResumableToolCall?: (call: {
+    toolCallId?: string;
+    toolName?: string;
+    arguments?: Record<string, unknown>;
+  }) => boolean;
   /** Allow failed tool results from earlier rounds that a later completed assistant turn already consumed. */
   allowAcknowledgedFailedTools?: boolean;
   /** Allow earlier aborted assistant messages that a later completed assistant turn already superseded. */
@@ -55,8 +61,13 @@ export function findUnconfirmedToolEffect(rows: readonly unknown[], options?: Re
         && (message.toolName !== 'task_collaboration' || (call?.name === message.toolName
           && call.arguments?.command === 'get'
           && (call.arguments.materialize === undefined || call.arguments.materialize === false)));
+      const autoResumable = options?.isAutoResumableToolCall?.({
+        toolCallId: typeof message.toolCallId === 'string' ? message.toolCallId : undefined,
+        toolName: typeof message.toolName === 'string' ? message.toolName : call?.name,
+        arguments: call?.arguments,
+      }) === true;
       const acknowledged = options?.allowAcknowledgedFailedTools === true && index < lastCompletedAssistantIndex;
-      if (message.isError && !recordedReplay && !readOnly && !acknowledged) {
+      if (message.isError && !recordedReplay && !readOnly && !autoResumable && !acknowledged) {
         return { cause: 'failed_tool',
           ...(typeof message.toolCallId === 'string' ? { toolCallId: message.toolCallId } : {}),
           ...(typeof message.toolName === 'string' ? { toolName: message.toolName } : {}),
@@ -67,6 +78,11 @@ export function findUnconfirmedToolEffect(rows: readonly unknown[], options?: Re
   }
   for (const [toolCallId, call] of pending) {
     if (call.name && options?.allowMissingReadTools?.has(call.name)) continue;
+    if (options?.isAutoResumableToolCall?.({
+      toolCallId,
+      toolName: call.name,
+      arguments: call.arguments,
+    }) === true) continue;
     return { cause: 'missing_tool_result', toolCallId, ...(call.name ? { toolName: call.name } : {}) };
   }
   return undefined;

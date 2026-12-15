@@ -1,6 +1,10 @@
-import { AlertTriangle, Check, RotateCcw, X } from 'lucide-react';
+import { AlertTriangle, Check, Loader2, Play, RotateCcw, X } from 'lucide-react';
 import { memo, useCallback, useEffect, useState } from 'react';
 
+import {
+  useSessionRecoveryStore,
+  type SessionRecoveryAction,
+} from '@/features/chat/session/session-recovery-store';
 import { apiFetch } from '@/lib/fetch';
 import { apiUrl } from '@/lib/url';
 import { useLocaleStore } from '@/stores/locale-store';
@@ -14,7 +18,14 @@ type UnresolvedTool = {
 type RecoveryPayload = {
   conversationId: string;
   pausedForReview: boolean;
+  hasUnconfirmedSideEffects?: boolean;
   unresolvedTools: UnresolvedTool[];
+  unconfirmedEffect?: {
+    cause: 'aborted_turn' | 'failed_tool' | 'missing_tool_result';
+    toolCallId?: string;
+    toolName?: string;
+  };
+  interruptedInputId?: string;
   sentinel?: {
     status: string;
     reason: string;
@@ -31,23 +42,25 @@ type RecoveryPayload = {
   };
 };
 
-type RecoveryAction = 'mark_completed_and_resume' | 'retry_and_resume' | 'abort';
-
 const COPY = {
   zh: {
-    title: '重启中断了可能产生副作用的操作，请确认后继续',
+    titleSideEffects: '重启中断了可能产生副作用的操作，请确认后继续',
+    titleInterrupted: '重启中断了当前任务，可一键继续运行',
     toolsLabel: '未确认工具',
     streamLabel: '中断前已输出片段',
     markCompleted: '已生效，跳过并继续',
     retry: '未生效，重试并继续',
+    resume: '继续运行',
     abort: '放弃',
   },
   en: {
-    title: 'A restart interrupted an operation with potential side effects. Confirm how to proceed:',
+    titleSideEffects: 'A restart interrupted an operation with potential side effects. Confirm how to proceed:',
+    titleInterrupted: 'A restart interrupted this session. Resume to continue from where it stopped.',
     toolsLabel: 'Unconfirmed tools',
     streamLabel: 'Output captured before restart',
     markCompleted: 'Already applied, continue',
     retry: 'Not applied, retry',
+    resume: 'Resume',
     abort: 'Discard',
   },
 } as const;
@@ -62,7 +75,7 @@ export const SessionRecoveryBanner = memo(function SessionRecoveryBanner({
   const language = useLocaleStore((s) => s.language);
   const t = language === 'zh' ? COPY.zh : COPY.en;
   const [recovery, setRecovery] = useState<RecoveryPayload | null>(null);
-  const [busyAction, setBusyAction] = useState<RecoveryAction | null>(null);
+  const [busyAction, setBusyAction] = useState<SessionRecoveryAction | null>(null);
 
   const loadRecovery = useCallback(async () => {
     if (!conversationId || conversationId === 'new' || !active) {
@@ -92,11 +105,18 @@ export const SessionRecoveryBanner = memo(function SessionRecoveryBanner({
       if (detail?.conversationId && detail.conversationId !== conversationId) return;
       void loadRecovery();
     };
+    const onRecoveryChanged = () => {
+      void loadRecovery();
+    };
     window.addEventListener('session-input-state', onInputState);
-    return () => window.removeEventListener('session-input-state', onInputState);
+    window.addEventListener('session-recovery-changed', onRecoveryChanged);
+    return () => {
+      window.removeEventListener('session-input-state', onInputState);
+      window.removeEventListener('session-recovery-changed', onRecoveryChanged);
+    };
   }, [conversationId, loadRecovery]);
 
-  const handleResolve = useCallback(async (action: RecoveryAction) => {
+  const handleResolve = useCallback(async (action: SessionRecoveryAction) => {
     if (!conversationId || busyAction) return;
     setBusyAction(action);
     try {
@@ -107,33 +127,51 @@ export const SessionRecoveryBanner = memo(function SessionRecoveryBanner({
       });
       if (res.ok) {
         setRecovery(null);
+        void useSessionRecoveryStore.getState().refresh();
       }
     } finally {
       setBusyAction(null);
     }
   }, [conversationId, busyAction]);
 
-  if (!recovery || !recovery.pausedForReview || (recovery.unresolvedTools.length === 0 && recovery.sentinel?.status !== 'paused_for_review')) {
-    return null;
-  }
+  if (!recovery) return null;
 
+  const hasSideEffects = recovery.hasUnconfirmedSideEffects
+    ?? (recovery.unresolvedTools.length > 0 || Boolean(recovery.unconfirmedEffect));
+  const shouldShow = hasSideEffects
+    || Boolean(recovery.interruptedInputId)
+    || (recovery.pausedForReview && recovery.sentinel?.status === 'paused_for_review');
+
+  if (!shouldShow) return null;
+
+  const toolNames = [
+    ...new Set([
+      ...recovery.unresolvedTools.map((tool) => tool.toolName),
+      ...(recovery.unconfirmedEffect?.toolName ? [recovery.unconfirmedEffect.toolName] : []),
+    ]),
+  ];
   const previewText = recovery.streamCheckpoint?.snapshot?.textPreview?.trim();
 
   return (
-    <div className="flex flex-col gap-2 border-b border-edge-subtle bg-surface-panel/70 px-4 py-2.5 text-xs text-fg">
+    <div
+      data-session-recovery-banner=""
+      className="flex flex-col gap-2 border-b border-edge-subtle bg-surface-panel/70 px-4 py-2.5 text-xs text-fg"
+    >
       <div className="flex items-start gap-2">
         <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-amber-500" aria-hidden />
         <div className="min-w-0 flex-1 space-y-1">
-          <p className="font-medium text-fg">{t.title}</p>
-          {recovery.unresolvedTools.length > 0 ? (
+          <p className="font-medium text-fg">
+            {hasSideEffects ? t.titleSideEffects : t.titleInterrupted}
+          </p>
+          {toolNames.length > 0 ? (
             <div className="flex flex-wrap items-center gap-1.5 text-[0.7rem] text-fg-muted">
               <span>{t.toolsLabel}:</span>
-              {recovery.unresolvedTools.map((tool) => (
+              {toolNames.map((toolName) => (
                 <span
-                  key={tool.toolCallId}
+                  key={toolName}
                   className="rounded border border-edge bg-surface px-1.5 py-0.5 font-mono text-fg"
                 >
-                  {tool.toolName}
+                  {toolName}
                 </span>
               ))}
             </div>
@@ -147,24 +185,50 @@ export const SessionRecoveryBanner = memo(function SessionRecoveryBanner({
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-2 pl-5">
-        <button
-          type="button"
-          disabled={busyAction !== null}
-          onClick={() => void handleResolve('mark_completed_and_resume')}
-          className="inline-flex items-center gap-1 rounded-md bg-accent px-2.5 py-1 text-xs font-medium text-accent-contrast transition-colors hover:bg-accent/90 disabled:opacity-50"
-        >
-          <Check className="size-3" aria-hidden />
-          {t.markCompleted}
-        </button>
-        <button
-          type="button"
-          disabled={busyAction !== null}
-          onClick={() => void handleResolve('retry_and_resume')}
-          className="inline-flex items-center gap-1 rounded-md border border-edge bg-surface px-2.5 py-1 text-xs font-medium text-fg transition-colors hover:bg-surface-hover disabled:opacity-50"
-        >
-          <RotateCcw className="size-3" aria-hidden />
-          {t.retry}
-        </button>
+        {hasSideEffects ? (
+          <>
+            <button
+              type="button"
+              disabled={busyAction !== null}
+              onClick={() => void handleResolve('mark_completed_and_resume')}
+              className="inline-flex items-center gap-1 rounded-md bg-accent px-2.5 py-1 text-xs font-medium text-accent-contrast transition-colors hover:bg-accent/90 disabled:opacity-50"
+            >
+              {busyAction === 'mark_completed_and_resume' ? (
+                <Loader2 className="size-3 animate-spin" aria-hidden />
+              ) : (
+                <Check className="size-3" aria-hidden />
+              )}
+              {t.markCompleted}
+            </button>
+            <button
+              type="button"
+              disabled={busyAction !== null}
+              onClick={() => void handleResolve('retry_and_resume')}
+              className="inline-flex items-center gap-1 rounded-md border border-edge bg-surface px-2.5 py-1 text-xs font-medium text-fg transition-colors hover:bg-surface-hover disabled:opacity-50"
+            >
+              {busyAction === 'retry_and_resume' ? (
+                <Loader2 className="size-3 animate-spin" aria-hidden />
+              ) : (
+                <RotateCcw className="size-3" aria-hidden />
+              )}
+              {t.retry}
+            </button>
+          </>
+        ) : (
+          <button
+            type="button"
+            disabled={busyAction !== null}
+            onClick={() => void handleResolve('retry_and_resume')}
+            className="inline-flex items-center gap-1 rounded-md bg-accent px-2.5 py-1 text-xs font-medium text-accent-contrast transition-colors hover:bg-accent/90 disabled:opacity-50"
+          >
+            {busyAction === 'retry_and_resume' ? (
+              <Loader2 className="size-3 animate-spin" aria-hidden />
+            ) : (
+              <Play className="size-3" aria-hidden />
+            )}
+            {t.resume}
+          </button>
+        )}
         <button
           type="button"
           disabled={busyAction !== null}
