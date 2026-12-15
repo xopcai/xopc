@@ -570,6 +570,7 @@ def main():
                   "dirty": bool(subprocess.check_output(["git", "-C", str(REPO), "status", "--porcelain"], text=True).strip()),
                   "sourceHashes": {name: hashlib.sha256((REPO / name).read_bytes()).hexdigest() for name in (
                       "src/computer/model-adapter.ts", "src/computer/keyboard.ts", "scripts/osworld/agent.py",
+                      "scripts/osworld/image_edit.py", "scripts/osworld/document_feedback.py",
                       "scripts/osworld/model-bridge.mts", "scripts/osworld/model-request-retry.mts", "scripts/osworld/run.py", "scripts/osworld/report.py",
                       "scripts/osworld/pipeline.py", "scripts/osworld/suite.json", "scripts/osworld/docker_host.py",
                       "scripts/osworld/browser_surface.py", "scripts/osworld/browser_surface.html",
