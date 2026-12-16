@@ -19,7 +19,7 @@ import { createConversation } from '../../../storage/sqlite/conversation-reposit
 import { loadTranscriptRowsForSession } from '../../../storage/sqlite/transcript-repository.js';
 import { getSqliteDatabase } from '../../../storage/sqlite/transaction.js';
 import { setSessionInteractionPolicy } from '../../session/interaction-policy.js';
-import { resolveAgySpawnSpec } from '../drivers/agy/driver.js';
+import { resolveAgySpawnSpec, shouldEnableAgySandbox } from '../drivers/agy/driver.js';
 import {
   disposeAllPooledExternalSessions,
   disposePooledExternalSession,
@@ -44,6 +44,7 @@ const logFile = ${JSON.stringify(logFile)};
 const mode = ${JSON.stringify(mode)};
 const log = (entry) => appendFileSync(logFile, JSON.stringify(entry) + '\\n');
 const send = (frame) => process.stdout.write(JSON.stringify(frame) + '\\n');
+if (!mode.bridge) log({ method: '__spawn__', argv: process.argv.slice(2) });
 
 let activePromptId = null;
 let token;
@@ -695,6 +696,64 @@ it('resolves a relative AGY profile against the gateway directory for authentica
     .toEqual(resolveAgySpawnSpec(options).args);
 });
 
+it('toggles AGY --sandbox according to permissionMode and sessionPolicy', async () => {
+  expect(shouldEnableAgySandbox(undefined, undefined)).toBe(true);
+  expect(shouldEnableAgySandbox('full_access', { mode: 'default', access: 'configured' })).toBe(false);
+  expect(shouldEnableAgySandbox('full_access', { mode: 'default', access: 'configured', sandbox: 'workspace-write' })).toBe(true);
+  expect(shouldEnableAgySandbox('ask', { mode: 'default', access: 'configured' })).toBe(true);
+  expect(shouldEnableAgySandbox('auto_edit', { mode: 'default', access: 'configured' })).toBe(true);
+  expect(shouldEnableAgySandbox('ask', { mode: 'default', access: 'configured', sandbox: 'unrestricted' })).toBe(false);
+  expect(shouldEnableAgySandbox('full_access', { mode: 'plan', access: 'read-only', sandbox: 'unrestricted' })).toBe(true);
+
+  root = mkdtempSync(join(tmpdir(), 'xopc-agy-sandbox-policy-'));
+  const rpcLog = join(root, 'rpc.jsonl');
+  const bin = createFakeAgyBinary(root, rpcLog, 'normal');
+
+  openXopcDatabase({ path: join(root, 'xopc.db') });
+  const project = new ProjectStore().create({ name: 'AGY sandbox policy', workspaceRoot: root });
+  const session = createConversation({ agentId: 'agy-coder', projectId: project.id }, root);
+
+  await Array.fromAsync(runExternalProjectTurn({
+    conversationId: session.key,
+    transcriptId: session.transcriptId!,
+    agentId: 'agy-coder',
+    execution: { kind: 'agy', binaryPath: bin },
+    runId: 'agy-full-run',
+    content: 'Run full access turn',
+    hasAttachmentsOrContext: false,
+    signal: new AbortController().signal,
+  }));
+
+  setSessionInteractionPolicy(
+    session.key,
+    { mode: 'default', access: 'configured', sandbox: 'workspace-write' },
+    { updateDefaultTier: false },
+  );
+
+  await Array.fromAsync(runExternalProjectTurn({
+    conversationId: session.key,
+    transcriptId: session.transcriptId!,
+    agentId: 'agy-coder',
+    execution: { kind: 'agy', binaryPath: bin },
+    runId: 'agy-sandboxed-run',
+    content: 'Run sandboxed turn',
+    hasAttachmentsOrContext: false,
+    signal: new AbortController().signal,
+  }));
+
+  const spawns = readFileSync(rpcLog, 'utf8')
+    .trim()
+    .split('\n')
+    .map(line => JSON.parse(line))
+    .filter((entry: { method?: string }) => entry.method === '__spawn__')
+    .map((entry: { argv?: string[] }) => entry.argv);
+
+  expect(spawns).toEqual([
+    ['acp'],
+    ['acp', '--sandbox'],
+  ]);
+});
+
 it('applies execution.model via session/set_config_option when overriding AGY default model', async () => {
   root = mkdtempSync(join(tmpdir(), 'xopc-agy-model-'));
   const rpcLog = join(root, 'rpc.jsonl');
@@ -1068,11 +1127,12 @@ rl.on('line', (line) => {
   const session = createConversation({ agentId: 'agy-coder', projectId: project.id }, root);
 
   // Turn 1: cold start -> initialize + session/new + session/prompt
+  const execution = { kind: 'agy' as const, binaryPath: binPath, permissionMode: 'auto_edit' as const };
   await Array.fromAsync(runExternalProjectTurn({
     conversationId: session.key,
     transcriptId: session.transcriptId!,
     agentId: 'agy-coder',
-    execution: { kind: 'agy', binaryPath: binPath },
+    execution,
     runId: 'warm-run-1',
     content: 'First turn',
     hasAttachmentsOrContext: false,
@@ -1086,7 +1146,7 @@ rl.on('line', (line) => {
     conversationId: session.key,
     transcriptId: session.transcriptId!,
     agentId: 'agy-coder',
-    execution: { kind: 'agy', binaryPath: binPath },
+    execution,
     runId: 'warm-run-2',
     content: 'Plan next step',
     sourceContexts: [

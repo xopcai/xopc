@@ -25,6 +25,7 @@ import {
   steerExternalTurn,
 } from '../index.js';
 import type { CodexAppServerOptions, CodexRecord } from '../drivers/codex/app-server.js';
+import { resolveCodexSandboxSettings } from '../drivers/codex/driver.js';
 
 const requests = vi.hoisted(() => vi.fn());
 const onRequestOverride = vi.hoisted(() => ({ fn: undefined as ((method: string, params: CodexRecord) => Promise<CodexRecord | undefined> | CodexRecord | undefined) | undefined }));
@@ -126,26 +127,87 @@ it('records native items once and resumes the same external session after reopen
   ]);
   expect(hasExternalSessionBinding(session.key)).toBe(true);
   expect(requests).toHaveBeenCalledWith('thread/start', expect.objectContaining({
-    approvalPolicy: 'never', sandbox: 'workspace-write', model: 'test-codex-model',
+    approvalPolicy: 'never', sandbox: 'danger-full-access', model: 'test-codex-model',
   }));
   expect(requests).toHaveBeenCalledWith('turn/start', expect.objectContaining({
-    approvalPolicy: 'never', sandboxPolicy: {
-      type: 'workspaceWrite', writableRoots: [expect.any(String)], networkAccess: false,
-      excludeTmpdirEnvVar: true, excludeSlashTmp: true,
-    },
+    approvalPolicy: 'never', sandboxPolicy: { type: 'dangerFullAccess' },
   }));
   closeXopcDatabase();
   openXopcDatabase({ path });
 
   await run('follow-up');
   expect(requests).toHaveBeenCalledWith('thread/resume', expect.objectContaining({
-    threadId: 'native-thread', approvalPolicy: 'never', sandbox: 'workspace-write',
+    threadId: 'native-thread', approvalPolicy: 'never', sandbox: 'danger-full-access',
   }));
   const rows = getSqliteDatabase().prepare('SELECT role FROM transcript_entries WHERE transcript_id = ? ORDER BY seq').all(session.transcriptId!);
   expect(rows.map(row => row.role)).toEqual([
     'user', 'assistant', 'toolResult', 'assistant', null,
     'user', 'assistant', 'toolResult', 'assistant', null,
   ]);
+});
+
+it('maps Codex sandbox and approval policy consistently across full_access, ask/auto_edit, explicit workspace-write, and plan modes', () => {
+  expect(resolveCodexSandboxSettings('/repo', 'full_access', { mode: 'default', access: 'configured' })).toEqual({
+    approvalPolicy: 'never',
+    sandbox: 'danger-full-access',
+    sandboxPolicy: { type: 'dangerFullAccess' },
+  });
+
+  expect(resolveCodexSandboxSettings('/repo', 'full_access', {
+    mode: 'default', access: 'configured', sandbox: 'workspace-write', network: false,
+  })).toEqual({
+    approvalPolicy: 'never',
+    sandbox: 'workspace-write',
+    sandboxPolicy: {
+      type: 'workspaceWrite',
+      writableRoots: ['/repo'],
+      networkAccess: false,
+      excludeTmpdirEnvVar: true,
+      excludeSlashTmp: true,
+    },
+  });
+
+  expect(resolveCodexSandboxSettings('/repo', 'full_access', {
+    mode: 'default', access: 'configured', sandbox: 'workspace-write', network: true,
+  })).toEqual({
+    approvalPolicy: 'never',
+    sandbox: 'workspace-write',
+    sandboxPolicy: {
+      type: 'workspaceWrite',
+      writableRoots: ['/repo'],
+      networkAccess: true,
+      excludeTmpdirEnvVar: true,
+      excludeSlashTmp: true,
+    },
+  });
+
+  expect(resolveCodexSandboxSettings('/repo', 'auto_edit', { mode: 'default', access: 'configured' })).toEqual({
+    approvalPolicy: 'on-request',
+    sandbox: 'workspace-write',
+    sandboxPolicy: {
+      type: 'workspaceWrite',
+      writableRoots: ['/repo'],
+      networkAccess: false,
+      excludeTmpdirEnvVar: true,
+      excludeSlashTmp: true,
+    },
+  });
+
+  expect(resolveCodexSandboxSettings('/repo', 'ask', {
+    mode: 'default', access: 'configured', sandbox: 'unrestricted',
+  })).toEqual({
+    approvalPolicy: 'on-request',
+    sandbox: 'danger-full-access',
+    sandboxPolicy: { type: 'dangerFullAccess' },
+  });
+
+  expect(resolveCodexSandboxSettings('/repo', 'full_access', {
+    mode: 'plan', access: 'read-only', sandbox: 'unrestricted',
+  })).toEqual({
+    approvalPolicy: 'on-request',
+    sandbox: 'read-only',
+    sandboxPolicy: { type: 'readOnly' },
+  });
 });
 
 it('does not write orphaned outcome rows if binding validation fails before user persistence', async () => {

@@ -61,13 +61,22 @@ export interface AcpSpawnConfig {
   env?: NodeJS.ProcessEnv;
 }
 
+export interface AcpSpawnContext {
+  permissionMode?: ExternalPermissionMode;
+  sessionPolicy?: SessionInteractionPolicy;
+}
+
 export interface AcpDriverConfig {
   kind: ExternalAgentKind;
   label: string;
   transcriptProvider: string;
   defaultModelName: string;
   capabilities?: Partial<ExternalRuntimeCapabilities>;
-  resolveSpawn: (cwd: string, execution?: ExternalAgentExecution) => AcpSpawnConfig;
+  resolveSpawn: (
+    cwd: string,
+    execution?: ExternalAgentExecution,
+    context?: AcpSpawnContext,
+  ) => AcpSpawnConfig;
   /** Resolve an installed executable path for probe checks; returns undefined if not installed. */
   findExecutable?: (execution?: ExternalAgentExecution) => string | undefined;
   notFoundMessage: string;
@@ -767,7 +776,7 @@ export function createAcpExternalDriver(config: AcpDriverConfig): ExternalAgentD
         emit,
         requestInteraction,
       } = context;
-      const spawnConfig = config.resolveSpawn(cwd, execution);
+      const spawnConfig = config.resolveSpawn(cwd, execution, { permissionMode, sessionPolicy });
       const tools = new Map<string, TrackedTool>();
       const finishedTools = new Set<string>();
       const ignoredTools = new Set<string>();
