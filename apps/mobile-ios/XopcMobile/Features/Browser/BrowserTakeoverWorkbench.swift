@@ -62,7 +62,7 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
                     TimelineView(.periodic(from: .now, by: 1)) { tick in
                         let seconds = Int(ceil(codeExpiry.timeIntervalSince(tick.date)))
                         Text(seconds > 0 ? String(format: String(localized: "browser_vault_code"), seconds)
-                             : String(localized: "browser_vault_expired")).monospacedDigit()
+                            : String(localized: "browser_vault_expired")).monospacedDigit()
                     }
                     .font(.footnote).foregroundStyle(.white).padding(6)
                 } else if let vaultNotice {
@@ -621,7 +621,6 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("重置缩放")
             }
-
         }
     }
 
@@ -756,7 +755,9 @@ struct BrowserVaultSheet: View {
                     Button("browser_vault_retry") { revision += 1 }
                 }
                 if let entries {
-                    if entries.isEmpty { Text("browser_vault_empty").foregroundStyle(.secondary) }
+                    if entries.isEmpty {
+                        Text("browser_vault_empty").foregroundStyle(.secondary)
+                    }
                     ForEach(entries) { entry in
                         VStack(alignment: .leading, spacing: 6) {
                             Text(verbatim: entry.label).font(.headline)
@@ -768,7 +769,9 @@ struct BrowserVaultSheet: View {
                                     Button("browser_vault_otp") { submit(entry, otp: true) }
                                         .buttonStyle(.bordered)
                                 }
-                                if pending == entry.id { ProgressView() }
+                                if pending == entry.id {
+                                    ProgressView()
+                                }
                             }
                             .controlSize(.large)
                         }
@@ -791,7 +794,11 @@ struct BrowserVaultSheet: View {
             entries = nil
             error = nil
             do { entries = try await load() }
-            catch { if !Task.isCancelled { self.error = "browser_vault_error" } }
+            catch {
+                if !Task.isCancelled {
+                    self.error = "browser_vault_error"
+                }
+            }
         }
     }
 
@@ -816,7 +823,9 @@ struct BrowserVaultSheet: View {
                     error = "browser_vault_missing"
                 }
             } catch {
-                if !Task.isCancelled { self.error = "browser_vault_error" }
+                if !Task.isCancelled {
+                    self.error = "browser_vault_error"
+                }
             }
         }
     }
