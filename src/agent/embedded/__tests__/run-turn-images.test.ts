@@ -200,9 +200,18 @@ describe('runXopcEmbeddedTurn image input', () => {
     });
     mocks.baseStreamFn.mockClear();
     const now = Date.now();
+    const validUntil = now + 45_000;
     const messages = ['First', 'Second'].map(content => injectSourceContextsIntoUserMessage({ role: 'user', content, timestamp: now }, [{
       kind: 'device_context', sourceId: 'phone', version: 'v1', title: 'Phone',
-      text: JSON.stringify({ endpointId: 'phone', environment: { capturedAt: now, timezone: 'Asia/Shanghai', locale: 'zh-CN' } }),
+      text: JSON.stringify({
+        endpointId: 'phone',
+        taskContext: {
+          version: 1, endpointId: 'phone', revision: 1, availability: 'foreground', sourceValidUntil: validUntil,
+          fields: {
+            'environment.timezone': { status: 'fresh', capturedAt: now, validUntil, value: 'Asia/Shanghai' },
+          },
+        },
+      }),
     }]));
     const before = structuredClone(messages);
     const request = () => mocks.session.agent.streamFunction(model, { systemPrompt: 'system', messages, tools: [] }, {});
@@ -211,7 +220,7 @@ describe('runXopcEmbeddedTurn image input', () => {
     expect(first.match(/frozen source device/g)).toHaveLength(1);
     expect(first).toContain('<source_device');
     expect(first).toContain('Asia/Shanghai');
-    const clock = vi.spyOn(Date, 'now').mockReturnValue(now + 301_000);
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(validUntil);
     try {
       request();
       expect(JSON.stringify(mocks.baseStreamFn.mock.calls[1]?.[1].messages)).not.toContain('Asia/Shanghai');
