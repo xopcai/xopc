@@ -60,9 +60,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -276,6 +278,14 @@ internal fun XopcListGlyph(@DrawableRes icon: Int) {
   }
 }
 
+internal class BottomSheetGestureController(
+  val acquireBlock: () -> Unit,
+  val releaseBlock: () -> Unit,
+)
+
+internal val LocalBottomSheetGestureController =
+  staticCompositionLocalOf<BottomSheetGestureController?> { null }
+
 /** Unified bottom sheet applying consistent surface, corners, expansion behavior, and height presets. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -288,13 +298,22 @@ internal fun XopcBottomSheet(
   ),
   containerColor: Color = MaterialTheme.colorScheme.surface,
   dragHandle: (@Composable () -> Unit)? = if (preset == XopcSheetPreset.Immersive) null else ({ BottomSheetDefaults.DragHandle() }),
+  sheetGesturesEnabled: Boolean = true,
   content: @Composable ColumnScope.() -> Unit,
 ) {
   val heightFraction = xopcSheetHeightFraction(preset)
+  var gestureBlockers by remember { mutableIntStateOf(0) }
+  val gestureController = remember {
+    BottomSheetGestureController(
+      acquireBlock = { gestureBlockers++ },
+      releaseBlock = { gestureBlockers = (gestureBlockers - 1).coerceAtLeast(0) },
+    )
+  }
   ModalBottomSheet(
     onDismissRequest = onDismissRequest,
     sheetState = sheetState,
     sheetMaxWidth = Dp.Unspecified,
+    sheetGesturesEnabled = sheetGesturesEnabled && gestureBlockers == 0,
     shape = themedGroupItemCorners(XopcDesignTokens.RadiusLg, isFirst = true, isLast = false),
     containerColor = containerColor,
     dragHandle = null,
@@ -316,16 +335,18 @@ internal fun XopcBottomSheet(
         layout(sheet.width, sheet.height) { sheet.placeRelative(0, 0) }
       }
     }
-    Column(heightModifier.navigationBarsPadding()) {
-      if (dragHandle != null) {
-        Box(Modifier.align(Alignment.CenterHorizontally)) {
-          dragHandle()
+    CompositionLocalProvider(LocalBottomSheetGestureController provides gestureController) {
+      Column(heightModifier.navigationBarsPadding()) {
+        if (dragHandle != null) {
+          Box(Modifier.align(Alignment.CenterHorizontally)) {
+            dragHandle()
+          }
         }
-      }
-      if (preset == XopcSheetPreset.Compact) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), content = content)
-      } else {
-        content()
+        if (preset == XopcSheetPreset.Compact) {
+          Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), content = content)
+        } else {
+          content()
+        }
       }
     }
   }
@@ -340,26 +361,37 @@ internal fun XopcBottomSheet(
   modifier: Modifier = Modifier,
   containerColor: Color? = null,
   dragHandle: (@Composable () -> Unit)? = null,
+  sheetGesturesEnabled: Boolean = true,
   content: @Composable ColumnScope.() -> Unit,
 ) {
+  var gestureBlockers by remember { mutableIntStateOf(0) }
+  val gestureController = remember {
+    BottomSheetGestureController(
+      acquireBlock = { gestureBlockers++ },
+      releaseBlock = { gestureBlockers = (gestureBlockers - 1).coerceAtLeast(0) },
+    )
+  }
   ModalBottomSheet(
     onDismissRequest = onDismissRequest,
     sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     sheetMaxWidth = Dp.Unspecified,
+    sheetGesturesEnabled = sheetGesturesEnabled && gestureBlockers == 0,
     shape = themedGroupItemCorners(XopcDesignTokens.RadiusComposer, isFirst = true, isLast = false),
     containerColor = containerColor ?: BottomSheetDefaults.ContainerColor,
     dragHandle = null,
     contentWindowInsets = { WindowInsets(0) },
     modifier = modifier,
   ) {
-    // Size the content so Material can calculate its bottom anchor from the full window.
-    Column(Modifier.fillMaxWidth().fillMaxHeight(drawerHeightFraction)) {
-      if (dragHandle != null) {
-        Box(Modifier.align(Alignment.CenterHorizontally)) {
-          dragHandle()
+    CompositionLocalProvider(LocalBottomSheetGestureController provides gestureController) {
+      // Size the content so Material can calculate its bottom anchor from the full window.
+      Column(Modifier.fillMaxWidth().fillMaxHeight(drawerHeightFraction)) {
+        if (dragHandle != null) {
+          Box(Modifier.align(Alignment.CenterHorizontally)) {
+            dragHandle()
+          }
         }
+        content()
       }
-      content()
     }
   }
 }

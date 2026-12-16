@@ -314,9 +314,18 @@ internal fun shareSameOrigin(candidate: String, original: String): Boolean = try
 
 @Composable
 private fun ShareWebPreview(url: String) {
+  val sheetGestureController = LocalBottomSheetGestureController.current
+  DisposableEffect(sheetGestureController) {
+    sheetGestureController?.acquireBlock?.invoke()
+    onDispose { sheetGestureController?.releaseBlock?.invoke() }
+  }
   val context = LocalContext.current
   val webView = remember(url) {
-    WebView(context).apply {
+    PreviewWebView(context).apply {
+      layoutParams = android.view.ViewGroup.LayoutParams(
+        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+      )
       settings.javaScriptEnabled = true
       settings.domStorageEnabled = false
       settings.allowFileAccess = false
@@ -324,6 +333,8 @@ private fun ShareWebPreview(url: String) {
       settings.javaScriptCanOpenWindowsAutomatically = false
       settings.setSupportMultipleWindows(false)
       settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+      settings.useWideViewPort = true
+      settings.loadWithOverviewMode = true
       webViewClient = object : WebViewClient() {
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
           !shareSameOrigin(request.url.toString(), url)
