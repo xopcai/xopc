@@ -13,6 +13,7 @@ import { apiUrl } from '@/lib/url';
 
 import { BrowserSettingsDisclosure } from './browser-settings-disclosure';
 import { BrowserStatusPanel } from './browser-status-panel';
+import { BrowserVaultPanel } from './browser-vault-panel';
 import { AgentDefaultsRouteLayout } from './browser-settings-route-layout';
 import { useAgentDefaultsForm } from './use-browser-settings-form';
 
@@ -91,6 +92,8 @@ export function AgentBrowserSettingsPage() {
         </Section>
 
         <BrowserStatusPanel enabled={form.enabled} driverKind={form.driverKind} autosaveStatus={vm.autosaveStatus} zh={zh} />
+
+        <BrowserVaultPanel zh={zh} />
 
         <BrowserSettingsDisclosure name="execution" title={zh ? "页面理解与执行限制" : "Observation & execution"} summary={zh ? "高级" : "Advanced"} icon={<Settings2 className="size-5" />}>
           <>

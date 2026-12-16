@@ -228,6 +228,7 @@ const ALL_BROWSER_USE_ACTIONS = [
   'workflow',
   'playbook',
   'read_pages',
+  'fill_credential',
   'request_user',
   'close',
 ] as const;
@@ -306,6 +307,8 @@ const BROWSER_USE_BASE_PROPERTIES = {
   usefulSelectors: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 160 }), { maxItems: 8, description: 'Useful CSS selectors for action="playbook", operation="save".' })),
   apiHints: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 160 }), { maxItems: 6, description: 'Useful XHR/API URL hints for action="playbook", operation="save".' })),
   quirks: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 160 }), { maxItems: 6, description: 'Site UI quirks/tips for action="playbook", operation="save".' })),
+  category: Type.Optional(providerEnum('login', 'captcha', 'mfa', 'payment', 'confirmation', 'other')),
+  credentialId: Type.Optional(Type.String({ minLength: 1, maxLength: 80, description: 'Saved Vault credentialId from the current page observation for action="fill_credential" (password stays hidden from the model).' })),
   reason: Type.Optional(Type.String({ minLength: 1, maxLength: 400, description: 'Reason for request_user takeover (login, CAPTCHA, MFA, payment).' })),
 } as const;
 
@@ -362,7 +365,8 @@ const ACTION_SCHEMA_PROPERTIES: Record<BrowserUseToolActionName, readonly Browse
   workflow: ['operation', 'workflowId', 'name', 'goal', 'startUrl', 'url', 'code', 'timeoutMs', 'expectKeys', 'expectNonEmpty', 'params'],
   playbook: ['operation', 'url', 'searchUrlTemplate', 'usefulSelectors', 'apiHints', 'quirks'],
   read_pages: ['urls', 'maxChars', 'beforeHeading', 'resume'],
-  request_user: ['reason'],
+  fill_credential: ['credentialId'],
+  request_user: ['category', 'reason'],
   close: [],
 };
 
@@ -427,6 +431,7 @@ export function getAllowedBrowserActions(options?: BuildBrowserUseSchemaOptions)
     actions.push('playbook');
   }
   if (!noTakeover && hasCap('takeover')) {
+    if (!readOnly && !attachedTab) actions.push('fill_credential');
     actions.push('request_user');
   }
   actions.push('close');

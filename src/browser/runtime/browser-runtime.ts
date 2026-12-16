@@ -23,6 +23,8 @@ import { classifyBrowserRisk, classifyVisualTargetRisk } from '../policy/browser
 import { BrowserScriptRepl } from '../repl/browser-script-repl.js';
 import { verifyBrowserExpectation } from '../verification/expectation.js';
 import type { BrowserActionApproval } from '../browser-approval.js';
+import type { BrowserVaultService } from '../vault/browser-vault.js';
+import { BrowserVaultError } from '../vault/browser-vault.js';
 import {
   locateVisualTarget,
   readVisualContent,
@@ -1211,6 +1213,202 @@ export class BrowserRuntime {
       }
     }
     return { ok: true, results };
+  }
+
+  /**
+   * Agent-blind credential autofill at the browser driver boundary (Muse-style Vault injection).
+   * Enforces exact-origin matching and per-entry Vault policy (`manual_only` / `ask` / `auto`)
+   * without ever returning plaintext credentials to the LLM, tool receipts, or logs.
+   */
+  async executeFillCredential(
+    taskKey: string,
+    params: {
+      credentialId: string;
+      vault: BrowserVaultService;
+      sessionId?: string;
+    },
+    signal?: AbortSignal,
+  ): Promise<BrowserControlResult> {
+    this.evictExpiredSessions();
+    if (!this.options.getConfig().enabled) return failure('DRIVER_UNAVAILABLE', 'Browser Control is disabled.');
+    if (signal?.aborted) return failure('ABORTED', 'Operation was aborted.');
+    if (this.humanControlledTasks.has(taskKey) || this.options.isHumanControlled?.(taskKey)) {
+      return failure('INVALID_INPUT', 'The user currently controls this browser session. Wait for explicit handback before continuing.');
+    }
+    const credentialId = params.credentialId.trim();
+    if (!credentialId) {
+      return failure('INVALID_INPUT', 'fill_credential requires a non-empty credentialId.');
+    }
+    const session = this.sessionsByTask.get(taskKey);
+    if (!session || session.closing || (params.sessionId && params.sessionId !== session.id)) {
+      return failure('SESSION_NOT_FOUND', 'Open the login page in a browser session before calling fill_credential.');
+    }
+    let driver: BrowserDriver;
+    try {
+      driver = await this.getDriver();
+    } catch (error) {
+      return failureFromError(error, signal);
+    }
+    session.lastUsedAt = Date.now();
+    const liveHandle = driver.getLiveHandle?.(session.id);
+    const fillCredentials = liveHandle?.fillCredentials;
+    if (!liveHandle || typeof fillCredentials !== 'function') {
+      return failure(
+        'POLICY_REQUIRES_USER',
+        'Direct vault autofill is not supported on this browser driver. Call request_user so the user can sign in manually.',
+        session.observation,
+      );
+    }
+    const meta = params.vault.getMeta(credentialId);
+    if (!meta) {
+      return failure('INVALID_INPUT', `Vault credential "${credentialId}" was not found.`, session.observation);
+    }
+    const liveUrl = liveHandle.getUrl() || session.observation?.url || '';
+    const liveOrigin = parseHttpOrigin(liveUrl);
+    if (!liveOrigin || liveOrigin !== meta.origin) {
+      return failure(
+        'BLOCKED_URL',
+        `Vault credential "${meta.label}" belongs to ${meta.origin}, not ${liveOrigin ?? 'the current page'}. Refusing cross-origin autofill.`,
+        session.observation,
+      );
+    }
+    if (meta.policy === 'manual_only') {
+      return failure(
+        'POLICY_REQUIRES_USER',
+        `Vault credential "${meta.label}" (${meta.usernameHint}) is restricted to manual takeover only. Call request_user with category="login" so the user can fill it from the Vault toolbar.`,
+        session.observation,
+      );
+    }
+
+    const actionPromise = (async (): Promise<BrowserControlResult> => {
+      const startedAt = Date.now();
+      const freshBefore = await driver.observe(session.id, { action: 'observe', sessionId: session.id, visual: 'never' }, signal).catch(() => session.observation);
+      if (!freshBefore) {
+        return failure('STALE_OBSERVATION', 'Observe the current login page before filling saved credentials.');
+      }
+      if (parseHttpOrigin(freshBefore.url) !== meta.origin) {
+        return failure(
+          'BLOCKED_URL',
+          `Page origin changed to ${freshBefore.url}; refusing cross-origin autofill for ${meta.origin}.`,
+          freshBefore,
+        );
+      }
+
+      if (meta.policy === 'ask') {
+        if (!this.options.requestActionApproval) {
+          return failure(
+            'POLICY_REQUIRES_USER',
+            `Filling saved login "${meta.label}" (${meta.usernameHint}) requires user approval. Call request_user with category="login" so the user can fill it directly.`,
+            freshBefore,
+          );
+        }
+        const decision = await this.options.requestActionApproval(taskKey, freshBefore, {
+          operation: 'Fill saved login',
+          destination: meta.origin,
+          fingerprint: meta.id,
+          summary: `Fill saved Vault login "${meta.label}" (${meta.usernameHint}) on ${meta.origin}. Passwords stay hidden from the Agent.`,
+        });
+        if (decision === 'waiting') {
+          return failure('POLICY_REQUIRES_USER', 'Vault login approval is pending. Wait for the user’s decision.');
+        }
+        if (decision === 'denied') {
+          return failure(
+            'POLICY_REQUIRES_USER',
+            `The user declined autofilling "${meta.label}". Call request_user with category="login" if manual sign-in is still needed.`,
+            freshBefore,
+          );
+        }
+        if (
+          signal?.aborted
+          || this.humanControlledTasks.has(taskKey)
+          || this.options.isHumanControlled?.(taskKey)
+          || parseHttpOrigin(liveHandle.getUrl()) !== meta.origin
+        ) {
+          return failure('STALE_OBSERVATION', 'Browser page or control state changed after approval. Observe before retrying.');
+        }
+      }
+
+      let resolved: ReturnType<BrowserVaultService['resolveSecretForOrigin']>;
+      try {
+        resolved = params.vault.resolveSecretForOrigin(meta.id, liveHandle.getUrl());
+      } catch (error) {
+        if (error instanceof BrowserVaultError) {
+          return failure(error.code === 'VAULT_ORIGIN_MISMATCH' ? 'BLOCKED_URL' : 'INVALID_INPUT', error.message, freshBefore);
+        }
+        return failureFromError(error, signal);
+      }
+
+      let fillOutcome: { filledUsername: boolean; filledPassword: boolean };
+      try {
+        fillOutcome = await fillCredentials(meta.origin, resolved.secret);
+      } catch (error) {
+        return failureFromError(error, signal);
+      }
+
+      liveHandle.invalidateRefs();
+      const afterObs = await driver.observe(session.id, { action: 'observe', sessionId: session.id, visual: 'never' }, signal)
+        .catch(() => freshBefore);
+      if (afterObs) {
+        session.observation = afterObs;
+        this.options.publishManagedLive?.(taskKey, {
+          browserSessionId: session.id,
+          driver: this.getActivityDriver(),
+          handle: liveHandle,
+          url: afterObs.url,
+          title: afterObs.title,
+          actionLabel: 'Filling saved login',
+        });
+      }
+
+      this.options.emit?.('browser.vault.filled', {
+        conversationId: taskKey,
+        sessionId: session.id,
+        credentialId: meta.id,
+        origin: meta.origin,
+        policy: meta.policy,
+        filledUsername: fillOutcome.filledUsername,
+        filledPassword: fillOutcome.filledPassword,
+      });
+
+      if (!fillOutcome.filledUsername && !fillOutcome.filledPassword) {
+        return failure(
+          'TARGET_NOT_FOUND',
+          `No visible username or password input fields were found on ${meta.origin}. Switch to the password login tab first, or call request_user if QR/manual sign-in is required.`,
+          afterObs,
+        );
+      }
+
+      const result: BrowserControlResult = {
+        ok: true,
+        receipt: {
+          action: 'fill',
+          risk: 'sensitive',
+          durationMs: Date.now() - startedAt,
+          verified: true,
+          observation: afterObs,
+          outputs: {
+            vaultCredentialId: meta.id,
+            vaultLabel: meta.label,
+            vaultAccountHint: meta.usernameHint,
+            filledUsername: String(fillOutcome.filledUsername),
+            filledPassword: String(fillOutcome.filledPassword),
+          },
+        },
+      };
+      this.hostFacts.recordAction(taskKey, {
+        sessionId: session.id,
+        driverKind: driver.kind,
+        input: { action: 'observe', sessionId: session.id },
+        result,
+      });
+      return this.constrainResult(result);
+    })();
+    this.activeActions.set(taskKey, actionPromise);
+    try {
+      return await actionPromise;
+    } finally {
+      if (this.activeActions.get(taskKey) === actionPromise) this.activeActions.delete(taskKey);
+    }
   }
 
   private async executeSequence(

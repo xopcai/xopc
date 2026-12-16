@@ -88,6 +88,16 @@ export interface ManagedBrowserLiveHandle {
   getTitle(): Promise<string>;
   startScreencast(onFrame: (frame: ManagedBrowserFrame) => void): Promise<() => Promise<void>>;
   dispatchInput(input: BrowserInteractiveInput): Promise<void>;
+  /** Inject saved vault credentials directly into the active page (strictly origin-bound, never echoed). */
+  fillCredentials?(
+    origin: string,
+    credentials: { username: string; password: string },
+  ): Promise<{ filledUsername: boolean; filledPassword: boolean }>;
+  /** Inject a fresh TOTP 2FA code directly into the active page's OTP input(s) (strictly origin-bound). */
+  fillTotpCode?(
+    origin: string,
+    code: string,
+  ): Promise<{ filled: boolean }>;
   setViewportPreset?(preset: ManagedViewportPreset): Promise<ManagedBrowserViewport>;
   startFocusProbe?(onFocus: (focus: RemoteFocusInfo) => void): Promise<() => Promise<void>>;
   createWebRtcPublisher?(

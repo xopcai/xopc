@@ -370,17 +370,26 @@ export function BrowserTabView({ tab, scope, active }: { tab: Tab; scope: string
             />
             <span role="status" className="min-w-0 truncate font-medium">
               {managedStatus?.ownControl
-                ? (zh ? '由你接管操作' : 'You have control')
+                ? (zh ? '你正在接管浏览器 · 隐私保护中，输入对 Agent 不可见' : 'You are in control · Private mode, Agent paused')
                 : managedStatus?.privacyPaused
                   ? (zh ? `${managedStatus.controlOwner || '另一台设备'} 正在操作` : `${managedStatus.controlOwner || 'Another device'} has control`)
                   : managedStatus?.assistanceStatus === 'queued' || managedStatus?.assistanceStatus === 'resuming'
-                    ? (zh ? '正在交还并恢复操作' : 'Resuming agent control')
+                    ? (zh ? '控制权已交还，正在自动继续任务…' : 'Control returned — resuming task…')
                     : managedStatus?.status === 'needs_user' || managedState?.status === 'needs_user'
-                      ? (managedStatus?.reason || (zh ? '等待你操作网页' : 'Waiting for your action'))
+                      ? (managedStatus?.reason || (zh ? '浏览器已保持打开，等待你操作' : 'Browser open — waiting for your action'))
                       : (managedStatus?.actionLabel || managedState?.actionLabel || (zh ? 'Agent 正在操作浏览器' : 'Agent is operating the browser'))}
             </span>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
+            {managedStatus && !managedStatus.privacyPaused && !managedStatus.ownControl && managedStatus.status === 'needs_user' && managedStatus.assistanceId
+              && managedStatus.assistanceStatus !== 'queued' && managedStatus.assistanceStatus !== 'resuming' ? (
+                <button type="button"
+                  className="inline-flex h-7 items-center gap-1 rounded-md border border-edge bg-surface-base px-2.5 text-xs text-fg hover:bg-surface-hover disabled:opacity-50"
+                  disabled={managed.busy || managedStatus.takeoverPending}
+                  onClick={() => void managed.changeControl('handback')}>
+                  {zh ? '已完成，继续' : 'Done, resume'}
+                </button>
+              ) : null}
             {managedStatus && !managedStatus.privacyPaused ? (
               <button type="button"
                 className={`inline-flex h-7 items-center gap-1 rounded-md px-2.5 text-xs font-medium disabled:opacity-50 ${
@@ -391,8 +400,8 @@ export function BrowserTabView({ tab, scope, active }: { tab: Tab; scope: string
                 disabled={managed.busy || managedStatus.takeoverPending || managedStatus.assistanceStatus === 'queued' || managedStatus.assistanceStatus === 'resuming'}
                 onClick={() => void managed.changeControl(managedStatus.ownControl ? 'handback' : 'takeover')}>
                 {managedStatus.ownControl
-                  ? (zh ? '完成，交还 Agent' : 'Done, resume Agent')
-                  : (zh ? '我来操作' : 'Take control')}
+                  ? (zh ? '完成并交还' : 'Done, hand back')
+                  : (zh ? '接管浏览器' : 'Take control')}
               </button>
             ) : null}
             {managedStatus ? (

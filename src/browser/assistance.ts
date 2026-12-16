@@ -8,11 +8,13 @@ import { findSessionInputByRunId, getSessionInputById, insertSessionInput, type 
 import { TaskRunRepository } from '../tasks/task-run-repository.js';
 
 import { browserSubagentRegistry } from './subagent-registry.js';
+import type { BrowserAssistanceCategory } from './takeover-detection.js';
 
 export interface BrowserAssistanceCheckpoint {
   resumeId?: string;
   browserTarget?: 'builtin' | 'chrome';
   browserSessionId: string;
+  category?: BrowserAssistanceCategory;
   reason: string;
   url: string;
   title: string;

@@ -24,6 +24,7 @@ import { CalendarService } from '../calendar/index.js';
 import { bootstrapApplicationStateSync } from '../bootstrap/application-state.js';
 import { requireBrowserAssistance } from '../browser/assistance.js';
 import { ManagedBrowserLiveRuntime } from '../browser/managed-live-runtime.js';
+import { BrowserVaultService } from '../browser/vault/browser-vault.js';
 import type { BrowserRuntime } from '../browser/runtime/browser-runtime.js';
 import { EmbeddedBrowserGrantRegistry } from '../browser/embedded/grant-registry.js';
 import type { BrowserSetupService } from '../browser/setup/service.js';
@@ -252,6 +253,7 @@ export class GatewayService {
       this.realtime.broker.publish('sessions', 'browser.live.updated', payload);
     },
   );
+  readonly browserVault = new BrowserVaultService();
   readonly managedBrowserLive = new ManagedBrowserLiveRuntime({
     isRunActive: (conversationId) => Boolean(this.agentRunner?.getActiveRunId(conversationId)),
     getActiveRunId: (conversationId) => this.agentRunner?.getActiveRunId(conversationId),
@@ -765,6 +767,7 @@ export class GatewayService {
       realtime: this.realtime,
       browserPreviews: this.browserPreviews,
       managedBrowserLive: this.managedBrowserLive,
+      browserVault: this.browserVault,
       managedBrowserRuntimes: this.managedBrowserRuntimes,
       embeddedBrowserGrants: this.embeddedBrowserGrants,
       automationService: this.automationService,

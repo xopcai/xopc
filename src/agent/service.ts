@@ -302,6 +302,7 @@ export class AgentService {
       getMatterInvestigator: config.getMatterInvestigator,
       onMatterMutated: config.onMatterMutated,
       getBrowserSetupService: config.getBrowserSetupService,
+      getBrowserVault: config.getBrowserVault,
       getMcpSetupService: config.getMcpSetupService,
       getSelfConfigService: config.getSelfConfigService,
       getSetupSceneService: config.getSetupSceneService,

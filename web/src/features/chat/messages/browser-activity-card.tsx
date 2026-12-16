@@ -1,10 +1,10 @@
-import { ArrowUpRight, ChevronDown, ChevronUp, Globe, Hand, Lock, Maximize2, Square } from 'lucide-react';
+import { ArrowUpRight, CheckCircle2, ChevronDown, ChevronUp, CreditCard, Globe, Hand, KeyRound, Lock, Maximize2, ShieldCheck, Square } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { projectBrowserActivityDetails, toolActivityId, type BrowserActivityDriver, type BrowserActivityStep, type TurnOutcomeDeliverable } from '@xopcai/gateway-contract';
 
 import { Button } from '@/components/ui/button';
-import { isChromePreviewPaused, openBrowserActivity, stopManagedBrowserTask, useBrowserPreviewStatus, type BrowserPreviewStatus } from '@/features/browser-preview/managed-browser-control';
+import { isChromePreviewPaused, openBrowserActivity, resumeManagedBrowserTask, stopManagedBrowserTask, useBrowserPreviewStatus, type BrowserPreviewStatus } from '@/features/browser-preview/managed-browser-control';
 import { ManagedBrowserThumbnail } from '@/features/browser-preview/managed-browser-thumbnail';
 import { parseToolResult } from '@/features/chat/tool-results/parse-tool-result';
 import { AttachmentRenderer } from '@/features/chat/attachments/attachment-renderer';
@@ -182,6 +182,7 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
   const clientId = useMemo(() => crypto.randomUUID(), []);
   const [thumbnailHiddenFor, setThumbnailHiddenFor] = useState<string>();
   const [stopping, setStopping] = useState(false);
+  const [resumingWait, setResumingWait] = useState(false);
   const activity = recordedActivity ?? emptyBrowserActivity;
   const trackLive = Boolean(streaming || activity.waitId);
   const { data } = useBrowserPreviewStatus(
@@ -221,23 +222,30 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
   const liveNarration = localizeActionLabel(target?.actionLabel, zh);
   const expanded = needsUser || human || resuming || (!issue && !activity.files.length && (activity.running || Boolean(target)));
 
+  const needsUserTitle = target?.assistanceCategory === 'login' ? (zh ? '需要你完成登录' : 'Sign in to continue')
+    : target?.assistanceCategory === 'captcha' ? (zh ? '需要你完成安全验证' : 'Complete verification to continue')
+      : target?.assistanceCategory === 'mfa' ? (zh ? '需要你完成二次验证' : 'Complete 2FA to continue')
+        : target?.assistanceCategory === 'payment' ? (zh ? '需要你确认支付' : 'Confirm payment to continue')
+          : target?.assistanceCategory === 'confirmation' ? (zh ? '需要你确认操作' : 'Confirm action to continue')
+            : (zh ? '等待你接管浏览器' : 'Take control to continue');
+
   const title = stopped ? (zh ? '浏览器任务已停止' : 'Browser task stopped')
-    : target?.approvalPending ? (zh ? '等你确认网站访问' : 'Website approval needed')
-    : human ? (zh ? '人工操作中' : 'Manual control active')
-    : needsUser ? (zh ? '需要你操作网页' : 'Your action is needed in the browser')
-      : resuming ? (zh ? '正在恢复浏览器操作' : 'Resuming browser operation')
+    : target?.approvalPending ? (zh ? '等待你的安全授权确认' : 'Approval needed to continue')
+    : human ? (zh ? '你正在接管浏览器' : 'You are in control')
+    : needsUser ? needsUserTitle
+      : resuming ? (zh ? '控制权已交还，正在自动继续…' : 'Control returned — resuming…')
         : availableFiles.length ? (zh ? `已下载 ${availableFiles.length} 个文件` : `Downloaded ${availableFiles.length} ${availableFiles.length === 1 ? 'file' : 'files'}`)
           : failedFiles.length ? (zh ? '文件未能交付' : 'Files could not be delivered')
             : chromePreviewPaused ? (zh ? 'Chrome 预览已暂停' : 'Chrome preview paused')
               : issue ?? (liveNarration && (activity.running || target) ? liveNarration
                 : activity.running || target ? (zh ? '正在浏览网页' : 'Browsing the web')
                   : activity.verified ? (zh ? '已浏览网页' : 'Browsed the web')
-                    : activity.waitId ? (zh ? '曾请求人工操作' : 'Manual browser input was requested')
+                    : activity.waitId ? (zh ? '曾请求人工接管' : 'Manual takeover was requested')
                       : (zh ? '已使用浏览器' : 'Used the browser'));
 
   const openAction = needsUser && target.handoffBrowser === 'embedded' ? (zh ? '前往原标签' : 'Open original tab')
     : needsUser && target.mode === 'extension' ? (zh ? '在 Chrome 中继续' : 'Continue in Chrome')
-      : needsUser ? (zh ? '我来操作' : 'Take control')
+      : needsUser ? (zh ? '接管浏览器' : 'Take control')
         : human ? (zh ? '返回浏览器' : 'Return to browser')
           : chromePreviewPaused ? (zh ? '查看操作指引' : 'View instructions')
             : target?.mode === 'extension' ? (zh ? '查看 Chrome' : 'View Chrome')
@@ -249,7 +257,22 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
   const openTakeover = target && conversationId && target.mode === 'managed' && !human && !target.takeoverPending && !target.approvalPending && !resuming
     ? () => openBrowserActivity(conversationId, target, true)
     : undefined;
+  const canResumeDirectly = Boolean(
+    needsUser && target?.mode === 'managed' && target.assistanceId && conversationId && !resuming && !target.takeoverPending && !stopped,
+  );
   const canStopTask = Boolean(target && conversationId && target.mode === 'managed' && !stopped && target.status !== 'ended');
+
+  const handleResumeDirectly = async () => {
+    if (!target || !conversationId || resumingWait) return;
+    setResumingWait(true);
+    try {
+      await resumeManagedBrowserTask(conversationId, clientId, target);
+    } catch {
+      /* Status poll reconciles state. */
+    } finally {
+      setResumingWait(false);
+    }
+  };
 
   const handleStop = async () => {
     if (!target || !conversationId || stopping) return;
@@ -274,7 +297,12 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
         <span className={`flex size-7 shrink-0 items-center justify-center rounded-lg ${
           needsUser ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400' : 'bg-surface-base text-fg-muted'
         }`} aria-hidden>
-          {needsUser ? <Hand className="size-3.5" /> : <Globe className="size-3.5" />}
+          {needsUser ? (
+            target?.assistanceCategory === 'login' ? <KeyRound className="size-3.5" />
+              : target?.assistanceCategory === 'payment' ? <CreditCard className="size-3.5" />
+                : target?.assistanceCategory === 'captcha' || target?.assistanceCategory === 'mfa' ? <ShieldCheck className="size-3.5" />
+                  : <Hand className="size-3.5" />
+          ) : <Globe className="size-3.5" />}
         </span>
         <div className="min-w-0 flex-1" role="status">
           <div className="flex items-center gap-1.5">
@@ -333,14 +361,19 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
         </div>
       ) : null}
 
-      {/* Sentinel reason banner when user assistance is needed */}
-      {expanded && !stopped && needsUser && target.reason ? (
-        <p className="border-t border-edge-subtle bg-amber-500/5 px-3 py-2 text-xs text-fg">
-          {target.reason}
-        </p>
+      {/* Muse-style Sentinel reason & privacy banner when user assistance is needed */}
+      {expanded && !stopped && needsUser ? (
+        <div className="space-y-1 border-t border-edge-subtle bg-amber-500/5 px-3 py-2 text-xs text-fg">
+          {target.reason ? <p>{target.reason}</p> : null}
+          <p className="text-[11px] text-fg-muted">
+            {zh
+              ? '浏览器已保持打开 · 输入内容对 Agent 不可见，完成后自动继续执行。'
+              : 'Browser stays open · Inputs remain private from Agent and resume automatically.'}
+          </p>
+        </div>
       ) : null}
 
-      {/* Muse 3-primitive footer bar: Open browser / Take control / Stop task */}
+      {/* Muse 3-primitive footer bar: Open browser / Take control / Done, resume / Stop task */}
       {expanded && !stopped ? (
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-edge-subtle bg-surface-base/60 px-3 py-2">
           <div className="flex flex-wrap items-center gap-1.5">
@@ -359,6 +392,18 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
                 {resuming ? (zh ? '即将继续处理网页' : 'Continuing on the page') : (zh ? '正在打开页面' : 'Opening the page')}
               </span>
             ) : null}
+            {canResumeDirectly ? (
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={resumingWait}
+                onClick={() => { void handleResumeDirectly(); }}
+                className="h-7 gap-1 px-2 text-xs"
+              >
+                <CheckCircle2 className="size-3" aria-hidden />
+                {zh ? '已完成，继续' : 'Done, resume'}
+              </Button>
+            ) : null}
             {!needsUser && openTakeover ? (
               <Button
                 type="button"
@@ -367,7 +412,7 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
                 className="h-7 gap-1 px-2 text-xs text-fg-muted hover:text-fg"
               >
                 <Hand className="size-3" aria-hidden />
-                {zh ? '我来操作' : 'Take control'}
+                {zh ? '接管浏览器' : 'Take control'}
               </Button>
             ) : null}
           </div>

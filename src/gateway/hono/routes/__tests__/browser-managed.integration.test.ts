@@ -149,6 +149,7 @@ it('completes the managed browser live view, privacy-isolated takeover, input, a
     await loginThumbnail.arrayBuffer();
     const wait = requireBrowserAssistance(conversation.key, 'run-1', 'tc-1', {
       browserSessionId: 'pw-session-1',
+      category: 'login',
       reason: 'Please complete login and CAPTCHA',
       url: 'https://portal.example.test/login',
       title: 'Portal Login',
@@ -164,6 +165,7 @@ it('completes the managed browser live view, privacy-isolated takeover, input, a
       interactive: true,
       status: 'needs_user',
       assistanceId: wait.id,
+      assistanceCategory: 'login',
       reason: 'Please complete login and CAPTCHA',
     });
 
@@ -255,6 +257,22 @@ it('completes the managed browser live view, privacy-isolated takeover, input, a
     expect(invalidateRefs).toHaveBeenCalledOnce();
     expect(resumeBrowserAssistance).toHaveBeenCalledWith(conversation.key, wait.id);
     expect(browserAssistance(conversation.key)?.id).toBe(wait.id);
+
+    // Direct handback from needs_user (e.g. QR login scanned without taking interactive control) resumes cleanly.
+    const qrWait = requireBrowserAssistance(conversation.key, 'run-2', 'tc-2', {
+      browserSessionId: 'pw-session-1',
+      category: 'login',
+      reason: 'Scan QR code to sign in',
+      url: 'https://kyfw.12306.cn/otn/resources/login.html',
+      title: '12306 Login',
+    });
+    const directResumeRes = await fetch(`${base}/api/browser/managed/${conversation.key}/handback`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ clientId: 'phone-1', browserSessionId: 'pw-session-1', assistanceId: qrWait.id }),
+    });
+    expect(directResumeRes.status).toBe(200);
+    expect(resumeBrowserAssistance).toHaveBeenCalledWith(conversation.key, qrWait.id);
 
     const chromePath = `/api/browser/extension/${extensionConversation.key}`;
     const credential = issueDeviceTokenPair(chrome.id).accessToken;

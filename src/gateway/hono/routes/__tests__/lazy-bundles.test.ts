@@ -1242,4 +1242,20 @@ describe('declarative matcher builders, samplePaths anti-shadowing, and defineGa
 
     expect(totalVerifiedRoutes).toBeGreaterThanOrEqual(90);
   });
+
+  it('routes browser vault and managed vault-fill endpoints through the browser bundle', () => {
+    for (const path of [
+      '/api/browser/vault',
+      '/api/browser/vault/providers',
+      '/api/browser/vault/import-csv',
+      '/api/browser/vault/vault_1234',
+      '/api/browser/managed/conv-1/vault-fill',
+      '/api/browser/managed/conv-1/vault-totp',
+    ]) {
+      expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('browser');
+    }
+    for (const path of ['/api/browser-session', '/api/vault', '/api/browser-setup']) {
+      expect(findAuthenticatedLazyRouteBundle(path)?.id).not.toBe('browser');
+    }
+  });
 });

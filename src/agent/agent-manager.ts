@@ -233,6 +233,7 @@ export interface AgentManagerConfig {
   canConfigureEndpoint?: (endpointId: string) => boolean;
   deliverOutbound?: (msg: import('../infra/bus/index.js').OutboundMessage) => Promise<void>;
   getBrowserSetupService?: () => import('../browser/setup/service.js').BrowserSetupService | undefined;
+  getBrowserVault?: () => import('../browser/vault/browser-vault.js').BrowserVaultService | undefined;
   getMcpSetupService?: () => import('./mcp/conversation-setup.js').McpConversationSetup | undefined;
   getSelfConfigService?: () => import('../self-config/service.js').SelfConfigService | undefined;
   getSetupSceneService?: () => import('../self-config/setup-engine.js').UnifiedSetupSceneService | undefined;
@@ -549,6 +550,7 @@ export class AgentManager implements AgentInstanceGateway {
       getMatterInvestigator: this.config.getMatterInvestigator,
       onMatterMutated: this.config.onMatterMutated,
       getBrowserSetupService: this.config.getBrowserSetupService,
+      getBrowserVault: this.config.getBrowserVault,
       getMcpSetupService: this.config.getMcpSetupService,
       getSelfConfigService: this.config.getSelfConfigService,
       getSetupSceneService: this.config.getSetupSceneService,

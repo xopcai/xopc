@@ -1081,6 +1081,138 @@ export class PlaywrightDriver implements BrowserDriver {
           else if (input.action === 'reload') await page.reload({ waitUntil: 'domcontentloaded', timeout: 8000 }).catch(() => {});
         }
       },
+      fillCredentials: async (origin: string, credentials: { username: string; password: string }) => {
+        const page = activePage();
+        const liveUrl = page.url();
+        let liveOrigin: string;
+        try {
+          liveOrigin = new URL(liveUrl).origin;
+        } catch {
+          throw new Error('The active browser page does not have a valid HTTP(S) origin.');
+        }
+        if (liveOrigin !== origin) {
+          throw new Error(`Page origin (${liveOrigin}) does not match credential origin (${origin}).`);
+        }
+        // Self-contained string script so bundlers never inject Node helpers.
+        const fillExpr = `((payload) => {
+          if (window !== window.top || location.origin !== payload.origin) {
+            return { filledUsername: false, filledPassword: false };
+          }
+          const isVisible = (el) => {
+            if (!el || el.disabled || el.readOnly) return false;
+            const style = getComputedStyle(el);
+            if (style.visibility === 'hidden' || style.display === 'none' || Number(style.opacity) === 0) return false;
+            const rect = el.getBoundingClientRect();
+            return rect.width > 0 && rect.height > 0;
+          };
+          const setVal = (el, val) => {
+            const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+            if (!setter) return false;
+            el.focus();
+            setter.call(el, val);
+            el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+            el.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+            return true;
+          };
+          const allInputs = Array.from(document.querySelectorAll('input')).filter(isVisible);
+          const passwordCandidates = allInputs.filter((el) => {
+            const type = (el.getAttribute('type') || el.type || '').toLowerCase();
+            if (type === 'password') return true;
+            const ac = (el.getAttribute('autocomplete') || '').toLowerCase();
+            return ac.includes('current-password');
+          });
+          const passwordField = passwordCandidates.find((el) => !(el.getAttribute('autocomplete') || '').toLowerCase().includes('new-password'))
+            || passwordCandidates[0];
+          const scope = passwordField?.form || passwordField?.closest('form, [role="dialog"], main, section') || document;
+          const scopeInputs = Array.from(scope.querySelectorAll('input')).filter(isVisible);
+          const excludedUserRe = /captcha|verify|code|otp|sms|search|query|验证码|校验码|搜索/i;
+          const preferredUserRe = /user|account|login|email|mail|phone|mobile|tel|id|账号|用户名|手机|邮箱/i;
+          const userCandidates = scopeInputs.filter((el) => {
+            if (el === passwordField) return false;
+            const type = (el.getAttribute('type') || el.type || 'text').toLowerCase();
+            if (!['text', 'email', 'tel', ''].includes(type)) return false;
+            const meta = [el.name, el.id, el.placeholder, el.getAttribute('aria-label'), el.getAttribute('autocomplete')].filter(Boolean).join(' ');
+            return !excludedUserRe.test(meta);
+          });
+          const usernameField = userCandidates.find((el) => {
+            const ac = (el.getAttribute('autocomplete') || '').toLowerCase();
+            if (ac.includes('username') || ac.includes('email') || ac.includes('tel')) return true;
+            const meta = [el.name, el.id, el.placeholder, el.getAttribute('aria-label')].filter(Boolean).join(' ');
+            return preferredUserRe.test(meta);
+          }) || (passwordField
+            ? userCandidates.filter((el) => Boolean(el.compareDocumentPosition(passwordField) & Node.DOCUMENT_POSITION_FOLLOWING)).at(-1)
+            : userCandidates[0]);
+
+          const filledUsername = usernameField ? setVal(usernameField, payload.username) : false;
+          const filledPassword = passwordField ? setVal(passwordField, payload.password) : false;
+          return { filledUsername, filledPassword };
+        })`;
+        const result = await page.evaluate(
+          `${fillExpr}(${JSON.stringify({ origin, username: credentials.username, password: credentials.password })})`,
+        ) as { filledUsername: boolean; filledPassword: boolean };
+        return result;
+      },
+      fillTotpCode: async (origin: string, code: string) => {
+        const page = activePage();
+        const liveUrl = page.url();
+        let liveOrigin: string;
+        try {
+          liveOrigin = new URL(liveUrl).origin;
+        } catch {
+          throw new Error('The active browser page does not have a valid HTTP(S) origin.');
+        }
+        if (liveOrigin !== origin) {
+          throw new Error(`Page origin (${liveOrigin}) does not match credential origin (${origin}).`);
+        }
+        const totpExpr = `((payload) => {
+          if (window !== window.top || location.origin !== payload.origin) {
+            return { filled: false };
+          }
+          const isVisible = (el) => {
+            if (!el || el.disabled || el.readOnly) return false;
+            const style = getComputedStyle(el);
+            if (style.visibility === 'hidden' || style.display === 'none' || Number(style.opacity) === 0) return false;
+            const rect = el.getBoundingClientRect();
+            return rect.width > 0 && rect.height > 0;
+          };
+          const setVal = (el, val) => {
+            const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+            if (!setter) return false;
+            el.focus();
+            setter.call(el, val);
+            el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+            el.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+            return true;
+          };
+          const allInputs = Array.from(document.querySelectorAll('input')).filter(isVisible).filter((el) => {
+            const type = (el.getAttribute('type') || el.type || 'text').toLowerCase();
+            return ['text', 'tel', 'number', 'password', ''].includes(type);
+          });
+          // Support segmented 6/8-box OTP inputs (maxlength=1) first.
+          const singleCharBoxes = allInputs.filter((el) => Number(el.getAttribute('maxlength')) === 1);
+          if (singleCharBoxes.length >= payload.code.length) {
+            const group = singleCharBoxes.slice(0, payload.code.length);
+            let ok = true;
+            for (let i = 0; i < payload.code.length; i += 1) {
+              ok = setVal(group[i], payload.code[i]) && ok;
+            }
+            return { filled: ok };
+          }
+          const otpRe = /one-time-code|otp|totp|2fa|mfa|auth.?code|verify|verification|token|验证码|动态码|动态口令|安全码/i;
+          const target = allInputs.find((el) => (el.getAttribute('autocomplete') || '').toLowerCase().includes('one-time-code'))
+            || allInputs.find((el) => {
+              const meta = [el.name, el.id, el.placeholder, el.getAttribute('aria-label'), el.getAttribute('autocomplete')].filter(Boolean).join(' ');
+              return otpRe.test(meta);
+            })
+            || (document.activeElement instanceof HTMLInputElement && allInputs.includes(document.activeElement) ? document.activeElement : undefined)
+            || (allInputs.length === 1 ? allInputs[0] : undefined);
+          return { filled: target ? setVal(target, payload.code) : false };
+        })`;
+        const result = await page.evaluate(
+          `${totpExpr}(${JSON.stringify({ origin, code })})`,
+        ) as { filled: boolean };
+        return result;
+      },
       invalidateRefs: () => {
         const session = this.sessions.get(sessionId);
         if (!session) return;
