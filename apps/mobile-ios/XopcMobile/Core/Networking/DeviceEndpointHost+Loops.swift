@@ -128,7 +128,9 @@ extension DeviceEndpointHost {
         startLoops(socket)
         let active = await MainActor.run { UIApplication.shared.applicationState == .active }
         guard self.socket === socket else { throw GatewayClientError.transport }
-        if active { try await sendPing(foreground: true) }
+        if active {
+            try await sendPing(foreground: true)
+        }
         return claim
     }
 

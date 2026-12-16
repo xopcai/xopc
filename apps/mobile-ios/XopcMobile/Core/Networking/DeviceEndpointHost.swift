@@ -237,7 +237,9 @@ actor DeviceEndpointHost {
     }
 
     func acknowledgeEnvironment(_ sequence: Int?) {
-        if sequence == environmentSequence { acknowledgedSequence = environmentSequence }
+        if sequence == environmentSequence {
+            acknowledgedSequence = environmentSequence
+        }
     }
 
     func sendPing(foreground: Bool) async throws {
@@ -259,26 +261,5 @@ actor DeviceEndpointHost {
             }
         }
         try await send("realtime.ping", payload)
-    }
-
-    func send(_ kind: String, _ payload: [String: Any]) async throws {
-        if kind.hasPrefix("tool.") || kind.hasPrefix("provider.") {
-            try await send("endpoint.message", ["protocolVersion": 3, "messageId": UUID().uuidString, "type": kind, "sentAt": Self.now(), "payload": payload]); return
-        }
-        guard let socket else { throw GatewayClientError.transport }
-        let data = try Self.json(["protocolVersion": 2, "messageId": UUID().uuidString.lowercased(), "sentAt": Self.now(), "kind": kind, "payload": payload])
-        guard let text = String(data: data, encoding: .utf8) else { throw GatewayClientError.invalidResponse }
-        try await socket.send(.string(text))
-    }
-
-    func receive(_ socket: URLSessionWebSocketTask) async throws -> (frame: [String: Any], data: Data) {
-        let data = try await socket.receiveFrameData()
-        guard let frame = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-              frame["protocolVersion"] as? Int == 2,
-              data.count <= 256 * 1024 || frame["kind"] as? String == "realtime.event"
-        else {
-            throw GatewayClientError.invalidResponse
-        }
-        return (frame, data)
     }
 }
