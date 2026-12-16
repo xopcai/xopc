@@ -52,8 +52,23 @@ final class AssistantState {
     var chatScheduleNotice: String?
     var chatScheduleError: String?
     @ObservationIgnored var chatScheduleGeneration = 0
+    private struct CachedConversationSnapshot {
+        let scope: String
+        let conversationID: String
+        let transcriptID: String?
+        let messages: [TimelineMessage]
+        let historySeq: Int?
+        let handoffFrom: SessionHandoffFromMeta?
+        let handoffs: [SessionHandoffLinkMeta]
+    }
+
+    private static let maxWarmSnapshots = 5
+    private static let maxWarmSnapshotRows = 400
+
     private var loadedConversationID: String?
     private var loadedTranscriptID: String?
+    @ObservationIgnored private var loadedCacheScope = ""
+    @ObservationIgnored private var recentSnapshots: [CachedConversationSnapshot] = []
     private(set) var loadedHistorySeq: Int?
     private(set) var handoffFrom: SessionHandoffFromMeta?
     private(set) var handoffs: [SessionHandoffLinkMeta] = []
@@ -125,11 +140,59 @@ final class AssistantState {
         }
     }
 
-    private func prepareConversation(_ conversation: ConversationSelection?) {
+    private func saveCurrentSnapshotToWarmCache() {
+        guard let conversationID = loadedConversationID,
+              !conversationID.isEmpty,
+              unavailableConversationID != conversationID
+        else { return }
+        let committed = messages.filter { !$0.isPending }
+        guard !committed.isEmpty, committed.count <= Self.maxWarmSnapshotRows else { return }
+        let snapshot = CachedConversationSnapshot(
+            scope: loadedCacheScope,
+            conversationID: conversationID,
+            transcriptID: loadedTranscriptID,
+            messages: committed,
+            historySeq: loadedHistorySeq,
+            handoffFrom: handoffFrom,
+            handoffs: handoffs
+        )
+        recentSnapshots.removeAll { $0.scope == loadedCacheScope && $0.conversationID == conversationID }
+        recentSnapshots.append(snapshot)
+        var totalRows = recentSnapshots.reduce(0) { $0 + $1.messages.count }
+        while recentSnapshots.count > Self.maxWarmSnapshots
+            || (recentSnapshots.count > 1 && totalRows > Self.maxWarmSnapshotRows)
+        {
+            totalRows -= recentSnapshots.removeFirst().messages.count
+        }
+    }
+
+    private func evictWarmSnapshot(conversationID: String, scope: String) {
+        recentSnapshots.removeAll { $0.scope == scope && $0.conversationID == conversationID }
+    }
+
+    private func restoreWarmSnapshot(for conversation: ConversationSelection, scope: String) -> Bool {
+        guard let index = recentSnapshots.firstIndex(where: { snapshot in
+            snapshot.scope == scope
+                && snapshot.conversationID == conversation.id
+                && (conversation.transcriptId == nil || snapshot.transcriptID == conversation.transcriptId)
+        }) else { return false }
+        let snapshot = recentSnapshots.remove(at: index)
+        recentSnapshots.append(snapshot)
+        loadedTranscriptID = snapshot.transcriptID ?? conversation.transcriptId
+        messages = snapshot.messages
+        loadedHistorySeq = snapshot.historySeq
+        handoffFrom = snapshot.handoffFrom
+        handoffs = snapshot.handoffs
+        return true
+    }
+
+    private func prepareConversation(_ conversation: ConversationSelection?, scope: String) {
+        saveCurrentSnapshotToWarmCache()
         runID = nil
         isSending = false
         loadedConversationID = conversation?.id
         loadedTranscriptID = conversation?.transcriptId
+        loadedCacheScope = scope
         loadedHistorySeq = nil
         handoffFrom = nil
         handoffs = []
@@ -177,21 +240,21 @@ final class AssistantState {
         if let conversation,
            !conversation.isDraft,
            conversation.id == loadedConversationID,
+           loadedCacheScope == gateway.historyCacheScope,
            conversation.transcriptId == nil || conversation.transcriptId == loadedTranscriptID,
            !messages.isEmpty
         {
             await resumeConversation(conversation, using: gateway)
             guard generation == historyGeneration, !Task.isCancelled, unavailableConversationID == nil else { return }
-            await loadContext(for: conversation, using: gateway)
-            await refreshClarification(for: conversation, using: gateway)
-            await refreshSecretRequests(for: conversation, using: gateway, reconcileTransition: false)
-            await refreshChatSchedule(for: conversation, using: gateway)
+            await refreshSecondaryState(for: conversation, using: gateway)
             return
         }
         cancelRunObservation()
-        prepareConversation(conversation)
+        let cacheScope = gateway.historyCacheScope
+        prepareConversation(conversation, scope: cacheScope)
         guard let conversation, !conversation.isDraft else { return }
-        isLoadingHistory = true
+        let restoredFromWarmCache = restoreWarmSnapshot(for: conversation, scope: cacheScope)
+        isLoadingHistory = !restoredFromWarmCache
         resolvingInitialHistory = true
         defer {
             if generation == historyGeneration {
@@ -201,7 +264,9 @@ final class AssistantState {
             }
         }
         do {
-            if let cached = await gateway.cachedHistory(conversationID: conversation.id) {
+            if !restoredFromWarmCache,
+               let cached = await gateway.cachedHistory(conversationID: conversation.id)
+            {
                 guard generation == historyGeneration, !Task.isCancelled else { return }
                 let cachedProjected = await projectHistory(cached)
                 guard generation == historyGeneration, !Task.isCancelled else { return }
@@ -221,6 +286,7 @@ final class AssistantState {
             loadedHistorySeq = history.pagination.revision
             handoffFrom = history.session.customData?.handoffFrom
             handoffs = history.session.customData?.handoffs ?? []
+            saveCurrentSnapshotToWarmCache()
             isLoadingHistory = false
             let run = try await gateway.fetchActiveRun(conversationID: conversation.id)
             guard generation == historyGeneration, !Task.isCancelled else { return }
@@ -232,10 +298,7 @@ final class AssistantState {
             if runID != nil {
                 startFollowing(conversation, using: gateway)
             }
-            await loadContext(for: conversation, using: gateway)
-            await refreshClarification(for: conversation, using: gateway)
-            await refreshSecretRequests(for: conversation, using: gateway, reconcileTransition: false)
-            await refreshChatSchedule(for: conversation, using: gateway)
+            await refreshSecondaryState(for: conversation, using: gateway)
         } catch is CancellationError {
             return
         } catch {
@@ -250,11 +313,32 @@ final class AssistantState {
         }
     }
 
+    private func refreshSecondaryState(
+        for conversation: ConversationSelection,
+        using gateway: any GatewayServing,
+        includeContext: Bool = true,
+        includeClarification: Bool = true
+    ) async {
+        await withTaskGroup(of: Void.self) { group in
+            if includeContext {
+                group.addTask { await self.loadContext(for: conversation, using: gateway) }
+            }
+            if includeClarification {
+                group.addTask { await self.refreshClarification(for: conversation, using: gateway) }
+            }
+            group.addTask {
+                await self.refreshSecretRequests(for: conversation, using: gateway, reconcileTransition: false)
+            }
+            group.addTask { await self.refreshChatSchedule(for: conversation, using: gateway) }
+        }
+    }
+
     private func reportHistoryFailure(_ error: Error, conversationID: String) {
         if case .http(statusCode: 404, message: _) = error as? GatewayClientError {
             unavailableConversationID = conversationID
             messages = []
             runID = nil
+            evictWarmSnapshot(conversationID: conversationID, scope: loadedCacheScope)
         }
         historyConnectionError = isChatConnectionError(error)
         errorMessage = historyConnectionError ? nil : error.localizedDescription
@@ -279,8 +363,12 @@ final class AssistantState {
         if runID != nil, runObservation != nil {
             // The active stream owns its replay cursor through a reconnect.
             await refreshHistory(conversation, using: gateway, retainLive: true)
-            await refreshSecretRequests(for: conversation, using: gateway, reconcileTransition: false)
-            await refreshChatSchedule(for: conversation, using: gateway)
+            await refreshSecondaryState(
+                for: conversation,
+                using: gateway,
+                includeContext: false,
+                includeClarification: false
+            )
         } else {
             await resumeConversation(conversation, using: gateway)
         }
@@ -423,8 +511,12 @@ final class AssistantState {
             runID = run.active ? run.runId : nil
             await refreshHistory(conversation, using: gateway, retainLive: run.active)
             guard loadedConversationID == conversation.id, generation == runGeneration, !Task.isCancelled else { return }
-            await refreshSecretRequests(for: conversation, using: gateway, reconcileTransition: false)
-            await refreshChatSchedule(for: conversation, using: gateway)
+            await refreshSecondaryState(
+                for: conversation,
+                using: gateway,
+                includeContext: false,
+                includeClarification: false
+            )
             if runID != nil {
                 startFollowing(conversation, using: gateway)
             } else {
@@ -562,6 +654,7 @@ final class AssistantState {
             loadedHistorySeq = history.pagination.revision
             handoffFrom = history.session.customData?.handoffFrom
             handoffs = history.session.customData?.handoffs ?? []
+            saveCurrentSnapshotToWarmCache()
             errorMessage = nil
             historyConnectionError = false
         } catch is CancellationError { return }
@@ -667,9 +760,7 @@ final class AssistantState {
         guard isObserving(conversation, generation: generation) else { return }
         runID = nil
         activityLabel = nil
-        await refreshClarification(for: conversation, using: gateway)
-        await refreshSecretRequests(for: conversation, using: gateway, reconcileTransition: false)
-        await refreshChatSchedule(for: conversation, using: gateway)
+        await refreshSecondaryState(for: conversation, using: gateway, includeContext: false)
     }
 
     func stop(using gateway: any GatewayServing) async {
@@ -800,11 +891,14 @@ extension AssistantState {
             return
         }
         do {
-            clarification = try await gateway.fetchClarification(conversationID: conversation.id)
+            let prompt = try await gateway.fetchClarification(conversationID: conversation.id)
+            guard loadedConversationID == conversation.id, !Task.isCancelled else { return }
+            clarification = prompt
             clarificationError = nil
         } catch is CancellationError {
             return
         } catch {
+            guard loadedConversationID == conversation.id, !Task.isCancelled else { return }
             clarificationError = error.localizedDescription
         }
     }

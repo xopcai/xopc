@@ -72,7 +72,7 @@ export function ChatViewportTopBanners({
 
 export function ChatHistoryLoadingSkeleton() {
   return (
-    <div className="flex min-h-[min(40vh,20rem)] w-full flex-col gap-10 py-8" aria-busy="true">
+    <div className="chat-skeleton-enter flex min-h-[min(40vh,20rem)] w-full flex-col gap-10 py-8" aria-busy="true">
       <div className="flex justify-end">
         <Skeleton className="h-11 w-[min(70%,22rem)] rounded-2xl" />
       </div>

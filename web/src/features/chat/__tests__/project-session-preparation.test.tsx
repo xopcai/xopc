@@ -108,9 +108,11 @@ describe('project session preparation', () => {
     await act(async () => root.render(<Harness />));
     expect(preparation?.agentId).toBe('coder');
     expect(openNewChatHandoff).not.toHaveBeenCalled();
+    expect(fetchProject).toHaveBeenCalledTimes(1);
     await act(async () => root.render(<Harness locationKey="changed-agent" requestedAgentId="reviewer" />));
     expect(preparation?.agentId).toBe('reviewer');
     expect(preparation?.project.id).toBe('project-a');
+    expect(fetchProject).toHaveBeenCalledTimes(1);
     expect(openNewChatHandoff).not.toHaveBeenCalled();
     await act(async () => preparation!.create('local_checkout'));
     expect(openNewChatHandoff).toHaveBeenCalledWith(expect.objectContaining({

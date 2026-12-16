@@ -70,10 +70,10 @@ export function useChatSessionMetadata(conversationId: string | null | undefined
   const localDraft = useChatSessionStore((s) => trimmedKey ? s.sessions[trimmedKey]?.localDraft : undefined);
 
   const metadata = useSWR(
-    token && trimmedKey && !localDraft ? ['chat-session-meta', trimmedKey, token, localDraft === false ? 'persisted' : 'unknown'] : null,
+    token && trimmedKey && localDraft !== true ? ['chat-session-meta', trimmedKey, token] : null,
     async (): Promise<ChatSessionMetadata | undefined> => {
       if (await readLocalSessionDraft(trimmedKey!)) return undefined;
-      const detail = await getSessionDetail(trimmedKey!);
+      const detail = await getSessionDetail(trimmedKey!, { limit: 0 });
       const sessionType =
         typeof detail.sessionType === 'string' && detail.sessionType.trim()
           ? detail.sessionType.trim()

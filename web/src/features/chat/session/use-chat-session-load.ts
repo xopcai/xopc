@@ -23,7 +23,9 @@ import type { SessionManager } from '@/features/chat/session/session-manager';
 import {
   readNewSessionPreferences,
   rememberAgentModel,
+  rememberLastChatScope,
 } from '@/features/chat/session/new-session-preferences';
+import { fetchProject, type Project } from '@/features/projects/api';
 
 export function useChatSessionLoad(deps: {
   sessionMgrRef: RefObject<SessionManager>;
@@ -70,9 +72,12 @@ export function useChatSessionLoad(deps: {
   const activeLoadsRef = useRef(0);
   const sessionNamePollGenRef = useRef(0);
 
-  const refreshModelThinkingSupport = useCallback((modelId: string): Promise<void> => {
+  const refreshModelThinkingSupport = useCallback((modelId: string, externalAgentIdOverride?: string | null): Promise<void> => {
+    const resolvedExternalAgentId = externalAgentIdOverride === undefined
+      ? externalAgentId
+      : (externalAgentIdOverride ?? undefined);
     const key = store().focusedConversationId;
-    if (!modelId.trim() && !externalAgentId) {
+    if (!modelId.trim() && !resolvedExternalAgentId) {
       const gen = ++thinkingSupportGenRef.current;
       if (gen === thinkingSupportGenRef.current && key) {
         store().patchSessionMeta(key, { modelSupportsThinking: false });
@@ -80,10 +85,10 @@ export function useChatSessionLoad(deps: {
       return Promise.resolve();
     }
     const gen = ++thinkingSupportGenRef.current;
-    return modelSupportsReasoning(modelId, externalAgentId).then((supports) => {
+    return modelSupportsReasoning(modelId, resolvedExternalAgentId).then((supports) => {
       if (gen !== thinkingSupportGenRef.current) return;
       const focused = store().focusedConversationId;
-      if (focused && (store().sessions[focused]?.model === modelId || Boolean(externalAgentId))) {
+      if (focused && (store().sessions[focused]?.model === modelId || Boolean(resolvedExternalAgentId))) {
         store().patchSessionMeta(focused, { modelSupportsThinking: supports });
       }
     });
@@ -375,15 +380,50 @@ export function useChatSessionLoad(deps: {
     },
     [conversationId, sessionMgrRef],
   );
+  const onSessionProjectChange = useCallback(
+    async (projectId: string | null, prefetchedProject?: Project | null) => {
+      if (!conversationId) return;
+      store().setShellError(null);
+      const targetProject = projectId
+        ? (prefetchedProject && prefetchedProject.id === projectId ? prefetchedProject : await fetchProject(projectId))
+        : null;
+      const result = await sessionMgrRef.current.updateEmptySessionProject(conversationId, targetProject);
+      patchSessionAgentConfigView(conversationId, result.config);
+      rememberLastChatScope(result.projectId);
+    },
+    [conversationId, sessionMgrRef],
+  );
+  const onEmptySessionAgentChange = useCallback(
+    async (targetConversationId: string, agentId: string, nextExternalAgentId?: string | null): Promise<boolean> => {
+      if (!targetConversationId) return false;
+      try {
+        store().setShellError(null);
+        const result = await sessionMgrRef.current.updateEmptySessionAgent(targetConversationId, agentId);
+        patchSessionAgentConfigView(targetConversationId, result.config);
+        void refreshModelThinkingSupport(result.config.model, nextExternalAgentId ?? null);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [refreshModelThinkingSupport, sessionMgrRef],
+  );
   const createNewSession = useCallback(
-    async (opts?: { forceNew?: boolean; projectId?: string | null; temporary?: boolean; executionMode?: LocalSessionOptions['executionMode'] }) => {
+    async (opts?: {
+      forceNew?: boolean;
+      projectId?: string | null;
+      temporary?: boolean;
+      executionMode?: LocalSessionOptions['executionMode'];
+      replaceNavigate?: boolean;
+      onBeforeNavigate?: (key: string) => void;
+    }): Promise<string> => {
       store().setShellError(null);
       const aid = resolveAgentIdForPost();
       const modelPreference = modelPreferenceForAgent(
         readNewSessionPreferences(),
         aid ?? 'main',
       );
-      await openNewChatHandoff({
+      return await openNewChatHandoff({
         sessionMgr: sessionMgrRef.current,
         agentId: aid,
         currentConversationId: conversationId,
@@ -401,7 +441,9 @@ export function useChatSessionLoad(deps: {
             }
           : undefined,
         navigateToSession,
+        replaceNavigate: opts?.replaceNavigate,
         onOpened: (key) => {
+          opts?.onBeforeNavigate?.(key);
           detachForNewConversation();
           store().setCommittedSnapshot(key, { messages: [], hasMore: false, name: null });
           void applySessionAgentConfig(key);
@@ -446,6 +488,8 @@ export function useChatSessionLoad(deps: {
     onSessionThinkingLevelChange,
     onSessionWorkingDirectoryChange,
     onSessionServiceTierChange,
+    onSessionProjectChange,
+    onEmptySessionAgentChange,
     createNewSession,
     resetCurrentSession,
   };

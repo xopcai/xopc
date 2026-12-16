@@ -78,6 +78,23 @@ describe('useChatSessionStore', () => {
     expect(Object.keys(useChatSessionStore.getState().sessions)).toEqual(['accepted']);
   });
 
+  it('compacts oversized idle sessions back to their tail page instead of evicting them cold', () => {
+    const store = useChatSessionStore.getState();
+    const rows = Array.from({ length: 500 }, (_, i) => ({ ...userMsg, timestamp: i + 1 }));
+    store.setFocusedConversationId(conversationId);
+    store.mergeCommittedFromServer(conversationId, rows.slice(-50), true, undefined, undefined, '938');
+    store.prependHistoryMessages(conversationId, rows.slice(0, -50), false);
+    expect(useChatSessionStore.getState().sessions[conversationId].messages).toHaveLength(500);
+
+    store.setFocusedConversationId('other');
+    const retained = useChatSessionStore.getState().sessions[conversationId];
+    expect(retained).toBeDefined();
+    expect(retained.historyStatus).toBe('ready');
+    expect(retained.messages).toHaveLength(50);
+    expect(retained.beforeCursor).toBe('938');
+    expect(retained.hasMore).toBe(true);
+  });
+
   it('preserves raw paging and same-time messages through a live prepend, replay and completion', () => {
     const store = useChatSessionStore.getState();
     store.mergeCommittedFromServer(conversationId, [userMsg], true, undefined, undefined, '88');

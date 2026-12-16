@@ -50,6 +50,7 @@ export const ChatComposerInput = memo(function ChatComposerInput({
   disabled,
   hidden,
   compact = false,
+  isEmpty = true,
   placeholder,
   ariaLabel,
   onWireInput,
@@ -64,6 +65,7 @@ export const ChatComposerInput = memo(function ChatComposerInput({
   disabled: boolean;
   hidden?: boolean;
   compact?: boolean;
+  isEmpty?: boolean;
   placeholder: string;
   ariaLabel?: string;
   onWireInput: (wire: string, caret: number) => void;
@@ -106,7 +108,7 @@ export const ChatComposerInput = memo(function ChatComposerInput({
         compact
           ? 'max-h-32 min-h-10 py-2'
           : 'max-h-32 min-h-16 py-2 @max-[30rem]/composer:max-h-28 @max-[30rem]/composer:min-h-11 @max-[30rem]/composer:py-1.5 @max-[30rem]/composer:text-sm @max-[30rem]/composer:leading-5',
-        'composer-input-empty',
+        isEmpty && 'composer-input-empty',
       )}
       data-placeholder={placeholder}
       onInput={(e) => {

@@ -119,13 +119,25 @@ export function registerSessionPermissionHandlers(deps: {
   // Enable OS system-audio loopback capture for trusted main-window online meeting recordings.
   session.defaultSession.setDisplayMediaRequestHandler((request, callback) => {
     const mainWindow = deps.getMainWindow();
+    const mainUrl = mainWindow && !mainWindow.isDestroyed?.() ? mainWindow.webContents.getURL() : undefined;
+    const requestOrigin = request.securityOrigin;
+    const sameOriginTrustedRenderer = (() => {
+      if (!mainUrl || !requestOrigin) return false;
+      if (isTrustedShellPermissionRequest([mainUrl, requestOrigin])) {
+        return true;
+      }
+      if (!isTrustedElectronRendererUrl(mainUrl)) return false;
+      try {
+        return new URL(mainUrl).origin === new URL(requestOrigin).origin;
+      } catch {
+        return false;
+      }
+    })();
     const trustedMainFrame =
       Boolean(mainWindow)
-      && request.frame?.top === mainWindow?.webContents.mainFrame
-      && isTrustedShellPermissionRequest([
-        mainWindow?.webContents.getURL(),
-        request.securityOrigin,
-      ])
+      && !mainWindow?.isDestroyed?.()
+      && request.frame === mainWindow?.webContents.mainFrame
+      && sameOriginTrustedRenderer
       && isShellChromiumPermissionGranted('display-capture');
     if (!trustedMainFrame) {
       callback({});

@@ -43,6 +43,7 @@ import { focusedConversationIdRef, useChatSessionRoute } from '@/features/chat/s
 import { useChatSessionStreaming } from '@/features/chat/session/use-chat-session-streaming';
 import { useChatSessionWindowEvents } from '@/features/chat/session/use-chat-session-window-events';
 import { readNewSessionPreferences } from '@/features/chat/session/new-session-preferences';
+import type { Project } from '@/features/projects/api';
 
 /** @see docs/design/technical/new-session-preferences.md */
 export function useChatSession(options?: { fixedConversationId?: string; taskId?: string; personal?: boolean }) {
@@ -79,6 +80,14 @@ export function useChatSession(options?: { fixedConversationId?: string; taskId?
       replaceClientSubmissionId?: string,
     ) => Promise<void | boolean>
   >(async () => {});
+  const onEmptySessionAgentChangeRef = useRef<
+    (conversationId: string, agentId: string, nextExternalAgentId?: string | null) => Promise<boolean>
+  >(async () => false);
+  const updateEmptySessionAgent = useCallback(
+    (conversationId: string, agentId: string, nextExternalAgentId?: string | null) =>
+      onEmptySessionAgentChangeRef.current(conversationId, agentId, nextExternalAgentId),
+    [],
+  );
 
   const messagesLenRef = useRef(0);
 
@@ -112,8 +121,19 @@ export function useChatSession(options?: { fixedConversationId?: string; taskId?
   const userContextMode = sessionSlice?.userContextMode ?? 'enabled';
   const serviceTier = sessionSlice?.serviceTier ?? 'default';
 
+  const prevHasConfiguredModelsRef = useRef(hasConfiguredModels);
+  const prevConfigRunBusyRef = useRef(sending || streaming);
   useEffect(() => {
-    if (!visibleConversationId || sending || streaming) return;
+    const busy = sending || streaming;
+    const modelsChanged = prevHasConfiguredModelsRef.current !== hasConfiguredModels;
+    const runJustSettled = prevConfigRunBusyRef.current && !busy;
+    prevHasConfiguredModelsRef.current = hasConfiguredModels;
+    prevConfigRunBusyRef.current = busy;
+    if (!visibleConversationId || busy) return;
+    const current = useChatSessionStore.getState().sessions[visibleConversationId];
+    // Initial config is loaded by useChatSessionInit / loadSessionById; avoid duplicating
+    // it on every session switch when config is already present.
+    if (!modelsChanged && !runJustSettled && current?.configVersion !== undefined) return;
     void sessionMgrRef.current.loadSessionAgentConfig(visibleConversationId)
       .then((cfg) => patchSessionAgentConfigView(visibleConversationId, cfg)).catch(() => undefined);
   }, [visibleConversationId, sending, streaming, hasConfiguredModels]);
@@ -169,6 +189,7 @@ export function useChatSession(options?: { fixedConversationId?: string; taskId?
     hasMessages: Boolean(sessionSlice && !sessionSlice.localDraft && sessionSlice.messages.length > 0),
     locationState,
     locationSearch,
+    onUpdateEmptySessionAgent: updateEmptySessionAgent,
   });
   const currentExternal = chatAgentsData?.items.some(agent => agent.id === displayAgentId && Boolean(agent.execution));
   const modelConfigReady = currentExternal
@@ -262,6 +283,8 @@ export function useChatSession(options?: { fixedConversationId?: string; taskId?
     onSessionThinkingLevelChange,
     onSessionWorkingDirectoryChange,
     onSessionServiceTierChange,
+    onSessionProjectChange,
+    onEmptySessionAgentChange,
     createNewSession,
     resetCurrentSession,
   } = useChatSessionLoad({
@@ -424,6 +447,7 @@ export function useChatSession(options?: { fixedConversationId?: string; taskId?
     temporary: (locationState as { temporary?: boolean } | null)?.temporary === true,
     requestedAgentId: typeof (locationState as { agentId?: unknown } | null)?.agentId === 'string'
       ? (locationState as { agentId: string }).agentId : undefined,
+    prefetchedProject: (locationState as { prefetchedProject?: Project | null } | null)?.prefetchedProject ?? null,
     decodedKey,
     locationKey,
     locationSearch,
@@ -493,6 +517,7 @@ export function useChatSession(options?: { fixedConversationId?: string; taskId?
   }, [streaming, sending, tryResumeAgentRun, shouldApplyStreamUpdate]);
 
   sendMessageRef.current = sendMessage;
+  onEmptySessionAgentChangeRef.current = onEmptySessionAgentChange;
 
   const optimisticNewSessionConfig = useMemo(() => {
     const shouldEstimate = isNewRoute
@@ -536,6 +561,7 @@ export function useChatSession(options?: { fixedConversationId?: string; taskId?
     },
     session: {
       projectPreparation: preparedModel.preparation,
+      localDraft: sessionSlice?.localDraft === true,
       conversationId: focusedConversationId,
       sessionName,
       decodedKey,
@@ -556,6 +582,7 @@ export function useChatSession(options?: { fixedConversationId?: string; taskId?
         : (sessionModel ? thinkingLevel : (optimisticNewSessionConfig?.thinkingLevel ?? thinkingLevel)),
       onSessionThinkingLevelChange: projectPreparation ? preparedModel.onThinkingChange : onSessionThinkingLevelChange,
       onSessionWorkingDirectoryChange,
+      onSessionProjectChange,
       serviceTier: projectPreparation ? preparedModel.serviceTier : serviceTier,
       onSessionServiceTierChange: projectPreparation ? preparedModel.onServiceTierChange : onSessionServiceTierChange,
       preparedApprovalPolicy: projectPreparation ? preparedModel.preparedApprovalPolicy : undefined,

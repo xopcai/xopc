@@ -19,8 +19,6 @@ import { shouldRouteGlobalComposerPaste } from '@/features/chat/composer/compose
 import { insertComposerText } from '@/features/chat/composer/composer-editor-scroll';
 import { applyComposerPaste, resolveComposerPaste } from '@/features/chat/composer/composer-paste';
 import { ChatPendingFollowUpStack } from '@/features/chat/follow-up/chat-pending-follow-up-stack';
-import { SessionRecoveryBanner } from '@/features/chat/follow-up/session-recovery-banner';
-import { useSessionRecoveryStore } from '@/features/chat/session/session-recovery-store';
 import { useSidebarSessionAgentRun } from '@/features/chat/session/use-sidebar-session-agent-run';
 import { SessionPreparationStatus } from '@/features/chat/session/session-preparation-status';
 import { ComposerAttachmentChips } from '@/features/chat/composer/composer-attachment-chips';
@@ -172,6 +170,7 @@ export const ChatComposer = memo(function ChatComposer({
   prepareContextSession,
   unboundDraftKey,
   getDraftHandoffTarget,
+  shouldPreserveUnboundDraft,
   attachmentHandoffReady,
   embeddedAttachmentHandoffId,
   editingUserTurnId,
@@ -243,6 +242,7 @@ export const ChatComposer = memo(function ChatComposer({
   prepareContextSession?: () => Promise<string | null>;
   unboundDraftKey?: string;
   getDraftHandoffTarget?: () => string | undefined;
+  shouldPreserveUnboundDraft?: () => boolean;
   attachmentHandoffReady?: boolean;
   embeddedAttachmentHandoffId?: string;
   editingUserTurnId?: string | null;
@@ -263,10 +263,6 @@ export const ChatComposer = memo(function ChatComposer({
   disabled = disabled || call.conversationId === conversationId && call.active;
   const language = useLocaleStore((s) => s.language);
   const m = messages(language);
-  const pendingRecovery = useSessionRecoveryStore((s) => (conversationId ? s.byConversationId[conversationId] : undefined));
-  const hasInterruptedRecovery = Boolean(
-    pendingRecovery || pendingFollowUps.some((item) => item.status === 'interrupted'),
-  );
   const [searchParams, setSearchParams] = useSearchParams();
   const { state: locationState } = useLocation();
   useEffect(() => {
@@ -689,7 +685,7 @@ export const ChatComposer = memo(function ChatComposer({
         : saved.mode.kind === 'editFollowUp' ? `input:${saved.mode.inputId}` : 'compose';
       onRestoreEditor?.(saved.mode);
     },
-  }, unboundDraftKey, getDraftHandoffTarget);
+  }, unboundDraftKey, getDraftHandoffTarget, shouldPreserveUnboundDraft);
 
   const editNeedsPause = currentMode.kind !== 'compose' && Boolean(inputControl && !inputControl.paused);
   const actions = useComposerActions({
@@ -936,7 +932,6 @@ export const ChatComposer = memo(function ChatComposer({
       ) : null}
 
       {inputControl?.paused && !editingUserTurnId && !editingFollowUpId && !stoppingForEdit
-        && !hasInterruptedRecovery
         && (pendingFollowUps.length > 0 || inputControl.reviewRequired) ? (
         <div className="flex items-center justify-between gap-3 border-b border-edge-subtle px-4 py-2 text-xs text-fg-muted">
           <span>
@@ -960,10 +955,6 @@ export const ChatComposer = memo(function ChatComposer({
       ) : null}
 
       <SessionPreparationStatus conversationId={conversationId} />
-      <SessionRecoveryBanner
-        conversationId={conversationId}
-        active={Boolean(inputControl?.reviewRequired || hasInterruptedRecovery)}
-      />
 
       {pendingFollowUps.length > 0 ? (
         <div className="max-h-[min(30vh,11rem)] shrink-0 overflow-y-auto overflow-x-hidden border-b border-edge-subtle/80 [scrollbar-gutter:stable] dark:border-edge-subtle/70">
@@ -1151,6 +1142,7 @@ export const ChatComposer = memo(function ChatComposer({
             disabled={disabled}
             hidden={voice.voiceActive && voice.phase !== 'error'}
             compact={personal}
+            isEmpty={editor.value.length === 0}
             ariaLabel={placeholder ?? m.chat.inputPlaceholder}
             placeholder={
               (inlineNextTurnSuggestion && suggestionEligible && nextTurn.suggestion

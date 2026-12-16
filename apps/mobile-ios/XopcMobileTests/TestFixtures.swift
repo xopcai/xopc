@@ -40,6 +40,7 @@ extension GatewayServing {
 }
 
 struct GatewayStub: GatewayServing {
+    var historyCacheScope = ""
     var modelLoadFails = false
     var agentConfigFails = false
     var agentConfigModel: String? = "model"
@@ -59,6 +60,12 @@ struct GatewayStub: GatewayServing {
     var runStream: AsyncThrowingStream<RunStreamEvent, Error>?
     var runStreamFactory: (@Sendable () -> AsyncThrowingStream<RunStreamEvent, Error>)?
     var sendDelay: (@Sendable () async -> Void)?
+    var historyDelay: (@Sendable () async -> Void)?
+    var onCachedHistory: (@Sendable () async -> ConversationHistory?)?
+    var onFetchContext: (@Sendable () async -> Void)?
+    var onFetchClarification: (@Sendable () async -> Void)?
+    var onFetchSecretRequests: (@Sendable () async -> Void)?
+    var onFetchChatScheduleState: (@Sendable () async -> Void)?
     var onDeleteConversation: (@Sendable () async throws -> Void)?
     var abortObserver: (@Sendable () async -> Void)?
     var sendInputState: InputState
@@ -147,7 +154,12 @@ struct GatewayStub: GatewayServing {
         mobileConversationPages[cursor ?? ""]
     }
 
+    func cachedHistory(conversationID _: String) async -> ConversationHistory? {
+        await onCachedHistory?()
+    }
+
     func fetchHistory(conversationID: String) async throws -> ConversationHistory {
+        await historyDelay?()
         if historyMissing {
             throw GatewayClientError.http(statusCode: 404, message: nil)
         }
@@ -166,7 +178,8 @@ struct GatewayStub: GatewayServing {
     }
 
     func fetchContext(conversationID: String) async throws -> ConversationContextSummary {
-        emptyContext(conversationID: conversationID)
+        await onFetchContext?()
+        return emptyContext(conversationID: conversationID)
     }
 
     func fetchModels(agentID _: String) async throws -> ChatModelCatalog {
@@ -201,7 +214,18 @@ struct GatewayStub: GatewayServing {
     }
 
     func fetchClarification(conversationID _: String) async throws -> ClarificationRequest? {
-        clarification
+        await onFetchClarification?()
+        return clarification
+    }
+
+    func fetchSecretRequests(conversationID _: String) async throws -> [SecretRequestView] {
+        await onFetchSecretRequests?()
+        return []
+    }
+
+    func fetchChatScheduleState(conversationID: String, limit _: Int) async throws -> ChatScheduleStatePayload {
+        await onFetchChatScheduleState?()
+        return ChatScheduleStatePayload(conversationId: conversationID, schedule: nil, draft: nil, runs: [])
     }
 
     func respondToClarification(_: ClarificationRequest, command _: ClarificationResponseCommand) async throws {}

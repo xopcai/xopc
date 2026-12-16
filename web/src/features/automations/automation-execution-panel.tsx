@@ -37,7 +37,7 @@ export function AutomationExecutionPanel({ runId, automationId, projectId, langu
   const conversationId = run?.conversationId;
   const conversationWorking = useChatSessionStore(state => Boolean(conversationId && (state.sessions[conversationId]?.streaming || state.sessions[conversationId]?.sending)));
   const { data: detail, error: sessionError, mutate: reloadSession } = useSWR(conversationId ? ['automation-execution-session', conversationId] : null,
-    () => getSessionDetail(conversationId!), { shouldRetryOnError: false });
+    () => getSessionDetail(conversationId!, { limit: 0 }), { shouldRetryOnError: false });
   // A mode change must not make an older shared conversation appear isolated.
   const shared = run?.conversationShared || data?.automation.conversationMode === 'continuous'
     || (detail?.customData?.latestAutomationRunId !== undefined && detail.customData.latestAutomationRunId !== runId);

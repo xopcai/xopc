@@ -23,7 +23,7 @@ async function openWorkbookConversation(id: string, originId?: string, projectId
   if (previous) {
     if (await readLocalSessionDraft(previous)) return previous;
     try {
-      await getSessionDetail(previous);
+      await getSessionDetail(previous, { limit: 0 });
       return previous;
     } catch (error) {
       if ((error as { status?: number }).status !== 404) throw error;

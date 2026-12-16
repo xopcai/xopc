@@ -25,6 +25,7 @@ import { newChatHrefForProject } from '@/features/chat/session/composer-handoff-
 import { parseLeadingSlashCommand } from '@/features/chat/session/slash-command-semantics';
 import type { useChatSession } from '@/features/chat/session/use-chat-session';
 import { isVideoDraftConfirmation } from '@/features/chat/video/chat-video-generation';
+import { fetchProject, type Project } from '@/features/projects/api';
 import type { MessageBundle } from '@/i18n/messages';
 import type { StoredLanguage } from '@/lib/storage';
 
@@ -81,6 +82,8 @@ export function useChatComposerSend({
   isExternalAgent,
   externalSupportsCompact,
   chatConversationId,
+  messageCount,
+  scopedProject,
   isSessionTransitioning,
   canChangeWorkingDirectory,
   editingUserTurn,
@@ -103,6 +106,8 @@ export function useChatComposerSend({
   isExternalAgent?: boolean;
   externalSupportsCompact?: boolean;
   chatConversationId: string | null;
+  messageCount: number;
+  scopedProject: Project | null;
   isSessionTransitioning: boolean;
   canChangeWorkingDirectory: boolean;
   editingUserTurn: { kind: 'editTurn'; turnId: string } | null;
@@ -231,6 +236,7 @@ export function useChatComposerSend({
 
   const projectComposer = useProjectSessionComposer({
     preparation: session.projectPreparation,
+    draftProject: session.localDraft ? scopedProject : null,
     conversationId: chatConversationId,
     ready: session.modelConfigReady && !isSessionTransitioning,
     onSend: handleComposerSend,
@@ -275,16 +281,53 @@ export function useChatComposerSend({
   const handleProjectChange = useCallback(async (projectId: string | null) => {
     if (updatingContext || projectComposer.busy) return;
     if (session.projectPreparation) {
-      navigate(newChatHrefForProject(projectId), {
-        state: {
-          forceNewChat: true,
-          agentId: displayAgentId,
-          temporary: session.userContextMode === 'temporary',
-        },
-      });
+      setUpdatingContext(true);
+      try {
+        const targetProject = projectId ? await fetchProject(projectId) : null;
+        if (targetProject?.workspaceRoot?.trim()) {
+          projectComposer.preserveUnboundDraftOnce();
+          navigate(newChatHrefForProject(targetProject.id), {
+            replace: true,
+            state: {
+              forceNewChat: true,
+              agentId: displayAgentId,
+              temporary: session.userContextMode === 'temporary',
+              prefetchedProject: targetProject,
+            },
+          });
+        } else {
+          await session.createNewSession({
+            forceNew: true,
+            projectId: targetProject?.id ?? null,
+            temporary: session.userContextMode === 'temporary',
+            replaceNavigate: true,
+            onBeforeNavigate: projectComposer.registerDraftHandoffTarget,
+          });
+        }
+      } catch (error) {
+        showComposerNotification('error', m.chat.composerContext.changeFailed, {
+          error: error instanceof Error ? error.message : String(error),
+        });
+      } finally {
+        setUpdatingContext(false);
+      }
       return;
     }
-    if (contextSwitchSourceRef.current !== undefined || stream.sending || stream.streaming || isSessionTransitioning) return;
+    if (stream.sending || stream.streaming || isSessionTransitioning) return;
+    if (chatConversationId && messageCount === 0) {
+      setUpdatingContext(true);
+      try {
+        await session.onSessionProjectChange(projectId);
+      } catch (error) {
+        showComposerNotification('error', m.chat.composerContext.changeFailed, {
+          error: error instanceof Error ? error.message : String(error),
+        });
+      } finally {
+        setUpdatingContext(false);
+      }
+      return;
+    }
+    if (contextSwitchSourceRef.current !== undefined) return;
     contextSwitchSourceRef.current = chatConversationId;
     setUpdatingContext(true);
     try {
@@ -315,9 +358,13 @@ export function useChatComposerSend({
     chatConversationId,
     isSessionTransitioning,
     m.chat.composerContext.changeFailed,
+    messageCount,
     updatingContext,
     projectComposer.busy,
+    projectComposer.preserveUnboundDraftOnce,
+    projectComposer.registerDraftHandoffTarget,
     session.createNewSession,
+    session.onSessionProjectChange,
     session.projectPreparation,
     session.userContextMode,
     stream.sending,

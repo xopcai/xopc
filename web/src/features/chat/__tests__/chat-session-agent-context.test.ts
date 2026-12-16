@@ -64,6 +64,6 @@ describe('resolveChatSessionAgentContext', () => {
       agentId: 'coder',
       projectId: null,
     });
-    expect(readSession).toHaveBeenCalledWith('session-1', { limit: 1 });
+    expect(readSession).toHaveBeenCalledWith('session-1', { limit: 0 });
   });
 });

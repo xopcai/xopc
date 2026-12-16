@@ -257,6 +257,7 @@ function NoteDetailPanelInner({
 
   const recorder = useNoteRecorder({
     noteId,
+    noteTitle: title || note?.title || null,
     language: zh ? 'zh' : 'en',
     onFinished: (finished) => {
       setJustFinishedRecording(finished);
@@ -268,7 +269,15 @@ function NoteDetailPanelInner({
 
   // Auto-start recording when navigated with ?record=1
   useEffect(() => {
-    if (!autoStartRecording || !note || recorder.isActive || didAutoRecordRef.current === noteId) return;
+    if (
+      !autoStartRecording
+      || !note
+      || recorder.isActive
+      || recorder.isActiveElsewhere
+      || didAutoRecordRef.current === noteId
+    ) {
+      return;
+    }
     didAutoRecordRef.current = noteId;
     onAutoRecordConsumed?.();
     void recorder.start('microphone');
@@ -629,17 +638,6 @@ function NoteDetailPanelInner({
     },
     [justFinishedRecording?.id, language, mutate, mutateRecordings, noteId, onSaved],
   );
-
-  // Warn before closing/reloading the page while a recording is actively capturing audio in memory.
-  useEffect(() => {
-    if (!recorder.isActive) return undefined;
-    const onBeforeUnload = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-      event.returnValue = '';
-    };
-    window.addEventListener('beforeunload', onBeforeUnload);
-    return () => window.removeEventListener('beforeunload', onBeforeUnload);
-  }, [recorder.isActive]);
 
   const handleStartRecording = useCallback(
     (captureMode: NoteAudioCaptureMode) => {
@@ -1309,19 +1307,30 @@ function NoteDetailPanelInner({
           ) : null}
 
           {actionError || recorder.error ? (
-            <div className="mb-3 flex shrink-0 items-center justify-between gap-2 rounded-lg border border-danger/25 bg-danger-soft px-3 py-2 text-xs text-danger" role="alert">
+            <div className="mb-3 flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-danger/25 bg-danger-soft px-3 py-2 text-xs text-danger" role="alert">
               <span className="min-w-0 flex-1 break-words">{actionError || recorder.error}</span>
-              <button
-                type="button"
-                onClick={() => {
-                  setActionError(null);
-                  recorder.clearError();
-                }}
-                className="shrink-0 rounded p-0.5 hover:bg-surface-hover"
-                aria-label={zh ? '关闭提示' : 'Dismiss'}
-              >
-                <X className="size-3.5" aria-hidden />
-              </button>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {!actionError && recorder.errorCode === 'screen_permission_required' && isElectron() ? (
+                  <button
+                    type="button"
+                    onClick={() => void window.electronAPI?.system?.openPrivacy?.('screen')}
+                    className="inline-flex h-6 items-center rounded-md border border-danger/30 bg-surface-panel px-2 text-[11px] font-medium text-fg transition-colors hover:bg-surface-hover"
+                  >
+                    {zh ? '打开系统设置' : 'Open System Settings'}
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActionError(null);
+                    recorder.clearError();
+                  }}
+                  className="shrink-0 rounded p-0.5 hover:bg-surface-hover"
+                  aria-label={zh ? '关闭提示' : 'Dismiss'}
+                >
+                  <X className="size-3.5" aria-hidden />
+                </button>
+              </div>
             </div>
           ) : null}
 
@@ -1489,17 +1498,24 @@ function NoteDetailPanelInner({
               ) : null}
             </div>
 
-            {/* Bottom Floating Live Recorder Strip (appending live clip without blocking canvas) */}
-            {recorder.phase !== 'idle' ? (
+            {/* Bottom Docked Live Recorder Strip (hidden when popped out to global floating card) */}
+            {recorder.showDockedBar && recorder.phase !== 'idle' ? (
               <NoteLiveRecorderBar
                 recording={recorder.activeRecording}
                 phase={recorder.phase}
                 elapsedMs={recorder.elapsedMs}
                 audioMode={recorder.audioMode}
+                switchingAudioMode={recorder.switchingAudioMode}
                 liveSegments={recorder.liveSegments}
                 interimText={recorder.interimText}
+                interimItems={recorder.interimItems}
                 streamingAvailable={recorder.streamingAvailable}
+                audioSourceHint={recorder.audioSourceHint}
+                audioSourceHintCode={recorder.audioSourceHintCode}
                 zh={zh}
+                onSwitchAudioMode={(mode) => void recorder.switchAudioMode(mode)}
+                onClearAudioSourceHint={recorder.clearAudioSourceHint}
+                onPopOutFloating={recorder.popOutFloating}
                 onPause={recorder.pause}
                 onResume={recorder.resume}
                 onFinish={() => void recorder.finish()}
@@ -1644,6 +1660,7 @@ function NoteDetailPanelInner({
                   liveRecording={recorder.activeRecording}
                   liveSegments={recorder.liveSegments}
                   interimText={recorder.interimText}
+                  interimItems={recorder.interimItems}
                   activePlayback={activePlayback}
                   zh={zh}
                   onJumpToSegment={(recordingId, startedAtMs) => {

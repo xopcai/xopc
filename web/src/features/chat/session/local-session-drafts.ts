@@ -13,22 +13,73 @@ export type PendingSessionCommand = Omit<Extract<SessionInputCommand, { kind: 's
   | Omit<Extract<SessionInputCommand, { kind: 'append' }>, 'origin'>;
 
 let database: Promise<IDBDatabase> | undefined;
+let databaseInstance: IDBFactory | undefined;
+let persistedKeyIndex: Promise<{ drafts: Set<string>; commands: Set<string> }> | undefined;
+let resolvedKeyIndex: { drafts: Set<string>; commands: Set<string> } | undefined;
 const temporarySessions = new Set<string>();
 const memoryDrafts = new Map<string, LocalSessionDraft>();
 const memoryCommands = new Map<string, PendingSessionCommand>();
 const memoryTranscripts = new Map<string, string>();
 const memoryComposers = new Map<string, unknown>();
-function openDatabase(): Promise<IDBDatabase> {
-  return database ??= new Promise((resolve, reject) => {
-    const request = indexedDB.open('xopc-session-drafts', 2);
-    request.onupgradeneeded = () => {
-      for (const name of ['drafts', 'identities', 'commands', 'composers']) {
-        if (!request.result.objectStoreNames.contains(name)) request.result.createObjectStore(name);
+const memoryComposerFallbacks = new Map<string, unknown>();
+
+function readStoreKeys(db: IDBDatabase, storeName: string): Promise<Set<string>> {
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(storeName, 'readonly');
+      const store = tx.objectStore(storeName);
+      if (typeof store.getAllKeys !== 'function') {
+        resolve(new Set());
+        return;
       }
-    };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => { database = undefined; reject(request.error); };
+      const req = store.getAllKeys();
+      req.onsuccess = () => resolve(new Set((req.result ?? []).map(String)));
+      req.onerror = () => resolve(new Set());
+    } catch {
+      resolve(new Set());
+    }
   });
+}
+
+function openDatabase(): Promise<IDBDatabase> {
+  if (database && databaseInstance !== indexedDB) {
+    database = undefined;
+    persistedKeyIndex = undefined;
+    resolvedKeyIndex = undefined;
+  }
+  if (!database) {
+    databaseInstance = indexedDB;
+    database = new Promise((resolve, reject) => {
+      const request = indexedDB.open('xopc-session-drafts', 2);
+      request.onupgradeneeded = () => {
+        for (const name of ['drafts', 'identities', 'commands', 'composers']) {
+          if (!request.result.objectStoreNames.contains(name)) request.result.createObjectStore(name);
+        }
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => { database = undefined; reject(request.error); };
+    });
+  }
+  return database;
+}
+
+function ensureKeyIndex(): Promise<{ drafts: Set<string>; commands: Set<string> }> {
+  if (resolvedKeyIndex && databaseInstance === indexedDB) return Promise.resolve(resolvedKeyIndex);
+  if (persistedKeyIndex && databaseInstance === indexedDB) return persistedKeyIndex;
+  persistedKeyIndex = openDatabase()
+    .then(async (db) => {
+      const [drafts, commands] = await Promise.all([
+        readStoreKeys(db, 'drafts'),
+        readStoreKeys(db, 'commands'),
+      ]);
+      resolvedKeyIndex = { drafts, commands };
+      return resolvedKeyIndex;
+    })
+    .catch(() => {
+      persistedKeyIndex = undefined;
+      return { drafts: new Set<string>(), commands: new Set<string>() };
+    });
+  return persistedKeyIndex;
 }
 
 function scope(): string {
@@ -46,7 +97,19 @@ export function composerDraftStorage<T>(id: string, ownerConversationId = id): {
   return {
     async read() {
       if (temporarySessions.has(ownerKey)) return structuredClone(memoryComposers.get(storageKey)) as T | undefined;
-      return transaction('readonly', store => store.get(storageKey), 'composers');
+      try {
+        const stored = await transaction('readonly', store => store.get(storageKey), 'composers') as T | undefined;
+        if (stored !== undefined) return stored;
+        if (memoryComposerFallbacks.has(storageKey)) {
+          return structuredClone(memoryComposerFallbacks.get(storageKey)) as T | undefined;
+        }
+        return undefined;
+      } catch (error) {
+        if (memoryComposerFallbacks.has(storageKey)) {
+          return structuredClone(memoryComposerFallbacks.get(storageKey)) as T | undefined;
+        }
+        throw error;
+      }
     },
     async write(draft) {
       if (temporarySessions.has(ownerKey)) {
@@ -54,8 +117,15 @@ export function composerDraftStorage<T>(id: string, ownerConversationId = id): {
         else memoryComposers.set(storageKey, structuredClone(draft));
         return;
       }
-      if (draft === undefined) await transaction('readwrite', store => store.delete(storageKey), 'composers');
-      else await transaction('readwrite', store => store.put(draft, storageKey), 'composers');
+      try {
+        if (draft === undefined) await transaction('readwrite', store => store.delete(storageKey), 'composers');
+        else await transaction('readwrite', store => store.put(draft, storageKey), 'composers');
+        memoryComposerFallbacks.delete(storageKey);
+      } catch (error) {
+        if (draft === undefined) memoryComposerFallbacks.delete(storageKey);
+        else memoryComposerFallbacks.set(storageKey, structuredClone(draft));
+        throw error;
+      }
     },
   };
 }
@@ -74,6 +144,8 @@ async function transaction<T>(mode: IDBTransactionMode, operation: (store: IDBOb
 export async function readLocalSessionDraft(id: string): Promise<LocalSessionDraft | undefined> {
   const storageKey = key(id);
   if (temporarySessions.has(storageKey)) return structuredClone(memoryDrafts.get(storageKey));
+  const index = resolvedKeyIndex && databaseInstance === indexedDB ? resolvedKeyIndex : await ensureKeyIndex();
+  if (!index.drafts.has(storageKey)) return undefined;
   return transaction('readonly', store => store.get(storageKey));
 }
 
@@ -87,12 +159,14 @@ export async function saveLocalSessionDraft(draft: LocalSessionDraft): Promise<v
   temporarySessions.delete(storageKey);
   memoryDrafts.delete(storageKey);
   await transaction('readwrite', store => store.put(draft, storageKey));
+  resolvedKeyIndex?.drafts.add(storageKey);
 }
 
 export async function acknowledgeLocalSessionDraft(id: string): Promise<void> {
   const storageKey = key(id);
   if (temporarySessions.has(storageKey)) { memoryDrafts.delete(storageKey); return; }
   await transaction('readwrite', store => store.delete(storageKey));
+  resolvedKeyIndex?.drafts.delete(storageKey);
 }
 
 export async function rememberSessionTranscript(id: string, transcriptId: string): Promise<void> {
@@ -110,6 +184,8 @@ export async function readSessionTranscript(id: string): Promise<string | undefi
 export async function readPendingSessionCommand(id: string): Promise<PendingSessionCommand | undefined> {
   const storageKey = key(id);
   if (temporarySessions.has(storageKey)) return structuredClone(memoryCommands.get(storageKey));
+  const index = resolvedKeyIndex && databaseInstance === indexedDB ? resolvedKeyIndex : await ensureKeyIndex();
+  if (!index.commands.has(storageKey)) return undefined;
   return transaction('readonly', store => store.get(storageKey), 'commands');
 }
 
@@ -135,6 +211,7 @@ export async function savePendingSessionCommand(id: string, command: PendingSess
     tx.onabort = () => reject(new Error('Another input is awaiting confirmation'));
     tx.onerror = () => reject(tx.error);
   });
+  resolvedKeyIndex?.commands.add(storageKey);
 }
 
 export async function clearPendingSessionCommand(id: string, expectedClientMessageId?: string): Promise<void> {
@@ -144,17 +221,22 @@ export async function clearPendingSessionCommand(id: string, expectedClientMessa
     return;
   }
   const db = await openDatabase();
+  let deleted = false;
   await new Promise<void>((resolve, reject) => {
     const tx = db.transaction('commands', 'readwrite');
     const store = tx.objectStore('commands');
     const read = store.get(storageKey);
     read.onsuccess = () => {
-      if (!expectedClientMessageId || read.result?.clientMessageId === expectedClientMessageId) store.delete(storageKey);
+      if (!expectedClientMessageId || read.result?.clientMessageId === expectedClientMessageId) {
+        store.delete(storageKey);
+        deleted = true;
+      }
     };
     tx.oncomplete = () => resolve();
     tx.onabort = () => reject(tx.error ?? new Error('Receipt persistence failed'));
     tx.onerror = () => reject(tx.error);
   });
+  if (deleted) resolvedKeyIndex?.commands.delete(storageKey);
 }
 
 export async function confirmSessionCommand(id: string, transcriptId: string): Promise<void> {
@@ -173,6 +255,8 @@ export async function confirmSessionCommand(id: string, transcriptId: string): P
     tx.onabort = () => reject(tx.error ?? new Error('Receipt persistence failed'));
     tx.onerror = () => reject(tx.error);
   });
+  resolvedKeyIndex?.drafts.delete(storageKey);
+  resolvedKeyIndex?.commands.delete(storageKey);
 }
 
 export function draftAgentConfig(draft: LocalSessionDraft): SessionAgentConfig {

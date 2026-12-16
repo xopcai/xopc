@@ -105,7 +105,7 @@ export function ElectronMenuListener() {
     });
 
     const offQuickCapture = api.menu.onQuickCapture(() => {
-      void createNoteAndStartRecording(navigate).catch((err) => {
+      void createNoteAndStartRecording(navigate, { floating: true }).catch((err) => {
         console.error('[ElectronMenu] Failed to create note and start recording:', err);
       });
     });

@@ -67,11 +67,20 @@ export function pruneIdleHistory(
     key !== focused && !mounted.has(key) && slice.historyStatus === 'ready' && !slice.localDraft
     && !slice.modelConfigSaving && !active(key) && !slice.messages.some(hasLocalState));
   candidates.sort(([, a], [, b]) => (lastViewed.get(b.messages) ?? 0) - (lastViewed.get(a.messages) ?? 0));
-  for (const [key, { messages }] of candidates) {
-    if (slots && messages.length <= rows && textWeight(messages) <= chars) {
+  for (const [key, slice] of candidates) {
+    let candidate = slice;
+    if (slots && (candidate.messages.length > rows || textWeight(candidate.messages) > chars)) {
+      const compacted = compactHistory(key, candidate);
+      if (compacted !== candidate) candidate = compacted;
+    }
+    if (slots && candidate.messages.length <= rows && textWeight(candidate.messages) <= chars) {
       slots--;
-      rows -= messages.length;
-      chars -= textWeight(messages);
+      rows -= candidate.messages.length;
+      chars -= textWeight(candidate.messages);
+      if (candidate !== slice) {
+        if (result === sessions) result = { ...sessions };
+        result[key] = candidate;
+      }
     } else {
       if (result === sessions) result = { ...sessions };
       delete result[key];

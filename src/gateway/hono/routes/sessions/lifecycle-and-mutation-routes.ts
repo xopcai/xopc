@@ -9,6 +9,8 @@ import { activeExternalTurnReplacements } from '../../../../storage/sqlite/sessi
 import { isAssistantConversation } from '../../../../assistant/repository.js';
 import { deleteMediaUrisNoLongerReferenced } from '../../../../media/session-references.js';
 import { evictEmbeddedSessionRunner } from '../../../../agent/embedded/session-runner.js';
+import { resolveAgentWorkspaceDir } from '../../../../agent/agent-scope.js';
+import { agentExists } from '../../../../routing/resolve-route.js';
 import {
   getExternalAgentDriver,
   getExternalConversationAgent,
@@ -27,62 +29,20 @@ import { loadTranscriptRowsForSession } from '../../../../storage/sqlite/transcr
 import { classifyConversationUnreadDomain } from '../../../../storage/sqlite/conversation-unread-repository.js';
 import { SessionEnvironmentService } from '../../../../execution-environments/session-environment-service.js';
 import { deleteBrowserTabBinding } from '../../../../storage/sqlite/browser-tab-binding-repository.js';
-import { isXopcDatabaseOpen } from '../../../../storage/sqlite/index.js';
-import { TaskConversationRepository } from '../../../../tasks/task-conversation-repository.js';
 import {
-  getSessionRecoveryState,
-  listPendingSessionRecoveries,
-  resolveSessionRecovery,
-  resolveSessionRecoveryBatch,
-} from '../../../service/restart-recovery.js';
+  clearSessionServiceTierOverride,
+  isXopcDatabaseOpen,
+  reassignEmptySessionAgent,
+} from '../../../../storage/sqlite/index.js';
+import { TaskConversationRepository } from '../../../../tasks/task-conversation-repository.js';
+import { getSessionRecoveryState } from '../../../service/restart-recovery.js';
 import { ensureGatewayReadyForSessions, sessionsRouteLog } from './shared.js';
 
 export function registerSessionLifecycleAndMutationRoutes(authenticated: Hono, deps: AuthenticatedRouteDeps): void {
   const { service } = deps;
   const environments = new SessionEnvironmentService();
 
-  // GET /api/session-recoveries - List all sessions awaiting interruption recovery across the Gateway
-  authenticated.get('/api/session-recoveries', (c) => {
-    const blocked = ensureGatewayReadyForSessions(c, service, 'sessions.list');
-    if (blocked) return blocked;
-    c.header('Cache-Control', 'no-store');
-    return c.json({ ok: true, payload: { recoveries: listPendingSessionRecoveries() } });
-  });
-
-  // POST /api/session-recoveries/resolve - Batch-resolve pending interrupted sessions in one action
-  const resolveBatchRecoverySchema = z.object({
-    conversationIds: z.array(z.string().trim().min(1)).max(200).optional(),
-    action: z.enum(['mark_completed_and_resume', 'retry_and_resume', 'abort']),
-    note: z.string().trim().max(1000).optional(),
-  });
-  authenticated.post('/api/session-recoveries/resolve', async (c) => {
-    const blocked = ensureGatewayReadyForSessions(c, service, 'sessions.run');
-    if (blocked) return blocked;
-    const parsed = resolveBatchRecoverySchema.safeParse(await c.req.json().catch(() => ({})));
-    if (!parsed.success) {
-      return c.json({ ok: false, error: 'Invalid batch recovery resolution request' }, 400);
-    }
-    const result = resolveSessionRecoveryBatch({
-      conversationIds: parsed.data.conversationIds,
-      action: parsed.data.action,
-      note: parsed.data.note,
-    });
-    for (const conversationId of result.resolved) {
-      service.emit('session.input-state', service.getSessionInputState(conversationId));
-    }
-    for (const conversationId of result.drained) {
-      void service.drainSessionInputs(conversationId);
-    }
-    const recoveries = listPendingSessionRecoveries();
-    service.emit('session.recovery.changed', {
-      resolved: result.resolved,
-      drained: result.drained,
-      pendingCount: recoveries.length,
-    });
-    return c.json({ ok: true, payload: { ...result, recoveries } });
-  });
-
-  // GET /api/sessions/:key/recovery - Inspect restart sentinel, unresolved L2/L3 tool journal, and stream checkpoint
+  // GET /api/sessions/:key/recovery - Inspect restart sentinel, unresolved tool journal, and stream checkpoint
   authenticated.get('/api/sessions/:key/recovery', async (c) => {
     const blocked = ensureGatewayReadyForSessions(c, service, 'sessions.run');
     if (blocked) return blocked;
@@ -90,40 +50,6 @@ export function registerSessionLifecycleAndMutationRoutes(authenticated: Hono, d
     const session = await service.sessions.getSession(key);
     if (!session) return c.json({ ok: false, error: 'Session not found' }, 404);
     return c.json({ ok: true, payload: getSessionRecoveryState(key) });
-  });
-
-  // POST /api/sessions/:key/recovery/resolve - Resolve an interrupted session awaiting L2/L3 side-effect review
-  const resolveRecoverySchema = z.object({
-    action: z.enum(['mark_completed_and_resume', 'retry_and_resume', 'abort']),
-    note: z.string().trim().max(1000).optional(),
-  });
-  authenticated.post('/api/sessions/:key/recovery/resolve', async (c) => {
-    const blocked = ensureGatewayReadyForSessions(c, service, 'sessions.run');
-    if (blocked) return blocked;
-    const key = c.req.param('key');
-    const session = await service.sessions.getSession(key);
-    if (!session) return c.json({ ok: false, error: 'Session not found' }, 404);
-    const parsed = resolveRecoverySchema.safeParse(await c.req.json().catch(() => ({})));
-    if (!parsed.success) {
-      return c.json({ ok: false, error: 'Invalid recovery resolution request' }, 400);
-    }
-    const result = resolveSessionRecovery({
-      conversationId: key,
-      action: parsed.data.action,
-      note: parsed.data.note,
-    });
-    if (!result.ok) {
-      return c.json({ ok: false, error: result.error ?? 'Recovery resolution failed' }, 409);
-    }
-    service.emit('session.input-state', service.getSessionInputState(key));
-    service.emit('session.recovery.changed', {
-      conversationId: key,
-      action: parsed.data.action,
-    });
-    if (result.shouldDrain) {
-      void service.drainSessionInputs(key);
-    }
-    return c.json({ ok: true, payload: { state: getSessionRecoveryState(key) } });
   });
 
   // GET /api/sessions/:key/export - Export session (must be before /:key)
@@ -149,6 +75,21 @@ export function registerSessionLifecycleAndMutationRoutes(authenticated: Hono, d
     const includeTranscriptRows = includeSet.has('transcriptRows');
     const offsetRaw = c.req.query('offset');
     const limitRaw = c.req.query('limit');
+    const parsedLimit = limitRaw !== undefined ? Number.parseInt(limitRaw, 10) : undefined;
+    if (
+      parsedLimit === 0 &&
+      offsetRaw === undefined &&
+      !includeTranscript &&
+      !includeTranscriptRows &&
+      typeof service.sessions.getSessionMetadata === 'function'
+    ) {
+      const metadata = await service.sessions.getSessionMetadata(key);
+      if (!metadata) {
+        return c.json({ error: 'Session not found' }, 404);
+      }
+      return c.json({ session: { ...metadata, messages: [] } });
+    }
+
     const hasPagingQuery = offsetRaw !== undefined || limitRaw !== undefined;
 
     if (hasPagingQuery) {
@@ -157,9 +98,8 @@ export function registerSessionLifecycleAndMutationRoutes(authenticated: Hono, d
         return blocked;
       }
       const parsedOffset = offsetRaw ? Number.parseInt(offsetRaw, 10) : 0;
-      const parsedLimit = limitRaw ? Number.parseInt(limitRaw, 10) : 50;
       const offset = Number.isFinite(parsedOffset) ? Math.max(0, parsedOffset) : 0;
-      const limit = Number.isFinite(parsedLimit) ? Math.min(200, Math.max(1, parsedLimit)) : 50;
+      const limit = parsedLimit !== undefined && Number.isFinite(parsedLimit) ? Math.min(200, Math.max(1, parsedLimit)) : 50;
       const result = await service.sessions.getMessagePage(key, {
         offset,
         limit,
@@ -207,6 +147,71 @@ export function registerSessionLifecycleAndMutationRoutes(authenticated: Hono, d
       }
       patch.customData = body.customData as Record<string, unknown>;
     }
+    let requestedAgentId: string | undefined;
+    let agentChanged = false;
+    let existingSessionForMutation: Awaited<ReturnType<typeof service.sessions.getSession>> | undefined;
+    const loadExistingSession = async () => {
+      if (existingSessionForMutation === undefined) {
+        existingSessionForMutation = await service.sessions.getSession(key);
+      }
+      return existingSessionForMutation;
+    };
+
+    if ('agentId' in body) {
+      if (typeof body.agentId !== 'string' || !body.agentId.trim()) {
+        return c.json({ ok: false, error: 'Invalid agentId' }, 400);
+      }
+      const normalizedAgentId = body.agentId.trim().toLowerCase();
+      requestedAgentId = normalizedAgentId;
+      if (!agentExists(normalizedAgentId)) {
+        return c.json({ ok: false, error: 'Agent not found' }, 404);
+      }
+      const existingSession = await loadExistingSession();
+      const currentAgentId = (existingSession?.routing?.agentId ?? existingSession?.agentId ?? '').trim().toLowerCase();
+      if (existingSession && normalizedAgentId !== currentAgentId) {
+        agentChanged = true;
+        if (isXopcDatabaseOpen() && isAssistantConversation(key)) {
+          return c.json({ ok: false, error: 'Personal assistant conversations cannot change agents' }, 409);
+        }
+        if (isAutomationConfigurationSession(existingSession)) {
+          return c.json({ ok: false, error: 'Automation configuration sessions cannot change agents' }, 409);
+        }
+        const identity = resolveSessionIdentity(existingSession);
+        if (identity.source === 'system' || identity.source === 'automation' || identity.purpose !== 'chat') {
+          return c.json({ ok: false, error: 'This session type cannot change agents' }, 409);
+        }
+        if (isXopcDatabaseOpen() && new TaskConversationRepository().resolveActiveExecutionSession(key)) {
+          return c.json({ ok: false, error: 'Task execution sessions cannot change agents' }, 409);
+        }
+        if (
+          activeExternalTurnReplacements.has(key)
+          || hasActiveExternalTurn(key)
+          || service.getActiveWebchatRunId?.(key)
+          || service.voiceRealtime?.hasConversation(key)
+        ) {
+          return c.json({ ok: false, error: 'Wait for the active run to finish before changing its agent' }, 409);
+        }
+        if (hasExternalSessionBinding(key)) {
+          return c.json({ ok: false, error: 'Cannot change the agent of an active external session. Reset or start a new session instead.' }, 409);
+        }
+        if ((existingSession.messageCount ?? 0) > 0) {
+          return c.json({ ok: false, error: 'Changing a conversation agent requires a new conversation' }, 409);
+        }
+        if (isXopcDatabaseOpen()) {
+          const rows = loadTranscriptRowsForSession(key);
+          const hasConversationMessage = rows.some(
+            (row) => !isTranscriptCompactionEntry(row)
+              && !isRuntimeOnlyTranscriptMessage(row)
+              && 'role' in row
+              && (row.role === 'user' || row.role === 'assistant'),
+          );
+          if (hasConversationMessage) {
+            return c.json({ ok: false, error: 'Changing a conversation agent requires a new conversation' }, 409);
+          }
+        }
+      }
+    }
+
     let requestedProjectId: string | null | undefined;
     let projectChanged = false;
     if ('projectId' in body) {
@@ -218,7 +223,7 @@ export function registerSessionLifecycleAndMutationRoutes(authenticated: Hono, d
       if (targetProject && targetProject.status !== undefined && targetProject.status !== 'active') {
         return c.json({ ok: false, error: 'Cannot move a session into an archived project' }, 409);
       }
-      const existingSession = await service.sessions.getSession(key);
+      const existingSession = await loadExistingSession();
       const currentProjectId = existingSession?.projectId ?? null;
       if (existingSession && requestedProjectId !== currentProjectId) {
         projectChanged = true;
@@ -264,6 +269,17 @@ export function registerSessionLifecycleAndMutationRoutes(authenticated: Hono, d
       return c.json({ ok: false, error: result.error }, 404);
     }
     deleteBrowserTabBinding(key);
+    if (agentChanged && requestedAgentId) {
+      try {
+        reassignEmptySessionAgent(key, requestedAgentId, resolveAgentWorkspaceDir(requestedAgentId));
+        clearSessionServiceTierOverride(key);
+      } catch (error) {
+        return c.json({ ok: false, error: error instanceof Error ? error.message : String(error) }, 409);
+      }
+      evictEmbeddedSessionRunner(key, 'agent_changed');
+      service.agentService?.evictSessionAgent?.(key);
+      service.emit?.('session.updated', { key, agentId: requestedAgentId });
+    }
     if (requestedProjectId !== undefined) {
       try {
         if (requestedProjectId) {

@@ -55,7 +55,7 @@ function IntakeDialog({ batch, count, zh, onDone }: { batch: ExternalIntakeBatch
   useEffect(() => {
     void crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify([identity.current.baseUrl, identity.current.conversationId])))
       .then(buffer => { if (alive.current) setScope(Array.from(new Uint8Array(buffer), byte => byte.toString(16).padStart(2, '0')).join('')); });
-    if (currentId) void getSessionDetail(currentId).then(setCurrent).catch(() => {});
+    if (currentId) void getSessionDetail(currentId, { limit: 0 }).then(setCurrent).catch(() => {});
   }, [currentId]);
   useEffect(() => {
     let active = true;
@@ -94,7 +94,7 @@ function IntakeDialog({ batch, count, zh, onDone }: { batch: ExternalIntakeBatch
         assertIdentity();
         id = (await new SessionManager().createSession({ agentId: agents.defaultId })).key;
       } else if (!await readLocalSessionDraft(id)) {
-        const session = await getSessionDetail(id);
+        const session = await getSessionDetail(id, { limit: 0 });
         if (session.status === 'archived') throw new Error(zh ? '此对话无法继续输入，请选择其他对话' : 'This conversation is not active. Choose another.');
       }
       assertIdentity();

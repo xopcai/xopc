@@ -1267,11 +1267,16 @@ export class GatewayService {
     if (!this.running) return;
     const isRestart = options?.mode === 'restart';
     const restartReason = options?.reason ?? 'graceful_restart';
+    const isUpdateRestart = isRestart && restartReason === 'update';
     this.stopping = true;
     if (isRestart) {
-      this.agentRunner.inputs.beginRestartShutdown();
+      if (isUpdateRestart) {
+        this.agentRunner.inputs.beginRestartShutdown();
+      }
       await this.drainEmbeddedRunsBeforeRestart();
-      this.recordGracefulRestartSentinels(restartReason);
+      if (isUpdateRestart) {
+        this.recordGracefulRestartSentinels('update');
+      }
     }
     this.setupCoordinator.disposeMcpSetup();
     this.desktopPower.dispose();

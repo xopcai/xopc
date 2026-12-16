@@ -120,3 +120,42 @@ it('marks an agent switch from an existing conversation as a forced new chat', a
     localStorage.clear();
   }
 });
+
+it('updates an empty conversation agent in place without navigating when onUpdateEmptySessionAgent succeeds', async () => {
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const previousToken = useGatewayStore.getState().conversationId;
+  useGatewayStore.setState({ conversationId: 'token' });
+  vi.mocked(fetchChatAgents).mockResolvedValue({ defaultId: 'main', items: [{ id: 'main' }, { id: 'reviewer' }] });
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  const navigate = vi.fn();
+  const onUpdateEmptySessionAgent = vi.fn(async () => true);
+  let agents!: ReturnType<typeof useChatSessionAgents>;
+  function Harness() {
+    agents = useChatSessionAgents({
+      navigate,
+      conversationIdRef: { current: 'empty-session-1' },
+      conversationId: 'empty-session-1',
+      isNewRoute: false,
+      hasMessages: false,
+      locationSearch: '',
+      locationState: null,
+      onUpdateEmptySessionAgent,
+    });
+    return null;
+  }
+  const cache = new Map();
+  try {
+    await act(async () => root.render(<SWRConfig value={{ provider: () => cache, dedupingInterval: 0 }}><Harness /></SWRConfig>));
+    await act(async () => {
+      agents.onChatAgentChange('reviewer');
+      await Promise.resolve();
+    });
+    expect(onUpdateEmptySessionAgent).toHaveBeenCalledExactlyOnceWith('empty-session-1', 'reviewer', null);
+    expect(navigate).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount());
+    useGatewayStore.setState({ conversationId: previousToken });
+    localStorage.clear();
+  }
+});

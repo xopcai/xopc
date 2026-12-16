@@ -42,6 +42,7 @@ export function useChatSessionInit(opts: {
   forceNewChat: boolean;
   temporary?: boolean;
   requestedAgentId?: string;
+  prefetchedProject?: Project | null;
   decodedKey: string | undefined;
   locationKey: string;
   locationSearch: string;
@@ -74,6 +75,7 @@ export function useChatSessionInit(opts: {
     forceNewChat,
     temporary = false,
     requestedAgentId,
+    prefetchedProject,
     decodedKey,
     locationKey,
     locationSearch,
@@ -91,6 +93,8 @@ export function useChatSessionInit(opts: {
   const initGenRef = useRef(0);
   const baseUrl = useGatewayStore((state) => state.baseUrl);
   const [preparation, setPreparation] = useState<(ProjectSessionPreparation & { requestKey: string; token: string; baseUrl: string }) | null>(null);
+  const preparationRef = useRef(preparation);
+  preparationRef.current = preparation;
   const newRouteLocationSearch = isNewRoute ? locationSearch : '';
   const requestKey = isNewRoute
     ? `new:${locationKey}`
@@ -100,8 +104,8 @@ export function useChatSessionInit(opts: {
 
   // Session initialization is a route operation. Runtime callbacks may change
   // as Agent/config data arrives, but that must not restart history hydration.
-  const requestRef = useRef({ isNewRoute, forceNewChat, temporary, requestedAgentId, decodedKey, newRouteLocationSearch });
-  requestRef.current = { isNewRoute, forceNewChat, temporary, requestedAgentId, decodedKey, newRouteLocationSearch };
+  const requestRef = useRef({ isNewRoute, forceNewChat, temporary, requestedAgentId, prefetchedProject, decodedKey, newRouteLocationSearch });
+  requestRef.current = { isNewRoute, forceNewChat, temporary, requestedAgentId, prefetchedProject, decodedKey, newRouteLocationSearch };
   const runtimeRef = useRef({
     sessionMgrRef,
     resolveAgentIdForPost,
@@ -168,7 +172,16 @@ export function useChatSessionInit(opts: {
           lastChatScope: preferences.lastChatScope,
         },
       );
-      const project = spec.projectId ? await fetchProject(spec.projectId) : null;
+      const reusableProject = spec.projectId
+        ? (request.prefetchedProject?.id === spec.projectId
+            ? request.prefetchedProject
+            : (preparationRef.current?.token === token
+                && preparationRef.current?.baseUrl === baseUrl
+                && preparationRef.current.project.id === spec.projectId
+              ? preparationRef.current.project
+              : null))
+        : null;
+      const project = spec.projectId ? (reusableProject ?? await fetchProject(spec.projectId)) : null;
       if (!isLive()) return;
       if (!request.requestedAgentId && project?.defaultAgentId) spec.agentId = project.defaultAgentId;
       const modelPreference = modelPreferenceForAgent(preferences, spec.agentId);
@@ -209,6 +222,7 @@ export function useChatSessionInit(opts: {
         });
         return;
       }
+      setPreparation(null);
       await open();
     };
 
@@ -300,6 +314,6 @@ export function useChatSessionInit(opts: {
     baseUrl,
     requestKey,
   ]);
-  return isNewRoute && preparation?.requestKey === requestKey && preparation.token === token && preparation.baseUrl === baseUrl
+  return isNewRoute && preparation && preparation.token === token && preparation.baseUrl === baseUrl
     ? preparation : null;
 }

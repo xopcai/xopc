@@ -58,4 +58,23 @@ describe('session compact history opt-in', () => {
     expect(updated.status).toBe(200);
     expect(updated.headers.get('etag')).not.toBe(first.headers.get('etag'));
   });
+
+  it('serves limit=0 session detail directly from metadata without loading transcript rows', async () => {
+    const getSessionMetadata = vi.fn().mockResolvedValue({ key: 'c', agentId: 'main', status: 'active', projectId: 'p1' });
+    const getMessagePage = vi.fn();
+    const getSession = vi.fn();
+    const app = new Hono();
+    registerSessionsRoutes(app, {
+      service: { isGatewayReady: () => true, sessions: { getSessionMetadata, getMessagePage, getSession } },
+    } as never);
+
+    const response = await app.request('/api/sessions/c?limit=0');
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      session: { key: 'c', agentId: 'main', status: 'active', projectId: 'p1', messages: [] },
+    });
+    expect(getSessionMetadata).toHaveBeenCalledWith('c');
+    expect(getMessagePage).not.toHaveBeenCalled();
+    expect(getSession).not.toHaveBeenCalled();
+  });
 });

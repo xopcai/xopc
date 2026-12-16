@@ -3,6 +3,7 @@ import type { ProjectEnvironmentOptions } from '@xopcai/gateway-contract';
 import useSWR from 'swr';
 
 import type { ProjectSessionPreparation } from '@/features/chat/session/use-chat-session-init';
+import type { Project } from '@/features/projects/api';
 import { fetchJson } from '@/lib/fetch';
 import { apiUrl } from '@/lib/url';
 import { useGatewayStore } from '@/stores/gateway-store';
@@ -20,8 +21,9 @@ type PendingCreation = {
 };
 
 /** Keeps the first draft in the composer until its project session is ready. */
-export function useProjectSessionComposer({ preparation, conversationId, ready, onSend }: {
+export function useProjectSessionComposer({ preparation, draftProject, conversationId, ready, onSend }: {
   preparation: ProjectSessionPreparation | null;
+  draftProject?: Project | null;
   conversationId: string | null;
   ready: boolean;
   onSend: ComposerSendHandler;
@@ -31,30 +33,57 @@ export function useProjectSessionComposer({ preparation, conversationId, ready, 
   const [failure, setFailure] = useState<{ preparation: ProjectSessionPreparation; message: string } | null>(null);
   const [pending, setPending] = useState<PendingCreation | null>(null);
   const pendingRef = useRef<PendingCreation | null>(null);
+  const externalHandoffTargetRef = useRef<{ baseUrl: string; token: string | undefined; conversationId: string } | null>(null);
+  const preserveUnboundDraftRef = useRef(false);
   const projectSendPendingRef = useRef(false);
   const onSendRef = useRef(onSend);
   onSendRef.current = onSend;
   const boundConversationRef = useRef(conversationId);
   boundConversationRef.current = conversationId;
+  const checkedProjectId = preparation?.project.id ?? (draftProject?.workspaceRoot?.trim() ? draftProject.id : null);
   const { data: options, error, isValidating, mutate } = useSWR(
-    preparation ? ['project-environment-options', baseUrl, token, preparation.project.id] : null,
-    async () => (await fetchJson<{ options: ProjectEnvironmentOptions }>(apiUrl(`/api/projects/${encodeURIComponent(preparation!.project.id)}/environment-options?mode=local_checkout`))).options,
+    checkedProjectId ? ['project-environment-options', baseUrl, token, checkedProjectId] : null,
+    async () => (await fetchJson<{ options: ProjectEnvironmentOptions }>(apiUrl(`/api/projects/${encodeURIComponent(checkedProjectId!)}/environment-options?mode=local_checkout`))).options,
     { keepPreviousData: false, revalidateOnFocus: false, shouldRetryOnError: false },
   );
-  const allowed = Boolean(!error && options?.localAvailable);
+  const allowed = !checkedProjectId || Boolean(!error && options?.localAvailable);
   const finish = useCallback((accepted: boolean) => {
     const current = pendingRef.current;
     pendingRef.current = null;
     setPending(null);
     current?.resolve(accepted ? current.conversationId : null);
   }, []);
-  const getDraftHandoffTarget = useCallback(() => {
-    const current = pendingRef.current;
+  const registerDraftHandoffTarget = useCallback((targetConversationId: string) => {
     const gateway = useGatewayStore.getState();
-    return current?.token === gateway.conversationId && current?.baseUrl === gateway.baseUrl
-      ? current?.openedConversationId
-      : undefined;
+    externalHandoffTargetRef.current = {
+      baseUrl: gateway.baseUrl,
+      token: gateway.conversationId,
+      conversationId: targetConversationId,
+    };
   }, []);
+  const preserveUnboundDraftOnce = useCallback(() => {
+    preserveUnboundDraftRef.current = true;
+  }, []);
+  const shouldPreserveUnboundDraft = useCallback(() => preserveUnboundDraftRef.current, []);
+  const getDraftHandoffTarget = useCallback(() => {
+    const gateway = useGatewayStore.getState();
+    const current = pendingRef.current;
+    if (current?.token === gateway.conversationId && current?.baseUrl === gateway.baseUrl && current?.openedConversationId) {
+      return current.openedConversationId;
+    }
+    const external = externalHandoffTargetRef.current;
+    if (external && external.token === gateway.conversationId && external.baseUrl === gateway.baseUrl) {
+      return external.conversationId;
+    }
+    return undefined;
+  }, []);
+
+  useEffect(() => {
+    preserveUnboundDraftRef.current = false;
+    if (externalHandoffTargetRef.current && conversationId === externalHandoffTargetRef.current.conversationId) {
+      externalHandoffTargetRef.current = null;
+    }
+  }, [preparation?.project.id, conversationId]);
 
   useEffect(() => {
     if (!pending) return;
@@ -144,6 +173,9 @@ export function useProjectSessionComposer({ preparation, conversationId, ready, 
     failure: failure?.preparation === preparation ? failure.message : null,
     retry: () => void mutate(),
     getDraftHandoffTarget,
+    registerDraftHandoffTarget,
+    preserveUnboundDraftOnce,
+    shouldPreserveUnboundDraft,
     prepareSession,
     send,
   };

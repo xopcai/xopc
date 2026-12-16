@@ -25,7 +25,8 @@ import { fetchChatAgents } from '@/features/chat/agent-selection/chat-agents-api
 import { sessionWireToUiMessages } from '@/features/chat/messages/agent-messages';
 import { readNewSessionPreferences } from '@/features/chat/session/new-session-preferences';
 import { fetchSessionActiveRun } from '@/features/chat/session/resolve-resume-run-id';
-import { listSessions } from '@/features/sessions/session-api';
+import type { Project } from '@/features/projects/api';
+import { listSessions, patchSessionAgent, patchSessionProject } from '@/features/sessions/session-api';
 import { resetChatReadAloud } from '@/features/voice/read-aloud-store';
 import { apiFetch } from '@/lib/fetch';
 import { messages } from '@/i18n/messages';
@@ -410,6 +411,81 @@ export class SessionManager {
       throw new Error(j.error ?? `HTTP ${res.status}`);
     }
     return parseSessionAgentConfigResponse(await res.json());
+  }
+
+  async updateEmptySessionProject(
+    conversationId: string,
+    project: Project | null,
+  ): Promise<{ kind: 'draft' | 'persisted'; config: SessionAgentConfig; projectId: string | null }> {
+    const assertScope = captureScope();
+    await this.reconcileDraft(conversationId);
+    assertScope();
+    const draft = await readLocalSessionDraft(conversationId);
+    assertScope();
+    const projectId = project?.id?.trim() || null;
+    if (draft) {
+      if (draft.submission || draft.materialization) {
+        throw new Error('Resolve the pending creation command before changing its project');
+      }
+      draft.creation.projectId = projectId;
+      draft.creation.execution = project?.workspaceRoot?.trim() ? { mode: 'local_checkout' } : null;
+      if (projectId) {
+        delete draft.creation.workingDirectory;
+      }
+      await saveLocalSessionDraft(draft);
+      assertScope();
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('session-updated', {
+          detail: { key: conversationId, projectId, project },
+        }));
+      }
+      return { kind: 'draft', config: draftAgentConfig(draft), projectId };
+    }
+    await patchSessionProject(conversationId, projectId, project);
+    assertScope();
+    const config = await this.loadSessionAgentConfig(conversationId);
+    assertScope();
+    return { kind: 'persisted', config, projectId };
+  }
+
+  async updateEmptySessionAgent(
+    conversationId: string,
+    agentId: string,
+  ): Promise<{ kind: 'draft' | 'persisted'; config: SessionAgentConfig; agentId: string }> {
+    const normalizedAgentId = agentId.trim().toLowerCase();
+    if (!normalizedAgentId) throw new Error('Agent ID is required');
+    const assertScope = captureScope();
+    await this.reconcileDraft(conversationId);
+    assertScope();
+    const draft = await readLocalSessionDraft(conversationId);
+    assertScope();
+    if (draft) {
+      if (draft.submission || draft.materialization) {
+        throw new Error('Resolve the pending creation command before changing its agent');
+      }
+      if (draft.creation.agentId !== normalizedAgentId) {
+        const preference = modelPreferenceForAgent(readNewSessionPreferences(), normalizedAgentId);
+        draft.creation.agentId = normalizedAgentId;
+        draft.creation.model = preference?.modelRef ?? '';
+        draft.creation.thinkingLevel = preference?.thinkingLevel ?? 'off';
+        delete draft.creation.serviceTier;
+        await saveLocalSessionDraft(draft);
+        assertScope();
+      }
+      const config = await this.loadSessionAgentConfig(conversationId);
+      assertScope();
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('session-updated', {
+          detail: { key: conversationId, agentId: normalizedAgentId },
+        }));
+      }
+      return { kind: 'draft', config, agentId: normalizedAgentId };
+    }
+    await patchSessionAgent(conversationId, normalizedAgentId);
+    assertScope();
+    const config = await this.loadSessionAgentConfig(conversationId);
+    assertScope();
+    return { kind: 'persisted', config, agentId: normalizedAgentId };
   }
 
   async patchTaskConversationModel(taskId: string, model: string, thinkingLevel?: string, configVersion?: number): Promise<SessionAgentConfig> {

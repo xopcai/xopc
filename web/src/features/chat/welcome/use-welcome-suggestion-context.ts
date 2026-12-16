@@ -122,7 +122,7 @@ export function useWelcomeSuggestionContext(options: UseWelcomeSuggestionContext
           const draft = await readLocalSessionDraft(conversationId);
           projectId = draft
             ? draft.creation.projectId?.trim() || null
-            : (await getSessionDetail(conversationId)).projectId?.trim() || null;
+            : (await getSessionDetail(conversationId, { limit: 0 })).projectId?.trim() || null;
         } catch {
           degraded = true;
         }

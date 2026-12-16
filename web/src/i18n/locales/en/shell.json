@@ -173,7 +173,6 @@
     "taskSessionSideChatWaiting": "Side chat needs attention",
     "taskSessionAgentCompleted": "New response ready",
     "taskSessionAgentFailed": "Response needs attention",
-    "taskSessionRecoveryPending": "Interrupted — waiting to resume",
     "automationRunsExpand": "Expand execution history",
     "automationRunsCollapse": "Collapse execution history",
     "delegatedTasksExpand": "Expand delegated tasks",

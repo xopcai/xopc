@@ -188,7 +188,7 @@ function GlobalQuickCaptureModal({ onClose }: { onClose: () => void }) {
               disabled={saving || voice.voiceActive}
               onClick={() => {
                 onClose();
-                void createNoteAndStartRecording(navigate).catch((err) => {
+                void createNoteAndStartRecording(navigate, { floating: true }).catch((err) => {
                   console.error('[QuickCapture] Failed to create note and start recording:', err);
                 });
               }}

@@ -27,12 +27,24 @@ const fixtureAttachment: Attachment = { id: 'file', type: 'document', name: 'dra
 const fixtureRef: ComposerContextRef = { kind: 'note', sourceId: 'note', expectedVersion: '1', title: 'Draft note' };
 let root: ReturnType<typeof createRoot>;
 let container: HTMLDivElement;
-function Harness({ id, handoffTarget }: { id: string | null; handoffTarget?: string }) {
+function Harness({
+  id,
+  handoffTarget,
+  unboundDraftKey,
+  preserveUnboundDraft = false,
+}: {
+  id: string | null;
+  handoffTarget?: string;
+  unboundDraftKey?: string;
+  preserveUnboundDraft?: boolean;
+}) {
   const [value, setValue] = useState('');
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [refs, setRefs] = useState<ComposerContextRef[]>([]);
   const targetRef = useRef(handoffTarget); targetRef.current = handoffTarget;
+  const preserveRef = useRef(preserveUnboundDraft); preserveRef.current = preserveUnboundDraft;
   const getHandoffTarget = useCallback(() => targetRef.current, []);
+  const shouldPreserveUnboundDraft = useCallback(() => preserveRef.current, []);
   const valueRef = useRef(value); valueRef.current = value;
   const attachmentsRef = useRef(attachments); attachmentsRef.current = attachments;
   fillDraft = () => { setValue('private draft'); setAttachments([fixtureAttachment]); setRefs([fixtureRef]); };
@@ -44,7 +56,7 @@ function Harness({ id, handoffTarget }: { id: string | null; handoffTarget?: str
   } } as UseComposerEditorReturn, { attachments, attachmentsRef, setAttachments: (next: Attachment[]) => { attachmentsRef.current = next; setAttachments(next); },
     clearAttachments: () => { attachmentsRef.current = []; setAttachments([]); } } as unknown as UseComposerAttachmentsReturn,
     refs, setRefs, savedEdit ? { snapshot: () => savedEdit!, restore: restoreEditor } : undefined,
-    undefined, getHandoffTarget);
+    unboundDraftKey, getHandoffTarget, shouldPreserveUnboundDraft);
   return null;
 }
 beforeEach(() => {
@@ -55,8 +67,19 @@ beforeEach(() => {
   container = document.createElement('div'); root = createRoot(container);
 });
 afterEach(() => { act(() => root.unmount()); });
-const render = async (id: string | null, handoffTarget?: string) => {
-  await act(async () => root.render(<Harness id={id} handoffTarget={handoffTarget} />));
+const render = async (
+  id: string | null,
+  handoffTarget?: string,
+  options?: { unboundDraftKey?: string; preserveUnboundDraft?: boolean },
+) => {
+  await act(async () => root.render(
+    <Harness
+      id={id}
+      handoffTarget={handoffTarget}
+      unboundDraftKey={options?.unboundDraftKey}
+      preserveUnboundDraft={options?.preserveUnboundDraft}
+    />,
+  ));
 };
 const restore = async (id: string, value: string) => { await act(async () => storage.reads.get(id)!({ text: value, attachments: [], refs: [] })); };
 
@@ -198,4 +221,61 @@ it('does not resurrect an old editor when its identity changes during hydration'
   await act(async () => storage.reads.get('one')!({ text: 'Old edited text', attachments: [], refs: [], editSession: oldEdit }));
   expect(text).toBe('');
   expect(restoreEditor).not.toHaveBeenCalled();
+});
+
+it('restores text, file attachments, and context refs when switching away from an existing conversation and returning', async () => {
+  await render('conv-a');
+  await restore('conv-a', '');
+  await act(async () => fillDraft());
+  expect(storage.write).toHaveBeenLastCalledWith('conv-a', expect.objectContaining({
+    text: 'private draft',
+    attachments: [fixtureAttachment],
+    refs: [fixtureRef],
+  }));
+
+  await render('conv-b');
+  await restore('conv-b', 'other session draft');
+  expect({ text, attachments: visibleAttachments, refs: visibleRefs }).toEqual({
+    text: 'other session draft',
+    attachments: [],
+    refs: [],
+  });
+
+  await render('conv-a');
+  await act(async () => storage.reads.get('conv-a')!({
+    text: 'private draft',
+    attachments: [fixtureAttachment],
+    refs: [fixtureRef],
+  }));
+  expect({ text, attachments: visibleAttachments, refs: visibleRefs }).toEqual({
+    text: 'private draft',
+    attachments: [fixtureAttachment],
+    refs: [fixtureRef],
+  });
+});
+
+it('preserves unsent text, attachments, and refs when switching project on an unbound new chat', async () => {
+  await render(null, undefined, { unboundDraftKey: '["/chat/new","project-a"]' });
+  await act(async () => fillDraft());
+
+  await render(null, undefined, {
+    unboundDraftKey: '["/chat/new","project-b"]',
+    preserveUnboundDraft: true,
+  });
+  expect({ text, attachments: visibleAttachments, refs: visibleRefs }).toEqual({
+    text: 'private draft',
+    attachments: [fixtureAttachment],
+    refs: [fixtureRef],
+  });
+
+  // Unrelated navigation to another new chat still resets when preserveUnboundDraft is false.
+  await render(null, undefined, {
+    unboundDraftKey: '["/chat/new","project-c"]',
+    preserveUnboundDraft: false,
+  });
+  expect({ text, attachments: visibleAttachments, refs: visibleRefs }).toEqual({
+    text: '',
+    attachments: [],
+    refs: [],
+  });
 });

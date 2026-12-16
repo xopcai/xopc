@@ -268,6 +268,7 @@ export {
   listSessionsByAgent,
   listSessionsByPeer,
   patchSessionMetadata,
+  reassignEmptySessionAgent,
   resetSessionRecord,
   resolveSessionAgentId,
   updateSessionStats,
@@ -343,6 +344,7 @@ export {
   deleteSessionConfig,
   getSessionConfig,
   hasSessionConfig,
+  clearSessionServiceTierOverride,
   setSessionConfig,
   updateSessionConfig,
 } from './config-repository.js';

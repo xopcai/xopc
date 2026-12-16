@@ -3,7 +3,6 @@ import crypto from 'node:crypto';
 import {
   classifyToolSideEffect,
   isAutoReconcilableTool,
-  isAutoReplaySafeTool,
   PURE_READ_ONLY_TOOLS,
 } from '../../agent/orchestration/tool-side-effect.js';
 import { findUnconfirmedToolEffect, type UnconfirmedToolEffect } from '../../agent/orchestration/turn-recovery.js';
@@ -24,10 +23,13 @@ import {
   type RestartSentinelRecord,
   type RunStreamCheckpoint,
   type ToolExecutionJournalEntry,
-  type ToolSideEffectLevel,
 } from '../../storage/sqlite/index.js';
 import { readCurrentTranscriptId } from '../../storage/sqlite/session-instance-repository.js';
-import { bumpSessionInputRevision, INTERRUPTED_INPUT_BLOCKER_SQL } from '../../storage/sqlite/session-input-repository.js';
+import {
+  bumpSessionInputRevision,
+  hasVisibleAssistantReplyForRun,
+  INTERRUPTED_INPUT_BLOCKER_SQL,
+} from '../../storage/sqlite/session-input-repository.js';
 import { readSessionInputControl } from '../../storage/sqlite/session-input-control-repository.js';
 import { createLogger } from '../../utils/logger.js';
 
@@ -35,7 +37,7 @@ const log = createLogger('RestartRecovery');
 
 export interface RestartRecoverySummary {
   resumedConversations: string[];
-  pausedConversations: string[];
+  skippedConversations: string[];
   resumedResearchCheckpoints: string[];
 }
 
@@ -49,32 +51,6 @@ export interface SessionRecoveryView {
   pausedForReview: boolean;
   interruptedInputId?: string;
   interruptedInputPreview?: string;
-}
-
-export interface PendingSessionRecoverySummary {
-  conversationId: string;
-  title: string;
-  projectId?: string;
-  pausedForReview: boolean;
-  hasUnconfirmedSideEffects: boolean;
-  unresolvedTools: Array<{
-    toolCallId: string;
-    toolName: string;
-    sideEffectLevel: ToolSideEffectLevel;
-  }>;
-  unconfirmedEffect?: UnconfirmedToolEffect;
-  interruptedInputId?: string;
-  interruptedInputPreview?: string;
-  reason: string;
-  updatedAtMs: number;
-}
-
-export type SessionRecoveryAction = 'mark_completed_and_resume' | 'retry_and_resume' | 'abort';
-
-export interface BatchSessionRecoveryResult {
-  resolved: string[];
-  drained: string[];
-  failed: Array<{ conversationId: string; error: string }>;
 }
 
 function summarizeInputPreview(content: string | null | undefined): string | undefined {
@@ -113,61 +89,188 @@ function computeHasUnconfirmedSideEffects(
   return false;
 }
 
-function clearAutoPauseIfUnblocked(conversationId: string): void {
+function clearReviewPause(
+  conversationId: string,
+  options?: { keepPausedIfQueued?: boolean },
+): void {
   runSqliteWriteTransaction((db) => {
-    const remaining = db.prepare(`SELECT 1 FROM session_inputs blocker
+    const remainingBlocker = db.prepare(`SELECT 1 FROM session_inputs blocker
       WHERE blocker.conversation_id = ? AND ${INTERRUPTED_INPUT_BLOCKER_SQL} LIMIT 1`)
       .get(conversationId);
-    if (remaining) return;
-    db.prepare(`UPDATE session_input_control
-      SET paused = 0, review_required = 0, version = version + 1
-      WHERE conversation_id = ? AND review_required = 1`).run(conversationId);
-    bumpSessionInputRevision(db, conversationId);
+    if (remainingBlocker) return;
+
+    const keepPaused = Boolean(
+      options?.keepPausedIfQueued
+      && db.prepare(`SELECT 1 FROM session_inputs
+        WHERE conversation_id = ? AND kind = 'message' AND status = 'queued' LIMIT 1`)
+        .get(conversationId),
+    );
+    const changes = db.prepare(`UPDATE session_input_control
+      SET paused = CASE WHEN ? THEN paused ELSE 0 END,
+          review_required = 0,
+          version = version + 1
+      WHERE conversation_id = ? AND review_required = 1`)
+      .run(Number(keepPaused), conversationId).changes;
+    if (Number(changes) > 0) {
+      bumpSessionInputRevision(db, conversationId);
+    }
   });
 }
 
-function pauseForReview(conversationId: string): void {
-  runSqliteWriteTransaction((db) => {
-    const exists = db.prepare('SELECT 1 FROM sessions WHERE conversation_id = ?').get(conversationId);
-    if (!exists) return;
-    db.prepare(`INSERT INTO session_input_control(conversation_id, paused, review_required, version)
-      VALUES (?, 1, 1, 1)
-      ON CONFLICT(conversation_id) DO UPDATE SET
-        paused = 1, review_required = 1, version = version + 1`).run(conversationId);
-    bumpSessionInputRevision(db, conversationId);
+function settleSkippedRestartInput(
+  conversationId: string,
+  inputId: string,
+  status: 'failed' | 'completed',
+  error: string | null,
+  now: number,
+): boolean {
+  return runSqliteWriteTransaction((db) => {
+    const result = db.prepare(`UPDATE session_inputs
+      SET status = ?, error = ?, version = version + 1, updated_at_ms = ?
+      WHERE id = ? AND conversation_id = ?
+        AND kind = 'message'
+        AND status = 'interrupted'
+        AND task_run_id IS NULL
+        AND effective_delivery = 'next'
+        AND COALESCE(json_extract(payload_json, '$.connectionBarrier'), 0) != 1`)
+      .run(status, error, now, inputId, conversationId);
+    if (Number(result.changes) > 0) {
+      bumpSessionInputRevision(db, conversationId);
+      return true;
+    }
+    return false;
   });
 }
 
 /**
  * Evaluate pending restart sentinels and interrupted research checkpoints on Gateway boot.
- * Safe and locally reconcilable runs auto-resume immediately; runs with unconfirmed
- * irreversible side effects pause cleanly for explicit user confirmation.
+ * Only conversations interrupted by an app upgrade (`reason = 'update'`) are eligible for
+ * automatic resume; safe and locally reconcilable runs auto-resume immediately, while
+ * non-upgrade restarts and runs with unconfirmed irreversible side effects are cleanly
+ * skipped without pausing for user confirmation.
  */
 export function reconcileRestartSentinels(now = Date.now()): RestartRecoverySummary {
   const resumedConversations: string[] = [];
-  const pausedConversations: string[] = [];
+  const skippedConversations: string[] = [];
   const resumedResearchCheckpoints: string[] = [];
-  const freshRestartConversations = new Set<string>();
+  const freshUpdateConversations = new Set<string>();
+  const skipResearchConversations = new Set<string>();
 
   const pending = listPendingRestartSentinels();
   for (const sentinel of pending) {
     const { conversationId } = sentinel;
-    if (sentinel.expiresAtMs < now) {
-      updateRestartSentinelStatus(conversationId, 'expired', { expiredAtMs: now }, now);
-      continue;
-    }
-
     const db = getSqliteDatabase();
-    const currentTranscriptId = readCurrentTranscriptId(db, conversationId);
-    if (sentinel.transcriptId && currentTranscriptId !== sentinel.transcriptId) {
-      updateRestartSentinelStatus(conversationId, 'skipped', { skipReason: 'transcript_changed' }, now);
+    const currentTranscriptId = readCurrentTranscriptId(db, conversationId) ?? undefined;
+
+    if (sentinel.reason !== 'update') {
+      resolveUnresolvedToolJournalEntries({
+        conversationId,
+        transcriptId: currentTranscriptId,
+        runId: sentinel.runId,
+        resolution: 'mark_failed',
+        note: 'Non-update restart; automatic conversation resume only runs after an app upgrade.',
+        now,
+      });
+      if (sentinel.inputId) {
+        const alreadyReplied = hasVisibleAssistantReplyForRun(conversationId, sentinel.runId);
+        settleSkippedRestartInput(
+          conversationId,
+          sentinel.inputId,
+          alreadyReplied ? 'completed' : 'failed',
+          alreadyReplied ? null : 'Interrupted by restart; skipped automatic resume',
+          now,
+        );
+      }
+      updateRestartSentinelStatus(conversationId, 'skipped', { skipReason: 'non_update_restart' }, now);
+      clearReviewPause(conversationId, { keepPausedIfQueued: true });
+      skippedConversations.push(conversationId);
+      skipResearchConversations.add(conversationId);
       continue;
     }
 
-    freshRestartConversations.add(conversationId);
+    if (sentinel.expiresAtMs < now) {
+      resolveUnresolvedToolJournalEntries({
+        conversationId,
+        transcriptId: currentTranscriptId,
+        runId: sentinel.runId,
+        resolution: 'mark_failed',
+        note: 'Interrupted by restart; recovery window expired without automatic resume.',
+        now,
+      });
+      if (sentinel.inputId) {
+        const alreadyReplied = hasVisibleAssistantReplyForRun(conversationId, sentinel.runId);
+        settleSkippedRestartInput(
+          conversationId,
+          sentinel.inputId,
+          alreadyReplied ? 'completed' : 'failed',
+          alreadyReplied ? null : 'Interrupted by restart; recovery window expired',
+          now,
+        );
+      }
+      updateRestartSentinelStatus(conversationId, 'expired', { expiredAtMs: now }, now);
+      clearReviewPause(conversationId, { keepPausedIfQueued: true });
+      skippedConversations.push(conversationId);
+      skipResearchConversations.add(conversationId);
+      continue;
+    }
+
+    if (sentinel.transcriptId && currentTranscriptId !== sentinel.transcriptId) {
+      resolveUnresolvedToolJournalEntries({
+        conversationId,
+        transcriptId: sentinel.transcriptId,
+        runId: sentinel.runId,
+        resolution: 'mark_failed',
+        note: 'Interrupted by restart; session transcript changed before recovery.',
+        now,
+      });
+      if (sentinel.inputId) {
+        settleSkippedRestartInput(
+          conversationId,
+          sentinel.inputId,
+          'failed',
+          'Interrupted by restart; session transcript changed',
+          now,
+        );
+      }
+      updateRestartSentinelStatus(conversationId, 'skipped', { skipReason: 'transcript_changed' }, now);
+      clearReviewPause(conversationId, { keepPausedIfQueued: true });
+      skippedConversations.push(conversationId);
+      skipResearchConversations.add(conversationId);
+      continue;
+    }
+
+    freshUpdateConversations.add(conversationId);
     const input = sentinel.inputId ? getSessionInputById(conversationId, sentinel.inputId) : undefined;
-    if (!input || input.kind !== 'message' || input.status !== 'interrupted' || input.taskRunId) {
+    if (
+      !input
+      || input.kind !== 'message'
+      || input.status !== 'interrupted'
+      || input.taskRunId
+      || input.payload?.connectionBarrier
+      || (input.expectedTranscriptId && currentTranscriptId && input.expectedTranscriptId !== currentTranscriptId)
+    ) {
       updateRestartSentinelStatus(conversationId, 'skipped', { skipReason: 'input_not_interrupted_message' }, now);
+      continue;
+    }
+
+    if (hasVisibleAssistantReplyForRun(conversationId, sentinel.runId)) {
+      resolveUnresolvedToolJournalEntries({
+        conversationId,
+        transcriptId: currentTranscriptId,
+        runId: sentinel.runId,
+        resolution: 'mark_failed',
+        note: 'Interrupted after visible assistant reply was persisted; skipped automatic resume.',
+        now,
+      });
+      settleSkippedRestartInput(conversationId, input.id, 'completed', null, now);
+      updateRestartSentinelStatus(conversationId, 'skipped', { skipReason: 'already_replied' }, now);
+      clearReviewPause(conversationId);
+      skippedConversations.push(conversationId);
+      skipResearchConversations.add(conversationId);
+      log.info(
+        { conversationId, runId: sentinel.runId, inputId: input.id },
+        'Skipped restart recovery because a visible assistant reply was already persisted',
+      );
       continue;
     }
 
@@ -209,10 +312,28 @@ export function reconcileRestartSentinels(now = Date.now()): RestartRecoverySumm
     }
 
     if (irreversibleUnresolved.length > 0 || transcriptEffect) {
+      if (unresolved.length > 0) {
+        resolveUnresolvedToolJournalEntries({
+          conversationId,
+          transcriptId: currentTranscriptId,
+          runId: sentinel.runId,
+          resolution: 'mark_failed',
+          note: 'Interrupted by restart during non-auto-resumable operation; skipped automatic resume.',
+          now,
+        });
+      }
+      settleSkippedRestartInput(
+        conversationId,
+        input.id,
+        'failed',
+        'Interrupted by restart; skipped automatic resume due to unconfirmed side effects',
+        now,
+      );
       updateRestartSentinelStatus(
         conversationId,
-        'paused_for_review',
+        'skipped',
         {
+          skipReason: 'unconfirmed_irreversible_side_effect',
           unconfirmedEffect: transcriptEffect ?? null,
           unresolvedTools: irreversibleUnresolved.map((entry) => ({
             toolCallId: entry.toolCallId,
@@ -224,8 +345,9 @@ export function reconcileRestartSentinels(now = Date.now()): RestartRecoverySumm
         },
         now,
       );
-      pauseForReview(conversationId);
-      pausedConversations.push(conversationId);
+      clearReviewPause(conversationId, { keepPausedIfQueued: true });
+      skippedConversations.push(conversationId);
+      skipResearchConversations.add(conversationId);
       log.warn(
         {
           conversationId,
@@ -233,7 +355,7 @@ export function reconcileRestartSentinels(now = Date.now()): RestartRecoverySumm
           unsafeToolCount: irreversibleUnresolved.length,
           transcriptEffect,
         },
-        'Paused interrupted session for user review due to unconfirmed irreversible tool side effect',
+        'Skipped automatic restart resume due to unconfirmed irreversible tool side effect',
       );
       continue;
     }
@@ -242,7 +364,7 @@ export function reconcileRestartSentinels(now = Date.now()): RestartRecoverySumm
     if (unresolved.length > 0) {
       resolveUnresolvedToolJournalEntries({
         conversationId,
-        transcriptId: currentTranscriptId ?? undefined,
+        transcriptId: currentTranscriptId,
         runId: sentinel.runId,
         resolution: 'mark_failed',
         note: reconcilableToolNames.size > 0
@@ -274,7 +396,7 @@ export function reconcileRestartSentinels(now = Date.now()): RestartRecoverySumm
       resumedAtMs: now,
       ...(reconcilableToolNames.size > 0 ? { autoReconciledTools: [...reconcilableToolNames] } : {}),
     }, now);
-    clearAutoPauseIfUnblocked(conversationId);
+    clearReviewPause(conversationId);
     resumedConversations.push(conversationId);
     log.info(
       {
@@ -288,14 +410,81 @@ export function reconcileRestartSentinels(now = Date.now()): RestartRecoverySumm
     );
   }
 
-  // Release dead leases on interrupted research checkpoints; auto-resume those from fresh restarts.
+  // Clean up any legacy paused_for_review sentinels and stale restart-interrupted inputs
+  // that did not qualify for automatic resume, so sessions never block waiting for confirmation.
+  const db = getSqliteDatabase();
+  const legacyPausedSentinels = db.prepare(`SELECT conversation_id, run_id, input_id
+    FROM restart_sentinels WHERE status = 'paused_for_review'`)
+    .all() as Array<{ conversation_id: string; run_id: string; input_id: string | null }>;
+  for (const row of legacyPausedSentinels) {
+    const currentTranscriptId = readCurrentTranscriptId(db, row.conversation_id) ?? undefined;
+    resolveUnresolvedToolJournalEntries({
+      conversationId: row.conversation_id,
+      transcriptId: currentTranscriptId,
+      runId: row.run_id,
+      resolution: 'mark_failed',
+      note: 'Interrupted by restart; skipped automatic resume without manual confirmation.',
+      now,
+    });
+    if (row.input_id) {
+      settleSkippedRestartInput(
+        row.conversation_id,
+        row.input_id,
+        'failed',
+        'Interrupted by restart; skipped automatic resume',
+        now,
+      );
+    }
+    updateRestartSentinelStatus(
+      row.conversation_id,
+      'skipped',
+      { skipReason: 'auto_resume_only' },
+      now,
+    );
+    clearReviewPause(row.conversation_id, { keepPausedIfQueued: true });
+    skippedConversations.push(row.conversation_id);
+  }
+
+  const staleRestartInputs = db.prepare(`SELECT id, conversation_id, run_id
+    FROM session_inputs
+    WHERE kind = 'message'
+      AND status = 'interrupted'
+      AND effective_delivery = 'next'
+      AND task_run_id IS NULL
+      AND error = 'Gateway restarted during delivery'
+      AND COALESCE(json_extract(payload_json, '$.connectionBarrier'), 0) != 1`)
+    .all() as Array<{ id: string; conversation_id: string; run_id: string | null }>;
+  for (const row of staleRestartInputs) {
+    const currentTranscriptId = readCurrentTranscriptId(db, row.conversation_id) ?? undefined;
+    if (row.run_id) {
+      resolveUnresolvedToolJournalEntries({
+        conversationId: row.conversation_id,
+        transcriptId: currentTranscriptId,
+        runId: row.run_id,
+        resolution: 'mark_failed',
+        note: 'Interrupted by restart outside automatic recovery window; skipped automatic resume.',
+        now,
+      });
+    }
+    const alreadyReplied = Boolean(row.run_id && hasVisibleAssistantReplyForRun(row.conversation_id, row.run_id));
+    settleSkippedRestartInput(
+      row.conversation_id,
+      row.id,
+      alreadyReplied ? 'completed' : 'failed',
+      alreadyReplied ? null : 'Interrupted by restart; skipped automatic resume',
+      now,
+    );
+    clearReviewPause(row.conversation_id, { keepPausedIfQueued: true });
+    skippedConversations.push(row.conversation_id);
+  }
+
+  // Release dead leases on interrupted research checkpoints; auto-resume only those from app updates.
   const interruptedResearch = listInterruptedResearchCheckpoints();
   for (const cp of interruptedResearch) {
     releaseInterruptedResearchCheckpointLease(cp.id, now);
-    if (!freshRestartConversations.has(cp.conversationId)) continue;
-    if (pausedConversations.includes(cp.conversationId)) continue;
+    if (!freshUpdateConversations.has(cp.conversationId)) continue;
+    if (skipResearchConversations.has(cp.conversationId)) continue;
     if (resumedConversations.includes(cp.conversationId)) continue;
-    const db = getSqliteDatabase();
     const sessionRow = db.prepare('SELECT active_transcript_id FROM sessions WHERE conversation_id = ?')
       .get(cp.conversationId) as { active_transcript_id: string } | undefined;
     if (!sessionRow) continue;
@@ -317,7 +506,7 @@ export function reconcileRestartSentinels(now = Date.now()): RestartRecoverySumm
 
   return {
     resumedConversations: [...new Set(resumedConversations)],
-    pausedConversations: [...new Set(pausedConversations)],
+    skippedConversations: [...new Set(skippedConversations)],
     resumedResearchCheckpoints,
   };
 }
@@ -348,203 +537,4 @@ export function getSessionRecoveryState(conversationId: string): SessionRecovery
     ...(interruptedRow ? { interruptedInputId: interruptedRow.id } : {}),
     ...(interruptedInputPreview ? { interruptedInputPreview } : {}),
   };
-}
-
-/**
- * List all active sessions currently awaiting interruption recovery across the Gateway,
- * so the UI can surface them globally and allow one-click batch resume.
- */
-export function listPendingSessionRecoveries(): PendingSessionRecoverySummary[] {
-  const db = getSqliteDatabase();
-  const rows = db.prepare(`SELECT
-      s.conversation_id,
-      s.name,
-      s.project_id,
-      s.updated_at,
-      sentinel.status AS sentinel_status,
-      sentinel.reason AS sentinel_reason,
-      sentinel.updated_at_ms AS sentinel_updated_at_ms,
-      input.id AS interrupted_input_id,
-      input.content AS interrupted_content,
-      input.updated_at_ms AS interrupted_updated_at_ms
-    FROM sessions s
-    LEFT JOIN restart_sentinels sentinel
-      ON sentinel.conversation_id = s.conversation_id
-      AND sentinel.status = 'paused_for_review'
-    LEFT JOIN session_inputs input
-      ON input.id = (
-        SELECT blocker.id FROM session_inputs blocker
-        WHERE blocker.conversation_id = s.conversation_id
-          AND ${INTERRUPTED_INPUT_BLOCKER_SQL}
-          AND blocker.task_run_id IS NULL
-        ORDER BY blocker.position ASC, blocker.created_at_ms ASC
-        LIMIT 1
-      )
-    WHERE s.status != 'archived'
-      AND s.hidden_from_session_list = 0
-      AND (input.id IS NOT NULL OR sentinel.conversation_id IS NOT NULL)
-    ORDER BY MAX(COALESCE(input.updated_at_ms, 0), COALESCE(sentinel.updated_at_ms, 0), s.updated_at) DESC`)
-    .all() as Array<{
-      conversation_id: string;
-      name: string | null;
-      project_id: string | null;
-      updated_at: number;
-      sentinel_status: string | null;
-      sentinel_reason: string | null;
-      sentinel_updated_at_ms: number | null;
-      interrupted_input_id: string | null;
-      interrupted_content: string | null;
-      interrupted_updated_at_ms: number | null;
-    }>;
-
-  return rows.map((row) => {
-    const transcriptId = readCurrentTranscriptId(db, row.conversation_id) ?? undefined;
-    const sentinel = getRestartSentinel(row.conversation_id);
-    const unresolvedTools = listUnresolvedToolJournalEntries({
-      conversationId: row.conversation_id,
-      transcriptId,
-    });
-    const unconfirmedEffect = readSentinelUnconfirmedEffect(sentinel);
-    const hasUnconfirmedSideEffects = computeHasUnconfirmedSideEffects(unresolvedTools, sentinel);
-    const control = readSessionInputControl(row.conversation_id);
-    const preview = summarizeInputPreview(row.interrupted_content);
-    const title = row.name?.trim() || preview || row.conversation_id;
-
-    return {
-      conversationId: row.conversation_id,
-      title,
-      ...(row.project_id ? { projectId: row.project_id } : {}),
-      pausedForReview: control.reviewRequired || row.sentinel_status === 'paused_for_review',
-      hasUnconfirmedSideEffects,
-      unresolvedTools: unresolvedTools.map((tool) => ({
-        toolCallId: tool.toolCallId,
-        toolName: tool.toolName,
-        sideEffectLevel: tool.sideEffectLevel,
-      })),
-      ...(unconfirmedEffect ? { unconfirmedEffect } : {}),
-      ...(row.interrupted_input_id ? { interruptedInputId: row.interrupted_input_id } : {}),
-      ...(preview ? { interruptedInputPreview: preview } : {}),
-      reason: row.sentinel_reason ?? 'interrupted',
-      updatedAtMs: Math.max(
-        row.interrupted_updated_at_ms ?? 0,
-        row.sentinel_updated_at_ms ?? 0,
-        row.updated_at ?? 0,
-      ),
-    };
-  });
-}
-
-export function resolveSessionRecovery(params: {
-  conversationId: string;
-  action: SessionRecoveryAction;
-  note?: string;
-  now?: number;
-}): { ok: boolean; shouldDrain: boolean; error?: string } {
-  const now = params.now ?? Date.now();
-  const { conversationId, action } = params;
-  const db = getSqliteDatabase();
-  const transcriptId = readCurrentTranscriptId(db, conversationId) ?? undefined;
-  const sentinel = getRestartSentinel(conversationId);
-  const interrupted = db.prepare(`SELECT id, run_id FROM session_inputs blocker
-    WHERE blocker.conversation_id = ? AND ${INTERRUPTED_INPUT_BLOCKER_SQL} AND blocker.task_run_id IS NULL
-    ORDER BY position ASC, created_at_ms ASC LIMIT 1`)
-    .get(conversationId) as { id: string; run_id: string | null } | undefined;
-
-  if (!interrupted && !sentinel) {
-    return { ok: false, shouldDrain: false, error: 'No interrupted session recovery is pending.' };
-  }
-
-  const targetRunId = interrupted?.run_id ?? sentinel?.runId;
-  const unresolvedTools = listUnresolvedToolJournalEntries({ conversationId, transcriptId });
-  const hasUnconfirmedSideEffects = computeHasUnconfirmedSideEffects(unresolvedTools, sentinel);
-
-  if (action === 'abort') {
-    resolveUnresolvedToolJournalEntries({
-      conversationId,
-      transcriptId,
-      runId: targetRunId,
-      resolution: 'mark_failed',
-      note: params.note ?? 'Aborted by user during recovery review.',
-      now,
-    });
-    runSqliteWriteTransaction((writeDb) => {
-      writeDb.prepare(`UPDATE session_inputs AS blocker SET status = 'cancelled', error = NULL, version = version + 1, updated_at_ms = ?
-        WHERE blocker.conversation_id = ? AND ${INTERRUPTED_INPUT_BLOCKER_SQL} AND blocker.task_run_id IS NULL`)
-        .run(now, conversationId);
-      bumpSessionInputRevision(writeDb, conversationId);
-    });
-    if (sentinel) updateRestartSentinelStatus(conversationId, 'skipped', { resolvedAction: action, resolvedAtMs: now }, now);
-    clearAutoPauseIfUnblocked(conversationId);
-    return { ok: true, shouldDrain: false };
-  }
-
-  const journalResolution = action === 'mark_completed_and_resume' ? 'mark_completed' : 'mark_failed';
-  const recoveryNote = params.note?.trim()
-    || (!hasUnconfirmedSideEffects
-      ? 'The Gateway restarted while this turn was in progress. Continue from confirmed tool results without repeating completed operations.'
-      : action === 'mark_completed_and_resume'
-        ? 'The user confirmed the interrupted tool operation already took effect. Do NOT repeat it; continue the remaining work.'
-        : 'The user confirmed the interrupted tool operation did not take effect. You may retry it safely and continue.');
-
-  resolveUnresolvedToolJournalEntries({
-    conversationId,
-    transcriptId,
-    runId: targetRunId,
-    resolution: journalResolution,
-    note: recoveryNote,
-    now,
-  });
-
-  if (interrupted) {
-    runSqliteWriteTransaction((writeDb) => {
-      const payload = {
-        restartContinuation: true as const,
-        previousRunId: targetRunId ?? interrupted.id,
-        reason: 'user_recovery' as const,
-        recoveryNote,
-      };
-      writeDb.prepare(`UPDATE session_inputs
-        SET status = 'queued', error = NULL, payload_json = ?, version = version + 1, updated_at_ms = ?
-        WHERE id = ? AND status = 'interrupted'`)
-        .run(JSON.stringify(payload), now, interrupted.id);
-      bumpSessionInputRevision(writeDb, conversationId);
-    });
-  }
-
-  if (sentinel) updateRestartSentinelStatus(conversationId, 'resumed', { resolvedAction: action, resolvedAtMs: now }, now);
-  clearAutoPauseIfUnblocked(conversationId);
-  return { ok: true, shouldDrain: true };
-}
-
-export function resolveSessionRecoveryBatch(params: {
-  conversationIds?: string[];
-  action: SessionRecoveryAction;
-  note?: string;
-  now?: number;
-}): BatchSessionRecoveryResult {
-  const now = params.now ?? Date.now();
-  const targetIds = params.conversationIds && params.conversationIds.length > 0
-    ? [...new Set(params.conversationIds.map((id) => id.trim()).filter(Boolean))]
-    : listPendingSessionRecoveries().map((item) => item.conversationId);
-
-  const resolved: string[] = [];
-  const drained: string[] = [];
-  const failed: Array<{ conversationId: string; error: string }> = [];
-
-  for (const conversationId of targetIds) {
-    const result = resolveSessionRecovery({
-      conversationId,
-      action: params.action,
-      note: params.note,
-      now,
-    });
-    if (result.ok) {
-      resolved.push(conversationId);
-      if (result.shouldDrain) drained.push(conversationId);
-    } else {
-      failed.push({ conversationId, error: result.error ?? 'Recovery resolution failed' });
-    }
-  }
-
-  return { resolved, drained, failed };
 }
