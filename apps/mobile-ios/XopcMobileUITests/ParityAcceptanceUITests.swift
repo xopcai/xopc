@@ -4767,7 +4767,8 @@ final class EventSubscriptionDeliveryUITests: XCTestCase {
         let environment = ProcessInfo.processInfo.environment
         guard let key = environment["XOPC_EVENT_TEST_KEY"],
               let token = environment["XOPC_E2E_GATEWAY_TOKEN"],
-              let url = environment["XOPC_E2E_GATEWAY_URL"], url.hasPrefix("http://127.0.0.1:") else {
+              let url = environment["XOPC_E2E_GATEWAY_URL"], url.hasPrefix("http://127.0.0.1:")
+        else {
             throw XCTSkip("Requires the isolated event subscription Gateway fixture")
         }
         let app = XCUIApplication()
