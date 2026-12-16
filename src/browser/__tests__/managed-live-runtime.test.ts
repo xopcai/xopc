@@ -72,6 +72,92 @@ function createFixture() {
 afterEach(() => vi.useRealTimers());
 
 describe('ManagedBrowserLiveRuntime', () => {
+  it.each(['release', 'expiry'])('protects filled forms across %s until explicit handback', async (endLease) => {
+    const { runtime, conversationId, handle } = createFixture();
+    const device = { actorKey: 'phone:old', principalId: 'phone', deviceId: 'phone', deviceName: 'Phone' };
+    const other = { actorKey: 'owner:other', principalId: 'owner', deviceName: 'Desktop' };
+    handle.fillTotpCode = async () => ({ filled: true });
+    try {
+      const { controlEpoch } = await runtime.takeover(conversationId, device);
+      await runtime.fillVaultTotp(conversationId, device.actorKey, controlEpoch, 'https://app.example.test', '123456');
+      if (endLease === 'release') runtime.release(conversationId, device.actorKey, controlEpoch);
+      else {
+        const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + MANAGED_BROWSER_CONTROL_LEASE_MS + 1);
+        try { runtime.sweep(); } finally { clock.mockRestore(); }
+      }
+      expect(runtime.isHumanControlled(conversationId)).toBe(false);
+      expect(runtime.status(conversationId)).toMatchObject({ privacyPaused: true, title: '', url: '' });
+      expect(runtime.status(conversationId, 'phone:new', device.deviceId)).toMatchObject({ privacyPaused: false, ownControl: false });
+      await expect(runtime.waitForFrame(conversationId, other.actorKey, 0)).resolves.toEqual({ kind: 'privacy_paused' });
+      await expect(runtime.takeover(conversationId, other)).rejects.toMatchObject({ code: 'BROWSER_CONTROL_BUSY' });
+      expect(() => runtime.handback(conversationId, other.actorKey)).toThrow(/device that filled/);
+      const resumed = await runtime.takeover(conversationId, { ...device, actorKey: 'phone:new' });
+      expect(resumed.controlEpoch).toBeGreaterThan(controlEpoch);
+      runtime.handback(conversationId, 'phone:new', resumed.controlEpoch);
+      expect(runtime.status(conversationId, other.actorKey)?.privacyPaused).toBe(false);
+    } finally {
+      runtime.close();
+    }
+  });
+
+  it('keeps a WebRTC observer paused when a vault driver fails after release', async () => {
+    const f = createFixture();
+    const { runtime, conversationId, handle } = f;
+    const actor = { actorKey: 'phone:A', principalId: 'phone', deviceName: 'Phone' };
+    const observer = { actorKey: 'owner:B', principalId: 'owner', deviceName: 'Desktop' };
+    const publisher = {
+      pushFrame: vi.fn(), setPrivacyPaused: vi.fn(), close: vi.fn(async () => {}),
+      handleSignal: vi.fn(async () => {}), setQuality: vi.fn(), sendControl: vi.fn(),
+    };
+    handle.createWebRtcPublisher = async () => publisher;
+    const started = Promise.withResolvers<void>();
+    const driver = Promise.withResolvers<{ filled: boolean }>();
+    handle.fillTotpCode = () => { started.resolve(); return driver.promise; };
+    try {
+      await runtime.openWebRtcViewer(conversationId, 'viewer', {
+        actor: observer, peerId: 'desktop', isActive: () => true, send: vi.fn(),
+      });
+      const { controlEpoch } = await runtime.takeover(conversationId, actor);
+      const filling = runtime.fillVaultTotp(conversationId, actor.actorKey, controlEpoch, 'https://app.example.test', '123456');
+      await started.promise;
+      runtime.release(conversationId, actor.actorKey, controlEpoch);
+      driver.reject(new Error('Page detached'));
+      await expect(filling).rejects.toThrow('Page detached');
+      const pairedFrame = runtime.waitForFrame(conversationId, actor.actorKey, 0);
+      const interval = setInterval(() => f.emitFrame(3), 10);
+      try {
+        await expect(pairedFrame).resolves.toMatchObject({ kind: 'frame' });
+      } finally {
+        clearInterval(interval);
+      }
+      expect(publisher.pushFrame).not.toHaveBeenCalled();
+      expect(publisher.setPrivacyPaused).toHaveBeenLastCalledWith(true, 'Phone');
+      const resumed = await runtime.takeover(conversationId, actor);
+      runtime.handback(conversationId, actor.actorKey, resumed.controlEpoch);
+      expect(publisher.setPrivacyPaused).toHaveBeenLastCalledWith(false);
+    } finally {
+      runtime.close();
+    }
+  });
+
+  it('keeps control until a pending vault fill has finished', async () => {
+    const f = createFixture();
+    const actor = { actorKey: 'device:A', principalId: 'device', deviceName: 'A' };
+    const deferred = Promise.withResolvers<{ filled: boolean }>();
+    f.handle.fillTotpCode = () => deferred.promise;
+    try {
+      const { controlEpoch } = await f.runtime.takeover(f.conversationId, actor);
+      const filling = f.runtime.fillVaultTotp(f.conversationId, actor.actorKey, controlEpoch, 'https://app.example.test', '123456');
+      const handback = () => f.runtime.handback(f.conversationId, actor.actorKey, controlEpoch, f.handle.sessionId);
+      expect(handback).toThrow(expect.objectContaining({ code: 'BROWSER_CONTROL_BUSY' }));
+      deferred.resolve({ filled: true });
+      await expect(filling).resolves.toMatchObject({ filled: true });
+      expect(handback().ownControl).toBe(false);
+    } finally {
+      f.runtime.close();
+    }
+  });
+
   it('does not grant a pending takeover to a disconnected viewer', async () => {
     const f = createFixture();
     const idle = Promise.withResolvers<void>();

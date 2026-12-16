@@ -25,6 +25,7 @@ export * from './observation.js';
 export * from './observation-starters.js';
 export * from './tool-activity.js';
 export * from './browser-activity.js';
+export * from './browser-vault.js';
 export * from './automations.js';
 export * from './user-message-display.js';
 export * from './user-message-text.js';

@@ -3843,13 +3843,16 @@ class MainScreenTest {
           silentSpeech(if (text == "First reply") 24_000 else 1_600)
         })
     }
+    composeTestRule.onNodeWithTag("chat-header-continuous-read").performClick()
     composeTestRule.onNodeWithTag("message-assistant-card-answer-first").performTouchInput { longClick() }
     composeTestRule.onNodeWithTag("message-read-aloud-action").performScrollTo().performClick()
-    composeTestRule.waitUntil(5_000) { composeTestRule.onAllNodesWithTag("assistant-read-aloud-toggle").fetchSemanticsNodes().isNotEmpty() }
+    composeTestRule.waitUntil(5_000) {
+      composeTestRule.onAllNodesWithTag("chat-header-read-aloud-playback").fetchSemanticsNodes().isNotEmpty()
+    }
     composeTestRule.runOnIdle {
       state.value = chat.copy(selectedConversationId = other, historyTranscriptId = "other", messages = emptyList())
     }
-    composeTestRule.onNodeWithTag("assistant-read-aloud-controls").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("chat-header-read-aloud-playback").assertDoesNotExist()
     assertEquals(listOf("First reply"), requests.toList())
     composeTestRule.runOnIdle {
       state.value = chat.copy(messages = messages + listOf(
@@ -3857,12 +3860,12 @@ class MainScreenTest {
         ConversationMessage("answer-third", "assistant", "Third reply")
       ))
     }
-    composeTestRule.waitUntil(10_000) { requests.size >= 4 }
-    assertEquals(listOf("First reply", "First reply", "Second reply", "Third reply"), requests.toList())
-    val waiting = composeTestRule.activity.getString(R.string.assistant_speech_waiting)
-    composeTestRule.waitUntil(5_000) { composeTestRule.onAllNodesWithText(waiting).fetchSemanticsNodes().isNotEmpty() }
-    composeTestRule.onNodeWithTag("assistant-read-aloud-stop").performClick()
-    composeTestRule.onNodeWithTag("assistant-read-aloud-controls").assertDoesNotExist()
+    composeTestRule.waitUntil(10_000) { requests.size >= 3 }
+    assertEquals(listOf("First reply", "First reply", "Third reply"), requests.toList())
+    composeTestRule.waitUntil(5_000) {
+      composeTestRule.onAllNodesWithTag("chat-header-continuous-read").fetchSemanticsNodes().isNotEmpty()
+    }
+    composeTestRule.onNodeWithTag("chat-header-continuous-read").performClick()
   }
 
   @Test fun readAloudPrefetchesWhileFirstChunkLoadsAndRetriesAtTheBoundary() {
@@ -3887,10 +3890,12 @@ class MainScreenTest {
     composeTestRule.onNodeWithTag("message-assistant-card-long").performTouchInput { longClick() }
     composeTestRule.onNodeWithTag("message-read-aloud-action").performScrollTo().performClick()
     composeTestRule.waitUntil(5_000) { secondAttempts.get() == 1 }
-    composeTestRule.onNodeWithTag("assistant-read-aloud-toggle").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("chat-header-read-aloud-playback").performClick()
+    composeTestRule.onNodeWithTag("chat-read-aloud-toggle").assertDoesNotExist()
     firstReady.complete(Unit)
-    val waiting = composeTestRule.activity.getString(R.string.assistant_speech_waiting)
-    composeTestRule.waitUntil(5_000) { composeTestRule.onAllNodesWithText(waiting).fetchSemanticsNodes().isNotEmpty() }
+    composeTestRule.waitUntil(5_000) {
+      composeTestRule.onAllNodesWithTag("chat-header-continuous-read").fetchSemanticsNodes().isNotEmpty()
+    }
     assertEquals(2, secondAttempts.get())
   }
 

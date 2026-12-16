@@ -171,6 +171,13 @@ describe('device pairing routes', () => {
       scopes: ['sessions.read'],
     });
     revokeDevice(mobileRevoked.id);
+    createDevice({
+      displayName: 'Offline Chrome',
+      platform: 'chrome',
+      extensionId: 'a'.repeat(32),
+      publicKeyJwk: mobileKeys.publicKey.export({ format: 'jwk' }),
+      scopes: ['sessions.read'],
+    });
 
     let endpoints: Array<{ kind: string; principalId: string; localTransport?: true }> = [
       { kind: 'browser', principalId: 'remote-chrome-1' },
@@ -195,6 +202,7 @@ describe('device pairing routes', () => {
       };
     };
     expect(remoteOnly.devices).toEqual({
+      pairedCount: 2,
       mobileCount: 1,
       mobileOnlineCount: 1,
       localBrowserConnected: false,
@@ -216,6 +224,7 @@ describe('device pairing routes', () => {
       };
     };
     expect(withLocal.devices).toEqual({
+      pairedCount: 2,
       mobileCount: 1,
       mobileOnlineCount: 0,
       localBrowserConnected: true,

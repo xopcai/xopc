@@ -577,6 +577,7 @@ export class RealtimeRuntime {
                 actor: {
                   actorKey: `${claim.principalId}:${clientId || claim.clientId}`,
                   principalId: claim.principalId,
+                  deviceId: claim.deviceId,
                   deviceName: viewerName,
                 },
                 isActive: isPeerActive,

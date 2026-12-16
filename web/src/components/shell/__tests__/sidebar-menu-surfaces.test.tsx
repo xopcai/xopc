@@ -163,17 +163,18 @@ describe('sidebar menu surfaces', () => {
     )).toBeUndefined();
   });
 
-  it('hides the mobile promo when a phone is already connected and shows connected count in menu', async () => {
+  it('hides the mobile promo when a phone is already connected and counts offline paired browsers in the menu', async () => {
     useGatewayStore.setState({ conversationId: 'token-123' });
     vi.mocked(fetchDevicePairingReadiness).mockResolvedValue({
       protocolVersion: 3,
       ready: true,
       routes: [],
       devices: {
+        pairedCount: 2,
         mobileCount: 1,
         mobileOnlineCount: 1,
-        localBrowserConnected: true,
-        browserConnectedCount: 1,
+        localBrowserConnected: false,
+        browserConnectedCount: 0,
         remoteBrowserConnectedCount: 0,
       },
     });

@@ -17,6 +17,26 @@ struct AssistantRecoveryTests {
         #expect(VisibleTimeline([hidden]).isEmpty)
     }
 
+    @Test func handbackMatchesOnlyFinishedRepliesFromTheSameTurn() {
+        let buffer = ChatStreamBuffer()
+        _ = buffer.append(recoveryDelta("Continued", offset: 0), runID: "handoff", visible: [])
+        let live = buffer.drain([])
+        var row = TimelineMessage(id: "row-5", role: "assistant", text: "Continued", isPending: false, turnId: "handoff")
+        buffer.confirmSavedReplies([row], visible: live)
+        #expect(buffer.containsLive("answer"))
+        let finished = buffer.finish(live)
+        row.turnId = "earlier"
+        buffer.confirmSavedReplies([row], visible: finished)
+        #expect(buffer.containsLive("answer"))
+        row.turnId = "handoff"
+        row.text = "Different"
+        buffer.confirmSavedReplies([row], visible: finished)
+        #expect(buffer.containsLive("answer"))
+        row.text = "Continued"
+        buffer.confirmSavedReplies([row], visible: finished)
+        #expect(!buffer.containsLive("answer"))
+    }
+
     @Test func longReplayAcrossPendingSuffix() {
         let buffer = ChatStreamBuffer()
         let text = String(repeating: "甲😀", count: 100_000)

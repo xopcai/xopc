@@ -42,6 +42,7 @@ struct AssistantView<Dock: View>: View {
     var sessionActionsRequest = 0
     var messageSearchRequest = 0
     var automationSetup = false
+    var externalReadAloudOwner: UUID?
     var externalIntake: ExternalIntakeBatch?
     var onExternalIntakeFinished: (UUID, String?) -> Void = { _, _ in }
     var pendingDraftHandoff: AssistantDraftHandoff?
@@ -88,6 +89,7 @@ struct AssistantView<Dock: View>: View {
     @State private var scheduleSheetPresentation: ChatScheduleSheetPresentation?
     private let readAloud = ChatReadAloud.shared
     @State private var readAloudOwner = UUID()
+    private var activeReadAloudOwner: UUID { externalReadAloudOwner ?? readAloudOwner }
     @State private var assistantAudio = AssistantAudioAutoplay()
     @State private var generatedMedia = GeneratedMediaState()
     @State private var presentedGeneratedVideo: GeneratedMediaCard?
@@ -511,11 +513,9 @@ struct AssistantView<Dock: View>: View {
                                          syncFailed: state.historyConnectionError, onRetry: retryChatConnection)
                         .padding(.horizontal, 12)
                 }
-                if readAloud.owner == readAloudOwner, readAloud.state == .failed, let error = readAloud.errorMessage {
-                    TransientComposerFeedback(message: error) { readAloud.stop() }
+                if readAloud.owner == activeReadAloudOwner, let error = readAloud.errorMessage {
+                    TransientComposerFeedback(message: error) { readAloud.dismissError() }
                         .padding(.horizontal, 20)
-                } else if readAloud.owner == readAloudOwner, readAloud.state != .idle {
-                    readAloudBar
                 }
                 if isActive, showsFloatingHeader,
                    music.track?.conversationID != conversation?.id || !mediaCards.contains(where: { $0.id == music.track?.id })
@@ -729,8 +729,8 @@ struct AssistantView<Dock: View>: View {
                     state.acceptedSuggestion = nil
                 }
                 attachmentError = nil
-                if readAloud.state == .failed {
-                    readAloud.stop()
+                if readAloud.owner == activeReadAloudOwner, readAloud.errorMessage != nil {
+                    readAloud.dismissError()
                 }
                 scheduleComposerSave()
             }
@@ -791,7 +791,7 @@ struct AssistantView<Dock: View>: View {
         attachmentError = nil
         saveComposerDraft()
         state.pauseConversation()
-        readAloud.leave(owner: readAloudOwner)
+        readAloud.leave(owner: activeReadAloudOwner)
         assistantAudio.stop()
         onInputFocusChanged(false)
     }
@@ -1027,7 +1027,7 @@ struct AssistantView<Dock: View>: View {
     private var chatBody: AnyView {
         AnyView(generatedMediaLifecycle
             .onChange(of: readAloudObservation, initial: true) { _, observation in
-                readAloud.show(observation, owner: readAloudOwner, locale: locale)
+                readAloud.show(observation, owner: activeReadAloudOwner, locale: locale)
             }
             .onChange(of: assistantAudioObservation, initial: true) { _, observation in
                 assistantAudio.observe(observation, configuration: configuration)
@@ -2072,17 +2072,28 @@ struct AssistantView<Dock: View>: View {
     }
 
     private var readAloudObservation: ChatSpeechObservation? {
-        guard isActive, let conversation, !conversation.isDraft, !state.isLoadingHistory,
-              state.isCurrentConversation(conversation.id) else { return nil }
+        guard isActive, let conversation, !state.isLoadingHistory,
+              conversation.isDraft || state.isCurrentConversation(conversation.id) else { return nil }
+        let transcriptID = conversation.isDraft ? nil : state.historyTranscriptID(for: conversation)
         let scope = ChatSpeechScope(configuration: configuration, conversationID: conversation.id,
-                                    transcriptID: state.historyTranscriptID(for: conversation))
+                                    transcriptID: transcriptID)
         let replies = state.messages.compactMap { message -> ChatSpeechReply? in
             guard message.role == "assistant", !message.isPending, message.answerConfirmed, !message.text.isEmpty,
                   state.runID == nil || message.turnId != state.runID,
                   !message.attachments.contains(where: \.isAudio) else { return nil }
             return ChatSpeechReply(id: message.id, text: message.text)
         }
-        return ChatSpeechObservation(scope: scope, replies: replies)
+        let playbackAllowed = realtimeVoiceCall.phase == .idle
+            && music.phase != .loading && music.phase != .playing
+            && presentedGeneratedVideo == nil
+        let canEnableContinuous = conversation.isDraft || !(transcriptID?.isEmpty ?? true)
+        return ChatSpeechObservation(
+            scope: scope,
+            replies: replies,
+            rowIDs: state.messages.map(\.id),
+            playbackAllowed: playbackAllowed,
+            canEnableContinuous: canEnableContinuous
+        )
     }
 
     private var assistantAudioObservation: AssistantAudioObservation {
@@ -2095,54 +2106,10 @@ struct AssistantView<Dock: View>: View {
             conversationID: conversation?.isDraft == false ? conversation?.id : nil,
             streaming: state.runID != nil,
             enabled: isActive && !state.isLoadingHistory && realtimeVoiceCall.phase == .idle
-                && (readAloud.state == .idle || readAloud.state == .waiting),
+                && readAloud.state == .idle,
             attachment: attachment,
             key: key
         )
-    }
-
-    private var readAloudBar: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "speaker.wave.2.fill")
-                .foregroundStyle(.tint)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(readAloud.state == .waiting
-                    ? LocalizedStringResource("等待下一条回复")
-                    : LocalizedStringResource("正在朗读"))
-                    .mobileTextStyle(.secondary).fontWeight(.semibold)
-                if let error = readAloud.errorMessage {
-                    Text(error).mobileTextStyle(.caption).foregroundStyle(mobileTheme.danger).lineLimit(2)
-                } else if readAloud.state != .waiting {
-                    Text("\(readAloud.chunkIndex + 1)/\(readAloud.chunkCount)")
-                        .mobileTextStyle(.caption).foregroundStyle(.secondary)
-                }
-            }
-            Spacer(minLength: 8)
-            if readAloud.state == .playing || readAloud.state == .paused {
-                Button {
-                    readAloud.toggle(id: readAloud.sourceID ?? "", text: "", locale: locale, gateway: GatewayClient(configuration: configuration))
-                } label: {
-                    Label {
-                        Text(readAloud.state == .playing
-                            ? LocalizedStringResource("暂停朗读")
-                            : LocalizedStringResource("继续朗读"))
-                    } icon: {
-                        Image(systemName: readAloud.state == .playing ? "pause.fill" : "play.fill")
-                    }
-                }
-                .labelStyle(.iconOnly)
-                .accessibilityIdentifier("chat-read-aloud-toggle")
-            }
-            Button("停止朗读", systemImage: "stop.fill") { readAloud.stop() }
-                .labelStyle(.iconOnly)
-                .accessibilityIdentifier("chat-read-aloud-stop")
-        }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 10)
-        .frame(maxWidth: 720)
-        .background(.regularMaterial)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("chat-read-aloud-bar")
     }
 
     private var supportsChatStarters: Bool {
@@ -2712,6 +2679,7 @@ struct AssistantView<Dock: View>: View {
                         headerButton("语音通话", icon: Image(systemName: "phone"), action: startRealtimeVoice)
                             .disabled(!canStartRealtimeVoice)
                             .accessibilityIdentifier(isActive ? "chat-header-voice-call" : "inactive-chat-header-voice-call")
+                        continuousReadButton
                     }
                     assistantFloatingCenterHeader
                 }
@@ -2737,18 +2705,30 @@ struct AssistantView<Dock: View>: View {
                         showingSessionActions = true
                     }
                     .id(conversation?.id)
-                    HStack(spacing: 8) {
+                    HStack(spacing: 6) {
                         if let browserStatus = activeBrowserLiveStatus, browserStatus.available,
                            !(browserStatus.mode == .extension && browserStatus.resolvedStatus == .needsUser)
                         {
                             BrowserLiveHeaderButton(status: browserStatus, action: openBrowserLiveFromHeader)
                         }
+                        continuousReadButton
                     }
                 }
             }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("chat-floating-header")
+    }
+
+    private var continuousReadButton: some View {
+        ChatContinuousReadButton(
+            readAloud: readAloud,
+            owner: activeReadAloudOwner,
+            isActive: isActive,
+            searchOpen: showingMessageSearch
+        ) {
+            readAloud.show(readAloudObservation, owner: activeReadAloudOwner, locale: locale)
+        }
     }
 
     private var assistantFloatingCenterHeader: some View {

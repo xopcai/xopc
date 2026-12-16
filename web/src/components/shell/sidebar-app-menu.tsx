@@ -84,6 +84,7 @@ export function SidebarAppMenu({
   onDeviceConnectClick?: () => void;
   deviceSummary?: DevicePairingDevicesSummary;
 }) {
+  const pairedCount = deviceSummary?.pairedCount ?? (deviceSummary ? deviceSummary.mobileCount + deviceSummary.browserConnectedCount : 0);
   const [openFlyout, setOpenFlyout] = useState<FlyoutId | null>(null);
   const [petState, setPetState] = useState<DesktopPetState | null>(null);
 
@@ -281,11 +282,8 @@ export function SidebarAppMenu({
         <MonitorSmartphone className="size-4 shrink-0 text-fg-muted" strokeWidth={1.75} aria-hidden />
         <span className="min-w-0 flex-1 text-left">{m.endpointToolsSettings.deviceAccess.flow.title}</span>
         <span className="max-w-24 shrink-0 truncate text-xs font-medium text-fg-subtle">
-          {deviceSummary && (deviceSummary.mobileCount + deviceSummary.browserConnectedCount) > 0
-            ? m.endpointToolsSettings.deviceAccess.menuDeviceHintCount.replace(
-              '{{count}}',
-              String(deviceSummary.mobileCount + deviceSummary.browserConnectedCount),
-            )
+          {pairedCount > 0
+            ? m.endpointToolsSettings.deviceAccess.menuDeviceHintCount.replace('{{count}}', String(pairedCount))
             : m.endpointToolsSettings.deviceAccess.menuDeviceHintUnpaired}
         </span>
       </button>

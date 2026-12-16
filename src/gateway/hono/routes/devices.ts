@@ -170,9 +170,9 @@ export function registerDeviceRoutes(authenticated: Hono, deps: AuthenticatedRou
     const onlineMobilePrincipals = new Set(
       activeEndpoints.filter((item) => item.kind === 'mobile').map((item) => item.principalId),
     );
-    const pairedMobileCount = listDevices().filter(
-      (device) => device.revokedAt === undefined && isMobileDevicePlatform(device.platform),
-    ).length;
+    const paired = listDevices().filter(device => device.revokedAt === undefined);
+    const pairedMobileCount = paired.filter(device => isMobileDevicePlatform(device.platform)).length;
+    const pairedBrowserCount = paired.filter(device => device.platform === 'chrome').length;
     return c.json({
       ok: true,
       ready: mobileReady,
@@ -190,6 +190,7 @@ export function registerDeviceRoutes(authenticated: Hono, deps: AuthenticatedRou
       nextAction: mobileReady ? 'scan' : 'configure-route',
       serverTime: Date.now(),
       devices: {
+        pairedCount: pairedMobileCount + pairedBrowserCount,
         mobileCount: Math.max(pairedMobileCount, onlineMobilePrincipals.size),
         mobileOnlineCount: onlineMobilePrincipals.size,
         localBrowserConnected,

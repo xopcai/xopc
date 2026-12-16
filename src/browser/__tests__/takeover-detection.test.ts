@@ -114,7 +114,7 @@ describe('browser takeover detection and Muse copy', () => {
     expect(zhNotice).toContain('需要你在浏览器中完成登录（kyfw.12306.cn）');
     expect(zhNotice).toContain('接管浏览器');
     expect(zhNotice).toContain('完成并交还');
-    expect(zhNotice).toContain('对 Agent 不可见');
+    expect(zhNotice).toContain('请勿在聊天中发送密码或验证码');
 
     const enNotice = formatTakeoverNotice({
       category: 'login',
@@ -122,7 +122,7 @@ describe('browser takeover detection and Muse copy', () => {
       url: 'https://kyfw.12306.cn/otn/resources/login.html',
       language: 'en',
     });
-    expect(enNotice).toContain('Sign in in the browser to continue (kyfw.12306.cn)');
+    expect(enNotice).toContain('Sign in to continue (kyfw.12306.cn)');
     expect(enNotice).toContain('Take control');
     expect(enNotice).toContain('Done, hand back');
   });

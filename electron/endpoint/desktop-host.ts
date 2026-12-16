@@ -440,7 +440,9 @@ export class DesktopEndpointHost {
               }],
             };
           }
-          const reply = await host.executeManagedCommand(args as unknown as DesktopManagedBrowserRequest, context.signal);
+          const reply = await host.executeManagedCommand(
+            args as unknown as DesktopManagedBrowserRequest, context.signal, this.options.launchSecret?.(),
+          );
           return { content: [{ type: 'json' as const, value: reply }] };
         },
       }] satisfies import('@xopcai/endpoint-tools-client').EndpointToolDefinition[] : []),

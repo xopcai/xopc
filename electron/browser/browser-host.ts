@@ -25,6 +25,8 @@ import {
   type SiteSessionHandoffState,
 } from '@xopcai/browser-control-contract/embedded';
 
+import { DesktopFillReceiver } from '../../src/browser/vault/desktop-fill.js';
+import { credentialFillScript, totpFillScript } from '../../src/browser/vault/fill-script.js';
 import { resolveStateDir } from '../../src/config/paths.js';
 import { getShellWindowBackground } from '../generated/shell-tokens.js';
 import { getElectronShellColorScheme } from '../ipc/system-settings-ipc.js';
@@ -150,6 +152,7 @@ export class EmbeddedBrowserHost {
   private downloadHandlers = new Map<Electron.Session, (event: Electron.Event, item: Electron.DownloadItem, source: Electron.WebContents) => void>();
   private readonly executor = new EmbeddedBrowserNativeExecutor();
   private readonly managedExecutor = new ElectronManagedBrowserExecutor();
+  private readonly vaultReceiver = new DesktopFillReceiver();
   private readonly managedSessions = new Map<string, {
     sessionId: string;
     conversationId: string;
@@ -1104,8 +1107,32 @@ export class EmbeddedBrowserHost {
   async executeManagedCommand(
     request: DesktopManagedBrowserRequest,
     signal?: AbortSignal,
+    launchSecret?: string,
   ): Promise<DesktopManagedBrowserReply> {
     try {
+      if (request.op === 'vaultFill') {
+        const version = EMBEDDED_BROWSER_PROTOCOL_VERSION;
+        const session = this.managedSessions.get(request.sessionId);
+        const tab = session && this.tabs.get(session.activeTabId);
+        try {
+          if (launchSecret && tab && !this.screenLocked && !tab.navigating && !tab.contents.isDestroyed() && !signal?.aborted) {
+            const value = this.vaultReceiver.open(launchSecret, request.sessionId, request.sealed);
+            if (new URL(tab.contents.getURL()).origin === value.origin) {
+              const otp = 'code' in value;
+              const script = otp ? totpFillScript(value.origin, value.code) : credentialFillScript(value.origin, value);
+              const result = await tab.contents.executeJavaScriptInIsolatedWorld(1001, [{ code: script }]);
+              const vault = otp ? { filled: result?.filled === true } : {
+                filledUsername: result?.filledUsername === true, filledPassword: result?.filledPassword === true,
+              };
+              return { version, ok: true, vault };
+            }
+          }
+        } catch {
+          // Page exceptions can contain field values. Never forward them to the endpoint.
+        }
+        return { version, ok: false, error: { code: 'VAULT_FILL_FAILED', message: 'Could not fill this page.' } };
+      }
+
       if (request.op === 'createSession') {
         this.ensureManagedSessionTab(request.sessionId, request.conversationId);
         return { version: EMBEDDED_BROWSER_PROTOCOL_VERSION, ok: true };

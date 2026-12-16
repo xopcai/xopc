@@ -33,7 +33,7 @@ export function parsePasswordManagerCsv(rawCsv: string): CsvVaultParseResult {
   const text = rawCsv.replace(/^\uFEFF/, '');
   const matrix = parseCsvMatrix(text, MAX_CSV_DATA_ROWS + 1);
   if (matrix.length < 2) {
-    return { rows: [], skipped: { invalidUrl: 0, missingCredentials: 0, duplicateInFile: 0 } };
+    throw new Error('CSV must include column names and at least one login.');
   }
 
   const headers = matrix[0]!.map((h) => h.trim().toLowerCase());
@@ -59,6 +59,7 @@ export function parsePasswordManagerCsv(rawCsv: string): CsvVaultParseResult {
     const username = sanitizeCsvField(record[userCol] ?? '');
     const password = record[passCol] ?? '';
 
+    if (username.length > 512 || password.length > 4096) throw new Error('CSV contains an oversized username or password.');
     if (!username || !password) {
       skipped.missingCredentials += 1;
       continue;
@@ -97,8 +98,8 @@ export function parsePasswordManagerCsv(rawCsv: string): CsvVaultParseResult {
     rows.push({
       origin,
       ...(label ? { label: label.slice(0, 120) } : {}),
-      username: username.slice(0, 512),
-      password: password.slice(0, 4096),
+      username,
+      password,
       ...(notes ? { notes: notes.slice(0, 500) } : {}),
       ...(totpSecret ? { totpSecret } : {}),
     });
@@ -122,7 +123,7 @@ function parseCsvMatrix(input: string, maxRows: number): string[][] {
   let inQuotes = false;
 
   for (let i = 0; i < input.length; i += 1) {
-    if (rows.length >= maxRows) break;
+    if (rows.length >= maxRows) throw new Error('Too many rows in CSV.');
     const ch = input[i]!;
     if (inQuotes) {
       if (ch === '"') {
@@ -159,6 +160,7 @@ function parseCsvMatrix(input: string, maxRows: number): string[][] {
     }
   }
 
+  if (inQuotes) throw new Error('Unclosed quoted CSV field.');
   if (field.length > 0 || row.length > 0) {
     row.push(field);
     rows.push(row);

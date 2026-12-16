@@ -74,27 +74,41 @@ export interface ExternalVaultProviderStatus {
   hint: string;
 }
 
-export function extractVaultOrigin(rawUrl?: string): string | undefined {
-  if (!rawUrl) return undefined;
-  try {
-    const parsed = new URL(rawUrl);
-    const host = parsed.hostname.toLowerCase();
-    const isLoopback = host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host === '::1';
-    if (parsed.protocol === 'https:' || (parsed.protocol === 'http:' && isLoopback)) {
-      return parsed.origin;
-    }
-    return undefined;
-  } catch {
-    return undefined;
+export { browserVaultOrigin as extractVaultOrigin } from '@xopcai/gateway-contract';
+
+export function vaultErrorText(error: unknown, zh: boolean): string {
+  const { body, status } = error as { body?: { error?: { code?: string } }; status?: number } ?? {};
+  if (status === 403) return zh ? '当前设备没有此权限，请使用管理员账号。' : 'Use an administrator account for this action.';
+  if (status === 413) return zh ? '文件过大，请分批导入。' : 'File too large. Import smaller batches.';
+  if (status === 429) return zh ? '操作过于频繁，请稍后再试。' : 'Too many requests. Try again shortly.';
+  switch (body?.error?.code) {
+    case 'INVALID_TOTP': return zh ? '请检查动态码密钥，支持 Base32 或 otpauth:// 地址。' : 'Check your Base32 key or otpauth:// URL.';
+    case 'INVALID_CSV': return zh ? '请检查 CSV 列名、引号和内容，每次最多导入 2,000 行。' : 'Check CSV headers, quotes and values. Import up to 2,000 rows at a time.';
+    case 'VAULT_CORRUPT':
+    case 'VAULT_KEY_CORRUPT':
+    case 'VAULT_DECRYPT_FAILED':
+      return zh ? '无法读取保险箱，请检查网关上的保险箱文件和密钥。' : 'Check the vault file and key on the gateway.';
+    case 'VAULT_LIMIT_REACHED': return zh ? '已达到 500 条上限，请先移除不用的账号。' : 'Limit of 500 logins reached. Remove unused logins first.';
+    case 'BROWSER_CONTROL_LOST': return zh ? '接管已结束，请重新接管浏览器。' : 'Take control again to fill this page.';
+    case 'BROWSER_CONTROL_BUSY': return zh ? '页面正在响应操作，请稍后重试。' : 'Wait for the page to settle and retry.';
+    case 'VAULT_ORIGIN_MISMATCH': return zh ? '当前网站已变化，请核对网址后重新打开保险箱。' : 'Site changed. Check the address and reopen the vault.';
+    case 'VAULT_ENTRY_NOT_FOUND': return zh ? '此账号已移除，请刷新列表。' : 'This login was removed. Refresh the list.';
+    case 'VAULT_FILL_UNSUPPORTED': return zh ? '此浏览器不支持填入，请在页面上登录。' : 'Sign in directly on this page. Autofill is unavailable.';
+    default: return zh ? '保险箱操作失败，请检查连接后重试。' : 'Vault unavailable. Check the connection and retry.';
   }
 }
 
-export async function listBrowserVaultEntries(origin?: string): Promise<BrowserVaultEntry[]> {
-  const query = origin ? `?origin=${encodeURIComponent(origin)}` : '';
-  const data = await fetchJson<{ ok: boolean; payload: { entries: BrowserVaultEntry[] } }>(
+interface BrowserVaultList {
+  entries: BrowserVaultEntry[];
+  canManage: boolean;
+}
+
+export async function listBrowserVaultEntries(origin?: string, lease?: { conversationId: string; clientId: string; epoch: number }): Promise<BrowserVaultList> {
+  const query = origin ? '?' + new URLSearchParams({ origin, ...(lease ? { ...lease, epoch: String(lease.epoch) } : {}) }) : '';
+  const data = await fetchJson<{ ok: boolean; payload: BrowserVaultList }>(
     apiUrl(`/api/browser/vault${query}`),
   );
-  return data.payload.entries;
+  return data.payload;
 }
 
 export async function createBrowserVaultEntry(input: CreateBrowserVaultPayload): Promise<BrowserVaultEntry> {

@@ -325,12 +325,14 @@ final class ParityAcceptanceUITests: XCTestCase {
         let readButton = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "chat-read-aloud-")).firstMatch
         XCTAssertTrue(readButton.waitForExistence(timeout: 8))
         readButton.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["chat-read-aloud-bar"].waitForExistence(timeout: 8))
-        capture("assistant-read-aloud-bar")
+        let playbackButton = app.buttons["chat-header-read-aloud-playback"]
+        XCTAssertTrue(playbackButton.waitForExistence(timeout: 8))
+        capture("assistant-read-aloud-playback")
+        playbackButton.tap()
         let stop = app.buttons["chat-read-aloud-stop"]
-        XCTAssertTrue(stop.exists)
+        XCTAssertTrue(stop.waitForExistence(timeout: 4))
         stop.tap()
-        XCTAssertFalse(app.descendants(matching: .any)["chat-read-aloud-bar"].exists)
+        XCTAssertTrue(app.buttons["chat-header-continuous-read"].waitForExistence(timeout: 4))
     }
 
     func testExistingChatImageMediaPreview() async throws {
@@ -438,9 +440,13 @@ final class ParityAcceptanceUITests: XCTestCase {
         let read = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "chat-read-aloud-")).firstMatch
         XCTAssertTrue(read.waitForExistence(timeout: 8))
         read.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["chat-read-aloud-bar"].waitForExistence(timeout: 8))
-        app.buttons["chat-read-aloud-stop"].tap()
-        XCTAssertFalse(app.descendants(matching: .any)["chat-read-aloud-bar"].exists)
+        let playbackButton = app.buttons["chat-header-read-aloud-playback"]
+        XCTAssertTrue(playbackButton.waitForExistence(timeout: 8))
+        playbackButton.tap()
+        let stop = app.buttons["chat-read-aloud-stop"]
+        XCTAssertTrue(stop.waitForExistence(timeout: 4))
+        stop.tap()
+        XCTAssertTrue(app.buttons["chat-header-continuous-read"].waitForExistence(timeout: 4))
     }
 
     func testExistingChatVoiceMediaRestored() async throws {

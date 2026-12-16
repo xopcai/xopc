@@ -79,7 +79,7 @@ describe('Week 3 overnight UI components', () => {
         createdAt: Date.now(),
       },
     ];
-    apiMocks.batchDecideOutbox.mockResolvedValue({ results: [{ id: 'ob-1', status: 'executed' }] });
+    apiMocks.batchDecideOutbox.mockResolvedValue({ results: [{ id: 'ob-1', ok: true, status: 'executed' }] });
     const onChanged = vi.fn();
 
     await act(async () => {
@@ -93,6 +93,16 @@ describe('Week 3 overnight UI components', () => {
     await act(async () => {
       approveBtn.click();
     });
+
+    expect(apiMocks.batchDecideOutbox).not.toHaveBeenCalled();
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('team@example.com');
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('发送调研摘要给团队');
+    const confirm = () => [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')]
+      .find(b => b.textContent === '确认放行')!.click();
+    await act(async () => {
+      root.render(<OutboxBatchBar items={[...items, { ...items[0], id: 'ob-2' }]} language="zh" onChanged={onChanged} />);
+    });
+    await act(async () => confirm());
 
     expect(apiMocks.batchDecideOutbox).toHaveBeenCalledWith({
       ids: ['ob-1'],

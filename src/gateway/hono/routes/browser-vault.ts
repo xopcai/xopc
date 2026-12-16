@@ -77,8 +77,7 @@ function vaultErrorResponse(c: Context, error: unknown) {
       error.status as 404 | 409 | 429,
     );
   }
-  const message = error instanceof Error ? error.message : String(error);
-  return c.json({ ok: false, error: { code: 'VAULT_ERROR', message } }, 500);
+  return c.json({ ok: false, error: { code: 'VAULT_ERROR', message: 'Vault operation failed.' } }, 500);
 }
 
 export function registerBrowserVaultRoutes(authenticated: Hono, deps: AuthenticatedRouteDeps): void {
@@ -91,12 +90,28 @@ export function registerBrowserVaultRoutes(authenticated: Hono, deps: Authentica
     }
     const originParam = c.req.query('origin')?.trim();
     const isAdmin = canAdministerBrowserVault(c);
+    if (!isAdmin) {
+      const { conversationId, clientId, epoch } = c.req.query();
+      const actor = getGatewayPrincipal(c);
+      const live = conversationId && clientId
+        ? service.managedBrowserLive?.status(conversationId, `${actor.principalId}:${clientId}`)
+        : undefined;
+      if (!live?.available || !live.ownControl || String(live.controlEpoch) !== epoch ||
+          !originParam || originParam !== live.vaultOrigin) {
+        return c.json({ ok: false, error: { code: 'BROWSER_CONTROL_LOST', message: 'Take control of this site first.' } }, 409);
+      }
+    }
     try {
       const entries = (originParam
         ? service.browserVault.list(originParam)
         : service.browserVault.list()
-      ).map((entry) => (isAdmin ? entry : { ...entry, username: entry.usernameHint }));
-      return c.json({ ok: true, payload: { entries } });
+      ).map((entry) => {
+        if (isAdmin && !originParam) return entry;
+        const host = new URL(entry.origin).hostname;
+        const label = entry.label === `${host} (${entry.usernameHint})` ? host : entry.label;
+        return { ...entry, label, username: entry.usernameHint, notes: undefined };
+      });
+      return c.json({ ok: true, payload: { entries, canManage: isAdmin } });
     } catch (error) {
       return vaultErrorResponse(c, error);
     }

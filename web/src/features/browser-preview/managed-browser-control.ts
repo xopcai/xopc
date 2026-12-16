@@ -43,12 +43,39 @@ export interface ManagedBrowserStatus extends BrowserPreviewStatus {
   mode: 'managed';
   interactive: boolean;
   webrtcAvailable?: boolean;
+  vaultAvailable?: boolean;
   url: string;
   title: string;
   viewport: { width: number; height: number; version: number; dpr?: number; preset?: 'mobile' | 'desktop' };
   ownControl: boolean;
   controlEpoch: number;
   privacyPaused: boolean;
+}
+
+export function assistanceTitle(category: BrowserAssistanceCategory | undefined, zh: boolean) {
+  return category === 'login' ? (zh ? '需要你完成登录' : 'Sign in to continue')
+    : category === 'captcha' ? (zh ? '需要你完成安全验证' : 'Complete verification to continue')
+      : category === 'mfa' ? (zh ? '需要你完成二次验证' : 'Complete 2FA to continue')
+        : category === 'payment' ? (zh ? '需要你确认支付' : 'Confirm payment to continue')
+          : category === 'confirmation' ? (zh ? '需要你确认操作' : 'Confirm action to continue')
+            : (zh ? '等待你接管浏览器' : 'Take control to continue');
+}
+
+export function assistanceHint(category: BrowserAssistanceCategory | undefined, zh: boolean) {
+  if (category === 'payment') return zh
+    ? '请在网页上核对收款方和金额。交还控制权只会继续任务。'
+    : 'Review the payee and amount on the site. Handing back only resumes the task.';
+  if (category === 'login') return zh
+    ? '如有二维码，可扫码登录后点「已完成，继续」。需要输入时，请接管浏览器。'
+    : 'If a QR code is shown, scan it and choose “Done, resume”. Take control to type.';
+  return zh ? '需要输入时，请接管浏览器。完成后点「完成并交还」。'
+    : 'Take control to enter details, then choose “Done, hand back”.';
+}
+
+export function canResumeWait(status?: BrowserPreviewStatus | null) {
+  return status?.mode === 'managed' && status.status === 'needs_user' && !!status.assistanceId
+    && !status.stopped && !status.approvalPending && !status.takeoverPending && !status.privacyPaused
+    && status.assistanceStatus !== 'queued' && status.assistanceStatus !== 'resuming';
 }
 
 export function isChromePreviewPaused(preview?: BrowserPreviewStatus): boolean {
@@ -209,8 +236,7 @@ export function useManagedBrowserControl(conversationId: string, workspaceTabId:
     if (inFlight.current) return;
     const current = statusRef.current;
     const canResumeFromNeedsUser = action === 'handback'
-      && current?.status === 'needs_user'
-      && Boolean(requested?.assistanceId ?? current?.assistanceId);
+      && canResumeWait(current);
     if (action === 'handback' && !current?.ownControl && !canResumeFromNeedsUser) return;
     const browserSessionId = requested?.sessionId ?? current?.browserSessionId;
     if (!browserSessionId || (expectedSession && expectedSession !== browserSessionId)) return;

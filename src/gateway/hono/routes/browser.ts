@@ -215,6 +215,7 @@ function managedActor(c: Context, clientId: string) {
   return {
     actorKey: `${principal.principalId}:${clientId}`,
     principalId: principal.principalId,
+    deviceId: principal.deviceId,
     deviceName: device?.displayName || (principal.kind === 'device' ? 'Mobile' : 'xopc'),
   };
 }
@@ -252,8 +253,9 @@ export function registerBrowserRoutes(authenticated: Hono, deps: AuthenticatedRo
     if (!canViewBrowserPreview(c)) return c.json({ available: false });
     const conversationId = c.req.param('conversationId');
     const clientId = c.req.query('clientId')?.trim() || c.req.header('X-Xopc-Client-Id')?.trim();
-    const actorKey = clientId ? `${getGatewayPrincipal(c).principalId}:${clientId}` : undefined;
-    const managed = service.managedBrowserLive?.status(conversationId, actorKey);
+    const principal = getGatewayPrincipal(c);
+    const actorKey = clientId ? `${principal.principalId}:${clientId}` : undefined;
+    const managed = service.managedBrowserLive?.status(conversationId, actorKey, principal.deviceId);
     if (managed?.available) return c.json(managed);
     const wait = browserAssistance(conversationId);
     if (wait?.status === 'open' && wait.checkpoint.embeddedTab) {
@@ -371,6 +373,7 @@ export function registerBrowserRoutes(authenticated: Hono, deps: AuthenticatedRo
       1200,
       c.req.raw.signal,
       c.req.query('browserSessionId'),
+      getGatewayPrincipal(c).deviceId,
     );
     if (result.kind === 'unavailable') return c.body(null, 404);
     if (result.kind === 'privacy_paused' || (thumbnail && !canShowThumbnail())) return c.body(null, 423);
@@ -426,7 +429,7 @@ export function registerBrowserRoutes(authenticated: Hono, deps: AuthenticatedRo
     if (!parsed.success) return c.json({ ok: false, error: { code: 'BAD_REQUEST', message: 'Invalid handback request.' } }, 400);
     try {
       const actor = managedActor(c, parsed.data.clientId);
-      const payload = service.managedBrowserLive.handback(c.req.param('conversationId'), actor.actorKey, parsed.data.epoch, parsed.data.browserSessionId, parsed.data.assistanceId);
+      const payload = service.managedBrowserLive.handback(c.req.param('conversationId'), actor.actorKey, parsed.data.epoch, parsed.data.browserSessionId, parsed.data.assistanceId, actor.deviceId);
       return c.json({ ok: true, payload });
     } catch (error) {
       return managedErrorResponse(c, error);

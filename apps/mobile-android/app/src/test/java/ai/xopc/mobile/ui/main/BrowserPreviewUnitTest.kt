@@ -7,6 +7,7 @@ import ai.xopc.mobile.gateway.RemoteFocusInfo
 import ai.xopc.mobile.gateway.isBrowserTakeoverTarget
 import ai.xopc.mobile.gateway.parseBrowserPreviewStatus
 import ai.xopc.mobile.gateway.parseRemoteFocusInfo
+import ai.xopc.mobile.gateway.vaultLease
 import androidx.compose.ui.unit.IntSize
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -17,6 +18,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BrowserPreviewUnitTest {
+  @Test fun vaultRequiresAnActivePrivateLease() {
+    val status = parseBrowserPreviewStatus(JSONObject(
+      """{"available":true,"mode":"managed","ownControl":true,"controlEpoch":4,"vaultOrigin":"https://example.test"}""",
+    ))
+    assertEquals("https://example.test", status.vaultLease("qa", "phone")?.origin)
+    assertNull(status.copy(privacyPaused = true).vaultLease("qa", "phone"))
+    assertNull(status.copy(controlEpoch = 0).vaultLease("qa", "phone"))
+    assertNull(status.copy(ownControl = false).vaultLease("qa", "phone"))
+  }
+
 
   @Test
   fun browserOutcomeStaysWithItsOriginalTurnAfterAnotherMessage() {

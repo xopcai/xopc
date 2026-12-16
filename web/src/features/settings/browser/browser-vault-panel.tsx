@@ -1,10 +1,13 @@
-import { KeyRound, Lock, Pencil, Plus, Search, ShieldAlert, ShieldCheck, Trash2, Upload } from 'lucide-react';
+import * as Dialog from '@radix-ui/react-dialog';
+import { browserVaultOrigin, isSensitiveFinancialOrigin } from '@xopcai/gateway-contract';
+import { KeyRound, Lock, Pencil, Plus, Search, ShieldAlert, Trash2, Upload, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { PopoverSelect } from '@/components/ui/popover-select';
-import { Skeleton } from '@/components/ui/skeleton';
+import { SettingsListSkeleton } from '@/features/settings/settings-loading-skeleton';
+import { SETTINGS_SHELL_CONTENT_Z, SETTINGS_SHELL_OVERLAY_Z } from '@/lib/settings-shell-dialog-layer';
 import {
   createBrowserVaultEntry,
   deleteBrowserVaultEntry,
@@ -12,6 +15,7 @@ import {
   importBrowserVaultCsv,
   listBrowserVaultEntries,
   updateBrowserVaultEntry,
+  vaultErrorText,
   type BrowserVaultEntry,
   type BrowserVaultPolicy,
   type ExternalVaultProviderStatus,
@@ -31,19 +35,6 @@ interface FormState {
   notes: string;
 }
 
-const CLIENT_FINANCIAL_HOST_RE = /(?:^|\.)(?:alipay\.com|paypal\.com|stripe\.com|icbc\.com\.cn|cmbchina\.com|ccb\.com|boc\.cn|bankofchina\.com|abchina\.com|bankcomm\.com|psbc\.com|cgbchina\.com\.cn|spdb\.com\.cn|cebbank\.com|citicbank\.com|pingan\.com|unionpay\.com|95516\.com|chase\.com|bankofamerica\.com|wellsfargo\.com|citi\.com|citibank\.com|capitalone\.com|americanexpress\.com|hsbc\.com|coinbase\.com|binance\.com|okx\.com|kraken\.com|wise\.com|revolut\.com)$|(?:^|\.)(?:bank|ebank|mybank|netbank|onlinebank|pay|payment|cashier|wallet|checkout|billing|broker|trading|crypto)(?:\.|$)/i;
-
-function isClientFinancialOrigin(raw?: string): boolean {
-  const trimmed = raw?.trim();
-  if (!trimmed) return false;
-  try {
-    const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
-    return CLIENT_FINANCIAL_HOST_RE.test(new URL(withScheme).hostname.toLowerCase());
-  } catch {
-    return false;
-  }
-}
-
 const EMPTY_FORM: FormState = {
   origin: '',
   label: '',
@@ -56,6 +47,9 @@ const EMPTY_FORM: FormState = {
 
 export function BrowserVaultPanel({ zh }: { zh: boolean }) {
   const [entries, setEntries] = useState<BrowserVaultEntry[]>([]);
+  const [canManage, setCanManage] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [csvFile, setCsvFile] = useState<File>();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
@@ -67,30 +61,41 @@ export function BrowserVaultPanel({ zh }: { zh: boolean }) {
   const [notice, setNotice] = useState('');
   const csvInputRef = useRef<HTMLInputElement>(null);
 
+  const lastTrigger = useRef<HTMLElement | null>(null);
+  const loadId = useRef(0);
   const load = useCallback(async () => {
+    const id = ++loadId.current;
     setLoading(true);
     setError('');
     try {
-      setEntries(await listBrowserVaultEntries());
+      const result = await listBrowserVaultEntries();
+      if (id !== loadId.current) return;
+      setEntries(result.entries);
+      setCanManage(result.canManage);
+      setLoadFailed(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      if (id !== loadId.current) return;
+      setLoadFailed(true);
+      setCanManage(false);
+      setError(vaultErrorText(err, zh));
     } finally {
-      setLoading(false);
+      if (id === loadId.current) setLoading(false);
     }
-  }, []);
+  }, [zh]);
 
   useEffect(() => {
     void load();
     void fetchExternalVaultProviders().then(setProviders).catch(() => {});
   }, [load]);
 
-  const isEditingFinancial = Boolean(editing?.sensitiveOrigin || isClientFinancialOrigin(editing?.origin));
+  const site = browserVaultOrigin(editing?.origin, true);
+  const isEditingFinancial = Boolean(editing?.sensitiveOrigin || (site && isSensitiveFinancialOrigin(site)));
 
   const policyOptions = useMemo(() => {
     const all = [
-      { value: 'ask', label: zh ? '填充前弹窗确认（推荐 · Sentinel 审批）' : 'Ask before filling (recommended · Sentinel approval)' },
-      { value: 'manual_only', label: zh ? '仅人工接管时手动填充（最高安全）' : 'Manual takeover only (strictest)' },
-      { value: 'auto', label: zh ? '同源站自动盲注（密码对 Agent 不可见）' : 'Auto-fill silently on exact origin (Agent-blind)' },
+      { value: 'ask', label: zh ? '每次询问我' : 'Ask every time' },
+      { value: 'manual_only', label: zh ? '仅我接管时填入' : 'Only when I take control' },
+      { value: 'auto', label: zh ? '允许助手自动填入' : 'Allow automatic fill' },
     ];
     return isEditingFinancial ? all.filter((opt) => opt.value !== 'auto') : all;
   }, [isEditingFinancial, zh]);
@@ -113,14 +118,14 @@ export function BrowserVaultPanel({ zh }: { zh: boolean }) {
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    if (!editing) return;
+    if (!editing || !site || saving) return;
     setSaving(true);
     setError('');
     setNotice('');
     try {
       if (editing.id) {
         const updated = await updateBrowserVaultEntry(editing.id, {
-          label: editing.label.trim() || undefined,
+          label: editing.label.trim(),
           username: editing.username.trim(),
           ...(editing.password ? { password: editing.password } : {}),
           ...(editing.removeTotp ? { totpSecret: '' } : editing.totpSecret.trim() ? { totpSecret: editing.totpSecret.trim() } : {}),
@@ -128,11 +133,11 @@ export function BrowserVaultPanel({ zh }: { zh: boolean }) {
           notes: editing.notes.trim(),
         });
         setEntries((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
-        setNotice(zh ? '凭据已更新并重新加密保存。' : 'Credential updated and re-encrypted.');
+        setNotice(zh ? '已更新账号。' : 'Login updated.');
       } else {
         const created = await createBrowserVaultEntry({
-          origin: editing.origin.trim(),
-          label: editing.label.trim() || undefined,
+          origin: site,
+          label: editing.label.trim(),
           username: editing.username.trim(),
           password: editing.password,
           ...(editing.totpSecret.trim() ? { totpSecret: editing.totpSecret.trim() } : {}),
@@ -142,9 +147,10 @@ export function BrowserVaultPanel({ zh }: { zh: boolean }) {
         setEntries((prev) => [created, ...prev]);
         setNotice(zh ? '凭据已加密保存到保险箱。' : 'Credential encrypted and saved to Vault.');
       }
+      setQuery('');
       setEditing(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(vaultErrorText(err, zh));
     } finally {
       setSaving(false);
     }
@@ -154,6 +160,17 @@ export function BrowserVaultPanel({ zh }: { zh: boolean }) {
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
+    setNotice('');
+    setError('');
+    if (!file.size || file.size > 512 * 1024) {
+      setError(zh ? '请选择非空的 CSV 文件，最大 512 KB。' : 'Choose a non-empty CSV up to 512 KB.');
+      return;
+    }
+    setCsvFile(file);
+  };
+
+  const importCsv = async (file: File) => {
+    setCsvFile(undefined);
     setImporting(true);
     setError('');
     setNotice('');
@@ -165,14 +182,20 @@ export function BrowserVaultPanel({ zh }: { zh: boolean }) {
         + result.skipped.duplicateInFile
         + result.skipped.duplicateExisting
         + result.skipped.limitReached;
-      setNotice(
-        zh
-          ? `CSV 导入完成：新增 ${result.imported} 条，更新 ${result.updated} 条，跳过 ${totalSkipped} 条（金融/支付站点已自动设为「仅人工接管」）。`
-          : `CSV import finished: ${result.imported} imported, ${result.updated} updated, ${totalSkipped} skipped (financial sites defaulted to manual-only).`,
-      );
+      const reasons = [
+        [result.skipped.invalidUrl, zh ? '网址无效' : 'invalid site'],
+        [result.skipped.missingCredentials, zh ? '账号或密码缺失' : 'missing login'],
+        [result.skipped.duplicateInFile + result.skipped.duplicateExisting, zh ? '重复' : 'duplicate'],
+        [result.skipped.limitReached, zh ? '已达上限' : 'vault full'],
+      ].filter(([count]) => count).map(([count, reason]) => count + ' ' + reason);
+      setNotice([
+        zh ? `新增 ${result.imported} 条，跳过 ${totalSkipped} 条` : `${result.imported} imported, ${totalSkipped} skipped`,
+        ...reasons,
+      ].join(' · '));
+      setQuery('');
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(vaultErrorText(err, zh));
     } finally {
       setImporting(false);
     }
@@ -180,6 +203,7 @@ export function BrowserVaultPanel({ zh }: { zh: boolean }) {
 
   const handleDelete = async (entry: BrowserVaultEntry) => {
     setDeleting(null);
+    setSaving(true);
     setError('');
     setNotice('');
     try {
@@ -187,29 +211,31 @@ export function BrowserVaultPanel({ zh }: { zh: boolean }) {
       setEntries((prev) => prev.filter((item) => item.id !== entry.id));
       setNotice(zh ? `已删除 ${entry.label}。` : `Deleted ${entry.label}.`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(vaultErrorText(err, zh));
+    } finally {
+      setSaving(false);
     }
   };
 
-  const inputClass = 'w-full rounded-lg border border-edge bg-surface-inset px-3 py-2 text-sm text-fg placeholder:text-fg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent';
+  const inputClass = 'w-full rounded-lg border border-edge bg-surface-panel px-3 py-2 text-sm text-fg placeholder:text-fg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent';
 
   return (
     <section className="rounded-2xl bg-surface-base p-4 sm:p-5" aria-label={zh ? '凭据保险箱' : 'Credential Vault'}>
       <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
-        <div className="flex items-start gap-2.5">
+        <div className="flex min-w-[min(100%,18rem)] flex-1 items-start gap-2.5">
           <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl bg-accent/10 text-accent" aria-hidden>
             <KeyRound className="size-4.5" />
           </span>
           <div>
-            <h2 className="text-sm font-semibold text-fg">{zh ? '凭据保险箱（Vault）' : 'Credential Vault'}</h2>
+            <h2 className="text-sm font-semibold text-fg">{zh ? '凭据保险箱' : 'Credential Vault'}</h2>
             <p className="mt-1 text-xs leading-5 text-fg-muted">
               {zh
-                ? '使用 AES-256-GCM 在本地加密保存站点账号密码。支持在接管时一键填充，也支持 Agent 在登录页按策略（Sentinel 审批或同源自动盲注）于驱动边界安全填入，密码明文绝不进入模型上下文。'
-                : 'Encrypt site credentials locally with AES-256-GCM. Fill during takeover or let the Agent trigger policy-gated boundary autofill (Sentinel approval or exact-origin auto-fill)—passwords never enter model context.'}
+                ? '密码加密保存在网关设备上。你可以在接管时填入，也可以按网站授权助手。'
+                : 'Passwords are encrypted on the gateway device. Fill them during takeover or give your assistant access per site.'}
             </p>
           </div>
         </div>
-        {!editing ? (
+        {canManage && !loading ? (
           <div className="flex shrink-0 items-center gap-2">
             <input
               ref={csvInputRef}
@@ -222,17 +248,19 @@ export function BrowserVaultPanel({ zh }: { zh: boolean }) {
               type="button"
               variant="secondary"
               className="h-8 gap-1.5 px-3 text-xs"
-              disabled={importing}
+              disabled={importing || saving}
               onClick={() => csvInputRef.current?.click()}
             >
               <Upload className="size-3.5" aria-hidden />
-              {importing ? (zh ? '导入中…' : 'Importing…') : (zh ? '导入 Chrome CSV' : 'Import CSV')}
+              {importing ? (zh ? '导入中…' : 'Importing…') : (zh ? '导入 CSV' : 'Import CSV')}
             </Button>
             <Button
               type="button"
               variant="primary"
               className="h-8 gap-1.5 px-3 text-xs"
-              onClick={() => {
+              disabled={importing || saving}
+              onClick={(event) => {
+                lastTrigger.current = event.currentTarget;
                 setEditing({ ...EMPTY_FORM });
                 setNotice('');
                 setError('');
@@ -245,170 +273,177 @@ export function BrowserVaultPanel({ zh }: { zh: boolean }) {
         ) : null}
       </div>
 
-      <div className="mb-4 flex items-center gap-2 rounded-lg border border-edge-subtle bg-surface-inset px-3 py-2 text-xs text-fg-muted">
-        <ShieldCheck className="size-4 shrink-0 text-accent" aria-hidden />
-        <span>
-          {zh
-            ? '严格按源站（Exact Origin）隔离绑定，防跨站钓鱼；每个条目独立随机 IV 加密。'
-            : 'Strict exact-origin binding prevents cross-site phishing; every entry uses a unique random IV.'}
-        </span>
-      </div>
-
-      {editing ? (
-        <form onSubmit={(event) => { void handleSubmit(event); }} className="mb-4 space-y-3 rounded-xl border border-edge bg-surface-panel p-4">
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="text-xs font-semibold text-fg">
-              {editing.id
-                ? (zh ? '编辑站点凭据' : 'Edit credential')
-                : (zh ? '新增站点凭据' : 'New site credential')}
-            </h3>
-            <span className="text-[11px] text-fg-subtle">
-              {editing.id ? editing.origin : (zh ? '仅支持 https:// 或本地 localhost' : 'HTTPS or localhost only')}
-            </span>
-          </div>
-
-          <div className="grid gap-3 sm:grid-cols-2">
-            {!editing.id ? (
-              <label className="block text-xs text-fg">
-                <span className="mb-1 block font-medium">{zh ? '站点地址（Origin）' : 'Site origin'}</span>
-                <input
-                  type="text"
-                  required
-                  value={editing.origin}
-                  onChange={(event) => {
-                    const nextOrigin = event.target.value;
-                    const financial = isClientFinancialOrigin(nextOrigin);
-                    setEditing({
-                      ...editing,
-                      origin: nextOrigin,
-                      policy: financial && editing.policy === 'auto' ? 'manual_only' : editing.policy,
-                    });
-                  }}
-                  placeholder="https://kyfw.12306.cn"
-                  autoComplete="off"
-                  className={inputClass}
-                />
-                {isEditingFinancial ? (
-                  <span className="mt-1 inline-flex items-center gap-1 text-[11px] text-amber-600 dark:text-amber-400">
-                    <ShieldAlert className="size-3" aria-hidden />
-                    {zh ? '已识别金融/支付站点，已禁用自动盲注' : 'Financial origin detected — silent auto-fill disabled'}
-                  </span>
-                ) : null}
-              </label>
-            ) : null}
-            <label className="block text-xs text-fg">
-              <span className="mb-1 block font-medium">{zh ? '显示名称（可选）' : 'Label (optional)'}</span>
-              <input
-                type="text"
-                value={editing.label}
-                onChange={(event) => setEditing({ ...editing, label: event.target.value })}
-                placeholder={zh ? '如 12306 个人账号' : 'e.g. Personal account'}
-                autoComplete="off"
-                maxLength={120}
-                className={inputClass}
-              />
-            </label>
-            <label className="block text-xs text-fg">
-              <span className="mb-1 block font-medium">{zh ? '用户名 / 手机号 / 邮箱' : 'Username / email / phone'}</span>
-              <input
-                type="text"
-                required
-                value={editing.username}
-                onChange={(event) => setEditing({ ...editing, username: event.target.value })}
-                autoComplete="off"
-                maxLength={512}
-                className={inputClass}
-              />
-            </label>
-            <label className="block text-xs text-fg">
-              <span className="mb-1 block font-medium">
-                {editing.id
-                  ? (zh ? '新密码（留空则保持不变）' : 'New password (leave empty to keep)')
-                  : (zh ? '密码' : 'Password')}
-              </span>
-              <input
-                type="password"
-                required={!editing.id}
-                value={editing.password}
-                onChange={(event) => setEditing({ ...editing, password: event.target.value })}
-                autoComplete="off"
-                maxLength={4096}
-                className={inputClass}
-              />
-            </label>
-          </div>
-
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label className="block text-xs text-fg">
-              <span className="mb-1 block font-medium">{zh ? '填充策略' : 'Autofill policy'}</span>
-              <PopoverSelect
-                ariaLabel={zh ? '填充策略' : 'Autofill policy'}
-                value={editing.policy}
-                options={policyOptions}
-                allowEmpty={false}
-                placeholder={zh ? '选择策略' : 'Choose policy'}
-                onChange={(value) => setEditing({ ...editing, policy: value as BrowserVaultPolicy })}
-              />
-            </label>
-            <label className="block text-xs text-fg">
-              <div className="mb-1 flex items-center justify-between gap-2">
-                <span className="font-medium">
-                  {editing.hasTotp && !editing.removeTotp
-                    ? (zh ? 'TOTP 2FA 密钥（已配置，留空保持不变）' : 'TOTP 2FA secret (configured; leave blank to keep)')
-                    : (zh ? 'TOTP 2FA 密钥（可选，支持 Base32 / otpauth://）' : 'TOTP 2FA secret (optional, Base32 or otpauth://)')}
-                </span>
-                {editing.id && editing.hasTotp ? (
-                  <button
-                    type="button"
-                    onClick={() => setEditing({ ...editing, removeTotp: !editing.removeTotp, totpSecret: '' })}
-                    className="text-[11px] text-fg-muted underline hover:text-fg"
-                  >
-                    {editing.removeTotp ? (zh ? '撤销移除' : 'Undo remove') : (zh ? '移除 2FA' : 'Remove 2FA')}
-                  </button>
-                ) : null}
+      <Dialog.Root open={!!editing} onOpenChange={open => { if (!open && !saving) { setEditing(null); setError(''); } }}>
+        {editing && <Dialog.Portal>
+          <Dialog.Overlay className={`xopc-dialog-overlay fixed inset-0 bg-scrim ${SETTINGS_SHELL_OVERLAY_Z}`} />
+          <Dialog.Content
+            onCloseAutoFocus={event => { event.preventDefault(); lastTrigger.current?.focus(); }}
+            onPointerDownOutside={event => event.preventDefault()}
+            className={`xopc-dialog-content fixed left-1/2 top-1/2 flex h-[min(34rem,92dvh)] w-[min(34rem,94vw)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-edge bg-surface-overlay text-fg shadow-popover ${SETTINGS_SHELL_CONTENT_Z}`}>
+            <header className="flex shrink-0 items-start justify-between gap-3 border-b border-edge-subtle px-5 py-4">
+              <div className="min-w-0">
+                <Dialog.Title className="font-semibold">
+                  {editing.id ? (zh ? '编辑站点凭据' : 'Edit login') : (zh ? '添加站点凭据' : 'Add login')}
+                </Dialog.Title>
+                <Dialog.Description className="mt-1 [overflow-wrap:anywhere] text-xs text-fg-muted">
+                  {editing.id ? editing.origin : (zh ? '仅匹配相同的协议、域名和端口。' : 'Matches the protocol, domain and port.')}
+                </Dialog.Description>
               </div>
-              <input
-                type="password"
-                disabled={Boolean(editing.removeTotp)}
-                value={editing.totpSecret}
-                onChange={(event) => setEditing({ ...editing, totpSecret: event.target.value, removeTotp: false })}
-                placeholder={editing.removeTotp ? (zh ? '保存后将移除已配置的 2FA 密钥' : '2FA secret will be removed on save') : 'JBSWY3DPEHPK3PXP'}
-                autoComplete="off"
-                maxLength={512}
-                className={`${inputClass} disabled:opacity-50`}
-              />
-            </label>
-          </div>
+              <Dialog.Close asChild><Button variant="ghost" className="size-8 p-0" aria-label={zh ? '关闭' : 'Close'} disabled={saving}><X className="size-4" /></Button></Dialog.Close>
+            </header>
+            <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
+              <fieldset disabled={saving} className="min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-5">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {!editing.id ? (
+                    <label className="block text-xs text-fg">
+                      <span className="mb-1 block font-medium">{zh ? '网站地址' : 'Website'}</span>
+                      <input
+                        type="text"
+                        required
+                        value={editing.origin}
+                        onChange={(event) => {
+                          const nextOrigin = event.target.value;
+                          const next = browserVaultOrigin(nextOrigin, true);
+                          const financial = next && isSensitiveFinancialOrigin(next);
+                          setEditing({
+                            ...editing,
+                            origin: nextOrigin,
+                            policy: financial && !isEditingFinancial ? 'manual_only' : editing.policy,
+                          });
+                        }}
+                        placeholder="https://kyfw.12306.cn"
+                        maxLength={2048}
+                        autoComplete="off"
+                        className={inputClass}
+                      />
+                      {editing.origin && <span className={`mt-1 block break-all text-xs ${site ? 'text-fg-muted' : 'text-danger'}`}>
+                        {site ?? (zh ? '请填写 HTTPS 网址或 localhost。' : 'Enter an HTTPS site or localhost.')}
+                      </span>}
+                    </label>
+                  ) : null}
+                  <label className="block text-xs text-fg">
+                    <span className="mb-1 block font-medium">{zh ? '显示名称（可选）' : 'Label (optional)'}</span>
+                    <input
+                      type="text"
+                      value={editing.label}
+                      onChange={(event) => setEditing({ ...editing, label: event.target.value })}
+                      placeholder={zh ? '如 12306 个人账号' : 'e.g. Personal account'}
+                      autoComplete="off"
+                      maxLength={120}
+                      className={inputClass}
+                    />
+                  </label>
+                  <label className="block text-xs text-fg">
+                    <span className="mb-1 block font-medium">{zh ? '用户名 / 手机号 / 邮箱' : 'Username / email / phone'}</span>
+                    <input
+                      type="text"
+                      required
+                      value={editing.username}
+                      onChange={(event) => setEditing({ ...editing, username: event.target.value })}
+                      autoComplete="off"
+                      maxLength={512}
+                      className={inputClass}
+                    />
+                  </label>
+                  <label className="block text-xs text-fg">
+                    <span className="mb-1 block font-medium">
+                      {editing.id
+                        ? (zh ? '新密码（留空则保持不变）' : 'New password (leave empty to keep)')
+                        : (zh ? '密码' : 'Password')}
+                    </span>
+                    <input
+                      type="password"
+                      required={!editing.id}
+                      value={editing.password}
+                      onChange={(event) => setEditing({ ...editing, password: event.target.value })}
+                      autoComplete="off"
+                      maxLength={4096}
+                      className={inputClass}
+                    />
+                  </label>
+                </div>
 
-          <label className="block text-xs text-fg">
-            <span className="mb-1 block font-medium">{zh ? '备注（可选）' : 'Notes (optional)'}</span>
-            <input
-              type="text"
-              value={editing.notes}
-              onChange={(event) => setEditing({ ...editing, notes: event.target.value })}
-              placeholder={zh ? '例如：仅用于查票，需短信验证' : 'Optional note'}
-              autoComplete="off"
-              maxLength={500}
-              className={inputClass}
-            />
-          </label>
+                <div className="space-y-1.5 text-xs">
+                  <span className="block font-medium">{zh ? '助手何时可以填入' : 'When can the assistant fill this login?'}</span>
+                  <PopoverSelect
+                    ariaLabel={zh ? '填充策略' : 'Autofill policy'}
+                    value={editing.policy}
+                    options={policyOptions}
+                    allowEmpty={false}
+                    placeholder={zh ? '选择策略' : 'Choose policy'}
+                    onChange={(value) => setEditing({ ...editing, policy: value as BrowserVaultPolicy })}
+                  />
+                  <p className="text-fg-muted" role="status">
+                    {isEditingFinancial && <><ShieldAlert className="mr-1 inline size-3.5" aria-hidden />{zh ? '金融或支付网站不能自动填入。' : 'Automatic fill is disabled on financial sites. '}</>}
+                    {editing.policy === 'auto' ? (zh ? '助手可以在这个网站使用此账号，无需再次询问。' : 'Your assistant can use this login here without asking again.')
+                      : editing.policy === 'ask' ? (zh ? '每次填入前，你都可以核对网站和账号，再决定是否允许。' : 'Review the site and login before each fill.')
+                        : (zh ? '助手不能使用这个账号。接管浏览器后，你可以自己填入。' : 'Only you can fill this login during takeover.')}
+                  </p>
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="block text-xs text-fg">
+                    <div className="mb-1 flex items-center justify-between gap-2">
+                      <span className="font-medium">
+                        {editing.hasTotp && !editing.removeTotp
+                          ? (zh ? '动态码密钥（留空保留）' : '2FA key (blank to keep)')
+                          : (zh ? '动态码密钥（选填）' : '2FA key (optional)')}
+                      </span>
+                      {editing.id && editing.hasTotp ? (
+                        <button
+                          type="button"
+                          onClick={() => setEditing({ ...editing, removeTotp: !editing.removeTotp, totpSecret: '' })}
+                          className="text-[11px] text-fg-muted underline hover:text-fg"
+                        >
+                          {editing.removeTotp ? (zh ? '撤销移除' : 'Undo remove') : (zh ? '移除 2FA' : 'Remove 2FA')}
+                        </button>
+                      ) : null}
+                    </div>
+                    <input
+                      type="password"
+                      aria-label={zh ? '动态码密钥' : '2FA key'}
+                      disabled={Boolean(editing.removeTotp)}
+                      value={editing.totpSecret}
+                      onChange={(event) => setEditing({ ...editing, totpSecret: event.target.value, removeTotp: false })}
+                      placeholder={editing.removeTotp ? (zh ? '保存后将移除已配置的 2FA 密钥' : '2FA secret will be removed on save') : 'Base32 / otpauth://'}
+                      autoComplete="off"
+                      maxLength={512}
+                      className={`${inputClass} disabled:opacity-50`}
+                    />
+                  </div>
+                  <label className="block text-xs text-fg">
+                    <span className="mb-1 block font-medium">{zh ? '备注（可选）' : 'Notes (optional)'}</span>
+                    <input
+                      type="text"
+                      value={editing.notes}
+                      onChange={(event) => setEditing({ ...editing, notes: event.target.value })}
+                      placeholder={zh ? '请勿在备注中填写密码' : 'Keep passwords out of notes'}
+                      autoComplete="off"
+                      maxLength={500}
+                      className={inputClass}
+                    />
+                  </label>
+                </div>
+              </fieldset>
+              <footer className="shrink-0 border-t border-edge-subtle px-5 py-3">
+                {error && <p role="alert" className="mb-2 text-xs text-danger">{error}</p>}
+                <div className="flex justify-end gap-2">
+                  <Dialog.Close asChild><Button disabled={saving}>{zh ? '取消' : 'Cancel'}</Button></Dialog.Close>
+                  <Button type="submit" variant="primary" disabled={saving || !site || !editing.username.trim() || (!editing.id && !editing.password)}>
+                    {saving ? (zh ? '保存中…' : 'Saving…') : (zh ? '保存' : 'Save')}
+                  </Button>
+                </div>
+              </footer>
+            </form>
+          </Dialog.Content>
+        </Dialog.Portal>}
+      </Dialog.Root>
 
-          <div className="flex items-center justify-end gap-2 pt-1">
-            <Button type="button" variant="secondary" className="h-8 px-3 text-xs" disabled={saving} onClick={() => setEditing(null)}>
-              {zh ? '取消' : 'Cancel'}
-            </Button>
-            <Button type="submit" variant="primary" className="h-8 px-3 text-xs" disabled={saving}>
-              {saving ? (zh ? '保存中…' : 'Saving…') : (zh ? '加密保存' : 'Save encrypted')}
-            </Button>
-          </div>
-        </form>
-      ) : null}
-
-      {entries.length > 3 ? (
+      {(entries.length > 3 || query) && !loadFailed ? (
         <div className="relative mb-3">
           <Search className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-fg-subtle" aria-hidden />
           <input
-            type="text"
+            type="search"
+            aria-label={zh ? '搜索保险箱' : 'Search vault'}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder={zh ? '搜索域名、名称或账号…' : 'Search site, label, or username…'}
@@ -417,26 +452,24 @@ export function BrowserVaultPanel({ zh }: { zh: boolean }) {
         </div>
       ) : null}
 
-      {error ? <p role="alert" className="mb-3 text-xs text-red-500">{error}</p> : null}
-      {notice ? <p role="status" className="mb-3 text-xs text-emerald-600 dark:text-emerald-400">{notice}</p> : null}
+      {error && !editing ? <p role="alert" className="mb-3 text-xs text-danger">{error}</p> : null}
+      {notice ? <p role="status" className="mb-3 text-xs text-success">{notice}</p> : null}
 
-      {loading ? (
-        <div className="space-y-2">
-          <Skeleton className="h-14 w-full rounded-xl" />
-          <Skeleton className="h-14 w-full rounded-xl" />
-        </div>
+      {loading ? <SettingsListSkeleton rows={2} /> : loadFailed ? (
+        <Button className="h-8 text-xs" onClick={() => void load()}>{zh ? '重新加载' : 'Retry'}</Button>
       ) : filtered.length === 0 ? (
         <div className="rounded-xl border border-dashed border-edge bg-surface-inset/50 px-4 py-6 text-center text-xs text-fg-muted">
-          {entries.length === 0
+          {!canManage && !entries.length ? (zh ? '没有可用账号，请联系管理员添加。' : 'Ask an administrator to add a login.') : entries.length === 0
             ? (zh ? '尚未保存任何站点凭据。点击右上角「添加站点凭据」，或在接管浏览器登录时直接保存到保险箱。' : 'No saved credentials yet. Add one above or save directly from the browser takeover bar.')
             : (zh ? '没有匹配的凭据条目。' : 'No matching credentials.')}
+          {query && <Button variant="ghost" className="mx-auto mt-2 flex h-8 text-xs" onClick={() => setQuery('')}>{zh ? '清除搜索' : 'Clear search'}</Button>}
         </div>
       ) : (
         <div className="space-y-2">
           {filtered.map((entry) => (
             <div
               key={entry.id}
-              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-edge-subtle bg-surface-inset px-3.5 py-2.5"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-edge-subtle bg-surface-panel px-3.5 py-2.5"
             >
               <div className="min-w-0 flex-1 space-y-0.5">
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -450,7 +483,7 @@ export function BrowserVaultPanel({ zh }: { zh: boolean }) {
                     </span>
                   ) : null}
                   {entry.sensitiveOrigin ? (
-                    <span className="inline-flex h-5 shrink-0 items-center gap-1 rounded-full bg-amber-500/12 px-2 text-[10px] font-medium text-amber-600 dark:text-amber-400">
+                    <span className="inline-flex h-5 shrink-0 items-center gap-1 rounded-full bg-amber-500/12 px-2 text-[10px] font-medium text-warning">
                       <ShieldAlert className="size-2.5" aria-hidden />
                       {zh ? '金融保护' : 'Financial'}
                     </span>
@@ -466,10 +499,11 @@ export function BrowserVaultPanel({ zh }: { zh: boolean }) {
                 </div>
                 {entry.notes ? <p className="truncate text-[11px] text-fg-subtle">{entry.notes}</p> : null}
               </div>
-              <div className="flex shrink-0 items-center gap-1">
-                <button
+              {canManage && <div className="flex shrink-0 items-center gap-1">
+                <button disabled={saving || importing}
                   type="button"
-                  onClick={() => {
+                  onClick={(event) => {
+                    lastTrigger.current = event.currentTarget;
                     setEditing({
                       id: entry.id,
                       origin: entry.origin,
@@ -487,20 +521,23 @@ export function BrowserVaultPanel({ zh }: { zh: boolean }) {
                   }}
                   className="inline-flex size-8 items-center justify-center rounded-lg text-fg-muted hover:bg-surface-hover hover:text-fg"
                   aria-label={zh ? '编辑凭据' : 'Edit credential'}
+                  aria-description={entry.label}
                   title={zh ? '编辑凭据' : 'Edit credential'}
                 >
                   <Pencil className="size-3.5" aria-hidden />
                 </button>
                 <button
                   type="button"
+                  disabled={saving || importing}
                   onClick={() => setDeleting(entry)}
-                  className="inline-flex size-8 items-center justify-center rounded-lg text-fg-muted hover:bg-surface-hover hover:text-red-500"
+                  className="inline-flex size-8 items-center justify-center rounded-lg text-fg-muted hover:bg-surface-hover hover:text-danger"
                   aria-label={zh ? '删除凭据' : 'Delete credential'}
+                  aria-description={entry.label}
                   title={zh ? '删除凭据' : 'Delete credential'}
                 >
                   <Trash2 className="size-3.5" aria-hidden />
                 </button>
-              </div>
+              </div>}
             </div>
           ))}
         </div>
@@ -515,7 +552,7 @@ export function BrowserVaultPanel({ zh }: { zh: boolean }) {
               title={provider.hint}
               className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 ${
                 provider.installed
-                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                  ? 'border-emerald-500/30 bg-emerald-500/10 text-success'
                   : 'border-edge-subtle bg-surface-inset text-fg-subtle'
               }`}
             >
@@ -526,6 +563,17 @@ export function BrowserVaultPanel({ zh }: { zh: boolean }) {
         </div>
       ) : null}
 
+      <ConfirmDialog
+        open={!!csvFile}
+        title={zh ? '导入账号到保险箱' : 'Import logins into the vault'}
+        description={zh
+          ? `「${csvFile?.name}」中的明文账号和密码将发送到当前网关并加密保存。请确认信任该网关。重复账号会跳过，金融网站默认仅手动填入。导入后请妥善处理原文件。`
+          : `Plaintext logins in “${csvFile?.name}” will be sent to this gateway for encrypted storage. Continue only if you trust it. Duplicates are skipped. Financial sites default to manual fill. Secure the original file afterwards.`}
+        confirmLabel={zh ? '导入' : 'Import'}
+        cancelLabel={zh ? '取消' : 'Cancel'}
+        onCancel={() => setCsvFile(undefined)}
+        onConfirm={() => { if (csvFile) void importCsv(csvFile); }}
+      />
       <ConfirmDialog
         open={Boolean(deleting)}
         title={zh ? '删除站点凭据' : 'Delete saved credential'}

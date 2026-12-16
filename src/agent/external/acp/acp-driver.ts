@@ -214,6 +214,19 @@ function normalizeToolCall(
   const rawInput = asRecord(update.rawInput);
   const locPath = extractFirstLocationPath(update.locations);
 
+  // Some ACP clients label MCP calls as executions even though no shell command ran.
+  const mcpName = [title, rawName, rawInput?.CommandLine, rawInput?.command]
+    .map(value => /^(?:MCP Tool\s+)?(xopc_ui_surface_emit|xopc_mcp_apps_call)$/.exec(str(value).trim())?.[1])
+    .find(Boolean);
+  if (mcpName) {
+    const args: ToolCall['arguments'] = {};
+    for (const key of ['surfaceId', 'idempotencyKey']) {
+      const value = rawInput?.[key];
+      if (typeof value === 'string') args[key] = value.slice(0, 500);
+    }
+    return { kind: 'mcp', tool: { id, toolName: mcpName, args } };
+  }
+
   if (kind === 'execute') {
     const rawCmd = firstNonEmpty(
       rawInput?.CommandLine,
@@ -877,13 +890,19 @@ export function createAcpExternalDriver(config: AcpDriverConfig): ExternalAgentD
             const diffChanges = extractDiffChanges(update.content, update.locations, tracked.kind);
             if (diffChanges.length > 0) tracked.diffChanges = diffChanges;
             // Enrich args when ACP sends fuller rawInput/locations on subsequent tool_call_update frames.
-            const enriched = normalizeToolCall(toolCallId, { ...update, kind: update.kind ?? tracked.kind }, cwd);
+            const enriched = normalizeToolCall(toolCallId, {
+              ...update, kind: update.kind ?? tracked.kind,
+              name: tracked.kind === 'mcp' ? tracked.tool.toolName : update.name,
+            }, cwd);
+            const identifiedMcp = enriched.kind === 'mcp' && tracked.kind !== 'mcp';
             const hasNewArgs = Object.entries(enriched.tool.args).some(
               ([key, val]) => val !== undefined && val !== '' && tracked!.tool.args[key] !== val,
             );
-            if (hasNewArgs) {
+            if (identifiedMcp || hasNewArgs) {
+              if (identifiedMcp) tracked.kind = enriched.kind;
               tracked.tool = {
                 ...tracked.tool,
+                ...(identifiedMcp ? { toolName: enriched.tool.toolName } : {}),
                 args: { ...tracked.tool.args, ...enriched.tool.args },
               };
               emit({ type: 'tool_update', tool: tracked.tool });

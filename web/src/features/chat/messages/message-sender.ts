@@ -13,6 +13,7 @@ import {
   appendStreamTextWithOverlap,
   isChatStreamEventType,
   mergeStreamToolDetails,
+  readRichUiDelivery,
   parseTurnOutcome,
   parseAppContextEnvelope,
   sessionInputFingerprint,
@@ -1044,7 +1045,7 @@ export class MessageSender {
         cb?.onToolEnd(
           typeof payload.toolName === 'string' && payload.toolName ? payload.toolName : 'unknown',
           payload.status === 'error' || payload.status === 'cancelled',
-          serializeProtocolPayload(payload.result),
+          serializeToolResult(payload),
           typeof payload.toolCallId === 'string' ? payload.toolCallId : undefined,
           protocolTimestamp(parsed.timestamp),
           payload.activity as ToolActivity | undefined,
@@ -1212,7 +1213,15 @@ export class MessageSender {
   }
 }
 
-function serializeProtocolPayload(result: unknown): unknown {
+function serializeToolResult(payload: Record<string, unknown>): unknown {
+  let result = payload.result;
+  // The gateway sends deliveries separately when it bounds a large realtime tool result.
+  if (payload.status === 'success' && Array.isArray(payload.deliveries) && payload.deliveries.length
+    && (result == null || typeof result === 'object')) {
+    const details = (result as { details?: Record<string, unknown> } | null)?.details;
+    const delivery = !details?.delivery && readRichUiDelivery(payload.deliveries[0]);
+    if (delivery) result = { ...result, details: { ...details, delivery } };
+  }
   if (typeof result === 'string' || result == null) return result;
   try {
     return JSON.stringify(result);

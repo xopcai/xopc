@@ -1,3 +1,4 @@
+import { xopcConfirmDialog } from '../common/dialogActions';
 import { image } from '@kit.ImageKit';
 import { BrowserLiveStatus, extractDisplayDomain } from '../common/browserLiveCoordinate';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
@@ -139,7 +140,16 @@ export struct XopcChatBrowserActivityCard {
             .clipShape(this.colors.cornerClip(12))
             .backgroundColor(this.colors.panel)
             .enabled(!this.busy)
-            .onClick((): void => { this.onStopTask(); })
+            .onClick((): void => {
+              const target = this.status;
+              void xopcConfirmDialog(this.getUIContext(), {
+                message: $r('app.string.browser_stop_message'), confirmLabel: $r('app.string.browser_stop_task'), destructive: true
+              }).then((ok: boolean): void => {
+                if (ok && this.status.browserSessionId === target.browserSessionId && this.status.runId === target.runId) {
+                  this.onStopTask();
+                }
+              });
+            })
           }
         }
         .width('100%')

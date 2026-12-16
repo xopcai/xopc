@@ -2,6 +2,7 @@ import type { TaskOutboxItem } from '@xopcai/gateway-contract';
 import { Check, ChevronDown, ChevronRight, Loader2, ShieldAlert, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Button } from '@/components/ui/button';
 import {
   approveOutboxItem,
@@ -21,23 +22,34 @@ export function OutboxBatchBar({
   onOpenTask?: (taskId: string) => void;
 }) {
   const zh = language === 'zh';
+  const [review, setReview] = useState<{ decision: 'approve' | 'discard'; drafts: readonly TaskOutboxItem[] }>();
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [busy, setBusy] = useState<'batch_approve' | 'batch_discard' | `approve:${string}` | `discard:${string}` | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   if (items.length === 0) return null;
 
-  const handleBatch = async (decision: 'approve' | 'discard') => {
+  const approving = review?.decision === 'approve';
+  const handleBatch = async () => {
+    if (!review || busy) return;
+    const { decision, drafts } = review;
+    setReview(undefined);
+    if (drafts.some(draft => !items.some(item => item.id === draft.id && item.status === 'pending'
+      && item.draftPreview === draft.draftPreview && item.targetSummary === draft.targetSummary))) {
+      setError(zh ? '草稿已变化，请重新核对。' : 'Drafts changed. Review them again.');
+      return;
+    }
     setBusy(decision === 'approve' ? 'batch_approve' : 'batch_discard');
     setError(null);
     try {
       const res = await batchDecideOutbox({
-        ids: items.map((item) => item.id),
+        ids: drafts.map((item) => item.id),
         decision,
       });
       const failed = res.results.filter((entry) => !entry.ok);
       if (failed.length > 0) {
-        setError(failed.map((entry) => entry.error || entry.reason).filter(Boolean).join('; '));
+        const summary = zh ? `${failed.length} 条操作未完成` : `${failed.length} actions failed`;
+        setError([summary, ...failed.map(entry => entry.error || entry.reason)].filter(Boolean).join(' · '));
       }
       onChanged();
     } catch (err) {
@@ -78,8 +90,8 @@ export function OutboxBatchBar({
             </h2>
             <p className="text-xs text-fg-muted">
               {zh
-                ? '过夜期间未执行任何不可逆外发；核对草稿后可单条或一键批量放行。'
-                : 'No irreversible actions ran overnight; review drafts and approve or discard.'}
+                ? '展开查看草稿。放行后将执行对应操作。'
+                : 'Expand a draft to review it. Approved actions will run.'}
             </p>
           </div>
         </div>
@@ -89,7 +101,7 @@ export function OutboxBatchBar({
             variant="primary"
             className="h-8 gap-1.5 px-3 text-xs"
             disabled={busy !== null}
-            onClick={() => void handleBatch('approve')}
+            onClick={() => setReview({ decision: 'approve', drafts: items })}
           >
             {busy === 'batch_approve' ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <Check className="size-3.5" aria-hidden />}
             {zh ? `全部放行 (${items.length})` : `Approve all (${items.length})`}
@@ -99,7 +111,7 @@ export function OutboxBatchBar({
             variant="ghost"
             className="h-8 gap-1 px-2.5 text-xs"
             disabled={busy !== null}
-            onClick={() => void handleBatch('discard')}
+            onClick={() => setReview({ decision: 'discard', drafts: items })}
           >
             {busy === 'batch_discard' ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <Trash2 className="size-3.5" aria-hidden />}
             {zh ? '全部丢弃' : 'Discard all'}
@@ -107,13 +119,28 @@ export function OutboxBatchBar({
         </div>
       </div>
 
+      <ConfirmDialog
+        open={!!review}
+        title={approving ? (zh ? '确认放行这些操作？' : 'Approve these actions?') : (zh ? '丢弃这些草稿？' : 'Discard these drafts?')}
+        description={[
+          approving ? (zh ? '放行后可能立即发送或修改外部内容，请核对目标和草稿。' : 'Approval may immediately send or change external content. Check each target and draft.')
+            : (zh ? '丢弃后无法恢复。' : 'Discarding cannot be undone.'),
+          ...(review?.drafts ?? []).map((draft, i) => `${i + 1}. ${draft.targetSummary}\n${draft.draftPreview || draft.rationale}`),
+        ].join('\n\n')}
+        destructive={!approving}
+        confirmLabel={approving ? (zh ? '确认放行' : 'Confirm approval') : (zh ? '确认丢弃' : 'Confirm discard')}
+        cancelLabel={zh ? '取消' : 'Cancel'}
+        onCancel={() => setReview(undefined)}
+        onConfirm={() => void handleBatch()}
+      />
+
       {error ? (
         <div role="alert" className="mt-3 rounded-lg border border-danger/30 bg-danger-soft px-3 py-2 text-xs text-danger">
           {error}
         </div>
       ) : null}
 
-      <div className="mt-3 divide-y divide-edge rounded-lg border border-edge bg-surface">
+      <div className="mt-3 divide-y divide-edge rounded-lg border border-edge bg-surface-panel">
         {items.map((item) => {
           const expanded = expandedId === item.id;
           return (
@@ -121,11 +148,12 @@ export function OutboxBatchBar({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <button
                   type="button"
+                  aria-expanded={expanded}
                   onClick={() => setExpandedId(expanded ? null : item.id)}
                   className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-xs font-medium text-fg hover:underline"
                 >
                   {expanded ? <ChevronDown className="size-3.5 shrink-0 text-fg-muted" aria-hidden /> : <ChevronRight className="size-3.5 shrink-0 text-fg-muted" aria-hidden />}
-                  <span className="rounded bg-surface-subtle px-1.5 py-0.5 text-[11px] text-fg-muted">{item.category}</span>
+                  <span className="rounded bg-surface-grouped px-1.5 py-0.5 text-[11px] text-fg-muted">{zh ? ({ email: '邮件', message: '消息', browser_action: '浏览器', external_doc: '文档', other: '其他' })[item.category] : item.category.replaceAll('_', ' ')}</span>
                   <span className="truncate">{item.targetSummary}</span>
                 </button>
                 <div className="flex shrink-0 items-center gap-1.5">

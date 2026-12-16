@@ -15,6 +15,7 @@ private struct ManagedControlBody: Encodable {
     let epoch: Int?
     let browserSessionId: String?
     let assistanceId: String?
+    var runId: String?
 }
 
 private struct ManagedEpochBody: Encodable {
@@ -171,11 +172,12 @@ extension GatewayClient {
     func stopManagedBrowserTask(
         conversationID: String,
         clientID: String,
-        target: BrowserPreviewStatus? = nil
+        target: BrowserPreviewStatus
     ) async throws {
         let segment = try pathSegment(conversationID)
         let body = try encoder.encode(ManagedControlBody(
-            clientId: clientID, epoch: nil, browserSessionId: target?.browserSessionId, assistanceId: target?.assistanceId
+            clientId: clientID, epoch: nil, browserSessionId: target.browserSessionId,
+            assistanceId: target.assistanceId, runId: target.runId
         ))
         let envelope: ManagedStopEnvelope = try await request(
             path: "/api/browser/managed/\(segment)/stop",
@@ -361,5 +363,67 @@ extension GatewayClient {
     func sendBrowserPreview(_ payload: [String: Any]) async throws {
         let payloadData = try JSONSerialization.data(withJSONObject: payload, options: [])
         try await sendBrowserPreviewPayloadData(payloadData)
+    }
+}
+
+struct BrowserVaultLease: Equatable, Sendable {
+    let conversationID: String
+    let clientID: String
+    let epoch: Int
+    let origin: String
+
+    init?(status: BrowserPreviewStatus?, conversationID: String?, clientID: String) {
+        guard let status, status.available, status.isManaged, status.isOwnControl, !status.isPrivacyPaused,
+              let origin = status.vaultOrigin, !origin.isEmpty, let conversationID,
+              let epoch = status.controlEpoch, epoch > 0 else { return nil }
+        self.conversationID = conversationID
+        self.clientID = clientID
+        self.epoch = epoch
+        self.origin = origin
+    }
+}
+
+struct BrowserVaultLogin: Decodable, Identifiable, Sendable {
+    let id: String
+    let label: String
+    let usernameHint: String
+    let origin: String
+    let hasTotp: Bool
+}
+
+struct BrowserVaultResult: Decodable, Sendable {
+    let filledPassword: Bool?
+    let filledUsername: Bool?
+    let filled: Bool?
+    let remainingSeconds: Int?
+}
+
+extension GatewayClient {
+    func browserVaultLogins(_ lease: BrowserVaultLease) async throws -> [BrowserVaultLogin] {
+        struct Payload: Decodable { let entries: [BrowserVaultLogin] }
+        struct Logins: Decodable { let payload: Payload }
+        let data: Logins = try await request(path: "/api/browser/vault", queryItems: [
+            URLQueryItem(name: "origin", value: lease.origin),
+            URLQueryItem(name: "conversationId", value: lease.conversationID),
+            URLQueryItem(name: "clientId", value: lease.clientID),
+            URLQueryItem(name: "epoch", value: String(lease.epoch))
+        ], timeout: 10)
+        return data.payload.entries.filter { $0.origin == lease.origin }
+    }
+
+    func browserVaultFill(_ lease: BrowserVaultLease, login: String, otp: Bool) async throws -> BrowserVaultResult {
+        struct Fill: Encodable {
+            let clientId: String
+            let epoch: Int
+            let credentialId: String
+        }
+        struct Result: Decodable { let payload: BrowserVaultResult }
+        let path = try pathSegment(lease.conversationID)
+        let action = otp ? "vault-totp" : "vault-fill"
+        let result: Result = try await request(
+            path: "/api/browser/managed/\(path)/\(action)", method: "POST",
+            body: encoder.encode(Fill(clientId: lease.clientID, epoch: lease.epoch, credentialId: login)), timeout: 10
+        )
+        return result.payload
     }
 }

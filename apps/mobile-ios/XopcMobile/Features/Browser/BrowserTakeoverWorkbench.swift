@@ -22,6 +22,14 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
     @State private var tapIndicatorPoint: CGPoint?
     @State private var tapIndicatorToken = UUID()
     @State private var showingStopConfirm = false
+    @State private var showingVault = false
+    @State private var vaultNotice: LocalizedStringKey?
+    @State private var codeExpiry: Date?
+
+    private var vaultLease: BrowserVaultLease? {
+        guard isTakeover, store.hasControlFrame else { return nil }
+        return BrowserVaultLease(status: status, conversationID: store.activeConversationID, clientID: store.clientID)
+    }
 
     private let sliderFingerOffsetY: CGFloat = -48.0
 
@@ -50,12 +58,22 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
                 gestureCanvas
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .clipped()
+                if let codeExpiry {
+                    TimelineView(.periodic(from: .now, by: 1)) { tick in
+                        let seconds = Int(ceil(codeExpiry.timeIntervalSince(tick.date)))
+                        Text(seconds > 0 ? String(format: String(localized: "browser_vault_code"), seconds)
+                             : String(localized: "browser_vault_expired")).monospacedDigit()
+                    }
+                    .font(.footnote).foregroundStyle(.white).padding(6)
+                } else if let vaultNotice {
+                    Text(vaultNotice).font(.footnote).foregroundStyle(.white).padding(6)
+                }
                 bottomBar
             }
 
             if isTakeover {
                 BrowserHiddenTextInput(
-                    isFocused: store.shouldActivateKeyboard,
+                    isFocused: !showingVault && store.shouldActivateKeyboard,
                     focusInfo: store.remoteFocus,
                     onText: { text in
                         store.sendInput(.text(text))
@@ -79,13 +97,43 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
         .onChange(of: store.activeViewportPreset) { _, _ in
             resetZoomAndPan()
         }
+        .onChange(of: [store.activeConversationID, status?.browserSessionId, status?.runId, status?.assistanceId]) { _, _ in
+            showingStopConfirm = false
+        }
+        .onChange(of: vaultLease) { _, _ in
+            showingVault = false
+            codeExpiry = nil
+            vaultNotice = nil
+        }
+        .sheet(isPresented: $showingVault) {
+            if let lease = vaultLease, let configuration = store.configuration {
+                BrowserVaultSheet(
+                    lease: lease,
+                    load: { try await GatewayClient(configuration: configuration).browserVaultLogins(lease) },
+                    fill: { id, otp in
+                        guard vaultLease == lease else { throw CancellationError() }
+                        return try await GatewayClient(configuration: configuration).browserVaultFill(lease, login: id, otp: otp)
+                    },
+                    onSuccess: { notice, expiry in
+                        guard vaultLease == lease else { return }
+                        vaultNotice = notice
+                        codeExpiry = expiry
+                        showingVault = false
+                    }
+                )
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+                .presentationBackground(Color(uiColor: .systemGroupedBackground))
+            }
+        }
         .confirmationDialog(
             "终止浏览器任务？",
             isPresented: $showingStopConfirm,
             titleVisibility: .visible
         ) {
             Button("终止任务", role: .destructive) {
-                Task { await store.stopTask() }
+                guard let id = store.activeConversationID, let status else { return }
+                Task { await store.stopTask(conversationID: id, target: status) }
             }
             Button("取消", role: .cancel) {}
         } message: {
@@ -143,7 +191,7 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
                     .background(mobileTheme.danger.opacity(0.18), in: Capsule())
             }
             .buttonStyle(.plain)
-            .disabled(store.isBusy)
+            .disabled(store.isBusy || status?.browserSessionId?.isEmpty != false)
             .accessibilityIdentifier("browser-takeover-stop")
         }
         .padding(.horizontal, 12)
@@ -186,7 +234,7 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
         if !domain.isEmpty {
             return domain
         }
-        return "受管浏览器"
+        return String(localized: "受管浏览器")
     }
 
     private var displaySubtitle: String? {
@@ -498,6 +546,34 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
     // MARK: - Bottom Bar
 
     private var bottomBar: some View {
+        VStack(spacing: 8) {
+            ScrollView(.horizontal) {
+                toolRow
+            }
+            .scrollIndicators(.hidden)
+            HStack(spacing: 8) {
+                if vaultLease != nil {
+                    Button {
+                        store.isKeyboardForcedOpen = false
+                        showingVault = true
+                    } label: {
+                        Label("browser_vault_title", systemImage: "key.fill")
+                            .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                            .padding(.horizontal, 16).frame(minHeight: 44)
+                            .background(.white.opacity(0.14), in: Capsule())
+                    }
+                    .disabled(store.isBusy)
+                    .accessibilityIdentifier("browser-vault")
+                }
+                primaryAction
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(Color(red: 18.0 / 255.0, green: 20.0 / 255.0, blue: 24.0 / 255.0))
+    }
+
+    private var toolRow: some View {
         HStack(spacing: 8) {
             if status?.isManaged == true {
                 toolbarChip(
@@ -546,53 +622,52 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
                 .accessibilityLabel("重置缩放")
             }
 
-            Spacer(minLength: 4)
-
-            if isTakeover {
-                Button {
-                    Task { await store.handback() }
-                } label: {
-                    HStack(spacing: 6) {
-                        if store.isBusy {
-                            ProgressView().tint(mobileTheme.onAction)
-                        }
-                        Text("完成，继续任务")
-                            .font(.subheadline.weight(.semibold))
-                            .lineLimit(1)
-                    }
-                    .foregroundStyle(mobileTheme.onAction)
-                    .padding(.horizontal, 16)
-                    .frame(minHeight: 42)
-                    .background(mobileTheme.action, in: Capsule())
-                }
-                .buttonStyle(.plain)
-                .disabled(store.isBusy)
-                .accessibilityIdentifier("browser-takeover-handback")
-            } else if status?.isInteractive == true {
-                Button {
-                    Task { await store.takeover() }
-                } label: {
-                    HStack(spacing: 6) {
-                        if store.isBusy {
-                            ProgressView().tint(mobileTheme.onAction)
-                        }
-                        Text("接管浏览器")
-                            .font(.subheadline.weight(.semibold))
-                            .lineLimit(1)
-                    }
-                    .foregroundStyle(mobileTheme.onAction)
-                    .padding(.horizontal, 16)
-                    .frame(minHeight: 42)
-                    .background(mobileTheme.action, in: Capsule())
-                }
-                .buttonStyle(.plain)
-                .disabled(store.isBusy || !store.hasControlFrame)
-                .accessibilityIdentifier("browser-watch-takeover")
-            }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background(Color(red: 18.0 / 255.0, green: 20.0 / 255.0, blue: 24.0 / 255.0))
+    }
+
+    @ViewBuilder
+    private var primaryAction: some View {
+        if isTakeover {
+            Button {
+                Task { await store.handback() }
+            } label: {
+                HStack(spacing: 6) {
+                    if store.isBusy {
+                        ProgressView().tint(mobileTheme.onAction)
+                    }
+                    Text("完成，继续任务")
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                }
+                .foregroundStyle(mobileTheme.onAction)
+                .padding(.horizontal, 16)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background(mobileTheme.action, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .disabled(store.isBusy)
+            .accessibilityIdentifier("browser-takeover-handback")
+        } else if status?.isInteractive == true {
+            Button {
+                Task { await store.takeover() }
+            } label: {
+                HStack(spacing: 6) {
+                    if store.isBusy {
+                        ProgressView().tint(mobileTheme.onAction)
+                    }
+                    Text("接管浏览器")
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                }
+                .foregroundStyle(mobileTheme.onAction)
+                .padding(.horizontal, 16)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background(mobileTheme.action, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .disabled(store.isBusy || !store.hasControlFrame)
+            .accessibilityIdentifier("browser-watch-takeover")
+        }
     }
 
     private func toolbarChip(
@@ -605,13 +680,13 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
             HStack(spacing: 5) {
                 Image(systemName: systemImage)
                     .font(.caption.weight(.semibold))
-                Text(verbatim: title)
+                Text(LocalizedStringKey(title))
                     .font(.caption.weight(.semibold))
                     .lineLimit(1)
             }
             .foregroundStyle(active ? mobileTheme.onAction : .white)
             .padding(.horizontal, 11)
-            .frame(minHeight: 38)
+            .frame(minHeight: 44)
             .background(active ? mobileTheme.action : Color.white.opacity(0.14), in: Capsule())
         }
         .buttonStyle(.plain)
@@ -626,7 +701,7 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
                 .background(Color.white.opacity(0.14), in: Circle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(title)
+        .accessibilityLabel(LocalizedStringKey(title))
     }
 
     // MARK: - Privacy Shield
@@ -640,11 +715,11 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
                 Image(systemName: "lock.shield.fill")
                     .font(.largeTitle)
                     .foregroundStyle(mobileTheme.action)
-                Text(store.isAppInactive ? "隐私保护已开启" : "其他设备正在接管")
+                Text(store.isAppInactive ? String(localized: "隐私保护已开启") : String(localized: "其他设备正在接管"))
                     .font(.headline)
                     .foregroundStyle(.white)
                 if !store.isAppInactive, let owner = status?.controlOwner, !owner.isEmpty {
-                    Text(verbatim: "\(owner) 正在操作此浏览器，画面已自动隐藏")
+                    Text("\(owner) 正在操作此浏览器，画面已自动隐藏")
                         .font(.caption)
                         .foregroundStyle(Color.white.opacity(0.75))
                         .multilineTextAlignment(.center)
@@ -653,5 +728,96 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
             .padding(24)
         }
         .accessibilityIdentifier("browser-privacy-shield")
+    }
+}
+
+struct BrowserVaultSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let lease: BrowserVaultLease
+    let load: () async throws -> [BrowserVaultLogin]
+    let fill: (String, Bool) async throws -> BrowserVaultResult
+    let onSuccess: (LocalizedStringKey?, Date?) -> Void
+
+    @State private var entries: [BrowserVaultLogin]?
+    @State private var error: LocalizedStringKey?
+    @State private var revision = 0
+    @State private var pending: String?
+    @State private var operation: Task<Void, Never>?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Label(lease.origin, systemImage: "lock").font(.subheadline.weight(.medium))
+                    Text("browser_vault_hint").font(.footnote).foregroundStyle(.secondary)
+                }
+                if let error {
+                    Text(error).foregroundStyle(.red)
+                    Button("browser_vault_retry") { revision += 1 }
+                }
+                if let entries {
+                    if entries.isEmpty { Text("browser_vault_empty").foregroundStyle(.secondary) }
+                    ForEach(entries) { entry in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(verbatim: entry.label).font(.headline)
+                            Text(verbatim: entry.usernameHint).foregroundStyle(.secondary)
+                            HStack {
+                                Button("browser_vault_fill") { submit(entry, otp: false) }
+                                    .buttonStyle(.borderedProminent)
+                                if entry.hasTotp {
+                                    Button("browser_vault_otp") { submit(entry, otp: true) }
+                                        .buttonStyle(.bordered)
+                                }
+                                if pending == entry.id { ProgressView() }
+                            }
+                            .controlSize(.large)
+                        }
+                        .disabled(pending != nil)
+                    }
+                } else if error == nil {
+                    Text("browser_vault_loading").redacted(reason: .placeholder)
+                }
+            }
+            .navigationTitle("browser_vault_title")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                Button("browser_vault_close") { dismiss() }.disabled(pending != nil)
+            }
+        }
+        .privacySensitive()
+        .interactiveDismissDisabled(pending != nil)
+        .onDisappear { operation?.cancel() }
+        .task(id: revision) {
+            entries = nil
+            error = nil
+            do { entries = try await load() }
+            catch { if !Task.isCancelled { self.error = "browser_vault_error" } }
+        }
+    }
+
+    private func submit(_ entry: BrowserVaultLogin, otp: Bool) {
+        guard pending == nil else { return }
+        pending = entry.id
+        error = nil
+        let start = Date()
+        operation = Task {
+            defer { pending = nil }
+            do {
+                let result = try await fill(entry.id, otp)
+                guard !Task.isCancelled else { return }
+                if otp {
+                    guard result.filled == true else { error = "browser_vault_missing_code"; return }
+                    onSuccess(nil, start.addingTimeInterval(Double(result.remainingSeconds ?? 0)))
+                } else if result.filledPassword == true {
+                    onSuccess(result.filledUsername == true ? "browser_vault_filled" : "browser_vault_password", nil)
+                } else if result.filledUsername == true {
+                    onSuccess("browser_vault_user", nil)
+                } else {
+                    error = "browser_vault_missing"
+                }
+            } catch {
+                if !Task.isCancelled { self.error = "browser_vault_error" }
+            }
+        }
     }
 }

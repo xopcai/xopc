@@ -44,6 +44,7 @@ internal data class BrowserPreviewStatus(
   val ownControl: Boolean = false,
   val controlOwner: String? = null,
   val controlEpoch: Int = 0,
+  val vaultOrigin: String? = null,
   val privacyPaused: Boolean = false,
   val focus: RemoteFocusInfo? = null,
 )
@@ -101,6 +102,7 @@ internal fun parseBrowserPreviewStatus(json: JSONObject): BrowserPreviewStatus {
     ownControl = json.optBoolean("ownControl"),
     controlOwner = json.optString("controlOwner").takeIf { it.isNotBlank() && it != "null" },
     controlEpoch = json.optInt("controlEpoch", 0),
+    vaultOrigin = json.optString("vaultOrigin").takeIf { it.isNotBlank() && it != "null" },
     privacyPaused = json.optBoolean("privacyPaused"),
     focus = parseRemoteFocusInfo(json.optJSONObject("focus")),
   )
@@ -166,6 +168,33 @@ internal class BrowserPreviewAccess(private val gateway: GatewaySession, private
     }
 
   suspend fun available(gatewayId: String, conversationId: String): Boolean = status(gatewayId, conversationId).available
+
+  suspend fun vaultLogins(gatewayId: String, lease: BrowserVaultLease): List<BrowserVaultLogin> =
+    runInterruptible(Dispatchers.IO) {
+      val query = "origin=${URLEncoder.encode(lease.origin, "UTF-8")}&epoch=${lease.epoch}" +
+        "&conversationId=${URLEncoder.encode(lease.conversationId, "UTF-8")}&clientId=${URLEncoder.encode(lease.clientId, "UTF-8")}"
+      val raw = gateway.request("/api/browser/vault?$query", expectedGatewayId = gatewayId)
+      val entries = JSONObject(raw).getJSONObject("payload").getJSONArray("entries")
+      buildList {
+        for (index in 0 until entries.length()) {
+          val row = entries.getJSONObject(index)
+          if (row.getString("origin") != lease.origin) continue
+          val hint = row.getString("usernameHint")
+          add(BrowserVaultLogin(row.getString("id"), row.getString("label"), hint, row.optBoolean("hasTotp")))
+        }
+      }
+    }
+
+  suspend fun vaultFill(gatewayId: String, lease: BrowserVaultLease, id: String, otp: Boolean): BrowserVaultResult =
+    runInterruptible(Dispatchers.IO) {
+      val action = if (otp) "vault-totp" else "vault-fill"
+      val body = JSONObject().put("clientId", lease.clientId).put("epoch", lease.epoch).put("credentialId", id)
+      val raw = gateway.request("/api/browser/managed/${lease.conversationId}/$action",
+        method = "POST", body = body.toString(), expectedGatewayId = gatewayId)
+      val result = JSONObject(raw).getJSONObject("payload")
+      BrowserVaultResult(result.optBoolean("filledUsername"), result.optBoolean("filledPassword"),
+        result.optBoolean("filled"), result.optInt("remainingSeconds"))
+    }
 
   suspend fun managedTakeover(
     gatewayId: String, conversationId: String, clientId: String, target: BrowserPreviewStatus?,
@@ -244,12 +273,12 @@ internal class BrowserPreviewAccess(private val gateway: GatewaySession, private
       parseStatus(JSONObject(raw).getJSONObject("payload"))
     }
 
-  suspend fun managedStopTask(gatewayId: String, conversationId: String, clientId: String, target: BrowserPreviewStatus? = null) {
+  suspend fun managedStopTask(gatewayId: String, conversationId: String, clientId: String, target: BrowserPreviewStatus) {
     runInterruptible(Dispatchers.IO) {
       gateway.request(
         "/api/browser/managed/$conversationId/stop",
         method = "POST",
-        body = managedTargetBody(clientId, target).toString(),
+        body = managedTargetBody(clientId, target).put("runId", target.runId).toString(),
         expectedGatewayId = gatewayId,
       )
     }
@@ -347,4 +376,13 @@ internal class BrowserPreviewAccess(private val gateway: GatewaySession, private
         connection.disconnect()
       }
     }
+}
+
+internal data class BrowserVaultLease(val origin: String, val conversationId: String, val clientId: String, val epoch: Int)
+internal data class BrowserVaultLogin(val id: String, val label: String, val hint: String, val hasTotp: Boolean)
+internal data class BrowserVaultResult(val user: Boolean, val password: Boolean, val code: Boolean, val seconds: Int)
+
+internal fun BrowserPreviewStatus.vaultLease(conversationId: String, clientId: String): BrowserVaultLease? {
+  if (!available || mode != "managed" || !ownControl || privacyPaused || controlEpoch <= 0) return null
+  return BrowserVaultLease(vaultOrigin ?: return null, conversationId, clientId, controlEpoch)
 }

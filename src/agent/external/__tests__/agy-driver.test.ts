@@ -1,11 +1,22 @@
+import { once } from 'node:events';
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, expect, it } from 'vitest';
 
+import { serve } from '@hono/node-server';
+import { afterEach, expect, it, vi } from 'vitest';
+
+import { seedTestAgentCatalog } from '../../../agent-catalog/test-support.js';
+import { ConfigSchema } from '../../../config/schema.js';
+import { ChatStreamMapper } from '../../../gateway/chat-stream/mapper.js';
+import { createHonoApp } from '../../../gateway/hono/app.js';
+import type { GatewayService } from '../../../gateway/service.js';
+import { MCP_BRIDGE_PATH } from '../../../mcp/connection-grants.js';
 import { ProjectStore } from '../../../projects/project-store.js';
+import { transcriptRowsToClientHistory } from '../../../session/client-history.js';
 import { closeXopcDatabase, openXopcDatabase } from '../../../storage/sqlite/connection.js';
 import { createConversation } from '../../../storage/sqlite/conversation-repository.js';
+import { loadTranscriptRowsForSession } from '../../../storage/sqlite/transcript-repository.js';
 import { getSqliteDatabase } from '../../../storage/sqlite/transaction.js';
 import { setSessionInteractionPolicy } from '../../session/interaction-policy.js';
 import { resolveAgySpawnSpec } from '../drivers/agy/driver.js';
@@ -17,11 +28,13 @@ import {
   hasExternalSessionBinding,
   probeExternalAgentRuntime,
   resolveExternalInteraction,
+  revokeAllExternalSessionMcpGrants,
   runExternalProjectTurn,
+  setActiveExternalMcpGatewayPort,
   steerExternalTurn,
 } from '../index.js';
 
-function createFakeAgyBinary(dir: string, logFile: string, mode: 'normal' | 'load_only' | 'auth_url' | 'cancel' | 'interactive'): string {
+function createFakeAgyBinary(dir: string, logFile: string, mode: 'normal' | 'load_only' | 'auth_url' | 'cancel' | 'interactive' | { bridge: string }): string {
   const scriptPath = join(dir, 'fake-agy');
   const script = `#!${process.execPath}
 import { appendFileSync } from 'node:fs';
@@ -33,12 +46,13 @@ const log = (entry) => appendFileSync(logFile, JSON.stringify(entry) + '\\n');
 const send = (frame) => process.stdout.write(JSON.stringify(frame) + '\\n');
 
 let activePromptId = null;
+let token;
 const rl = createInterface({ input: process.stdin });
 
-rl.on('line', (line) => {
+rl.on('line', async (line) => {
   if (!line.trim()) return;
   const msg = JSON.parse(line);
-  log(msg);
+  if (!mode.bridge) log(msg);
   if (msg.method === 'initialize') {
     send({
       jsonrpc: '2.0',
@@ -58,6 +72,7 @@ rl.on('line', (line) => {
     return;
   }
   if (msg.method === 'session/new') {
+    token = msg.params.mcpServers?.find(s => s.name === 'xopc')?.env.find(e => e.name === 'XOPC_MCP_TOKEN')?.value;
     if (mode === 'auth_url') {
       process.stdout.write('Open the following link to authenticate the ACP server: https://accounts.google.com/o/oauth2/v2/auth?state=x&redirect_uri=http://127.0.0.1:4321/&response_type=code\\n');
       return;
@@ -119,6 +134,35 @@ rl.on('line', (line) => {
   }
   if (msg.method === 'session/prompt') {
     const sid = msg.params.sessionId;
+    if (mode.bridge) {
+      const update = update => send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: sid, update } });
+      const headers = { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' };
+      const { capabilities } = await (await fetch(mode.bridge, { headers })).json();
+      const { id, majorVersion, descriptorDigest } = capabilities.find(c => c.id === 'xopc.ui_surface.emit');
+      const title = 'MCP Tool xopc_ui_surface_emit';
+      let structuredContent;
+      for (const surfaceId of ['native', 'first', 'second']) {
+        update({ sessionUpdate: 'tool_call', toolCallId: surfaceId, kind: 'execute', status: 'in_progress',
+          title: surfaceId === 'native' ? 'Starting tool' : title,
+          ...(surfaceId === 'second' ? { rawInput: { surfaceId } } : {}) });
+        const response = await fetch(mode.bridge, { method: 'POST', headers, body: JSON.stringify({
+          capability: id, majorVersion, descriptorDigest, idempotencyKey: 'form-' + surfaceId,
+          input: { surfaceId, title: 'Preferences', fallbackMarkdown: 'Preferences',
+            components: [{ id: 'root', component: 'Text', text: 'Choose a theme' }] },
+        }) });
+        if (!response.ok) throw new Error(await response.text());
+        const { data } = await response.json();
+        if (surfaceId === 'native') structuredContent = data;
+      }
+      update({ sessionUpdate: 'tool_call', toolCallId: 'failed', kind: 'execute', title, status: 'failed' });
+      for (const toolCallId of ['second', 'native', 'first']) {
+        update({ sessionUpdate: 'tool_call_update', toolCallId, title, status: 'completed',
+          rawOutput: toolCallId === 'native' ? { structuredContent } : { combinedOutput: 'Output saved to output.txt', exitCode: 0 } });
+      }
+      update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Done.' } });
+      send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } });
+      return;
+    }
     if (mode === 'cancel') {
       activePromptId = msg.id;
       send({
@@ -323,6 +367,60 @@ afterEach(async () => {
   if (root) rmSync(root, { force: true, recursive: true });
   root = undefined;
 });
+
+it('delivers a Gateway MCP surface live and in history when ACP offloads the result to a file', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'xopc-agy-surface-'));
+  root = directory;
+  vi.stubEnv('XOPC_STATE_DIR', directory);
+  openXopcDatabase({ path: join(directory, 'xopc.db') });
+  const config = ConfigSchema.parse({});
+  const app = createHonoApp({ service: {
+    currentConfig: config, getConfig: () => config, isGatewayReady: () => true,
+    getExtensionLoader: () => null, emit: vi.fn(),
+  } as unknown as GatewayService });
+  const server = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 });
+  try {
+    if (!server.listening) await once(server, 'listening');
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('Missing Gateway listener');
+    setActiveExternalMcpGatewayPort(address.port);
+    const binaryPath = createFakeAgyBinary(directory, join(directory, 'rpc.jsonl'), {
+      bridge: `http://127.0.0.1:${address.port}${MCP_BRIDGE_PATH}`,
+    });
+    const execution = { kind: 'agy' as const, binaryPath, contextAccess: 'read_write' as const };
+    const agentId = 'agy-coder';
+    seedTestAgentCatalog({ agents: [{ id: agentId, enabled: true, execution }] });
+    const project = new ProjectStore().create({ name: 'ACP UI', workspaceRoot: directory });
+    const session = createConversation({ agentId, projectId: project.id }, directory);
+    const runId = 'agy-surface';
+    const events = await Array.fromAsync(runExternalProjectTurn({
+      conversationId: session.key, transcriptId: session.transcriptId!, agentId, execution,
+      runId, content: 'Show a form', hasAttachmentsOrContext: false, signal: new AbortController().signal,
+    }));
+    expect(events.filter(event => event.type === 'error')).toEqual([]);
+    const mapper = new ChatStreamMapper({ runId, conversationId: session.key, channel: 'webchat' });
+    const streamed = events.flatMap(event => mapper.map(event)).filter(event => event.type === 'tool_end');
+    const delivery = (surfaceId: string) => ({ presentation: { kind: 'a2ui_surface', surfaceId } });
+    expect(streamed).toMatchObject([
+      { payload: { status: 'error', deliveries: undefined } },
+      { payload: { status: 'success', deliveries: [delivery('second')] } },
+      { payload: { status: 'success', deliveries: [delivery('native')] } },
+      { payload: { status: 'success', deliveries: [delivery('first')] } },
+    ]);
+    const history = transcriptRowsToClientHistory(loadTranscriptRowsForSession(session.key), { includeToolDetails: false });
+    expect(history.flatMap(row => row.toolCalls ?? [])).toMatchObject([
+      { name: 'xopc_ui_surface_emit', details: { delivery: delivery('native') } },
+      { name: 'xopc_ui_surface_emit', details: { delivery: delivery('first') } },
+      { name: 'xopc_ui_surface_emit', details: { delivery: delivery('second') } },
+      { isError: true },
+    ]);
+  } finally {
+    setActiveExternalMcpGatewayPort(undefined);
+    revokeAllExternalSessionMcpGrants();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    vi.unstubAllEnvs();
+  }
+}, 20_000);
 
 it('registers agy driver and runs multi-turn ACP session with resume across SQLite reopen', async () => {
   expect(getExternalAgentDriver('agy').label).toBe('Antigravity');

@@ -2,92 +2,11 @@ import AVFAudio
 import MediaPlayer
 import SwiftUI
 
-enum ChatSpeechText {
-    private static let firstChunkLimit = 160
-    private static let chunkLimit = 420
-    private static let breaks = [
-        #"[。！？!?]+["'”’」』）)]*|\.+["'”’」』）)]*(?=\s)|\n+"#,
-        #"[，、；：]|[,;:](?=\s)"#,
-        #"\s"#
-    ].compactMap { try? NSRegularExpression(pattern: $0) }
-
-    static func chunks(from markdown: String) -> [String] {
-        let patterns = [
-            "(?s)```.*?```|~~~.*?~~~",
-            "xopc-product-delivery:\\S+",
-            "!\\[([^]]*)\\]\\([^)]*\\)",
-            "\\[([^]]+)\\]\\([^)]*\\)",
-            "https?://\\S+",
-            "(?m)^#{1,6}\\s+|^\\s*[-*+]\\s+|^\\s*\\d+[.)]\\s+",
-            "[|`*_~>]"
-        ]
-        var text = markdown
-        for (index, pattern) in patterns.enumerated() {
-            text = text.replacingOccurrences(
-                of: pattern,
-                with: index == 2 || index == 3 ? "$1" : " ",
-                options: .regularExpression
-            )
-        }
-        text = text.replacingOccurrences(of: "<[^>]+>", with: " ", options: .regularExpression)
-            .replacingOccurrences(of: "[\\t ]+", with: " ", options: .regularExpression)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-
-        var chunks: [String] = []
-        var rest = text as NSString
-        var limit = firstChunkLimit
-        while rest.length > limit {
-            let window = rest.substring(to: limit + 1)
-            let range = NSRange(location: 0, length: window.utf16.count)
-            var end = breaks.lazy.compactMap { pattern in
-                pattern.matches(in: window, range: range).last {
-                    (limit / 2 ... limit).contains($0.range.upperBound)
-                }?.range.upperBound
-            }.first ?? limit
-            if (0xD800 ... 0xDBFF).contains(rest.character(at: end - 1)) {
-                end -= 1
-            }
-            chunks.append(rest.substring(to: end).trimmingCharacters(in: .whitespacesAndNewlines))
-            rest = rest.substring(from: end).trimmingCharacters(in: .whitespacesAndNewlines) as NSString
-            limit = chunkLimit
-        }
-        if rest.length > 0 {
-            chunks.append(rest as String)
-        }
-        return chunks
-    }
-
-    static func language(for text: String, fallback: Locale) -> String {
-        let han = text.unicodeScalars.filter { (0x3400 ... 0x9FFF).contains($0.value) }.count
-        let latin = text.unicodeScalars.filter { (0x41 ... 0x5A).contains($0.value) || (0x61 ... 0x7A).contains($0.value) }.count
-        if han == 0, latin == 0 {
-            return fallback.language.languageCode?.identifier == "zh" ? "zh-CN" : "en-US"
-        }
-        return han * 2 >= latin ? "zh-CN" : "en-US"
-    }
-}
-
-struct ChatSpeechScope: Hashable {
-    let configuration: GatewayConfiguration
-    let conversationID: String
-    let transcriptID: String?
-}
-
-struct ChatSpeechReply: Equatable {
-    let id: String
-    let text: String
-}
-
-struct ChatSpeechObservation: Equatable {
-    let scope: ChatSpeechScope
-    let replies: [ChatSpeechReply]
-}
-
 // swiftlint:disable:next type_body_length
 @MainActor @Observable final class ChatReadAloud: NSObject, AVAudioPlayerDelegate {
     static let shared = ChatReadAloud()
 
-    enum State { case idle, loading, playing, paused, waiting, failed }
+    enum State { case idle, loading, playing, paused }
 
     private struct Position {
         var chunk = 0
@@ -98,11 +17,13 @@ struct ChatSpeechObservation: Equatable {
     private final class Reading {
         var queue: [ChatSpeechReply]
         var seen: Set<String>
-        var position = Position()
+        var firstRowID: String
+        var position: Position?
 
-        init(queue: [ChatSpeechReply], seen: Set<String>) {
+        init(queue: [ChatSpeechReply], seen: Set<String>, firstRowID: String) {
             self.queue = queue
             self.seen = seen
+            self.firstRowID = firstRowID
         }
     }
 
@@ -113,6 +34,10 @@ struct ChatSpeechObservation: Equatable {
     private(set) var chunkCount = 0
     private(set) var position: TimeInterval = 0
     private(set) var duration: TimeInterval = 0
+    private(set) var owner: UUID?
+    private(set) var continuousEnabled = false
+    private(set) var canEnableContinuous = false
+
     private var chunks: [String] = []
     private var language = "en-US"
     private var player: AVAudioPlayer?
@@ -126,9 +51,11 @@ struct ChatSpeechObservation: Equatable {
     private var remoteTargets: [(MPRemoteCommand, Any)] = []
     @ObservationIgnored private var readings: [ChatSpeechScope: Reading] = [:]
     @ObservationIgnored private var activeScope: ChatSpeechScope?
-    private(set) var owner: UUID?
+    @ObservationIgnored private var activeConfiguration: GatewayConfiguration?
     @ObservationIgnored private var replies: [ChatSpeechReply] = []
+    @ObservationIgnored private var firstRowID = ""
     @ObservationIgnored private var fallbackLocale = Locale(identifier: "en-US")
+    @ObservationIgnored private var playbackAllowed = true
     @ObservationIgnored private var playbackPosition = Position()
     @ObservationIgnored private let synthesize: @MainActor (GatewayClient, String, String) async throws -> Data
 
@@ -139,41 +66,117 @@ struct ChatSpeechObservation: Equatable {
         super.init()
     }
 
-    func show(_ observation: ChatSpeechObservation?, owner: UUID, locale: Locale) {
-        guard let observation else { leave(owner: owner); return }
-        let scope = observation.scope
-        if activeScope != scope {
-            if let previousOwner = self.owner {
-                leave(owner: previousOwner)
+    private func normalized(_ scope: ChatSpeechScope) -> ChatSpeechScope {
+        let trimmed = scope.transcriptID?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return ChatSpeechScope(
+            configuration: scope.configuration,
+            conversationID: scope.conversationID,
+            transcriptID: trimmed?.isEmpty == false ? trimmed : nil
+        )
+    }
+
+    private func switchScope(to scope: ChatSpeechScope) {
+        if let previousOwner = owner {
+            leave(owner: previousOwner)
+        }
+        if let activeConfiguration, activeConfiguration != scope.configuration {
+            readings.removeAll()
+        }
+        if scope.transcriptID != nil {
+            let draftScope = ChatSpeechScope(configuration: scope.configuration, conversationID: scope.conversationID, transcriptID: nil)
+            if let draft = readings.removeValue(forKey: draftScope) {
+                readings[scope] = draft
             }
             readings = readings.filter { key, _ in
                 key.configuration == scope.configuration && (key.conversationID != scope.conversationID || key == scope)
             }
-            activeScope = scope
+        }
+        activeConfiguration = scope.configuration
+        activeScope = scope
+    }
+
+    private func markOlderRowsSeen(in reading: Reading, rowIDs: [String]) {
+        if !reading.firstRowID.isEmpty, firstRowID != reading.firstRowID,
+           let firstKnown = rowIDs.firstIndex(of: reading.firstRowID), firstKnown > 0
+        {
+            for rowID in rowIDs.prefix(firstKnown) {
+                reading.seen.insert(rowID)
+            }
+        }
+        reading.firstRowID = firstRowID
+    }
+
+    func show(_ observation: ChatSpeechObservation?, owner: UUID, locale: Locale) {
+        guard let observation else { leave(owner: owner); return }
+        let scope = normalized(observation.scope)
+        if activeScope != scope {
+            switchScope(to: scope)
         }
         self.owner = owner
         replies = observation.replies
+        firstRowID = observation.rowIDs.first ?? ""
         fallbackLocale = locale
-        guard let reading = readings[scope] else { return }
+        playbackAllowed = observation.playbackAllowed
+        canEnableContinuous = observation.canEnableContinuous
+        guard let reading = readings[scope] else {
+            continuousEnabled = false
+            return
+        }
+        continuousEnabled = true
+        markOlderRowsSeen(in: reading, rowIDs: observation.rowIDs)
         let anchor = replies.lastIndex { reading.seen.contains($0.id) }.map { $0 + 1 } ?? 0
         for reply in replies.dropFirst(anchor) where reading.seen.insert(reply.id).inserted {
             reading.queue.append(reply)
         }
-        if state == .idle || state == .waiting {
+        if !reading.queue.isEmpty, state == .idle, playbackAllowed {
             playNext()
+        }
+    }
+
+    func toggleContinuous(owner: UUID) {
+        guard self.owner == owner, let scope = activeScope else { return }
+        if readings[scope] != nil {
+            readings.removeValue(forKey: scope)
+            continuousEnabled = false
+            stopOutput()
+        } else {
+            guard canEnableContinuous else { return }
+            readings[scope] = Reading(queue: [], seen: Set(replies.map(\.id)), firstRowID: firstRowID)
+            continuousEnabled = true
         }
     }
 
     func leave(owner: UUID) {
         guard self.owner == owner else { return }
-        if let activeScope, let reading = readings[activeScope], !reading.queue.isEmpty {
-            reading.position = Position(chunk: chunkIndex, offset: player?.currentTime ?? playbackPosition.offset,
-                                        autoplay: state == .playing || (state == .loading && playbackPosition.autoplay))
+        if let activeScope, let reading = readings[activeScope], reading.queue.first?.id == sourceID, sourceID != nil {
+            reading.position = Position(
+                chunk: chunkIndex,
+                offset: player?.currentTime ?? playbackPosition.offset,
+                autoplay: state == .playing || (state == .loading && playbackPosition.autoplay)
+            )
         }
         self.owner = nil
         activeScope = nil
         replies = []
+        firstRowID = ""
+        continuousEnabled = false
+        canEnableContinuous = false
         stopOutput()
+    }
+
+    func togglePlayback() {
+        switch state {
+        case .playing:
+            player?.pause()
+            state = .paused
+            updateNowPlaying()
+        case .paused:
+            player?.play()
+            state = .playing
+            updateNowPlaying()
+        case .idle, .loading:
+            break
+        }
     }
 
     func toggle(id: String, text: String, locale: Locale, gateway: GatewayClient, conversationID: String? = nil) {
@@ -182,46 +185,47 @@ struct ChatSpeechObservation: Equatable {
         }
         if sourceID == id {
             switch state {
-            case .playing:
-                player?.pause()
-                state = .paused
-                updateNowPlaying()
-                return
-            case .paused:
-                player?.play()
-                state = .playing
-                updateNowPlaying()
+            case .playing, .paused:
+                togglePlayback()
                 return
             case .loading:
-                stop()
                 return
-            case .idle, .waiting, .failed: break
+            case .idle:
+                break
             }
         }
         if let scope = activeScope, scope.conversationID == conversationID {
-            let next = replies.firstIndex { $0.id == id }.map { Array(replies.dropFirst($0 + 1)) } ?? []
-            readings[scope] = Reading(queue: [ChatSpeechReply(id: id, text: text)] + next,
-                                      seen: Set(replies.map(\.id)).union([id]))
-            fallbackLocale = locale
-            playNext()
+            guard playbackAllowed else { return }
+            if let reading = readings[scope] {
+                reading.seen.insert(id)
+                reading.queue.removeAll { $0.id == id }
+                reading.queue.insert(ChatSpeechReply(id: id, text: text), at: 0)
+                reading.position = nil
+                fallbackLocale = locale
+                playNext()
+            } else {
+                start(id: id, text: text, locale: locale, gateway: gateway)
+            }
         } else {
             start(id: id, text: text, locale: locale, gateway: gateway)
         }
     }
 
     private func playNext() {
-        guard let scope = activeScope, let reading = readings[scope] else { stopOutput(); return }
+        guard let scope = activeScope, let reading = readings[scope], playbackAllowed else {
+            stopOutput()
+            return
+        }
         while let reply = reading.queue.first {
             if start(id: reply.id, text: reply.text, locale: fallbackLocale,
-                     gateway: GatewayClient(configuration: scope.configuration), at: reading.position)
+                     gateway: GatewayClient(configuration: scope.configuration), at: reading.position ?? Position())
             {
                 return
             }
             reading.queue.removeFirst()
-            reading.position = Position()
+            reading.position = nil
         }
         stopOutput()
-        state = .waiting
     }
 
     @discardableResult
@@ -243,14 +247,19 @@ struct ChatSpeechObservation: Equatable {
         return true
     }
 
-    func stop() {
-        if let activeScope {
-            readings.removeValue(forKey: activeScope)
-        }
-        stopOutput()
+    func dismissError() {
+        errorMessage = nil
     }
 
-    private func stopOutput() {
+    func stop(preserveError: Bool = false) {
+        if let activeScope, let reading = readings[activeScope] {
+            reading.queue.removeAll()
+            reading.position = nil
+        }
+        stopOutput(preserveError: preserveError)
+    }
+
+    private func stopOutput(preserveError: Bool = false) {
         generation += 1
         fetchTask?.cancel()
         fetchTask = nil
@@ -277,7 +286,9 @@ struct ChatSpeechObservation: Equatable {
         }
         sourceID = nil
         state = .idle
-        errorMessage = nil
+        if !preserveError {
+            errorMessage = nil
+        }
         chunks = []
         chunkIndex = 0
         chunkCount = 0
@@ -336,8 +347,7 @@ struct ChatSpeechObservation: Equatable {
         } catch {
             guard generation == self.generation, !Task.isCancelled else { return }
             let message = error.localizedDescription
-            stopOutput()
-            state = .failed
+            stop(preserveError: true)
             errorMessage = message
         }
     }
@@ -424,10 +434,10 @@ struct ChatSpeechObservation: Equatable {
                       reading.queue.first?.id == self.sourceID
             {
                 reading.queue.removeFirst()
-                reading.position = Position()
+                reading.position = nil
                 self.playNext()
             } else {
-                self.stop()
+                self.stopOutput()
             }
         }
     }

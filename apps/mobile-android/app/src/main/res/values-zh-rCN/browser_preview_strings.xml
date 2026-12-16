@@ -50,4 +50,22 @@
   <string name="browser_preview_stop_failed">无法停止浏览器任务，请重试。</string>
   <string name="browser_preview_embedded_handoff_hint">请在源电脑 xopc 内置浏览器的原标签完成操作，再交还给 Agent。</string>
   <string name="browser_preview_chrome_handoff_hint">请在来源电脑的 Chrome 中完成操作，然后在 xopc 扩展中选择「交还给 Agent」。</string>
+  <string name="browser_vault_title">保险箱</string>
+  <string name="browser_vault_fill">填入</string>
+  <string name="browser_vault_otp">动态码</string>
+  <string name="browser_vault_hint">助手已暂停。只填入当前网站，核对后请自行提交。</string>
+  <string name="browser_vault_empty">此网站没有保存的账号。可在桌面端的保险箱中添加。</string>
+  <string name="browser_vault_retry">重试</string>
+  <string name="browser_vault_close">关闭</string>
+  <string name="browser_vault_error">无法访问保险箱，请检查连接和接管状态后重试。</string>
+  <string name="browser_vault_missing">没有找到登录框，请切换到密码登录后重试。</string>
+  <string name="browser_vault_missing_code">请先打开网站的动态码输入框。</string>
+  <string name="browser_vault_filled">已填入账号和密码，请核对后提交。</string>
+  <string name="browser_vault_user">已填入账号，请在网页上继续。</string>
+  <string name="browser_vault_password">已填入密码，请核对后提交。</string>
+  <string name="browser_vault_code">已填入动态码，剩余 %d 秒</string>
+  <string name="browser_vault_expired">动态码已过期，请重新填入。</string>
+  <string name="browser_vault_control_error">操作未完成，请检查连接和控制权后重试。</string>
+  <string name="browser_vault_loading">正在加载账号</string>
+  <string name="browser_vault_wait">正在填入…</string>
 </resources>

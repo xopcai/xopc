@@ -337,7 +337,7 @@ struct MessageBubble: View {
                         Image(systemName: readAloud.sourceID == message.id && readAloud.state == .playing ? "pause" : "speaker.wave.2")
                     }
                 }
-                .disabled(!canReadAloud || (readAloud.sourceID == message.id && readAloud.state == .loading))
+                .disabled(!canReadAloud || readAloud.state == .loading)
                 .accessibilityIdentifier("chat-read-aloud-\(message.id)")
             }
             ShareLink(item: message.text) { Label("分享", systemImage: "square.and.arrow.up") }

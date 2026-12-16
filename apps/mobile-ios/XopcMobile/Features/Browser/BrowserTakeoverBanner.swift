@@ -42,7 +42,7 @@ struct BrowserLiveHeaderButton: View {
             radius: 22,
             restingBackground: needsUser ? mobileTheme.attention : mobileTheme.panel
         ))
-        .accessibilityLabel(needsUser ? "浏览器等待接管" : "查看实时浏览器")
+        .accessibilityLabel(needsUser ? String(localized: "浏览器等待接管") : String(localized: "查看实时浏览器"))
         .accessibilityIdentifier("chat-header-browser-live")
     }
 }
@@ -56,6 +56,7 @@ struct ChatBrowserActivityCard: View {
     let onOpen: () -> Void
     let onTakeover: () -> Void
     let onStop: () -> Void
+    @State private var confirmingStop = false
 
     private var waiting: Bool {
         status.resolvedStatus == .needsUser
@@ -73,26 +74,26 @@ struct ChatBrowserActivityCard: View {
         default: break
         }
         if waiting {
-            return "需要你操作网页"
+            return String(localized: "需要你操作网页")
         }
         if status.resolvedStatus == .human {
-            return "人工操作中"
+            return String(localized: "人工操作中")
         }
         if status.assistanceId != nil {
-            return "正在恢复浏览器操作"
+            return String(localized: "正在恢复浏览器操作")
         }
         if let label = status.actionLabel?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty {
             return label
         }
-        return "正在浏览网页"
+        return String(localized: "正在浏览网页")
     }
 
     private var detailText: String {
         if status.handoffBrowser == "embedded" {
-            return "请在源电脑 xopc 内置浏览器的原标签完成操作，再交还给 Agent。"
+            return String(localized: "请在源电脑 xopc 内置浏览器的原标签完成操作，再交还给 Agent。")
         }
         if needsSourceDevice {
-            return "需要在电脑的 Chrome 中完成，完成后在扩展里选择「交还给 Agent」"
+            return String(localized: "需要在电脑的 Chrome 中完成，完成后在扩展里选择「交还给 Agent」")
         }
         let reason = status.reason?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let domain = status.displayDomain.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -105,7 +106,7 @@ struct ChatBrowserActivityCard: View {
         if !domain.isEmpty {
             return domain
         }
-        return waiting ? "需要你在浏览器中完成登录或验证操作" : ""
+        return waiting ? String(localized: "需要你在浏览器中完成登录或验证操作") : ""
     }
 
     private var dotColor: Color {
@@ -180,7 +181,7 @@ struct ChatBrowserActivityCard: View {
             if status.available, !needsSourceDevice, !status.isPrivacyPaused {
                 HStack(spacing: 8) {
                     Button(action: waiting ? onTakeover : onOpen) {
-                        Text(waiting ? "我来操作" : "打开浏览器")
+                        Text(waiting ? String(localized: "我来操作") : String(localized: "打开浏览器"))
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(mobileTheme.onAction)
                             .padding(.horizontal, 14)
@@ -207,7 +208,7 @@ struct ChatBrowserActivityCard: View {
                     Spacer(minLength: 0)
 
                     if status.isManaged {
-                        Button(action: onStop) {
+                        Button { confirmingStop = true } label: {
                             Text("停止")
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(mobileTheme.onAttention)
@@ -216,8 +217,15 @@ struct ChatBrowserActivityCard: View {
                                 .background(mobileTheme.onAttention.opacity(0.12), in: Capsule())
                         }
                         .buttonStyle(.plain)
-                        .disabled(isBusy)
+                        .disabled(isBusy || status.browserSessionId?.isEmpty != false)
+                        .onChange(of: [status.browserSessionId, status.runId, status.assistanceId]) { _, _ in
+                            confirmingStop = false
+                        }
                         .accessibilityIdentifier("browser-banner-stop")
+                        .confirmationDialog("终止浏览器任务？", isPresented: $confirmingStop, titleVisibility: .visible) {
+                            Button("终止任务", role: .destructive, action: onStop)
+                            Button("取消", role: .cancel) {}
+                        }
                     }
                 }
                 .padding(.horizontal, 12)

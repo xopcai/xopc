@@ -6,9 +6,8 @@ import {
 import type { AssistantMessage } from '@earendil-works/pi-ai';
 
 import type { UserTurnAttachment } from '../../gateway/user-turn-input.js';
-import { extractExternalToolProductDelivery } from '../../mcp/product-delivery.js';
+import { extractExternalToolProductDelivery, normalizeXopcCapabilityId } from '../../mcp/product-delivery.js';
 import { getProjectForSession } from '../../projects/workspace.js';
-import { isXopcDatabaseOpen } from '../../storage/sqlite/connection.js';
 import { getExternalTurnReplacement } from '../../storage/sqlite/session-turn-replace-repository.js';
 import { loadTranscriptRowsForSession } from '../../storage/sqlite/transcript-repository.js';
 import {
@@ -19,7 +18,7 @@ import { getSessionInteractionPolicy } from '../session/interaction-policy-state
 import { injectSourceContextsIntoUserMessage } from '../source-context/injector.js';
 import { summarizeSourceContext, type AgentSourceContext } from '../source-context/types.js';
 import { AsyncQueue } from '../service/async-queue.js';
-import { activeRuns, type SteerExternalTurnOptions } from './active-turns.js';
+import { activeRuns, PendingMcpSurfaces, type SteerExternalTurnOptions } from './active-turns.js';
 import { clearExternalSessionApprovals } from './approval-memory.js';
 import { resolveExternalPermissionMode } from './permission-mode.js';
 import { prepareExternalAttachments } from './attachments.js';
@@ -245,6 +244,7 @@ export async function* runExternalProjectTurn(
   const messages = new Map<string, string>();
   const thoughts = new Map<string, string>();
   const tools = new Map<string, { toolCallId: string; tool: ExternalRuntimeToolCall }>();
+  let pendingMcpSurfaces = new PendingMcpSurfaces();
   const finishedTools = new Set<string>();
   const finishedMessages = new Set<string>();
   const finishedThoughts = new Set<string>();
@@ -403,6 +403,11 @@ export async function* runExternalProjectTurn(
         details: baseDetails,
       });
       if (embedded) baseDetails.delivery = embedded;
+    }
+    if (!isError) {
+      const capabilityId = normalizeXopcCapabilityId(tracked.tool.toolName);
+      const surface = pendingMcpSurfaces.take(capabilityId, tracked.tool.args, baseDetails);
+      if (surface) baseDetails.delivery ??= surface;
     }
     const normalized = { content, details: baseDetails };
 
@@ -803,6 +808,7 @@ export async function* runExternalProjectTurn(
           messages.clear();
           thoughts.clear();
           tools.clear();
+          pendingMcpSurfaces = new PendingMcpSurfaces();
           finishedTools.clear();
           finishedMessages.clear();
           finishedThoughts.clear();
@@ -877,7 +883,10 @@ export async function* runExternalProjectTurn(
   };
 
   const runPromise = execute().finally(() => queue.close());
-  activeRuns.set(conversationId, { runId, stop, finished: runPromise, steer: handleSteerRequest });
+  activeRuns.set(conversationId, {
+    runId, stop, finished: runPromise, steer: handleSteerRequest,
+    get pendingMcpSurfaces() { return pendingMcpSurfaces; },
+  });
   void runPromise.catch(() => {});
   try {
     yield* queue;

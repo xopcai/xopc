@@ -1305,7 +1305,7 @@ export class BrowserRuntime {
         const decision = await this.options.requestActionApproval(taskKey, freshBefore, {
           operation: 'Fill saved login',
           destination: meta.origin,
-          fingerprint: meta.id,
+          fingerprint: `${meta.id}:${meta.updatedAt}`,
           summary: `Fill saved Vault login "${meta.label}" (${meta.usernameHint}) on ${meta.origin}. Passwords stay hidden from the Agent.`,
         });
         if (decision === 'waiting') {
@@ -1318,14 +1318,17 @@ export class BrowserRuntime {
             freshBefore,
           );
         }
-        if (
-          signal?.aborted
-          || this.humanControlledTasks.has(taskKey)
-          || this.options.isHumanControlled?.(taskKey)
-          || parseHttpOrigin(liveHandle.getUrl()) !== meta.origin
-        ) {
-          return failure('STALE_OBSERVATION', 'Browser page or control state changed after approval. Observe before retrying.');
-        }
+      }
+
+      const current = params.vault.getMeta(meta.id);
+      if (signal?.aborted) return failure('ABORTED', 'Operation was aborted.');
+      if (
+        !current || current.updatedAt !== meta.updatedAt || current.policy !== meta.policy
+        || this.sessionsByTask.get(taskKey) !== session || session.closing
+        || this.humanControlledTasks.has(taskKey) || this.options.isHumanControlled?.(taskKey)
+        || parseHttpOrigin(liveHandle.getUrl()) !== meta.origin
+      ) {
+        return failure('STALE_OBSERVATION', 'Login, page or control changed. Review the current page before retrying.');
       }
 
       let resolved: ReturnType<BrowserVaultService['resolveSecretForOrigin']>;
@@ -1341,8 +1344,8 @@ export class BrowserRuntime {
       let fillOutcome: { filledUsername: boolean; filledPassword: boolean };
       try {
         fillOutcome = await fillCredentials(meta.origin, resolved.secret);
-      } catch (error) {
-        return failureFromError(error, signal);
+      } catch {
+        return failure('TARGET_NOT_FOUND', 'Could not fill this page. Check the login form before retrying.');
       }
 
       liveHandle.invalidateRefs();

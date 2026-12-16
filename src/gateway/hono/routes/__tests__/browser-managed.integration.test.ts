@@ -191,6 +191,8 @@ it('completes the managed browser live view, privacy-isolated takeover, input, a
     const { payload: taken } = await takeoverRes.json() as { payload: { controlEpoch: number; ownControl: boolean } };
     expect(taken).toMatchObject({ ownControl: true, controlEpoch: 1 });
 
+    const otherPreview = await fetch(`${base}/api/browser/preview/${conversation.key}?clientId=pc-2`, { headers });
+    await expect(otherPreview.json()).resolves.toMatchObject({ privacyPaused: true, url: '', title: '' });
     const pcFrame = await fetch(`${base}/api/browser/managed/${conversation.key}/frame?after=0&clientId=pc-2`, { headers });
     expect(pcFrame.status).toBe(423);
     const pcTakeover = await fetch(`${base}/api/browser/managed/${conversation.key}/takeover`, {
@@ -266,6 +268,12 @@ it('completes the managed browser live view, privacy-isolated takeover, input, a
       url: 'https://kyfw.12306.cn/otn/resources/login.html',
       title: '12306 Login',
     });
+    const staleReturn = await fetch(`${base}/api/browser/managed/${conversation.key}/handback`, {
+      method: 'POST', headers,
+      body: JSON.stringify({ clientId: 'phone-1', epoch: 1, browserSessionId: 'pw-session-1', assistanceId: qrWait.id }),
+    });
+    expect(staleReturn.status).toBe(409);
+    expect(resumeBrowserAssistance).not.toHaveBeenCalledWith(conversation.key, qrWait.id);
     const directResumeRes = await fetch(`${base}/api/browser/managed/${conversation.key}/handback`, {
       method: 'POST',
       headers,
@@ -322,6 +330,9 @@ it('grants paired mobile clients access to every managed browser takeover endpoi
     ['POST', '/api/browser/managed/conv-1/input'],
     ['POST', '/api/browser/managed/conv-1/viewport'],
     ['POST', '/api/browser/managed/conv-1/stop'],
+    ['GET', '/api/browser/vault'],
+    ['POST', '/api/browser/managed/conv-1/vault-fill'],
+    ['POST', '/api/browser/managed/conv-1/vault-totp'],
   ];
   for (const [method, path] of routes) {
     const scope = requiredGatewayScope(method, path);
