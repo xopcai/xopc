@@ -166,7 +166,8 @@ export function useComposerEditor(options: UseComposerEditorOptions): UseCompose
     if (!el || isComposing) return;
     updateComposerSkillLabels(el, resolveSkillLabel);
     if (resolveContextRef) updateComposerContextRefLabels(el, resolveContextRef);
-    resizeEditorNow();
+    // Scope changes refresh the resolvers even when there are no pills to resize.
+    if (el.querySelector('[data-skill], [data-context-ref-id]')) resizeEditorNow();
   }, [resolveSkillLabel, resolveContextRef, isComposing, resizeEditorNow]);
 
   useLayoutEffect(() => {

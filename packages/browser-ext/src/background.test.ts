@@ -7,7 +7,7 @@ const mocks = vi.hoisted(() => ({
   registerBrowserEndpoint: vi.fn(),
   getAccessProfile: vi.fn(),
   gatewayFetch: vi.fn(),
-  clients: [] as Array<{ connect: ReturnType<typeof vi.fn>; disconnect: ReturnType<typeof vi.fn>; retryNow: ReturnType<typeof vi.fn>;
+  clients: [] as Array<{ sendPing: ReturnType<typeof vi.fn>; connect: ReturnType<typeof vi.fn>; disconnect: ReturnType<typeof vi.fn>; retryNow: ReturnType<typeof vi.fn>;
     getTransportState: ReturnType<typeof vi.fn>; endpoint?: any }>,
 }));
 
@@ -20,10 +20,11 @@ vi.mock('./logger', () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn()
 vi.mock('@xopcai/endpoint-tools-client', () => ({
   EndpointToolRegistry: class { descriptors() { return []; } },
   EndpointToolHostController: class { connect() {} disconnect() {} },
-  EndpointContextPublisher: class { start() {} stop() {} tick() {} },
+  readBrowserEnvironment: vi.fn(),
 }));
 vi.mock('@xopcai/realtime-client', () => ({
   RealtimeClient: class {
+    sendPing = vi.fn();
     connect = vi.fn();
     disconnect = vi.fn();
     retryNow = vi.fn();
@@ -35,6 +36,7 @@ vi.mock('@xopcai/realtime-client', () => ({
 }));
 
 const profile = { gatewayId: 'gateway', deviceId: 'device', gatewayPublicKey: 'key', gatewayUrl: 'http://127.0.0.1:18790' };
+let panelListener: (port: chrome.runtime.Port) => void;
 let messageListener: (message: { type: string }, sender: unknown, reply: (result: unknown) => void) => void;
 let alarmListener: (alarm: { name: string }) => void;
 let storageListener: (changes: Record<string, any>, area: string) => void;
@@ -58,7 +60,9 @@ beforeEach(() => {
   createAlarm = vi.fn().mockResolvedValue(undefined);
   clearAlarm = vi.fn().mockResolvedValue(true);
   vi.stubGlobal('chrome', {
-    runtime: { id: 'extension', onMessage: { addListener: (listener: typeof messageListener) => { messageListener = listener; } }, onInstalled: { addListener: vi.fn() },
+    runtime: { id: 'extension', getURL: (path: string) => 'chrome-extension://extension/' + path,
+      onConnect: { addListener: (listener: typeof panelListener) => { panelListener = listener; } },
+      onMessage: { addListener: (listener: typeof messageListener) => { messageListener = listener; } }, onInstalled: { addListener: vi.fn() },
       onStartup: { addListener: vi.fn() }, sendMessage: vi.fn().mockResolvedValue(undefined) },
     sidePanel: { setPanelBehavior: vi.fn().mockResolvedValue(undefined) },
     contextMenus: { onClicked: { addListener: vi.fn() } },
@@ -96,8 +100,8 @@ describe('background browser connection recovery', () => {
     expect(mocks.clients[0]?.connect).toHaveBeenCalledOnce();
   });
 
-  it('uses the saved pairing and starts realtime before optional compatibility discovery', async () => {
-    mocks.gatewayFetch.mockImplementation(() => new Promise(() => {}));
+  it('uses the saved pairing and only signals changes in side panel visibility', async () => {
+    vi.useFakeTimers();
     await import('./background');
     await settle();
     expect(mocks.autoConnectLocalGateway).not.toHaveBeenCalled();
@@ -107,9 +111,34 @@ describe('background browser connection recovery', () => {
     await client.endpoint.createHello();
     await client.endpoint.createHello();
     expect(mocks.registerBrowserEndpoint).toHaveBeenCalledExactlyOnceWith(profile);
+    const panel = () => {
+      const onMessage = vi.fn(), onDisconnect = vi.fn(), postMessage = vi.fn();
+      panelListener({
+        name: 'browser/sidepanel', sender: { id: 'extension', url: chrome.runtime.getURL('dist/sidepanel.html') },
+        onMessage: { addListener: onMessage }, onDisconnect: { addListener: onDisconnect }, postMessage,
+      } as unknown as chrome.runtime.Port);
+      return { postMessage, visible: (visible: boolean) => onMessage.mock.calls[0]![0]({ visible }),
+        disconnect: () => onDisconnect.mock.calls[0]![0]() };
+    };
+    const first = panel();
     client.endpoint.onReady({ endpointId: 'endpoint', turnToken: 'token' });
-    expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({ type: 'browser/endpoint-ready', claim: { endpointId: 'endpoint', token: 'token' } });
-    expect(mocks.gatewayFetch).toHaveBeenCalledWith('/api/endpoint-tools/compatibility', { signal: expect.any(AbortSignal) }, profile);
+    expect(first.postMessage).toHaveBeenLastCalledWith({ claim: { endpointId: 'endpoint', token: 'token' } });
+    expect(mocks.gatewayFetch).not.toHaveBeenCalled();
+    expect(client.endpoint.getHeartbeat()).toEqual({ availability: 'foreground', contextAvailability: 'background' });
+    first.visible(true);
+    const second = panel();
+    second.visible(true);
+    first.disconnect();
+    expect(client.sendPing).toHaveBeenCalledOnce();
+    expect(client.endpoint.getHeartbeat().contextAvailability).toBe('foreground');
+    second.visible(false);
+    expect(client.sendPing).toHaveBeenCalledTimes(2);
+    expect(client.endpoint.getHeartbeat().contextAvailability).toBe('background');
+    second.visible(true);
+    client.endpoint.onDisconnected();
+    expect(second.postMessage).toHaveBeenLastCalledWith({ claim: undefined, error: undefined });
+    second.disconnect();
+    expect(client.endpoint.getHeartbeat().contextAvailability).toBe('background');
   });
 
   it('does not interrupt an in-progress handshake when the watchdog fires', async () => {

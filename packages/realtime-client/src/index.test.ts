@@ -220,7 +220,7 @@ describe('RealtimeClient', () => {
   });
 
   it('attaches endpoint identity and routes endpoint messages on the same socket', async () => {
-    const socket = new FakeSocket();
+    let socket = new FakeSocket();
     const onReady = vi.fn();
     const onMessage = vi.fn();
     const client = new RealtimeClient({
@@ -230,7 +230,12 @@ describe('RealtimeClient', () => {
       issueTicket: async () => issuedTicket(),
       createWebSocket: () => socket,
     });
+    vi.useFakeTimers();
+    let availability: 'foreground' | 'background' = 'foreground';
+    let locale = 'en-US';
     client.setEndpoint({
+      getHeartbeat: () => ({ availability }),
+      getEnvironment: () => ({ timezone: 'Asia/Shanghai', locale }),
       createHello: async () => ({
         principalId: 'p1', endpointId: 'e1', connectionInstanceId: crypto.randomUUID(),
         displayName: 'Web', kind: 'web', platform: 'web', appVersion: '1',
@@ -260,6 +265,28 @@ describe('RealtimeClient', () => {
       },
     }) });
     expect(onReady).toHaveBeenCalledWith({ endpointId: 'e1', turnToken: 't'.repeat(32) });
+    const last = () => JSON.parse(socket.sent.at(-1)!).payload;
+    const acknowledge = (environmentSequence: number) =>
+      socket.onmessage?.({ data: serverMessage('realtime.pong', { environmentSequence }) });
+    expect(last().environment).toEqual({ sequence: 1, timezone: 'Asia/Shanghai', locale });
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(last().environment.sequence).toBe(1);
+    acknowledge(1);
+    client.sendPing();
+    expect(last()).toEqual({ availability: 'foreground' });
+    availability = 'background';
+    locale = 'zh-CN';
+    client.sendPing();
+    expect(last()).toEqual({ availability: 'background' });
+    availability = 'foreground';
+    client.sendPing();
+    expect(last().environment).toEqual({ sequence: 2, timezone: 'Asia/Shanghai', locale });
+    acknowledge(1);
+    client.sendPing();
+    expect(last().environment.sequence).toBe(2);
+    acknowledge(2);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(last()).toEqual({ availability: 'foreground' });
 
     const cancel = {
       protocolVersion: ENDPOINT_PROTOCOL_VERSION,
@@ -277,6 +304,16 @@ describe('RealtimeClient', () => {
     }) });
     expect(onMessage).toHaveBeenCalledWith(cancel);
     client.disconnect();
+    socket = new FakeSocket();
+    client.connect();
+    await vi.waitFor(() => expect(socket.onopen).not.toBeNull());
+    socket.open();
+    socket.onmessage?.({ data: serverMessage('realtime.ready', {
+      ...readyPayload(), endpoint: { endpointId: 'e1', turnToken: 'u'.repeat(32) },
+    }) });
+    expect(last().environment).toEqual({ sequence: 1, timezone: 'Asia/Shanghai', locale });
+    client.disconnect();
+    vi.useRealTimers();
   });
 
   it('rejects oversized client frames locally without closing the socket', async () => {

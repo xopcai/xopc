@@ -266,6 +266,11 @@ function openDatabaseAtPath(pathname: string): XopcDatabase {
     });
 
     ensureXopcDatabaseSchema(db);
+    // Bound the local read mapping so long history scans can use OS-cached pages
+    // without enlarging the SQLite heap cache. WAL and synchronous settings stay unchanged.
+    if (pathname !== ':memory:' && (process.arch === 'arm64' || process.arch === 'x64')) {
+      db.exec('PRAGMA mmap_size = 268435456');
+    }
     ensureDatabasePermissions(pathname);
 
     log.info({ path: pathname }, 'Opened xopc SQLite database');

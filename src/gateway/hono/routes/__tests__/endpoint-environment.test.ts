@@ -25,7 +25,7 @@ it('does not allow device or proxy credentials to access another context source'
   expect((await app.request(`${root}/endpoints/phone-a`)).status).toBe(403);
   actor = { kind: 'device', principalId: 'device-a', deviceId: 'device-a', scopes: ['device.self'] };
   expect((await app.request(`${root}/endpoints/phone-a`)).status).toBe(200);
-  expect(requiredGatewayScope('POST', `${root}/reports`)).toBe('device.self');
+  expect((await app.request(`${root}/reports`, { method: 'POST' })).status).toBe(404);
   expect(requiredGatewayScope('GET', '/api/user-context/environment-other')).toBe('gateway.admin');
   contexts.close();
 });

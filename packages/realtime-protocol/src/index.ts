@@ -1,6 +1,7 @@
 import {
   clientEndpointMessageSchema,
   desktopDeviceFrameProofSchema,
+  endpointAvailabilitySchema,
   endpointHelloPayloadSchema,
   serverEndpointMessageSchema,
 } from '@xopcai/endpoint-tools-protocol';
@@ -74,6 +75,14 @@ export const realtimeSubscriptionSchema = z.object({
   view: z.literal('compact').optional(),
 });
 
+const environmentSequence = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
+const endpointEnvironmentSchema = z.strictObject({
+  sequence: environmentSequence,
+  timezone: z.string().min(1).max(80),
+  locale: z.string().min(1).max(80),
+});
+export type EndpointEnvironment = z.infer<typeof endpointEnvironmentSchema>;
+
 export const clientRealtimeMessageSchema = z.discriminatedUnion('kind', [
   envelope('realtime.hello', z.object({
     ticket: z.string().min(32).max(512),
@@ -91,7 +100,9 @@ export const clientRealtimeMessageSchema = z.discriminatedUnion('kind', [
     topics: z.array(realtimeTopicSchema).min(1).max(100),
   })),
   envelope('realtime.ping', z.object({
-    availability: z.enum(['foreground', 'background']).optional(),
+    availability: endpointAvailabilitySchema.optional(),
+    contextAvailability: endpointAvailabilitySchema.optional(),
+    environment: endpointEnvironmentSchema.optional(),
   })),
   envelope('browser.preview', browserPreviewClientSchema),
   envelope('endpoint.message', clientEndpointMessageSchema),
@@ -128,7 +139,7 @@ export const serverRealtimeMessageSchema = z.discriminatedUnion('kind', [
     earliestSeq: sequenceSchema,
     recoverable: z.boolean(),
   })),
-  envelope('realtime.pong', z.object({})),
+  envelope('realtime.pong', z.object({ environmentSequence: environmentSequence.optional() })),
   envelope('browser.preview', browserPreviewServerSchema),
   envelope('realtime.error', z.object({
     code: z.string().min(1).max(80),

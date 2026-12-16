@@ -7,6 +7,7 @@ import {
 } from '../api/registry-api';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useGatewayStore } from '@/stores/gateway-store';
 import { chooseModelThinking, modelPreferenceForAgent, type AppContextEnvelope } from '@xopcai/gateway-contract';
 
 import {
@@ -60,13 +61,15 @@ export function useChatSession(options?: { fixedConversationId?: string; taskId?
     locationState,
   } = useChatSessionRoute(options?.fixedConversationId);
 
-  const sessionMgrRef = useRef(new SessionManager());
+  const [sessionManager] = useState(() => new SessionManager());
+  const sessionMgrRef = useRef(sessionManager);
   const loadingSessionRef = useRef(false);
   const sendingRef = useRef(false);
   const streamingRef = useRef(false);
   const thinkingSupportGenRef = useRef(0);
   const streamBusyRef = useRef(false);
-  const [timelineItems, setTimelineItems] = useState<SessionTimelineItem[]>([]);
+  const gatewayUrl = useGatewayStore(state => state.baseUrl);
+  const [timeline, setTimeline] = useState<{ scope: string; items: SessionTimelineItem[] }>();
 
   const sendMessageRef = useRef<
     (
@@ -89,11 +92,9 @@ export function useChatSession(options?: { fixedConversationId?: string; taskId?
     [],
   );
 
-  const messagesLenRef = useRef(0);
-
   const focusedConversationId = routedFocusedConversationId;
   const initLoading = useChatSessionStore((s) => s.initLoading);
-  const loadingMore = useChatSessionStore((s) => s.loadingMore);
+  const loadingMore = useChatSessionStore((s) => Boolean(focusedConversationId && s.loadingHistory.has(focusedConversationId)));
   const shellError = useChatSessionStore((s) => s.shellError);
   /** URL is visible-session truth; do not read the store via lagging `focusedConversationId`. */
   const visibleConversationId = viewConversationId;
@@ -130,10 +131,8 @@ export function useChatSession(options?: { fixedConversationId?: string; taskId?
     prevHasConfiguredModelsRef.current = hasConfiguredModels;
     prevConfigRunBusyRef.current = busy;
     if (!visibleConversationId || busy) return;
-    const current = useChatSessionStore.getState().sessions[visibleConversationId];
-    // Initial config is loaded by useChatSessionInit / loadSessionById; avoid duplicating
-    // it on every session switch when config is already present.
-    if (!modelsChanged && !runJustSettled && current?.configVersion !== undefined) return;
+    // Initial configuration is already requested alongside history.
+    if (!modelsChanged && !runJustSettled) return;
     void sessionMgrRef.current.loadSessionAgentConfig(visibleConversationId)
       .then((cfg) => patchSessionAgentConfigView(visibleConversationId, cfg)).catch(() => undefined);
   }, [visibleConversationId, sending, streaming, hasConfiguredModels]);
@@ -156,10 +155,6 @@ export function useChatSession(options?: { fixedConversationId?: string; taskId?
       window.removeEventListener('session-updated', refreshOnProjectChange);
     };
   }, [visibleConversationId]);
-
-  useEffect(() => {
-    messagesLenRef.current = sessionSlice?.messages.length ?? 0;
-  }, [sessionSlice?.messages.length]);
 
   useEffect(() => {
     sendingRef.current = sending;
@@ -293,7 +288,6 @@ export function useChatSession(options?: { fixedConversationId?: string; taskId?
     sendingRef,
     streamingRef,
     loadingSessionRef,
-    messagesLenRef,
     thinkingSupportGenRef,
     navigateToSession,
     resolveAgentIdForPost,
@@ -305,6 +299,11 @@ export function useChatSession(options?: { fixedConversationId?: string; taskId?
     hasMore,
     taskId: options?.taskId,
   });
+
+  // Prefetched sessions already have a config and skip the normal load callback.
+  useEffect(() => {
+    if (focusedConversationId && sessionModel) void refreshModelThinkingSupport(sessionModel);
+  }, [focusedConversationId, sessionModel, refreshModelThinkingSupport]);
 
   const restoreLiveCacheIfNeeded = useCallback((key: string) => {
     if (
@@ -375,60 +374,39 @@ export function useChatSession(options?: { fixedConversationId?: string; taskId?
     resetVisibleChatShell();
   }, [resetVisibleChatShell]);
 
-  const applyAgentConfig = useCallback(
-    (
-      conversationId: string,
-      cfg: {
-        model: string;
-        thinkingLevel?: string | null;
-        reasoningLevel?: string | null;
-        activityDetail?: {
-          default: string;
-          override: string | null;
-          effective: string;
-          source: 'session' | 'default';
-        };
-        effectiveWorkspacePath?: string | null;
-        workspaceSource?: 'execution_environment' | 'project' | 'session_override' | 'agent_default_root' | 'agent_workspace';
-      },
-    ) => {
-      patchSessionAgentConfigView(conversationId, cfg);
-      void refreshModelThinkingSupport(cfg.model);
-    },
-    [refreshModelThinkingSupport],
-  );
-
   const patchInitUi = useCallback((patch: { loading?: boolean; error?: string | null }) => {
     const store = useChatSessionStore.getState();
     if (patch.loading !== undefined) store.setInitLoading(patch.loading);
     if (patch.error !== undefined) store.setShellError(patch.error);
   }, []);
 
+  const timelineScope = JSON.stringify([gatewayUrl, token, focusedConversationId, options?.taskId]);
   const loadTimelineById = useCallback(
     async (key: string) => {
       try {
         const items = await sessionMgrRef.current.loadTimeline(key, options?.taskId);
         if (routeConversationIdRef.current !== key) return;
-        setTimelineItems(items);
+        const scope = JSON.stringify([gatewayUrl, token, key, options?.taskId]);
+        setTimeline(previous => previous?.scope === scope && previous.items === items ? previous : { scope, items });
       } catch {
         if (routeConversationIdRef.current === key) {
-          setTimelineItems([]);
+          setTimeline(undefined);
         }
       }
     },
-    [routeConversationIdRef, options?.taskId],
+    [routeConversationIdRef, options?.taskId, token, gatewayUrl],
   );
 
   // The outline reads the full transcript on the Gateway. Restore any cached outline immediately
   // and defer the background sync slightly so it never contends with the initial switch paint.
   const historyReady = sessionSlice?.historyStatus === 'ready';
+  const timelineItems = useMemo(() => {
+    if (isNewRoute || !focusedConversationId || !historyReady) return [];
+    if (timeline?.scope === timelineScope) return timeline.items;
+    return (!options?.taskId && sessionManager.getCachedTimeline(focusedConversationId)) || [];
+  }, [focusedConversationId, historyReady, isNewRoute, options?.taskId, sessionManager, timeline, timelineScope]);
   useEffect(() => {
-    if (isNewRoute || !focusedConversationId || !historyReady) {
-      setTimelineItems([]);
-      return;
-    }
-    const cached = !options?.taskId ? sessionMgrRef.current.getCachedTimeline(focusedConversationId) : undefined;
-    setTimelineItems(cached ?? []);
+    if (isNewRoute || !focusedConversationId || !historyReady) return;
     const timer = window.setTimeout(() => {
       void loadTimelineById(focusedConversationId);
     }, 160);
@@ -443,7 +421,7 @@ export function useChatSession(options?: { fixedConversationId?: string; taskId?
     sessionMgrRef,
     loadSessionById,
     loadTimelineById,
-    applyAgentConfig,
+    applyAgentConfig: patchSessionAgentConfigView,
   });
 
   const projectPreparation = useChatSessionInit({
@@ -464,7 +442,7 @@ export function useChatSession(options?: { fixedConversationId?: string; taskId?
     tryResumeAgentRun,
     restoreLiveCacheIfNeeded,
     adoptEmptySession,
-    applyAgentConfig,
+    applyAgentConfig: patchSessionAgentConfigView,
     patchInitUi,
   });
   const preparedAgent = chatAgentsData?.items.find(agent => agent.id === projectPreparation?.agentId);

@@ -13,6 +13,7 @@ import { createMcpHeaderEntry, type McpHeaderEntry } from '@/features/connectors
 import { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
 import { fetchJson } from '@/lib/fetch';
+import { useDeadlineReached } from '@/lib/use-deadline-reached';
 import { apiUrl } from '@/lib/url';
 import { useLocaleStore } from '@/stores/locale-store';
 
@@ -26,7 +27,7 @@ type Setup = { setupId: string; serverId: string; conversationId: string; versio
   secretFields?: Array<{ id: string; label: string }>; helpUrl?: string; nextRetryAt?: number;
   diagnosis?: { recovery?: { reason?: string } };
   planApproval?: { sources: Array<{ url: string }>; execution?: { command: string; args: string[]; cwd?: string; sourceUrl: string }; endpoint?: string; purpose: string };
-  phase: string; expired: boolean; requiresRecheck?: boolean; authorizationUrl?: string; authState?: string;
+  phase: string; expired: boolean; expiresAt?: number; requiresRecheck?: boolean; authorizationUrl?: string; authState?: string;
   errorCode?: string; replyDelivery?: string; reloadRequired?: boolean; continuationQueued?: boolean; objective?: string };
 const copy = {
   zh: { title: '连接服务', secret: '访问密钥', hint: '仅保存到凭据服务，不进入聊天或模型。',
@@ -84,8 +85,24 @@ export function McpConversationSetupDialog({ setupId, onClose }: { setupId: stri
   const language = useLocaleStore(state => state.language);
   const t = copy[language];
   const path = `/api/mcp/setup/${encodeURIComponent(setupId)}`;
-  const { data, error, mutate } = useSWR(path, async url => (await fetchJson<{ payload: Setup }>(apiUrl(url))).payload,
-    { refreshInterval: value => value && (value.returnChannel === 'weixin' && value.phase === 'ready' && !['delivered', 'failed'].includes(value.replyDelivery ?? '') || !['ready', 'cancelled'].includes(value.phase)) ? 1000 : 0 });
+  const { data: setup, error, mutate } = useSWR(path, async url => (await fetchJson<{ payload: Setup }>(apiUrl(url))).payload,
+    { refreshInterval: value => value?.phase === 'authorizing' && !value.expired ? 1000 : 0,
+      revalidateOnReconnect: false, revalidateOnFocus: false });
+  const expired = useDeadlineReached(setup?.expiresAt);
+  const data = expired && setup && setup.phase !== 'ready' ? { ...setup, expired: true } : setup;
+  const retryDue = useDeadlineReached(setup?.nextRetryAt);
+  useEffect(() => {
+    const refresh = () => { void mutate(); };
+    const changed = (event: Event) => {
+      if ((event as CustomEvent<{ conversationId?: string }>).detail?.conversationId === setup?.conversationId) refresh();
+    };
+    window.addEventListener('session-mcp-setup-changed', changed);
+    window.addEventListener('gateway-realtime-connected', refresh);
+    return () => {
+      window.removeEventListener('session-mcp-setup-changed', changed);
+      window.removeEventListener('gateway-realtime-connected', refresh);
+    };
+  }, [setup?.conversationId, mutate]);
   const [token, setToken] = useState('');
   const [secrets, setSecrets] = useState<Record<string, string>>({});
   const [reauthMethod, setReauthMethod] = useState<ReauthMethod>('bearer');
@@ -131,7 +148,7 @@ export function McpConversationSetupDialog({ setupId, onClose }: { setupId: stri
     token || apiKey || Object.values(secrets).some(Boolean)
     || customHeaders.some(entry => entry.key.trim() || entry.value.trim()),
   );
-  const waitingRetry = Boolean(data?.nextRetryAt && data.nextRetryAt > Date.now());
+  const waitingRetry = Boolean(data?.nextRetryAt && !retryDue);
   const nonEmptyHeaders = customHeaders.filter(entry => entry.key.trim() || entry.value.trim());
   const fieldsReady = flexibleReauth
     ? reauthMethod === 'oauth' || reauthMethod === 'none'

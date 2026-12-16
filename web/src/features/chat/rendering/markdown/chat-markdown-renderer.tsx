@@ -1,3 +1,5 @@
+import { LongHistoryTail } from '../../messages/measuring-chat-tail';
+import { HistoryMarkdown, historySections } from './history-markdown';
 import { longLiteral } from './long-markdown';
 import { createMathBudget } from './math-budget';
 import { createDuplicateImageLinkTracker, isGenericImageLinkLabel } from './duplicate-image-links';
@@ -311,6 +313,13 @@ export const ChatMarkdownRenderer = memo(function ChatMarkdownRenderer({
     }
     return null;
   }, [content, mode, streaming]);
+  const longTail = useContext(LongHistoryTail);
+  const [initialDocument] = useState(() => {
+    if (!longTail || literal || mode !== 'static' || FRAGMENT_CANDIDATE_RE.test(content)
+      || MATH_CANDIDATE_RE.test(content) || wholeDocument(content)) return;
+    const parts = historySections(content);
+    return parts && { content, parts };
+  });
   const [initialBlocks] = useState(() => mode === 'streaming' && !literal ? chatBlocks(content).length : 0);
   const hasMath = mode === 'streaming' || MATH_CANDIDATE_RE.test(content);
   const hasCjk = mode === 'streaming' || CJK_CANDIDATE_RE.test(content);
@@ -353,6 +362,15 @@ export const ChatMarkdownRenderer = memo(function ChatMarkdownRenderer({
   }, [content, streamingMetricsKey]);
   const markdownClass = ['markdown-body xopc-chat-markdown', compact ? 'markdown-compact' : '',
           breaks ? 'markdown-breaks' : '', onWorkspaceFileOpen ? 'markdown-workspace-links' : '', className].filter(Boolean).join(' ');
+  const renderMarkdown = (source: string, classes: string, key?: number) => (
+    <Streamdown key={key} className={classes}
+          mode={mode} isAnimating={streaming} animated={false} parseIncompleteMarkdown={streaming}
+          components={components} plugins={plugins} controls={false} BlockComponent={ChatBlock}
+          parseMarkdownIntoBlocksFn={mode === 'static' ? STATIC_NOOP_BLOCKS : chatBlocks} remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins}
+          urlTransform={defaultUrlTransform}>
+          {source}
+        </Streamdown>
+  );
   return <ImageLightboxProvider interactive closeLabel={messages(locale).chat.attachmentPreviewClose}><EnvironmentContext.Provider value={environment}><BlockSourceContext.Provider value={content}><RevealBudgetContext.Provider value={budget}>
     <div ref={host} className="markdown-render-boundary" data-chat-markdown={id}>
       <PartErrorBoundary content={content}>
@@ -360,13 +378,10 @@ export const ChatMarkdownRenderer = memo(function ChatMarkdownRenderer({
           {literal.kind === 'paragraph' ? <p>{literal.text}</p>
             : <ChatCodeBlock code={literal.text} language={literal.language} incomplete={literal.incomplete}
                 renderMermaid={false} actions={false} copy={codeCopy} />}
-        </div> : <Streamdown className={markdownClass}
-          mode={mode} isAnimating={streaming} animated={false} parseIncompleteMarkdown={streaming}
-          components={components} plugins={plugins} controls={false} BlockComponent={ChatBlock}
-          parseMarkdownIntoBlocksFn={mode === 'static' ? STATIC_NOOP_BLOCKS : chatBlocks} remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins}
-          urlTransform={defaultUrlTransform}>
-          {content}
-        </Streamdown>}
+        </div> : initialDocument && initialDocument.content === content && !streaming
+          ? <HistoryMarkdown className={markdownClass} sections={initialDocument.parts.map((part, index) =>
+              renderMarkdown(part, 'markdown-stream-block', index))} />
+          : renderMarkdown(content, markdownClass)}
       </PartErrorBoundary>
       {linkError ? <p role="alert" className="mt-2 text-sm text-danger">{messages(locale).chat.contentLinks.failed}</p> : null}
     </div>

@@ -11,9 +11,11 @@ import { allProjectOptions } from '@/features/sessions/session-filter-projects';
 import { SidebarTaskList } from '../sidebar-task-list';
 import { fetchSidebarChatList, listSessions } from '@/features/sessions/session-api';
 import { automationApi, type AutomationRun } from '@/features/automations/automation-api';
+import { subscribeRealtimeTopic } from '@/features/gateway/gateway-realtime';
 import type { SessionMetadata } from '@/features/sessions/session.types';
 
 vi.mock('@/features/automations/automation-api', () => ({ automationApi: { runs: vi.fn(), getRun: vi.fn() } }));
+vi.mock('@/features/gateway/gateway-realtime', () => ({ subscribeRealtimeTopic: vi.fn(() => () => {}) }));
 
 vi.mock('@/stores/gateway-store', async () => {
   const { create } = await import('zustand');
@@ -59,6 +61,20 @@ it('marks configuration chats with an icon in the existing list without a duplic
   expect(chats.querySelectorAll('[title="Automation setup"] svg')).toHaveLength(2);
   expect(chats.querySelector('button[aria-label="Expand execution history"]')).toBeNull();
   expect(listSessions).toHaveBeenCalledWith(expect.objectContaining({ excludeAutomationRuns: true, rootConversationsOnly: true }));
+  const topic = 'resources:automations';
+  const listener = vi.mocked(subscribeRealtimeTopic).mock.calls.find(([name]) => name === topic)?.[1];
+  expect(listener).toBeDefined();
+  vi.mocked(automationApi.runs).mockClear();
+  await act(async () => {
+    listener!.onEvent({ topic, seq: 1, event: 'automation.changed', data: { automationId: 'other' } });
+  });
+  expect(automationApi.runs).not.toHaveBeenCalled();
+  vi.mocked(automationApi.runs).mockResolvedValue({ runs: [{ id: 'first', automationId: 'news', status: 'queued' } as AutomationRun] });
+  await act(async () => {
+    listener!.onEvent({ topic, seq: 2, event: 'automation.changed', data: { automationId: 'news' } });
+  });
+  expect(automationApi.runs).toHaveBeenCalledOnce();
+  expect(chats.querySelector('button[aria-label="Expand execution history"]')).not.toBeNull();
 });
 
 function LocationProbe() {

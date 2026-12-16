@@ -211,10 +211,11 @@ describe('endpoint tool principal routes', () => {
       endpointId: 'mobile-1',
       selectedAt: 42,
     };
+    let selected = false;
     const bindings = {
-      get: () => binding,
-      select: () => binding,
-      clear: () => true,
+      get: () => selected ? binding : undefined,
+      select: () => { selected = true; return binding; },
+      clear: () => { selected = false; return true; },
     };
     const app = new Hono();
     app.use('*', async (c, next) => {
@@ -245,6 +246,10 @@ describe('endpoint tool principal routes', () => {
     const remove = await app.request(path, { method: 'DELETE' });
     expect(remove.status).toBe(200);
     await expect(remove.json()).resolves.toMatchObject({ payload: { removed: true } });
+    expect((await app.request(path)).status).toBe(404);
+    const optional = await app.request(`${path}?optional=1`);
+    expect(optional.status).toBe(200);
+    await expect(optional.json()).resolves.toEqual({ ok: true, payload: null });
   });
 
   it('prevents a device from selecting another device endpoint', async () => {

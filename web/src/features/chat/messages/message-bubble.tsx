@@ -405,22 +405,8 @@ export const MessageBubble = memo(function MessageBubble({
     setDeleteConfirmOpen(false);
   }, []);
 
-  const userMessageMayOverflow = useMemo(() => {
-    if (!isUser) return false;
-    if (userCopyText.length >= 240) return true;
-    let lines = 1;
-    for (let i = 0; i < userCopyText.length; i++) {
-      if (userCopyText.charCodeAt(i) === 10 && ++lines >= 6) return true;
-    }
-    return false;
-  }, [isUser, userCopyText]);
-
   useLayoutEffect(() => {
     if (!isUser) return;
-    if (!userMessageMayOverflow) {
-      setUserMessageCanExpand(false);
-      return;
-    }
     const el = userMessageContentRef.current;
     if (!el) return;
 
@@ -432,12 +418,14 @@ export const MessageBubble = memo(function MessageBubble({
       setUserMessageCanExpand(el.scrollHeight > lineHeight * 10 + 1);
     };
 
-    measure();
-    if (typeof ResizeObserver === 'undefined') return undefined;
+    // Reserve the disclosure before the first paint for long submissions.
+    // Observe short text too, since it can wrap past ten lines in a narrow pane.
+    if (userCopyText.length >= 240 || typeof ResizeObserver === 'undefined') measure();
+    if (typeof ResizeObserver === 'undefined') return;
     const resizeObserver = new ResizeObserver(measure);
     resizeObserver.observe(el);
     return () => resizeObserver.disconnect();
-  }, [isUser, userMessageMayOverflow, displayForFlow, userCopyText]);
+  }, [isUser, displayForFlow, userCopyText]);
 
   useLayoutEffect(() => {
     if (isUser) setUserMessageExpanded(false);

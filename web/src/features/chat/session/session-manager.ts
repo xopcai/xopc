@@ -132,9 +132,10 @@ const PREPARATION_POLL_MS = 1_000;
 const PREPARATION_TIMEOUT_MS = 60_000;
 
 function captureScope(): () => void {
-  const identity = useGatewayStore.getState().conversationId;
+  const { baseUrl, conversationId } = useGatewayStore.getState();
   return () => {
-    if (useGatewayStore.getState().conversationId !== identity) throw new Error('Active Gateway identity changed');
+    const active = useGatewayStore.getState();
+    if (active.baseUrl !== baseUrl || active.conversationId !== conversationId) throw new Error('Active Gateway identity changed');
   };
 }
 
@@ -227,24 +228,22 @@ async function readErrorMessage(res: Response): Promise<string> {
   return typeof body.error === 'string' ? body.error : body.error?.message ?? `HTTP ${res.status}`;
 }
 
-/** Session list + history via REST; auth from `apiFetch` (gateway token store). */
-const TIMELINE_CACHE_MAX = 16;
+const TIMELINE_CACHE_MAX = 8;
+const TIMELINE_ITEM_BUDGET = 20_000;
 
+function sessionRequestKey(conversationId: string, taskId?: string): string {
+  const gateway = useGatewayStore.getState();
+  return JSON.stringify([gateway.baseUrl, gateway.conversationId, conversationId, taskId]);
+}
+
+/** Session list + history via REST; auth from `apiFetch` (gateway token store). */
 export class SessionManager {
   private readonly timelineCache = new Map<string, { cursor: string; items: SessionTimelineItem[] }>();
 
-  private timelineCacheKey(conversationId: string): string {
-    return `${useGatewayStore.getState().conversationId ?? ''}\0${conversationId}`;
+  getCachedTimeline(conversationId: string): SessionTimelineItem[] | undefined {
+    return this.timelineCache.get(sessionRequestKey(conversationId))?.items;
   }
 
-  getCachedTimeline(conversationId: string): SessionTimelineItem[] | undefined {
-    const cacheKey = this.timelineCacheKey(conversationId);
-    const hit = this.timelineCache.get(cacheKey);
-    if (!hit) return undefined;
-    this.timelineCache.delete(cacheKey);
-    this.timelineCache.set(cacheKey, hit);
-    return hit.items;
-  }
   async forkSessionAtTurn(
     sourceConversationId: string,
     lastTurnId: string,
@@ -367,7 +366,9 @@ export class SessionManager {
       }
       return draftAgentConfig(draft);
     }
-    const existing = _agentConfigInflight.get(conversationId);
+    assertScope();
+    const configKey = sessionRequestKey(conversationId);
+    const existing = _agentConfigInflight.get(configKey);
     if (existing) return existing;
 
     const pending = (async () => {
@@ -375,12 +376,14 @@ export class SessionManager {
         apiUrl(`/api/sessions/${encodeURIComponent(conversationId)}/agent-config`),
       );
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return parseSessionAgentConfigResponse(await res.json());
+      const config = parseSessionAgentConfigResponse(await res.json());
+      assertScope();
+      return config;
     })().finally(() => {
-      _agentConfigInflight.delete(conversationId);
+      _agentConfigInflight.delete(configKey);
     });
 
-    _agentConfigInflight.set(conversationId, pending);
+    _agentConfigInflight.set(configKey, pending);
     return pending;
   }
 
@@ -588,9 +591,11 @@ export class SessionManager {
     taskId?: string,
     messagesAtRequest?: Message[],
   ): Promise<SessionLoadResult> {
+    const assertScope = captureScope();
     if (!taskId) await this.reconcileDraft(conversationId);
     if (!taskId && await readLocalSessionDraft(conversationId)) return { messages: [], hasMore: false };
-    const dedupeKey = `${taskId ?? conversationId}\0${offset}\0${beforeCursor ?? ''}`;
+    assertScope();
+    const dedupeKey = `${sessionRequestKey(conversationId, taskId)}\0${offset}\0${beforeCursor ?? ''}`;
     const existing = _sessionLoadInflight.get(dedupeKey);
     // A completion refresh must not share a request begun against an older local transcript,
     // while an initial prefetch (undefined) and a newly marked loading slice ([]) share the same empty base.
@@ -616,11 +621,18 @@ export class SessionManager {
               })),
         );
         if (!res.ok) throw new Error(`HTTP ${res.status}: ${res.statusText}`);
-        return parseSessionMessagePage(await res.json());
+        const page = await res.json();
+        assertScope();
+        return parseSessionMessagePage(page);
       };
 
       let data = await loadPage(offset, beforeCursor);
-      if (data.session.transcriptId) await rememberSessionTranscript(conversationId, data.session.transcriptId);
+      // Older pages cannot establish a new transcript identity. A late page
+      // must not overwrite a reset, or block scrolling on an IndexedDB write.
+      if (!offset && !beforeCursor && data.session.transcriptId) {
+        await rememberSessionTranscript(conversationId, data.session.transcriptId);
+        assertScope();
+      }
       let raw = data.session.messages;
       let messages = sessionWireToUiMessages(raw);
       let hasMore = data.pagination.hasMore;
@@ -673,15 +685,17 @@ export class SessionManager {
   }
 
   async loadTimeline(conversationId: string, taskId?: string): Promise<SessionTimelineItem[]> {
+    const assertScope = captureScope();
     if (!taskId) {
       await this.reconcileDraft(conversationId);
       if (await readLocalSessionDraft(conversationId)) return [];
     }
-    const timelineKey = this.timelineCacheKey(conversationId);
+    assertScope();
+    const timelineKey = sessionRequestKey(conversationId, taskId);
     const previous = !taskId ? this.timelineCache.get(timelineKey) : undefined;
     const params = new URLSearchParams({ sync: '1' });
     if (previous) params.set('since', previous.cursor);
-    const cacheKey = taskId ? 'task:' + taskId : timelineKey + '?' + params;
+    const cacheKey = timelineKey + '?' + params;
     const existing = _timelineInflight.get(cacheKey);
     if (existing) return existing;
 
@@ -698,6 +712,7 @@ export class SessionManager {
         append?: boolean;
         cursor?: string;
       };
+      assertScope();
       if (data.ok !== true || !Array.isArray(data.items)) {
         throw new Error('Invalid session timeline response');
       }
@@ -707,12 +722,14 @@ export class SessionManager {
         : data.items;
       if (!taskId) {
         this.timelineCache.delete(timelineKey);
-        if (data.cursor) {
+        if (data.cursor && items.length <= TIMELINE_ITEM_BUDGET) {
           this.timelineCache.set(timelineKey, { cursor: data.cursor, items });
-          while (this.timelineCache.size > TIMELINE_CACHE_MAX) {
-            const oldest = this.timelineCache.keys().next().value;
-            if (oldest === undefined) break;
-            this.timelineCache.delete(oldest);
+          let count = 0;
+          for (const entry of this.timelineCache.values()) count += entry.items.length;
+          for (const [id, entry] of this.timelineCache) {
+            if (this.timelineCache.size <= TIMELINE_CACHE_MAX && count <= TIMELINE_ITEM_BUDGET) break;
+            this.timelineCache.delete(id);
+            count -= entry.items.length;
           }
         }
       }

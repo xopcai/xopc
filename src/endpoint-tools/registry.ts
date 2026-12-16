@@ -49,6 +49,7 @@ export interface EndpointConnectionSnapshot {
 }
 
 type EndpointConnection = EndpointConnectionSnapshot & {
+  contextAvailability: EndpointAvailability;
   transport: EndpointTransport;
   turnToken: string;
   toolByName: Map<string, RegisteredEndpointTool>;
@@ -162,6 +163,7 @@ export class EndpointRegistry {
       appVersion: hello.appVersion,
       lifecycle: 'online',
       availability: hello.availability,
+      contextAvailability: hello.kind === 'browser' || hello.kind === 'desktop' ? 'background' : hello.availability,
       lastHeartbeatAt: now,
       tools: [],
       transport,
@@ -193,25 +195,35 @@ export class EndpointRegistry {
     connectionId: string,
     availability: EndpointAvailability,
     now = Date.now(),
+    contextAvailability?: EndpointAvailability,
   ): void {
     const connection = this.requireConnection(endpointId, connectionId);
     const previous = connection.availability;
     connection.availability = availability;
+    // A live browser worker or visible desktop window need not have an active viewer.
+    connection.contextAvailability = connection.kind === 'browser' || connection.kind === 'desktop'
+      ? contextAvailability ?? 'background' : availability;
     connection.lastHeartbeatAt = now;
     if (previous !== availability) {
       for (const listener of this.availabilityListeners) listener(endpointId, availability);
     }
   }
 
+  contextPresence(endpointId: string, connectionId: string) {
+    const connection = this.connectionByEndpointId.get(endpointId);
+    if (!connection || connection.connectionId !== connectionId) return undefined;
+    const availability = connection.kind !== 'browser' && connection.availability === 'background'
+      ? 'background' : connection.contextAvailability;
+    return { availability, lastHeartbeatAt: connection.lastHeartbeatAt };
+  }
+
   updateWorkspaceSummary(
     endpointId: string,
     connectionId: string,
     workspaceSummary: EndpointWorkspaceSummary,
-    now = Date.now(),
   ): void {
     const connection = this.requireConnection(endpointId, connectionId);
     connection.workspaceSummary = structuredClone(workspaceSummary);
-    connection.lastHeartbeatAt = now;
     for (const listener of this.changeListeners) listener(endpointId, 'catalog');
   }
 

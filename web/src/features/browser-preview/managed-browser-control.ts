@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import useSWR from 'swr';
+import useSWR, { useSWRConfig } from 'swr';
+import useSWRSubscription from 'swr/subscription';
 import { create } from 'zustand';
 import type { BrowserActivityDriver } from '@xopcai/gateway-contract';
 
@@ -100,21 +101,40 @@ export async function resumeManagedBrowserTask(conversationId: string, clientId:
 type TakeoverRequest = { sessionId: string; assistanceId?: string; workspaceTabId: string };
 const useTakeoverRequests = create<Record<string, TakeoverRequest>>(() => ({}));
 
+function isPreviewActive(preview?: BrowserPreviewStatus | null) {
+  return preview?.available && !preview.stopped && preview.status !== 'ended';
+}
+
+function subscribeToPreview(conversationId: string, refresh: () => void) {
+  const unsubscribe = subscribeRealtimeTopic(`session:${conversationId}`, {
+    onEvent: event => { if (event.event === 'browser.live.updated') refresh(); },
+    onGap: refresh,
+  });
+  const onAssistance = (event: Event) => {
+    if ((event as CustomEvent<{ conversationId?: string }>).detail?.conversationId === conversationId) refresh();
+  };
+  window.addEventListener('browser-assistance-required', onAssistance);
+  window.addEventListener('gateway-realtime-connected', refresh);
+  return () => {
+    unsubscribe();
+    window.removeEventListener('browser-assistance-required', onAssistance);
+    window.removeEventListener('gateway-realtime-connected', refresh);
+  };
+}
+
 export function useBrowserPreviewStatus(conversationId?: string | null, interval = 4000) {
   const identity = useGatewayStore(state => state.conversationId);
+  const key = conversationId ? [`/api/browser/preview/${encodeURIComponent(conversationId)}`, identity] as const : null;
+  const { mutate } = useSWRConfig();
   const result = useSWR(
-    conversationId ? [`/api/browser/preview/${encodeURIComponent(conversationId)}`, identity] : null,
+    key,
     ([path]) => fetchJson<BrowserPreviewStatus>(apiUrl(path)),
-    { refreshInterval: interval, shouldRetryOnError: false },
+    { refreshInterval: preview => isPreviewActive(preview) ? interval : 0, shouldRetryOnError: false },
   );
-  const { mutate } = result;
-  useEffect(() => {
-    if (!conversationId || !interval) return;
-    return subscribeRealtimeTopic(`session:${conversationId}`, {
-      onEvent: event => { if (event.event === 'browser.live.updated') void mutate(); },
-      onGap: () => { void mutate(); },
-    });
-  }, [conversationId, interval, mutate]);
+  // Share one realtime listener across the header, activity card and preview panel.
+  useSWRSubscription(interval ? key : null, () =>
+    subscribeToPreview(conversationId!, () => { void mutate(key); }),
+  );
   return result;
 }
 
@@ -200,25 +220,27 @@ export function useManagedBrowserControl(conversationId: string, workspaceTabId:
     mounted.current = true;
     setResolved(false);
     void refresh();
-    const timer = window.setInterval(() => { void refresh(); }, 1500);
     const onHidden = () => { if (document.hidden) void release(true); else void refresh(); };
     const onPageHide = () => { void release(true); };
     document.addEventListener('visibilitychange', onHidden);
     window.addEventListener('pagehide', onPageHide);
-    const unsubscribe = subscribeRealtimeTopic(`session:${conversationId}`, {
-      onEvent: event => { if (event.event === 'browser.live.updated') void refresh(); },
-      onGap: () => { void refresh(); },
-    });
+    const unsubscribe = subscribeToPreview(conversationId, refresh);
     return () => {
       mounted.current = false;
       ++revision.current;
-      window.clearInterval(timer);
       document.removeEventListener('visibilitychange', onHidden);
       window.removeEventListener('pagehide', onPageHide);
       unsubscribe();
       void release(true);
     };
   }, [conversationId, enabled, refresh, release]);
+
+  const pollStatus = enabled && isPreviewActive(status);
+  useEffect(() => {
+    if (!pollStatus) return;
+    const timer = window.setInterval(() => { void refresh(); }, 1500);
+    return () => window.clearInterval(timer);
+  }, [pollStatus, refresh]);
 
   useEffect(() => {
     if (!enabled || !status?.ownControl) return;

@@ -1,5 +1,5 @@
 import { sha256 } from '@noble/hashes/sha256';
-export { EndpointContextPublisher, type EndpointContextPublisherOptions } from './context.js';
+export { readBrowserEnvironment } from './context.js';
 import {
   ENDPOINT_PROTOCOL_VERSION,
   canonicalJson,
@@ -248,12 +248,6 @@ export class EndpointToolHostController {
       invocation.controller.abort();
       this.active.delete(id);
     }
-  }
-
-  publishAvailability(): void {
-    this.send('endpoint.availability_changed', {
-      availability: this.options.getAvailability(),
-    });
   }
 
   private publishProviderStates(): void {

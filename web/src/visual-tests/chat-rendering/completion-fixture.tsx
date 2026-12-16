@@ -7,6 +7,8 @@ import { MessageList } from '@/features/chat/messages/message-list';
 import type { Message } from '@/features/chat/messages/messages.types';
 import { pauseChatTailFollowing } from '@/features/chat/scroll/chat-virtual-scroll';
 import { useChatScrollViewport, type UseChatScrollViewportResult } from '@/features/chat/scroll/use-chat-scroll-viewport';
+import { ExtensionProvider } from '@/features/extensions/extension-provider';
+import { ensureLocaleLoaded } from '@/i18n/messages';
 
 export interface ChatCompletionOptions {
   count: number;
@@ -76,6 +78,7 @@ async function waitFor(check: () => boolean): Promise<void> {
 
 /** Exercise the real message list, Markdown scheduler, and scroll controller together. */
 export async function runChatCompletionFixture(root: Root, options: ChatCompletionOptions): Promise<ChatCompletionReport> {
+  await Promise.all([ensureLocaleLoaded('en'), ensureLocaleLoaded('zh')]);
   flushSync(() => root.render(null));
   let controller: UseChatScrollViewportResult | undefined;
   const onViewport = (viewport: UseChatScrollViewportResult) => { controller = viewport; };
@@ -90,7 +93,9 @@ export async function runChatCompletionFixture(root: Root, options: ChatCompleti
     textSurface: 'conversation', timestamp: timestamp + 1, content: [] };
   const answer: Message = { ...opening, content: [{ type: 'text', text: shortAnswer, segmentId: 'answer', presentation: 'pending' }] };
   const render = (messages: Message[], streaming: boolean) => flushSync(() => root.render(
-    <MemoryRouter><CompletionViewport messages={messages} streaming={streaming} options={options} onViewport={onViewport} /></MemoryRouter>,
+    <MemoryRouter><ExtensionProvider>
+      <CompletionViewport messages={messages} streaming={streaming} options={options} onViewport={onViewport} />
+    </ExtensionProvider></MemoryRouter>,
   ));
   render(history, false);
   await waitFor(() => Boolean(controller?.scrollRef.current?.querySelector('[data-chat-message-row]')));

@@ -806,6 +806,39 @@
                     "foreground",
                     "background"
                   ]
+                },
+                "contextAvailability": {
+                  "type": "string",
+                  "enum": [
+                    "foreground",
+                    "background"
+                  ]
+                },
+                "environment": {
+                  "type": "object",
+                  "properties": {
+                    "sequence": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "timezone": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 80
+                    },
+                    "locale": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 80
+                    }
+                  },
+                  "required": [
+                    "sequence",
+                    "timezone",
+                    "locale"
+                  ],
+                  "additionalProperties": false
                 }
               },
               "additionalProperties": false
@@ -1831,53 +1864,6 @@
                       "required": [
                         "invocationId",
                         "event"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "protocolVersion",
-                    "messageId",
-                    "type",
-                    "sentAt",
-                    "payload"
-                  ],
-                  "additionalProperties": false
-                },
-                {
-                  "type": "object",
-                  "properties": {
-                    "protocolVersion": {
-                      "type": "number",
-                      "const": 3
-                    },
-                    "messageId": {
-                      "type": "string",
-                      "format": "uuid",
-                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-                    },
-                    "type": {
-                      "type": "string",
-                      "const": "endpoint.availability_changed"
-                    },
-                    "sentAt": {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 9007199254740991
-                    },
-                    "payload": {
-                      "type": "object",
-                      "properties": {
-                        "availability": {
-                          "type": "string",
-                          "enum": [
-                            "foreground",
-                            "background"
-                          ]
-                        }
-                      },
-                      "required": [
-                        "availability"
                       ],
                       "additionalProperties": false
                     }
@@ -3541,53 +3527,6 @@
                         },
                         "type": {
                           "type": "string",
-                          "const": "endpoint.availability_changed"
-                        },
-                        "sentAt": {
-                          "type": "integer",
-                          "minimum": 0,
-                          "maximum": 9007199254740991
-                        },
-                        "payload": {
-                          "type": "object",
-                          "properties": {
-                            "availability": {
-                              "type": "string",
-                              "enum": [
-                                "foreground",
-                                "background"
-                              ]
-                            }
-                          },
-                          "required": [
-                            "availability"
-                          ],
-                          "additionalProperties": false
-                        }
-                      },
-                      "required": [
-                        "protocolVersion",
-                        "messageId",
-                        "type",
-                        "sentAt",
-                        "payload"
-                      ],
-                      "additionalProperties": false
-                    },
-                    {
-                      "type": "object",
-                      "properties": {
-                        "protocolVersion": {
-                          "type": "number",
-                          "const": 3
-                        },
-                        "messageId": {
-                          "type": "string",
-                          "format": "uuid",
-                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-                        },
-                        "type": {
-                          "type": "string",
                           "const": "endpoint.workspace_summary"
                         },
                         "sentAt": {
@@ -4755,7 +4694,13 @@
             },
             "payload": {
               "type": "object",
-              "properties": {},
+              "properties": {
+                "environmentSequence": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
               "additionalProperties": false
             }
           },

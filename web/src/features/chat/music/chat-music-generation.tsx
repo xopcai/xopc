@@ -5,6 +5,7 @@ import { useEffect, useId, useMemo, useState } from 'react';
 import useSWR from 'swr';
 
 import { Button } from '@/components/ui/button';
+import { useMediaJobRefresh } from '@/features/chat/use-media-job-refresh';
 import { GenerationPlaceholder } from '@/features/chat/generation-placeholder';
 import { MediaGenerationPreview } from '@/features/chat/media-generation-card';
 import { findMediaGenerationReplyIndexes, mediaTimelineId } from '@/features/chat/media-generation-replies';
@@ -62,9 +63,7 @@ export function useChatMusicGeneration(
   const jobsUrl = url && sourceJobId ? `${url}?${new URLSearchParams({ includeJobId: sourceJobId })}` : url;
   const { data, mutate } = useSWR<MusicGenerationSession>(jobsUrl, fetchJson<MusicGenerationSession>);
   const hasActiveJob = data?.jobs.some(job => !['completed', 'failed', 'submission_unknown'].includes(job.state)) ?? false;
-  useEffect(() => {
-    if (!chatBusy && url) void mutate();
-  }, [chatBusy, mutate, url]);
+  useMediaJobRefresh(conversationId, chatBusy, mutate);
 
   useEffect(() => {
     if (!hasActiveJob) return;
@@ -73,20 +72,6 @@ export function useChatMusicGeneration(
     }, 3_000);
     return () => window.clearInterval(timer);
   }, [hasActiveJob, mutate]);
-
-  useEffect(() => {
-    if (!conversationId) return;
-    const refresh = (event: Event) => {
-      const detail = (event as CustomEvent<{ conversationId?: string; key?: string }>).detail;
-      if ((detail?.conversationId ?? detail?.key) === conversationId) void mutate();
-    };
-    window.addEventListener('session-updated', refresh);
-    window.addEventListener('session-transcript-updated', refresh);
-    return () => {
-      window.removeEventListener('session-updated', refresh);
-      window.removeEventListener('session-transcript-updated', refresh);
-    };
-  }, [conversationId, mutate]);
 
   return useMemo<ChatTimelineEntry[]>(() => {
     if (!url || !data?.jobs.length) return [];

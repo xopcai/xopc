@@ -134,7 +134,7 @@ describe('useChatSessionStreaming run lookup', () => {
       const refs = { sessionMgrRef: { current: manager }, sendingRef: { current: false }, streamingRef: { current: false } };
       const load = useChatSessionLoad({
         ...refs, routeConversationIdRef, taskId, conversationId: workerId,
-        loadingSessionRef: { current: false }, messagesLenRef: { current: 0 }, thinkingSupportGenRef: { current: 0 },
+        loadingSessionRef: { current: false }, thinkingSupportGenRef: { current: 0 },
         navigateToSession: vi.fn(), resolveAgentIdForPost: () => 'worker', detachForNewConversation: vi.fn(),
         sessionAgentId: 'worker', currentProjectId: null, hasMore: false,
       });

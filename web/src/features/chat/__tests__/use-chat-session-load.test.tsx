@@ -23,7 +23,7 @@ describe('useChatSessionLoad', () => {
     useChatSessionStore.setState({
       focusedConversationId: conversationId,
       initLoading: false,
-      loadingMore: false,
+      loadingHistory: new Set(),
       shellError: null,
       sessions: {},
     });
@@ -40,7 +40,6 @@ describe('useChatSessionLoad', () => {
         sendingRef: { current: false },
         streamingRef: { current: false },
         loadingSessionRef: { current: false },
-        messagesLenRef: { current: 0 },
         thinkingSupportGenRef: { current: 0 },
         navigateToSession: vi.fn(),
         resolveAgentIdForPost: () => 'main',
@@ -81,7 +80,6 @@ describe('useChatSessionLoad', () => {
         sendingRef: { current: false },
         streamingRef: { current: false },
         loadingSessionRef: { current: false },
-        messagesLenRef: { current: 1 },
         thinkingSupportGenRef: { current: 0 },
         navigateToSession: vi.fn(),
         resolveAgentIdForPost: () => 'main',
@@ -149,7 +147,6 @@ describe('useChatSessionLoad', () => {
         sendingRef: { current: false },
         streamingRef: { current: false },
         loadingSessionRef: { current: false },
-        messagesLenRef: { current: 0 },
         thinkingSupportGenRef: { current: 0 },
         navigateToSession: vi.fn(),
         resolveAgentIdForPost: () => 'main',
@@ -198,7 +195,7 @@ describe('useChatSessionLoad', () => {
         sessionMgrRef: { current: sessionManager },
         routeConversationIdRef: { current: conversationId },
         sendingRef: { current: false }, streamingRef: { current: false },
-        loadingSessionRef: { current: false }, messagesLenRef: { current: 1 },
+        loadingSessionRef: { current: false },
         thinkingSupportGenRef: { current: 0 }, navigateToSession: vi.fn(),
         resolveAgentIdForPost: () => 'main', detachForNewConversation: vi.fn(),
         conversationId, sessionAgentId: 'main', currentProjectId: null, hasMore: false,
@@ -245,7 +242,6 @@ describe('useChatSessionLoad', () => {
         sendingRef: { current: false },
         streamingRef: { current: false },
         loadingSessionRef: { current: false },
-        messagesLenRef: { current: 0 },
         thinkingSupportGenRef: { current: 0 },
         navigateToSession: vi.fn(),
         resolveAgentIdForPost: () => 'main',
@@ -295,7 +291,7 @@ describe('useChatSessionLoad', () => {
       load = useChatSessionLoad({
         sessionMgrRef: { current: sessionManager }, routeConversationIdRef: { current: conversationId },
         sendingRef: { current: false }, streamingRef: { current: false }, loadingSessionRef: { current: false },
-        messagesLenRef: { current: 3 }, thinkingSupportGenRef: { current: 0 }, navigateToSession: vi.fn(),
+        thinkingSupportGenRef: { current: 0 }, navigateToSession: vi.fn(),
         resolveAgentIdForPost: () => 'main', detachForNewConversation: vi.fn(),
         conversationId, sessionAgentId: 'main', currentProjectId: null, hasMore: true,
       });
@@ -314,6 +310,50 @@ describe('useChatSessionLoad', () => {
     }
   });
 
+  it('paginates the new session immediately and ignores late pages from the previous route', async () => {
+    const root = createRoot(document.createElement('div'));
+    const route = { current: 'a' };
+    const row = (timestamp: number): Message => ({ role: 'user', timestamp, content: [] });
+    const releases = new Map<string, () => void>();
+    const manager = {
+      loadSession: vi.fn((key: string) => new Promise(resolve => {
+        releases.set(key, () => resolve({ messages: [row(1)], hasMore: false }));
+      })),
+    } as unknown as SessionManager;
+    const store = useChatSessionStore.getState;
+    for (const id of ['a', 'b']) store().mergeCommittedFromServer(id, [row(2)], true, undefined, undefined, '1');
+    let load!: ReturnType<typeof useChatSessionLoad>;
+    function Harness({ id }: { id: string }) {
+      load = useChatSessionLoad({
+        sessionMgrRef: { current: manager }, routeConversationIdRef: route,
+        sendingRef: { current: false }, streamingRef: { current: false }, loadingSessionRef: { current: false },
+        thinkingSupportGenRef: { current: 0 }, navigateToSession: vi.fn(),
+        resolveAgentIdForPost: () => 'main', detachForNewConversation: vi.fn(),
+        conversationId: id, sessionAgentId: 'main', currentProjectId: null, hasMore: true,
+      });
+      return null;
+    }
+    try {
+      act(() => root.render(<Harness id="a" />));
+      const first = load.loadMoreMessages();
+      await load.loadMoreMessages();
+      route.current = 'b';
+      act(() => root.render(<Harness id="b" />));
+      const second = load.loadMoreMessages();
+      await Promise.resolve();
+      expect(manager.loadSession).toHaveBeenCalledTimes(2);
+      expect(store().loadingHistory).toEqual(new Set(['a', 'b']));
+      releases.get('a')!();
+      await first;
+      expect(store().loadingHistory).toEqual(new Set(['b']));
+      expect(store().sessions.a.messages).toHaveLength(1);
+      releases.get('b')!();
+      await second;
+      expect(store().loadingHistory.size).toBe(0);
+      expect(store().sessions.b.messages.map(message => message.timestamp)).toEqual([1, 2]);
+    } finally { act(() => root.unmount()); }
+  });
+
   it('requests configuration before history resolves instead of adding a second network round trip', async () => {
     const root = createRoot(document.createElement('div'));
     let resolveHistory!: (value: { messages: Message[]; hasMore: boolean }) => void;
@@ -326,7 +366,7 @@ describe('useChatSessionLoad', () => {
       load = useChatSessionLoad({
         sessionMgrRef: { current: manager }, routeConversationIdRef: { current: conversationId },
         sendingRef: { current: false }, streamingRef: { current: false }, loadingSessionRef: { current: false },
-        messagesLenRef: { current: 0 }, thinkingSupportGenRef: { current: 0 }, navigateToSession: vi.fn(),
+        thinkingSupportGenRef: { current: 0 }, navigateToSession: vi.fn(),
         resolveAgentIdForPost: () => 'main', detachForNewConversation: vi.fn(),
         conversationId, sessionAgentId: 'main', currentProjectId: null, hasMore: false,
       });
@@ -359,7 +399,7 @@ describe('useChatSessionLoad', () => {
       load = useChatSessionLoad({
         sessionMgrRef: { current: manager }, routeConversationIdRef: route,
         sendingRef: { current: false }, streamingRef: { current: false }, loadingSessionRef: { current: false },
-        messagesLenRef: { current: 0 }, thinkingSupportGenRef: { current: 0 }, navigateToSession: vi.fn(),
+        thinkingSupportGenRef: { current: 0 }, navigateToSession: vi.fn(),
         resolveAgentIdForPost: () => 'main', detachForNewConversation: vi.fn(),
         conversationId: 'selected', sessionAgentId: 'main', currentProjectId: null, hasMore: false,
       });
@@ -377,6 +417,7 @@ describe('useChatSessionLoad', () => {
       await old;
       expect(useChatSessionStore.getState().shellError).toBeNull();
       expect(manager.loadSessions).not.toHaveBeenCalled();
+      expect(useChatSessionStore.getState().sessions.old.historyStatus).toBe('unknown');
     } finally { act(() => root.unmount()); }
   });
 
@@ -410,7 +451,6 @@ describe('useChatSessionLoad', () => {
         sendingRef: { current: false },
         streamingRef: { current: false },
         loadingSessionRef: { current: false },
-        messagesLenRef: { current: 0 },
         thinkingSupportGenRef: { current: 0 },
         navigateToSession: vi.fn(),
         resolveAgentIdForPost: () => 'main',

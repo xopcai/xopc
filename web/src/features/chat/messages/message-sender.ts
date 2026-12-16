@@ -1,7 +1,6 @@
 import { readInputControl } from '@/features/chat/session/session-input-control';
 import { readClarificationCapabilities } from '@/features/chat/clarification/clarification-capabilities';
 import { normalizeAsyncHandleTrigger, readClarificationPresentation } from '@xopcai/gateway-contract';
-import { captureTurnEnvironment } from '@/features/endpoint-tools/turn-environment';
 import { useChatSessionStore } from '../session/chat-session-store';
 import { useEmbeddedBrowserStore } from '@/features/browser/browser-store';
 import { dispatchHostEffect, useUiSurfaceStore } from '@/features/chat/ui-surface';
@@ -455,12 +454,6 @@ export class MessageSender {
 
     const latency = beginResponseLatency(chatId, submittedAt);
     let watch: ReturnType<typeof watchSubmittedRun> | undefined;
-    const captureEnvironment = async () => {
-      const startedAt = performance.now();
-      const environment = await captureTurnEnvironment();
-      markResponseSubmission(latency, 'environmentCaptureMs', startedAt);
-      return environment;
-    };
 
     try {
       const capped =
@@ -488,12 +481,10 @@ export class MessageSender {
         contextRefs,
         appContext: capturedContext,
         ...(pendingBrowserGrant ? { browserGrantId: pendingBrowserGrant.grantId } : {}),
-        endpointContext: undefined as import('@xopcai/gateway-contract').EndpointContext | undefined,
         interactionCapabilities: undefined as import('@xopcai/gateway-contract').InteractionCapabilities | undefined,
       };
       let body: object;
       if (taskId || replaceTurnId) {
-        if (!replaceTurnId) input.endpointContext = await captureEnvironment();
         body = { clientMessageId, configVersion, delivery: 'next', ...input, thinking: thinkingLevel, origin,
           expectedTranscriptId: replaceTurnId ? await readSessionTranscript(chatId) : undefined, controlVersion: inputControl.version };
       } else {
@@ -525,13 +516,11 @@ export class MessageSender {
         }
         input.interactionCapabilities = pending ? pending.input.interactionCapabilities : draft?.submission ? draft.submission.input.interactionCapabilities : await readClarificationCapabilities();
         if (pending) {
-          input.endpointContext = pending.input.endpointContext;
           if (canonicalSessionCommand(pending.input) !== canonicalSessionCommand(input)) throw new Error('The previous input is awaiting confirmation');
           clientMessageId = pending.clientMessageId;
           body = sessionInputCommandSchema.parse({ ...pending, origin });
         } else if (draft) {
           if (!draft.submission && !draft.creation.model.trim()) throw new SessionModelRequiredError();
-          input.endpointContext = draft.submission?.input.endpointContext ?? await captureEnvironment();
           const proposed = { kind: 'start' as const, clientMessageId, creation: draft.creation, input };
           if (draft.submission && canonicalSessionCommand(draft.submission.input) !== canonicalSessionCommand(input)) {
             throw new Error('The first input is awaiting confirmation. Retry it before sending different content.');
@@ -541,7 +530,6 @@ export class MessageSender {
           draft.submission ??= proposed;
           await saveLocalSessionDraft(draft);
         } else {
-          input.endpointContext = await captureEnvironment();
           body = sessionInputCommandSchema.parse({ kind: 'append', clientMessageId,
             expectedTranscriptId: await readSessionTranscript(chatId), configVersion, delivery: 'next', input, origin,
             controlVersion: inputControl.version, ...(inputControl.paused ? { execution: 'single' } : {}) });

@@ -7,6 +7,26 @@ import { useGatewayStore } from '@/stores/gateway-store';
 const controls = new Map<string, SessionInputControlView>();
 const revisions = new Map<string, number>();
 const key = (id: string) => `${useGatewayStore.getState().conversationId}:${id}`;
+type InputSnapshot = { preparation?: unknown };
+const pendingReads = new Map<string, Promise<InputSnapshot>>();
+
+/** Share concurrent initial and reconnect reads. Commands always request a fresh snapshot. */
+export function fetchSessionInputState(id: string, share = false): Promise<InputSnapshot> {
+  const url = apiUrl(`/api/sessions/${encodeURIComponent(id)}/input-state`);
+  const scope = key(url);
+  const pending = share && pendingReads.get(scope);
+  if (pending) return pending;
+  const read = apiFetch(url).then(async response => {
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const { payload } = await response.json() as { payload: InputSnapshot };
+    return payload;
+  });
+  if (!share) return read;
+  const shared = read.finally(() => pendingReads.delete(scope));
+  pendingReads.set(scope, shared);
+  return shared;
+}
+
 export function readInputControl(id: string): SessionInputControlView {
   return controls.get(key(id)) ?? { paused: false, version: 0, phase: 'idle', reviewRequired: false };
 }

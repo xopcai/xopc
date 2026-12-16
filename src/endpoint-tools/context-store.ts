@@ -1,46 +1,63 @@
 import { createHash } from 'node:crypto';
 import {
-  ENDPOINT_CONTEXT_OFFLINE_MS, canonicalJson, endpointContextReportSchema, endpointContextHeartbeatSchema,
+  canonicalJson, endpointContextReportSchema,
   type EndpointContextField, type EndpointContextValues, type EndpointContextView,
 } from '@xopcai/endpoint-tools-protocol';
+import { REALTIME_HEARTBEAT_TIMEOUT_MS, type EndpointEnvironment } from '@xopcai/realtime-protocol';
 
 import type { EndpointRegistry } from './registry.js';
 
 export class EndpointContextError extends Error {
   constructor(readonly code: 'CONTEXT_INVALID' | 'CONTEXT_CONFLICT' | 'SOURCE_UNAVAILABLE', message: string) { super(message); }
 }
-type Reading = { value: EndpointContextValues[EndpointContextField]; capturedAt: number; receivedAt: number; validUntil: number };
+type Reading = { value: EndpointContextValues[EndpointContextField]; capturedAt: number; validUntil?: number };
 interface Snapshot {
-  epoch: string; revision: number; sequence: number; heartbeatSequence: number;
-  lastSeenAt: number; availability: 'foreground' | 'background';
+  epoch: string; revision: number; sequence: number;
   fields: Map<EndpointContextField, Reading>;
   receipts: Map<string, { digest: string; revision: number }>;
 }
 
-/** Bounded, process-local observations. Heartbeats never refresh field timestamps. */
+/** Settings belong to a connection. Sensor readings have their own expiry. */
 export class EndpointContextStore {
   private readonly snapshots = new Map<string, Snapshot>();
   private readonly unsubscribe: () => void;
   constructor(private readonly registry: EndpointRegistry, private readonly now = Date.now) {
     this.unsubscribe = registry.onChange((endpointId, reason) => {
+      if (reason === 'catalog') return;
       this.snapshots.delete(endpointId);
       const endpoint = registry.get(endpointId);
       if (reason === 'authorization' || !endpoint) return;
       if (this.snapshots.size >= 256) return;
-      this.snapshots.set(endpointId, { epoch: endpoint.connectionId, revision: 0, sequence: 0, heartbeatSequence: 0,
-        lastSeenAt: 0, availability: 'background', fields: new Map(), receipts: new Map() });
+      this.snapshots.set(endpointId, { epoch: endpoint.connectionId, revision: 0, sequence: 0,
+        fields: new Map(), receipts: new Map() });
     });
   }
   private require(endpointId: string): Snapshot {
     const state = this.snapshots.get(endpointId);
-    if (!state || this.registry.get(endpointId)?.connectionId !== state.epoch) {
+    if (!state || !this.registry.isCurrentConnection(endpointId, state.epoch)) {
       throw new EndpointContextError('SOURCE_UNAVAILABLE', 'Context source is unavailable');
     }
     return state;
   }
   connection(endpointId: string) {
     const state = this.require(endpointId);
-    return { connectionEpoch: state.epoch, revision: state.revision, reportSequence: state.sequence, heartbeatSequence: state.heartbeatSequence };
+    return { connectionEpoch: state.epoch, revision: state.revision, reportSequence: state.sequence };
+  }
+  applyEnvironment(endpointId: string, connectionId: string, settings: EndpointEnvironment, capturedAt: number) {
+    const state = this.require(endpointId);
+    if (state.epoch !== connectionId || this.registry.contextPresence(endpointId, connectionId)?.availability !== 'foreground') {
+      throw new EndpointContextError('SOURCE_UNAVAILABLE', 'An active foreground connection is required');
+    }
+    const { sequence, timezone, locale } = settings;
+    // A lost pong may cause the same update to arrive on a later ping.
+    if (sequence === state.sequence && state.fields.get('environment.timezone')?.value === timezone
+      && state.fields.get('environment.locale')?.value === locale) return sequence;
+    this.report(endpointId, {
+      version: 1, connectionEpoch: connectionId, reportId: 'environment-' + sequence, sequence, capturedAt,
+      mode: 'patch', baseRevision: state.revision,
+      values: { 'environment.timezone': timezone, 'environment.locale': locale },
+    });
+    return sequence;
   }
   report(endpointId: string, input: unknown) {
     const parsed = endpointContextReportSchema.safeParse(input);
@@ -73,8 +90,8 @@ export class EndpointContextStore {
         fields.set(field, prior);
         continue;
       }
-      fields.set(field, { value: structuredClone(value), capturedAt: report.capturedAt, receivedAt: now,
-        validUntil: Math.min(report.capturedAt, now) + (field === 'device.power' ? 30_000 : 300_000) });
+      fields.set(field, { value: structuredClone(value), capturedAt: report.capturedAt,
+        ...(field === 'device.power' ? { validUntil: Math.min(report.capturedAt, now) + 30_000 } : {}) });
     }
     state.fields = fields;
     state.sequence = report.sequence;
@@ -83,31 +100,22 @@ export class EndpointContextStore {
     if (state.receipts.size > 64) state.receipts.delete(state.receipts.keys().next().value!);
     return { revision: state.revision };
   }
-  heartbeat(endpointId: string, input: unknown) {
-    const parsed = endpointContextHeartbeatSchema.safeParse(input);
-    if (!parsed.success) throw new EndpointContextError('CONTEXT_INVALID', 'Invalid context heartbeat');
-    const state = this.require(endpointId);
-    if (parsed.data.connectionEpoch !== state.epoch || parsed.data.sequence <= state.heartbeatSequence) {
-      throw new EndpointContextError('CONTEXT_CONFLICT', 'Context heartbeat connection or sequence changed');
-    }
-    state.heartbeatSequence = parsed.data.sequence;
-    state.lastSeenAt = this.now();
-    state.availability = parsed.data.availability;
-    return { revision: state.revision };
-  }
   view(endpointId: string): EndpointContextView | undefined {
-    let state: Snapshot;
-    try { state = this.require(endpointId); } catch { return undefined; }
+    const state = this.snapshots.get(endpointId);
+    if (!state) return undefined;
+    const presence = this.registry.contextPresence(endpointId, state.epoch);
+    if (!presence) return undefined;
     const now = this.now();
-    const availability = state.lastSeenAt === 0 || now - state.lastSeenAt >= ENDPOINT_CONTEXT_OFFLINE_MS ? 'offline'
-      : this.registry.get(endpointId)?.kind !== 'browser' && this.registry.get(endpointId)?.availability === 'background' ? 'background' : state.availability;
+    const sourceValidUntil = presence.lastHeartbeatAt + REALTIME_HEARTBEAT_TIMEOUT_MS;
+    const availability = now >= sourceValidUntil ? 'offline' : presence.availability;
     const fields: EndpointContextView['fields'] = {};
     for (const [key, reading] of state.fields) {
-      const status = availability !== 'foreground' ? 'unavailable' : reading.validUntil <= now ? 'stale' : 'fresh';
-      fields[key] = { status, capturedAt: reading.capturedAt, validUntil: reading.validUntil,
+      const validUntil = reading.validUntil ?? sourceValidUntil;
+      const status = availability !== 'foreground' ? 'unavailable' : validUntil <= now ? 'stale' : 'fresh';
+      fields[key] = { status, capturedAt: reading.capturedAt, validUntil,
         ...(status === 'fresh' ? { value: structuredClone(reading.value) } : {}) };
     }
-    return { version: 1, endpointId, revision: state.revision, availability, sourceValidUntil: state.lastSeenAt + ENDPOINT_CONTEXT_OFFLINE_MS, fields };
+    return { version: 1, endpointId, revision: state.revision, availability, sourceValidUntil, fields };
   }
   close() { this.unsubscribe(); this.snapshots.clear(); }
 }

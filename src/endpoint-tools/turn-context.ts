@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto';
-import type { EndpointContext } from '@xopcai/gateway-contract';
 import type { EndpointContextView, LocationShareSummary } from '@xopcai/endpoint-tools-protocol';
 
 import { getEndpointDeviceSettings } from '../storage/sqlite/endpoint-device-settings-repository.js';
@@ -14,7 +13,7 @@ export function endpointClaimBelongsToPrincipal(registry: EndpointRegistry, endp
     || principal.kind === 'device' && endpoint.principalId === principal.deviceId));
 }
 
-export function deviceTurnSourceContext(endpoint: EndpointConnectionSnapshot, environment?: EndpointContext, taskContext?: EndpointContextView, locationShares?: LocationShareSummary[]): AgentSourceContext {
+export function deviceTurnSourceContext(endpoint: EndpointConnectionSnapshot, taskContext?: EndpointContextView, locationShares?: LocationShareSummary[]): AgentSourceContext {
   const name = getEndpointDeviceSettings(endpoint.principalId)?.nickname ?? endpoint.displayName;
   const capabilities = summarizeEndpointCapabilities(endpoint);
   const snapshot = {
@@ -23,7 +22,6 @@ export function deviceTurnSourceContext(endpoint: EndpointConnectionSnapshot, en
     availability: endpoint.availability,
     ...(endpoint.backgroundToolsSupported ? { backgroundToolsSupported: true as const } : {}),
     ...(capabilities.length ? { capabilities } : {}),
-    ...(environment ? { environment } : {}),
     ...(taskContext ? { taskContext } : {}),
     ...(locationShares?.length ? { locationShares: locationShares.slice(-3) } : {}),
   };
@@ -32,6 +30,6 @@ export function deviceTurnSourceContext(endpoint: EndpointConnectionSnapshot, en
     kind: 'device_context', sourceId: endpoint.endpointId,
     version: createHash('sha256').update(text).digest('hex'),
     title: name.slice(0, 80), text,
-    capturedAt: environment?.capturedAt ?? Date.now(),
+    capturedAt: Date.now(),
   };
 }

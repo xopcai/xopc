@@ -1,7 +1,7 @@
 import { EventSubscriptions } from './event-subscriptions';
 import * as Popover from '@radix-ui/react-popover';
 import { AppWindow, Bot, Check, Copy, Database, ExternalLink, FileText, Folder, FolderKanban, GitBranch, Info, MessagesSquare, Paperclip, RefreshCw, Target } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 
 import { ExternalRuntimeAvatar } from '@/components/brand/external-runtime-avatar';
@@ -60,6 +60,7 @@ export function formatDisplayPath(rootPath: string): string {
 export function SessionContextPanel({ conversationId, draftRefs = [], draftAttachments = [], draftPage, project, ...props }: SessionContextPanelProps) {
   const [open, setOpen] = useState(false);
   const [showAllTasks, setShowAllTasks] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const [triggerElement, setTriggerElement] = useState<HTMLButtonElement | null>(null);
   const portalContainer = useResolvedPopoverPortalContainer(triggerElement);
   const [showAllSources, setShowAllSources] = useState(false);
@@ -107,14 +108,18 @@ export function SessionContextPanel({ conversationId, draftRefs = [], draftAttac
   const displayEnvironmentPath = environment?.rootPath ? formatDisplayPath(environment.rootPath) : '';
 
   return (
-    <Popover.Root open={open} onOpenChange={setOpen}>
+    <Popover.Root open={open} onOpenChange={next => {
+      // Resolve the portal on first use, without a ref-driven render on every route.
+      if (next) setTriggerElement(triggerRef.current);
+      setOpen(next);
+    }}>
       <Popover.Trigger asChild>
-        <button ref={setTriggerElement} type="button" aria-label={copy.title} title={summary}
+        <button ref={triggerRef} type="button" aria-label={copy.title} title={summary}
           className="group inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-fg-muted transition-[background-color,color,transform] duration-150 hover:bg-surface-hover hover:text-fg active:scale-95 data-[state=open]:bg-surface-hover data-[state=open]:text-fg motion-reduce:transition-none motion-reduce:transform-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent">
           <Info className="size-4 transition-transform duration-200 group-data-[state=open]:scale-110 motion-reduce:transform-none motion-reduce:transition-none" strokeWidth={1.75} aria-hidden />
         </button>
       </Popover.Trigger>
-      <Popover.Portal container={portalContainer ?? undefined}>
+      {triggerElement && <Popover.Portal container={portalContainer ?? undefined}>
         <Popover.Content align="end" sideOffset={8} collisionPadding={12} aria-label={copy.title}
           onCloseAutoFocus={event => {
             if (document.activeElement?.closest('[data-primary-chat-composer]')) event.preventDefault();
@@ -280,7 +285,7 @@ export function SessionContextPanel({ conversationId, draftRefs = [], draftAttac
             </div>}
           </div>
         </Popover.Content>
-      </Popover.Portal>
+      </Popover.Portal>}
     </Popover.Root>
   );
 }

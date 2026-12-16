@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AgentCatalogRepository } from '../../agent-catalog/repository.js';
 import type { AutomationEvent, AutomationEventEnvelope } from '../../automations/domain/types.js';
 import { ConfigSchema } from '../../config/schema.js';
-import { getProactivitySettings, patchProactivitySettings } from '../proactivity/repository.js';
+import { getProactivitySettings, patchProactivitySettings, reserveModelCall } from '../proactivity/repository.js';
 import { assistantAgentId, assistantConversationId } from '../../assistant/repository.js';
 import { closeXopcDatabase, openXopcDatabase, resetXopcDatabaseSingletonForTest } from '../../storage/sqlite/connection.js';
 import { setSessionConfig } from '../../storage/sqlite/config-repository.js';
@@ -293,6 +293,69 @@ describe('ProactiveHub 4-stage funnel and local signal producers', () => {
     expect(listBufferedDigestCandidates(ownerId, now)).toHaveLength(0);
     expect(listPulseDigests(ownerId)).toHaveLength(1);
     expect(getProactiveHubMetrics(ownerId, now).digestBufferedCount).toBe(0);
+  });
+
+  it('leaves model work queued at the daily limit without blocking later digests, then resumes at local midnight', async () => {
+    now = Date.parse('2026-11-23T23:50:00+08:00');
+    patchProactivitySettings(ownerId, { ...getProactivitySettings(ownerId), dailyModelCalls: 1 });
+    expect(reserveModelCall(ownerId, now)).toBe(true);
+    for (let i = 0; i < 8; i += 1) {
+      hub.ingestEvent(makeEnvelope({
+        id: `edit-${i}`, source: 'local:folder', type: 'local.folder.batch_changed',
+        subject: { kind: 'folder', id: `folder-${i}` }, occurredAtMs: now,
+      }));
+    }
+    hub.ingestEvent(makeEnvelope({
+      id: 'bookmark', source: 'endpoint:browser', type: 'endpoint.browser.saved_item',
+      occurredAtMs: now, payload: { title: 'Saved article' },
+    }));
+    now += 6 * 60_000;
+    expect(await hub.drain()).toBe(1);
+    expect(listBufferedDigestCandidates(ownerId, now)).toHaveLength(1);
+    now += 60_000;
+    expect(await hub.drain()).toBe(0);
+    expect(getProactiveHubMetrics(ownerId, now).bufferingSignals).toBe(8);
+    expect(callModel).not.toHaveBeenCalled();
+
+    now = Date.parse('2026-11-24T00:00:00+08:00');
+    callModel.mockResolvedValue(JSON.stringify({
+      route: 'drop', category: 'info', title: 'Routine edit', summary: 'No action',
+      estimatedUrgency: 0, estimatedActionability: 0,
+    }));
+    await hub.drain();
+    expect(callModel).toHaveBeenCalledTimes(1);
+    expect(getProactiveHubMetrics(ownerId, now).bufferingSignals).toBe(7);
+    now += 60_000;
+    expect(await hub.drain()).toBe(0);
+  });
+
+  it('returns the signal to the queue if fast triage consumes the last call before scouting', async () => {
+    patchProactivitySettings(ownerId, { ...getProactivitySettings(ownerId), dailyModelCalls: 1 });
+    hub.ingestEvent(makeEnvelope({
+      id: 'edit', source: 'local:folder', type: 'local.folder.batch_changed', occurredAtMs: now,
+    }));
+    callModel.mockResolvedValue(JSON.stringify({
+      route: 'run_scout', category: 'info', title: 'New file', summary: 'Review changes',
+      estimatedUrgency: 1, estimatedActionability: 1,
+    }));
+    now += 60_000;
+    await hub.drain();
+    expect(callModel).toHaveBeenCalledTimes(1);
+    expect(getProactiveHubMetrics(ownerId, now).bufferingSignals).toBe(1);
+    now += 60_000;
+    expect(await hub.drain()).toBe(0);
+
+    patchProactivitySettings(ownerId, { ...getProactivitySettings(ownerId), dailyModelCalls: 2 });
+    callModel.mockResolvedValue(JSON.stringify({
+      title: 'New file', summary: 'Review changes', category: 'info', actionability: 1,
+      urgency: 1, novelty: 1, preparedness: 1, reason: 'New file',
+      verifiedFacts: [], evidenceRefs: ['event:edit'],
+    }));
+    expect(await hub.drain()).toBe(1);
+    expect(callModel.mock.calls.map(([operation]) => operation)).toEqual([
+      'proactive.fast_triage', 'proactive.readonly_scout',
+    ]);
+    expect(getProactiveHubMetrics(ownerId, now).bufferingSignals).toBe(0);
   });
 
   it('scans authorized local folders and Git HEAD changes while ignoring baseline files and node_modules', () => {

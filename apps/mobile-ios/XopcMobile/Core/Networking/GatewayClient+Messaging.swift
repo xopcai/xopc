@@ -196,7 +196,6 @@ extension GatewayClient {
                 )
             }
         )
-        input.endpointContext = origin.environment
         if origin.supportsMultiQuestion {
             input.interactionCapabilities = ClarificationCapabilities()
         }

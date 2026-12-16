@@ -1,5 +1,6 @@
 import type {
   ClientEndpointMessage,
+  EndpointAvailability,
   EndpointHelloPayload,
   ServerEndpointMessage,
 } from '@xopcai/endpoint-tools-protocol';
@@ -12,6 +13,7 @@ import {
   type BrowserPreviewClientMessage,
   type BrowserPreviewServerMessage,
   type ClientRealtimeMessage,
+  type EndpointEnvironment,
   type RealtimeCapability,
   type RealtimeClientKind,
   type RealtimeEventPayload,
@@ -204,6 +206,8 @@ export interface RealtimeTicket {
 
 export interface RealtimeEndpointBinding {
   createHello: () => Promise<EndpointHelloPayload>;
+  getEnvironment?: () => Pick<EndpointEnvironment, 'timezone' | 'locale'>;
+  getHeartbeat?: () => { availability: EndpointAvailability; contextAvailability?: EndpointAvailability };
   onReady: (endpoint: { endpointId: string; turnToken: string }) => void;
   onMessage: (message: ServerEndpointMessage) => void;
   onDisconnected?: () => void;
@@ -333,6 +337,9 @@ export class RealtimeClient {
   private inboundFrames = 0;
   private rawNetworkStatus: NetworkStatus;
   private endpointBinding: RealtimeEndpointBinding | undefined;
+  private endpointAvailability?: EndpointAvailability;
+  private environment?: EndpointEnvironment;
+  private environmentAcknowledged = false;
   private reconnectWhenSocketOpens = false;
   private endpointRefreshQueued = false;
   private offeredCapabilities = new Set<RealtimeCapability>();
@@ -704,9 +711,27 @@ export class RealtimeClient {
     }
   }
 
-  private sendPing(): void {
+  private pendingEnvironment(): EndpointEnvironment | undefined {
+    const read = this.endpointBinding?.getEnvironment;
+    if (!read) return;
+    const { timezone, locale } = read();
+    if (this.environment?.timezone !== timezone || this.environment.locale !== locale) {
+      this.environment = { sequence: (this.environment?.sequence ?? 0) + 1, timezone, locale };
+      this.environmentAcknowledged = false;
+    }
+    return this.environmentAcknowledged ? undefined : this.environment;
+  }
+
+  sendPing(): void {
+    if (!this.ready) return;
     try {
-      this.send(this.clientMessage('realtime.ping', {}));
+      const payload = this.endpointBinding?.getHeartbeat?.();
+      const availability = payload?.availability ?? this.endpointAvailability;
+      let environment: EndpointEnvironment | undefined;
+      if ((payload?.contextAvailability ?? availability) === 'foreground') {
+        try { environment = this.pendingEnvironment(); } catch { /* Settings are optional. */ }
+      }
+      this.send(this.clientMessage('realtime.ping', { availability, contextAvailability: payload?.contextAvailability, environment }));
     } catch {
       // Ignore send errors here; close/failure handler owns recovery.
     }
@@ -1012,6 +1037,9 @@ export class RealtimeClient {
         this.endpointBinding?.createHello(),
       ]);
       if (closed || !this.shouldReconnect || generation !== this.generation) return;
+      this.endpointAvailability = endpoint?.availability;
+      this.environment = undefined;
+      this.environmentAcknowledged = false;
       const ticket = issuedTicket.ticket;
       if (REALTIME_PROTOCOL_VERSION < issuedTicket.realtime.minVersion) {
         throw new RealtimeConnectionError('CLIENT_UPDATE_REQUIRED', false, 'unsupported');
@@ -1154,6 +1182,9 @@ export class RealtimeClient {
     this.notifyProbeFrame();
 
     if (message.kind === 'realtime.pong') {
+      if (this.environment && message.payload.environmentSequence === this.environment.sequence) {
+        this.environmentAcknowledged = true;
+      }
       return;
     }
 
@@ -1190,7 +1221,10 @@ export class RealtimeClient {
         network: this.effectiveNetwork(),
       }, 'connected');
       this.options.onCapabilities?.(negotiated as RealtimeCapability[]);
-      if (message.payload.endpoint) this.endpointBinding?.onReady(message.payload.endpoint);
+      if (message.payload.endpoint) {
+        this.endpointBinding?.onReady(message.payload.endpoint);
+        if (this.endpointBinding?.getHeartbeat || this.endpointBinding?.getEnvironment) this.sendPing();
+      }
       this.clearHeartbeat();
       this.heartbeatTimer = setInterval(() => {
         if (!this.ready || attemptGeneration !== this.generation) return;

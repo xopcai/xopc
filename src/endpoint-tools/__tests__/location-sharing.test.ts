@@ -12,8 +12,7 @@ function fixture() {
   const registry = new EndpointRegistry(); const contexts = new EndpointContextStore(registry, () => now);
   const service = new LocationSharingService(registry, contexts, () => now); services.push(service);
   registry.register({ principalId: 'principal', endpointId: 'phone', connectionInstanceId: 'instance', displayName: 'Phone', kind: 'web', platform: 'web',
-    appVersion: '1', availability: 'foreground', signedAt: now, signature: 'signature', nonce: 'nonce', tools: [] }, 'epoch', { readyState: 1, send() {}, close() {} });
-  contexts.heartbeat('phone', { connectionEpoch: 'epoch', sequence: 1, availability: 'foreground' });
+    appVersion: '1', availability: 'foreground', signedAt: now, signature: 'signature', nonce: 'nonce', tools: [] }, 'epoch', { readyState: 1, send() {}, close() {} }, now);
   const request = { conversationId: randomUUID(), precision: 'precise' as const, mode: 'while_in_use' as const, durationMs: 120_000 };
   const share = service.create('phone', request);
   const sample = { latitude: 31.234567, longitude: 121.345678, accuracyMeters: 12, precision: 'precise', coordinateSystem: 'WGS84', capturedAt: now };
@@ -25,7 +24,7 @@ describe('authorized location sharing', () => {
     const summary = await f.service.sample(f.share.id, 'phone', { sequence: 1, sample: f.sample });
     expect(summary).toMatchObject({ status: 'fresh', sync: 'not_requested' });
     expect(JSON.stringify(summary)).not.toContain(String(f.sample.latitude));
-    f.advance(31_000); f.contexts.heartbeat('phone', { connectionEpoch: 'epoch', sequence: 2, availability: 'foreground' });
+    f.advance(31_000); f.registry.heartbeat('phone', 'epoch', 'foreground', f.sample.capturedAt + 31_000);
     await f.service.sweep();
     expect(f.service.list('phone')[0]).toMatchObject({ status: 'stale', sync: 'not_requested' });
     expect(f.service.list('phone')[0].valueRef).toBeUndefined();
@@ -49,7 +48,7 @@ describe('authorized location sharing', () => {
   it('revokes on source loss', async () => {
     const f = fixture();
     await f.service.sample(f.share.id, 'phone', { sequence: 1, sample: f.sample });
-    f.contexts.heartbeat('phone', { connectionEpoch: 'epoch', sequence: 2, availability: 'background' });
+    f.registry.heartbeat('phone', 'epoch', 'background', f.sample.capturedAt);
     await f.service.sweep();
     expect(f.service.list('phone')[0]).toMatchObject({ status: 'source_unavailable', sync: 'not_requested' });
   });

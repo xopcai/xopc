@@ -165,7 +165,7 @@ function DeliveryRow({
   const agent = agents?.items.find((item) => item.id === reference.id);
   const title = agentLabels && agent ? agentListDisplayName(agent, agentLabels) : reference.title;
   const taskDetail = useSWR(reference.kind === 'task' && !searchResult ? ['task-delivery', reference.id, token] : null,
-    () => fetchTask(reference.id), { revalidateOnFocus: true });
+    () => fetchTask(reference.id), { revalidateOnFocus: false, revalidateOnReconnect: false });
   const [retrying, setRetrying] = useState(false);
   const [retryFeedback, setRetryFeedback] = useState('');
   useEffect(() => {

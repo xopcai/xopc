@@ -1,12 +1,12 @@
 import { Laptop, Monitor, Server, Smartphone, WifiOff, X } from 'lucide-react';
 import { useState } from 'react';
-import useSWR from 'swr';
 
 import { APP_CHROME_NO_DRAG_CLASS } from '@/components/shell/app-chrome';
+import { useDeadlineReached } from '@/lib/use-deadline-reached';
 import { cn } from '@/lib/cn';
 import { fetchJson } from '@/lib/fetch';
 import { useLocaleStore } from '@/stores/locale-store';
-import { executionTargetPath, fetchExecutionTarget } from './execution-device-picker';
+import { executionTargetPath, useExecutionTarget } from './execution-device-picker';
 
 /**
  * Compact header pill shown ONLY when a conversation has an explicitly pinned target endpoint
@@ -21,15 +21,13 @@ export function ChatExecutionTargetPill({
 }) {
   const zh = useLocaleStore(state => state.language) === 'zh';
   const path = executionTargetPath(conversationId);
-  const { data: target, mutate } = useSWR(path, fetchExecutionTarget, {
-    refreshInterval: 5_000,
-    shouldRetryOnError: false,
-  });
+  const { data: target, mutate } = useExecutionTarget(conversationId);
   const [clearing, setClearing] = useState(false);
 
+  const expired = useDeadlineReached(target?.expiresAt);
   if (!path || !target) return null;
 
-  const offline = target.lifecycle === 'offline' || target.expiresAt <= Date.now();
+  const offline = target.lifecycle === 'offline' || expired;
   const wakeable = target.lifecycle === 'wakeable';
   const Icon = offline
     ? WifiOff

@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useState,
   type ReactNode,
 } from 'react';
 import { Loader2 } from 'lucide-react';
@@ -380,6 +381,10 @@ export function ChunkedContent({
   processItems?: ReadonlySet<MessageContent>;
   processCollapsed?: boolean;
 }) {
+  // On a cold visit the summary is enough until first expansion. Keep
+  // previously visible steps mounted across collapse, including live turns.
+  const [processMounted, setProcessMounted] = useState(!processCollapsed);
+  if (!processMounted && !processCollapsed) setProcessMounted(true);
   const renderContent = isUser ? content : mergeConsecutiveTextBlocks(content);
   const processKeys = new Set(processItems ? [...processItems].map(knownPartRenderKey).filter(Boolean) : []);
   const isProcess = (block: MessageContent) => processItems?.has(block)
@@ -414,7 +419,7 @@ export function ChunkedContent({
       if (renderActivity) nodes.push(
         <div key={knownPartRenderKey(b) ?? `activity-${start}`} data-assistant-activity
           data-assistant-process-item={processItems ? true : undefined} hidden={processCollapsed}>
-          {renderActivity(activity, i === renderContent.length)}
+          {processMounted && renderActivity(activity, i === renderContent.length)}
         </div>,
       );
     } else {

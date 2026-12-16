@@ -1,9 +1,10 @@
 import { resolveSessionIdentity, type SidebarTaskGroup } from '@xopcai/gateway-contract';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import useSWR, { useSWRConfig } from 'swr';
 import useSWRInfinite from 'swr/infinite';
 
 import { shouldRefreshSidebarForTranscriptUpdate } from '@/components/shell/sidebar-session-refresh';
+import { createSessionRefresh } from '@/features/chat/session/session-refresh';
 import { showComposerNotification } from '@/features/chat/composer/composer-notifications';
 import {
   fetchSidebarChatList,
@@ -439,6 +440,18 @@ export function useSidebarSessionData({
     })();
   }, [data, language, mutate]);
 
+  // The visible set changes after each fetch. Preserve the throttle across those renders.
+  const refreshOnUpdate = useEffectEvent(refreshSidebar);
+  useEffect(() => {
+    if (!token) return;
+    const refresh = createSessionRefresh(() => refreshOnUpdate());
+    window.addEventListener('session-updated', refresh.schedule);
+    return () => {
+      refresh.cancel();
+      window.removeEventListener('session-updated', refresh.schedule);
+    };
+  }, [token, gateway]);
+
   useEffect(() => {
     if (!token) return;
     const onSessionListRefresh = () => {
@@ -457,7 +470,6 @@ export function useSidebarSessionData({
         refreshSidebar();
       }
     };
-    window.addEventListener('session-updated', onSessionListRefresh);
     window.addEventListener('session-deleted', onSessionListRefresh);
     window.addEventListener('session-created', onSessionListRefresh);
     window.addEventListener('project-updated', onProjectUpdated);
@@ -466,7 +478,6 @@ export function useSidebarSessionData({
     window.addEventListener('run-completed', onRunCompleted);
     window.addEventListener('agent-run-ended', onRunCompleted);
     return () => {
-      window.removeEventListener('session-updated', onSessionListRefresh);
       window.removeEventListener('session-deleted', onSessionListRefresh);
       window.removeEventListener('session-created', onSessionListRefresh);
       window.removeEventListener('project-updated', onProjectUpdated);

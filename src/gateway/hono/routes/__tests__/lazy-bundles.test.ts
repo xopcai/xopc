@@ -516,21 +516,22 @@ describe('lazy route bundles', () => {
     expect(findAuthenticatedLazyRouteBundle('/api/mcp/setup-other/goal-id')).toBeUndefined();
     expect(findAuthenticatedLazyRouteBundle('/api/mcp/setup/goal-id/extra')).toBeUndefined();
   });
-  it('maps authorized location sharing separately from basic reports', () => {
+  it('maps authorized location sharing separately from read-only environment routes', () => {
     for (const path of ['/api/user-context/environment/location-shares', '/api/user-context/environment/location-shares/id', '/api/user-context/environment/location-shares/id/samples'])
       expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('location-sharing');
     expect(findAuthenticatedLazyRouteBundle('/api/user-context/environment/location-shares-other')).toBeUndefined();
     expect(findAuthenticatedLazyRouteBundle('/api/user-context/environment/location-shares/id/other')).toBeUndefined();
-    expect(findAuthenticatedLazyRouteBundle('/api/user-context/environment/reports')?.id).toBe('endpoint-environment');
+    expect(findAuthenticatedLazyRouteBundle('/api/user-context/environment/reports')).toBeUndefined();
     for (const path of ['/api/phone/devices/id/environment', '/api/phone/devices/id/environment/cleanup', '/api/phone/status', '/api/phone/setup']) {
       expect(findAuthenticatedLazyRouteBundle(path)).toBeUndefined();
     }
   });
   it('maps per-endpoint environment paths without capturing neighboring namespaces', () => {
-    for (const path of ['/api/user-context/environment', '/api/user-context/environment/reports',
-      '/api/user-context/environment/heartbeats', '/api/user-context/environment/endpoints/phone']) {
+    for (const path of ['/api/user-context/environment',
+      '/api/user-context/environment/endpoints/phone']) {
       expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('endpoint-environment');
     }
+    expect(findAuthenticatedLazyRouteBundle('/api/user-context/environment/heartbeats')).toBeUndefined();
     expect(findAuthenticatedLazyRouteBundle('/api/user-context/environment-other')).toBeUndefined();
     expect(findAuthenticatedLazyRouteBundle('/api/user-context/environment/reports/extra')).toBeUndefined();
   });

@@ -26,6 +26,7 @@ import {
   externalRuntimeLabel,
 } from '@/components/brand/external-runtime-badge';
 import { SessionChannelIcon } from '@/components/shell/session-channel-icon';
+import { useAutomationRefresh } from '@/features/automations/use-automation-refresh';
 import { automationApi } from '@/features/automations/automation-api';
 import { AutomationRunList } from '@/features/automations/automation-run-list';
 import { showComposerNotification } from '@/features/chat/composer/composer-notifications';
@@ -137,11 +138,12 @@ function SidebarTaskRowWithExpandable(props: SidebarTaskRowProps & {
   const selectedRunId = location.pathname === '/automations' && searchParams.get('automation') === automationId
     ? (searchParams.get('run') ?? undefined)
     : undefined;
-  const { data: automationHistory } = useSWR(
+  const { data: automationHistory, mutate: refreshHistory } = useSWR(
     automationId ? ['sidebar-automation-history', automationId, session.projectId ?? ''] : null,
     () => automationApi.runs(1, automationId, { projectId: session.projectId }),
-    { refreshInterval: 15000, revalidateOnFocus: true },
+    { revalidateOnFocus: false, revalidateOnReconnect: false },
   );
+  useAutomationRefresh(automationId, refreshHistory);
   const hasExpandableContent = Boolean(taskGroup?.items.length || automationHistory?.runs.length || selectedRunId);
   const activeTaskId = /^\/chat\/task\/([^/]+)$/.exec(location.pathname)?.[1];
   const activeChild = Boolean(selectedRunId) || (taskGroup?.items.some((child) => child.taskId === activeTaskId

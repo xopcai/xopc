@@ -82,8 +82,9 @@ export function useNextTurnSuggestion(options: {
       if (timer) clearTimeout(timer);
       setSelection(null);
       // Transcript events can arrive in a burst as an asynchronous reply is persisted.
-      if (event.type === 'session-transcript-updated') timer = setTimeout(() => { void fetchSuggestion(); }, 150);
-      else void fetchSuggestion();
+      if (event.type === 'session-transcript-updated' || event.type === 'session-updated') {
+        timer = setTimeout(() => { void fetchSuggestion(); }, 150);
+      } else void fetchSuggestion();
     };
     const reconnect = () => { generation++; attempts = 0; if (timer) clearTimeout(timer); setSelection(null); void fetchSuggestion(); };
     const gap = (event: Event) => { if ((event as CustomEvent<{ topic?: string }>).detail?.topic === 'sessions') reconnect(); };

@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { MeasuringChatTail } from '@/features/chat/messages/measuring-chat-tail';
 import { MessageBubble } from '@/features/chat/messages/message-bubble';
 import { useLocaleStore } from '@/stores/locale-store';
 
@@ -55,6 +56,26 @@ describe('AssistantMessageActions hover visibility and memory menu entry', () =>
   afterEach(() => {
     act(() => root.unmount());
     container.remove();
+    vi.unstubAllGlobals();
+  });
+
+  it.each([true, false])('only delays hidden controls during initial measurement (hover %s)', (hover) => {
+    vi.stubGlobal('matchMedia', () => ({
+      matches: hover, addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    }));
+    const render = (measuring: boolean) => act(() => root.render(
+      <MemoryRouter>
+        <MeasuringChatTail value={measuring}>
+          <MessageBubble message={{ role: 'assistant', content: [{ type: 'text', text: 'Completed answer' }] }}
+            isStreaming={false} progress={null} responseFeedbackEnabled={false} />
+        </MeasuringChatTail>
+      </MemoryRouter>,
+    ));
+    render(true);
+    expect(container.textContent).toContain('Completed answer');
+    expect(Boolean(container.querySelector('[data-assistant-message-actions]'))).toBe(!hover);
+    render(false);
+    expect(container.querySelector('[data-assistant-message-actions]')).not.toBeNull();
   });
 
   it('keeps the action bar hover-only and puts referenced memories inside the more-actions menu', async () => {

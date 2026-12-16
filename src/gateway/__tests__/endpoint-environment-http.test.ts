@@ -15,7 +15,7 @@ import { closeXopcDatabase, openXopcDatabase, resetXopcDatabaseSingletonForTest 
 import { createHonoApp } from '../hono/app.js';
 import type { GatewayService } from '../service.js';
 
-it('serves authenticated environment reports through the real lazy-loaded Gateway path', async () => {
+it('serves authenticated environment reads and location sharing without HTTP presence or settings writes', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'xopc-context-http-'));
   resetXopcDatabaseSingletonForTest(); openXopcDatabase({ path: join(directory, 'xopc.db') });
   const registry = new EndpointRegistry();
@@ -44,18 +44,12 @@ it('serves authenticated environment reports through the real lazy-loaded Gatewa
     expect((await fetch(`${root}/endpoints/phone`, { headers })).status).toBe(200);
     const origin = { type: 'endpoint', endpointId: 'phone', token: registration.turnToken };
     const post = (action: string, body: unknown) => fetch(`${root}/${action}`, { method: 'POST', headers, body: JSON.stringify(body) });
-    expect((await post('heartbeats', { origin, heartbeat: { connectionEpoch: 'epoch', sequence: 1, availability: 'foreground' } })).status).toBe(200);
-    const report = { version: 1, reportId: 'report', connectionEpoch: 'epoch', sequence: 1,
-      baseRevision: null, mode: 'full', capturedAt: Date.now(), values: { 'environment.timezone': 'Asia/Shanghai', 'environment.locale': 'zh-CN' } };
-    const response = await post('reports', { origin, report });
-    expect(response.status, await response.clone().text()).toBe(200);
-    expect((await response.json()).payload.revision).toBe(1);
+    expect((await post('heartbeats', {})).status).toBe(404);
+    expect((await post('reports', {})).status).toBe(404);
+    contexts.applyEnvironment('phone', 'epoch', { sequence: 1, timezone: 'Asia/Shanghai', locale: 'zh-CN' }, Date.now());
     const snapshot = await (await fetch(root, { headers })).json();
     expect(snapshot.payload[0].fields['environment.timezone']).toMatchObject({ status: 'fresh', value: 'Asia/Shanghai' });
     expect(JSON.stringify(snapshot)).not.toContain(registration.turnToken);
-    expect((await post('reports', { origin: { ...origin, token: 'wrong'.repeat(8) }, report })).status).toBe(409);
-    expect((await post('reports', { origin, report: { ...report, reportId: 'invalid', sequence: 2, values: { 'physical.location': { latitude: 1 } } } })).status).toBe(400);
-    expect((await post('reports', { origin, report, padding: 'x'.repeat(17_000) })).status).toBe(413);
     const conversationId = randomUUID();
     const request = { conversationId, precision: 'precise', mode: 'while_in_use', durationMs: 60_000 };
     expect((await post('location-shares', { origin, request })).status).toBe(400);

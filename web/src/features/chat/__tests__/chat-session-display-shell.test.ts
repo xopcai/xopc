@@ -126,7 +126,7 @@ describe('chat shell and metadata state', () => {
     useChatSessionStore.setState({
       focusedConversationId: null,
       initLoading: true,
-      loadingMore: false,
+      loadingHistory: new Set(),
       shellError: null,
       sessions: {},
     });

@@ -1,7 +1,8 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { CalendarClock, MessageSquare, Pause, Play, Plus, RotateCw, X } from 'lucide-react';
 import { useRef, useState, type FormEvent } from 'react';
-import useSWR, { mutate as revalidate } from 'swr';
+import useSWR, { mutate as revalidate, useSWRConfig } from 'swr';
+import useSWRSubscription from 'swr/subscription';
 
 import { Button } from '@/components/ui/button';
 import { DateTimePicker } from '@/components/ui/date-time-picker';
@@ -12,6 +13,7 @@ import type { Automation, AutomationSchedule } from '@/features/automations/auto
 import { automationNextRunLabel, automationTriggerLabel, isCompletedOneTimeTask } from '@/features/automations/automation-display';
 import { buildInput, formFromAutomation, initialForm, type FormState } from '@/features/automations/automation-form';
 import { refreshAutomationViews } from '@/features/automations/automation-task-card';
+import { subscribeRealtimeTopic } from '@/features/gateway/gateway-realtime';
 import { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
 import { fetchJson } from '@/lib/fetch';
@@ -35,11 +37,22 @@ function scheduleRequest<T>(suffix = '', method?: string, input?: object) {
 
 export function useAssistantSchedules(scope: string, enabled: boolean) {
   const identity = useGatewayStore(state => state.conversationId);
-  return useSWR(
-    enabled && scope !== 'new' ? [path, scope, identity] as const : null,
-    () => scheduleRequest<AssistantSchedule[]>(),
-    { refreshInterval: 15_000 },
-  );
+  const key = enabled && scope !== 'new' ? [path, scope, identity] as const : null;
+  const { mutate } = useSWRConfig();
+  const schedules = useSWR(key, () => scheduleRequest<AssistantSchedule[]>(), { revalidateOnFocus: false, revalidateOnReconnect: false });
+  useSWRSubscription(key, () => {
+    const refresh = () => { void mutate(key); };
+    const stop = subscribeRealtimeTopic('resources:automations', {
+      onEvent: event => { if (event.event === 'automation.changed') refresh(); },
+      onGap: refresh,
+    });
+    window.addEventListener('gateway-realtime-connected', refresh);
+    return () => {
+      stop();
+      window.removeEventListener('gateway-realtime-connected', refresh);
+    };
+  });
+  return schedules;
 }
 
 export function AssistantSchedules({

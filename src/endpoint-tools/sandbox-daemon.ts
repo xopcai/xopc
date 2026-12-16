@@ -508,10 +508,6 @@ export async function attachLocalInProcessSandbox(
   let open = true;
   controller.connect((clientMsg: ClientEndpointMessage) => {
     if (!open) return;
-    if (clientMsg.type === 'endpoint.availability_changed') {
-      registry.heartbeat(endpointId, connectionId, clientMsg.payload.availability);
-      return;
-    }
     if (clientMsg.type === 'endpoint.workspace_summary') {
       registry.updateWorkspaceSummary(endpointId, connectionId, clientMsg.payload.workspaceSummary);
       return;

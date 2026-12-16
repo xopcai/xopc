@@ -45,6 +45,7 @@ export function registerRealtimeRoutes(authenticated: Hono, deps: AuthenticatedR
         parsed.data.clientKind,
         {
           principalId: principal.principalId,
+          principalKind: principal.kind,
           executionPrincipalId: deviceExecutionPrincipalId(principal),
           ...(principal.deviceId ? { deviceId: principal.deviceId } : {}),
           ...(principal.accessSessionId ? { accessSessionId: principal.accessSessionId } : {}),

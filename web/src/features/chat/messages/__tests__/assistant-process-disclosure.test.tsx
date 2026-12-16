@@ -74,8 +74,15 @@ describe('whole assistant process disclosure', () => {
     expect(toggle().textContent).toContain('查看执行过程');
     expect(toggle().textContent).not.toContain('秒');
     expect(process().every(item => item.hidden)).toBe(true);
+    const table = container.querySelector('table');
+    expect(container.querySelector('[data-assistant-work-log]')).toBeNull();
     act(() => toggle().click());
     expect(process().every(item => !item.hidden)).toBe(true);
+    const log = container.querySelector('[data-assistant-work-log]');
+    expect(log).not.toBeNull();
+    act(() => toggle().click());
+    expect(container.querySelector('[data-assistant-work-log]')).toBe(log);
+    expect(container.querySelector('table')).toBe(table);
   });
   it('keeps process open on failure or cancellation without a confirmed final answer', () => {
     for (const runStatus of ['error', 'cancelled'] as const) {

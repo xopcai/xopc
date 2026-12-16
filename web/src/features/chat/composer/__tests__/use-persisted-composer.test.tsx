@@ -83,6 +83,16 @@ const render = async (
 };
 const restore = async (id: string, value: string) => { await act(async () => storage.reads.get(id)!({ text: value, attachments: [], refs: [] })); };
 
+it('preserves empty context and attachment references across cold switches', async () => {
+  await render('one');
+  const refs = visibleRefs;
+  const attachments = visibleAttachments;
+  await render('two');
+  expect(visibleRefs).toBe(refs);
+  expect(visibleAttachments).toBe(attachments);
+  expect(storage.write).not.toHaveBeenCalled();
+});
+
 it('isolates the existing session draft when opening a new project composer', async () => {
   await render('existing');
   await restore('existing', '');

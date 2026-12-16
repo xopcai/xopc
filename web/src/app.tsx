@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect } from 'react';
+import { lazy, Suspense, use, useEffect, useState } from 'react';
 import { createHashRouter, Link, Navigate, RouterProvider, useLocation, useParams } from 'react-router-dom';
 
 import { AppShell } from '@/components/shell/app-shell';
@@ -6,6 +6,7 @@ import { RouteErrorFallback } from '@/components/errors/app-error-boundary';
 import { SettingsPageLayout } from '@/components/shell/settings-page-layout';
 import { SettingsSheet } from '@/components/shell/settings-sheet';
 import { Skeleton } from '@/components/ui/skeleton';
+import { pendingChatHistory } from '@/features/chat/session/session-prefetch';
 import { ChatRouteLayout } from '@/features/chat/chat-route-layout';
 import { CHAT_SESSION_ROUTE_PATH } from '@/features/chat/chat-session-route';
 import { DesktopPetEventBridge } from '@/features/desktop-pet/desktop-pet-event-bridge';
@@ -79,7 +80,28 @@ const LocalAppsPage = lazy(() => loadLocalAppsPage().then((m) => ({ default: m.L
 const LocalAppWorkbenchPage = lazy(() => loadLocalAppWorkbenchPage().then((m) => ({ default: m.LocalAppWorkbenchPage })));
 const ProductOpenPage = lazy(() => loadProductOpenPage().then((m) => ({ default: m.ProductOpenPage })));
 const DeepUnderstandingOnboarding = lazy(() => loadDeepUnderstandingOnboarding().then((m) => ({ default: m.DeepUnderstandingOnboarding })));
-const ChatPage = lazy(() => import('@/features/chat/chat-page').then((m) => ({ default: m.ChatPage })));
+const LazyChatPage = lazy(() => import('@/features/chat/chat-page').then((m) => ({ default: m.ChatPage })));
+let initialChatPage: typeof import('@/features/chat/chat-page').ChatPage | undefined;
+
+/** Prepare direct chat links before shell effects start unrelated Gateway requests. */
+export async function prepareInitialChatPage() {
+  const route = await import('@/features/chat/chat-page');
+  initialChatPage = route.ChatPage;
+}
+
+function ChatPage() {
+  const [Page] = useState(() => initialChatPage ?? LazyChatPage);
+  return <Page />;
+}
+
+// Suspend before reconciling the sidebar, header and workspace for a route
+// whose pointer-down history request is still in flight (bounded to 48 ms).
+function RoutedShell() {
+  const { conversationId } = useParams();
+  const pending = conversationId && pendingChatHistory(conversationId);
+  if (pending) use(pending);
+  return <AppShell />;
+}
 const TaskChatPage = lazy(() => import('@/features/chat/task/task-chat-page').then((m) => ({ default: m.TaskChatPage })));
 const AssistantPage = lazy(() => import('@/features/assistant/assistant-page').then(m => ({ default: m.AssistantPage })));
 
@@ -191,7 +213,7 @@ const router = createHashRouter([
     errorElement: <RouteErrorFallback />,
   },
   {
-    element: <AppShell />,
+    element: <RoutedShell />,
     errorElement: <RouteErrorFallback />,
     children: [
       { path: 'configuration/:scene/:setupId', element: <Suspense fallback={<SecondaryRouteFallback />}><SetupInteractionPage /></Suspense> },

@@ -2,6 +2,7 @@ import { chatVirtualScroll } from './chat-virtual-scroll';
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
@@ -9,6 +10,7 @@ import {
 } from 'react';
 
 import {
+  CHAT_SCROLL_NEAR_BOTTOM_PX,
   chatScrollBehavior,
   isNearChatBottom,
   scrollChatToEnd,
@@ -105,7 +107,6 @@ export function useChatScrollViewport({
     if (near) setTowardLatest(false);
   }, []);
 
-  const prevLoadingRef = useRef(true);
   const prevMessageCountRef = useRef(0);
   const wasStreamingRef = useRef(streaming);
 
@@ -285,6 +286,14 @@ export function useChatScrollViewport({
     };
   }, []);
 
+  // A page of collapsed tool runs can be shorter than the viewport. In that
+  // case there is no scroll event far enough from the tail to request history.
+  const requestOlderIfShort = useEffectEvent((el: HTMLElement) => {
+    if (hasMore && !loadingMore && el.scrollHeight - el.clientHeight <= CHAT_SCROLL_NEAR_BOTTOM_PX) {
+      void loadMoreMessages();
+    }
+  });
+
   const onScroll = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
@@ -336,27 +345,15 @@ export function useChatScrollViewport({
   );
 
   useLayoutEffect(() => {
-    if (!hasToken) return;
-    if (showSessionLoading) {
-      prevLoadingRef.current = true;
-      return;
-    }
-    if (prevLoadingRef.current !== true) return;
-    prevLoadingRef.current = false;
-    setFollowing(true);
-    scrollToEnd({ force: true });
-  }, [showSessionLoading, hasToken, setFollowing, scrollToEnd]);
-
-  useLayoutEffect(() => {
     if (!hasToken || showSessionLoading) return;
     listScrollMetricsRef.current = { first: undefined, len: 0, scrollHeight: 0 };
-    prevMessageCountRef.current = 0;
+    prevMessageCountRef.current = chatMessages.length;
     measuredScrollHeightRef.current = 0;
     measuredClientHeightRef.current = 0;
     replyAnchorRef.current = null;
     replyAnchorElementRef.current = null;
     replyExtentRef.current = 0;
-    if (!Array.from(scrollRef.current?.querySelectorAll<HTMLElement>('[data-chat-message-row]') ?? [])
+    if (pendingReplyAnchorRef.current && !Array.from(scrollRef.current?.querySelectorAll<HTMLElement>('[data-chat-message-row]') ?? [])
       .some((element) => element.dataset.messageRenderKey === pendingReplyAnchorRef.current
         || element.dataset.clientSubmissionId === pendingReplyAnchorRef.current)) {
       pendingReplyAnchorRef.current = null;
@@ -383,22 +380,48 @@ export function useChatScrollViewport({
     // Text part subscriptions can keep the message shell array stable at completion.
     const streamCompleted = wasStreamingRef.current && !streaming;
     wasStreamingRef.current = streaming;
+    const sendingQuestion = Boolean(pendingReplyAnchorRef.current);
     const replySpaceChanged = updateReplySpace();
 
     const count = chatMessages.length;
     const prevCount = prevMessageCountRef.current;
     prevMessageCountRef.current = count;
 
+    if (!followingRef.current) return;
     const contentGrew = (scrollRef.current?.scrollHeight ?? 0) > measuredScrollHeightRef.current;
-    if (followingRef.current && (count > prevCount || contentGrew || replySpaceChanged || streamCompleted)) {
+    if (count > prevCount || contentGrew || replySpaceChanged || streamCompleted) {
       scrollToEnd();
     }
+    if (!streamCompleted && !sendingQuestion) return;
+    // A long question or final wrapped line can commit in a nested layout update.
+    // Bridge the gap until Virtuoso measures it, before the first paint.
+    const viewport = scrollRef.current;
+    if (!viewport || !chatVirtualScroll(viewport)) return;
+    let cancelled = false;
+    let release: (() => void) | undefined;
+    queueMicrotask(() => {
+      if (cancelled || !followingRef.current) return;
+      const footer = replySpaceRef.current;
+      const scroller = footer?.closest<HTMLElement>('[data-virtuoso-scroller]');
+      if (!footer || !scroller) return;
+      updateReplySpace();
+      const bounds = scroller.getBoundingClientRect();
+      const extent = footer.getBoundingClientRect().bottom - bounds.top;
+      if (extent <= bounds.height + 0.5) return;
+      scroller.style.minHeight = `${extent}px`;
+      scrollChatToEnd(viewport);
+      const reset = () => { scroller.style.minHeight = ''; };
+      let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(reset); });
+      release = () => { cancelAnimationFrame(frame); reset(); };
+    });
+    return () => { cancelled = true; release?.(); };
   }, [chatMessages, streaming, showSessionLoading, scrollToEnd, updateReplySpace]);
 
   useLayoutEffect(() => {
     const el = scrollRef.current;
     if (!el || showSessionLoading) return;
 
+    if (chatVirtualScroll(el)) return;
     const prev = listScrollMetricsRef.current;
     const first = chatMessages[0];
     const len = chatMessages.length;
@@ -408,7 +431,7 @@ export function useChatScrollViewport({
       && !sameMessageRow(first, prev.first)
       && sameMessageRow(chatMessages[added], prev.first);
 
-    if (prepended && !chatVirtualScroll(el) && prev.scrollHeight > 0 && !restoreChatScrollAnchor(el, readingAnchorRef.current)) {
+    if (prepended && prev.scrollHeight > 0 && !restoreChatScrollAnchor(el, readingAnchorRef.current)) {
       el.scrollTop += newHeight - prev.scrollHeight;
     }
 
@@ -428,6 +451,7 @@ export function useChatScrollViewport({
       if (Math.abs(e.deltaY) < Math.abs(e.deltaX)) return;
       if (Math.abs(e.deltaY) < 0.25) return;
       if (wheelDeltaImpliesTowardOlderMessages(e)) {
+        requestOlderIfShort(root);
         stopFollowing();
       }
       setTowardLatest(e.deltaY > 0 && !isNearChatBottom(root));
@@ -452,7 +476,10 @@ export function useChatScrollViewport({
       if (Math.abs(dy) <= 2 && Math.abs(dx) <= 2) return;
       lastTouch = current;
       if (Math.abs(dy) <= 2 || Math.abs(dy) < Math.abs(dx)) return;
-      if (dy > 2) stopFollowing();
+      if (dy > 2) {
+        requestOlderIfShort(root);
+        stopFollowing();
+      }
       setTowardLatest(dy < 0 && !isNearChatBottom(root));
     };
     const onTouchEnd = () => { lastTouch = null; };
@@ -461,7 +488,10 @@ export function useChatScrollViewport({
       if (e.target !== root || e.altKey || e.ctrlKey || e.metaKey) return;
       const towardOlder = ['ArrowUp', 'PageUp', 'Home'].includes(e.key) || (e.key === ' ' && e.shiftKey);
       const towardNewer = ['ArrowDown', 'PageDown', 'End'].includes(e.key) || (e.key === ' ' && !e.shiftKey);
-      if (towardOlder) stopFollowing();
+      if (towardOlder) {
+        requestOlderIfShort(root);
+        stopFollowing();
+      }
       if (towardOlder || towardNewer) setTowardLatest(towardNewer && !isNearChatBottom(root));
     };
 

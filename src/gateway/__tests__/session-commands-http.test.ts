@@ -54,9 +54,8 @@ it('receives strict first inputs through a listening authenticated Gateway, repl
     kind: 'mobile' as const, platform: 'ios', appVersion: '1', availability: 'foreground' as const, nonce: 'nonce',
     signedAt: Date.now(), signature: 'fixture-signature', tools: [] };
   let registration = registry.register(hello, 'connection-1', { readyState: 1, send: () => {}, close: () => {} });
-  contexts.heartbeat(hello.endpointId, { connectionEpoch: 'connection-1', sequence: 1, availability: 'foreground' });
-  contexts.report(hello.endpointId, { version: 1, reportId: 'context-report', connectionEpoch: 'connection-1',
-    sequence: 1, baseRevision: null, mode: 'full', capturedAt: Date.now(), values: { 'environment.timezone': 'Asia/Shanghai' } });
+  contexts.applyEnvironment(hello.endpointId, 'connection-1',
+    { sequence: 1, timezone: 'Asia/Shanghai', locale: 'zh-CN' }, Date.now());
   let finish!: (value: { status: string; summary: string }) => void;
   const execute = vi.fn((_input: unknown) => new Promise<{ status: string; summary: string }>(resolve => { finish = resolve; }));
   const interrupt = vi.fn(async () => { finish({ status: 'aborted', summary: '' }); });
@@ -104,7 +103,7 @@ it('receives strict first inputs through a listening authenticated Gateway, repl
     const firstPrompt = '/tmp inspect this folder';
     const command = { kind: 'start', clientMessageId: randomUUID(),
       creation: { agentId: 'main', projectId: null, execution: null, model: 'test/model', thinkingLevel: 'off', temporary: false, workingDirectory: dir },
-      input: { content: firstPrompt, endpointContext: { version: 1, capturedAt: Date.now(), timezone: 'Asia/Shanghai', locale: 'zh-CN' } },
+      input: { content: firstPrompt },
       origin: { type: 'endpoint', endpointId: hello.endpointId, token: registration.turnToken } };
     const post = (body: object, compact = false) => fetch(base + path + (compact ? '?view=compact' : ''), { method: 'POST', headers, body: JSON.stringify(body) });
     expect((await fetch(base + path, { method: 'POST', body: JSON.stringify(command) })).status).toBe(401);
@@ -124,12 +123,18 @@ it('receives strict first inputs through a listening authenticated Gateway, repl
       .toMatchObject({ status: 'fresh', value: 'Asia/Shanghai' });
     expect(JSON.stringify(frozen)).not.toContain(registration.turnToken);
     registration = registry.register(hello, 'connection-2', { readyState: 1, send: () => {}, close: () => {} });
+    contexts.applyEnvironment(hello.endpointId, 'connection-2',
+      { sequence: 1, timezone: 'UTC', locale: 'en' }, Date.now());
     command.origin.token = registration.turnToken;
     const replay = await (await post(command)).json();
     expect(replay.payload.receipt).toEqual(first.payload.receipt);
     expect(replay.payload.session).toMatchObject({ key: id, agentId: 'main', transcriptId: first.payload.receipt.transcriptId });
     expect(getSessionInputState(id).inputs).toHaveLength(1);
-    expect((await post({ ...command, input: { ...command.input, endpointContext: { ...command.input.endpointContext, timezone: 'UTC' } } })).status).toBe(409);
+    expect(getSessionInputById(id, first.payload.receipt.inputId)?.contextSnapshots).toEqual(frozen.contextSnapshots);
+    expect((await post({ ...command, input: { ...command.input, content: 'Different content' } })).status).toBe(409);
+    expect((await post({ ...command, input: { ...command.input, endpointContext: {
+      version: 1, capturedAt: Date.now(), timezone: 'UTC', locale: 'en' },
+    } })).status).toBe(400);
     const rename = await fetch(`${base}/api/endpoint-tools/devices/phone`, { method: 'PATCH', headers, body: JSON.stringify({ nickname: 'My phone', expectedRevision: 0 }) });
     expect(rename.status, await rename.clone().text()).toBe(200);
     expect((await rename.json()).payload).toMatchObject({ nickname: 'My phone', revision: 1 });

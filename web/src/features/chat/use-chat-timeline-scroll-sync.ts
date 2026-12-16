@@ -50,15 +50,6 @@ export function useChatTimelineScrollSync({
 }) {
   const activeIndexRef = useRef(0);
   const activeIndexListenersRef = useRef(new Set<() => void>());
-  const activeMessageIndexSource = useMemo<ActiveMessageIndexSource>(() => ({
-    getSnapshot: () => activeIndexRef.current,
-    subscribe: (listener) => {
-      activeIndexListenersRef.current.add(listener);
-      return () => {
-        activeIndexListenersRef.current.delete(listener);
-      };
-    },
-  }), []);
   const setActiveMessageIndex = useCallback((next: number) => {
     if (activeIndexRef.current === next) return;
     activeIndexRef.current = next;
@@ -98,7 +89,7 @@ export function useChatTimelineScrollSync({
       root.scrollTo({ top: Math.max(0, scrollTop), behavior: chatScrollBehavior() });
       return true;
     },
-    [messages.length, scrollRef],
+    [messages.length, scrollRef, setActiveMessageIndex],
   );
 
   const updateActiveMessageIndex = useCallback(() => {
@@ -109,12 +100,23 @@ export function useChatTimelineScrollSync({
   }, [scrollRef, setActiveMessageIndex]);
 
   const scheduleTimelineActiveUpdate = useCallback(() => {
-    if (timelineRafRef.current != null) return;
+    if (!activeIndexListenersRef.current.size || timelineRafRef.current != null) return;
     timelineRafRef.current = requestAnimationFrame(() => {
       timelineRafRef.current = null;
       updateActiveMessageIndex();
     });
   }, [updateActiveMessageIndex]);
+
+  const activeMessageIndexSource = useMemo<ActiveMessageIndexSource>(() => ({
+    getSnapshot: () => activeIndexRef.current,
+    subscribe: (listener) => {
+      activeIndexListenersRef.current.add(listener);
+      scheduleTimelineActiveUpdate();
+      return () => {
+        activeIndexListenersRef.current.delete(listener);
+      };
+    },
+  }), [scheduleTimelineActiveUpdate]);
 
   const handleChatScroll = useCallback(() => {
     onChatViewportScroll();
@@ -172,13 +174,20 @@ export function useChatTimelineScrollSync({
   });
 
   useEffect(() => {
+    pendingTimelineDisplayIndexRef.current = null;
+  }, [conversationId]);
+
+  useEffect(() => {
     const pending = pendingTimelineDisplayIndexRef.current;
     if (pending == null) return;
     const localMessageIndex = pending - timelineDisplayOffset;
     if (localMessageIndex >= 0 && localMessageIndex < messages.length) {
-      pendingTimelineDisplayIndexRef.current = null;
-      requestAnimationFrame(() => scrollToLocalMessageIndex(localMessageIndex));
-      return;
+      const frame = requestAnimationFrame(() => {
+        if (pendingTimelineDisplayIndexRef.current !== pending) return;
+        pendingTimelineDisplayIndexRef.current = null;
+        scrollToLocalMessageIndex(localMessageIndex);
+      });
+      return () => cancelAnimationFrame(frame);
     }
     if (localMessageIndex < 0 && hasMore && !loadingMore) {
       void loadMoreMessages();
@@ -204,6 +213,7 @@ export function useChatTimelineScrollSync({
     return () => {
       if (timelineRafRef.current != null) {
         cancelAnimationFrame(timelineRafRef.current);
+        timelineRafRef.current = null;
       }
     };
   }, []);

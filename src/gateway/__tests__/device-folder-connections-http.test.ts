@@ -199,7 +199,11 @@ it('reads folders authorized to the Gateway and preserves restricted legacy acce
       getWebSocketUrl: () => base.replace('http:', 'ws:') + '/api/realtime/v1/ws',
       createWebSocket: url => new WebSocket(url) as unknown as RealtimeWebSocket });
     let origin: EndpointTurnClaim | undefined;
+    let contextAvailability: 'foreground' | 'background' = 'background';
+    let locale = 'en-US';
     client.setEndpoint({
+      getHeartbeat: () => ({ availability: 'foreground', contextAvailability }),
+      getEnvironment: () => ({ timezone: 'Asia/Shanghai', locale }),
       createHello: async () => {
         const hello: EndpointHelloPayload = { principalId: desktopId, endpointId, displayName: registration.displayName,
           kind: 'desktop', platform: 'darwin', appVersion: '1', availability: 'background', connectionInstanceId: crypto.randomUUID(),
@@ -220,7 +224,26 @@ it('reads folders authorized to the Gateway and preserves restricted legacy acce
     const publishCapability = async (snapshot: DesktopCapabilitySnapshot) => {
       expect((await owner(desktopCapabilityPath, capabilityPublication(snapshot))).status).toBe(200);
     };
-    endpointTools.registry.heartbeat(endpointId, endpointTools.registry.get(endpointId)!.connectionId, 'foreground');
+    const environment = '/api/user-context/environment';
+    expect((await owner(environment + '/heartbeats', {})).status).toBe(404);
+    const source = (await (await owner(environment + '/endpoints/' + endpointId)).json()).payload;
+    expect(source.context.availability).toBe('background');
+    expect((await owner(environment + '/reports', {})).status).toBe(404);
+    contextAvailability = 'foreground';
+    client.sendPing();
+    await vi.waitFor(() => expect(endpointTools.contexts.view(endpointId)?.fields['environment.locale'])
+      .toMatchObject({ status: 'fresh', value: 'en-US' }));
+    expect(endpointTools.contexts.view(endpointId)?.revision).toBe(1);
+    client.sendPing();
+    locale = 'zh-CN';
+    client.sendPing();
+    await vi.waitFor(() => expect(endpointTools.contexts.view(endpointId)).toMatchObject({
+      revision: 2, fields: { 'environment.locale': { value: locale }, 'environment.timezone': { value: 'Asia/Shanghai' } },
+    }));
+    contextAvailability = 'background';
+    client.sendPing();
+    await vi.waitFor(() => expect(endpointTools.contexts.view(endpointId)?.availability).toBe('background'));
+    expect(endpointTools.registry.get(endpointId)?.availability).toBe('foreground');
     expect((await startWebChat(desktopCall)).status).toBe(403);
     expect((await owner(desktopCapabilityPath, { ...capabilityPublication({ revision: 1, allowed: [desktopTool] }), signature: 'x'.repeat(86) })).status).toBe(403);
     expect((await owner(desktopCapabilityPath, capabilityPublication({ revision: 1, allowed: ['desktop.file.save'] }))).status).toBe(400);

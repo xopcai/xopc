@@ -22,6 +22,7 @@ export function ProductNotificationCoordinator() {
   useEffect(() => {
     let active = true;
     let catchUp: Promise<void> | null = null;
+    let catchUpQueued = false;
     const seen = new Set<string>();
     const waiting = new Map<string, string>();
     let consumption = Promise.resolve();
@@ -78,9 +79,21 @@ export function ProductNotificationCoordinator() {
 
     const onNotification = (raw: Event) => {
       void consume((raw as CustomEvent<unknown>).detail, true, false).catch(() => {});
-      void runCatchUp().then(() => runCatchUp());
+      // A change arriving during a catch-up needs a single trailing read.
+      if (catchUp) {
+        if (!catchUpQueued) {
+          catchUpQueued = true;
+          void catchUp.then(() => {
+            catchUpQueued = false;
+            if (active) void runCatchUp();
+          });
+        }
+      } else void runCatchUp();
     };
-    const onRealtimeGap = () => void runCatchUp();
+    const onRealtimeGap = (event: Event) => {
+      if (event.type === 'realtime-gap' && (event as CustomEvent<{ topic?: string }>).detail?.topic !== 'gateway') return;
+      void runCatchUp();
+    };
     const onClarification = (raw: Event) => {
       const wait = (raw as CustomEvent<{ id: string; status: string }>).detail;
       if (!wait || wait.status === 'open') return;
@@ -94,9 +107,7 @@ export function ProductNotificationCoordinator() {
     window.addEventListener('notification-created', onNotification);
     window.addEventListener('realtime-gap', onRealtimeGap);
     window.addEventListener('gateway-realtime-connected', onRealtimeGap);
-    window.addEventListener('online', onRealtimeGap);
-    window.addEventListener('focus', onRealtimeGap);
-    void runCatchUp();
+    queueMicrotask(() => { if (active) void runCatchUp(); });
 
     const onServiceWorkerMessage = (raw: MessageEvent<unknown>) => {
       const message = raw.data as { type?: unknown; route?: unknown } | null;
@@ -112,8 +123,6 @@ export function ProductNotificationCoordinator() {
       window.removeEventListener('notification-created', onNotification);
       window.removeEventListener('realtime-gap', onRealtimeGap);
       window.removeEventListener('gateway-realtime-connected', onRealtimeGap);
-      window.removeEventListener('online', onRealtimeGap);
-      window.removeEventListener('focus', onRealtimeGap);
       navigator.serviceWorker?.removeEventListener('message', onServiceWorkerMessage);
     };
   }, [language]);

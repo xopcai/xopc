@@ -16,7 +16,9 @@ actor DeviceEndpointHost {
     var heartbeatWrite: Task<Void, Never>?
     var probeTask: Task<ProbeOutcome, Never>?
     var activeProbeToken: UUID?
-    var environmentTask: Task<Void, Never>?
+    private var environment: [String: String]?
+    private var environmentSequence = 0
+    private var acknowledgedSequence = 0
     let probeRunnerFactory: (@Sendable (DeviceEndpointHost, URLSessionWebSocketTask) -> ConnectionProbeRunner)?
     private(set) var appProviderAccepted = false
     var appProviderSequence = 0
@@ -104,7 +106,7 @@ actor DeviceEndpointHost {
             backgroundLeaseExpired = false
             probeTask?.cancel(); probeTask = nil; activeProbeToken = nil
             if let socket, claim != nil {
-                try? await send("endpoint.availability_changed", ["availability": "background"])
+                try? await sendPing(foreground: false)
                 try? await publishAppProviderState(socket, force: true, foregroundOverride: false)
                 await beginBackgroundLease()
             }
@@ -126,7 +128,6 @@ actor DeviceEndpointHost {
         let alive = await probeRoute(socket, reason: reason)
         guard alive, self.socket === socket else { return }
         do {
-            try await send("endpoint.availability_changed", ["availability": "foreground"])
             try await publishAppProviderState(socket, force: true, foregroundOverride: true)
         } catch {
             if self.socket === socket {
@@ -181,7 +182,9 @@ actor DeviceEndpointHost {
         heartbeat?.cancel(); heartbeat = nil
         heartbeatWrite?.cancel(); heartbeatWrite = nil
         probeTask?.cancel(); probeTask = nil; activeProbeToken = nil
-        environmentTask?.cancel(); environmentTask = nil
+        environment = nil
+        environmentSequence = 0
+        acknowledgedSequence = 0
         socket?.cancel(with: .normalClosure, reason: nil)
         socket = nil
     }
@@ -233,8 +236,33 @@ actor DeviceEndpointHost {
         invocations[id]?.cancel()
     }
 
+    func acknowledgeEnvironment(_ sequence: Int?) {
+        if sequence == environmentSequence { acknowledgedSequence = environmentSequence }
+    }
+
+    func sendPing(foreground: Bool) async throws {
+        let active = foreground && backgroundedAtMs == nil
+        var payload: [String: Any] = ["availability": active ? "foreground" : "background"]
+        if active {
+            let values = [
+                "timezone": TimeZone.current.identifier,
+                "locale": Locale.current.identifier.components(separatedBy: "@")[0].replacingOccurrences(of: "_", with: "-")
+            ]
+            if values != environment {
+                environment = values
+                environmentSequence += 1
+            }
+            if acknowledgedSequence != environmentSequence {
+                var update: [String: Any] = values
+                update["sequence"] = environmentSequence
+                payload["environment"] = update
+            }
+        }
+        try await send("realtime.ping", payload)
+    }
+
     func send(_ kind: String, _ payload: [String: Any]) async throws {
-        if kind.hasPrefix("tool.") || kind.hasPrefix("provider.") || kind == "endpoint.availability_changed" {
+        if kind.hasPrefix("tool.") || kind.hasPrefix("provider.") {
             try await send("endpoint.message", ["protocolVersion": 3, "messageId": UUID().uuidString, "type": kind, "sentAt": Self.now(), "payload": payload]); return
         }
         guard let socket else { throw GatewayClientError.transport }

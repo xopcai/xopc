@@ -21,7 +21,9 @@ export interface XopcFrame<T> { protocolVersion: number; messageId: string; kind
 export interface XopcTurnClaim { type: string; endpointId: string; token: string; }
 export interface XopcEndpointReady { endpointId: string; turnToken: string; }
 export interface XopcReady { endpoint?: XopcEndpointReady; heartbeatIntervalMs: number; heartbeatTimeoutMs: number; backgroundHeartbeatTimeoutMs?: number; negotiatedCapabilities?: string[]; }
-export interface XopcPingPayload { availability?: string; }
+export interface XopcEnvironment { sequence: number; timezone: string; locale: string; }
+export interface XopcPingPayload { availability: string; environment?: XopcEnvironment; }
+export interface XopcPongPayload { environmentSequence?: number; }
 export interface XopcEvent { topic: string; seq: number; event: string; data: Object; }
 export interface XopcGap { topic: string; requestedSeq: number; earliestSeq: number; recoverable: boolean; }
 export interface XopcSubscribed { topic: string; cursor: number; }

@@ -7,9 +7,6 @@ const timezone = z.string().min(1).max(80).refine(value => {
 const locale = z.string().min(1).max(80).refine(value => {
   try { return Intl.getCanonicalLocales(value).length === 1; } catch { return false; }
 });
-export const ENDPOINT_CONTEXT_HEARTBEAT_MS = 15_000;
-export const ENDPOINT_CONTEXT_OFFLINE_MS = 45_000;
-export const ENDPOINT_CONTEXT_REFRESH_MS = 60_000;
 export const endpointContextValuesSchema = z.strictObject({
   'environment.timezone': timezone.optional(),
   'environment.locale': locale.optional(),
@@ -27,11 +24,6 @@ export const endpointContextReportSchema = z.strictObject({
   if (value.cleared.some(key => value.values[key] !== undefined)) ctx.addIssue({ code: 'custom', message: 'Cannot set and clear the same field' });
 });
 export type EndpointContextReport = z.infer<typeof endpointContextReportSchema>;
-export const endpointContextHeartbeatSchema = z.strictObject({
-  connectionEpoch: z.string().min(1).max(128), sequence: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
-  availability: z.enum(['foreground', 'background']),
-});
-export type EndpointContextHeartbeat = z.infer<typeof endpointContextHeartbeatSchema>;
 export type EndpointContextField = keyof EndpointContextValues;
 export interface EndpointContextView {
   version: 1;
@@ -58,8 +50,9 @@ export function projectEndpointContextView(input: unknown, endpointId: string, n
     ...(parsed.data.sourceValidUntil === undefined ? {} : { sourceValidUntil: parsed.data.sourceValidUntil }), fields: {} };
   for (const [key, reading] of Object.entries(parsed.data.fields)) {
     if (!['environment.timezone', 'environment.locale', 'device.power'].includes(key)) continue;
-    const maxAge = key === 'device.power' ? 30_000 : 300_000;
-    const validUntil = Math.min(reading.validUntil, reading.capturedAt + maxAge);
+    const validUntil = key === 'device.power'
+      ? Math.min(reading.validUntil, reading.capturedAt + 30_000)
+      : Math.min(reading.validUntil, parsed.data.sourceValidUntil ?? reading.validUntil);
     const usable = availability === 'foreground' && reading.status === 'fresh'
       && reading.capturedAt <= now + 60_000 && validUntil > now;
     const values = endpointContextValuesSchema.safeParse({ [key]: reading.value });

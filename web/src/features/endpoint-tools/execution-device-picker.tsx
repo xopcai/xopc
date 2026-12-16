@@ -1,13 +1,15 @@
 import { Cable, Cloud, Globe, Laptop, MonitorSmartphone, Plus, Server, Settings2, Smartphone } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useInRouterContext } from 'react-router-dom';
-import useSWR from 'swr';
+import useSWR, { useSWRConfig } from 'swr';
+import useSWRSubscription from 'swr/subscription';
 import type { EndpointKind, EndpointLifecycle } from '@xopcai/endpoint-tools-protocol';
 
 import { PopoverSelect, type PopoverSelectOption } from '@/components/ui/popover-select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { fetchManagedDevices, managedDevicesKey, type ManagedDevice, type ManagedEndpoint } from '@/features/endpoint-tools/management-api';
 import { apiFetch, fetchJson } from '@/lib/fetch';
+import { useDeadlineReached } from '@/lib/use-deadline-reached';
 import { apiUrl } from '@/lib/url';
 import { useLocaleStore } from '@/stores/locale-store';
 import { ArtifactTransfer } from './artifact-transfer';
@@ -32,10 +34,35 @@ export function executionTargetPath(conversationId: string | null | undefined): 
 }
 
 export async function fetchExecutionTarget(url: string): Promise<ExecutionTargetSnapshot | null> {
-  const response = await apiFetch(url);
+  const response = await apiFetch(`${url}?optional=1`);
   if (response.status === 404 || response.status === 403) return null;
   if (!response.ok) throw new Error('Device target unavailable');
-  return (await response.json() as { payload: ExecutionTargetSnapshot }).payload;
+  return (await response.json() as { payload: ExecutionTargetSnapshot | null }).payload;
+}
+
+export function useExecutionTarget(conversationId: string | null | undefined) {
+  const path = executionTargetPath(conversationId);
+  const { mutate } = useSWRConfig();
+  const target = useSWR(path, fetchExecutionTarget, {
+    revalidateOnFocus: false, revalidateOnReconnect: false,
+    shouldRetryOnError: false,
+  });
+  const pinned = Boolean(target.data);
+  useSWRSubscription(path ? [path, pinned] : null, () => {
+    const refresh = () => { void mutate(path); };
+    const onChange = (event: Event) => {
+      if ((event as CustomEvent<{ conversationId?: string }>).detail?.conversationId === conversationId) refresh();
+    };
+    window.addEventListener('session-endpoint-target-changed', onChange);
+    window.addEventListener('gateway-realtime-connected', refresh);
+    if (pinned) window.addEventListener('endpoint-registry-changed', refresh);
+    return () => {
+      window.removeEventListener('session-endpoint-target-changed', onChange);
+      window.removeEventListener('gateway-realtime-connected', refresh);
+      window.removeEventListener('endpoint-registry-changed', refresh);
+    };
+  });
+  return target;
 }
 
 function formatKindBadge(kind: EndpointKind, zh: boolean): string {
@@ -137,11 +164,23 @@ export function ExecutionDevicePicker({ conversationId, disabled }: { conversati
   const zh = useLocaleStore(state => state.language) === 'zh';
   const inRouter = useInRouterContext();
   const path = executionTargetPath(conversationId);
-  const target = useSWR(path, fetchExecutionTarget, { refreshInterval: 5_000, shouldRetryOnError: false });
-  const devices = useSWR(path ? managedDevicesKey() : null, fetchManagedDevices, { refreshInterval: 30_000, shouldRetryOnError: false });
+  const target = useExecutionTarget(conversationId);
+  const devices = useSWR(path ? managedDevicesKey() : null, fetchManagedDevices, { revalidateOnFocus: false, revalidateOnReconnect: false, shouldRetryOnError: false });
+  const { mutate: refreshDevices } = devices;
+  useEffect(() => {
+    if (!path) return;
+    const refresh = () => { void refreshDevices(); };
+    window.addEventListener('endpoint-registry-changed', refresh);
+    window.addEventListener('gateway-realtime-connected', refresh);
+    return () => {
+      window.removeEventListener('endpoint-registry-changed', refresh);
+      window.removeEventListener('gateway-realtime-connected', refresh);
+    };
+  }, [path, refreshDevices]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(false);
   const [pairingOpen, setPairingOpen] = useState(false);
+  const expired = useDeadlineReached(target.data?.expiresAt);
   if (!path) return null;
 
   const activeDevices = (devices.data ?? []).filter(device => !device.principal?.revokedAt && !device.access?.revokedAt);
@@ -173,7 +212,7 @@ export function ExecutionDevicePicker({ conversationId, disabled }: { conversati
       || selected?.connectionId === 'wakeable'
     ),
   ) || selected?.lifecycle === 'wakeable' || selected?.lifecycle === 'online';
-  const unavailable = Boolean(selected && (!connected || selected.expiresAt <= Date.now()));
+  const unavailable = Boolean(selected && (!connected || expired));
   const effectiveKind = matchedEndpoint?.kind ?? selected?.kind ?? device?.kind;
   const rawSelectedName = device?.displayName ?? selected?.displayName ?? (zh ? '所选设备' : 'Selected device');
   const selectedName = selected

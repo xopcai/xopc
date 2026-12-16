@@ -29,6 +29,7 @@ import { EndpointTaskTargetService, type EndpointExecutionTarget } from './task-
 import {
   EndpointInvocationService,
   type EndpointInvocationAuditSink,
+  type EndpointInvocationServiceOptions,
 } from './invocation-service.js';
 import { EndpointToolPolicy } from './policy.js';
 import {
@@ -70,6 +71,7 @@ export class EndpointToolRuntime {
   constructor(options: {
     auth?: EndpointAuthenticatorDeps;
     audit?: EndpointInvocationAuditSink;
+    onInteractionChanged?: EndpointInvocationServiceOptions['onInteractionChanged'];
     uploadRoot?: string;
     wakeProvider?: EndpointWakeProvider;
     artifactBroker?: ArtifactBroker;
@@ -99,6 +101,7 @@ export class EndpointToolRuntime {
       options.uploadRoot ?? join(resolveStateDir(), 'endpoint-tool-files'),
     );
     this.invocations = new EndpointInvocationService(this.registry, {
+      onInteractionChanged: options.onInteractionChanged,
       audit: options.audit ?? {
         started: startEndpointToolInvocationAudit,
         finished: finishEndpointToolInvocationAudit,
@@ -169,10 +172,6 @@ export class EndpointToolRuntime {
       if (++budget.count > 128) throw new Error('PROVIDER_MESSAGE_RATE_LIMITED');
       this.providerMessageBudget.set(connectionId, budget);
     }
-    if (message.type === 'endpoint.availability_changed') {
-      this.registry.heartbeat(endpointId, connectionId, message.payload.availability);
-      return;
-    }
     if (message.type === 'endpoint.workspace_summary') {
       this.registry.updateWorkspaceSummary(endpointId, connectionId, message.payload.workspaceSummary);
       return;
@@ -242,13 +241,6 @@ export class EndpointToolRuntime {
       return { status: 'issued' };
     } catch {
       return { status: 'unavailable' };
-    }
-  }
-
-  touch(endpointId: string, connectionId: string): void {
-    const endpoint = this.registry.get(endpointId);
-    if (endpoint?.connectionId === connectionId) {
-      this.registry.heartbeat(endpointId, connectionId, endpoint.availability);
     }
   }
 

@@ -249,6 +249,18 @@ describe('sessions stripped snapshots & lazy tool call detail endpoint', () => {
       expect('result' in historyTc!).toBe(false);
       expect('details' in historyTc!).toBe(false);
 
+      const tailUrl = `${base}/api/sessions/${sessionKey}/history?limit=50&alignTail=user`;
+      const tail = await httpGet(tailUrl, authHeaders);
+      expect(tail.headers['content-encoding']).toBe('gzip');
+      expect(Number(tail.headers['content-length'])).toBeGreaterThan(0);
+      expect(tail.headers.etag).toMatch(/^W\//);
+      const uncompressed = await httpGet(tailUrl, { ...authHeaders, 'accept-encoding': 'gzip;q=0, identity' });
+      expect(uncompressed.headers['content-encoding']).toBeUndefined();
+      expect(tail.json()).toEqual(uncompressed.json());
+      const cachedTail = await httpGet(tailUrl, { ...authHeaders, 'If-None-Match': String(tail.headers.etag) });
+      expect(cachedTail.status).toBe(304);
+      expect(cachedTail.body.byteLength).toBe(0);
+
       // Weak ETag If-None-Match -> 304
       const history304 = await httpGet(`${base}/api/sessions/${sessionKey}/history?limit=50`, {
         ...authHeaders,

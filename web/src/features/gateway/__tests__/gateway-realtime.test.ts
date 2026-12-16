@@ -3,12 +3,21 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { RealtimeEventPayload } from '@xopcai/realtime-protocol';
+import { useGatewayStore } from '@/stores/gateway-store';
 import { useGatewayRealtimeStore } from '@/stores/gateway-realtime-store';
+
+function registrationGate() {
+  let resolve!: () => void;
+  const promise = new Promise<void>(done => { resolve = done; });
+  return { promise, resolve };
+}
 
 const realtimeMock = vi.hoisted(() => ({
   instances: [] as Array<{
     options: Record<string, unknown>;
     subscriptions: Array<{ topic: string; afterSeq?: number }>;
+    connect: ReturnType<typeof vi.fn>;
+    setEndpoint: ReturnType<typeof vi.fn>;
     disconnect: ReturnType<typeof vi.fn>;
     reconnect: ReturnType<typeof vi.fn>;
     retryNow: ReturnType<typeof vi.fn>;
@@ -46,14 +55,16 @@ vi.mock('@xopcai/realtime-client', () => ({
     }
 
     unsubscribe() {}
-    connect() {}
-    setEndpoint() {}
+    readonly connect = vi.fn();
+    readonly setEndpoint = vi.fn();
     clearEndpoint() {}
     sendEndpointMessage() {}
   },
 }));
 
 import {
+  attachGatewayRealtimeEndpoint,
+  prepareGatewayRealtimeEndpoint,
   reconnectGatewayRealtime,
   setGatewayNetworkStatus,
   startGatewayRealtime,
@@ -92,6 +103,52 @@ describe('gateway realtime topic multiplexing', () => {
     stopGatewayRealtime();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+  });
+
+  it('waits for registration, replays bootstrap cursors and refreshes only on reconnect', async () => {
+    const refresh = vi.fn();
+    window.addEventListener('gateway-realtime-connected', refresh);
+    cleanups.push(() => window.removeEventListener('gateway-realtime-connected', refresh));
+    const ready = registrationGate();
+    cleanups.push(prepareGatewayRealtimeEndpoint(ready.promise));
+    useGatewayStore.setState({ realtimeCursors: { gateway: 7, sessions: 11, 'resources:automations': 0 } });
+    startGatewayRealtime();
+    const client = realtimeMock.instances.at(-1)!;
+    expect(client.connect).not.toHaveBeenCalled();
+    cleanups.push(attachGatewayRealtimeEndpoint({} as Parameters<typeof attachGatewayRealtimeEndpoint>[0]));
+    ready.resolve();
+    await ready.promise;
+    expect(client.setEndpoint).toHaveBeenCalledBefore(client.connect);
+    expect(client.connect).toHaveBeenCalledTimes(1);
+    expect(client.subscriptions).toContainEqual({ topic: 'gateway', afterSeq: 7 });
+    expect(client.subscriptions).toContainEqual({ topic: 'sessions', afterSeq: 11 });
+    const state = client.options.onStateChange as (state: string) => void;
+    state('connected');
+    expect(refresh).not.toHaveBeenCalled();
+    state('reconnecting');
+    state('connected');
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not leave chat blocked by a slow device or connect a disposed client', async () => {
+    vi.useFakeTimers();
+    try {
+      const ready = registrationGate();
+      cleanups.push(prepareGatewayRealtimeEndpoint(ready.promise));
+      const stop = startGatewayRealtime();
+      const disposed = realtimeMock.instances.at(-1)!;
+      stop();
+      startGatewayRealtime();
+      const client = realtimeMock.instances.at(-1)!;
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(client.connect).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(client.connect).toHaveBeenCalledTimes(1);
+      ready.resolve();
+      await ready.promise;
+      expect(disposed.connect).not.toHaveBeenCalled();
+      expect(client.connect).toHaveBeenCalledTimes(1);
+    } finally { vi.useRealTimers(); }
   });
 
   it('replays for a late listener without duplicating events for an existing listener', () => {

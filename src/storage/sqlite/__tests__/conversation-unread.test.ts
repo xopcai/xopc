@@ -2,6 +2,7 @@ import { once } from 'node:events';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 
 import { serve } from '@hono/node-server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -91,6 +92,48 @@ afterEach(() => {
 });
 
 describe('Unified conversation unread tracking', () => {
+  it('reuses large unread ranges without losing cursor changes, replacements or rollbacks', () => {
+    const key = createConversation({ agentId: 'main' }, directory).key;
+    const db = getSqliteDatabase();
+    for (let i = 0; i < 70; i++) appendAssistant(key);
+    const snapshot = readConversationUnreadSnapshot(key)!;
+    expect(snapshot.unreadCount).toBe(70);
+    expect(Object.keys(snapshot).sort()).toEqual(['conversationId', 'lastSeq', 'transcriptId', 'unreadCount']);
+    expect(readConversationUnreadMap([key]).get(key)).toEqual(snapshot);
+    const total = () => readConversationUnreadSummary().conversations.totalUnreadCount;
+    expect(total()).toBe(70);
+    appendAssistant(key, 'tool', { stopReason: 'toolUse' });
+    appendAssistantMedia(key);
+    expect(total()).toBe(71);
+    updateConversationReadCursor(key, snapshot.transcriptId, 3);
+    expect(total()).toBe(68);
+    const hide = `UPDATE transcript_entries SET payload_json =
+      json_set(payload_json, '$.metadata.hiddenFromClient', 1) WHERE seq = 5`;
+    db.exec('BEGIN');
+    try {
+      db.exec(hide);
+      expect(total()).toBe(67);
+    } finally {
+      db.exec('ROLLBACK');
+    }
+    expect(total()).toBe(68);
+    const external = new DatabaseSync(join(directory, 'xopc.db'));
+    try {
+      external.exec(hide);
+      expect(total()).toBe(67);
+    } finally {
+      external.close();
+    }
+    db.exec('DELETE FROM transcript_entries WHERE seq = 6');
+    expect(total()).toBe(66);
+    db.exec(`INSERT OR REPLACE INTO transcript_entries
+      SELECT entry_id, transcript_id, seq, entry_kind, role,
+        json_set(payload_json, '$.metadata.hiddenFromClient', 0), created_at FROM transcript_entries WHERE seq = 5`);
+    expect(total()).toBe(67);
+    updateConversationReadCursor(key, snapshot.transcriptId, snapshot.lastSeq);
+    expect(total()).toBe(1);
+  });
+
   it('separates Ada and ordinary conversations, counts media replies, and excludes archived/hidden/toolUse', () => {
     const convA = createConversation({ agentId: 'main', name: 'Trip plan' }, directory).key;
     const convB = createConversation({ agentId: 'main', name: 'Code review' }, directory).key;

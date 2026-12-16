@@ -9,7 +9,6 @@ import kotlin.coroutines.resume
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
@@ -45,7 +44,6 @@ data class SideChatRealtimeEvent(
 data class TurnClaim(
   val endpointId: String,
   val token: String,
-  val supportsDeviceContext: Boolean = false,
   val supportsClarificationV2: Boolean = false,
 ) {
   fun json(): JSONObject = JSONObject().put("type", "endpoint").put("endpointId", endpointId).put("token", token)
@@ -217,7 +215,6 @@ internal class RealtimeClient internal constructor(
     DeviceDataTools.cancelAll()
   },
   private val helloTimeoutMs: Long = 10_000L,
-  private val publishEnvironmentEnabled: Boolean = true,
 ) {
   constructor(
     gateway: GatewaySession,
@@ -238,9 +235,7 @@ internal class RealtimeClient internal constructor(
     val supportsExtendedTools: Boolean,
     val supportsLocationTools: Boolean,
     val supportsDeviceTools: Boolean,
-    val supportsDeviceContext: Boolean,
     val supportsClarificationV2: Boolean,
-    val supportsEnvironment: Boolean,
   )
 
   private sealed interface AttemptResult {
@@ -377,12 +372,11 @@ internal class RealtimeClient internal constructor(
     appForeground = false
     pendingProbe?.complete(ProbeOutcome.CANCELLED)
     pendingProbe = null
-    readySocket?.send(endpointFrame("endpoint.availability_changed", JSONObject().put("availability", "background")))
+    readySocket?.let { sendPing(it, false) }
   }
 
   suspend fun probeOrReconnect(timeoutMs: Long = 1_500L, foreground: Boolean = true): Boolean {
     appForeground = foreground
-    val availability = if (foreground) "foreground" else "background"
     val deferred = CompletableDeferred<ProbeOutcome>()
     val socket = synchronized(this) {
       val current = readySocket ?: return false
@@ -391,8 +385,7 @@ internal class RealtimeClient internal constructor(
       current
     }
     val sent = runCatching {
-      socket.send(endpointFrame("endpoint.availability_changed", JSONObject().put("availability", availability)))
-      socket.send(frame("realtime.ping", JSONObject().put("availability", availability)))
+      sendPing(socket, foreground)
     }.getOrDefault(false)
     if (!sent) {
       synchronized(this) { if (pendingProbe === deferred) pendingProbe = null }
@@ -841,9 +834,7 @@ internal class RealtimeClient internal constructor(
         supportsExtendedTools = compatPayload?.optBoolean("mobileExtendedDeviceDataToolsV1") == true,
         supportsLocationTools = compatPayload?.optBoolean("deviceLocationTasksV1") == true,
         supportsDeviceTools = compatPayload?.optBoolean("deviceStateToolsV1") == true,
-        supportsDeviceContext = compatPayload?.optBoolean("turnDeviceContextV1") == true,
         supportsClarificationV2 = supportsClarificationV2,
-        supportsEnvironment = compatPayload?.optBoolean("endpointEnvironmentV1") == true,
       ).also { bootstrapCache = it }
     }
 
@@ -1001,7 +992,6 @@ internal class RealtimeClient internal constructor(
       listener,
     )
 
-    var environmentJob: Job? = null
     var established = false
     var connectedAtMs = 0L
 
@@ -1067,11 +1057,13 @@ internal class RealtimeClient internal constructor(
       claim = TurnClaim(
         clientId,
         endpointReady.getString("turnToken"),
-        bootstrap.supportsDeviceContext,
         bootstrap.supportsClarificationV2,
       )
       synchronized(this) {
         if (attemptGen != currentGeneration) return AttemptResult.Disconnected
+        environment = null
+        environmentSequence = 0L
+        acknowledgedSequence = 0L
         readySocket = socket
         val negotiated = readyPayload.optJSONArray("negotiatedCapabilities") ?: JSONArray()
         val caps = (0 until negotiated.length()).mapTo(HashSet()) { negotiated.optString(it) }
@@ -1096,10 +1088,7 @@ internal class RealtimeClient internal constructor(
       connectedAtMs = clockMs()
       emitPhase(TransportPhase.CONNECTED, null)
 
-      if (publishEnvironmentEnabled && bootstrap.supportsEnvironment) {
-        val contextClaim = claim!!
-        environmentJob = CoroutineScope(currentCoroutineContext()).launch { publishEnvironment(contextClaim) }
-      }
+      if (appForeground && isAppForeground()) sendPing(socket, true)
       if (deviceTools != null) {
         socket.send(endpointFrame("provider.catalog.replace", JSONObject(DeviceToolCatalog.appProviderJson)))
       }
@@ -1126,7 +1115,6 @@ internal class RealtimeClient internal constructor(
             if (foreground == lastForeground && now - providerLastReport < 15_000L) return
             providerLastReport = now
             lastForeground = foreground
-            socket.send(endpointFrame("endpoint.availability_changed", JSONObject().put("availability", if (foreground) "foreground" else "background")))
             socket.send(
               endpointFrame(
                 "provider.state.changed",
@@ -1144,31 +1132,28 @@ internal class RealtimeClient internal constructor(
           var lastPingSent = lastReceived
           while (isActive && attemptGen == currentGeneration) {
             publishProviderState()
-            val received = withTimeoutOrNull(5_000L) { events.receiveCatching() }
-            if (received == null) {
-              val now = clockMs()
-              val foreground = appForeground && isAppForeground()
-              val activeTimeout = if (foreground) foregroundTimeoutMs else backgroundTimeoutMs
-              if (pendingProbe == null && now - lastReceived > activeTimeout) {
-                leaseResult.complete(
-                  AttemptResult.Failed(
-                    established = true,
-                    connectedForMs = now - connectedAtMs,
-                    error = "REALTIME_HEARTBEAT_TIMEOUT",
-                  ),
-                )
-                break
-              }
-              val pingInterval = if (foreground) 15_000L else 25_000L
-              if (foreground && pendingProbe == null && lastPingSent > lastReceived &&
-                now - lastReceived >= 20_000L && now - lastPingSent >= 5_000L) {
-                missedHeartbeat.trySend(inboundFrames.get())
-              } else if (now - lastPingSent >= pingInterval) {
-                lastPingSent = now
-                socket.send(frame("realtime.ping", JSONObject().put("availability", if (foreground) "foreground" else "background")))
-              }
-              continue
+            val now = clockMs()
+            val foreground = appForeground && isAppForeground()
+            val activeTimeout = if (foreground) foregroundTimeoutMs else backgroundTimeoutMs
+            if (pendingProbe == null && now - lastReceived > activeTimeout) {
+              leaseResult.complete(
+                AttemptResult.Failed(
+                  established = true,
+                  connectedForMs = now - connectedAtMs,
+                  error = "REALTIME_HEARTBEAT_TIMEOUT",
+                ),
+              )
+              break
             }
+            val pingInterval = if (foreground) 15_000L else 25_000L
+            if (foreground && pendingProbe == null && lastPingSent > lastReceived &&
+              now - lastReceived >= 20_000L && now - lastPingSent >= 5_000L) {
+              missedHeartbeat.trySend(inboundFrames.get())
+            } else if (now - lastPingSent >= pingInterval) {
+              lastPingSent = now
+              sendPing(socket, foreground)
+            }
+            val received = withTimeoutOrNull(5_000L) { events.receiveCatching() } ?: continue
             val raw = received.getOrNull()
             if (raw == null) {
               val code = wsCloseCode.get()
@@ -1196,6 +1181,10 @@ internal class RealtimeClient internal constructor(
             val message = JSONObject(raw)
             require(message.getInt("protocolVersion") == 2) { "INVALID_REALTIME_FRAME" }
             when (message.getString("kind")) {
+              "realtime.pong" -> synchronized(this@RealtimeClient) {
+                val ack = message.optJSONObject("payload")?.optLong("environmentSequence")
+                if (socket === readySocket && ack == environmentSequence) acknowledgedSequence = ack
+              }
               "browser.preview" -> browserPreviewMessages.emit(message.getJSONObject("payload"))
               "endpoint.message" -> {
                 val inner = message.getJSONObject("payload")
@@ -1475,7 +1464,6 @@ internal class RealtimeClient internal constructor(
       }
       return outcome
     } finally {
-      environmentJob?.cancel()
       cancelDeviceInvocations()
       claim = null
       synchronized(this) {
@@ -1535,10 +1523,8 @@ internal class RealtimeClient internal constructor(
           pendingProbe?.complete(ProbeOutcome.FAILED)
           pendingProbe = deferred
         }
-        val availability = if (appForeground) "foreground" else "background"
         val sent = runCatching {
-          socket.send(endpointFrame("endpoint.availability_changed", JSONObject().put("availability", availability)))
-          socket.send(frame("realtime.ping", JSONObject().put("availability", availability)))
+          sendPing(socket, appForeground)
         }.getOrDefault(false)
         if (!sent) {
           synchronized(this@RealtimeClient) { if (pendingProbe === deferred) pendingProbe = null }
@@ -1668,61 +1654,29 @@ internal class RealtimeClient internal constructor(
     }
   }
 
-  private suspend fun publishEnvironment(origin: TurnClaim) {
-    val root = "/api/user-context/environment"
-    var epoch: String? = null
-    var sequence = 0L
-    var heartbeatSequence = 0L
-    var nextReport = 0L
-    suspend fun request(path: String, body: JSONObject? = null): JSONObject = runInterruptible(ioDispatcher) {
-      val response = JSONObject(if (body == null) hostGateway.request(path) else hostGateway.request(path, "POST", body.toString()))
-      require(response.optBoolean("ok")) { "CONTEXT_UNAVAILABLE" }
-      response.getJSONObject("payload")
-    }
-    while (currentCoroutineContext().isActive && claim?.token == origin.token) {
-      try {
-        if (epoch == null) epoch = request("$root/endpoints/${java.net.URLEncoder.encode(origin.endpointId, "UTF-8")}").getString("connectionEpoch")
-        val foreground = isAppForeground()
-        request(
-          "$root/heartbeats",
-          JSONObject().put("origin", origin.json()).put(
-            "heartbeat",
-            JSONObject()
-              .put("connectionEpoch", epoch)
-              .put("sequence", ++heartbeatSequence)
-              .put("availability", if (foreground) "foreground" else "background"),
-          ),
-        )
-        val now = clockMs()
-        if (foreground && now >= nextReport) {
-          val values = JSONObject()
-            .put("environment.timezone", java.util.TimeZone.getDefault().id)
-            .put("environment.locale", java.util.Locale.getDefault().toLanguageTag())
-          request(
-            "$root/reports",
-            JSONObject().put("origin", origin.json()).put(
-              "report",
-              JSONObject()
-                .put("version", 1)
-                .put("reportId", UUID.randomUUID().toString())
-                .put("connectionEpoch", epoch)
-                .put("sequence", ++sequence)
-                .put("baseRevision", JSONObject.NULL)
-                .put("mode", "full")
-                .put("capturedAt", now)
-                .put("values", values),
-            ),
-          )
-          nextReport = now + 60_000L
-        }
-      } catch (error: CancellationException) {
-        throw error
-      } catch (_: Exception) {
-        epoch = null
-        nextReport = 0L
+  private var environment: Pair<String, String>? = null
+  private var environmentSequence = 0L
+  private var acknowledgedSequence = 0L
+
+  @Synchronized
+  private fun sendPing(socket: WebSocket, foreground: Boolean): Boolean {
+    if (socket !== readySocket) return false
+    val active = foreground && appForeground
+    val payload = JSONObject().put("availability", if (active) "foreground" else "background")
+    if (active) {
+      val settings = java.util.TimeZone.getDefault().id to java.util.Locale.getDefault().toLanguageTag()
+      if (settings != environment) {
+        environment = settings
+        environmentSequence++
       }
-      delay(15_000L)
+      if (acknowledgedSequence != environmentSequence) {
+        payload.put("environment", JSONObject()
+          .put("sequence", environmentSequence)
+          .put("timezone", settings.first)
+          .put("locale", settings.second))
+      }
     }
+    return socket.send(frame("realtime.ping", payload))
   }
 
   private fun endpointHello(

@@ -200,6 +200,7 @@ describe('All Artifact-Capable Endpoint Kinds E2E (Headless Bridge <-> Cloud San
         createWebSocket: (url) => new WebSocket(url) as unknown as RealtimeWebSocket,
       });
       mobileClient.setEndpoint({
+        getHeartbeat: () => ({ availability: mobileAvailability }),
         createHello: async () => {
           const hello: EndpointHelloPayload = {
             principalId: mobilePrincipalId,
@@ -278,7 +279,7 @@ describe('All Artifact-Capable Endpoint Kinds E2E (Headless Bridge <-> Cloud San
 
       // 4d. Mobile enters foreground -> prompts user -> imports verified artifact onto iPhone AND archives onto Bridge
       mobileAvailability = 'foreground';
-      mobileController.publishAvailability();
+      mobileClient.sendPing();
       await vi.waitFor(() => {
         expect(endpointTools.registry.get(mobileEndpointId)?.availability).toBe('foreground');
       });

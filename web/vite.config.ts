@@ -50,17 +50,24 @@ export default defineConfig(({ mode }) => ({
     target: 'es2022',
     rollupOptions: {
       output: {
-        manualChunks(id) {
-          if (
-            /node_modules[/\\]react[/\\]/.test(id) ||
-            /node_modules[/\\]react-dom[/\\]/.test(id) ||
-            /node_modules[/\\]react-router-dom[/\\]/.test(id)
-          ) {
-            return 'vendor-react';
-          }
-          if (/node_modules[/\\]swr[/\\]/.test(id)) {
-            return 'vendor-swr';
-          }
+        // Keep route imports lazy, but avoid hundreds of small module requests
+        // queued behind the Gateway's per-origin HTTP/1.1 connection limit.
+        codeSplitting: {
+          groups: [
+            { name: 'vendor-react', test: /node_modules[/\\](react|react-dom|react-router-dom)[/\\]/, priority: 4 },
+            { name: 'vendor-swr', test: /node_modules[/\\]swr[/\\]/, priority: 3 },
+            { name: 'vendor-icons', test: /node_modules[/\\]lucide-react[/\\]/, priority: 3 },
+            // Keep eager language registration independent of route chunk evaluation order.
+            { name: 'vendor-markdown', test: /node_modules[/\\](highlight\.js|marked|marked-highlight)[/\\]/, priority: 3 },
+            { name: 'shell', tags: ['$initial'], priority: 2 },
+            {
+              name: 'chat-page',
+              test: /[/\\]features[/\\]chat[/\\]chat-page\.tsx$/,
+              // Shared controls must not pull the whole conversation into unrelated routes.
+              entriesAware: true,
+              entriesAwareMergeThreshold: 160 * 1024,
+            },
+          ],
         },
       },
     },

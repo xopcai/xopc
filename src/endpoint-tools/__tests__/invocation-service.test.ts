@@ -74,6 +74,36 @@ describe('EndpointInvocationService', () => {
     expect(registry.isCurrentConnection('endpoint-1', 'stale-connection')).toBe(false);
   });
 
+  it('notifies only the requesting actor on form creation, answer and cancellation', async () => {
+    const onInteractionChanged = vi.fn();
+    const { sent, descriptor, service, registry } = fixture({ onInteractionChanged });
+    const tool = registry.getTool('endpoint-1', descriptor.name)!;
+    tool.provider = { principalId: 'principal-1', localId: 'form', name: 'Form', summary: 'Form', digest: 'test', gatewayFormInput: 1 };
+    const scope = { conversationId: 'chat', transcriptId: 'transcript', actorPrincipalId: 'owner' };
+    const promise = service.invoke({
+      endpointId: 'endpoint-1', toolCallId: 'call', toolName: descriptor.name, arguments: {},
+      descriptorRevision: tool.revision, invocationScope: scope,
+    });
+    const { invocationId } = JSON.parse(sent[0]!).payload;
+    service.handleMessage('endpoint-1', {
+      protocolVersion: ENDPOINT_PROTOCOL_VERSION, messageId: crypto.randomUUID(), type: 'tool.received',
+      sentAt: Date.now(), payload: { invocationId },
+    });
+    const request = { invocationId, requestId: crypto.randomUUID(), message: 'Enter value', inputSchema: { type: 'object' } };
+    service.requestInteraction('endpoint-1', request);
+    service.requestInteraction('endpoint-1', request);
+    expect(service.listInteractions(scope)).toHaveLength(1);
+    expect(service.answerInteraction({ ...scope, actorPrincipalId: 'other' }, request.requestId, 'decline')).toBe(false);
+    expect(onInteractionChanged.mock.calls).toEqual([[scope]]);
+    expect(service.answerInteraction(scope, request.requestId, 'accept', {})).toBe(true);
+    expect(service.listInteractions(scope)).toHaveLength(0);
+    service.requestInteraction('endpoint-1', { ...request, requestId: crypto.randomUUID() });
+    service.failEndpoint('endpoint-1');
+    await expect(promise).rejects.toThrow();
+    expect(service.listInteractions(scope)).toHaveLength(0);
+    expect(onInteractionChanged.mock.calls).toEqual([[scope], [scope], [scope], [scope]]);
+  });
+
   it('completes a received endpoint invocation', async () => {
     const started = vi.fn(), operationId = crypto.randomUUID();
     const { sent, descriptor, service } = fixture({ audit: { started, finished: vi.fn() } });

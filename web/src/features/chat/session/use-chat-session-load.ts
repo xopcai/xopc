@@ -33,7 +33,6 @@ export function useChatSessionLoad(deps: {
   sendingRef: RefObject<boolean>;
   streamingRef: RefObject<boolean>;
   loadingSessionRef: RefObject<boolean>;
-  messagesLenRef: RefObject<number>;
   thinkingSupportGenRef: RefObject<number>;
 
   navigateToSession: (key: string, replace?: boolean, search?: string) => void;
@@ -53,7 +52,6 @@ export function useChatSessionLoad(deps: {
     sendingRef,
     streamingRef,
     loadingSessionRef,
-    messagesLenRef,
     thinkingSupportGenRef,
     navigateToSession,
     resolveAgentIdForPost,
@@ -88,7 +86,7 @@ export function useChatSessionLoad(deps: {
     return modelSupportsReasoning(modelId, resolvedExternalAgentId).then((supports) => {
       if (gen !== thinkingSupportGenRef.current) return;
       const focused = store().focusedConversationId;
-      if (focused && (store().sessions[focused]?.model === modelId || Boolean(resolvedExternalAgentId))) {
+      if (focused && focused === key && (store().sessions[focused]?.model === modelId || Boolean(resolvedExternalAgentId))) {
         store().patchSessionMeta(focused, { modelSupportsThinking: supports });
       }
     });
@@ -217,7 +215,6 @@ export function useChatSessionLoad(deps: {
             const cfg = result.config;
             if (!isStillViewingSession(k)) return loaded;
             patchSessionAgentConfigView(k, cfg);
-            void refreshModelThinkingSupport(cfg.model);
             return loaded;
           }
           if (!isStillViewingSession(k)) {
@@ -272,7 +269,7 @@ export function useChatSessionLoad(deps: {
           loadingSessionRef.current = activeLoadsRef.current > 0;
           mark('settled');
           if (markHistoryLoading && store().sessions[k]?.historyStatus === 'loading') {
-            store().setSessionHistoryStatus(k, 'ready');
+            store().setSessionHistoryStatus(k, 'unknown');
           }
         }
       };
@@ -286,7 +283,7 @@ export function useChatSessionLoad(deps: {
       streamingRef,
       loadingSessionRef,
       navigateToSession,
-      refreshModelThinkingSupport,
+      applySessionAgentConfig,
       resolveAgentIdForPost,
       sessionMgrRef,
       taskId,
@@ -295,15 +292,18 @@ export function useChatSessionLoad(deps: {
   );
 
   const loadMoreMessages = useCallback(async () => {
-    const key = store().focusedConversationId;
-    if (!key || store().loadingMore || !hasMore) return;
-    store().setLoadingMore(true);
+    const key = conversationId;
+    if (!key || !hasMore || !isStillViewingSession(key)) return;
+    const state = store();
+    const slice = state.sessions[key];
+    if (!slice?.hasMore || state.loadingHistory.has(key)) return;
+    state.setLoadingMore(key, true);
     try {
-      await loadSessionById(key, messagesLenRef.current, store().sessions[key]?.beforeCursor);
+      await loadSessionById(key, slice.messages.length, slice.beforeCursor);
     } finally {
-      store().setLoadingMore(false);
+      store().setLoadingMore(key, false);
     }
-  }, [hasMore, loadSessionById, messagesLenRef]);
+  }, [conversationId, hasMore, isStillViewingSession, loadSessionById]);
 
   const updateModelConfig = useCallback(async (modelId: string, level?: string) => {
     if (!conversationId) throw new Error('No active session');

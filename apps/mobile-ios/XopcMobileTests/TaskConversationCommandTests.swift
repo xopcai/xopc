@@ -25,11 +25,10 @@ struct TaskConversationCommandTests {
 
     @Test func localEndpointCapabilitiesAreNotSentAsPartOfTheClaim() throws {
         let claim = DeviceEndpointOrigin(endpointId: "phone", token: "test-token",
-                                         supportsDeviceContext: true, supportsMultiQuestion: true)
+                                         supportsMultiQuestion: true)
         let body = try JSONEncoder().encode(claim)
         let json = try #require(JSONSerialization.jsonObject(with: body) as? [String: String])
         #expect(json == ["type": "endpoint", "endpointId": "phone", "token": "test-token"])
-        #expect(claim.environment != nil)
     }
 
     @Test func agentConfigDecodesWithAndWithoutTranscriptIdentity() throws {

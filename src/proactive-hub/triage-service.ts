@@ -14,11 +14,7 @@ import {
   getUsedInferredDailyMessages,
   proactiveDeliveryGovernor,
 } from './proactivity/delivery-governor.js';
-import {
-  getProactivitySettings,
-  isQuiet,
-  reserveModelCall,
-} from './proactivity/repository.js';
+import { getProactivitySettings, hasModelCallBudget, isQuiet, reserveModelCall } from './proactivity/settings.js';
 import { getAssistant, resolveAssistantOwnerId } from '../assistant/repository.js';
 import { resolveModel } from '../providers/index.js';
 import { completeWithResolvedCredentials } from '../providers/model-call.js';
@@ -40,6 +36,7 @@ import {
   listProactiveInboxItems,
   markProactiveConversationDelivered,
   recordProactiveExecutedAction,
+  requeueCoalescedSignal,
   retireCoveredProactiveItems,
   saveProactiveItem,
   type Gate1AdmissionResult,
@@ -167,7 +164,14 @@ export class ProactiveHubService {
       if (config.userContext.userModel.processingPolicy === 'local_only') {
         return 0;
       }
-      const signals = claimDueCoalescedSignals(this.now(), 8);
+      const now = this.now();
+      const ownerId = this.ownerId();
+      const settings = getProactivitySettings(ownerId);
+      // Filter before LIMIT so blocked model work cannot starve zero-cost digests.
+      const signals = claimDueCoalescedSignals(now, 8, undefined, {
+        ownerId,
+        digestOnly: settings.mode !== 'off' && !hasModelCallBudget(ownerId, now, settings),
+      });
       for (const signal of signals) {
         if (this.stopped) break;
         await this.processSignal(signal);
@@ -243,11 +247,9 @@ export class ProactiveHubService {
   private async invokeModel(
     operation: 'proactive.fast_triage' | 'proactive.readonly_scout',
     prompt: string,
-  ): Promise<string> {
+  ): Promise<string | undefined> {
     const ownerId = this.ownerId();
-    if (!reserveModelCall(ownerId, this.now())) {
-      throw new Error('Daily proactive model budget exhausted');
-    }
+    if (!reserveModelCall(ownerId, this.now())) return undefined;
     const controller = new AbortController();
     this.activeAbort = controller;
     const timer = setTimeout(() => controller.abort(new Error('Proactive model call timed out')), MODEL_TIMEOUT_MS);
@@ -412,6 +414,7 @@ export class ProactiveHubService {
         ].join('\n');
 
         const triageRaw = await this.invokeModel('proactive.fast_triage', triagePrompt);
+        if (triageRaw === undefined) return requeueCoalescedSignal(signal, signal.routeHint, this.now());
         const fast = FastTriageSchema.parse(JSON.parse(stripCodeFences(triageRaw)));
         fastCategory = fast.category;
 
@@ -457,6 +460,10 @@ export class ProactiveHubService {
       }
 
       // Gate 3: Scoped Read-Only Scout (gathers read-only local memory + authorized excerpts, prepares draft).
+      // Resume at Scout even when Fast Triage used the only call available for the day.
+      if (!hasModelCallBudget(ownerId, this.now(), settings)) {
+        return requeueCoalescedSignal(signal, 'force_scout', this.now());
+      }
       const localContext = this.collectReadOnlyKnowledge(signal, anchor.projectId);
       const externalExcerpts = (await this.deps.readAuthorizedContext?.(signal)) ?? [];
       const allowedEvidenceRefs = new Set<string>([
@@ -481,6 +488,7 @@ export class ProactiveHubService {
       ].join('\n');
 
       const scoutRaw = await this.invokeModel('proactive.readonly_scout', scoutPrompt);
+      if (scoutRaw === undefined) return requeueCoalescedSignal(signal, 'force_scout', this.now());
       const scout = ScoutEvaluationSchema.parse(JSON.parse(stripCodeFences(scoutRaw)));
       if (!scout.evidenceRefs.every(ref => allowedEvidenceRefs.has(ref))) {
         throw new Error('Scout referenced unauthorized or fabricated evidence');

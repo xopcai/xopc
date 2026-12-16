@@ -11,6 +11,17 @@ import { consumeTunnelBrowserInvitation, getTunnelBrowserOrigin, TUNNEL_BROWSER_
 import { publicDeviceRateLimit } from '../middleware/public-device-rate-limit.js';
 import { logTunnelAudit } from '../../../tunnel/tunnel-audit.js';
 
+// Replay changes between the initial HTTP snapshots and the first WebSocket handshake.
+function realtimeCursors(service: GatewayService) {
+  const broker = service.realtime?.broker;
+  if (!broker) return undefined;
+  return {
+    gateway: broker.currentSequence('gateway'),
+    sessions: broker.currentSequence('sessions'),
+    'resources:automations': broker.currentSequence('resources:automations'),
+  };
+}
+
 export function disconnectBrowser(service: GatewayService, principalId: string): void {
   service.realtime.disconnectPrincipal(principalId);
   service.voiceRealtime.disconnectPrincipal(principalId);
@@ -36,7 +47,7 @@ export function registerPublicTunnelBrowserExchange(app: Hono, service: GatewayS
       if (previousId) disconnectBrowser(service, `${TUNNEL_BROWSER_PREFIX}${previousId}`);
       writeBrowserSessionCookie(c, session.token, session.expiresAt);
       logTunnelAudit('tunnel.browser.signed_in', { sessionId: session.sessionId }, 'Remote browser signed in');
-      return c.json({ conversationId: `${getOrCreateGatewayIdentity().id}:${TUNNEL_BROWSER_PREFIX}${session.sessionId}`, tunnel: true });
+      return c.json({ conversationId: `${getOrCreateGatewayIdentity().id}:${TUNNEL_BROWSER_PREFIX}${session.sessionId}`, realtimeCursors: realtimeCursors(service), tunnel: true });
     } catch (error) {
       if (error instanceof BrowserSessionLimitError) return c.json({ error: 'Browser session limit reached' }, 409);
       throw error;
@@ -48,7 +59,7 @@ export function registerBrowserSessionRoutes(app: Hono, deps: AuthenticatedRoute
   app.get('/api/browser-session', (c) => {
     c.header('Cache-Control', 'no-store');
     const principal = getGatewayPrincipal(c);
-    return c.json({ conversationId: `${getOrCreateGatewayIdentity().id}:${principal.principalId}`, ...(isTunnelIngress(c) && principal.browserSessionId ? { tunnel: true } : {}) });
+    return c.json({ conversationId: `${getOrCreateGatewayIdentity().id}:${principal.principalId}`, realtimeCursors: realtimeCursors(deps.service), ...(isTunnelIngress(c) && principal.browserSessionId ? { tunnel: true } : {}) });
   });
   app.post('/api/browser-session', deps.strictRateLimitMiddleware, (c) => {
     if (isRemoteIngress(c)) return c.notFound();
@@ -65,7 +76,7 @@ export function registerBrowserSessionRoutes(app: Hono, deps: AuthenticatedRoute
     }
     writeBrowserSessionCookie(c, session.token, session.expiresAt);
     c.header('Cache-Control', 'no-store');
-    return c.json({ conversationId: `${getOrCreateGatewayIdentity().id}:browser:${session.sessionId}` });
+    return c.json({ conversationId: `${getOrCreateGatewayIdentity().id}:browser:${session.sessionId}`, realtimeCursors: realtimeCursors(deps.service) });
   });
   app.delete('/api/browser-session', (c) => {
     if (!browserCookieRequestAllowed(c)) return c.json({ error: 'Forbidden' }, 403);

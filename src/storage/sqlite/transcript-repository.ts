@@ -24,6 +24,7 @@ import { getCurrentTranscriptId, readCurrentTranscriptId } from './session-repos
 import { advanceConversationReadCursorOnUserMessage } from './conversation-unread-repository.js';
 import { escapeFts5Query, buildFts5SearchQuery, sessionHanSearchTerms, escapeSqlLike } from './fts.js';
 import { getSqliteDatabase, runSqliteWriteTransaction } from './transaction.js';
+import { visibleHistoryPrefix } from './history-prefix.js';
 import { bumpSessionInputRevision } from './session-input-repository.js';
 
 export interface TranscriptSourceEntry {
@@ -674,21 +675,28 @@ export function paginateTranscriptMessages(
         AND vi.run_id = json_extract(e.payload_json, '$.data.turnId')
         AND json_extract(vi.origin_json, '$.type') = 'channel' AND json_extract(vi.origin_json, '$.channel') = 'voice'))` : '';
   const transcriptArg = includeArchived ? conversationId : transcriptId;
+  // Read the external write stamp before the revision so a racing append cannot
+  // be counted again on the next page.
+  const version = options.excludeVoiceConversation && options.includeContext && !includeArchived && !db.isTransaction
+    ? Number(db.prepare('PRAGMA data_version').get()?.data_version)
+    : undefined;
 
-  const countRow = db
-    .prepare(
-      `SELECT COUNT(*) AS total
-       FROM transcript_entries e
-       JOIN transcripts t ON t.transcript_id = e.transcript_id
-       WHERE ${transcriptWhere} AND e.entry_kind IN (${kindPlaceholders})${visibleWhere}`,
-    )
-    .get(transcriptArg, ...kinds) as { total: number };
-  const total = countRow.total;
   const revisionRow = db.prepare(
     `SELECT COALESCE(MAX(seq), 0) AS revision
      FROM transcript_entries
      WHERE transcript_id = ? AND entry_kind IN (${kindPlaceholders})`,
   ).get(transcriptId, ...kinds) as { revision: number };
+
+  const count = (after?: number) => (db.prepare(
+    `SELECT COUNT(*) AS total
+     FROM transcript_entries e JOIN transcripts t ON t.transcript_id = e.transcript_id
+     WHERE ${transcriptWhere}${after === undefined ? '' : ' AND e.seq > ?'}
+       AND e.entry_kind IN (${kindPlaceholders})${visibleWhere}`,
+  ).get(transcriptArg, ...(after === undefined ? [] : [after]), ...kinds) as { total: number }).total;
+  const prefix = version !== undefined
+    ? visibleHistoryPrefix(db, conversationId, transcriptId, version, revisionRow.revision, count)
+    : undefined;
+  const total = prefix?.total ?? count();
 
   const limit = Math.min(200, Math.max(1, Math.trunc(options.limit ?? 50)));
   const offset = Math.max(0, Math.trunc(options.offset ?? 0));
@@ -700,7 +708,8 @@ export function paginateTranscriptMessages(
   // same filtered ordering instead of numbering every payload for each page.
   function readWindow<T>(columns: string, size: number): T[] {
     if (size <= 0) return [];
-    const fromTail = total - end <= end - size;
+    const beforeSeq = prefix?.boundaries.get(end);
+    const fromTail = beforeSeq !== undefined || total - end <= end - size;
     const direction = fromTail ? 'DESC' : 'ASC';
     const order = includeArchived
       ? `t.created_at ${direction}, t.rowid ${direction}, e.seq ${direction}`
@@ -708,9 +717,11 @@ export function paginateTranscriptMessages(
     const records = db.prepare(
       `SELECT ${columns}
        FROM transcript_entries e JOIN transcripts t ON t.transcript_id = e.transcript_id
-       WHERE ${transcriptWhere} AND e.entry_kind IN (${kindPlaceholders})${visibleWhere}
+       WHERE ${transcriptWhere}${beforeSeq === undefined ? '' : ' AND e.seq < ?'}
+         AND e.entry_kind IN (${kindPlaceholders})${visibleWhere}
        ORDER BY ${order} LIMIT ? OFFSET ?`,
-    ).all(transcriptArg, ...kinds, size, fromTail ? total - end : end - size) as T[];
+    ).all(transcriptArg, ...(beforeSeq === undefined ? [] : [beforeSeq]), ...kinds, size,
+      beforeSeq !== undefined ? 0 : fromTail ? total - end : end - size) as T[];
     return fromTail ? records.reverse() : records;
   }
 
@@ -750,6 +761,10 @@ export function paginateTranscriptMessages(
     'e.entry_id, e.transcript_id, e.seq, e.entry_kind, e.role, e.payload_json, e.created_at',
     size,
   );
+  if (prefix && rows.length && end > rows.length) {
+    prefix.boundaries.set(end - rows.length, rows[0]!.seq);
+    if (prefix.boundaries.size > 128) prefix.boundaries.delete(prefix.boundaries.keys().next().value!);
+  }
   const storedRows = rows.map(transcriptEntryRowToStoredRow);
   const messages = options.skipLlmMessages ? [] : buildSessionContextForLlm(storedRows);
   const startSeq = rows[0]?.seq ?? 0;

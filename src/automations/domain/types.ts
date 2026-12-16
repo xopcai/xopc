@@ -367,6 +367,9 @@ export interface AutomationDeps {
   prepareAgentSession?: (input: PrepareAutomationAgentSessionInput) => Promise<void>;
   onWeixinRunCompleted?: (conversationId: string, principalId: string, run: AutomationRun) => Promise<void>;
   onRunCompleted?: (run: AutomationRun, context: AutomationRunDeliveryContext) => void | Promise<void>;
+  onAutomationChanged?: (automationId: string, trigger?: AutomationEvent) => void;
+  onDeliveryChanged?: (runId: string) => void;
+  onRunsRead?: (automationId?: string) => void;
   onEvent?: (event: AutomationEventEnvelope, signal?: AbortSignal) => void | Promise<void>;
   onReliabilityAttention?: (input: {
     phase: 'event_projection' | 'event_delivery' | 'result_delivery';

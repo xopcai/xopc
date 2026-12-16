@@ -1,14 +1,17 @@
-import { Component, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { Component, startTransition, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
 
-import { chatScrollBehavior } from '@/features/chat/scroll/chat-scroll-geometry';
+import { chatScrollBehavior, chatScrollDistanceFromBottom } from '@/features/chat/scroll/chat-scroll-geometry';
 import { pauseChatTailFollowing, registerChatVirtualScroll } from '@/features/chat/scroll/chat-virtual-scroll';
+
+import { LongHistoryTail, MeasuringChatTail } from './measuring-chat-tail';
 
 export interface MessageRowDescriptor {
   key: string;
   index: number;
   aliases: number[];
   compactTop?: boolean;
+  longAnswer?: boolean;
   previousVisibleIndex?: number;
   previousMessageIndex?: number;
 }
@@ -17,9 +20,11 @@ function MessageFooter({ context }: { context?: { footer: ReactNode } }) {
   return context?.footer;
 }
 const virtualComponents = { Footer: MessageFooter };
+const ESTIMATED_ROW_HEIGHT = 210;
 const INITIAL_OVERSCAN = { top: 240, bottom: 160 };
+const LONG_TAIL_OVERSCAN = { top: 0, bottom: INITIAL_OVERSCAN.bottom };
 const HISTORY_OVERSCAN = { top: 800, bottom: 800 };
-const PROGRESSIVE_OVERSCAN_ROW_THRESHOLD = 16;
+const PROGRESSIVE_OVERSCAN_ROW_THRESHOLD = 6;
 
 type AnchorProps = {
   parent: HTMLElement;
@@ -33,7 +38,7 @@ function contentTop(row: HTMLElement) {
 }
 
 // Virtuoso compensates the estimated prepend height before measuring the
-// overscan. Keep the actual reading line fixed through those two commits.
+// overscan. Keep the actual reading line fixed until the measurements settle.
 class PrependAnchor extends Component<AnchorProps> {
   private cancel?: () => void;
 
@@ -44,7 +49,7 @@ class PrependAnchor extends Component<AnchorProps> {
     for (const row of parent.querySelectorAll<HTMLElement>('[data-message-render-key]')) {
       const rect = row.getBoundingClientRect();
       if (rect.bottom > top && rect.top < top + parent.clientHeight) {
-        return { key: row.dataset.messageRenderKey, top: contentTop(row) };
+        return { row, key: row.dataset.messageRenderKey, top: contentTop(row) };
       }
     }
     return null;
@@ -54,35 +59,36 @@ class PrependAnchor extends Component<AnchorProps> {
     if (!anchor) return;
     this.cancel?.();
     const { parent } = this.props;
+    let row: HTMLElement | undefined = anchor.row;
+    let remaining = 8;
+    let stable = 0;
     const correct = () => {
-      for (const row of parent.querySelectorAll<HTMLElement>('[data-message-render-key]')) {
-        if (row.dataset.messageRenderKey !== anchor.key) continue;
-        const delta = contentTop(row) - anchor.top;
-        if (Math.abs(delta) > 0.5) parent.scrollTop += delta;
-        break;
+      if (!row || !parent.contains(row) || row.dataset.messageRenderKey !== anchor.key) {
+        row = Array.from(parent.querySelectorAll<HTMLElement>('[data-message-render-key]'))
+          .find(candidate => candidate.dataset.messageRenderKey === anchor.key);
+      }
+      if (!row) return;
+      const delta = contentTop(row) - anchor.top;
+      if (Math.abs(delta) > 0.5) {
+        stable = 0;
+        parent.scrollTop += delta;
       }
     };
-    let mutationFrame: number | null = null;
-    const scheduleCorrect = () => {
-      if (mutationFrame !== null) return;
-      mutationFrame = requestAnimationFrame(() => {
-        mutationFrame = null;
-        correct();
-      });
-    };
-    const observer = new MutationObserver(scheduleCorrect);
-    observer.observe(parent, { childList: true, subtree: true, attributes: true, attributeFilter: ['style'] });
-    let frame = requestAnimationFrame(() => {
+    // A second overscan measurement can land after the second frame. Correct
+    // before paint, then release after two quiet frames or any new input.
+    const observer = new MutationObserver(correct);
+    const list = anchor.row.closest('[data-item-index]')?.parentElement;
+    if (list) observer.observe(list, { childList: true, attributes: true, attributeFilter: ['style'] });
+    const check = () => {
+      stable++;
       correct();
-      frame = requestAnimationFrame(() => { correct(); cancel(); });
-    });
+      if (--remaining === 0 || stable >= 2) cancel();
+      else frame = requestAnimationFrame(check);
+    };
+    let frame = requestAnimationFrame(check);
     const controller = new AbortController();
     const cancel = () => {
       observer.disconnect();
-      if (mutationFrame !== null) {
-        cancelAnimationFrame(mutationFrame);
-        mutationFrame = null;
-      }
       cancelAnimationFrame(frame);
       controller.abort();
       this.cancel = undefined;
@@ -106,9 +112,17 @@ export function VirtualMessageRows({ rows, scrollRef, renderRow, footer }: {
 }) {
   const handle = useRef<VirtuosoHandle>(null);
   const [parent, setParent] = useState<HTMLElement | undefined>(() => scrollRef.current ?? undefined);
-  const startOverscan = rows.length > PROGRESSIVE_OVERSCAN_ROW_THRESHOLD ? INITIAL_OVERSCAN : HISTORY_OVERSCAN;
+  // A long final answer commonly fills the whole viewport. Seed this
+  // estimate only once so appends and prepends retain measured heights.
+  const [initialTail] = useState(() => {
+    const last = rows.at(-1);
+    if (!last?.longAnswer) return;
+    const heights = rows.map(row => row === last ? 1200 : ESTIMATED_ROW_HEIGHT);
+    return { key: last.key, heights, total: heights.reduce((sum, height) => sum + height, 0) };
+  });
+  const startOverscan = initialTail || rows.length > PROGRESSIVE_OVERSCAN_ROW_THRESHOLD ? INITIAL_OVERSCAN : HISTORY_OVERSCAN;
   const [baseOverscan, setBaseOverscan] = useState(startOverscan);
-  const [selectionViewport, setSelectionViewport] = useState(startOverscan);
+  const [selectionExtra, setSelectionExtra] = useState({ top: 0, bottom: 0 });
   const [position, setPosition] = useState({ rows, first: 1_000_000_000 });
   if (position.rows !== rows) {
     const previousFirst = position.rows[0]?.key;
@@ -119,27 +133,19 @@ export function VirtualMessageRows({ rows, scrollRef, renderRow, footer }: {
 
   useLayoutEffect(() => {
     if (baseOverscan === HISTORY_OVERSCAN) return;
-    let frameB: number | null = null;
-    const frameA = requestAnimationFrame(() => {
-      frameB = requestAnimationFrame(() => {
-        setBaseOverscan(HISTORY_OVERSCAN);
-        setSelectionViewport((current) => (
-          current.top < HISTORY_OVERSCAN.top || current.bottom < HISTORY_OVERSCAN.bottom
-            ? {
-                top: Math.max(current.top, HISTORY_OVERSCAN.top),
-                bottom: Math.max(current.bottom, HISTORY_OVERSCAN.bottom),
-              }
-            : current
-        ));
-      });
-    });
-    return () => {
-      cancelAnimationFrame(frameA);
-      if (frameB !== null) cancelAnimationFrame(frameB);
+    // Do not measure older rows while the last Markdown block expands.
+    let remaining = initialTail ? 5 : 2;
+    const advance = () => {
+      if (--remaining) frame = requestAnimationFrame(advance);
+      else if (initialTail) startTransition(() => setBaseOverscan(HISTORY_OVERSCAN));
+      else setBaseOverscan(HISTORY_OVERSCAN);
     };
-  }, [baseOverscan]);
+    let frame = requestAnimationFrame(advance);
+    return () => cancelAnimationFrame(frame);
+  }, [baseOverscan, initialTail]);
 
-  useLayoutEffect(() => {
+  // An ancestor ref attaches after child layout effects on a simultaneous mount.
+  useEffect(() => {
     const next = scrollRef.current ?? undefined;
     setParent(current => (current === next ? current : next));
   }, [scrollRef]);
@@ -154,11 +160,15 @@ export function VirtualMessageRows({ rows, scrollRef, renderRow, footer }: {
     return registerChatVirtualScroll(parent, {
       reveal: index => revealOffset(rows.findIndex(row => row.index === index || row.aliases.includes(index))),
       revealKey: key => revealOffset(rows.findIndex(row => row.key === key)),
-      end: smooth => handle.current?.scrollToIndex({ index: 'LAST', align: 'end',
-        // Virtuoso includes its Footer, but the outer list and scroll container own extra padding.
-        offset: (parseFloat(getComputedStyle(parent).paddingBottom) || 0)
-          + (parseFloat(getComputedStyle(parent.querySelector('[data-chat-virtualized]') ?? parent).paddingBottom) || 0),
-        behavior: smooth && chatScrollBehavior() === 'smooth' ? 'smooth' : 'auto' }),
+      end: smooth => {
+        // The initial seek may have already placed the viewport at its limit.
+        if (!smooth && Math.abs(chatScrollDistanceFromBottom(parent)) <= 0.5) return;
+        handle.current?.scrollToIndex({ index: 'LAST', align: 'end',
+          // Virtuoso includes its Footer, but the outer list and scroll container own extra padding.
+          offset: (parseFloat(getComputedStyle(parent).paddingBottom) || 0)
+            + (parseFloat(getComputedStyle(parent.querySelector('[data-chat-virtualized]') ?? parent).paddingBottom) || 0),
+          behavior: smooth && chatScrollBehavior() === 'smooth' ? 'smooth' : 'auto' });
+      },
     });
   }, [parent, rows, position.first]);
   useLayoutEffect(() => {
@@ -175,9 +185,9 @@ export function VirtualMessageRows({ rows, scrollRef, renderRow, footer }: {
       }
       // Retain the traversed window instead of mounting all unmeasured history.
       // Measuring the entire transcript on selection changes shifts disclosure controls.
-      const top = baseOverscan.top + (selectionWindow ? parent.scrollTop - selectionWindow.start : 0);
-      const bottom = baseOverscan.bottom + (selectionWindow ? selectionWindow.end - parent.scrollTop : 0);
-      setSelectionViewport(previous => previous.top === top && previous.bottom === bottom
+      const top = selectionWindow ? parent.scrollTop - selectionWindow.start : 0;
+      const bottom = selectionWindow ? selectionWindow.end - parent.scrollTop : 0;
+      setSelectionExtra(previous => previous.top === top && previous.bottom === bottom
         ? previous : { top, bottom });
     };
     const onScroll = () => { if (selectionWindow !== null) update(); };
@@ -187,28 +197,42 @@ export function VirtualMessageRows({ rows, scrollRef, renderRow, footer }: {
       document.removeEventListener('selectionchange', update);
       parent.removeEventListener('scroll', onScroll);
     };
-  }, [parent, baseOverscan]);
+  }, [parent]);
+
+  // Seed the scroller height before Virtuoso reads the parent. Otherwise it
+  // mounts the first rows, discards them and only then measures the tail.
+  // Virtuoso replaces the estimate with the measured height after mount.
+  useLayoutEffect(() => {
+    if (parent) parent.scrollTop = parent.scrollHeight;
+  }, [parent]);
 
   if (!parent) return null;
+  const selectionViewport = selectionExtra.top || selectionExtra.bottom
+    ? { top: baseOverscan.top + selectionExtra.top, bottom: baseOverscan.bottom + selectionExtra.bottom }
+    : initialTail && baseOverscan === INITIAL_OVERSCAN ? LONG_TAIL_OVERSCAN : baseOverscan;
   // During the unshift commit Virtuoso still supplies descriptors from the previous
   // range. Resolving their old indices against the new transcript measures unrelated rows.
   let currentByKey: Map<string, MessageRowDescriptor> | undefined;
-  return <PrependAnchor parent={parent} first={position.first}>
-    <Virtuoso ref={handle} customScrollParent={parent} data={rows}
-      skipAnimationFrameInResizeObserver components={virtualComponents} context={{ footer }}
-      firstItemIndex={position.first} initialTopMostItemIndex={{ index: rows.length - 1, align: 'end' }}
-      defaultItemHeight={260} increaseViewportBy={selectionViewport}
-      computeItemKey={(_index, row) => row.key}
-      itemContent={(index, descriptor) => {
-        let row = descriptor;
-        if (rows[index - position.first] !== descriptor) {
-          currentByKey ??= new Map(rows.map(item => [item.key, item]));
-          row = currentByKey.get(descriptor.key) ?? descriptor;
-        }
-        return <div className={row === rows[0] ? undefined : row.compactTop ? 'pt-3' : 'pt-8'}>
-          {renderRow(row)}
-        </div>;
-      }}
-    />
-  </PrependAnchor>;
+  return <MeasuringChatTail value={baseOverscan === INITIAL_OVERSCAN}>
+    <PrependAnchor parent={parent} first={position.first}>
+      <Virtuoso ref={handle} customScrollParent={parent} data={rows}
+        skipAnimationFrameInResizeObserver components={virtualComponents} context={{ footer }}
+        firstItemIndex={position.first}
+        style={{ height: initialTail?.total ?? rows.length * ESTIMATED_ROW_HEIGHT }}
+        heightEstimates={initialTail?.heights}
+        defaultItemHeight={initialTail ? undefined : ESTIMATED_ROW_HEIGHT} increaseViewportBy={selectionViewport}
+        computeItemKey={(_index, row) => row.key}
+        itemContent={(index, descriptor) => {
+          let row = descriptor;
+          if (rows[index - position.first] !== descriptor) {
+            currentByKey ??= new Map(rows.map(item => [item.key, item]));
+            row = currentByKey.get(descriptor.key) ?? descriptor;
+          }
+          return <div className={row === rows[0] ? undefined : row.compactTop ? 'pt-3' : 'pt-8'}>
+            <LongHistoryTail value={baseOverscan === INITIAL_OVERSCAN && row.key === initialTail?.key}>{renderRow(row)}</LongHistoryTail>
+          </div>;
+        }}
+      />
+    </PrependAnchor>
+  </MeasuringChatTail>;
 }

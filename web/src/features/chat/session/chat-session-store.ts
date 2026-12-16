@@ -70,15 +70,16 @@ export type ChatSessionSlice = {
 type ChatSessionStoreState = {
   focusedConversationId: string | null;
   initLoading: boolean;
-  loadingMore: boolean;
+  loadingHistory: ReadonlySet<string>;
   shellError: string | null;
   sessions: Record<string, ChatSessionSlice>;
 };
 
 type ChatSessionStoreActions = {
   setFocusedConversationId: (key: string | null) => void;
+  trimPrefetchedHistory: (key: string) => void;
   setInitLoading: (loading: boolean) => void;
-  setLoadingMore: (loading: boolean) => void;
+  setLoadingMore: (key: string, loading: boolean) => void;
   setShellError: (error: string | null) => void;
   setSessionHistoryStatus: (conversationId: string, status: SessionHistoryStatus) => void;
   patchSessionMeta: (
@@ -478,7 +479,7 @@ export const useChatSessionStore = create<ChatSessionStoreState & ChatSessionSto
   (set, get) => ({
     focusedConversationId: null,
     initLoading: true,
-    loadingMore: false,
+    loadingHistory: new Set<string>(),
     shellError: null,
     sessions: {},
 
@@ -486,14 +487,25 @@ export const useChatSessionStore = create<ChatSessionStoreState & ChatSessionSto
       focusedConversationId: key,
       sessions: pruneIdleHistory(state.sessions, state.focusedConversationId, key, isSessionAgentRunActive),
     })),
+    trimPrefetchedHistory: key => set(state => {
+      if (state.focusedConversationId === key || state.sessions[key]?.historyStatus !== 'ready') return state;
+      const sessions = pruneIdleHistory(state.sessions, key, state.focusedConversationId, isSessionAgentRunActive);
+      return sessions === state.sessions ? state : { sessions };
+    }),
     compactHistoryAtBottom: key => set(state => {
       const slice = state.sessions[key];
-      if (!slice || state.loadingMore || isSessionAgentRunActive(key)) return state;
+      if (!slice || state.loadingHistory.has(key) || isSessionAgentRunActive(key)) return state;
       const next = compactHistory(key, slice);
       return next === slice ? state : { sessions: { ...state.sessions, [key]: next } };
     }),
     setInitLoading: (loading) => set({ initLoading: loading }),
-    setLoadingMore: (loading) => set({ loadingMore: loading }),
+    setLoadingMore: (key, loading) => set(state => {
+      if (state.loadingHistory.has(key) === loading) return state;
+      const loadingHistory = new Set(state.loadingHistory);
+      if (loading) loadingHistory.add(key);
+      else loadingHistory.delete(key);
+      return { loadingHistory };
+    }),
     setShellError: (error) => set({ shellError: error }),
 
     setSessionHistoryStatus: (conversationId, historyStatus) => {

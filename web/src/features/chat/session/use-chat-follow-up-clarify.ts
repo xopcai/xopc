@@ -1,7 +1,7 @@
 import { useGatewayStore } from '@/stores/gateway-store';
 import type { SessionInputControlView, SessionInputControlCommand } from '@xopcai/gateway-contract';
 import type { ComposerDraft, ComposerMode } from '@/features/chat/composer/composer.types';
-import { readInputControl, rememberInputControl, requestInputControl } from './session-input-control';
+import { fetchSessionInputState, readInputControl, rememberInputControl, requestInputControl } from './session-input-control';
 import { submitQuestionBatch } from '../clarification/clarification-submission';
 import type { ClarificationSubmission } from '@xopcai/gateway-contract';
 import { clarificationChoiceReceipt, parseUserTurnDocument, readClarificationPresentation, renderUserTurnDocument } from '@xopcai/gateway-contract';
@@ -10,6 +10,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type MutableRefObject,
@@ -30,6 +31,9 @@ import { apiUrl } from '@/lib/url';
 
 import { submitQueuedInput } from './submit-queued-input';
 import { readLocalSessionDraft, readSessionTranscript } from './local-session-drafts';
+
+const EMPTY_FOLLOW_UPS: PendingFollowUp[] = [];
+const COMPOSE: ComposerMode = { kind: 'compose' };
 
 export type ChatFollowUpClarifyApi = {
   composerMode: ComposerMode;
@@ -176,11 +180,24 @@ export function useChatFollowUpClarify(options: {
   const clarificationRefreshRef = useRef(0);
   const clarificationAttemptRef = useRef<{ signature: string; idempotencyKey: string } | null>(null);
 
-  const [pendingFollowUps, setPendingFollowUps] = useState<PendingFollowUp[]>([]);
+  // Read the new scope on the first render. Resetting the old queue in a
+  // layout effect would synchronously render the entire chat a second time.
+  const scope = scopeRef.current;
+  const [queue, setQueue] = useState<{
+    scope: typeof scopeRef.current;
+    rows: PendingFollowUp[];
+    empty: boolean;
+    control?: SessionInputControlView;
+  } | null>(null);
+  const currentQueue = queue?.scope === scope ? queue : null;
+  const pendingFollowUps = currentQueue?.rows ?? EMPTY_FOLLOW_UPS;
+  const queueEmpty = currentQueue?.empty ?? false;
+  const initialControl = useMemo(() => readInputControl(scope.conversationId ?? ''), [scope]);
+  const control = currentQueue?.control ?? initialControl;
   const pendingFollowUpsRef = useRef<PendingFollowUp[]>([]);
   const [steeringFollowUpId, setSteeringFollowUpId] = useState<string | null>(null);
   const [editorState, setEditorState] = useState<{ scope: typeof scopeRef.current; mode: ComposerMode }>(() => ({ scope: scopeRef.current, mode: { kind: 'compose' } }));
-  const composerMode: ComposerMode = editorState.scope === scopeRef.current ? editorState.mode : { kind: 'compose' };
+  const composerMode = editorState.scope === scope ? editorState.mode : COMPOSE;
   const setComposerMode = useCallback((mode: ComposerMode) => setEditorState({ scope: scopeRef.current, mode }), []);
   const composerModeRef = useRef(composerMode);
   composerModeRef.current = composerMode;
@@ -188,7 +205,6 @@ export function useChatFollowUpClarify(options: {
   const setEditingFollowUpId = (id: string | null) => setComposerMode(id
     ? { kind: 'editFollowUp', inputId: id, version: pendingFollowUpsRef.current.find(row => row.id === id)?.version ?? 0 }
     : { kind: 'compose' });
-  const [control, setControl] = useState<SessionInputControlView>(() => readInputControl(conversationId ?? ''));
   const [controlPending, setControlPending] = useState(false);
   const controlPendingRef = useRef(false);
   const [stopping, setStopping] = useState(false);
@@ -202,7 +218,6 @@ export function useChatFollowUpClarify(options: {
   }, []);
   const editingFollowUpIdRef = useRef<string | null>(null);
   const revisionRef = useRef(-1);
-  const [queueEmpty, setQueueEmpty] = useState(false);
   const emptyResumeAttemptRef = useRef<string | null>(null);
   const [hydratedScope, setHydratedScope] = useState<typeof scopeRef.current | null>(null);
   const markComposerHydrated = useCallback(() => setHydratedScope(scopeRef.current), []);
@@ -218,7 +233,6 @@ export function useChatFollowUpClarify(options: {
     if (state.revision < revisionRef.current) return;
     if (state.control) {
       if (!rememberInputControl(state.conversationId as string, state.control, state.revision)) return;
-      setControl(state.control);
       wakeStopWaiters();
     }
     const rows = projectVisiblePendingFollowUps({
@@ -239,20 +253,22 @@ export function useChatFollowUpClarify(options: {
       });
     }
     revisionRef.current = state.revision;
-    setQueueEmpty(!state.activeRunId && state.inputs.length === 0);
+    const scope = scopeRef.current;
+    const empty = !state.activeRunId && state.inputs.length === 0;
     pendingFollowUpsRef.current = rows;
-    setPendingFollowUps(rows);
+    setQueue(previous => ({
+      scope, rows, empty,
+      control: state.control ?? (previous?.scope === scope ? previous.control : undefined),
+    }));
 
   }, [conversationIdRef, wakeStopWaiters]);
 
-  const refreshState = useCallback(async (key: string) => {
+  const refreshState = useCallback(async (key: string, share = false) => {
     if (key !== conversationIdRef.current) return;
     const isCurrentScope = captureScope();
     if (await readLocalSessionDraft(key) || !isCurrentScope()) return;
-    const res = await apiFetch(apiUrl(`/api/sessions/${encodeURIComponent(key)}/input-state`)).catch(() => null);
-    if (!res?.ok || conversationIdRef.current !== key) return;
-    const json = await res.json().catch(() => null) as { payload?: unknown } | null;
-    if (isCurrentScope()) applyState(json?.payload);
+    const state = await fetchSessionInputState(key, share).catch(() => null);
+    if (isCurrentScope() && conversationIdRef.current === key) applyState(state);
   }, [applyState, captureScope, conversationIdRef]);
 
   const refreshClarification = useCallback(async (key: string) => {
@@ -272,7 +288,6 @@ export function useChatFollowUpClarify(options: {
   useLayoutEffect(() => {
     wakeStopWaiters();
     revisionRef.current = -1;
-    setQueueEmpty(false);
     emptyResumeAttemptRef.current = null;
     controlPendingRef.current = false;
     setControlPending(false);
@@ -282,17 +297,12 @@ export function useChatFollowUpClarify(options: {
     autoPausedVersionRef.current = null;
     setSteeringFollowUpId(null);
     clarificationRefreshRef.current++;
-    setControl(readInputControl(conversationId ?? ''));
-    setComposerMode({ kind: 'compose' });
-    pendingFollowUpsRef.current = [];
-    setPendingFollowUps([]);
-    setEditingFollowUpId(null);
     setClarifyPrompt(null);
   }, [conversationId, gatewayIdentity, wakeStopWaiters]);
 
   useEffect(() => {
     if (!conversationId || conversationId !== decodedKey) return;
-    void refreshState(conversationId);
+    void refreshState(conversationId, true);
     void refreshClarification(conversationId);
   }, [decodedKey, refreshClarification, refreshState, conversationId, gatewayIdentity]);
 
@@ -321,7 +331,7 @@ export function useChatFollowUpClarify(options: {
     const onReconnect = () => {
       const key = conversationIdRef.current;
       if (key) {
-        void refreshState(key);
+        void refreshState(key, true);
         void refreshClarification(key);
       }
     };

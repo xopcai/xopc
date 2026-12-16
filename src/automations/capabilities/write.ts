@@ -115,13 +115,13 @@ export function registerAutomationWriteCapabilities(dispatcher: CapabilityDispat
       if (!markAutomationRunRead(id)) throw new CapabilityError('NOT_FOUND', 'Completed run not found');
       return { ok: true as const, marked: true as const };
     },
-    afterCommit: undefined,
+    afterCommit: (_result, { id }) => service.notifyRunsRead(id),
   }));
   dispatcher.register(defineAtomicCapability({
     ...policy, id: 'xopc.automations.read_all', description: 'Mark currently completed runs read; replay never includes runs completed later.',
     input: AutomationReadAllInputSchema, output: AutomationReadAllOutputSchema,
     execute: input => ({ ok: true as const, count: markAllAutomationRunsRead(input) }),
-    afterCommit: undefined,
+    afterCommit: result => { if (result.count) service.notifyRunsRead(); },
   }));
   for (const command of ['run', 'rerun'] as const) {
     dispatcher.register(defineAtomicCapability({

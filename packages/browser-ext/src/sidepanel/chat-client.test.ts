@@ -29,6 +29,7 @@ type ClientInternals = {
   snapshot: BrowserChatSnapshot;
   turnClaim?: { endpointId: string; token: string };
   runTopic?: string;
+  connectPanel(): void;
   reloadMessages(): Promise<void>;
   loadModels(): Promise<void>;
   onRealtimeEvent(topic: string, seq: number, event: string, data: unknown): Promise<void>;
@@ -99,6 +100,37 @@ beforeEach(() => {
 });
 
 afterEach(() => vi.unstubAllGlobals());
+
+it('tracks the panel lifetime without idle polling and recovers after worker disconnect', async () => {
+  vi.useFakeTimers();
+  const client = new BrowserChatClient();
+  const onMessage = vi.fn(), onDisconnect = vi.fn(), postMessage = vi.fn(), disconnect = vi.fn();
+  const connect = vi.fn(() => ({ onMessage: { addListener: onMessage }, onDisconnect: { addListener: onDisconnect },
+    postMessage, disconnect }));
+  vi.stubGlobal('chrome', { runtime: { connect } });
+  vi.stubGlobal('document', { visibilityState: 'visible', removeEventListener: vi.fn() });
+  try {
+    internals(client).connectPanel();
+    onMessage.mock.calls[0]![0]({ claim: { endpointId: 'browser:one', token: 'token' } });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(postMessage).toHaveBeenCalledExactlyOnceWith({ visible: true });
+    expect(internals(client).snapshot.endpointReady).toBe(true);
+    const recover = vi.fn(async () => {});
+    Object.assign(client, { recoverOutbox: recover });
+    internals(client).update({ pendingDelivery: true });
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(recover).toHaveBeenCalledOnce();
+    internals(client).update({ pendingDelivery: false });
+    onDisconnect.mock.calls[0]![0]();
+    expect(internals(client).snapshot.endpointReady).toBe(false);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(connect).toHaveBeenCalledTimes(2);
+    client.stop();
+    onDisconnect.mock.calls[1]![0]();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(connect).toHaveBeenCalledTimes(2);
+  } finally { vi.useRealTimers(); }
+});
 
 describe('BrowserChatClient delivery safety', () => {
   it.each([['test/configured', 'test/configured'], [undefined, '']])('creates locally using only the configured default %s', async (defaultId, expected) => {

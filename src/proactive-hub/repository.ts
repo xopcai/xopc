@@ -614,16 +614,23 @@ export function admitSignalAtGate1(
   });
 }
 
-export function claimDueCoalescedSignals(now = Date.now(), limit = 10, leaseDurationMs = 30_000): CoalescedSignal[] {
+export function claimDueCoalescedSignals(
+  now = Date.now(),
+  limit = 10,
+  leaseDurationMs = 30_000,
+  scope?: { ownerId: string; digestOnly: boolean },
+): CoalescedSignal[] {
   return runSqliteWriteTransaction(db => {
     const rows = db.prepare(`
       SELECT * FROM proactive_coalesced_signals
       WHERE status IN ('buffering', 'processing')
-        AND flush_after <= ?
-        AND lease_until <= ?
+        AND ($ownerId IS NULL OR owner_id = $ownerId)
+        AND ($digestOnly = 0 OR route_hint = 'digest_only')
+        AND flush_after <= $now
+        AND lease_until <= $now
       ORDER BY flush_after ASC
-      LIMIT ?
-    `).all(now, now, limit) as unknown as SignalRow[];
+      LIMIT $limit
+    `).all({ ownerId: scope?.ownerId ?? null, digestOnly: scope?.digestOnly ? 1 : 0, now, limit }) as unknown as SignalRow[];
     const claimed: CoalescedSignal[] = [];
     for (const row of rows) {
       const leaseToken = randomUUID();
@@ -635,6 +642,18 @@ export function claimDueCoalescedSignals(now = Date.now(), limit = 10, leaseDura
       claimed.push(mapSignal({ ...row, status: 'processing', lease_token: leaseToken, lease_until: now + leaseDurationMs, updated_at: now }));
     }
     return claimed;
+  });
+}
+
+export function requeueCoalescedSignal(signal: CoalescedSignal, routeHint: ProactiveRouteHint, now: number): void {
+  const { ownerId, coalesceKey, leaseToken } = signal;
+  if (!leaseToken) return;
+  runSqliteWriteTransaction(db => {
+    db.prepare(`
+      UPDATE proactive_coalesced_signals
+      SET status = 'buffering', route_hint = ?, lease_token = NULL, lease_until = 0, updated_at = ?
+      WHERE owner_id = ? AND coalesce_key = ? AND lease_token = ? AND status = 'processing'
+    `).run(routeHint, now, ownerId, coalesceKey, leaseToken);
   });
 }
 

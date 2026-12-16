@@ -103,6 +103,7 @@ export interface EndpointInvocationAuditSink {
 }
 
 export interface EndpointInvocationServiceOptions {
+  onInteractionChanged?: (scope: EndpointInvocationScope) => void;
   authorizeProvider?: (endpointId: string, toolName: string) => void;
   audit?: EndpointInvocationAuditSink;
   uploads?: EndpointUploadService;
@@ -397,6 +398,14 @@ export class EndpointInvocationService {
     }
   }
 
+  private interactionChanged(scope: EndpointInvocationScope): void {
+    try {
+      this.options.onInteractionChanged?.(scope);
+    } catch (err) {
+      log.warn({ err, conversationId: scope.conversationId }, 'Could not notify device interaction change');
+    }
+  }
+
   requestInteraction(endpointId: string, request: DeviceInteraction): void {
     const pending = this.pending.get(request.invocationId);
     if (!pending) {
@@ -427,6 +436,7 @@ export class EndpointInvocationService {
         this.interactionCheckpoints.set(pending.id, checkpoint);
       }
       pending.interaction = { ...request, inputSchema };
+      this.interactionChanged(pending.interactionScope);
       pending.onProgress?.({ message: 'Waiting for device input' });
     } catch {
       this.registry.send(endpointId, 'provider.interaction.response', { invocationId: request.invocationId, requestId: request.requestId, action: 'decline' });
@@ -454,6 +464,7 @@ export class EndpointInvocationService {
       deadlineTimer: setTimeout(() => this.cancel(request.invocationId, 'Recovered device form timed out', 'TOOL_TIMEOUT'), checkpoint.deadlineAt - Date.now()),
       resolve: () => {}, reject: () => {},
     });
+    this.interactionChanged(checkpoint.origin);
     return true;
   }
 
@@ -473,6 +484,7 @@ export class EndpointInvocationService {
       this.options.authorizeProvider?.(pending.endpointId, pending.toolName);
       this.registry.send(pending.endpointId, 'provider.interaction.response', { invocationId: pending.id, requestId, action, ...(content ? { content } : {}) });
       pending.interaction = undefined;
+      this.interactionChanged(scope);
       return true;
     } catch { return false; }
   }
@@ -779,6 +791,7 @@ export class EndpointInvocationService {
     const pending = this.pending.get(invocationId);
     if (!pending) return undefined;
     this.pending.delete(invocationId);
+    if (pending.interaction && pending.interactionScope) this.interactionChanged(pending.interactionScope);
     if (pending.interactionOrigin && !preserveInteraction) {
       try { this.interactionCheckpoints.delete(invocationId); }
       catch (err) { log.error({ err, invocationId }, 'Could not remove device interaction checkpoint'); }

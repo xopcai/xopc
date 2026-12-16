@@ -178,8 +178,10 @@ export function usePersistedComposer(id: string | null | undefined, editor: UseC
     const resetDraft = draftChanged && !isProjectHandoff && !isUnboundContextSwitch;
     if (resetDraft) {
       current.current.editor.resetEditor();
-      current.current.attachments.clearAttachments();
-      current.current.setRefs([]);
+      // Empty arrays are already cleared. Replacing them schedules another synchronous
+      // render of the entire chat page before the virtual list can measure its tail.
+      if (current.current.attachments.attachmentsRef.current.length) current.current.attachments.clearAttachments();
+      if (current.current.refs.length) current.current.setRefs([]);
     }
     if (!scope || !id) { active.current = undefined; return; }
     const entry: ActiveDraft = { receipts: [], scope, ready: false, dirty: false, observe: false, hasPersisted: false,

@@ -9,7 +9,7 @@ import { DEFAULT_AGENT_ID, normalizeAgentId } from '../../agent/agent-scope.js';
 import { getAutomationMcpSource, assertAutomationMcpSource } from '../mcp-source.js';
 import { mcpConfigRevision } from '../../agent/mcp/connection-drafts.js';
 import type { Config } from '../../config/schema.js';
-import { runSqliteWriteTransaction } from '../../storage/sqlite/transaction.js';
+import { afterSqliteCommit, runSqliteWriteTransaction } from '../../storage/sqlite/transaction.js';
 import {
   computeNextAutomationRunAtMs,
   timerDelayUntil,
@@ -109,6 +109,7 @@ export class AutomationService {
     onDeadLetter: input => this.deps.onReliabilityAttention?.(input),
   });
   private readonly deliveryRouter = new AutomationDeliveryRouter({
+    onDeliveryChanged: runId => this.deps.onDeliveryChanged?.(runId),
     deliverWeixin: (conversationId, principalId, run) => {
       if (!this.deps.onWeixinRunCompleted) throw new Error('Weixin delivery is unavailable.');
       return this.deps.onWeixinRunCompleted(conversationId, principalId, run);
@@ -210,6 +211,7 @@ export class AutomationService {
     automation.updatedAtMs = Math.max(automation.updatedAtMs, (getDeletedAutomationRevision(automation.id) ?? -1) + 1);
     automation.state.nextRunAtMs = computeNextAutomationRunAtMs(automation, now);
     saveAutomation(automation);
+    afterSqliteCommit(() => this.deps.onAutomationChanged?.(automation.id));
     return automation;
   }
 
@@ -297,6 +299,7 @@ export class AutomationService {
       next.state.nextRunAtMs = computeNextAutomationRunAtMs(next, now);
     }
     saveAutomation(next);
+    afterSqliteCommit(() => this.deps.onAutomationChanged?.(id));
     return next;
   }
 
@@ -321,7 +324,9 @@ export class AutomationService {
           this.appendRunEvent(cancelling, 'run.cancel_requested', 'Automation deletion requested cancellation', { reason: 'automation_deleted' });
         }
       }
-      return { removed: deleteAutomation(id), automation, cancelRunId };
+      const removed = deleteAutomation(id);
+      if (removed) afterSqliteCommit(() => this.deps.onAutomationChanged?.(id));
+      return { removed, automation, cancelRunId };
     });
   }
 
@@ -376,7 +381,9 @@ export class AutomationService {
   }
 
   retryResultDeliveryAtomically(runId: string, destinationKey: string): boolean {
-    return retryAutomationResultDelivery(runId, destinationKey);
+    const changed = retryAutomationResultDelivery(runId, destinationKey);
+    if (changed) afterSqliteCommit(() => this.deps.onDeliveryChanged?.(runId));
+    return changed;
   }
 
   dispatchRecoveryWork(): void {
@@ -484,12 +491,20 @@ export class AutomationService {
     return listAutomationRunEvents(runId);
   }
 
+  notifyRunsRead(runId?: string): void {
+    this.deps.onRunsRead?.(runId ? getAutomationRun(runId)?.automationId : undefined);
+  }
+
   async markRunRead(runId: string): Promise<boolean> {
-    return markAutomationRunRead(runId);
+    const marked = markAutomationRunRead(runId);
+    if (marked) this.notifyRunsRead(runId);
+    return marked;
   }
 
   async markAllRunsRead(options?: { projectId?: string }): Promise<number> {
-    return markAllAutomationRunsRead(options);
+    const count = markAllAutomationRunsRead(options);
+    if (count) this.notifyRunsRead();
+    return count;
   }
 
   async cancelRun(runId: string): Promise<boolean> {
@@ -528,6 +543,7 @@ export class AutomationService {
       this.appendRunEvent(cancelled, 'run.cancel_confirmed', 'Queued automation cancelled before execution');
       this.appendRunEvent(cancelled, 'run.completed', 'Automation run cancelled', { status: 'cancelled' });
       this.finishAutomationRun(current.automationId, runId, 'cancelled', undefined, now);
+      afterSqliteCommit(() => this.deps.onAutomationChanged?.(current.automationId));
       const automation = getAutomation(current.automationId);
       if (automation) this.deliveryRouter.enqueue(cancelled, automation);
       return { cancelled: true, confirmed: true };
@@ -690,6 +706,7 @@ export class AutomationService {
     };
     saveAutomation(nextAutomation);
     saveAutomationRunRequest(run.id, automation);
+    afterSqliteCommit(() => this.deps.onAutomationChanged?.(automation.id, opts.event));
     return run;
   }
 
@@ -863,6 +880,7 @@ export class AutomationService {
         saveAutomationRun(run);
         this.appendRunEvent(run, 'run.completed', `Automation run ${status}`, { status, durationMs: run.durationMs, error });
         this.finishAutomationRun(automation.id, run.id, status, error, endedAtMs);
+        afterSqliteCommit(() => this.deps.onAutomationChanged?.(automation.id));
         this.deliveryRouter.enqueue(run, automation, artifacts);
       });
       this.refreshSchedule();

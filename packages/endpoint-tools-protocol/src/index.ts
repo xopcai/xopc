@@ -75,7 +75,7 @@ export const endpointWorkspaceSummarySchema = z.strictObject({
   agentsMdExcerpt: z.string().max(12_288).optional(),
   updatedAt: timestampSchema,
 }).refine(
-  summary => Buffer.byteLength(JSON.stringify(summary), 'utf8') <= ENDPOINT_WORKSPACE_SUMMARY_MAX_BYTES,
+  summary => new TextEncoder().encode(JSON.stringify(summary)).byteLength <= ENDPOINT_WORKSPACE_SUMMARY_MAX_BYTES,
   'Endpoint workspace summary exceeds 16 KiB',
 );
 
@@ -288,7 +288,6 @@ export const clientEndpointMessageSchema = z.discriminatedUnion('type', [
   envelope('provider.state.changed', providerStateSchema),
   envelope('provider.operation.status', providerOperationStatusSchema),
   envelope('terminal.event', z.strictObject({ invocationId: z.uuid(), event: desktopTerminalEventSchema })),
-  envelope('endpoint.availability_changed', z.strictObject({ availability: endpointAvailabilitySchema })),
   envelope('endpoint.workspace_summary', z.strictObject({ workspaceSummary: endpointWorkspaceSummarySchema })),
   envelope('tool.received', invocationPayloadSchema),
   envelope('tool.progress', z.strictObject({

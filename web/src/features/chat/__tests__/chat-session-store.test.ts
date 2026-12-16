@@ -175,7 +175,7 @@ describe('useChatSessionStore', () => {
     useChatSessionStore.setState({
       focusedConversationId: null,
       initLoading: true,
-      loadingMore: false,
+      loadingHistory: new Set(),
       shellError: null,
       sessions: {},
     });

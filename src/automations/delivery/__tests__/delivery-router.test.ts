@@ -35,9 +35,11 @@ describe('automation result delivery router', () => {
     const completed = { ...queued, status: 'failed' as const, endedAtMs: Date.now(), error: 'Provider unavailable' };
     saveAutomationRun(completed);
     const deliver = vi.fn();
-    const router = new AutomationDeliveryRouter({ deliverGatewayEvent: deliver });
+    const changed = vi.fn();
+    const router = new AutomationDeliveryRouter({ deliverGatewayEvent: deliver, onDeliveryChanged: changed });
     router.enqueue(completed, automation);
     await router.dispatch();
+    expect(changed.mock.calls).toEqual(notificationPolicy === 'none' ? [] : [[queued.id], [queued.id]]);
     expect(deliver).toHaveBeenCalledTimes(notificationPolicy === 'none' ? 0 : 1);
     expect(listAutomationResultDeliveries({ runId: queued.id })).toHaveLength(notificationPolicy === 'none' ? 0 : 1);
   });

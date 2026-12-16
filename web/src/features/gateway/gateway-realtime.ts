@@ -15,6 +15,7 @@ import { REALTIME_PROTOCOL_VERSION, type BrowserPreviewClientMessage, type Brows
 
 import { dispatchGatewayRealtimeEvent } from '@/features/gateway/dispatch-realtime-event';
 import { apiUrl } from '@/lib/url';
+import { useGatewayStore } from '@/stores/gateway-store';
 import { setRealtimeConnectionState } from '@/stores/gateway-realtime-store';
 
 type TopicListener = {
@@ -33,6 +34,15 @@ const subscriptionStates = new Map<string, SubscriptionState>();
 const browserPreviewListeners = new Set<(message: BrowserPreviewServerMessage) => void>();
 let activeClient: RealtimeClient | undefined;
 let endpointBinding: RealtimeEndpointBinding | undefined;
+let endpointStartup: Promise<void> | undefined;
+
+/** Register the browser endpoint before sending the initial realtime hello. */
+export function prepareGatewayRealtimeEndpoint(ready: Promise<void>): () => void {
+  endpointStartup = ready;
+  const clear = () => { if (endpointStartup === ready) endpointStartup = undefined; };
+  void ready.then(clear, clear);
+  return clear;
+}
 
 function resolveClientId(): string {
   const key = 'xopc:realtime-client-id';
@@ -65,6 +75,8 @@ export function startGatewayRealtime(): () => void {
     ? 'offline'
     : 'unknown';
 
+  const initialCursors = useGatewayStore.getState().realtimeCursors;
+  let connected = false;
   const client = new RealtimeClient({
     clientId: id,
     clientKind: kind,
@@ -113,7 +125,11 @@ export function startGatewayRealtime(): () => void {
     onStateChange: (state: RealtimeConnectionState, error?: string) => {
       if (activeClient !== client) return;
       setRealtimeConnectionState({ connectionState: state, error: error ?? null });
-      if (state === 'connected') window.dispatchEvent(new CustomEvent('gateway-realtime-connected'));
+      if (state === 'connected') {
+        // Initial HTTP reads are covered by replay. Only recovery needs a fresh snapshot.
+        if (connected || !initialCursors) window.dispatchEvent(new CustomEvent('gateway-realtime-connected'));
+        connected = true;
+      }
     },
     onSubscriptionStateChange: (topic, state) => {
       if (activeClient !== client) return;
@@ -203,12 +219,32 @@ export function startGatewayRealtime(): () => void {
   activeClient = client;
   subscriptionStates.clear();
   if (endpointBinding) client.setEndpoint(endpointBinding);
-  client.subscribe('gateway', topicCursors.get('gateway'));
-  client.subscribe('sessions', topicCursors.get('sessions'));
+  client.subscribe('gateway', initialCursors?.gateway);
+  client.subscribe('sessions', initialCursors?.sessions);
+  if (initialCursors && !topicCursors.has('resources:automations')) {
+    topicCursors.set('resources:automations', initialCursors['resources:automations']);
+  }
   for (const topic of listeners.keys()) client.subscribe(topic, topicCursors.get(topic));
   setRealtimeConnectionState({ connectionState: 'connecting', error: null });
-  client.connect();
+  let started = false;
+  let timeout: number | undefined;
+  const connect = () => {
+    window.clearTimeout(timeout);
+    if (started || activeClient !== client) return;
+    started = true;
+    if (initialCursors && initialCursors === useGatewayStore.getState().realtimeCursors) {
+      useGatewayStore.setState({ realtimeCursors: undefined });
+    }
+    client.connect();
+  };
+  const startup = endpointStartup;
+  if (startup) {
+    // Allow for cold browser startup, but never block chat indefinitely on a stalled device.
+    timeout = window.setTimeout(connect, 8_000);
+    void startup.then(connect, connect);
+  } else connect();
   return () => {
+    window.clearTimeout(timeout);
     if (activeClient !== client) return;
     client.disconnect();
     activeClient = undefined;
@@ -224,6 +260,10 @@ export function attachGatewayRealtimeEndpoint(binding: RealtimeEndpointBinding):
     endpointBinding = undefined;
     activeClient?.clearEndpoint(binding);
   };
+}
+
+export function sendGatewayEndpointHeartbeat(): void {
+  if (endpointBinding) activeClient?.sendPing();
 }
 
 export function sendGatewayEndpointMessage(message: ClientEndpointMessage): void {
