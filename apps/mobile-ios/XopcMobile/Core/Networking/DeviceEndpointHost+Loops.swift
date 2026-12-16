@@ -9,8 +9,8 @@ extension DeviceEndpointHost {
         }
         let response: GatewayEnvelope<DeviceCompatibility> = try await client.request(path: "/api/endpoint-tools/compatibility")
         let compatibility = response.payload ?? DeviceCompatibility(
-            deviceId: nil, turnDeviceContextV1: nil, clarificationVersions: nil, deviceLocationTasksV1: nil,
-            mobileDeviceDataToolsV1: nil, mobileExtendedDeviceDataToolsV1: nil, deviceStateToolsV1: nil, endpointEnvironmentV1: nil
+            deviceId: nil, clarificationVersions: nil, deviceLocationTasksV1: nil,
+            mobileDeviceDataToolsV1: nil, mobileExtendedDeviceDataToolsV1: nil, deviceStateToolsV1: nil
         )
         let multiQuestion = await client.supportsMultiQuestion(compatibility.clarificationVersions)
         let key = try Self.signingKey()
@@ -88,7 +88,7 @@ extension DeviceEndpointHost {
             throw ConnectionBlockedError(reason: .unsupported, detail: "GATEWAY_UPDATE_REQUIRED")
         }
         let tools = try JSONSerialization.jsonObject(with: Data(bootstrap.compatibility.catalogJson.utf8))
-        let isForeground = await MainActor.run { UIApplication.shared.applicationState != .background }
+        let isForeground = await MainActor.run { UIApplication.shared.applicationState == .active }
         var endpoint: [String: Any] = [
             "principalId": bootstrap.principalId, "endpointId": endpointId,
             "connectionInstanceId": UUID().uuidString.lowercased(),
@@ -115,7 +115,6 @@ extension DeviceEndpointHost {
         let claim = DeviceEndpointOrigin(
             endpointId: endpointId,
             token: (ready["endpoint"] as? [String: Any])?["turnToken"] as? String ?? "",
-            supportsDeviceContext: bootstrap.compatibility.turnDeviceContextV1 == true,
             supportsMultiQuestion: bootstrap.multiQuestion
         )
         if let catalog = try JSONSerialization.jsonObject(with: Data(DeviceToolCatalog.appProviderJson.utf8)) as? [String: Any] {
@@ -127,9 +126,9 @@ extension DeviceEndpointHost {
         markInboundFrameReceived(kind: nil)
         lastPingSentAt = Date()
         startLoops(socket)
-        if bootstrap.compatibility.endpointEnvironmentV1 == true {
-            environmentTask = Task { await publishEnvironment(claim) }
-        }
+        let active = await MainActor.run { UIApplication.shared.applicationState == .active }
+        guard self.socket === socket else { throw GatewayClientError.transport }
+        if active { try await sendPing(foreground: true) }
         return claim
     }
 
@@ -211,7 +210,7 @@ extension DeviceEndpointHost {
                     try await Task.sleep(for: .seconds(5))
                     try Task.checkCancellation()
                     guard self.socket === socket else { break }
-                    let foreground = await MainActor.run { UIApplication.shared.applicationState != .background }
+                    let foreground = await MainActor.run { UIApplication.shared.applicationState == .active }
                     guard self.socket === socket, !Task.isCancelled else { break }
                     let activeTimeout = foreground ? foregroundTimeoutSeconds : backgroundTimeoutSeconds
                     let waitingForProbe = probeTask != nil && Date().timeIntervalSince(lastPingSentAt) < 5
@@ -245,7 +244,7 @@ extension DeviceEndpointHost {
                 guard self.socket === socket, backgroundedAtMs == nil else { return }
             } else if Date().timeIntervalSince(lastPingSentAt) >= pingInterval {
                 lastPingSentAt = Date()
-                try await send("realtime.ping", ["availability": foreground ? "foreground" : "background"])
+                try await sendPing(foreground: foreground)
             }
             try await publishAppProviderState(socket, force: false, foregroundOverride: foreground)
         } catch {
@@ -260,7 +259,7 @@ extension DeviceEndpointHost {
         let foreground: Bool = if let foregroundOverride {
             foregroundOverride
         } else {
-            await MainActor.run { UIApplication.shared.applicationState != .background }
+            await MainActor.run { UIApplication.shared.applicationState == .active }
         }
         let now = Date()
         if !force, foreground == lastReportedForeground, now.timeIntervalSince(lastProviderReportAt) < 15 {
@@ -269,7 +268,6 @@ extension DeviceEndpointHost {
         guard self.socket === socket, appProviderAccepted else { return }
         lastReportedForeground = foreground
         lastProviderReportAt = now
-        try await send("endpoint.availability_changed", ["availability": foreground ? "foreground" : "background"])
         guard self.socket === socket, appProviderAccepted else { return }
         appProviderSequence += 1
         try await send("provider.state.changed", [
@@ -277,66 +275,6 @@ extension DeviceEndpointHost {
             "sequence": appProviderSequence, "validForMs": 30000,
             "reason": foreground ? "ready" : "needs_foreground"
         ])
-    }
-
-    private struct EnvironmentAck: Decodable {
-        let connectionEpoch: String?
-        let revision: Int
-    }
-
-    private func environmentRequest(_ path: String, body: Data? = nil) async throws -> EnvironmentAck {
-        let response: GatewayEnvelope<EnvironmentAck> = try await client.request(
-            path: path, method: body == nil ? "GET" : "POST", body: body
-        )
-        try Task.checkCancellation()
-        guard response.isSuccessful, let payload = response.payload else { throw GatewayClientError.invalidResponse }
-        return payload
-    }
-
-    func publishEnvironment(_ origin: DeviceEndpointOrigin) async {
-        let root = "/api/user-context/environment"
-        var epoch: String?
-        var sequence = 0
-        var heartbeatSequence = 0
-        var nextReport: Int64 = 0
-        while !Task.isCancelled, claim?.token == origin.token {
-            do {
-                if epoch == nil {
-                    guard let endpoint = origin.endpointId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) else { return }
-                    epoch = try await environmentRequest(root + "/endpoints/" + endpoint).connectionEpoch
-                }
-                guard let epoch else { return }
-                let foreground = await MainActor.run { UIApplication.shared.applicationState == .active }
-                heartbeatSequence += 1
-                let source: [String: Any] = ["type": "endpoint", "endpointId": origin.endpointId, "token": origin.token]
-                _ = try await environmentRequest(root + "/heartbeats", body: Self.json([
-                    "origin": source,
-                    "heartbeat": ["connectionEpoch": epoch, "sequence": heartbeatSequence, "availability": foreground ? "foreground" : "background"]
-                ]))
-                let now = Self.now()
-                if foreground, now >= nextReport {
-                    sequence += 1
-                    _ = try await environmentRequest(root + "/reports", body: Self.json([
-                        "origin": source,
-                        "report": [
-                            "version": 1, "reportId": UUID().uuidString, "connectionEpoch": epoch, "sequence": sequence,
-                            "baseRevision": NSNull(), "mode": "full", "capturedAt": now,
-                            "values": [
-                                "environment.timezone": TimeZone.current.identifier,
-                                "environment.locale": Locale.current.identifier.replacingOccurrences(of: "_", with: "-")
-                            ]
-                        ]
-                    ]))
-                    nextReport = now + 60000
-                }
-            } catch {
-                if Task.isCancelled {
-                    return
-                }
-                epoch = nil; nextReport = 0
-            }
-            do { try await Task.sleep(for: .seconds(15)) } catch { return }
-        }
     }
 
     private func readLoop(_ socket: URLSessionWebSocketTask) async {
@@ -347,6 +285,9 @@ extension DeviceEndpointHost {
                 let (frame, data) = try await receive(socket)
                 guard self.socket === socket else { return }
                 markInboundFrameReceived(kind: frame["kind"] as? String)
+                if frame["kind"] as? String == "realtime.pong" {
+                    acknowledgeEnvironment((frame["payload"] as? [String: Any])?["environmentSequence"] as? Int)
+                }
                 dispatchBrowserLiveFrame(frame, data: data)
                 if let topic = try runSubscriptions.receive(frame, data: data) {
                     try await send("realtime.unsubscribe", ["topics": [topic]])

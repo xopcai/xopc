@@ -131,8 +131,8 @@ function readExtractedTranscriptLinks(conversationId: string): SessionContextIte
     WHERE transcript_id = ?
       AND entry_kind = 'message'
       AND role IN ('user', 'assistant')
-      AND json_extract(payload_json, '$.metadata.hiddenFromClient') IS NOT 1
       AND payload_json LIKE '%http%'
+      AND json_extract(payload_json, '$.metadata.hiddenFromClient') IS NOT 1
     ORDER BY seq DESC
     LIMIT 60
   `).all(transcriptId) as Array<{ entry_id: string; role: string; payload_json: string; created_at: number }>;

@@ -552,6 +552,19 @@ export class GatewayProactiveAutomationCoordinator {
       executeSystemAction: (input) => this.executeSystemAutomationAction(input),
       onWeixinRunCompleted: (conversationId, principalId, run) => this.deliverWeixinAutomation(conversationId, principalId, run),
       onRunCompleted: (run, context) => this.handleAutomationRunCompleted(run, context),
+      onAutomationChanged: (automationId, trigger) => {
+        this.deps.realtime.broker.publish('resources:automations', 'automation.changed', { automationId });
+        const conversationId = trigger?.payload?.conversationId;
+        if (trigger?.source === 'sessions' && trigger.type === 'session.transcript.updated' && typeof conversationId === 'string') {
+          this.deps.realtime.broker.publish('sessions', 'session.automation.queued', { conversationId });
+        }
+      },
+      onDeliveryChanged: runId => {
+        this.deps.realtime.broker.publish('resources:automations', 'automation.delivery.changed', { runId });
+      },
+      onRunsRead: automationId => {
+        this.deps.realtime.broker.publish('resources:automations', 'automation.runs.read', { automationId });
+      },
       ...(includeEventProjection
         ? {
             onEvent: (event: AutomationEventEnvelope) => this.projectAutomationEvent(event),

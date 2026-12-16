@@ -8,7 +8,7 @@ afterEach(() => {
 });
 
 describe('EndpointToolHost', () => {
-  it('keeps the Crypto receiver when creating availability message ids', () => {
+  it('keeps the Crypto receiver when replying to endpoint messages', async () => {
     const cryptoMock = {
       randomUUID() {
         if (this !== cryptoMock) throw new TypeError('Illegal invocation');
@@ -33,11 +33,14 @@ describe('EndpointToolHost', () => {
     const send = vi.fn();
     controller.connect(send);
 
-    expect(() => controller.publishAvailability()).not.toThrow();
+    await controller.handleMessage({
+      protocolVersion: 3, messageId: crypto.randomUUID(), sentAt: Date.now(),
+      type: 'provider.operation.query', payload: { requestId: crypto.randomUUID(), operationId: crypto.randomUUID(), providerDigest: 'a'.repeat(64) },
+    });
+    controller.disconnect();
     expect(send).toHaveBeenCalledWith(expect.objectContaining({
       messageId: '00000000-0000-4000-8000-000000000001',
-      type: 'endpoint.availability_changed',
-      payload: { availability: 'foreground' },
+      type: 'provider.operation.status',
     }));
   });
 });

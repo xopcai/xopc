@@ -4,6 +4,8 @@ import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { LongHistoryTail } from '../../messages/measuring-chat-tail';
+import { HistoryMarkdown, historySections } from '../markdown/history-markdown';
 import { ChatMarkdownRenderer } from '../markdown/chat-markdown-renderer';
 import { graphemeCommitBoundary, splitRevealText } from '../markdown/text-segments';
 
@@ -23,6 +25,78 @@ describe('React chat Markdown', () => {
   const render = (content: string, streaming = false) => act(() => root.render(
     <StrictMode><MemoryRouter><ChatMarkdownRenderer content={content} streaming={streaming} /></MemoryRouter></StrictMode>,
   ));
+
+  it('preserves independent blocks and never splits fences or document-wide references', () => {
+    const paragraph = 'A long paragraph. '.repeat(50);
+    const fence = '```ts\n' + (paragraph + '\n\n## inner heading\n').repeat(5) + '\n```';
+    const text = [paragraph, paragraph, fence, paragraph, paragraph, paragraph].join('\n\n');
+    const parts = historySections(text)!;
+    expect(parts.length).toBeGreaterThan(1);
+    expect(parts.join('')).toBe(text);
+    expect(parts.some(part => part.includes(fence))).toBe(true);
+    expect(historySections(text + '\n\n[ref]: https://example.org')).toBeUndefined();
+    expect(historySections(text + '\n\n$$x$$')).toBeUndefined();
+    expect(historySections(text.replace('```ts', '```chart'))).toBeUndefined();
+    expect(historySections(text + '\n\n<div>HTML</div>')).toBeUndefined();
+    expect(historySections(paragraph.repeat(6))).toBeUndefined();
+  });
+
+  it('renders the last section first and keeps the answer mounted while backfilling', async () => {
+    const frames = new Map<number, FrameRequestCallback>();
+    let id = 0;
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(fn => { frames.set(++id, fn); return id; });
+    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(key => { frames.delete(key); });
+    const next = async () => act(async () => {
+      const pending = [...frames.values()];
+      frames.clear();
+      pending.forEach(fn => fn(0));
+    });
+    const source = Array.from({ length: 24 }, (_, n) =>
+      '## Section ' + n + '\n\n' + 'some more text '.repeat(24)).join('\n\n') + '\n\n**End**';
+    act(() => root.render(<MemoryRouter><div data-chat-scroll-viewport>
+      <LongHistoryTail value><ChatMarkdownRenderer content={source} /></LongHistoryTail>
+    </div></MemoryRouter>));
+    const end = container.querySelector('strong');
+    expect(end?.textContent).toBe('End');
+    expect(container.querySelectorAll('h2').length).toBeLessThan(24);
+    await next();
+    await next();
+    expect(container.querySelectorAll('h2')).toHaveLength(24);
+    expect(container.querySelector('strong')).toBe(end);
+  });
+
+  it('anchors before overscan changes, then yields immediately to new scroll input', async () => {
+    const frames: FrameRequestCallback[] = [];
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(fn => frames.push(fn));
+    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+    act(() => root.render(<div data-chat-scroll-viewport><div data-virtuoso-scroller>
+      <HistoryMarkdown className="body" sections={[<p key="old">Earlier</p>, <p key="end">End</p>]} />
+    </div></div>));
+    const viewport = container.firstElementChild as HTMLElement;
+    const scroller = viewport.firstElementChild as HTMLElement;
+    const end = scroller.querySelector('p')!;
+    Object.defineProperty(viewport, 'scrollHeight', { value: 1200 });
+    viewport.scrollTop = 1200;
+    let offset = 800;
+    vi.spyOn(end, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, offset - viewport.scrollTop, 500, 800));
+    viewport.dispatchEvent(new WheelEvent('wheel', { deltaY: -160 }));
+    viewport.scrollTop -= 160;
+    offset += 5;
+    await act(async () => { frames.shift()!(0); frames.shift()!(16); });
+    expect(viewport.scrollTop).toBe(1040);
+    offset += 8000;
+    scroller.style.height = '9205px';
+    await Promise.resolve();
+    expect(viewport.scrollTop).toBe(9045);
+    offset -= 5;
+    frames.shift()!(32);
+    expect(viewport.scrollTop).toBe(9040);
+    viewport.dispatchEvent(new WheelEvent('wheel', { deltaY: -100 }));
+    viewport.scrollTop -= 100;
+    scroller.style.height = '9210px';
+    await Promise.resolve();
+    expect(viewport.scrollTop).toBe(8940);
+  });
 
   it('keeps long literal replies complete when markup arrives or a fence closes', () => {
     const text = '长文本。'.repeat(6000);

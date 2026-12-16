@@ -1,10 +1,8 @@
 import { connectionProof } from './requestProof';
-import { XopcEndpointContextPublisher } from './endpointContext';
+import { XopcEndpointEnvironment } from './endpointContext';
 import { cancelDeviceDataTool, cancelAllDeviceDataTools } from './deviceDataTools';
 import { cancelDeviceLocation, cancelAllDeviceLocations } from './deviceLocation';
 import { cancelMobileAppTool } from './mobileAppToolBridge';
-import { i18n } from '@kit.LocalizationKit';
-import { XopcEndpointContext } from '../model/sessionCommand';
 import { deviceToolCatalog, invokeDeviceTool } from './deviceTools';
 import { connection, webSocket } from '@kit.NetworkKit';
 import { BusinessError } from '@kit.BasicServicesKit';
@@ -26,17 +24,16 @@ import { XopcNetworkEnvironment } from '../model/gateway';
 import {
   XopcEndpointHello, XopcEndpointRegistration, XopcTicketRequest, XopcTicket, XopcPayload,
   XopcHello, XopcFrame, XopcTurnClaim, XopcReady, XopcEvent, XopcGap, XopcRealtimeError,
-  XopcSubscriptions, XopcTopics, XopcSubscribed, XopcErrorEnvelope, XopcPingPayload
+  XopcSubscriptions, XopcTopics, XopcSubscribed, XopcErrorEnvelope, XopcPongPayload
 } from '../model/realtime';
 
 interface XopcDeviceEndpointMessage { protocolVersion: number; type: string; payload: Object; }
 interface XopcDeviceCancellation { invocationId: string; }
 interface AppProviderAck { revision: number; accepted: boolean; }
 interface AppProviderState { localId: string; catalogRevision: number; sequence: number; validForMs: number; reason: string; }
-interface AppAvailability { availability: string; }
 interface XopcDeviceEndpointFrame { protocolVersion: number; messageId: string; type: string; sentAt: number; payload: Object; }
 interface XopcClarificationHealth { clarificationVersions?: number[]; }
-interface XopcDeviceCompatibility { turnDeviceContextV1?: boolean; endpointEnvironmentV1?: boolean; deviceStateToolsV1?: boolean; deviceLocationTasksV1?: boolean; mobileDeviceDataToolsV1?: boolean; mobileExtendedDeviceDataToolsV1?: boolean; }
+interface XopcDeviceCompatibility { deviceStateToolsV1?: boolean; deviceLocationTasksV1?: boolean; mobileDeviceDataToolsV1?: boolean; mobileExtendedDeviceDataToolsV1?: boolean; }
 
 export class XopcRealtimeClient {
   private crypto: XopcDeviceCrypto = new XopcDeviceCrypto('endpoint-key');
@@ -88,16 +85,10 @@ export class XopcRealtimeClient {
   private cachedCompatibility?: XopcDeviceCompatibility;
   private cachedClarificationV2: boolean = false;
   private claim?: XopcTurnClaim;
-  private supportsDeviceContext: boolean = false;
   private clarificationV2: boolean = false;
   supportsClarificationV2(): boolean { return !!this.claim && this.clarificationV2; }
-  private supportsEnvironment: boolean = false;
-  private contextPublisher: XopcEndpointContextPublisher = new XopcEndpointContextPublisher((): string => this.crypto.uuid());
+  private endpointEnvironment: XopcEndpointEnvironment = new XopcEndpointEnvironment();
 
-  environment(): XopcEndpointContext | undefined {
-    if (!this.supportsDeviceContext || !this.claim) return undefined;
-    return { version: 1, capturedAt: Date.now(), timezone: i18n.getTimeZone().getID(), locale: i18n.System.getSystemLocale() };
-  }
   private cursors: XopcCursors = new XopcCursors();
   onState: (state: string) => void = (_state: string): void => {};
   onTransportState: (state: XopcTransportState) => void = (_state: XopcTransportState): void => {};
@@ -280,8 +271,7 @@ export class XopcRealtimeClient {
       if (!this.backgroundedAt) this.backgroundedAt = Date.now();
       this.clearProbe();
       if (this.ready && this.socket) {
-        const availability: AppAvailability = { availability: 'background' };
-        this.send('endpoint.availability_changed', availability);
+        this.send('realtime.ping', this.endpointEnvironment.ping(false));
         this.publishProviderState(true);
       }
       return;
@@ -307,8 +297,6 @@ export class XopcRealtimeClient {
       return;
     }
     if (this.ready && this.socket) {
-      const availability: AppAvailability = { availability: 'foreground' };
-      this.send('endpoint.availability_changed', availability);
       this.publishProviderState(true);
       this.probeRoute(reason);
     }
@@ -337,8 +325,7 @@ export class XopcRealtimeClient {
       if (this.activeProbeToleratesMiss) {
         this.activeProbeToleratesMiss = false;
         this.lastPingSent = Date.now();
-        const ping: XopcPingPayload = { availability: gatewaySession.isForeground() ? 'foreground' : 'background' };
-        this.send('realtime.ping', ping);
+        this.send('realtime.ping', this.endpointEnvironment.ping(gatewaySession.isForeground()));
         this.armProbeTimer(this.activeProbeTimeoutMs);
         return;
       }
@@ -433,8 +420,7 @@ export class XopcRealtimeClient {
     this.activeProbeToleratesMiss = shouldTolerateProbeMiss(reason);
     this.armProbeTimer(timeoutMs);
     this.lastPingSent = now;
-    const ping: XopcPingPayload = { availability: gatewaySession.isForeground() ? 'foreground' : 'background' };
-    this.send('realtime.ping', ping);
+    this.send('realtime.ping', this.endpointEnvironment.ping(gatewaySession.isForeground()));
     if (reason !== 'application-active') {
       this.scheduleSilentCheck(probeSeq, SILENT_SOCKET_CHECK_AFTER_MS);
     }
@@ -655,7 +641,6 @@ export class XopcRealtimeClient {
   }
 
   private release(): void {
-    this.contextPublisher.stop();
     cancelAllDeviceLocations(); cancelAllDeviceDataTools();
     this.ready = false; this.claim = undefined;
     this.providerAccepted = false; this.providerSequence = 0;
@@ -739,9 +724,7 @@ export class XopcRealtimeClient {
         this.cachedCompatibility = compatibilityPayload;
         this.cachedClarificationV2 = clarificationV2;
       }
-      this.supportsDeviceContext = compatibilityPayload.turnDeviceContextV1 === true;
       this.clarificationV2 = this.cachedClarificationV2;
-      this.supportsEnvironment = compatibilityPayload.endpointEnvironmentV1 === true;
       const clientId = 'harmonyos:' + profile.deviceId;
       const ticketRequest: XopcTicketRequest = {
         clientId,
@@ -862,8 +845,7 @@ export class XopcRealtimeClient {
             this.probeRoute('application-active-probe');
           } else if (current - this.lastPingSent >= pingInterval) {
             this.lastPingSent = current;
-            const ping: XopcPingPayload = { availability: foreground ? 'foreground' : 'background' };
-            this.send('realtime.ping', ping);
+            this.send('realtime.ping', this.endpointEnvironment.ping(foreground));
           }
           this.publishProviderState(false);
         }
@@ -901,7 +883,7 @@ export class XopcRealtimeClient {
 
   private send(kind: string, payload: Object): void {
     if (!this.socket) return;
-    if (kind.startsWith('tool.') || kind.startsWith('provider.') || kind === 'endpoint.availability_changed') {
+    if (kind.startsWith('tool.') || kind.startsWith('provider.')) {
       const inner: XopcDeviceEndpointFrame = { protocolVersion: 3, messageId: this.crypto.uuid(), type: kind, sentAt: Date.now(), payload };
       this.send('endpoint.message', inner); return;
     }
@@ -917,8 +899,6 @@ export class XopcRealtimeClient {
     if (!force && foreground === this.lastReportedForeground && now - this.lastProviderReport < 15000) return;
     this.lastReportedForeground = foreground;
     this.lastProviderReport = now;
-    const availability: AppAvailability = { availability: foreground ? 'foreground' : 'background' };
-    this.send('endpoint.availability_changed', availability);
     const state: AppProviderState = { localId: APP_PROVIDER_ID, catalogRevision: 1, sequence: ++this.providerSequence,
       validForMs: 30000, reason: foreground ? 'ready' : 'needs_foreground' };
     this.send('provider.state.changed', state);
@@ -937,7 +917,7 @@ export class XopcRealtimeClient {
       this.backgroundTimeoutMs = payload.backgroundHeartbeatTimeoutMs && payload.backgroundHeartbeatTimeoutMs > 0
         ? payload.backgroundHeartbeatTimeoutMs : this.foregroundTimeoutMs;
       this.claim = { type: 'endpoint', endpointId: payload.endpoint.endpointId, token: payload.endpoint.turnToken };
-      if (this.supportsEnvironment) this.contextPublisher.start(this.claim);
+      this.endpointEnvironment = new XopcEndpointEnvironment();
       this.ready = true;
       this.sessionEstablished = true;
       this.connectedAtMs = Date.now();
@@ -950,6 +930,9 @@ export class XopcRealtimeClient {
       }, BACKOFF_RESET_AFTER_MS);
       this.send('provider.catalog.replace', JSON.parse(APP_PROVIDER_JSON) as Object);
       this.setTransport('connected', 'connected');
+      if (gatewaySession.isForeground()) this.send('realtime.ping', this.endpointEnvironment.ping(true));
+    } else if (frame.kind === 'realtime.pong') {
+      this.endpointEnvironment.acknowledge((frame.payload as XopcPongPayload).environmentSequence);
     } else if (frame.kind === 'endpoint.message') {
       const inner = frame.payload as XopcDeviceEndpointMessage;
       if (inner.protocolVersion !== 3) throw new Error('INVALID_ENDPOINT_FRAME');

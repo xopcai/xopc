@@ -490,6 +490,84 @@ describe('sqlite repositories', () => {
     ).toEqual(['before reset', 'after reset']);
   });
 
+  it('invalidates visible history counts across local edits, rollbacks and other connections', () => {
+    ensureSessionRecord(CONVERSATION_ID, CWD, { agentId: 'main' });
+    const empty = '04fe7cb7-006b-402c-8a4a-c4beac62a69d';
+    ensureSessionRecord(empty, CWD, { agentId: 'main' });
+    appendTranscriptEntry(CONVERSATION_ID, userMessage('first'));
+    const page = (key = CONVERSATION_ID) => paginateTranscriptMessages(key, {
+      includeContext: true, excludeVoiceConversation: true, skipLlmMessages: true, limit: 1,
+    });
+    expect(page().total).toBe(1);
+    appendTranscriptEntry(CONVERSATION_ID, assistantMessage('second'));
+    expect(page().total).toBe(2);
+    expect(page(empty).total).toBe(0);
+    expect(page().total).toBe(2);
+    const db = getSqliteDatabase();
+    const hide = `UPDATE transcript_entries SET payload_json = json_set(payload_json,
+      '$.metadata.voiceConversation', 1) WHERE seq = 2`;
+    db.exec('BEGIN');
+    try {
+      db.exec(hide);
+      expect(page().total).toBe(1);
+    } finally {
+      db.exec('ROLLBACK');
+    }
+    expect(page().total).toBe(2);
+    const remote = new DatabaseSync(join(stateDir, 'xopc.db'));
+    try {
+      remote.exec(hide);
+      expect(page()).toMatchObject({ total: 1, endSeq: 1, revision: 2 });
+    } finally {
+      remote.close();
+    }
+    db.exec("UPDATE transcript_entries SET payload_json = json_remove(payload_json, '$.metadata.voiceConversation')");
+    expect(page()).toMatchObject({ total: 2, endSeq: 2 });
+  });
+
+  it('keeps older page boundaries stable across mixed appends and discards them on prefix edits', () => {
+    ensureSessionRecord(CONVERSATION_ID, CWD, { agentId: 'main' });
+    const db = getSqliteDatabase();
+    const page = (beforeIndex?: number) => paginateTranscriptMessages(CONVERSATION_ID, {
+      beforeIndex, limit: 2, includeContext: true, excludeVoiceConversation: true, skipLlmMessages: true,
+    });
+    for (let i = 1; i <= 6; i++) appendTranscriptEntry(CONVERSATION_ID, userMessage(String(i)));
+    expect(page()).toMatchObject({ total: 6, startSeq: 5, endSeq: 6 });
+    appendTranscriptEntry(CONVERSATION_ID, { ...assistantMessage('voice'), metadata: { voiceConversation: true } } as AgentMessage);
+    appendTranscriptEntry(CONVERSATION_ID, assistantMessage('visible'));
+    expect(page(4)).toMatchObject({ total: 7, startSeq: 3, endSeq: 4, revision: 8 });
+    db.exec("UPDATE transcript_entries SET payload_json = json_set(payload_json, '$.metadata.voiceConversation', 1) WHERE seq = 2");
+    expect(page(4)).toMatchObject({ total: 6, startSeq: 4, endSeq: 5 });
+    db.exec('DELETE FROM transcript_entries WHERE seq = 1');
+    expect(page(4)).toMatchObject({ total: 5, startSeq: 5, endSeq: 6 });
+    replaceTranscriptRows(CONVERSATION_ID, [userMessage('replacement')]);
+    expect(page(4)).toMatchObject({ total: 1, startSeq: 1, endSeq: 1 });
+  });
+
+  it('invalidates the voice outcome filter when a matching input changes', () => {
+    ensureSessionRecord(CONVERSATION_ID, CWD, { agentId: 'main' });
+    appendTranscriptEntry(CONVERSATION_ID, userMessage('question'));
+    appendTranscriptEntry(CONVERSATION_ID, assistantMessage('answer'));
+    const db = getSqliteDatabase();
+    db.exec(`UPDATE transcript_entries SET payload_json = json_set(payload_json,
+      '$.customType', 'turn_outcome', '$.data.turnId', 'turn') WHERE seq = 2`);
+    const total = () => paginateTranscriptMessages(CONVERSATION_ID, {
+      includeContext: true, excludeVoiceConversation: true, skipLlmMessages: true,
+    }).total;
+    expect(total()).toBe(2);
+    db.prepare(`INSERT INTO session_inputs (id, conversation_id, client_message_id, requested_delivery,
+      effective_delivery, status, content, origin_json, position, run_id, created_at_ms, updated_at_ms)
+      VALUES ('i', ?, 'm', 'next', 'next', 'completed', 'text', '{"type":"channel","channel":"voice"}',
+        1, 'turn', 1, 1)`).run(CONVERSATION_ID);
+    expect(total()).toBe(1);
+    db.exec("UPDATE session_inputs SET run_id = 'other' WHERE id = 'i'");
+    expect(total()).toBe(2);
+    db.exec("UPDATE session_inputs SET run_id = 'turn' WHERE id = 'i'");
+    expect(total()).toBe(1);
+    db.exec("DELETE FROM session_inputs WHERE id = 'i'");
+    expect(total()).toBe(2);
+  });
+
   it('keeps visible cursor boundaries across hidden rows and oversized turns in both scan directions', () => {
     ensureSessionRecord(CONVERSATION_ID, CWD, { agentId: 'main' });
     const rows = Array.from({ length: 69 }, (_, i) => i % 7 === 1

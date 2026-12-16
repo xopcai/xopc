@@ -21,6 +21,7 @@ vi.mock('@/features/sessions/session-api', () => ({
 import { useChatSessionStore } from '@/features/chat/session/chat-session-store';
 import {
   cancelSessionPrefetch,
+  pendingChatHistory,
   prefetchChatSession,
   resetSessionPrefetchState,
   scheduleSessionPrefetch,
@@ -38,7 +39,7 @@ describe('session prefetch', () => {
     useChatSessionStore.setState({
       focusedConversationId: 'active-chat',
       initLoading: false,
-      loadingMore: false,
+      loadingHistory: new Set(),
       shellError: null,
       sessions: {},
     });
@@ -60,7 +61,29 @@ describe('session prefetch', () => {
     expect(mocks.getSessionDetail).not.toHaveBeenCalled();
   });
 
-  it('warms history, agent config, and limit=0 metadata without changing focus', async () => {
+  it('only suspends a matching route briefly while its history request is in flight', async () => {
+    let finish!: () => void;
+    mocks.loadSession.mockReturnValue(new Promise<void>(resolve => { finish = resolve; })
+      .then(() => ({ messages: [], hasMore: false })));
+    mocks.loadSessionAgentConfig.mockResolvedValue({ model: 'test', configVersion: 1 });
+    const history = prefetchChatSession('chat-b');
+    const pending = pendingChatHistory('chat-b');
+    expect(pending).toBeDefined();
+    expect(pendingChatHistory('chat-b')).toBe(pending);
+    expect(pendingChatHistory('chat-c')).toBeUndefined();
+    useGatewayStore.setState({ conversationId: 'another-owner' });
+    expect(pendingChatHistory('chat-b')).toBeUndefined();
+    useGatewayStore.setState({ conversationId: 'gw-token' });
+    await vi.advanceTimersByTimeAsync(48);
+    await pending;
+    expect(pendingChatHistory('chat-b')).toBeUndefined();
+    expect(useChatSessionStore.getState().sessions['chat-b']?.historyStatus).not.toBe('ready');
+    finish();
+    await history;
+    expect(useChatSessionStore.getState().sessions['chat-b'].historyStatus).toBe('ready');
+  });
+
+  it('warms history and config without changing focus or duplicating the page metadata request', async () => {
     mocks.loadSession.mockResolvedValue({
       messages: [{ role: 'user', content: [{ type: 'text', text: 'hello' }], timestamp: 1 }],
       hasMore: true,
@@ -77,14 +100,13 @@ describe('session prefetch', () => {
       workspaceSource: 'agent_default_root',
       userContextMode: 'enabled',
     });
-    mocks.getSessionDetail.mockResolvedValue({ key: 'chat-b', messages: [] });
 
     prefetchChatSession('chat-b');
     await vi.runAllTimersAsync();
 
     expect(mocks.loadSession).toHaveBeenCalledWith('chat-b', 0, undefined, undefined, undefined);
     expect(mocks.loadSessionAgentConfig).toHaveBeenCalledWith('chat-b');
-    expect(mocks.getSessionDetail).toHaveBeenCalledWith('chat-b', { limit: 0 });
+    expect(mocks.getSessionDetail).not.toHaveBeenCalled();
     expect(useChatSessionStore.getState().focusedConversationId).toBe('active-chat');
     const slice = useChatSessionStore.getState().sessions['chat-b'];
     expect(slice?.historyStatus).toBe('ready');
@@ -92,6 +114,41 @@ describe('session prefetch', () => {
     expect(slice?.model).toBe('openai/gpt-5');
     expect(slice?.beforeCursor).toBe('42');
     expect(slice?.messages).toHaveLength(1);
+  });
+
+  it('lets an overlapping foreground load commit the shared history exactly once', async () => {
+    mocks.loadSession.mockResolvedValue({ messages: [], hasMore: false, name: 'Prefetch' });
+    mocks.loadSessionAgentConfig.mockResolvedValue({ model: 'test', configVersion: 1 });
+    prefetchChatSession('chat-b');
+    useChatSessionStore.getState().setSessionHistoryStatus('chat-b', 'loading');
+    await vi.runAllTimersAsync();
+    expect(useChatSessionStore.getState().sessions['chat-b'].historyStatus).toBe('loading');
+  });
+
+  it('signals direct-link history readiness without waiting for configuration', async () => {
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    mocks.loadSession.mockResolvedValue({ messages: [], hasMore: false });
+    mocks.loadSessionAgentConfig.mockReturnValue(pending.then(() => ({ model: 'test' })));
+    await prefetchChatSession('chat-b');
+    await pendingChatHistory('chat-b');
+    expect(pendingChatHistory('chat-b')).toBeUndefined();
+    expect(useChatSessionStore.getState().sessions['chat-b'].historyStatus).toBe('ready');
+    release();
+    await vi.runAllTimersAsync();
+  });
+
+  it('bounds resident histories when hovering many rows without switching', async () => {
+    mocks.loadSession.mockResolvedValue({ messages: [], hasMore: false });
+    mocks.loadSessionAgentConfig.mockResolvedValue({ model: 'test', configVersion: 1 });
+    for (let i = 0; i < 12; i++) {
+      prefetchChatSession('hover-' + i);
+      await vi.runAllTimersAsync();
+    }
+    const state = useChatSessionStore.getState();
+    expect(state.focusedConversationId).toBe('active-chat');
+    expect(Object.keys(state.sessions)).toHaveLength(4);
+    expect(state.sessions['hover-11'].historyStatus).toBe('ready');
   });
 
   it('skips prefetching the currently focused conversation', () => {

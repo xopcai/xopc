@@ -14,6 +14,7 @@ import {
 } from '@xopcai/gateway-contract';
 
 import { fetchProject, type Project } from '@/features/projects/api';
+import { hydrateConversationUiSurfaces } from '@/features/chat/ui-surface/ui-surface-store';
 import { useGatewayStore } from '@/stores/gateway-store';
 import type { Message } from '@/features/chat/messages/messages.types';
 import {
@@ -238,6 +239,8 @@ export function useChatSessionInit(opts: {
       if (!isLive()) return Promise.resolve();
       const existing = useChatSessionStore.getState().sessions[key];
       if (existing?.historyStatus === 'ready') {
+        // Prefetch only loads history and metadata. Hydrate interactive UI on entry.
+        void hydrateConversationUiSurfaces(key);
         if (existing.configVersion === undefined) {
           applyResolvedSessionConfig(key);
         }

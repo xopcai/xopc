@@ -125,7 +125,7 @@ describe('useNextTurnSuggestion', () => {
     expect(current.accept()).toBeNull();
   });
 
-  it('clears an old suggestion immediately and coalesces asynchronous transcript updates before refreshing', async () => {
+  it.each(['session-updated', 'session-transcript-updated'])('clears immediately and coalesces %s before refreshing', async (event) => {
     vi.useFakeTimers();
     try {
       await render();
@@ -133,13 +133,13 @@ describe('useNextTurnSuggestion', () => {
       apiFetch.mockResolvedValue({ ok: true, json: async () => ({ status: 'ready', suggestion: {
         ...suggestion, id: crypto.randomUUID(), transcriptCursor: 5, prompt: '后天的天气呢？',
       } }) });
-      act(() => window.dispatchEvent(new CustomEvent('session-transcript-updated', { detail: { key: 'other' } })));
+      act(() => window.dispatchEvent(new CustomEvent(event, { detail: { key: 'other' } })));
       expect(current.suggestion?.id).toBe(suggestion.id);
-      act(() => window.dispatchEvent(new CustomEvent('session-transcript-updated', { detail: { key: id } })));
+      act(() => window.dispatchEvent(new CustomEvent(event, { detail: { key: id } })));
       expect(current.suggestion).toBeNull();
       expect(current.accept()).toBeNull();
       act(() => vi.advanceTimersByTime(100));
-      act(() => window.dispatchEvent(new CustomEvent('session-transcript-updated', { detail: { conversationId: id } })));
+      act(() => window.dispatchEvent(new CustomEvent(event, { detail: { conversationId: id } })));
       await act(async () => { await vi.advanceTimersByTimeAsync(149); });
       expect(apiFetch).toHaveBeenCalledTimes(1);
       await act(async () => { await vi.advanceTimersByTimeAsync(1); });

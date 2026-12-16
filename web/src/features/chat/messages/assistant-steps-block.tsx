@@ -181,6 +181,12 @@ export function AssistantStepsBlock({
     return () => window.clearTimeout(id);
   }, [pendingStatus]);
   const chatLabels = messages(language).chat;
+  const extensions = useUiExtensions();
+  // Completed history strips tool output. With no widgets and no inline
+  // payload to cache, mounting a detail subscriber for each hidden step is redundant.
+  const surfaceTools = renderSurfaces ? workLog.items.filter((item): item is ToolUseContent =>
+    item.type === 'tool_use' && (workLog.active || extensions.length > 0
+      || item.result !== undefined || item.details !== undefined)) : [];
   const showRawToolData = useDevViewStore((s) => s.showRawToolData);
   const visibleItems = useMemo(() => workLog.items.filter((item) => (
     item.type !== 'thinking' || showRawToolData || showThinking
@@ -319,7 +325,7 @@ export function AssistantStepsBlock({
 
   if (personal || surfacesOnly) {
     return <>
-      {renderSurfaces && workLog.items.filter((item): item is ToolUseContent => item.type === 'tool_use').map((block) => (
+      {surfaceTools.map((block) => (
         <StepRow key={block.id} block={block} toolLabels={toolLabels} stepLabels={timelineLabels}
           cardLabels={cardLabels} conversationId={conversationId} surfaceOnly runActive={anyActive} />
       ))}
@@ -386,7 +392,7 @@ export function AssistantStepsBlock({
       }) : [];
     return (
       <div data-assistant-work-log data-work-log-status={workLog.status} className="my-1 min-w-0 w-full text-left">
-        {renderSurfaces && workLog.items.filter((item): item is ToolUseContent => item.type === 'tool_use').map((block) => (
+        {surfaceTools.map((block) => (
           <StepRow key={block.id} block={block} toolLabels={toolLabels} stepLabels={timelineLabels}
             cardLabels={cardLabels} conversationId={conversationId} surfaceOnly runActive={anyActive} />
         ))}
@@ -410,7 +416,7 @@ export function AssistantStepsBlock({
   if (flatInsideProcess && !anyActive && !workLog.compact && visibleItems.length > 0) {
     return (
       <div data-assistant-work-log data-work-log-status={workLog.status} className="my-0.5 min-w-0 w-full border-l-2 border-edge-subtle pl-3">
-        {renderSurfaces && workLog.items.filter((item): item is ToolUseContent => item.type === 'tool_use').map((block) => (
+        {surfaceTools.map((block) => (
           <StepRow key={block.id} block={block} toolLabels={toolLabels} stepLabels={timelineLabels}
             cardLabels={cardLabels} conversationId={conversationId} surfaceOnly runActive={false} />
         ))}
@@ -463,9 +469,9 @@ export function AssistantStepsBlock({
           aria-hidden
         /> : null}
       </button> : null}
-      {renderSurfaces && workLog.items.filter((item): item is ToolUseContent => item.type === 'tool_use').map((block) => (
+      {surfaceTools.map((block) => (
         <StepRow key={block.id} block={block} toolLabels={toolLabels} stepLabels={timelineLabels}
-          cardLabels={cardLabels} conversationId={conversationId}surfaceOnly runActive={anyActive} />
+          cardLabels={cardLabels} conversationId={conversationId} surfaceOnly runActive={anyActive} />
       ))}
       {expanded || hasOpened ? (
         <div className="assistant-activity-disclosure" data-open={expanded} aria-hidden={!expanded} inert={!expanded}>
@@ -995,7 +1001,7 @@ function StepRow({
   }, [rawBlock, isToolStreaming, liveOutput, lazyDetail]);
 
   const toolResultText = useMemo(() => {
-    if (block.type !== 'tool_use') {
+    if (surfaceOnly || block.type !== 'tool_use') {
       return '';
     }
     if (block.status === 'running') {
@@ -1013,7 +1019,7 @@ function StepRow({
     } catch {
       return String(r);
     }
-  }, [block]);
+  }, [block, surfaceOnly]);
 
   if (block.type === 'text') {
     const text = block.text.trim();
@@ -1057,6 +1063,12 @@ function StepRow({
 
   const isStreaming = runActive && (block.status === 'running' || block.activity?.status === 'running');
   const isError = surfaceOnly ? block.status === 'error' || block.activity?.status === 'failed' : isPublicToolFailure(block);
+  if (surfaceOnly) {
+    return <>
+      {!isStreaming && !isError ? <ToolUseWidgetSlot toolName={block.name} toolResult={block.result} /> : null}
+    </>;
+  }
+
   const failureSummary = isError
     ? toolFailureSummary(block, stepLabels.toolError, cardLabels)
     : '';
@@ -1137,12 +1149,6 @@ function StepRow({
               ? <FetchUrlCard block={block} labels={cardLabels} />
               : null
     : null;
-
-  if (surfaceOnly) {
-    return <>
-      {!isStreaming && !isError ? <ToolUseWidgetSlot toolName={block.name} toolResult={block.result} /> : null}
-    </>;
-  }
 
   // Raw payloads are a developer inspection surface, never a user-facing fallback renderer.
   const showRawDetails = !isStreaming && showRawToolData;

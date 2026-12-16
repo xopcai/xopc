@@ -214,6 +214,7 @@ class RealtimeClientStateMachineTest {
     override fun connectionProof(origin: String, path: String, ticket: String): String = "proof"
     override fun request(path: String, method: String, body: String, expectedGatewayId: String?): String {
       return when {
+        path.startsWith("/api/user-context/environment/") -> error("Unexpected HTTP environment request")
         path == "/api/health" -> {
           healthCallCount++
           healthError?.let { throw it }
@@ -271,7 +272,6 @@ class RealtimeClientStateMachineTest {
       isAppForeground = { true },
       cancelDeviceInvocations = {},
       helloTimeoutMs = 5_000L,
-      publishEnvironmentEnabled = false,
     )
 
     fun start(
@@ -404,6 +404,62 @@ class RealtimeClientStateMachineTest {
     h.latestSocket().emitReady()
     runCurrent()
     assertEquals("connected", h.statusLog.last())
+    job.cancel()
+  }
+
+  @Test
+  fun unchangedEnvironmentIsNotReportedAgainOnPong() = runTest {
+    val h = TestHarness(this)
+    val job = h.start(this)
+    runCurrent()
+    val socket = h.latestSocket()
+    socket.emitOpen()
+    socket.emitReady()
+    runCurrent()
+    val first = socket.sentFrames.last { it.getString("kind") == "realtime.ping" }
+    val settings = first.getJSONObject("payload").getJSONObject("environment")
+    assertEquals(1, settings.getInt("sequence"))
+    assertTrue(settings.getString("timezone").isNotBlank())
+    socket.emitServerFrame("realtime.pong", JSONObject().put("environmentSequence", 1))
+    runCurrent()
+    repeat(24) {
+      advanceTimeBy(15_000)
+      runCurrent()
+      assertFalse("Disconnected before pong $it: ${socket.closeReason}", socket.closed)
+      socket.emitPong()
+      runCurrent()
+    }
+    val pings = socket.sentFrames.filter { it.optString("kind") == "realtime.ping" }
+    assertTrue(pings.size > 1)
+    assertEquals(1, pings.count { it.getJSONObject("payload").has("environment") })
+    assertFalse(socket.closed)
+    job.cancel()
+  }
+
+  @Test
+  fun busySocketStillSendsPresenceAndBackgroundChangesImmediately() = runTest {
+    val h = TestHarness(this)
+    val job = h.start(this)
+    runCurrent()
+    val socket = h.latestSocket()
+    socket.emitOpen()
+    socket.emitReady()
+    runCurrent()
+    repeat(15) {
+      advanceTimeBy(1_000)
+      socket.emitSessionInvalidation(it + 1L)
+      runCurrent()
+    }
+    val pings = socket.sentFrames.filter { it.optString("kind") == "realtime.ping" }
+    assertEquals(2, pings.size)
+    val ping = pings.last()
+    assertEquals(1, ping.getJSONObject("payload").getJSONObject("environment").getInt("sequence"))
+    assertEquals("foreground", ping.getJSONObject("payload").getString("availability"))
+    h.client.notifyBackground()
+    val background = socket.sentFrames.last()
+    assertEquals("realtime.ping", background.getString("kind"))
+    assertEquals("background", background.getJSONObject("payload").getString("availability"))
+    assertFalse(background.getJSONObject("payload").has("environment"))
     job.cancel()
   }
 
@@ -633,14 +689,14 @@ class RealtimeClientStateMachineTest {
     // Send APPLICATION_ACTIVE -> sends ping #1, waits 15s, tolerates 1 miss and sends ping #2.
     h.client.onWakeup(WakeupReason.APPLICATION_ACTIVE)
     runCurrent()
-    assertEquals(1, h.latestSocket().countSent("realtime.ping"))
+    assertEquals(2, h.latestSocket().countSent("realtime.ping"))
 
     advanceTimeBy(15_000L)
     runCurrent()
     // Still same socket & generation; retry ping sent (alongside optional periodic heartbeat)!
     assertEquals(gen1, h.client.generation())
     assertTrue(h.client.isSocketOpen())
-    assertTrue(h.latestSocket().countSent("realtime.ping") >= 2)
+    assertTrue(h.latestSocket().countSent("realtime.ping") >= 3)
 
     // Pong arrives on retry -> stays connected on same socket!
     h.latestSocket().emitPong()
@@ -676,7 +732,7 @@ class RealtimeClientStateMachineTest {
     advanceTimeBy(2_400)
     h.client.onNetworkChanged(NetworkStatus.ONLINE)
     advanceTimeBy(1_800)
-    assertEquals(2, socket.countSent("realtime.ping"))
+    assertEquals(3, socket.countSent("realtime.ping"))
     socket.emitPong()
     advanceTimeBy(2_000)
     assertEquals(1, h.verifiedCount)
@@ -694,7 +750,7 @@ class RealtimeClientStateMachineTest {
     socket.emitOpen()
     socket.emitReady()
     advanceTimeBy(21_000)
-    assertEquals(2, socket.countSent("realtime.ping"))
+    assertEquals(3, socket.countSent("realtime.ping"))
     socket.emitSessionInvalidation(1)
     advanceTimeBy(3_000)
     assertFalse(socket.closed)

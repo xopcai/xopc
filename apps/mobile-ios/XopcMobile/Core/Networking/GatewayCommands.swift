@@ -56,7 +56,6 @@ struct MessageInputCommand: Encodable {
     let content: String
     let attachments: [MessageAttachmentCommand]?
     let contextRefs: [ContextReferenceCommand]?
-    var endpointContext: DeviceTurnEnvironment?
     var interactionCapabilities: ClarificationCapabilities?
 }
 
@@ -133,10 +132,3 @@ struct ClarificationResponseCommand: Codable, Equatable {
 struct EmptyCommand: Encodable {}
 
 struct IgnoredResponse: Decodable {}
-
-struct DeviceTurnEnvironment: Encodable, Sendable {
-    let version = 1
-    let capturedAt: Int64
-    let timezone: String
-    let locale: String
-}

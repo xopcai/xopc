@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import useSWR from 'swr';
 
 import { Button } from '@/components/ui/button';
+import { useMediaJobRefresh } from '@/features/chat/use-media-job-refresh';
 import { GenerationPlaceholder } from '@/features/chat/generation-placeholder';
 import { MediaGenerationCard, MediaGenerationDetails, MediaGenerationPreview } from '@/features/chat/media-generation-card';
 import { findMediaGenerationReplyIndexes, mediaTimelineId, previousVideoTranscriptsId } from '@/features/chat/media-generation-replies';
@@ -95,11 +96,7 @@ export function useChatVideoGeneration(conversationId: string | null, language: 
     }
   }, [url, draft, draftKey, chatBusy, readOnly, configured, mutate]);
 
-  const wasBusy = useRef(false);
-  useEffect(() => {
-    if (wasBusy.current && !chatBusy) void mutate();
-    wasBusy.current = chatBusy;
-  }, [chatBusy, mutate]);
+  useMediaJobRefresh(conversationId, chatBusy, mutate);
 
   useEffect(() => {
     if (!hasActiveJob) return;
@@ -108,20 +105,6 @@ export function useChatVideoGeneration(conversationId: string | null, language: 
     }, 3_000);
     return () => window.clearInterval(timer);
   }, [hasActiveJob, mutate]);
-
-  useEffect(() => {
-    if (!conversationId) return;
-    const refresh = (event: Event) => {
-      const detail = (event as CustomEvent<{ conversationId?: string; key?: string }>).detail;
-      if ((detail?.conversationId ?? detail?.key) === conversationId) void mutate();
-    };
-    window.addEventListener('session-updated', refresh);
-    window.addEventListener('session-transcript-updated', refresh);
-    return () => {
-      window.removeEventListener('session-updated', refresh);
-      window.removeEventListener('session-transcript-updated', refresh);
-    };
-  }, [conversationId, mutate]);
 
   const archivedSource = data?.jobs.find(job => job.transcriptId !== data.transcriptId && mediaTimelineId('video', job.id) === sourceId);
   const timelineEntries = useMemo<ChatTimelineEntry[]>(() => {

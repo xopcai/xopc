@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { readPendingSessionCommand, confirmSessionCommand, draftAgentConfig, type LocalSessionDraft } from '@/features/chat/session/local-session-drafts';
+import { rememberSessionTranscript, readPendingSessionCommand, confirmSessionCommand, draftAgentConfig, type LocalSessionDraft } from '@/features/chat/session/local-session-drafts';
 
 import { apiFetch } from '@/lib/fetch';
+import { useGatewayStore } from '@/stores/gateway-store';
 import { apiFetchWithStartupRetry } from '@/lib/gateway-startup-retry';
 import type { Message } from '@/features/chat/messages/messages.types';
 import {
@@ -221,6 +222,21 @@ describe('SessionManager.loadSession', () => {
     expect(a.messages).toHaveLength(1);
   });
 
+  it('persists the transcript identity only on tail loads', async () => {
+    const key = 'e674f219-ec7c-4f1d-ae4e-955a20b6a8ac';
+    const transcriptId = '98936ed0-fbe7-5ca2-8add-03aa88dfbc35';
+    vi.mocked(rememberSessionTranscript).mockClear();
+    const manager = new SessionManager();
+    for (const offset of [0, 50]) {
+      mockedApiFetchWithStartupRetry.mockResolvedValueOnce(jsonResponse({
+        session: { key, transcriptId, messages: [] },
+        pagination: { total: 50, limit: 50, offset, hasMore: false },
+      }));
+      await manager.loadSession(key, offset, offset ? '50' : undefined);
+    }
+    expect(rememberSessionTranscript).toHaveBeenCalledExactlyOnceWith(key, transcriptId);
+  });
+
   it('extends the initial raw history page when the visible tail starts with an assistant fragment', async () => {
     mockedApiFetchWithStartupRetry
       .mockResolvedValueOnce(
@@ -356,6 +372,23 @@ describe('SessionManager.loadTimeline', () => {
     expect(mockedApiFetchWithStartupRetry).toHaveBeenLastCalledWith(expect.stringContaining('since=a'));
     expect(await api.loadTimeline(key)).toEqual([{ id: '1' }, { id: '2' }]);
     expect(await api.loadTimeline(key)).toEqual([{ id: '3' }]);
+  });
+
+  it('reuses a timeline after switching back without exposing it to a different Gateway', async () => {
+    const api = new SessionManager();
+    const { baseUrl } = useGatewayStore.getState();
+    const key = '2b2f86c0-3819-4874-9d79-e75bbff18f71';
+    mockedApiFetchWithStartupRetry.mockResolvedValueOnce(jsonResponse({ ok: true, items: [{ id: 'one' }], cursor: 'a' }));
+    const first = await api.loadTimeline(key);
+    mockedApiFetchWithStartupRetry.mockResolvedValueOnce(jsonResponse({ ok: true, items: [], cursor: 'b' }));
+    await api.loadTimeline('other');
+    expect(api.getCachedTimeline(key)).toBe(first);
+    try {
+      useGatewayStore.setState({ baseUrl: 'https://other.example' });
+      expect(api.getCachedTimeline(key)).toBeUndefined();
+    } finally {
+      useGatewayStore.setState({ baseUrl });
+    }
   });
 
   it('rejects timeline responses that do not match the current contract', async () => {

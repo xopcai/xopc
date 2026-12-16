@@ -66,16 +66,7 @@ M1 工具目录在连接 hello 中声明；需要变更时重连，移除旧目�
 
 ## 4. 消息来源上下文
 
-扩展 `SessionInputContent` 的可选 `endpointContext`，严格白名单解析：
-
-```json
-{
-  "version": 1,
-  "capturedAt": 1791712800000,
-  "timezone": "Asia/Shanghai",
-  "locale": "zh-CN"
-}
-```
+来源端点通过 WebSocket 的 `realtime.ping.environment` 提交时区、语言和连接内序号。网关通过 `realtime.pong.environmentSequence` 确认。HTTP 消息无需重复携带设置。
 
 身份仍在现有 command.origin 中。服务端生成 `TurnDeviceContext`，包括来源 principal/endpoint、平台、Gateway 昵称、发送时环境与经过筛选的能力摘要。完整 schema 不放入 prompt，token/公钥/connection secret 不持久化或发送模型。
 
@@ -87,7 +78,7 @@ M1 工具目录在连接 hello 中声明；需要变更时重连，移除旧目�
 
 start、append、steer、临时会话和实时语音都遵守同一来源语义。M1 覆盖文字与语音转文字；实时语音随后接入。替换历史输入时保留该输入来源，不自动采集当前敏感数据；改变共享快照需要用户重新共享。
 
-冻结与幂等：首次接受时冻结身份快照与 input.endpointContext；重试可刷新 token，但 endpoint 来源必须仍一致。当前 `sessionCommandIdentity` 排除了整个 origin，新增实现需将来源 endpointId 纳入逻辑身份、仅排除传输 token；同一 clientMessageId 改变 endpoint 或快照应冲突。owner 查询已接受回执不要求旧连接仍在线。
+网关首次接受消息时冻结来源身份和当前环境快照。重试可刷新 token，但来源端点必须一致。后续设置变化不改变已接受消息的身份和快照。owner 查询已接受回执不要求旧连接仍在线。
 
 ## 5. 工具暴露与目标解析
 
@@ -168,7 +159,7 @@ M1 仅处理可按契约保存的基础摘要与用户显式共享的有界选�
 | PATCH /api/endpoint-tools/devices/:principalId | 修改昵称，expectedRevision |
 | POST /api/endpoint-tools/target-authorizations | M2 形成单次跨端授权，须 owner/获准审批主体确认 |
 | DELETE /api/endpoint-tools/grants/:grantId | 撤销授权，终止相关未执行操作 |
-| 既有 /api/sessions/:id/inputs | 接受 endpointContext，处理新消息身份 |
+| 既有 /api/sessions/:id/inputs | 从已验证的来源连接冻结消息环境快照 |
 
 不提供绕过 Agent/策略的通用 execute REST 接口。审计与诊断继续复用既有 invocation 查询，新增作用域过滤与自然语言能力名。
 
@@ -176,7 +167,7 @@ M1 仅处理可按契约保存的基础摘要与用户显式共享的有界选�
 
 ## 9. 版本与端侧实现
 
-M1 尽量保持现有 endpoint protocol v2，新增工具在可信目录先部署，消息上下文通过 compatibility capability（拟议 `turnDeviceContextV1`）协商。旧客户端缺上下文时按未知环境处理；新客户端对旧 Gateway 隐藏对应功能。当前 strict schema 不允许假定未知字段可忽略。
+时区和语言与前后台状态共用连接心跳。网关没有收到有效设置时，消息环境按未知处理。
 
 hardware/bridge 新 kind、授权字段或实时目录更新属于后续协议变更；正式实现前明确版本支持范围并同时更新 Gateway、Host、realtime decoder 与策略。不得伪装 mobile kind 获得硬件权限。
 

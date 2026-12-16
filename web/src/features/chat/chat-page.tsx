@@ -91,6 +91,7 @@ import { useAssistantUnread } from '@/features/assistant/use-assistant-unread';
 import { folderDisplayName } from '@/features/fs/directory-path-utils';
 import { useTaskDetail } from '@/features/tasks/use-task-detail';
 import { messages } from '@/i18n/messages';
+import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/cn';
 import { useMediaQuery } from '@/lib/use-media-query';
 import { useGatewayStore } from '@/stores/gateway-store';
@@ -795,6 +796,7 @@ export function ChatPage({
     m.chat.sourceNoteDigestAction,
   ]);
 
+  const showTimelineRail = useMediaQuery('(min-width: 80rem)');
   const hasFinePointer = useMediaQuery('(hover: hover) and (pointer: fine)');
   const [touchNextTurnSuggestion, setTouchNextTurnSuggestion] = useState<TouchNextTurnSuggestion | null>(null);
   const touchSuggestionSlotAvailable = !running
@@ -902,7 +904,7 @@ export function ChatPage({
               onClose={chatFind.close}
             />
 
-            {!embedded || automationWorkspace ? (
+            {showTimelineRail && (!embedded || automationWorkspace) ? (
               <div className={cn(
                 'pointer-events-none absolute bottom-0 left-1/2 z-20 hidden w-full max-w-[calc(var(--max-width-chat-frame)+8rem)] -translate-x-1/2 xl:block',
                 usesHeaderOverlay ? 'top-[var(--app-chat-header-height,0px)]' : 'top-0',
@@ -949,14 +951,17 @@ export function ChatPage({
               <div className={embedded && !personal ? 'px-3' : 'px-3 sm:px-5 xl:px-6'}>
                 <div
                   data-chat-message-frame
-                  className={cn('mx-auto w-full min-w-0', (!embedded || personal || automationWorkspace) && 'max-w-[var(--max-width-chat-frame)]')}
+                  className={cn('relative mx-auto w-full min-w-0', (!embedded || personal || automationWorkspace) && 'max-w-[var(--max-width-chat-frame)]')}
                 >
                   {isLoadingHistory ? (
                     <ChatHistoryLoadingSkeleton />
                   ) : (
                     <>
                       {session.loadingMore ? (
-                        <div className="mb-3 text-center text-xs text-fg-muted">{m.chat.loadOlder}</div>
+                        <div role="status" aria-label={m.chat.loadOlder}
+                          className="pointer-events-none absolute inset-x-0 bottom-full flex justify-center pb-1">
+                          <Skeleton className="h-2 w-24" />
+                        </div>
                       ) : null}
                       {automationSetup && !automationWorkspace && chatConversationId ? (
                         <AutomationConfigurationPanel
@@ -986,7 +991,7 @@ export function ChatPage({
                       ) : null}
                       <div
                         key={compactWelcomeLayout ? 'chat-session-welcome' : (chatConversationId ?? 'chat-session-body')}
-                        className="chat-session-enter"
+                        className={compactWelcomeLayout ? 'chat-session-enter' : undefined}
                       >
                       <MessageList
                         scrollRef={scrollRef}

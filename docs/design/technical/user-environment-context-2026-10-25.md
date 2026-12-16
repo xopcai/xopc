@@ -4,11 +4,11 @@
 
 ## 首期实现范围
 
-当前已接入 Web、桌面渲染入口、浏览器扩展侧栏、Android、iOS 和 Harmony 的时区及 locale 上报，以及独立的前台/后台可用性心跳。共享 TypeScript publisher 与各原生端在使用期间每 15 秒检查上报，基础设置每 60 秒重采。Web 在可见性/焦点变化时立即刷新，扩展按侧栏活动维持有期限的可用性；原生端按系统前台状态采样，系统挂起后以服务端 45 秒期限兜底。
+Web、桌面、浏览器扩展、Android、iOS 和 HarmonyOS 统一使用现有 WebSocket 的 `realtime.ping` 更新前后台状态。前台心跳间隔为 15 秒，移动端后台为 25 秒。网关在 45 秒未收到心跳后将环境来源标为离线。浏览器扩展和桌面端额外通过 `contextAvailability` 表示侧栏活动或窗口聚焦状态，工具可用性仍由 `availability` 表示。每条连接首次进入前台时，客户端在 `realtime.ping.environment` 中发送 `sequence`、`timezone` 和 `locale`。后续前台心跳在本地比对设置，仅在值变化或尚未确认时附带设置。网关在 `realtime.pong.environmentSequence` 中确认已接受的序号。同一序号和内容的重传不会重复写入。重连后从序号 1 开始。
 
-服务端实现 `GET /api/user-context/environment`、`GET /api/user-context/environment/endpoints/:endpointId`、`POST /api/user-context/environment/reports` 和 `POST /api/user-context/environment/heartbeats`，均接入鉴权、设备归属和 lazy-bundle。写入还要求当前 endpoint turn claim 和连接 epoch，单次载荷最多 16 KiB。缓存限于当前进程，最多 256 个在线端的记录，每端保留最近 64 个报告摘要回执；断开、替换或撤销连接使视图失效。
+网关从已认证的 WebSocket 和签名注册信息解析当前端点与连接，检查 `device.self` 权限及设备归属，拒绝后台、过期连接和无权限来源的设置更新。客户端同步设置无需 HTTP 预查询或提交。显式读取仍使用 `GET /api/user-context/environment` 和 `GET /api/user-context/environment/endpoints/:endpointId`。缓存限于当前进程，最多 256 个在线端的记录，断开、替换或撤销连接使视图失效。
 
-首期 wire report 使用 `values + cleared + capturedAt` 表达同一次采集，提供 full 替换与 patch 基线校验。客户端当前发送 full；patch 中未更新字段保留原采样时间和期限。连接查询返回 epoch、revision 和两个序号基线，允许 publisher 在同一连接重建后继续上报。服务端按每个字段保存采集与接收时间，不用心跳延长字段有效期，也不因相同样本换 reportId 而续期。
+网关将设置更新作为内部 patch 写入，保留其他字段的采样时间和期限。时区和语言随当前连接生效，已生成的快照受生成时的来源有效期约束。心跳和相同样本的重提都不会延长电量等传感器数据的有效期。
 
 已启用字段白名单为 `environment.timezone`、`environment.locale` 和 `device.power`，其中 power 契约可接收有限电量/充电读数，各端本轮定时采集只发送前两个字段；设备电量继续可通过已有工具按需读取。未知字段、位置、任意用户 ID 和自由文本扩展均被上报 schema 拒绝。暂未实现通用位置采集/上报授权，因此没有将单次位置工具的结果留存或升级成连续共享。
 
@@ -207,23 +207,21 @@ userId、来源连接、receivedAt、采集授权、revision、validUntil 由服
 | --- | --- | --- |
 | 已认证连接建立、版本协商完成 | 提交完整快照；先读取基础设置，敏感字段须先检查共享授权 | 建立新 epoch 和 revision，返回确认；旧连接不能继续写入 |
 | 发消息、回前台、系统设置变化 | 更新允许的字段并尽快提交；消息关联已确认 revision | 冻结本条消息使用的版本；不以未来快照重解释历史消息 |
-| 使用期间定时器 | 心跳与按字段到期重采；仅上报已变化或新采样字段 | 更新在线状态或字段状态；不能用心跳延长字段有效期 |
+| 使用期间定时器 | 心跳与按字段到期重采；仅上报已变化或新采样字段 | 更新在线状态或字段状态；不能用心跳延长传感器数据的有效期 |
 | 已授权位置共享中 | 前台按配置重采、节流上报；不并行堆积定位请求 | 验证用途、精度、采样时间和额度；没有新样本则旧值自然过期 |
 | 任务执行前需要新鲜信息 | 处理 Gateway 的有界刷新请求 | 按需调用现有 Endpoint Tools；返回等待、拒绝或不可用，不绕过端侧确认 |
 | 离开前台、停止共享、OS 撤权 | 停止相关采集并提交字段清除/权限变化；清理本地短期值 | 立即停止相应消费及在途处理；未收到事件时由前台心跳期限和 TTL 兜底 |
 | 重连或恢复网络 | 新 epoch、重新评估权限，提交完整快照 | 不重放旧敏感报告、不恢复已消费授权，不将旧样本当新样本 |
 
-首期建议值：使用期间心跳每 15 秒，45 秒未收到则来源可用性转为 unknown/offline；基础设置每 60 秒核对并按变化上报，鲜度窗口 5 分钟；电量按系统事件或每 20 秒重采，鲜度 30 秒；位置仅在授权共享中以 10 秒为目标间隔请求更新，鲜度继续保持现有 30 秒。实际采样可能更慢，精度与权限可能变化，不能为满足定时器重复标记 capturedAt。单次共享不启动持续定位定时器。
+首期建议值：使用期间心跳每 15 秒，45 秒未收到则来源可用性转为 unknown/offline；基础设置在每次连接首次使用和变化时上报，仅在来源处于前台且在线时可用；电量按系统事件或每 20 秒重采，鲜度 30 秒；位置仅在授权共享中以 10 秒为目标间隔请求更新，鲜度继续保持现有 30 秒。实际采样可能更慢，精度与权限可能变化，不能为满足定时器重复标记 capturedAt。单次共享不启动持续定位定时器。
 
 这些数值是首期配置默认值，必须由功耗、网络和真机测试调整。位置精度、来源和用途不满足时，返回不可用而不是延长 TTL。网络类型等低频字段按事件更新并设置独立鲜度，不强行与高频电量共用采样频率。
 
-协议以每端 full/patch 报告和服务端 revision 确认为基础。full 表示替换全部可上报字段，未出现字段清除；patch 中未出现字段保持原值及原 capturedAt，显式 `cleared` 才删除。报告原子验证和应用：未知字段、非法载荷、过期授权或错误基线均不部分写入。拒绝错误报告不得刷新 lastReportAt；认证有效的心跳只能更新 lastSeenAt。
+服务端通过内部 full/patch 报告管理字段和 revision。full 替换全部可上报字段。patch 保留未出现字段的原值及原 capturedAt，仅删除 `cleared` 指定的字段。服务端原子校验并应用更新，拒绝旧序号、同序号不同内容和错误基线。客户端只保留最新待确认的设置，忽略迟到的旧确认。
 
-同一 epoch 内 sequence 严格递增。相同 reportId 且内容相同返回原确认；相同 ID 内容不同拒绝；旧序号拒绝。patch 的 baseRevision 不匹配时请求 full，不按字段盲目合并。客户端维持有界队列，变化可合并为后续 full，丢弃过期敏感采样。重试使用新的传输 proof，同时保持业务 reportId 和原始采集时间。
+网关按当前 WebSocket 连接 ID 校验心跳，直接使用注册表中的最后心跳时间。没有设置更新的心跳不会占用报告序号或推进 context revision。连接替换后，旧连接无法续期。端侧退出前台事件仅可收紧可用性，恢复前台需要当前连接的新鲜事件/心跳，不能由缓存报告恢复。
 
-心跳使用独立的 heartbeatSequence，在同一 epoch 内单调递增，不占用报告 sequence 或推进 context revision；重放的旧心跳不能延长在线期限。端侧退出前台事件仅可收紧可用性，恢复前台需要当前连接的新鲜事件/心跳，不能由缓存报告恢复。
-
-消息默认只引用已确认的 `endpointId + contextRevision`，并携带现有白名单 `endpointContext` 作为本条消息的基础环境快照。报告仍在途时不无限阻塞发消息，缺少数据明确标记，并在真正消费前刷新。客户端不能指定不属于当前来源的 revision。运行中的任务不会因别的端后台上报自动切换信息来源。
+网关根据消息的已验证来源，从对应连接冻结首次接收时的环境快照和 revision。客户端不在 HTTP 消息中提交时区或语言。尚未收到设置时允许消息继续，后续更新不会改写历史快照。运行中的任务不会因别的端后台上报自动切换信息来源。
 
 ## 授权和处理区域
 
@@ -383,7 +381,7 @@ flowchart LR
 
 现有 weather/nearby 工具维持原始值不持久化和单次确认承诺。云手机用途先增加有界的环境采集/消费路径，其输出由宿主拦截并保存为短期引用，不经普通工具结果进入模型历史。原始采样、错误、onUpdate、结构化结果和审计均需验证不泄漏坐标。
 
-消息里的 `endpointContext` 继续只承担有界来源快照，敏感环境通过独立引用关联。历史消息重试保持首次接受的来源与快照；若操作时已过期，重新采集并记录新操作引用，不改写历史消息。实时语音、CLI、渠道消息和自动化也调用同一解析器；无来源设备时明确 unknown/system。
+网关从当前连接生成有界来源快照，敏感环境通过独立引用关联。历史消息重试保持首次接受的来源与快照；若操作时已过期，重新采集并记录新操作引用，不改写历史消息。实时语音、CLI、渠道消息和自动化也调用同一解析器；无来源设备时明确 unknown/system。
 
 拟议 API 分工：
 
@@ -391,14 +389,14 @@ flowchart LR
 | --- | --- |
 | `GET /api/user-context/environment` | 返回当前调用者可见的字段摘要、来源、状态及共享关系，默认不返回精确载荷 |
 | `GET /api/user-context/environment/endpoints/:endpointId` | 返回有权限访问的单端快照投影、revision 和状态，不能通过此接口获得未经披露的原始敏感值 |
-| `POST /api/user-context/environment/reports` | 接收当前认证端的 full/patch 报告并返回 revision；首期用于前台使用期间上报 |
-| `POST /api/user-context/environment/heartbeats` | 接收有序前台心跳，只更新连接可用性，不更新字段采样时间 |
+| WebSocket `realtime.ping` | 更新连接时间和前后台状态，按需附带时区和语言 |
+| WebSocket `realtime.pong` | 确认心跳，并在接受设置时返回对应序号 |
 | `POST /api/user-context/environment/grants` | 创建明确字段、来源、用途、目标和期限的授权；限制为 owner 或具备等价授权的用户操作 |
 | `DELETE /api/user-context/environment/grants/:id` | 幂等撤销并触发缓存、任务和应用租约失效 |
 | `POST /api/user-context/environment/requests` | 请求某个已授权端点刷新观测；返回 requestId 和等待/拒绝等状态，不在 HTTP 中长期阻塞 |
 | `POST /api/phone/devices/:id/environment-applications` | 以内部引用申请已授权字段的应用租约，不接受任意 shell 或任意用户的 observationId |
 
-reports 和 heartbeats 复用已认证 HTTP 请求链路；通过 connectionEpoch 和序号关联当前 endpoint。首期不另建 WebSocket，不引入独立 observations API。之后若移到现有 realtime 通道，必须保留相同确认、乱序、撤销和重连语义。后台持续采集须使用现有文档划分的 durable job/event 契约，并逐平台验证生命周期；不能把 WebSocket 连接或前台工具做成隐藏后台轮询。
+基础设置与心跳复用同一条已认证的 realtime 连接。后台持续采集须使用现有文档划分的 durable job/event 契约，并逐平台验证生命周期；不能把 WebSocket 连接或前台工具做成隐藏后台轮询。
 
 新 API 必须经过现有设备认证、请求证明和 scope 检查，核对 Hono lazy-bundle 顺序与匹配，并测试真实鉴权请求路径。不能仅验证观察引用存在而略过 user、purpose、consumer 和 revision。
 

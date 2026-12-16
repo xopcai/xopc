@@ -24,7 +24,7 @@ vi.mock('@kit.NetworkKit', () => ({
 vi.mock('../entry/src/main/ets/service/deviceLocation.ets', () => ({ invokeDeviceLocation: vi.fn(), cancelDeviceLocation: vi.fn(), cancelAllDeviceLocations: vi.fn() }));
 vi.mock('../entry/src/main/ets/service/deviceDataTools.ets', () => ({ invokeDeviceDataTool: vi.fn(), cancelDeviceDataTool: vi.fn(), cancelAllDeviceDataTools: vi.fn() }));
 vi.mock('@kit.BasicServicesKit', () => ({ batteryInfo: { batterySOC: 0, isBatteryPresent: true, chargingStatus: 0, BatteryChargeState: { NONE: 0, ENABLE: 1, FULL: 2 } } }));
-vi.mock('@kit.LocalizationKit', () => ({ i18n: {} }));
+vi.mock('@kit.LocalizationKit', () => ({ i18n: { getTimeZone: () => ({ getID: () => 'UTC' }), System: { getSystemLocale: () => 'en' } } }));
 vi.mock('@kit.PerformanceAnalysisKit', () => ({ hilog: { warn: vi.fn(), info: vi.fn() } }));
 vi.mock('../entry/src/main/ets/common/appInfo.ets', () => ({ xopcAppVersion: () => '0.1.0-test' }));
 vi.mock('../entry/src/main/ets/service/deviceCrypto.ets', () => ({ XopcDeviceCrypto: class {
@@ -112,7 +112,7 @@ describe('Harmony realtime lifecycle', () => {
   async function connect() { client.start(); await vi.advanceTimersByTimeAsync(0); sockets.at(-1)!.ready(); return sockets.at(-1)!; }
   it('acknowledges the current Provider revision and refuses foreground-only execution in the background', async () => {
     const socket = await connect();
-    expect(socket.frames().at(-1)?.payload).toMatchObject({ type: 'provider.catalog.replace', payload: { revision: 1 } });
+    expect(socket.frames().find(frame => frame.payload.type === 'provider.catalog.replace')?.payload).toMatchObject({ payload: { revision: 1 } });
     const invoke = () => socket.frame('endpoint.message', { protocolVersion: 3, type: 'tool.invoke', payload: {
       invocationId: randomUUID(), toolName: APP_TOOL_NAME, descriptorRevision: APP_TOOL_REVISION,
       arguments: {}, confirmationRequired: false, deadlineAt: Date.now() + 10000,
@@ -153,7 +153,7 @@ describe('Harmony realtime lifecycle', () => {
     network.emit('netAvailable', 1);
     socket.frame('realtime.pong', {});
     await vi.advanceTimersByTimeAsync(3000);
-    expect(socket.frames().filter(frame => frame.kind === 'realtime.ping')).toHaveLength(1);
+    expect(socket.frames().filter(frame => frame.kind === 'realtime.ping')).toHaveLength(2);
     expect(states).not.toHaveBeenCalled();
     expect(socket.close).not.toHaveBeenCalled();
   });
@@ -166,16 +166,16 @@ describe('Harmony realtime lifecycle', () => {
     network.capabilities(1, false, 200);
     network.properties(1, '192.168.1.2', ['b', 'a']);
     await vi.advanceTimersByTimeAsync(300);
-    expect(pings()).toBe(0);
+    expect(pings()).toBe(1);
     network.properties(1, '192.168.1.3', ['a', 'b']);
     network.capabilities(1, true, 300);
     await vi.advanceTimersByTimeAsync(250);
-    expect(pings()).toBe(1);
+    expect(pings()).toBe(2);
     expect(mocks.p2pScheduleNetworkChanged).toHaveBeenCalledOnce();
     socket.frame('realtime.pong', {});
     network.capabilities(1, false, 400);
     await vi.advanceTimersByTimeAsync(250);
-    expect(pings()).toBe(2);
+    expect(pings()).toBe(3);
     socket.frame('realtime.pong', {});
     await vi.advanceTimersByTimeAsync(3000);
     expect(socket.close).not.toHaveBeenCalled();
@@ -189,7 +189,7 @@ describe('Harmony realtime lifecycle', () => {
     socket.frame('realtime.pong', {});
     network.properties(1, '192.168.1.4', []);
     await vi.advanceTimersByTimeAsync(3000);
-    expect(socket.frames().filter(item => item.kind === 'realtime.ping')).toHaveLength(1);
+    expect(socket.frames().filter(item => item.kind === 'realtime.ping')).toHaveLength(2);
     expect(socket.close).not.toHaveBeenCalled();
   });
   it('keeps a healthy socket when Wi-Fi to cellular handoff selects a new HTTP route', async () => {
@@ -596,7 +596,7 @@ describe('Harmony realtime lifecycle', () => {
     await vi.advanceTimersByTimeAsync(400 + 2400);
     mocks.networkId = 2;
     network.emit('netAvailable', 2);
-    expect(socket.frames().filter((frame) => frame.kind === 'realtime.ping')).toHaveLength(2);
+    expect(socket.frames().filter((frame) => frame.kind === 'realtime.ping')).toHaveLength(3);
     await vi.advanceTimersByTimeAsync(1800);
     socket.frame('realtime.pong', {});
     await vi.advanceTimersByTimeAsync(3000);
@@ -608,7 +608,7 @@ describe('Harmony realtime lifecycle', () => {
   it('confirms a missed heartbeat, accepts late traffic and replaces a silent socket', async () => {
     const socket = await connect();
     await vi.advanceTimersByTimeAsync(21000);
-    expect(socket.frames().filter((frame) => frame.kind === 'realtime.ping')).toHaveLength(2);
+    expect(socket.frames().filter((frame) => frame.kind === 'realtime.ping')).toHaveLength(3);
     socket.frame('realtime.pong', {});
     await vi.advanceTimersByTimeAsync(3000);
     expect(socket.close).not.toHaveBeenCalled();

@@ -30,6 +30,7 @@ import {
 } from '@xopcai/realtime-protocol';
 import type { RawData, WebSocket } from 'ws';
 
+import { EndpointContextError } from '../endpoint-tools/context-store.js';
 import type { EndpointToolRuntime } from '../endpoint-tools/runtime.js';
 import { EndpointToolPolicyError } from '../endpoint-tools/policy.js';
 import type { EndpointTransport } from '../endpoint-tools/registry.js';
@@ -233,6 +234,7 @@ export class RealtimeRuntime {
     let authenticated = false;
     let lastSeenAt = Date.now();
     let backgroundKeepaliveNegotiated = false;
+    let canReportEnvironment = false;
     let connectionAvailability: 'foreground' | 'background' = 'foreground';
     let connectionId: string | undefined;
     let endpointId: string | undefined;
@@ -506,6 +508,9 @@ export class RealtimeRuntime {
               isDirectLoopbackUpgradeRequest(request),
             );
             endpointId = message.payload.endpoint.endpointId;
+            canReportEnvironment = hasGatewayScope(claim.scopes, 'device.self')
+              && (claim.principalKind === 'owner' || (claim.principalKind === 'device'
+                && claim.deviceId === message.payload.endpoint.principalId));
             this.setupAuthorities.delete(endpointId);
             if (hasGatewayScope(claim.scopes, 'gateway.admin')) this.setupAuthorities.set(endpointId, { connectionId, principalId: claim.principalId, connected: () => socket.readyState === 1 });
             endpointReady = { endpointId, turnToken: registration.turnToken };
@@ -612,12 +617,24 @@ export class RealtimeRuntime {
         if (message.payload.availability) {
           connectionAvailability = message.payload.availability;
           if (endpointId && connectionId) {
-            this.endpointTools?.registry.heartbeat(endpointId, connectionId, message.payload.availability);
+            this.endpointTools?.registry.heartbeat(
+              endpointId, connectionId, message.payload.availability, Date.now(), message.payload.contextAvailability,
+            );
           }
-        } else if (endpointId && connectionId) {
-          this.endpointTools?.touch(endpointId, connectionId);
         }
-        writer.enqueue(serverMessage('realtime.pong', {}), 'critical');
+        let environmentSequence: number | undefined;
+        if (message.payload.environment && message.payload.availability && canReportEnvironment
+          && endpointId && connectionId && this.endpointTools && !desktopDeviceFrames && principalId && this.isPrincipalActive(principalId)) {
+          try {
+            environmentSequence = this.endpointTools.contexts.applyEnvironment(
+              endpointId, connectionId, message.payload.environment, message.sentAt,
+            );
+          } catch (error) {
+            // Invalid settings must not break transport liveness or be acknowledged.
+            if (!(error instanceof EndpointContextError)) throw error;
+          }
+        }
+        writer.enqueue(serverMessage('realtime.pong', { environmentSequence }), 'critical');
       } else if (message.kind === 'browser.preview') {
         if (Date.now() - previewWindowAt >= 1000) { previewWindowAt = Date.now(); previewMessages = 0; }
         if (++previewMessages > 100) { socket.close(4408, 'Browser preview signaling rate exceeded'); return; }

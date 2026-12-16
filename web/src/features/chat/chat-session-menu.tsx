@@ -26,7 +26,7 @@ export function ChatSessionMenu({ title, conversationId, pinned, hasMessages, on
   const triggerRef = useRef<HTMLButtonElement>(null);
   const afterMenuClose = useRef<(() => void) | null>(null);
   const [renameOpen, setRenameOpen] = useState(false);
-  const [shareOpen, setShareOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState<boolean | null>(null);
   const [pinning, setPinning] = useState(false);
   const canEdit = pinned !== undefined;
   const PinIcon = pinned ? PinOff : Pin;
@@ -119,7 +119,7 @@ export function ChatSessionMenu({ title, conversationId, pinned, hasMessages, on
           returnFocusRef={triggerRef}
         />
       ) : null}
-      {hasMessages ? (
+      {hasMessages && shareOpen !== null ? (
         <SessionShareButton
           conversationId={conversationId}
           hideTrigger

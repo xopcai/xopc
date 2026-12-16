@@ -6,6 +6,7 @@ import { Link } from 'react-router-dom';
 import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/cn';
 import { messages } from '@/i18n/messages';
+import { useAutomationRefresh } from './use-automation-refresh';
 import { automationApi, type AutomationRun } from './automation-api';
 
 export const isAutomationRunActive = (run: AutomationRun) => ['queued', 'running', 'cancelling'].includes(run.status);
@@ -32,9 +33,10 @@ export function AutomationRunList({ automationId, projectId, language, selectedR
       return ['automation-navigation-runs', automationId, projectId ?? '', index ? previous!.nextCursor : ''];
     },
     ([, id, scope, cursor]: string[]) => automationApi.runs(20, id, { projectId: scope || undefined, cursor: cursor || undefined }),
-    { refreshInterval: pages => (pages?.length ?? 0) > 1 ? 0 : pages?.[0]?.runs.some(isAutomationRunActive) ? 3000 : 15000, refreshWhenHidden: false,
+    { refreshInterval: pages => (pages?.length ?? 0) > 1 ? 0 : pages?.[0]?.runs.some(isAutomationRunActive) ? 3000 : 0, refreshWhenHidden: false,
       refreshWhenOffline: false, revalidateAll: true, persistSize: true },
   );
+  useAutomationRefresh(enabled ? automationId : undefined, mutate, true);
   const runs = [...new Map((data ?? []).flatMap(page => page.runs).map(run => [run.id, run])).values()];
   const recent = all ? runs : runs.slice(0, 3);
   const visible = currentRun?.automationId === automationId && !recent.some(run => run.id === currentRun.id) ? [currentRun, ...recent] : recent;

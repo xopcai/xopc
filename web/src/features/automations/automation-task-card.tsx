@@ -24,6 +24,7 @@ import { openAutomationConfigurationChat } from './automation-create-navigation'
 import { buildInput, formFromAutomation, initialForm, type FormState } from './automation-form';
 import { scheduledRunPreview } from './schedule-preview';
 import { automationIntervalMs } from './automation-display';
+import { useAutomationRefresh } from './use-automation-refresh';
 import { AutomationAssigneeSelect } from './automation-assignee-select';
 
 export async function refreshAutomationViews() {
@@ -159,7 +160,8 @@ export function AutomationTaskCard({ automationId, runId, language, inConfigurat
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const { data, error: loadError, isLoading, mutate: reload } = useSWR(['automation-card', automationId], () => automationApi.get(automationId), { refreshInterval: 5000, shouldRetryOnError: false });
+  const { data, error: loadError, isLoading, mutate: reload } = useSWR(['automation-card', automationId], () => automationApi.get(automationId), { refreshInterval: latest => latest?.automation.state.runningRunId ? 5000 : 0, shouldRetryOnError: false });
+  useAutomationRefresh(automationId, reload);
   const zh = language === 'zh';
   const task = data?.automation;
   const labels = messages(language);
@@ -216,7 +218,8 @@ export function AutomationTaskCard({ automationId, runId, language, inConfigurat
 }
 
 export function AutomationConfigurationPanel({ conversationId, language, running }: { conversationId: string; language: 'zh' | 'en'; running?: boolean }) {
-  const { data, error, mutate: reload } = useSWR(['automation-configuration', conversationId], () => automationApi.configuration(conversationId), { refreshInterval: 3000, shouldRetryOnError: false });
+  const { data, error, mutate: reload } = useSWR(['automation-configuration', conversationId], () => automationApi.configuration(conversationId), { refreshInterval: running ? 3000 : 0, shouldRetryOnError: false });
+  useAutomationRefresh(data?.automation?.id, reload);
   useEffect(() => { if (!running) { void reload(); void refreshAutomationViews(); } }, [running, conversationId, reload]);
   if (error) return <button type="button" className="mb-4 text-sm text-fg-muted underline" onClick={() => void reload()}>{language === 'zh' ? '任务配置暂时无法读取，点击重试' : 'Task configuration unavailable. Retry'}</button>;
   if (!data) return <Skeleton className="mb-4 h-20 rounded-xl" />;

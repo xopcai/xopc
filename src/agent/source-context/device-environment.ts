@@ -27,8 +27,7 @@ export function deviceEnvironmentText(context: AgentSourceContext, now = Date.no
       if (view) data.taskContext = { ...view, evaluatedAt: now };
       else delete data.taskContext;
     }
-    if (data.environment && (typeof data.environment.capturedAt !== 'number'
-      || data.environment.capturedAt < now - 300_000 || data.environment.capturedAt > now + 60_000)) delete data.environment;
+    delete data.environment;
     return JSON.stringify(data).replaceAll('<', '\\u003c').replaceAll('>', '\\u003e');
   } catch { return context.text.trim(); }
 }

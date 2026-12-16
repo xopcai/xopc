@@ -17,7 +17,15 @@ export function useConnectionWait(conversationId: string) {
     if (await readLocalSessionDraft(conversationId)) return null;
     const response = await fetchJson<{ payload: ConnectionWaitSnapshot }>(apiUrl(path));
     return response.payload;
-  }, { refreshInterval: snapshot => snapshot?.wait ? 5_000 : 0, revalidateOnFocus: true });
+  }, { revalidateOnFocus: false, revalidateOnReconnect: false });
+  const wait = data?.wait;
+  const nextExpiry = Math.min(...(wait?.needs ?? []).map(need =>
+    need.phase === 'authorizing' && need.attempt ? need.attempt.expiresAt : Infinity));
+  useEffect(() => {
+    if (!Number.isFinite(nextExpiry)) return;
+    const timer = window.setTimeout(() => { void mutate(); }, Math.max(0, nextExpiry + 1 - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [nextExpiry, mutate]);
   const current = useRef(data);
   current.current = data;
   const locked = useRef(false);
@@ -115,14 +123,22 @@ export function useConnectionWait(conversationId: string) {
     }
   }, [conversationId, data?.wait]);
   useEffect(() => {
+    // A change can arrive on both the gateway and sessions topics.
+    let timer: number | undefined;
     const refresh = (event: Event) => {
       const detail = (event as CustomEvent<{ conversationId?: string; revision?: number }>).detail;
-      if (detail?.conversationId === conversationId && (detail.revision ?? Infinity) > (current.current?.revision ?? 0)) void mutate();
+      if (detail?.conversationId !== conversationId) return;
+      if (detail.revision !== undefined && detail.revision <= (current.current?.revision ?? 0)) return;
+      timer ??= window.setTimeout(() => { timer = undefined; void mutate(); }, 80);
     };
+    const onConfig = () => { if (current.current?.wait) void mutate(); };
+    window.addEventListener('config-reload', onConfig);
     window.addEventListener('session-connection-wait-changed', refresh);
     const reconnect = () => { void mutate(); };
     window.addEventListener('gateway-realtime-connected', reconnect);
     return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('config-reload', onConfig);
       window.removeEventListener('session-connection-wait-changed', refresh);
       window.removeEventListener('gateway-realtime-connected', reconnect);
     };

@@ -6,7 +6,6 @@ import type { SessionTimelineItem } from '@/features/chat/session/session-manage
 import type { ActiveMessageIndexSource } from '@/features/chat/use-chat-timeline-scroll-sync';
 import { formatChatMessageTime } from '@/features/chat/messages/message-time';
 
-const noopSubscribe = () => () => {};
 import {
   activeTimelineIndex,
   createTimelineBuilder,
@@ -15,6 +14,8 @@ import {
   type TimelineTurn,
 } from '@/features/chat/timeline/chat-timeline-rail-model';
 import { cn } from '@/lib/cn';
+
+const noopSubscribe = () => () => {};
 
 function tickClass(opts: {
   active: boolean;
@@ -127,12 +128,13 @@ export const ChatTimelineRail = memo(function ChatTimelineRail({
   const [previewTurnId, setPreviewTurnId] = useState<string | null>(null);
   const railRef = useRef<HTMLElement | null>(null);
   const isSource = typeof activeMessageIndex !== 'number';
-  const rawActiveIndex = useSyncExternalStore(
+  // Moving from a question to its reply leaves the same tick selected.
+  const readTurn = () => activeTimelineIndex(turns,
+    (isSource ? activeMessageIndex.getSnapshot() : activeMessageIndex) + activeMessageIndexOffset);
+  const activeIndex = useSyncExternalStore(
     isSource && turns.length >= 4 ? activeMessageIndex.subscribe : noopSubscribe,
-    () => (isSource ? activeMessageIndex.getSnapshot() : activeMessageIndex),
-    () => (isSource ? activeMessageIndex.getSnapshot() : activeMessageIndex),
+    readTurn, readTurn,
   );
-  const resolvedActiveMessageIndex = rawActiveIndex + activeMessageIndexOffset;
 
   useEffect(() => {
     if (!previewTurnId) return undefined;
@@ -159,7 +161,6 @@ export const ChatTimelineRail = memo(function ChatTimelineRail({
 
   if (turns.length < 4) return null;
 
-  const activeIndex = activeTimelineIndex(turns, resolvedActiveMessageIndex);
   const activeTurnId = turns[activeIndex].id;
   const previewIndex = previewTurnId ? turns.findIndex(turn => turn.id === previewTurnId) : -1;
   const previewTurn = turns[previewIndex];

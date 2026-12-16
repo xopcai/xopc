@@ -1,6 +1,13 @@
 import { create } from 'zustand';
 
+export type BrowserSession = {
+  conversationId: string;
+  tunnel?: boolean;
+  realtimeCursors: Record<'gateway' | 'sessions' | 'resources:automations', number>;
+};
+
 export type GatewayState = {
+  realtimeCursors?: BrowserSession['realtimeCursors'];
   baseUrl: string;
   /** Public cache namespace; never an authentication credential. */
   conversationId: string | undefined;
@@ -8,7 +15,7 @@ export type GatewayState = {
   tokenExpired: boolean;
   tunnelBrowser: boolean;
   credentialModeKnown: boolean;
-  setBrowserSession: (conversationId: string) => void;
+  setBrowserSession: (conversationId: string, realtimeCursors?: BrowserSession['realtimeCursors']) => void;
   clearBrowserSession: () => void;
   openTokenDialog: () => void;
   closeTokenDialog: () => void;
@@ -17,18 +24,18 @@ export type GatewayState = {
 export const useGatewayStore = create<GatewayState>((set) => ({
   baseUrl: typeof window !== 'undefined' ? window.location.origin : '',
   conversationId: undefined, tokenDialogOpen: false, tokenExpired: false, tunnelBrowser: false, credentialModeKnown: false,
-  setBrowserSession: (conversationId) => {
-    set({ conversationId, tokenDialogOpen: false, tokenExpired: false });
+  setBrowserSession: (conversationId, realtimeCursors) => {
+    set({ conversationId, realtimeCursors, tokenDialogOpen: false, tokenExpired: false });
     window.dispatchEvent(new CustomEvent('gateway-authenticated'));
   },
   clearBrowserSession: () => {
     void fetch('/api/browser-session', { method: 'DELETE', credentials: 'same-origin', redirect: 'error', signal: AbortSignal.timeout(8_000) }).catch(() => {});
-    set({ conversationId: undefined });
+    set({ conversationId: undefined, realtimeCursors: undefined });
   },
   openTokenDialog: () => set({ tokenDialogOpen: true }),
   closeTokenDialog: () => set({ tokenDialogOpen: false }),
   onUnauthorized: () => {
-    set({ conversationId: undefined, tokenDialogOpen: false, tokenExpired: true });
+    set({ conversationId: undefined, realtimeCursors: undefined, tokenDialogOpen: false, tokenExpired: true });
     window.dispatchEvent(new CustomEvent('gateway-auth-expired'));
   },
 }));
@@ -50,9 +57,9 @@ export async function initGatewayFromWindow(): Promise<void> {
   try {
     const response = await fetch('/api/browser-session', { credentials: 'same-origin', redirect: 'error', signal: AbortSignal.timeout(8_000) });
     if (response.ok) {
-      const body = await response.json() as { conversationId?: string; tunnel?: boolean };
+      const body = await response.json() as BrowserSession;
       useGatewayStore.setState({ tunnelBrowser: body.tunnel === true, credentialModeKnown: true });
-      if (body.conversationId) { useGatewayStore.getState().setBrowserSession(body.conversationId); return; }
+      if (body.conversationId) { useGatewayStore.getState().setBrowserSession(body.conversationId, body.realtimeCursors); return; }
     }
     if (response.status !== 401) return;
     const body = await response.json().catch(() => null) as { code?: string } | null;
@@ -67,7 +74,7 @@ export async function initGatewayFromWindow(): Promise<void> {
     if (!credential) return;
     const exchanged = await establishBrowserSession(credential);
     if (!exchanged.ok) return;
-    const session = await exchanged.json() as { conversationId?: string };
-    if (session.conversationId) useGatewayStore.getState().setBrowserSession(session.conversationId);
+    const session = await exchanged.json() as BrowserSession;
+    if (session.conversationId) useGatewayStore.getState().setBrowserSession(session.conversationId, session.realtimeCursors);
   } catch { /* Keep bootstrap retryable when the local Gateway is still starting. */ }
 }

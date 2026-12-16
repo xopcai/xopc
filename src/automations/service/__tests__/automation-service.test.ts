@@ -59,6 +59,29 @@ describe('AutomationService', () => {
     rmSync(stateDir, { recursive: true, force: true });
   });
 
+  it('signals committed changes to silent automations without publishing rolled-back runs', async () => {
+    const onAutomationChanged = vi.fn();
+    service.setDeps({ onAutomationChanged });
+    const task = await service.create({
+      name: 'Silent', trigger: { kind: 'manual' }, action: { kind: 'agent', instruction: 'Check' },
+      delivery: { notificationPolicy: 'none', destinations: [] },
+    });
+    expect(onAutomationChanged).toHaveBeenCalledExactlyOnceWith(task.id);
+    const event = { source: 'sessions', type: 'session.transcript.updated', payload: { conversationId: 'chat' } };
+    onAutomationChanged.mockClear();
+    expect(() => runSqliteWriteTransaction(() => {
+      service.queueRunAtomically(task.id, { manual: false, event });
+      throw new Error('rollback');
+    })).toThrow('rollback');
+    expect(onAutomationChanged).not.toHaveBeenCalled();
+    const run = service.queueRunAtomically(task.id, { manual: false, event });
+    expect(onAutomationChanged).toHaveBeenCalledExactlyOnceWith(task.id, event);
+    service.dispatchQueuedRun(run.id);
+    await waitFor(() => service.getRun(run.id), value => value?.status === 'succeeded');
+    expect(onAutomationChanged).toHaveBeenLastCalledWith(task.id);
+    expect(onAutomationChanged).toHaveBeenCalledTimes(2);
+  });
+
   it('rejects unsupported browser workflow actions', async () => {
     const action = { kind: 'browser_automation' as const, automationId: 'removed-flow' };
     await expect(service.create({ name: 'Removed workflow', trigger: { kind: 'manual' }, action: action as never }))

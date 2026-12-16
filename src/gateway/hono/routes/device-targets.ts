@@ -27,6 +27,7 @@ export function registerDeviceTargetRoutes(app: Hono, deps: AuthenticatedRouteDe
       if (target && actor.kind === 'device' && target.actorPrincipalId !== actor.principalId) {
         return c.json({ ok: false, error: { code: 'FORBIDDEN' } }, 403);
       }
+      if (!target && c.req.query('optional') === '1') return c.json({ ok: true, payload: null });
       if (!target) return c.json({ ok: false, error: { code: 'NOT_FOUND', message: 'Endpoint target not found' } }, 404);
       const principal = getEndpointPrincipal(target.principalId);
       const liveEndpoint = deps.service.endpointTools.registry.get(target.endpointId);

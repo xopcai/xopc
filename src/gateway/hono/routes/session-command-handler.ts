@@ -128,7 +128,7 @@ export async function handleSessionCommand(c: Context, deps: AuthenticatedRouteD
     const payload = await receiveSessionCommand(deps.service, id.data, principal, command, async () => {
       if (!('input' in command)) return [];
       const endpoint = command.origin.type === 'endpoint' ? deps.service.endpointTools.registry.get(command.origin.endpointId) : undefined;
-      const contexts = endpoint ? [deviceTurnSourceContext(endpoint, command.input.endpointContext,
+      const contexts = endpoint ? [deviceTurnSourceContext(endpoint,
         deps.service.endpointTools.contexts?.view(endpoint.endpointId), deps.service.endpointTools.locations?.list(endpoint.endpointId, id.data))] : [];
       if (contexts[0] && command.input.interactionCapabilities) contexts[0].interactionCapabilities = command.input.interactionCapabilities;
       contexts.push(...(command.input.browserContexts ?? []).map(browserPageContextToAgentContext));

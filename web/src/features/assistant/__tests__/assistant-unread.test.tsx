@@ -12,6 +12,7 @@ import { assistantUnreadLabel, useAssistantUnread } from '../use-assistant-unrea
 import { isAssistantNotificationViewed } from '@/features/notifications/notification-policy';
 
 const snapshot = { conversationId: 'personal-chat', transcriptId: 'transcript', lastSeq: 7, unreadCount: 3 };
+const summary = { ok: true, payload: { assistant: snapshot, conversations: { byConversation: [] } } };
 let root: ReturnType<typeof createRoot> | undefined;
 let container: HTMLDivElement | undefined;
 afterEach(() => {
@@ -32,7 +33,7 @@ async function render(viewed?: string) {
 describe('Personal unread messages', () => {
   it('keeps messages unread while navigating elsewhere', async () => {
     vi.spyOn(document, 'hasFocus').mockReturnValue(true);
-    api.fetchJson.mockResolvedValue({ ok: true, payload: snapshot });
+    api.fetchJson.mockResolvedValue(summary);
     await render();
     expect(container?.textContent).toBe('3');
     expect(api.apiFetch).not.toHaveBeenCalled();
@@ -42,7 +43,7 @@ describe('Personal unread messages', () => {
 
   it('waits for a visible focused conversation to acknowledge the observed snapshot', async () => {
     const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(false);
-    api.fetchJson.mockResolvedValue({ ok: true, payload: snapshot });
+    api.fetchJson.mockResolvedValue(summary);
     api.apiFetch.mockResolvedValue({ ok: true, json: async () => ({ ok: true, payload: { ...snapshot, unreadCount: 0 } }) });
     await render('personal-chat');
     expect(container?.textContent).toBe('3');
@@ -57,17 +58,16 @@ describe('Personal unread messages', () => {
 
   it('clears Personal unread immediately when another client marks Ada read via realtime event', async () => {
     vi.spyOn(document, 'hasFocus').mockReturnValue(true);
-    api.fetchJson
-      .mockResolvedValueOnce({ ok: true, payload: snapshot })
-      .mockResolvedValueOnce({ ok: true, payload: { ...snapshot, unreadCount: 0 } });
+    api.fetchJson.mockResolvedValueOnce(summary);
     await render();
     expect(container?.textContent).toBe('3');
     await act(async () => {
       window.dispatchEvent(new CustomEvent('session-unread-updated', {
-        detail: { domain: 'assistant', conversationId: 'personal-chat', unreadCount: 0, reason: 'marked_read' },
+        detail: { domain: 'assistant', ...snapshot, unreadCount: 0, reason: 'marked_read' },
       }));
     });
     expect(container?.textContent).toBe('0');
+    expect(api.fetchJson).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/\/api\/sessions\/unread-summary$/));
   });
 
   it('suppresses Personal notifications only while that conversation is visible', () => {

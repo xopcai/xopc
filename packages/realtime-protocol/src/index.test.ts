@@ -57,6 +57,27 @@ describe('realtime protocol', () => {
     })).toThrow();
   });
 
+  it('limits environment updates to settings and acknowledges their sequence', () => {
+    const base = { protocolVersion: REALTIME_PROTOCOL_VERSION, messageId: crypto.randomUUID(), sentAt: Date.now() };
+    const environment = { sequence: 2, timezone: 'Asia/Shanghai', locale: 'zh-CN' };
+    const ping = (data: unknown) => parseClientRealtimeMessage({ ...base, kind: 'realtime.ping',
+      payload: { availability: 'foreground', environment: data } });
+    expect(ping(environment).payload).toMatchObject({ environment });
+    expect(() => ping({ ...environment, endpointId: 'another-device' })).toThrow();
+    expect(() => ping({ ...environment, sequence: 0 })).toThrow();
+    expect(parseServerRealtimeMessage({ ...base, kind: 'realtime.pong',
+      payload: { environmentSequence: 2 } }).payload).toEqual({ environmentSequence: 2 });
+  });
+
+  it('carries tool and context availability on a single ping', () => {
+    const ping = (contextAvailability: string) => parseClientRealtimeMessage({
+      protocolVersion: REALTIME_PROTOCOL_VERSION, messageId: crypto.randomUUID(), kind: 'realtime.ping',
+      sentAt: Date.now(), payload: { availability: 'foreground', contextAvailability },
+    });
+    expect(ping('background').payload).toEqual({ availability: 'foreground', contextAvailability: 'background' });
+    expect(() => ping('offline')).toThrow();
+  });
+
   it('accepts optional capability negotiation fields', () => {
     const message = parseClientRealtimeMessage({
       protocolVersion: REALTIME_PROTOCOL_VERSION,
@@ -71,7 +92,7 @@ describe('realtime protocol', () => {
         capabilities: [...REALTIME_CAPABILITIES],
       },
     });
-    expect(message.payload.capabilities).toEqual(REALTIME_CAPABILITIES);
+    expect(message).toMatchObject({ kind: 'realtime.hello', payload: { capabilities: REALTIME_CAPABILITIES } });
   });
 
   it('enforces the frame size before parsing JSON', () => {

@@ -130,7 +130,7 @@ export class DesktopEndpointHost {
 
   setScreenLocked(locked: boolean): void {
     this.screenLocked = locked;
-    this.controller?.publishAvailability();
+    this.client?.sendPing();
     this.options.embeddedBrowser?.setScreenLocked(locked);
   }
 
@@ -530,6 +530,11 @@ export class DesktopEndpointHost {
     });
     let latestConnectionInstanceId = '';
     realtime.setEndpoint({
+      getEnvironment: () => ({ timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, locale: app.getLocale() }),
+      getHeartbeat: () => ({
+        availability: getAvailability(),
+        contextAvailability: !this.screenLocked && this.visible() && this.options.window()?.isFocused() ? 'foreground' : 'background',
+      }),
       createHello: async () => {
         // Recheck on reconnect too: an established principal can be revoked while running.
         await registerIdentity();
@@ -634,7 +639,7 @@ export class DesktopEndpointHost {
   }
 
   visibilityChanged(): void {
-    this.controller?.publishAvailability();
+    this.client?.sendPing();
   }
 
   async close(): Promise<void> {

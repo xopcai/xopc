@@ -7,14 +7,13 @@ import { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
 import { secretInputLabelsFromToken } from '@/lib/secret-input-labels';
 import { useLocaleStore } from '@/stores/locale-store';
-import { useGatewayStore } from '@/stores/gateway-store';
+import { useGatewayStore, type GatewayState } from '@/stores/gateway-store';
 
 import { verifyGatewayCredential } from './gateway-credential-verification';
 
 export type GatewayTokenFormProps = {
   baseUrl: string;
-  /** Called with the validated gateway access credential. */
-  onSubmit: (credential: string) => void;
+  onSubmit: GatewayState['setBrowserSession'];
   /** Optional control before the Save button (e.g. Cancel in a dialog). */
   footerLeft?: ReactNode;
   /** Applied to the outer wrapper (fields + footer). */
@@ -78,7 +77,7 @@ export function GatewayTokenForm({
       return;
     }
 
-    onSubmit(verification.conversationId);
+    onSubmit(verification.conversationId, verification.realtimeCursors);
     setValue('');
     setError('');
   }

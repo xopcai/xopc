@@ -82,7 +82,7 @@ export function ChatComposerDock({
   const language = useLocaleStore((s) => s.language);
   const scheduleEnabled = Boolean(!readOnly && !personal && !automationWorkspace && conversationId);
   const { data: scheduleState, mutate: mutateSchedule } = useChatSchedule(conversationId, scheduleEnabled);
-  const [scheduleDialogOpen, setScheduleDialogOpen] = useState(false);
+  const [scheduleDialogOpen, setScheduleDialogOpen] = useState<boolean | null>(null);
   const [scheduleDialogTab, setScheduleDialogTab] = useState<'config' | 'runs'>('config');
   const [scheduleDialogPrefill, setScheduleDialogPrefill] = useState<OpenChatScheduleDialogDetail['prefill']>(undefined);
 
@@ -179,7 +179,7 @@ export function ChatComposerDock({
             </div>
           ) : null}
           <ReadAloudDock />
-          <DeviceInteractionPanel conversationId={conversationId} active={running} />
+          <DeviceInteractionPanel conversationId={conversationId} />
           {scheduleEnabled && conversationId && (scheduleState?.schedule || scheduleState?.draft) ? (
             <ChatScheduleDock
               conversationId={conversationId}
@@ -203,7 +203,7 @@ export function ChatComposerDock({
               schedule={scheduleState?.schedule ?? scheduleState?.draft ?? undefined}
             />
           </div>
-          {scheduleEnabled && conversationId ? (
+          {scheduleEnabled && conversationId && scheduleDialogOpen !== null ? (
             <ChatScheduleDialog
               open={scheduleDialogOpen}
               onOpenChange={(nextOpen) => {

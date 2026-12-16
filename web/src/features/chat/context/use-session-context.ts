@@ -15,7 +15,7 @@ export function useSessionContext(conversationId: string | null, open: boolean) 
     async () => await readLocalSessionDraft(conversationId!) ? undefined : (await fetchJson<{ summary: SessionContextSummary }>(
       apiUrl(`/api/sessions/${encodeURIComponent(conversationId!)}/context-summary`),
     )).summary,
-    { keepPreviousData: false, revalidateOnFocus: open, revalidateOnReconnect: open, shouldRetryOnError: false },
+    { keepPreviousData: false, revalidateOnFocus: false, revalidateOnReconnect: false, shouldRetryOnError: false },
   );
   const { mutate } = result;
   useEffect(() => {

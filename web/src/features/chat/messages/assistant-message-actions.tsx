@@ -15,7 +15,7 @@ import {
   ThumbsDown,
   ThumbsUp,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import { showComposerNotification } from '@/features/chat/composer/composer-notifications';
@@ -23,6 +23,7 @@ import { dispatchFillChatComposer } from '@/features/chat/composer/fill-composer
 import { getAssistantCopyPlainText } from '@/features/chat/messages/assistant-copy-utils';
 import { ChatActionTooltip, ChatActionTooltipProvider } from '@/features/chat/messages/chat-action-tooltip';
 import { chatReadAloudInput } from '@/features/chat/messages/chat-read-aloud';
+import { MeasuringChatTail } from '@/features/chat/messages/measuring-chat-tail';
 import type { Message } from '@/features/chat/messages/messages.types';
 import {
   ResponseContextDialog,
@@ -59,7 +60,17 @@ const RESPONSE_FEEDBACK_REASONS = [
 
 type ResponseFeedbackReason = (typeof RESPONSE_FEEDBACK_REASONS)[number];
 
-export function AssistantMessageActions({
+export function AssistantMessageActions(props: Parameters<typeof AssistantActionControls>[0]) {
+  // Hidden desktop menus and tooltips can mount with the second overscan pass.
+  // Keep the same space on narrow panes and show touch actions immediately.
+  const measuring = useContext(MeasuringChatTail);
+  if (measuring && window.matchMedia?.('(hover: hover) and (pointer: fine)').matches) {
+    return <div className={cn(assistantActionRowHeight, '@min-[42rem]/assistant-message:hidden')} aria-hidden />;
+  }
+  return <AssistantActionControls {...props} />;
+}
+
+function AssistantActionControls({
   rawMessage,
   message,
   copyMarkdown,

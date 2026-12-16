@@ -1,6 +1,6 @@
 import type { Message } from '@/features/chat/messages/messages.types';
 
-const SILENT_REPLY_MARKER = 'NO_REPLY';
+export const SILENT_REPLY_MARKER = 'NO_REPLY';
 
 export function assistantVisibleMessage(message: Message, options?: { hideSilentReply?: boolean; streaming?: boolean }): Message {
   if (message.role !== 'assistant' || !message.content?.length) return message;

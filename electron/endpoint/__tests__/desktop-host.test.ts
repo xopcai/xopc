@@ -10,7 +10,7 @@ const state = vi.hoisted(() => ({
   write: vi.fn(),
   atomicWrite: vi.fn(),
   compatibility: vi.fn(),
-  clients: [] as Array<{ binding: RealtimeEndpointBinding; connect: ReturnType<typeof vi.fn>; disconnect: ReturnType<typeof vi.fn> }>,
+  clients: [] as Array<{ binding: RealtimeEndpointBinding; sendPing: ReturnType<typeof vi.fn>; connect: ReturnType<typeof vi.fn>; disconnect: ReturnType<typeof vi.fn> }>,
 }));
 vi.mock('electron', () => ({
   app: { isPackaged: false, getAppPath: () => '/fixture', getPath: () => '/fixture', getVersion: () => 'test' },
@@ -31,6 +31,7 @@ vi.mock('../../gateway-compatibility.js', async (importOriginal) => ({
 vi.mock('@xopcai/realtime-client', async (importOriginal) => ({
   ...await importOriginal<typeof import('@xopcai/realtime-client')>(), RealtimeClient: class {
   binding!: RealtimeEndpointBinding;
+  sendPing = vi.fn();
   connect = vi.fn();
   disconnect = vi.fn(() => this.binding.onDisconnected?.());
   constructor() { state.clients.push(this); }
@@ -60,6 +61,21 @@ beforeEach(() => {
 afterEach(async () => {
   await Promise.all(hosts.splice(0).map(h => h.close()));
   vi.unstubAllGlobals(); vi.resetAllMocks();
+});
+
+it('reports context visibility and screen lock through the existing socket', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ok: true })));
+  const desktop = host();
+  await desktop.start();
+  const client = state.clients[0];
+  expect(client.binding.getHeartbeat?.()).toEqual({ availability: 'foreground', contextAvailability: 'foreground' });
+  state.visible = false;
+  desktop.visibilityChanged();
+  expect(client.binding.getHeartbeat?.().contextAvailability).toBe('background');
+  state.visible = true;
+  desktop.setScreenLocked(true);
+  expect(client.binding.getHeartbeat?.()).toEqual({ availability: 'background', contextAvailability: 'background' });
+  expect(client.sendPing).toHaveBeenCalledTimes(2);
 });
 
 describe('desktop gateway compatibility', () => {

@@ -1,5 +1,8 @@
 import { createHash } from 'node:crypto';
+import { gzipSync } from 'node:zlib';
+
 import type { Hono } from 'hono';
+import { parseAccept } from 'hono/utils/accept';
 
 import type { AuthenticatedRouteDeps } from '../deps.js';
 import { logRouteError } from '../../lib/route-logger.js';
@@ -218,14 +221,28 @@ export function registerSessionHistoryAndTranscriptRoutes(authenticated: Hono, d
     }
 
     const serialized = JSON.stringify(result);
+    // Streaming compression can leave a small page waiting behind the concurrent
+    // agent-config request. Keep large bodies and other encodings on Hono's stream.
+    c.header('Vary', 'Accept-Encoding', { append: true });
+    const gzipPage = alignTailToUser && !before && offset === 0 && c.req.method === 'GET'
+      && serialized.length <= 64 * 1024 && Buffer.byteLength(serialized) <= 64 * 1024
+      && parseAccept(c.req.header('Accept-Encoding') ?? '').find(({ type }) => type.toLowerCase() === 'gzip')?.q === 1;
     const revision = result.pagination.revision;
     if (typeof revision === 'number') {
       const contentHash = createHash('sha256').update(serialized).digest('base64url');
       const syncTag = result.pagination.syncMode ? `:${result.pagination.syncMode}` : '';
       const alignTag = alignTailToUser ? ':align=user' : '';
       const etag = `"${result.session.transcriptId ?? key}:${revision}:${compact ? 'compact' : includeToolDetails ? 'full:details' : 'full:stripped'}${syncTag}${alignTag}:${before ?? offset}:${limit}:${contentHash}"`;
-      c.header('ETag', etag);
+      c.header('ETag', gzipPage ? 'W/' + etag : etag);
       if (matchesIfNoneMatch(c.req.header('If-None-Match'), etag)) return c.body(null, 304);
+    }
+    if (gzipPage) {
+      const body = gzipSync(serialized, { level: 1 });
+      return c.body(body, 200, {
+        'Content-Type': 'application/json; charset=UTF-8',
+        'Content-Encoding': 'gzip',
+        'Content-Length': String(body.byteLength),
+      });
     }
 
     return c.body(serialized, 200, { 'Content-Type': 'application/json; charset=UTF-8' });

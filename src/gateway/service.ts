@@ -219,7 +219,13 @@ export class GatewayService {
       resolveReverseProxyPublicUrl(this.config)
       ?? `http://127.0.0.1:${resolveEffectiveGatewayPort(this.config)}`,
   });
-  readonly endpointTools = new EndpointToolRuntime({ artifactBroker: this.artifactBroker });
+  readonly endpointTools = new EndpointToolRuntime({
+    artifactBroker: this.artifactBroker,
+    onInteractionChanged: ({ conversationId, actorPrincipalId }) => {
+      if (!this.stopping) this.realtime.broker.publish('sessions', 'session.endpoint.interactions.changed',
+        { conversationId }, undefined, { principalId: actorPrincipalId, scope: 'device.self' });
+    },
+  });
   readonly secretRequests = new SecretRequests();
   private isRealtimePrincipalActive = (principalId: string): boolean => {
     if (principalId.startsWith(TUNNEL_BROWSER_PREFIX)) {
@@ -540,6 +546,12 @@ export class GatewayService {
       completeRealtimeTopic: (topic) => this.realtime.completeTopic(topic),
     });
 
+    this.endpointTools.targets.onChange(conversationId => {
+      if (!this.stopping) this.realtime.broker.publish('sessions', 'session.endpoint.target.changed', { conversationId });
+    });
+    this.endpointTools.registry.onChange(() => {
+      if (!this.stopping) this.realtime.broker.publish('gateway', 'endpoint.registry.changed', {});
+    });
     this.endpointTools.registry.onAvailabilityChange((endpointId, availability) => {
       if (this.stopping) return;
       this.agentRunner.handleEndpointAvailabilityChange(endpointId, availability);

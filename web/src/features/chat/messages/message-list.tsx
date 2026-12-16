@@ -1,4 +1,4 @@
-import { memo, useState, type ReactNode, type RefObject } from 'react';
+import { memo, useMemo, useState, type ReactNode, type RefObject } from 'react';
 
 import type { ChatAgentOption } from '@/features/chat/agent-selection/chat-agents-api';
 import { ChatWelcomeSpotlight } from '@/features/chat/chat-welcome-spotlight';
@@ -16,10 +16,12 @@ import type {
   WelcomeSpotlightModel,
   WelcomeSuggestionSelection,
 } from '@/features/chat/welcome/welcome-suggestions';
+import { historyFieldLength } from '@/features/chat/session/history-text';
 import { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
 import { useLocaleStore } from '@/stores/locale-store';
 
+import { LONG_HISTORY_CHARS } from './measuring-chat-tail';
 import { VirtualMessageRows, type MessageRowDescriptor } from './virtual-message-rows';
 import { hasVisibleMessageRow } from './message-row-visibility';
 import { AgentRunErrorBanner } from './agent-run-error-banner';
@@ -36,11 +38,12 @@ export interface ChatTimelineEntry {
   afterMessageIndex?: number;
 }
 
+const EMPTY_TIMELINE: ChatTimelineEntry[] = [];
 const ignoreWelcomePrompt = (_selection: WelcomeSuggestionSelection): void => {};
 
 export const MessageList = memo(function MessageList({
   messages: list,
-  timelineEntries = [],
+  timelineEntries = EMPTY_TIMELINE,
   personal = false,
   authToken,
   conversationId,
@@ -133,23 +136,19 @@ export const MessageList = memo(function MessageList({
   const language = useLocaleStore((s) => s.language);
   const m = messages(language);
 
-  // Start paginated, medium-length, or text-heavy sessions in the virtual list before the first
-  // paint so initial mount and upward scrolling only render the visible window.
-  let heavyTranscript = list.length >= 12;
-  if (!heavyTranscript && list.length >= 6) {
-    let approxChars = 0;
+  const heavyTranscript = useMemo(() => {
+    if (list.length >= 12) return true;
+    if (list.length < 6) return false;
+    let chars = 0;
     for (const msg of list) {
       for (const block of msg.content) {
-        if (block.type === 'text') approxChars += block.text.length;
-        else if (block.type === 'thinking') approxChars += block.text.length;
-        if (approxChars > 8_000) {
-          heavyTranscript = true;
-          break;
-        }
+        if (block.type !== 'text' && block.type !== 'thinking') continue;
+        chars += historyFieldLength(block, 'text') ?? block.text.length;
+        if (chars > 8_000) return true;
       }
-      if (heavyTranscript) break;
     }
-  }
+    return false;
+  }, [list]);
   const needsWindow = Boolean(scrollRef && list.length && (hasMoreHistory || heavyTranscript));
   const [windowed, setWindowed] = useState(needsWindow);
   // Switching scrollers during a live append would pull a reader back to the tail.
@@ -157,6 +156,66 @@ export const MessageList = memo(function MessageList({
   if (windowed !== virtualized) setWindowed(virtualized);
   const lastCommittedIndex = list.findLastIndex(message => !message.pendingSteer);
   useChatReadAloud(managesReadAloud ? conversationId : null, list, streaming || sending, personal);
+
+  // Keep Virtuoso's data and reveal adapter stable through scroll, progress and composer updates.
+  const { rows, entryFor, isStreamingRow, followUpTriggerFor, followUpAsyncHandleTriggerFor } = useMemo(() => {
+    const isStreamingRow = (msg: Message, index: number) => Boolean(
+      (streaming || sending || msg.pendingResponseStatus) && index === lastCommittedIndex && msg.role === 'assistant',
+    );
+    const followUpTriggerFor = (msg: Message, index: number) => msg.role === 'assistant'
+      && Boolean(msg.turnId) && list[index - 1]?.role === 'task' && list[index - 1]?.turnId === msg.turnId
+      ? list[index - 1].taskTrigger : undefined;
+    const followUpAsyncHandleTriggerFor = (msg: Message, index: number) => msg.role === 'assistant'
+      && Boolean(msg.turnId) && list[index - 1]?.role === 'task' && list[index - 1]?.turnId === msg.turnId
+      ? list[index - 1].asyncHandleTrigger : undefined;
+
+    const rows: MessageRowDescriptor[] = [];
+    for (const [index, msg] of list.entries()) {
+      if (!hasVisibleMessageRow(msg, { personal, isStreaming: isStreamingRow(msg, index), reasoningLevel,
+        showAssistantWorkLog, followUpTrigger: followUpTriggerFor(msg, index),
+        followUpAsyncHandleTrigger: followUpAsyncHandleTriggerFor(msg, index) })) continue;
+      if (msg.role === 'task' && (msg.taskTrigger || msg.asyncHandleTrigger) && msg.turnId
+        && list[index + 1]?.role === 'assistant' && list[index + 1]?.turnId === msg.turnId) continue;
+      const longAnswer = index === lastCommittedIndex && msg.role === 'assistant' && !isStreamingRow(msg, index)
+        && msg.content.some(part => part.type === 'text'
+          && (historyFieldLength(part, 'text') ?? part.text.length) >= LONG_HISTORY_CHARS);
+      rows.push({ key: messageRowKey(msg, index), index, longAnswer, aliases: msg.role === 'assistant'
+        && list[index - 1]?.role === 'task' && msg.turnId === list[index - 1]?.turnId ? [index - 1] : [] });
+    }
+    rows.push(...timelineEntries.map((entry, offset) => ({ key: entry.id, index: list.length + offset, aliases: [] })));
+    const entryFor = (index: number) => timelineEntries[index - list.length];
+    if (timelineEntries.length) {
+      let lastTranscriptTime = 0;
+      const transcriptTimes = list.map(message => {
+        // Server-confirmed inputs can be newer than a client-created reply shell.
+        // Timeline interleaving must preserve the authoritative transcript order.
+        lastTranscriptTime = Math.max(message.timestamp ?? lastTranscriptTime, lastTranscriptTime);
+        return lastTranscriptTime;
+      });
+      const position = (index: number) => entryFor(index)?.afterMessageIndex ?? index;
+      const time = (index: number) => transcriptTimes[position(index)] ?? entryFor(index)?.timestamp ?? 0;
+      rows.sort((a, b) => {
+        const order = time(a.index) - time(b.index) || position(a.index) - position(b.index);
+        const left = entryFor(a.index);
+        const right = entryFor(b.index);
+        return order || (left && right ? left.timestamp - right.timestamp : 0) || a.index - b.index;
+      });
+    }
+    let lastMessageIndex: number | undefined;
+    for (const [offset, row] of rows.entries()) {
+      const previous = rows[offset - 1];
+      const anchor = entryFor(row.index)?.afterMessageIndex;
+      if (previous && anchor !== undefined) {
+        row.compactTop = previous.index === anchor || entryFor(previous.index)?.afterMessageIndex === anchor;
+      }
+      if (row.index < list.length) {
+        row.previousVisibleIndex = previous?.index;
+        row.previousMessageIndex = lastMessageIndex;
+        lastMessageIndex = row.index;
+      }
+    }
+    return { rows, entryFor, isStreamingRow, followUpTriggerFor, followUpAsyncHandleTriggerFor };
+  }, [list, lastCommittedIndex, personal, reasoningLevel, sending, showAssistantWorkLog, streaming, timelineEntries]);
 
   const showWelcome = list.length === 0 && timelineEntries.length === 0 && !streaming && !sending && !runError;
 
@@ -200,57 +259,6 @@ export const MessageList = memo(function MessageList({
   };
   const recovering = running && (progress?.stage === 'model_retry' || progress?.stage === 'model_fallback');
 
-  const isStreamingRow = (msg: Message, index: number) => Boolean(
-    (streaming || sending || msg.pendingResponseStatus) && index === lastCommittedIndex && msg.role === 'assistant',
-  );
-  const followUpTriggerFor = (msg: Message, index: number) => msg.role === 'assistant'
-    && Boolean(msg.turnId) && list[index - 1]?.role === 'task' && list[index - 1]?.turnId === msg.turnId
-    ? list[index - 1].taskTrigger : undefined;
-  const followUpAsyncHandleTriggerFor = (msg: Message, index: number) => msg.role === 'assistant'
-    && Boolean(msg.turnId) && list[index - 1]?.role === 'task' && list[index - 1]?.turnId === msg.turnId
-    ? list[index - 1].asyncHandleTrigger : undefined;
-
-  const rows: MessageRowDescriptor[] = list.flatMap((msg, index) => {
-    if (!hasVisibleMessageRow(msg, { personal, isStreaming: isStreamingRow(msg, index), reasoningLevel,
-      showAssistantWorkLog, followUpTrigger: followUpTriggerFor(msg, index),
-      followUpAsyncHandleTrigger: followUpAsyncHandleTriggerFor(msg, index) })) return [];
-    if (msg.role === 'task' && (msg.taskTrigger || msg.asyncHandleTrigger) && msg.turnId
-      && list[index + 1]?.role === 'assistant' && list[index + 1]?.turnId === msg.turnId) return [];
-    return [{ key: messageRowKey(msg, index), index, aliases: msg.role === 'assistant'
-      && list[index - 1]?.role === 'task' && msg.turnId === list[index - 1]?.turnId ? [index - 1] : [] }];
-  });
-  rows.push(...timelineEntries.map((entry, offset) => ({ key: entry.id, index: list.length + offset, aliases: [] })));
-  const entryFor = (index: number) => timelineEntries[index - list.length];
-  if (timelineEntries.length) {
-    let lastTranscriptTime = 0;
-    const transcriptTimes = list.map(message => {
-      // Server-confirmed inputs can be newer than a client-created reply shell.
-      // Timeline interleaving must preserve the authoritative transcript order.
-      lastTranscriptTime = Math.max(message.timestamp ?? lastTranscriptTime, lastTranscriptTime);
-      return lastTranscriptTime;
-    });
-    const position = (index: number) => entryFor(index)?.afterMessageIndex ?? index;
-    const time = (index: number) => transcriptTimes[position(index)] ?? entryFor(index)?.timestamp ?? 0;
-    rows.sort((a, b) => {
-      const order = time(a.index) - time(b.index) || position(a.index) - position(b.index);
-      const left = entryFor(a.index);
-      const right = entryFor(b.index);
-      return order || (left && right ? left.timestamp - right.timestamp : 0) || a.index - b.index;
-    });
-  }
-  let lastMessageIndex: number | undefined;
-  for (const [offset, row] of rows.entries()) {
-    const previous = rows[offset - 1];
-    const anchor = entryFor(row.index)?.afterMessageIndex;
-    if (previous && anchor !== undefined) {
-      row.compactTop = previous.index === anchor || entryFor(previous.index)?.afterMessageIndex === anchor;
-    }
-    if (row.index < list.length) {
-      row.previousVisibleIndex = previous?.index;
-      row.previousMessageIndex = lastMessageIndex;
-      lastMessageIndex = row.index;
-    }
-  }
   const renderRow = ({ index, compactTop, previousVisibleIndex, previousMessageIndex }: MessageRowDescriptor) => {
     if (index >= list.length) {
       const entry = entryFor(index);

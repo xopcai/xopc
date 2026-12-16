@@ -39,13 +39,21 @@ export function isQuiet(now: number, settings: ProactivitySettings): boolean {
   return start === end ? false : start < end ? hour >= start && hour < end : hour >= start || hour < end;
 }
 
+function readModelCallBudget(ownerId: string, now: number, settings: ProactivitySettings) {
+  const state = new DurableState<number>('proactivity-budget', ownerId);
+  const key = localDay(now, settings.timezone);
+  const calls = state.get(key) ?? 0;
+  return { state, key, calls, available: calls < settings.dailyModelCalls };
+}
+
+export function hasModelCallBudget(ownerId: string, now: number, settings: ProactivitySettings): boolean {
+  return readModelCallBudget(ownerId, now, settings).available;
+}
+
 export function reserveModelCall(ownerId: string, now: number): boolean {
   return runSqliteWriteTransaction(() => {
-    const settings = getProactivitySettings(ownerId);
-    const state = new DurableState<number>('proactivity-budget', ownerId);
-    const key = localDay(now, settings.timezone);
-    const calls = state.get(key) ?? 0;
-    if (calls >= settings.dailyModelCalls) return false;
+    const { state, key, calls, available } = readModelCallBudget(ownerId, now, getProactivitySettings(ownerId));
+    if (!available) return false;
     state.set(key, calls + 1);
     for (const [old] of state.entries()) if (old !== key) state.delete(old);
     return true;

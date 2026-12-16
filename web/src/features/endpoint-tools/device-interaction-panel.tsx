@@ -1,12 +1,14 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import useSWR from 'swr';
 
 import { Button } from '@/components/ui/button';
 import { fetchJson } from '@/lib/fetch';
 import { apiUrl } from '@/lib/url';
+import { useDeadlineReached } from '@/lib/use-deadline-reached';
+import { useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
 
-type Interaction = { requestId: string; message: string; inputSchema: { properties?: Record<string, { type?: string; title?: string; enum?: unknown[] }>; required?: string[] } };
+type Interaction = { deadlineAt: number; requestId: string; message: string; inputSchema: { properties?: Record<string, { type?: string; title?: string; enum?: unknown[] }>; required?: string[] } };
 
 function DeviceForm({ interaction, path, complete }: { interaction: Interaction; path: string; complete: () => void }) {
   const zh = useLocaleStore(state => state.language) === 'zh';
@@ -42,9 +44,33 @@ function DeviceForm({ interaction, path, complete }: { interaction: Interaction;
   </form>;
 }
 
-export function DeviceInteractionPanel({ conversationId, active }: { conversationId?: string | null; active: boolean }) {
+export function DeviceInteractionPanel({ conversationId }: { conversationId?: string | null }) {
+  const identity = useGatewayStore(state => state.conversationId);
   const path = conversationId ? apiUrl(`/api/endpoint-tools/interactions/${encodeURIComponent(conversationId)}`) : null;
-  const { data, mutate } = useSWR(path, url => fetchJson<{ payload: Interaction[] }>(url), { refreshInterval: active ? 1500 : 5000, shouldRetryOnError: false });
-  const interaction = data?.payload?.[0];
-  return path && interaction ? <DeviceForm key={interaction.requestId} interaction={interaction} path={path} complete={() => { void mutate(); }} /> : null;
+  const { data, mutate } = useSWR(path ? [path, identity] : null,
+    ([url]) => fetchJson<{ payload: Interaction[] }>(url),
+    { revalidateOnFocus: false, revalidateOnReconnect: false, shouldRetryOnError: false });
+  useEffect(() => {
+    if (!conversationId) return;
+    const refresh = () => { void mutate(); };
+    const changed = (event: Event) => {
+      if ((event as CustomEvent<{ conversationId?: string }>).detail?.conversationId === conversationId) refresh();
+    };
+    window.addEventListener('session-endpoint-interactions-changed', changed);
+    window.addEventListener('gateway-realtime-connected', refresh);
+    return () => {
+      window.removeEventListener('session-endpoint-interactions-changed', changed);
+      window.removeEventListener('gateway-realtime-connected', refresh);
+    };
+  }, [conversationId, mutate]);
+
+  const interaction = data?.payload[0];
+  const expired = useDeadlineReached(interaction?.deadlineAt);
+  if (!path || !interaction || expired) return null;
+  const complete = () => {
+    void mutate(current => current && {
+      payload: current.payload.filter(item => item.requestId !== interaction.requestId),
+    }, false);
+  };
+  return <DeviceForm key={interaction.requestId} interaction={interaction} path={path} complete={complete} />;
 }

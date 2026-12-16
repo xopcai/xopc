@@ -1,5 +1,6 @@
 import {
   EndpointToolHostController,
+  readBrowserEnvironment,
   EndpointToolRegistry,
   type EndpointToolApprovalRequest,
   type EndpointToolDefinition,
@@ -16,9 +17,9 @@ import {
 } from '@xopcai/endpoint-tools-protocol';
 import type { RealtimeEndpointBinding } from '@xopcai/realtime-client';
 
-import { publishTurnEnvironmentSupport } from './turn-environment';
 import {
   attachGatewayRealtimeEndpoint,
+  sendGatewayEndpointHeartbeat,
   sendGatewayEndpointMessage,
 } from '@/features/gateway/gateway-realtime';
 import { apiFetch } from '@/lib/fetch';
@@ -35,7 +36,6 @@ import {
   settleEndpointConfirmation,
 } from './confirmation-store';
 import { clearEndpointTurnClaim, publishEndpointTurnClaim } from './turn-claim';
-import { createEndpointContextPublisher } from './context-publisher';
 
 const RECONNECT_DELAY_MS = 2_000;
 
@@ -88,8 +88,6 @@ export class EndpointToolHost {
   private endpointId?: string;
   private capabilityScope?: string;
   private supportsDeviceState = false;
-  private supportsEnvironment = false;
-  private readonly contextPublisher = createEndpointContextPublisher();
   private supportsLocationTasks = false;
   private turnToken?: string;
   private readonly registry: EndpointToolRegistry;
@@ -114,6 +112,7 @@ export class EndpointToolHost {
     this.stopped = false;
     this.registrationBlocked = false;
     document.addEventListener('visibilitychange', this.onVisibilityChange);
+    window.addEventListener('languagechange', this.onVisibilityChange);
     window.addEventListener('focus', this.onVisibilityChange);
     window.addEventListener('blur', this.onVisibilityChange);
     window.addEventListener('gateway-authenticated', this.onTokenSaved);
@@ -122,9 +121,8 @@ export class EndpointToolHost {
 
   stop(): void {
     this.stopped = true;
-    this.contextPublisher.stop();
-    publishTurnEnvironmentSupport(false);
     document.removeEventListener('visibilitychange', this.onVisibilityChange);
+    window.removeEventListener('languagechange', this.onVisibilityChange);
     window.removeEventListener('focus', this.onVisibilityChange);
     window.removeEventListener('blur', this.onVisibilityChange);
     window.removeEventListener('gateway-authenticated', this.onTokenSaved);
@@ -144,9 +142,9 @@ export class EndpointToolHost {
     void this.connect();
   };
 
+
   private readonly onVisibilityChange = () => {
-    this.controller.publishAvailability();
-    void this.contextPublisher.refresh();
+    sendGatewayEndpointHeartbeat();
   };
 
   private connect(allowIdentityRotation = true): Promise<void> {
@@ -162,14 +160,14 @@ export class EndpointToolHost {
     if (this.stopped || this.registrationBlocked) return;
     window.clearTimeout(this.reconnectTimer);
     try {
-      const compatibility = await apiFetch(apiUrl('/api/endpoint-tools/compatibility'));
+      const [compatibility, identity] = await Promise.all([
+        apiFetch(apiUrl('/api/endpoint-tools/compatibility')),
+        getOrCreateEndpointIdentity(this.config.kind),
+      ]);
       const compatibilityBody = await compatibility.json().catch(() => null);
       const gatewayId = compatibility.ok ? compatibilityBody?.payload?.gatewayId : undefined;
-      this.supportsEnvironment = compatibility.ok && compatibilityBody?.payload?.endpointEnvironmentV1 === true;
-      publishTurnEnvironmentSupport(compatibility.ok && compatibilityBody?.payload?.turnDeviceContextV1 === true);
       this.supportsLocationTasks = compatibility.ok && compatibilityBody?.payload?.deviceLocationTasksV1 === true;
       this.supportsDeviceState = compatibility.ok && compatibilityBody?.payload?.deviceStateToolsV1 === true;
-      const identity = await getOrCreateEndpointIdentity(this.config.kind);
       if (this.stopped) return;
       const registration = await apiFetch(apiUrl('/api/endpoint-tools/principals'), {
         method: 'POST',
@@ -210,6 +208,11 @@ export class EndpointToolHost {
 
       const binding: RealtimeEndpointBinding = {
         createHello: () => this.createHello(identity),
+        getEnvironment: readBrowserEnvironment,
+        getHeartbeat: () => {
+          const state = availability();
+          return this.config.kind === 'desktop' ? { availability: state, contextAvailability: state } : { availability: state };
+        },
         onReady: ({ endpointId, turnToken }) => {
           this.capabilityScope = typeof gatewayId === 'string' && gatewayId
             ? `${gatewayId}.${identity.principalId}` : undefined;
@@ -217,13 +220,11 @@ export class EndpointToolHost {
           this.turnToken = turnToken;
           publishEndpointTurnClaim(endpointId, turnToken);
           this.controller.connect(sendGatewayEndpointMessage);
-          if (this.supportsEnvironment) this.contextPublisher.start({ endpointId, token: turnToken });
         },
         onMessage: (message) => {
           void this.controller.handleMessage(message);
         },
         onDisconnected: () => {
-          this.contextPublisher.stop();
           this.controller.disconnect();
           clearEndpointTurnClaim(this.turnToken);
           this.turnToken = undefined;

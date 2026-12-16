@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 
 import type { RealtimeClientKind } from '@xopcai/realtime-protocol';
+import type { GatewayPrincipal } from '../gateway/security/gateway-principal.js';
 import type { GatewayScope } from '../gateway/security/gateway-scopes.js';
 
 const TICKET_TTL_MS = 30_000;
@@ -10,6 +11,7 @@ export interface RealtimeTicketClaim {
   clientId: string;
   clientKind: RealtimeClientKind;
   principalId: string;
+  principalKind?: GatewayPrincipal['kind'];
   executionPrincipalId?: string;
   deviceId?: string;
   accessSessionId?: string;

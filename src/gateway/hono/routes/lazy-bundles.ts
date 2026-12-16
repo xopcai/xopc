@@ -244,13 +244,10 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
     id: 'endpoint-environment',
     samplePaths: [
       '/api/user-context/environment',
-      '/api/user-context/environment/reports',
       '/api/user-context/environment/endpoints/phone',
     ],
     match: routeTemplates(
       '/api/user-context/environment',
-      '/api/user-context/environment/reports',
-      '/api/user-context/environment/heartbeats',
       '/api/user-context/environment/endpoints/:endpointId',
     ),
     load: async () => {

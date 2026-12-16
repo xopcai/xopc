@@ -9,9 +9,10 @@ function message(endpointId: string, text: string, capturedAt = 1_000) {
   return injectSourceContextsIntoUserMessage({ role: 'user', content: text, timestamp: capturedAt } as AgentMessage, [{
     kind: 'device_context', sourceId: endpointId, version: `snapshot-${capturedAt}`, title: endpointId,
     text: JSON.stringify({ endpointId, name: endpointId, platform: 'test',
-      environment: { capturedAt, timezone: 'UTC', locale: 'en' },
       taskContext: { version: 1, endpointId, revision: 1, availability: 'foreground', sourceValidUntil: capturedAt + 45_000,
-        fields: { 'device.power': { status: 'fresh', capturedAt, validUntil: capturedAt + 30_000,
+        fields: {
+          'environment.timezone': { status: 'fresh', capturedAt, validUntil: capturedAt + 45_000, value: 'Asia/Shanghai' },
+          'device.power': { status: 'fresh', capturedAt, validUntil: capturedAt + 30_000,
           value: { batteryPercent: 73, charging: false } } } },
     }),
   }]);
@@ -39,8 +40,9 @@ describe('device context request projection', () => {
     const original = structuredClone(current);
     expect(textOf(projectSourceContextsForLlm(current, now + 10_000))).toContain('batteryPercent');
     expect(textOf(projectSourceContextsForLlm(current, now + 31_000))).not.toContain('batteryPercent');
-    const expired = textOf(projectSourceContextsForLlm(current, now + 301_000));
-    expect(expired).not.toContain('timezone');
+    expect(textOf(projectSourceContextsForLlm(current, now + 31_000))).toContain('Asia/Shanghai');
+    const expired = textOf(projectSourceContextsForLlm(current, now + 45_000));
+    expect(expired).not.toContain('Asia/Shanghai');
     expect(expired).not.toContain('batteryPercent');
     expect(expired).toContain('phone');
     expect(expired).toContain('Battery?');
@@ -69,7 +71,7 @@ describe('device context request projection', () => {
     const result = projectSourceContextsForLlm([stringMessage, stringMessage], Date.now() + 301_000);
     expect(result[0].content).toContain('<source_device id="$&amp;"/>');
     expect(result[1].content).toContain('"endpointId":"$&"');
-    expect(result[1].content).not.toContain('timezone');
+    expect(result[1].content).not.toContain('Asia/Shanghai');
     const malformed = { role: 'user', content: text.replace('"endpointId":"$&"', '"endpointId":null') };
     expect(projectSourceContextsForLlm([malformed])[0]).toBe(malformed);
   });

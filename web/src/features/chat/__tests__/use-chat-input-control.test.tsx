@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useChatFollowUpClarify } from '../session/use-chat-follow-up-clarify';
+import { SessionPreparationStatus } from '../session/session-preparation-status';
 import { rememberInputControl } from '../session/session-input-control';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useChatSessionStore } from '../session/chat-session-store';
@@ -46,6 +47,16 @@ beforeEach(async () => {
   act(() => hook.markComposerHydrated());
 });
 afterEach(() => { act(() => root.unmount()); container.remove(); vi.clearAllMocks(); });
+
+it('shares reconnect reads with the preparation status without reusing earlier snapshots', async () => {
+  await act(async () => root.render(<><Harness /><SessionPreparationStatus conversationId={id} /></>));
+  vi.mocked(apiFetch).mockClear();
+  const inputReads = () => vi.mocked(apiFetch).mock.calls.filter(([url]) => String(url).endsWith('/input-state'));
+  await act(async () => { window.dispatchEvent(new Event('gateway-realtime-connected')); });
+  expect(inputReads()).toHaveLength(1);
+  await act(async () => { window.dispatchEvent(new Event('gateway-realtime-connected')); });
+  expect(inputReads()).toHaveLength(2);
+});
 
 it('shows accepted steers immediately, merges each by input ID, and returns undelivered steers to the retry queue', async () => {
   const store = useChatSessionStore.getState();
@@ -107,6 +118,32 @@ it('shows accepted steers immediately, merges each by input ID, and returns unde
 });
 
 describe('unified input editing', () => {
+  it('uses the new input scope on the first render without replaying the old queue or editor', () => {
+    const next = 'new-scope';
+    rememberInputControl(next, { ...state.control, version: 42, paused: true });
+    const render = vi.fn();
+    function Probe() {
+      hook = useChatFollowUpClarify(options);
+      render(hook.composerMode.kind, hook.pendingFollowUps.length, hook.control.version);
+      return null;
+    }
+    // Keep one component mounted and hold the network refresh until after the assertion.
+    options.decodedKey = '';
+    act(() => root.render(<Probe />));
+    act(() => window.dispatchEvent(new CustomEvent('session-input-state', { detail: state })));
+    act(() => hook.restoreEditor({ kind: 'editTurn', turnId: 'original' }));
+    expect(hook.pendingFollowUps).toHaveLength(1);
+    render.mockClear();
+    options.conversationId = next;
+    options.conversationIdRef.current = next;
+    act(() => root.render(<Probe />));
+    expect(render.mock.calls).toEqual([['compose', 0, 42]]);
+    options.conversationId = id;
+    options.conversationIdRef.current = id;
+    act(() => root.render(<Probe />));
+    expect(render.mock.calls.at(-1)).toEqual(['compose', 0, 0]);
+  });
+
   it('waits for persisted editor restoration before clearing an empty pause', async () => {
     act(() => root.unmount());
     root = createRoot(container);

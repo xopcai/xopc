@@ -47,7 +47,7 @@ describe('useSessionUnreadAck', () => {
     api.fetchJson.mockResolvedValue({
       ok: true,
       payload: {
-        ada: null,
+        assistant: null,
         conversations: {
           totalUnreadCount: 2,
           unreadConversationCount: 1,
@@ -86,14 +86,14 @@ describe('useSessionUnreadAck', () => {
       .mockResolvedValueOnce({
         ok: true,
         payload: {
-          ada: null,
+          assistant: null,
           conversations: { totalUnreadCount: 0, unreadConversationCount: 0, activeRunCount: 0, byConversation: [] },
         },
       })
       .mockResolvedValueOnce({
         ok: true,
         payload: {
-          ada: null,
+          assistant: null,
           conversations: {
             totalUnreadCount: 1,
             unreadConversationCount: 1,

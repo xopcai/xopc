@@ -1,7 +1,6 @@
 import { SessionInputControlConflict } from '../../../storage/sqlite/session-input-control-repository.js';
 import {
   browserPageContextsInputSchema,
-  endpointContextSchema,
   parseUserTurnDocument,
   userTurnDocumentRefIds,
   type ModelThinkingValue,
@@ -116,8 +115,6 @@ export async function submitSessionInput(
   if (!endpointClaimBelongsToPrincipal(deps.service.endpointTools.registry, origin.data.endpointId, getGatewayPrincipal(c))) {
     return c.json({ ok: false, error: { code: 'FORBIDDEN', message: 'Endpoint does not belong to the authenticated device' } }, 403);
   }
-  const environment = endpointContextSchema.optional().safeParse(body.endpointContext);
-  if (!environment.success) return c.json({ ok: false, error: { code: 'BAD_REQUEST', message: 'Invalid device context' } }, 400);
   if (browserContexts.data.length
     && deps.service.endpointTools.registry.get(origin.data.endpointId)?.kind !== 'browser') {
     return c.json({ ok: false, error: { code: 'FORBIDDEN', message: 'Browser context requires a browser endpoint' } }, 403);
@@ -175,7 +172,7 @@ export async function submitSessionInput(
       }
     }
     const endpoint = deps.service.endpointTools.registry.get(origin.data.endpointId)!;
-    const sourceContexts = [deviceTurnSourceContext(endpoint, environment.data,
+    const sourceContexts = [deviceTurnSourceContext(endpoint,
       deps.service.endpointTools.contexts?.view(endpoint.endpointId), deps.service.endpointTools.locations?.list(endpoint.endpointId, conversationId)), ...browserContexts.data.map(browserPageContextToAgentContext)];
     if (body.appContext !== undefined) {
       try {

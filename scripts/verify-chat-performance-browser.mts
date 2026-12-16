@@ -19,7 +19,11 @@ import { ChatMarkdownRenderer } from '@/features/chat/rendering/markdown/chat-ma
 import { useProgressiveStreamingMarkdown } from '@/features/chat/messages/use-progressive-streaming-markdown';
 import '@/components/markdown/streaming-render-metrics';
 import { beginResponseLatency, bindResponseLatency, recordResponseText } from '@/features/chat/messages/response-latency';
+import { ensureLocaleLoaded } from '@/i18n/messages';
+import { getLanguage } from '@/lib/storage';
 import '@/styles/globals.css';
+
+await ensureLocaleLoaded(getLanguage());
 function Fixture() {
   const [state, setState] = useState({ content: '', streaming: true });
   const visible = useProgressiveStreamingMarkdown(state.content, state.streaming, 'browser', false, undefined, true);

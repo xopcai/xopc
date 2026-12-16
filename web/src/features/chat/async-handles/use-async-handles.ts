@@ -45,7 +45,7 @@ export function useAsyncHandles(conversationId: string) {
       const response = await fetchJson<{ payload: SessionAsyncHandlesPayload }>(apiUrl(path));
       return response.payload;
     },
-    { revalidateOnFocus: true },
+    { revalidateOnFocus: false, revalidateOnReconnect: false },
   );
 
   const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(() => new Set());
@@ -62,10 +62,11 @@ export function useAsyncHandles(conversationId: string) {
   }, [running.length]);
 
   useEffect(() => {
+    let timer: number | undefined;
     const onChanged = (event: Event) => {
       const detail = (event as CustomEvent<{ conversationId?: string }>).detail;
       if (!detail?.conversationId || detail.conversationId === conversationId) {
-        void mutate();
+        timer ??= window.setTimeout(() => { timer = undefined; void mutate(); }, 80);
       }
     };
     const onReconnect = () => {
@@ -74,6 +75,7 @@ export function useAsyncHandles(conversationId: string) {
     window.addEventListener('session-async-handles-changed', onChanged);
     window.addEventListener('gateway-realtime-connected', onReconnect);
     return () => {
+      window.clearTimeout(timer);
       window.removeEventListener('session-async-handles-changed', onChanged);
       window.removeEventListener('gateway-realtime-connected', onReconnect);
     };

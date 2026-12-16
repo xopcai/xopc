@@ -332,7 +332,7 @@ try {
     ((window as any).__xopcResponseLatencyMetrics() as Array<{ runId: string; firstVisibleMs?: number }>)
       .find(sample => !previous.includes(sample.runId) && Number.isFinite(sample.firstVisibleMs)), previousRunIds);
   const clientLatency = await latencyHandle.jsonValue() as { runId: string } & Record<string, number>;
-  for (const phase of ['senderStartedMs', 'endpointClaimMs', 'environmentCaptureMs', 'postStartedMs', 'postResponseMs',
+  for (const phase of ['senderStartedMs', 'endpointClaimMs', 'postStartedMs', 'postResponseMs',
     'gatewayInputReceiptMs', 'inputAcceptedMs', 'runBoundMs', 'firstTextMs', 'firstVisibleMs', 'firstRenderLagMs']) {
     assert(Number.isFinite(clientLatency[phase]) && clientLatency[phase] >= 0, `Missing client latency phase ${phase}`);
   }

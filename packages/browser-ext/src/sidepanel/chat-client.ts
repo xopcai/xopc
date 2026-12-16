@@ -385,17 +385,30 @@ export class BrowserChatClient {
   private suggestionRequest = 0;
   private defaultModelId?: string;
   private inputsRequest = 0;
-  private endpointPoll?: ReturnType<typeof setInterval>;
+  private panelPort?: chrome.runtime.Port;
+  private panelReconnect?: ReturnType<typeof setTimeout>;
+  private outboxRetry?: ReturnType<typeof setTimeout>;
   private suggestionTimer?: ReturnType<typeof setTimeout>;
-  private lastContextPulse = 0;
   private lastSessionSearch = '';
-  private readonly onRuntimeMessage = (message: { type?: string; claim?: TurnClaim }) => {
-    if (message.type !== 'browser/endpoint-ready' || !message.claim) return;
-    this.turnClaim = message.claim;
-    this.update({ endpointReady: true, error: undefined });
-    void this.recoverOutbox()
-      .catch((cause) => this.update({ error: cause instanceof Error ? cause.message : String(cause) }));
+  private readonly sendVisibility = () => {
+    this.panelPort?.postMessage({ visible: document.visibilityState === 'visible' });
   };
+
+  private connectPanel(): void {
+    const port = chrome.runtime.connect({ name: 'browser/sidepanel' });
+    this.panelPort = port;
+    port.onMessage.addListener((status: { claim?: TurnClaim; error?: string }) => {
+      if (this.panelPort === port) this.applyEndpointStatus(status);
+    });
+    port.onDisconnect.addListener(() => {
+      if (this.panelPort !== port) return;
+      this.panelPort = undefined;
+      this.applyEndpointStatus({});
+      this.panelReconnect = setTimeout(() => this.connectPanel(), 1_000);
+    });
+    this.sendVisibility();
+  }
+
   private snapshot: BrowserChatSnapshot = {
     connection: 'idle',
     endpointReady: false,
@@ -437,7 +450,6 @@ export class BrowserChatClient {
 
   async start(): Promise<void> {
     await this.prepare();
-    chrome.runtime.onMessage.addListener(this.onRuntimeMessage);
     const id = await clientId();
     this.realtime = new RealtimeClient({
       clientId: id,
@@ -463,7 +475,7 @@ export class BrowserChatClient {
       createWebSocket: (url) => new WebSocket(url) as unknown as RealtimeWebSocket,
       onStateChange: (connection, error) => this.update({
         connection,
-        ...(connection !== 'connected' ? { endpointReady: false } : {}),
+        endpointReady: connection === 'connected' && Boolean(this.turnClaim),
         ...(error ? { error } : connection === 'connected' ? { error: undefined } : {}),
       }),
       onEvent: (event) => { void this.onRealtimeEvent(event.topic, event.seq, event.event, event.data); },
@@ -474,8 +486,8 @@ export class BrowserChatClient {
     this.realtime.subscribe('gateway');
     this.realtime.subscribe('sessions');
     this.realtime.connect();
-    await this.refreshEndpointClaim();
-    this.endpointPoll = setInterval(() => { void this.refreshEndpointClaim(); }, 1_000);
+    document.addEventListener('visibilitychange', this.sendVisibility);
+    this.connectPanel();
     await this.loadAgents().catch(() => undefined);
     await Promise.all([
       this.loadSessions(),
@@ -515,11 +527,14 @@ export class BrowserChatClient {
   }
 
   stop(): void {
-    void chrome.runtime?.sendMessage?.({ type: 'browser/context-activity', foreground: false })?.catch(() => undefined);
-    chrome.runtime?.onMessage?.removeListener?.(this.onRuntimeMessage);
-    if (this.endpointPoll) clearInterval(this.endpointPoll);
+    if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', this.sendVisibility);
+    const port = this.panelPort;
+    this.panelPort = undefined;
+    port?.disconnect();
+    clearTimeout(this.panelReconnect);
+    clearTimeout(this.outboxRetry);
+    this.outboxRetry = undefined;
     if (this.suggestionTimer) clearTimeout(this.suggestionTimer);
-    this.endpointPoll = undefined;
     this.suggestionTimer = undefined;
     this.realtime?.disconnect();
     this.realtime = undefined;
@@ -537,7 +552,6 @@ export class BrowserChatClient {
       error: cause instanceof Error ? cause.message : String(cause),
     })) as { ok?: boolean; error?: string } | undefined;
     if (response?.ok === false) throw new Error(response.error ?? t('errorReconnectEndpoint'));
-    await this.refreshEndpointClaim();
     if (!this.snapshot.models.length) {
       void this.loadModels(this.snapshot.selectedAgentId).catch(() => undefined);
     }
@@ -546,24 +560,14 @@ export class BrowserChatClient {
     }
   }
 
-  private async refreshEndpointClaim(): Promise<void> {
-    if (Date.now() - this.lastContextPulse >= 10_000) {
-      this.lastContextPulse = Date.now();
-      void chrome.runtime.sendMessage({
-        type: 'browser/context-activity',
-        foreground: typeof document !== 'undefined' && document.visibilityState === 'visible',
-      }).catch(() => undefined);
-    }
-    const response = await chrome.runtime.sendMessage({ type: 'browser/get-endpoint-claim' }).catch(() => undefined) as {
-      claim?: TurnClaim;
-      error?: string;
-    } | undefined;
-    this.turnClaim = response?.claim;
+  private applyEndpointStatus(response: { claim?: TurnClaim; error?: string }): void {
+    this.turnClaim = response.claim;
     this.update({
       endpointReady: Boolean(this.turnClaim),
-      ...(response?.error ? { error: response.error } : this.turnClaim ? { error: undefined } : {}),
+      ...(response.error ? { error: response.error } : this.turnClaim ? { error: undefined } : {}),
     });
-    if (this.turnClaim && this.snapshot.pendingDelivery) void this.recoverOutbox();
+    if (this.turnClaim && this.snapshot.pendingDelivery) void this.recoverOutbox()
+      .catch(cause => this.update({ error: cause instanceof Error ? cause.message : String(cause) }));
   }
 
   async loadAgents(): Promise<void> {
@@ -1385,6 +1389,7 @@ export class BrowserChatClient {
       }
     } finally {
       this.recoveringOutbox = false;
+      this.syncOutboxRetry();
     }
   }
 
@@ -1949,8 +1954,21 @@ export class BrowserChatClient {
     this.update({ gatewayUrl: profile.gatewayUrl });
   }
 
+  private syncOutboxRetry(): void {
+    if (!this.snapshot.pendingDelivery || !this.panelPort || !this.turnClaim || this.recoveringOutbox) {
+      clearTimeout(this.outboxRetry);
+      this.outboxRetry = undefined;
+    } else if (!this.outboxRetry) {
+      this.outboxRetry = setTimeout(() => {
+        this.outboxRetry = undefined;
+        void this.recoverOutbox().catch(cause => this.update({ error: String(cause) }));
+      }, 3_000);
+    }
+  }
+
   private update(patch: Partial<BrowserChatSnapshot>): void {
     this.snapshot = { ...this.snapshot, ...patch };
+    if ('pendingDelivery' in patch || 'endpointReady' in patch) this.syncOutboxRetry();
     this.listeners.forEach((listener) => listener(this.snapshot));
   }
 }

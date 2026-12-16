@@ -11,7 +11,7 @@ import {
   Sparkles,
   Zap,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import useSWR from 'swr';
 
@@ -227,14 +227,30 @@ export function ProductAutomationFeedback({
   ];
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const conversationId = eventType === 'session.transcript.updated' && source === 'sessions' && payloadKey === 'conversationId'
+    ? payloadValue : undefined;
   const { data, mutate } = useSWR(
     eventType && (!payloadKey || payloadValue !== undefined) ? swrKey : null,
     () => automationApi.productEventRuns({ eventType, source, payloadKey, payloadValue, limit }),
     {
       revalidateOnFocus: false,
-      refreshInterval: (latest) => (latest?.items && hasActiveRun(latest.items) ? 3000 : 15000),
+      revalidateOnReconnect: !conversationId,
+      refreshInterval: latest => latest?.items && hasActiveRun(latest.items) ? 3000 : conversationId ? 0 : 15000,
     },
   );
+  useEffect(() => {
+    if (!conversationId) return;
+    const refresh = () => { void mutate(); };
+    const queued = (event: Event) => {
+      if ((event as CustomEvent<{ conversationId?: string }>).detail?.conversationId === conversationId) refresh();
+    };
+    window.addEventListener('session-automation-queued', queued);
+    window.addEventListener('gateway-realtime-connected', refresh);
+    return () => {
+      window.removeEventListener('session-automation-queued', queued);
+      window.removeEventListener('gateway-realtime-connected', refresh);
+    };
+  }, [conversationId, mutate]);
   const [repairDrafts, setRepairDrafts] = useState<Record<string, AutomationRepairDraft>>({});
   const [repairApprovals, setRepairApprovals] = useState<Record<string, boolean>>({});
   const items = data?.items ?? [];

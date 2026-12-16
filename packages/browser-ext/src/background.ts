@@ -4,7 +4,7 @@ import {
   type BrowserActionInput,
 } from '@xopcai/browser-control-contract';
 import {
-  EndpointContextPublisher,
+  readBrowserEnvironment,
   EndpointToolHostController,
   EndpointToolRegistry,
 } from '@xopcai/endpoint-tools-client';
@@ -48,21 +48,26 @@ let connectTask: Promise<void> | undefined;
 let connectionGeneration = 0;
 let startupRetry: ReturnType<typeof setTimeout> | undefined;
 let startupRetryDelay = STARTUP_RETRY_MIN_MS;
-const contextViewers = new Map<string, number>();
-const contextPublisher = new EndpointContextPublisher({
-  request: async (path, body, signal) => {
-    const response = await gatewayFetch(path, { method: body === undefined ? 'GET' : 'POST',
-      headers: { 'Content-Type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      signal: AbortSignal.any([signal ?? new AbortController().signal, AbortSignal.timeout(10_000)]) });
-    return response.ok ? response.json() : { ok: false };
-  },
-  capture: () => ({ 'environment.timezone': Intl.DateTimeFormat().resolvedOptions().timeZone, 'environment.locale': navigator.language }),
-  isForeground: () => {
-    for (const [id, until] of contextViewers) if (until <= Date.now()) contextViewers.delete(id);
-    return contextViewers.size > 0;
-  },
-  createId: () => crypto.randomUUID(),
-});
+const panels = new Map<chrome.runtime.Port, boolean>();
+
+function hasActiveViewer(): boolean {
+  return [...panels.values()].some(Boolean);
+}
+
+function updatePanel(port: chrome.runtime.Port, visible?: boolean): void {
+  const wasActive = hasActiveViewer();
+  if (visible === undefined) panels.delete(port);
+  else panels.set(port, visible);
+  if (wasActive === hasActiveViewer()) return;
+  realtime?.sendPing();
+}
+
+function publishEndpointStatus(): void {
+  for (const port of panels.keys()) {
+    try { port.postMessage({ claim: endpointClaim, error: lastConnectionError }); }
+    catch { updatePanel(port); }
+  }
+}
 
 function clearReconnectAlarm(): void {
   void chrome.alarms.clear(RECONNECT_ALARM);
@@ -173,10 +178,13 @@ async function connect(generation: number): Promise<void> {
       } else {
         scheduleReconnectAlarm();
       }
+      if (error) publishEndpointStatus();
       if (error) log.warn('Browser Realtime connection changed', { state, error });
     },
   });
   client.setEndpoint({
+    getEnvironment: readBrowserEnvironment,
+    getHeartbeat: () => ({ availability: 'foreground', contextAvailability: hasActiveViewer() ? 'foreground' : 'background' }),
     createHello: async () => {
       // The realtime client opens the ticket request in parallel with this registration.
       registration ??= registerBrowserEndpoint(profile).catch(error => {
@@ -191,19 +199,14 @@ async function connect(generation: number): Promise<void> {
       endpointClaim = claim;
       lastConnectionError = undefined;
       endpointHost.connect((message) => client.sendEndpointMessage(message));
-      void chrome.runtime.sendMessage({ type: 'browser/endpoint-ready', claim }).catch(() => undefined);
-      void gatewayFetch('/api/endpoint-tools/compatibility', { signal: AbortSignal.timeout(3000) }, profile)
-        .then(response => response.ok ? response.json() : undefined)
-        .then(compatibility => {
-          if (endpointClaim === claim && compatibility?.payload?.endpointEnvironmentV1 === true) contextPublisher.start(claim);
-        }).catch(() => undefined);
+      publishEndpointStatus();
       log.info('Browser control connected through Gateway Realtime', { endpointId });
     },
     onMessage: (message) => { void endpointHost.handleMessage(message); },
     onDisconnected: () => {
-      contextPublisher.stop();
       preview?.clear();
       endpointClaim = undefined;
+      publishEndpointStatus();
       endpointHost.disconnect();
       scheduleReconnectAlarm();
     },
@@ -224,7 +227,6 @@ function retryStartup(generation: number): void {
 }
 
 function disconnect(): void {
-  contextPublisher.stop();
   preview?.clear();
   clearTimeout(startupRetry);
   startupRetry = undefined;
@@ -233,6 +235,7 @@ function disconnect(): void {
   realtime?.disconnect();
   realtime = undefined;
   endpointClaim = undefined;
+  publishEndpointStatus();
   endpointHost.disconnect();
 }
 
@@ -245,6 +248,7 @@ function connectWithLogging(): void {
     .catch((error) => {
       if (generation !== connectionGeneration) return;
       lastConnectionError = error instanceof Error ? error.message : String(error);
+      publishEndpointStatus();
       scheduleReconnectAlarm();
       retryStartup(generation);
       log.warn('Could not connect browser Realtime transport', { error: lastConnectionError });
@@ -259,21 +263,26 @@ type BrowserRuntimeMessage = {
   type: string;
   operation?: string;
   tabId?: number;
-  foreground?: boolean;
   requestId?: string;
 };
 
+chrome.runtime.onConnect.addListener(port => {
+  if (port.name !== 'browser/sidepanel') return;
+  if (port.sender?.id !== chrome.runtime.id || port.sender.tab
+    || port.sender.url?.split('?')[0] !== chrome.runtime.getURL('dist/sidepanel.html')) {
+    port.disconnect();
+    return;
+  }
+  panels.set(port, false);
+  port.onDisconnect.addListener(() => updatePanel(port));
+  port.onMessage.addListener(message => {
+    if (panels.has(port)) updatePanel(port, message?.visible === true);
+  });
+  port.postMessage({ claim: endpointClaim, error: lastConnectionError });
+});
+
 chrome.runtime.onMessage.addListener((message: BrowserRuntimeMessage, sender, sendResponse) => {
-  if (message.type === 'browser/context-activity') {
-    if (!sender.url?.startsWith(`chrome-extension://${chrome.runtime.id}/`) || sender.tab) {
-      sendResponse({ ok: false }); return true;
-    }
-    const id = sender.documentId ?? sender.url;
-    if (message.foreground === true) contextViewers.set(id, Date.now() + 30_000);
-    else contextViewers.delete(id);
-    void contextPublisher.tick();
-    sendResponse({ ok: true });
-  } else if (message.type === 'browser/get-status') {
+  if (message.type === 'browser/get-status') {
     void Promise.all([isControlPaused(), typeof message.tabId === 'number' ? isTabControlPaused(message.tabId) : false])
       .then(([controlPaused, tabControlPaused]) => sendResponse({ connected: Boolean(endpointClaim), transport: 'gateway-realtime', error: lastConnectionError, controlPaused, tabControlPaused, preview: preview?.status() }))
       .catch(() => sendResponse({ ok: false }));

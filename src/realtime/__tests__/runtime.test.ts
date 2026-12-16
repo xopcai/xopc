@@ -120,7 +120,7 @@ describe('RealtimeRuntime', () => {
     hello.signature = sign('sha256', Buffer.from(endpointHelloSigningPayload(hello)),
       { key: privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64url');
     if (variant === 'bad-signature') hello.signature = 'x'.repeat(86);
-    const issued = runtime.tickets.issue('desktop-client', kind, { principalId: 'owner', scopes: variant === 'non-admin' ? ['agents.run'] : ['gateway.admin'] });
+    const issued = runtime.tickets.issue('desktop-client', kind, { principalId: 'owner', principalKind: 'owner', scopes: variant === 'non-admin' ? ['agents.run'] : ['gateway.admin'] });
     socket = new WebSocket(`ws://127.0.0.1:${address.port}/api/realtime/v1/ws`);
     await waitForOpen(socket);
     const messages = collectMessages(socket);
@@ -133,6 +133,14 @@ describe('RealtimeRuntime', () => {
       if (variant === 'web' || variant === 'compatible' || variant === 'non-admin') {
         await expect(messages.next()).resolves.toMatchObject({ kind: 'realtime.ready', payload: { endpoint: { endpointId: hello.endpointId } } });
         expect(runtime.canConfigureEndpoint(hello.endpointId)).toBe(variant !== 'non-admin');
+        socket.send(JSON.stringify({ protocolVersion: REALTIME_PROTOCOL_VERSION, messageId: crypto.randomUUID(),
+          kind: 'realtime.ping', sentAt: Date.now(), payload: { availability: 'foreground', contextAvailability: 'foreground',
+            environment: { sequence: 1, timezone: 'UTC', locale: 'en' } } }));
+        const pong = await messages.next();
+        expect(pong).toMatchObject({ kind: 'realtime.pong' });
+        if (variant === 'non-admin') expect(pong).not.toHaveProperty('payload.environmentSequence');
+        else expect(pong).toHaveProperty('payload.environmentSequence', 1);
+        expect(endpoints.contexts.view(hello.endpointId)?.revision).toBe(variant === 'non-admin' ? 0 : 1);
         const requestId = crypto.randomUUID();
         socket.send(JSON.stringify({ protocolVersion: REALTIME_PROTOCOL_VERSION, messageId: crypto.randomUUID(),
           kind: 'browser.preview', sentAt: Date.now(), payload: { type: 'view', requestId, conversationId } }));

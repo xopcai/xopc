@@ -4,7 +4,6 @@ export type ResponseLatencySnapshot = {
   runId: string;
   senderStartedMs?: number;
   endpointClaimMs?: number;
-  environmentCaptureMs?: number;
   postStartedMs?: number;
   postResponseMs?: number;
   gatewayInputReceiptMs?: number;
@@ -21,7 +20,7 @@ export type ResponseLatencySnapshot = {
 
 type Timing = ResponseLatencySnapshot & { startedAt: number; firstTextAt?: number };
 const MAX_TRACKED_RESPONSES = 40;
-type SubmissionPhase = 'endpointClaimMs' | 'environmentCaptureMs' | 'postStartedMs' | 'postResponseMs' | 'inputAcceptedMs';
+type SubmissionPhase = 'endpointClaimMs' | 'postStartedMs' | 'postResponseMs' | 'inputAcceptedMs';
 type PendingTiming = Omit<Timing, 'runId'>;
 const pending = new Map<string, PendingTiming>();
 const timings = new Map<string, Timing>();

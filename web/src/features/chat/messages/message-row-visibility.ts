@@ -1,4 +1,4 @@
-import { assistantVisibleMessage } from './assistant-visible-message';
+import { assistantVisibleMessage, SILENT_REPLY_MARKER } from './assistant-visible-message';
 import { buildAssistantTurnViewModel, type AssistantTurnViewModel } from './assistant-turn-view-model';
 import type { Message, ReasoningLevel } from './messages.types';
 
@@ -30,6 +30,15 @@ export function hasVisibleMessageRow(message: Message, options: {
   const cached = visibility.get(message);
   if (cached && cached.personal === options.personal && cached.reasoningLevel === options.reasoningLevel
     && cached.showAssistantWorkLog === options.showAssistantWorkLog) return cached.visible;
+  // A final answer is visible regardless of earlier tools. Avoid projecting
+  // work logs, deliveries and sources for offscreen rows just to check this.
+  const last = message.content.at(-1);
+  const finalText = last?.type === 'text' && last.presentation !== 'narration' ? last.text.trim() : '';
+  if (last?.type === 'review' || (finalText && finalText !== SILENT_REPLY_MARKER)) {
+    visibility.set(message, { personal: options.personal, reasoningLevel: options.reasoningLevel,
+      showAssistantWorkLog: options.showAssistantWorkLog, visible: true });
+    return true;
+  }
   const visibleMessage = assistantVisibleMessage(message, { hideSilentReply: true });
   const view = buildAssistantTurnViewModel({ message: visibleMessage, ...options });
   const visible = Boolean(

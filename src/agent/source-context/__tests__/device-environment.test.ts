@@ -12,6 +12,7 @@ it('rechecks queued context freshness at injection and does not inject unapprove
     },
   } });
   const value = JSON.parse(deviceEnvironmentText({ kind: 'device_context', sourceId: 'phone', version: 'v1', text }, 40_000));
+  expect(value.environment).toBeUndefined();
   expect(value.taskContext.fields['device.power']).not.toHaveProperty('value');
   expect(value.taskContext.fields['physical.location']).toBeUndefined();
   expect(value.taskContext.fields['environment.timezone'].value).toBe('Asia/Shanghai');

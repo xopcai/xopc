@@ -381,7 +381,7 @@ extension DeviceEndpointHost {
     private func sendProbePing(for socket: URLSessionWebSocketTask) async throws {
         guard self.socket === socket else { throw DeviceRunStreamError.disconnected }
         lastPingSentAt = Date()
-        try await send("realtime.ping", ["availability": "foreground"])
+        try await sendPing(foreground: true)
     }
 
     func stopConnectionTracking() {

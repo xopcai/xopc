@@ -118,22 +118,13 @@ flowchart LR
 
 ### 5.1 基础契约
 
-在 `gateway-contract` 增加可选 `input.endpointContext`，由版本化严格 schema 定义客户端可提供的字段，例如：
-
-```json
-{
-  "version": 1,
-  "capturedAt": 1791684000000,
-  "timezone": "Asia/Shanghai",
-  "locale": "zh-CN"
-}
-```
+各端在每次连接首次使用和设置变化时通过 `realtime.ping.environment` 提交时区和语言。网关以 `realtime.pong.environmentSequence` 确认，并在首次接收消息时从来源连接冻结环境快照。
 
 endpointId、principal、platform、displayName 从已验证 origin 和注册记录补齐，客户端字段不能覆盖。显式选择城市/共享位置另建受限 `sharedPlace` 契约，标注 `source: manual | device`、粒度、采样时间和授权依据；不把坐标塞进自由文本字段。
 
 模型收到有界摘要，如「本条消息来自我的鸿蒙手机；Asia/Shanghai；位置未共享」。名称等可编辑字段采用 JSON 转义并标为数据，不得成为系统指令。基础上下文不占用用户的 `@` 引用数量配额，也不与任意来源正文混合授权。
 
-新增功能协商标记，例如 `endpointContextV1`、`originLocationV1`，在现有 compatibility 响应中声明支持；这是待新增能力。旧客户端缺字段时按无位置继续；新客户端遇到不支持的 Gateway 隐藏位置功能，不能悄悄把精确坐标拼入聊天正文。
+位置功能独立检查网关支持和授权状态，不能把精确坐标拼入聊天正文。
 
 ### 5.2 位置工具
 

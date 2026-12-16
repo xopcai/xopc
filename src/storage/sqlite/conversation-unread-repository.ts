@@ -131,17 +131,6 @@ const ORDINARY_VISIBLE_CONVERSATION_SQL = `(
   )
 )`;
 
-function effectiveReadSeq(row: {
-  transcriptId: string;
-  cursorTranscriptId: string | null;
-  cursorSeq: number | null;
-}): number {
-  if (row.cursorTranscriptId === row.transcriptId && typeof row.cursorSeq === 'number') {
-    return Math.max(0, Math.trunc(row.cursorSeq));
-  }
-  return 0;
-}
-
 function cleanMarkdownPreview(text: string): string {
   return text
     .replace(/```[\w-]*\s*/g, '')
@@ -213,42 +202,83 @@ export function classifyConversationUnreadDomain(
   return null;
 }
 
+const unreadCacheReady = new WeakSet<DatabaseSync>();
+const READ_SEQ_SQL = 'CASE WHEN c.transcript_id = s.active_transcript_id THEN COALESCE(c.last_read_seq, 0) ELSE 0 END';
+
+// Keep only counts for large unread ranges. Triggers roll back together with local
+// edits. data_version rejects entries after a commit from another connection.
+function prepareUnreadCache(db: DatabaseSync): boolean {
+  if (unreadCacheReady.has(db)) return true;
+  if (db.isTransaction || db.prepare('PRAGMA query_only').get()?.query_only) return false;
+  db.exec(`
+    CREATE TEMP TABLE unread_ranges (
+      transcript_id TEXT PRIMARY KEY, version INTEGER, read_seq INTEGER, last_seq INTEGER, unread INTEGER
+    );
+    CREATE TEMP TRIGGER unread_insert BEFORE INSERT ON main.transcript_entries BEGIN
+      DELETE FROM unread_ranges WHERE (transcript_id = NEW.transcript_id AND last_seq >= NEW.seq)
+        OR transcript_id = (SELECT transcript_id FROM transcript_entries WHERE entry_id = NEW.entry_id);
+    END;
+    CREATE TEMP TRIGGER unread_edit BEFORE UPDATE ON main.transcript_entries BEGIN
+      DELETE FROM unread_ranges WHERE transcript_id IN (OLD.transcript_id, NEW.transcript_id)
+        OR transcript_id = (SELECT transcript_id FROM transcript_entries WHERE entry_id = NEW.entry_id);
+    END;
+    CREATE TEMP TRIGGER unread_remove BEFORE DELETE ON main.transcript_entries BEGIN
+      DELETE FROM unread_ranges WHERE transcript_id = OLD.transcript_id;
+    END;
+  `);
+  unreadCacheReady.add(db);
+  return true;
+}
+
+function readUnreadRows(db: DatabaseSync, ids?: readonly string[]): ConversationUnreadSnapshot[] {
+  const cache = prepareUnreadCache(db);
+  const version = cache ? Number(db.prepare('PRAGMA data_version').get()?.data_version) : 0;
+  const rows = db.prepare(
+    `SELECT s.conversation_id AS conversationId, s.active_transcript_id AS transcriptId,
+       COALESCE((SELECT MAX(seq) FROM transcript_entries WHERE transcript_id = s.active_transcript_id), 0) AS lastSeq,
+       ${READ_SEQ_SQL} AS readSeq,
+       ${cache ? 'r.last_seq' : 'NULL'} AS cachedSeq,
+       ${cache ? 'COALESCE(r.unread, 0) +' : ''} (
+         SELECT COUNT(*) FROM transcript_entries e
+         WHERE e.transcript_id = s.active_transcript_id
+           AND e.seq > ${cache ? `COALESCE(r.last_seq, ${READ_SEQ_SQL})` : READ_SEQ_SQL}
+           AND ${DELIVERABLE_UNREAD_ENTRY_SQL}
+       ) AS unreadCount
+     FROM sessions s
+     LEFT JOIN conversation_read_cursors c ON c.conversation_id = s.conversation_id
+     ${cache ? `LEFT JOIN temp.unread_ranges r ON r.transcript_id = s.active_transcript_id
+       AND r.version = ? AND r.read_seq = ${READ_SEQ_SQL}` : ''}
+     WHERE ${ids ? `s.conversation_id IN (${ids.map(() => '?').join(', ')})` : ORDINARY_VISIBLE_CONVERSATION_SQL + ' ORDER BY s.updated_at DESC'}`,
+  ).all(TASK_RESULT_DELIVERY_TYPE, ...(cache ? [version] : []), ...(ids ?? [])) as Array<{
+    conversationId: string;
+    transcriptId: string;
+    lastSeq: number;
+    unreadCount: number;
+    readSeq: number;
+    cachedSeq: number | null;
+  }>;
+
+  if (cache) {
+    const changed = rows.filter(row => row.lastSeq !== row.cachedSeq && row.lastSeq - row.readSeq >= 64);
+    if (changed.length) {
+      const save = db.prepare('INSERT OR REPLACE INTO temp.unread_ranges VALUES (?, ?, ?, ?, ?)');
+      for (const row of changed.slice(0, 512)) {
+        save.run(row.transcriptId, version, row.readSeq, row.lastSeq, row.unreadCount);
+      }
+      db.exec('DELETE FROM temp.unread_ranges WHERE rowid IN (SELECT rowid FROM temp.unread_ranges ORDER BY rowid DESC LIMIT -1 OFFSET 512)');
+    }
+  }
+  return rows.map(({ conversationId, transcriptId, lastSeq, unreadCount }) => ({
+    conversationId, transcriptId, lastSeq, unreadCount,
+  }));
+}
+
 export function readConversationUnreadSnapshot(
   conversationId: string,
   db: DatabaseSync = getSqliteDatabase(),
 ): ConversationUnreadSnapshot | null {
-  const session = db.prepare(
-    `SELECT s.active_transcript_id AS transcriptId,
-       c.transcript_id AS cursorTranscriptId,
-       c.last_read_seq AS cursorSeq
-     FROM sessions s
-     LEFT JOIN conversation_read_cursors c ON c.conversation_id = s.conversation_id
-     WHERE s.conversation_id = ?`,
-  ).get(conversationId) as
-    | {
-      transcriptId: string;
-      cursorTranscriptId: string | null;
-      cursorSeq: number | null;
-    }
-    | undefined;
-  if (!session?.transcriptId) return null;
-  const readSeq = effectiveReadSeq(session);
-  const result = db.prepare(
-    `SELECT
-       (SELECT COALESCE(MAX(seq), 0) FROM transcript_entries WHERE transcript_id = ?) AS lastSeq,
-       COUNT(*) AS unreadCount
-     FROM transcript_entries e
-     WHERE e.transcript_id = ? AND e.seq > ? AND ${DELIVERABLE_UNREAD_ENTRY_SQL}`,
-  ).get(session.transcriptId, session.transcriptId, readSeq, TASK_RESULT_DELIVERY_TYPE) as {
-    lastSeq: number;
-    unreadCount: number;
-  };
-  return {
-    conversationId,
-    transcriptId: session.transcriptId,
-    lastSeq: result.lastSeq ?? 0,
-    unreadCount: result.unreadCount ?? 0,
-  };
+  const row = readUnreadRows(db, [conversationId])[0];
+  return row?.transcriptId ? row : null;
 }
 
 export function updateConversationReadCursor(
@@ -354,40 +384,7 @@ export function readConversationUnreadMap(
   const result = new Map<string, ConversationUnreadSnapshot>();
   const uniqueIds = [...new Set(conversationIds.filter(Boolean))];
   if (uniqueIds.length === 0) return result;
-  const placeholders = uniqueIds.map(() => '?').join(', ');
-  const rows = db.prepare(
-    `SELECT
-       s.conversation_id AS conversationId,
-       s.active_transcript_id AS transcriptId,
-       COALESCE((SELECT MAX(seq) FROM transcript_entries WHERE transcript_id = s.active_transcript_id), 0) AS lastSeq,
-       (
-         SELECT COUNT(*)
-         FROM transcript_entries e
-         WHERE e.transcript_id = s.active_transcript_id
-           AND e.seq > CASE
-             WHEN c.transcript_id = s.active_transcript_id THEN COALESCE(c.last_read_seq, 0)
-             ELSE 0
-           END
-           AND ${DELIVERABLE_UNREAD_ENTRY_SQL}
-       ) AS unreadCount
-     FROM sessions s
-     LEFT JOIN conversation_read_cursors c ON c.conversation_id = s.conversation_id
-     WHERE s.conversation_id IN (${placeholders})`,
-  ).all(TASK_RESULT_DELIVERY_TYPE, ...uniqueIds) as Array<{
-    conversationId: string;
-    transcriptId: string;
-    lastSeq: number;
-    unreadCount: number;
-  }>;
-
-  for (const row of rows) {
-    result.set(row.conversationId, {
-      conversationId: row.conversationId,
-      transcriptId: row.transcriptId,
-      lastSeq: row.lastSeq ?? 0,
-      unreadCount: row.unreadCount ?? 0,
-    });
-  }
+  for (const row of readUnreadRows(db, uniqueIds)) result.set(row.conversationId, row);
   return result;
 }
 
@@ -446,31 +443,7 @@ export function readConversationUnreadSummary(
     }
   }
 
-  const ordinaryRows = db.prepare(
-    `SELECT
-       s.conversation_id AS conversationId,
-       s.active_transcript_id AS transcriptId,
-       COALESCE((SELECT MAX(seq) FROM transcript_entries WHERE transcript_id = s.active_transcript_id), 0) AS lastSeq,
-       (
-         SELECT COUNT(*)
-         FROM transcript_entries e
-         WHERE e.transcript_id = s.active_transcript_id
-           AND e.seq > CASE
-             WHEN c.transcript_id = s.active_transcript_id THEN COALESCE(c.last_read_seq, 0)
-             ELSE 0
-           END
-           AND ${DELIVERABLE_UNREAD_ENTRY_SQL}
-       ) AS unreadCount
-     FROM sessions s
-     LEFT JOIN conversation_read_cursors c ON c.conversation_id = s.conversation_id
-     WHERE ${ORDINARY_VISIBLE_CONVERSATION_SQL}
-     ORDER BY s.updated_at DESC`,
-  ).all(TASK_RESULT_DELIVERY_TYPE) as Array<{
-    conversationId: string;
-    transcriptId: string;
-    lastSeq: number;
-    unreadCount: number;
-  }>;
+  const ordinaryRows = readUnreadRows(db);
 
   let totalUnreadCount = 0;
   let unreadConversationCount = 0;

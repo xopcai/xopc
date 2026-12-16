@@ -68,16 +68,16 @@ describe('useChatScrollViewport', () => {
     vi.unstubAllGlobals();
   });
 
-  function Harness({ messages = chatMessages, conversationId = 'session-1', streaming = false, withComposer = false }: { messages?: Message[]; conversationId?: string; streaming?: boolean; withComposer?: boolean }) {
+  function Harness({ loadOlder, messages = chatMessages, conversationId = 'session-1', streaming = false, withComposer = false }: { loadOlder?: () => void; messages?: Message[]; conversationId?: string; streaming?: boolean; withComposer?: boolean }) {
     viewport = useChatScrollViewport({
       hasToken: true,
       showSessionLoading: false,
       conversationId,
       chatMessages: messages,
       streaming,
-      hasMore: false,
+      hasMore: Boolean(loadOlder),
       loadingMore: false,
-      loadMoreMessages: () => {},
+      loadMoreMessages: loadOlder ?? (() => {}),
     });
     return (
       <>
@@ -91,6 +91,17 @@ describe('useChatScrollViewport', () => {
       </>
     );
   }
+
+  it('loads older messages on upward input when the tail cannot scroll', () => {
+    const loadOlder = vi.fn();
+    act(() => root.render(<Harness loadOlder={loadOlder} />));
+    const el = container.firstElementChild as HTMLDivElement;
+    Object.defineProperties(el, { clientHeight: { value: 600 }, scrollHeight: { value: 600 } });
+    act(() => el.dispatchEvent(new WheelEvent('wheel', { deltaY: 120 })));
+    expect(loadOlder).not.toHaveBeenCalled();
+    act(() => el.dispatchEvent(new WheelEvent('wheel', { deltaY: -120 })));
+    expect(loadOlder).toHaveBeenCalledOnce();
+  });
 
   it.each(['wheel', 'touch', 'scrollbar', 'keyboard'] as const)('only shows the bottom button when scrolling toward newer messages by %s', (input) => {
     act(() => root.render(<Harness />));
@@ -230,6 +241,34 @@ describe('useChatScrollViewport', () => {
       await Promise.resolve();
     });
     expect(top).toBe(100);
+    unregister();
+  });
+
+  it('follows a final wrapped line committed after layout until virtualization measures it', async () => {
+    act(() => root.render(<Harness streaming />));
+    const el = container.firstElementChild as HTMLDivElement;
+    const scroller = el.firstElementChild as HTMLDivElement;
+    scroller.dataset.virtuosoScroller = 'true';
+    const footer = el.querySelector<HTMLElement>('[data-chat-reply-space]')!;
+    let height = 1000;
+    let top = 600;
+    Object.defineProperties(el, {
+      clientHeight: { value: 400 },
+      scrollHeight: { get: () => Math.max(height, parseFloat(scroller.style.minHeight) || 0) },
+      scrollTop: { get: () => top, set: (value: number) => { top = Math.min(value, el.scrollHeight - 400); } },
+    });
+    const unregister = registerChatVirtualScroll(el, { end: vi.fn(), reveal: () => false });
+    scroller.getBoundingClientRect = () => ({ top: -top, height } as DOMRect);
+    let extent = height;
+    footer.getBoundingClientRect = () => ({ bottom: extent - top } as DOMRect);
+    act(() => root.render(<Harness />));
+    extent += 27;
+    await act(async () => { await Promise.resolve(); });
+    expect(top).toBe(627);
+    height = extent;
+    act(() => { observers.get(scroller)?.(); observers.get(scroller)?.(); });
+    expect(scroller.style.minHeight).toBe('');
+    expect(top).toBe(627);
     unregister();
   });
 

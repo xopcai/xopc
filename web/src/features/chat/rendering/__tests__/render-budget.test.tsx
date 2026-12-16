@@ -128,7 +128,7 @@ describe('Deterministic React render & commit count regression gate', () => {
     useChatSessionStore.setState({
       focusedConversationId: null,
       initLoading: false,
-      loadingMore: false,
+      loadingHistory: new Set(),
       shellError: null,
       sessions: {},
     });

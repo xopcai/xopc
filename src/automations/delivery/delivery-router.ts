@@ -2,7 +2,7 @@ import { createHmac, randomUUID } from 'node:crypto';
 import { assertLocalAppDelivery } from '../../local-apps/execution-authority.js';
 
 import { assertUrlSafe } from '../../agent/tools/url-safety.js';
-import { getSqliteDatabase, runSqliteWriteTransaction } from '../../storage/sqlite/transaction.js';
+import { afterSqliteCommit, getSqliteDatabase, runSqliteWriteTransaction } from '../../storage/sqlite/transaction.js';
 import { createLogger } from '../../utils/logger.js';
 import type {
   Automation,
@@ -158,6 +158,7 @@ export class AutomationDeliveryRouter {
   constructor(private readonly options: {
     deliverWeixin?: (conversationId: string, principalId: string, run: AutomationRun) => Promise<void>;
     deliverGatewayEvent?: (run: AutomationRun, context: AutomationRunDeliveryContext) => void | Promise<void>;
+    onDeliveryChanged?: (runId: string) => void;
     onDeadLetter?: (input: { phase: 'result_delivery'; runId: string; destinationKey: string; error: string }) => void;
     fetch?: typeof fetch;
   } = {}) {
@@ -203,6 +204,7 @@ export class AutomationDeliveryRouter {
     runSqliteWriteTransaction((db) => {
       db.prepare(`INSERT INTO automation_results (run_id, result_id, result_json, created_at_ms)
         VALUES (?, ?, ?, ?)`).run(run.id, result.resultId, JSON.stringify(result), now);
+      let enqueued = false;
       const insert = db.prepare(`INSERT INTO automation_result_deliveries (
         delivery_id, run_id, destination_key, kind, status, config_json, attempts,
         next_attempt_at_ms, created_at_ms, updated_at_ms
@@ -220,7 +222,9 @@ export class AutomationDeliveryRouter {
             }
           : destination;
         insert.run(randomUUID(), run.id, destination.key, destination.kind, JSON.stringify(config), now, now, now);
+        enqueued = true;
       }
+      if (enqueued) afterSqliteCommit(() => this.options.onDeliveryChanged?.(run.id));
     });
   }
 
@@ -298,6 +302,7 @@ export class AutomationDeliveryRouter {
   private async runDispatch(): Promise<number> {
     const { rows, expired } = this.claim(100);
     for (const item of expired) {
+      this.options.onDeliveryChanged?.(item.runId);
       this.options.onDeadLetter?.({ phase: 'result_delivery', ...item });
       log.warn(item, 'Automation result delivery moved to dead letter after lease expiry');
     }
@@ -330,7 +335,10 @@ export class AutomationDeliveryRouter {
           SET status = 'delivered', last_error = NULL, lease_owner = NULL, lease_until_ms = NULL, updated_at_ms = ?
           WHERE delivery_id = ? AND status = 'delivering' AND lease_owner = ?`)
           .run(Date.now(), row.delivery_id, this.owner).changes;
-        if (changed === 1) delivered += 1;
+        if (changed === 1) {
+          delivered += 1;
+          this.options.onDeliveryChanged?.(row.run_id);
+        }
       } catch (error) {
         if (this.abortController.signal.aborted) this.release(row);
         else this.fail(row, error, false);
@@ -363,6 +371,7 @@ export class AutomationDeliveryRouter {
       this.owner,
     ).changes;
     if (changed !== 1) return;
+    this.options.onDeliveryChanged?.(row.run_id);
     if (terminal) this.options.onDeadLetter?.({
       phase: 'result_delivery', runId: row.run_id, destinationKey: row.destination_key,
       error: error instanceof Error ? error.message : String(error),

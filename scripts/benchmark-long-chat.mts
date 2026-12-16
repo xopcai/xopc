@@ -164,6 +164,30 @@ window.checkReview = () => {
     row.content[0].text === (i % 2 ? body(i) : '问题' + i))
     && rows.at(-1).content[0].text === answer + '字'.repeat(7770);
 };
+const switching = location.search.includes('switch');
+if (switching) {
+  for (const key of ['a', 'b']) {
+    store().mergeCommittedFromServer(key, history.slice(-200).map(row => ({
+      ...row, renderKey: key + row.renderKey,
+      content: [{ type: 'text', text: key + row.content[0].text }],
+    })), false);
+  }
+}
+function SwitchFixture() {
+  const [key, select] = useState('a');
+  const list = useChatSessionShell(key).messages;
+  const scroll = useChatScrollViewport({ hasToken: true, showSessionLoading: false, conversationId: key,
+    chatMessages: list, streaming: false, hasMore: false, loadingMore: false, loadMoreMessages: noop });
+  window.selectSession = next => flushSync(() => {
+    store().setFocusedConversationId(next);
+    select(next);
+  });
+  return <div ref={scroll.scrollRef} id="viewport" onScroll={scroll.onScroll}
+    style={{height:720,width:850,overflowY:'auto',overflowAnchor:'none'}}>
+    <MessageList key={key} messages={list} scrollRef={scroll.scrollRef} conversationId={key}
+      streaming={false} progress={null} reasoningLevel="on" registerListContentRef={scroll.registerListContentRef} />
+  </div>;
+}
 function Fixture() {
   const fallback = useRef(null);
   const session = useChatSessionShell('bench');
@@ -192,7 +216,7 @@ function Fixture() {
     <ChatTimelineRail items={items} labels={labels} activeMessageIndex={active} onSelectMessage={noop} />
   </div>;
 }
-createRoot(document.getElementById('root')).render(<MemoryRouter><ExtensionProvider><Fixture /></ExtensionProvider></MemoryRouter>);
+createRoot(document.getElementById('root')).render(<MemoryRouter><ExtensionProvider>{switching ? <SwitchFixture /> : <Fixture />}</ExtensionProvider></MemoryRouter>);
 `);
   const outDir = join(directory, 'dist');
   const config = { configFile: resolve('web/vite.config.ts'), root: directory, logLevel: 'error' as const };
@@ -201,6 +225,7 @@ createRoot(document.getElementById('root')).render(<MemoryRouter><ExtensionProvi
   const address = server.httpServer.address();
   assert.ok(address && typeof address !== 'string');
   const url = 'http://127.0.0.1:' + address.port;
+  const switching = process.argv.includes('--switch');
   for (const engine of ['chrome', 'electron']) {
     const main = join(directory, 'main.cjs');
     await writeFile(main, `
@@ -217,9 +242,66 @@ createRoot(document.getElementById('root')).render(<MemoryRouter><ExtensionProvi
       const page = electron ? await electron.firstWindow() : await browser!.newPage({ viewport: { width: 1440, height: 850 } });
       const errors: string[] = [];
       page.on('pageerror', error => { errors.push(error.message); console.error(error.message); });
-      await page.goto(url + (process.argv.includes('--review') ? (process.argv.includes('--varied') ? '?review&varied' : '?review') : ''));
+      await page.goto(url + (switching ? '?switch' : process.argv.includes('--review') ? (process.argv.includes('--varied') ? '?review&varied' : '?review') : ''));
       await page.waitForSelector('[data-chat-message-row]');
       await page.waitForTimeout(400);
+      if (switching) {
+        const result = await page.evaluate(async () => {
+          const view = document.querySelector('#viewport')!;
+          const commits: number[] = [];
+          const tails: number[] = [];
+          const tailFrames: number[] = [];
+          const frames: number[] = [];
+          let blankFrames = 0;
+          for (let n = 0; n < 22; n++) {
+            const key = n % 2 ? 'a' : 'b';
+            await new Promise(requestAnimationFrame);
+            const start = performance.now();
+            (window as any).selectSession(key);
+            void view.scrollHeight;
+            if (n >= 2) commits.push(performance.now() - start);
+            for (let i = 0; i < 30; i++) {
+              await new Promise(requestAnimationFrame);
+              const tail = view.querySelector('[data-message-render-key="' + key + 'row-999"]');
+              if (tail?.textContent?.includes(key + '消息 999') && tail.checkVisibility({ visibilityProperty: true })
+                && tail.getBoundingClientRect().top < view.getBoundingClientRect().bottom
+                && view.scrollHeight - view.clientHeight - view.scrollTop <= 2) {
+                if (n >= 2) {
+                  tails.push(performance.now() - start);
+                  tailFrames.push(i + 1);
+                }
+                break;
+              }
+            }
+            await new Promise(requestAnimationFrame);
+          }
+          const startingTop = view.scrollTop;
+          view.dispatchEvent(new WheelEvent('wheel', { deltaY: -120 }));
+          let prior = await new Promise<number>(resolve => requestAnimationFrame(resolve));
+          for (let n = 0; n < 120; n++) {
+            view.scrollTop -= 120;
+            const now = await new Promise<number>(resolve => requestAnimationFrame(resolve));
+            frames.push(now - prior);
+            prior = now;
+            const rect = view.getBoundingClientRect();
+            if (![...view.querySelectorAll('[data-chat-message-row]')].some(el => {
+              const row = el.getBoundingClientRect();
+              return row.bottom > rect.top && row.top < rect.bottom;
+            })) blankFrames++;
+          }
+          return { commits, tails, tailFrames, frames, blankFrames, distance: startingTop - view.scrollTop };
+        });
+        const p95 = (values: number[]) => values.sort((a, b) => a - b)[Math.ceil(values.length * .95) - 1];
+        console.log(engine, { switchCommitP95: p95(result.commits), tailVisibleP95: p95(result.tails),
+          tailFramesP95: p95(result.tailFrames), frameP95: p95(result.frames), framesOver34: result.frames.filter(ms => ms > 34).length,
+          blankFrames: result.blankFrames, distance: result.distance });
+        assert.equal(result.tails.length, 20);
+        assert.ok(p95(result.tailFrames) <= 3, 'Initial tail positioning took more than three frames');
+        assert.equal(result.blankFrames, 0);
+        assert.ok(result.distance > 10000);
+        assert.deepEqual(errors, []);
+        continue;
+      }
       if (process.argv.includes('--review')) {
         const cdp = await page.context().newCDPSession(page);
         const heap = async () => {

@@ -1,7 +1,8 @@
 import { AlertTriangle, Bell, Check, Compass, Eye, EyeOff, Inbox, MessageSquare, Pause, Play, Plus, Sparkles, Square, Trash2, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import useSWR from 'swr';
+import useSWR, { useSWRConfig } from 'swr';
+import useSWRSubscription from 'swr/subscription';
 import type { OneShotFollowUpDto } from '@xopcai/gateway-contract';
 
 import { Button } from '@/components/ui/button';
@@ -129,81 +130,41 @@ async function fetchPendingPromotions([url]: readonly [string, string | undefine
   return Array.isArray(res?.payload?.items) ? res.payload.items : [];
 }
 
+function useProactiveEvents(key: readonly [string, string | undefined] | null, events: string[]) {
+  const { mutate } = useSWRConfig();
+  useSWRSubscription(key, () => {
+    const refresh = () => { void mutate(key); };
+    for (const event of events) window.addEventListener(event, refresh);
+    return () => { for (const event of events) window.removeEventListener(event, refresh); };
+  });
+}
+
 export function useProactiveFollowing(enabled: boolean) {
   const identity = useGatewayStore(state => state.conversationId);
-  const swr = useSWR(
-    enabled ? [apiUrl(FOLLOWING_PATH), identity] as const : null,
-    fetchPersonalFollowing,
-    { refreshInterval: 20_000 },
-  );
-
-  useEffect(() => {
-    if (!enabled) return;
-    const refresh = () => {
-      void swr.mutate();
-    };
-    const events = [
-      'proactivity-follow-up-updated',
-      'proactive-inbox-updated',
-      'proactive-item-resolved',
-      'gateway-realtime-connected',
-    ];
-    events.forEach(event => window.addEventListener(event, refresh));
-    return () => {
-      events.forEach(event => window.removeEventListener(event, refresh));
-    };
-  }, [enabled, swr.mutate]);
-
+  const key = enabled ? [apiUrl(FOLLOWING_PATH), identity] as const : null;
+  const swr = useSWR(key, fetchPersonalFollowing, { revalidateOnFocus: false, revalidateOnReconnect: false });
+  useProactiveEvents(key, [
+    'proactivity-follow-up-updated', 'proactive-inbox-updated', 'proactive-item-resolved',
+    'proactive-attention-synced', 'gateway-realtime-connected',
+  ]);
   return swr;
 }
 
 export function useProactiveFocusRules(enabled: boolean) {
   const identity = useGatewayStore(state => state.conversationId);
-  const swr = useSWR(
-    enabled ? [apiUrl(FOCUS_RULES_PATH), identity] as const : null,
-    fetchFocusRules,
-    { refreshInterval: 30_000 },
-  );
-
-  useEffect(() => {
-    if (!enabled) return;
-    const refresh = () => {
-      void swr.mutate();
-    };
-    const events = ['proactivity-focus-rules-updated', 'gateway-realtime-connected'];
-    events.forEach(event => window.addEventListener(event, refresh));
-    return () => {
-      events.forEach(event => window.removeEventListener(event, refresh));
-    };
-  }, [enabled, swr.mutate]);
-
+  const key = enabled ? [apiUrl(FOCUS_RULES_PATH), identity] as const : null;
+  const swr = useSWR(key, fetchFocusRules, { revalidateOnFocus: false, revalidateOnReconnect: false });
+  useProactiveEvents(key, ['proactivity-focus-rules-updated', 'gateway-realtime-connected']);
   return swr;
 }
 
 export function usePendingAutonomyPromotions(enabled: boolean) {
   const identity = useGatewayStore(state => state.conversationId);
-  const swr = useSWR(
-    enabled ? [apiUrl(PROMOTIONS_PATH), identity] as const : null,
-    fetchPendingPromotions,
-    { refreshInterval: 30_000 },
-  );
-
-  useEffect(() => {
-    if (!enabled) return;
-    const refresh = () => {
-      void swr.mutate();
-    };
-    const events = [
-      'proactivity-focus-rules-updated',
-      'proactive-attention-synced',
-      'gateway-realtime-connected',
-    ];
-    events.forEach(event => window.addEventListener(event, refresh));
-    return () => {
-      events.forEach(event => window.removeEventListener(event, refresh));
-    };
-  }, [enabled, swr.mutate]);
-
+  const key = enabled ? [apiUrl(PROMOTIONS_PATH), identity] as const : null;
+  const swr = useSWR(key, fetchPendingPromotions, { revalidateOnFocus: false, revalidateOnReconnect: false });
+  useProactiveEvents(key, [
+    'proactivity-focus-rules-updated', 'proactive-attention-synced', 'gateway-realtime-connected',
+  ]);
   return swr;
 }
 
