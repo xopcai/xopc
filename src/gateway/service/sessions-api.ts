@@ -172,6 +172,7 @@ export class GatewaySessionsApi {
       includeTranscriptRows?: boolean;
       includeContextRows?: boolean;
       compact?: boolean;
+      alignTailToUser?: boolean;
       syncToken?: string;
     },
   ) {

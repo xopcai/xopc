@@ -4,9 +4,9 @@ import { SessionManager } from '@/features/chat/session/session-manager';
 import { getSessionDetail } from '@/features/sessions/session-api';
 import { useGatewayStore } from '@/stores/gateway-store';
 
-const HOVER_PREFETCH_DELAY_MS = 65;
+const HOVER_PREFETCH_DELAY_MS = 40;
 const PREFETCH_COOLDOWN_MS = 12_000;
-const MAX_CONCURRENT_PREFETCHES = 2;
+const MAX_CONCURRENT_PREFETCHES = 3;
 
 const sharedSessionManager = new SessionManager();
 const hoverTimers = new Map<string, number>();

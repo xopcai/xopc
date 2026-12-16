@@ -151,6 +151,7 @@ export function registerSessionHistoryAndTranscriptRoutes(authenticated: Hono, d
     }
     const key = c.req.param('key');
     const compact = c.req.query('view') === 'compact';
+    const alignTailToUser = !compact && c.req.query('alignTail') === 'user';
     const includeToolDetailsRaw = c.req.query('includeToolDetails');
     const includeToolDetails = includeToolDetailsRaw === '1' || includeToolDetailsRaw === 'true';
     const offsetRaw = c.req.query('offset');
@@ -172,6 +173,7 @@ export function registerSessionHistoryAndTranscriptRoutes(authenticated: Hono, d
       ...(before ? { before } : {}),
       includeContextRows: true,
       compact,
+      ...(alignTailToUser ? { alignTailToUser: true } : {}),
       ...(syncToken ? { syncToken } : {}),
     });
 
@@ -220,7 +222,8 @@ export function registerSessionHistoryAndTranscriptRoutes(authenticated: Hono, d
     if (typeof revision === 'number') {
       const contentHash = createHash('sha256').update(serialized).digest('base64url');
       const syncTag = result.pagination.syncMode ? `:${result.pagination.syncMode}` : '';
-      const etag = `"${result.session.transcriptId ?? key}:${revision}:${compact ? 'compact' : includeToolDetails ? 'full:details' : 'full:stripped'}${syncTag}:${before ?? offset}:${limit}:${contentHash}"`;
+      const alignTag = alignTailToUser ? ':align=user' : '';
+      const etag = `"${result.session.transcriptId ?? key}:${revision}:${compact ? 'compact' : includeToolDetails ? 'full:details' : 'full:stripped'}${syncTag}${alignTag}:${before ?? offset}:${limit}:${contentHash}"`;
       c.header('ETag', etag);
       if (matchesIfNoneMatch(c.req.header('If-None-Match'), etag)) return c.body(null, 304);
     }

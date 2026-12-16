@@ -201,6 +201,26 @@ describe('SessionManager.loadSession', () => {
     expect(mockedApiFetchWithStartupRetry).toHaveBeenCalledTimes(2);
   });
 
+  it('deduplicates an initial prefetch (undefined) with a newly loading empty slice ([])', async () => {
+    const key = 'e674f219-ec7c-4f1d-ae4e-955a20b6a8ac';
+    const resolvers: Array<(response: Response) => void> = [];
+    mockedApiFetchWithStartupRetry.mockImplementation(() => new Promise(resolve => resolvers.push(resolve)));
+    const manager = new SessionManager();
+    const prefetched = manager.loadSession(key, 0, undefined, undefined, undefined);
+    await vi.waitFor(() => expect(resolvers).toHaveLength(1));
+    const readsBeforeClick = drafts.read.mock.calls.length;
+    const clicked = manager.loadSession(key, 0, undefined, undefined, []);
+    await vi.waitFor(() => expect(drafts.read.mock.calls.length).toBeGreaterThan(readsBeforeClick + 1));
+    expect(mockedApiFetchWithStartupRetry).toHaveBeenCalledTimes(1);
+    resolvers[0](jsonResponse({
+      session: { key, messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }], timestamp: 1 }] },
+      pagination: { total: 1, limit: 50, offset: 0, hasMore: false },
+    }));
+    const [a, b] = await Promise.all([prefetched, clicked]);
+    expect(a).toBe(b);
+    expect(a.messages).toHaveLength(1);
+  });
+
   it('extends the initial raw history page when the visible tail starts with an assistant fragment', async () => {
     mockedApiFetchWithStartupRetry
       .mockResolvedValueOnce(

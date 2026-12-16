@@ -413,6 +413,7 @@ export class SessionStore {
       includeTranscriptRows?: boolean;
       includeContextRows?: boolean;
       compact?: boolean;
+      alignTailToUser?: boolean;
       syncToken?: string;
     } = {},
   ): Promise<{
@@ -522,6 +523,7 @@ export class SessionStore {
         }
       }
 
+      const alignTailToUser = options.alignTailToUser === true && !options.compact && !hasBeforeCursor && offset === 0;
       const page = paginateTranscriptMessages(key, {
         limit,
         offset: hasBeforeCursor ? undefined : offset,
@@ -529,7 +531,8 @@ export class SessionStore {
         includeContext: true,
         excludeVoiceConversation: true,
         userTurns: options.compact,
-        maxRows: options.compact ? COMPACT_HISTORY_MAX_RAW_ROWS : undefined,
+        alignTailToUser,
+        maxRows: options.compact ? COMPACT_HISTORY_MAX_RAW_ROWS : (alignTailToUser ? 250 : undefined),
         skipLlmMessages: true,
       });
       const endIndex = hasBeforeCursor

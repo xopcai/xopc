@@ -40,6 +40,7 @@ export function ChatComposerDock({
   conversationId,
   timelineItems,
   activeTimelineMessageIndex,
+  activeTimelineMessageIndexOffset = 0,
   timelineLabels,
   onSelectTimelineMessage,
   clarify,
@@ -64,7 +65,8 @@ export function ChatComposerDock({
   streaming: boolean;
   conversationId: string | null;
   timelineItems: ComponentProps<typeof ChatTimelinePanel>['items'];
-  activeTimelineMessageIndex: number;
+  activeTimelineMessageIndex: ComponentProps<typeof ChatTimelinePanel>['activeMessageIndex'];
+  activeTimelineMessageIndexOffset?: number;
   timelineLabels: ComponentProps<typeof ChatTimelinePanel>['labels'];
   onSelectTimelineMessage: (index: number) => void;
   clarify: ChatSessionSlices['clarify'];
@@ -122,6 +124,7 @@ export function ChatComposerDock({
               <ChatTimelinePanel
                 items={timelineItems}
                 activeMessageIndex={activeTimelineMessageIndex}
+                activeMessageIndexOffset={activeTimelineMessageIndexOffset}
                 labels={timelineLabels}
                 openLabel={m.chat.timelineOpen}
                 closeLabel={m.chat.timelineClose}

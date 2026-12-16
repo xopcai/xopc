@@ -740,7 +740,7 @@ export function buildSessionHandoffPath(key: string): string {
 
 export function buildSessionHistoryPath(
   key: string,
-  options?: { limit?: number; offset?: number; before?: string | null },
+  options?: { limit?: number; offset?: number; before?: string | null; alignTail?: 'user' },
 ): string {
   const params = new URLSearchParams();
   params.set('limit', String(options?.limit ?? 50));
@@ -749,6 +749,9 @@ export function buildSessionHistoryPath(
     params.set('before', before);
   } else if (options?.offset != null) {
     params.set('offset', String(options.offset));
+  }
+  if (options?.alignTail === 'user' && !before && (options.offset == null || options.offset === 0)) {
+    params.set('alignTail', 'user');
   }
   return `/api/sessions/${encodeURIComponent(key)}/history?${params.toString()}`;
 }

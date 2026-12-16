@@ -77,4 +77,34 @@ describe('session compact history opt-in', () => {
     expect(getMessagePage).not.toHaveBeenCalled();
     expect(getSession).not.toHaveBeenCalled();
   });
+
+  it('passes alignTail=user to getMessagePage and varies ETag', async () => {
+    const getMessagePage = vi.fn().mockResolvedValue({ session: { transcriptId: 't', messages: [] }, pagination: { revision: 30 } });
+    const app = new Hono();
+    registerSessionsRoutes(app, { service: { isGatewayReady: () => true, sessions: { getMessagePage } } } as never);
+
+    const plain = await app.request('/api/sessions/c/history?limit=50&offset=0');
+    const aligned = await app.request('/api/sessions/c/history?limit=50&offset=0&alignTail=user', {
+      headers: { 'If-None-Match': plain.headers.get('etag')! },
+    });
+    expect(aligned.status).toBe(200);
+    expect(getMessagePage).toHaveBeenLastCalledWith('c', expect.objectContaining({ alignTailToUser: true, compact: false }));
+    expect(aligned.headers.get('etag')).not.toBe(plain.headers.get('etag'));
+  });
+
+  it('checks session existence via metadata on GET /api/sessions/:key/run without loading transcript', async () => {
+    const getSessionMetadata = vi.fn().mockResolvedValue({ key: 'c', agentId: 'main', status: 'active' });
+    const getSession = vi.fn();
+    const getActiveRun = vi.fn().mockReturnValue({ active: false });
+    const app = new Hono();
+    registerSessionsRoutes(app, {
+      service: { isGatewayReady: () => true, sessions: { getSessionMetadata, getSession, getActiveRun } },
+    } as never);
+
+    const response = await app.request('/api/sessions/c/run');
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ ok: true, payload: { active: false } });
+    expect(getSessionMetadata).toHaveBeenCalledWith('c');
+    expect(getSession).not.toHaveBeenCalled();
+  });
 });

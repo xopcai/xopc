@@ -196,7 +196,9 @@ export function registerSessionDiscoveryAndConfigRoutes(authenticated: Hono, dep
       return blocked;
     }
     const key = c.req.param('key');
-    const session = await service.sessions.getSession(key);
+    const session = typeof service.sessions.getSessionMetadata === 'function'
+      ? await service.sessions.getSessionMetadata(key)
+      : await service.sessions.getSession(key);
     if (!session) {
       return c.json({ ok: false, error: 'Session not found' }, 404);
     }

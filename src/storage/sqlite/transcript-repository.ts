@@ -639,7 +639,9 @@ export function paginateTranscriptMessages(
     includeArchived?: boolean;
     /** Count user turns rather than diagnostic rows for compact chat history. */
     userTurns?: boolean;
-    /** Upper bound on raw transcript rows fetched when counting user turns. */
+    /** Extend the trailing page backward to the opening user row within `maxRows`. */
+    alignTailToUser?: boolean;
+    /** Upper bound on raw transcript rows fetched when counting user turns or aligning tail. */
     maxRows?: number;
     /** Skip building LLM context messages when the caller only consumes raw rows. */
     skipLlmMessages?: boolean;
@@ -728,6 +730,20 @@ export function paginateTranscriptMessages(
       boundary = roles.length - i;
     }
     if (turns > limit || cap < end) size = boundary;
+  } else if (options.alignTailToUser && end > limit) {
+    const cap = options.maxRows !== undefined && Number.isFinite(options.maxRows)
+      ? Math.min(end, Math.max(limit, Math.trunc(options.maxRows)))
+      : Math.min(end, 250);
+    const roles = readWindow<{ role: string | null }>('e.role', cap);
+    const defaultStart = Math.max(0, roles.length - limit);
+    if (roles[defaultStart]?.role !== 'user') {
+      for (let i = defaultStart; i >= 0; i--) {
+        if (roles[i].role === 'user') {
+          size = roles.length - i;
+          break;
+        }
+      }
+    }
   }
 
   const rows = readWindow<TranscriptEntryRow>(

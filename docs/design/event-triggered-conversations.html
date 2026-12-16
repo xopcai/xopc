@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>事件如何接续对话 · xopc 设计推演</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#17243a;--muted:#53647b;--edge:#dbe3ed;--paper:#fff;--blue:#1859c5;--wash:#edf4ff;--green:#126250;--bg:#f5f7fa}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.7 system-ui,"PingFang SC",sans-serif}
+main{max-width:1170px;margin:auto;padding:34px 36px 48px}
+header,footer,.row,nav,.controls{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{border-bottom:1px solid var(--edge);padding-bottom:16px}
+strong{font-weight:650}
+.brand{font-size:20px;letter-spacing:-.5px}
+small,.meta,footer{color:var(--muted);font-size:13px}
+h1{font-size:clamp(25px,3.2vw,38px);line-height:1.3;letter-spacing:-.03em;margin:30px 0 10px}
+h2{font-size:19px;line-height:1.45;margin:0}
+p{margin:0}
+button{font:inherit;cursor:pointer;border:1px solid var(--edge);background:var(--paper);color:inherit;border-radius:9px;padding:8px 15px;transition:background .15s}
+button:focus-visible{outline:3px solid #6095f1;outline-offset:3px}
+button:hover:enabled{background:var(--wash)}
+button:disabled{cursor:default;opacity:.42}
+nav{justify-content:flex-start;margin:24px 0 12px;gap:8px}
+nav [aria-pressed=true],.primary{background:var(--blue);color:white;border-color:var(--blue)}
+nav [aria-pressed=true]:hover:enabled,.primary:hover:enabled{background:#10499e}
+#desc{color:var(--muted);min-height:28px}
+.grid{display:grid;grid-template-columns: 1.05fr 1.2fr;gap:20px;margin:20px 0}
+.panel{min-width:0;background:var(--paper);border:1px solid var(--edge);border-radius:16px;padding:24px}
+.flow{margin:15px -8px 0}
+.step{display:grid;grid-template-columns:24px 52px 1fr;align-items:baseline;text-align:left;gap:8px;width:100%;border-color:transparent;padding:10px 8px}
+.step[aria-current=step]{background:var(--wash);border-color:#adcafa}
+.dot{display:block;text-align:center;font-size:12px;line-height:22px;border-radius:50%;color:var(--muted);background:var(--bg);border:1px solid var(--edge)}
+.done .dot{color:var(--green);background:#e6f6ef;border-color:#d1eee3}
+[aria-current=step] .dot{color:white;background:var(--blue);border-color:var(--blue)}
+time,.num{font:13px ui-monospace,monospace;color:var(--muted)}
+.step small{display:block}
+.label{color:var(--blue);font-size:13px;font-weight:600}
+#title{font-size:24px;margin:12px 0 16px}
+dl{margin:0}
+dt{font-size:13px;color:var(--muted);margin-top:14px}
+dd{margin:2px 0 0;overflow-wrap:anywhere}
+blockquote{margin:20px 0 14px;padding:14px 18px;background:var(--wash);border-left:3px solid var(--blue);border-radius:0 9px 9px 0}
+blockquote p{margin-top:4px}
+.stats{display:flex;gap:20px;border-top:1px solid var(--edge);padding:14px 0 0;flex-wrap:wrap}
+.stat{display:flex;align-items:baseline;gap:7px}
+.stat b{font-size:21px}
+.controls{margin-top:20px}
+footer{margin-top:24px;padding-top:14px;border-top:1px solid var(--edge)}
+@media(max-width:800px){main{padding:18px 16px}.grid{grid-template-columns:1fr;gap:12px}.panel{padding:18px}nav{display:grid;grid-template-columns:1fr 1fr}nav button{padding:9px 4px;font-size:14px}.flow{display:flex;overflow:auto;gap:6px;margin:12px 0 0;padding:4px}.step{display:block;width:auto;flex-shrink:0;padding:7px 10px}.step span:last-child,.step time{display:none}.step[aria-current=step] time{display:block;margin-top:4px}.step .dot{width:25px;margin:auto}.stats{gap:12px}.controls button{padding:8px 12px}}
+</style>
+</head>
+<body>
+<main>
+<header><strong class="brand">xopc　<small>产品设计研究</small></strong><span class="meta">离线推演　/　虚构数据　/　不会发送消息</span></header>
+<h1>这条消息来了，应该继续哪段对话？</h1>
+<p id="intro">选择一个场景，逐步查看系统如何找到上次的工作、判断变化，再决定要不要打扰你。</p>
+<nav aria-label="选择场景" id="tabs"></nav>
+<p id="desc"></p>
+<div class="grid">
+<section class="panel"><div class="row"><h2>收到的事件</h2><small id="count"></small></div><div class="flow" id="steps"></div></section>
+<section class="panel">
+<div aria-live="polite" aria-atomic="true">
+<div class="row"><strong id="route" class="label"></strong><span class="num" id="stamp"></span></div>
+<h2 id="title"></h2>
+<dl><dt>为什么这样处理</dt><dd id="why"></dd><dt>本次执行</dt><dd id="work"></dd></dl>
+<blockquote><div class="label" id="surface"></div><p id="copy"></p></blockquote>
+<div class="stats" id="stats"></div>
+</div>
+<div class="controls"><button id="back">上一步</button><button id="restart">从头看</button><button id="next" class="primary">下一步 →</button></div>
+</section>
+</div>
+<footer><span>数字为当前场景截至这一步的模拟累计值。草稿数只计仍有效的待发内容。</span><span>设计提案 · 2026.12</span></footer>
+</main>
+<script>
+const scenarios = [
+{
+ name:"Slack 催审与复审",
+ desc:"昨天你在私有对话 C17 审过支付服务 PR #418 的 A 版。你允许读取工作频道和这个仓库，只生成本地草稿。",
+ rows:[
+ ["09:00","Slack","同事又贴了一次 #418","C17 · 支付服务 #418","找到了昨天的评审","PR 链接核验通过，上次完整审到 A，当前仍是 A。同事没有提出新的检查范围。","读取版本与未解决意见，复用上次结论。","原对话 · 状态更新","代码没有变化。昨天提到的重复扣款风险还没关闭。",0,0],
+ ["09:01","GitHub","连续推送 B 和 C","C17 · 支付服务 #418","先等这轮提交结束","两次推送指向同一 PR。把待检查版本更新为 C，保留 A 作为上次成功的基线。","等待短暂的合并窗口，不逐次启动评审。","处理记录 · 静默","已收到两个提交，准备一起检查。",0,0],
+ ["09:02","Gmail","又收到 #418 的通知邮件","C17 · 支付服务 #418","三个来源，只做一次复审","邮件里引用的 PR 已由授权仓库核实，和刚才的请求相同。合并窗口结束。","后台只读检查 A 到 C 的变化，核对上次发现。","原对话 · 复审结果","新增了唯一索引，但调用支付服务的时间早于写入索引。重试仍可能造成两次扣款。",1,0],
+ ["09:03","GitHub","T7 追问「唯一索引能挡住吗？」","C17 · 讨论串 T7","同一版代码，出现了新问题","代码仍是 C。T7 有一条尚未回复的新问题，需要解释刚才的判断。","只准备针对 T7 的答复。不会自动发给 Slack 频道。","本地草稿 · 目标为 GitHub T7","索引能阻止重复写入，但支付请求在写入之前就发出了。建议把幂等键传给支付服务，并补并发重试测试。",1,1],
+ ["09:04","GitHub","你已经在网页回复了 T7","C17 · 讨论串 T7","撤销待发草稿","核对到本人已在新问题之后给出答复。草稿不再适用。","结清这次回复义务，保留尚未解决的代码问题。","处理记录 · 静默","你已回复 T7。没有发送第二条消息。",0,0],
+ ["09:10","GitHub","PR 已合并","C17 · 支付服务 #418","停止这个 PR 的自动复审","合并满足本条规则的结束条件。并不代表代码风险已被证明消除。","停用此对象的复审，保留历史及风险记录。","原对话 · 收尾","最后审到 C。重试风险尚未核实是否修复，建议在后续任务中跟进。",0,0]
+ ]},
+{
+ name:"Gmail 指定对话",
+ desc:"你在报价对话 C23 中说过「客户回这封邮件时，在这里列出条款变化并拟回复」。绑定的是工作邮箱里的线程 M8。",
+ rows:[
+ ["10:00","Gmail","收件箱发生变化","工作邮箱 · M8","先确定到底发生了什么","一次邮箱通知可能包含多项变化。读取上次游标之后的变化，发现只有标签更新。","记录同步进度，不创建对话。","处理记录 · 静默","没有新来信。",0,0],
+ ["10:02","Gmail","同主题，来自另一个客户","未匹配 · M9","不把两份报价混在一起","邮件主题相同，但账号内的线程 ID 不同。规则只绑定 M8。","不向 C23 提供 M9 的内容。","处理记录 · 静默","这封邮件不属于已关注的报价。",0,0],
+ ["10:04","Gmail","客户在 M8 要求延长账期","C23 · 报价讨论","回到你指定的对话","账号和线程匹配，发件人符合规则，原对话空闲且没有重置。","启动一轮受限分析，读取原条款，准备本地回信。","原对话 · 待你决定","账期从 30 天变为 60 天，价格不变。草稿写明需要内部确认，没有替你接受新条款。",1,1],
+ ["10:05","Gmail","同一封邮件再次送达","C23 · 报价讨论","保留一份草稿","传输凭据虽不同，邮箱内的原生消息 ID 已处理。","不重跑分析，不再提醒。","处理记录 · 静默","原草稿仍然有效。",0,1],
+ ["10:10","Gmail","客户更正为 45 天","C23 · 报价讨论","旧草稿已失效","同一线程出现更新的业务事实。审批必须绑定最新条款。","替换旧草稿，保留变更历史。","原对话 · 新草稿待确认","客户最新要求是 45 天，比原方案多 15 天。旧的 60 天版本已撤下。",1,1]
+ ]},
+{
+ name:"GitHub 多条评论",
+ desc:"你的 PR #523 收到同事的一轮评审。你已在 C31 关注该 PR，系统可以准备草稿，不能提交或解决讨论。",
+ rows:[
+ ["14:00","GitHub","一次评审包含三条行评","C31 · 我的 PR #523","一起阅读，分别答复","三条行评分属 T1 和 T2 两个讨论串，同一轮评审还有一条总评。","合并为一次分析，分别准备两个可核对的答复。","原对话 · 两份草稿","T1 讨论超时重试，T2 要求补边界测试。两份回复有不同的目标。",1,2],
+ ["14:01","GitHub","同事解决了 T1","C31 · 讨论串 T1","只撤销其中一份","远端显示 T1 已解决，T2 仍开放。","旧的 T1 草稿作废，不关闭其他问题。","待确认 · T2","还剩边界测试问题需要你答复。",0,1],
+ ["14:02","GitHub","迟到的 T1 新建通知","C31 · 讨论串 T1","不复活已经处理的事","读取当前讨论状态后确认旧通知已过时。","保留审计记录，不添加待办。","处理记录 · 静默","仍然只有 T2 待回复。",0,1],
+ ["14:03","审批前复查","你准备发送，T2 内容已被修改","C31 · 讨论串 T2","停止发送，先看新问题","最新问题与生成草稿时的内容不同，原有确认不能用于新版本。","重新读取原评论，准备新版草稿，等待你重新确认。","原对话 · 需要重新审阅","同事补充了空数组场景。已更新测试建议，旧版本未发出。",1,1]
+ ]},
+{
+ name:"歧义、忙碌与重置",
+ desc:"一个 Slack 线程同时讨论两个仓库的 #42。系统已获授权读取两者，但不能凭相似度选择目标。",
+ rows:[
+ ["16:00","Slack","同事说「那个再看一下」","Inbox · 等待选择","有两个可能的对象","支付服务和账户服务都有 PR #42，且都在该线程出现过。","只展示两个候选，不合并对话或读取其私有聊天内容。","待确认","你要继续支付服务 #42，还是账户服务 #42？",0,0],
+ ["16:01","用户选择","这次选支付服务 #42","C12 · 支付服务 #42","对话正忙，保留请求","该对话正在语音交互。你的选择只适用于本次，不会让整个频道永久绑定该 PR。","等待空闲，不打断、不推进已处理版本。","队列 · 等待空闲","这次复核仍在队列里。",0,0],
+ ["16:02","会话","C12 已被重置","暂停 · C12","旧任务不能进入新历史","会话 UUID 未变，但 transcript 已切换。原绑定已失效。","暂停并保留最少的来源引用，不在新历史中重放旧材料。","Inbox · 需要重新绑定","要把这次复核放到新的私有对话吗？",0,0],
+ ["16:04","用户选择","新建私有对话 C39","C39 · 支付服务 #42","重新核对权限和版本","用户已明确指定新目标，允许读取当前 PR。没有授权带入旧聊天。","读取当前版本，独立评审。","新对话 · 评审结果","已检查支付服务 #42 的当前差异。没有带入旧聊天或账户服务的内容。",1,0]
+ ]}
+];
+const el=id=>document.getElementById(id);
+const put=(id,value)=>{el(id).textContent=value};
+let active=0, current=0;
+function button(text,fn){
+ const b=document.createElement('button');
+ b.textContent=text;
+ b.onclick=fn;
+ return b;
+}
+function choose(i){
+ active=i;
+ const s=scenarios[i];
+ put("desc",s.desc);
+ [...el('tabs').children].forEach((tab,n)=>tab.setAttribute('aria-pressed',n===i));
+ el('steps').replaceChildren(...s.rows.map(([time,source,event],n)=>{
+  const b=button('',()=>show(n));
+  b.className="step";
+  b.setAttribute("aria-label",[n+1,time,source,event].join(' '));
+  const index=document.createElement("span"), stamp=document.createElement("time"), title=document.createElement("span"), sub=document.createElement("small");
+  index.className="dot"; index.textContent=n+1; stamp.textContent=time; title.textContent=event; sub.textContent=source;
+  title.append(sub); b.append(index,stamp,title);return b;
+ }));
+ show(0);
+}
+function show(i){
+ const rows=scenarios[active].rows;
+ current=i;
+ const [time,source,event,route,title,why,work,surface,copy,,drafts]=rows[i];
+ put("count",(i+1)+" / "+rows.length);
+ put("stamp",time+" · "+source);
+ for(const [key,value] of Object.entries({route,title,why,work,surface,copy}))put(key,value);
+ const compact=matchMedia("(max-width:800px)").matches;
+ if(compact)put("stamp",time+" · "+source+" · "+event);
+ [...el('steps').children].forEach((step,n)=>{
+  step.classList.toggle("done",n<i);
+  if(n===i)step.setAttribute("aria-current","step");else step.removeAttribute("aria-current");
+ });
+ const runs=rows.slice(0,i+1).reduce((sum,r)=>sum+r[9],0);
+ el("stats").replaceChildren(...[["模型处理",runs],["有效草稿",drafts],["系统外发",0]].map(([name,value])=>{
+  const div=document.createElement("div"), b=document.createElement("b"), label=document.createElement("small");
+  div.className="stat"; b.textContent=value; label.textContent=name; div.append(b,label); return div;
+ }));
+ el("back").disabled=i===0;
+ el("next").disabled=i===rows.length-1;
+ if(compact){
+  const list=el('steps'), step=list.children[i];
+  list.scrollLeft+=step.getBoundingClientRect().left-list.getBoundingClientRect().left-list.clientWidth/2+step.offsetWidth/2;
+ }
+}
+scenarios.forEach((s,i)=>el("tabs").append(button(s.name,()=>choose(i))));
+el("back").onclick=()=>show(current-1);
+el("next").onclick=()=>show(current+1);
+el("restart").onclick=()=>show(0);
+matchMedia("(max-width:800px)").addEventListener("change",()=>show(current));
+choose(0);
+</script>
+</body>
+</html>

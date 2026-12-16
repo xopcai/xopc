@@ -47,7 +47,9 @@ export function registerSessionLifecycleAndMutationRoutes(authenticated: Hono, d
     const blocked = ensureGatewayReadyForSessions(c, service, 'sessions.run');
     if (blocked) return blocked;
     const key = c.req.param('key');
-    const session = await service.sessions.getSession(key);
+    const session = typeof service.sessions.getSessionMetadata === 'function'
+      ? await service.sessions.getSessionMetadata(key)
+      : await service.sessions.getSession(key);
     if (!session) return c.json({ ok: false, error: 'Session not found' }, 404);
     return c.json({ ok: true, payload: getSessionRecoveryState(key) });
   });

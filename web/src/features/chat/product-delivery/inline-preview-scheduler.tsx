@@ -6,12 +6,15 @@ import {
   useEffect,
   useMemo,
   useRef,
-  useState,
+  useSyncExternalStore,
 } from 'react';
 
 const MAX_ACTIVE_PREVIEWS = 2;
 
+type LeaseState = 'dormant' | 'queued' | 'active';
+
 type Candidate = {
+  id: string;
   element: HTMLElement;
   near: boolean;
   visible: boolean;
@@ -20,60 +23,80 @@ type Candidate = {
 };
 
 type SchedulerContextValue = {
-  activeIds: ReadonlySet<string>;
-  nearIds: ReadonlySet<string>;
+  getState: (id: string) => LeaseState;
+  subscribe: (id: string, listener: () => void) => () => void;
   register: (id: string, element: HTMLElement | null) => void;
   activate: (id: string) => void;
 };
 
 const SchedulerContext = createContext<SchedulerContextValue | null>(null);
-
-function sameIds(left: ReadonlySet<string>, right: ReadonlySet<string>): boolean {
-  return left.size === right.size && [...left].every((id) => right.has(id));
-}
+const noopSubscribe = () => () => {};
 
 export function InlinePreviewSchedulerProvider({ children }: { children: ReactNode }) {
   const candidates = useRef(new Map<string, Candidate>());
+  const byElement = useRef(new WeakMap<Element, Candidate>());
+  const listeners = useRef(new Map<string, Set<() => void>>());
+  const states = useRef(new Map<string, LeaseState>());
   const activationSequence = useRef(0);
   const observer = useRef<IntersectionObserver | null>(null);
-  const [activeIds, setActiveIds] = useState<ReadonlySet<string>>(new Set());
-  const [nearIds, setNearIds] = useState<ReadonlySet<string>>(new Set());
+
+  const notifyId = useCallback((id: string) => {
+    const subs = listeners.current.get(id);
+    if (!subs) return;
+    for (const listener of subs) listener();
+  }, []);
 
   const schedule = useCallback(() => {
-    if (document.visibilityState === 'hidden') {
-      setActiveIds((current) => current.size ? new Set() : current);
-      return;
+    const nextStates = new Map<string, LeaseState>();
+    if (document.visibilityState !== 'hidden') {
+      const eligible = [...candidates.current.entries()]
+        .filter(([, candidate]) => candidate.near || candidate.manualPriority > 0)
+        .sort(([, left], [, right]) => (
+          right.manualPriority - left.manualPriority
+          || Number(right.visible) - Number(left.visible)
+          || left.distance - right.distance
+        ));
+      eligible.forEach(([id], index) => {
+        nextStates.set(id, index < MAX_ACTIVE_PREVIEWS ? 'active' : 'queued');
+      });
     }
-    const eligible = [...candidates.current.entries()]
-      .filter(([, candidate]) => candidate.near || candidate.manualPriority > 0)
-      .sort(([, left], [, right]) => (
-        right.manualPriority - left.manualPriority
-        || Number(right.visible) - Number(left.visible)
-        || left.distance - right.distance
-      ));
-    const nextActive = new Set(eligible.slice(0, MAX_ACTIVE_PREVIEWS).map(([id]) => id));
-    const nextNear = new Set(eligible.map(([id]) => id));
-    setActiveIds((current) => sameIds(current, nextActive) ? current : nextActive);
-    setNearIds((current) => sameIds(current, nextNear) ? current : nextNear);
-  }, []);
+
+    const previous = states.current;
+    const changed: string[] = [];
+    for (const [id, prevState] of previous) {
+      if ((nextStates.get(id) ?? 'dormant') !== prevState) changed.push(id);
+    }
+    for (const [id, nextState] of nextStates) {
+      if (!previous.has(id) && nextState !== 'dormant') changed.push(id);
+    }
+    states.current = nextStates;
+    for (const id of changed) notifyId(id);
+  }, [notifyId]);
 
   const register = useCallback((id: string, element: HTMLElement | null) => {
     const previous = candidates.current.get(id);
-    if (previous) observer.current?.unobserve(previous.element);
+    if (previous) {
+      observer.current?.unobserve(previous.element);
+      byElement.current.delete(previous.element);
+    }
     if (!element) {
       candidates.current.delete(id);
+      if (states.current.delete(id)) notifyId(id);
       schedule();
       return;
     }
-    candidates.current.set(id, {
+    const candidate: Candidate = {
+      id,
       element,
       near: false,
       visible: false,
       manualPriority: previous?.manualPriority ?? 0,
       distance: Number.POSITIVE_INFINITY,
-    });
+    };
+    candidates.current.set(id, candidate);
+    byElement.current.set(element, candidate);
     observer.current?.observe(element);
-  }, [schedule]);
+  }, [notifyId, schedule]);
 
   const activate = useCallback((id: string) => {
     const candidate = candidates.current.get(id);
@@ -86,11 +109,28 @@ export function InlinePreviewSchedulerProvider({ children }: { children: ReactNo
     schedule();
   }, [schedule]);
 
+  const getState = useCallback((id: string): LeaseState => states.current.get(id) ?? 'dormant', []);
+
+  const subscribe = useCallback((id: string, listener: () => void) => {
+    let subs = listeners.current.get(id);
+    if (!subs) {
+      subs = new Set();
+      listeners.current.set(id, subs);
+    }
+    subs.add(listener);
+    return () => {
+      const current = listeners.current.get(id);
+      if (!current) return;
+      current.delete(listener);
+      if (current.size === 0) listeners.current.delete(id);
+    };
+  }, []);
+
   useEffect(() => {
     if (typeof IntersectionObserver === 'undefined') return;
     observer.current = new IntersectionObserver((entries) => {
       for (const entry of entries) {
-        const candidate = [...candidates.current.values()].find((item) => item.element === entry.target);
+        const candidate = byElement.current.get(entry.target);
         if (!candidate) continue;
         const rect = entry.boundingClientRect;
         candidate.near = entry.isIntersecting;
@@ -110,13 +150,16 @@ export function InlinePreviewSchedulerProvider({ children }: { children: ReactNo
     };
   }, [schedule]);
 
-  const value = useMemo<SchedulerContextValue>(() => ({ activeIds, nearIds, register, activate }), [activeIds, nearIds, register, activate]);
+  const value = useMemo<SchedulerContextValue>(
+    () => ({ getState, subscribe, register, activate }),
+    [getState, subscribe, register, activate],
+  );
   return <SchedulerContext.Provider value={value}>{children}</SchedulerContext.Provider>;
 }
 
 export function useInlinePreviewLease(id: string): {
   active: boolean;
-  state: 'dormant' | 'queued' | 'active';
+  state: LeaseState;
   containerRef: (element: HTMLElement | null) => void;
   activate: () => void;
 } {
@@ -124,12 +167,16 @@ export function useInlinePreviewLease(id: string): {
   const register = scheduler?.register;
   const requestActivation = scheduler?.activate;
   const containerRef = useCallback((element: HTMLElement | null) => register?.(id, element), [id, register]);
-  if (!scheduler) return { active: true, state: 'active', containerRef, activate: () => undefined };
-  const active = scheduler.activeIds.has(id);
+  const state = useSyncExternalStore<LeaseState>(
+    scheduler ? (listener) => scheduler.subscribe(id, listener) : noopSubscribe,
+    () => (scheduler ? scheduler.getState(id) : 'active'),
+    () => (scheduler ? scheduler.getState(id) : 'active'),
+  );
+  const activate = useCallback(() => requestActivation?.(id), [id, requestActivation]);
   return {
-    active,
-    state: active ? 'active' : scheduler.nearIds.has(id) ? 'queued' : 'dormant',
+    active: state === 'active',
+    state,
     containerRef,
-    activate: () => requestActivation?.(id),
+    activate,
   };
 }

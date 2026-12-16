@@ -60,6 +60,45 @@ import { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
 import { useLocaleStore } from '@/stores/locale-store';
 
+/** Isolated so ordinary message bubbles do not subscribe to React Router location updates. */
+function MessageBubbleContextAttachments({
+  refs,
+  language,
+  chatLabels,
+}: {
+  refs: NonNullable<Message['contextRefs']>;
+  language: string;
+  chatLabels: ReturnType<typeof messages>['chat'];
+}) {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const returnTo = `${location.pathname}${location.search}`;
+  return (
+    <MessageContextAttachments
+      refs={refs}
+      groupLabel={chatLabels.commandPalette.contextLabel}
+      noteLabel={chatLabels.commandPalette.notesSection}
+      fileLabel={chatLabels.atMention.files}
+      folderLabel={chatLabels.atMention.folders}
+      sessionLabel={chatLabels.atMention.chats}
+      browserTabLabel={chatLabels.atMention.browserTabs}
+      mcpResourceLabel={chatLabels.atMention.mcpResources}
+      workbookLabel={language === 'zh' ? '工作簿' : 'Workbook'}
+      taskLabel={language === 'zh' ? '任务' : 'Task'}
+      truncatedLabel={chatLabels.commandPalette.contextTruncated}
+      showMoreLabel={chatLabels.contextReferencesMore}
+      showLessLabel={chatLabels.contextReferencesLess}
+      onOpen={(ref) =>
+        ref.kind === 'workbook'
+          ? navigate(spaceWorkbookRoute(ref.sourceId, ref.version))
+          : ref.kind === 'task'
+            ? navigate(`/tasks/${encodeURIComponent(ref.sourceId)}`)
+            : navigate(noteDetailHref(returnTo, ref.sourceId))
+      }
+    />
+  );
+}
+
 export const MessageBubble = memo(function MessageBubble({
   message: rawMessage,
   personal = false,
@@ -146,20 +185,12 @@ export const MessageBubble = memo(function MessageBubble({
   }), [rawMessage, personal, isStreaming]);
   const language = useLocaleStore((s) => s.language);
   const m = messages(language);
-  const navigate = useNavigate();
-  const location = useLocation();
-
   const isUser = message.role === 'user';
   const isAssistant = message.role === 'assistant';
   // Keep the class stable if transport acceptance clears deliveryStatus mid-animation.
   const animateUserEntry = useRef(isUser && message.deliveryStatus === 'sending').current;
   const isUserMessageFailed = isUser && message.deliveryStatus === 'failed';
   const roleLabel = isUser ? m.chat.you : isAssistant ? m.chat.assistant : m.chat.tool;
-
-  const openReferencedNote = useCallback((sourceId: string) => {
-    const returnTo = `${location.pathname}${location.search}`;
-    navigate(noteDetailHref(returnTo, sourceId));
-  }, [location.pathname, location.search, navigate]);
 
   const { toolLabels, stepLabels, clusterLabels, cardLabels } = useMessageStepLabels(m.chat, isAssistant);
 
@@ -374,8 +405,22 @@ export const MessageBubble = memo(function MessageBubble({
     setDeleteConfirmOpen(false);
   }, []);
 
+  const userMessageMayOverflow = useMemo(() => {
+    if (!isUser) return false;
+    if (userCopyText.length >= 240) return true;
+    let lines = 1;
+    for (let i = 0; i < userCopyText.length; i++) {
+      if (userCopyText.charCodeAt(i) === 10 && ++lines >= 6) return true;
+    }
+    return false;
+  }, [isUser, userCopyText]);
+
   useLayoutEffect(() => {
     if (!isUser) return;
+    if (!userMessageMayOverflow) {
+      setUserMessageCanExpand(false);
+      return;
+    }
     const el = userMessageContentRef.current;
     if (!el) return;
 
@@ -392,7 +437,7 @@ export const MessageBubble = memo(function MessageBubble({
     const resizeObserver = new ResizeObserver(measure);
     resizeObserver.observe(el);
     return () => resizeObserver.disconnect();
-  }, [isUser, displayForFlow, userCopyText]);
+  }, [isUser, userMessageMayOverflow, displayForFlow, userCopyText]);
 
   useLayoutEffect(() => {
     if (isUser) setUserMessageExpanded(false);
@@ -692,27 +737,10 @@ export const MessageBubble = memo(function MessageBubble({
               ) : null}
 
               {isUser && detachedContextRefs?.length ? (
-                <MessageContextAttachments
+                <MessageBubbleContextAttachments
                   refs={detachedContextRefs}
-                  groupLabel={m.chat.commandPalette.contextLabel}
-                  noteLabel={m.chat.commandPalette.notesSection}
-                  fileLabel={m.chat.atMention.files}
-                  folderLabel={m.chat.atMention.folders}
-                  sessionLabel={m.chat.atMention.chats}
-                  browserTabLabel={m.chat.atMention.browserTabs}
-                  mcpResourceLabel={m.chat.atMention.mcpResources}
-                  workbookLabel={language === 'zh' ? '工作簿' : 'Workbook'}
-                  taskLabel={language === 'zh' ? '任务' : 'Task'}
-                  truncatedLabel={m.chat.commandPalette.contextTruncated}
-                  showMoreLabel={m.chat.contextReferencesMore}
-                  showLessLabel={m.chat.contextReferencesLess}
-                  onOpen={(ref) =>
-                    ref.kind === 'workbook'
-                      ? navigate(spaceWorkbookRoute(ref.sourceId, ref.version))
-                      : ref.kind === 'task'
-                        ? navigate(`/tasks/${encodeURIComponent(ref.sourceId)}`)
-                        : openReferencedNote(ref.sourceId)
-                  }
+                  language={language}
+                  chatLabels={m.chat}
                 />
               ) : null}
 

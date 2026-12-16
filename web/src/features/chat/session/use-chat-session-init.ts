@@ -236,8 +236,11 @@ export function useChatSessionInit(opts: {
 
     const initDecodedKey = (key: string): Promise<void> => {
       if (!isLive()) return Promise.resolve();
-      if (useChatSessionStore.getState().sessions[key]?.historyStatus === 'ready') {
-        applyResolvedSessionConfig(key);
+      const existing = useChatSessionStore.getState().sessions[key];
+      if (existing?.historyStatus === 'ready') {
+        if (existing.configVersion === undefined) {
+          applyResolvedSessionConfig(key);
+        }
         return resumeSessionRun(key, getSessionMessages(key));
       }
       return runtime.loadSessionById(key, 0).then((loaded) => {

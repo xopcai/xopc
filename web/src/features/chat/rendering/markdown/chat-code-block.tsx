@@ -19,7 +19,13 @@ export const ChatCodeBlock = memo(function ChatCodeBlock({ code, language, incom
   const id = useId();
   const lease = useInlinePreviewLease(id);
   const svgRef = useRef<HTMLDivElement>(null);
-  const [markup, setMarkup] = useState<{ key: string; value: string } | null>(null);
+  const diagram = (language === 'mermaid' || (!language && isMermaidSource(code))) && renderMermaid && !incomplete;
+  const cacheKey = `${diagram ? 'mermaid' : 'code'}:${language}:${code}`;
+  const [markup, setMarkup] = useState<{ key: string; value: string } | null>(() => {
+    if (incomplete || diagram) return null;
+    const cached = richMarkupCache.get(cacheKey);
+    return cached !== undefined ? { key: cacheKey, value: cached } : null;
+  });
   const [preview, setPreview] = useState<MermaidPreviewState | null>(null);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState(false);
@@ -29,14 +35,19 @@ export const ChatCodeBlock = memo(function ChatCodeBlock({ code, language, incom
   const currentCode = useRef(code);
   const locale = useLocaleStore(s => s.language);
   const m = messages(locale).chat;
-  const diagram = (language === 'mermaid' || (!language && isMermaidSource(code))) && renderMermaid && !incomplete;
-  const cacheKey = `${diagram ? 'mermaid' : 'code'}:${language}:${code}`;
 
   useEffect(() => {
-    if (incomplete || !lease.active || code.length > 100 * 1024 || new TextEncoder().encode(code).byteLength > 100 * 1024) return;
+    if (incomplete || !lease.active || code.length > 100 * 1024) return;
+    if (markup?.key === cacheKey) return;
+    const cached = richMarkupCache.get(cacheKey);
+    if (!diagram && cached !== undefined) {
+      setError(false);
+      setMarkup({ key: cacheKey, value: cached });
+      return;
+    }
+    if (code.length > 33 * 1024 && new TextEncoder().encode(code).byteLength > 100 * 1024) return;
     let current = true;
     setError(false);
-    const cached = richMarkupCache.get(cacheKey);
     const task = cached !== undefined ? Promise.resolve(cached) : diagram
       ? import('@/components/markdown/mermaid-render').then(({ renderMermaidSvg }) => sanitizeMermaidHtml(renderMermaidSvg(code)))
       : import('./highlight-code').then(({ highlightCode }) => DOMPurify.sanitize(highlightCode(code, language), { ALLOWED_TAGS: ['span'], ALLOWED_ATTR: ['class'] }));
@@ -46,7 +57,7 @@ export const ChatCodeBlock = memo(function ChatCodeBlock({ code, language, incom
       setMarkup({ key: cacheKey, value });
     }).catch(() => { if (current) setError(true); });
     return () => { current = false; };
-  }, [cacheKey, code, diagram, incomplete, language, lease.active, retryRevision]);
+  }, [cacheKey, code, diagram, incomplete, language, lease.active, markup?.key, retryRevision]);
 
   useLayoutEffect(() => { currentCode.current = code; }, [code]);
   useEffect(() => {

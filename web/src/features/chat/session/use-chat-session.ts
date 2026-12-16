@@ -419,15 +419,21 @@ export function useChatSession(options?: { fixedConversationId?: string; taskId?
     [routeConversationIdRef, options?.taskId],
   );
 
-  // The outline reads the full transcript on the Gateway. Give the first page priority.
+  // The outline reads the full transcript on the Gateway. Restore any cached outline immediately
+  // and defer the background sync slightly so it never contends with the initial switch paint.
   const historyReady = sessionSlice?.historyStatus === 'ready';
   useEffect(() => {
     if (isNewRoute || !focusedConversationId || !historyReady) {
       setTimelineItems([]);
       return;
     }
-    void loadTimelineById(focusedConversationId);
-  }, [focusedConversationId, historyReady, isNewRoute, loadTimelineById]);
+    const cached = !options?.taskId ? sessionMgrRef.current.getCachedTimeline(focusedConversationId) : undefined;
+    setTimelineItems(cached ?? []);
+    const timer = window.setTimeout(() => {
+      void loadTimelineById(focusedConversationId);
+    }, 160);
+    return () => window.clearTimeout(timer);
+  }, [focusedConversationId, historyReady, isNewRoute, loadTimelineById, options?.taskId]);
 
   useChatSessionWindowEvents({
     conversationId: focusedConversationId,
