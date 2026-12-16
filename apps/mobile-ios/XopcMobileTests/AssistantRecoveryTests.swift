@@ -308,7 +308,7 @@ extension AssistantRecoveryTests {
         state.pauseConversation(); first.continuation.finish()
     }
 
-    @Test func switchingBackRestoresWarmProjectedMessagesBeforeNetworkSettles() async throws {
+    @Test func switchingBackRestoresWarmProjectedMessagesBeforeNetworkSettles() async {
         let state = AssistantState()
         let convA = ConversationSelection.existing(id: "conv-a", title: "A", agentId: "main")
         let convB = ConversationSelection.existing(id: "conv-b", title: "B", agentId: "main")
@@ -342,7 +342,9 @@ extension AssistantRecoveryTests {
 
         let switchBack = Task { await state.loadConversation(convA, using: gatewayA) }
         for _ in 0 ..< 100 {
-            if await gate.sendCount > 0 { break }
+            if await gate.sendCount > 0 {
+                break
+            }
             await Task.yield()
         }
         #expect(!state.isLoadingHistory)
@@ -377,7 +379,9 @@ extension AssistantRecoveryTests {
         otherScopeGateway.historyDelay = { await otherScopeGate.wait() }
         let crossScopeSwitch = Task { await state.loadConversation(convA, using: otherScopeGateway) }
         for _ in 0 ..< 100 {
-            if await otherScopeGate.sendCount > 0 { break }
+            if await otherScopeGate.sendCount > 0 {
+                break
+            }
             await Task.yield()
         }
         #expect(state.isLoadingHistory)
@@ -436,7 +440,9 @@ private final class RunReplayStreams: @unchecked Sendable {
 
 private actor AsyncCounter {
     private(set) var value = 0
-    func increment() { value += 1 }
+    func increment() {
+        value += 1
+    }
 }
 
 private actor ConcurrentArrivalBarrier {
@@ -453,7 +459,9 @@ private actor ConcurrentArrivalBarrier {
         if arrivedCount >= required {
             let pending = waiters
             waiters.removeAll()
-            for waiter in pending { waiter.resume() }
+            for waiter in pending {
+                waiter.resume()
+            }
             return
         }
         await withCheckedContinuation { continuation in
