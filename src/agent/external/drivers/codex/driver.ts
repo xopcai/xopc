@@ -339,7 +339,7 @@ function text(value: unknown): string {
   return typeof value === 'string' ? value : '';
 }
 
-function resolveCodexSandboxSettings(
+export function resolveCodexSandboxSettings(
   cwd: string,
   permissionMode: ExternalPermissionMode,
   sessionPolicy: SessionInteractionPolicy,
@@ -356,7 +356,10 @@ function resolveCodexSandboxSettings(
     };
   }
   const approvalPolicy = permissionMode === 'ask' || permissionMode === 'auto_edit' ? 'on-request' : 'never';
-  if (sessionPolicy.sandbox === 'unrestricted') {
+  if (
+    sessionPolicy.sandbox === 'unrestricted'
+    || (permissionMode === 'full_access' && sessionPolicy.sandbox !== 'workspace-write')
+  ) {
     return {
       approvalPolicy,
       sandbox: 'danger-full-access',

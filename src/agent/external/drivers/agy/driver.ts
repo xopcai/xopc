@@ -1,8 +1,9 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import type { AgyExecution, ExternalAgentExecution } from '../../../../agent-config/schema.js';
+import type { AgyExecution, ExternalAgentExecution, ExternalPermissionMode } from '../../../../agent-config/schema.js';
 import { resolveUserPath } from '../../../agent-scope.js';
+import type { SessionInteractionPolicy } from '../../../session/interaction-policy-state.js';
 import { createAcpExternalDriver } from '../../acp/acp-driver.js';
 import { AcpRpcError, asRecord } from '../../acp/json-rpc-client.js';
 import { findHostExecutable } from '../../executable-search.js';
@@ -87,6 +88,17 @@ function supportsAntigravitySystemPromptAppend(initializeResult: Record<string, 
   return systemPrompt?.append === true;
 }
 
+export function shouldEnableAgySandbox(
+  permissionMode?: ExternalPermissionMode,
+  sessionPolicy?: SessionInteractionPolicy,
+): boolean {
+  if (!permissionMode) return true;
+  if (sessionPolicy?.mode === 'plan' || sessionPolicy?.access === 'read-only') return true;
+  if (sessionPolicy?.sandbox === 'workspace-write') return true;
+  if (sessionPolicy?.sandbox === 'unrestricted') return false;
+  return permissionMode !== 'full_access';
+}
+
 export const agyExternalDriver = createAcpExternalDriver({
   kind: 'agy',
   label: 'Antigravity',
@@ -101,9 +113,11 @@ export const agyExternalDriver = createAcpExternalDriver({
     agyConfigFromExecution(execution)?.authMethod
     ?? (process.env.XOPC_AGY_AUTH_METHOD?.trim() || undefined),
   authenticateEagerly: true,
-  resolveSpawn: (_cwd, execution) => {
+  resolveSpawn: (_cwd, execution, spawnContext) => {
     const spawnSpec = resolveAgySpawnSpec(execution);
-    return { ...spawnSpec, args: [...spawnSpec.args, '--sandbox'] };
+    return shouldEnableAgySandbox(spawnContext?.permissionMode, spawnContext?.sessionPolicy)
+      ? { ...spawnSpec, args: [...spawnSpec.args, '--sandbox'] }
+      : spawnSpec;
   },
   buildSessionMeta: (initializeResult, instructions) =>
     instructions && supportsAntigravitySystemPromptAppend(initializeResult)
