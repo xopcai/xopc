@@ -1,10 +1,15 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useMemo, useRef, type RefObject } from 'react';
 
 import type { Message } from '@/features/chat/messages/messages.types';
 import { chatScrollBehavior, chatTimelineAnchorIndex } from '@/features/chat/scroll/chat-scroll-geometry';
 import { chatVirtualScroll, pauseChatTailFollowing } from '@/features/chat/scroll/chat-virtual-scroll';
 import { useInitialHistoryNavigation, useInitialTurnNavigation } from '@/features/chat/session/use-initial-turn-navigation';
 import type { ChatMessages } from '@/i18n/messages';
+
+export interface ActiveMessageIndexSource {
+  getSnapshot: () => number;
+  subscribe: (listener: () => void) => () => void;
+}
 
 export function useChatTimelineScrollSync({
   scrollRef,
@@ -43,7 +48,22 @@ export function useChatTimelineScrollSync({
   onInitialTurnLocated?: (found: boolean) => void;
   chatLabels: ChatMessages;
 }) {
-  const [activeMessageIndex, setActiveMessageIndex] = useState(0);
+  const activeIndexRef = useRef(0);
+  const activeIndexListenersRef = useRef(new Set<() => void>());
+  const activeMessageIndexSource = useMemo<ActiveMessageIndexSource>(() => ({
+    getSnapshot: () => activeIndexRef.current,
+    subscribe: (listener) => {
+      activeIndexListenersRef.current.add(listener);
+      return () => {
+        activeIndexListenersRef.current.delete(listener);
+      };
+    },
+  }), []);
+  const setActiveMessageIndex = useCallback((next: number) => {
+    if (activeIndexRef.current === next) return;
+    activeIndexRef.current = next;
+    for (const listener of activeIndexListenersRef.current) listener();
+  }, []);
   const timelineRafRef = useRef<number | null>(null);
   const pendingTimelineDisplayIndexRef = useRef<number | null>(null);
 
@@ -85,8 +105,8 @@ export function useChatTimelineScrollSync({
     const root = scrollRef.current;
     if (!root) return;
     const next = chatTimelineAnchorIndex(root);
-    setActiveMessageIndex((prev) => (prev === next ? prev : next));
-  }, [scrollRef]);
+    setActiveMessageIndex(next);
+  }, [scrollRef, setActiveMessageIndex]);
 
   const scheduleTimelineActiveUpdate = useCallback(() => {
     if (timelineRafRef.current != null) return;
@@ -230,7 +250,7 @@ export function useChatTimelineScrollSync({
   );
 
   return {
-    activeMessageIndex,
+    activeMessageIndexSource,
     timelineDisplayOffset,
     timelineLabels,
     handleChatScroll,

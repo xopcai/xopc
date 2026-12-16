@@ -180,6 +180,7 @@ const baseRehype = [rehypeChatLinks, [rehypeSanitize, schema]] as NonNullable<Bl
 const baseRehypeWithWorkspace = [...baseRehype, rehypeChatFileMentions] as NonNullable<BlockProps['rehypePlugins']>;
 const REMARK_PLUGINS_DEFAULT = [...Object.values(defaultRemarkPlugins), [remarkChatContent, { breaks: false }]] as NonNullable<BlockProps['remarkPlugins']>;
 const REMARK_PLUGINS_BREAKS = [...Object.values(defaultRemarkPlugins), [remarkChatContent, { breaks: true }]] as NonNullable<BlockProps['remarkPlugins']>;
+const STATIC_PLUGINS_PLAIN = {};
 const STATIC_PLUGINS_NO_MATH = { cjk };
 const STATIC_PLUGINS_WITH_MATH = {
   cjk,
@@ -189,6 +190,9 @@ const STATIC_PLUGINS_WITH_MATH = {
     remarkPlugin: remarkXopcMath,
     rehypePlugin: [rehypeXopcMath, { streaming: false }] as NonNullable<BlockProps['rehypePlugins']>[number],
   },
+};
+const STATIC_PLUGINS_MATH_NO_CJK = {
+  math: STATIC_PLUGINS_WITH_MATH.math,
 };
 const STREAMING_PLUGINS_WITH_MATH = {
   cjk,
@@ -201,6 +205,8 @@ const STREAMING_PLUGINS_WITH_MATH = {
 };
 const FRAGMENT_CANDIDATE_RE = /\[\^|\buser-content-|\bid\s*=|\]\(#/i;
 const MATH_CANDIDATE_RE = /\$|\\\(|\\\[|```[ \t]*math\b|~~~[ \t]*math\b/i;
+const CJK_CANDIDATE_RE = /[\u3000-\u9fff\uf900-\ufaff\uff00-\uffef]/;
+const PLAIN_SINGLE_PARAGRAPH_RE = /^[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N} ，。！？；：、（）「」《》…—]*$/u;
 const STATIC_NOOP_BLOCKS = () => [] as string[];
 
 const wholeDocument = (markdown: string) => /^\s{0,3}\[[^\]]+\]:|\[[^\]]+\]\[[^\]]*\]|\[\^/m.test(markdown);
@@ -297,14 +303,22 @@ export const ChatMarkdownRenderer = memo(function ChatMarkdownRenderer({
   const [budget] = useState(() => new Set<Animation>());
   const [mode] = useState<'streaming' | 'static'>(() => streaming || !content ? 'streaming' : 'static');
   const [chatBlocks] = useState(createChatBlockParser);
-  const literal = useMemo(() => longLiteral(content), [content]);
+  const literal = useMemo(() => {
+    const long = longLiteral(content);
+    if (long) return long;
+    if (mode === 'static' && !streaming && content.length > 0 && PLAIN_SINGLE_PARAGRAPH_RE.test(content)) {
+      return { kind: 'paragraph' as const, text: content };
+    }
+    return null;
+  }, [content, mode, streaming]);
   const [initialBlocks] = useState(() => mode === 'streaming' && !literal ? chatBlocks(content).length : 0);
   const hasMath = mode === 'streaming' || MATH_CANDIDATE_RE.test(content);
+  const hasCjk = mode === 'streaming' || CJK_CANDIDATE_RE.test(content);
   const plugins = streaming
     ? STREAMING_PLUGINS_WITH_MATH
     : hasMath
-      ? STATIC_PLUGINS_WITH_MATH
-      : STATIC_PLUGINS_NO_MATH;
+      ? (hasCjk ? STATIC_PLUGINS_WITH_MATH : STATIC_PLUGINS_MATH_NO_CJK)
+      : (hasCjk ? STATIC_PLUGINS_NO_MATH : STATIC_PLUGINS_PLAIN);
   const [mathBudget] = useState(createMathBudget);
   const [trackImageLink] = useState(createDuplicateImageLinkTracker);
   const mathRemaining = useMemo(() => mathBudget(literal || mode === 'static' ? [] : chatBlocks(content)),

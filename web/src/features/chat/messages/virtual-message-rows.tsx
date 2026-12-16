@@ -17,7 +17,9 @@ function MessageFooter({ context }: { context?: { footer: ReactNode } }) {
   return context?.footer;
 }
 const virtualComponents = { Footer: MessageFooter };
+const INITIAL_OVERSCAN = { top: 240, bottom: 160 };
 const HISTORY_OVERSCAN = { top: 800, bottom: 800 };
+const PROGRESSIVE_OVERSCAN_ROW_THRESHOLD = 16;
 
 type AnchorProps = {
   parent: HTMLElement;
@@ -60,7 +62,15 @@ class PrependAnchor extends Component<AnchorProps> {
         break;
       }
     };
-    const observer = new MutationObserver(correct);
+    let mutationFrame: number | null = null;
+    const scheduleCorrect = () => {
+      if (mutationFrame !== null) return;
+      mutationFrame = requestAnimationFrame(() => {
+        mutationFrame = null;
+        correct();
+      });
+    };
+    const observer = new MutationObserver(scheduleCorrect);
     observer.observe(parent, { childList: true, subtree: true, attributes: true, attributeFilter: ['style'] });
     let frame = requestAnimationFrame(() => {
       correct();
@@ -69,6 +79,10 @@ class PrependAnchor extends Component<AnchorProps> {
     const controller = new AbortController();
     const cancel = () => {
       observer.disconnect();
+      if (mutationFrame !== null) {
+        cancelAnimationFrame(mutationFrame);
+        mutationFrame = null;
+      }
       cancelAnimationFrame(frame);
       controller.abort();
       this.cancel = undefined;
@@ -92,7 +106,9 @@ export function VirtualMessageRows({ rows, scrollRef, renderRow, footer }: {
 }) {
   const handle = useRef<VirtuosoHandle>(null);
   const [parent, setParent] = useState<HTMLElement | undefined>(() => scrollRef.current ?? undefined);
-  const [selectionViewport, setSelectionViewport] = useState(HISTORY_OVERSCAN);
+  const startOverscan = rows.length > PROGRESSIVE_OVERSCAN_ROW_THRESHOLD ? INITIAL_OVERSCAN : HISTORY_OVERSCAN;
+  const [baseOverscan, setBaseOverscan] = useState(startOverscan);
+  const [selectionViewport, setSelectionViewport] = useState(startOverscan);
   const [position, setPosition] = useState({ rows, first: 1_000_000_000 });
   if (position.rows !== rows) {
     const previousFirst = position.rows[0]?.key;
@@ -100,6 +116,28 @@ export function VirtualMessageRows({ rows, scrollRef, renderRow, footer }: {
     const removed = prepended < 0 && rows.length ? position.rows.findIndex(row => row.key === rows[0].key) : 0;
     setPosition({ rows, first: position.first - Math.max(0, prepended) + Math.max(0, removed) });
   }
+
+  useLayoutEffect(() => {
+    if (baseOverscan === HISTORY_OVERSCAN) return;
+    let frameB: number | null = null;
+    const frameA = requestAnimationFrame(() => {
+      frameB = requestAnimationFrame(() => {
+        setBaseOverscan(HISTORY_OVERSCAN);
+        setSelectionViewport((current) => (
+          current.top < HISTORY_OVERSCAN.top || current.bottom < HISTORY_OVERSCAN.bottom
+            ? {
+                top: Math.max(current.top, HISTORY_OVERSCAN.top),
+                bottom: Math.max(current.bottom, HISTORY_OVERSCAN.bottom),
+              }
+            : current
+        ));
+      });
+    });
+    return () => {
+      cancelAnimationFrame(frameA);
+      if (frameB !== null) cancelAnimationFrame(frameB);
+    };
+  }, [baseOverscan]);
 
   useLayoutEffect(() => {
     const next = scrollRef.current ?? undefined;
@@ -137,8 +175,8 @@ export function VirtualMessageRows({ rows, scrollRef, renderRow, footer }: {
       }
       // Retain the traversed window instead of mounting all unmeasured history.
       // Measuring the entire transcript on selection changes shifts disclosure controls.
-      const top = HISTORY_OVERSCAN.top + (selectionWindow ? parent.scrollTop - selectionWindow.start : 0);
-      const bottom = HISTORY_OVERSCAN.bottom + (selectionWindow ? selectionWindow.end - parent.scrollTop : 0);
+      const top = baseOverscan.top + (selectionWindow ? parent.scrollTop - selectionWindow.start : 0);
+      const bottom = baseOverscan.bottom + (selectionWindow ? selectionWindow.end - parent.scrollTop : 0);
       setSelectionViewport(previous => previous.top === top && previous.bottom === bottom
         ? previous : { top, bottom });
     };
@@ -149,7 +187,7 @@ export function VirtualMessageRows({ rows, scrollRef, renderRow, footer }: {
       document.removeEventListener('selectionchange', update);
       parent.removeEventListener('scroll', onScroll);
     };
-  }, [parent]);
+  }, [parent, baseOverscan]);
 
   if (!parent) return null;
   // During the unshift commit Virtuoso still supplies descriptors from the previous
@@ -159,7 +197,7 @@ export function VirtualMessageRows({ rows, scrollRef, renderRow, footer }: {
     <Virtuoso ref={handle} customScrollParent={parent} data={rows}
       skipAnimationFrameInResizeObserver components={virtualComponents} context={{ footer }}
       firstItemIndex={position.first} initialTopMostItemIndex={{ index: rows.length - 1, align: 'end' }}
-      defaultItemHeight={160} increaseViewportBy={selectionViewport}
+      defaultItemHeight={260} increaseViewportBy={selectionViewport}
       computeItemKey={(_index, row) => row.key}
       itemContent={(index, descriptor) => {
         let row = descriptor;

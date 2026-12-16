@@ -76,12 +76,21 @@ export function remarkChatContent({ breaks = false }: { breaks?: boolean } = {})
         return SKIP;
       }
       if (node.type !== 'text' || ancestors.some(n => n.type === 'link' || n.type === 'linkReference')) return;
-      const appLinks = Array.from(node.value.matchAll(/\[([^\]\n]+)\]\((xopc:\/\/[^\s<>]+?)\)|xopc:\/\/[^\s<>\[\]()"'，。；！？、]+/gi), match => {
-        const raw = match[0].replace(/[.,;!?]+$/, '');
-        return { start: match.index, end: match.index + raw.length, url: match[2] ?? raw, label: match[1] ?? raw };
-      });
-      const matches = [...appLinks, ...bareWebLinks(node.value)].sort((a, b) => a.start - b.start);
-      if (!matches.length && !(breaks && node.value.includes('\n'))) return;
+      const value = node.value;
+      const hasAppLink = /xopc:\/\//i.test(value);
+      const hasDot = value.includes('.');
+      if (!hasAppLink && !hasDot && !(breaks && value.includes('\n'))) return;
+      const appLinks = hasAppLink
+        ? Array.from(value.matchAll(/\[([^\]\n]+)\]\((xopc:\/\/[^\s<>]+?)\)|xopc:\/\/[^\s<>\[\]()"'，。；！？、]+/gi), match => {
+            const raw = match[0].replace(/[.,;!?]+$/, '');
+            return { start: match.index, end: match.index + raw.length, url: match[2] ?? raw, label: match[1] ?? raw };
+          })
+        : [];
+      const webLinks = hasDot ? bareWebLinks(value) : [];
+      const matches = appLinks.length && webLinks.length
+        ? [...appLinks, ...webLinks].sort((a, b) => a.start - b.start)
+        : appLinks.length ? appLinks : webLinks;
+      if (!matches.length && !(breaks && value.includes('\n'))) return;
       const output: MdContent[] = [];
       const appendText = (value: string) => {
         const lines = breaks ? value.split('\n') : [value];
@@ -110,6 +119,7 @@ export function remarkChatContent({ breaks = false }: { breaks?: boolean } = {})
 export function rehypeChatFileMentions() {
   return (tree: Root) => {
     visitParents(tree, 'text', (node: Text, ancestors) => {
+      if (!node.value.includes('.')) return;
       if (ancestors.some(n => n.type === 'element' && (['a', 'pre', 'code', 'kbd', 'samp', 'math', 'annotation'].includes(n.tagName) || (n.properties.dataXopcMath !== undefined || n.properties['data-xopc-math'] !== undefined)))) return;
       const matches = collectFileMentionMatches(node.value);
       if (!matches.length) return;

@@ -1,11 +1,14 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { History, Wrench, X } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { memo, useMemo, useState, useSyncExternalStore } from 'react';
 import { Virtuoso } from 'react-virtuoso';
 
 import { Button } from '@/components/ui/button';
 import { formatChatMessageTime } from '@/features/chat/messages/message-time';
 import type { SessionTimelineItem } from '@/features/chat/session/session-manager';
+import type { ActiveMessageIndexSource } from '@/features/chat/use-chat-timeline-scroll-sync';
+
+const noopSubscribe = () => () => {};
 import {
   activeTimelineIndex,
   buildTimeline,
@@ -111,9 +114,10 @@ function TimelineRow({
   );
 }
 
-export function ChatTimelinePanel({
+export const ChatTimelinePanel = memo(function ChatTimelinePanel({
   items,
   activeMessageIndex,
+  activeMessageIndexOffset = 0,
   labels,
   openLabel,
   closeLabel,
@@ -121,7 +125,8 @@ export function ChatTimelinePanel({
   onSelectMessage,
 }: {
   items: SessionTimelineItem[];
-  activeMessageIndex: number;
+  activeMessageIndex: number | ActiveMessageIndexSource;
+  activeMessageIndexOffset?: number;
   labels: ChatTimelineLabels;
   openLabel: string;
   closeLabel: string;
@@ -129,6 +134,13 @@ export function ChatTimelinePanel({
   onSelectMessage: (messageIndex: number) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const isSource = typeof activeMessageIndex !== 'number';
+  const rawActiveIndex = useSyncExternalStore(
+    isSource && open ? activeMessageIndex.subscribe : noopSubscribe,
+    () => (isSource ? activeMessageIndex.getSnapshot() : activeMessageIndex),
+    () => (isSource ? activeMessageIndex.getSnapshot() : activeMessageIndex),
+  );
+  const resolvedActiveMessageIndex = rawActiveIndex + activeMessageIndexOffset;
   const turns = useMemo(() => open ? buildTimeline(items, labels) : [], [items, labels, open]);
   const hasTimeline = useMemo(() => {
     let users = 0;
@@ -137,7 +149,7 @@ export function ChatTimelinePanel({
 
   if (!hasTimeline) return null;
 
-  const activeTurnId = turns[activeTimelineIndex(turns, activeMessageIndex)]?.id;
+  const activeTurnId = turns[activeTimelineIndex(turns, resolvedActiveMessageIndex)]?.id;
 
   return (
     <Dialog.Root open={open} onOpenChange={setOpen}>
@@ -195,4 +207,4 @@ export function ChatTimelinePanel({
       </Dialog.Portal>
     </Dialog.Root>
   );
-}
+});

@@ -228,8 +228,23 @@ async function readErrorMessage(res: Response): Promise<string> {
 }
 
 /** Session list + history via REST; auth from `apiFetch` (gateway token store). */
+const TIMELINE_CACHE_MAX = 16;
+
 export class SessionManager {
-  private timeline?: { key: string; cursor: string; items: SessionTimelineItem[] };
+  private readonly timelineCache = new Map<string, { cursor: string; items: SessionTimelineItem[] }>();
+
+  private timelineCacheKey(conversationId: string): string {
+    return `${useGatewayStore.getState().conversationId ?? ''}\0${conversationId}`;
+  }
+
+  getCachedTimeline(conversationId: string): SessionTimelineItem[] | undefined {
+    const cacheKey = this.timelineCacheKey(conversationId);
+    const hit = this.timelineCache.get(cacheKey);
+    if (!hit) return undefined;
+    this.timelineCache.delete(cacheKey);
+    this.timelineCache.set(cacheKey, hit);
+    return hit.items;
+  }
   async forkSessionAtTurn(
     sourceConversationId: string,
     lastTurnId: string,
@@ -577,8 +592,13 @@ export class SessionManager {
     if (!taskId && await readLocalSessionDraft(conversationId)) return { messages: [], hasMore: false };
     const dedupeKey = `${taskId ?? conversationId}\0${offset}\0${beforeCursor ?? ''}`;
     const existing = _sessionLoadInflight.get(dedupeKey);
-    // A completion refresh must not share a request begun against an older local transcript.
-    if (existing && existing.messagesAtRequest === messagesAtRequest) return existing.pending;
+    // A completion refresh must not share a request begun against an older local transcript,
+    // while an initial prefetch (undefined) and a newly marked loading slice ([]) share the same empty base.
+    const sameMessageBase = existing !== undefined && (
+      existing.messagesAtRequest === messagesAtRequest
+      || (!existing.messagesAtRequest?.length && !messagesAtRequest?.length)
+    );
+    if (existing && sameMessageBase) return existing.pending;
 
     const pending = (async () => {
       const loadPage = async (pageOffset: number, pageBeforeCursor?: string | null) => {
@@ -592,6 +612,7 @@ export class SessionManager {
                 limit: INITIAL_HISTORY_PAGE_LIMIT,
                 before: pageBeforeCursor,
                 offset: pageBeforeCursor ? undefined : pageOffset,
+                ...(pageOffset === 0 && !pageBeforeCursor ? { alignTail: 'user' as const } : {}),
               })),
         );
         if (!res.ok) throw new Error(`HTTP ${res.status}: ${res.statusText}`);
@@ -609,22 +630,19 @@ export class SessionManager {
           ? data.session.name.trim()
           : undefined;
       // The history endpoint pages raw transcript rows, while the UI merges many assistant/tool
-      // rows into one visible turn. A long tool-heavy tail can make the first page start with an
-      // orphan assistant bubble. For the initial tail load, pull older raw pages until the visible
-      // slice starts at a user row or history is exhausted. Invisible pages and sparse user-only
-      // tails can hide every saved reply; cross them until a reply or a visible page is found.
-      // Also skip invisible pages when prepending history for scrolling or a source link.
-      // The raw-row budget is soft when diagnostics leave less than a page of visible history.
+      // rows into one visible turn. With `alignTail=user`, the Gateway usually aligns the initial
+      // tail in a single SQLite query. Keep a bounded fallback for >250-row tool bursts, invisible
+      // diagnostic pages, and sparse user-only tails without scanning entire userless sessions.
       while (
         hasMore &&
         nextBeforeCursor &&
         (messages.length === 0 || (
           offset === 0 &&
           !beforeCursor &&
-          (raw.length < INITIAL_HISTORY_MAX_RAW_ROWS || messages.length < INITIAL_HISTORY_PAGE_LIMIT
-            || !messages.some(message => message.role === 'user')) &&
-          (messages[0]?.role === 'assistant' || (messages.length < INITIAL_HISTORY_PAGE_LIMIT
-            && !messages.some(message => message.role === 'assistant')))
+          (
+            (messages[0]?.role === 'assistant' && raw.length < INITIAL_HISTORY_MAX_RAW_ROWS)
+            || (messages.length < INITIAL_HISTORY_PAGE_LIMIT && !messages.some(message => message.role === 'assistant'))
+          )
         ))
       ) {
         const previousCursor = nextBeforeCursor;
@@ -659,10 +677,11 @@ export class SessionManager {
       await this.reconcileDraft(conversationId);
       if (await readLocalSessionDraft(conversationId)) return [];
     }
-    const previous = !taskId && this.timeline?.key === conversationId ? this.timeline : undefined;
+    const timelineKey = this.timelineCacheKey(conversationId);
+    const previous = !taskId ? this.timelineCache.get(timelineKey) : undefined;
     const params = new URLSearchParams({ sync: '1' });
     if (previous) params.set('since', previous.cursor);
-    const cacheKey = taskId ? 'task:' + taskId : conversationId + '?' + params;
+    const cacheKey = taskId ? 'task:' + taskId : timelineKey + '?' + params;
     const existing = _timelineInflight.get(cacheKey);
     if (existing) return existing;
 
@@ -686,7 +705,17 @@ export class SessionManager {
       const items = data.append && previous
         ? data.items.length ? previous.items.concat(data.items) : previous.items
         : data.items;
-      this.timeline = !taskId && data.cursor ? { key: conversationId, cursor: data.cursor, items } : undefined;
+      if (!taskId) {
+        this.timelineCache.delete(timelineKey);
+        if (data.cursor) {
+          this.timelineCache.set(timelineKey, { cursor: data.cursor, items });
+          while (this.timelineCache.size > TIMELINE_CACHE_MAX) {
+            const oldest = this.timelineCache.keys().next().value;
+            if (oldest === undefined) break;
+            this.timelineCache.delete(oldest);
+          }
+        }
+      }
       return items;
     })().finally(() => {
       _timelineInflight.delete(cacheKey);

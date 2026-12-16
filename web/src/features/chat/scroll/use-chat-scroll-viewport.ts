@@ -91,6 +91,7 @@ export function useChatScrollViewport({
   const virtualMeasurementObserverRef = useRef<MutationObserver | null>(null);
   const resizeObserverRef = useRef<ResizeObserver | null>(null);
   const readingAnchorRef = useRef<ChatScrollAnchor | null>(null);
+  const readingAnchorFrameRef = useRef<number | null>(null);
   const resizeFrameRef = useRef<number | null>(null);
   const measuredScrollHeightRef = useRef(0);
   const measuredClientHeightRef = useRef(0);
@@ -253,8 +254,9 @@ export function useChatScrollViewport({
       // Consume reply space on text commits before Virtuoso measures the combined extent.
       // Follow its resulting height commit before paint without starting another index seek.
       const measurements = new MutationObserver(records => {
+        if (!followingRef.current) return;
         const viewport = scrollRef.current;
-        if (!viewport || !followingRef.current || !chatVirtualScroll(viewport)) return;
+        if (!viewport || !chatVirtualScroll(viewport)) return;
         const replySpaceChanged = updateReplySpace();
         if (replySpaceChanged || records.some(record => record.target instanceof HTMLElement
           && record.target.hasAttribute('data-virtuoso-scroller'))) {
@@ -275,6 +277,10 @@ export function useChatScrollViewport({
       if (resizeFrameRef.current !== null) {
         cancelAnimationFrame(resizeFrameRef.current);
         resizeFrameRef.current = null;
+      }
+      if (readingAnchorFrameRef.current !== null) {
+        cancelAnimationFrame(readingAnchorFrameRef.current);
+        readingAnchorFrameRef.current = null;
       }
     };
   }, []);
@@ -300,11 +306,24 @@ export function useChatScrollViewport({
       return;
     }
     setFollowing(near);
-    if (!near) readingAnchorRef.current = readChatScrollAnchor(el);
+    // In virtualized mode, Virtuoso + PrependAnchor own scroll anchoring; avoid
+    // scanning every DOM row with getBoundingClientRect() on every scroll tick.
+    if (!near && !chatVirtualScroll(el)) {
+      if (readingAnchorFrameRef.current === null) {
+        readingAnchorFrameRef.current = requestAnimationFrame(() => {
+          readingAnchorFrameRef.current = null;
+          const viewport = scrollRef.current;
+          if (viewport && !followingRef.current && !chatVirtualScroll(viewport)) {
+            readingAnchorRef.current = readChatScrollAnchor(viewport);
+          }
+        });
+      }
+    }
     updateAtBottom(near);
     if (near) updateReplySpace();
 
-    if (el.scrollTop < 100 && !near && hasMore && !loadingMore) {
+    // Prefetch older history smoothly before the user slams into scrollTop === 0.
+    if (el.scrollTop < 600 && !near && hasMore && !loadingMore) {
       void loadMoreMessages();
     }
   }, [setFollowing, hasMore, loadingMore, loadMoreMessages, updateAtBottom, updateReplySpace, scheduleResize]);

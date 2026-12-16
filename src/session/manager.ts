@@ -94,6 +94,7 @@ export class SessionIndex extends EventEmitter {
       includeTranscriptRows?: boolean;
       includeContextRows?: boolean;
       compact?: boolean;
+      alignTailToUser?: boolean;
       syncToken?: string;
     },
   ): Promise<{

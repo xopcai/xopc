@@ -1,9 +1,12 @@
 import { Wrench } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Virtuoso } from 'react-virtuoso';
 
 import type { SessionTimelineItem } from '@/features/chat/session/session-manager';
+import type { ActiveMessageIndexSource } from '@/features/chat/use-chat-timeline-scroll-sync';
 import { formatChatMessageTime } from '@/features/chat/messages/message-time';
+
+const noopSubscribe = () => () => {};
 import {
   activeTimelineIndex,
   createTimelineBuilder,
@@ -106,14 +109,16 @@ function TimelinePreviewCard({
   );
 }
 
-export function ChatTimelineRail({
+export const ChatTimelineRail = memo(function ChatTimelineRail({
   items,
   activeMessageIndex,
+  activeMessageIndexOffset = 0,
   labels,
   onSelectMessage,
 }: {
   items: SessionTimelineItem[];
-  activeMessageIndex: number;
+  activeMessageIndex: number | ActiveMessageIndexSource;
+  activeMessageIndexOffset?: number;
   labels: ChatTimelineLabels;
   onSelectMessage: (messageIndex: number) => void;
 }) {
@@ -121,6 +126,13 @@ export function ChatTimelineRail({
   const turns = useMemo(() => build(items, labels), [items, labels, build]);
   const [previewTurnId, setPreviewTurnId] = useState<string | null>(null);
   const railRef = useRef<HTMLElement | null>(null);
+  const isSource = typeof activeMessageIndex !== 'number';
+  const rawActiveIndex = useSyncExternalStore(
+    isSource && turns.length >= 4 ? activeMessageIndex.subscribe : noopSubscribe,
+    () => (isSource ? activeMessageIndex.getSnapshot() : activeMessageIndex),
+    () => (isSource ? activeMessageIndex.getSnapshot() : activeMessageIndex),
+  );
+  const resolvedActiveMessageIndex = rawActiveIndex + activeMessageIndexOffset;
 
   useEffect(() => {
     if (!previewTurnId) return undefined;
@@ -147,7 +159,7 @@ export function ChatTimelineRail({
 
   if (turns.length < 4) return null;
 
-  const activeIndex = activeTimelineIndex(turns, activeMessageIndex);
+  const activeIndex = activeTimelineIndex(turns, resolvedActiveMessageIndex);
   const activeTurnId = turns[activeIndex].id;
   const previewIndex = previewTurnId ? turns.findIndex(turn => turn.id === previewTurnId) : -1;
   const previewTurn = turns[previewIndex];
@@ -226,4 +238,4 @@ export function ChatTimelineRail({
       </div>
     </aside>
   );
-}
+});

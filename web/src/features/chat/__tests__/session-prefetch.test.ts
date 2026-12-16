@@ -51,7 +51,7 @@ describe('session prefetch', () => {
 
   it('cancels scheduled hover prefetch if pointer leaves before the dwell window', () => {
     scheduleSessionPrefetch('chat-b');
-    vi.advanceTimersByTime(40);
+    vi.advanceTimersByTime(25);
     cancelSessionPrefetch('chat-b');
     vi.advanceTimersByTime(100);
 

@@ -95,6 +95,7 @@ import { cn } from '@/lib/cn';
 import { useMediaQuery } from '@/lib/use-media-query';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
+import { useTerminalPanelStore } from '@/stores/terminal-panel-store';
 import { useWorkspaceEditorAgentStore } from '@/stores/workspace-editor-agent-store';
 import { useWorkspacePanelStore } from '@/stores/workspace-panel-store';
 
@@ -102,6 +103,18 @@ const ChatTerminalDock = lazy(async () => {
   const module = await import('@/features/chat/terminal/chat-terminal-dock');
   return { default: module.ChatTerminalDock };
 });
+
+function LazyChatTerminalDockHost({ conversationId }: { conversationId: string }) {
+  const open = useTerminalPanelStore((state) => Boolean(state.openByConversationId[conversationId]));
+  const [activated, setActivated] = useState(open);
+  if (open && !activated) setActivated(true);
+  if (!activated) return null;
+  return (
+    <Suspense fallback={null}>
+      <ChatTerminalDock conversationId={conversationId} />
+    </Suspense>
+  );
+}
 
 export function ChatPage({
   beforeSend,
@@ -407,7 +420,7 @@ export function ChatPage({
   });
 
   const {
-    activeMessageIndex,
+    activeMessageIndexSource,
     timelineDisplayOffset,
     timelineLabels,
     handleChatScroll,
@@ -897,7 +910,8 @@ export function ChatPage({
                 <div className="pointer-events-auto absolute inset-y-0 right-0">
                   <ChatTimelineRail
                     items={timeline.items}
-                    activeMessageIndex={activeMessageIndex + timelineDisplayOffset}
+                    activeMessageIndex={activeMessageIndexSource}
+                    activeMessageIndexOffset={timelineDisplayOffset}
                     labels={timelineLabels}
                     onSelectMessage={handleTimelineSelect}
                   />
@@ -961,7 +975,7 @@ export function ChatPage({
                           <TaskSessionBanner taskId={taskId} />
                         </div>
                       ) : null}
-                      {!embedded && chatConversationId ? (
+                      {!embedded && chatConversationId && readableHistoryReady ? (
                         <ProductAutomationFeedback
                           eventType="session.transcript.updated"
                           source="sessions"
@@ -1106,7 +1120,8 @@ export function ChatPage({
               streaming={stream.streaming}
               conversationId={session.conversationId}
               timelineItems={timeline.items}
-              activeTimelineMessageIndex={activeMessageIndex + timelineDisplayOffset}
+              activeTimelineMessageIndex={activeMessageIndexSource}
+              activeTimelineMessageIndexOffset={timelineDisplayOffset}
               timelineLabels={timelineLabels}
               onSelectTimelineMessage={handleTimelineSelect}
               clarify={clarify}
@@ -1339,9 +1354,7 @@ export function ChatPage({
         </div>
 
         {(!embedded || automationWorkspace) && chatConversationId && window.electronAPI?.terminal ? (
-          <Suspense fallback={null}>
-            <ChatTerminalDock key={chatConversationId} conversationId={chatConversationId} />
-          </Suspense>
+          <LazyChatTerminalDockHost key={chatConversationId} conversationId={chatConversationId} />
         ) : null}
 
         <SourceNoteSaveDialog
