@@ -425,6 +425,92 @@ export function patchSessionMetadata(
   });
 }
 
+/**
+ * Reassign an unstarted (zero-message) conversation to a different agent in place.
+ * Keeps the conversation UUID and active transcript intact while resetting stale
+ * agent-specific model/thinking overrides and aligning default transcript cwd when
+ * no project or manual working directory override controls it.
+ */
+export function reassignEmptySessionAgent(
+  conversationId: string,
+  nextAgentId: string,
+  defaultAgentWorkspace?: string,
+): SessionMetadata {
+  const normalizedAgentId = nextAgentId.trim().toLowerCase();
+  if (!normalizedAgentId) {
+    throw new Error('Agent ID is required');
+  }
+  notifyUserContextChange({ kind: 'session-reset', id: conversationId });
+  return runSqliteWriteTransaction((db) => {
+    const existing = readSessionRow(db, conversationId);
+    if (!existing) {
+      throw new Error(`Session not found: ${conversationId}`);
+    }
+    if (existing.agent_id === normalizedAgentId) {
+      return sessionRowToMetadata(conversationId, existing);
+    }
+    if (existing.message_count > 0) {
+      throw new Error('Changing a conversation agent requires a new conversation');
+    }
+    const transcriptEntryCount = (db
+      .prepare(
+        `SELECT COUNT(1) AS count FROM transcript_entries
+         WHERE transcript_id = ? AND entry_kind = 'message' AND role IN ('user', 'assistant')`,
+      )
+      .get(existing.active_transcript_id) as { count?: number } | undefined)?.count ?? 0;
+    if (transcriptEntryCount > 0) {
+      throw new Error('Changing a conversation agent requires a new conversation');
+    }
+
+    const current = sessionRowToMetadata(conversationId, existing);
+    const nextRouting = current.routing
+      ? { ...current.routing, agentId: normalizedAgentId }
+      : undefined;
+    const now = Date.now();
+    db.prepare(
+      `UPDATE sessions SET agent_id = ?, routing_json = ?, updated_at = ? WHERE conversation_id = ?`,
+    ).run(
+      normalizedAgentId,
+      nextRouting ? JSON.stringify(nextRouting) : null,
+      now,
+      conversationId,
+    );
+
+    const configRow = db
+      .prepare(`SELECT working_directory_override, updated_at FROM session_config WHERE conversation_id = ?`)
+      .get(conversationId) as { working_directory_override: string | null; updated_at: number } | undefined;
+    if (configRow) {
+      const nextUpdatedAt = Math.max(now, (configRow.updated_at ?? 0) + 1);
+      db.prepare(
+        `UPDATE session_config SET
+           model_override = NULL,
+           provider_override = NULL,
+           thinking_level = NULL,
+           fixed_model = 0,
+           updated_at = ?
+         WHERE conversation_id = ?`,
+      ).run(nextUpdatedAt, conversationId);
+    }
+
+    if (
+      defaultAgentWorkspace?.trim()
+      && !existing.project_id
+      && !configRow?.working_directory_override?.trim()
+    ) {
+      db.prepare(`UPDATE transcripts SET cwd = ? WHERE transcript_id = ?`).run(
+        defaultAgentWorkspace.trim(),
+        existing.active_transcript_id,
+      );
+    }
+
+    const updated = readSessionRow(db, conversationId);
+    if (!updated) {
+      throw new Error(`Session not found after agent update: ${conversationId}`);
+    }
+    return sessionRowToMetadata(conversationId, updated);
+  });
+}
+
 export function updateSessionStats(
   conversationId: string,
   stats: { messageCount: number; estimatedTokens: number; lastInteractionAt?: number },

@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react';
 import type { NoteRecording, NoteRecordingSegment } from '@xopcai/gateway-contract';
 
 import { cn } from '@/lib/cn';
+import type { LiveInterimEvent } from './live-stream-client';
 import { formatClipClock, formatClipRecordedTime } from './note-recordings-bar';
 
 export function NoteTranscriptDrawer({
@@ -10,6 +11,7 @@ export function NoteTranscriptDrawer({
   liveRecording,
   liveSegments,
   interimText,
+  interimItems,
   activePlayback,
   zh,
   onJumpToSegment,
@@ -19,6 +21,7 @@ export function NoteTranscriptDrawer({
   liveRecording?: NoteRecording | null;
   liveSegments?: NoteRecordingSegment[];
   interimText?: string;
+  interimItems?: LiveInterimEvent[];
   activePlayback?: { recordingId: string; positionMs: number; playing: boolean } | null;
   zh: boolean;
   onJumpToSegment: (recordingId: string, startedAtMs: number) => void;
@@ -101,7 +104,20 @@ export function NoteTranscriptDrawer({
             && clip.transcriptText.trim()
             && (!needle || clip.transcriptText.toLowerCase().includes(needle));
 
-          if (needle && matchingSegments.length === 0 && !fallbackTextMatches && !(isLive && interimText?.toLowerCase().includes(needle))) {
+          const liveInterims = isLive
+            ? (interimItems && interimItems.length > 0
+                ? interimItems.filter(
+                    (item) =>
+                      !needle
+                      || item.text.toLowerCase().includes(needle)
+                      || (item.speakerLabel?.toLowerCase().includes(needle) ?? false),
+                  )
+                : interimText?.trim() && (!needle || interimText.toLowerCase().includes(needle))
+                  ? [{ utteranceId: 'single', track: 'mix' as const, startedAtMs: 0, text: interimText.trim() }]
+                  : [])
+            : [];
+
+          if (needle && matchingSegments.length === 0 && !fallbackTextMatches && liveInterims.length === 0) {
             return null;
           }
 
@@ -159,9 +175,19 @@ export function NoteTranscriptDrawer({
                 </p>
               ) : null}
 
-              {isLive && interimText?.trim() ? (
-                <div className="rounded-lg border border-dashed border-edge bg-surface-panel/70 p-2.5 leading-5 text-fg-muted">
-                  {interimText}
+              {liveInterims.length > 0 ? (
+                <div className="space-y-1">
+                  {liveInterims.map((item) => (
+                    <div
+                      key={item.track}
+                      className="rounded-lg border border-dashed border-edge bg-surface-panel/70 p-2.5 leading-5 text-fg-muted"
+                    >
+                      {item.speakerLabel ? (
+                        <div className="mb-0.5 text-[11px] font-medium text-accent-fg">{item.speakerLabel}</div>
+                      ) : null}
+                      <p className="whitespace-pre-wrap">{item.text}</p>
+                    </div>
+                  ))}
                 </div>
               ) : null}
             </section>

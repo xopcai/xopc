@@ -248,7 +248,7 @@ export function ChatPage({
   const { data: sessionMetadata } = useChatSessionMetadata(chatConversationId);
   const automationSetup = automationSetupRequested || Boolean(sessionMetadata?.identity?.customData?.automationSetup);
   const videoAvailable = (!embedded || personal) && !taskId && !agentSetup && !automationSetup;
-  const videoConversationId = videoAvailable ? chatConversationId : null;
+  const videoConversationId = videoAvailable && (readableHistoryReady || Boolean(mediaSourceId)) ? chatConversationId : null;
   const adjustVideoDraft = useCallback(() => {
     pushWelcomeDraftSeed(
       language === 'zh' ? '把视频草稿改成' : 'Adjust the video draft to ',
@@ -669,6 +669,8 @@ export function ChatPage({
     isExternalAgent: Boolean(welcomeAgent.execution),
     externalSupportsCompact: externalRuntimeMeta?.supportsCompact === true,
     chatConversationId,
+    messageCount: msgSlice.items.length,
+    scopedProject,
     isSessionTransitioning,
     canChangeWorkingDirectory,
     editingUserTurn,
@@ -968,8 +970,11 @@ export function ChatPage({
                           className="mb-6"
                         />
                       ) : null}
+                      <div
+                        key={compactWelcomeLayout ? 'chat-session-welcome' : (chatConversationId ?? 'chat-session-body')}
+                        className="chat-session-enter"
+                      >
                       <MessageList
-                        key={chatConversationId}
                         scrollRef={scrollRef}
                         messages={msgSlice.items}
                         timelineEntries={chatTimelineEntries}
@@ -1078,6 +1083,7 @@ export function ChatPage({
                           </>
                         )}
                       />
+                      </div>
                     </>
                   )}
                 </div>
@@ -1167,7 +1173,7 @@ export function ChatPage({
                 composerContext: !agentSetup && !embedded && !taskId && !editingUserTurn && !showConversationLoading && msgSlice.items.length === 0 ? {
                   project: scopedProject,
                   disabled: updatingContext || projectComposer.busy || (isSessionTransitioning && !session.projectPreparation),
-                  directoryStatus: session.projectPreparation ? (
+                  directoryStatus: (session.projectPreparation || Boolean(session.localDraft && scopedProject?.workspaceRoot?.trim())) ? (
                     <ProjectDirectoryStatus composer={projectComposer} />
                   ) : undefined,
                   workspacePath: session.effectiveWorkspacePath,
@@ -1187,14 +1193,14 @@ export function ChatPage({
                 setContextRefs: setComposerContextRefs,
                 maxContextRefs: prepareSendContext ? MAX_COMPOSER_CONTEXT_REFS - 1 : undefined,
                 onDraftAttachmentsChange: setComposerAttachmentSummaries,
-                disabled: readOnly || isLoadingHistory || projectComposer.busy || updatingContext,
+                disabled: readOnly || isLoadingHistory || projectComposer.busy,
                 sendDisabled:
                   followUp.controlPending
                   || followUp.control.phase === 'stopping'
                   || readOnly
                   || !session.modelConfigReady
                   || (!session.projectPreparation && isSessionTransitioning)
-                  || Boolean(session.projectPreparation && !projectComposer.allowed)
+                  || Boolean((session.projectPreparation || (session.localDraft && scopedProject?.workspaceRoot?.trim())) && !projectComposer.allowed)
                   || session.modelConfigSaving
                   || projectComposer.busy
                   || updatingContext,
@@ -1206,6 +1212,7 @@ export function ChatPage({
                   && (Boolean(session.projectPreparation) || Boolean(session.conversationId && !isSessionTransitioning)),
                 unboundDraftKey: session.conversationId ? undefined : JSON.stringify([pathname, searchParams.get('projectId')]),
                 getDraftHandoffTarget: projectComposer.getDraftHandoffTarget,
+                shouldPreserveUnboundDraft: projectComposer.shouldPreserveUnboundDraft,
                 prepareContextSession: session.projectPreparation ? projectComposer.prepareSession : undefined,
                 welcomeDraftSeed: injectedDraftSeed ?? welcomeDraftSeed,
                 welcomeIdeas: showWelcomeIdeas && welcomeIdeas.items.length > 0 ? (
@@ -1226,7 +1233,7 @@ export function ChatPage({
                         || readOnly
                         || !session.modelConfigReady
                         || (!session.projectPreparation && isSessionTransitioning)
-                        || Boolean(session.projectPreparation && !projectComposer.allowed)
+                        || Boolean((session.projectPreparation || (session.localDraft && scopedProject?.workspaceRoot?.trim())) && !projectComposer.allowed)
                         || session.modelConfigSaving
                         || projectComposer.busy
                         || updatingContext

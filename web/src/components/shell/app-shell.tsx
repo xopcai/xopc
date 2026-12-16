@@ -21,7 +21,6 @@ import { ElectronGatewayExitBanner } from '@/features/electron/electron-gateway-
 import { EndpointToolBridge } from '@/features/endpoint-tools/endpoint-tool-bridge';
 import { ElectronMenuListener } from '@/features/electron/electron-menu-listener';
 import { GatewayRestartBanner } from '@/features/gateway/gateway-restart-banner';
-import { GlobalSessionRecoveryBanner } from '@/features/gateway/session-recovery-banner-global';
 import { UpdateReminderBar } from '@/features/updater/update-reminder-bar';
 import { ExternalRuntimeHotDetectBanner } from '@/features/settings/agents/external-runtime-hot-detect-banner';
 import { useUpdateReminder } from '@/features/updater/use-update-reminder';
@@ -29,6 +28,8 @@ import { GlobalCommandPaletteHost } from '@/features/search/global-command-palet
 import { closeNotePreviewModalHref, NOTE_PREVIEW_MODAL_PARAM } from '@/features/notes/note-detail-route';
 import { closeProductPreviewHref, PRODUCT_PREVIEW_PARAM, resolveProductPreviewTarget } from '@/features/chat/product-preview/product-preview-route';
 import { GlobalQuickCaptureHost } from '@/features/notes/global-quick-capture';
+import { GlobalNoteRecorderHost } from '@/features/notes/recordings/global-note-recorder-host';
+import { resetNoteRecorderSession } from '@/features/notes/recordings/note-recorder-store';
 import { GatewayRealtimeBridge } from '@/features/gateway/gateway-realtime-bridge';
 import { ProductNotificationCoordinator } from '@/features/notifications/product-notification-coordinator';
 import { ReadAloudDockProvider } from '@/features/voice/read-aloud-dock';
@@ -121,6 +122,7 @@ export function AppShell() {
   const token = useGatewayStore((state) => state.conversationId);
   const baseUrl = useGatewayStore((state) => state.baseUrl);
   useLayoutEffect(() => clearReadAloudSession, [baseUrl, token]);
+  useLayoutEffect(() => resetNoteRecorderSession, [baseUrl, token]);
   return <VoiceCallProvider key={`${baseUrl}:${token ?? ''}`}><ReadAloudDockProvider>
     <AppShellContent />
     {token ? <GlobalMediaPlayer /> : null}
@@ -320,6 +322,7 @@ function AppShellContent() {
       <ExtensionNavigateListener />
       <GlobalCommandPaletteHost />
       <GlobalQuickCaptureHost />
+      <GlobalNoteRecorderHost />
       <Suspense fallback={null}>
         <CapabilitySettingsSheet />
         <SupportReportHost />
@@ -365,7 +368,6 @@ function AppShellContent() {
           <ElectronGatewayExitBanner />
           <UpdateReminderBar reminder={updateReminder} />
           <GatewayRestartBanner />
-          <GlobalSessionRecoveryBanner />
           <ExternalRuntimeHotDetectBanner />
         </TopBannerStack>
         <div className="flex min-h-0 min-w-0 flex-1 flex-row overflow-hidden">

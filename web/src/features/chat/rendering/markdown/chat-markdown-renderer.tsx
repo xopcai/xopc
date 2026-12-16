@@ -177,6 +177,31 @@ const schema = { ...defaultSchema, attributes: { ...defaultSchema.attributes,
   code: [...(defaultSchema.attributes?.code ?? []), ['className', /^language-/, 'math-inline', 'math-display'], 'data-xopc-math-source'],
 } };
 const baseRehype = [rehypeChatLinks, [rehypeSanitize, schema]] as NonNullable<BlockProps['rehypePlugins']>;
+const baseRehypeWithWorkspace = [...baseRehype, rehypeChatFileMentions] as NonNullable<BlockProps['rehypePlugins']>;
+const REMARK_PLUGINS_DEFAULT = [...Object.values(defaultRemarkPlugins), [remarkChatContent, { breaks: false }]] as NonNullable<BlockProps['remarkPlugins']>;
+const REMARK_PLUGINS_BREAKS = [...Object.values(defaultRemarkPlugins), [remarkChatContent, { breaks: true }]] as NonNullable<BlockProps['remarkPlugins']>;
+const STATIC_PLUGINS_NO_MATH = { cjk };
+const STATIC_PLUGINS_WITH_MATH = {
+  cjk,
+  math: {
+    name: 'katex' as const,
+    type: 'math' as const,
+    remarkPlugin: remarkXopcMath,
+    rehypePlugin: [rehypeXopcMath, { streaming: false }] as NonNullable<BlockProps['rehypePlugins']>[number],
+  },
+};
+const STREAMING_PLUGINS_WITH_MATH = {
+  cjk,
+  math: {
+    name: 'katex' as const,
+    type: 'math' as const,
+    remarkPlugin: remarkXopcMath,
+    rehypePlugin: [rehypeXopcMath, { streaming: true }] as NonNullable<BlockProps['rehypePlugins']>[number],
+  },
+};
+const FRAGMENT_CANDIDATE_RE = /\[\^|\buser-content-|\bid\s*=|\]\(#/i;
+const MATH_CANDIDATE_RE = /\$|\\\(|\\\[|```[ \t]*math\b|~~~[ \t]*math\b/i;
+const STATIC_NOOP_BLOCKS = () => [] as string[];
 
 const wholeDocument = (markdown: string) => /^\s{0,3}\[[^\]]+\]:|\[[^\]]+\]\[[^\]]*\]|\[\^/m.test(markdown);
 
@@ -196,23 +221,31 @@ const ChatBlock = memo(function ChatBlock(props: BlockProps) {
   const replacing = mounted.current && !props.content.startsWith(previousPrefix);
   // Let in-flight fades finish when the transport marks the response complete.
   const animate = (environment.streaming || ledger.starts.size > 0) && !wholeDocument(props.content) && !replacing;
-  const revealPlugin = useMemo(() => createRevealPlugin(ledger, animate, initial, budget, blockId), [ledger, animate, initial, settledRevision, budget, blockId]);
+  const revealPlugin = useMemo(
+    () => (animate ? createRevealPlugin(ledger, animate, initial, budget, blockId) : null),
+    [ledger, animate, initial, settledRevision, budget, blockId],
+  );
   const remaining = environment.mathRemaining[props.index] ?? 256;
-  const rehypePlugins = useMemo(() => [...(props.rehypePlugins ?? []).map(plugin => Array.isArray(plugin) && plugin[0] === rehypeXopcMath
-    ? [rehypeXopcMath, { streaming: environment.streaming, maxCount: remaining }] : plugin), revealPlugin] as NonNullable<BlockProps['rehypePlugins']>,
-  [props.rehypePlugins, revealPlugin, environment.streaming, remaining]);
+  const rehypePlugins = useMemo(() => {
+    const base = (props.rehypePlugins ?? []).map(plugin => Array.isArray(plugin) && plugin[0] === rehypeXopcMath
+      ? [rehypeXopcMath, { streaming: environment.streaming, maxCount: remaining }] : plugin);
+    return (revealPlugin ? [...base, revealPlugin] : base) as NonNullable<BlockProps['rehypePlugins']>;
+  }, [props.rehypePlugins, revealPlugin, environment.streaming, remaining]);
   const startedAt = performance.now();
 
   useLayoutEffect(() => {
     if (environment.metricsKey) recordStreamingParse(environment.metricsKey, performance.now() - startedAt);
-    ledger.length = Number(host.current?.querySelector('[data-xopc-watermark]')?.getAttribute('data-xopc-watermark') ?? 0);
+    if (animate || ledger.starts.size > 0) {
+      ledger.length = Number(host.current?.querySelector('[data-xopc-watermark]')?.getAttribute('data-xopc-watermark') ?? 0);
+    }
     if (replacing) ledger.starts.clear();
     previous.current = props.content;
     mounted.current = true;
     for (const [id, at] of ledger.starts) if (performance.now() - at >= REVEAL_DURATION_MS) ledger.starts.delete(id);
-  }, [props.content, environment.metricsKey, ledger, replacing]);
+  }, [props.content, environment.metricsKey, ledger, replacing, animate]);
 
   useEffect(() => {
+    if (!animate && ledger.starts.size === 0) return;
     const settle = () => {
       const selection = window.getSelection();
       if (selection && !selection.isCollapsed && host.current?.contains(selection.anchorNode)) return;
@@ -221,7 +254,7 @@ const ChatBlock = memo(function ChatBlock(props: BlockProps) {
     const timer = window.setTimeout(settle, REVEAL_DURATION_MS + 50);
     document.addEventListener('selectionchange', settle);
     return () => { window.clearTimeout(timer); document.removeEventListener('selectionchange', settle); };
-  }, [props.content, ledger]);
+  }, [props.content, ledger, animate]);
 
   return <div ref={host} className="markdown-stream-block">
     <PartErrorBoundary content={props.content}>
@@ -266,7 +299,12 @@ export const ChatMarkdownRenderer = memo(function ChatMarkdownRenderer({
   const [chatBlocks] = useState(createChatBlockParser);
   const literal = useMemo(() => longLiteral(content), [content]);
   const [initialBlocks] = useState(() => mode === 'streaming' && !literal ? chatBlocks(content).length : 0);
-  const plugins = useMemo(() => ({ cjk, math: { name: 'katex' as const, type: 'math' as const, remarkPlugin: remarkXopcMath, rehypePlugin: [rehypeXopcMath, { streaming }] as NonNullable<BlockProps['rehypePlugins']>[number] } }), [streaming]);
+  const hasMath = mode === 'streaming' || MATH_CANDIDATE_RE.test(content);
+  const plugins = streaming
+    ? STREAMING_PLUGINS_WITH_MATH
+    : hasMath
+      ? STATIC_PLUGINS_WITH_MATH
+      : STATIC_PLUGINS_NO_MATH;
   const [mathBudget] = useState(createMathBudget);
   const [trackImageLink] = useState(createDuplicateImageLinkTracker);
   const mathRemaining = useMemo(() => mathBudget(literal || mode === 'static' ? [] : chatBlocks(content)),
@@ -274,11 +312,14 @@ export const ChatMarkdownRenderer = memo(function ChatMarkdownRenderer({
   const environment = useMemo<Environment>(() => ({ openLink, linkError, streaming, initialBlocks, mathRemaining, metricsKey: streamingMetricsKey,
     trackImageLink, copy: codeCopy, renderMermaid, mermaidActions, openFile: onWorkspaceFileOpen, loadImage: onWorkspaceImageLoad, loadMediaImage: onMediaImageLoad,
   }), [openLink, linkError, streaming, initialBlocks, mathRemaining, streamingMetricsKey, trackImageLink, codeCopy, renderMermaid, mermaidActions, onWorkspaceFileOpen, onWorkspaceImageLoad, onMediaImageLoad]);
-  const remarkPlugins = useMemo(() => [...Object.values(defaultRemarkPlugins), [remarkChatContent, { breaks }]] as NonNullable<BlockProps['remarkPlugins']>, [breaks]);
-  const rehypePlugins = useMemo(() => [...baseRehype,
-    ...(onWorkspaceFileOpen ? [rehypeChatFileMentions] : []),
-    [rehypeChatFragments, { prefix: `xopc-markdown-${id}` }],
-  ] as NonNullable<BlockProps['rehypePlugins']>, [id, onWorkspaceFileOpen]);
+  const remarkPlugins = breaks ? REMARK_PLUGINS_BREAKS : REMARK_PLUGINS_DEFAULT;
+  const needsFragmentScoping = FRAGMENT_CANDIDATE_RE.test(content);
+  const hasWorkspaceFileOpen = Boolean(onWorkspaceFileOpen);
+  const rehypePlugins = useMemo(() => {
+    const shared = hasWorkspaceFileOpen ? baseRehypeWithWorkspace : baseRehype;
+    if (!needsFragmentScoping) return shared;
+    return [...shared, [rehypeChatFragments, { prefix: `xopc-markdown-${id}` }]] as NonNullable<BlockProps['rehypePlugins']>;
+  }, [id, hasWorkspaceFileOpen, needsFragmentScoping]);
   useLayoutEffect(() => {
     if (!performanceDiagnosticsEnabled || !responseRunId || !content.trim()) return;
     const frame = requestAnimationFrame(() => {
@@ -308,7 +349,7 @@ export const ChatMarkdownRenderer = memo(function ChatMarkdownRenderer({
         </div> : <Streamdown className={markdownClass}
           mode={mode} isAnimating={streaming} animated={false} parseIncompleteMarkdown={streaming}
           components={components} plugins={plugins} controls={false} BlockComponent={ChatBlock}
-          parseMarkdownIntoBlocksFn={chatBlocks} remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins}
+          parseMarkdownIntoBlocksFn={mode === 'static' ? STATIC_NOOP_BLOCKS : chatBlocks} remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins}
           urlTransform={defaultUrlTransform}>
           {content}
         </Streamdown>}

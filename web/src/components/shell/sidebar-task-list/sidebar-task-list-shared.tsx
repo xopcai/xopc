@@ -443,7 +443,7 @@ export function groupRecentSessions(sessions: SessionMetadata[]): Record<RecentP
 
 export function rowShellClass(isActive: boolean): string {
   return cn(
-    'sidebar-hover-row group relative flex min-h-[1.875rem] w-full min-w-0 items-center gap-1 rounded-lg text-left text-sm leading-5 transition-colors duration-150 ease-out',
+    'sidebar-hover-row group relative flex min-h-[1.875rem] w-full min-w-0 items-center gap-1 rounded-lg text-left text-sm leading-5 transition-[background-color,color,transform] duration-150 ease-out active:scale-[0.99] motion-reduce:active:scale-100',
     'focus-within:outline-none',
     isActive
       ? 'bg-accent-soft font-medium text-fg before:pointer-events-none before:absolute before:inset-y-1.5 before:left-0 before:w-0.5 before:rounded-full before:bg-accent'

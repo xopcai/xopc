@@ -652,7 +652,7 @@ describe('Deterministic React render & commit count regression gate', () => {
                 <ChatMarkdownRenderer
                   content={`${head}Growing tail${'x'.repeat(delta)}`}
                   streaming
-                  onWorkspaceFileOpen={unstable ? () => {} : noopOpenFile}
+                  onWorkspaceFileOpen={unstable ? (delta % 2 === 1 ? undefined : () => {}) : noopOpenFile}
                 />
               </MemoryRouter>,
             );

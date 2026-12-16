@@ -26,9 +26,31 @@ export function useChatSessionAgentContext(conversationId?: string | null) {
   useEffect(() => {
     if (!key) return;
     const onSessionUpdated = (event: Event) => {
-      const detail = (event as CustomEvent<{ key?: string; projectId?: string | null; handoffUpdated?: boolean }>).detail;
+      const detail = (event as CustomEvent<{
+        key?: string;
+        projectId?: string | null;
+        agentId?: string;
+        handoffUpdated?: boolean;
+      }>).detail;
       if (detail?.key !== key) return;
-      if ('projectId' in detail || detail.handoffUpdated) {
+      if ('projectId' in detail || typeof detail.agentId === 'string') {
+        const nextAgentId = typeof detail.agentId === 'string' && detail.agentId.trim()
+          ? detail.agentId.trim().toLowerCase()
+          : undefined;
+        const hasProject = 'projectId' in detail;
+        const nextProjectId = hasProject ? (detail.projectId?.trim() || null) : undefined;
+        void mutate(
+          (current) => (current
+            ? {
+                agentId: nextAgentId ?? current.agentId,
+                projectId: hasProject ? (nextProjectId ?? null) : current.projectId,
+              }
+            : undefined),
+          { revalidate: (current) => !current || Boolean(detail.handoffUpdated) },
+        );
+        return;
+      }
+      if (detail.handoffUpdated) {
         void mutate();
       }
     };
@@ -50,7 +72,7 @@ export async function resolveChatSessionAgentContext(
     };
   }
 
-  const session = await getSessionDetail(conversationId, { limit: 1 });
+  const session = await getSessionDetail(conversationId, { limit: 0 });
   return {
     agentId: (session.routing?.agentId ?? session.agentId).trim().toLowerCase(),
     projectId: session.projectId?.trim() || null,

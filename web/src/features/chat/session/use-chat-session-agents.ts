@@ -31,6 +31,11 @@ export function useChatSessionAgents(opts: {
   locationState: unknown;
   locationSearch: string;
   personal?: boolean;
+  onUpdateEmptySessionAgent?: (
+    conversationId: string,
+    agentId: string,
+    nextExternalAgentId?: string | null,
+  ) => Promise<boolean>;
 }) {
   const {
     navigate,
@@ -41,6 +46,7 @@ export function useChatSessionAgents(opts: {
     locationState,
     locationSearch,
     personal = false,
+    onUpdateEmptySessionAgent,
   } = opts;
   const token = useGatewayStore((s) => s.conversationId);
 
@@ -174,6 +180,20 @@ export function useChatSessionAgents(opts: {
       setPreferredAgentId(next);
       rememberSelectedAgent(next);
       if (curAgent !== next) {
+        if (curKey && !isNewRoute && !hasMessages && onUpdateEmptySessionAgent) {
+          const nextExternal = chatAgentsRef.current?.items.some((item) => item.id === next && Boolean(item.execution));
+          void onUpdateEmptySessionAgent(curKey, next, nextExternal ? next : null).then((updated) => {
+            if (updated || conversationIdRef.current !== curKey) return;
+            navigate(newChatHrefForProject(currentSessionContext?.projectId), {
+              replace: false,
+              state: {
+                agentId: next,
+                forceNewChat: true,
+              },
+            });
+          });
+          return;
+        }
         navigate(isNewRoute ? `/chat/new${locationSearch}` : newChatHrefForProject(currentSessionContext?.projectId), {
           replace: false,
           state: {
@@ -184,7 +204,17 @@ export function useChatSessionAgents(opts: {
         });
       }
     },
-    [currentSessionContext?.projectId, currentSessionAgentId, hasMessages, isNewRoute, locationSearch, locationState, navigate, conversationIdRef],
+    [
+      currentSessionContext?.projectId,
+      currentSessionAgentId,
+      hasMessages,
+      isNewRoute,
+      locationSearch,
+      locationState,
+      navigate,
+      conversationIdRef,
+      onUpdateEmptySessionAgent,
+    ],
   );
 
   useEffect(() => {

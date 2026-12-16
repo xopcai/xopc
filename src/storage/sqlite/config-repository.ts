@@ -97,6 +97,10 @@ export function updateSessionConfig(
   return setSessionConfig(conversationId, { ...existing, ...partial }, cwd);
 }
 
+export function clearSessionServiceTierOverride(conversationId: string): void {
+  SERVICE_TIER_STATE.delete(conversationId);
+}
+
 export function deleteSessionConfig(conversationId: string): void {
   notifyUserContextChange({ kind: 'session', id: conversationId });
   runSqliteWriteTransaction((db) => {

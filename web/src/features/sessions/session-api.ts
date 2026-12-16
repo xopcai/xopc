@@ -32,6 +32,7 @@ type SessionListPage = PaginatedResult<SessionMetadata> & {
   childrenByConversationId?: GatewaySidebarChatListResponse['childrenByConversationId'];
 };
 const listSessionsInflight = new Map<string, Promise<SessionListPage>>();
+const sessionDetailInflight = new Map<string, Promise<SessionDetail>>();
 
 export type SidebarChatListProject = GatewaySidebarChatListProject<Project>;
 export type SidebarChatListResponse = GatewaySidebarChatListResponse<Project>;
@@ -103,11 +104,21 @@ export async function getSessionDetail(
   key: string,
   options?: Parameters<typeof buildSessionDetailPath>[1],
 ): Promise<SessionDetail> {
-  const data = parseSessionResponse(
-    await fetchJson<unknown>(apiUrl(buildSessionDetailPath(key, options))),
-  );
-  if (!data.session) throw new Error('Session not found');
-  return data.session;
+  const url = apiUrl(buildSessionDetailPath(key, options));
+  const existing = sessionDetailInflight.get(url);
+  if (existing) return existing;
+
+  const pending = (async () => {
+    const data = parseSessionResponse(await fetchJson<unknown>(url));
+    if (!data.session) throw new Error('Session not found');
+    return data.session;
+  })().finally(() => {
+    if (sessionDetailInflight.get(url) === pending) {
+      sessionDetailInflight.delete(url);
+    }
+  });
+  sessionDetailInflight.set(url, pending);
+  return pending;
 }
 
 export async function resolveSession(
@@ -170,7 +181,11 @@ export async function unpinSession(key: string): Promise<void> {
   window.dispatchEvent(new CustomEvent('session-updated', { detail: { key, pinned: false } }));
 }
 
-export async function patchSessionProject(key: string, projectId: string | null): Promise<SessionDetail> {
+export async function patchSessionProject(
+  key: string,
+  projectId: string | null,
+  project?: Project | null,
+): Promise<SessionDetail> {
   const data = parseSessionResponse(
     await fetchJson<unknown>(apiUrl(`/api/sessions/${encodeURIComponent(key)}`), {
       method: 'PATCH',
@@ -178,11 +193,27 @@ export async function patchSessionProject(key: string, projectId: string | null)
     }),
   );
   if (!data.session) throw new Error('Session not found');
-  window.dispatchEvent(new CustomEvent('session-updated', { detail: { key, projectId } }));
+  window.dispatchEvent(new CustomEvent('session-updated', {
+    detail: project !== undefined ? { key, projectId, project } : { key, projectId },
+  }));
   window.dispatchEvent(new CustomEvent('session-model-config-stale', { detail: { conversationId: key } }));
   if (projectId) {
     window.dispatchEvent(new CustomEvent('project-updated', { detail: { id: projectId } }));
   }
+  return data.session;
+}
+
+export async function patchSessionAgent(key: string, agentId: string): Promise<SessionDetail> {
+  const normalized = agentId.trim().toLowerCase();
+  const data = parseSessionResponse(
+    await fetchJson<unknown>(apiUrl(`/api/sessions/${encodeURIComponent(key)}`), {
+      method: 'PATCH',
+      body: JSON.stringify({ agentId: normalized }),
+    }),
+  );
+  if (!data.session) throw new Error('Session not found');
+  window.dispatchEvent(new CustomEvent('session-updated', { detail: { key, agentId: normalized } }));
+  window.dispatchEvent(new CustomEvent('session-model-config-stale', { detail: { conversationId: key } }));
   return data.session;
 }
 

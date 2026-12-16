@@ -111,6 +111,8 @@ function SidebarTaskListContent({
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const activeConversationId = chatConversationIdFromPath(pathname);
+  const activeConversationIdRef = useRef(activeConversationId);
+  activeConversationIdRef.current = activeConversationId;
   const deletions = useSessionDeletions();
   const activeDeleted = activeConversationId !== undefined && deletions.get(activeConversationId) === 'deleted';
 
@@ -411,7 +413,7 @@ function SidebarTaskListContent({
   const runArchive = useCallback(async (key: string) => {
     try {
       await archiveSession(key);
-      if (activeConversationId === key) {
+      if (activeConversationIdRef.current === key) {
         navigate('/chat/new?projectScope=none', { state: { forceNewChat: true } });
       }
       refreshSidebar();
@@ -419,7 +421,7 @@ function SidebarTaskListContent({
     } catch {
       showComposerNotification('warning', sb.taskArchiveFailed, undefined, { duration: 3500 });
     }
-  }, [activeConversationId, navigate, refreshSidebar, sb.taskArchivedSuccess, sb.taskArchiveFailed]);
+  }, [navigate, refreshSidebar, sb.taskArchivedSuccess, sb.taskArchiveFailed]);
 
   const runUnarchive = useCallback(async (key: string) => {
     try {

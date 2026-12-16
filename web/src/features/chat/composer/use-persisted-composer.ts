@@ -11,12 +11,50 @@ import type { UseComposerAttachmentsReturn } from './use-composer-attachments';
 export type SavedEditSession = { mode: ComposerMode; drafts: Record<string, ComposerDraft> };
 type SavedComposer = { editSession?: SavedEditSession; text: string; attachments: Attachment[]; refs: ComposerContextRef[]; intakeReceipts?: string[] };
 type ActiveDraft = {
-  receipts: string[]; scope: string; ready: boolean; dirty: boolean; observe: boolean; snapshot: SavedComposer;
+  receipts: string[];
+  scope: string;
+  ready: boolean;
+  dirty: boolean;
+  observe: boolean;
+  hasPersisted: boolean;
+  lastPersisted?: SavedComposer;
+  snapshot: SavedComposer;
   storage: ReturnType<typeof composerDraftStorage<SavedComposer>>;
 };
 const editModeIdentity = (mode?: ComposerMode) => mode?.kind === 'editTurn' ? `turn:${mode.turnId}`
   : mode?.kind === 'editFollowUp' ? `input:${mode.inputId}:${mode.version}` : 'compose';
 const sameItems = <T,>(left: T[], right: T[]) => left.length === right.length && left.every((item, index) => item === right[index]);
+
+function buildPersistedPayload(snapshot: SavedComposer, receipts: string[]): SavedComposer | undefined {
+  const hasPayload = Boolean(
+    snapshot.text
+    || snapshot.attachments.length
+    || snapshot.refs.length
+    || (snapshot.editSession?.mode.kind !== undefined && snapshot.editSession.mode.kind !== 'compose'),
+  );
+  if (hasPayload) return { ...snapshot, intakeReceipts: receipts.slice() };
+  if (receipts.length) return { text: '', attachments: [], refs: [], intakeReceipts: receipts.slice() };
+  return undefined;
+}
+
+function samePersistedPayload(left: SavedComposer | undefined, right: SavedComposer | undefined): boolean {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  return left.text === right.text
+    && sameItems(left.attachments, right.attachments)
+    && sameItems(left.refs, right.refs)
+    && editModeIdentity(left.editSession?.mode) === editModeIdentity(right.editSession?.mode)
+    && sameItems(left.intakeReceipts ?? [], right.intakeReceipts ?? []);
+}
+
+function persistEntryIfChanged(entry: ActiveDraft, snapshot: SavedComposer): void {
+  const nextPayload = buildPersistedPayload(snapshot, entry.receipts);
+  if (entry.hasPersisted && samePersistedPayload(entry.lastPersisted, nextPayload)) return;
+  entry.hasPersisted = true;
+  entry.lastPersisted = nextPayload;
+  void enqueueWrite(entry.scope, () => entry.storage.write(nextPayload))
+    .catch(error => { console.warn('Composer draft persistence failed', error); });
+}
 
 // A newly mounted composer must wait for the previous instance's queued writes.
 const pendingWrites = new Map<string, Promise<void>>();
@@ -78,10 +116,46 @@ export async function seedComposerDraft(
   });
 }
 
+/** Append files loaded asynchronously after the user switched away from the originating conversation. */
+export async function appendAttachmentsToComposerDraft(
+  conversationId: string,
+  additions: Attachment[],
+): Promise<boolean> {
+  const target = conversationId.trim();
+  if (!target || target === 'new' || additions.length === 0) return false;
+  const identity = useGatewayStore.getState().conversationId;
+  if (!identity) return false;
+  const scope = JSON.stringify([identity, target]);
+  let appended = false;
+  await enqueueWrite(scope, async () => {
+    const storage = composerDraftStorage<SavedComposer>(target);
+    const saved = await storage.read().catch(() => undefined);
+    const existing = Array.isArray(saved?.attachments) ? saved.attachments : [];
+    const remaining = MAX_CHAT_ATTACHMENTS - existing.length;
+    if (remaining <= 0) return;
+    const deduped = additions
+      .filter((item) => !item.id || !existing.some((savedItem) => savedItem.id === item.id))
+      .slice(0, remaining);
+    if (deduped.length === 0) return;
+    appended = true;
+    await storage.write({
+      text: saved?.text ?? '',
+      attachments: [...existing, ...deduped],
+      refs: Array.isArray(saved?.refs) ? saved.refs : [],
+      ...(saved?.editSession ? { editSession: saved.editSession } : {}),
+      ...(saved?.intakeReceipts ? { intakeReceipts: saved.intakeReceipts } : {}),
+    });
+  }).catch((error) => {
+    console.warn('Composer draft attachment append failed', error);
+  });
+  return appended;
+}
+
 export function usePersistedComposer(id: string | null | undefined, editor: UseComposerEditorReturn,
   attachments: UseComposerAttachmentsReturn, refs: ComposerContextRef[], setRefs: (refs: ComposerContextRef[]) => void,
   editSession?: { snapshot: () => SavedEditSession; restore: (saved: SavedEditSession) => void; ready?: () => void },
-  unboundDraftKey?: string, getDraftHandoffTarget?: () => string | undefined): void {
+  unboundDraftKey?: string, getDraftHandoffTarget?: () => string | undefined,
+  shouldPreserveUnboundDraft?: () => boolean): void {
   const editorIdentity = editModeIdentity(editSession?.snapshot().mode);
   const identity = useGatewayStore(state => state.conversationId);
   const scope = identity && id ? JSON.stringify([identity, id]) : '';
@@ -96,15 +170,19 @@ export function usePersistedComposer(id: string | null | undefined, editor: UseC
     previousDraft.current = { identity, id, unboundDraftKey };
     const isProjectHandoff = previous?.identity === identity && previous?.id === null
       && Boolean(id) && id === getDraftHandoffTarget?.();
+    const isUnboundContextSwitch = previous?.identity === identity
+      && previous?.id === null && id === null
+      && previous?.unboundDraftKey !== unboundDraftKey
+      && Boolean(shouldPreserveUnboundDraft?.());
     const draftChanged = previous && (previous.identity !== identity || previous.id !== id || previous.unboundDraftKey !== unboundDraftKey);
-    const resetDraft = draftChanged && !isProjectHandoff;
+    const resetDraft = draftChanged && !isProjectHandoff && !isUnboundContextSwitch;
     if (resetDraft) {
       current.current.editor.resetEditor();
       current.current.attachments.clearAttachments();
       current.current.setRefs([]);
     }
     if (!scope || !id) { active.current = undefined; return; }
-    const entry: ActiveDraft = { receipts: [], scope, ready: false, dirty: false, observe: false,
+    const entry: ActiveDraft = { receipts: [], scope, ready: false, dirty: false, observe: false, hasPersisted: false,
       snapshot: {
         text: current.current.editor.valueRef.current,
         attachments: current.current.attachments.attachmentsRef.current,
@@ -123,10 +201,25 @@ export function usePersistedComposer(id: string | null | undefined, editor: UseC
       const live = current.current;
       // Never replace text or attachments entered while IndexedDB was opening.
       if (saved && !entry.dirty && !live.editor.valueRef.current && !live.attachments.attachmentsRef.current.length && !live.refs.length) {
-        live.editor.resetEditor({ nextText: saved.text });
-        live.attachments.setAttachments(saved.attachments);
-        live.setRefs(saved.refs);
+        const restoredText = saved.text ?? '';
+        const restoredAttachments = Array.isArray(saved.attachments) ? saved.attachments : [];
+        const restoredRefs = Array.isArray(saved.refs) ? saved.refs : [];
+        const restoredSnapshot: SavedComposer = {
+          text: restoredText,
+          attachments: restoredAttachments,
+          refs: restoredRefs,
+          editSession: saved.editSession ?? live.editSession?.snapshot(),
+        };
+        entry.snapshot = restoredSnapshot;
+        entry.hasPersisted = true;
+        entry.lastPersisted = buildPersistedPayload(restoredSnapshot, entry.receipts);
+        live.setRefs(restoredRefs);
+        live.attachments.setAttachments(restoredAttachments);
+        live.editor.resetEditor({ nextText: restoredText });
         if (saved.editSession) live.editSession?.restore(saved.editSession);
+      } else if (!saved && !entry.dirty) {
+        entry.hasPersisted = true;
+        entry.lastPersisted = undefined;
       }
     }).catch(error => { console.warn('Composer draft restoration failed', error); })
       .finally(() => {
@@ -135,8 +228,19 @@ export function usePersistedComposer(id: string | null | undefined, editor: UseC
         if (loaded) current.current.editSession?.ready?.();
         setHydration(value => value + 1);
       });
-    return () => { if (active.current === entry) active.current = undefined; };
-  }, [scope, id, identity, unboundDraftKey, getDraftHandoffTarget]);
+    return () => {
+      if (entry.ready || entry.dirty) {
+        const live = current.current;
+        persistEntryIfChanged(entry, {
+          text: live.editor.valueRef.current,
+          attachments: live.attachments.attachmentsRef.current,
+          refs: live.refs,
+          editSession: live.editSession?.snapshot(),
+        });
+      }
+      if (active.current === entry) active.current = undefined;
+    };
+  }, [scope, id, identity, unboundDraftKey, getDraftHandoffTarget, shouldPreserveUnboundDraft]);
 
   useLayoutEffect(() => {
     const entry = active.current;
@@ -153,9 +257,7 @@ export function usePersistedComposer(id: string | null | undefined, editor: UseC
     const entry = active.current;
     if (!entry || entry.scope !== scope || (!entry.ready && !entry.dirty)) return;
     const snapshot: SavedComposer = { text: editor.value, attachments: attachments.attachments, refs, editSession: current.current.editSession?.snapshot() };
-    const payload = snapshot.text || snapshot.attachments.length || refs.length || snapshot.editSession?.mode.kind !== undefined && snapshot.editSession.mode.kind !== 'compose' ? snapshot : undefined;
-    void enqueueWrite(scope, () => entry.storage.write(payload ? { ...payload, intakeReceipts: entry.receipts } : entry.receipts.length ? { text: '', attachments: [], refs: [], intakeReceipts: entry.receipts } : undefined))
-      .catch(error => { console.warn('Composer draft persistence failed', error); });
+    persistEntryIfChanged(entry, snapshot);
   }, [scope, hydration, editor.value, attachments.attachments, refs, editorIdentity]);
 
   useEffect(() => {
@@ -174,6 +276,8 @@ export function usePersistedComposer(id: string | null | undefined, editor: UseC
       try {
         const snapshot: SavedComposer = { text: live.editor.valueRef.current, attachments: live.attachments.attachmentsRef.current, refs: live.refs, intakeReceipts: entry.receipts.slice(), editSession: live.editSession?.snapshot() };
         await enqueueWrite(scope, () => entry.storage.write(snapshot));
+        entry.hasPersisted = true;
+        entry.lastPersisted = snapshot;
       } catch (error) {
         entry.receipts = entry.receipts.filter(id => id !== intakeId);
         throw error;

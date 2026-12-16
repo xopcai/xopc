@@ -57,6 +57,8 @@ export interface NoteRecordingLiveStreamClientOptions {
   micStream?: MediaStream;
   systemStream?: MediaStream;
   language?: string;
+  resumeFromAudioMs?: number;
+  nextSequence?: number;
   onInterim?: (event: LiveInterimEvent) => void;
   onSegment?: (segment: NoteRecordingSegment) => void;
   onStreamingAvailable?: (available: boolean) => void;
@@ -75,6 +77,12 @@ export class NoteRecordingLiveStreamClient {
 
   constructor(private readonly options: NoteRecordingLiveStreamClientOptions) {
     this.tracks = options.micStream && options.systemStream ? ['mic', 'system'] : ['mix'];
+    if (typeof options.resumeFromAudioMs === 'number' && Number.isFinite(options.resumeFromAudioMs)) {
+      this.audioOffsetMs = Math.max(0, options.resumeFromAudioMs);
+    }
+    if (typeof options.nextSequence === 'number' && Number.isInteger(options.nextSequence)) {
+      this.nextSequence = Math.max(0, options.nextSequence);
+    }
   }
 
   async start(): Promise<boolean> {
@@ -136,6 +144,7 @@ export class NoteRecordingLiveStreamClient {
         tracks: this.tracks,
         ...(this.options.language ? { language: this.options.language } : {}),
         nextSequence: this.nextSequence,
+        ...(this.audioOffsetMs > 0 ? { resumeFromAudioMs: this.audioOffsetMs } : {}),
       });
 
       await this.startPcmCaptures();

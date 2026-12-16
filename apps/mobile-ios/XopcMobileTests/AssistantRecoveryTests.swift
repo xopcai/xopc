@@ -308,6 +308,103 @@ extension AssistantRecoveryTests {
         state.pauseConversation(); first.continuation.finish()
     }
 
+    @Test func switchingBackRestoresWarmProjectedMessagesBeforeNetworkSettles() async throws {
+        let state = AssistantState()
+        let convA = ConversationSelection.existing(id: "conv-a", title: "A", agentId: "main")
+        let convB = ConversationSelection.existing(id: "conv-b", title: "B", agentId: "main")
+
+        var gatewayA = GatewayStub()
+        gatewayA.historyCacheScope = "scope-1"
+        gatewayA.historyMessages = [
+            WireMessage(id: "m-a", messageId: nil, turnId: nil, role: "assistant",
+                        content: .text("**Cached A**"), deliveries: nil, rawContent: nil,
+                        toolCalls: nil, attachments: nil, media: nil, metadata: nil)
+        ]
+        var gatewayB = GatewayStub()
+        gatewayB.historyCacheScope = "scope-1"
+        gatewayB.historyMessages = [
+            WireMessage(id: "m-b", messageId: nil, turnId: nil, role: "user",
+                        content: .text("Message B"), deliveries: nil, rawContent: nil,
+                        toolCalls: nil, attachments: nil, media: nil, metadata: nil)
+        ]
+
+        await state.loadConversation(convA, using: gatewayA)
+        await state.loadConversation(convB, using: gatewayB)
+        #expect(state.messages.map(\.text) == ["Message B"])
+
+        let gate = PendingReceiptGate()
+        let diskCacheProbe = AsyncCounter()
+        gatewayA.onCachedHistory = {
+            await diskCacheProbe.increment()
+            return nil
+        }
+        gatewayA.historyDelay = { await gate.wait() }
+
+        let switchBack = Task { await state.loadConversation(convA, using: gatewayA) }
+        for _ in 0 ..< 100 {
+            if await gate.sendCount > 0 { break }
+            await Task.yield()
+        }
+        #expect(!state.isLoadingHistory)
+        #expect(state.messages.map(\.text) == ["**Cached A**"])
+        #expect(!state.messages[0].markdownParts.isEmpty)
+        #expect(await diskCacheProbe.value == 0)
+
+        await gate.release()
+        await switchBack.value
+    }
+
+    @Test func warmSnapshotIsScopedByGatewayHistoryScope() async {
+        let state = AssistantState()
+        let convA = ConversationSelection.existing(id: "conv-a", title: "A", agentId: "main")
+        let convB = ConversationSelection.existing(id: "conv-b", title: "B", agentId: "main")
+        var gatewayA = GatewayStub()
+        gatewayA.historyCacheScope = "scope-1"
+        gatewayA.historyMessages = [
+            WireMessage(id: "m-a", messageId: nil, turnId: nil, role: "assistant",
+                        content: .text("Scoped A"), deliveries: nil, rawContent: nil,
+                        toolCalls: nil, attachments: nil, media: nil, metadata: nil)
+        ]
+        var gatewayB = GatewayStub()
+        gatewayB.historyCacheScope = "scope-1"
+
+        await state.loadConversation(convA, using: gatewayA)
+        await state.loadConversation(convB, using: gatewayB)
+
+        let otherScopeGate = PendingReceiptGate()
+        var otherScopeGateway = GatewayStub()
+        otherScopeGateway.historyCacheScope = "scope-2"
+        otherScopeGateway.historyDelay = { await otherScopeGate.wait() }
+        let crossScopeSwitch = Task { await state.loadConversation(convA, using: otherScopeGateway) }
+        for _ in 0 ..< 100 {
+            if await otherScopeGate.sendCount > 0 { break }
+            await Task.yield()
+        }
+        #expect(state.isLoadingHistory)
+        #expect(state.messages.isEmpty)
+        await otherScopeGate.release()
+        await crossScopeSwitch.value
+    }
+
+    @Test func secondaryConversationHydrationRunsConcurrently() async {
+        let state = AssistantState()
+        let conversation = ConversationSelection.existing(id: "conv-parallel", title: "Parallel", agentId: "main")
+        let barrier = ConcurrentArrivalBarrier(required: 4)
+        var gateway = GatewayStub()
+        gateway.historyMessages = [
+            WireMessage(id: "m-1", messageId: nil, turnId: nil, role: "user",
+                        content: .text("Hi"), deliveries: nil, rawContent: nil,
+                        toolCalls: nil, attachments: nil, media: nil, metadata: nil)
+        ]
+        gateway.onFetchContext = { await barrier.arrive() }
+        gateway.onFetchClarification = { await barrier.arrive() }
+        gateway.onFetchSecretRequests = { await barrier.arrive() }
+        gateway.onFetchChatScheduleState = { await barrier.arrive() }
+
+        await state.loadConversation(conversation, using: gateway)
+        #expect(await barrier.arrivedCount == 4)
+    }
+
     private func recoveryDelta(_ text: String, offset: Int) -> RunStreamEvent {
         RunStreamEvent(name: "assistant_delta", sequence: offset + 1, messageId: "answer", delta: text,
                        offset: offset, status: nil, errorMessage: nil, toolName: nil, stage: nil)
@@ -334,5 +431,33 @@ private final class RunReplayStreams: @unchecked Sendable {
 
     func next() -> AsyncThrowingStream<RunStreamEvent, Error> {
         lock.withLock { streams.isEmpty ? AsyncThrowingStream { $0.finish() } : streams.removeFirst() }
+    }
+}
+
+private actor AsyncCounter {
+    private(set) var value = 0
+    func increment() { value += 1 }
+}
+
+private actor ConcurrentArrivalBarrier {
+    private let required: Int
+    private(set) var arrivedCount = 0
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    init(required: Int) {
+        self.required = required
+    }
+
+    func arrive() async {
+        arrivedCount += 1
+        if arrivedCount >= required {
+            let pending = waiters
+            waiters.removeAll()
+            for waiter in pending { waiter.resume() }
+            return
+        }
+        await withCheckedContinuation { continuation in
+            waiters.append(continuation)
+        }
     }
 }

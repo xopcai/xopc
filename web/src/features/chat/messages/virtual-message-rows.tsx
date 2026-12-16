@@ -1,4 +1,4 @@
-import { Component, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { Component, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
 
 import { chatScrollBehavior } from '@/features/chat/scroll/chat-scroll-geometry';
@@ -91,7 +91,7 @@ export function VirtualMessageRows({ rows, scrollRef, renderRow, footer }: {
   renderRow: (row: MessageRowDescriptor) => ReactNode;
 }) {
   const handle = useRef<VirtuosoHandle>(null);
-  const [parent, setParent] = useState<HTMLElement | undefined>();
+  const [parent, setParent] = useState<HTMLElement | undefined>(() => scrollRef.current ?? undefined);
   const [selectionViewport, setSelectionViewport] = useState(HISTORY_OVERSCAN);
   const [position, setPosition] = useState({ rows, first: 1_000_000_000 });
   if (position.rows !== rows) {
@@ -101,7 +101,10 @@ export function VirtualMessageRows({ rows, scrollRef, renderRow, footer }: {
     setPosition({ rows, first: position.first - Math.max(0, prepended) + Math.max(0, removed) });
   }
 
-  useEffect(() => { setParent(scrollRef.current ?? undefined); }, [scrollRef]);
+  useLayoutEffect(() => {
+    const next = scrollRef.current ?? undefined;
+    setParent(current => (current === next ? current : next));
+  }, [scrollRef]);
   useLayoutEffect(() => {
     if (!parent) return;
     const revealOffset = (offset: number) => {

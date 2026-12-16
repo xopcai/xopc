@@ -30,8 +30,12 @@ import { automationApi } from '@/features/automations/automation-api';
 import { AutomationRunList } from '@/features/automations/automation-run-list';
 import { showComposerNotification } from '@/features/chat/composer/composer-notifications';
 import { useChatRunPresenceStore } from '@/features/chat/session/chat-run-presence-store';
+import {
+  cancelSessionPrefetch,
+  prefetchChatSession,
+  scheduleSessionPrefetch,
+} from '@/features/chat/session/session-prefetch';
 import { SessionAgentAvatar } from '@/features/chat/session/session-agent-avatar';
-import { useSessionRecoveryStore } from '@/features/chat/session/session-recovery-store';
 import { useSidebarSessionAgentRun } from '@/features/chat/session/use-sidebar-session-agent-run';
 import { resolveSessionAgentId } from '@/features/sessions/session-agent-resolve';
 import { pinSession, unpinSession } from '@/features/sessions/session-api';
@@ -95,23 +99,7 @@ const SidebarTaskChildRow = memo(function SidebarTaskChildRow({
   );
 });
 
-export const SidebarTaskRow = memo(function SidebarTaskRow({
-  session,
-  isActive,
-  onNavigate,
-  onRequestRename,
-  onRequestMoveToProject,
-  onRequestArchive,
-  onRequestUnarchive,
-  onRequestDelete,
-  sb,
-  sess,
-  clipboard,
-  defaultUnnamedTitle,
-  contextLabel,
-  projectDefaultAgentId,
-  sort,
-}: {
+type SidebarTaskRowProps = {
   session: SessionMetadata;
   isActive: boolean;
   contextLabel?: string;
@@ -127,17 +115,24 @@ export const SidebarTaskRow = memo(function SidebarTaskRow({
   clipboard: ReturnType<typeof messages>['clipboard'];
   defaultUnnamedTitle: string;
   sort?: SidebarSortSpec;
+};
+
+type ExpandableRowState = {
+  automationId?: string;
+  taskGroup?: SidebarTaskGroup;
+  hasExpandableContent: boolean;
+  tasksExpanded: boolean;
+  toggleExpanded: () => void;
+  activeTaskId?: string;
+  selectedRunId?: string;
+};
+
+function SidebarTaskRowWithExpandable(props: SidebarTaskRowProps & {
+  taskGroup?: SidebarTaskGroup;
+  automationId?: string;
 }) {
-  const taskGroup = useContext(TaskGroupsContext)[session.key];
-  const sidebarAgents = useContext(SidebarAgentsContext);
+  const { session, taskGroup, automationId } = props;
   const location = useLocation();
-  const language = useLocaleStore((state) => state.language);
-  const setup = isAutomationConfigurationSession(session)
-    ? (session.customData?.automationSetup as { automationId?: unknown })
-    : undefined;
-  const automationId = typeof setup?.automationId === 'string' && setup.automationId.trim()
-    ? setup.automationId
-    : undefined;
   const searchParams = new URLSearchParams(location.search);
   const selectedRunId = location.pathname === '/automations' && searchParams.get('automation') === automationId
     ? (searchParams.get('run') ?? undefined)
@@ -155,6 +150,103 @@ export const SidebarTaskRow = memo(function SidebarTaskRow({
   useEffect(() => {
     if (activeChild) setTasksExpanded(true);
   }, [activeChild]);
+
+  return (
+    <SidebarTaskRowCore
+      {...props}
+      expandable={{
+        automationId,
+        taskGroup,
+        hasExpandableContent,
+        tasksExpanded,
+        toggleExpanded: () => setTasksExpanded((value) => !value),
+        activeTaskId,
+        selectedRunId,
+      }}
+    />
+  );
+}
+
+function sameSortSpec(left?: SidebarSortSpec, right?: SidebarSortSpec): boolean {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  if (
+    left.containerId !== right.containerId
+    || left.itemId !== right.itemId
+    || left.canMoveToProject !== right.canMoveToProject
+    || left.sessionPinned !== right.sessionPinned
+    || left.onReorder !== right.onReorder
+    || left.onMoveSessionToProject !== right.onMoveSessionToProject
+    || left.itemIds.length !== right.itemIds.length
+  ) {
+    return false;
+  }
+  for (let i = 0; i < left.itemIds.length; i++) {
+    if (left.itemIds[i] !== right.itemIds[i]) return false;
+  }
+  return true;
+}
+
+function areSidebarTaskRowPropsEqual(prev: SidebarTaskRowProps, next: SidebarTaskRowProps): boolean {
+  return (
+    prev.session === next.session
+    && prev.isActive === next.isActive
+    && prev.contextLabel === next.contextLabel
+    && prev.projectDefaultAgentId === next.projectDefaultAgentId
+    && prev.onNavigate === next.onNavigate
+    && prev.onRequestRename === next.onRequestRename
+    && prev.onRequestMoveToProject === next.onRequestMoveToProject
+    && prev.onRequestArchive === next.onRequestArchive
+    && prev.onRequestUnarchive === next.onRequestUnarchive
+    && prev.onRequestDelete === next.onRequestDelete
+    && prev.sb === next.sb
+    && prev.sess === next.sess
+    && prev.clipboard === next.clipboard
+    && prev.defaultUnnamedTitle === next.defaultUnnamedTitle
+    && sameSortSpec(prev.sort, next.sort)
+  );
+}
+
+export const SidebarTaskRow = memo(function SidebarTaskRow(props: SidebarTaskRowProps) {
+  const taskGroup = useContext(TaskGroupsContext)[props.session.key];
+  const setup = isAutomationConfigurationSession(props.session)
+    ? (props.session.customData?.automationSetup as { automationId?: unknown })
+    : undefined;
+  const automationId = typeof setup?.automationId === 'string' && setup.automationId.trim()
+    ? setup.automationId
+    : undefined;
+  if (taskGroup?.items.length || automationId) {
+    return <SidebarTaskRowWithExpandable {...props} taskGroup={taskGroup} automationId={automationId} />;
+  }
+  return <SidebarTaskRowCore {...props} />;
+}, areSidebarTaskRowPropsEqual);
+
+function SidebarTaskRowCore({
+  session,
+  isActive,
+  onNavigate,
+  onRequestRename,
+  onRequestMoveToProject,
+  onRequestArchive,
+  onRequestUnarchive,
+  onRequestDelete,
+  sb,
+  sess,
+  clipboard,
+  defaultUnnamedTitle,
+  contextLabel,
+  projectDefaultAgentId,
+  sort,
+  expandable,
+}: SidebarTaskRowProps & { expandable?: ExpandableRowState }) {
+  const sidebarAgents = useContext(SidebarAgentsContext);
+  const language = useLocaleStore((state) => state.language);
+  const automationId = expandable?.automationId;
+  const taskGroup = expandable?.taskGroup;
+  const hasExpandableContent = expandable?.hasExpandableContent ?? false;
+  const tasksExpanded = expandable?.tasksExpanded ?? false;
+  const activeTaskId = expandable?.activeTaskId;
+  const selectedRunId = expandable?.selectedRunId;
 
   const identity = resolveSessionIdentity(session);
   const showChannelIcon = isAutomationConfigurationSession(session) || identity.source !== 'workbench' || identity.purpose !== 'chat';
@@ -188,7 +280,6 @@ export const SidebarTaskRow = memo(function SidebarTaskRow({
       ? sb.taskSessionSideChatWaiting
       : sb.taskSessionSideChatRunning;
   const runPresence = useChatRunPresenceStore((state) => state.runs[session.key]);
-  const pendingRecovery = useSessionRecoveryStore((state) => state.byConversationId[session.key]);
   const title = sessionTitle(session, defaultUnnamedTitle);
   const rowTooltip = [title, showChannelIcon ? identityLabel : undefined, runtimeSummary, contextLabel]
     .filter(Boolean)
@@ -281,7 +372,7 @@ export const SidebarTaskRow = memo(function SidebarTaskRow({
                 ? (tasksExpanded ? sb.automationRunsCollapse : sb.automationRunsExpand)
                 : (tasksExpanded ? sb.delegatedTasksCollapse : sb.delegatedTasksExpand)}
               aria-expanded={tasksExpanded}
-              onClick={() => setTasksExpanded((value) => !value)}
+              onClick={() => expandable?.toggleExpanded()}
             >
               <ChevronDown
                 className={cn('size-3 motion-safe:transition-transform duration-150', !tasksExpanded && '-rotate-90')}
@@ -298,6 +389,21 @@ export const SidebarTaskRow = memo(function SidebarTaskRow({
             title={rowTooltip}
             aria-label={rowTooltip}
             aria-current={isActive ? 'page' : undefined}
+            onPointerEnter={() => {
+              if (!isActive) scheduleSessionPrefetch(session.key);
+            }}
+            onPointerLeave={() => {
+              cancelSessionPrefetch(session.key);
+            }}
+            onPointerDown={(event) => {
+              if (!isActive && event.button === 0) prefetchChatSession(session.key);
+            }}
+            onFocus={() => {
+              if (!isActive) scheduleSessionPrefetch(session.key);
+            }}
+            onBlur={() => {
+              cancelSessionPrefetch(session.key);
+            }}
             onClick={() => onNavigate?.()}
             onDoubleClick={(event) => {
               event.preventDefault();
@@ -319,13 +425,6 @@ export const SidebarTaskRow = memo(function SidebarTaskRow({
                 <span className="absolute size-full animate-ping rounded-full bg-accent/70" aria-hidden />
                 <span className="relative size-1.5 rounded-full bg-accent" aria-hidden />
               </span>
-            ) : pendingRecovery ? (
-              <span
-                data-session-recovery="pending"
-                className="size-2 shrink-0 rounded-full bg-amber-500 ring-2 ring-amber-500/25"
-                title={sb.taskSessionRecoveryPending}
-                aria-label={sb.taskSessionRecoveryPending}
-              />
             ) : runPresence?.unread ? (
               <span
                 className={cn(
@@ -513,4 +612,4 @@ export const SidebarTaskRow = memo(function SidebarTaskRow({
       </div>
     </SidebarSortableItem>
   );
-});
+}

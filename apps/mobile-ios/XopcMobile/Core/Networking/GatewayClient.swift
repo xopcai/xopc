@@ -21,6 +21,7 @@ extension GatewayServing {
 }
 
 protocol GatewayServing: Sendable {
+    var historyCacheScope: String { get }
     func fetchAgents() async throws -> AgentCatalog
     func fetchConversationHistory(search: String, offset: Int, scope: ConversationHistoryScope) async throws -> ConversationPage
     func fetchPinnedConversationHistory(offset: Int, scope: ConversationHistoryScope) async throws -> ConversationPage
@@ -74,6 +75,10 @@ protocol GatewayServing: Sendable {
 }
 
 extension GatewayServing {
+    var historyCacheScope: String {
+        ""
+    }
+
     func cachedHistory(conversationID _: String) async -> ConversationHistory? {
         nil
     }

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react';
 
 import { registerComposerFileReceiver } from './composer-file-reference';
+import { appendAttachmentsToComposerDraft } from './use-persisted-composer';
 import type { Attachment } from '@/features/chat/attachments/attachment-utils';
 import { formatFileSize, MAX_CHAT_ATTACHMENTS } from '@/features/chat/attachments/attachment-utils';
 import type { WireAttachment } from '@/features/chat/composer/composer.types';
@@ -43,8 +44,10 @@ export function useComposerAttachments(options: UseComposerAttachmentsOptions): 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const attachmentsRef = useRef(attachments);
   const onAttachmentsChangeRef = useRef(onAttachmentsChange);
+  const conversationIdRef = useRef(options.conversationId);
   attachmentsRef.current = attachments;
   onAttachmentsChangeRef.current = onAttachmentsChange;
+  conversationIdRef.current = options.conversationId;
 
   const setAttachments = useCallback<React.Dispatch<React.SetStateAction<Attachment[]>>>((update) => {
     const next = typeof update === 'function' ? update(attachmentsRef.current) : update;
@@ -80,6 +83,7 @@ export function useComposerAttachments(options: UseComposerAttachmentsOptions): 
   const appendFiles = useCallback(
     async (files: File[], typeOverride?: Attachment['type']) => {
       if (files.length === 0) return;
+      const startedConversationId = conversationIdRef.current;
       const remaining = MAX_CHAT_ATTACHMENTS - attachmentsRef.current.length;
       if (remaining <= 0) {
         showComposerNotification('warning', m.maxAttachmentsReached, { max: MAX_CHAT_ATTACHMENTS });
@@ -125,6 +129,13 @@ export function useComposerAttachments(options: UseComposerAttachmentsOptions): 
       const next = loaded
         .filter((a): a is Attachment => a !== null)
         .map((attachment) => (typeOverride ? { ...attachment, type: typeOverride } : attachment));
+      if (next.length === 0) return;
+      if (conversationIdRef.current !== startedConversationId) {
+        if (startedConversationId && startedConversationId !== 'new') {
+          await appendAttachmentsToComposerDraft(startedConversationId, next);
+        }
+        return;
+      }
       setAttachments((a) => [...a, ...next]);
     },
     [m.attachmentFileTooLarge, m.attachmentLoadFailed, m.maxAttachmentsReached, m.maxAttachmentsTruncated],

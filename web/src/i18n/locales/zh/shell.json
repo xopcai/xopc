@@ -173,7 +173,6 @@
     "taskSessionSideChatWaiting": "侧边对话等待处理",
     "taskSessionAgentCompleted": "有新的回复结果",
     "taskSessionAgentFailed": "回复需要处理",
-    "taskSessionRecoveryPending": "已中断，等待恢复",
     "automationRunsExpand": "展开执行记录",
     "automationRunsCollapse": "收起执行记录",
     "delegatedTasksExpand": "展开派发任务",

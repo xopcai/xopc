@@ -133,9 +133,9 @@ export const MessageList = memo(function MessageList({
   const language = useLocaleStore((s) => s.language);
   const m = messages(language);
 
-  // Start paginated sessions in the virtual list before the first prepend. Keep the
-  // same scroller when the oldest page arrives, even if many rows were hidden.
-  const needsWindow = Boolean(scrollRef && list.length && (hasMoreHistory || list.length >= 100));
+  // Start paginated or moderately long sessions in the virtual list before the first prepend.
+  // Keep the same scroller when the oldest page arrives, even if many rows were hidden.
+  const needsWindow = Boolean(scrollRef && list.length && (hasMoreHistory || list.length >= 24));
   const [windowed, setWindowed] = useState(needsWindow);
   // Switching scrollers during a live append would pull a reader back to the tail.
   const virtualized = Boolean(scrollRef && list.length && (windowed || (needsWindow && !readingHistory)));

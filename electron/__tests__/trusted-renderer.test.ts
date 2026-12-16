@@ -6,11 +6,21 @@ const electronMocks = vi.hoisted(() => {
   const readText = vi.fn(() => 'clipboard-secret');
   const fromWebContents = vi.fn();
   const getFocusedWindow = vi.fn();
+  const getSources = vi.fn();
+  const getMediaAccessStatus = vi.fn(() => 'granted');
+  const setPermissionCheckHandler = vi.fn();
+  const setPermissionRequestHandler = vi.fn();
+  const setDisplayMediaRequestHandler = vi.fn();
   return {
     writeText,
     readText,
     fromWebContents,
     getFocusedWindow,
+    getSources,
+    getMediaAccessStatus,
+    setPermissionCheckHandler,
+    setPermissionRequestHandler,
+    setDisplayMediaRequestHandler,
   };
 });
 
@@ -24,9 +34,18 @@ vi.mock('electron', () => ({
     writeText: electronMocks.writeText,
     readText: electronMocks.readText,
   },
-  desktopCapturer: { getSources: vi.fn() },
-  session: { defaultSession: {} },
+  desktopCapturer: { getSources: electronMocks.getSources },
+  session: {
+    defaultSession: {
+      setPermissionCheckHandler: electronMocks.setPermissionCheckHandler,
+      setPermissionRequestHandler: electronMocks.setPermissionRequestHandler,
+      setDisplayMediaRequestHandler: electronMocks.setDisplayMediaRequestHandler,
+    },
+  },
   shell: { openExternal: vi.fn() },
+  systemPreferences: {
+    getMediaAccessStatus: electronMocks.getMediaAccessStatus,
+  },
 }));
 
 vi.mock('../menu.js', () => ({
@@ -44,7 +63,10 @@ import {
   isTrustedElectronRendererUrl,
   setTrustedDesktopOrigin,
 } from '../ipc/trusted-renderer.js';
-import { registerWindowShellIpc } from '../ipc/window-shell-ipc.js';
+import {
+  registerSessionPermissionHandlers,
+  registerWindowShellIpc,
+} from '../ipc/window-shell-ipc.js';
 
 function createMockWindow(url: string) {
   let fullscreen = false;
@@ -290,5 +312,56 @@ describe('registerWindowShellIpc authorization checks', () => {
     handlers.get('window:fullscreen-enter')!(trustedEvent);
     handlers.get('window:fullscreen-exit')!(trustedEvent);
     expect(handlers.get('window:fullscreen-is')!(trustedEvent)).toBe(false);
+  });
+});
+
+describe('registerSessionPermissionHandlers display-media security', () => {
+  it('grants loopback audio only to the exact main frame with a matching trusted origin and OS screen access', async () => {
+    const primarySource = { id: 'screen:0:0', name: 'Entire Screen' };
+    electronMocks.getSources.mockResolvedValue([primarySource]);
+    electronMocks.getMediaAccessStatus.mockReturnValue('granted');
+
+    const origin = 'http://127.0.0.1:18790';
+    setTrustedDesktopOrigin(origin);
+    const main = createMockWindow(`${origin}/#/notes/n1`);
+
+    registerSessionPermissionHandlers({ getMainWindow: () => main.win });
+    const handler = electronMocks.setDisplayMediaRequestHandler.mock.calls.at(-1)?.[0] as (
+      request: { frame?: unknown; securityOrigin?: string; audioRequested?: boolean },
+      callback: (streams: Record<string, unknown>) => void,
+    ) => void;
+    expect(handler).toBeTypeOf('function');
+
+    const invoke = (req: { frame?: unknown; securityOrigin?: string; audioRequested?: boolean }) =>
+      new Promise<Record<string, unknown>>((resolve) => {
+        handler(req, resolve);
+      });
+
+    // Trusted main frame + matching origin -> grants loopback audio
+    await expect(
+      invoke({ frame: main.mainFrame, securityOrigin: origin, audioRequested: true }),
+    ).resolves.toEqual({ video: primarySource, audio: 'loopback' });
+
+    // Child iframe (even when frame.top === mainFrame) -> rejected
+    const childIframe = { url: 'https://untrusted.example/', top: main.mainFrame };
+    await expect(
+      invoke({ frame: childIframe, securityOrigin: origin, audioRequested: true }),
+    ).resolves.toEqual({});
+
+    // Empty / missing securityOrigin -> rejected
+    await expect(
+      invoke({ frame: main.mainFrame, securityOrigin: '', audioRequested: true }),
+    ).resolves.toEqual({});
+
+    // Cross-origin request -> rejected
+    await expect(
+      invoke({ frame: main.mainFrame, securityOrigin: 'https://evil.example', audioRequested: true }),
+    ).resolves.toEqual({});
+
+    // Denied OS screen permission -> rejected
+    electronMocks.getMediaAccessStatus.mockReturnValue('denied');
+    await expect(
+      invoke({ frame: main.mainFrame, securityOrigin: origin, audioRequested: true }),
+    ).resolves.toEqual({});
   });
 });

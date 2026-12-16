@@ -498,8 +498,6 @@ export function cancelQueuedSessionInput(conversationId: string, id: string, ver
   });
 }
 
-const CRASH_SENTINEL_WINDOW_MS = 15 * 60_000;
-
 export function recoverSessionInputState(now = Date.now()): string[] {
   return runSqliteWriteTransaction((db) => {
     const keys = db.prepare(`SELECT DISTINCT conversation_id FROM session_inputs WHERE status IN ('queued','running','injecting')`)
@@ -516,66 +514,6 @@ export function recoverSessionInputState(now = Date.now()): string[] {
         OR session_inputs.created_at_ms >= json_extract(wait.data_json, '$.createdAt')) LIMIT 1
     ) WHERE kind = 'message' AND status IN ('running','injecting')
       AND (payload_json IS NULL OR json_extract(payload_json, '$.connectionBarrier') = 1)`).run();
-    // Synthesize crash sentinels for recently active ordinary runs that did not
-    // go through graceful shutdown (e.g. OOM / SIGKILL / supervisor respawn) so restart recovery
-    // evaluates them through the exact same L1/L2/L3 safety gate.
-    const recentCrashed = db.prepare(`SELECT input.id, input.conversation_id, input.run_id,
-        session.active_transcript_id AS transcript_id, runtime.owner_boot_id
-      FROM session_inputs input
-      JOIN sessions session ON session.conversation_id = input.conversation_id
-      LEFT JOIN session_input_runtime runtime ON runtime.conversation_id = input.conversation_id
-      WHERE input.kind = 'message'
-        AND input.status = 'running'
-        AND input.task_run_id IS NULL
-        AND input.run_id IS NOT NULL
-        AND (input.payload_json IS NULL OR json_extract(input.payload_json, '$.restartContinuation') = 1)
-        AND MAX(
-          input.updated_at_ms,
-          COALESCE(runtime.updated_at_ms, 0),
-          COALESCE((SELECT MAX(cp.updated_at_ms) FROM run_stream_checkpoints cp WHERE cp.run_id = input.run_id), 0),
-          COALESCE((SELECT MAX(j.updated_at_ms) FROM tool_execution_journal j WHERE j.run_id = input.run_id), 0)
-        ) >= ?
-        AND NOT EXISTS (
-          SELECT 1 FROM restart_sentinels sentinel
-          WHERE sentinel.conversation_id = input.conversation_id AND sentinel.status = 'pending'
-        )
-        AND NOT EXISTS (
-          SELECT 1 FROM session_connection_waits wait
-          WHERE wait.conversation_id = input.conversation_id AND wait.status IN ('open','queued')
-        )`).all(now - CRASH_SENTINEL_WINDOW_MS) as Array<{
-      id: string;
-      conversation_id: string;
-      run_id: string;
-      transcript_id: string;
-      owner_boot_id: string | null;
-    }>;
-    for (const crashed of recentCrashed) {
-      db.prepare(`INSERT INTO restart_sentinels(
-          conversation_id, run_id, input_id, transcript_id, boot_id, reason, status,
-          created_at_ms, expires_at_ms, updated_at_ms
-        ) VALUES (?, ?, ?, ?, ?, 'crash', 'pending', ?, ?, ?)
-        ON CONFLICT(conversation_id) DO UPDATE SET
-          run_id = excluded.run_id,
-          input_id = excluded.input_id,
-          transcript_id = excluded.transcript_id,
-          boot_id = excluded.boot_id,
-          reason = 'crash',
-          status = 'pending',
-          detail_json = NULL,
-          created_at_ms = excluded.created_at_ms,
-          expires_at_ms = excluded.expires_at_ms,
-          updated_at_ms = excluded.updated_at_ms`)
-        .run(
-          crashed.conversation_id,
-          crashed.run_id,
-          crashed.id,
-          crashed.transcript_id,
-          crashed.owner_boot_id ?? 'unknown',
-          now,
-          now + CRASH_SENTINEL_WINDOW_MS,
-          now,
-        );
-    }
     db.prepare(`UPDATE session_inputs SET status = 'interrupted', error = 'Gateway restarted during delivery',
       version = version + 1, updated_at_ms = ? WHERE status IN ('running','injecting')
         OR (status = 'queued' AND effective_delivery = 'steer' AND task_run_id IS NOT NULL)`).run(now);

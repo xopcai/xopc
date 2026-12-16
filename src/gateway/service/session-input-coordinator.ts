@@ -1031,23 +1031,13 @@ export class SessionInputCoordinator {
     for (const conversationId of new Set([
       ...interrupted,
       ...sentinelRecovery.resumedConversations,
-      ...sentinelRecovery.pausedConversations,
+      ...sentinelRecovery.skippedConversations,
       ...listActiveExternalTurnReplacementConversations(),
       ...reconcileConnectionWaits(true),
       ...reconcileBrowserAssistance(),
     ])) {
       this.publish(conversationId);
       void this.drain(conversationId);
-    }
-    if (
-      interrupted.length > 0
-      || sentinelRecovery.resumedConversations.length > 0
-      || sentinelRecovery.pausedConversations.length > 0
-    ) {
-      this.deps.emit('session.recovery.changed', {
-        resumedConversations: sentinelRecovery.resumedConversations,
-        pausedConversations: sentinelRecovery.pausedConversations,
-      });
     }
   }
 }
