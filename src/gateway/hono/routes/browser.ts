@@ -25,6 +25,7 @@ import {
   setBrowserTabBinding,
 } from '../../../storage/sqlite/browser-tab-binding-repository.js';
 import { registerEmbeddedBrowserRoutes } from './browser-embedded.js';
+import { registerBrowserVaultRoutes } from './browser-vault.js';
 
 interface ExtensionStatusPayload {
   running: boolean;
@@ -228,6 +229,7 @@ function managedErrorResponse(c: Context, error: unknown) {
 export function registerBrowserRoutes(authenticated: Hono, deps: AuthenticatedRouteDeps): void {
   const { service, strictRateLimitMiddleware } = deps;
   registerEmbeddedBrowserRoutes(authenticated, deps);
+  registerBrowserVaultRoutes(authenticated, deps);
 
   authenticated.post('/api/browser/profile/clear-site', strictRateLimitMiddleware, bodyLimit({ maxSize: 4096 }), async (c) => {
     if (!hasGatewayScope(getGatewayPrincipal(c).scopes, 'gateway.admin')) return c.json({ error: 'Forbidden' }, 403);
@@ -261,6 +263,7 @@ export function registerBrowserRoutes(authenticated: Hono, deps: AuthenticatedRo
         available: true, mode: 'extension' as const, status: 'needs_user' as const, handoffBrowser: 'embedded' as const,
         runId: wait.originRunId,
         browserSessionId: wait.checkpoint.browserSessionId, browserTabId: target.tabId, assistanceId: wait.id,
+        ...(wait.checkpoint.category ? { assistanceCategory: wait.checkpoint.category } : {}),
         url: target.origin, reason: wait.checkpoint.reason,
         sourceDevice: grant ? service.endpointTools.registry.get(grant.endpointId)?.displayName : undefined,
       });
@@ -271,7 +274,8 @@ export function registerBrowserRoutes(authenticated: Hono, deps: AuthenticatedRo
         available: true, mode: 'extension' as const, status: 'needs_user' as const,
         runId: wait.originRunId,
         browserSessionId: wait.checkpoint.browserSessionId, assistanceId: wait.id,
-        url: target.origin, sourceDevice: service.endpointTools.registry.get(target.endpointId)?.displayName,
+        ...(wait.checkpoint.category ? { assistanceCategory: wait.checkpoint.category } : {}),
+        url: target.origin, reason: wait.checkpoint.reason, sourceDevice: service.endpointTools.registry.get(target.endpointId)?.displayName,
       });
     }
     const target = service.browserPreviews.currentTarget(conversationId);

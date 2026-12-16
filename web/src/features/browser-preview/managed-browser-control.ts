@@ -10,6 +10,8 @@ import { apiUrl } from '@/lib/url';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useRightWorkspaceStore } from '@/stores/right-workspace-store';
 
+export type BrowserAssistanceCategory = 'login' | 'captcha' | 'mfa' | 'payment' | 'confirmation' | 'other';
+
 export interface BrowserPreviewStatus {
   available: boolean;
   mode?: 'managed' | 'extension';
@@ -21,6 +23,7 @@ export interface BrowserPreviewStatus {
   previewTargetId?: string;
   assistanceId?: string;
   assistanceStatus?: 'open' | 'queued' | 'resuming';
+  assistanceCategory?: BrowserAssistanceCategory;
   reason?: string;
   actionLabel?: string;
   url?: string;
@@ -56,6 +59,14 @@ export async function stopManagedBrowserTask(conversationId: string, clientId: s
   await fetchJson(apiUrl(`/api/browser/managed/${encodeURIComponent(conversationId)}/stop`), {
     method: 'POST',
     body: JSON.stringify({ clientId, browserSessionId: target.browserSessionId, assistanceId: target.assistanceId, runId: target.runId }),
+  });
+}
+
+export async function resumeManagedBrowserTask(conversationId: string, clientId: string, target: BrowserPreviewStatus): Promise<void> {
+  await fetchJson(apiUrl(`/api/browser/managed/${encodeURIComponent(conversationId)}/handback`), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ clientId, browserSessionId: target.browserSessionId, assistanceId: target.assistanceId }),
   });
 }
 
@@ -197,7 +208,10 @@ export function useManagedBrowserControl(conversationId: string, workspaceTabId:
   const changeControl = useCallback(async (action: 'takeover' | 'handback', requested?: TakeoverRequest) => {
     if (inFlight.current) return;
     const current = statusRef.current;
-    if (action === 'handback' && !current?.ownControl) return;
+    const canResumeFromNeedsUser = action === 'handback'
+      && current?.status === 'needs_user'
+      && Boolean(requested?.assistanceId ?? current?.assistanceId);
+    if (action === 'handback' && !current?.ownControl && !canResumeFromNeedsUser) return;
     const browserSessionId = requested?.sessionId ?? current?.browserSessionId;
     if (!browserSessionId || (expectedSession && expectedSession !== browserSessionId)) return;
     inFlight.current = true;
@@ -210,7 +224,7 @@ export function useManagedBrowserControl(conversationId: string, workspaceTabId:
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           clientId, browserSessionId, assistanceId: requested?.assistanceId ?? current?.assistanceId,
-          ...(action === 'handback' ? { epoch: current?.controlEpoch } : {}),
+          ...(action === 'handback' && current?.ownControl ? { epoch: current.controlEpoch } : {}),
         }),
       });
       ++revision.current;

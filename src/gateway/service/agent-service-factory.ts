@@ -6,6 +6,7 @@ import type { ManagedBrowserLiveRuntime } from '../../browser/managed-live-runti
 import type { BrowserRuntime } from '../../browser/runtime/browser-runtime.js';
 import type { EmbeddedBrowserGrantRegistry } from '../../browser/embedded/grant-registry.js';
 import type { BrowserSetupService } from '../../browser/setup/service.js';
+import type { BrowserVaultService } from '../../browser/vault/browser-vault.js';
 import type { ChannelManager } from '../../channels/manager.js';
 import type { ChatPreviewService } from '../../chat-previews/index.js';
 import { getAgentDefaultModelRef, type Config } from '../../config/schema.js';
@@ -40,6 +41,7 @@ export interface GatewayAgentServiceFactoryDeps {
   realtime: RealtimeRuntime;
   browserPreviews: BrowserPreviewRuntime;
   managedBrowserLive: ManagedBrowserLiveRuntime;
+  browserVault?: BrowserVaultService;
   managedBrowserRuntimes: Map<string, BrowserRuntime>;
   embeddedBrowserGrants?: EmbeddedBrowserGrantRegistry;
   automationService: AutomationService;
@@ -104,6 +106,7 @@ export function createGatewayAgentService(deps: GatewayAgentServiceFactoryDeps):
       }
     },
     getBrowserSetupService: () => deps.getBrowserSetup(),
+    getBrowserVault: () => deps.browserVault,
     getMcpSetupService: () => deps.getMcpSetup(),
     getSelfConfigService: () => deps.getSelfConfig(),
     getSetupSceneService: () => deps.getSetupScenes(),

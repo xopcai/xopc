@@ -1,7 +1,15 @@
 import { getSessionInteractionPolicy, PLAN_MODE_INSTRUCTIONS } from '../session/interaction-policy.js';
 import { getMcpSetupResumeInput } from '../mcp/continuation-input.js';
+import type { BrowserObservation } from '@xopcai/browser-control-contract';
 import { withBrowserWriteGuard } from '../../browser/runtime/write-guard.js';
 import { browserAssistance, isBrowserAssistanceSuspended } from '../../browser/assistance.js';
+import {
+  detectAssistantBarrierBlocker,
+  detectAssistantTakeoverIntent,
+  detectBrowserTakeoverBarrier,
+  formatTakeoverNotice,
+  inferTakeoverCategory,
+} from '../../browser/takeover-detection.js';
 import { foldOlderBrowserObservations } from '../../browser/observation/fold-history.js';
 import { isNestedCodemodePolicy } from './codemode-extension.js';
 import { ProviderUsageScopeError } from '../../providers/model-usage.js';
@@ -854,6 +862,12 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
     let lengthRecoveryExhausted = false;
     let browserStopped = false;
     let browserNotice: string | undefined;
+    let autoTakeoverTriggered = false;
+    let browserUsedInTurn = false;
+    let browserClosedInTurn = false;
+    let lastBrowserTarget: 'builtin' | 'chrome' | undefined;
+    let lastBrowserObservation: BrowserObservation | undefined;
+    let lastBrowserUrl: string | undefined;
     let connectionStopped = false;
     let clarificationStopped = false;
     let secretStopped = false;
@@ -1021,6 +1035,39 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
       if (browserStopped && context.toolCall.name === 'browser_use') {
         const details = context.result.details as { reason?: string } | undefined;
         if (typeof details?.reason === 'string') browserNotice = details.reason.slice(0, 500);
+      }
+      if (context.toolCall.name === 'browser_use') {
+        const args = context.args as { action?: unknown; browserTarget?: unknown } | undefined;
+        const action = typeof args?.action === 'string' ? args.action : undefined;
+        if (action === 'close' && !context.isError) {
+          browserClosedInTurn = true;
+        } else if (action !== 'close') {
+          browserUsedInTurn = true;
+          browserClosedInTurn = false;
+          if (args?.browserTarget === 'builtin' || args?.browserTarget === 'chrome') {
+            lastBrowserTarget = args.browserTarget;
+          }
+          const details = context.result.details as {
+            receipt?: { observation?: BrowserObservation };
+            error?: { observation?: BrowserObservation };
+          } | undefined;
+          const obs = details?.receipt?.observation ?? details?.error?.observation;
+          if (obs) {
+            lastBrowserObservation = obs;
+            if (obs.url) lastBrowserUrl = obs.url;
+          }
+        }
+      } else if (context.toolCall.name === 'delegate_subagent') {
+        const args = context.args as { mode?: unknown; browserTarget?: unknown } | undefined;
+        if (args?.mode === 'browser') {
+          browserUsedInTurn = true;
+          browserClosedInTurn = false;
+          if (args.browserTarget === 'builtin' || args.browserTarget === 'chrome') {
+            lastBrowserTarget = args.browserTarget;
+          }
+          const details = context.result.details as { hostFacts?: { finalUrl?: string } } | undefined;
+          if (details?.hostFacts?.finalUrl) lastBrowserUrl = details.hostFacts.finalUrl;
+        }
       }
       connectionStopped ||= isConnectionSuspended(conversationId, runId);
       clarificationStopped ||= isClarificationSuspended(conversationId, runId);
@@ -1434,19 +1481,96 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
         },
       );
 
+      if (
+        !browserStopped
+        && browserUsedInTurn
+        && !browserClosedInTurn
+        && !connectionStopped
+        && !clarificationStopped
+        && !secretStopped
+        && !taskWaitStopped
+        && !policyStopped
+        && !runAbortSignal.aborted
+        && !isAssistantTurnFailed(session.agent)
+        && !isAssistantTurnAborted(session.agent)
+      ) {
+        const assistantText = lastAssistantPlainText(session)?.trim() ?? '';
+        const barrier = detectBrowserTakeoverBarrier(lastBrowserObservation);
+        const assistantAskedForTakeover = detectAssistantTakeoverIntent(assistantText);
+        const blockedByBarrier = Boolean(barrier) && detectAssistantBarrierBlocker(assistantText);
+        if (assistantAskedForTakeover || blockedByBarrier) {
+          const browserTool = liveTools.get('browser_use');
+          if (browserTool) {
+            const preferZh = assistantText ? /[\u4e00-\u9fff]/.test(assistantText) : true;
+            const category = barrier?.category ?? inferTakeoverCategory({
+              reason: assistantText,
+              url: lastBrowserObservation?.url ?? lastBrowserUrl,
+              observation: lastBrowserObservation,
+            });
+            const reason = barrier
+              ? (preferZh ? barrier.defaultReasonZh : barrier.defaultReasonEn)
+              : (preferZh
+                ? '请在浏览器中完成当前操作，完成后点击「完成并交还」继续任务。'
+                : 'Complete the required step in the browser, then click "Done, hand back" to resume.');
+            try {
+              await runWithEmbeddedExecutionSession(
+                conversationId,
+                () => browserTool.execute(
+                  `auto-takeover:${runId}`,
+                  {
+                    action: 'request_user',
+                    category,
+                    reason,
+                    ...(lastBrowserTarget ? { browserTarget: lastBrowserTarget } : {}),
+                  },
+                  runAbortSignal,
+                ),
+                runId,
+              );
+              if (isBrowserAssistanceSuspended(conversationId, runId)) {
+                browserStopped = true;
+                autoTakeoverTriggered = true;
+                browserNotice = reason;
+                log.info(
+                  { conversationId, runId, category, url: lastBrowserObservation?.url ?? lastBrowserUrl, assistantAskedForTakeover, barrierDetected: Boolean(barrier) },
+                  'Auto-triggered browser takeover to keep live session open',
+                );
+              }
+            } catch (err) {
+              log.warn({ err, conversationId, runId }, 'Auto-triggered browser takeover failed');
+            }
+          }
+        }
+      }
+
       if (browserStopped) {
         const wait = browserAssistance(conversationId);
         browserNotice ??= wait?.checkpoint.reason.slice(0, 500);
-        const text = `需要你在浏览器中完成一步操作。${browserNotice ? ` ${browserNotice}` : ''}`;
-        const notice: AssistantMessage = { role: 'assistant', content: [{ type: 'text', text }],
-          api: resolvedModel.api, provider: resolvedModel.provider, model: resolvedModel.id,
-          usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
-          stopReason: 'stop', timestamp: Date.now() };
-        runner.piSm.appendMessage(notice);
-        session.agent.state.messages = [...session.agent.state.messages, notice];
-        onEvent?.({ type: 'message_start', runId, message: notice });
-        onEvent?.({ type: 'message_end', runId, message: notice });
-        runner.piSm.appendCustomEntry('browser_assistance_required', { runId, waitId: wait?.id });
+        const existingReply = lastAssistantPlainText(session)?.trim();
+        if (!autoTakeoverTriggered || !existingReply) {
+          const preferZh = existingReply
+            ? /[\u4e00-\u9fff]/.test(existingReply)
+            : !browserNotice || /[\u4e00-\u9fff]/.test(browserNotice);
+          const text = formatTakeoverNotice({
+            category: wait?.checkpoint.category,
+            reason: browserNotice,
+            url: wait?.checkpoint.url,
+            language: preferZh ? 'zh' : 'en',
+          });
+          const notice: AssistantMessage = { role: 'assistant', content: [{ type: 'text', text }],
+            api: resolvedModel.api, provider: resolvedModel.provider, model: resolvedModel.id,
+            usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+            stopReason: 'stop', timestamp: Date.now() };
+          runner.piSm.appendMessage(notice);
+          session.agent.state.messages = [...session.agent.state.messages, notice];
+          onEvent?.({ type: 'message_start', runId, message: notice });
+          onEvent?.({ type: 'message_end', runId, message: notice });
+        }
+        runner.piSm.appendCustomEntry('browser_assistance_required', {
+          runId,
+          waitId: wait?.id,
+          ...(autoTakeoverTriggered ? { autoTriggered: true } : {}),
+        });
       }
       if (connectionStopped) runner.piSm.appendCustomEntry('connection_required', { runId, conversationId });
       if (clarificationStopped) runner.piSm.appendCustomEntry('clarification_required', { runId, conversationId });

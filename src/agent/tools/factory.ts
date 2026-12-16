@@ -206,6 +206,7 @@ export interface ToolFactoryDeps {
   canConfigureEndpoint?: (endpointId: string) => boolean;
   deliverOutbound?: (msg: import('../../infra/bus/index.js').OutboundMessage) => Promise<void>;
   getBrowserSetupService?: () => import('../../browser/setup/service.js').BrowserSetupService | undefined;
+  getBrowserVault?: () => import('../../browser/vault/browser-vault.js').BrowserVaultService | undefined;
   getMcpSetupService?: () => import('../mcp/conversation-setup.js').McpConversationSetup | undefined;
   getSelfConfigService?: () => import('../../self-config/service.js').SelfConfigService | undefined;
   getSetupSceneService?: () => import('../../self-config/setup-engine.js').UnifiedSetupSceneService | undefined;
@@ -1373,6 +1374,7 @@ export class AgentToolsFactory {
                 ? undefined
                 : this.deps.getBrowserSetupService?.(),
               getAgentId: () => resolvedAgentId,
+              getVault: () => this.deps.getBrowserVault?.(),
               getTaskId: () => this.deps.sharedBrowserRuntime?.taskKey
                 ?? options?.conversationId
                 ?? this.deps.getCurrentContext()?.conversationId

@@ -53,6 +53,7 @@ export interface AgentServiceConfig {
   /** Gateway: direct verified outbound delivery for proactive cross-channel sends. */
   deliverOutbound?: (msg: OutboundMessage) => Promise<void>;
   getBrowserSetupService?: () => import('../browser/setup/service.js').BrowserSetupService | undefined;
+  getBrowserVault?: () => import('../browser/vault/browser-vault.js').BrowserVaultService | undefined;
   getMcpSetupService?: () => import('./mcp/conversation-setup.js').McpConversationSetup | undefined;
   getSelfConfigService?: () => import('../self-config/service.js').SelfConfigService | undefined;
   getSetupSceneService?: () => import('../self-config/setup-engine.js').UnifiedSetupSceneService | undefined;

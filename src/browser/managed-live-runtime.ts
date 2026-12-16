@@ -17,6 +17,7 @@ import { createLogger } from '../utils/logger.js';
 import { latestBrowserOutcome, saveBrowserOutcome } from './browser-outcome.js';
 import { activeBrowserApproval, cancelBrowserApproval } from './browser-approval.js';
 import { browserAssistance, cancelBrowserAssistance, type BrowserAssistanceCheckpoint } from './assistance.js';
+import type { BrowserAssistanceCategory } from './takeover-detection.js';
 import type {
   BrowserInteractiveInput,
   BrowserInteractiveKey,
@@ -60,6 +61,7 @@ export interface ManagedBrowserLiveSnapshot {
   browserTabId?: string;
   assistanceId?: string;
   assistanceStatus?: 'open' | 'queued' | 'resuming';
+  assistanceCategory?: BrowserAssistanceCategory;
   reason?: string;
   actionLabel?: string;
   url: string;
@@ -397,6 +399,7 @@ export class ManagedBrowserLiveRuntime {
       browserTabId: entry.handle.getActiveTabId?.(),
       assistanceId: openWait?.id,
       assistanceStatus: openWait?.status as ManagedBrowserLiveSnapshot['assistanceStatus'],
+      ...(openWait?.checkpoint.category ? { assistanceCategory: openWait.checkpoint.category } : {}),
       reason: openWait?.checkpoint.reason,
       ...(entry.actionLabel && state === 'running' ? { actionLabel: entry.actionLabel } : {}),
       url: entry.handle.getUrl() || entry.url,
@@ -635,8 +638,14 @@ export class ManagedBrowserLiveRuntime {
     const entry = this.requireLiveEntry(conversationId);
     this.checkTarget(entry, browserSessionId, assistanceId);
     this.expireControlLeaseIfNeeded(entry);
-    if (browserSessionId && (!entry.controlOwner || epoch !== entry.controlOwner.epoch)) {
-      const wait = browserAssistance(conversationId);
+    const wait = browserAssistance(conversationId);
+    const openMatchingWait = Boolean(
+      assistanceId
+      && wait?.id === assistanceId
+      && wait.status === 'open'
+      && wait.checkpoint.browserSessionId === entry.browserSessionId,
+    );
+    if (browserSessionId && ((entry.controlOwner && epoch !== entry.controlOwner.epoch) || (!entry.controlOwner && !openMatchingWait))) {
       const status = this.status(conversationId, actorKey);
       if (status && assistanceId && wait?.id === assistanceId && (wait.status === 'queued' || wait.status === 'resuming')) return status;
       throw new ManagedBrowserLiveError('BROWSER_CONTROL_LOST', 'Browser control is no longer active. Take over again to continue.', 409);
@@ -654,7 +663,6 @@ export class ManagedBrowserLiveRuntime {
     this.deps.setHumanControlled?.(conversationId, false);
     this.clearPrivacyPauseForAll(entry);
     entry.handle.invalidateRefs();
-    const wait = browserAssistance(conversationId);
     if (wait?.status === 'open' && wait.checkpoint.browserSessionId === entry.browserSessionId) {
       this.deps.resumeBrowserAssistance(conversationId, wait.id);
     }
@@ -675,6 +683,74 @@ export class ManagedBrowserLiveRuntime {
     };
     this.emitStatusChanged(conversationId);
     return snapshot;
+  }
+
+  async fillVaultCredentials(
+    conversationId: string,
+    actorKey: string,
+    epoch: number,
+    expectedOrigin: string,
+    credentials: { username: string; password: string },
+  ): Promise<{ filledUsername: boolean; filledPassword: boolean; origin: string }> {
+    const entry = this.requireLiveEntry(conversationId);
+    this.expireControlLeaseIfNeeded(entry);
+    if (!entry.controlOwner || entry.controlOwner.actorKey !== actorKey || entry.controlOwner.epoch !== epoch) {
+      throw new ManagedBrowserLiveError('BROWSER_CONTROL_LOST', 'Take over the browser before filling saved credentials.', 409);
+    }
+    const liveUrl = entry.handle.getUrl() || entry.url;
+    let liveOrigin: string;
+    try {
+      liveOrigin = new URL(liveUrl).origin;
+    } catch {
+      throw new ManagedBrowserLiveError('VAULT_ORIGIN_MISMATCH', 'The current browser page does not have a valid site origin.', 409);
+    }
+    if (liveOrigin !== expectedOrigin) {
+      throw new ManagedBrowserLiveError(
+        'VAULT_ORIGIN_MISMATCH',
+        `This credential belongs to ${expectedOrigin}, not ${liveOrigin}.`,
+        409,
+      );
+    }
+    if (typeof entry.handle.fillCredentials !== 'function') {
+      throw new ManagedBrowserLiveError('VAULT_FILL_UNSUPPORTED', 'Direct credential autofill is not supported on this browser driver.', 409);
+    }
+    entry.controlOwner.leaseExpiresAt = Date.now() + MANAGED_BROWSER_CONTROL_LEASE_MS;
+    const result = await entry.handle.fillCredentials(expectedOrigin, credentials);
+    return { ...result, origin: liveOrigin };
+  }
+
+  async fillVaultTotp(
+    conversationId: string,
+    actorKey: string,
+    epoch: number,
+    expectedOrigin: string,
+    code: string,
+  ): Promise<{ filled: boolean; origin: string }> {
+    const entry = this.requireLiveEntry(conversationId);
+    this.expireControlLeaseIfNeeded(entry);
+    if (!entry.controlOwner || entry.controlOwner.actorKey !== actorKey || entry.controlOwner.epoch !== epoch) {
+      throw new ManagedBrowserLiveError('BROWSER_CONTROL_LOST', 'Take over the browser before filling a 2FA code.', 409);
+    }
+    const liveUrl = entry.handle.getUrl() || entry.url;
+    let liveOrigin: string;
+    try {
+      liveOrigin = new URL(liveUrl).origin;
+    } catch {
+      throw new ManagedBrowserLiveError('VAULT_ORIGIN_MISMATCH', 'The current browser page does not have a valid site origin.', 409);
+    }
+    if (liveOrigin !== expectedOrigin) {
+      throw new ManagedBrowserLiveError(
+        'VAULT_ORIGIN_MISMATCH',
+        `This 2FA authenticator belongs to ${expectedOrigin}, not ${liveOrigin}.`,
+        409,
+      );
+    }
+    if (typeof entry.handle.fillTotpCode !== 'function') {
+      throw new ManagedBrowserLiveError('VAULT_FILL_UNSUPPORTED', 'Direct 2FA autofill is not supported on this browser driver.', 409);
+    }
+    entry.controlOwner.leaseExpiresAt = Date.now() + MANAGED_BROWSER_CONTROL_LEASE_MS;
+    const result = await entry.handle.fillTotpCode(expectedOrigin, code);
+    return { ...result, origin: liveOrigin };
   }
 
   private checkTarget(entry: ManagedLiveEntry, browserSessionId?: string, assistanceId?: string): void {

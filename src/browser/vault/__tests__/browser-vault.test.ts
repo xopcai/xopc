@@ -1,0 +1,87 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+
+import {
+  BrowserVaultError,
+  BrowserVaultService,
+  maskVaultUsername,
+  normalizeVaultOrigin,
+} from '../browser-vault.js';
+
+const tempDirs: string[] = [];
+
+function createVault() {
+  const dir = mkdtempSync(join(tmpdir(), 'xopc-browser-vault-'));
+  tempDirs.push(dir);
+  return { dir, vault: new BrowserVaultService({ credentialsDir: dir }) };
+}
+
+afterEach(() => {
+  while (tempDirs.length) {
+    rmSync(tempDirs.pop()!, { recursive: true, force: true });
+  }
+});
+
+describe('BrowserVaultService', () => {
+  it('normalizes origins strictly and masks usernames safely', () => {
+    expect(normalizeVaultOrigin('https://kyfw.12306.cn/otn/resources/login.html')).toBe('https://kyfw.12306.cn');
+    expect(normalizeVaultOrigin('kyfw.12306.cn')).toBe('https://kyfw.12306.cn');
+    expect(normalizeVaultOrigin('http://localhost:3000/login')).toBe('http://localhost:3000');
+    expect(() => normalizeVaultOrigin('http://insecure.example.com/login')).toThrow(BrowserVaultError);
+    expect(() => normalizeVaultOrigin('https://user:pass@example.com')).toThrow(BrowserVaultError);
+
+    expect(maskVaultUsername('13812348888')).toBe('138****8888');
+    expect(maskVaultUsername('alice@example.com')).toBe('al***@example.com');
+    expect(maskVaultUsername('micjoyce')).toBe('mi***ce');
+  });
+
+  it('encrypts passwords at rest with AES-256-GCM, persists across reloads, and binds secrets to exact origin', () => {
+    const { dir, vault } = createVault();
+    const created = vault.create({
+      origin: 'https://kyfw.12306.cn/otn/resources/login.html',
+      label: '12306 Personal',
+      username: '13812348888',
+      password: 'SuperSecretPassword!2026',
+      policy: 'ask',
+      notes: 'Requires QR or SMS',
+    });
+
+    expect(created.origin).toBe('https://kyfw.12306.cn');
+    expect(created.usernameHint).toBe('138****8888');
+    expect('password' in created).toBe(false);
+
+    // Encrypted disk file must never contain plaintext password.
+    const rawFile = readFileSync(join(dir, 'browser-vault.enc.json'), 'utf8');
+    expect(rawFile).not.toContain('SuperSecretPassword!2026');
+
+    // Fresh service instance reads and decrypts cleanly on exact origin.
+    const reloaded = new BrowserVaultService({ credentialsDir: dir });
+    expect(reloaded.matchOrigin('https://kyfw.12306.cn/otn/leftTicket/init')).toHaveLength(1);
+    expect(reloaded.matchOrigin('https://evil.12306.cn/login')).toHaveLength(0);
+
+    const resolved = reloaded.resolveSecretForOrigin(created.id, 'https://kyfw.12306.cn/otn/resources/login.html');
+    expect(resolved.secret).toEqual({ username: '13812348888', password: 'SuperSecretPassword!2026' });
+    expect(resolved.meta.lastUsedAt).toBeTypeOf('number');
+
+    // Cross-origin resolve is strictly rejected.
+    expect(() => reloaded.resolveSecretForOrigin(created.id, 'https://phish.example.com/login'))
+      .toThrowError(expect.objectContaining({ code: 'VAULT_ORIGIN_MISMATCH', status: 409 }));
+
+    // Update password & metadata, verify re-encryption.
+    const updated = reloaded.update(created.id, { password: 'RotatedPassword#99', policy: 'manual_only' });
+    expect(updated.policy).toBe('manual_only');
+    expect(reloaded.resolveSecretForOrigin(created.id, 'https://kyfw.12306.cn').secret.password).toBe('RotatedPassword#99');
+
+    // Tampering origin in stored JSON breaks AAD authentication.
+    const tampered = JSON.parse(readFileSync(join(dir, 'browser-vault.enc.json'), 'utf8'));
+    tampered.entries[0].origin = 'https://attacker.example.com';
+    writeFileSync(join(dir, 'browser-vault.enc.json'), JSON.stringify(tampered), 'utf8');
+    expect(() => reloaded.resolveSecretForOrigin(created.id, 'https://attacker.example.com'))
+      .toThrowError(expect.objectContaining({ code: 'VAULT_DECRYPT_FAILED' }));
+
+    expect(reloaded.delete(created.id)).toBe(true);
+    expect(reloaded.list()).toHaveLength(0);
+  });
+});

@@ -592,7 +592,7 @@ export async function *runGatewayAgent(
       } finally {
         reactionWindow?.abort();
         narrationWindow?.abort();
-        if (mergedSignal.aborted) {
+        if (mergedSignal.aborted && terminalStatus !== 'suspended') {
           terminalStatus = 'cancelled';
           taskRunStatus = 'cancelled';
           taskRunSummary = 'Interrupted';

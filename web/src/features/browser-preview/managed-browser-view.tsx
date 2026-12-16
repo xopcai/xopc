@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, Info, Keyboard, Lock, Maximize2, Monitor, RotateCw, ShieldAlert, Smartphone } from 'lucide-react';
+import { ArrowLeft, ArrowRight, CheckCircle2, CreditCard, Hand, Info, KeyRound, Keyboard, Lock, Maximize2, Monitor, RotateCw, ShieldAlert, ShieldCheck, Smartphone } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -8,6 +8,8 @@ import { apiUrl } from '@/lib/url';
 import { useLocaleStore } from '@/stores/locale-store';
 
 import { useManagedBrowserControl } from './managed-browser-control';
+import { extractVaultOrigin } from './browser-vault-api';
+import { ManagedBrowserVaultMenu } from './managed-browser-vault-menu';
 import { useManagedBrowserMedia } from './use-managed-browser-media';
 
 const ALLOWED_SPECIAL_KEYS = new Set([
@@ -209,6 +211,7 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
     }
   }, [status?.url]);
   const isSecure = Boolean(status?.url?.startsWith('https://'));
+  const vaultOrigin = useMemo(() => extractVaultOrigin(status?.url), [status?.url]);
   const transportBadge = useMemo(() => {
     if (ended || privacyPaused || (!showVideo && !frameUrl)) return null;
     if (showVideo) {
@@ -306,9 +309,41 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
         </div>
       </div> : null}
 
-      {!embedded && needsUser && !ownControl && status?.reason ? (
-        <div role="status" className="break-words border-b border-edge bg-surface-panel px-3 py-2 text-xs text-fg">
-          {status.reason}
+      {!embedded && needsUser && !ownControl ? (
+        <div role="status" className="flex items-start gap-2.5 border-b border-amber-500/30 bg-amber-500/8 px-3 py-2 text-xs text-fg">
+          <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-md bg-amber-500/15 text-amber-600 dark:text-amber-400" aria-hidden>
+            {status?.assistanceCategory === 'login' ? <KeyRound className="size-3.5" />
+              : status?.assistanceCategory === 'payment' ? <CreditCard className="size-3.5" />
+                : status?.assistanceCategory === 'captcha' || status?.assistanceCategory === 'mfa' ? <ShieldCheck className="size-3.5" />
+                  : <Hand className="size-3.5" />}
+          </span>
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <p className="font-medium text-fg">
+              {status?.assistanceCategory === 'login' ? (zh ? '需要你完成登录' : 'Sign in to continue')
+                : status?.assistanceCategory === 'captcha' ? (zh ? '需要你完成安全验证' : 'Complete verification to continue')
+                  : status?.assistanceCategory === 'mfa' ? (zh ? '需要你完成二次验证' : 'Complete 2FA to continue')
+                    : status?.assistanceCategory === 'payment' ? (zh ? '需要你确认支付' : 'Confirm payment to continue')
+                      : status?.assistanceCategory === 'confirmation' ? (zh ? '需要你确认操作' : 'Confirm action to continue')
+                        : (zh ? '等待你接管浏览器' : 'Take control to continue')}
+            </p>
+            {status?.reason ? <p className="break-words text-fg-muted">{status.reason}</p> : null}
+            <p className="text-[11px] text-fg-subtle">
+              {zh
+                ? '浏览器已保持打开 · 账号密码与输入内容对 Agent 不可见，完成后点击「完成并交还」自动继续。'
+                : 'Browser stays open · Credentials and inputs remain private. Click "Done, hand back" when finished to auto-resume.'}
+            </p>
+          </div>
+        </div>
+      ) : null}
+
+      {!embedded && ownControl ? (
+        <div role="status" className="flex items-center justify-between gap-2 border-b border-accent/25 bg-accent/8 px-3 py-1.5 text-xs text-fg">
+          <span className="inline-flex min-w-0 items-center gap-1.5 font-medium">
+            <ShieldCheck className="size-3.5 shrink-0 text-accent" aria-hidden />
+            <span className="truncate">
+              {zh ? '你正在接管浏览器 · 隐私保护中，输入对 Agent 不可见' : 'You are in control · Private mode, Agent paused'}
+            </span>
+          </span>
         </div>
       ) : null}
 
@@ -527,11 +562,21 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
                 </button>
               </div>
               <div className="flex shrink-0 items-center gap-1.5">
+                {vaultOrigin && status ? (
+                  <ManagedBrowserVaultMenu
+                    conversationId={conversationId}
+                    clientId={clientId}
+                    epoch={status.controlEpoch}
+                    origin={vaultOrigin}
+                    zh={zh}
+                  />
+                ) : null}
                 <Button variant="secondary" className="h-7 px-2.5 text-xs" disabled={busy} onClick={() => { void release(); }}>
                   {zh ? '暂离' : 'Pause'}
                 </Button>
-                <Button variant="primary" className="h-7 px-3 text-xs" disabled={busy} onClick={() => { void changeControl('handback'); }}>
-                  {zh ? '交还给 Agent' : 'Return to Agent'}
+                <Button variant="primary" className="h-7 gap-1 px-3 text-xs" disabled={busy} onClick={() => { void changeControl('handback'); }}>
+                  <CheckCircle2 className="size-3.5" aria-hidden />
+                  {zh ? '完成并交还' : 'Done, hand back'}
                 </Button>
               </div>
             </>
@@ -540,16 +585,24 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
               <span className="inline-flex min-w-0 items-center gap-1.5 text-xs text-fg-muted">
                 <span className={`size-1.5 shrink-0 rounded-full ${needsUser ? 'bg-amber-500' : 'bg-emerald-500 animate-pulse'}`} aria-hidden />
                 <span className="truncate">
-                  {status?.takeoverPending ? (zh ? '正在交接控制权' : 'Transferring browser control')
-                    : status?.approvalPending ? (zh ? '等待网站访问授权' : 'Waiting for website approval')
-                    : resuming ? (zh ? '正在恢复浏览器操作' : 'Resuming browser operation') : needsUser
-                    ? (zh ? '等待人工接管' : 'Waiting for manual takeover')
+                  {status?.takeoverPending ? (zh ? '正在交接控制权…' : 'Transferring browser control…')
+                    : status?.approvalPending ? (zh ? '等待你的安全授权确认' : 'Waiting for approval')
+                    : resuming ? (zh ? '已交还控制权，正在自动继续任务…' : 'Control returned — resuming task…') : needsUser
+                    ? (zh ? '浏览器已保持打开，等待你操作' : 'Browser open — waiting for your action')
                     : status?.actionLabel || (zh ? 'Agent 正在操作' : 'Agent is operating the browser')}
                 </span>
               </span>
-              <Button variant={needsUser ? 'primary' : 'secondary'} className="h-7 px-3 text-xs" disabled={busy || !liveSessionId || resuming || status?.takeoverPending || status?.approvalPending} onClick={() => { void changeControl('takeover'); }}>
-                {zh ? '我来操作' : 'Take over'}
-              </Button>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {needsUser && status?.assistanceId && !resuming ? (
+                  <Button variant="secondary" className="h-7 gap-1 px-2.5 text-xs" disabled={busy || !liveSessionId || status?.takeoverPending} onClick={() => { void changeControl('handback'); }}>
+                    <CheckCircle2 className="size-3.5" aria-hidden />
+                    {zh ? '已完成，继续' : 'Done, resume'}
+                  </Button>
+                ) : null}
+                <Button variant={needsUser ? 'primary' : 'secondary'} className="h-7 px-3 text-xs" disabled={busy || !liveSessionId || resuming || status?.takeoverPending || status?.approvalPending} onClick={() => { void changeControl('takeover'); }}>
+                  {zh ? '接管浏览器' : 'Take control'}
+                </Button>
+              </div>
             </>
           )}
           {liveSessionId ? (

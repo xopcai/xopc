@@ -15,7 +15,8 @@ Start with \`observe\`, \`navigate\`, or \`run_script\`. Every observation retur
 - \`sequence\`: execute consecutive grounded fills/selections/clicks in one call using the latest \`revision\`. Put a navigating submit last.
 - \`tabs\`: \`list\`, \`create\`, \`activate\`, or \`close\` task-owned tabs (unavailable on single-tab \`electron_embedded_tab\` / \`chrome_attached_tab\`).
 - \`upload\`: attach workspace files to a file input (unavailable on \`electron_embedded_tab\` / \`remote_device\`).
-- \`request_user\`: pause and hand live tab control to the user for login, CAPTCHA, MFA, or payment confirmation.
+- \`fill_credential\`: inject a saved Vault credential (\`credentialId\` from the current login observation) directly at the browser boundary without exposing passwords to the model (respects \`manual_only\` / \`ask\` / \`auto\` policy).
+- \`request_user\`: pause and keep the live browser session open for interactive user takeover on login, QR sign-in, CAPTCHA, MFA, payment, or confirmation (pass \`category\` and \`reason\`). Never just reply in plain text asking the user to log in, or the live preview will end.
 - \`close\`: close the task-owned browser session.
 
 ### Advanced Actions (check active \`capabilities\` first)

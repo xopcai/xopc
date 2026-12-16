@@ -9,6 +9,9 @@ import type {
 } from '@xopcai/browser-control-contract';
 import { redactBrowserUrl } from '@xopcai/browser-control-contract';
 
+import { detectBrowserTakeoverBarrier } from '../takeover-detection.js';
+import type { BrowserVaultEntryMeta } from '../vault/browser-vault.js';
+
 const PREVIEW_CONTROL_ROLES = new Set(['link', 'button', 'textbox', 'searchbox', 'combobox', 'checkbox', 'radio', 'menuitem']);
 
 export function formatBrowserExtractedText(
@@ -241,6 +244,8 @@ export interface FormatBrowserObservationOptions {
   deltaFromDocumentId?: string;
   /** Force full interactive element list (e.g. on explicit observe, navigate, or error recovery). */
   forceFull?: boolean;
+  /** Safe, password-free Vault metadata matching this observation's exact origin. */
+  vaultEntries?: readonly BrowserVaultEntryMeta[];
 }
 
 export function shouldEmitDeltaObservation(
@@ -395,6 +400,37 @@ export function formatBrowserObservation(
   if (observation.truncation) {
     const omitted = observation.truncation.omittedNodeCount;
     footerLines.push(`Transport note: observation was reduced for delivery${omitted ? `; ${omitted} interactive elements omitted` : ''}.`);
+  }
+  const barrier = detectBrowserTakeoverBarrier(observation);
+  const vaultEntries = opts?.vaultEntries ?? [];
+  if (barrier?.category === 'login' && vaultEntries.length > 0) {
+    const fillable = vaultEntries.filter((entry) => entry.policy !== 'manual_only');
+    const hadPreviousLogin = vaultEntries.some((entry) => typeof entry.lastUsedAt === 'number');
+    footerLines.push(
+      `Saved Vault logins for ${vaultEntries[0]!.origin} (passwords stay hidden from you${hadPreviousLogin ? '; previous session may have expired' : ''}):`,
+      ...vaultEntries.slice(0, 5).map((entry) =>
+        entry.policy === 'manual_only'
+          ? `- credentialId=${JSON.stringify(entry.id)} label=${JSON.stringify(entry.label)} account=${JSON.stringify(entry.usernameHint)} policy=manual_only${entry.hasTotp ? ' has2FA=true' : ''} (manual takeover only — call request_user)`
+          : `- credentialId=${JSON.stringify(entry.id)} label=${JSON.stringify(entry.label)} account=${JSON.stringify(entry.usernameHint)} policy=${entry.policy}${entry.hasTotp ? ' has2FA=true' : ''} (call browser_use(action="fill_credential", credentialId=${JSON.stringify(entry.id)}) to ${entry.policy === 'ask' ? 'request user approval and autofill' : 'autofill safely at the browser boundary'})`,
+      ),
+    );
+    if (fillable.length > 0) {
+      footerLines.push(
+        `Takeover hint (login): ${barrier.hint} You can call browser_use(action="fill_credential", credentialId=${JSON.stringify(fillable[0]!.id)}) to securely fill saved credentials (passwords stay hidden from you), or call browser_use(action="request_user", category="login", reason="...") if QR sign-in, CAPTCHA, or manual login is required. Replying in plain text without calling request_user will close the live browser preview.`,
+      );
+    } else {
+      footerLines.push(
+        `Takeover hint (login): ${barrier.hint} Saved logins are manual-only; call browser_use(action="request_user", category="login", reason="...") so the user can take over and fill from the Vault toolbar. Replying in plain text without calling request_user will close the live browser preview.`,
+      );
+    }
+  } else if (barrier) {
+    const totpEntries = barrier.category === 'mfa' ? vaultEntries.filter((entry) => entry.hasTotp) : [];
+    const totpNote = totpEntries.length > 0
+      ? ` Saved 2FA authenticator is available in the Vault toolbar (${totpEntries[0]!.label}) once the user takes over.`
+      : '';
+    footerLines.push(
+      `Takeover hint (${barrier.category}): ${barrier.hint}${totpNote} If this step blocks the task, call browser_use(action="request_user", category="${barrier.category}", reason="...") now to keep the browser open for interactive user takeover. Replying in plain text without calling request_user will close the live browser preview.`,
+    );
   }
   footerLines.push(
     `Next action hint: pass revision=${observation.revision} on click, hover, fill, select, press, scroll, wait, upload, and sequence.`,

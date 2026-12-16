@@ -6,6 +6,8 @@ import { turnOutcomeKindFromFileName, type BrowserActivityStep, type TurnOutcome
 import { resolveStateDir } from '../../../../config/paths.js';
 import { browserDelegateContext } from '../../../../browser/subagent-registry.js';
 import { requireBrowserAssistance } from '../../../../browser/assistance.js';
+import { inferTakeoverCategory } from '../../../../browser/takeover-detection.js';
+import type { BrowserVaultService } from '../../../../browser/vault/browser-vault.js';
 import {
   formatBrowserDomQuery,
   formatBrowserExtractedText,
@@ -55,6 +57,8 @@ export interface CreateBrowserUseToolDeps {
   schemaOptions?: BuildBrowserUseSchemaOptions;
   /** Returns whether the active LLM natively supports image inputs (enables single-turn SoM screenshots). */
   getModelSupportsVision?: () => boolean;
+  /** Optional encrypted browser credential vault for Agent-blind autofill and login metadata hints. */
+  getVault?: () => BrowserVaultService | undefined;
 }
 
 const MAX_CONSECUTIVE_DELTAS = 4;
@@ -94,24 +98,27 @@ export function createBrowserUseTool(
   ): FormatBrowserObservationOptions {
     const obs = result.ok ? result.receipt.observation : result.error.observation;
     if (!obs) return { forceFull: true };
+    const vaultEntries = obs.url ? deps.getVault?.()?.matchOrigin(obs.url) : undefined;
+    const vaultOpt = vaultEntries && vaultEntries.length > 0 ? { vaultEntries } : {};
     const forceFull = !result.ok
       || action === 'observe'
       || action === 'navigate'
       || action === 'history'
       || action === 'tabs'
+      || action === 'fill_credential'
       || Boolean(obs.visual);
     const prev = deltaStateByTask.get(taskId);
     if (forceFull || !prev || prev.documentId !== obs.documentId || prev.consecutiveDeltas >= MAX_CONSECUTIVE_DELTAS) {
       deltaStateByTask.set(taskId, { documentId: obs.documentId, consecutiveDeltas: 0 });
-      return { forceFull: true };
+      return { forceFull: true, ...vaultOpt };
     }
-    const candidateOpts: FormatBrowserObservationOptions = { deltaFromDocumentId: prev.documentId };
+    const candidateOpts: FormatBrowserObservationOptions = { deltaFromDocumentId: prev.documentId, ...vaultOpt };
     if (shouldEmitDeltaObservation(obs, candidateOpts)) {
       deltaStateByTask.set(taskId, { documentId: obs.documentId, consecutiveDeltas: prev.consecutiveDeltas + 1 });
       return candidateOpts;
     }
     deltaStateByTask.set(taskId, { documentId: obs.documentId, consecutiveDeltas: 0 });
-    return { forceFull: true };
+    return { forceFull: true, ...vaultOpt };
   }
 
   function appendPlaybookHintIfNeeded(
@@ -194,7 +201,7 @@ export function createBrowserUseTool(
     name: 'browser_use',
     label: '🌐 Browser',
     description:
-      'Control a persistent browser. Start with observe, navigate or run_script. Use the latest numeric revision for DOM refs. Group known same-document edits in sequence, with expect (textIncludes, titleIncludes or urlIncludes) for the result. Stop at navigation or approval. After an uncertain write, inspect before retrying. Use query_dom for lists/tables, network for already-loaded JSON, and sandboxed run_script for loops (auto revisions, persistent state, browser.click(ref,{expect})). Use visual targets or x/y for click/hover/drag only when refs are unavailable. For login, CAPTCHA, MFA or confirmation, call request_user with a short reason to hand over the live tab. Report the verified result and finish.',
+      'Control a persistent browser. Start with observe, navigate or run_script. Use the latest numeric revision for DOM refs. Group known same-document edits in sequence, with expect (textIncludes, titleIncludes or urlIncludes) for the result. Stop at navigation or approval. After an uncertain write, inspect before retrying. Use query_dom for lists/tables, network for already-loaded JSON, and sandboxed run_script for loops (auto revisions, persistent state, browser.click(ref,{expect})). Use visual targets or x/y for click/hover/drag only when refs are unavailable. When a login page lists Saved Vault logins, you may call action="fill_credential" with credentialId to inject saved credentials safely at the browser boundary (passwords stay hidden from you). MANDATORY for login without usable Vault credentials, QR sign-in, CAPTCHA, MFA/OTP, payment, or manual confirmation: call action="request_user" with category and a short reason so the browser stays open for interactive takeover and auto-resumes after handback (do NOT just reply in plain text, or the live browser preview will close). Report the verified result and finish.',
     parameters: toolParameters as typeof BrowserUseSchema,
 
     async execute(toolCallId, rawParams, signal) {
@@ -233,6 +240,63 @@ export function createBrowserUseTool(
           };
         }
       };
+      if (params.action === 'fill_credential') {
+        const credentialId = typeof params.credentialId === 'string' ? params.credentialId.trim() : '';
+        if (!credentialId) {
+          const message = 'action="fill_credential" requires a non-empty credentialId from Saved Vault logins.';
+          return {
+            content: [{ type: 'text', text: `[INVALID_INPUT] ${message}` }],
+            details: { ok: false, kind: 'browser_error', error: { code: 'INVALID_INPUT', message } },
+          };
+        }
+        const vault = deps.getVault?.();
+        if (!vault) {
+          const message = 'Browser Vault is unavailable in this environment. Call request_user so the user can sign in manually.';
+          return {
+            content: [{ type: 'text', text: `[POLICY_REQUIRES_USER] ${message}` }],
+            details: { ok: false, kind: 'browser_error', error: { code: 'POLICY_REQUIRES_USER', message } },
+          };
+        }
+        const resolved = resolveRuntime();
+        if (resolved.error) return resolved.error;
+        const runtime = resolved.runtime;
+        const taskId = deps.getTaskId();
+        const result = await runtime.executeFillCredential(taskId, {
+          credentialId,
+          vault,
+          sessionId: params.sessionId,
+        }, signal);
+        const presented = presentResult(result, false, resolveObservationFormatOpts(taskId, 'fill_credential', result));
+        const obs = result.ok ? result.receipt.observation : result.error.observation;
+        const facts = runtime.getHostFacts?.(taskId);
+        const sessionId = obs?.sessionId ?? runtime.getSessionId(taskId) ?? facts?.browserSessionId;
+        const site = browserSite(obs?.url ?? facts?.finalUrl);
+        const activityDetails = {
+          browserActivity: {
+            sessionId,
+            driver: runtime.getActivityDriver?.() ?? facts?.driverKind,
+            site,
+            issue: result.ok ? undefined : result.error.code,
+            verified: result.ok,
+          },
+          browserSteps: [{
+            action: 'interact',
+            site,
+            result: result.ok ? 'completed' : 'incomplete',
+          } satisfies BrowserActivityStep],
+        };
+        if (result.ok) {
+          const filledNote = `Vault credential "${result.receipt.outputs?.vaultLabel ?? credentialId}" (${result.receipt.outputs?.vaultAccountHint ?? 'saved account'}) was filled safely at the browser boundary (password redacted). Click the login button next, or call request_user if CAPTCHA, QR, or MFA verification is required.`;
+          const firstTextIdx = presented.content.findIndex((item) => item.type === 'text');
+          if (firstTextIdx !== -1) {
+            const nextContent = [...presented.content];
+            const first = nextContent[firstTextIdx] as { type: 'text'; text: string };
+            nextContent[firstTextIdx] = { type: 'text', text: `${filledNote}\n\n${first.text}` };
+            return { ...presented, content: nextContent, details: { ...presented.details, ...activityDetails } };
+          }
+        }
+        return { ...presented, details: { ...presented.details, ...activityDetails } };
+      }
       if (params.action === 'request_user') {
         const reason = typeof params.reason === 'string' && params.reason.trim()
           ? params.reason.trim().slice(0, 400)
@@ -278,11 +342,18 @@ export function createBrowserUseTool(
         const lastObservation = runtime.getLastObservationForTask?.(conversationId);
         const url = liveHandle?.getUrl() || lastObservation?.url || '';
         const title = (liveHandle ? await liveHandle.getTitle().catch(() => '') : '') || lastObservation?.title || '';
+        const category = inferTakeoverCategory({
+          category: params.category,
+          reason,
+          url,
+          observation: lastObservation,
+        });
         const wait = requireBrowserAssistance(conversationId, runId, toolCallId, {
           resumeId: browserDelegateContext.getStore()?.resumeId,
           browserTarget: extensionTab ? 'chrome' : embeddedTab ? undefined
             : preferredTarget === 'builtin' ? 'builtin' : undefined,
           browserSessionId: embeddedTab?.grantId ?? browserSessionId,
+          category,
           reason,
           url,
           title,
@@ -294,7 +365,7 @@ export function createBrowserUseTool(
         return {
           content: [{ type: 'text', text: reason }],
           details: {
-            ok: true, kind: 'browser_assistance_required', waitId: wait.id, reason, browserSessionId: wait.checkpoint.browserSessionId,
+            ok: true, kind: 'browser_assistance_required', waitId: wait.id, category, reason, url, browserSessionId: wait.checkpoint.browserSessionId,
             browserActivity: { sessionId: wait.checkpoint.browserSessionId, driver, site: browserSite(url) },
             browserSteps: [{ action: 'assist', site: browserSite(url), result: 'waiting' } satisfies BrowserActivityStep],
           },
