@@ -1,7 +1,4 @@
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
-
-const execFileAsync = promisify(execFile);
+import { runProcess } from '../../process/run-process.js';
 
 export type ExternalVaultProviderId = 'onepassword' | 'bitwarden';
 
@@ -17,8 +14,9 @@ export interface ExternalVaultProviderStatus {
 
 async function probeCli(binary: string, args: string[]): Promise<{ installed: boolean; version?: string }> {
   try {
-    const { stdout } = await execFileAsync(binary, args, { timeout: 1500, maxBuffer: 8192 });
-    const firstLine = stdout.trim().split(/\r?\n/)[0]?.trim();
+    const result = await runProcess({ program: binary, args, timeoutMs: 1500, maxOutputBytes: 8192 });
+    if (result.exitCode !== 0 || result.timedOut || result.outputTruncated) return { installed: false };
+    const firstLine = result.stdout.trim().split(/\r?\n/)[0]?.trim();
     return { installed: true, ...(firstLine ? { version: firstLine.slice(0, 64) } : {}) };
   } catch {
     return { installed: false };
