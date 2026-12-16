@@ -20,12 +20,13 @@ function catalogKey(type: string, source: string, schemaVersion: number): string
 
 export function registerBusinessEvent<TPayload extends Record<string, unknown>>(
   definition: BusinessEventDefinition<TPayload>,
-): void {
+): () => void {
   const key = catalogKey(definition.type, definition.source, definition.schemaVersion);
   if (definitions.has(key)) {
     throw new Error(`Business event is already registered: ${definition.source}/${definition.type}@${definition.schemaVersion}`);
   }
   definitions.set(key, definition as BusinessEventDefinition);
+  return () => { if (definitions.get(key) === definition) definitions.delete(key); };
 }
 
 export function validateCatalogedBusinessEvent(event: AutomationEventEnvelope): void {

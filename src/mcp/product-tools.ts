@@ -18,6 +18,8 @@ import {
 
 import { mcpBrowserTools, registerBrowserTools } from './browser-tools.js';
 import { mcpCalendarTools, registerCalendarTools } from './calendar-tools.js';
+import { eventCenterEnabled } from '../event-center/registry.js';
+import { mcpEventTools, registerEventTools } from './event-subscription-tools.js';
 import { mcpChatScheduleTools, registerChatScheduleTools } from './chat-schedule-tools.js';
 import { mcpDelegationTools, registerMcpDelegation, type McpDelegationDeps } from './delegation.js';
 import { mcpSessionTools, registerSessionTools } from './session-tools.js';
@@ -96,6 +98,7 @@ const productTools = {
   ...mcpBrowserTools,
   ...mcpCalendarTools,
   ...mcpChatScheduleTools,
+  ...(eventCenterEnabled() ? mcpEventTools : {}),
   ...mcpDelegationTools,
   ...mcpFileTools,
   ...mcpSessionTools,
@@ -534,7 +537,7 @@ export function resolveMcpToolsetCapabilities(toolsetId: string, includeWrites?:
   if (!preset) return undefined;
   const ids = [...preset.capabilityIds];
   if (includeWrites === false) {
-    return ids.filter(id => productTools[id].scope.endsWith('.read'));
+    return ids.filter(id => productTools[id]!.scope.endsWith('.read'));
   }
   return ids;
 }
@@ -547,6 +550,7 @@ export function registerMcpProductTools(dispatcher: CapabilityDispatcher, delega
   });
   registerCalendarTools(dispatcher, delegation.getCalendar);
   registerChatScheduleTools(dispatcher, delegation.getChatSchedules);
+  if ('xopc.events.inspect' in productTools) registerEventTools(dispatcher);
   registerMcpDelegation(dispatcher, delegation);
   registerWorkspaceFiles(dispatcher, delegation.getFiles);
   registerSessionTools(dispatcher, {
@@ -576,5 +580,5 @@ export function listMcpProductTools(includeWrites: boolean): string[] {
 }
 
 export function mcpProductScopes(ids: readonly string[]): GatewayScope[] {
-  return [...new Set(ids.filter(isMcpProductTool).map(id => productTools[id as keyof typeof productTools].scope))];
+  return [...new Set(ids.filter(isMcpProductTool).map(id => productTools[id as keyof typeof productTools]!.scope))];
 }

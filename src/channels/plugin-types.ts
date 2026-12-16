@@ -97,6 +97,7 @@ export interface ChannelPluginInitOptions {
     resolveRoute: typeof resolveRoute;
     issuePairingChallenge: typeof issuePairingChallenge;
     registerPairingChannelResolver: typeof registerPairingChannelResolver;
+    acceptPrivateSlackMessage?: typeof import('../event-center/followups.js').slackAdmission;
     notifyStatusChanged?: () => void;
     warn: (message: string) => void;
   };

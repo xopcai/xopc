@@ -1,4 +1,5 @@
 import { join } from 'node:path';
+import { subscriptionTools } from '../../event-center/tools.js';
 import { createWorkbookEditTool, createWorkbookReadTool } from './workbook-tools.js';
 import { createFollowUpTool } from './follow-up-tool.js';
 import { createInboxTool } from './inbox-tool.js';
@@ -1282,6 +1283,7 @@ export class AgentToolsFactory {
             }),
           ]
         : []),
+      ...subscriptionTools(currentConversationId),
       ...(this.deps.getChatScheduleService
         ? [
             createChatScheduleTool({

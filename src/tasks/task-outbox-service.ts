@@ -6,6 +6,7 @@ import type {
   TaskOutboxStatus,
 } from '@xopcai/gateway-contract';
 
+import { getSqliteDatabase } from '../storage/sqlite/transaction.js';
 import { createLogger } from '../utils/logger.js';
 import { TaskCollaborationRepository } from './task-collaboration-repository.js';
 import { TaskOutboxRepository, type StageOutboxItemInput } from './task-outbox-repository.js';
@@ -22,6 +23,7 @@ export class TaskOutboxService {
   readonly #collaboration = new TaskCollaborationRepository();
 
   stage(input: StageOutboxItemInput): { item: TaskOutboxItem; created: boolean } {
+    if (input.toolName === 'github_review_reply') throw new Error('Requires a dedicated review approval');
     const result = this.#repo.stage(input);
     if (result.created) {
       try {
@@ -39,6 +41,23 @@ export class TaskOutboxService {
       }
     }
     return result;
+  }
+
+  // The caller consumes the approval in the same SQLite transaction.
+  reserveReviewReply(input: Omit<StageOutboxItemInput, 'category' | 'toolName'>): string {
+    const { item, created } = this.#repo.stage({
+      ...input, category: 'external_doc', toolName: 'github_review_reply',
+    });
+    if (!created || !getSqliteDatabase().prepare(
+      "UPDATE task_outbox_items SET status='executing',decided_at=? WHERE id=? AND status='pending'",
+    ).run(Date.now(), item.id).changes) {
+      throw new Error('Reply already reserved');
+    }
+    return item.id;
+  }
+
+  completeReviewReply(id: string, receipt: unknown) {
+    if (this.#repo.get(id)?.toolName === 'github_review_reply') this.#repo.markExecuted(id, receipt);
   }
 
   get(id: string): TaskOutboxItem | undefined {

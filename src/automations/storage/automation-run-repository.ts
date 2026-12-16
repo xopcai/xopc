@@ -367,6 +367,13 @@ export function pruneAutomationHistory(cutoffMs = Date.now() - 30 * 24 * 60 * 60
     const result = db.prepare(`DELETE FROM automation_events
       WHERE projection_status = 'projected' AND projected_at_ms < ?
         AND NOT EXISTS (
+          SELECT 1 FROM subscription_deliveries d JOIN subscription_batches b ON b.id=d.batch_id OR b.original_batch=d.batch_id
+          WHERE d.event_id=automation_events.event_id AND b.state IN ('open','running','failed','retry','waiting_task')
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM subscription_choices WHERE event_id=automation_events.event_id AND state='pending'
+        )
+        AND NOT EXISTS (
           SELECT 1 FROM automation_event_deliveries d
           WHERE d.event_id = automation_events.event_id
             AND d.status IN ('pending', 'retrying', 'queued', 'dead_letter')

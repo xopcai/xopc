@@ -25,6 +25,15 @@ import { registerShareRoutes } from '../shares.js';
 import { registerSideChatRoutes } from '../side-chats.js';
 import { registerSiteShareRoutes } from '../site-shares.js';
 
+it('matches only direct event subscription management', () => {
+  const path = '/api/sessions/s1/event-subscriptions';
+  for (const route of ['/api/event-sources', path, path+'/preview', path+'/cancel', path+'/id', path+'/id/history']) {
+    expect(findAuthenticatedLazyRouteBundle(route)?.id).toBe('event-subscriptions');
+  }
+  expect(findAuthenticatedLazyRouteBundle(path + '/id/other')?.id).not.toBe('event-subscriptions');
+  expect(findAuthenticatedLazyRouteBundle('/api/sessions/s1/schedules')?.id).toBe('chat-schedules');
+});
+
 it('loads the media playback ticket issuer through the media bundle', () => {
   expect(findAuthenticatedLazyRouteBundle('/api/media/playback-ticket')?.id).toBe('media');
   expect(findAuthenticatedLazyRouteBundle('/api/media-playback/playback-ticket')?.id).not.toBe('media');

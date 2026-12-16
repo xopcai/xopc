@@ -275,6 +275,8 @@ export function createTaskOutboxGuard(options: CreateTaskOutboxGuardOptions): Ag
     async beforeToolCall(context, signal) {
       signal?.throwIfAborted();
       const args = asRecord(context.args);
+      if (extractToolRef(context.toolCall.name, args) === 'github_review_reply')
+        return { block: true, reason: 'GitHub review replies require individual owner confirmation in Chat info.' };
       const evaluation = evaluateOutboxPolicy({
         toolName: context.toolCall.name,
         args,

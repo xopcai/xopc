@@ -393,6 +393,20 @@ export class SlackChannelPlugin implements ChannelPlugin<ResolvedSlackAccount> {
             if (parsed.kind === 'events_api' && !rt.appId && typeof parsed.payload.api_app_id === 'string') {
               rt.appId = parsed.payload.api_app_id;
             }
+            try {
+              if (
+                this.dispatcher?.admitPrivate({
+                  accountId,
+                  kind: parsed.kind,
+                  payload: parsed.payload,
+                  identity,
+                  appId: rt.appId,
+                })
+              )
+                return { status: 200, text: '' };
+            } catch {
+              return { status: 503, body: { ok: false, error: 'event_admission_failed' } };
+            }
             void this.dispatcher
               ?.dispatch({
                 accountId,
@@ -460,6 +474,14 @@ export class SlackChannelPlugin implements ChannelPlugin<ResolvedSlackAccount> {
           this.host?.notifyStatusChanged?.();
           this.host?.warn(message);
         },
+        admitPrivate: (envelope) =>
+          this.dispatcher?.admitPrivate({
+            accountId,
+            kind: envelope.type,
+            payload: envelope.payload,
+            identity: envelope.identity,
+            appId: envelope.appId,
+          }) ?? false,
         onEnvelope: async (envelope) => {
           if (controller.signal.aborted) return;
           await this.dispatcher?.dispatch({

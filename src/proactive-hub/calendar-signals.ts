@@ -58,7 +58,6 @@ export class CalendarTemporalSignalProducer {
       const occurrenceKey = `${occurrence.eventId}:${occurrence.startAtMs}`;
       if (this.notified.get(occurrenceKey) !== undefined) continue;
 
-      this.notified.set(occurrenceKey, occurrence.startAtMs);
       const minutesUntilStart = Math.max(1, Math.round((occurrence.startAtMs - now) / 60_000));
 
       this.deps.ingestEvent({
@@ -66,7 +65,7 @@ export class CalendarTemporalSignalProducer {
         type: 'temporal.meeting.upcoming',
         source: 'temporal:calendar',
         schemaVersion: 1,
-        subject: { kind: 'calendar_event', id: occurrence.eventId },
+        subject: { kind: 'meeting', id: occurrence.eventId },
         occurredAtMs: now,
         dedupeKey: `meeting-upcoming:${occurrenceKey}`,
         trust: 'system',
@@ -86,6 +85,7 @@ export class CalendarTemporalSignalProducer {
           calendarSource: occurrence.source,
         },
       });
+      this.notified.set(occurrenceKey, occurrence.startAtMs);
       emitted += 1;
     }
 

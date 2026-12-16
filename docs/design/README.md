@@ -14,8 +14,8 @@ See [Documentation information architecture](./documentation-information-archite
 
 Active proposed designs:
 
-- [通用事件管线与历史对话关联](./technical/event-conversation-pipeline.md) — 来源契约、按工作关联、权限边界、批次受理、恢复和跨来源评审实例，附内存 SQLite 验证。
-- [事件触发对话，怎样接着上次的工作做](./event-triggered-conversations.md) · [交互推演](./event-triggered-conversations.html) — 从 Gmail 回信、Slack 催审和 GitHub 评论出发，讨论如何找到原对话、按版本复审和撤销过时的草稿。
+- [事件中心与会话主动订阅技术方案](./technical/event-conversation-pipeline.md) · [实施计划](./technical/event-conversation-implementation.md) · [P0–P5 逐项验收](./technical/event-conversation-acceptance.md) · [P6–P7 历史发现与多来源复审验收](./technical/event-conversation-p6-p7-acceptance.md) · [P8 确认发送与对账](./technical/event-conversation-p8-acceptance.md) — 来源扩展、资源索引、历史关联、技术去重与合批、Agent 静默处理和可靠发布，附内存 SQLite 实验。
+- [在会话里订阅和管理事件](./event-triggered-conversations.md) · [交互推演](./event-triggered-conversations.html) — 在对话信息面板查看和取消订阅，推演跨来源复审、回信和历史关联。
 - [过夜委托与晨间交付：第一梯队内部狗粮闭环技术方案](./overnight-delegation-dogfood-design-2026-12-15.md)：承接 PR #83，以「调研简报 / 资料整理成报告」为首轮试点，串通结构化过夜委托单、基于 `ai_usage_events` 的任务级预算保护与本机防睡眠续跑、存草稿并继续推进的统一 Task Outbox 首版，以及早晚简报/首页交付包闭环。
 - [移动端丝滑应用创作与微调交互 PRD](./mobile-app-creation-ux-prd.md)：移动端「说一句/拍张图/选配方/改现成 → 后台异步建造 + 自动验收发布 → 圈选+语音微调 & 一键撤销」的完整双状态机、页面线框规范与 Gateway 增量契约。
 - [应用商店（xopc-store `type=app`）与官方精品应用目录设计方案](./apps-store-and-official-catalog.md)：在 `xopc-store` 新增一等公民 `type=app`、`xopc-apps` 官方应用规范、Gateway 原子安装/升级与安全边界、以及 Web 与三端移动端一键安装落地计划。

@@ -44,6 +44,8 @@ import { createLogger } from '../utils/logger.js';
 import { TypedEventBus } from './typed-event-bus.js';
 import { ExtensionRegistryImpl } from './extension-registry-impl.js';
 import { registerMarketplaceAdapter as _registerMarketplaceAdapter, unregisterMarketplaceAdapter as _unregisterMarketplaceAdapter } from '../agent/skills/marketplace/registry.js';
+import { verifiedEventSourceGrant } from './event-source-grant.js';
+import { registerEventSource, type EventSource } from '../event-center/registry.js';
 import { registerSpeechProvider as registerSpeechProviderInRegistry } from '../voice/tts/speech-registry.js';
 import type { SpeechProviderPlugin } from '../voice/tts/speech-provider-types.js';
 import { registerMediaUnderstandingProvider as registerMediaUnderstandingProviderInRegistry } from '../media-understanding/registry.js';
@@ -362,6 +364,13 @@ export class ExtensionApiImpl implements ExtensionApi {
   /** Called from loader when manifest declares `reload.configPrefixes`. */
   _setReloadConfigPrefixes(prefixes: string[]): void {
     this._reloadConfigPrefixes = [...prefixes];
+  }
+
+  registerEventSource(source: EventSource): void {
+    this._assertContract('eventSources', source.id);
+    if (this.id === 'followups') throw new Error('Reserved event source namespace');
+    const grant = verifiedEventSourceGrant(this.id, this.source, this.extensionConfig, source);
+    this._providerCleanup.push(registerEventSource(this.id, source, grant));
   }
 
   registerService(service: ExtensionService): void {

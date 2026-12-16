@@ -1,31 +1,34 @@
-// Policy inputs are host-owned. A source payload never selects an audience or a conversation.
-export type Scope = { owner: string; boundary: string; purpose: string };
-export type Anchor = readonly [namespace: string, ...parts: string[]];
-export type Target =
-  | { kind: 'fixed'; slot: string }
-  | { kind: 'by_reference' }
-  | { kind: 'window'; slot: string; bucket: string }
-  | { kind: 'per_event' }
-  | { kind: 'observe' };
+// Only trusted host code supplies scopes, matched subscriptions and verified resource IDs.
+export type ResourceRef = readonly [namespace: string, kind: string, id: string, ...ids: string[]];
 
-export function resolveKeys(scope: Scope, target: Target, factId: string, verified: readonly Anchor[]) {
-  const key = (...parts: unknown[]) => JSON.stringify([scope.owner, scope.boundary, scope.purpose, ...parts]);
-  switch (target.kind) {
-    case 'fixed': return [key('fixed', target.slot)];
-    case 'window': return [key('window', target.slot, target.bucket)];
-    case 'per_event': return [key('event', factId)];
-    case 'by_reference': return [...new Set(verified.map(ref => key('ref', ref)))].sort();
-    case 'observe': return [];
-  }
+export function resourceKey(scope: string, ref: ResourceRef) {
+  return JSON.stringify([scope, ref]);
 }
 
+export type Candidate = { id: string; processed: boolean };
+type Direct = { id: string; current: boolean };
+type Discovery = { complete: boolean; autoResume: boolean; allowCreate: boolean };
+type Decision =
+  | { kind: 'resume'; id: string }
+  | { kind: 'confirm'; candidates: string[] }
+  | { kind: 'ignore' | 'pause' | 'wait' | 'create' | 'inbox' };
+
+// One resource and purpose per decision. History must stay lazy even for stale direct subscriptions.
 export function chooseDestination(
-  binding: { state: 'valid' | 'stale'; id: string } | undefined,
-  candidates: readonly string[],
-  allowCreate: boolean,
-) {
-  if (binding) return binding.state === 'valid'
-    ? { kind: 'resume', id: binding.id } : { kind: 'pause' };
-  if (candidates.length) return { kind: 'confirm', candidates };
-  return { kind: allowCreate ? 'create' : 'inbox' };
+  direct: readonly Direct[],
+  discovery: Discovery | undefined,
+  history: () => Candidate[],
+): Decision {
+  if (direct.some(match => !match.current)) return { kind: 'pause' };
+  const targets = [...new Set(direct.map(match => match.id))];
+  if (targets.length === 1) return { kind: 'resume', id: targets[0] };
+  if (targets.length > 1) return { kind: 'confirm', candidates: targets };
+  if (!discovery) return { kind: 'ignore' };
+  if (!discovery.complete) return { kind: 'wait' };
+  const candidates = history().sort((a, b) => Number(b.processed) - Number(a.processed));
+  if (candidates.length === 1 && candidates[0].processed && discovery.autoResume) {
+    return { kind: 'resume', id: candidates[0].id };
+  }
+  if (candidates.length) return { kind: 'confirm', candidates: candidates.map(candidate => candidate.id) };
+  return { kind: discovery.allowCreate ? 'create' : 'inbox' };
 }

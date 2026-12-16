@@ -20,6 +20,8 @@ import {
 import type { McpConversationSetup } from '../agent/mcp/conversation-setup.js';
 import type { AgentService } from '../agent/service.js';
 import { AutomationService, type AutomationEvent } from '../automations/index.js';
+import { installFollowups } from '../event-center/followups.js';
+import { EventCenter } from '../event-center/delivery.js';
 import { CalendarService } from '../calendar/index.js';
 import { bootstrapApplicationStateSync } from '../bootstrap/application-state.js';
 import { requireBrowserAssistance } from '../browser/assistance.js';
@@ -194,6 +196,8 @@ export class GatewayService {
   private sessionIndex: SessionIndex;
   private running = false;
   private stopping = false;
+  private readonly eventCenter: EventCenter;
+  private stopFollowups?: () => void;
   private startTime = Date.now();
   private workspacePath: string;
   private readonly configCoordinator: GatewayConfigCoordinator;
@@ -593,6 +597,17 @@ export class GatewayService {
       }
       return null;
     };
+
+    this.eventCenter = new EventCenter({
+      changed: conversationId => {
+        if (!this.stopping) this.realtime.broker.publish('sessions', 'session.event-subscriptions.changed',
+          { conversationId }, undefined, { principalId: 'gateway-owner', scope: 'gateway.admin' });
+      },
+      config: () => this.currentConfig,
+      busy: key => this.stopping || this.agentRunner.inputs.isAcceptingInput(key) || getChatBusySkipReason(key) !== null,
+      run: input => this.agentService.runEventTurn(input),
+      notify: (key, entryId) => this.emit('session.transcript_updated', { key, entryId }),
+    });
 
     this.chatSchedules.setDeps({
       getSession: (conversationId) => {
@@ -1110,6 +1125,8 @@ export class GatewayService {
     this.imageGenerationWorker.start();
     this.mediaGenerationDelivery.start();
     this.spaceWorker.start();
+    this.stopFollowups = installFollowups();
+    this.eventCenter.start();
 
     this.proactiveAutomationCoordinator.startConnectors();
 
@@ -1269,6 +1286,9 @@ export class GatewayService {
     const restartReason = options?.reason ?? 'graceful_restart';
     const isUpdateRestart = isRestart && restartReason === 'update';
     this.stopping = true;
+    await this.eventCenter.stop();
+    this.stopFollowups?.();
+    this.stopFollowups = undefined;
     if (isRestart) {
       if (isUpdateRestart) {
         this.agentRunner.inputs.beginRestartShutdown();

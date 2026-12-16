@@ -1,6 +1,10 @@
 import { automationEventPublisher } from '../automations/events/event-repository.js';
 import { getSqliteDatabase, runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
 
+const domainSources = new Map([
+  ['note', 'notes'], ['project', 'projects'], ['local_app', 'local_apps'], ['task', 'tasks'],
+]);
+
 type OutboxRow = {
   event_id: string;
   event_type: string;
@@ -16,16 +20,19 @@ export class DomainOutboxDispatcher {
     const rows = getSqliteDatabase().prepare(
       `SELECT event_id, event_type, payload_json, created_at, subject_kind, subject_id, operation_id
        FROM domain_outbox WHERE published_at IS NULL AND (? IS NULL OR subject_kind = ?)
+       AND subject_kind IN (SELECT value FROM json_each(?))
        ORDER BY created_at, rowid LIMIT ?`,
-    ).all(subjectKind ?? null, subjectKind ?? null, Math.max(1, Math.min(500, Math.floor(limit)))) as OutboxRow[];
+    ).all(subjectKind ?? null, subjectKind ?? null, JSON.stringify([...domainSources.keys()]), Math.max(1, Math.min(500, Math.floor(limit)))) as OutboxRow[];
     let published = 0;
     for (const row of rows) {
       try {
         const payload = JSON.parse(row.payload_json) as Record<string, unknown>;
+        const source = domainSources.get(row.subject_kind);
+        if (!source) throw new Error('Unregistered domain event subject');
         automationEventPublisher.publish({
           id: row.event_id,
           type: row.event_type,
-          source: row.subject_kind === 'note' ? 'notes' : row.subject_kind === 'project' ? 'projects' : row.subject_kind === 'local_app' ? 'local_apps' : 'tasks',
+          source,
           schemaVersion: 1,
           subject: { kind: row.subject_kind, id: row.subject_id },
           payload: { ...payload, sourceEventId: row.event_id, ...(row.operation_id ? { operationId: row.operation_id } : {}) },
@@ -34,7 +41,7 @@ export class DomainOutboxDispatcher {
           causationId: typeof payload.causationId === 'string' ? payload.causationId : undefined,
           dedupeKey: row.event_id,
           trust: 'system',
-        });
+        }, { subscriptionPartition: '' });
         runSqliteWriteTransaction((db) => {
           db.prepare(
             `UPDATE domain_outbox SET published_at = ?, attempts = attempts + 1

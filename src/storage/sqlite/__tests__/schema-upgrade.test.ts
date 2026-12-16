@@ -494,3 +494,27 @@ describe('supported installed database upgrades', () => {
     }
   });
 });
+
+it('retains the v316 Slack edit watermark and suspends existing temporary sessions', () => {
+  const db = historicalDatabase(316);
+  try {
+    db.exec(`
+      UPDATE session_config SET user_context_mode='temporary' WHERE conversation_id='conversation-1';
+      INSERT INTO conversation_subscriptions(id,conversation_id,transcript_id,agent_id,purpose,resource,mode,notification,state,created_at)
+        VALUES('s','conversation-1','transcript-1','main','review','pr','collect','on_change','active',1);
+      INSERT INTO subscription_selectors VALUES('s','slack','review','g');
+      INSERT INTO subscription_batches(id,subscription_id,revision,partition_id,opened,due,state)
+        VALUES('b','s',1,'',1,1,'open');
+      INSERT INTO subscription_deliveries(batch_id,subscription_id,event_id) VALUES('b','s','e');
+      INSERT INTO automation_events(event_id,event_type,source,occurred_at_ms,ingested_at_ms,correlation_id,root_event_id,trust,payload_json)
+        VALUES('e','review','slack',1,2,'e','e','connector','{}');
+      INSERT INTO event_receipts VALUES('slack','','native','digest','e');
+      INSERT INTO event_slack_messages VALUES('slack','["team","channel","ts","pr"]','v','e');
+    `);
+    ensureXopcDatabaseSchema(db);
+    expect(db.prepare("SELECT projection_status FROM automation_events WHERE event_id='e'").get()?.projection_status).toBe('projected');
+    expect(db.prepare('SELECT grant_id FROM event_receipts').get()?.grant_id).toBe('g');
+    expect(db.prepare('SELECT message_key FROM event_slack_messages').get()?.message_key).toBe('["g","team","channel","ts","pr"]');
+    expect(db.prepare('SELECT state,revision FROM conversation_subscriptions').get()).toEqual({ state: 'paused', revision: 2 });
+  } finally { db.close(); }
+});

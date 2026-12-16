@@ -21,6 +21,7 @@ const ALLOWED_PROVIDERS = new Set<ExternalLinkProvider>([
 ]);
 
 interface StoredSessionContextItem {
+  indexTranscript?: string;
   id: string;
   kind: SessionContextItemKind;
   category: SessionContextItemCategory;
@@ -52,6 +53,7 @@ function parseStoredItems(raw: unknown): StoredSessionContextItem[] {
       : undefined;
     items.push({
       id: row.id,
+      ...(typeof row.indexTranscript === 'string' ? { indexTranscript: row.indexTranscript } : {}),
       kind,
       category,
       origin: row.origin === 'agent' ? 'agent' : 'pinned',
@@ -82,7 +84,7 @@ export function listSessionContextItems(conversationId: string): SessionContextI
   }
   return parseStoredItems(parsed)
     .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || b.updatedAt - a.updatedAt)
-    .map((item) => ({ ...item, scope: 'session' as const }));
+    .map(({ indexTranscript: _indexTranscript, ...item }) => ({ ...item, scope: 'session' as const }));
 }
 
 export function upsertSessionContextItem(
@@ -113,6 +115,9 @@ export function upsertSessionContextItem(
     const matchIndex = current.findIndex((item) => item.kind === normalized.kind && item.target === normalized.target);
     const previous = matchIndex >= 0 ? current[matchIndex] : undefined;
     const nextItem: StoredSessionContextItem = {
+      indexTranscript: actor.kind === 'user'
+        ? String(db.prepare('SELECT active_transcript_id FROM sessions WHERE conversation_id=?').get(conversationId)?.active_transcript_id)
+        : previous?.indexTranscript,
       id: previous?.id ?? `sess_${randomUUID().slice(0, 12)}`,
       kind: normalized.kind,
       category: input.category ?? normalized.category,
@@ -138,7 +143,8 @@ export function upsertSessionContextItem(
        WHERE conversation_id = ?`,
     ).run(JSON.stringify(next), conversationId);
 
-    return { ...nextItem, scope: 'session' as const };
+    const {indexTranscript:_indexTranscript,...item}=nextItem;
+    return { ...item, scope: 'session' as const };
   });
 }
 
