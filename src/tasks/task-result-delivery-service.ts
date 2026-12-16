@@ -8,7 +8,7 @@ import { archiveSpaceTaskDelivery } from '../space/ingest.js';
 import { MEDIA_ARTIFACT_MAX_BYTES, resolveMediaBufferPath } from '../media/store.js';
 import { tryParseMediaUri } from '../media/uri.js';
 import { appendTranscriptEntry } from '../storage/sqlite/transcript-repository.js';
-import { runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
+import { getSqliteDatabase, runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
 import { emitSessionTranscriptUpdate } from '../session/transcript-events.js';
 import { createLogger } from '../utils/logger.js';
 import { getAssistantByConversation } from '../assistant/repository.js';
@@ -63,6 +63,10 @@ export class TaskResultDeliveryService {
     for (const row of this.#repository.pending(limit)) {
       try {
         const delivery = TaskResultDeliverySchema.parse(JSON.parse(row.payload_json));
+        if (getSqliteDatabase().prepare('SELECT 1 FROM subscription_reviews WHERE task_id=?').get(delivery.taskId)) {
+          this.#repository.markStale(row.delivery_id, getSqliteDatabase());
+          continue;
+        }
         if (row.status === 'pending') {
           const deliverables = await Promise.all(delivery.outcome.deliverables.map(materializedArtifact));
           const persisted = runSqliteWriteTransaction(db => {

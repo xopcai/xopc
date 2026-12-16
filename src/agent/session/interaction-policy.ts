@@ -133,6 +133,7 @@ export function applyAutomationInteractionPolicy(
 
 /** Read-only commands use the native OS boundary; discovery and delegation remain disabled. */
 const READ_ONLY_SESSION_TOOLS = new Set([
+  'event_history', 'event_sources', 'event_subscriptions', 'event_describe',
   'exec_command', 'managed_job', 'read_file', 'list_dir', 'list_directory', 'find', 'grep',
   'web_search', 'web_fetch', 'knowledge_search', 'knowledge_get',
   'session_status', 'session_search', 'session_recall', 'product_search', 'user_context_search', 'user_context_get',

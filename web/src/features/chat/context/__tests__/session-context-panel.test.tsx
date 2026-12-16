@@ -26,9 +26,9 @@ describe('session context panel', () => {
     sourcesHasMore: false, unavailableSections: [],
     environment: { kind: 'managed_worktree', rootPath: '/tmp/worktree', available: true, detached: true, headSha: '1234567890' },
   });
-  const render = async (props: Partial<SessionContextPanelProps> = {}) => {
+  const render = async (props: Partial<SessionContextPanelProps> = {}, dedupingInterval = 0) => {
     const merged = { conversationId: 'one', ...props };
-    await act(async () => root.render(<SWRConfig value={{ provider: () => cache, dedupingInterval: 0 }}><MemoryRouter initialEntries={['/chat/one?view=full']}>
+    await act(async () => root.render(<SWRConfig value={{ provider: () => cache, dedupingInterval }}><MemoryRouter initialEntries={['/chat/one?view=full']}>
       <SessionContextPanel key={merged.conversationId ?? 'new'} {...merged} />
     </MemoryRouter></SWRConfig>));
   };
@@ -48,6 +48,40 @@ describe('session context panel', () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     container.remove();
     vi.restoreAllMocks();
+  });
+
+  it('refetches a new proposal on immediate reopen even within the app cache interval', async () => {
+    let created = false;
+    const draft = { id: 'sub', revision: 1, state: 'draft', resource: 'T42', purpose: 'Interactive proposal',
+      mode: 'collect', notification: 'on_change', selectors: [{ source: 'tasks', type: 'task.changed.v2' }] };
+    vi.mocked(fetchJson).mockImplementation(async url => String(url).includes('event-subscriptions')
+      ? { subscriptions: created ? [draft] : [], recent: [], sources: [] }
+      : { summary: { ...summary('one'), eventSubscriptionsEnabled: true } });
+    await render({}, 2000);
+    await toggle();
+    expect(document.body.textContent).toContain('Ask in chat to follow a task.');
+    await toggle();
+    created = true;
+    await toggle();
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Interactive proposal'));
+  });
+
+  it('lists a confirmed event selector and cancels only its revision', async () => {
+    const sub = { id:'sub1',revision:2,state:'active',resource:'T42',purpose:'Follow task',
+      mode:'immediate', notification:'always',selectors:[{source:'tasks',type:'task.changed.v2'}] };
+    const confirm = vi.spyOn(window,'confirm').mockReturnValue(true);
+    vi.mocked(fetchJson).mockImplementation(async (url,init) => String(url).includes('event-subscriptions')
+      ? {subscriptions:init?.method==='POST'?[]:[sub],recent:[],sources:[]}
+      : {summary:{...summary('one'),eventSubscriptionsEnabled:true}});
+    await render();
+    await toggle();
+    expect(document.body.textContent).toContain('task.changed.v2');
+    const cancel = Array.from(document.body.querySelectorAll('button')).find(b=>b.textContent==='cancel');
+    await act(async()=>cancel!.click());
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(fetchJson).toHaveBeenCalledWith(expect.stringContaining('/one/event-subscriptions'),
+      expect.objectContaining({method:'POST',body:JSON.stringify({id:'sub1',revision:2,action:'cancel'})}));
+    expect(document.body.textContent).not.toContain('task.changed.v2');
   });
 
   it('merges the same Note while keeping its durable relation and pending state', () => {

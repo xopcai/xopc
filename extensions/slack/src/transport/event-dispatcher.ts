@@ -9,6 +9,7 @@ import type { SlackAuthIdentity } from './client.js';
 import { handleSlackAssistantEvent, type SlackAssistantEventCallbacks } from '../inbound/assistant-view.js';
 import { handleSlackAppHomeOpened, handleSlackInteractivePayload } from '../inbound/interactivity.js';
 import { handleSlackSlashCommand } from '../inbound/slash-commands.js';
+import { evaluateSlackInboundAccess } from '../inbound/access-control.js';
 import { handleSlackSystemEvent } from '../inbound/system-events.js';
 import { noteSlackConversationMessage } from '../streaming/draft-stream.js';
 import type { SlackInboundEventInput } from '../inbound/message-pipeline.js';
@@ -213,5 +214,62 @@ export function createSlackEventDispatcher(deps: SlackEventDispatcherDeps) {
     log.debug({ accountId, eventType }, `Unhandled Slack event type: ${eventType}`);
   }
 
-  return { dispatch };
+  function admitPrivate(params: Parameters<typeof dispatch>[0]): boolean {
+    if (!deps.host.acceptPrivateSlackMessage || params.kind !== 'events_api') return false;
+    const cfg = deps.getConfig(),
+      account = resolveSlackAccount(cfg, params.accountId);
+    const verified = verifySlackEventCallbackEnvelope({
+      payload: params.payload,
+      identity: params.identity,
+      expectedAppId: params.appId,
+      postAs: account.postAs,
+    });
+    const e = asRecord(params.payload.event);
+    if (!verified.ok || !verified.teamId || account.postAs !== 'bot' || e.type !== 'message') return false;
+    const prev = asRecord(e.previous_message);
+    const action = e.subtype === 'message_changed' ? 'edited' : e.subtype === 'message_deleted' ? 'deleted' : 'created';
+    if (action === 'created' && e.subtype && e.subtype !== 'thread_broadcast') return false;
+    const msg = action === 'edited' ? asRecord(e.message) : action === 'deleted' ? prev : e;
+    const channel = asString(e.channel),
+      user = asString(msg.user),
+      ts = asString(msg.ts) || asString(e.deleted_ts);
+    const version = asString(asRecord(msg.edited).ts);
+    const revision = action === 'deleted' ? asString(e.event_ts) : version || asString(e.event_ts) || ts;
+    if (!channel || !ts || !revision || !user || msg.bot_id || msg.bot_profile || user === params.identity.userId)
+      return false;
+    const channelType =
+      e.channel_type === 'im'
+        ? 'im'
+        : e.channel_type === 'mpim'
+          ? 'mpim'
+          : e.channel_type === 'group' || channel.startsWith('G')
+            ? 'group'
+            : 'channel';
+    const access = evaluateSlackInboundAccess({
+      cfg,
+      account,
+      channelId: channel,
+      channelType,
+      senderId: user,
+      teamId: verified.teamId,
+      isEnterpriseInstall: params.identity.isEnterpriseInstall,
+      isBotSender: false,
+      threadTs: asString(msg.thread_ts) || undefined,
+      caches: deps.caches,
+    });
+    if (!access.allowed) return false;
+    return deps.host.acceptPrivateSlackMessage({
+      account: params.accountId,
+      team: verified.teamId,
+      channel,
+      user,
+      bot: params.identity.userId,
+      ts,
+      version: revision,
+      action,
+      text: action === 'deleted' ? '' : asString(msg.text),
+      previous: asString(prev.text),
+    });
+  }
+  return { dispatch, admitPrivate };
 }

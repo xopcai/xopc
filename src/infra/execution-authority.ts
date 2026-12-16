@@ -4,6 +4,7 @@ import type { AiUsageModel } from '../usage/types.js';
 export interface ExecutionAuthority {
   revision: string;
   unrestrictedTools: boolean;
+  metadataOnly?: boolean;
   assertCurrent(): void;
   allowsTool(name: string): boolean;
   assertTool?(name: string, args: unknown): void;
@@ -15,7 +16,7 @@ export const getExecutionAuthority = () => authority.getStore();
 export function withExecutionAuthority<T>(value: ExecutionAuthority, execute: () => T): T {
   const parent = authority.getStore();
   return authority.run(parent ? {
-    ...value, unrestrictedTools: parent.unrestrictedTools && value.unrestrictedTools,
+    ...value, metadataOnly: parent.metadataOnly || value.metadataOnly, unrestrictedTools: parent.unrestrictedTools && value.unrestrictedTools,
     assertCurrent() { parent.assertCurrent(); value.assertCurrent(); },
     allowsTool: name => parent.allowsTool(name) && value.allowsTool(name),
     assertTool(name, args) { parent.assertTool?.(name, args); value.assertTool?.(name, args); },

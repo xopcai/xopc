@@ -25,6 +25,7 @@ const IGNORED_FILES_RE = /^(?:\.DS_Store|Thumbs\.db|~\$.*|.*\.(?:tmp|swp|lock|pa
 interface FolderCursorState {
   fingerprint: string;
   files: Record<string, number>;
+  truncated?: boolean;
   updatedAt: number;
 }
 
@@ -45,12 +46,7 @@ function scanDirectoryBounded(
 
   const walk = (currentDir: string, relativePrefix: string, depth: number) => {
     if (depth > maxDepth || count >= maxFiles) return;
-    let entries;
-    try {
-      entries = readdirSync(currentDir, { withFileTypes: true });
-    } catch {
-      return;
-    }
+    const entries = readdirSync(currentDir, { withFileTypes: true });
     for (const entry of entries) {
       if (count >= maxFiles) break;
       if (entry.isSymbolicLink()) continue;
@@ -142,12 +138,13 @@ export class LocalEnvironmentSignalProducer {
     for (const folder of folders) {
       try {
         const snapshot = scanDirectoryBounded(folder.path);
+        const truncated = Object.keys(snapshot).length >= 200;
         const fingerprint = createHash('sha256').update(JSON.stringify(snapshot)).digest('hex');
         const previous = this.cursors.get(folder.id);
 
         if (!previous) {
           // Baseline snapshot on first sight: record state without spamming historical files.
-          this.cursors.set(folder.id, { fingerprint, files: snapshot, updatedAt: now });
+          this.cursors.set(folder.id, { fingerprint, files: snapshot, truncated, updatedAt: now });
         } else if (previous.fingerprint !== fingerprint) {
           const addedFiles: string[] = [];
           const modifiedFiles: string[] = [];
@@ -155,9 +152,8 @@ export class LocalEnvironmentSignalProducer {
             if (previous.files[relPath] === undefined) addedFiles.push(relPath);
             else if (previous.files[relPath] !== mtime) modifiedFiles.push(relPath);
           }
-          this.cursors.set(folder.id, { fingerprint, files: snapshot, updatedAt: now });
-
-          if (addedFiles.length > 0 || modifiedFiles.length > 0) {
+          const removedFiles = truncated || previous.truncated ? [] : Object.keys(previous.files).filter(path => !Object.hasOwn(snapshot, path));
+          if (addedFiles.length || modifiedFiles.length || removedFiles.length) {
             this.deps.ingestEvent({
               id: `local:folder:${folder.id}:${fingerprint.slice(0, 16)}`,
               type: 'local.folder.batch_changed',
@@ -173,11 +169,14 @@ export class LocalEnvironmentSignalProducer {
                 ...(folder.projectId ? { projectId: folder.projectId } : {}),
                 addedFiles: addedFiles.slice(0, 20),
                 modifiedFiles: modifiedFiles.slice(0, 20),
-                totalChangedCount: addedFiles.length + modifiedFiles.length,
+                sampled: truncated || !!previous.truncated,
+                removedFiles: removedFiles.slice(0, 20),
+                totalChangedCount: addedFiles.length + modifiedFiles.length + removedFiles.length,
               },
             });
             emitted += 1;
           }
+          this.cursors.set(folder.id, { fingerprint, files: snapshot, truncated, updatedAt: now });
         }
 
         const gitHead = readGitHeadRef(folder.path);
@@ -186,7 +185,6 @@ export class LocalEnvironmentSignalProducer {
           if (!priorHead) {
             this.gitCursors.set(folder.id, gitHead);
           } else if (priorHead !== gitHead) {
-            this.gitCursors.set(folder.id, gitHead);
             this.deps.ingestEvent({
               id: `local:git:${folder.id}:${createHash('sha256').update(gitHead).digest('hex').slice(0, 16)}`,
               type: 'local.git.repo_state_changed',
@@ -204,6 +202,7 @@ export class LocalEnvironmentSignalProducer {
                 currentHead: gitHead,
               },
             });
+            this.gitCursors.set(folder.id, gitHead);
             emitted += 1;
           }
         }

@@ -1,3 +1,4 @@
+import { getSqliteDatabase } from '../storage/sqlite/transaction.js';
 import { TaskCollaborationRepository } from './task-collaboration-repository.js';
 import type { TaskMainUpdateDecision } from './task-main-update-decision-service.js';
 import { createLogger } from '../utils/logger.js';
@@ -30,6 +31,11 @@ export class TaskMainUpdateDelivery {
   }, limit = 20): Promise<number> {
     let delivered = 0;
     for (const { entry, conversationId, decision, decisionReason, failureCount } of this.#entries.pendingMainUpdates(limit)) {
+      if (getSqliteDatabase().prepare('SELECT 1 FROM subscription_reviews WHERE task_id=?').get(entry.taskId)) {
+        this.#entries.decideMainUpdate(entry.id, 'silent', 'Private subscription review');
+        this.#entries.markMainUpdateDelivered(entry.id);
+        continue;
+      }
       const personal = isAssistantConversation(conversationId);
       const delayNotice = isTaskDelayNotice(entry);
       const runs = new TaskRunRepository();

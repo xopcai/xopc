@@ -41,6 +41,7 @@ export interface SlackSocketMonitorCallbacks {
    * persist the envelope or compute an immediate `slash_commands` ack payload.
    * Must complete well under Slack's 3-second Socket Mode ACK deadline.
    */
+  admitPrivate?: (envelope: SlackSocketEnvelope) => boolean;
   onEnvelopeFastAck?: (envelope: SlackSocketEnvelope) => Record<string, unknown> | void;
   /**
    * Asynchronous processor invoked AFTER `envelope_id` has been acknowledged so heavy
@@ -186,6 +187,15 @@ export async function runSlackSocketMonitor(params: {
           identity,
         };
 
+        try {
+          if (callbacks.admitPrivate?.(envelope)) {
+            if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ envelope_id: envelopeId }));
+            return;
+          }
+        } catch {
+          ws.terminate();
+          return;
+        }
         // Fast-path sync hook + bounded 2s ACK safety timer:
         // - Fast messages finish durable admission in milliseconds and ACK right after.
         // - Heavy messages (e.g. large media downloads) auto-ACK at 2s so Slack's 3s deadline is never breached.

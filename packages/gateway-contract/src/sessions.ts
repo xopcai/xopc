@@ -63,6 +63,7 @@ export interface SessionContextSource {
 }
 
 export interface SessionContextSummary {
+  eventSubscriptionsEnabled?: boolean;
   conversationId: string;
   observedAt: string;
   work: {

@@ -4760,3 +4760,33 @@ extension XCUIApplication {
         XCTAssertTrue(tapMoreEntry("more-\(entry)"))
     }
 }
+
+@MainActor
+final class EventSubscriptionDeliveryUITests: XCTestCase {
+    func testPublishedResultInPrivateConversation() throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let key = environment["XOPC_EVENT_TEST_KEY"],
+              let token = environment["XOPC_E2E_GATEWAY_TOKEN"],
+              let url = environment["XOPC_E2E_GATEWAY_URL"], url.hasPrefix("http://127.0.0.1:") else {
+            throw XCTSkip("Requires the isolated event subscription Gateway fixture")
+        }
+        let app = XCUIApplication()
+        app.launchEnvironment["XOPC_E2E_GATEWAY_TOKEN"] = token
+        app.launchEnvironment["XOPC_E2E_GATEWAY_URL"] = url
+        app.launchEnvironment["XOPC_UI_TEST_RESET_NAVIGATION"] = "1"
+        app.launch()
+        let sidebar = app.buttons["chat-header-sidebar"]
+        XCTAssertTrue(sidebar.waitForExistence(timeout: 20))
+        sidebar.tap()
+        let row = app.buttons["chat-sidebar-conversation-\(key)"]
+        XCTAssertTrue(row.waitForExistence(timeout: 12))
+        row.tap()
+        let result = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Review T42"))
+        XCTAssertTrue(result.firstMatch.waitForExistence(timeout: 10))
+        XCTAssertEqual(result.count, 1)
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "evidenceRefs")).firstMatch.exists)
+        let evidence = XCTAttachment(screenshot: app.screenshot())
+        evidence.lifetime = .keepAlways
+        add(evidence)
+    }
+}

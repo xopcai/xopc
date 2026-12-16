@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
+import { routeFact } from '../../event-center/routing.js';
 import { getSqliteDatabase, runSqliteWriteTransaction } from '../../storage/sqlite/transaction.js';
 import type {
   Automation,
@@ -56,6 +57,8 @@ export interface AutomationEventIngestResult {
 }
 
 export interface AutomationEventIngestOptions {
+  subscriptionPartition?: string;
+  subscriptionOnly?: boolean;
   targetAutomationIds?: string[];
 }
 
@@ -154,13 +157,15 @@ export function ingestAutomationEvent(
     const inserted = db.prepare(`INSERT OR IGNORE INTO automation_events (
       event_id, event_type, schema_version, source, subject_kind, subject_id,
       occurred_at_ms, ingested_at_ms, correlation_id, causation_id, root_event_id,
-      chain_depth, dedupe_key, trust, payload_json, projection_next_attempt_at_ms
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+      chain_depth, dedupe_key, trust, payload_json, projection_next_attempt_at_ms, projection_status, projected_at_ms
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
       event.id, event.type, event.schemaVersion, event.source,
       event.subject?.kind ?? null, event.subject?.id ?? null,
       event.occurredAtMs, event.ingestedAtMs, event.correlationId,
       event.causationId ?? null, event.rootEventId, event.chainDepth,
       event.dedupeKey ?? null, event.trust, payloadJson, now,
+      // The subscription projection is synchronous. Never enqueue it for proactive processing.
+      options.subscriptionOnly ? 'projected' : 'pending', options.subscriptionOnly ? now : null,
     ).changes > 0;
     if (!inserted) {
       const existing = readEventByIdentity({ id: event.id, source: event.source, dedupeKey: event.dedupeKey });
@@ -171,8 +176,11 @@ export function ingestAutomationEvent(
       return { event: existing, created: false, deliveryCount: count };
     }
 
+    if (!options.targetAutomationIds && options.subscriptionPartition !== undefined) {
+      routeFact(db, event, options.subscriptionPartition);
+    }
     const manualTarget = event.type === 'automation.manual.requested' || event.type === 'automation.rerun.requested';
-    const automations = options.targetAutomationIds
+    const automations = options.subscriptionOnly ? [] : options.targetAutomationIds
       ? options.targetAutomationIds.map(getAutomation)
         .filter((automation): automation is Automation => Boolean(automation && (automation.enabled || manualTarget)))
       : listAutomations().filter(automation => automation.enabled
@@ -198,7 +206,9 @@ export function listAutomationEvents(input: {
   limit?: number;
   newestFirst?: boolean;
 } = {}): AutomationEventEnvelope[] {
-  const clauses: string[] = [];
+  const clauses: string[] = [
+    'NOT EXISTS (SELECT 1 FROM event_receipts r WHERE r.event_id=automation_events.event_id)',
+  ];
   const params: Array<string | number> = [];
   if (input.type) { clauses.push('event_type = ?'); params.push(input.type); }
   if (input.source) { clauses.push('source = ?'); params.push(input.source); }

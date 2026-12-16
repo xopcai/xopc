@@ -253,6 +253,7 @@ export interface ContractDeclaration {
   httpRoutes?: string[];
   gatewayMethods?: string[];
   services?: string[];
+  eventSources?: string[];
   tui?: string[];
   providers?: string[];
   marketplaceAdapters?: string[];

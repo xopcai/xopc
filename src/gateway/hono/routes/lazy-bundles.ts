@@ -362,6 +362,18 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
     },
   },
   {
+    id: 'event-subscriptions',
+    samplePaths: ['/api/event-sources', '/api/sessions/session-1/event-subscriptions',
+      '/api/sessions/session-1/event-subscriptions/preview', '/api/sessions/session-1/event-subscriptions/cancel',
+      '/api/sessions/session-1/event-subscriptions/sub-1', '/api/sessions/session-1/event-subscriptions/sub-1/history'],
+    match: routeTemplates('/api/event-sources', '/api/sessions/:key/event-subscriptions',
+      '/api/sessions/:key/event-subscriptions/:id', '/api/sessions/:key/event-subscriptions/:id/history'),
+    load: async () => {
+      const { registerEventSubscriptionRoutes } = await import('./event-subscriptions.js');
+      return { register: registerEventSubscriptionRoutes };
+    },
+  },
+  {
     id: 'chat-schedules',
     samplePaths: [
       '/api/sessions/session-1/schedules',

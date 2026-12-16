@@ -112,6 +112,7 @@ export class TaskApplicationService {
 
   create(input: TaskCreateRequest, actor: ActorRef = { kind: 'user' }, options?: {
     linkRunningOriginInput?: boolean;
+    subscriptionReview?: boolean;
     resultPolicy?: TaskResultPolicy;
     workspaceHandoff?: { prompt: string; files: readonly WorkspaceFileInput[] };
   }): TaskApplicationResult {
@@ -182,6 +183,11 @@ export class TaskApplicationService {
         hash: requestHash(input),
         result: { taskId: task.id },
       });
+      if (options?.subscriptionReview) {
+        if (input.activation.mode !== 'capture' || options.linkRunningOriginInput !== false || actor.kind !== 'system')
+          throw new Error('Invalid private review');
+        return { ok: true, model: this.#projector.project(current) };
+      }
       this.enqueueEvent(db, 'task.created.v2', task.id, input.idempotencyKey, {
         taskId: task.id,
         phase: current.phase,

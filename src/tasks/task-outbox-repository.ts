@@ -195,7 +195,7 @@ export class TaskOutboxRepository {
     return runSqliteWriteTransaction((db) => {
       const current = db.prepare('SELECT * FROM task_outbox_items WHERE id = ?')
         .get(input.id) as OutboxRow | undefined;
-      if (!current || (current.status !== 'pending' && current.status !== 'failed')) {
+      if (!current || current.tool_name === 'github_review_reply' || (current.status !== 'pending' && current.status !== 'failed')) {
         return undefined;
       }
       const nextEdited = input.editedArgs !== undefined
@@ -257,7 +257,7 @@ export class TaskOutboxRepository {
         SET status = 'failed',
             error_message = 'Execution interrupted before completion; verify external effects before retrying',
             executed_at = ?
-        WHERE status = 'executing' AND COALESCE(decided_at, created_at) < ?`)
+        WHERE status = 'executing' AND tool_name <> 'github_review_reply' AND COALESCE(decided_at, created_at) < ?`)
         .run(now, staleBeforeMs).changes,
     ));
   }

@@ -48,6 +48,18 @@ describe('CalendarTemporalSignalProducer', () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
+  it('retries failed admission and records success only once', () => {
+    let attempts = 0;
+    const producer = new CalendarTemporalSignalProducer({
+      listUpcomingOccurrences: () => [makeOccurrence()], now: () => NOW,
+      ingestEvent() { if (!attempts++) throw new Error('storage failure'); },
+    });
+    expect(() => producer.scanOnce()).toThrow('storage failure');
+    expect(producer.scanOnce()).toBe(1);
+    expect(producer.scanOnce()).toBe(0);
+    expect(attempts).toBe(2);
+  });
+
   it('emits temporal.meeting.upcoming once per occurrence within the lead window and skips all-day/cancelled/far events', () => {
     const events: AutomationEvent[] = [];
     const occurrences: CalendarOccurrence[] = [
@@ -70,7 +82,7 @@ describe('CalendarTemporalSignalProducer', () => {
     expect(events[0]).toMatchObject({
       type: 'temporal.meeting.upcoming',
       source: 'temporal:calendar',
-      subject: { kind: 'calendar_event', id: 'evt-due' },
+      subject: { kind: 'meeting', id: 'evt-due' },
       payload: {
         eventId: 'evt-due',
         title: 'XOPC Runtime Fleet 评审',

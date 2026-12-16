@@ -31,7 +31,9 @@ export function continuesAfterTool(messages: readonly { role?: string }[]): bool
 }
 
 export function startAiUsageCall(model: AiUsageModel, context: AiUsageContext, input?: unknown): AiUsageCall {
-  getExecutionAuthority()?.reserveModel(model);
+  const authority = getExecutionAuthority();
+  authority?.reserveModel(model);
+  if (authority?.metadataOnly) context = { ...context, metadataOnly: true };
   const observation = startObservation(context.operation, 'generation', context);
   observation.update({
     'gen_ai.request.model': model.id,

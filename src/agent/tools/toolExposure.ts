@@ -14,7 +14,7 @@ export const EAGER_CORE_TOOLS: ReadonlySet<string> = new Set([
   // Hot, lightweight memory recall stays eager to avoid mid-conversation tool_search cache busts.
   'user_context_search', 'knowledge_search',
   'delegate_task', 'delegate_subagent', 'wait_async',
-  'publish_artifacts', 'task_collaboration', 'publish_task_result',
+  'event_subscribe', 'publish_artifacts', 'task_collaboration', 'publish_task_result',
 ]);
 
 export function isEagerCoreTool(name: string): boolean {

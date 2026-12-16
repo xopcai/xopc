@@ -518,12 +518,14 @@ describe('Slack full-featured channel capabilities', () => {
     bus.on('inbound', (m) => admitted.push(m));
     const resolveRouteSpy = vi.fn(() => ({ conversationId: 'conv-http-1', agentId: 'main' }) as never);
     const plugin = new SlackChannelPlugin();
+    const privateAdmission = vi.fn(({ text }: { text: string }) => text.includes('<@UOWNER>'));
     await plugin.init({
       bus,
       config: { ...httpCfg, session: { ...httpCfg.session, dmScope: 'main' } } as Config,
       channelConfig: httpCfg.channels.slack as Record<string, unknown>,
       host: {
         resolveRoute: resolveRouteSpy,
+        acceptPrivateSlackMessage: privateAdmission,
         issuePairingChallenge: vi.fn() as never,
         registerPairingChannelResolver: vi.fn() as never,
         warn: vi.fn(),
@@ -557,6 +559,25 @@ describe('Slack full-featured channel capabilities', () => {
       });
       expect(res?.status).toBe(200);
       await expect.poll(() => admitted.length).toBe(1);
+      const privateRequest = rawBody
+        .replace('Ev-http-1', 'Ev-http-2')
+        .replace('Hello via HTTP webhook', '<@UOWNER> review')
+        .replace('1700000999.01', '1700000999.02');
+      const deliver = () =>
+        dispatchSlackWebhookViaBridge({
+          path: '/slack/test-events',
+          rawBody: privateRequest,
+          contentType: 'application/json',
+          signature: signSlackRequest('http-secret-1', ts, privateRequest),
+          timestamp: ts,
+        });
+      privateAdmission.mockImplementationOnce(() => {
+        throw new Error('storage unavailable');
+      });
+      expect((await deliver())?.status).toBe(503);
+      expect((await deliver())?.status).toBe(200);
+      expect(privateAdmission).toHaveBeenCalledWith(expect.objectContaining({ team: 'T1', text: '<@UOWNER> review' }));
+      expect(admitted).toHaveLength(1);
       expect(admitted[0]?.content).toBe('Hello via HTTP webhook');
       expect(resolveRouteSpy).toHaveBeenCalledWith(
         expect.objectContaining({
