@@ -32,7 +32,7 @@ import Foundation
         liveIDs.subtract(ids)
     }
 
-    // Compact history uses row IDs even when the live answer had a stream ID.
+    /// Compact history uses row IDs even when the live answer had a stream ID.
     func confirmSavedReplies(_ saved: [TimelineMessage], visible: [TimelineMessage]) {
         guard !liveIDs.isEmpty else { return }
         for message in visible where liveIDs.contains(message.id) && !message.isPending {

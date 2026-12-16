@@ -89,7 +89,10 @@ struct AssistantView<Dock: View>: View {
     @State private var scheduleSheetPresentation: ChatScheduleSheetPresentation?
     private let readAloud = ChatReadAloud.shared
     @State private var readAloudOwner = UUID()
-    private var activeReadAloudOwner: UUID { externalReadAloudOwner ?? readAloudOwner }
+    private var activeReadAloudOwner: UUID {
+        externalReadAloudOwner ?? readAloudOwner
+    }
+
     @State private var assistantAudio = AssistantAudioAutoplay()
     @State private var generatedMedia = GeneratedMediaState()
     @State private var presentedGeneratedVideo: GeneratedMediaCard?

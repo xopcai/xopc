@@ -179,7 +179,7 @@ struct BrowserPreviewStatus: Codable, Equatable, Sendable {
         self.focus = focus
     }
 
-    // The actor-neutral broadcast for our own takeover can arrive before the HTTP response.
+    /// The actor-neutral broadcast for our own takeover can arrive before the HTTP response.
     func acceptsTakeover(_ reply: BrowserPreviewStatus, sessionID: String) -> Bool {
         guard available, resolvedStatus != .ended, browserSessionId == sessionID,
               reply.available, reply.browserSessionId == sessionID, reply.isOwnControl, !reply.isPrivacyPaused,
