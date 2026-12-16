@@ -29,6 +29,35 @@ class FilePreviewKindTest {
     assertTrue(svg.contains("script-src 'none'"))
   }
 
+  @Test fun prepareHtmlPreviewDocumentIsolatesOriginsAndPreservesLargeDocuments() {
+    val largeBody = "a".repeat(90_000)
+    val raw = "<!doctype html><html><head><title>Report</title></head><body><p>$largeBody</p></body></html>"
+      .toByteArray(Charsets.UTF_8)
+    val first = prepareHtmlPreviewDocument(raw, enableScripts = true)
+    val second = prepareHtmlPreviewDocument(raw, enableScripts = false)
+
+    assertTrue(first.url.startsWith("https://doc-"))
+    assertTrue(first.url.endsWith(".xopc-preview.invalid/index.html"))
+    assertTrue(second.url.endsWith(".xopc-preview.invalid/index.html"))
+    assertFalse(first.url == second.url)
+    assertTrue(first.csp.contains("script-src 'unsafe-inline' blob:"))
+    assertTrue(second.csp.contains("script-src 'none'"))
+    val rendered = first.htmlBytes.toString(Charsets.UTF_8)
+    assertTrue(rendered.contains(largeBody))
+    assertTrue(rendered.contains("Content-Security-Policy"))
+  }
+
+  @Test fun previewInPageAnchorAllowsOnlySameDocumentFragments() {
+    val docUrl = "https://doc-42.xopc-preview.invalid/index.html"
+    assertTrue(isPreviewInPageAnchor("#section-1", docUrl))
+    assertTrue(isPreviewInPageAnchor("about:blank#top", docUrl))
+    assertTrue(isPreviewInPageAnchor("$docUrl#summary", docUrl))
+    assertFalse(isPreviewInPageAnchor("https://doc-43.xopc-preview.invalid/index.html#summary", docUrl))
+    assertFalse(isPreviewInPageAnchor("https://example.com/#summary", docUrl))
+    assertFalse(isPreviewInPageAnchor("javascript:alert(1)", docUrl))
+    assertFalse(isPreviewInPageAnchor(null, docUrl))
+  }
+
   @Test fun mathAssetAllowlistBlocksTraversalAndServesFonts() {
     assertEquals("text/html", MathMarkdownSyntax.allowedAssetMime("index.html"))
     assertEquals("font/woff2", MathMarkdownSyntax.allowedAssetMime("fonts/KaTeX_Main-Regular.woff2"))
