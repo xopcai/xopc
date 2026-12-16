@@ -65,8 +65,18 @@ export interface BrowserLiveStatus {
   ownControl: boolean;
   controlOwner?: string;
   controlEpoch: number;
+  vaultOrigin?: string;
   privacyPaused: boolean;
   focus?: RemoteFocusInfo;
+}
+
+// A neutral live event can hide the frame before the owner's takeover response arrives.
+export function acceptsBrowserTakeover(current: BrowserLiveStatus | undefined, next: BrowserLiveStatus,
+  sessionId: string): boolean {
+  if (!current?.available || current.browserSessionId !== sessionId || current.status === 'ended') return false;
+  return next.browserSessionId === sessionId && next.available && next.ownControl && !next.privacyPaused &&
+    next.controlEpoch > 0 && (current.controlEpoch < next.controlEpoch ||
+      (current.controlEpoch === next.controlEpoch && current.status === 'human'));
 }
 
 export interface BrowserLiveEventUpdate {
@@ -391,6 +401,8 @@ export function parseBrowserLiveStatus(raw: Object | undefined | null): BrowserL
     title: readString(rec, 'title') ?? '',
     viewport: parseBrowserLiveViewport(rec['viewport']),
     ownControl: readBoolean(rec, 'ownControl') ?? false,
+    vaultOrigin: available && mode === 'managed' && readBoolean(rec, 'ownControl') === true &&
+      !readBoolean(rec, 'privacyPaused') && epochRaw !== undefined && epochRaw > 0 ? readString(rec, 'vaultOrigin') : undefined,
     controlOwner: readString(rec, 'controlOwner'),
     controlEpoch: epochRaw !== undefined && epochRaw >= 0 ? Math.floor(epochRaw) : 0,
     privacyPaused: readBoolean(rec, 'privacyPaused') ?? false,

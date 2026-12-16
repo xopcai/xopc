@@ -112,6 +112,7 @@ struct BrowserPreviewStatus: Codable, Equatable, Sendable {
     let mode: BrowserLiveMode?
     let interactive: Bool?
     let webrtcAvailable: Bool?
+    let vaultOrigin: String?
     let status: BrowserLiveRunStatus?
     let outcome: String?
     let runId: String?
@@ -135,6 +136,7 @@ struct BrowserPreviewStatus: Codable, Equatable, Sendable {
         mode: BrowserLiveMode? = nil,
         interactive: Bool? = nil,
         webrtcAvailable: Bool? = nil,
+        vaultOrigin: String? = nil,
         status: BrowserLiveRunStatus? = nil,
         outcome: String? = nil,
         runId: String? = nil,
@@ -157,6 +159,7 @@ struct BrowserPreviewStatus: Codable, Equatable, Sendable {
         self.mode = mode
         self.interactive = interactive
         self.webrtcAvailable = webrtcAvailable
+        self.vaultOrigin = vaultOrigin
         self.status = status
         self.outcome = outcome
         self.runId = runId
@@ -174,6 +177,15 @@ struct BrowserPreviewStatus: Codable, Equatable, Sendable {
         self.controlEpoch = controlEpoch
         self.privacyPaused = privacyPaused
         self.focus = focus
+    }
+
+    // The actor-neutral broadcast for our own takeover can arrive before the HTTP response.
+    func acceptsTakeover(_ reply: BrowserPreviewStatus, sessionID: String) -> Bool {
+        guard available, resolvedStatus != .ended, browserSessionId == sessionID,
+              reply.available, reply.browserSessionId == sessionID, reply.isOwnControl, !reply.isPrivacyPaused,
+              let epoch = reply.controlEpoch, epoch > 0 else { return false }
+        let current = controlEpoch ?? 0
+        return epoch > current || (epoch == current && resolvedStatus == .human)
     }
 
     var isManaged: Bool {
@@ -232,6 +244,7 @@ struct BrowserPreviewStatus: Codable, Equatable, Sendable {
             mode: mode,
             interactive: interactive,
             webrtcAvailable: webrtcAvailable,
+            vaultOrigin: ownControl ? vaultOrigin : nil,
             status: status,
             outcome: outcome,
             runId: runId,

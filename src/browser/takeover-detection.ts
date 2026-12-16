@@ -207,13 +207,13 @@ export function formatTakeoverNotice(params: {
     const parts = [
       `**${title}**`,
       reason && reason !== headline[category] ? reason : undefined,
-      '浏览器已保持打开状态，你的账号密码与验证输入对 Agent 不可见。请点击下方「接管浏览器」完成操作（扫码页也可直接扫码），完成后点击「完成并交还」，我会自动继续原任务。',
+      '我已暂停操作并保留页面。请点「接管浏览器」，完成后点「完成并交还」。请勿在聊天中发送密码或验证码。',
     ].filter(Boolean);
     return parts.join('\n\n');
   }
 
   const headlineEn: Record<BrowserAssistanceCategory, string> = {
-    login: 'Sign in in the browser to continue',
+    login: 'Sign in to continue',
     captcha: 'Complete security verification in the browser',
     mfa: 'Complete multi-factor verification in the browser',
     payment: 'Review and confirm payment in the browser',
@@ -225,7 +225,7 @@ export function formatTakeoverNotice(params: {
   const parts = [
     `**${title}**`,
     reason && reason !== headlineEn[category] ? reason : undefined,
-    'The browser is staying open and paused for privacy—your passwords and inputs are never shared with the Agent. Click "Take control" below to finish this step, then click "Done, hand back" and I will resume automatically.',
+    'I’ve paused and kept the page open. Choose “Take control”, then “Done, hand back” when finished. Keep passwords and codes out of chat.',
   ].filter(Boolean);
   return parts.join('\n\n');
 }

@@ -1,3 +1,5 @@
+import { xopcConfirmDialog } from '../common/dialogActions';
+import { BrowserVaultButton } from './BrowserVaultButton';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { window } from '@kit.ArkUI';
 import {
@@ -37,6 +39,7 @@ export struct XopcBrowserTakeoverWorkbench {
   @Local stageWidth: number = 0;
   @Local stageHeight: number = 0;
   @Local imeDraft: string = '';
+  @Local vaultNotice?: Resource = undefined;
   @Local reticleVisible: boolean = false;
   @Local reticleX: number = 0;
   @Local reticleY: number = 0;
@@ -386,8 +389,20 @@ export struct XopcBrowserTakeoverWorkbench {
       .padding({ left: 10, right: 10 })
       .borderRadius(17)
       .backgroundColor(this.colors.panel)
-      .enabled(this.live.busyAction === '')
-      .onClick((): void => { void this.live.stopTask(); })
+      .enabled(this.live.busyAction === '' && !!this.live.status?.browserSessionId)
+      .onClick((): void => {
+        const id = this.live.conversationId;
+        const target = this.live.status;
+        void xopcConfirmDialog(this.getUIContext(), {
+          message: $r('app.string.browser_stop_message'), confirmLabel: $r('app.string.browser_stop_task'), destructive: true
+        }).then((ok: boolean): void => {
+          if (ok && id === this.live.conversationId && target?.browserSessionId &&
+            target.browserSessionId === this.live.status?.browserSessionId && target.runId === this.live.status?.runId &&
+            target.assistanceId === this.live.status?.assistanceId) {
+            void this.live.stopTask(id, target);
+          }
+        });
+      })
     }
     .width('100%')
     .padding({ top: this.topInset + 8, bottom: 8, left: 12, right: 12 })
@@ -543,6 +558,20 @@ export struct XopcBrowserTakeoverWorkbench {
         }
       })
 
+    }
+    .width('100%')
+    .justifyContent(FlexAlign.SpaceEvenly)
+    .padding({ top: 6, left: 12, right: 12 })
+    .backgroundColor(this.colors.surface)
+    Row({ space: 8 }) {
+      BrowserVaultButton({
+        live: this.live,
+        onOpen: (): void => {
+          this.imeController.stopEditing();
+          this.live.dismissKeyboard();
+        },
+        onNotice: (notice?: Resource): void => { this.vaultNotice = notice; }
+      })
       Button({ type: ButtonType.Normal }) {
         Row({ space: 6 }) {
           SymbolGlyph($r('sys.symbol.checkmark_circle_fill')).fontSize(16).fontColor([this.colors.onAccent])
@@ -693,6 +722,10 @@ export struct XopcBrowserTakeoverWorkbench {
         this.imeBar()
       }
 
+      if (this.vaultNotice) {
+        Text(this.vaultNotice).fontSize(13).fontColor(this.colors.foreground).padding(6)
+          .width('100%').backgroundColor(this.colors.surface)
+      }
       this.bottomBar()
     }
     .id('browser-takeover-workbench')

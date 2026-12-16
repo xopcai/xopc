@@ -479,10 +479,10 @@ try {
   for (let attempt = 0; attempt < 35 && !openedForm; attempt++) await page.waitForTimeout(250);
   assert(openedForm, 'The browser must follow the form link before the preview pane opens');
   const activity = page.locator('[data-browser-activity]');
-  await activity.getByRole('button', { name: 'Preview in chat', exact: true }).click();
-  await page.getByAltText('Live browser thumbnail').waitFor();
-  await activity.getByRole('button', { name: 'View browser', exact: true }).click();
-  await page.locator('[data-managed-browser-frame]').waitFor();
+  await activity.getByAltText('Live browser view').waitFor();
+  await activity.getByRole('button', { name: 'Collapse live preview' }).click();
+  await activity.getByRole('button', { name: 'Open browser', exact: true }).click();
+  if (!native) await page.locator('[data-managed-browser-frame]').waitFor();
   if (verifyVideo) {
     await page.locator('[data-managed-browser-frame="video"]').waitFor({ timeout: 8000 }).catch(async error => {
       const video = await page.locator('[data-managed-browser-stage] video').evaluate((element: HTMLVideoElement) => ({
@@ -494,12 +494,12 @@ try {
       throw error;
     });
   }
-  const visualTransport = await page.locator('[data-managed-browser-frame]').getAttribute('data-managed-browser-frame');
+  const visualTransport = native ? 'native' : await page.locator('[data-managed-browser-frame]').getAttribute('data-managed-browser-frame');
   if (snapshotOnly) assert.equal(visualTransport, 'snapshot');
   if (evidenceDirectory && verifyVideo) await page.screenshot({ path: join(evidenceDirectory, 'web-live-video.png') });
   allowAssistance();
-  const handoff = activity.filter({ hasText: 'Your action is needed in the browser' });
-  const takeOver = handoff.getByRole('button', { name: 'Take over', exact: true });
+  const handoff = page.locator('[data-browser-activity-state="needs-user"]');
+  const takeOver = handoff.getByRole('button', { name: 'Take control', exact: true });
   await takeOver.waitFor();
   const activeWait = await (await context.request.get(previewPath, { headers: authHeaders })).json();
   let notificationCount = 0;
@@ -512,7 +512,7 @@ try {
     await page.waitForTimeout(150);
   }
   assert.equal(notificationCount, 1, 'A chat browser wait should publish one notification');
-  assert.equal(await page.getByAltText('Live browser thumbnail').count(), 0);
+  assert.equal(await page.getByAltText('Live browser view').count(), 0);
   assert(assistanceRequestedAt > 0);
   const assistanceToActionMs = Math.round(performance.now() - assistanceRequestedAt);
   let controllerPage = page;
@@ -535,10 +535,11 @@ try {
     controllerPage = await phone.newPage();
     await controllerPage.goto(`${uiOrigin}/#/chat/${conversationId}?browserWait=${activeWait.assistanceId}`);
   }
-  await controllerPage.locator('[data-browser-activity]').getByRole('button', { name: 'Take over', exact: true }).click();
-  await controllerPage.getByRole('button', { name: 'Return control to Agent', exact: true }).waitFor();
+  await controllerPage.locator('[data-browser-activity-state="needs-user"]').getByRole('button', { name: 'Take control', exact: true }).last().click();
+  await controllerPage.getByRole('button', { name: 'Done, hand back', exact: true }).waitFor();
+  if (verifyVideo) await controllerPage.locator('[data-managed-browser-frame="video"]').waitFor();
+  if (snapshotOnly) await controllerPage.locator('[data-managed-browser-frame="snapshot"]').waitFor();
   if (evidenceDirectory && verifyVideo) {
-    await controllerPage.locator('[data-managed-browser-frame="snapshot"]').waitFor();
     await controllerPage.screenshot({ path: join(evidenceDirectory, 'mobile-web-takeover.png') });
   }
   const prefix = `${base}/api/browser/managed/${conversationId}`;
@@ -557,7 +558,25 @@ try {
     data: { clientId: 'old-client', browserSessionId: 'old-session', assistanceId: status.assistanceId },
   })).status(), 409);
   if (electron) {
-    await page.getByText('You have control', { exact: true }).waitFor();
+    await page.getByText(/You are in control/).waitFor();
+    const saved = await context.request.post(`${base}/api/browser/vault`, {
+      headers: authHeaders,
+      data: { origin: siteUrl, username: 'qa@example.test', password: 'fixture-only', totpSecret: 'JBSWY3DPEHPK3PXP' },
+    });
+    assert(saved.ok(), 'Fixture login could not be saved');
+    await electron.evaluate(async ({ webContents }, origin) => {
+      const guest = webContents.getAllWebContents().find(w => w.getURL().startsWith(origin));
+      if (!guest) throw new Error('No managed guest');
+      await guest.executeJavaScript(`document.body.insertAdjacentHTML('beforeend',
+        '<form id="login"><input autocomplete="username"><input type="password"><input autocomplete="one-time-code"></form>')`);
+    }, siteUrl);
+    await page.getByRole('button', { name: 'Credential Vault' }).click();
+    await page.getByRole('button', { name: 'Fill', exact: true }).click();
+    await page.getByText(/Username and password filled/).waitFor();
+    await page.getByRole('button', { name: '2FA code' }).click();
+    await page.getByText(/Code filled|Code expired/).waitFor();
+    if (evidenceDirectory) await page.screenshot({ path: join(evidenceDirectory, 'electron-vault.png') });
+    await page.keyboard.press('Escape');
     await electron.evaluate(async ({ BrowserWindow }, origin) => {
       let guest: Electron.WebContentsView | undefined;
       for (let attempt = 0; !guest && attempt < 50; attempt++) {
@@ -567,6 +586,13 @@ try {
       }
       if (!guest) throw new Error('Native WebContentsView was not presented');
       const contents = guest.webContents;
+      const correct = await contents.executeJavaScript(`(() => {
+        const form = document.querySelector('#login');
+        const [user, pass, code] = form.elements;
+        form.remove();
+        return user.value === 'qa@example.test' && pass.value === 'fixture-only' && /^[0-9]{6}$/.test(code.value);
+      })()`);
+      if (!correct) throw new Error('Native guest did not receive login and code');
       contents.focus();
       await contents.executeJavaScript('document.querySelector("input").focus()');
       await contents.insertText('中文浏览器接管');
@@ -582,7 +608,8 @@ try {
     if (verifyVideo) {
       await controllerPage.waitForFunction(() => Reflect.get(window, 'xopcBrowserRtcControl')?.readyState === 'open');
     }
-    const text = controllerPage.getByPlaceholder('Type text to send to focused input');
+    await controllerPage.getByRole('button', { name: 'Toggle text helper' }).click();
+    const text = controllerPage.getByPlaceholder('Paste or send text to focused field');
     await text.fill('中文浏览器接管');
     const input = controllerPage.waitForResponse(response => response.url().endsWith('/input') && response.status() === 204, { timeout: 800 }).catch(() => null);
     await text.press('Enter');
@@ -597,7 +624,7 @@ try {
     clientId: 'old-client', epoch: status.controlEpoch, browserSessionId: 'old-session', assistanceId: status.assistanceId,
   } })).status(), 409);
   const handbackAt = performance.now();
-  await controllerPage.getByRole('button', { name: 'Return control to Agent', exact: true }).click();
+  await controllerPage.getByRole('button', { name: 'Done, hand back', exact: true }).click();
   await page.getByText('BROWSER_HANDOFF_RESULT', { exact: true }).waitFor();
   const downloadCard = activity.filter({ hasText: 'Downloaded 2 files' });
   await downloadCard.getByText('one.csv', { exact: true }).waitFor();
@@ -628,7 +655,7 @@ try {
   assert(!((await oauthCard.textContent()) ?? '').includes('fixture-secret-marker'));
   await page.reload();
   await oauthCard.waitFor();
-  assert.equal(await oauthCard.getByRole('button', { name: 'Take over' }).count(), 0);
+  assert.equal(await oauthCard.getByRole('button', { name: 'Take control' }).count(), 0);
   for (const historyPath of ['messages', 'history?view=compact', 'history']) {
     const history = await context.request.get(`${base}/api/sessions/${oauthConversationId}/${historyPath}`, { headers: authHeaders });
     assert(history.ok(), await history.text());
@@ -679,8 +706,13 @@ try {
   assert.equal(await activity.filter({ hasText: 'Downloaded 2 files' }).count(), 0);
 
   const stopId = await startConversation('BROWSER_STOP_E2E: Open the fixture and wait.');
-  await activity.getByRole('button', { name: 'View browser', exact: true }).click();
-  await page.getByRole('button', { name: 'Stop task', exact: true }).click();
+  const stopResponse = page.waitForResponse(r => r.url().endsWith(`/managed/${stopId}/stop`));
+  await activity.getByRole('button', { name: 'Stop task', exact: true }).click();
+  const confirmation = page.getByRole('dialog', { name: 'Stop browser task?' });
+  await confirmation.getByRole('button', { name: 'Cancel' }).click();
+  await activity.getByRole('button', { name: 'Stop task', exact: true }).click();
+  await confirmation.getByRole('button', { name: 'Stop task', exact: true }).click();
+  assert((await stopResponse).ok());
   unblockStoppedModel();
   const stopped = await (await context.request.get(`${base}/api/browser/preview/${stopId}`, { headers: authHeaders })).json();
   assert.equal(stopped.outcome, 'stopped');
@@ -741,6 +773,7 @@ try {
   }, checks: [
     'prompt sent in the chat composer', 'authenticated live Gateway and Chromium', 'browser delegation and first live page',
     'background link navigation before the preview pane opens',
+    ...(native ? ['native vault fill and TOTP verified inside WebContentsView'] : []),
     'one-click takeover from chat', 'Chinese form input',
     'other viewer privacy and busy response', 'stale-session rejection', 'handback and continuation',
     'two independently published downloads with matching SHA-256', 'history reload', 'OAuth callback error without URL parameters',

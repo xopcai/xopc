@@ -551,6 +551,7 @@ final class AssistantState {
                 runProgress.begin(runID)
             }
             runProgress.restore(history.session.messages)
+            streamBuffer.confirmSavedReplies(saved, visible: messages)
             let live = messages.filter { message in
                 let pendingSurface = message.id.hasPrefix("a2ui:") && message.a2uiSurfaces.contains { !savedSurfaces.contains($0.id) }
                 return (pendingSurface || streamBuffer.containsLive(message.id) || (retainLive && message.isPending))

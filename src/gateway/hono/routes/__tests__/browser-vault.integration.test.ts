@@ -1,7 +1,10 @@
+import { generateKeyPairSync } from 'node:crypto';
+import { once } from 'node:events';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { serve } from '@hono/node-server';
 import { expect, it, vi } from 'vitest';
 
 import type { ManagedBrowserLiveHandle } from '../../../../browser/drivers/browser-driver.js';
@@ -11,6 +14,8 @@ import { ConfigSchema } from '../../../../config/schema.js';
 import { BrowserPreviewRuntime } from '../../../../realtime/browser-preview.js';
 import { createConversation } from '../../../../storage/sqlite/conversation-repository.js';
 import { closeXopcDatabase, openXopcDatabase, resetXopcDatabaseSingletonForTest } from '../../../../storage/sqlite/connection.js';
+import { createDevice, issueDeviceTokenPair } from '../../../../storage/sqlite/index.js';
+import { signedDeviceHeaders } from '../../../security/__tests__/signed-device-headers.js';
 import { createHonoApp } from '../../app.js';
 import type { GatewayService } from '../../../service.js';
 
@@ -74,12 +79,18 @@ it('manages encrypted vault credentials and enforces takeover ownership and exac
   const app = createHonoApp({ service });
   const headers = { Authorization: `Bearer ${auth.token}`, 'Content-Type': 'application/json' };
 
+  const gateway = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 });
   try {
+    if (!gateway.listening) await once(gateway, 'listening');
+    const address = gateway.address();
+    if (!address || typeof address === 'string') throw new Error('Missing listener');
+    const request = (path: string, init?: RequestInit) => fetch(`http://127.0.0.1:${address.port}${path}`, init);
+
     // 1. Unauthenticated access is rejected.
-    expect((await app.request('/api/browser/vault')).status).toBe(401);
+    expect((await request('/api/browser/vault')).status).toBe(401);
 
     // 2. Create credential and verify plaintext password is never returned.
-    const createRes = await app.request('/api/browser/vault', {
+    const createRes = await request('/api/browser/vault', {
       method: 'POST',
       headers,
       body: JSON.stringify({
@@ -98,14 +109,16 @@ it('manages encrypted vault credentials and enforces takeover ownership and exac
     expect(created.usernameHint).toBe('138****8888');
 
     // 3. List by origin returns matching entry without password.
-    const listRes = await app.request('/api/browser/vault?origin=https%3A%2F%2Fkyfw.12306.cn', { headers });
+    const listRes = await request('/api/browser/vault?origin=https%3A%2F%2Fkyfw.12306.cn', { headers });
     expect(listRes.status).toBe(200);
     const listRaw = await listRes.text();
     expect(listRaw).not.toContain('MyUltraSecretPassword!');
+    expect(listRaw).not.toContain('13812348888');
+    expect(JSON.parse(listRaw).payload.canManage).toBe(true);
     expect((JSON.parse(listRaw) as { payload: { entries: unknown[] } }).payload.entries).toHaveLength(1);
 
     // 4. Vault fill fails before user takes over browser.
-    const fillWithoutTakeover = await app.request(`/api/browser/managed/${conversation.key}/vault-fill`, {
+    const fillWithoutTakeover = await request(`/api/browser/managed/${conversation.key}/vault-fill`, {
       method: 'POST',
       headers,
       body: JSON.stringify({ clientId: 'web-1', epoch: 1, credentialId: created.id }),
@@ -114,7 +127,7 @@ it('manages encrypted vault credentials and enforces takeover ownership and exac
     expect(fillCredentials).not.toHaveBeenCalled();
 
     // 5. User takes over -> vault fill succeeds and injects credentials directly.
-    const takeoverRes = await app.request(`/api/browser/managed/${conversation.key}/takeover`, {
+    const takeoverRes = await request(`/api/browser/managed/${conversation.key}/takeover`, {
       method: 'POST',
       headers,
       body: JSON.stringify({ clientId: 'web-1', browserSessionId: 'pw-vault-1' }),
@@ -122,7 +135,7 @@ it('manages encrypted vault credentials and enforces takeover ownership and exac
     expect(takeoverRes.status).toBe(200);
     const epoch = ((await takeoverRes.json()) as { payload: { controlEpoch: number } }).payload.controlEpoch;
 
-    const fillRes = await app.request(`/api/browser/managed/${conversation.key}/vault-fill`, {
+    const fillRes = await request(`/api/browser/managed/${conversation.key}/vault-fill`, {
       method: 'POST',
       headers,
       body: JSON.stringify({ clientId: 'web-1', epoch, credentialId: created.id }),
@@ -141,7 +154,7 @@ it('manages encrypted vault credentials and enforces takeover ownership and exac
 
     // 6. Cross-origin navigation blocks vault fill with 409 VAULT_ORIGIN_MISMATCH.
     liveUrl = 'https://phishing.example.test/login';
-    const crossOriginFill = await app.request(`/api/browser/managed/${conversation.key}/vault-fill`, {
+    const crossOriginFill = await request(`/api/browser/managed/${conversation.key}/vault-fill`, {
       method: 'POST',
       headers,
       body: JSON.stringify({ clientId: 'web-1', epoch, credentialId: created.id }),
@@ -153,7 +166,7 @@ it('manages encrypted vault credentials and enforces takeover ownership and exac
     });
 
     // 7. Update & Delete entry cleanly.
-    const patchRes = await app.request(`/api/browser/vault/${created.id}`, {
+    const patchRes = await request(`/api/browser/vault/${created.id}`, {
       method: 'PATCH',
       headers,
       body: JSON.stringify({ policy: 'manual_only', label: '12306 主账号' }),
@@ -164,13 +177,13 @@ it('manages encrypted vault credentials and enforces takeover ownership and exac
       payload: { entry: { id: created.id, policy: 'manual_only', label: '12306 主账号' } },
     });
 
-    const delRes = await app.request(`/api/browser/vault/${created.id}`, { method: 'DELETE', headers });
+    const delRes = await request(`/api/browser/vault/${created.id}`, { method: 'DELETE', headers });
     expect(delRes.status).toBe(200);
     expect(browserVault.list()).toHaveLength(0);
 
     // 8. Phase 3: CSV import, external provider status, and TOTP 2FA fill during takeover.
     liveUrl = 'https://github.com/sessions/two-factor';
-    const importRes = await app.request('/api/browser/vault/import-csv', {
+    const importRes = await request('/api/browser/vault/import-csv', {
       method: 'POST',
       headers,
       body: JSON.stringify({
@@ -192,7 +205,7 @@ it('manages encrypted vault credentials and enforces takeover ownership and exac
     expect(alipayEntry.policy).toBe('manual_only');
     expect(alipayEntry.sensitiveOrigin).toBe(true);
 
-    const totpRes = await app.request(`/api/browser/managed/${conversation.key}/vault-totp`, {
+    const totpRes = await request(`/api/browser/managed/${conversation.key}/vault-totp`, {
       method: 'POST',
       headers,
       body: JSON.stringify({ clientId: 'web-1', epoch, credentialId: ghEntry.id }),
@@ -206,7 +219,54 @@ it('manages encrypted vault credentials and enforces takeover ownership and exac
     });
     expect(fillTotpCode).toHaveBeenCalledWith('https://github.com', expect.stringMatching(/^\d{6}$/));
 
-    const providersRes = await app.request('/api/browser/vault/providers', { headers });
+    const prefix = `/api/browser/managed/${conversation.key}`;
+    await request(`${prefix}/release`, { method: 'POST', headers, body: JSON.stringify({ clientId: 'web-1', epoch }) });
+    const webControl = (action: string, data: object) => request(`${prefix}/${action}`, {
+      method: 'POST', headers, body: JSON.stringify({ browserSessionId: 'pw-vault-1', ...data }),
+    });
+    expect((await webControl('takeover', { clientId: 'web-2' })).status).toBe(409);
+    const resumed = await webControl('takeover', { clientId: 'web-1' });
+    expect(resumed.status).toBe(200);
+    expect((await webControl('handback', { clientId: 'web-1', epoch: (await resumed.json()).payload.controlEpoch })).status).toBe(200);
+    for (const platform of ['ios', 'android', 'harmonyos'] as const) {
+      const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+      const device = createDevice({
+        displayName: platform, platform, publicKeyJwk: publicKey.export({ format: 'jwk' }), scopes: ['sessions.read', 'agents.run'],
+      });
+      const { accessToken } = issueDeviceTokenPair(device.id);
+      const signed = (path: string, data?: object) => {
+        const method = data ? 'POST' : 'GET';
+        const body = data ? JSON.stringify(data) : undefined;
+        return request(path, { method, body, headers: signedDeviceHeaders(privateKey, accessToken, path, method, body,
+          data ? { 'Content-Type': 'application/json' } : {}) });
+      };
+      expect((await signed('/api/browser/vault')).status).toBe(409);
+      expect((await signed('/api/browser/vault', {})).status).toBe(403);
+      const clientId = platform + '-qa';
+      const control = await signed(`${prefix}/takeover`, { clientId, browserSessionId: 'pw-vault-1' });
+      expect(control.status).toBe(200);
+      const lease = (await control.json()).payload;
+      expect(lease.vaultOrigin).toBe('https://github.com');
+      const query = new URLSearchParams({ conversationId: conversation.key, clientId, epoch: String(lease.controlEpoch),
+        origin: lease.vaultOrigin });
+      const list = () => signed(`/api/browser/vault?${query}`);
+      const masked = await list();
+      expect(masked.status).toBe(200);
+      const result = await masked.text();
+      expect(result).not.toMatch(/alice@example|GhSecret|JBSWY3D|alipay/);
+      expect(JSON.parse(result).payload).toMatchObject({ entries: [{ id: ghEntry.id }], canManage: false });
+      query.set('origin', alipayEntry.origin);
+      expect((await list()).status).toBe(409);
+      query.set('origin', lease.vaultOrigin);
+      const fill = { clientId, epoch: lease.controlEpoch, credentialId: ghEntry.id };
+      expect((await signed(`${prefix}/vault-fill`, fill)).status).toBe(200);
+      expect((await signed(`${prefix}/vault-totp`, fill)).status).toBe(200);
+      expect((await signed(`${prefix}/handback`, { clientId, epoch: lease.controlEpoch, browserSessionId: 'pw-vault-1' })).status).toBe(200);
+      expect((await list()).status).toBe(409);
+      expect((await signed(`${prefix}/vault-fill`, fill)).status).toBe(409);
+    }
+
+    const providersRes = await request('/api/browser/vault/providers', { headers });
     expect(providersRes.status).toBe(200);
     await expect(providersRes.json()).resolves.toMatchObject({
       ok: true,
@@ -218,6 +278,7 @@ it('manages encrypted vault credentials and enforces takeover ownership and exac
       },
     });
   } finally {
+    gateway.close();
     managedBrowserLive.close();
     closeXopcDatabase();
     resetXopcDatabaseSingletonForTest();

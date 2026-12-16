@@ -2,6 +2,7 @@ import type { Context, Hono } from 'hono';
 import { CapabilityCallSchema } from '@xopcai/gateway-contract';
 import { z } from 'zod';
 
+import { activeRuns } from '../../../agent/external/active-turns.js';
 import { authorizeExternalMcpConnection } from '../../../agent/external/mcp-bridge.js';
 import { capabilityHttpError } from '../../../capabilities/adapters/http.js';
 import { CapabilityError, type CapabilityContext } from '../../../capabilities/runtime/dispatcher.js';
@@ -152,11 +153,16 @@ export function registerMcpBridgeRoutes(app: Hono, deps: AuthenticatedRouteDeps)
         throw new CapabilityError('FORBIDDEN', 'Capability not granted to this connection');
       }
       capabilityId = capability;
+      // Capture the issuing attempt before dispatch. A late response must never enter a new turn.
+      const surfaces = context.conversationId
+        ? activeRuns.get(context.conversationId)?.pendingMcpSurfaces
+        : undefined;
       const rawResult = await dispatcher.call(capabilityId, input, context, {
         ...contract, idempotencyKey: scopedMcpIdempotencyKey(principalId, capabilityId, idempotencyKey),
       });
       context.assertCurrent?.();
       const result = filterMcpOutputForProjects(capabilityId, rawResult, projectIds);
+      surfaces?.record(capabilityId, idempotencyKey, result);
       status = 'succeeded';
       return c.json({ data: result });
     } catch (error) {

@@ -28,8 +28,13 @@ export function ManagedBrowserThumbnail({ conversationId, sessionId, zh, classNa
     };
 
     const sleep = (ms: number) => new Promise<void>(resolve => {
-      const id = setTimeout(resolve, ms);
-      controller.signal.addEventListener('abort', () => { clearTimeout(id); resolve(); }, { once: true });
+      const finish = () => {
+        clearTimeout(id);
+        controller.signal.removeEventListener('abort', finish);
+        resolve();
+      };
+      const id = setTimeout(finish, ms);
+      controller.signal.addEventListener('abort', finish, { once: true });
     });
 
     const loop = async () => {
@@ -51,7 +56,8 @@ export function ManagedBrowserThumbnail({ conversationId, sessionId, zh, classNa
           }
           if (response.ok && response.status === 200) {
             const blob = await response.blob();
-            if (controller.signal.aborted || document.hidden) return;
+            if (controller.signal.aborted) return;
+            if (document.hidden) continue;
             const nextUrl = URL.createObjectURL(blob);
             if (url) URL.revokeObjectURL(url);
             url = nextUrl;
@@ -101,7 +107,7 @@ export function ManagedBrowserThumbnail({ conversationId, sessionId, zh, classNa
   return image
     ? (
         <img
-          className={className ?? 'aspect-[16/10] w-full bg-surface-inset object-cover object-top'}
+          className={className ?? 'aspect-[16/10] w-full bg-surface-inset object-contain'}
           src={image}
           alt={zh ? '浏览器实时画面' : 'Live browser view'}
           draggable={false}

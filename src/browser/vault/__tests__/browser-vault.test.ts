@@ -32,9 +32,26 @@ describe('BrowserVaultService', () => {
     expect(() => normalizeVaultOrigin('http://insecure.example.com/login')).toThrow(BrowserVaultError);
     expect(() => normalizeVaultOrigin('https://user:pass@example.com')).toThrow(BrowserVaultError);
 
+    expect(() => normalizeVaultOrigin('ftp://example.org')).toThrow(BrowserVaultError);
+    expect(() => normalizeVaultOrigin('file:///tmp/test')).toThrow(BrowserVaultError);
+    expect(normalizeVaultOrigin('example.org:8443/login')).toBe('https://example.org:8443');
+
     expect(maskVaultUsername('13812348888')).toBe('138****8888');
     expect(maskVaultUsername('alice@example.com')).toBe('al***@example.com');
     expect(maskVaultUsername('micjoyce')).toBe('mi***ce');
+  });
+
+  it('never overwrites an unsupported vault or imports truncated login records', () => {
+    const { dir, vault } = createVault();
+    for (const row of ['https://example.org,alice,"unfinished', 'example.org,alice,' + 'a'.repeat(4097)]) {
+      expect(() => vault.importFromCsv('url,username,password\n' + row)).toThrow(BrowserVaultError);
+    }
+    const path = join(dir, 'browser-vault.enc.json');
+    const original = JSON.stringify({ schemaVersion: 2, entries: [] });
+    writeFileSync(path, original);
+    expect(() => vault.create({ origin: 'example.org', username: 'alice', password: 'sample' })).toThrow(BrowserVaultError);
+    expect(vault.matchOrigin('https://example.org')).toEqual([]);
+    expect(readFileSync(path, 'utf8')).toBe(original);
   });
 
   it('encrypts passwords at rest with AES-256-GCM, persists across reloads, and binds secrets to exact origin', () => {

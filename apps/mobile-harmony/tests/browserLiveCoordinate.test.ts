@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  acceptsBrowserTakeover,
   aspectRatioForViewport,
   clampSurfaceTransform,
   computeContainedContentRect,
@@ -13,6 +14,26 @@ import {
 } from '../entry/src/main/ets/common/browserLiveCoordinate';
 
 describe('browserLiveCoordinate', () => {
+  it('accepts a matching owner response after a neutral privacy event, but not a lost or replaced lease', () => {
+    const owner = parseBrowserLiveStatus({ available: true, mode: 'managed', status: 'human',
+      browserSessionId: 's', ownControl: true, controlEpoch: 3 })!;
+    const neutral = { ...owner, ownControl: false, privacyPaused: true };
+    expect(acceptsBrowserTakeover(neutral, owner, 's')).toBe(true);
+    expect(acceptsBrowserTakeover({ ...neutral, status: 'needs_user', controlEpoch: 2 }, owner, 's')).toBe(true);
+    expect(acceptsBrowserTakeover({ ...neutral, status: 'needs_user' }, owner, 's')).toBe(false);
+    expect(acceptsBrowserTakeover({ ...neutral, controlEpoch: 4 }, owner, 's')).toBe(false);
+    expect(acceptsBrowserTakeover(neutral, neutral, 's')).toBe(false);
+    expect(acceptsBrowserTakeover(neutral, owner, 'replaced')).toBe(false);
+  });
+
+  it('discards the vault origin on loss of control or privacy pause', () => {
+    const status = { available: true, mode: 'managed', ownControl: true, controlEpoch: 4, vaultOrigin: 'https://example.test' };
+    expect(parseBrowserLiveStatus(status)?.vaultOrigin).toBe(status.vaultOrigin);
+    expect(parseBrowserLiveStatus({ ...status, controlEpoch: 0 })?.vaultOrigin).toBeUndefined();
+    expect(parseBrowserLiveStatus({ ...status, ownControl: false })?.vaultOrigin).toBeUndefined();
+    expect(parseBrowserLiveStatus({ ...status, privacyPaused: true })?.vaultOrigin).toBeUndefined();
+  });
+
   it('computes contained content rect for portrait mobile viewport inside portrait and landscape containers', () => {
     // Portrait mobile (390x844) inside taller/wider portrait container (400x800) -> pillarboxed left/right
     const portrait = computeContainedContentRect(400, 800, 390, 844);

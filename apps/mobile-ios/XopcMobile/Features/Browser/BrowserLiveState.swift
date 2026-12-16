@@ -350,8 +350,9 @@ final class BrowserLiveStore {
         guard let conversationID = activeConversationID,
               let configuration, configuration.isUsableForNetwork,
               hasControlFrame, !isBusy, !ownsControlLease, let target = target ?? activeStatus,
-              target.browserSessionId?.isEmpty == false, target.browserSessionId == activeStatus?.browserSessionId
+              let sessionID = target.browserSessionId, !sessionID.isEmpty, sessionID == activeStatus?.browserSessionId
         else { return }
+        let viewer = webViewSessionID
         isBusy = true
         errorMessage = nil
         defer { isBusy = false }
@@ -362,10 +363,13 @@ final class BrowserLiveStore {
                 clientID: clientID,
                 target: target
             )
-            guard activeConversationID == conversationID, hasControlFrame, snapshot.isOwnControl,
-                  (snapshot.controlEpoch ?? 0) > 0, snapshot.browserSessionId == target.browserSessionId
-            else {
-                if activeConversationID == conversationID {
+            let sameViewer = activeConversationID == conversationID && viewer == webViewSessionID
+            let accepted = sameViewer && !isAppInactive && activeStatus?.acceptsTakeover(snapshot, sessionID: sessionID) == true
+            if accepted {
+                applyAuthoritativeStatus(snapshot, for: conversationID)
+            }
+            guard accepted, hasControlFrame else {
+                if sameViewer {
                     handleControlLost(message: nil)
                 }
                 guard snapshot.isOwnControl else { return }
@@ -374,9 +378,6 @@ final class BrowserLiveStore {
                 )
                 return
             }
-            applyAuthoritativeStatus(snapshot, for: conversationID)
-            ownsControlLease = snapshot.isOwnControl
-            controlEpoch = snapshot.controlEpoch ?? 0
             inputSequence = 0
             presentation = .takeover
             startControlHeartbeat(conversationID: conversationID)
@@ -432,7 +433,7 @@ final class BrowserLiveStore {
         else { return }
         isBusy = true
         errorMessage = nil
-        let epochToHandback = controlEpoch > 0 ? controlEpoch : nil
+        let epochToHandback = ownsControlLease && controlEpoch > 0 ? controlEpoch : nil
         controlHeartbeatTask?.cancel()
         controlHeartbeatTask = nil
         isKeyboardForcedOpen = false
@@ -485,8 +486,8 @@ final class BrowserLiveStore {
         }
     }
 
-    func stopTask(conversationID explicitID: String? = nil, target: BrowserPreviewStatus? = nil) async {
-        guard let conversationID = explicitID ?? activeConversationID,
+    func stopTask(conversationID: String, target: BrowserPreviewStatus) async {
+        guard target.browserSessionId?.isEmpty == false,
               let configuration, configuration.isUsableForNetwork,
               !isBusy
         else { return }
@@ -497,7 +498,7 @@ final class BrowserLiveStore {
         do {
             try await GatewayClient(configuration: configuration).stopManagedBrowserTask(
                 conversationID: conversationID,
-                clientID: clientID, target: target ?? status(for: conversationID)
+                clientID: clientID, target: target
             )
             await refreshStatus(for: conversationID)
             clearDismissedAutoOpen(for: conversationID)
@@ -1186,9 +1187,11 @@ final class BrowserLiveStore {
            ownsControlLease,
            status.resolvedStatus == .human,
            let epoch = status.controlEpoch,
-           epoch == controlEpoch
+           epoch == controlEpoch,
+           let current = activeStatus, current.browserSessionId == status.browserSessionId
         {
-            preserved = status.updatingOwnControl(
+            // Neutral broadcasts have the owner's URL and vault origin redacted.
+            preserved = current.updatingOwnControl(
                 ownControl: true,
                 privacyPaused: false,
                 focus: remoteFocus ?? status.focus

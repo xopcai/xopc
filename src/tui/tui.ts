@@ -2765,7 +2765,7 @@ export async function runTui(opts: TuiOptions): Promise<TuiResult> {
   }, 5000);
 
   const countedStarPromptRunIds = new Set<string>();
-  let starPromptRunHadReply = false;
+  const runsWithReply = new Set<string>();
 
   const onAgentRunEnded = () => {
     state.progressMessage = null;
@@ -2794,7 +2794,6 @@ export async function runTui(opts: TuiOptions): Promise<TuiResult> {
       return;
     }
 
-    const runId = typeof data.runId === 'string' ? data.runId.trim() : '';
     dispatchAgentEvent(
       evt.event,
       data,
@@ -2803,21 +2802,17 @@ export async function runTui(opts: TuiOptions): Promise<TuiResult> {
       tui,
       setActivityStatus,
       touchStreamingActivity,
-      () => {
-        if (starPromptRunHadReply) {
-          starPromptRunHadReply = false;
-          if (!runId || !countedStarPromptRunIds.has(runId)) {
-            if (runId) countedStarPromptRunIds.add(runId);
-            recordCompletedConversationTurn();
-          }
+      (runId, succeeded) => {
+        if (runsWithReply.delete(runId) && succeeded && !countedStarPromptRunIds.has(runId)) {
+          if (runId !== 'default') countedStarPromptRunIds.add(runId);
+          recordCompletedConversationTurn();
         }
         onAgentRunEnded();
       },
-      (message, options) => {
-        sessionSnapshot.appendMessage('assistant', assistantMessagePlainText(message));
-        if (!options?.errorMessage && assistantMessagePlainText(message).trim()) {
-          starPromptRunHadReply = true;
-        }
+      (message, { runId, errorMessage }) => {
+        const text = assistantMessagePlainText(message);
+        sessionSnapshot.appendMessage('assistant', text);
+        if (!errorMessage && text.trim()) runsWithReply.add(runId);
       },
       evt.source,
     );

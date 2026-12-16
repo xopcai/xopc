@@ -20,6 +20,7 @@ struct TaskConversationView: View {
     @State private var showingStatus = false
     @State private var optionsRevision = 0
     @State private var searchRevision = 0
+    @State private var readAloudOwner = UUID()
     @State private var editingTask: TaskRecord?
     @State private var projectName: String?
     @State private var actionBusy = false
@@ -101,7 +102,8 @@ struct TaskConversationView: View {
                     onConversationUpdated: { self.conversation = $0 },
                     onOpenSettings: { optionsRevision += 1 },
                     onInputFocusChanged: { taskComposerFocused = $0 },
-                    showsFloatingHeader: false, sessionActionsRequest: optionsRevision, messageSearchRequest: searchRevision
+                    showsFloatingHeader: false, sessionActionsRequest: optionsRevision, messageSearchRequest: searchRevision,
+                    externalReadAloudOwner: readAloudOwner
                 ) { composer in
                     taskComposerDock(composer)
                 }
@@ -274,6 +276,7 @@ extension TaskConversationView {
                 }
                 .padding(.horizontal, 6)
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                ChatContinuousReadButton(readAloud: ChatReadAloud.shared, owner: readAloudOwner)
                 Menu {
                     Button("搜索消息") { searchRevision += 1 }
                     Button("会话选项") { optionsRevision += 1 }

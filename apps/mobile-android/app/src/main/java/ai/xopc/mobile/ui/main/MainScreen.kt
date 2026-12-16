@@ -1455,6 +1455,7 @@ internal fun MainContent(
       PackageManager.PERMISSION_GRANTED) return@LaunchedEffect
     pendingVoiceMode = null
     MusicPlayback.pause()
+    reader.stop()
     activeVoiceConversationId = id
     voiceCall.start(id, mode)
   }
@@ -2037,6 +2038,7 @@ internal fun MainContent(
   }
   fun startInputVoice(): Boolean {
     if (inputVoiceBusy || inputVoice.phase != "idle" || activeChatConnection.sending) return false
+    reader.stop()
     inputVoiceNotice.clear(); inputVoiceDestination = "send"; inputVoiceElapsed = 0
     inputVoice.start()
     inputVoiceHeld = inputVoice.phase == "recording"
@@ -2776,6 +2778,7 @@ internal fun MainContent(
                 sidebarGesture = if (isAdaRootSurface || isOrdinaryRootSurface) sidebarGesture else Modifier,
                 canStartVoiceCall = voiceCall.phase == "idle" && pendingVoiceMode == null &&
                   !chatConn.creatingConversation && chatConn.selectedConversationId != null && !chatConn.sending,
+                voiceBusy = voiceCall.phase != "idle" || inputVoice.phase != "idle",
                 onReselectConnectedComputer = onReselectConnectedComputer,
                 onStartVoiceCall = {
                   assistantActionsOpen = false
@@ -2793,7 +2796,7 @@ internal fun MainContent(
                 sessionTitleOverride = sessionChatRoute?.title,
                 isTaskChatRoute = taskChatRoute != null,
                 isAutomationSetupRoute = automationSetupRoute != null,
-                taskChrome = { search, options ->
+                taskChrome = { search, options, readAloudAction ->
                   val tid = taskChatRoute?.taskId ?: chatConn.taskConversationTaskId
                   if (tid != null) {
                     val title = chatConn.context?.task?.title ?: chatConn.taskWelcome?.taskTitle ?: taskChatRoute?.title.orEmpty()
@@ -2819,6 +2822,7 @@ internal fun MainContent(
                       detailsOpen = taskDetailsOpen,
                       onDismissDetails = { taskDetailsOpen = false },
                       returnTab = returnTabHint,
+                      readAloudAction = readAloudAction,
                     )
                   }
                 },
@@ -4730,6 +4734,7 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
   messageSearchOpen: Boolean,
   onMessageSearchOpenChange: (Boolean) -> Unit,
   canStartVoiceCall: Boolean,
+  voiceBusy: Boolean = false,
   onStartVoiceCall: () -> Unit,
   onReselectConnectedComputer: () -> Unit = {},
   onOpenSidebar: () -> Unit,
@@ -4750,30 +4755,31 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
   sessionTitleOverride: String? = null,
   isTaskChatRoute: Boolean = false,
   isAutomationSetupRoute: Boolean = false,
-  taskChrome: @Composable (() -> Unit, () -> Unit) -> Unit = { _, _ -> }) {
+  taskChrome: @Composable (() -> Unit, () -> Unit, @Composable () -> Unit) -> Unit = { _, _, _ -> }) {
   val focusManager = LocalFocusManager.current
   val keyboardController = LocalSoftwareKeyboardController.current
   val assistantOverviewLabel = stringResource(R.string.assistant_overview_open)
   val bottomChromeHeight = bottomChromeInsets.calculateBottomPadding()
   val uriHandler = LocalUriHandler.current
   val context = LocalContext.current
-  val speechChat = connection.selectedConversationId?.let { ChatSpeechScope(it, connection.historyTranscriptId) }
+  val speechGateway = connection.profile?.let { "${it.gatewayId}:${it.deviceId}" }.orEmpty()
+  val speechChat = connection.selectedConversationId?.let {
+    ChatSpeechScope(speechGateway, it, connection.historyTranscriptId)
+  }
   val locale = LocalConfiguration.current.locales[0]
   val speechLanguage = locale.toLanguageTag()
   val modelLanguage = locale.language
+  val speechReplies = remember(connection.messages, connection.activeRunId) {
+    connection.messages.mapNotNull { message ->
+      if (message.role != "assistant" || !message.answerConfirmed || message.text.isBlank() ||
+        (connection.activeRunId != null && message.turnId == connection.activeRunId) ||
+        message.media.any { it.mimeType.startsWith("audio/") }) null
+      else ChatSpeechReply(message.id, message.text)
+    }
+  }
+  val speechRowIds = remember(connection.messages) { connection.messages.map { it.id } }
   DisposableEffect(reader, speechChat) {
     onDispose { speechChat?.let(reader::leaveConversation) }
-  }
-  LaunchedEffect(reader, speechChat, connection.historyLoading, connection.messages, connection.activeRunId, speechLanguage) {
-    if (speechChat != null && !connection.historyLoading) {
-      val replies = connection.messages.mapNotNull { message ->
-        if (message.role != "assistant" || !message.answerConfirmed || message.text.isBlank() ||
-          (connection.activeRunId != null && message.turnId == connection.activeRunId) ||
-          message.media.any { it.mimeType.startsWith("audio/") }) null
-        else ChatSpeechReply(message.id, message.text)
-      }
-      reader.showConversation(speechChat, replies, speechLanguage)
-    }
   }
   LaunchedEffect(connection.selectedConversationId, connection.historyLoading) {
     if (connection.selectedConversationId != null && !connection.historyLoading && !connection.chatError &&
@@ -4887,6 +4893,23 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
   val musicPlaying by remember { derivedStateOf { musicPlayback.value?.phase == MusicPhase.Playing } }
   LaunchedEffect(musicPlaying) {
     if (musicPlaying) { generatedMedia.presentedVideo = null; reader.stop() }
+  }
+  val readAloudPlaybackAllowed = !voiceBusy && !musicPlaying && generatedMedia.presentedVideo == null
+  val canToggleContinuousRead = !connection.historyLoading && speechChat != null &&
+    (reader.state.continuousEnabled || selected?.isLocalDraft == true || !connection.historyTranscriptId.isNullOrBlank())
+  LaunchedEffect(reader, speechChat, connection.historyLoading, speechReplies, speechRowIds, speechLanguage, readAloudPlaybackAllowed) {
+    if (speechChat != null && !connection.historyLoading) {
+      reader.showConversation(speechChat, speechReplies, speechLanguage, readAloudPlaybackAllowed, speechRowIds)
+    } else if (speechChat != null) {
+      reader.leaveConversation(speechChat)
+    }
+  }
+  val toggleContinuousRead: () -> Unit = {
+    val chat = speechChat
+    if (canToggleContinuousRead && chat != null) {
+      reader.showConversation(chat, speechReplies, speechLanguage, readAloudPlaybackAllowed, speechRowIds)
+      reader.toggleContinuous(chat)
+    }
   }
   var previewMusic by remember(mediaScope) { mutableStateOf<MusicTrack?>(null) }
   fun musicTrack(item: GeneratedMediaItem, scope: GeneratedMediaScope) = MusicTrack(scope.gatewayId,
@@ -5238,32 +5261,11 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
           Text(stringResource(R.string.progress_refresh))
         }
       }
-      if (reader.state.phase == "error") ComposerFeedback(
-        stringResource(R.string.assistant_speech_error), reader::stop,
+      if (reader.state.error.isNotEmpty()) ComposerFeedback(
+        stringResource(R.string.assistant_speech_error), reader::dismissError,
         Modifier.padding(top = if (statusIssue == null) headerClearance else 0.dp)
           .testTag("assistant-read-aloud-error"), scopeKey = reader)
-      else if (reader.state.phase != "idle") Row(modifier = Modifier.fillMaxWidth()
-        .padding(top = if (statusIssue == null) headerClearance else 0.dp)
-        .background(MaterialTheme.colorScheme.surfaceContainer, themedCorners(16))
-        .padding(horizontal = 8.dp).testTag("assistant-read-aloud-controls"),
-        verticalAlignment = Alignment.CenterVertically) {
-        if (reader.state.phase == "loading") BrandLoadingIndicator(extent = 20.dp)
-        Text(when (reader.state.phase) {
-          "loading" -> stringResource(R.string.assistant_speech_loading)
-          "waiting" -> stringResource(R.string.assistant_speech_waiting)
-          "error" -> stringResource(R.string.assistant_speech_error)
-          else -> "${reader.state.segment}/${reader.state.segmentCount}"
-        }, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-        if (reader.state.phase == "playing" || reader.state.phase == "paused") TextButton(
-          onClick = reader::toggle, modifier = Modifier.testTag("assistant-read-aloud-toggle")) {
-          Text(stringResource(if (reader.state.phase == "playing") R.string.assistant_pause
-            else R.string.assistant_resume))
-        }
-        TextButton(onClick = reader::stop, modifier = Modifier.testTag("assistant-read-aloud-stop")) {
-          Text(stringResource(R.string.assistant_stop))
-        }
-      }
-      val topBannerActive = statusIssue != null || reader.state.phase != "idle"
+      val topBannerActive = statusIssue != null || reader.state.error.isNotEmpty()
       val contentTopClearance = if (topBannerActive) 0.dp else headerClearance
       if (connection.historyLoading && displayMessages.isEmpty()) {
         Box(modifier = Modifier.weight(1f).padding(top = contentTopClearance)) { AssistantHistorySkeleton() }
@@ -5561,10 +5563,14 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
                       else -> R.string.assistant_read_aloud
                     }
                     MessageMenuItem(label, if (phase == "playing") R.drawable.message_pause else R.drawable.action_speaker,
-                      "read-aloud", enabled = phase != "loading") {
+                      "read-aloud", enabled = reader.state.phase != "loading") {
                       messageActionsId = null
                       if (phase == "playing" || phase == "paused") reader.toggle()
-                      else speechChat?.let { reader.speak(it, ChatSpeechReply(actionsMessage.id, actionsMessage.text)) }
+                      else speechChat?.let { chat ->
+                        generatedMedia.presentedVideo = null
+                        reader.showConversation(chat, speechReplies, speechLanguage, !voiceBusy, speechRowIds)
+                        reader.readFrom(chat, ChatSpeechReply(actionsMessage.id, actionsMessage.text))
+                      }
                     }
                   }
                   if (hasText) {
@@ -5854,10 +5860,21 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
             modifier = Modifier.size(44.dp).background(headerFill, CircleShape).testTag("automation-configuration-close")) {
             Icon(painterResource(R.drawable.action_chevron_left), stringResource(R.string.progress_back))
           }
-          Text(stringResource(R.string.automation_setup_title),
-            modifier = Modifier.weight(1f, fill = false).background(headerFill, themedCorners(16))
-              .padding(horizontal = 12.dp, vertical = 8.dp),
-            style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+          Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+            Text(stringResource(R.string.automation_setup_title),
+              modifier = Modifier.background(headerFill, themedCorners(16))
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+              style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+          }
+          ChatContinuousReadButton(
+            state = reader.state,
+            enabled = canToggleContinuousRead,
+            searchOpen = messageSearchOpen,
+            pillColor = headerFill,
+            onToggleContinuous = toggleContinuousRead,
+            onTogglePlayback = reader::toggle,
+            onStopPlayback = { reader.stop() },
+          )
         }
       }
     } else if (!taskHeader) {
@@ -5892,14 +5909,14 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
           Box(Modifier.fillMaxWidth().height(64.dp)) {
             Row(Modifier.align(Alignment.TopStart), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
               if (onCloseProjectChat != null) IconButton(onClick = onCloseProjectChat,
-                modifier = Modifier.background(headerPillColor, CircleShape).testTag("project-chat-close")) {
+                modifier = Modifier.size(44.dp).background(headerPillColor, CircleShape).testTag("project-chat-close")) {
                 Icon(painterResource(R.drawable.action_chevron_left), stringResource(R.string.progress_back))
               }
               if (onBackFromChat != null) IconButton(onClick = onBackFromChat,
-                modifier = Modifier.background(headerPillColor, CircleShape).testTag("session-chat-back")) {
+                modifier = Modifier.size(44.dp).background(headerPillColor, CircleShape).testTag("session-chat-back")) {
                 Icon(painterResource(R.drawable.action_chevron_left), stringResource(R.string.progress_back))
               } else IconButton(onClick = onOpenSidebar,
-                modifier = Modifier.background(headerPillColor, CircleShape).testTag("chat-header-sidebar")) {
+                modifier = Modifier.size(44.dp).background(headerPillColor, CircleShape).testTag("chat-header-sidebar")) {
                 Icon(painterResource(R.drawable.action_menu), stringResource(R.string.chat_open_drawer), Modifier.size(22.dp))
               }
             }
@@ -5911,13 +5928,15 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
                 active = !messageSearchOpen)
             }
             Row(Modifier.align(Alignment.TopEnd),
-              horizontalArrangement = Arrangement.spacedBy(if (onCloseProjectChat == null) 3.dp else 0.dp)) {
+              horizontalArrangement = Arrangement.spacedBy(3.dp),
+              verticalAlignment = Alignment.CenterVertically) {
               val browserPreviewStatus = LocalBrowserPreviewStatus.current
               LocalBrowserPreviewOpen.current?.let { openPreview ->
                 BrowserPreviewHeaderButton(
                   onClick = openPreview,
                   needsUser = browserPreviewStatus?.status == "needs_user",
                   pillColor = headerPillColor,
+                  modifier = Modifier.size(44.dp),
                 )
               }
               IconButton(onClick = {
@@ -5925,10 +5944,19 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
                 keyboardController?.hide()
                 onStartVoiceCall()
               }, enabled = canStartVoiceCall,
-                modifier = Modifier.background(headerPillColor, CircleShape).testTag("chat-header-voice-call")) {
+                modifier = Modifier.size(44.dp).background(headerPillColor, CircleShape).testTag("chat-header-voice-call")) {
                 Icon(painterResource(R.drawable.action_call),
-                  stringResource(R.string.assistant_action_voice_natural), Modifier.size(22.dp))
+                  stringResource(R.string.assistant_action_voice_natural), Modifier.size(21.dp))
               }
+              ChatContinuousReadButton(
+                state = reader.state,
+                enabled = canToggleContinuousRead,
+                searchOpen = messageSearchOpen,
+                pillColor = headerPillColor,
+                onToggleContinuous = toggleContinuousRead,
+                onTogglePlayback = reader::toggle,
+                onStopPlayback = { reader.stop() },
+              )
             }
           }
           AssistantChatActivityBar(
@@ -5995,27 +6023,43 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
               )
             },
             trailing = {
-              val hasTrailingActions = LocalBrowserPreviewOpen.current != null
               val browserPreviewStatus = LocalBrowserPreviewStatus.current
-              if (hasTrailingActions) {
-                Row(horizontalArrangement = Arrangement.spacedBy(if (onCloseProjectChat == null) 4.dp else 0.dp),
-                  verticalAlignment = Alignment.CenterVertically) {
-                  LocalBrowserPreviewOpen.current?.let { openPreview ->
-                    BrowserPreviewHeaderButton(
-                      onClick = openPreview,
-                      needsUser = browserPreviewStatus?.status == "needs_user",
-                      pillColor = headerPillColor,
-                      modifier = Modifier.size(44.dp),
-                    )
-                  }
+              Row(horizontalArrangement = Arrangement.spacedBy(3.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                LocalBrowserPreviewOpen.current?.let { openPreview ->
+                  BrowserPreviewHeaderButton(
+                    onClick = openPreview,
+                    needsUser = browserPreviewStatus?.status == "needs_user",
+                    pillColor = headerPillColor,
+                    modifier = Modifier.size(44.dp),
+                  )
                 }
+                ChatContinuousReadButton(
+                  state = reader.state,
+                  enabled = canToggleContinuousRead,
+                  searchOpen = messageSearchOpen,
+                  pillColor = headerPillColor,
+                  onToggleContinuous = toggleContinuousRead,
+                  onTogglePlayback = reader::toggle,
+                  onStopPlayback = { reader.stop() },
+                )
               }
             },
           )
         }
       }
     }
-  if (taskHeader) taskChrome({ onMessageSearchOpenChange(true) }, { optionsOpen = true })
+  if (taskHeader) taskChrome({ onMessageSearchOpenChange(true) }, { optionsOpen = true }, {
+    ChatContinuousReadButton(
+      state = reader.state,
+      enabled = canToggleContinuousRead,
+      searchOpen = messageSearchOpen,
+      pillColor = floatingPillSurfaceColor(MaterialTheme.colorScheme),
+      onToggleContinuous = toggleContinuousRead,
+      onTogglePlayback = reader::toggle,
+      onStopPlayback = { reader.stop() },
+    )
+  })
   if (showConnectionWait && connection.clarification == null && connection.activeSecretRequest == null) Box(modifier = Modifier.align(Alignment.BottomCenter)
     .padding(start = 16.dp, end = 16.dp, bottom = bottomChromeHeight + 8.dp)) {
     ConnectionWaitCard(connection.connectionWait, onRefreshConnectionWait, onConnectionWaitAction)

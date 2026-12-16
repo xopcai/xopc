@@ -2,6 +2,8 @@ import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'node:
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
+import { browserVaultOrigin } from '@xopcai/gateway-contract';
+
 import { resolveStateDir } from '../../config/paths.js';
 import { writeTextAtomicSync } from '../../infra/write-file-atomic.js';
 import { parsePasswordManagerCsv } from './csv-import.js';
@@ -101,26 +103,9 @@ const VALID_POLICIES = new Set<BrowserVaultPolicy>(['manual_only', 'ask', 'auto'
  * Allows `https://` everywhere and `http://` only for loopback hosts (`localhost`, `127.0.0.1`, `[::1]`).
  */
 export function normalizeVaultOrigin(raw: string): string {
-  const trimmed = raw.trim();
-  if (!trimmed || trimmed.length > 2048) {
-    throw new BrowserVaultError('INVALID_ORIGIN', 'Enter a valid site origin, such as https://kyfw.12306.cn.', 400);
-  }
-  const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
-  let parsed: URL;
-  try {
-    parsed = new URL(withScheme);
-  } catch {
-    throw new BrowserVaultError('INVALID_ORIGIN', 'Enter a valid site origin, such as https://kyfw.12306.cn.', 400);
-  }
-  if (parsed.username || parsed.password) {
-    throw new BrowserVaultError('INVALID_ORIGIN', 'Site origin must not include embedded credentials.', 400);
-  }
-  const host = parsed.hostname.toLowerCase();
-  const isLoopback = host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host === '::1';
-  if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && isLoopback)) {
-    throw new BrowserVaultError('INVALID_ORIGIN', 'Vault credentials require an HTTPS origin (or localhost for local development).', 400);
-  }
-  return parsed.origin;
+  const origin = browserVaultOrigin(raw, true);
+  if (!origin) throw new BrowserVaultError('INVALID_ORIGIN', 'Enter an HTTPS site or localhost without embedded credentials.', 400);
+  return origin;
 }
 
 export function maskVaultUsername(username: string): string {
@@ -173,13 +158,15 @@ export class BrowserVaultService {
   }
 
   matchOrigin(urlOrOrigin: string): BrowserVaultEntryMeta[] {
-    let origin: string;
+    const origin = browserVaultOrigin(urlOrOrigin);
+    if (!origin) return [];
     try {
-      origin = normalizeVaultOrigin(urlOrOrigin);
-    } catch {
-      return [];
+      return this.list(origin);
+    } catch (error) {
+      // Optional login suggestions must not block ordinary browsing.
+      if (error instanceof BrowserVaultError) return [];
+      throw error;
     }
-    return this.list(origin);
   }
 
   getMeta(id: string): BrowserVaultEntryMeta | undefined {
@@ -254,7 +241,7 @@ export class BrowserVaultService {
       : existing.policy;
     const cleanedLabel = input.label !== undefined ? sanitizeVaultText(input.label) : undefined;
     const nextLabel = cleanedLabel !== undefined
-      ? (cleanedLabel || existing.label).slice(0, 120)
+      ? (cleanedLabel || `${new URL(existing.origin).hostname} (${maskVaultUsername(nextUsername)})`).slice(0, 120)
       : existing.label;
     const cleanedNotes = input.notes !== undefined ? sanitizeVaultText(input.notes) : undefined;
     const nextNotes = cleanedNotes !== undefined
@@ -289,7 +276,7 @@ export class BrowserVaultService {
       policy: nextPolicy,
       ...(hasTotp ? { hasTotp: true } : { hasTotp: undefined }),
       ...(nextNotes ? { notes: nextNotes } : { notes: undefined }),
-      updatedAt: Date.now(),
+      updatedAt: Math.max(Date.now(), existing.updatedAt + 1),
       iv,
       tag,
       ciphertext,
@@ -356,7 +343,7 @@ export class BrowserVaultService {
           label: row.label ?? existing.label,
           ...(nextTotp ? { hasTotp: true } : {}),
           ...(row.notes ? { notes: row.notes } : {}),
-          updatedAt: now,
+          updatedAt: Math.max(now, existing.updatedAt + 1),
           ...encrypted,
         };
         updated += 1;
@@ -524,7 +511,7 @@ export class BrowserVaultService {
     try {
       const parsed = JSON.parse(readFileSync(this.dataPath, 'utf8')) as Partial<StoredVaultFile>;
       if (parsed.schemaVersion !== 1 || !Array.isArray(parsed.entries)) {
-        return { schemaVersion: 1, entries: [] };
+        throw new Error('Unsupported vault format');
       }
       return { schemaVersion: 1, entries: parsed.entries };
     } catch {

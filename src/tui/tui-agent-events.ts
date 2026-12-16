@@ -201,8 +201,8 @@ export function dispatchAgentEvent(
   tui: TUI,
   setActivityStatus: (status: string) => void,
   touchStreamingActivity?: () => void,
-  onRunEnded?: () => void,
-  onAssistantFinalized?: (message: AgentMessage, options?: { errorMessage?: string }) => void,
+  onRunEnded?: (runId: string, succeeded: boolean) => void,
+  onAssistantFinalized?: (message: AgentMessage, options: { runId: string; errorMessage?: string }) => void,
   source: TuiEventSource = 'unknown',
 ): void {
   if (shouldSkipSeenStreamEvent(data, state, source)) return;
@@ -358,7 +358,7 @@ export function dispatchAgentEvent(
       finalizeThinking(message);
       chatLog.finalizeAssistant(message, runId);
       assistantByRun.delete(runId);
-      onAssistantFinalized?.(message);
+      onAssistantFinalized?.(message, { runId });
       markRunEvent(state, 'streaming', runId, event, source);
       setActivityStatus('streaming');
       tui.requestRender();
@@ -368,12 +368,12 @@ export function dispatchAgentEvent(
       const errorContent = formatAgentRunErrorForDisplay(String(p.message ?? 'Unknown error'));
       const message = errorAssistantMessage(errorContent);
       chatLog.finalizeAssistant(message, runId);
-      onAssistantFinalized?.(message, { errorMessage: errorContent });
+      onAssistantFinalized?.(message, { runId, errorMessage: errorContent });
       assistantByRun.delete(runId);
       state.activeRunId = null;
       markRunIdleAfterCompletion(state, runId, event, source);
       setActivityStatus('idle');
-      onRunEnded?.();
+      onRunEnded?.(runId, false);
       tui.requestRender();
       break;
     }
@@ -382,7 +382,7 @@ export function dispatchAgentEvent(
       state.activeRunId = null;
       markRunIdleAfterCompletion(state, runId, event, source);
       setActivityStatus('idle');
-      onRunEnded?.();
+      onRunEnded?.(runId, p.status === 'success');
       tui.requestRender();
       break;
     }

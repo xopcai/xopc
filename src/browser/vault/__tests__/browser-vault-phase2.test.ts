@@ -108,6 +108,20 @@ function createLoginFixture(initialUrl = 'https://kyfw.12306.cn/otn/resources/lo
 }
 
 describe('Browser Vault Phase 2 — Agent-blind autofill & Sentinel approval', () => {
+  it('stops when the saved account or policy changes during approval', async () => {
+    const f = createLoginFixture();
+    const origin = 'https://kyfw.12306.cn';
+    const entry = f.vault.create({ origin, username: 'first', password: 'sample', policy: 'ask' });
+    await f.tool.execute('nav', { action: 'navigate', url: origin + '/login' });
+    f.requestActionApproval.mockImplementationOnce(async () => {
+      f.vault.update(entry.id, { username: 'second', policy: 'manual_only' });
+      return 'approved' as const;
+    });
+    const result = await f.tool.execute('fill', { action: 'fill_credential', credentialId: entry.id });
+    expect(result.details).toMatchObject({ ok: false, error: { code: 'STALE_OBSERVATION' } });
+    expect(f.fillCredentials).not.toHaveBeenCalled();
+  });
+
   it('surfaces redacted Vault handles on login pages and enforces manual_only / ask / auto policies with zero password leakage', async () => {
     const f = createLoginFixture();
     const secret = 'UltraSecret12306Pass!';
@@ -168,7 +182,7 @@ describe('Browser Vault Phase 2 — Agent-blind autofill & Sentinel approval', (
       expect.objectContaining({
         operation: 'Fill saved login',
         destination: 'https://kyfw.12306.cn',
-        fingerprint: askEntry.id,
+        fingerprint: `${askEntry.id}:${askEntry.updatedAt}`,
       }),
     );
     expect(f.fillCredentials).not.toHaveBeenCalled();

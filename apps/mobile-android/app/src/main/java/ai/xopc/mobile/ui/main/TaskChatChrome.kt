@@ -124,7 +124,8 @@ internal fun TaskChatChrome(taskId: String, title: String, state: ProgressUiStat
   onStart: (String) -> Unit, onSave: (String, Int, ProgressTaskEdit) -> Unit,
   onLoadProjects: () -> Unit, onSearch: () -> Unit, onOptions: () -> Unit,
   detailsOpen: Boolean, onDismissDetails: () -> Unit, modifier: Modifier = Modifier,
-  returnTab: HomeTab = HomeTab.Conversations) {
+  returnTab: HomeTab = HomeTab.Conversations,
+  readAloudAction: @Composable () -> Unit = {}) {
   var menuOpen by remember(taskId) { mutableStateOf(false) }
   var editOpen by rememberSaveable(taskId) { mutableStateOf(false) }
   var statusOpen by rememberSaveable(taskId) { mutableStateOf(false) }
@@ -189,6 +190,7 @@ internal fun TaskChatChrome(taskId: String, title: String, state: ProgressUiStat
               )
             }
           }
+          readAloudAction()
           Box {
             IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(44.dp)
               .semantics { contentDescription = moreLabel }.testTag("task-chat-menu")) {

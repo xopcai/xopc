@@ -37,7 +37,7 @@ export function OvernightDeliveriesStrip({
           <h2 className="text-sm font-semibold tracking-tight text-fg">
             {zh ? '今日交付包' : 'Morning delivery packs'}
           </h2>
-          <span className="rounded-md bg-surface-subtle px-1.5 py-0.5 text-xs font-medium text-fg-muted">
+          <span className="rounded-md bg-surface-inset px-1.5 py-0.5 text-xs font-medium text-fg-muted">
             {items.length}
           </span>
         </div>
@@ -51,7 +51,7 @@ export function OvernightDeliveriesStrip({
             key={item.taskId}
             type="button"
             onClick={() => onOpenPack(item.taskId)}
-            className="flex min-w-0 flex-col items-start gap-1.5 rounded-lg border border-edge bg-surface p-3 text-left transition-colors hover:border-edge-strong hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+            className="flex min-w-0 flex-col items-start gap-1.5 rounded-lg border border-edge bg-surface-grouped p-3 text-left transition-colors hover:border-edge-strong hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
           >
             <div className="flex w-full items-center justify-between gap-2">
               <span className="truncate text-sm font-semibold text-fg">{item.title}</span>
@@ -133,25 +133,31 @@ export function OvernightDeliveryPackDialog({
   }, [loadPack, taskId]);
 
   const handleOutboxAction = async (outboxId: string, action: 'approve' | 'discard') => {
-    if (!taskId) return;
+    if (!taskId || busyOutbox || loading) return;
+    const requestId = requestIdRef.current;
     setBusyOutbox({ id: outboxId, action });
     setError(null);
     try {
       const result = action === 'approve'
         ? await approveOutboxItem(outboxId)
         : await discardOutboxItem(outboxId);
+      if (requestId !== requestIdRef.current) {
+        onChanged?.();
+        return;
+      }
       const actionError = !result.ok
         ? (result.error ?? result.reason ?? (zh ? '操作失败' : 'Action failed'))
         : null;
       if (actionError) {
         setError(actionError);
       }
+      setBusyOutbox(null);
       await loadPack(taskId, { preserveError: Boolean(actionError) });
       onChanged?.();
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      if (requestId === requestIdRef.current) setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setBusyOutbox(null);
+      if (requestId === requestIdRef.current) setBusyOutbox(null);
     }
   };
 
@@ -212,7 +218,7 @@ export function OvernightDeliveryPackDialog({
               </div>
             ) : pack ? (
               <>
-                <section className="rounded-lg border border-edge bg-surface p-3.5">
+                <section className="rounded-lg border border-edge bg-surface-grouped p-3.5">
                   <h3 className="text-xs font-semibold uppercase tracking-wide text-fg-muted">
                     {zh ? '一页结论' : 'Executive summary'}
                   </h3>
@@ -220,7 +226,7 @@ export function OvernightDeliveryPackDialog({
                     {pack.latestReceipt?.summary || pack.task.contract?.objective || pack.task.title}
                   </p>
                   {pack.liveBudget ? (
-                    <div className="mt-3 rounded-md bg-surface-subtle px-3 py-2 text-xs text-fg-muted">
+                    <div className="mt-3 rounded-md bg-surface-inset px-3 py-2 text-xs text-fg-muted">
                       {zh
                         ? `预算消耗 ${pack.liveBudget.maxPercent}% · ${pack.liveBudget.toolCalls} 次工具调用`
                         : `Budget used ${pack.liveBudget.maxPercent}% · ${pack.liveBudget.toolCalls} tool calls`}
@@ -229,7 +235,7 @@ export function OvernightDeliveryPackDialog({
                   ) : null}
                 </section>
 
-                <section className="rounded-lg border border-edge bg-surface p-3.5">
+                <section className="rounded-lg border border-edge bg-surface-grouped p-3.5">
                   <h3 className="text-xs font-semibold uppercase tracking-wide text-fg-muted">
                     {zh ? '逐条验收自检' : 'Acceptance self-checks'}
                   </h3>
@@ -266,7 +272,7 @@ export function OvernightDeliveryPackDialog({
                 </section>
 
                 {pack.outboxItems.length > 0 ? (
-                  <section className="rounded-lg border border-edge bg-surface p-3.5">
+                  <section className="rounded-lg border border-edge bg-surface-grouped p-3.5">
                     <div className="flex items-center justify-between gap-2">
                       <h3 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-fg-muted">
                         <ShieldAlert className="size-3.5 text-warning" aria-hidden />
@@ -281,12 +287,13 @@ export function OvernightDeliveryPackDialog({
                         <div key={item.id} className="rounded-md border border-edge bg-surface-panel p-3">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <span className="text-xs font-semibold text-fg">{item.targetSummary}</span>
-                            <span className="rounded bg-surface-subtle px-1.5 py-0.5 text-[11px] text-fg-muted">
-                              {item.status}
+                            <span className="rounded bg-surface-inset px-1.5 py-0.5 text-[11px] text-fg-muted">
+                              {zh ? ({ pending: '待放行', approved: '已放行', executing: '执行中', executed: '已执行', failed: '执行失败', discarded: '已丢弃' })[item.status] : item.status}
                             </span>
                           </div>
+                          {item.status === 'failed' && item.errorMessage && <p className="mt-1 break-words text-xs text-danger">{item.errorMessage}</p>}
                           {item.draftPreview ? (
-                            <pre className="mt-1.5 max-h-28 overflow-y-auto whitespace-pre-wrap rounded bg-surface p-2 text-xs text-fg-muted">
+                            <pre className="mt-1.5 max-h-28 overflow-y-auto whitespace-pre-wrap rounded bg-surface-grouped p-2 text-xs text-fg-muted">
                               {item.draftPreview}
                             </pre>
                           ) : null}
@@ -296,19 +303,19 @@ export function OvernightDeliveryPackDialog({
                                 type="button"
                                 variant="primary"
                                 className="h-7 px-2.5 text-xs"
-                                disabled={busyOutbox !== null}
+                                disabled={busyOutbox !== null || loading}
                                 onClick={() => void handleOutboxAction(item.id, 'approve')}
                               >
                                 {busyOutbox?.id === item.id && busyOutbox.action === 'approve'
                                   ? <Loader2 className="mr-1 size-3 animate-spin" aria-hidden />
                                   : null}
-                                {zh ? '放行并执行' : 'Approve & run'}
+                                {item.status === 'failed' ? (zh ? '重试执行' : 'Retry') : (zh ? '放行并执行' : 'Approve & run')}
                               </Button>
                               <Button
                                 type="button"
                                 variant="ghost"
                                 className="h-7 px-2.5 text-xs"
-                                disabled={busyOutbox !== null}
+                                disabled={busyOutbox !== null || loading}
                                 onClick={() => void handleOutboxAction(item.id, 'discard')}
                               >
                                 {busyOutbox?.id === item.id && busyOutbox.action === 'discard'
@@ -325,7 +332,7 @@ export function OvernightDeliveryPackDialog({
                 ) : null}
 
                 {pack.latestReceipt?.remainingWork.length ? (
-                  <section className="rounded-lg border border-edge bg-surface p-3.5">
+                  <section className="rounded-lg border border-edge bg-surface-grouped p-3.5">
                     <h3 className="text-xs font-semibold uppercase tracking-wide text-fg-muted">
                       {zh ? '未完成项与缺口' : 'Remaining work & gaps'}
                     </h3>

@@ -1532,7 +1532,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
                 autoTakeoverTriggered = true;
                 browserNotice = reason;
                 log.info(
-                  { conversationId, runId, category, url: lastBrowserObservation?.url ?? lastBrowserUrl, assistantAskedForTakeover, barrierDetected: Boolean(barrier) },
+                  { conversationId, runId, category, assistantAskedForTakeover, barrierDetected: Boolean(barrier) },
                   'Auto-triggered browser takeover to keep live session open',
                 );
               }

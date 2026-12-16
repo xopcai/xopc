@@ -32,6 +32,20 @@ import Foundation
         liveIDs.subtract(ids)
     }
 
+    // Compact history uses row IDs even when the live answer had a stream ID.
+    func confirmSavedReplies(_ saved: [TimelineMessage], visible: [TimelineMessage]) {
+        guard !liveIDs.isEmpty else { return }
+        for message in visible where liveIDs.contains(message.id) && !message.isPending {
+            guard message.role == "assistant", let turn = message.turnId, !turn.isEmpty,
+                  !message.text.isEmpty, message.a2uiSurfaces.isEmpty else { continue }
+            if saved.contains(where: {
+                $0.role == "assistant" && $0.turnId == turn && $0.text == message.text && !$0.isPending
+            }) {
+                liveIDs.remove(message.id)
+            }
+        }
+    }
+
     func closeNarration(_ id: String) {
         narrations.insert(id); liveIDs.remove(id)
     }

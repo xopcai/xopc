@@ -60,6 +60,116 @@ struct ChatReadAloudTests {
     }
 
     @MainActor
+    @Test func readsOnlyNewRepliesInOrderAndStopsQueueWhenTurnedOff() async throws {
+        let scope = ChatSpeechScope(configuration: .local, conversationID: "chat", transcriptID: "t1")
+        let owner = UUID()
+        let locale = Locale(identifier: "en-US")
+        let old = ChatSpeechReply(id: "old", text: "Old reply")
+        let first = ChatSpeechReply(id: "first", text: "First new reply")
+        let second = ChatSpeechReply(id: "second", text: "Second new reply")
+        let third = ChatSpeechReply(id: "third", text: "Third new reply")
+        var requests = [String]()
+        let reader = ChatReadAloud { _, text, _ in
+            requests.append(text)
+            return silentWAV(seconds: text == second.text ? 2 : 0.2)
+        }
+        defer { reader.leave(owner: owner) }
+
+        reader.show(ChatSpeechObservation(scope: scope, replies: [old]), owner: owner, locale: locale)
+        reader.toggleContinuous(owner: owner)
+        #expect(reader.continuousEnabled)
+        #expect(reader.state == .idle)
+
+        let replies = [old, first, second, third]
+        reader.show(ChatSpeechObservation(scope: scope, replies: replies), owner: owner, locale: locale)
+        reader.show(ChatSpeechObservation(scope: scope, replies: replies), owner: owner, locale: locale)
+        try await waitUntil { reader.sourceID == second.id && reader.state == .playing }
+        #expect(requests == [first.text, second.text])
+
+        reader.toggleContinuous(owner: owner)
+        #expect(!reader.continuousEnabled)
+        #expect(reader.state == .idle)
+
+        reader.show(ChatSpeechObservation(scope: scope, replies: replies + [ChatSpeechReply(id: "fourth", text: "Fourth")]),
+                    owner: owner, locale: locale)
+        #expect(requests == [first.text, second.text])
+    }
+
+    @MainActor
+    @Test func keepsManualReadToSelectedMessageWhileContinuousIsOff() async throws {
+        let scope = ChatSpeechScope(configuration: .local, conversationID: "chat", transcriptID: "t1")
+        let owner = UUID()
+        let locale = Locale(identifier: "en-US")
+        let first = ChatSpeechReply(id: "first", text: "First")
+        let second = ChatSpeechReply(id: "second", text: "Second")
+        var requests = [String]()
+        let reader = ChatReadAloud { _, text, _ in
+            requests.append(text)
+            return silentWAV(seconds: 0.2)
+        }
+        defer { reader.leave(owner: owner) }
+
+        reader.show(ChatSpeechObservation(scope: scope, replies: [first]), owner: owner, locale: locale)
+        reader.toggle(id: first.id, text: first.text, locale: locale,
+                      gateway: GatewayClient(configuration: .local), conversationID: scope.conversationID)
+        reader.show(ChatSpeechObservation(scope: scope, replies: [first, second]), owner: owner, locale: locale)
+        try await waitUntil { requests.count == 1 && reader.state == .idle }
+        #expect(!reader.continuousEnabled)
+        #expect(requests == [first.text])
+    }
+
+    @MainActor
+    @Test func ignoresHistoryPagedAboveBaseline() async throws {
+        let scope = ChatSpeechScope(configuration: .local, conversationID: "chat", transcriptID: "t1")
+        let owner = UUID()
+        let locale = Locale(identifier: "en-US")
+        let old = ChatSpeechReply(id: "old", text: "Old reply")
+        let fresh = ChatSpeechReply(id: "fresh", text: "Fresh reply")
+        var requests = [String]()
+        let reader = ChatReadAloud { _, text, _ in
+            requests.append(text)
+            return silentWAV(seconds: 0.2)
+        }
+        defer { reader.leave(owner: owner) }
+
+        reader.show(ChatSpeechObservation(scope: scope, replies: [], rowIDs: ["user"]), owner: owner, locale: locale)
+        reader.toggleContinuous(owner: owner)
+        reader.show(ChatSpeechObservation(scope: scope, replies: [old], rowIDs: ["old", "user"]), owner: owner, locale: locale)
+        #expect(reader.state == .idle)
+        #expect(requests.isEmpty)
+
+        reader.show(ChatSpeechObservation(scope: scope, replies: [old, fresh], rowIDs: ["old", "user", "fresh"]),
+                    owner: owner, locale: locale)
+        try await waitUntil { requests == [fresh.text] }
+        #expect(reader.sourceID == fresh.id)
+    }
+
+    @MainActor
+    @Test func carriesSwitchFromDraftIntoTranscriptAndWaitsForCompetingAudio() async throws {
+        let draft = ChatSpeechScope(configuration: .local, conversationID: "draft", transcriptID: nil)
+        let materialized = ChatSpeechScope(configuration: .local, conversationID: "draft", transcriptID: "t1")
+        let owner = UUID()
+        let locale = Locale(identifier: "en-US")
+        let first = ChatSpeechReply(id: "first", text: "First reply")
+        let reader = ChatReadAloud { _, _, _ in silentWAV(seconds: 0.2) }
+        defer { reader.leave(owner: owner) }
+
+        reader.show(ChatSpeechObservation(scope: draft, replies: []), owner: owner, locale: locale)
+        reader.toggleContinuous(owner: owner)
+        #expect(reader.continuousEnabled)
+
+        reader.show(ChatSpeechObservation(scope: materialized, replies: [first], playbackAllowed: false),
+                    owner: owner, locale: locale)
+        #expect(reader.continuousEnabled)
+        #expect(reader.state == .idle)
+
+        reader.show(ChatSpeechObservation(scope: materialized, replies: [first], playbackAllowed: true),
+                    owner: owner, locale: locale)
+        try await waitUntil { reader.state == .playing }
+        #expect(reader.sourceID == first.id)
+    }
+
+    @MainActor
     @Test func resumesTheSavedPositionAndReadsNewRepliesInOrder() async throws {
         let configuration = GatewayConfiguration.local
         let original = ChatSpeechScope(configuration: configuration, conversationID: "original", transcriptID: "a")
@@ -74,23 +184,53 @@ struct ChatReadAloudTests {
             requests.append(text)
             return silentWAV(seconds: text == first.text ? 2 : 0.2)
         }
-        defer { reader.stop() }
+        defer { reader.leave(owner: owner) }
 
-        reader.show(ChatSpeechObservation(scope: original, replies: [first, second]), owner: owner, locale: locale)
+        reader.show(ChatSpeechObservation(scope: original, replies: [first]), owner: owner, locale: locale)
+        reader.toggleContinuous(owner: owner)
         reader.toggle(id: first.id, text: first.text, locale: locale,
                       gateway: GatewayClient(configuration: configuration), conversationID: original.conversationID)
+        reader.show(ChatSpeechObservation(scope: original, replies: [first, second]), owner: owner, locale: locale)
         try await waitUntil { reader.state == .playing }
         reader.seek(to: 1)
         reader.show(ChatSpeechObservation(scope: other, replies: []), owner: owner, locale: locale)
+        #expect(!reader.continuousEnabled)
         #expect(reader.state == .idle)
         #expect(requests == [first.text])
 
         reader.show(ChatSpeechObservation(scope: original, replies: [first, second, third]), owner: owner, locale: locale)
+        #expect(reader.continuousEnabled)
         try await waitUntil { reader.state == .playing }
         #expect(reader.sourceID == first.id)
         #expect(reader.position >= 1)
-        try await waitUntil { reader.state == .waiting }
+        try await waitUntil { requests.count == 4 && reader.state == .idle }
         #expect(requests == [first.text, first.text, second.text, third.text])
+        #expect(reader.continuousEnabled)
+    }
+
+    @MainActor
+    @Test func stopClearsCurrentPlaybackWithoutDisablingContinuousMode() async throws {
+        let scope = ChatSpeechScope(configuration: .local, conversationID: "chat", transcriptID: "t1")
+        let owner = UUID()
+        let locale = Locale(identifier: "en-US")
+        let first = ChatSpeechReply(id: "first", text: "First reply")
+        let second = ChatSpeechReply(id: "second", text: "Second reply")
+        let third = ChatSpeechReply(id: "third", text: "Third reply")
+        let reader = ChatReadAloud { _, _, _ in silentWAV(seconds: 2) }
+        defer { reader.leave(owner: owner) }
+
+        reader.show(ChatSpeechObservation(scope: scope, replies: []), owner: owner, locale: locale)
+        reader.toggleContinuous(owner: owner)
+        reader.show(ChatSpeechObservation(scope: scope, replies: [first, second]), owner: owner, locale: locale)
+        try await waitUntil { reader.state == .playing }
+
+        reader.stop()
+        #expect(reader.state == .idle)
+        #expect(reader.continuousEnabled)
+
+        reader.show(ChatSpeechObservation(scope: scope, replies: [first, second, third]), owner: owner, locale: locale)
+        try await waitUntil { reader.state == .playing }
+        #expect(reader.sourceID == third.id)
     }
 
     @MainActor

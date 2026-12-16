@@ -1,5 +1,6 @@
 package ai.xopc.mobile.ui.main
 
+import ai.xopc.mobile.gateway.vaultLease
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -388,7 +389,7 @@ internal fun BrowserPreviewHost(
     }
   } else null
 
-  val stopTask: (() -> Unit)? = if (available && detectedMode == "managed" && conversationId != null && access != null && gatewayId != null) {
+  val stopTask: (() -> Unit)? = if (takeoverTarget != null && conversationId != null && access != null && gatewayId != null) {
     {
       scope.launch {
         try {
@@ -511,6 +512,10 @@ internal fun BrowserActivityCard(
   onStopTask: (() -> Unit)?,
   modifier: Modifier = Modifier,
 ) {
+  var confirmStop by remember(status.browserSessionId, status.runId) { mutableStateOf(false) }
+  if (confirmStop && onStopTask != null && status.available) {
+    BrowserStopDialog({ confirmStop = false }) { confirmStop = false; onStopTask() }
+  }
   val attention = LocalAttentionColors.current
   val inlineThumbnail = LocalBrowserInlineThumbnail.current
   val waiting = status.status == "needs_user"
@@ -622,7 +627,7 @@ internal fun BrowserActivityCard(
             }
           }
           if (onStopTask != null) TextButton(
-            onClick = onStopTask,
+            onClick = { confirmStop = true },
             modifier = Modifier.height(38.dp).testTag("browser-takeover-banner-stop"),
             colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
           ) {
@@ -692,7 +697,7 @@ private fun AndroidManagedBrowserPreview(
   var dragMode by remember { mutableStateOf(false) }
   var reticlePos by remember { mutableStateOf<Offset?>(null) }
   var fingerPos by remember { mutableStateOf<Offset?>(null) }
-  var stopConfirmOpen by remember { mutableStateOf(false) }
+  var stopConfirmOpen by remember(status?.browserSessionId, status?.runId) { mutableStateOf(false) }
 
   // Seamless hidden IME state
   val imeFocusRequester = remember { FocusRequester() }
@@ -708,6 +713,18 @@ private fun AndroidManagedBrowserPreview(
   fun hasVisibleMedia(): Boolean = foreground && !privacyPaused && !ended && !playback.disposed &&
     (if (rtcFallbackSnapshot) frame != null else rtcPlaying && videoWidth > 0 && videoHeight > 0)
   val showRtcVideo = rtcPlaying && !rtcFallbackSnapshot && !privacyPaused && !ended && foreground
+  val vaultLease = status?.takeIf { ownControl && hasVisibleMedia() }?.vaultLease(selection.conversationId, clientId)
+  var vaultOpen by remember(vaultLease) { mutableStateOf(false) }
+  var vaultNotice by remember(vaultLease) { mutableStateOf<Int?>(null) }
+  var expiry by remember(vaultLease) { mutableStateOf<Long?>(null) }
+  var seconds by remember(vaultLease) { mutableIntStateOf(0) }
+  LaunchedEffect(expiry) {
+    val end = expiry ?: return@LaunchedEffect
+    do {
+      seconds = ((end - SystemClock.elapsedRealtime() + 999) / 1000).coerceAtLeast(0).toInt()
+      if (seconds > 0) delay(500)
+    } while (seconds > 0)
+  }
   val canTakeover = hasVisibleMedia() && !busy && !ownControl
 
   val effectiveWidth = videoWidth.takeIf { it > 0 && showRtcVideo }
@@ -822,7 +839,7 @@ private fun AndroidManagedBrowserPreview(
             privacyPaused = next.privacyPaused
             if (!hasVisibleMedia()) releaseControl(preferRest = true)
           } catch (_: Exception) {
-            /* Keep viewing state on contention or transient failure. */
+            xopcShowToast(context, R.string.browser_vault_control_error)
           } finally {
             busy = false
           }
@@ -838,7 +855,7 @@ private fun AndroidManagedBrowserPreview(
         privacyPaused = next.privacyPaused
         if (!hasVisibleMedia()) releaseControl(preferRest = true)
       } catch (_: Exception) {
-        /* Keep viewing state on contention or transient failure. */
+        xopcShowToast(context, R.string.browser_vault_control_error)
       } finally {
         busy = false
       }
@@ -853,7 +870,7 @@ private fun AndroidManagedBrowserPreview(
     reticlePos = null
     fingerPos = null
     val target = status
-    val epoch = target?.controlEpoch
+    val epoch = target?.takeIf { it.ownControl }?.controlEpoch
     if (sendDc(JSONObject().put("type", "handback").apply {
         if (epoch != null && epoch > 0) put("epoch", epoch)
         target?.browserSessionId?.let { put("browserSessionId", it) }
@@ -866,7 +883,7 @@ private fun AndroidManagedBrowserPreview(
             val next = access.managedHandback(gatewayId, selection.conversationId, clientId, epoch, target)
             if (next != null) status = next
           } catch (_: Exception) {
-            /* User can retry handback if network dropped. */
+            xopcShowToast(context, R.string.browser_vault_control_error)
           } finally {
             busy = false
           }
@@ -879,7 +896,7 @@ private fun AndroidManagedBrowserPreview(
         val next = access.managedHandback(gatewayId, selection.conversationId, clientId, epoch, target)
         status = next
       } catch (_: Exception) {
-        /* User can retry handback if network dropped. */
+        xopcShowToast(context, R.string.browser_vault_control_error)
       } finally {
         busy = false
       }
@@ -922,30 +939,21 @@ private fun AndroidManagedBrowserPreview(
 
   fun performStopTask() {
     if (busy) return
-    busy = true
     stopConfirmOpen = false
+    val target = status?.takeIf { !it.browserSessionId.isNullOrBlank() } ?: return
+    busy = true
     hideKeyboard()
-    if (sendDc(JSONObject().put("type", "stop_task"))) {
-      scope.launch {
-        delay(800)
-        if (!ended) {
-          runCatching { access.managedStopTask(gatewayId, selection.conversationId, clientId) }
-        }
-        ended = true
-        busy = false
-        onClose()
-      }
-      return
-    }
     scope.launch {
       try {
-        access.managedStopTask(gatewayId, selection.conversationId, clientId)
-      } catch (_: Exception) {
-        /* Close workbench regardless of transient network error. */
-      } finally {
+        access.managedStopTask(gatewayId, selection.conversationId, clientId, target)
         ended = true
-        busy = false
         onClose()
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (_: Exception) {
+        xopcShowToast(context, R.string.browser_preview_stop_failed)
+      } finally {
+        busy = false
       }
     }
   }
@@ -1010,7 +1018,7 @@ private fun AndroidManagedBrowserPreview(
 
   // Auto-open/close native IME when remote focus transitions into/out of editable fields.
   LaunchedEffect(ownControl, remoteFocus?.editable, remoteFocus?.inputType) {
-    if (!ownControl) return@LaunchedEffect
+    if (!ownControl || vaultOpen) return@LaunchedEffect
     val editable = remoteFocus?.editable == true
     if (editable && !lastRemoteEditable) {
       showKeyboard(manual = false)
@@ -1134,8 +1142,9 @@ private fun AndroidManagedBrowserPreview(
       }
       try {
         val next = access.managedHeartbeat(gatewayId, selection.conversationId, clientId, controlEpoch)
+        if (status?.ownControl != true || status?.controlEpoch != controlEpoch) break
         status = next
-        if (next.focus != null) remoteFocus = next.focus
+        remoteFocus = next.focus
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (_: Exception) {
@@ -1292,6 +1301,7 @@ private fun AndroidManagedBrowserPreview(
                               busy = false
                             }
                             "error" -> {
+                              if (busy) xopcShowToast(context, R.string.browser_vault_control_error)
                               if (dcPayload.optString("code") == "BROWSER_CONTROL_LOST") {
                                 status = status?.copy(ownControl = false)
                               }
@@ -1338,6 +1348,22 @@ private fun AndroidManagedBrowserPreview(
   val reticleOffsetPx = with(density) { 48.dp.toPx() }
 
   if (ownControl) {
+    if (vaultOpen && vaultLease != null) {
+      key(vaultLease) {
+        BrowserVaultSheet(
+          origin = vaultLease.origin,
+          load = { access.vaultLogins(gatewayId, vaultLease) },
+          fill = { id, otp -> access.vaultFill(gatewayId, vaultLease, id, otp) },
+          onSuccess = { notice, end ->
+            expiry = end
+            seconds = end?.let { ((it - SystemClock.elapsedRealtime() + 999) / 1000).toInt() } ?: 0
+            vaultNotice = notice
+            vaultOpen = false
+          },
+          onClose = { vaultOpen = false },
+        )
+      }
+    }
     val trustedUrl = remember(status?.url, selection.title) {
       extractTrustedHost(status?.url.orEmpty()).ifBlank { selection.title }
     }
@@ -1492,6 +1518,7 @@ private fun AndroidManagedBrowserPreview(
             Text(stringResource(R.string.browser_preview_pause_control), style = MaterialTheme.typography.labelMedium)
           }
           TextButton(
+            enabled = !busy,
             onClick = { stopConfirmOpen = true },
             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
             colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
@@ -1832,36 +1859,40 @@ private fun AndroidManagedBrowserPreview(
               modifier = Modifier.weight(1f),
             )
           }
-          Button(
-            onClick = { completeHandback() },
-            enabled = !busy,
-            modifier = Modifier.fillMaxWidth().height(44.dp).testTag("managed-browser-handback"),
-          ) {
-            Text(stringResource(R.string.browser_preview_handback))
+          vaultNotice?.let { message ->
+            Text(
+              when {
+                expiry == null -> stringResource(message)
+                seconds > 0 -> stringResource(message, seconds)
+                else -> stringResource(R.string.browser_vault_expired)
+              },
+              style = MaterialTheme.typography.bodySmall,
+            )
+          }
+          Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (vaultLease != null) {
+              WorkbenchToggleChip(
+                label = stringResource(R.string.browser_vault_title),
+                active = false,
+                enabled = !busy,
+                onClick = { hideKeyboard(); vaultOpen = true },
+                modifier = Modifier.weight(1f).height(48.dp).testTag("browser-vault"),
+              )
+            }
+            Button(
+              onClick = { completeHandback() },
+              enabled = !busy,
+              modifier = Modifier.weight(2f).height(48.dp).testTag("managed-browser-handback"),
+            ) {
+              Text(stringResource(R.string.browser_preview_handback))
+            }
           }
         }
       }
     }
 
     if (stopConfirmOpen) {
-      AlertDialog(
-        onDismissRequest = { stopConfirmOpen = false },
-        title = { Text(stringResource(R.string.browser_preview_stop_confirm_title)) },
-        text = { Text(stringResource(R.string.browser_preview_stop_confirm_body)) },
-        confirmButton = {
-          TextButton(
-            onClick = { performStopTask() },
-            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-          ) {
-            Text(stringResource(R.string.browser_preview_stop_confirm_action))
-          }
-        },
-        dismissButton = {
-          TextButton(onClick = { stopConfirmOpen = false }) {
-            Text(stringResource(R.string.browser_preview_cancel))
-          }
-        },
-      )
+      BrowserStopDialog({ stopConfirmOpen = false }) { performStopTask() }
     }
     return
   }
@@ -1921,7 +1952,7 @@ private fun WorkbenchToggleChip(
     enabled = enabled,
     shape = themedCorners(10),
     color = if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
-    modifier = modifier.height(36.dp),
+    modifier = modifier.height(44.dp),
   ) {
     Box(Modifier.fillMaxSize().padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
       Text(
@@ -2222,4 +2253,26 @@ internal fun BrowserPreviewWindow(
       }
     }
   }
+}
+
+@Composable
+private fun BrowserStopDialog(onDismiss: () -> Unit, onConfirm: () -> Unit) {
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text(stringResource(R.string.browser_preview_stop_confirm_title)) },
+    text = { Text(stringResource(R.string.browser_preview_stop_confirm_body)) },
+    confirmButton = {
+      TextButton(
+        onClick = onConfirm,
+        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+      ) {
+        Text(stringResource(R.string.browser_preview_stop_confirm_action))
+      }
+    },
+    dismissButton = {
+      TextButton(onClick = onDismiss) {
+        Text(stringResource(R.string.browser_preview_cancel))
+      }
+    },
+  )
 }

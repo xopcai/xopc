@@ -1,6 +1,9 @@
 package ai.xopc.mobile.ui.main
 
 import ai.xopc.mobile.R
+import ai.xopc.mobile.gateway.BrowserVaultLogin
+import ai.xopc.mobile.gateway.BrowserVaultResult
+import androidx.compose.ui.test.onNodeWithTag
 import ai.xopc.mobile.theme.XopcTheme
 import android.webkit.WebView
 import androidx.activity.ComponentActivity
@@ -19,6 +22,40 @@ import org.junit.Test
 
 class BrowserPreviewTest {
   @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+  @Test fun vaultRecoversFromOfflineAndRequiresAnExplicitFill() {
+    var attempts = 0
+    var fills = 0
+    var notice = 0
+    compose.setContent {
+      XopcTheme {
+        BrowserVaultSheet(
+          origin = "https://shop.example.test",
+          load = {
+            if (attempts++ == 0) error("offline")
+            listOf(BrowserVaultLogin("demo", "Demo shop", "d***@example.test", true))
+          },
+          fill = { id, otp ->
+            assertEquals("demo", id)
+            fills++
+            BrowserVaultResult(false, false, otp, 20)
+          },
+          onSuccess = { message, _ -> notice = message },
+          onClose = {},
+        )
+      }
+    }
+    compose.onNodeWithText(compose.activity.getString(R.string.browser_vault_retry)).performClick()
+    compose.onNodeWithText("d***@example.test").assertIsDisplayed()
+    compose.runOnIdle { assertEquals(0, fills) }
+    compose.onNodeWithTag("browser-vault-fill").performClick()
+    compose.onNodeWithText(compose.activity.getString(R.string.browser_vault_missing)).assertIsDisplayed()
+    compose.onNodeWithTag("browser-vault-otp").performClick()
+    compose.runOnIdle {
+      assertEquals(2, fills)
+      assertEquals(R.string.browser_vault_code, notice)
+    }
+  }
 
   @Test fun resizingRetainsTheRendererAndClosingReleasesIt() {
     var visible by mutableStateOf(true)

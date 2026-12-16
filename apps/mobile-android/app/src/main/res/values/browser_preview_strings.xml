@@ -50,4 +50,22 @@
   <string name="browser_preview_stop_failed">Could not stop the browser task. Try again.</string>
   <string name="browser_preview_chrome_handoff_hint">Finish this step in Chrome on the source computer, then select Return control to Agent in the xopc extension.</string>
   <string name="browser_preview_embedded_handoff_hint">Finish in the original xopc browser tab on the source computer, then return control to the agent.</string>
+  <string name="browser_vault_title">Vault</string>
+  <string name="browser_vault_fill">Fill</string>
+  <string name="browser_vault_otp">2FA code</string>
+  <string name="browser_vault_hint">Agent paused. Fill this site only, then review and submit yourself.</string>
+  <string name="browser_vault_empty">No logins for this site. Add one in the desktop vault.</string>
+  <string name="browser_vault_retry">Retry</string>
+  <string name="browser_vault_close">Close</string>
+  <string name="browser_vault_error">Check your connection and browser control, then try again.</string>
+  <string name="browser_vault_missing">Switch to password sign-in and try again.</string>
+  <string name="browser_vault_missing_code">Open the verification code field on this site first.</string>
+  <string name="browser_vault_filled">Login filled. Review before submitting.</string>
+  <string name="browser_vault_user">Username filled. Continue on the page.</string>
+  <string name="browser_vault_password">Password filled. Review before submitting.</string>
+  <string name="browser_vault_code">Code filled · %ds left</string>
+  <string name="browser_vault_expired">Code expired. Fill a new code.</string>
+  <string name="browser_vault_control_error">Check your connection and control, then retry.</string>
+  <string name="browser_vault_loading">Loading logins</string>
+  <string name="browser_vault_wait">Filling…</string>
 </resources>

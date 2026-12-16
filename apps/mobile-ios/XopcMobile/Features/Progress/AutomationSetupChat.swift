@@ -98,6 +98,7 @@ struct ScopedAssistantChat: View {
     let onMaterialized: (ConversationSelection) -> Void
     @State private var selection: ConversationSelection
     @State private var voiceCall = RealtimeVoiceCall()
+    @State private var readAloudOwner = UUID()
     @Environment(\.mobileTheme) private var mobileTheme
     @Environment(\.dismiss) private var dismiss
 
@@ -123,7 +124,7 @@ struct ScopedAssistantChat: View {
                           }
                       },
                       onOpenSettings: {}, onInputFocusChanged: { _ in }, showsFloatingHeader: false,
-                      automationSetup: automationSetup) { $0 }
+                      automationSetup: automationSetup, externalReadAloudOwner: readAloudOwner) { $0 }
             .background(mobileTheme.canvas.ignoresSafeArea())
             .mobilePageTitle(Text(heading))
             .toolbar {
@@ -133,6 +134,10 @@ struct ScopedAssistantChat: View {
                             .accessibilityIdentifier("automation-setup-close")
                     }
                 }
+                ToolbarItem(placement: .topBarTrailing) {
+                    ChatContinuousReadButton(readAloud: ChatReadAloud.shared, owner: readAloudOwner)
+                }
+                .mobileTransparentToolbarItem()
             }
     }
 }

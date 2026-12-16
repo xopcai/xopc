@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { A2UI_PROTOCOL_V1, A2UI_V1_BASIC_CATALOG_ID } from '@xopcai/gateway-contract';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createAgentStreamMessagingCallbacks } from '../agent-stream-messaging-callbacks';
@@ -35,7 +36,7 @@ describe('Personal response realtime replay', () => {
     expect(markers[0]).toMatchObject({ taskTrigger: trigger, turnId: 'retry-19' });
   });
 
-  it('recovers live progress from missed starts and keeps replay idempotent', async () => {
+  function startReplay() {
     const conversationId = 'personal-stream-test';
     const runId = 'personal-run-test';
     useChatSessionStore.getState().seedSessionIfEmpty(conversationId, [], false, true);
@@ -57,10 +58,33 @@ describe('Personal response realtime replay', () => {
       topic: `run:${runId}`, seq: seq++, event,
       data: { type: event, runId, conversationId, timestamp: Date.now(), payload },
     });
-    emit('assistant_delta', { messageId: 'm1', offset: 0, delta: '我先核对数值。', textSurface: 'conversation' });
     const readView = () => buildAssistantTurnViewModel({
       message: getChatSessionSnapshot(conversationId)!.streamingMsg!, isStreaming: true, reasoningLevel: 'on',
     });
+    return { emit, readView, resumed, finalize };
+  }
+
+  it('keeps one MCP form when a truncated tool result is replayed', async () => {
+    const { emit, readView, resumed } = startReplay();
+    emit('assistant_message_start', { messageId: 'm1' });
+    const surfaceId = 'external-form';
+    const form = { version: 2, operation: 'created', presentation: {
+      kind: 'a2ui_surface', surfaceId, title: 'Preferences', fallbackMarkdown: 'Choose a theme',
+      messagesV1: [{ version: A2UI_PROTOCOL_V1, createSurface: { surfaceId, catalogId: A2UI_V1_BASIC_CATALOG_ID } }],
+    } };
+    const call = { messageId: 'm1', toolCallId: 'form', toolName: 'xopc_ui_surface_emit' };
+    emit('tool_start', call);
+    const truncated = { details: { truncated: true, reason: 'realtime_payload_limit' } };
+    emit('tool_end', { ...call, status: 'success', result: truncated, deliveries: [form] });
+    emit('tool_end', { ...call, status: 'success', result: truncated, deliveries: [form] });
+    expect(readView().deliveries).toMatchObject([{ key: 'form', delivery: { presentation: { surfaceId } } }]);
+    emit('run_end', { status: 'success' });
+    expect(await resumed).toBe(true);
+  });
+
+  it('recovers live progress from missed starts and keeps replay idempotent', async () => {
+    const { emit, readView, resumed, finalize } = startReplay();
+    emit('assistant_delta', { messageId: 'm1', offset: 0, delta: '我先核对数值。', textSurface: 'conversation' });
     expect(readView().answer.started).toBe(true);
     expect(readView().answerContent).toMatchObject([{ text: '我先核对数值。', presentation: 'pending' }]);
     expect(readView().workLog.items).toEqual([]);

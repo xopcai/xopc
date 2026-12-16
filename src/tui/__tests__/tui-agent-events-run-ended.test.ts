@@ -37,6 +37,14 @@ describe('dispatchAgentEvent lifecycle', () => {
     expect(chatLog.addUser).toHaveBeenCalledWith('看下note 内容');
   });
 
+  it.each(['cancelled', 'suspended', 'error'])('does not count a %s run as a completed reply', status => {
+    const state = createInitialState('sk');
+    const ended = vi.fn();
+    dispatchAgentEvent('run_end', envelope('run_end', 'r2', { status }), state,
+      {} as never, { requestRender: vi.fn() } as never, vi.fn(), undefined, ended);
+    expect(ended).toHaveBeenCalledExactlyOnceWith('r2', false);
+  });
+
   it('tracks assistant messages through run_start and assistant_delta', () => {
     const state = createInitialState('sk');
     const chatLog = {
@@ -70,7 +78,7 @@ describe('dispatchAgentEvent lifecycle', () => {
 
     dispatchAgentEvent('run_end', envelope('run_end', 'r1', { status: 'success' }), state, {} as never, { requestRender: vi.fn() } as never, setActivityStatus, undefined, onRunEnded);
 
-    expect(onRunEnded).toHaveBeenCalledTimes(1);
+    expect(onRunEnded).toHaveBeenCalledExactlyOnceWith('r1', true);
     expect(state.activeRunId).toBeNull();
     expect(state.runStatus.phase).toBe('idle');
     expect(state.runStatus.runId).toBeNull();
@@ -84,7 +92,7 @@ describe('dispatchAgentEvent lifecycle', () => {
 
     dispatchAgentEvent('error', envelope('error', 'r1', { code: 'X', message: 'fail' }), state, chatLog as never, { requestRender: vi.fn() } as never, vi.fn(), undefined, onRunEnded);
 
-    expect(onRunEnded).toHaveBeenCalledTimes(1);
+    expect(onRunEnded).toHaveBeenCalledExactlyOnceWith('r1', false);
     expect(state.activeRunId).toBeNull();
     expect(chatLog.finalizeAssistant).toHaveBeenCalledWith(
       expect.objectContaining({ role: 'assistant', stopReason: 'error', errorMessage: 'fail' }),

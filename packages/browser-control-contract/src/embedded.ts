@@ -409,6 +409,12 @@ export type DesktopManagedBrowserRequest =
     }
   | {
       version: typeof EMBEDDED_BROWSER_PROTOCOL_VERSION;
+      op: 'vaultFill';
+      sessionId: string;
+      sealed: string;
+    }
+  | {
+      version: typeof EMBEDDED_BROWSER_PROTOCOL_VERSION;
       op: 'dispatchInput';
       sessionId: string;
       event: Record<string, unknown>;
@@ -445,6 +451,7 @@ export interface DesktopManagedBrowserReply {
   version: typeof EMBEDDED_BROWSER_PROTOCOL_VERSION;
   ok: boolean;
   result?: BrowserControlResult;
+  vault?: { filledUsername: boolean; filledPassword: boolean } | { filled: boolean };
   frame?: {
     data: string;
     mimeType: 'image/jpeg' | 'image/png';
@@ -480,6 +487,7 @@ export const DESKTOP_MANAGED_BROWSER_DESCRIPTOR = {
           'captureFrame',
           'captureRegion',
           'dispatchInput',
+          'vaultFill',
           'setStatus',
           'setViewportPreset',
           'openPublisherPage',
@@ -491,6 +499,7 @@ export const DESKTOP_MANAGED_BROWSER_DESCRIPTOR = {
       input: { type: 'object', additionalProperties: true },
       policy: { type: 'object', additionalProperties: true },
       event: { type: 'object', additionalProperties: true },
+      sealed: { type: 'string', maxLength: 65536 },
       includeFocus: { type: 'boolean' },
       region: {
         type: 'object',
@@ -529,6 +538,7 @@ export const DESKTOP_MANAGED_BROWSER_DESCRIPTOR = {
             version: { type: 'integer', const: EMBEDDED_BROWSER_PROTOCOL_VERSION },
             ok: { type: 'boolean' },
             result: { type: 'object', additionalProperties: true },
+            vault: { type: 'object', additionalProperties: true },
             frame: { type: 'object', additionalProperties: true },
             viewport: { type: 'object', additionalProperties: true },
             error: { type: 'object', additionalProperties: true },

@@ -13,6 +13,7 @@ import {
 } from '@xopcai/browser-control-contract';
 import {
   DESKTOP_MANAGED_BROWSER_TOOL,
+  EMBEDDED_BROWSER_LAUNCH_ENV,
   EMBEDDED_BROWSER_PROTOCOL_VERSION,
   type DesktopManagedBrowserPolicy,
   type DesktopManagedBrowserReply,
@@ -21,6 +22,7 @@ import {
 
 import type { Config } from '../../config/schema.js';
 import type { EndpointToolRuntime } from '../../endpoint-tools/runtime.js';
+import { sealDesktopFill, type DesktopFill } from '../vault/desktop-fill.js';
 import { createLoopbackWebRtcPublisher } from '../media/chromium-webrtc-publisher.js';
 import type {
   BrowserCreateSessionOptions,
@@ -217,7 +219,29 @@ export class DesktopManagedBrowserDriver implements BrowserDriver {
     let screencastActive = false;
     let activeUntil = 0;
     let lastFrameData = '';
+    const secret = process.env[EMBEDDED_BROWSER_LAUNCH_ENV];
+    const fill = async (value: DesktopFill) => {
+      if (!secret || this.sessions.get(sessionId) !== session) throw new Error('Browser session closed.');
+      const reply = await this.invoke({
+        version: EMBEDDED_BROWSER_PROTOCOL_VERSION, op: 'vaultFill', sessionId,
+        sealed: sealDesktopFill(secret, sessionId, value),
+      });
+      if (!reply.ok || !reply.vault) throw new Error('Could not fill this page.');
+      return reply.vault;
+    };
     session.liveHandle = {
+      ...(secret ? {
+        fillCredentials: async (origin: string, { username, password }: { username: string; password: string }) => {
+          const result = await fill({ origin, username, password });
+          if (!('filledPassword' in result)) throw new Error('Invalid fill result.');
+          return result;
+        },
+        fillTotpCode: async (origin: string, code: string) => {
+          const result = await fill({ origin, code });
+          if (!('filled' in result)) throw new Error('Invalid code result.');
+          return result;
+        },
+      } : {}),
       sessionId,
       getViewport,
       getUrl: () => this.sessions.get(sessionId)?.url ?? '',

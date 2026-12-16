@@ -163,6 +163,28 @@ struct BrowserCoordinateMapperTests {
 }
 
 struct BrowserLiveTests {
+    @Test func takeoverAcceptsNeutralBroadcastButNotAReleasedOrReplacedLease() {
+        let owner = BrowserPreviewStatus(available: true, status: .human, browserSessionId: "a", ownControl: true, controlEpoch: 4)
+        let neutral = owner.updatingOwnControl(ownControl: false, privacyPaused: true, focus: nil)
+        #expect(neutral.acceptsTakeover(owner, sessionID: "a"))
+        #expect(!neutral.acceptsTakeover(neutral, sessionID: "a"))
+        #expect(!neutral.acceptsTakeover(owner, sessionID: "b"))
+        let released = BrowserPreviewStatus(available: true, status: .needsUser, browserSessionId: "a", controlEpoch: 4)
+        #expect(!released.acceptsTakeover(owner, sessionID: "a"))
+        let newer = BrowserPreviewStatus(available: true, status: .human, browserSessionId: "a", controlEpoch: 5)
+        #expect(!newer.acceptsTakeover(owner, sessionID: "a"))
+    }
+
+    @Test func vaultRequiresAnActivePrivateLease() throws {
+        let raw = #"{"available":true,"mode":"managed","ownControl":true,"controlEpoch":4,"vaultOrigin":"https://example.test"}"#
+        let status = try JSONDecoder().decode(BrowserPreviewStatus.self, from: Data(raw.utf8))
+        let lease = try #require(BrowserVaultLease(status: status, conversationID: "qa", clientID: "phone"))
+        #expect(lease.epoch == 4)
+        #expect(lease.origin == "https://example.test")
+        let lost = status.updatingOwnControl(ownControl: false, privacyPaused: true, focus: nil)
+        #expect(BrowserVaultLease(status: lost, conversationID: "qa", clientID: "phone") == nil)
+    }
+
     @Test func browserOutcomeStaysWithItsOriginalTurnAfterAnotherMessage() throws {
         let status = try JSONDecoder().decode(
             BrowserPreviewStatus.self,

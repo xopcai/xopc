@@ -7,8 +7,9 @@ import { apiFetch } from '@/lib/fetch';
 import { apiUrl } from '@/lib/url';
 import { useLocaleStore } from '@/stores/locale-store';
 
-import { useManagedBrowserControl } from './managed-browser-control';
+import { assistanceHint, assistanceTitle, canResumeWait, useManagedBrowserControl } from './managed-browser-control';
 import { extractVaultOrigin } from './browser-vault-api';
+import { BrowserStopButton } from '@/features/browser-preview/browser-stop-button';
 import { ManagedBrowserVaultMenu } from './managed-browser-vault-menu';
 import { useManagedBrowserMedia } from './use-managed-browser-media';
 
@@ -144,8 +145,9 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
           } else if (res.status === 204) {
             transientErrors = 0;
             setFrameReconnecting(false);
+          } else {
+            throw new Error('Frame unavailable');
           }
-          // 204 loops immediately for the next frame
         } catch {
           if (controller.signal.aborted) break;
           transientErrors += 1;
@@ -164,15 +166,13 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
     };
   }, [clientId, conversationId, liveSessionId, showVideo]);
 
+  const vaultOrigin = useMemo(() => extractVaultOrigin(status?.url), [status?.url]);
   useEffect(() => {
-    if (status?.ownControl) {
-      imeInputRef.current?.focus({ preventScroll: true });
-    } else {
-      imeComposingRef.current = false;
-      setTextDraft('');
-      setShowTextHelper(false);
-    }
-  }, [status?.ownControl]);
+    imeComposingRef.current = false;
+    setTextDraft('');
+    setShowTextHelper(false);
+    if (status?.ownControl) imeInputRef.current?.focus({ preventScroll: true });
+  }, [status?.ownControl, status?.controlEpoch, status?.browserSessionId, vaultOrigin]);
 
   const focusStageInput = useCallback(() => {
     if (!statusRef.current?.ownControl) return;
@@ -205,13 +205,12 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
     try {
       const parsed = new URL(status.url);
       const path = parsed.pathname === '/' ? '' : parsed.pathname;
-      return `${parsed.host}${path}${parsed.search}`.slice(0, 120);
+      return `${parsed.host}${path}`.slice(0, 120);
     } catch {
       return status.url;
     }
   }, [status?.url]);
   const isSecure = Boolean(status?.url?.startsWith('https://'));
-  const vaultOrigin = useMemo(() => extractVaultOrigin(status?.url), [status?.url]);
   const transportBadge = useMemo(() => {
     if (ended || privacyPaused || (!showVideo && !frameUrl)) return null;
     if (showVideo) {
@@ -250,7 +249,7 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
   }, [ended, frameReconnecting, frameUrl, media.telemetry.fps, media.telemetry.quality, media.telemetry.rttMs, privacyPaused, showVideo, zh]);
 
   return (
-    <section className="flex min-h-0 flex-1 flex-col overflow-hidden bg-surface-base">
+    <section className="@container/preview flex min-h-0 flex-1 flex-col overflow-hidden bg-surface-base">
       {!embedded ? <div className="flex h-10 shrink-0 items-center gap-1 border-b border-edge-subtle bg-surface-inset px-2 text-xs text-fg-muted">
         {ownControl ? (
           <>
@@ -271,7 +270,7 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
         <div className="flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-full border border-edge-subtle bg-surface-base px-2.5">
           <span className={`size-1.5 shrink-0 rounded-full ${ownControl ? 'bg-accent' : needsUser ? 'bg-amber-500' : ended ? 'bg-fg-subtle' : 'bg-emerald-500'}`} aria-hidden />
           {isSecure ? <Lock className="size-3 shrink-0 text-fg-subtle" aria-hidden /> : <Info className="size-3 shrink-0 text-fg-subtle" aria-hidden />}
-          <span className="truncate text-fg" title={status?.url || ''}>{compactUrl || (zh ? '内置浏览器' : 'Built-in browser')}</span>
+          <span className="truncate text-fg" title={compactUrl}>{compactUrl || (zh ? '内置浏览器' : 'Built-in browser')}</span>
         </div>
         <div className="flex shrink-0 items-center gap-1">
           {transportBadge ? (
@@ -319,19 +318,10 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
           </span>
           <div className="min-w-0 flex-1 space-y-0.5">
             <p className="font-medium text-fg">
-              {status?.assistanceCategory === 'login' ? (zh ? '需要你完成登录' : 'Sign in to continue')
-                : status?.assistanceCategory === 'captcha' ? (zh ? '需要你完成安全验证' : 'Complete verification to continue')
-                  : status?.assistanceCategory === 'mfa' ? (zh ? '需要你完成二次验证' : 'Complete 2FA to continue')
-                    : status?.assistanceCategory === 'payment' ? (zh ? '需要你确认支付' : 'Confirm payment to continue')
-                      : status?.assistanceCategory === 'confirmation' ? (zh ? '需要你确认操作' : 'Confirm action to continue')
-                        : (zh ? '等待你接管浏览器' : 'Take control to continue')}
+              {assistanceTitle(status?.assistanceCategory, zh)}
             </p>
-            {status?.reason ? <p className="break-words text-fg-muted">{status.reason}</p> : null}
-            <p className="text-[11px] text-fg-subtle">
-              {zh
-                ? '浏览器已保持打开 · 账号密码与输入内容对 Agent 不可见，完成后点击「完成并交还」自动继续。'
-                : 'Browser stays open · Credentials and inputs remain private. Click "Done, hand back" when finished to auto-resume.'}
-            </p>
+            {status?.reason && <p className="break-words text-fg-muted">{status.reason}</p>}
+            <p className="text-fg-muted">{assistanceHint(status?.assistanceCategory, zh)}</p>
           </div>
         </div>
       ) : null}
@@ -341,7 +331,7 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
           <span className="inline-flex min-w-0 items-center gap-1.5 font-medium">
             <ShieldCheck className="size-3.5 shrink-0 text-accent" aria-hidden />
             <span className="truncate">
-              {zh ? '你正在接管浏览器 · 隐私保护中，输入对 Agent 不可见' : 'You are in control · Private mode, Agent paused'}
+              {zh ? '你正在操作，助手已暂停。完成后请交还控制权。' : 'You are in control · Private mode, Agent paused'}
             </span>
           </span>
         </div>
@@ -528,10 +518,15 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
       {!embedded && error ? <div role="alert" className="border-t border-edge px-3 py-1.5 text-xs text-red-500">{error}</div> : null}
 
       {!embedded && !ended && !privacyPaused ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-edge bg-surface-panel px-3 py-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-edge bg-surface-panel px-3 py-2 @max-[30rem]/preview:gap-1 @max-[30rem]/preview:px-2">
           {ownControl ? (
             <>
-              <div className="flex min-w-0 flex-1 items-center gap-2">
+              {liveSessionId ? (
+                <BrowserStopButton key={liveSessionId} zh={zh} disabled={busy} onStop={() => void stopTask()} />
+              ) : null}
+              <div className={showTextHelper
+                ? 'flex min-w-0 flex-1 items-center gap-2 @max-[40rem]/preview:order-first @max-[40rem]/preview:basis-full'
+                : 'flex min-w-fit flex-1 items-center gap-2'}>
                 {showTextHelper ? (
                   <form className="flex min-w-0 flex-1 items-center gap-1.5" onSubmit={(event) => { event.preventDefault(); void handleSendText(); }}>
                     <input
@@ -546,7 +541,7 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
                     </Button>
                   </form>
                 ) : (
-                  <span className="inline-flex min-w-0 items-center gap-1.5 text-xs text-fg-muted">
+                  <span className="hidden min-w-0 items-center gap-1.5 text-xs text-fg-muted @min-[40rem]/preview:inline-flex">
                     <span className="size-1.5 shrink-0 rounded-full bg-accent" aria-hidden />
                     <span className="truncate">{zh ? '你正在操作 · 点击页面可直接输入中文或按键' : 'In control · Click page to type directly'}</span>
                   </span>
@@ -554,15 +549,16 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
                 <button
                   type="button"
                   onClick={() => setShowTextHelper((prev) => !prev)}
-                  className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-fg-muted hover:bg-surface-hover hover:text-fg"
+                  aria-expanded={showTextHelper}
+                  className="touch-target inline-flex size-7 shrink-0 items-center justify-center rounded-md text-fg-muted hover:bg-surface-hover hover:text-fg"
                   aria-label={zh ? '切换文本发送框' : 'Toggle text helper'}
                   title={zh ? '切换文本发送框' : 'Toggle text helper'}
                 >
                   <Keyboard className="size-3.5" aria-hidden />
                 </button>
               </div>
-              <div className="flex shrink-0 items-center gap-1.5">
-                {vaultOrigin && status ? (
+              <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5 @max-[30rem]/preview:gap-1">
+                {vaultOrigin && status && status.vaultAvailable ? (
                   <ManagedBrowserVaultMenu
                     conversationId={conversationId}
                     clientId={clientId}
@@ -574,8 +570,8 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
                 <Button variant="secondary" className="h-7 px-2.5 text-xs" disabled={busy} onClick={() => { void release(); }}>
                   {zh ? '暂离' : 'Pause'}
                 </Button>
-                <Button variant="primary" className="h-7 gap-1 px-3 text-xs" disabled={busy} onClick={() => { void changeControl('handback'); }}>
-                  <CheckCircle2 className="size-3.5" aria-hidden />
+                <Button variant="primary" className="h-7 gap-1 px-3 text-xs @max-[30rem]/preview:px-2" disabled={busy} onClick={() => { void changeControl('handback'); }}>
+                  <CheckCircle2 className="size-3.5 @max-[25rem]/preview:hidden" aria-hidden />
                   {zh ? '完成并交还' : 'Done, hand back'}
                 </Button>
               </div>
@@ -592,8 +588,8 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
                     : status?.actionLabel || (zh ? 'Agent 正在操作' : 'Agent is operating the browser')}
                 </span>
               </span>
-              <div className="flex shrink-0 items-center gap-1.5">
-                {needsUser && status?.assistanceId && !resuming ? (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {canResumeWait(status) ? (
                   <Button variant="secondary" className="h-7 gap-1 px-2.5 text-xs" disabled={busy || !liveSessionId || status?.takeoverPending} onClick={() => { void changeControl('handback'); }}>
                     <CheckCircle2 className="size-3.5" aria-hidden />
                     {zh ? '已完成，继续' : 'Done, resume'}
@@ -605,10 +601,8 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
               </div>
             </>
           )}
-          {liveSessionId ? (
-            <Button variant="ghost" className="h-7 px-2.5 text-xs" disabled={busy} onClick={() => void stopTask()}>
-              {zh ? '停止任务' : 'Stop task'}
-            </Button>
+          {!ownControl && liveSessionId ? (
+            <BrowserStopButton key={liveSessionId} zh={zh} disabled={busy} onStop={() => void stopTask()} />
           ) : null}
         </div>
       ) : null}

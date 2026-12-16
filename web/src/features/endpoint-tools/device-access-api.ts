@@ -22,6 +22,7 @@ export type DevicePairingCreation =
   | { kind: 'needs-secure-route' };
 
 export type DevicePairingDevicesSummary = {
+  pairedCount?: number;
   mobileCount: number;
   mobileOnlineCount: number;
   localBrowserConnected: boolean;

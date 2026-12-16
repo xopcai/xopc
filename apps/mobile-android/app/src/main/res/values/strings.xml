@@ -281,9 +281,13 @@
     <string name="assistant_read_aloud">Read aloud</string>
     <string name="assistant_pause">Pause</string>
     <string name="assistant_resume">Resume</string>
-    <string name="assistant_speech_loading">Preparing speech…</string>
+    <string name="assistant_speech_loading">Preparing audio…</string>
+    <string name="assistant_speech_playing">Reading aloud</string>
+    <string name="assistant_speech_paused">Reading paused</string>
     <string name="assistant_speech_waiting">Waiting for the next reply</string>
     <string name="assistant_speech_error">Speech playback failed</string>
+    <string name="chat_continuous_start">Read new replies aloud</string>
+    <string name="chat_continuous_stop">Stop reading replies aloud</string>
     <string name="assistant_reuse">Reuse</string>
     <string name="assistant_regenerate">Regenerate</string>
     <string name="connection_wait_title">Connection needed</string>

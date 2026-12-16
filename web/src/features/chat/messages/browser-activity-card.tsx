@@ -1,10 +1,11 @@
-import { ArrowUpRight, CheckCircle2, ChevronDown, ChevronUp, CreditCard, Globe, Hand, KeyRound, Lock, Maximize2, ShieldCheck, Square } from 'lucide-react';
+import { ArrowUpRight, CheckCircle2, ChevronDown, ChevronUp, CreditCard, Globe, Hand, KeyRound, Lock, Maximize2, ShieldCheck } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { projectBrowserActivityDetails, toolActivityId, type BrowserActivityDriver, type BrowserActivityStep, type TurnOutcomeDeliverable } from '@xopcai/gateway-contract';
 
 import { Button } from '@/components/ui/button';
-import { isChromePreviewPaused, openBrowserActivity, resumeManagedBrowserTask, stopManagedBrowserTask, useBrowserPreviewStatus, type BrowserPreviewStatus } from '@/features/browser-preview/managed-browser-control';
+import { assistanceHint, assistanceTitle, canResumeWait, isChromePreviewPaused, openBrowserActivity, resumeManagedBrowserTask, stopManagedBrowserTask, useBrowserPreviewStatus, type BrowserPreviewStatus } from '@/features/browser-preview/managed-browser-control';
+import { BrowserStopButton } from '@/features/browser-preview/browser-stop-button';
 import { ManagedBrowserThumbnail } from '@/features/browser-preview/managed-browser-thumbnail';
 import { parseToolResult } from '@/features/chat/tool-results/parse-tool-result';
 import { AttachmentRenderer } from '@/features/chat/attachments/attachment-renderer';
@@ -65,7 +66,7 @@ export function browserTargetForTurn(data: BrowserPreviewStatus | undefined, act
   if (!data?.available || !data.browserSessionId || data.status === 'ended') return;
   if (activity?.waitId && activity.waitId === data.assistanceId && activity.sessionId === data.browserSessionId) return data;
   if (!streaming) {
-    if ((data.status === 'human' || data.status === 'needs_user') && runId && data.runId === runId && !activity?.waitId) {
+    if ((data.status === 'human' || data.status === 'needs_user' || data.assistanceStatus === 'queued' || data.assistanceStatus === 'resuming') && runId && data.runId === runId && !activity?.waitId) {
       return data;
     }
     return;
@@ -105,6 +106,7 @@ function localizeActionLabel(raw: string | undefined, zh: boolean): string | und
     'Working on page': '正在操作网页',
     'Clicking element': '正在点击元素',
     'Hovering element': '正在悬停查看',
+    'Filling saved login': '正在填入已保存的账号',
     'Filling field': '正在填写表单',
     'Choosing option': '正在选择选项',
     'Unchecking option': '正在取消勾选',
@@ -184,17 +186,23 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
   const [stopping, setStopping] = useState(false);
   const [resumingWait, setResumingWait] = useState(false);
   const activity = recordedActivity ?? emptyBrowserActivity;
-  const trackLive = Boolean(streaming || activity.waitId);
-  const { data } = useBrowserPreviewStatus(
-    !readonly && (trackLive || Boolean(recordedActivity && runId)) ? conversationId : null, trackLive ? 1200 : 0,
+  const [trackingWait, setTrackingWait] = useState(false);
+  const trackLive = streaming || trackingWait;
+  const [actionError, setActionError] = useState('');
+  const { data, mutate } = useBrowserPreviewStatus(
+    !readonly && (streaming || activity.waitId || Boolean(recordedActivity && runId)) ? conversationId : null, trackLive ? 1200 : 0,
   );
   const target = readonly ? undefined : browserTargetForTurn(data, recordedActivity, streaming, runId);
+  useEffect(() => {
+    setTrackingWait(Boolean(target?.assistanceId || target?.status === 'human'));
+  }, [target?.assistanceId, target?.status]);
   useEffect(() => {
     if (target?.status !== 'needs_user' || !target.assistanceId) return;
     if (new URLSearchParams(search).get('browserWait') === target.assistanceId) {
       card.current?.scrollIntoView?.({ block: 'nearest' });
     }
   }, [search, target?.assistanceId, target?.status]);
+  useEffect(() => { setActionError(''); }, [target?.browserSessionId, target?.assistanceId, target?.status]);
   if (!recordedActivity && !target) return null;
 
   const needsUser = target?.status === 'needs_user';
@@ -220,19 +228,16 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
   const site = (target?.url ? URL.parse(target.url)?.hostname : undefined) || activity.site;
   const isSecure = Boolean(target?.url?.startsWith('https://'));
   const liveNarration = localizeActionLabel(target?.actionLabel, zh);
-  const expanded = needsUser || human || resuming || (!issue && !activity.files.length && (activity.running || Boolean(target)));
+  const expanded = needsUser || human || resuming || target?.approvalPending || target?.takeoverPending || (!issue && !activity.files.length && (activity.running || Boolean(target)));
 
-  const needsUserTitle = target?.assistanceCategory === 'login' ? (zh ? '需要你完成登录' : 'Sign in to continue')
-    : target?.assistanceCategory === 'captcha' ? (zh ? '需要你完成安全验证' : 'Complete verification to continue')
-      : target?.assistanceCategory === 'mfa' ? (zh ? '需要你完成二次验证' : 'Complete 2FA to continue')
-        : target?.assistanceCategory === 'payment' ? (zh ? '需要你确认支付' : 'Confirm payment to continue')
-          : target?.assistanceCategory === 'confirmation' ? (zh ? '需要你确认操作' : 'Confirm action to continue')
-            : (zh ? '等待你接管浏览器' : 'Take control to continue');
-
+  const needsUserTitle = assistanceTitle(target?.assistanceCategory, zh);
+  const pending = stopping || resumingWait;
+  const blocking = target?.approvalPending || target?.takeoverPending || resuming;
   const title = stopped ? (zh ? '浏览器任务已停止' : 'Browser task stopped')
     : target?.approvalPending ? (zh ? '等待你的安全授权确认' : 'Approval needed to continue')
-    : human ? (zh ? '你正在接管浏览器' : 'You are in control')
-    : needsUser ? needsUserTitle
+    : target?.takeoverPending ? (zh ? '正在交接控制权…' : 'Transferring control…')
+    : human ? (zh ? '浏览器已由人工接管' : 'Browser under manual control')
+    : needsUser && !resuming ? needsUserTitle
       : resuming ? (zh ? '控制权已交还，正在自动继续…' : 'Control returned — resuming…')
         : availableFiles.length ? (zh ? `已下载 ${availableFiles.length} 个文件` : `Downloaded ${availableFiles.length} ${availableFiles.length === 1 ? 'file' : 'files'}`)
           : failedFiles.length ? (zh ? '文件未能交付' : 'Files could not be delivered')
@@ -245,44 +250,36 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
 
   const openAction = needsUser && target.handoffBrowser === 'embedded' ? (zh ? '前往原标签' : 'Open original tab')
     : needsUser && target.mode === 'extension' ? (zh ? '在 Chrome 中继续' : 'Continue in Chrome')
-      : needsUser ? (zh ? '接管浏览器' : 'Take control')
+      : needsUser && !blocking ? (zh ? '接管浏览器' : 'Take control')
         : human ? (zh ? '返回浏览器' : 'Return to browser')
           : chromePreviewPaused ? (zh ? '查看操作指引' : 'View instructions')
             : target?.mode === 'extension' ? (zh ? '查看 Chrome' : 'View Chrome')
               : (zh ? '打开浏览器' : 'Open browser');
 
   const openWatch = target && conversationId
-    ? () => openBrowserActivity(conversationId, target, needsUser && target.mode === 'managed')
+    ? () => openBrowserActivity(conversationId, target, needsUser && !blocking && target.mode === 'managed')
     : undefined;
   const openTakeover = target && conversationId && target.mode === 'managed' && !human && !target.takeoverPending && !target.approvalPending && !resuming
     ? () => openBrowserActivity(conversationId, target, true)
     : undefined;
-  const canResumeDirectly = Boolean(
-    needsUser && target?.mode === 'managed' && target.assistanceId && conversationId && !resuming && !target.takeoverPending && !stopped,
-  );
+  const canResumeDirectly = canResumeWait(target) && conversationId;
   const canStopTask = Boolean(target && conversationId && target.mode === 'managed' && !stopped && target.status !== 'ended');
 
-  const handleResumeDirectly = async () => {
-    if (!target || !conversationId || resumingWait) return;
-    setResumingWait(true);
+  const runAction = async (action: 'resume' | 'stop') => {
+    if (!target || !conversationId || pending) return;
+    const resume = action === 'resume';
+    const setPending = resume ? setResumingWait : setStopping;
+    setPending(true);
+    setActionError('');
     try {
-      await resumeManagedBrowserTask(conversationId, clientId, target);
+      await (resume ? resumeManagedBrowserTask : stopManagedBrowserTask)(conversationId, clientId, target);
     } catch {
-      /* Status poll reconciles state. */
+      setActionError(resume
+        ? (zh ? '未能继续，请核对浏览器状态后重试。' : 'Could not resume. Check the browser and try again.')
+        : (zh ? '未能确认任务已停止，请检查状态后重试。' : 'Stop not confirmed. Check the task and try again.'));
     } finally {
-      setResumingWait(false);
-    }
-  };
-
-  const handleStop = async () => {
-    if (!target || !conversationId || stopping) return;
-    setStopping(true);
-    try {
-      await stopManagedBrowserTask(conversationId, clientId, target);
-    } catch {
-      /* Status poll reconciles terminal state. */
-    } finally {
-      setStopping(false);
+      await mutate().catch(() => {});
+      setPending(false);
     }
   };
 
@@ -308,9 +305,9 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
           <div className="flex items-center gap-1.5">
             {expanded && !stopped ? (
               <span className={`size-1.5 shrink-0 rounded-full ${
-                needsUser ? 'animate-pulse bg-amber-500'
+                needsUser ? 'motion-safe:animate-pulse bg-amber-500'
                   : human ? 'bg-accent'
-                    : 'animate-pulse bg-emerald-500'
+                    : 'motion-safe:animate-pulse bg-emerald-500'
               }`} aria-hidden />
             ) : null}
             <p className="truncate text-[13px] font-medium text-fg">{title}</p>
@@ -325,14 +322,15 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
             type="button"
             onClick={() => setThumbnailHiddenFor(showInlineViewport ? canShowThumbnail : undefined)}
             className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-fg-muted hover:bg-surface-hover hover:text-fg"
+            aria-expanded={showInlineViewport}
             aria-label={showInlineViewport ? (zh ? '收起实时画面' : 'Collapse live preview') : (zh ? '展开实时画面' : 'Expand live preview')}
             title={showInlineViewport ? (zh ? '收起实时画面' : 'Collapse live preview') : (zh ? '展开实时画面' : 'Expand live preview')}
           >
             {showInlineViewport ? <ChevronUp className="size-4" aria-hidden /> : <ChevronDown className="size-4" aria-hidden />}
           </button>
         ) : !expanded && openWatch ? (
-          <Button type="button" variant={needsUser ? 'primary' : 'secondary'} className="h-7 gap-1 px-2 text-xs"
-            onClick={openWatch}>
+          <Button type="button" variant={needsUser && !blocking ? 'primary' : 'secondary'} className="h-7 gap-1 px-2 text-xs"
+            disabled={pending} onClick={openWatch}>
             {openAction}
             <ArrowUpRight className="size-3" aria-hidden />
           </Button>
@@ -345,7 +343,7 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
           {openWatch ? (
             <button
               type="button"
-              onClick={openWatch}
+              disabled={pending} onClick={openWatch}
               className="relative block w-full text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
               aria-label={openAction}
             >
@@ -362,14 +360,10 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
       ) : null}
 
       {/* Muse-style Sentinel reason & privacy banner when user assistance is needed */}
-      {expanded && !stopped && needsUser ? (
+      {expanded && !stopped && needsUser && !blocking ? (
         <div className="space-y-1 border-t border-edge-subtle bg-amber-500/5 px-3 py-2 text-xs text-fg">
-          {target.reason ? <p>{target.reason}</p> : null}
-          <p className="text-[11px] text-fg-muted">
-            {zh
-              ? '浏览器已保持打开 · 输入内容对 Agent 不可见，完成后自动继续执行。'
-              : 'Browser stays open · Inputs remain private from Agent and resume automatically.'}
-          </p>
+          {target.reason && <p className="break-words">{target.reason}</p>}
+          {target.mode === 'managed' && <p className="leading-5 text-fg-muted">{assistanceHint(target.assistanceCategory, zh)}</p>}
         </div>
       ) : null}
 
@@ -380,8 +374,8 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
             {openWatch ? (
               <Button
                 type="button"
-                variant={needsUser ? 'primary' : 'secondary'}
-                onClick={openWatch}
+                variant={needsUser && !blocking ? 'primary' : 'secondary'}
+                disabled={pending} onClick={openWatch}
                 className="h-7 gap-1 px-2.5 text-xs"
               >
                 {openAction}
@@ -396,19 +390,19 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
               <Button
                 type="button"
                 variant="secondary"
-                disabled={resumingWait}
-                onClick={() => { void handleResumeDirectly(); }}
+                disabled={pending}
+                onClick={() => { void runAction('resume'); }}
                 className="h-7 gap-1 px-2 text-xs"
               >
                 <CheckCircle2 className="size-3" aria-hidden />
-                {zh ? '已完成，继续' : 'Done, resume'}
+                {resumingWait ? (zh ? '正在继续…' : 'Resuming…') : (zh ? '已完成，继续' : 'Done, resume')}
               </Button>
             ) : null}
             {!needsUser && openTakeover ? (
               <Button
                 type="button"
                 variant="ghost"
-                onClick={openTakeover}
+                disabled={pending} onClick={openTakeover}
                 className="h-7 gap-1 px-2 text-xs text-fg-muted hover:text-fg"
               >
                 <Hand className="size-3" aria-hidden />
@@ -417,19 +411,13 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
             ) : null}
           </div>
           {canStopTask ? (
-            <Button
-              type="button"
-              variant="ghost"
-              disabled={stopping}
-              onClick={() => { void handleStop(); }}
-              className="h-7 gap-1 px-2 text-xs text-fg-muted hover:text-red-500"
-            >
-              <Square className="size-2.5 fill-current" aria-hidden />
-              {zh ? '停止任务' : 'Stop task'}
-            </Button>
+            <BrowserStopButton key={target?.browserSessionId} zh={zh} disabled={pending} stopping={stopping}
+              onStop={() => void runAction('stop')} />
           ) : null}
         </div>
       ) : null}
+
+      {actionError && <p role="alert" className="px-3 py-2 text-xs text-danger">{actionError}</p>}
 
       {/* Post-run visual receipt thumbnail (only clean Agent-completed snapshots) */}
       {!expanded && !stopped && conversationId && data?.status === 'ended' && data.outcome === 'completed'
