@@ -20,19 +20,22 @@ afterEach(() => { closeXopcDatabase(); harness.run.mockReset(); delete (globalTh
 
 it('reconstructs a saved child with previous context and intersects the original tool grant', async () => {
   initializeTestAgentCatalog();
-  const child = monitorChildRun({ id: 'resume-child', parentConversationId: 'parent-A', task: 'original task', workspace: '/tmp', modelRef: 'openai/test', agentId: 'main', allowedTools: ['read_file'], maxIterations: 3, abort: () => {} });
+  const parentId = '11111111-1111-4111-8111-111111111111';
+  const otherParentId = '22222222-2222-4222-8222-222222222222';
+  const child = monitorChildRun({ id: 'resume-child', parentConversationId: parentId, task: 'original task', workspace: '/tmp', modelRef: 'openai/test', agentId: 'main', allowedTools: ['read_file'], maxIterations: 3, abort: () => {} });
   child.snapshot([{ role: 'user', content: 'previous child context', timestamp: 1 }]); child.finish('partial', 'unfinished');
   delete (globalThis as Record<symbol, unknown>)[Symbol.for('xopc.child-run-monitor')];
   harness.run.mockImplementation(async params => {
     expect(params.tools.map((tool: { name: string }) => tool.name)).toEqual(['read_file']);
-    expect(params.toolPolicyConversationId).toBe('parent-A');
+    expect(params.toolPolicyConversationId).toBe(parentId);
+    expect(params.turnContextBlock).toContain('<turn_context>');
     expect(await params.transcriptRuntime.loadMessages()).toEqual(expect.arrayContaining([expect.objectContaining({ content: 'previous child context' })]));
     expect(params.userMessage.content).toBe('continue with the parser');
     return { ok: true, lastAssistantText: 'finished' };
   });
-  await resumeChildRun('parent-A', 'resume-child', 'continue with the parser', ConfigSchema.parse({}));
-  await vi.waitFor(() => expect(getChildRun('parent-A', 'resume-child').status).toBe('success'));
-  await expect(resumeChildRun('parent-B', 'resume-child', 'wrong owner', ConfigSchema.parse({}))).rejects.toThrow('not found');
-  setSessionInteractionPolicy('parent-A', { mode: 'plan', access: 'configured' });
-  await expect(resumeChildRun('parent-A', 'resume-child', 'mutate files', ConfigSchema.parse({}))).rejects.toThrow('Plan');
+  await resumeChildRun(parentId, 'resume-child', 'continue with the parser', ConfigSchema.parse({}));
+  await vi.waitFor(() => expect(getChildRun(parentId, 'resume-child').status).toBe('success'));
+  await expect(resumeChildRun(otherParentId, 'resume-child', 'wrong owner', ConfigSchema.parse({}))).rejects.toThrow('not found');
+  setSessionInteractionPolicy(parentId, { mode: 'plan', access: 'configured' });
+  await expect(resumeChildRun(parentId, 'resume-child', 'mutate files', ConfigSchema.parse({}))).rejects.toThrow('Plan');
 });
