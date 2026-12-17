@@ -6,9 +6,8 @@
 
 <p align="center">
   <strong>Keep what matters moving.</strong><br />
-  Your open-source, local-first personal AI agent for work and everyday life.<br />
-  Governed memory, verifiable task delivery, and live browser automation with one-click takeover.<br />
-  Runs on your machine—synced across desktop, mobile, and 7 messaging channels.
+  An open-source, local-first personal AI agent for work and everyday life.<br />
+  One local hub on your computer—synced across desktop, mobile, web, browser extension, terminal, and 7 messaging channels.
 </p>
 
 <p align="center">
@@ -18,76 +17,152 @@
 </p>
 
 <p align="center">
-  <a href="https://xopc.ai/en#download"><strong>Download the desktop app →</strong></a> ·
-  <a href="https://xopcai.github.io/xopc/">Read the docs</a> ·
+  <a href="https://xopc.ai/en#download"><strong>Download desktop &amp; mobile →</strong></a> ·
+  <a href="https://xopc.ai/en#film">Watch official films</a> ·
+  <a href="https://xopcai.github.io/xopc/">Documentation</a> ·
   <a href="https://xopcai.github.io/xopc/getting-started">Getting started</a>
 </p>
 
-<p align="center">
-  <a href="https://xopc.ai/en#handoff"><img src="docs/public/xopc-handoff-poster.jpg" width="720" alt="See the same xopc conversation on desktop and mobile"></a>
-  <br />
-  Start on your computer and pick up the same conversation on your phone.
-  <br />
-  <a href="https://xopc.ai/en#handoff"><strong>See xopc on desktop and mobile</strong></a> ·
-  <a href="https://xopc.ai/media/product/handoff/v1/video.mp4">Open MP4</a>
-</p>
-
-https://github.com/user-attachments/assets/b9f96383-dac3-4071-96ce-9696ccb1e559
+https://github.com/user-attachments/assets/8c2d2eb8-b8ac-4d03-aeb3-cf626a77007a
 
 <p align="center">
-  <sub>72-second product preview: delegating a multi-file report to Ada, reviewing workbook edits in Library, and inspecting governed preferences (see also the <a href="https://xopcai.github.io/xopc/workspace-guide">English workspace guide</a>).</sub>
+  <sub><strong>Launch Film · Next Stop, Tests Passed (0:40)</strong> — Fix a layout bug at your desk, then pick up the exact same chat on your phone on the ride home and run <code>pnpm test</code>.<br />
+  <a href="https://xopc.ai/en#film">Watch 1080p with captions on xopc.ai</a> ·
+  <a href="https://xopc.ai/media/product/launch/v10/en-US/video.mp4">Original 1080p MP4</a> ·
+  <a href="#ada-film">Watch the Ada film ↓</a></sub>
 </p>
 
-## Why xopc
+---
 
-- **Governed user memory.** Confirmed facts and unconfirmed inferences stay separate, traceable to evidence, editable, and tombstone-protected so deleted items are not silently re-learned. [User understanding](https://xopcai.github.io/xopc/user-understanding)
-- **Delegation with real delivery.** Hand off multi-step work with explicit acceptance criteria, steer running tasks mid-flight, and inspect actual files and checks on the Task card. [Task delegation](https://xopcai.github.io/xopc/task-delegation) · [Task review](https://xopcai.github.io/xopc/task-review)
-- **Progressive authority with live takeover.** Watch the Agent work in the built-in browser in real time, approve high-impact actions, and take over or return control in one click—even from mobile.
-- **Local-first across every channel.** Core state stays on your machine under `~/.xopc/` with bring-your-own API keys or local models, reachable from desktop, web, terminal, mobile (over embedded P2P `xopc Link`), and WeChat, Feishu/Lark, DingTalk, WeCom, Telegram, Slack, and Discord. [Channels](https://xopcai.github.io/xopc/channels/)
+## What is xopc?
 
-## Our vision
+**AI carries the execution. You keep the direction.**
 
-A future where everyone has their own personal AI agent—helping across work and everyday life, with more time and energy for what matters to them.
+Most AI tools reset every time you open a new tab, leave your desk, or switch coding agents. **xopc** runs as a single local-first hub on your computer (`~/.xopc/`), keeping your long-term memory, conversations, files, tasks, and browser automation in one continuous workspace—reachable from every device and messenger you already use.
 
-**AI carries the execution. You keep the direction.** We want AI to take on tedious, repetitive, and verifiable work while goals, judgment, and final decisions stay with you. [Read our philosophy](https://xopcai.github.io/xopc/product).
+- **One local hub, every surface.** Start at your desk and continue the exact same conversation from your phone, Chrome side panel, terminal, or chat apps—without handing your workspace over to a closed cloud.
+- **Governed memory you own.** Confirmed facts and unconfirmed inferences stay separate, source-traceable, editable, and tombstone-protected so deleted items are never silently re-learned. [User understanding](https://xopcai.github.io/xopc/user-understanding)
+- **Verifiable delegation & multi-agent handoff.** Hand off multi-step work to Ada, background specialists, or external coding agents (**Claude Code**, **Codex**, **Antigravity**), steer mid-run, and review real files against acceptance criteria.
+- **Live browser with one-click takeover.** Watch the Agent work in the built-in browser in real time, approve high-impact actions, and take over or return control in one click—even from mobile.
 
-## Two ways to start in one xopc
+Read more in [Product philosophy](https://xopcai.github.io/xopc/product).
 
-**Talk with Ada.** Ada is the personal Agent inside xopc; no separate installation is needed. Share your background, response preferences, and a goal by text or voice. Delegate multi-step work to background specialists while you keep talking, then review verified deliverables. [Meet Ada](https://xopcai.github.io/xopc/personal-ai).
+---
 
-**Open your workspace.** Bring files and a goal to organize material, edit versioned workbooks with AI diff review, change code, or prepare a report. Keep conversations, Library outputs, and project context together so you can pick up right where you left off. [Workspace guide](https://xopcai.github.io/xopc/workspace-guide).
+## One local hub, every surface
 
-Conversation and the workspace are two ways to begin; both can help with work and everyday life. From organizing work material to planning a weekend outing, start in the same xopc. Available capabilities depend on the connected models, tools, and permissions.
+Your **Local Gateway** runs on your computer (or a self-hosted machine) and owns all state under `~/.xopc/`. Every client and channel connects to that same hub, sharing one set of conversations, memory, projects, tasks, and tools:
 
-## Recent product updates
+```text
+                      Your Computer (Local Gateway · ~/.xopc/)
+         Memory · Sessions · Projects · Library · Tasks · Built-in Browser
+           Agents: Ada · Background Specialists · Claude Code · Codex · AGY
+                                         │
+    ┌────────────────────┬───────────────┴───────────────┬────────────────────┐
+    ▼                    ▼                               ▼                    ▼
+  Desktop            Mobile Apps                   Web & Browser        7 Messengers
+ macOS / Win       iOS · Android ·              Web Console · Chrome    WeChat · Feishu
+   Linux          HarmonyOS (beta)              Side-Panel Extension   DingTalk · WeCom
+  CLI / TUI       P2P xopc Link / LAN           & Local/Remote Access   Telegram · Slack
+                 Tailscale / HTTPS                                          Discord
+```
 
-- **Live browser takeover.** Native Electron built-in browser (`WebContentsView`) and real-time H.264 WebRTC live view with one-click human takeover across desktop, web, iOS, Android, and HarmonyOS.
-- **Embedded P2P `xopc Link` & Rich UI.** Direct peer-to-peer connectivity between your mobile devices and local Gateway, plus interactive A2UI v1.0 cards, sandboxed MCP Apps, and cross-platform action approvals. [Remote access](https://xopcai.github.io/xopc/remote-access) · [MCP](https://xopcai.github.io/xopc/mcp)
-- **External agent runtimes, Side Chat & more.** Run Codex, Claude Code, or Antigravity alongside native agents with shared memory, built-in browser, and mobile/channel approvals; open parallel Side Chats, delegate background async subagents, and connect WeCom, Slack, or Discord. [External agents](https://xopcai.github.io/xopc/external-agents) · [What’s new](https://xopcai.github.io/xopc/whats-new)
-
-## Finish something real
-
-| Your goal | Try this | Check the result |
+| Surface | Platforms & connection | What you can do |
 | --- | --- | --- |
-| Plan an easy weekend | “I want to take my camera out this weekend, but only have half an hour. Help me put together a one-page plan.” | Timing, details to verify, and an editable plan |
-| Resume a project | “Use this project's notes and tasks to explain what is blocked and suggest the next step.” | Sources, unresolved decisions, and next action |
-| Turn material into a report | “Combine these sales files into a summary. Keep sources, calculations, and exceptions.” | Saved file, totals, and exceptions |
-| Delegate and keep talking | “Turn this week's plan into a one-page file and tell me when it is ready. Let's keep discussing next week.” | Task card, actual file, and revisions |
+| **Desktop app** | macOS, Windows, Linux (Electron + bundled local Gateway) | Primary workspace: Ada, Projects, Library, editable Workbooks, native built-in browser (`WebContentsView`), keyboard screenshot capture, and background tray mode. [Desktop guide](https://xopcai.github.io/xopc/desktop-app) |
+| **Mobile apps** | iOS, Android, HarmonyOS (beta) · QR pairing + desktop approval · embedded P2P **`xopc Link`** with LAN / Tailscale / HTTPS fallback | Continue any desktop conversation on the go, record voice notes, view live H.264 WebRTC browser sessions and take over in one tap, approve high-impact actions, browse Library & global Notes, receive push notifications, and queue messages offline. [Mobile guide](https://xopcai.github.io/xopc/mobile-app) |
+| **Web console** | Any modern browser (local or authenticated remote access) | Full Gateway console—manage conversations, agents, models, channels, schedules, logs, and connectors without installing a native client. [Remote access](https://xopcai.github.io/xopc/remote-access) |
+| **Chrome extension** | Chrome side panel connected to your local Gateway | Carry your persistent sessions while browsing, attach the current page, selected text, or specific tabs as context, and allow authorized page control. [Chrome extension](https://xopcai.github.io/xopc/browser-extension) |
+| **Terminal (CLI & TUI)** | macOS, Linux, WSL, Windows, Docker (`xopc`, `xopc agent`, `xopc gateway`) | Interactive TUI, scriptable CLI, headless Gateway hosting, and MCP server bridge—sharing `~/.xopc/` seamlessly with the desktop app. [CLI & TUI](https://xopcai.github.io/xopc/first-5-minutes) · [Docker](https://xopcai.github.io/xopc/docker) |
+| **7 messaging channels** | WeChat (Weixin), Feishu / Lark, DingTalk, WeCom, Telegram, Slack, Discord | Chat with your local agents, delegate tasks, and approve tool actions directly from the chat apps you already use, protected by pairing or allowlist DM policies. [Channels](https://xopcai.github.io/xopc/channels/) |
 
-File work requires the relevant access, tools, or skills. Voice, image generation, browser access, and external services need their own setup. [Delegate and receive results](https://xopcai.github.io/xopc/task-delegation) · [Workspace walkthroughs](https://xopcai.github.io/xopc/workspace-guide) · [Quick start](https://xopcai.github.io/xopc/getting-started).
+> **How multi-device works:** Your Agent, tools, and workspace run on your computer (or self-hosted Gateway). Mobile apps, browser extensions, and messaging channels stay synced to that running computer. Capabilities vary slightly by platform and release.
+
+---
 
 ## Core capabilities
 
-| Capability | What it helps you do |
-| --- | --- |
-| **Governed memory** | Keep conversations, project context, and source-backed user understanding you can inspect, correct, or forget |
-| **Delegation and delivery** | Hand off multi-step tasks to Ada, background specialists, or external runtimes (Codex, Claude Code, Antigravity), steer mid-run, and check acceptance criteria |
-| **Workspace and Library** | Work with authorized files, notes, versioned deliverables, editable workbooks with AI diff review, and run history |
-| **Live browser** | Watch browser actions live in real time, approve high-impact steps, and take over or hand back control in one click |
-| **Tools and open ecosystem** | Enable Skills, bidirectional MCP & sandboxed MCP Apps, 50+ Local Apps, Connectors, images, and voice as needed |
-| **One local hub, every surface** | Desktop, web, terminal, mobile (over embedded P2P `xopc Link`), and WeChat, Feishu/Lark, DingTalk, WeCom, Telegram, Slack, and Discord |
+### 1. Ada — Personal Agent & verifiable task delivery
 
-Mobile capabilities vary by platform and version; the Agent runs on the connected computer.
+Ada is the personal Agent built right into xopc—no separate install required.
+
+- **Text, live voice, and voice notes:** Talk through half-formed ideas by text or real-time voice call with full context, or record a quick voice note on your phone and return to organized notes and next steps.
+- **Background delegation without blocking chat:** Hand off multi-step work to background specialists and async subagents while you keep talking, or open a parallel **Side Chat** for quick tangents.
+- **Mid-run steering & real acceptance checks:** Adjust requirements while a task is running, then inspect actual generated files, sources, and acceptance criteria on the Task card before archiving or requesting a revision.
+- **Calm proactivity:** Repeated requests surface as concrete automation drafts waiting for your approval, while followed topics respect your quiet hours.
+
+<a id="ada-film"></a>
+
+https://github.com/user-attachments/assets/cbd93e75-459e-48ef-89e1-d1f8a91875ac
+
+<p align="center">
+  <sub><strong>Ada Film · River Light (0:56)</strong> — Ada remembers you wanted to shoot morning light by the river, checks your schedule, and composes an acoustic guitar tune for the walk.<br />
+  <a href="https://xopc.ai/en#film-ada">Watch 1080p with captions on xopc.ai</a> ·
+  <a href="https://xopc.ai/media/product/ada/v4/en-US/video.mp4">Original 1080p MP4</a></sub>
+</p>
+
+[Meet Ada](https://xopcai.github.io/xopc/personal-ai) · [Task delegation](https://xopcai.github.io/xopc/task-delegation) · [Task review](https://xopcai.github.io/xopc/task-review)
+
+### 2. External coding agents & seamless session handoff
+
+Connect the coding CLIs you already use—**Claude Code**, **Codex**, and **Antigravity (AGY)**—directly into xopc in one click.
+
+- **Reuse your existing CLI logins & subscriptions** with live model discovery and rate-limit visibility.
+- **Supercharge coding agents with xopc context:** Automatically inject a filtered collaboration brief and scoped local MCP access so they can read/write project notes, update tasks, and inspect web pages through xopc's built-in browser (`browser_use`).
+- **Carry context across agents:** Plan requirements with Ada and hand off distilled context to Claude Code or Codex—or switch between coding agents mid-task without re-explaining from scratch.
+- **Approve edits from anywhere:** Monitor runs and approve permissions right from your phone or messaging channels.
+
+[External coding agents](https://xopcai.github.io/xopc/external-agents)
+
+### 3. Workspace, Library & editable Workbooks
+
+Bring files, notes, and schedules into one organized local space so work never scatters across ephemeral threads.
+
+- **Projects, global Notes, and Calendar:** Keep related chats, authorized folders, tasks, recurring events, and run history connected.
+- **Versioned Library & AI diff review:** Track multi-version deliverables in Library. Open editable spreadsheets/workbooks in place, discuss specific cell ranges with AI, and review formula or value diffs before applying or exporting to Excel.
+
+[Workspace walkthroughs](https://xopcai.github.io/xopc/workspace-guide)
+
+### 4. Built-in live browser with one-click takeover
+
+Let your Agent handle real web workflows while you stay in complete visual control.
+
+- **Live visibility across devices:** Powered by Electron's native built-in browser (`WebContentsView`) alongside the Chrome extension, streamed in real time over H.264 WebRTC to desktop, web, iOS, Android, and HarmonyOS.
+- **Pause & take over anytime:** Sensitive inputs, logins, and high-impact steps pause for your confirmation. Click **Take over** to step in yourself and hand control back in one click.
+
+[Browser control & extension](https://xopcai.github.io/xopc/browser-extension)
+
+### 5. Governed long-term memory
+
+xopc builds a structured understanding of your goals, habits, active projects, and decisions over time—without turning everything into an opaque black box.
+
+- **Facts vs. inferences:** Direct statements and explicit preferences stay strictly separate from tentative inferences, each backed by source evidence.
+- **Inspect, correct, or truly forget:** Review and edit what xopc knows at any time. Deleted memories are **tombstone-protected** so they are never silently re-learned.
+
+[User understanding & privacy](https://xopcai.github.io/xopc/user-understanding)
+
+### 6. Open models, bidirectional MCP & extensible ecosystem
+
+- **Any model you choose:** 23+ built-in cloud providers (bring your own API keys or OAuth), custom OpenAI-compatible endpoints via `models.json`, or fully on-device local models (Ollama, LM Studio, vLLM). [Models](https://xopcai.github.io/xopc/models)
+- **Bidirectional MCP & sandboxed MCP Apps:** Connect outbound MCP servers (`stdio`, Streamable HTTP, SSE) with OAuth and interactive sandboxed MCP Apps, *or* expose xopc's workspace, channels, and tools inbound (`xopc mcp serve`) so external terminals and IDEs can call into xopc. [MCP guide](https://xopcai.github.io/xopc/mcp)
+- **Rich UI, Skills & Automations:** Interactive **A2UI v1.0** cards (charts, forms, approval cards), Skills & Agent Plugins, Local Apps, Connectors, scheduled Automations, and in-chat image, voice, music, and video generation. [Skills](https://xopcai.github.io/xopc/skills) · [Automations](https://xopcai.github.io/xopc/automations) · [What's new](https://xopcai.github.io/xopc/whats-new)
+
+---
+
+## Two ways to start—and real things to try
+
+Start **by talking with Ada** when an idea is still taking shape, or **open your Workspace** when you already have files, spreadsheets, or code in hand. Both share the exact same memory, tasks, and local hub.
+
+| Your goal | Try saying | What to check |
+| --- | --- | --- |
+| Plan an easy weekend | “I want to take my camera out this weekend, but only have half an hour. Put together a one-page plan.” | Timing, details to verify, and an editable plan |
+| Resume a project | “Use this project's notes and tasks to explain what is blocked and suggest the next step.” | Sources, unresolved decisions, and concrete next action |
+| Turn files into a report | “Combine these sales files into a summary workbook. Keep sources, formulas, and exceptions.” | Versioned file in Library, formula diffs, and flagged exceptions |
+| Delegate and keep moving | “Turn this week's plan into a one-page doc and tell me when it's ready. Meanwhile let's outline next week.” | Background Task card, actual deliverable, and mid-run revisions |
+
+File work requires the relevant folder permissions, tools, or skills; voice, image generation, browser access, and external services require their own setup.
+
+---
 
 <a id="desktop-app"></a>
 <a id="get-started"></a>
@@ -95,17 +170,17 @@ Mobile capabilities vary by platform and version; the Agent runs on the connecte
 
 ## Get started
 
-### Desktop app
+### 1. Desktop app (recommended)
 
-1. [Download xopc](https://xopc.ai/en#download) for macOS, Windows, or Linux.
-2. Connect XOPC Cloud, your own provider API key, or a local model service.
-3. Open the personal Agent or Chat. Try a small request, then bring in real material.
+1. [Download xopc](https://xopc.ai/en#download) for **macOS**, **Windows**, or **Linux**.
+2. Connect XOPC Cloud, your own model API key, or a local model service (Ollama, LM Studio, vLLM).
+3. Open **Ada** or **Chat**—try a small task, then bring in a real project folder or connect Claude Code / Codex.
 
-[Desktop installation](https://xopcai.github.io/xopc/desktop-app) · [Model setup](https://xopcai.github.io/xopc/how-to/configure-first-model).
+[Desktop installation](https://xopcai.github.io/xopc/desktop-app) · [Configure your first model](https://xopcai.github.io/xopc/how-to/configure-first-model)
 
-### Terminal installation
+### 2. Terminal installation (CLI & TUI)
 
-macOS, Linux, WSL:
+**macOS, Linux, WSL:**
 
 ```bash
 curl -fsSL https://xopc.ai/install.sh | bash
@@ -113,7 +188,7 @@ xopc onboard --quick
 xopc
 ```
 
-Windows PowerShell:
+**Windows PowerShell:**
 
 ```powershell
 irm https://xopc.ai/install.ps1 | iex
@@ -121,33 +196,70 @@ xopc onboard --quick
 xopc
 ```
 
-With Node.js **26.12.1+** already installed, use `pnpm add -g @xopcai/xopc`. The [terminal quick start](https://xopcai.github.io/xopc/first-5-minutes) includes mirror and troubleshooting guidance.
+With **Node.js 26.12.1+** already installed, you can also run `pnpm add -g @xopcai/xopc`. See the [terminal quick start](https://xopcai.github.io/xopc/first-5-minutes) for mirrors, Docker, and troubleshooting.
 
-### Continue on mobile
+### 3. Pair mobile, browser & messengers
 
-See [distribution channels and pairing](https://xopcai.github.io/xopc/mobile-app). Scan the code and approve the connection on your computer, then review progress and send instructions. Keep the computer awake and xopc running.
+- **Mobile app (iOS / Android / HarmonyOS beta):** Download from [xopc.ai](https://xopc.ai/en#mobile-download), open **Connect phone** on your computer, scan the QR code, and approve the pairing on desktop. Keep your computer awake with xopc running. [Mobile setup](https://xopcai.github.io/xopc/mobile-app)
+- **Chrome extension:** Open **Settings → Device access → Connect browser extension** to load the side panel. [Chrome extension guide](https://xopcai.github.io/xopc/browser-extension)
+- **Messaging channels:** Connect WeChat, Feishu/Lark, DingTalk, WeCom, Telegram, Slack, or Discord under **Channels** in the Gateway console. [Channels guide](https://xopcai.github.io/xopc/channels/)
 
-## Data and control
+---
 
-Core state lives under `~/.xopc/` on your machine by default. Use cloud or local models; cloud services process the request context, images, or audio sent to them. Connecting to XOPC Cloud does not automatically upload your entire local database or workspace.
+## Data, privacy & security
 
-Authorize sources, tools, and channels as needed. Execution confirmation depends on tool policy and the scope you authorize; browser control does not prompt for every click. Define boundaries and ask to review before sending, deleting, purchasing, or changing an account. [Privacy and memory](https://xopcai.github.io/xopc/user-understanding).
+xopc handles personal context and execution tools, so clear boundaries matter as much as model quality:
 
-## Find your guide
+- **Local-first storage:** Core state, memory, sessions, and workspaces live under `~/.xopc/` on your machine by default. Connecting to XOPC Cloud does not automatically upload your local database or workspace.
+- **Model data boundaries:** Choosing a cloud model sends the relevant request context (text, images, or audio) to that provider. For work that must stay strictly on-device, use a local model and review tool/source permissions.
+- **Explicit, scoped authority:** Enable only the folders, tools, connectors, and channels you currently need. Keep Gateway bind addresses, access tokens, and API keys private.
+- **Untrusted inbound channels:** Treat inbound messenger messages as untrusted input—use **pairing** or **allowlist** policies for DMs and allowlists for groups.
+- **Human-in-the-loop for high-impact actions:** Execution confirmation depends on tool policy and authorized scope (browser control does not prompt on every click). Preserve confirmation before sending, deleting, purchasing, or modifying accounts.
 
-| You want to… | Read |
+See [User understanding & privacy](./docs/user-understanding.md), [Channels security](https://xopcai.github.io/xopc/channels/), and [Configuration](https://xopcai.github.io/xopc/configuration).
+
+---
+
+## Documentation map
+
+| You want to… | Guide |
 | --- | --- |
-| Set up your personal agent | [Meet Ada](https://xopcai.github.io/xopc/personal-ai) |
-| Delegate and refine a result | [Task delivery](https://xopcai.github.io/xopc/task-delegation) |
-| Work with files and projects | [Workspace](https://xopcai.github.io/xopc/workspace-guide) |
-| Review results and retry | [Task acceptance](https://xopcai.github.io/xopc/task-review) |
-| Add services and capabilities | [Models](https://xopcai.github.io/xopc/models) · [Skills](https://xopcai.github.io/xopc/skills) · [MCP](https://xopcai.github.io/xopc/mcp) · [Connectors](https://xopcai.github.io/xopc/connectors/) |
-| Configure and extend an instance | [Configuration](https://xopcai.github.io/xopc/configuration) · [Extensions](https://xopcai.github.io/xopc/extensions) · [XOPC Platform](https://xopcai.github.io/xopc/platform) |
-| See recent changes | [What's new](https://xopcai.github.io/xopc/whats-new) · [GitHub Releases](https://github.com/xopcai/xopc/releases) |
+| Meet Ada & set up personal proactivity | [Meet Ada](https://xopcai.github.io/xopc/personal-ai) |
+| Delegate, steer, and verify tasks | [Task delegation](https://xopcai.github.io/xopc/task-delegation) · [Task review](https://xopcai.github.io/xopc/task-review) |
+| Work with files, Library & Workbooks | [Workspace guide](https://xopcai.github.io/xopc/workspace-guide) |
+| Connect Claude Code, Codex & Antigravity | [External coding agents](https://xopcai.github.io/xopc/external-agents) |
+| Pair phone, Chrome extension & messengers | [Mobile app](https://xopcai.github.io/xopc/mobile-app) · [Chrome extension](https://xopcai.github.io/xopc/browser-extension) · [Channels](https://xopcai.github.io/xopc/channels/) · [Remote access](https://xopcai.github.io/xopc/remote-access) |
+| Add models, Skills, MCP & Connectors | [Models](https://xopcai.github.io/xopc/models) · [Skills](https://xopcai.github.io/xopc/skills) · [MCP](https://xopcai.github.io/xopc/mcp) · [Connectors](https://xopcai.github.io/xopc/connectors/) |
+| Configure, self-host, or extend xopc | [Configuration](https://xopcai.github.io/xopc/configuration) · [Docker](https://xopcai.github.io/xopc/docker) · [Extensions](https://xopcai.github.io/xopc/extensions) · [XOPC Platform](https://xopcai.github.io/xopc/platform) |
+| Follow recent releases | [What's new](https://xopcai.github.io/xopc/whats-new) · [GitHub Releases](https://github.com/xopcai/xopc/releases) |
+
+---
+
+## FAQ
+
+**Is xopc a hosted cloud service?**
+No. xopc runs on your own machine with configuration and state stored under `~/.xopc/` by default. It works completely standalone, or can optionally connect to XOPC Cloud or a private enterprise platform without migrating your local database.
+
+**Does local-first mean data never leaves my computer?**
+Local-first describes where your state lives and who owns it. If you use a cloud LLM provider, the context needed for that request is sent to the provider. Switch to a local model (Ollama, LM Studio, vLLM) when work must remain entirely on-device.
+
+**How is xopc different from another chat UI or coding CLI?**
+Chat is only one entry point. xopc combines governed long-term memory, background task delivery, versioned workspaces, live browser takeover, external coding agent handoff, and multi-device sync into one local hub that keeps working across time and devices.
+
+**Can I use it from my phone or chat apps when away from my desk?**
+Yes. Pair the [mobile app](https://xopcai.github.io/xopc/mobile-app) by QR code (connecting over embedded P2P `xopc Link`, LAN, Tailscale, or HTTPS), or connect any of the 7 supported [messaging channels](https://xopcai.github.io/xopc/channels/)—just keep your computer awake with xopc running.
+
+**Does xopc remember everything about me automatically?**
+No. User understanding can be inspected, confirmed, edited, and deleted, and unconfirmed inferences never silently become authoritative facts. Passwords, keys, and secrets do not belong in memory.
+
+**Do I need a paid cloud model?**
+No. Bring your own API keys, reuse existing CLI subscriptions via external coding agents, or run local models (Ollama, LM Studio, vLLM).
+
+---
 
 ## Community
 
-Join the xopc community to ask questions, share what you are building, and help shape the project.
+Join the xopc community to ask questions, share workflows, and help shape the project.
 
 | Channel | Best for |
 | --- | --- |
@@ -156,41 +268,7 @@ Join the xopc community to ask questions, share what you are building, and help 
 | [X (@xopcai)](https://x.com/xopcai) | Official announcements, product news, and release updates |
 | [GitHub Issues](https://github.com/xopcai/xopc/issues) | Confirmed bugs and actionable feature requests |
 
-Read the [community guide](https://xopcai.github.io/xopc/community) and [Code of Conduct](./CODE_OF_CONDUCT.md) before participating. Report security vulnerabilities through [GitHub Security Advisories](https://github.com/xopcai/xopc/security/advisories/new), not in a public community channel.
-
----
-
-## FAQ
-
-**Is xopc a hosted service?** — The xopc application runs on your machine, with configuration and state stored under **`~/.xopc/`** by default. It can remain standalone or connect explicitly to XOPC Cloud or a private enterprise platform; connecting does not move the local database automatically.
-
-**Does local-first mean data never leaves my computer?** — Not necessarily. If you select a cloud model, conversation content and context relevant to the request are sent to that model provider. Use a local model and review source and tool permissions for work that must remain on-device.
-
-**Does xopc remember everything about me automatically?** — No. User understanding can be reviewed, confirmed, corrected, and deleted, and an unconfirmed inference should not become an authoritative fact. Passwords, keys, and other highly sensitive information do not belong in the memory system.
-
-**Do I need a paid cloud model?** — No. Bring your own keys, or use local models (Ollama, LM Studio, vLLM).
-
-**What is the fastest way to try it?** — [Desktop app](#get-started) for GUI users, or `xopc onboard --quick && xopc` for terminal.
-
-**How is this different from another chat UI?** — Chat is only one surface. xopc preserves understanding, long-term goals, projects, tasks, decisions, and run history so the same agent can continue working across time and surfaces.
-
-**Can I use it from my phone or messengers?** — Yes. Pair the [mobile app](https://xopcai.github.io/xopc/mobile-app) by QR code, or configure a [messaging channel](https://xopcai.github.io/xopc/channels/) through the Gateway.
-
-**Have a question?** — Ask on [GitHub Discussions](https://github.com/xopcai/xopc/discussions/categories/q-a).
-
----
-
-## Security
-
-xopc handles personal context and may be given execution tools, so capability boundaries matter as much as model choice:
-
-- enable only the data sources, tools, and channels you currently need;
-- before using a cloud model, understand what context may be sent to the provider;
-- treat all inbound messenger content as **untrusted input** and prefer **pairing** or **allowlist** for DMs;
-- keep gateway bind addresses, access tokens, and API keys private;
-- preserve human confirmation for sending, deleting, purchasing, and other high-impact actions.
-
-See [User understanding and privacy](./docs/user-understanding.md), [channel security](https://xopcai.github.io/xopc/channels), and the [configuration reference](https://xopcai.github.io/xopc/configuration).
+Please read the [community guide](https://xopcai.github.io/xopc/community) and [Code of Conduct](./CODE_OF_CONDUCT.md) before participating. Report security vulnerabilities privately via [GitHub Security Advisories](https://github.com/xopcai/xopc/security/advisories/new).
 
 ---
 
@@ -206,7 +284,7 @@ pnpm run build && pnpm run test:all && pnpm run lint
 
 **Issues:** [Bug report](https://github.com/xopcai/xopc/issues/new?template=bug_report.yml) · [Feature request](https://github.com/xopcai/xopc/issues/new?template=feature_request.yml) · [Q&A Discussions](https://github.com/xopcai/xopc/discussions/categories/q-a) · [Security advisory](https://github.com/xopcai/xopc/security/advisories/new) (not public issues)
 
-**Tech stack:** TypeScript, Node.js ≥ 26.12.1, pnpm workspace. Built-in LLM layer via `@earendil-works/pi-ai`, React gateway console, Electron desktop.
+**Tech stack:** TypeScript, Node.js ≥ 26.12.1, pnpm workspace. Built-in LLM layer via `@earendil-works/pi-ai`, React gateway console, Electron desktop, native iOS / Android / HarmonyOS clients.
 
 ## Credits
 
@@ -214,10 +292,10 @@ pnpm run build && pnpm run test:all && pnpm run lint
 - User understanding: inspired by [OpenWiki](https://github.com/langchain-ai/openwiki)'s evidence-to-knowledge approach, reimplemented as a native XOPC capability with governed synthesis and per-turn context planning — see [User understanding](./docs/user-understanding.md)
 - Inspired by [openclaw/openclaw](https://github.com/openclaw/openclaw) and [NousResearch/hermes-agent](https://github.com/NousResearch/hermes-agent)
 
----
-
-<p align="center"><sub>Made with care by <a href="https://github.com/xopcai">xopcai</a> · <a href="https://xopc.ai">xopc.ai</a></sub></p>
-
 ## Code signing policy
 
 Windows signing application status, proposed roles, and desktop privacy disclosures are documented in the [Code signing policy](./docs/code-signing.md). Current downloads are not SignPath-signed.
+
+---
+
+<p align="center"><sub>Made with care by <a href="https://github.com/xopcai">xopcai</a> · <a href="https://xopc.ai">xopc.ai</a></sub></p>
