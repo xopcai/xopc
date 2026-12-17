@@ -140,7 +140,6 @@ struct ChatBrowserActivityCard: View {
         status.available && status.isManaged && !status.isPrivacyPaused && thumbnail != nil
     }
 
-    @ViewBuilder
     private var headerIdentity: some View {
         HStack(spacing: 10) {
             Image(systemName: presentation.waiting ? "hand.raised" : "globe")
