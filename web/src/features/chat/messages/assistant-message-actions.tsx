@@ -22,7 +22,7 @@ import { showComposerNotification } from '@/features/chat/composer/composer-noti
 import { dispatchFillChatComposer } from '@/features/chat/composer/fill-composer-dispatch';
 import { getAssistantCopyPlainText } from '@/features/chat/messages/assistant-copy-utils';
 import { ChatActionTooltip, ChatActionTooltipProvider } from '@/features/chat/messages/chat-action-tooltip';
-import { chatReadAloudInput } from '@/features/chat/messages/chat-read-aloud';
+import { chatReadAloudInput, chatReadAloudSourceKey } from '@/features/chat/messages/chat-read-aloud';
 import { MeasuringChatTail } from '@/features/chat/messages/measuring-chat-tail';
 import type { Message } from '@/features/chat/messages/messages.types';
 import {
@@ -109,11 +109,12 @@ function AssistantActionControls({
   responseFeedbackEnabled: boolean;
   chatLabels: ChatMessages;
 }) {
-  const copyPlainText = useMemo(
-    () => (copyMarkdown ? getAssistantCopyPlainText(message.content ?? []) : ''),
-    [copyMarkdown, message.content],
+  const hasCopyableContent = Boolean(copyMarkdown);
+  const readAloudSourceKey = useMemo(
+    () => chatReadAloudSourceKey(rawMessage, messageIndex ?? 0, conversationId, personal),
+    [rawMessage, messageIndex, conversationId, personal],
   );
-  const readAloudInput = useMemo(
+  const resolveReadAloudInput = useCallback(
     () =>
       chatReadAloudInput(
         rawMessage,
@@ -175,13 +176,15 @@ function AssistantActionControls({
   };
 
   const handleCopyPlain = useCallback(() => {
-    if (!copyPlainText) return;
-    void copyTextToClipboard(copyPlainText).then((ok) => {
+    if (!hasCopyableContent) return;
+    const plainText = getAssistantCopyPlainText(message.content ?? []);
+    if (!plainText) return;
+    void copyTextToClipboard(plainText).then((ok) => {
       if (!ok) return;
       setCopyFeedback('plain');
       window.setTimeout(() => setCopyFeedback((f) => (f === 'plain' ? null : f)), 2000);
     });
-  }, [copyPlainText]);
+  }, [hasCopyableContent, message.content]);
 
   const handleCopyMd = useCallback(() => {
     if (!copyMarkdown) return;
@@ -223,10 +226,11 @@ function AssistantActionControls({
   }, [assistantActionBusy, copyMarkdown, onSaveAssistantToSourceNote]);
 
   const handleExtractAssistantTask = useCallback(() => {
-    if (!copyPlainText && !copyMarkdown) return;
+    if (!hasCopyableContent) return;
     if (!onExtractAssistantTask || assistantActionBusy) return;
+    const plainText = getAssistantCopyPlainText(message.content ?? []);
     setAssistantActionBusy('extract-task');
-    void Promise.resolve(onExtractAssistantTask(copyPlainText || copyMarkdown))
+    void Promise.resolve(onExtractAssistantTask(plainText || copyMarkdown))
       .then(() => {
         setAssistantActionFeedback('extract-task');
         window.setTimeout(
@@ -236,7 +240,7 @@ function AssistantActionControls({
       })
       .catch(() => undefined)
       .finally(() => setAssistantActionBusy(null));
-  }, [assistantActionBusy, copyMarkdown, copyPlainText, onExtractAssistantTask]);
+  }, [assistantActionBusy, copyMarkdown, hasCopyableContent, message.content, onExtractAssistantTask]);
 
   const handleForkAssistantTurn = useCallback(() => {
     if (!message.turnId || !onForkAssistantTurn || forkBusy) return;
@@ -371,7 +375,7 @@ function AssistantActionControls({
               type="button"
               className={messageActionIconButton}
               onClick={handleCopyPlain}
-              disabled={!copyPlainText}
+              disabled={!hasCopyableContent}
               aria-label={
                 copyFeedback === 'plain' ? chatLabels.messageCopied : chatLabels.messageCopyPlainText
               }
@@ -383,10 +387,11 @@ function AssistantActionControls({
               )}
             </button>
           </ChatActionTooltip>
-          {readAloudInput ? (
+          {readAloudSourceKey ? (
             <ChatActionTooltip label={chatLabels.messageReadAloud}>
               <ReadAloudButton
-                input={readAloudInput}
+                input={resolveReadAloudInput}
+                sourceKey={readAloudSourceKey}
                 labels={{
                   read: chatLabels.messageReadAloud,
                   preparing: chatLabels.messageReadAloudPreparing,
@@ -590,7 +595,7 @@ function AssistantActionControls({
                       type="button"
                       className="flex h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left text-xs text-fg-muted hover:bg-surface-hover hover:text-fg disabled:opacity-40"
                       onClick={handleExtractAssistantTask}
-                      disabled={(!copyPlainText && !copyMarkdown) || assistantActionBusy !== null}
+                      disabled={!hasCopyableContent || assistantActionBusy !== null}
                     >
                       {assistantActionFeedback === 'extract-task' ? (
                         <Check className="size-4" strokeWidth={1.75} aria-hidden />

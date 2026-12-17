@@ -10,6 +10,7 @@ import { GatewayConnectLanding } from '@/components/shell/gateway-connect-landin
 import { PrimaryAppHeader } from '@/components/shell/primary-app-header';
 import { SidebarColumn } from '@/components/shell/sidebar-column';
 import { RightWorkspace } from '@/features/right-workspace/right-workspace';
+import { LazyChatTerminalDockHost } from '@/features/chat/terminal/lazy-chat-terminal-dock-host';
 import { WorkspaceOwnerContext } from '@/features/right-workspace/workspace-context';
 import { useWorkspacePanelStore } from '@/stores/workspace-panel-store';
 import { useAssistantProfile } from '@/features/assistant/use-assistant-profile';
@@ -65,6 +66,7 @@ import { WORK_PATH } from '@/navigation/product-navigation';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useRightWorkspaceStore } from '@/stores/right-workspace-store';
 import { useLocaleStore } from '@/stores/locale-store';
+import { useTerminalPanelStore } from '@/stores/terminal-panel-store';
 import { useSettingsNavigationOrigin } from '@/features/settings/use-settings-navigation-origin';
 
 const WORKBENCH_CANVAS_PATHS = new Set([WORK_PATH, '/projects', '/tasks', '/space', '/apps', '/local-apps', '/automations']);
@@ -144,6 +146,10 @@ function AppShellContent() {
   const workspaceOverride = useWorkspacePanelStore((s) => s.conversationIdOverride);
   const [workspaceDockedWidth, setWorkspaceDockedWidth] = useState(0);
   const parentConversationId = useChatRouteConversationId(pathname);
+  const terminalHostConversationId = useTerminalPanelStore((s) => s.hostConversationId);
+  const shellTerminalConversationId = !isSettingsRoute && !isCompactPopout && pathname.startsWith('/chat')
+    ? (parentConversationId ?? terminalHostConversationId)
+    : null;
   const { profile: personalProfile } = useAssistantProfile(pathname === '/assistant');
   const showWorkDiscoveryOverlay = pathname === '/user-model' && isWorkDiscoveryOverlaySearch(search);
   const taskModalId = pathname.startsWith('/tasks/')
@@ -375,7 +381,7 @@ function AppShellContent() {
 
           {/* Main + workspace: workspace is a right rail sibling (not a dialog), like app-sidebar */}
           <div className="app-main-surface relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-surface-panel text-fg">
-            <div className={cn('flex min-h-0 min-w-0 flex-1 flex-row overflow-hidden', routeKey === 'space' && '@container/space relative')}>
+            <div className={cn('relative flex min-h-0 min-w-0 flex-1 flex-row overflow-hidden', routeKey === 'space' && '@container/space')}>
               <div className={cn('flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden', usesWorkbenchCanvas && 'bg-surface-base', routeKey === 'assistant' && '@container/assistant-chat',
                 routeKey === 'space' && '@container/space-list [&:has(+[data-space-preview-host]>[data-space-workbook-surface])]:invisible [&:has(+[data-space-preview-host]>[data-space-preview-expanded])]:invisible @max-[58rem]/space:[&:has(+[data-space-preview-host]>*)]:invisible')} inert={assistantDetailsOverlay} data-app-chat-shell={routeKey === 'chat' || routeKey === 'assistant' ? '' : undefined}>
                 {!isSettingsRoute && !isCompactPopout ? <PrimaryAppHeader /> : null}
@@ -403,6 +409,9 @@ function AppShellContent() {
                 {!isSettingsRoute && !isCompactPopout && !pathname.startsWith('/chat') ? <MobilePrimaryNav /> : null}
               </div>
               {routeKey === 'space' ? <div ref={setSpacePreviewHost} data-space-preview-host className="contents" /> : null}
+              {shellTerminalConversationId && window.electronAPI?.terminal ? (
+                <LazyChatTerminalDockHost key={shellTerminalConversationId} conversationId={shellTerminalConversationId} />
+              ) : null}
               <RightWorkspace scope={workspaceScope}
                 onDockedWidthChange={setWorkspaceDockedWidth}
                 enabled={taskModalId || taskDetailId ? Boolean(taskConversationId)

@@ -1,4 +1,4 @@
-import { lazy, startTransition, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import useSWR from 'swr';
 
@@ -63,6 +63,10 @@ import {
   useChatSourceNoteActions,
 } from '@/features/chat/source-note-actions';
 import { TaskSessionBanner } from '@/features/chat/task/task-session-banner';
+import {
+  LazyChatTerminalDockHost,
+  preloadChatTerminalDock,
+} from '@/features/chat/terminal/lazy-chat-terminal-dock-host';
 import { ChatTimelineRail } from '@/features/chat/timeline/chat-timeline-rail';
 import { useChatAgentHandoff } from '@/features/chat/use-chat-agent-handoff';
 import { useChatComposerSend } from '@/features/chat/use-chat-composer-send';
@@ -99,23 +103,6 @@ import { useLocaleStore } from '@/stores/locale-store';
 import { useTerminalPanelStore } from '@/stores/terminal-panel-store';
 import { useWorkspaceEditorAgentStore } from '@/stores/workspace-editor-agent-store';
 import { useWorkspacePanelStore } from '@/stores/workspace-panel-store';
-
-const ChatTerminalDock = lazy(async () => {
-  const module = await import('@/features/chat/terminal/chat-terminal-dock');
-  return { default: module.ChatTerminalDock };
-});
-
-function LazyChatTerminalDockHost({ conversationId }: { conversationId: string }) {
-  const open = useTerminalPanelStore((state) => Boolean(state.openByConversationId[conversationId]));
-  const [activated, setActivated] = useState(open);
-  if (open && !activated) setActivated(true);
-  if (!activated) return null;
-  return (
-    <Suspense fallback={null}>
-      <ChatTerminalDock conversationId={conversationId} />
-    </Suspense>
-  );
-}
 
 export function ChatPage({
   beforeSend,
@@ -229,6 +216,33 @@ export function ChatPage({
   const automationSetupRequested = automationWorkspace || searchParams.get('setup') === 'automation';
   const agentSetup = !embedded && !taskId && searchParams.get('agentSetup') === '1';
   const chatConversationId = session.decodedKey ?? session.conversationId;
+
+  // Bind the active chat conversation to the shell-level right terminal dock on main chat routes.
+  useLayoutEffect(() => {
+    if (embedded || automationWorkspace || !window.electronAPI?.terminal) return;
+    const id = chatConversationId ?? null;
+    useTerminalPanelStore.getState().setHostConversationId(id);
+    return () => {
+      if (useTerminalPanelStore.getState().hostConversationId === id) {
+        useTerminalPanelStore.getState().setHostConversationId(null);
+      }
+    };
+  }, [automationWorkspace, chatConversationId, embedded]);
+
+  // Pre-warm the terminal bundle during idle time so the first Cmd+J opens without a chunk stall.
+  useEffect(() => {
+    if ((embedded && !automationWorkspace) || !window.electronAPI?.terminal) return;
+    const win = window as Window & {
+      requestIdleCallback?: (callback: () => void, options?: { timeout: number }) => number;
+      cancelIdleCallback?: (handle: number) => void;
+    };
+    if (typeof win.requestIdleCallback === 'function') {
+      const handle = win.requestIdleCallback(() => preloadChatTerminalDock(), { timeout: 1500 });
+      return () => win.cancelIdleCallback?.(handle);
+    }
+    const timer = window.setTimeout(() => preloadChatTerminalDock(), 600);
+    return () => window.clearTimeout(timer);
+  }, [automationWorkspace, embedded]);
 
   const {
     routeComposerSeedMarkerRef,
@@ -814,6 +828,119 @@ export function ChatPage({
     && msgSlice.items.at(-1)?.role === 'assistant'
     && !firstConnectFollowup
     && !showPersonalCalibration;
+  const hasAssistantMessage = useMemo(
+    () => msgSlice.items.some((message) => message.role === 'assistant'),
+    [msgSlice.items],
+  );
+  const hasMessages = msgSlice.items.length > 0;
+  const messageListWelcomeOverlay = useMemo(() => {
+    if (hasMessages) return undefined;
+    return buildChatWelcomeOverlay({
+      personal,
+      personalWelcome,
+      automationSetup,
+      automationSetupBound,
+      automationWorkspace,
+      agentSetup,
+      skillDiscovery,
+      embedded,
+      handoffFrom: sessionMetadata?.handoffFrom,
+      agentName: welcomeAgent.name?.trim() || agents.displayAgentId,
+      displayAgentId: agents.displayAgentId,
+      selectableAgents: agents.selectableAgents,
+      disabled: session.sessionRoutePending || session.showSessionLoading,
+      language,
+      m,
+      onSeedDraft: (text) => pushWelcomeDraftSeed(text),
+    });
+  }, [
+    hasMessages,
+    personal,
+    personalWelcome,
+    automationSetup,
+    automationSetupBound,
+    automationWorkspace,
+    agentSetup,
+    skillDiscovery,
+    embedded,
+    sessionMetadata?.handoffFrom,
+    welcomeAgent.name,
+    agents.displayAgentId,
+    agents.selectableAgents,
+    session.sessionRoutePending,
+    session.showSessionLoading,
+    language,
+    m,
+    pushWelcomeDraftSeed,
+  ]);
+  const messageListTrailingContent = useMemo(() => (
+    firstConnectFollowup ? (
+      <FirstConnectFollowupCard
+        connectorId={firstConnectFollowup.connectorId}
+        label={firstConnectFollowup.label}
+        language={language}
+        disabled={running}
+        onSuggestFirstTask={(prompt) => {
+          setFirstConnectFollowup(null);
+          void handleComposerSend(prompt, []);
+        }}
+        onSomethingElse={() => {
+          setFirstConnectFollowup(null);
+          composerDockRef.current?.querySelector<HTMLElement>('textarea, [contenteditable="true"]')?.focus();
+        }}
+        onDismiss={() => setFirstConnectFollowup(null)}
+        className="mx-auto w-full max-w-[var(--max-width-chat-frame)] px-1 py-3"
+      />
+    ) : showPersonalCalibration ? (
+      <ChatAssistantCalibrationCard
+        language={language}
+        onDismiss={dismissPersonalCalibration}
+      />
+    ) : (
+      <>
+        <WorkDiscoverySuggestion
+          active={!embedded && !readOnly && !personal && !automationWorkspace && !taskId}
+          conversationId={session.conversationId || null}
+          hasAssistantMessage={hasAssistantMessage}
+          running={running}
+        />
+        {!embedded && sessionMetadata?.handoffs.length ? (
+          <SessionHandoffOutgoingStrip
+            handoffs={sessionMetadata.handoffs}
+            agents={agents.selectableAgents}
+          />
+        ) : null}
+        {!hasFinePointer && touchSuggestionSlotAvailable && touchNextTurnSuggestion ? (
+          <NextTurnSuggestionChip
+            prompt={touchNextTurnSuggestion.prompt}
+            disabled={touchNextTurnSuggestion.disabled}
+            language={language}
+            onSend={touchNextTurnSuggestion.onSend}
+          />
+        ) : null}
+      </>
+    )
+  ), [
+    firstConnectFollowup,
+    language,
+    running,
+    handleComposerSend,
+    composerDockRef,
+    showPersonalCalibration,
+    dismissPersonalCalibration,
+    embedded,
+    readOnly,
+    personal,
+    automationWorkspace,
+    taskId,
+    session.conversationId,
+    hasAssistantMessage,
+    sessionMetadata?.handoffs,
+    agents.selectableAgents,
+    hasFinePointer,
+    touchSuggestionSlotAvailable,
+    touchNextTurnSuggestion,
+  ]);
 
   if (!auth.hasToken) {
     return (
@@ -880,7 +1007,8 @@ export function ChatPage({
           />
         ) : null}
 
-        <div className="relative flex min-h-0 w-full flex-1 flex-col">
+        <div className={cn('relative flex min-h-0 w-full flex-1 overflow-hidden', automationWorkspace ? 'flex-row' : 'flex-col')}>
+          <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
           {embedded && sourceNoteId && !sourceNoteInView ? (
             <SourceNoteEmbeddedBanner
               sourceNoteId={sourceNoteId}
@@ -938,7 +1066,7 @@ export function ChatPage({
               data-chat-conversation-id={session.decodedKey ?? session.conversationId ?? undefined}
               data-app-chat-scroll={usesHeaderOverlay ? '' : undefined}
               className={cn(
-                'chat-messages chat-messages--wide-viewport chat-messages--composer-fade relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden [overflow-anchor:none] [scrollbar-gutter:stable_both-edges]',
+                'chat-messages chat-messages--wide-viewport relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden [overflow-anchor:none] [scrollbar-gutter:stable_both-edges]',
                 compactWelcomeLayout ? 'chat-messages--compact-welcome pt-5 pb-2' : 'py-4',
               )}
               onScroll={handleChatScroll}
@@ -1026,24 +1154,7 @@ export function ChatPage({
                         onPickWelcomePrompt={onPickWelcomePrompt}
                         welcomeAgent={welcomeAgent}
                         welcomeSpotlight={displayWelcomeSpotlight}
-                        welcomeOverlay={buildChatWelcomeOverlay({
-                          personal,
-                          personalWelcome,
-                          automationSetup,
-                          automationSetupBound,
-                          automationWorkspace,
-                          agentSetup,
-                          skillDiscovery,
-                          embedded,
-                          handoffFrom: sessionMetadata?.handoffFrom,
-                          agentName: welcomeAgent.name?.trim() || agents.displayAgentId,
-                          displayAgentId: agents.displayAgentId,
-                          selectableAgents: agents.selectableAgents,
-                          disabled: session.sessionRoutePending || session.showSessionLoading,
-                          language,
-                          m,
-                          onSeedDraft: (text) => pushWelcomeDraftSeed(text),
-                        })}
+                        welcomeOverlay={messageListWelcomeOverlay}
                         compactWelcome={embedded}
                         onDeleteRound={taskId || !canEditExternalTurns ? undefined : stream.deleteMessageRound}
                         onRetryUserMessageRound={taskId || !canEditExternalTurns ? undefined : stream.retryUserMessageRound}
@@ -1068,52 +1179,7 @@ export function ChatPage({
                             ? handleForkAssistantTurn
                             : undefined
                         }
-                        trailingContent={firstConnectFollowup ? (
-                          <FirstConnectFollowupCard
-                            connectorId={firstConnectFollowup.connectorId}
-                            label={firstConnectFollowup.label}
-                            language={language}
-                            disabled={running}
-                            onSuggestFirstTask={(prompt) => {
-                              setFirstConnectFollowup(null);
-                              void handleComposerSend(prompt, []);
-                            }}
-                            onSomethingElse={() => {
-                              setFirstConnectFollowup(null);
-                              composerDockRef.current?.querySelector<HTMLElement>('textarea, [contenteditable="true"]')?.focus();
-                            }}
-                            onDismiss={() => setFirstConnectFollowup(null)}
-                            className="mx-auto w-full max-w-[var(--max-width-chat-frame)] px-1 py-3"
-                          />
-                        ) : showPersonalCalibration ? (
-                          <ChatAssistantCalibrationCard
-                            language={language}
-                            onDismiss={dismissPersonalCalibration}
-                          />
-                        ) : (
-                          <>
-                            <WorkDiscoverySuggestion
-                              active={!embedded && !readOnly && !personal && !automationWorkspace && !taskId}
-                              conversationId={session.conversationId || null}
-                              hasAssistantMessage={msgSlice.items.some((message) => message.role === 'assistant')}
-                              running={running}
-                            />
-                            {!embedded && sessionMetadata?.handoffs.length ? (
-                              <SessionHandoffOutgoingStrip
-                                handoffs={sessionMetadata.handoffs}
-                                agents={agents.selectableAgents}
-                              />
-                            ) : null}
-                            {!hasFinePointer && touchSuggestionSlotAvailable && touchNextTurnSuggestion ? (
-                              <NextTurnSuggestionChip
-                                prompt={touchNextTurnSuggestion.prompt}
-                                disabled={touchNextTurnSuggestion.disabled}
-                                language={language}
-                                onSend={touchNextTurnSuggestion.onSend}
-                              />
-                            ) : null}
-                          </>
-                        )}
+                        trailingContent={messageListTrailingContent}
                       />
                       </div>
                     </>
@@ -1121,6 +1187,8 @@ export function ChatPage({
                 </div>
               </div>
             </div>
+
+            <div aria-hidden className="chat-composer-bottom-fade pointer-events-none absolute inset-x-0 bottom-0 z-[5]" />
 
             <ChatComposerDock
               composerDockRef={composerDockRef}
@@ -1369,11 +1437,11 @@ export function ChatPage({
               }}
             />
           </div>
+          </div>
+          {automationWorkspace && chatConversationId && window.electronAPI?.terminal ? (
+            <LazyChatTerminalDockHost key={chatConversationId} conversationId={chatConversationId} fullHeightHeader={false} />
+          ) : null}
         </div>
-
-        {(!embedded || automationWorkspace) && chatConversationId && window.electronAPI?.terminal ? (
-          <LazyChatTerminalDockHost key={chatConversationId} conversationId={chatConversationId} />
-        ) : null}
 
         <SourceNoteSaveDialog
           draft={sourceNoteSaveDraft}

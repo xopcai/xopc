@@ -15,7 +15,9 @@ export type ReadAloudLabels = {
 };
 
 export const ReadAloudButton = forwardRef<HTMLButtonElement, {
-  input: ReadAloudInput | (() => ReadAloudInput);
+  input: ReadAloudInput | (() => ReadAloudInput | undefined);
+  /** Optional lightweight identity so lazy `input()` resolvers are never invoked during render. */
+  sourceKey?: { type: ReadAloudInput['source']['type']; id: string };
   labels: ReadAloudLabels;
   className?: string;
   showLabel?: boolean;
@@ -23,6 +25,7 @@ export const ReadAloudButton = forwardRef<HTMLButtonElement, {
   hideNativeTitle?: boolean;
 } & Omit<ComponentProps<'button'>, 'children' | 'onClick' | 'title' | 'aria-label'>>(function ReadAloudButton({
   input,
+  sourceKey,
   labels,
   className,
   showLabel = false,
@@ -30,12 +33,17 @@ export const ReadAloudButton = forwardRef<HTMLButtonElement, {
   hideNativeTitle = false,
   ...buttonProps
 }, ref) {
-  const resolvedInput = typeof input === 'function' ? input() : input;
-  const source = useReadAloudStore((state) => state.source);
-  const status = useReadAloudStore((state) => state.status);
+  const lazyWithKey = Boolean(sourceKey && typeof input === 'function');
+  const resolvedInput = lazyWithKey ? undefined : (typeof input === 'function' ? input() : input);
+  const sourceType = sourceKey?.type ?? resolvedInput?.source.type;
+  const sourceId = sourceKey?.id ?? resolvedInput?.source.id;
+  const activeStatus = useReadAloudStore((state) => (
+    sourceType && sourceId && state.source?.type === sourceType && state.source?.id === sourceId
+      ? state.status
+      : 'idle'
+  ));
   const requestStart = useReadAloudStore((state) => state.requestStart);
-  const active = source?.type === resolvedInput.source.type && source.id === resolvedInput.source.id;
-  const activeStatus = active ? status : 'idle';
+  const active = activeStatus !== 'idle';
   const label = activeStatus === 'preparing'
     ? labels.preparing
     : activeStatus === 'playing'
@@ -51,8 +59,11 @@ export const ReadAloudButton = forwardRef<HTMLButtonElement, {
       {...buttonProps}
       ref={ref}
       type="button"
-      onClick={() => requestStart(typeof input === 'function' ? input() : input)}
-      disabled={disabled || !resolvedInput.text.trim()}
+      onClick={() => {
+        const next = typeof input === 'function' ? input() : input;
+        if (next && next.text.trim()) requestStart(next);
+      }}
+      disabled={disabled || (!lazyWithKey && !resolvedInput?.text.trim())}
       title={hideNativeTitle ? undefined : label}
       aria-label={label}
       aria-pressed={active && (activeStatus === 'playing' || activeStatus === 'paused')}

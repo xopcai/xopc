@@ -1,44 +1,30 @@
-.terminal-dock-enter {
-  animation: terminal-dock-enter 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
-  transform-origin: bottom center;
+.chat-terminal-panel {
+  contain: layout style paint;
 }
 
-.terminal-dock-exit {
-  animation: terminal-dock-exit 180ms cubic-bezier(0.4, 0, 1, 1) both;
-  transform-origin: bottom center;
+.chat-terminal-panel[data-animating='true'] {
+  will-change: transform, opacity;
 }
 
-@keyframes terminal-dock-enter {
-  from {
-    height: 0;
-    opacity: 0;
-    transform: translateY(16px);
-  }
-
-  to {
-    height: var(--terminal-dock-height);
-    opacity: 1;
-    transform: translateY(0);
-  }
+.chat-terminal-canvas .xterm {
+  height: 100%;
+  padding: 0;
 }
 
-@keyframes terminal-dock-exit {
-  from {
-    height: var(--terminal-dock-height);
-    opacity: 1;
-    transform: translateY(0);
-  }
-
-  to {
-    height: 0;
-    opacity: 0;
-    transform: translateY(12px);
-  }
+.chat-terminal-canvas .xterm-viewport {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--color-edge-strong) 55%, transparent) transparent;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .terminal-dock-enter,
-  .terminal-dock-exit {
-    animation-duration: 1ms;
-  }
+.chat-terminal-canvas .xterm-viewport::-webkit-scrollbar {
+  width: 6px;
+}
+
+.chat-terminal-canvas .xterm-viewport::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.chat-terminal-canvas .xterm-viewport::-webkit-scrollbar-thumb {
+  border-radius: 9999px;
+  background-color: color-mix(in srgb, var(--color-edge-strong) 55%, transparent);
 }

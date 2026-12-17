@@ -132,4 +132,25 @@ describe('AssistantMessageActions hover visibility and memory menu entry', () =>
     expect(actionsBar?.className).toContain('opacity-0');
     expect(actionsBar?.className).not.toMatch(/(^|\s)opacity-100(\s|$)/);
   });
+
+  it('does not invoke DOMParser synchronously on mount before copy is clicked', () => {
+    const parseSpy = vi.spyOn(DOMParser.prototype, 'parseFromString');
+    act(() => {
+      root.render(
+        <MemoryRouter>
+          <MessageBubble
+            message={{
+              role: 'assistant',
+              content: [{ type: 'text', text: '## Heading\n\nSome **bold** historical answer' }],
+            }}
+            isStreaming={false}
+            progress={null}
+            responseFeedbackEnabled={false}
+          />
+        </MemoryRouter>,
+      );
+    });
+    expect(parseSpy).not.toHaveBeenCalled();
+    parseSpy.mockRestore();
+  });
 });

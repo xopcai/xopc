@@ -1252,6 +1252,17 @@ html[data-nav-more-open="true"] iframe {
   mask-image: linear-gradient(to top, transparent var(--chat-composer-occlusion), black calc(var(--chat-composer-occlusion) + 0.75rem));
 }
 
+/* Keep the bottom fade off the scrollport itself so Chromium/Electron preserves GPU-composited scrolling. */
+.chat-composer-bottom-fade {
+  --chat-composer-occlusion: calc(var(--chat-composer-bottom-space) + var(--chat-composer-bottom-radius));
+  height: calc(var(--chat-composer-occlusion) + 1rem);
+  background-image: linear-gradient(
+    to top,
+    var(--color-surface-panel) var(--chat-composer-occlusion),
+    transparent
+  );
+}
+
 [data-app-chat-shell] {
   position: relative;
 }

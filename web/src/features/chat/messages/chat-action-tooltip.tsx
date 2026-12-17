@@ -1,8 +1,16 @@
 import * as Tooltip from '@radix-ui/react-tooltip';
-import type { ReactNode } from 'react';
+import { createContext, useContext, type ReactNode } from 'react';
+
+const TooltipProviderDepthContext = createContext(false);
 
 export function ChatActionTooltipProvider({ children }: { children: ReactNode }) {
-  return <Tooltip.Provider delayDuration={300} skipDelayDuration={100}>{children}</Tooltip.Provider>;
+  const hasProvider = useContext(TooltipProviderDepthContext);
+  if (hasProvider) return <>{children}</>;
+  return (
+    <TooltipProviderDepthContext.Provider value={true}>
+      <Tooltip.Provider delayDuration={300} skipDelayDuration={100}>{children}</Tooltip.Provider>
+    </TooltipProviderDepthContext.Provider>
+  );
 }
 
 export function ChatActionTooltip({ label, children }: { label: string; children: ReactNode }) {

@@ -1,8 +1,14 @@
 import { create } from 'zustand';
 
+const TERMINAL_WIDTH_STORAGE_KEY = 'xopc:terminal-width';
+
 export const TERMINAL_HEIGHT_MIN = 180;
 export const TERMINAL_HEIGHT_MAX = 640;
 export const TERMINAL_HEIGHT_DEFAULT = 300;
+export const TERMINAL_WIDTH_MIN = 320;
+export const TERMINAL_WIDTH_MAX = 960;
+export const TERMINAL_WIDTH_DEFAULT = 520;
+export const TERMINAL_CHAT_MIN_WIDTH = 360;
 export const TERMINALS_PER_SESSION_MAX = 8;
 
 export type TerminalTab = {
@@ -32,25 +38,62 @@ export function clampTerminalHeight(height: number): number {
   return Math.min(TERMINAL_HEIGHT_MAX, viewportLimit, Math.max(TERMINAL_HEIGHT_MIN, Math.round(height)));
 }
 
+export function clampTerminalWidth(width: number, availableWidth?: number): number {
+  const containerWidth = availableWidth && availableWidth > 0
+    ? availableWidth
+    : typeof window === 'undefined'
+      ? 1440
+      : window.innerWidth;
+  const maxByContainer = Math.max(
+    TERMINAL_WIDTH_MIN,
+    Math.min(Math.floor(containerWidth * 0.72), Math.floor(containerWidth - TERMINAL_CHAT_MIN_WIDTH)),
+  );
+  return Math.min(TERMINAL_WIDTH_MAX, maxByContainer, Math.max(TERMINAL_WIDTH_MIN, Math.round(width)));
+}
+
+function readStoredTerminalWidth(): number {
+  try {
+    const stored = Number(localStorage.getItem(TERMINAL_WIDTH_STORAGE_KEY));
+    if (Number.isFinite(stored) && stored > 0) return clampTerminalWidth(stored);
+  } catch {
+    // Storage may be unavailable in restricted contexts.
+  }
+  return TERMINAL_WIDTH_DEFAULT;
+}
+
+function persistTerminalWidth(width: number): void {
+  try {
+    localStorage.setItem(TERMINAL_WIDTH_STORAGE_KEY, String(width));
+  } catch {
+    // Ignore storage write errors.
+  }
+}
+
 type TerminalPanelState = {
   openByConversationId: Record<string, boolean>;
   tabsByConversationId: Record<string, TerminalTab[]>;
   activeTabKeyByConversationId: Record<string, string | undefined>;
+  hostConversationId: string | null;
   height: number;
+  width: number;
   open: (conversationId: string) => void;
   toggle: (conversationId: string) => void;
   close: (conversationId: string) => void;
   addTerminal: (conversationId: string) => string;
   closeTerminal: (conversationId: string, terminalKey: string) => void;
   setActiveTerminal: (conversationId: string, terminalKey: string) => void;
+  setHostConversationId: (conversationId: string | null) => void;
   setHeight: (height: number) => void;
+  setWidth: (width: number, availableWidth?: number) => void;
 };
 
 export const useTerminalPanelStore = create<TerminalPanelState>((set, get) => ({
   openByConversationId: {},
   tabsByConversationId: {},
   activeTabKeyByConversationId: {},
+  hostConversationId: null,
   height: TERMINAL_HEIGHT_DEFAULT,
+  width: readStoredTerminalWidth(),
   open: (conversationId) => {
     const state = get();
     if (state.tabsByConversationId[conversationId]?.length) {
@@ -117,5 +160,13 @@ export const useTerminalPanelStore = create<TerminalPanelState>((set, get) => ({
       },
     };
   }),
+  setHostConversationId: (hostConversationId) => set((state) => (
+    state.hostConversationId === hostConversationId ? state : { hostConversationId }
+  )),
   setHeight: (height) => set({ height: clampTerminalHeight(height) }),
+  setWidth: (width, availableWidth) => {
+    const clamped = clampTerminalWidth(width, availableWidth);
+    persistTerminalWidth(clamped);
+    set({ width: clamped });
+  },
 }));

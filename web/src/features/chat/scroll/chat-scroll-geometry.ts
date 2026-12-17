@@ -42,3 +42,114 @@ export function chatScrollBehavior(): ScrollBehavior {
   return typeof window.matchMedia === 'function'
     && window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
 }
+
+export function chatScrollTopInset(root: HTMLElement, extraPx = 16): number {
+  const scrollPaddingTop = typeof window.getComputedStyle === 'function'
+    ? Number.parseFloat(window.getComputedStyle(root).scrollPaddingTop) || 0
+    : 0;
+  return scrollPaddingTop + extraPx;
+}
+
+const FAST_JUMP_MAX_GLIDE_PX = 140;
+const FAST_JUMP_MIN_DURATION_MS = 110;
+const FAST_JUMP_MAX_DURATION_MS = 160;
+const JUMP_CANCEL_EVENTS = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const;
+
+/**
+ * Snap near the target immediately for long jumps, then glide the final ~140px
+ * in ~140ms so timeline navigation feels instant while keeping a subtle sense of motion.
+ */
+export function fastScrollChatTo(
+  root: HTMLElement,
+  targetTop: number,
+  options?: {
+    maxGlidePx?: number;
+    entryDirection?: -1 | 1;
+    onFinish?: () => void;
+  },
+): () => void {
+  const maxTop = root.scrollHeight > root.clientHeight
+    ? root.scrollHeight - root.clientHeight
+    : Math.max(0, targetTop);
+  const clampedTarget = Math.min(maxTop, Math.max(0, targetTop));
+  const finishInstantly = () => {
+    if (typeof root.scrollTo === 'function') {
+      root.scrollTo({ top: clampedTarget, behavior: 'auto' });
+    } else {
+      root.scrollTop = clampedTarget;
+    }
+    options?.onFinish?.();
+    return () => {};
+  };
+
+  if (chatScrollBehavior() === 'auto' || typeof window.requestAnimationFrame !== 'function') {
+    return finishInstantly();
+  }
+
+  const maxGlide = Math.max(24, options?.maxGlidePx ?? FAST_JUMP_MAX_GLIDE_PX);
+  const rawDelta = clampedTarget - root.scrollTop;
+  let startTop: number;
+  if (Math.abs(rawDelta) <= 1) {
+    if (!options?.entryDirection) return finishInstantly();
+    // After an instant virtual jump, offset slightly in the travel direction for a brief landing glide.
+    startTop = Math.min(maxTop, Math.max(0, clampedTarget - options.entryDirection * maxGlide));
+    if (Math.abs(clampedTarget - startTop) <= 1) return finishInstantly();
+    root.scrollTop = startTop;
+  } else if (Math.abs(rawDelta) > maxGlide) {
+    startTop = Math.min(maxTop, Math.max(0, clampedTarget - Math.sign(rawDelta) * maxGlide));
+    root.scrollTop = startTop;
+  } else {
+    startTop = root.scrollTop;
+  }
+
+  const distance = clampedTarget - startTop;
+  const duration = Math.round(
+    FAST_JUMP_MIN_DURATION_MS
+      + Math.min(1, Math.abs(distance) / maxGlide) * (FAST_JUMP_MAX_DURATION_MS - FAST_JUMP_MIN_DURATION_MS),
+  );
+  const startTime = performance.now();
+  let frame = 0;
+  let stopped = false;
+
+  const cleanup = () => {
+    if (stopped) return;
+    stopped = true;
+    if (frame) {
+      window.cancelAnimationFrame(frame);
+      frame = 0;
+    }
+    for (const eventName of JUMP_CANCEL_EVENTS) {
+      root.removeEventListener?.(eventName, cancelOnInput);
+    }
+  };
+
+  const cancelOnInput = () => {
+    cleanup();
+    options?.onFinish?.();
+  };
+
+  for (const eventName of JUMP_CANCEL_EVENTS) {
+    root.addEventListener?.(eventName, cancelOnInput, { passive: true });
+  }
+
+  const step = (now: number) => {
+    if (stopped) return;
+    const progress = Math.min(1, Math.max(0, (now - startTime) / duration));
+    const eased = 1 - (1 - progress) ** 3;
+    if (progress >= 1) {
+      cleanup();
+      if (typeof root.scrollTo === 'function') {
+        root.scrollTo({ top: clampedTarget, behavior: 'auto' });
+      } else {
+        root.scrollTop = clampedTarget;
+      }
+      options?.onFinish?.();
+      return;
+    }
+    root.scrollTop = startTop + distance * eased;
+    frame = window.requestAnimationFrame(step);
+  };
+
+  frame = window.requestAnimationFrame(step);
+  return cleanup;
+}
