@@ -69,6 +69,10 @@ try {
       $checkbox = @($controls | Where-Object { $_.visible -and $_.class -eq 'Button' -and $_.text -like 'Enable automatic desktop updates*' -and ($_.style -band 15) -eq 3 })
       if (!$verifyUpgrade -and $checkbox.Count -eq 1) {
         if ([XopcInstallerControl]::SendMessage($checkbox[0].handle,0xF0,[IntPtr]::Zero,[IntPtr]::Zero).ToInt64() -ne 0) { throw 'Fresh install must not preselect update consent' }
+        $shortcutCheckbox = @($controls | Where-Object { $_.visible -and $_.class -eq 'Button' -and $_.text -like 'Create desktop shortcut*' -and ($_.style -band 15) -eq 3 })
+        if ($shortcutCheckbox.Count -ne 1 -or [XopcInstallerControl]::SendMessage($shortcutCheckbox[0].handle,0xF0,[IntPtr]::Zero,[IntPtr]::Zero).ToInt64() -ne 1) {
+          throw 'Fresh install must offer desktop shortcut creation and select it by default'
+        }
         $text = ($controls | Where-Object { $_.visible -and $_.class -eq 'Edit' } | ForEach-Object text) -join "`n"
         if ($text -notmatch 'remote Langfuse export' -or $text -notmatch 'SignPath application preparation') { throw 'Full privacy text was not rendered in the installer' }
         $found = $true
