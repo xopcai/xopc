@@ -56,8 +56,8 @@ android {
         minSdk = 26
         targetSdk = 36
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 220
-        versionName = "0.0.220"
+        versionCode = 221
+        versionName = "0.0.221"
         buildConfigField("boolean", "SELF_UPDATE_ENABLED", "false")
         buildConfigField("String", "UPDATE_CHANNEL", "\"stable\"")
         buildConfigField("String", "UPDATE_API_BASE", "\"https://xopc.ai\"")
