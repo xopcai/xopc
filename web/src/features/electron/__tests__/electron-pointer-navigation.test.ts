@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   createElectronPointerNavigationController,
+  isEditableHistoryNavigationTarget,
   MOUSE_BUTTON_FALLBACK_DELAY_MS,
   SWIPE_IDLE_RESET_MS,
   SWIPE_POST_TRIGGER_COOLDOWN_MS,
@@ -26,6 +27,21 @@ function makeWheelEvent(init: Partial<WheelEventInit> & { target?: EventTarget }
 
 function makeMouseEvent(type: 'mousedown' | 'mouseup', button: number): MouseEvent {
   return new MouseEvent(type, { button, cancelable: true });
+}
+
+function makeKeyEvent(
+  init: Partial<KeyboardEventInit> & { target?: EventTarget } = {},
+): KeyboardEvent {
+  const { target, ...keyInit } = init;
+  const event = new KeyboardEvent('keydown', {
+    bubbles: true,
+    cancelable: true,
+    ...keyInit,
+  });
+  if (target) {
+    Object.defineProperty(event, 'target', { value: target, configurable: true });
+  }
+  return event;
 }
 
 describe('createElectronPointerNavigationController', () => {
@@ -228,6 +244,160 @@ describe('createElectronPointerNavigationController', () => {
     vi.advanceTimersByTime(MOUSE_BUTTON_FALLBACK_DELAY_MS);
     expect(onNavigate).toHaveBeenCalledTimes(3);
     expect(onNavigate).toHaveBeenLastCalledWith(-1);
+
+    controller.dispose();
+  });
+
+  it('navigates back and forward on macOS Cmd+ArrowLeft and Cmd+ArrowRight outside editable targets', () => {
+    const onNavigate = vi.fn();
+    const controller = createElectronPointerNavigationController({
+      platform: 'darwin',
+      canNavigate: () => true,
+      onNavigate,
+    });
+
+    const back = makeKeyEvent({ key: 'ArrowLeft', metaKey: true });
+    controller.handleKeyDown(back);
+    expect(back.defaultPrevented).toBe(true);
+    expect(onNavigate).toHaveBeenNthCalledWith(1, -1);
+
+    const forward = makeKeyEvent({ key: 'ArrowRight', metaKey: true });
+    controller.handleKeyDown(forward);
+    expect(forward.defaultPrevented).toBe(true);
+    expect(onNavigate).toHaveBeenNthCalledWith(2, 1);
+
+    // Extra modifiers, repeat, composing, and non-darwin platforms must be ignored.
+    for (const ignored of [
+      makeKeyEvent({ key: 'ArrowLeft', metaKey: true, shiftKey: true }),
+      makeKeyEvent({ key: 'ArrowRight', metaKey: true, altKey: true }),
+      makeKeyEvent({ key: 'ArrowLeft', metaKey: true, ctrlKey: true }),
+      makeKeyEvent({ key: 'ArrowLeft', metaKey: true, repeat: true }),
+      makeKeyEvent({ key: 'ArrowLeft', metaKey: true, isComposing: true }),
+      makeKeyEvent({ key: 'ArrowLeft', metaKey: false }),
+    ]) {
+      controller.handleKeyDown(ignored);
+      expect(ignored.defaultPrevented).toBe(false);
+    }
+    expect(onNavigate).toHaveBeenCalledTimes(2);
+
+    const winController = createElectronPointerNavigationController({
+      platform: 'win32',
+      canNavigate: () => true,
+      onNavigate,
+    });
+    const winEvent = makeKeyEvent({ key: 'ArrowLeft', metaKey: true });
+    winController.handleKeyDown(winEvent);
+    expect(winEvent.defaultPrevented).toBe(false);
+    expect(onNavigate).toHaveBeenCalledTimes(2);
+
+    winController.dispose();
+    controller.dispose();
+  });
+
+  it('preserves Cmd+ArrowLeft/Right inside text inputs while allowing non-text controls', () => {
+    const onNavigate = vi.fn();
+    const controller = createElectronPointerNavigationController({
+      platform: 'darwin',
+      canNavigate: () => true,
+      onNavigate,
+    });
+
+    const textInput = document.createElement('input');
+    textInput.type = 'text';
+    const textarea = document.createElement('textarea');
+    const editable = document.createElement('div');
+    editable.setAttribute('role', 'textbox');
+    editable.setAttribute('contenteditable', 'true');
+    const nestedInEditable = document.createElement('span');
+    editable.appendChild(nestedInEditable);
+    const inheritedEditable = document.createElement('div');
+    inheritedEditable.setAttribute('contenteditable', 'inherit');
+    const nestedInInherited = document.createElement('span');
+    inheritedEditable.appendChild(nestedInInherited);
+    editable.appendChild(inheritedEditable);
+    const nonEditableIsland = document.createElement('div');
+    nonEditableIsland.setAttribute('contenteditable', 'false');
+    const islandButton = document.createElement('button');
+    const islandInput = document.createElement('input');
+    islandInput.type = 'text';
+    nonEditableIsland.append(islandButton, islandInput);
+    editable.appendChild(nonEditableIsland);
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox';
+    const button = document.createElement('button');
+    const shadowHost = document.createElement('div');
+    const shadowRoot = shadowHost.attachShadow({ mode: 'open' });
+    const shadowInput = document.createElement('input');
+    shadowInput.type = 'text';
+    shadowRoot.appendChild(shadowInput);
+    document.body.append(textInput, textarea, editable, checkbox, button, shadowHost);
+
+    try {
+      for (const el of [textInput, textarea, editable, nestedInEditable, nestedInInherited, islandInput]) {
+        expect(isEditableHistoryNavigationTarget(el)).toBe(true);
+        const event = makeKeyEvent({ key: 'ArrowLeft', metaKey: true, target: el });
+        controller.handleKeyDown(event);
+        expect(event.defaultPrevented).toBe(false);
+      }
+      expect(onNavigate).not.toHaveBeenCalled();
+
+      // Open Shadow DOM input retargeted to shadowHost must still be preserved via composedPath().
+      const shadowEvent = makeKeyEvent({ key: 'ArrowLeft', metaKey: true, target: shadowHost });
+      Object.defineProperty(shadowEvent, 'composedPath', {
+        value: () => [shadowInput, shadowRoot, shadowHost, document.body],
+      });
+      controller.handleKeyDown(shadowEvent);
+      expect(shadowEvent.defaultPrevented).toBe(false);
+      expect(onNavigate).not.toHaveBeenCalled();
+
+      // Active editable element also blocks even if event target is window/body.
+      textInput.focus();
+      const bodyEvent = makeKeyEvent({ key: 'ArrowLeft', metaKey: true, target: document.body });
+      controller.handleKeyDown(bodyEvent);
+      expect(bodyEvent.defaultPrevented).toBe(false);
+      expect(onNavigate).not.toHaveBeenCalled();
+      textInput.blur();
+
+      for (const el of [checkbox, button, islandButton]) {
+        expect(isEditableHistoryNavigationTarget(el)).toBe(false);
+        const event = makeKeyEvent({ key: 'ArrowRight', metaKey: true, target: el });
+        controller.handleKeyDown(event);
+        expect(event.defaultPrevented).toBe(true);
+      }
+      expect(onNavigate).toHaveBeenCalledTimes(3);
+    } finally {
+      textInput.remove();
+      textarea.remove();
+      editable.remove();
+      checkbox.remove();
+      button.remove();
+      shadowHost.remove();
+      controller.dispose();
+    }
+  });
+
+  it('prevents stray arrow handling at history bounds and yields when navigation is blocked', () => {
+    const onNavigate = vi.fn();
+    let blocked = false;
+    const controller = createElectronPointerNavigationController({
+      platform: 'darwin',
+      canNavigate: () => false,
+      onNavigate,
+      isBlocked: () => blocked,
+    });
+
+    const atBound = makeKeyEvent({ key: 'ArrowLeft', metaKey: true });
+    const stopPropagation = vi.spyOn(atBound, 'stopPropagation');
+    controller.handleKeyDown(atBound);
+    expect(atBound.defaultPrevented).toBe(true);
+    expect(stopPropagation).toHaveBeenCalledTimes(1);
+    expect(onNavigate).not.toHaveBeenCalled();
+
+    blocked = true;
+    const whileBlocked = makeKeyEvent({ key: 'ArrowLeft', metaKey: true });
+    controller.handleKeyDown(whileBlocked);
+    expect(whileBlocked.defaultPrevented).toBe(false);
+    expect(onNavigate).not.toHaveBeenCalled();
 
     controller.dispose();
   });

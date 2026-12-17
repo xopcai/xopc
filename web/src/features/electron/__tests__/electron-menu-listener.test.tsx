@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetElectronHistorySnapshotForTests } from '@/components/shell/electron-history-state';
 import { useChatSessionStore } from '@/features/chat/session/chat-session-store';
 import { ElectronMenuListener } from '@/features/electron/electron-menu-listener';
+import { APP_SHORTCUT_RECORDING_EVENT } from '@/features/voice/voice-input-shortcut-events';
 import { APP_CLOSE_ACTIVE_EVENT, resetActiveRegionTrackerForTests } from '@/lib/close-active-shortcut';
 
 let onCloseActiveCb: ((payload: { embeddedBrowserFocused?: boolean }) => void) | null = null;
@@ -276,5 +277,77 @@ describe('ElectronMenuListener smart close & new chat', () => {
     // Main-process IPC forward navigation returns to /notes.
     await act(async () => onHistoryNavigateCb?.(1));
     expect(container.querySelector('[data-testid="path"]')?.textContent).toBe('/notes');
+  });
+
+  it('navigates history on macOS Cmd+ArrowLeft/ArrowRight without hijacking text editors, tab arrow handlers, or shortcut recording', async () => {
+    const tabKeyDown = vi.fn();
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/assistant']}>
+          <ElectronMenuListener />
+          <LocationProbe />
+          <button type="button" data-testid="tab-btn" onKeyDown={tabKeyDown}>
+            Tab
+          </button>
+        </MemoryRouter>,
+      );
+    });
+
+    await act(async () => onNavigateCb?.('/notes'));
+    expect(container.querySelector('[data-testid="path"]')?.textContent).toBe('/notes');
+
+    // Focus a tab button that listens to ArrowLeft/ArrowRight; Cmd+ArrowLeft must navigate history first.
+    const tabButton = container.querySelector<HTMLButtonElement>('[data-testid="tab-btn"]')!;
+    tabButton.focus();
+    await act(async () => {
+      tabButton.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowLeft', metaKey: true, bubbles: true, cancelable: true }),
+      );
+    });
+    expect(container.querySelector('[data-testid="path"]')?.textContent).toBe('/assistant');
+    expect(tabKeyDown).not.toHaveBeenCalled();
+
+    // Cmd+ArrowRight navigates forward to /notes.
+    await act(async () => {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowRight', metaKey: true, bubbles: true, cancelable: true }),
+      );
+    });
+    expect(container.querySelector('[data-testid="path"]')?.textContent).toBe('/notes');
+
+    // Focused chat composer must keep Cmd+ArrowLeft for line-start cursor movement.
+    const composer = container.querySelector<HTMLElement>('[role="textbox"]')!;
+    composer.focus();
+    let composerEvent!: KeyboardEvent;
+    await act(async () => {
+      composerEvent = new KeyboardEvent('keydown', {
+        key: 'ArrowLeft',
+        metaKey: true,
+        bubbles: true,
+        cancelable: true,
+      });
+      composer.dispatchEvent(composerEvent);
+    });
+    expect(composerEvent.defaultPrevented).toBe(false);
+    expect(container.querySelector('[data-testid="path"]')?.textContent).toBe('/notes');
+    composer.blur();
+
+    // Active shortcut recording must not trigger history navigation.
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent(APP_SHORTCUT_RECORDING_EVENT, { detail: { active: true } }));
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowLeft', metaKey: true, bubbles: true, cancelable: true }),
+      );
+    });
+    expect(container.querySelector('[data-testid="path"]')?.textContent).toBe('/notes');
+
+    // Ending shortcut recording restores Cmd+ArrowLeft navigation.
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent(APP_SHORTCUT_RECORDING_EVENT, { detail: { active: false } }));
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowLeft', metaKey: true, bubbles: true, cancelable: true }),
+      );
+    });
+    expect(container.querySelector('[data-testid="path"]')?.textContent).toBe('/assistant');
   });
 });

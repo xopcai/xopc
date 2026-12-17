@@ -1,4 +1,4 @@
-import { PanelRight, Globe, FileText, Folders, FolderOpen, ListTodo, Maximize2, MessageSquare, Minimize2, Play, Plus, X } from 'lucide-react';
+import { PanelRight, Globe, FileText, Folders, FolderOpen, ListTodo, Maximize2, MessageSquare, Minimize2, Play, Plus, SquareTerminal, X } from 'lucide-react';
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocation } from 'react-router-dom';
@@ -36,9 +36,12 @@ const WorkspaceFilePreviewPanel = lazy(() =>
 const FileReferencePreviewPanel = lazy(() =>
   import('@/features/workspace/file-reference-preview').then((m) => ({ default: m.FileReferencePreviewPanel })),
 );
+import { LazyWorkspaceTerminalTab } from '@/features/chat/terminal/lazy-workspace-terminal-tab';
+import { formatTerminalCwd } from '@/features/chat/terminal/workspace-terminal-registry';
 import { cn } from '@/lib/cn';
 import {
   APP_CLOSE_ACTIVE_EVENT,
+  focusPrimaryChatComposer,
   getLastActiveRegion,
   isRightWorkspaceInteractionActive,
   setLastActiveRegion,
@@ -47,9 +50,8 @@ import {
 import { isElectron } from '@/lib/electron-env';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
-import { EMPTY_WORKSPACE_PANE, useRightWorkspaceStore, type FileTab } from '@/stores/right-workspace-store';
+import { EMPTY_WORKSPACE_PANE, useRightWorkspaceStore, type FileTab, type TerminalTab } from '@/stores/right-workspace-store';
 import { useSideChatStore } from '@/stores/side-chat-store';
-import { useTerminalPanelStore } from '@/stores/terminal-panel-store';
 import { useWorkspacePreviewStore } from '@/stores/workspace-preview-store';
 import { useWorkspaceNavigation } from './workspace-navigation';
 import { useWorkspaceMotion } from './use-workspace-motion';
@@ -74,6 +76,7 @@ export function RightWorkspace({ scope, enabled = true, elevated = false, onDock
   const sideTreeOpen = useRightWorkspaceStore((s) => s.sideTreeOpen);
   const notice = useRightWorkspaceStore((s) => s.notices[scope]);
   const fileStatus = useRightWorkspaceStore((s) => s.fileStatus);
+  const newChatTerminal = useRightWorkspaceStore((s) => s.newChatTerminal);
   const embeddedBrowserTabs = useEmbeddedBrowserStore((s) => s.tabs);
   const sideTabs = useSideChatStore((s) => s.tabs);
   const sidePanes = useSideChatStore((s) => s.panes);
@@ -91,6 +94,7 @@ export function RightWorkspace({ scope, enabled = true, elevated = false, onDock
   const [treeOverlay, setTreeOverlay] = useState(false);
   const treeOverlayInset = useWorkspaceTreeInset(panelRef, treeOverlay, pane.activeId);
   const [browserTreeOpen, setBrowserTreeOpen] = useState(false);
+  const [terminalTreeOpen, setTerminalTreeOpen] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [closing, setClosing] = useState<string | null>(null);
   const [browserError, setBrowserError] = useState('');
@@ -169,7 +173,7 @@ export function RightWorkspace({ scope, enabled = true, elevated = false, onDock
   const maxPanelWidth = Math.max(minPanelWidth, available - chatMinimum);
   const single = available < (personalTasks ? 760 : 840);
   const taskDrawer = personalTasks && single;
-  const treePreference = active?.kind === 'browser' ? browserTreeOpen : active?.kind === 'sidechat' ? sideTreeOpen : fileTreeOpen;
+  const treePreference = active?.kind === 'browser' ? browserTreeOpen : active?.kind === 'terminal' ? terminalTreeOpen : active?.kind === 'sidechat' ? sideTreeOpen : fileTreeOpen;
   const clampPanelWidth = (value: number) => Math.max(minPanelWidth, Math.min(maxPanelWidth, value));
   const preferredWidth = personalTasks ? personalTasksWidth || 396
     : personalPreview ? available - (personalPreviewChatWidth || defaultPreviewChatWidth)
@@ -193,7 +197,7 @@ export function RightWorkspace({ scope, enabled = true, elevated = false, onDock
   const minimumPreviewWidth = fileLayout ? 240 : 460;
   const inlineTreeWidth = Math.min(treeWidth, Math.max(200, contentWidth - minimumPreviewWidth - 8));
   const canSplitTree = contentWidth >= minimumPreviewWidth + inlineTreeWidth + 8;
-  const treeVisible = treeHome || ((active?.kind === 'file' || active?.kind === 'sidechat' || active?.kind === 'browser') && treePreference && canSplitTree);
+  const treeVisible = treeHome || ((active?.kind === 'file' || active?.kind === 'sidechat' || active?.kind === 'browser' || active?.kind === 'terminal') && treePreference && canSplitTree);
   const treeOnly = treeHome && !canSplitTree;
   const treeShown = treeVisible || treeOverlay;
   const file = active?.kind === 'file' ? active : undefined;
@@ -267,6 +271,7 @@ export function RightWorkspace({ scope, enabled = true, elevated = false, onDock
     active,
     closeBrowser,
     closeFile,
+    closeTerminal,
     closeFloatingTasks,
     closeAssistantTasksPanel,
     floatingPersonalTasks,
@@ -283,6 +288,7 @@ export function RightWorkspace({ scope, enabled = true, elevated = false, onDock
     active,
     closeBrowser,
     closeFile,
+    closeTerminal,
     closeFloatingTasks,
     closeAssistantTasksPanel,
     floatingPersonalTasks,
@@ -325,6 +331,7 @@ export function RightWorkspace({ scope, enabled = true, elevated = false, onDock
       const hasRemainingTabs = current.workspaceTabs.length > 1;
       if (tab.kind === 'file') void current.closeFile(tab.id);
       else if (tab.kind === 'browser') void current.closeBrowser(tab.id);
+      else if (tab.kind === 'terminal') current.closeTerminal(tab.id);
       else if (tab.kind === 'sidechat') {
         window.dispatchEvent(new CustomEvent('workspace-close-sidechat', { detail: tab.sideChatId }));
       } else if (tab.kind === 'personal-tasks' && current.personalTasks) {
@@ -333,6 +340,9 @@ export function RightWorkspace({ scope, enabled = true, elevated = false, onDock
         current.store.remove(tab.id, current.scope);
       }
       setLastActiveRegion(hasRemainingTabs ? 'right-workspace' : 'main');
+      if (!hasRemainingTabs && tab.kind === 'terminal') {
+        requestAnimationFrame(() => { focusPrimaryChatComposer(); });
+      }
     };
     window.addEventListener(APP_CLOSE_ACTIVE_EVENT, onCloseActive);
     return () => window.removeEventListener(APP_CLOSE_ACTIVE_EVENT, onCloseActive);
@@ -406,10 +416,14 @@ export function RightWorkspace({ scope, enabled = true, elevated = false, onDock
       setDiscardRequested(false);
     } finally { setClosing(null); }
   }
+  function closeTerminal(id: string) {
+    store.remove(id, scope);
+  }
   function tabTitle(tab: (typeof pane.tabs)[number]) {
     if (tab.kind === 'home') return zh ? '新标签页' : 'New tab';
     if (tab.kind === 'browser-preview') return zh ? '浏览器预览' : tab.title;
     if (tab.kind === 'browser' && tab.title === 'Browser') return zh ? '浏览器' : 'Browser';
+    if (tab.kind === 'terminal') return tab.title === 'Terminal' ? (zh ? '终端' : 'Terminal') : tab.title;
     if (tab.kind === 'files') return zh ? '文件' : 'Files';
     if (tab.kind === 'personal-tasks') return zh ? '任务' : 'Tasks';
     return tab.title === 'Side chat' ? (zh ? '侧聊' : 'Side chat') : tab.title;
@@ -435,6 +449,7 @@ export function RightWorkspace({ scope, enabled = true, elevated = false, onDock
     if (treeOverlay) setTreeOverlay(false);
     else if (!treeVisible && !canSplitTree) setTreeOverlay(true);
     else if (active.kind === 'browser') setBrowserTreeOpen(!browserTreeOpen);
+    else if (active.kind === 'terminal') setTerminalTreeOpen(!terminalTreeOpen);
     else store.setTreeOpen(active.kind === 'sidechat' ? 'sidechat' : 'file', !treePreference);
   }
   const treeControl = active && !treeHome && active.kind !== 'home' && active.kind !== 'ui-surface' && !personalTasks ? <button type="button" className={cn(buttonClass, 'rounded-full border border-edge-subtle', treeShown && 'border-accent/20 bg-accent-soft text-accent-fg')} aria-label={zh ? '切换文件树' : 'Toggle file tree'} aria-pressed={treeShown} onClick={toggleTree}><Folders className="size-4" strokeWidth={1.75} aria-hidden /></button> : null;
@@ -479,6 +494,7 @@ export function RightWorkspace({ scope, enabled = true, elevated = false, onDock
     ...((active?.kind === 'sidechat' || creatingSideChat) && scope !== 'new' ? [scope] : []),
   ])];
   const allFiles = Object.entries(panes).flatMap(([owner, p]) => p.tabs.filter((t): t is FileTab => t.kind === 'file').map((tab) => ({ owner, tab })));
+  const allTerminals = Object.entries(panes).flatMap(([owner, p]) => p.tabs.filter((t): t is TerminalTab => t.kind === 'terminal').map((tab) => ({ owner, tab })));
 
   const retainedFiles = new Set([...allFiles].sort((a, b) => b.tab.visitedAt - a.tab.visitedAt).slice(0, 8).map(({ tab }) => tab.id));
   const personalPreviewTasksButton = personalPreview && (single || workspaceExpanded) ? (
@@ -574,17 +590,18 @@ export function RightWorkspace({ scope, enabled = true, elevated = false, onDock
             {dropBefore ? <span data-tab-drop-indicator="before" aria-hidden className="pointer-events-none absolute -left-0.5 top-1/2 z-30 h-5 w-0.5 -translate-y-1/2 rounded-full bg-accent shadow-[0_0_0_2px_var(--color-surface-base)]" /> : null}
             <button role="tab" id={`workspace-tab-${tab.id}`} aria-controls="workspace-content" aria-selected={tab.id === pane.activeId} tabIndex={tab.id === pane.activeId ? 0 : -1}
               draggable={false}
-              title={tab.kind === 'file' ? tab.path || title : title} className={cn('flex max-w-56 items-center gap-1.5 rounded-md px-2 py-1 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent', canDrag && (dragging ? 'cursor-grabbing' : 'cursor-grab'))} onClick={() => select(tab.id)} onDoubleClick={() => { if (tab.kind === 'file') store.keepFileOpen(tab.id); }}>
+              title={tab.kind === 'file' ? tab.path || title : tab.kind === 'terminal' && tab.cwd ? formatTerminalCwd(tab.cwd) : title} className={cn('flex max-w-56 items-center gap-1.5 rounded-md px-2 py-1 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent', canDrag && (dragging ? 'cursor-grabbing' : 'cursor-grab'))} onClick={() => select(tab.id)} onDoubleClick={() => { if (tab.kind === 'file') store.keepFileOpen(tab.id); }}>
               {tab.kind === 'browser' ? (
                 embeddedBrowserTabs[tab.id]?.managed?.status === 'running' || embeddedBrowserTabs[tab.id]?.control?.status === 'active'
                   ? <Play className="size-3 shrink-0 fill-current text-fg" aria-hidden />
                   : <Globe className="size-4 shrink-0" aria-hidden />
-              ) : tab.kind === 'browser-preview' ? <Globe className="size-4 shrink-0" aria-hidden /> : tab.kind === 'sidechat' ? <MessageSquare className="size-4 shrink-0" aria-hidden /> : tab.kind === 'files' ? <FolderOpen className="size-4 shrink-0" aria-hidden /> : tab.kind === 'personal-tasks' ? <ListTodo className="size-4 shrink-0" aria-hidden /> : <FileIcon name={tab.title} />}
+              ) : tab.kind === 'browser-preview' ? <Globe className="size-4 shrink-0" aria-hidden /> : tab.kind === 'terminal' ? <SquareTerminal className="size-4 shrink-0" aria-hidden /> : tab.kind === 'sidechat' ? <MessageSquare className="size-4 shrink-0" aria-hidden /> : tab.kind === 'files' ? <FolderOpen className="size-4 shrink-0" aria-hidden /> : tab.kind === 'personal-tasks' ? <ListTodo className="size-4 shrink-0" aria-hidden /> : <FileIcon name={tab.title} />}
               <span className={cn("truncate", tab.kind === 'file' && tab.preview && "italic")}>{title}</span>{stateLabel ? <span className="shrink-0 text-xs text-fg-muted">{stateLabel}</span> : null}
             </button>
             <button data-tab-close draggable={false} className={cn(buttonClass, 'size-7')} tabIndex={tab.id === pane.activeId ? 0 : -1} aria-label={`${zh ? '关闭' : 'Close'} ${title}`} disabled={closing === tab.id} onClick={() => {
               if (tab.kind === 'file') void closeFile(tab.id);
               else if (tab.kind === 'browser') void closeBrowser(tab.id);
+              else if (tab.kind === 'terminal') closeTerminal(tab.id);
               else if (tab.kind !== 'sidechat') store.remove(tab.id, scope);
               else window.dispatchEvent(new CustomEvent('workspace-close-sidechat', { detail: tab.sideChatId }));
             }}><X className="size-3.5" aria-hidden /></button>
@@ -630,12 +647,32 @@ export function RightWorkspace({ scope, enabled = true, elevated = false, onDock
           <p className="max-w-64 text-sm text-fg-muted">{zh ? '从右侧文件列表打开文件，在这里查看内容。' : 'Open a file from the list on the right to view its contents here.'}</p>
         </div> : null}
         {active?.kind === 'home' && !creatingSideChat ? <WorkspaceStartPage tabs={pane.tabs} canCreateSideChat={scope !== 'new'} creating={Boolean(creating)}
+          canCreateTerminal={scope !== 'new' || newChatTerminal.available}
+          creatingTerminal={scope === 'new' && newChatTerminal.preparing}
           onBrowser={window.electronAPI?.browser ? () => store.openBrowser(undefined, scope) : undefined}
           onFiles={() => store.openFiles(scope)} onSideChat={() => useSideChatStore.getState().requestCreate(scope)} onActivate={select}
-          onTerminal={window.electronAPI?.terminal ? () => scope !== 'new' ? useTerminalPanelStore.getState().open(scope) : window.dispatchEvent(new Event('workspace-open-terminal')) : undefined} /> : null}
+          onTerminal={window.electronAPI?.terminal ? () => {
+            if (scope !== 'new') store.openTerminal(scope);
+            else window.dispatchEvent(new Event('workspace-open-terminal'));
+          } : undefined} /> : null}
         <Suspense fallback={null}>
           {Object.entries(panes).flatMap(([owner, p]) => p.tabs.filter(t => t.kind === 'browser').map(tab => <BrowserTabView key={tab.id} tab={tab} scope={owner} active={visible && owner === scope && active?.id === tab.id} />))}
         </Suspense>
+        {allTerminals.length > 0 && window.electronAPI?.terminal ? (
+          <Suspense fallback={null}>
+            {allTerminals.map(({ owner, tab }) => (
+              <LazyWorkspaceTerminalTab
+                key={tab.id}
+                tab={tab}
+                conversationId={owner}
+                visible={present && owner === scope && active?.id === tab.id}
+                active={present && visible && owner === scope && active?.id === tab.id}
+                resizing={resizing}
+                onCwdResolved={store.updateTerminalCwd}
+              />
+            ))}
+          </Suspense>
+        ) : null}
         <WorkspaceFileTargetsContext.Provider value={[
           { id: scope, label: zh ? '引用到主聊天' : 'Reference in main chat' },
           ...(file?.returnTo?.startsWith('side:') ? [{ id: file.returnTo.slice(5), label: zh ? '引用到来源侧聊' : 'Reference in source side chat' }] : []),
@@ -661,7 +698,7 @@ export function RightWorkspace({ scope, enabled = true, elevated = false, onDock
         onKeyDown={(e) => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); store.setTreeWidth(Math.min(contentWidth - minimumPreviewWidth - 8, inlineTreeWidth + (e.key === 'ArrowLeft' ? 20 : -20))); } }} /> : null}
       {treeOverlay ? <button data-browser-occluder style={{ top: treeOverlayInset }} className="absolute inset-0 z-20 bg-scrim" aria-label={zh ? '关闭文件树' : 'Close file tree'} onClick={() => setTreeOverlay(false)} /> : null}
       <div data-workspace-tree className={cn('min-h-0 min-w-0 flex-col overflow-hidden border-l border-edge-subtle bg-surface-base', treeShown ? 'flex' : 'hidden', treeOnly && 'flex-1', treeOverlay && 'absolute inset-y-0 right-0 z-30 bg-surface-base shadow-popover')} style={!treeOnly ? { width: treeOverlay ? treeWidth : inlineTreeWidth, ...(treeOverlay ? { top: treeOverlayInset } : {}) } : undefined}>
-        {Object.entries(trees).map(([key, root]) => <div key={key} className={cn('h-full min-h-0 flex-col', key === treeKey ? 'flex' : 'hidden')}><WorkspaceColumn embedded scope={root} onCloseTree={() => treeOverlay ? setTreeOverlay(false) : !treeHome ? active?.kind === 'browser' ? setBrowserTreeOpen(false) : store.setTreeOpen(active?.kind === 'sidechat' ? 'sidechat' : 'file', false) : active && store.remove(active.id, scope)} /></div>)}
+        {Object.entries(trees).map(([key, root]) => <div key={key} className={cn('h-full min-h-0 flex-col', key === treeKey ? 'flex' : 'hidden')}><WorkspaceColumn embedded scope={root} onCloseTree={() => treeOverlay ? setTreeOverlay(false) : !treeHome ? active?.kind === 'browser' ? setBrowserTreeOpen(false) : active?.kind === 'terminal' ? setTerminalTreeOpen(false) : store.setTreeOpen(active?.kind === 'sidechat' ? 'sidechat' : 'file', false) : active && store.remove(active.id, scope)} /></div>)}
       </div>
     </div>
     </WorkspaceTreeControlContext.Provider>

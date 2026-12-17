@@ -22,6 +22,7 @@ import { sideChatShortcutKeys } from '@/features/side-chat/side-chat-shortcut';
 
 type ShortcutEntry = {
   keys: string[];
+  alternateKeys?: string[];
   label: string;
   note?: string;
 };
@@ -82,6 +83,7 @@ function ShortcutEditor({
       `${modifier}+shift+w`,
       `${modifier}+j`,
       `${modifier}+,`,
+      ...(isMac ? ['meta+[', 'meta+]', 'meta+arrowleft', 'meta+arrowright'] : ['alt+arrowleft', 'alt+arrowright']),
     ];
     if (reserved.includes(next) || otherShortcuts.includes(next)) {
       setError(k.quickCaptureShortcutConflict);
@@ -275,7 +277,7 @@ function Kbd({ children }: { children: string }) {
   );
 }
 
-function ShortcutRow({ keys, label, note }: ShortcutEntry) {
+function ShortcutRow({ keys, alternateKeys, label, note }: ShortcutEntry) {
   return (
     <div className="flex items-center justify-between gap-4 py-2.5">
       <div className="min-w-0">
@@ -283,9 +285,17 @@ function ShortcutRow({ keys, label, note }: ShortcutEntry) {
         {note && <span className="ml-1.5 text-xs text-fg-muted">({note})</span>}
       </div>
       <div className="flex shrink-0 items-center gap-1">
-        {keys.map((k) => (
-          <Kbd key={k}>{k}</Kbd>
+        {keys.map((k, index) => (
+          <Kbd key={`${k}-${String(index)}`}>{k}</Kbd>
         ))}
+        {alternateKeys ? (
+          <>
+            <span aria-hidden="true" className="px-0.5 text-xs text-fg-subtle">/</span>
+            {alternateKeys.map((k, index) => (
+              <Kbd key={`alt-${k}-${String(index)}`}>{k}</Kbd>
+            ))}
+          </>
+        ) : null}
       </div>
     </div>
   );
@@ -353,8 +363,12 @@ export function KeyboardShortcutsSettingsPanel() {
       { keys: [MOD, 'K'], label: k.navCommandPalette },
       { keys: shortcutDisplayKeys(quickCaptureShortcut), label: k.navQuickCapture },
       ...(isElectron() ? [{ keys: [MOD, 'B'], label: k.navToggleSidebar }] : []),
-      ...(isElectron() ? [{ keys: isMac ? [MOD, '['] : ['Alt', '←'], label: k.navBack }] : []),
-      ...(isElectron() ? [{ keys: isMac ? [MOD, ']'] : ['Alt', '→'], label: k.navForward }] : []),
+      ...(isElectron()
+        ? [{ keys: isMac ? [MOD, '['] : ['Alt', '←'], ...(isMac ? { alternateKeys: [MOD, '←'] } : {}), label: k.navBack }]
+        : []),
+      ...(isElectron()
+        ? [{ keys: isMac ? [MOD, ']'] : ['Alt', '→'], ...(isMac ? { alternateKeys: [MOD, '→'] } : {}), label: k.navForward }]
+        : []),
       { keys: isMac ? [MOD, 'Shift', '['] : ['Ctrl', 'PageUp'], label: k.navPrevWorkspaceTab },
       { keys: isMac ? [MOD, 'Shift', ']'] : ['Ctrl', 'PageDown'], label: k.navNextWorkspaceTab },
       ...(isMac || isElectron() ? [{ keys: [MOD, 'T'], label: k.navNewWorkspaceTab }] : []),

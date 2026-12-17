@@ -335,6 +335,20 @@ struct AssistantView<Dock: View>: View {
         return sideChats.items(for: conversation?.id)
     }
 
+    private var ownsSideChatSheet: Bool {
+        guard isActive, canOpenSideChat, sideChats.sheetPresented, let openID = sideChats.openID else {
+            return false
+        }
+        if let item = sideChats.item(for: openID), !item.parentConversationId.isEmpty {
+            return item.parentConversationId == conversation?.id
+        }
+        return true
+    }
+
+    private var ownsSideChatQuotaSheet: Bool {
+        isActive && canOpenSideChat && sideChats.quotaSheetPresented
+    }
+
     private var activeStarterContextBinding: MobileChatStarterContextBinding? {
         guard isEmptyChatEligibleForStarters else { return nil }
         return starterDeck.activeContextBinding
@@ -1119,9 +1133,9 @@ struct AssistantView<Dock: View>: View {
                 }
             }
             .sheet(isPresented: Binding(
-                get: { sideChats.sheetPresented && sideChats.openID != nil },
+                get: { ownsSideChatSheet },
                 set: {
-                    if !$0 {
+                    if !$0, isActive, canOpenSideChat {
                         sideChats.collapse()
                     }
                 }
@@ -1149,9 +1163,9 @@ struct AssistantView<Dock: View>: View {
                 }
             }
             .sheet(isPresented: Binding(
-                get: { sideChats.quotaSheetPresented },
+                get: { ownsSideChatQuotaSheet },
                 set: {
-                    if !$0 {
+                    if !$0, isActive, canOpenSideChat {
                         sideChats.closeQuotaSheet()
                     }
                 }
@@ -1646,6 +1660,17 @@ struct AssistantView<Dock: View>: View {
         }
     }
 
+    private var hasVisibleAssistantReplyAfterLastUser: Bool {
+        let lastUserIndex = state.messages.lastIndex(where: { $0.role == "user" }) ?? -1
+        return state.messages.indices.contains { index in
+            index > lastUserIndex
+                && state.messages[index].role == "assistant"
+                && state.messages[index].turnId == state.runID
+                && state.messages[index].isVisibleInTimeline
+                && !state.messages[index].text.isEmpty
+        }
+    }
+
     @ViewBuilder
     private var timelineActivity: some View {
         if showsStagedProgress {
@@ -1656,13 +1681,16 @@ struct AssistantView<Dock: View>: View {
                 agent: currentAgent,
                 progress: state.runProgress,
                 paused: state.clarification != nil || state.activePendingSecretRequest != nil,
-                connected: canSendOnChatConnection
+                connected: canSendOnChatConnection,
+                isStopping: state.isStopping,
+                onStop: state.isRunActive ? {
+                    Task { await state.stop(using: GatewayClient(configuration: configuration)) }
+                } : nil
             )
             .id(state.runProgress.runID ?? "sending")
         } else if isAssistantConversation, state.isRunActive, state.errorMessage == nil,
                   state.clarification == nil, state.activePendingSecretRequest == nil,
-                  state.runProgress.runningTool != nil
-                  || !state.messages.contains(where: { $0.role == "assistant" && $0.turnId == state.runID && $0.isVisibleInTimeline && !$0.text.isEmpty })
+                  state.runProgress.runningTool != nil || !hasVisibleAssistantReplyAfterLastUser
         {
             LiveExecutionStatusBar(
                 configuration: configuration,
@@ -1671,7 +1699,11 @@ struct AssistantView<Dock: View>: View {
                 agent: currentAgent,
                 progress: state.runProgress,
                 paused: false,
-                connected: canSendOnChatConnection
+                connected: canSendOnChatConnection,
+                isStopping: state.isStopping,
+                onStop: {
+                    Task { await state.stop(using: GatewayClient(configuration: configuration)) }
+                }
             )
             .id(state.runID ?? "sending")
         }
@@ -1741,7 +1773,12 @@ struct AssistantView<Dock: View>: View {
                         composerFocused = false
                         scheduleSheetPresentation = ChatScheduleSheetPresentation(proposal: proposal)
                     },
-                    onAskInSideChat: canOpenSideChat ? { askInSideChat($0, sourceMessageID: message.id) } : nil
+                    onAskInSideChat: canOpenSideChat ? { askInSideChat($0, sourceMessageID: message.id) } : nil,
+                    canStopRun: state.isRunActive && message.role == "assistant" && message.turnId == state.runID,
+                    isStoppingRun: state.isStopping,
+                    onStopRun: {
+                        Task { await state.stop(using: GatewayClient(configuration: configuration)) }
+                    }
                 )
                 timelineBrowserActivity(browserStatus)
                 generatedMediaRows(media, maximumWidth: layout.messageWidth,
@@ -2349,12 +2386,7 @@ struct AssistantView<Dock: View>: View {
             showsVoiceCallInPanel: showsFloatingHeader && !isAssistantConversation,
             canStartVoiceCall: canStartRealtimeVoice,
             onStartVoiceCall: { startRealtimeVoice() },
-            isRunActive: state.isRunActive,
-            isStopping: state.isStopping,
             onInputFocusChanged: onInputFocusChanged,
-            onStop: {
-                Task { await state.stop(using: GatewayClient(configuration: configuration)) }
-            },
             onSend: { send() },
             onVoiceStart: prepareComposerVoiceInput,
             onVoiceAttachment: { send(voice: $0) },

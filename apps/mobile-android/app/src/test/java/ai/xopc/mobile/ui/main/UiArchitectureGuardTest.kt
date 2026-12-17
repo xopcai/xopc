@@ -321,7 +321,7 @@ class UiArchitectureGuardTest {
   }
 
   @Test
-  fun composerSendAndStopButtonsUseCompactMatchingCircles() {
+  fun composerSendButtonUsesCompactCircleWithoutComposerAbort() {
     assertEquals(32f, COMPOSER_ACTION_CIRCLE_SIZE.value)
     assertEquals(40f, COMPOSER_ACTION_TOUCH_WIDTH.value)
     assertEquals(44f, COMPOSER_ACTION_TOUCH_HEIGHT.value)
@@ -331,12 +331,13 @@ class UiArchitectureGuardTest {
     )
     val mainScreen = File(uiMainDir(), "MainScreen.kt").readText()
     assertTrue(mainScreen.contains("testTag(\"assistant-send-circle\")"))
-    assertTrue(mainScreen.contains("testTag(\"assistant-stop-circle\")"))
-    assertTrue(mainScreen.contains("R.drawable.action_arrow_up"))
     assertTrue(
-      "Stop button must not paint CircleShape directly on the outer IconButton",
-      !mainScreen.contains(".testTag(\"assistant-stop\")\n      .background("),
+      "Composer must not render an abort button; stop lives on the live execution status",
+      !mainScreen.contains("testTag(\"assistant-stop\")") && !mainScreen.contains("testTag(\"assistant-stop-circle\")"),
     )
+    assertTrue(mainScreen.contains("R.drawable.action_arrow_up"))
+    val liveStatus = File(uiMainDir(), "AssistantWaitingBubble.kt").readText()
+    assertTrue(liveStatus.contains("testTag(\"assistant-live-stop\")"))
     val sideChat = File(uiMainDir(), "SideChatSheet.kt").readText()
     assertTrue(sideChat.contains(".size(COMPOSER_ACTION_CIRCLE_SIZE)"))
   }

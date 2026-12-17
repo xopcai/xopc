@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 
 import type { MessageAttachment } from '@/features/chat/messages/messages.types';
+import { disposeWorkspaceTerminal } from '@/features/chat/terminal/workspace-terminal-registry';
 import { useUiSurfaceStore } from '@/features/chat/ui-surface/ui-surface-store';
 import type { FileReferencePreview } from '@/features/workspace/file-reference-preview';
 import { useGatewayStore } from '@/stores/gateway-store';
@@ -28,6 +29,16 @@ export type FileTab = {
   visitedAt: number;
 };
 export type BrowserTab = { id: string; kind: 'browser'; title: string; initialUrl?: string; visitedAt: number; returnTo?: string };
+export const TERMINALS_PER_SESSION_MAX = 8;
+export type TerminalTab = {
+  id: string;
+  kind: 'terminal';
+  terminalKey: string;
+  title: string;
+  cwd?: string;
+  visitedAt: number;
+  returnTo?: string;
+};
 export type UiSurfaceTab = {
   id: string;
   kind: 'ui-surface';
@@ -39,7 +50,7 @@ export type UiSurfaceTab = {
   returnTo?: string;
 };
 export const ASSISTANT_TASKS_TAB_ID = 'personal-tasks';
-export type WorkspaceTab = BrowserTab | UiSurfaceTab | { id: string; kind: 'browser-preview'; mode?: 'extension' | 'managed'; title: string; visitedAt: number; returnTo?: string } | { id: string; kind: 'home' | 'files' | 'personal-tasks'; title: string; visitedAt: number; returnTo?: string } | FileTab | { id: string; kind: 'sidechat'; sideChatId: string; title: string; visitedAt: number; returnTo?: string };
+export type WorkspaceTab = BrowserTab | TerminalTab | UiSurfaceTab | { id: string; kind: 'browser-preview'; mode?: 'extension' | 'managed'; title: string; visitedAt: number; returnTo?: string } | { id: string; kind: 'home' | 'files' | 'personal-tasks'; title: string; visitedAt: number; returnTo?: string } | FileTab | { id: string; kind: 'sidechat'; sideChatId: string; title: string; visitedAt: number; returnTo?: string };
 export type WorkspacePane = { open: boolean; tabs: WorkspaceTab[]; activeId: string | null; assistantDetailsOpen?: boolean };
 export const EMPTY_WORKSPACE_PANE: WorkspacePane = { open: false, tabs: [], activeId: null };
 
@@ -66,7 +77,7 @@ function layoutRead(key: string, fallback: number): number {
 function persist(state: Stored) {
   try {
     const panes = Object.fromEntries(Object.entries(state.panes).map(([key, p]) => [key, {
-      ...p, tabs: p.tabs.filter((t) => t.kind !== 'browser' && t.kind !== 'browser-preview' && t.kind !== 'ui-surface' && (t.kind !== 'file' || (!t.attachment && !t.reference))).map((t) => ({ ...t })),
+      ...p, tabs: p.tabs.filter((t) => t.kind !== 'browser' && t.kind !== 'browser-preview' && t.kind !== 'terminal' && t.kind !== 'ui-surface' && (t.kind !== 'file' || (!t.attachment && !t.reference))).map((t) => ({ ...t })),
     }]));
     sessionStorage.setItem(STORAGE_KEY, JSON.stringify({ version: 1, identity: useGatewayStore.getState().conversationId, gateway: useGatewayStore.getState().baseUrl, panes }));
   } catch { /* Storage can be unavailable or full. */ }
@@ -105,6 +116,11 @@ type State = Stored & {
   openManagedBrowserTab: (workspaceTabId: string, scope: string, title?: string, initialUrl?: string, focus?: boolean) => void;
   openBrowser: (url?: string, scope?: string, returnTo?: string) => string;
   updateBrowserTitle: (id: string, title: string) => void;
+  openTerminal: (scope?: string, returnTo?: string) => string;
+  toggleTerminal: (scope?: string) => void;
+  updateTerminalCwd: (id: string, cwd: string) => void;
+  newChatTerminal: { available: boolean; preparing: boolean };
+  setNewChatTerminal: (next: { available: boolean; preparing: boolean }) => void;
   setScope: (scope: string) => void;
   setOpen: (open: boolean, scope?: string) => void;
   activate: (id: string | null, scope?: string) => void;
@@ -149,6 +165,12 @@ export const useRightWorkspaceStore = create<State>((set, get) => {
       }
     },
     scope: EMPTY_WORKSPACE_SCOPE,
+    newChatTerminal: { available: false, preparing: false },
+    setNewChatTerminal: (next) => set((state) => (
+      state.newChatTerminal.available === next.available && state.newChatTerminal.preparing === next.preparing
+        ? state
+        : { newChatTerminal: next }
+    )),
     setScope: (scope) => set({ scope }),
     migrateScope: (from, to) => {
       const source = get().panes[from];
@@ -163,7 +185,13 @@ export const useRightWorkspaceStore = create<State>((set, get) => {
       const id = crypto.randomUUID();
       commit(scope, (p) => {
         const tabs = [...p.tabs];
-        tabs.splice(Math.max(0, tabs.findIndex((t) => t.id === p.activeId) + 1), 0, { id, kind: 'home', title: 'New tab', visitedAt: Date.now() });
+        tabs.splice(Math.max(0, tabs.findIndex((t) => t.id === p.activeId) + 1), 0, {
+          id,
+          kind: 'home',
+          title: 'New tab',
+          visitedAt: Date.now(),
+          returnTo: p.activeId ?? undefined,
+        });
         return { open: true, tabs, activeId: id };
       });
       return id;
@@ -242,6 +270,67 @@ export const useRightWorkspaceStore = create<State>((set, get) => {
         if (pane.tabs.some(t => t.id === id && t.kind === 'browser' && t.title !== title)) commit(scope, p => ({ ...p, tabs: p.tabs.map(t => t.id === id ? { ...t, title: title.slice(0, 200) } : t) }));
       }
     },
+    openTerminal: (scope = get().scope, returnTo) => {
+      const pane = get().panes[scope] ?? EMPTY_WORKSPACE_PANE;
+      const existingTerminals = pane.tabs.filter((t): t is TerminalTab => t.kind === 'terminal');
+      if (existingTerminals.length >= TERMINALS_PER_SESSION_MAX) {
+        const latest = [...existingTerminals].sort((a, b) => b.visitedAt - a.visitedAt)[0];
+        if (latest) {
+          get().activate(latest.id, scope);
+          return latest.id;
+        }
+      }
+      const home = pane.tabs.find((t) => t.id === pane.activeId && t.kind === 'home');
+      const terminalKey = crypto.randomUUID();
+      const id = `terminal:${terminalKey}`;
+      const tab: TerminalTab = {
+        id,
+        kind: 'terminal',
+        terminalKey,
+        title: 'Terminal',
+        visitedAt: Date.now(),
+        returnTo: returnTo ?? (home ? home.returnTo : pane.activeId ?? undefined),
+      };
+      commit(scope, (p) => {
+        const tabs = [...p.tabs];
+        const homeIndex = home ? tabs.findIndex((t) => t.id === home.id) : -1;
+        if (homeIndex >= 0) tabs[homeIndex] = tab;
+        else tabs.splice(Math.max(0, tabs.findIndex((t) => t.id === p.activeId) + 1), 0, tab);
+        return { ...p, open: true, activeId: id, tabs };
+      });
+      return id;
+    },
+    toggleTerminal: (scope = get().scope) => {
+      const pane = get().panes[scope] ?? EMPTY_WORKSPACE_PANE;
+      const active = pane.tabs.find((t) => t.id === pane.activeId);
+      if (pane.open && active?.kind === 'terminal') {
+        get().setOpen(false, scope);
+        return;
+      }
+      const existingTerminals = pane.tabs.filter((t): t is TerminalTab => t.kind === 'terminal');
+      if (existingTerminals.length > 0) {
+        const latest = [...existingTerminals].sort((a, b) => b.visitedAt - a.visitedAt)[0];
+        if (latest) {
+          get().activate(latest.id, scope);
+          return;
+        }
+      }
+      get().openTerminal(scope);
+    },
+    updateTerminalCwd: (id, cwd) => {
+      const normalized = cwd.replace(/[\\/]+$/, '');
+      const baseTitle = normalized ? (normalized.split(/[\\/]/).at(-1) || normalized) : 'Terminal';
+      for (const [scope, pane] of Object.entries(get().panes)) {
+        if (pane.tabs.some((t) => t.id === id && t.kind === 'terminal' && (t.cwd !== cwd || t.title !== baseTitle))) {
+          commit(scope, (p) => ({
+            ...p,
+            tabs: p.tabs.map((t) => (t.id === id && t.kind === 'terminal'
+              ? { ...t, cwd, title: baseTitle.slice(0, 200) }
+              : t)),
+          }));
+        }
+      }
+    },
     openFiles: (scope = get().scope) => {
       const p = get().panes[scope] ?? EMPTY_WORKSPACE_PANE;
       const existing = p.tabs.find((t) => t.kind === 'files');
@@ -265,7 +354,7 @@ export const useRightWorkspaceStore = create<State>((set, get) => {
           : [...pane.tabs, { id: ASSISTANT_TASKS_TAB_ID, kind: 'personal-tasks', title: 'Tasks', visitedAt: Date.now() }],
       };
     }),
-    closeAssistantTasks: (scope) => commit(scope, ({ assistantDetailsOpen, ...pane }) =>
+    closeAssistantTasks: (scope) => commit(scope, ({ assistantDetailsOpen: _assistantDetailsOpen, ...pane }) =>
       pane.activeId === ASSISTANT_TASKS_TAB_ID ? { ...pane, open: false } : pane),
     setOpen: (open, scope = get().scope) => {
       if (open && !get().panes[scope]?.tabs.length) { get().openTools(scope); return; }
@@ -390,6 +479,8 @@ export const useRightWorkspaceStore = create<State>((set, get) => {
       });
       if (removed?.kind === 'ui-surface') {
         useUiSurfaceStore.getState().setDisplayMode(removed.surfaceId, 'inline');
+      } else if (removed?.kind === 'terminal') {
+        disposeWorkspaceTerminal(removed.terminalKey);
       }
     },
     setWidth: (width) => { set({ width }); try { localStorage.setItem('xopc:workspace-width', String(width)); } catch { /* Optional preference. */ } },
@@ -397,7 +488,15 @@ export const useRightWorkspaceStore = create<State>((set, get) => {
     setPersonalPreviewChatWidth: (personalPreviewChatWidth) => { set({ personalPreviewChatWidth }); try { localStorage.setItem('xopc:personal-preview-chat-width', String(personalPreviewChatWidth)); } catch { /* Optional preference. */ } },
     setTreeWidth: (treeWidth) => { set({ treeWidth: Math.max(200, Math.min(320, treeWidth)) }); try { localStorage.setItem('xopc:workspace-tree-width', String(get().treeWidth)); } catch { /* Optional preference. */ } },
     setTreeOpen: (kind, open) => set(kind === 'file' ? { fileTreeOpen: open } : { sideTreeOpen: open }),
-    reset: () => { set({ panes: {}, fileStatus: {}, notices: {}, scope: EMPTY_WORKSPACE_SCOPE }); persist(get()); },
+    reset: () => {
+      for (const pane of Object.values(get().panes)) {
+        for (const tab of pane.tabs) {
+          if (tab.kind === 'terminal') disposeWorkspaceTerminal(tab.terminalKey);
+        }
+      }
+      set({ panes: {}, fileStatus: {}, notices: {}, scope: EMPTY_WORKSPACE_SCOPE, newChatTerminal: { available: false, preparing: false } });
+      persist(get());
+    },
   };
 });
 

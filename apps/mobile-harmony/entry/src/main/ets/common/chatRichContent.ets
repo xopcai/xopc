@@ -21,7 +21,7 @@ export function chatIsSilentReplyFragment(text: string, streaming: boolean): boo
 }
 
 export function chatAnswerText(row: XopcChatRow): string {
-  if (!row.blocks) return row.text;
+  if (!row.blocks) return row.text.trim();
   return row.blocks.filter((block: XopcChatBlock): boolean => chatIsAnswerBlock(block, !!row.live))
     .map((block: XopcChatBlock): string => block.text).join('\n').trim();
 }

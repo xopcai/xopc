@@ -2671,6 +2671,7 @@ internal fun MainContent(
                 onAddDraftRef = onAddDraftRef,
                 onSessionFileContent = onNoteFileContent,
                 onRetryPendingInput = onRetryPendingInput,
+                onStopRun = onStopRun,
                 onReloadModels = onReloadModels,
                 onSelectModel = onSelectModel,
                 onSelectThinking = onSelectThinking,
@@ -4307,8 +4308,8 @@ private fun AssistantComposer(connection: ConnectionUiState, composerValue: Text
     connection.draftAttachments.isNotEmpty()
   val expandedComposer = (rootChat && composerFocused && WindowInsets.isImeVisible && !showVoicePad) ||
     composerValue.text.isNotEmpty() || connection.draftRefs.isNotEmpty() || connection.draftAttachments.isNotEmpty()
-  val showRootVoiceToggle = showVoicePad || (!hasPayload && connection.activeRunId == null)
-  val voiceToggleDisabled = voiceBusy || voicePhase != "idle" || connection.sending
+  val showRootVoiceToggle = showVoicePad || !hasPayload
+  val voiceToggleDisabled = voiceBusy || voicePhase != "idle"
   val lifecycleOwner = LocalLifecycleOwner.current
   var foreground by remember(lifecycleOwner) {
     mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
@@ -4427,7 +4428,7 @@ private fun AssistantComposer(connection: ConnectionUiState, composerValue: Text
         if (!expandedComposer) {
           if (!rootChat) AssistantAddAction(connection, actionsOpen, toggleActions, voiceBusy || voiceHeld)
           else if (showRootVoiceToggle) VoiceInputToggle(voiceMode, voiceToggleDisabled, onVoiceToggle)
-          AssistantComposerButtons(connection, onSendMessage, onStopRun, voiceBusy || voiceHeld)
+          AssistantComposerButtons(connection, onSendMessage, voiceBusy || voiceHeld)
         }
       }
       if (expandedComposer) {
@@ -4438,7 +4439,7 @@ private fun AssistantComposer(connection: ConnectionUiState, composerValue: Text
           Spacer(Modifier.weight(1f))
           if (!rootChat) AssistantAddAction(connection, actionsOpen, toggleActions, voiceBusy || voiceHeld)
           else if (showRootVoiceToggle) VoiceInputToggle(voiceMode, voiceToggleDisabled, onVoiceToggle)
-          AssistantComposerButtons(connection, onSendMessage, onStopRun, voiceBusy || voiceHeld)
+          AssistantComposerButtons(connection, onSendMessage, voiceBusy || voiceHeld)
         }
       }
     }
@@ -4634,47 +4635,24 @@ internal val COMPOSER_ACTION_TOUCH_HEIGHT = 44.dp
 
 @Composable
 private fun AssistantComposerButtons(connection: ConnectionUiState,
-  onSendMessage: () -> Unit, onStopRun: () -> Unit, voiceBusy: Boolean) {
+  onSendMessage: () -> Unit, voiceBusy: Boolean) {
   val hasPayload = connection.draftText.isNotBlank() || connection.draftRefs.isNotEmpty() ||
     connection.draftAttachments.isNotEmpty()
   if (hasPayload) {
     val sendLabel = stringResource(R.string.assistant_send)
-    val sendEnabled = !voiceBusy && !connection.sending && !connection.taskScopeLoading &&
+    val sendEnabled = !voiceBusy && !connection.taskScopeLoading &&
       !connection.attachmentLoading &&
       (if (connection.realtimeStatus == "connected") connection.draftModelReady else connection.canQueueChat(connection.draftText)) &&
       connection.pendingInput == null && !connection.isConversationDeleting(connection.selectedConversationId)
-    val sendCircleColor = when {
-      connection.sending -> MaterialTheme.colorScheme.surfaceContainerHigh
-      sendEnabled -> LocalChatColors.current.action
-      else -> LocalChatColors.current.action.copy(alpha = 0.38f)
-    }
+    val sendCircleColor = if (sendEnabled) LocalChatColors.current.action else LocalChatColors.current.action.copy(alpha = 0.38f)
     IconButton(onClick = onSendMessage,
       modifier = Modifier.size(width = COMPOSER_ACTION_TOUCH_WIDTH, height = COMPOSER_ACTION_TOUCH_HEIGHT)
         .semantics { contentDescription = sendLabel }.testTag("assistant-send"),
       enabled = sendEnabled) {
       Box(Modifier.size(COMPOSER_ACTION_CIRCLE_SIZE).background(sendCircleColor, CircleShape)
         .testTag("assistant-send-circle"), contentAlignment = Alignment.Center) {
-        if (connection.sending) BrandLoadingIndicator(extent = 18.dp)
-        else Icon(painterResource(R.drawable.action_arrow_up), contentDescription = null,
+        Icon(painterResource(R.drawable.action_arrow_up), contentDescription = null,
           modifier = Modifier.size(16.dp), tint = LocalChatColors.current.onAction)
-      }
-    }
-  }
-  if (connection.activeRunId != null) {
-    val stopLabel = stringResource(if (connection.stoppingRun) R.string.assistant_stopping
-      else R.string.assistant_stop)
-    if (connection.stoppingRun) Text(stopLabel, style = MaterialTheme.typography.labelSmall,
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
-      modifier = Modifier.padding(end = 4.dp))
-    val stopCircleColor = MaterialTheme.colorScheme.onSurface.copy(
-      alpha = if (connection.stoppingRun) 0.55f else 1f)
-    IconButton(onClick = onStopRun,
-      modifier = Modifier.size(width = COMPOSER_ACTION_TOUCH_WIDTH, height = COMPOSER_ACTION_TOUCH_HEIGHT)
-        .semantics { contentDescription = stopLabel }.testTag("assistant-stop"),
-      enabled = !connection.stoppingRun) {
-      Box(Modifier.size(COMPOSER_ACTION_CIRCLE_SIZE).background(stopCircleColor, CircleShape)
-        .testTag("assistant-stop-circle"), contentAlignment = Alignment.Center) {
-        Box(Modifier.size(10.dp).background(MaterialTheme.colorScheme.surface, RoundedCornerShape(2.5.dp)))
       }
     }
   }
@@ -4690,6 +4668,7 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
   onAddDraftRef: (ReferencePickerItem) -> Boolean,
   onSessionFileContent: suspend (String) -> ByteArray,
   onRetryPendingInput: () -> Unit,
+  onStopRun: () -> Unit = {},
   onReloadModels: () -> Unit, onSelectModel: (String) -> Unit,
   onSelectThinking: (String) -> Unit, onSelectServiceTier: (String) -> Unit,
   approvalPolicyActions: ApprovalPolicyActions = ApprovalPolicyActions(),
@@ -4832,16 +4811,25 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
   val optimisticSentAtMs = remember(connection.chatSendMessageId) {
     maxOf(System.currentTimeMillis(), connection.messages.mapNotNull { it.timestampMs }.maxOrNull() ?: 0L)
   }
-  val optimisticUser = remember(connection.chatSendMessageId, connection.optimisticText, connection.messages) {
+  val optimisticUser = remember(connection.chatSendMessageId, connection.optimisticText, connection.messages, connection.liveMessages) {
     connection.chatSendMessageId?.takeIf { id ->
-      connection.optimisticText.isNotBlank() && connection.messages.none { it.renderId == id }
+      connection.optimisticText.isNotBlank() &&
+        connection.messages.none { it.renderId == id || it.id == id } &&
+        connection.liveMessages.none { it.renderId == id || it.id == id }
     }?.let { ConversationMessage(it, "user", connection.optimisticText, timestampMs = optimisticSentAtMs) }
   }
-  val presentationHistory = remember(connection.messages, optimisticUser) {
-    ChatPresentationHistory(if (optimisticUser == null) connection.messages else connection.messages + optimisticUser)
+  val appendOptimisticAfterLive = optimisticUser != null && connection.activeRunId == null
+  val presentationHistory = remember(connection.messages, optimisticUser, appendOptimisticAfterLive) {
+    ChatPresentationHistory(
+      if (optimisticUser == null || appendOptimisticAfterLive) connection.messages
+      else connection.messages + optimisticUser,
+    )
   }
-  val displayMessages = remember(presentationHistory, connection.liveMessages) {
-    presentationHistory.withLive(connection.liveMessages)
+  val displayMessages = remember(presentationHistory, connection.liveMessages, optimisticUser, appendOptimisticAfterLive) {
+    presentationHistory.withLive(
+      live = connection.liveMessages,
+      trailingOptimistic = if (appendOptimisticAfterLive) optimisticUser else null,
+    )
   }
   val is24HourFormat = DateFormat.is24HourFormat(context)
   var timestampNowMs by remember { mutableStateOf(System.currentTimeMillis()) }
@@ -4860,8 +4848,11 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
   } == true
   val showStagedProgress = !isAssistantChat && (connection.sending || connection.activeRunId != null ||
     connection.runProgress.terminalStatus != null)
-  val answerStarted = displayMessages.asReversed().any { it.role == "assistant" && it.turnId == connection.runProgress.runId &&
-    it.answerConfirmed && it.text.isNotBlank() }
+  val lastUserIndex = displayMessages.indexOfLast { it.role == "user" }
+  val answerStarted = displayMessages.drop(lastUserIndex + 1).any {
+    it.role == "assistant" && it.turnId == connection.runProgress.runId &&
+      it.answerConfirmed && it.text.isNotBlank()
+  }
   val latestConnection by rememberUpdatedState(connection)
   val selectedMessageConversationId = connection.selectedConversationId
   val mediaScope = connection.profile?.let { profile ->
@@ -5011,10 +5002,14 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
   val answeredSecrets = remember(connection.secretRequests) {
     connection.secretRequests.filter { !it.isPending }
   }
+  val hasActiveLiveAnswer = connection.activeRunId != null &&
+    connection.liveMessages.any {
+      it.isVisibleInTimeline() && it.text.isNotBlank() &&
+        (it.turnId == null || it.turnId == connection.activeRunId)
+    }
   val showAssistantWaiting = isAssistantChat && (connection.sending || connection.activeRunId != null) && !connection.runError &&
     connection.clarification == null && connection.activeSecretRequest == null &&
-    (connection.runProgress.runningTool != null ||
-      !connection.liveMessages.any { it.isVisibleInTimeline() && it.text.isNotBlank() })
+    (connection.runProgress.runningTool != null || !hasActiveLiveAnswer)
   val hasUnanchoredMedia = generatedCards.containsKey("")
   val hasHandoffIncoming = !isAssistantChat && connection.handoffFrom != null
   val hasHandoffOutgoing = !isAssistantChat && connection.handoffs.isNotEmpty()
@@ -5516,7 +5511,8 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
             userScrolledTowardLatest = false
           },
             streaming = followBottom && connection.activeRunId != null && isLive,
-            actionsEnabled = message.id in historyMessageIds,
+            actionsEnabled = message.id in historyMessageIds ||
+              (connection.activeRunId != null && message.role == "assistant" && message.turnId == connection.activeRunId),
             onMore = {
               selectingMessageId = null
               messageActionsId = message.id
@@ -5525,10 +5521,24 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
             onEndSelection = { if (selectingMessageId == message.id) selectingMessageId = null },
             onDismissMenu = { messageActionsId = null },
             menuContent = messageActionsId?.takeIf { it == message.id }
-              ?.let { id -> connection.messages.firstOrNull { it.id == id } }?.let { actionsMessage ->
+              ?.let { id -> displayMessages.firstOrNull { it.id == id } }?.let { actionsMessage ->
               {
-                val hasText = actionsMessage.text.isNotBlank()
-                val codeText = remember(actionsMessage.text) { extractMarkdownCodeBlocks(actionsMessage.text) }
+                val canStopThisRun = connection.activeRunId != null && actionsMessage.role == "assistant" &&
+                  actionsMessage.turnId == connection.activeRunId
+                if (canStopThisRun) {
+                  MessageMenuItem(
+                    if (connection.stoppingRun) R.string.assistant_stopping else R.string.assistant_stop,
+                    R.drawable.action_close,
+                    "stop-run",
+                    enabled = !connection.stoppingRun,
+                  ) {
+                    messageActionsId = null
+                    onStopRun()
+                  }
+                }
+                val isPersistedMessage = actionsMessage.id in historyMessageIds
+                val hasText = isPersistedMessage && actionsMessage.text.isNotBlank()
+                val codeText = remember(actionsMessage.text) { if (isPersistedMessage) extractMarkdownCodeBlocks(actionsMessage.text) else "" }
                 if (hasText) {
                   MessageMenuItem(R.string.assistant_copy, R.drawable.message_copy, "copy") {
                     messageActionsId = null
@@ -5545,7 +5555,7 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
                     }
                   }
                 }
-                if (actionsMessage.role == "assistant") {
+                if (isPersistedMessage && actionsMessage.role == "assistant") {
                   val assistantIndex = connection.messages.indexOfFirst { it.id == actionsMessage.id }
                   val source = connection.messages.take(assistantIndex.coerceAtLeast(0)).lastOrNull { it.role == "user" }
                   if (source != null && source.text.isNotBlank() && !source.hasNonTextContent) {
@@ -5692,6 +5702,8 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
               agentAvatarReference = activeAgent?.avatar.orEmpty(),
               agentId = activeAgentId,
               agentDisplayName = activeAgentName,
+              stoppingRun = connection.stoppingRun,
+              onStopRun = if (connection.activeRunId != null) onStopRun else null,
             )
           }
         }

@@ -607,6 +607,18 @@ export struct XopcChatView {
     return this.sideChats.itemsForParent(this.chat.selectedId);
   }
 
+  @Computed get sideChatSheetVisible(): boolean {
+    const _rev = this.sideChats.revision;
+    if (_rev < 0 || !this.activePage || !this.canOpenSideChat) return false;
+    if (!this.sideChats.sheetOpen || !this.sideChats.openId) return false;
+    const item = this.sideChats.getItem(this.sideChats.openId);
+    return !item || !item.parentConversationId || item.parentConversationId === this.chat.selectedId;
+  }
+
+  @Computed get sideChatQuotaVisible(): boolean {
+    return this.activePage && this.canOpenSideChat && this.sideChats.quotaSheetOpen;
+  }
+
   private async launchNewSideChat(selections?: XopcSideChatSelection[]): Promise<void> {
     if (!this.canOpenSideChat) return;
     this.dismissComposer();
@@ -724,6 +736,15 @@ export struct XopcChatView {
 
   private assistantMenuActions(row: XopcChatRow): XopcChatMessageMenuAction[] {
     const actions: XopcChatMessageMenuAction[] = [];
+    if (this.chat.runId && row.live) {
+      actions.push({
+        id: 'stop',
+        label: $r('app.string.stop'),
+        symbol: $r('sys.symbol.xmark_circle'),
+        enabled: !this.chat.stopping,
+      });
+      return actions;
+    }
     const answer = chatAnswerText(row);
     if (answer) {
       actions.push({ id: 'copy', label: $r('app.string.chat_copy'), symbol: $r('sys.symbol.doc_plaintext'), enabled: true });
@@ -1564,6 +1585,7 @@ export struct XopcChatView {
     if (this.requestedId === this.chat.selectedId) return;
     this.chat.taskId = this.taskId;
     this.dismissComposer(); this.sheetOpen = false; this.scheduleSheetOpen = false; this.scheduleSheetPrefill = undefined;
+    if (this.canOpenSideChat && this.sideChats.sheetOpen) this.sideChats.collapseSheet();
     this.pendingCaretOffset = -1;
     this.resetMessagePosition(true);
     this.saveDraft(); this.voiceHeld = false; this.voiceDestination = 'send'; this.voice.cancel(); this.reader.leaveForeground(this.readAloudOwner); this.showVoice = false;
@@ -1583,7 +1605,7 @@ export struct XopcChatView {
     this.focusComposerOnMount = true;
     this.focusMountedComposer();
   }
-  aboutToDisappear(): void { clearTimeout(this.desktopTargetTimer); this.desktopTargetEpoch++; this.generatedMedia.stop(); this.composerNotice.clear(); this.visible = false; this.disposed = true; this.browserLive.setObservedConversation('', false, false); clearTimeout(this.composerFocusTimer); clearTimeout(this.intakeTimer); clearTimeout(this.scrollTimer); this.scrollTimer = -1; clearTimeout(this.draftTimer); this.saveDraft(); this.draftGeneration++; this.palette.dispose(); this.setPanel(false); this.prompt.dispose(); this.connectionWait.dispose(); this.scheduleVm.dispose(); this.context.dispose(); this.options.dispose(); this.chat.dispose(); this.voiceHeld = false; this.voiceDestination = 'send'; this.voice.cancel(); this.reader.leaveForeground(this.readAloudOwner); this.attachments = []; }
+  aboutToDisappear(): void { if (this.sideChatSheetVisible) this.sideChats.collapseSheet(); if (this.sideChatQuotaVisible) this.sideChats.closeQuotaSheet(); clearTimeout(this.desktopTargetTimer); this.desktopTargetEpoch++; this.generatedMedia.stop(); this.composerNotice.clear(); this.visible = false; this.disposed = true; this.browserLive.setObservedConversation('', false, false); clearTimeout(this.composerFocusTimer); clearTimeout(this.intakeTimer); clearTimeout(this.scrollTimer); this.scrollTimer = -1; clearTimeout(this.draftTimer); this.saveDraft(); this.draftGeneration++; this.palette.dispose(); this.setPanel(false); this.prompt.dispose(); this.connectionWait.dispose(); this.scheduleVm.dispose(); this.context.dispose(); this.options.dispose(); this.chat.dispose(); this.voiceHeld = false; this.voiceDestination = 'send'; this.voice.cancel(); this.reader.leaveForeground(this.readAloudOwner); this.attachments = []; }
 
   private openScheduleSheet(tab: string = 'config', prefill?: XopcChatSchedulePrefill): void {
     if (!this.canManageSchedule) return;
@@ -2064,7 +2086,7 @@ export struct XopcChatView {
     Row({ space: 4 }) {
       if (!this.rootChat) {
         this.composerAddAction()
-      } else if ((!this.hasPayload && !this.chat.runId) || this.showVoice) {
+      } else if (!this.hasPayload || this.showVoice) {
         this.voiceToggle()
       }
       if (this.hasPayload) {
@@ -2072,26 +2094,12 @@ export struct XopcChatView {
           SymbolGlyph($r('sys.symbol.arrow_up')).fontSize(22).fontColor([this.colors.chat.onAction])
         }.id('chat-send').width(COMPOSER_TOOL_SIZE).height(COMPOSER_TOOL_SIZE).padding(0)
           .backgroundColor(this.colors.chat.action).responseRegion({ x: -4, y: -4, width: 44, height: 44 })
-          .accessibilityText(this.chat.runId && !this.assistantConversation ? $r('app.string.chat_send_next') : $r('app.string.send'))
+          .accessibilityText($r('app.string.send'))
           .enabled(!!this.chat.selectedId && !this.chat.loading && !this.pickingAttachment
-            && this.voice.state === 'idle' && !this.voice.busy && !this.chat.sending && !this.options.saving
+            && this.voice.state === 'idle' && !this.voice.busy && !this.options.saving
             && (this.chat.connection === 'connected' ? !this.chat.cachedHistory && !this.options.loading && !!this.options.modelId
               : !this.editingTurnId && this.chat.canQueue(this.draft)))
-          .onClick((): void => { this.send(); })
-      }
-      if (this.chat.runId) {
-        Button({ type: ButtonType.Circle }) {
-          if (this.chat.stopping) {
-            LoadingProgress().width(18).height(18).color(this.colors.chat.onAction)
-          } else {
-            Text('■').fontSize(18).fontColor(this.colors.chat.onAction)
-          }
-        }
-          .id('chat-stop').width(COMPOSER_TOOL_SIZE).height(COMPOSER_TOOL_SIZE).padding(0)
-          .backgroundColor(this.colors.chat.action).opacity(this.chat.stopping ? 0.6 : 1)
-          .enabled(!this.chat.stopping)
-          .responseRegion({ x: -4, y: -4, width: 44, height: 44 })
-          .accessibilityText($r('app.string.stop')).onClick((): void => { this.chat.abort(); })
+          .onClick((): void => { void this.send(); })
       }
     }
   }
@@ -2134,7 +2142,10 @@ export struct XopcChatView {
   private finishAssistantMenu(row: XopcChatRow): void {
     const action = this.pendingAssistantMenuAction;
     this.pendingAssistantMenuAction = '';
-    if (action === 'select') {
+    if (action === 'stop') {
+      void this.chat.abort();
+    }
+    else if (action === 'select') {
       this.selectionOrigin = this.assistantMenuTouch;
       this.selectingMessageId = row.id;
     }
@@ -2523,7 +2534,7 @@ export struct XopcChatView {
                       this.assistantMenuTouch = { rowId: item.item.id, x: touch.windowX, y: touch.windowY };
                     }
                   })
-                  .bindContextMenu(!item.item.live && this.selectingMessageId !== item.item.id
+                  .bindContextMenu((!item.item.live || !!this.chat.runId) && this.selectingMessageId !== item.item.id
                     ? this.assistantMessageMenu(item.item) : undefined, ResponseType.LongPress, {
                     hapticFeedbackMode: HapticFeedbackMode.ENABLED,
                     aboutToAppear: (): void => { this.beginMessageMenu(); },
@@ -2542,6 +2553,9 @@ export struct XopcChatView {
                   agentAvatarReference: '',
                   agentFallbackLabel: this.assistant?.displayName ?? '',
                   agentRevision: this.assistant?.revision ?? 0,
+                  canStop: !!this.chat.runId,
+                  stopping: this.chat.stopping,
+                  onStop: (): void => { void this.chat.abort(); },
                 })
               } else if (!this.assistantConversation && (item.item.live || !!chatStageStatus(item.item))) {
                 XopcChatStepsView({
@@ -2555,6 +2569,9 @@ export struct XopcChatView {
                   agentAvatarReference: this.currentChatAgent()?.avatar ?? '',
                   agentFallbackLabel: this.currentChatAgentNameText(),
                   agentRevision: 0,
+                  canStop: !!this.chat.runId && item.item.live === true,
+                  stopping: this.chat.stopping,
+                  onStop: (): void => { void this.chat.abort(); },
                 })
               }
               this.generatedMediaRows({ replyId: item.item.id })
@@ -3794,13 +3811,21 @@ export struct XopcChatView {
           },
         }))
       Column().id('chat-side-chat-sheet-host').width('100%').height(0)
-        .bindSheet($$this.sideChats.sheetOpen, this.sideChatSheetBuilder, xopcSheetOptions('immersive', {
+        .bindSheet(this.sideChatSheetVisible, this.sideChatSheetBuilder, xopcSheetOptions('immersive', {
           dragBar: true,
-          onDisappear: (): void => { this.sideChats.collapseSheet(); },
+          onDisappear: (): void => {
+            if (this.activePage && !this.disposed && this.canOpenSideChat) {
+              this.sideChats.collapseSheet();
+            }
+          },
         }))
       Column().id('chat-side-chat-quota-sheet-host').width('100%').height(0)
-        .bindSheet($$this.sideChats.quotaSheetOpen, this.sideChatQuotaSheetBuilder, xopcSheetOptions('medium', {
-          onDisappear: (): void => { this.sideChats.closeQuotaSheet(); },
+        .bindSheet(this.sideChatQuotaVisible, this.sideChatQuotaSheetBuilder, xopcSheetOptions('medium', {
+          onDisappear: (): void => {
+            if (this.activePage && !this.disposed && this.canOpenSideChat) {
+              this.sideChats.closeQuotaSheet();
+            }
+          },
         }))
     }.width('100%').height('100%').backgroundColor(this.colors.chat.canvas)
       .bindSheet($$this.sheetOpen, this.optionsSheet, xopcSheetOptions('medium', { height: this.sheetHeight }))

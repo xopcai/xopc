@@ -38,6 +38,9 @@ struct MessageBubble: View {
     var onReading: () -> Void = {}
     var onEditScheduleProposal: ((ChatScheduleProposalPresentation) -> Void)?
     var onAskInSideChat: ((String) -> Void)?
+    var canStopRun = false
+    var isStoppingRun = false
+    var onStopRun: (() -> Void)?
     @Environment(\.locale) private var locale
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.openURL) private var parentOpenURL
@@ -231,13 +234,26 @@ struct MessageBubble: View {
     }
 
     private var hasMessageActions: Bool {
-        (message.role == "assistant" && !message.isPending) || (message.role == "user" && !message.text.isEmpty)
+        (message.role == "assistant" && (!message.isPending || (canStopRun && onStopRun != nil)))
+            || (message.role == "user" && !message.text.isEmpty)
     }
 
     @ViewBuilder
     private var messageMenuActions: some View {
-        if message.role == "assistant", !message.isPending {
-            assistantMenuActions
+        if message.role == "assistant" {
+            if canStopRun, let onStopRun {
+                Button(role: .destructive, action: onStopRun) {
+                    Label(
+                        AppLocalization.string(isStoppingRun ? "正在停止" : "停止回答", locale: locale),
+                        systemImage: "stop.circle"
+                    )
+                }
+                .disabled(isStoppingRun)
+                .accessibilityIdentifier("chat-stop-run-\(message.id)")
+            }
+            if !message.isPending {
+                assistantMenuActions
+            }
         }
         if message.role == "user", !message.text.isEmpty {
             Button("复制", systemImage: "doc.plaintext") {

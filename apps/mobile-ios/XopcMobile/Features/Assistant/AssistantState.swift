@@ -92,7 +92,37 @@ final class AssistantState {
         let references: [ContextReference]
     }
 
+    @MainActor
+    private final class SendSlot {
+        private var completed = false
+        private var waiters: [CheckedContinuation<Void, Never>] = []
+
+        func wait() async {
+            guard !completed else { return }
+            await withCheckedContinuation { continuation in
+                waiters.append(continuation)
+            }
+        }
+
+        func finish() {
+            guard !completed else { return }
+            completed = true
+            let pending = waiters
+            waiters.removeAll()
+            for waiter in pending {
+                waiter.resume()
+            }
+        }
+    }
+
+    @ObservationIgnored private var sendInFlightByConversation: [String: Int] = [:]
+    @ObservationIgnored private var sendQueueTailByConversation: [String: SendSlot] = [:]
     @ObservationIgnored private var failedSend: (id: String, draft: SendDraft)?
+
+    private func syncIsSendingForLoadedConversation() {
+        let count = loadedConversationID.flatMap { sendInFlightByConversation[$0] } ?? 0
+        isSending = count > 0
+    }
 
     func historyTranscriptID(for conversation: ConversationSelection?) -> String? {
         loadedConversationID == conversation?.id ? loadedTranscriptID ?? conversation?.transcriptId : conversation?.transcriptId
@@ -226,6 +256,7 @@ final class AssistantState {
         chatScheduleBusy = false
         chatScheduleNotice = nil
         chatScheduleError = nil
+        syncIsSendingForLoadedConversation()
     }
 
     // swiftlint:disable:next cyclomatic_complexity function_body_length
@@ -395,13 +426,16 @@ final class AssistantState {
         onEnqueued: ((String) -> Void)? = nil
     ) async -> ConversationSelection? {
         let content = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !content.isEmpty || !attachments.isEmpty || !references.isEmpty, !isSending,
+        guard !content.isEmpty || !attachments.isEmpty || !references.isEmpty,
               loadedConversationID == nil || loadedConversationID == conversation.id else { return nil }
         if conversation.isDraft {
             loadedConversationID = conversation.id
         }
-        isSending = true
+        sendInFlightByConversation[conversation.id, default: 0] += 1
+        syncIsSendingForLoadedConversation()
         errorMessage = nil
+        clarification = nil
+        clarificationError = nil
         if runID == nil {
             executionActivity = []
             runProgress = AssistantRunProgress()
@@ -417,20 +451,47 @@ final class AssistantState {
             : content
         enqueueOptimisticMessage(id: optimisticID, text: optimisticText, retry: retryID != nil, onEnqueued: onEnqueued)
 
+        let previousSend = sendQueueTailByConversation[conversation.id]
+        let currentSlot = SendSlot()
+        sendQueueTailByConversation[conversation.id] = currentSlot
+        await previousSend?.wait()
+
+        let effectiveConversation: ConversationSelection
+        if conversation.isDraft, loadedConversationID == conversation.id,
+           let transcriptID = loadedTranscriptID, !transcriptID.isEmpty
+        {
+            effectiveConversation = conversation.materialized(transcriptId: transcriptID)
+        } else {
+            effectiveConversation = conversation
+        }
+
         let materialized: ConversationSelection
+        var followTask: Task<Void, Never>?
         do {
-            defer { isSending = false }
+            defer {
+                let remaining = max(0, (sendInFlightByConversation[conversation.id] ?? 1) - 1)
+                if remaining == 0 {
+                    sendInFlightByConversation.removeValue(forKey: conversation.id)
+                } else {
+                    sendInFlightByConversation[conversation.id] = remaining
+                }
+                if sendQueueTailByConversation[conversation.id] === currentSlot {
+                    sendQueueTailByConversation.removeValue(forKey: conversation.id)
+                }
+                syncIsSendingForLoadedConversation()
+                currentSlot.finish()
+            }
             let result = try await gateway.sendMessage(
                 content,
                 attachments: attachments,
                 references: references,
-                to: conversation,
+                to: effectiveConversation,
                 clientMessageID: optimisticID
             )
-            materialized = conversation.materialized(transcriptId: result.receipt.transcriptId)
+            materialized = effectiveConversation.materialized(transcriptId: result.receipt.transcriptId)
             guard loadedConversationID == conversation.id else { return materialized }
             loadedTranscriptID = result.receipt.transcriptId
-            if let index = messages.firstIndex(where: { $0.id == optimisticID }) {
+            if let index = messages.firstIndex(where: { $0.id == optimisticID || $0.clientMessageID == optimisticID }) {
                 messages[index].isPending = false
             }
             onMaterialized?(materialized)
@@ -440,12 +501,19 @@ final class AssistantState {
                 return materialized
             }
             runID = activeRunID
+            if runID != nil, isForeground {
+                followTask = startFollowing(materialized, using: gateway)
+            }
         } catch is CancellationError {
             return nil
         } catch {
-            return recoverSendFailure(error, id: optimisticID, draft: input, conversation: conversation, onInterrupted: onInterrupted)
+            return recoverSendFailure(error, id: optimisticID, draft: input, conversation: effectiveConversation, onInterrupted: onInterrupted)
         }
-        await followRun(of: materialized, using: gateway)
+        if let followTask {
+            await followTask.value
+        } else {
+            await followRun(of: materialized, using: gateway)
+        }
         return materialized
     }
 
@@ -693,13 +761,26 @@ final class AssistantState {
             return
         }
         updateActivity(with: event)
+        if event.name == "user_message", let userMsg = event.userMessage {
+            applyStreamUserMessage(userMsg, runID: runID, sequence: event.sequence)
+            return
+        }
         handleMessageEnd(event, runID: runID)
         guard event.name == "assistant_delta" else { return }
         let isConversationSurface = event.textSurface == "conversation" || runProgress.textSurface == "conversation"
         if isConversationSurface, let deltaID = event.messageId, !deltaID.isEmpty,
            messages.last?.id != deltaID || messages.last?.conversationSurface != true
         {
-            messages.removeAll { $0.role == "assistant" && $0.turnId == runID && $0.conversationSurface && !$0.answerConfirmed && $0.id != deltaID }
+            let lastUserIndex = messages.lastIndex(where: { $0.role == "user" }) ?? -1
+            messages = messages.enumerated().compactMap { index, msg in
+                if index > lastUserIndex,
+                   msg.role == "assistant", msg.turnId == runID,
+                   msg.conversationSurface, !msg.answerConfirmed, msg.id != deltaID
+                {
+                    return nil
+                }
+                return msg
+            }
         }
         let result = streamBuffer.append(event, runID: runID, visible: messages, conversationSurface: isConversationSurface)
         if result == "gap" {
@@ -728,6 +809,38 @@ final class AssistantState {
                 ))
             }
         }
+    }
+
+    private func applyStreamUserMessage(_ userMsg: RunStreamUserMessage, runID: String, sequence: Int) {
+        clarification = nil
+        clarificationError = nil
+        for index in messages.indices where messages[index].role == "assistant" && messages[index].turnId == runID {
+            if !messages[index].text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                messages[index].isPending = false
+                messages[index].answerConfirmed = true
+            }
+        }
+        if let cid = userMsg.clientMessageId, !cid.isEmpty,
+           let existingIndex = messages.firstIndex(where: { $0.role == "user" && ($0.id == cid || $0.clientMessageID == cid) })
+        {
+            messages[existingIndex].isPending = false
+            messages[existingIndex].turnId = runID
+            return
+        }
+        let text = userMsg.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        let id = userMsg.clientMessageId ?? "steer:\(runID):\(sequence)"
+        let timestampMs = max(userMsg.timestampMs ?? Int64(Date().timeIntervalSince1970 * 1000),
+                              messages.compactMap(\.timestampMs).max() ?? 0)
+        messages.append(.init(
+            id: id,
+            role: "user",
+            text: text,
+            isPending: false,
+            turnId: runID,
+            clientMessageID: userMsg.clientMessageId,
+            timestampMs: timestampMs
+        ))
     }
 
     private func handleMessageEnd(_ event: RunStreamEvent, runID: String) {
@@ -779,7 +892,7 @@ final class AssistantState {
                 cancelRunObservation()
                 runID = nil
                 activityLabel = nil
-                isSending = false
+                syncIsSendingForLoadedConversation()
                 isStopping = false
                 if let currentID = loadedConversationID {
                     await refreshSecretRequests(conversationID: currentID, using: gateway)
@@ -811,7 +924,7 @@ final class AssistantState {
                     cancelRunObservation()
                     runID = active.active ? active.runId : nil
                     activityLabel = nil
-                    isSending = false
+                    syncIsSendingForLoadedConversation()
                     isStopping = false
                     await refreshSecretRequests(conversationID: currentID, using: gateway)
                     break

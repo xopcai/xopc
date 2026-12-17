@@ -16,6 +16,7 @@ struct SideChatSheetView: View {
     @State private var showingSettings = false
     @State private var selectionExpanded = false
     @State private var now = Date()
+    @FocusState private var isComposerFocused: Bool
 
     private var isZh: Bool {
         locale.language.languageCode?.identifier == "zh"
@@ -132,6 +133,10 @@ struct SideChatSheetView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 6)
+            }
+
+            if item?.isRunning == true, endedReason == nil {
+                sideChatRunningBar
             }
 
             bottomBar
@@ -292,6 +297,19 @@ private extension SideChatSheetView {
                     onQuoteToMainChat(row.text)
                     onCollapse()
                 }
+                if item?.isRunning == true {
+                    Button(role: .destructive) {
+                        Task { await store.abort(id: sideChatID, using: configuration) }
+                    } label: {
+                        Label(
+                            store.stoppingIDs.contains(sideChatID)
+                                ? (isZh ? "正在停止" : "Stopping")
+                                : (isZh ? "停止回答" : "Stop"),
+                            systemImage: "stop.circle"
+                        )
+                    }
+                    .disabled(store.stoppingIDs.contains(sideChatID))
+                }
             }
         }
     }
@@ -349,48 +367,103 @@ private extension SideChatSheetView {
             .padding(16)
             .background(mobileTheme.panel)
         } else {
-            HStack(alignment: .bottom, spacing: 8) {
-                TextField(
-                    isZh ? "围绕主任务追问…" : "Ask a side question…",
-                    text: draftBinding,
-                    axis: .vertical
-                )
-                .lineLimit(1 ... 5)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .background(mobileTheme.input, in: .rect(cornerRadius: 20))
-                .accessibilityIdentifier("side-chat-composer-input")
+            composerBar
+        }
+    }
 
-                let hasText = !draftBinding.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                if item?.isRunning == true, !hasText {
-                    Button {
-                        Task { await store.abort(id: sideChatID, using: configuration) }
-                    } label: {
-                        Image(systemName: "stop.fill")
-                            .font(.footnote.weight(.bold))
-                            .foregroundStyle(mobileTheme.onAction)
-                            .frame(width: 38, height: 38)
-                            .background(mobileTheme.action, in: Circle())
-                    }
-                    .disabled(store.stoppingIDs.contains(sideChatID))
-                    .accessibilityIdentifier("side-chat-stop")
+    private var sideChatRunningBar: some View {
+        let isStopping = store.stoppingIDs.contains(sideChatID)
+        return HStack(spacing: 8) {
+            ProgressView()
+                .controlSize(.mini)
+            Text(isZh ? "正在回复…" : "Replying…")
+                .font(.caption)
+                .foregroundStyle(mobileTheme.secondary)
+            Spacer(minLength: 8)
+            Button {
+                Task { await store.abort(id: sideChatID, using: configuration) }
+            } label: {
+                if isStopping {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .frame(minWidth: 36, minHeight: 24)
                 } else {
-                    Button {
-                        Task { await store.sendMessage(id: sideChatID, using: configuration) }
-                    } label: {
-                        Image(systemName: "arrow.up")
-                            .font(.body.weight(.semibold))
-                            .foregroundStyle(hasText ? mobileTheme.onAction : mobileTheme.secondary)
-                            .frame(width: 38, height: 38)
-                            .background(hasText ? mobileTheme.action : mobileTheme.input, in: Circle())
-                    }
-                    .disabled(!hasText || store.sendingIDs.contains(sideChatID))
-                    .accessibilityIdentifier("side-chat-send")
+                    Text(isZh ? "停止" : "Stop")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(mobileTheme.secondary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(mobileTheme.panel, in: Capsule())
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .background(mobileTheme.panel)
+            .buttonStyle(.plain)
+            .disabled(isStopping)
+            .accessibilityLabel(isStopping ? (isZh ? "正在停止" : "Stopping") : (isZh ? "停止" : "Stop"))
+            .accessibilityIdentifier("side-chat-stop")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 6)
+    }
+
+    private var composerBar: some View {
+        let hasText = !draftBinding.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let expanded = hasText
+        let layout = expanded
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(spacing: 4))
+
+        return layout {
+            TextField(
+                isZh ? "围绕主任务追问…" : "Ask a side question…",
+                text: draftBinding,
+                axis: .vertical
+            )
+            .focused($isComposerFocused)
+            .foregroundStyle(.primary)
+            .lineLimit(1 ... 5)
+            .submitLabel(.send)
+            .onSubmit {
+                if hasText {
+                    Task { await store.sendMessage(id: sideChatID, using: configuration) }
+                }
+            }
+            .padding(.horizontal, expanded ? 6 : 8)
+            .frame(minHeight: 40)
+            .layoutPriority(1)
+            .accessibilityIdentifier("side-chat-composer-input")
+
+            if expanded {
+                HStack(spacing: 4) {
+                    Spacer(minLength: 0)
+                    composerTrailingActions(hasText: hasText)
+                }
+            } else {
+                composerTrailingActions(hasText: hasText)
+            }
+        }
+        .foregroundStyle(mobileTheme.action)
+        .padding(.horizontal, 8)
+        .padding(.vertical, MobileDockLayout.composerVerticalPadding)
+        .frame(minHeight: MobileDockLayout.controlHeight)
+        .mobileDockControlSurface(mobileTheme, elevated: true)
+        .padding(.horizontal, MobileDockLayout.horizontalPadding)
+        .padding(.top, MobileDockLayout.topPadding)
+        .padding(.bottom, MobileDockLayout.keyboardSpacing)
+        .mobileDockBackdrop(mobileTheme.canvas, extendsToBottomSafeArea: false)
+    }
+
+    @ViewBuilder
+    private func composerTrailingActions(hasText: Bool) -> some View {
+        if hasText {
+            Button {
+                Task { await store.sendMessage(id: sideChatID, using: configuration) }
+            } label: {
+                Image(systemName: "arrow.up.circle.fill")
+                    .font(.title)
+                    .frame(width: 40, height: 44)
+            }
+            .accessibilityLabel(isZh ? "发送" : "Send")
+            .accessibilityIdentifier("side-chat-send")
         }
     }
 }

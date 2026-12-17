@@ -388,4 +388,57 @@ class ChatRenderingTest {
     val msg = ConversationMessage("sched-msg", "assistant", "", hasNonTextContent = true, scheduleProposals = listOf(proposal))
     assertEquals(listOf("sched-msg"), chatPresentationMessages(listOf(msg), emptyList()).map { it.id })
   }
+
+  @Test fun sendingNewMessageDoesNotDuplicatePreviouslySavedLiveReply() {
+    val saved = ConversationMessage("row-4", "assistant", "Ready", turnId = "r1")
+    val optimisticUser = ConversationMessage("client-2", "user", "Follow up")
+    val staleLive = ConversationMessage("msg_r1_1", "assistant", "Ready\n", turnId = "r1", answerConfirmed = true)
+
+    assertTrue(retainUnsavedLiveMessages(listOf(staleLive), listOf(saved), activeRunId = null).isEmpty())
+
+    val rows = ChatPresentationHistory(listOf(saved, optimisticUser)).withLive(listOf(staleLive))
+    assertEquals(listOf("Ready", "Follow up"), rows.map { it.text })
+    assertEquals(listOf("assistant", "user"), rows.map { it.role })
+  }
+
+  @Test fun retainUnsavedLiveMessagesHandlesCombinedSegmentsAndKeepsUnsavedTurns() {
+    val savedCombined = ConversationMessage("row-5", "assistant", "First\nSecond", turnId = "r1")
+    val livePart1 = ConversationMessage("msg_r1_1", "assistant", "First", turnId = "r1")
+    val livePart2 = ConversationMessage("msg_r1_2", "assistant", "Second", turnId = "r1")
+    val unsavedNext = ConversationMessage("msg_r2_1", "assistant", "Next answer", turnId = "r2")
+
+    assertEquals(
+      listOf("msg_r2_1"),
+      retainUnsavedLiveMessages(listOf(livePart1, livePart2, unsavedNext), listOf(savedCombined), activeRunId = "r2").map { it.id },
+    )
+  }
+
+  @Test fun trailingOptimisticUserStaysAfterUnsavedPreviousReply() {
+    val previousUser = ConversationMessage("u1", "user", "First")
+    val unsavedPreviousReply = ConversationMessage("msg_r1_1", "assistant", "First reply", turnId = "r1")
+    val optimisticUser = ConversationMessage("client-2", "user", "Second")
+
+    val rows = ChatPresentationHistory(listOf(previousUser)).withLive(
+      live = listOf(unsavedPreviousReply),
+      trailingOptimistic = optimisticUser,
+    )
+    assertEquals(listOf("First", "First reply", "Second"), rows.map { it.text })
+    assertEquals(listOf("user", "assistant", "user"), rows.map { it.role })
+  }
+
+  @Test fun liveSteeredUserMessageIsNotMergedIntoSameTurnAssistantReply() {
+    val initialUser = ConversationMessage("u1", "user", "Check today's flights")
+    val preSteerReply = ConversationMessage("msg_r1_1", "assistant", "Checking today.", turnId = "r1", answerConfirmed = true)
+    val steeredUser = ConversationMessage("cm-steer-1", "user", "Actually check tomorrow", turnId = "r1")
+    val postSteerReply = ConversationMessage("msg_r1_2", "assistant", "Sure, checking tomorrow.", turnId = "r1")
+
+    val rows = ChatPresentationHistory(listOf(initialUser)).withLive(
+      live = listOf(preSteerReply, steeredUser, postSteerReply),
+    )
+    assertEquals(listOf("user", "assistant", "user", "assistant"), rows.map { it.role })
+    assertEquals(
+      listOf("Check today's flights", "Checking today.", "Actually check tomorrow", "Sure, checking tomorrow."),
+      rows.map { it.text },
+    )
+  }
 }

@@ -42,6 +42,68 @@ type SwipePhase = 'idle' | 'tracking' | 'suppressed' | 'triggered';
 
 const SCROLLABLE_OVERFLOW_X = new Set(['auto', 'scroll', 'overlay']);
 
+const NON_TEXT_INPUT_TYPES = new Set([
+  'button',
+  'checkbox',
+  'color',
+  'file',
+  'hidden',
+  'image',
+  'radio',
+  'range',
+  'reset',
+  'submit',
+]);
+
+function resolveEventElement(target: EventTarget | null): Element | null {
+  if (target instanceof Element) return target;
+  if (target instanceof Node) return target.parentElement;
+  return null;
+}
+
+/**
+ * Returns true if the target sits inside a text-editing control where macOS
+ * `Cmd+ArrowLeft` / `Cmd+ArrowRight` moves the caret to line start/end.
+ */
+export function isEditableHistoryNavigationTarget(target: EventTarget | null): boolean {
+  const el = resolveEventElement(target);
+  if (!el) return false;
+
+  if (el.closest('textarea')) return true;
+  const input = el.closest('input');
+  if (input instanceof HTMLInputElement && !NON_TEXT_INPUT_TYPES.has(input.type.toLowerCase())) {
+    return true;
+  }
+
+  // Walk contenteditable ancestors so `contenteditable="false"` islands inside a rich text
+  // editor (e.g. NodeView buttons) are not treated as editable, while `inherit` keeps walking.
+  let node: Element | null = el;
+  while (node) {
+    if (node.hasAttribute('contenteditable')) {
+      const value = node.getAttribute('contenteditable')?.toLowerCase();
+      if (value === '' || value === 'true' || value === 'plaintext-only') return true;
+      if (value === 'false') return false;
+    }
+    node = node.parentElement;
+  }
+
+  if (el instanceof HTMLElement && el.isContentEditable) return true;
+  return Boolean(el.closest('[role="textbox"], [role="searchbox"]'));
+}
+
+export function resolveMacCommandArrowHistoryDelta(
+  event: Pick<
+    KeyboardEvent,
+    'key' | 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey' | 'repeat' | 'isComposing' | 'defaultPrevented'
+  >,
+): HistoryNavigationDelta | null {
+  if (event.defaultPrevented || event.repeat || event.isComposing) return null;
+  if (!event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return null;
+  if (event.key === 'ArrowLeft') return -1;
+  if (event.key === 'ArrowRight') return 1;
+  return null;
+}
+
 /**
  * Returns true if the wheel target sits inside an element opted out of swipe navigation
  * or inside a horizontally scrollable container that can still scroll in `deltaX`'s direction.
@@ -83,6 +145,7 @@ export function resolveMouseButtonHistoryDelta(button: number): HistoryNavigatio
 
 export interface ElectronPointerNavigationController {
   handleExternalNavigation(delta: HistoryNavigationDelta): void;
+  handleKeyDown(event: KeyboardEvent): void;
   handleMouseDown(event: MouseEvent): void;
   handleMouseUp(event: MouseEvent): void;
   handleWheel(event: WheelEvent): void;
@@ -160,6 +223,27 @@ export function createElectronPointerNavigationController(
     if (pendingMouseNavDelta === delta) {
       cancelPendingMouseNav();
     }
+    triggerNavigation(delta);
+  };
+
+  const handleKeyDown = (event: KeyboardEvent): void => {
+    if (options.platform !== 'darwin') return;
+    const delta = resolveMacCommandArrowHistoryDelta(event);
+    if (delta === null) return;
+    if (isBlocked()) return;
+
+    const composedTarget =
+      typeof event.composedPath === 'function' ? (event.composedPath()[0] ?? null) : null;
+    if (
+      isEditableHistoryNavigationTarget(composedTarget) ||
+      isEditableHistoryNavigationTarget(event.target) ||
+      isEditableHistoryNavigationTarget(document.activeElement)
+    ) {
+      return;
+    }
+
+    event.preventDefault();
+    event.stopPropagation();
     triggerNavigation(delta);
   };
 
@@ -322,6 +406,7 @@ export function createElectronPointerNavigationController(
 
   return {
     handleExternalNavigation,
+    handleKeyDown,
     handleMouseDown,
     handleMouseUp,
     handleWheel,

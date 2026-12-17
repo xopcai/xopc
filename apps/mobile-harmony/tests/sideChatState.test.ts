@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -132,5 +134,25 @@ describe('HarmonyOS sideChatState helpers', () => {
 
     expect(formatQuoteForMainChat('line1\nline2', '')).toBe('> line1\n> line2\n\n');
     expect(formatQuoteForMainChat('answer', 'existing')).toBe('existing\n\n> answer\n\n');
+  });
+
+  it('presents SideChat sheets only from the active chat owner and aligns SideChat composer with main chat', () => {
+    const viewDir = join(__dirname, '../entry/src/main/ets/view');
+    const chatView = readFileSync(join(viewDir, 'ChatView.ets'), 'utf8');
+    const sideChatSheet = readFileSync(join(viewDir, 'SideChatSheet.ets'), 'utf8');
+
+    // Prevent multiple mounted XopcChatView instances (e.g. Ada + Conversations tabs) from opening duplicate sheets.
+    expect(chatView).not.toContain('.bindSheet($$this.sideChats.sheetOpen');
+    expect(chatView).not.toContain('.bindSheet($$this.sideChats.quotaSheetOpen');
+    expect(chatView).toContain('.bindSheet(this.sideChatSheetVisible, this.sideChatSheetBuilder');
+    expect(chatView).toContain('.bindSheet(this.sideChatQuotaVisible, this.sideChatQuotaSheetBuilder');
+    expect(chatView).toContain('if (_rev < 0 || !this.activePage || !this.canOpenSideChat) return false;');
+
+    // Match the floating pill composer shell used by the main chat composer.
+    expect(sideChatSheet).toContain(".id('side-chat-composer-shell')");
+    expect(sideChatSheet).toContain('borderRadius(this.colors.corner(XOPC_RADIUS_COMPOSER))');
+    expect(sideChatSheet).toContain('minHeight: !this.expandedComposer ? ROOT_DOCK_CONTROL_HEIGHT_VP : 0');
+    expect(sideChatSheet).toContain('backgroundColor(Color.Transparent)');
+    expect(sideChatSheet).toContain('backgroundColor(this.colors.chat.action)');
   });
 });

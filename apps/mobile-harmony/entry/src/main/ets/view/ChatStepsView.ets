@@ -60,6 +60,9 @@ export struct XopcChatStepsView {
   @Param agentAvatarReference: string = '';
   @Param agentFallbackLabel: string = '';
   @Param agentRevision: number = 0;
+  @Param canStop: boolean = false;
+  @Param stopping: boolean = false;
+  @Param onStop: () => void = (): void => {};
 
   @Local displayedText: string = '';
   @Local exitingText: string = '';
@@ -287,6 +290,25 @@ export struct XopcChatStepsView {
         .layoutWeight(1)
         .constraintSize({ minHeight: 22 })
         .clip(true)
+        if (this.canStop) {
+          Button({ type: ButtonType.Capsule }) {
+            if (this.stopping) {
+              LoadingProgress().width(14).height(14).color(this.colors.secondary)
+            } else {
+              Text($r('app.string.stop'))
+                .fontSize(12)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.colors.secondary)
+            }
+          }
+          .id('chat-live-stop')
+          .height(26)
+          .padding({ left: 10, right: 10 })
+          .backgroundColor(this.colors.panel)
+          .enabled(!this.stopping)
+          .accessibilityText($r('app.string.stop'))
+          .onClick((): void => { this.onStop(); })
+        }
       }
     }
     .id('chat-waiting-' + this.row.id)

@@ -60,10 +60,7 @@ struct AssistantComposer: View {
     var showsVoiceCallInPanel = false
     var canStartVoiceCall = false
     var onStartVoiceCall: (() -> Void)?
-    let isRunActive: Bool
-    var isStopping = false
     let onInputFocusChanged: (Bool) -> Void
-    let onStop: () -> Void
     let onSend: () -> Void
     let onVoiceStart: () -> Void
     let onVoiceAttachment: (MessageAttachment) -> Void
@@ -265,9 +262,6 @@ struct AssistantComposer: View {
                 HStack(spacing: 8) {
                     voiceToggle
                     inputArea
-                    if isRunActive {
-                        stopAction
-                    }
                     addAction
                     if hasPayload {
                         sendAction
@@ -306,14 +300,11 @@ struct AssistantComposer: View {
 
     private var rootTrailingActions: some View {
         HStack(spacing: 4) {
-            if voiceMode || (!hasPayload && !isRunActive) {
+            if voiceMode || !hasPayload {
                 voiceToggle
             }
             if hasPayload {
                 sendAction
-            }
-            if isRunActive {
-                stopAction
             }
         }
     }
@@ -366,23 +357,6 @@ struct AssistantComposer: View {
         ))
         .disabled(importingPhotos)
         .accessibilityIdentifier(isActive ? "assistant-actions-toggle" : "inactive-assistant-actions-toggle")
-    }
-
-    private var stopAction: some View {
-        Button(action: onStop) {
-            if isStopping {
-                ProgressView()
-                    .controlSize(.small)
-                    .frame(width: 40, height: 44)
-            } else {
-                Image(systemName: "stop.fill")
-                    .font(.callout)
-                    .frame(width: 40, height: 44)
-            }
-        }
-        .disabled(isStopping)
-        .foregroundStyle(mobileTheme.danger)
-        .accessibilityLabel(isStopping ? "正在停止" : "停止")
     }
 
     private var sendAction: some View {

@@ -85,6 +85,13 @@ data class LiveExecutionStatus(
   }
 }
 
+data class RunStreamUserMessage(
+  val clientMessageId: String?,
+  val text: String,
+  val timestampMs: Long?,
+  val steered: Boolean,
+)
+
 data class RunStreamEvent(
   val runId: String,
   val conversationId: String,
@@ -102,14 +109,46 @@ data class RunStreamEvent(
   val liveStatus: LiveExecutionStatus? = null,
   val textSurface: String? = null,
   val a2uiSurfaces: List<ChatA2uiSurface> = emptyList(),
+  val userMessage: RunStreamUserMessage? = null,
 ) {
   companion object {
+    fun parseUserMessage(json: JSONObject?): RunStreamUserMessage? {
+      if (json == null) return null
+      val metadata = json.optJSONObject("metadata")
+      val clientMessageId = metadata?.optString("clientMessageId")?.takeIf(String::isNotBlank)
+      val steered = metadata?.optBoolean("steered", false) == true
+      val timestampMs = (json.opt("timestamp") as? Number)?.toLong()
+      val contentObj = json.opt("content")
+      val text = when (contentObj) {
+        is String -> contentObj
+        is org.json.JSONArray -> buildString {
+          for (i in 0 until contentObj.length()) {
+            val part = contentObj.optJSONObject(i) ?: continue
+            if (part.optString("type") == "text") {
+              val value = part.optString("text")
+              if (value.isNotEmpty()) {
+                if (isNotEmpty()) append('\n')
+                append(value)
+              }
+            }
+          }
+        }
+        else -> ""
+      }
+      return RunStreamUserMessage(
+        clientMessageId = clientMessageId,
+        text = text,
+        timestampMs = timestampMs,
+        steered = steered,
+      )
+    }
+
     fun parse(topic: String, event: String, data: JSONObject): RunStreamEvent? {
       val runId = topic.removePrefix("run:")
       if (!topic.startsWith("run:") || data.optString("runId") != runId) return null
       val conversationId = data.optString("conversationId").takeIf(String::isNotBlank) ?: return null
       if (event !in setOf(
-          "run_start", "tool_start", "tool_end", "progress",
+          "run_start", "tool_start", "tool_end", "progress", "user_message",
           "assistant_delta", "assistant_message_end", "clarify_request", "run_end", "error", "ui_surface"
         )) return null
       val payload = data.optJSONObject("payload") ?: if (event == "run_start") JSONObject() else return null
@@ -135,6 +174,7 @@ data class RunStreamEvent(
           "tool_end" -> ChatA2uiSurface.deliveries(payload.optJSONArray("deliveries"))
           else -> emptyList()
         },
+        userMessage = if (event == "user_message") parseUserMessage(payload.optJSONObject("message")) else null,
       )
     }
   }

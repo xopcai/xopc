@@ -362,6 +362,53 @@ describe('SessionInputCoordinator', () => {
       .rejects.toThrow('Current reply ended before steer delivery was confirmed');
   });
 
+  it('dispatches cross-device endpoint steer carrying device_context directly without queuing', async () => {
+    let complete!: (value: { status: string; summary: string }) => void;
+    const steer = vi.fn(async () => true);
+    const coordinator = new SessionInputCoordinator({
+      sessionExists: async () => true,
+      execute: () => new Promise<{ status: string; summary: string }>((resolve) => { complete = resolve; }),
+      prepareAttachments: async (_key, attachments) => attachments,
+      prepareContexts: async () => undefined,
+      steer,
+      emit: () => {},
+    });
+
+    await coordinator.submit({
+      conversationId,
+      clientMessageId: 'desktop-active',
+      delivery: 'next',
+      content: 'Start on desktop',
+      origin: { type: 'endpoint', endpointId: 'desktop-1' },
+      sourceContexts: [{ kind: 'device_context', sourceId: 'desktop-1', version: 'v1', title: 'Desktop', text: '{"name":"Mac"}' }],
+    });
+    const prepared = await coordinator.prepareInput({
+      conversationId,
+      clientMessageId: 'mobile-cross-steer',
+      delivery: 'steer',
+      content: 'Adjust from phone',
+      origin: { type: 'endpoint', endpointId: 'mobile-1' },
+      sourceContexts: [{ kind: 'device_context', sourceId: 'mobile-1', version: 'v1', title: 'Phone', text: '{"name":"iPhone"}' }],
+    });
+    const row = insertSessionInput({
+      ...prepared,
+      id: crypto.randomUUID(),
+      conversationId,
+      clientMessageId: 'mobile-cross-steer',
+    });
+
+    await coordinator.dispatchAcceptedInput(conversationId, row.id);
+
+    expect(steer).toHaveBeenCalledOnce();
+    expect(steer.mock.calls[0]?.[0]).toBe(conversationId);
+    expect(steer.mock.calls[0]?.[1]).toContain('Adjust from phone');
+    expect(getSessionInputById(conversationId, row.id)?.effectiveDelivery).toBe('steer');
+    expect(getSessionInputById(conversationId, row.id)?.status).toBe('injecting');
+    complete({ status: 'ok', summary: 'done' });
+    await expect(coordinator.waitForCompletion(conversationId, 'mobile-cross-steer'))
+      .rejects.toThrow('Current reply ended before steer delivery was confirmed');
+  });
+
   it.each(['text-and-attachment', 'attachment-only', 'reference-only'])('steers %s into the current run', async kind => {
     let complete!: (value: { status: string; summary: string }) => void;
     const execute = vi.fn(() => new Promise<{ status: string; summary: string }>((resolve) => { complete = resolve; }));

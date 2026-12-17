@@ -3,6 +3,7 @@ package ai.xopc.mobile.ui.main
 import android.content.Context
 import ai.xopc.mobile.gateway.GatewaySession
 import ai.xopc.mobile.gateway.RealtimeClient
+import ai.xopc.mobile.gateway.RunStreamEvent
 import ai.xopc.mobile.gateway.SideChatEndedReason
 import ai.xopc.mobile.gateway.SideChatMessageRow
 import ai.xopc.mobile.gateway.SideChatPresentation
@@ -20,6 +21,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 data class SideChatUiState(
@@ -122,11 +125,13 @@ internal class SideChatController(
   }
 
   fun collapseSheet() {
+    if (!mutableState.value.sheetOpen) return
     mutableState.update { it.copy(sheetOpen = false) }
     syncSubscriptions()
   }
 
   fun closeQuotaSheet() {
+    if (!mutableState.value.quotaSheetOpen && mutableState.value.quotaError == null && pendingCreateAfterQuota == null) return
     pendingCreateAfterQuota = null
     mutableState.update { it.copy(quotaSheetOpen = false, quotaError = null) }
   }
@@ -215,53 +220,77 @@ internal class SideChatController(
     }
   }
 
+  private val sendMutexById = mutableMapOf<String, Mutex>()
+  private val sendInFlightById = mutableMapOf<String, Int>()
+
+  private fun freezeLiveText(prev: SideChatUiState, id: String): SideChatUiState {
+    val live = prev.liveTextById[id].orEmpty()
+    if (live.isBlank()) return prev.copy(liveTextById = prev.liveTextById - id)
+    val frozen = SideChatMessageRow(id = "live-frozen-${UUID.randomUUID()}", role = "assistant", text = live)
+    return prev.copy(
+      liveTextById = prev.liveTextById - id,
+      rowsById = prev.rowsById + (id to (prev.rowsById[id].orEmpty() + frozen)),
+    )
+  }
+
   fun sendMessage(id: String) {
     val snap = mutableState.value
     val item = snap.items.firstOrNull { it.id == id } ?: return
-    if (id in snap.endedById || id in snap.sendingIds) return
+    if (id in snap.endedById) return
     val rawDraft = snap.draftsById[id].orEmpty()
     val content = rawDraft.trim()
     if (content.isEmpty()) return
 
-    val isSteer = item.isRunning
     val clientMessageId = "sc-and-${UUID.randomUUID()}"
     val optimistic = SideChatMessageRow(id = clientMessageId, role = "user", text = content)
+    sendInFlightById[id] = (sendInFlightById[id] ?: 0) + 1
     mutableState.update { prev ->
-      prev.copy(
-        draftsById = prev.draftsById + (id to ""),
-        sendingIds = prev.sendingIds + id,
-        errorById = prev.errorById - id,
-        rowsById = prev.rowsById + (id to (prev.rowsById[id].orEmpty() + optimistic)),
-        items = prev.items.map { if (it.id == id && it.preview.isNullOrBlank()) it.copy(preview = content.take(80)) else it },
+      val frozen = freezeLiveText(prev, id)
+      frozen.copy(
+        draftsById = frozen.draftsById + (id to ""),
+        sendingIds = frozen.sendingIds + id,
+        errorById = frozen.errorById - id,
+        rowsById = frozen.rowsById + (id to (frozen.rowsById[id].orEmpty() + optimistic)),
+        items = frozen.items.map { if (it.id == id && it.preview.isNullOrBlank()) it.copy(preview = content.take(80)) else it },
       )
     }
 
+    val mutex = sendMutexById.getOrPut(id) { Mutex() }
     scope.launch {
-      try {
-        val result = withContext(Dispatchers.IO) {
-          repo.sendInput(id, content, if (isSteer) "steer" else "next", clientMessageId)
+      mutex.withLock {
+        try {
+          val latest = mutableState.value.items.firstOrNull { it.id == id }
+          if (latest == null || id in mutableState.value.endedById) return@withLock
+          val isSteer = latest.isRunning
+          val result = withContext(Dispatchers.IO) {
+            repo.sendInput(id, content, if (isSteer) "steer" else "next", clientMessageId)
+          }
+          mutableState.update { prev ->
+            prev.copy(
+              items = prev.items.map {
+                if (it.id == id) it.copy(status = "running", runId = result.runId, clarification = null, expiresAt = null)
+                else it
+              },
+            )
+          }
+          syncSubscriptions()
+        } catch (error: Throwable) {
+          mutableState.update { prev ->
+            val cur = prev.draftsById[id].orEmpty()
+            val restored = if (cur.isEmpty()) rawDraft else "$rawDraft\n$cur"
+            prev.copy(
+              draftsById = prev.draftsById + (id to restored),
+              rowsById = prev.rowsById + (id to prev.rowsById[id].orEmpty().filterNot { it.id == clientMessageId }),
+            )
+          }
+          handleMutationError(id, error)
+        } finally {
+          val remaining = ((sendInFlightById[id] ?: 1) - 1).coerceAtLeast(0)
+          sendInFlightById[id] = remaining
+          if (remaining == 0) {
+            mutableState.update { it.copy(sendingIds = it.sendingIds - id) }
+          }
         }
-        mutableState.update { prev ->
-          prev.copy(
-            sendingIds = prev.sendingIds - id,
-            items = prev.items.map {
-              if (it.id == id) it.copy(status = "running", runId = result.runId, clarification = null, expiresAt = null)
-              else it
-            },
-          )
-        }
-        syncSubscriptions()
-      } catch (error: Throwable) {
-        mutableState.update { prev ->
-          val cur = prev.draftsById[id].orEmpty()
-          val restored = if (cur.isEmpty()) rawDraft else "$rawDraft\n$cur"
-          prev.copy(
-            sendingIds = prev.sendingIds - id,
-            draftsById = prev.draftsById + (id to restored),
-            rowsById = prev.rowsById + (id to prev.rowsById[id].orEmpty().filterNot { it.id == clientMessageId }),
-          )
-        }
-        handleMutationError(id, error)
       }
     }
   }
@@ -429,7 +458,30 @@ internal class SideChatController(
           }
         }
       }
-      "clarify_request", "user_message" -> refreshDetail(id)
+      "user_message" -> {
+        val userMsg = RunStreamEvent.parseUserMessage(payload?.optJSONObject("message"))
+        if (userMsg != null) {
+          mutableState.update { prev ->
+            val frozen = freezeLiveText(prev, id)
+            val cid = userMsg.clientMessageId
+            if (!cid.isNullOrBlank() && frozen.rowsById[id].orEmpty().any { it.id == cid }) {
+              frozen
+            } else {
+              val trimmed = userMsg.text.trim()
+              if (trimmed.isEmpty()) frozen
+              else {
+                val rowId = cid ?: "sc-steer-${UUID.randomUUID()}"
+                frozen.copy(
+                  rowsById = frozen.rowsById + (id to (frozen.rowsById[id].orEmpty() + SideChatMessageRow(rowId, "user", trimmed))),
+                )
+              }
+            }
+          }
+        } else {
+          refreshDetail(id)
+        }
+      }
+      "clarify_request" -> refreshDetail(id)
       "error" -> {
         val msg = payload?.optString("message").orEmpty()
         if (msg.isNotEmpty()) {

@@ -63,10 +63,7 @@ import {
   useChatSourceNoteActions,
 } from '@/features/chat/source-note-actions';
 import { TaskSessionBanner } from '@/features/chat/task/task-session-banner';
-import {
-  LazyChatTerminalDockHost,
-  preloadChatTerminalDock,
-} from '@/features/chat/terminal/lazy-chat-terminal-dock-host';
+import { preloadWorkspaceTerminalTab } from '@/features/chat/terminal/lazy-workspace-terminal-tab';
 import { ChatTimelineRail } from '@/features/chat/timeline/chat-timeline-rail';
 import { useChatAgentHandoff } from '@/features/chat/use-chat-agent-handoff';
 import { useChatComposerSend } from '@/features/chat/use-chat-composer-send';
@@ -100,7 +97,6 @@ import { cn } from '@/lib/cn';
 import { useMediaQuery } from '@/lib/use-media-query';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
-import { useTerminalPanelStore } from '@/stores/terminal-panel-store';
 import { useWorkspaceEditorAgentStore } from '@/stores/workspace-editor-agent-store';
 import { useWorkspacePanelStore } from '@/stores/workspace-panel-store';
 
@@ -217,19 +213,7 @@ export function ChatPage({
   const agentSetup = !embedded && !taskId && searchParams.get('agentSetup') === '1';
   const chatConversationId = session.decodedKey ?? session.conversationId;
 
-  // Bind the active chat conversation to the shell-level right terminal dock on main chat routes.
-  useLayoutEffect(() => {
-    if (embedded || automationWorkspace || !window.electronAPI?.terminal) return;
-    const id = chatConversationId ?? null;
-    useTerminalPanelStore.getState().setHostConversationId(id);
-    return () => {
-      if (useTerminalPanelStore.getState().hostConversationId === id) {
-        useTerminalPanelStore.getState().setHostConversationId(null);
-      }
-    };
-  }, [automationWorkspace, chatConversationId, embedded]);
-
-  // Pre-warm the terminal bundle during idle time so the first Cmd+J opens without a chunk stall.
+  // Pre-warm the terminal bundle during idle time so the first terminal tab opens without a chunk stall.
   useEffect(() => {
     if ((embedded && !automationWorkspace) || !window.electronAPI?.terminal) return;
     const win = window as Window & {
@@ -237,10 +221,10 @@ export function ChatPage({
       cancelIdleCallback?: (handle: number) => void;
     };
     if (typeof win.requestIdleCallback === 'function') {
-      const handle = win.requestIdleCallback(() => preloadChatTerminalDock(), { timeout: 1500 });
+      const handle = win.requestIdleCallback(() => preloadWorkspaceTerminalTab(), { timeout: 1500 });
       return () => win.cancelIdleCallback?.(handle);
     }
-    const timer = window.setTimeout(() => preloadChatTerminalDock(), 600);
+    const timer = window.setTimeout(() => preloadWorkspaceTerminalTab(), 600);
     return () => window.clearTimeout(timer);
   }, [automationWorkspace, embedded]);
 
@@ -1007,7 +991,7 @@ export function ChatPage({
           />
         ) : null}
 
-        <div className={cn('relative flex min-h-0 w-full flex-1 overflow-hidden', automationWorkspace ? 'flex-row' : 'flex-col')}>
+        <div className="relative flex min-h-0 w-full flex-1 flex-col overflow-hidden">
           <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
           {embedded && sourceNoteId && !sourceNoteInView ? (
             <SourceNoteEmbeddedBanner
@@ -1438,9 +1422,6 @@ export function ChatPage({
             />
           </div>
           </div>
-          {automationWorkspace && chatConversationId && window.electronAPI?.terminal ? (
-            <LazyChatTerminalDockHost key={chatConversationId} conversationId={chatConversationId} fullHeightHeader={false} />
-          ) : null}
         </div>
 
         <SourceNoteSaveDialog

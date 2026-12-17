@@ -25,6 +25,8 @@ struct LiveExecutionStatusBar: View {
     let progress: AssistantRunProgress
     var paused = false
     var connected = true
+    var isStopping = false
+    var onStop: (() -> Void)? = nil
 
     @State private var displayedText = ""
     @State private var displayedToken = 0
@@ -79,10 +81,30 @@ struct LiveExecutionStatusBar: View {
                 highlightColor: mobileTheme.foreground,
                 reduceMotion: reduceMotion
             )
+            if isActivelyRunning, let onStop {
+                Button(action: onStop) {
+                    if isStopping {
+                        ProgressView()
+                            .controlSize(.mini)
+                            .frame(minWidth: 36, minHeight: 28)
+                    } else {
+                        Text(AppLocalization.string("停止", locale: locale))
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(mobileTheme.secondary)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(mobileTheme.panel, in: Capsule())
+                    }
+                }
+                .buttonStyle(.plain)
+                .disabled(isStopping)
+                .accessibilityLabel(AppLocalization.string(isStopping ? "正在停止" : "停止", locale: locale))
+                .accessibilityIdentifier("assistant-live-stop")
+            }
         }
         .padding(.vertical, 6)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .ignore)
+        .accessibilityElement(children: isActivelyRunning && onStop != nil ? .contain : .ignore)
         .accessibilityLabel(displayedText.isEmpty ? targetPrimaryLine : displayedText)
         .accessibilityIdentifier(isAssistantConversation ? "assistant-waiting" : "assistant-stages")
         .task(id: "\(targetPrimaryLine)|\(terminalStatus ?? "live")|\(progress.liveStatus?.seq ?? -1)") {

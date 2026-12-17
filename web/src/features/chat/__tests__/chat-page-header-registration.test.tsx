@@ -10,7 +10,6 @@ import { useLocaleStore } from '@/stores/locale-store';
 import { usePageHeaderStore } from '@/stores/page-header-store';
 import { useRightWorkspaceStore } from '@/stores/right-workspace-store';
 import { useSideChatStore } from '@/stores/side-chat-store';
-import { useTerminalPanelStore } from '@/stores/terminal-panel-store';
 import { useWorkspacePanelStore } from '@/stores/workspace-panel-store';
 
 vi.mock('@/features/chat/context/use-session-context', () => ({
@@ -54,12 +53,6 @@ describe('ChatPageHeaderRegistration', () => {
     });
     usePageHeaderStore.setState(emptyHeader);
     useLocaleStore.setState({ language: 'en' });
-    useTerminalPanelStore.setState({
-      openByConversationId: {},
-      tabsByConversationId: {},
-      activeTabKeyByConversationId: {},
-      height: 300,
-    });
     useRightWorkspaceStore.setState({ panes: {}, scope: 'new' });
     useWorkspacePanelStore.setState({ open: false, conversationIdOverride: null });
     useSideChatStore.setState({ panes: {}, tabs: [], pendingCreate: null });
@@ -304,11 +297,16 @@ describe('ChatPageHeaderRegistration', () => {
     });
 
     expect(container.querySelector('[aria-label="Open terminal"]')).toBeNull();
-    await act(async () => window.dispatchEvent(new Event('workspace-open-terminal')));
+    await act(async () => {
+      useRightWorkspaceStore.getState().openTools('new');
+      window.dispatchEvent(new Event('workspace-open-terminal'));
+    });
 
     expect(prepareTerminalSession).toHaveBeenCalledOnce();
-    expect(useTerminalPanelStore.getState().openByConversationId['created-session']).toBe(true);
-    expect(useTerminalPanelStore.getState().tabsByConversationId['created-session']).toHaveLength(1);
+    const createdPane = useRightWorkspaceStore.getState().panes['created-session'];
+    expect(createdPane?.open).toBe(true);
+    expect(createdPane?.tabs).toHaveLength(1);
+    expect(createdPane?.tabs[0]?.kind).toBe('terminal');
   });
 
   it('keeps project files available while directory selection is locked', () => {

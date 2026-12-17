@@ -1,6 +1,27 @@
 import Foundation
 
+private actor SessionAppendConfigCache {
+    static let shared = SessionAppendConfigCache()
+    private var entries: [String: (transcriptId: String, configVersion: Int)] = [:]
+
+    func get(_ key: String) -> (transcriptId: String, configVersion: Int)? {
+        entries[key]
+    }
+
+    func set(_ key: String, transcriptId: String, configVersion: Int) {
+        entries[key] = (transcriptId, configVersion)
+    }
+
+    func invalidate(_ key: String) {
+        entries.removeValue(forKey: key)
+    }
+}
+
 extension GatewayClient {
+    private func appendConfigCacheKey(for conversationID: String) -> String {
+        "\(configuration.baseURL.absoluteString)|\(conversationID)"
+    }
+
     func sendMessage(
         _ text: String,
         attachments: [MessageAttachment],
@@ -22,9 +43,23 @@ extension GatewayClient {
             attachments: attachments,
             references: references,
             conversation: conversation,
-            clientMessageID: clientMessageID
+            clientMessageID: clientMessageID,
+            allowCachedConfig: true
         )
-        return try await submitMessageBody(body, conversation: conversation, clientMessageID: clientMessageID)
+        do {
+            return try await submitMessageBody(body, conversation: conversation, clientMessageID: clientMessageID)
+        } catch GatewayClientError.http(409, _) where !conversation.isDraft {
+            await SessionAppendConfigCache.shared.invalidate(appendConfigCacheKey(for: conversation.id))
+            let refreshedBody = try await messageBody(
+                text,
+                attachments: attachments,
+                references: references,
+                conversation: conversation,
+                clientMessageID: clientMessageID,
+                allowCachedConfig: false
+            )
+            return try await submitMessageBody(refreshedBody, conversation: conversation, clientMessageID: clientMessageID)
+        }
     }
 
     func submitMessageBody(
@@ -101,7 +136,8 @@ extension GatewayClient {
         references: [ContextReference],
         conversation: ConversationSelection,
         clientMessageID: String,
-        expectedTranscript: String? = nil
+        expectedTranscript: String? = nil,
+        allowCachedConfig: Bool = false
     ) async throws -> Data {
         async let origin = DeviceEndpointPool.shared.origin(for: self)
         if conversation.isDraft {
@@ -124,26 +160,36 @@ extension GatewayClient {
                 origin: readyOrigin
             ))
         }
-        let config = try await fetchAgentConfiguration(conversationID: conversation.id)
-        let transcriptID: String?
-        if let current = config.transcriptId {
-            transcriptID = current
+        let cacheKey = appendConfigCacheKey(for: conversation.id)
+        let resolvedConfig: (transcriptId: String, configVersion: Int)
+        if allowCachedConfig, expectedTranscript == nil,
+           let cached = await SessionAppendConfigCache.shared.get(cacheKey)
+        {
+            resolvedConfig = cached
         } else {
-            let history = try await fetchHistory(conversationID: conversation.id)
-            transcriptID = history.session.transcriptId ?? conversation.transcriptId
+            let config = try await fetchAgentConfiguration(conversationID: conversation.id)
+            let transcriptID: String?
+            if let current = config.transcriptId {
+                transcriptID = current
+            } else {
+                let history = try await fetchHistory(conversationID: conversation.id)
+                transcriptID = history.session.transcriptId ?? conversation.transcriptId
+            }
+            guard let transcriptID, let configVersion = config.configVersion else {
+                throw GatewayClientError.server("会话配置尚未就绪")
+            }
+            await SessionAppendConfigCache.shared.set(cacheKey, transcriptId: transcriptID, configVersion: configVersion)
+            resolvedConfig = (transcriptID, configVersion)
         }
-        guard let transcriptID, let configVersion = config.configVersion else {
-            throw GatewayClientError.server("会话配置尚未就绪")
-        }
-        if let expectedTranscript, transcriptID != expectedTranscript {
+        if let expectedTranscript, resolvedConfig.transcriptId != expectedTranscript {
             throw GatewayClientError.http(statusCode: 409, message: nil)
         }
         let readyOrigin = try await origin
         let input = inputCommand(text: text, attachments: attachments, references: references, origin: readyOrigin)
         return try encoder.encode(AppendMessageCommand(
             clientMessageId: clientMessageID,
-            expectedTranscriptId: transcriptID,
-            configVersion: configVersion,
+            expectedTranscriptId: resolvedConfig.transcriptId,
+            configVersion: resolvedConfig.configVersion,
             input: input,
             origin: readyOrigin
         ))

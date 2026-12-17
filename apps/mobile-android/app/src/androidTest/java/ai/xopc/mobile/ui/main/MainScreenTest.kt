@@ -4436,7 +4436,8 @@ class MainScreenTest {
         onStopRun = { stops++ })
     }
     composeTestRule.onNodeWithText(composeTestRule.activity.getString(R.string.assistant_running)).assertDoesNotExist()
-    composeTestRule.onNodeWithTag("assistant-stop").assertIsEnabled().performClick()
+    composeTestRule.onNodeWithTag("assistant-stop").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("assistant-live-stop").assertIsEnabled().performClick()
     assert(stops == 1)
   }
 
@@ -4619,7 +4620,8 @@ class MainScreenTest {
           selectedConversationId = id, activeRunId = "run-1", stoppingRun = true))
     }
     composeTestRule.onNodeWithText(composeTestRule.activity.getString(R.string.assistant_stopping)).assertExists()
-    composeTestRule.onNodeWithTag("assistant-stop").assertIsNotEnabled()
+    composeTestRule.onNodeWithTag("assistant-stop").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("assistant-live-stop").assertIsNotEnabled()
   }
 
   @Test

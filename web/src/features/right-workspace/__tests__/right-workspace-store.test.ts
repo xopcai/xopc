@@ -29,12 +29,13 @@ describe('right workspace transitions', () => {
     expect(workspace.getState().panes.parent.assistantDetailsOpen).toBeUndefined();
   });
 
-  it.each(['home', 'files', 'file', 'browser', 'sidechat'] as const)('closes the workspace when its last %s tab is removed', (kind) => {
+  it.each(['home', 'files', 'file', 'browser', 'sidechat', 'terminal'] as const)('closes the workspace when its last %s tab is removed', (kind) => {
     const s = workspace.getState();
     if (kind === 'home') s.openTools();
     else if (kind === 'files') s.openFiles();
     else if (kind === 'file') s.openFile({ path: 'report.md' });
     else if (kind === 'browser') s.openBrowser();
+    else if (kind === 'terminal') s.openTerminal();
     else s.addSideChat('last', 'Side chat', 'parent');
     s.remove(workspace.getState().panes.parent.activeId!);
     expect(workspace.getState().panes.parent).toEqual({ open: false, tabs: [], activeId: null });
@@ -262,4 +263,50 @@ it('reorders mixed sidechat and file tabs while keeping activeId and persistence
   const persistedIds = (JSON.parse(sessionStorage.getItem('xopc:right-workspace:v1')!).panes.parent.tabs as Array<{ id: string }>)
     .map((t) => t.id);
   expect(persistedIds).toEqual(['side:s1', 'side:s2', 'side:s3', file]);
+});
+
+it('opens terminals inside the unified tab bar, replaces home in place, toggles via toggleTerminal, and skips sessionStorage', () => {
+  const s = workspace.getState();
+  const file = s.openFile({ path: 'report.md' });
+  const home = s.openTools();
+  const firstTerm = s.openTerminal();
+  expect(firstTerm).not.toBe(home);
+  expect(workspace.getState().panes.parent.tabs.map((t) => t.kind)).toEqual(['file', 'terminal']);
+  expect(workspace.getState().panes.parent.activeId).toBe(firstTerm);
+
+  // Update CWD updates tab title to basename and preserves full cwd.
+  s.updateTerminalCwd(firstTerm, '/Users/alice/develop/github/xopc');
+  expect(workspace.getState().panes.parent.tabs[1]).toMatchObject({
+    kind: 'terminal',
+    title: 'xopc',
+    cwd: '/Users/alice/develop/github/xopc',
+  });
+
+  // toggleTerminal hides workspace when active tab is already a terminal, then reopens it.
+  s.toggleTerminal();
+  expect(workspace.getState().panes.parent.open).toBe(false);
+  expect(workspace.getState().panes.parent.tabs).toHaveLength(2);
+
+  s.toggleTerminal();
+  expect(workspace.getState().panes.parent).toMatchObject({ open: true, activeId: firstTerm });
+
+  // Switching to file then toggleTerminal activates existing terminal instead of spawning a duplicate.
+  s.activate(file);
+  s.toggleTerminal();
+  expect(workspace.getState().panes.parent).toMatchObject({ open: true, activeId: firstTerm });
+  expect(workspace.getState().panes.parent.tabs).toHaveLength(2);
+
+  // Opening a second terminal via New tab -> Terminal replaces the New tab in place.
+  s.openTools();
+  const secondTerm = s.openTerminal();
+  expect(workspace.getState().panes.parent.tabs.map((t) => t.kind)).toEqual(['file', 'terminal', 'terminal']);
+  expect(workspace.getState().panes.parent.activeId).toBe(secondTerm);
+
+  // Terminal tabs are excluded from sessionStorage persistence.
+  const saved = JSON.parse(sessionStorage.getItem('xopc:right-workspace:v1')!).panes.parent.tabs as Array<{ kind: string }>;
+  expect(saved.map((t) => t.kind)).toEqual(['file']);
+
+  // Closing the second terminal returns to the first terminal.
+  s.remove(secondTerm);
+  expect(workspace.getState().panes.parent.activeId).toBe(firstTerm);
 });

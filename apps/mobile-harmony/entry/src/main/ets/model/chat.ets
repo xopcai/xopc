@@ -199,13 +199,33 @@ export interface XopcLiveExecutionStatus {
   ambientHints?: string[];
   locale?: string;
 }
-export interface XopcStreamPayload { delta?: string; messageId?: string; message?: string; toolName?: string; status?: string;
+export interface XopcStreamUserMessageMetadata { steered?: boolean; clientMessageId?: string; }
+export interface XopcStreamUserMessage { role?: string; turnId?: string; content?: string | XopcContentBlock[]; metadata?: XopcStreamUserMessageMetadata; timestamp?: number; }
+export interface XopcStreamPayload { delta?: string; messageId?: string; message?: string | XopcStreamUserMessage; toolName?: string; status?: string;
   kind?: string; surfaceId?: string; operation?: string; revision?: number; messagesV09?: XopcA2uiPacket[];
   stage?: string; toolCallId?: string; activity?: XopcStreamToolActivity; liveStatus?: XopcLiveExecutionStatus; textSurface?: string;
   offset?: number; deliveries?: XopcProductDelivery[]; generatedMediaId?: string;
   args?: Object; result?: Object; details?: Object; textDelta?: string; presentation?: string;
   command?: string; cwd?: string; exitCode?: number; timedOut?: boolean; diff?: string; review?: XopcContentBlock;
   plan?: XopcPlanStep[]; explanation?: string; uri?: string; mimeType?: string; name?: string;
+}
+export function streamErrorMessage(payload: XopcStreamPayload): string {
+  return typeof payload.message === 'string' ? payload.message : '';
+}
+export function streamUserMessage(payload: XopcStreamPayload): XopcStreamUserMessage | undefined {
+  return typeof payload.message === 'object' && payload.message !== null ? payload.message : undefined;
+}
+export function streamUserMessageText(msg: XopcStreamUserMessage): string {
+  if (typeof msg.content === 'string') return msg.content;
+  if (Array.isArray(msg.content)) {
+    const parts: string[] = [];
+    for (let i = 0; i < msg.content.length; i++) {
+      const block = msg.content[i];
+      if (block.type === 'text' && block.text) parts.push(block.text);
+    }
+    return parts.join('\n');
+  }
+  return '';
 }
 export interface XopcStreamEvent { type: string; status?: string; runId: string; conversationId: string; payload: XopcStreamPayload; }
 export interface XopcChatTool { id: string; name: string; input?: Object; result?: string; isError?: boolean; status?: string; details?: Object; }

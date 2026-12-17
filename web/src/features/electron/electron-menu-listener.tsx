@@ -13,6 +13,7 @@ import {
   type SwipeNavigationFeedback,
 } from '@/features/electron/electron-pointer-navigation';
 import { createNoteAndStartRecording } from '@/features/notes/recordings/start-voice-note';
+import { APP_SHORTCUT_RECORDING_EVENT } from '@/features/voice/voice-input-shortcut-events';
 import {
   classifyChatRouteForClose,
   dispatchCloseActiveShortcut,
@@ -61,6 +62,7 @@ export function ElectronMenuListener() {
   const navigationType = useNavigationType();
   const pathnameRef = useRef(pathname);
   pathnameRef.current = pathname;
+  const recordingShortcutRef = useRef(false);
   const [swipeFeedback, setSwipeFeedback] = useState<SwipeNavigationFeedback | null>(null);
 
   useLayoutEffect(() => {
@@ -78,7 +80,17 @@ export function ElectronMenuListener() {
       canNavigate: canNavigateElectronHistory,
       onNavigate: (delta) => navigate(delta),
       onSwipeFeedback: setSwipeFeedback,
+      isBlocked: () =>
+        recordingShortcutRef.current ||
+        hasBlockingAlertDialog() ||
+        Boolean(document.fullscreenElement),
     });
+
+    const onShortcutRecordingChange = (event: Event) => {
+      recordingShortcutRef.current = Boolean(
+        (event as CustomEvent<{ active?: boolean }>).detail?.active,
+      );
+    };
 
     const openFreshChat = () => {
       navigateToNewChat(navigate, '/chat/new', { state: { forceNewChat: true } });
@@ -134,11 +146,18 @@ export function ElectronMenuListener() {
       void api.menu?.invoke('window.close');
     });
 
+    window.addEventListener(APP_SHORTCUT_RECORDING_EVENT, onShortcutRecordingChange);
+    window.addEventListener('quick-capture-shortcut-recording', onShortcutRecordingChange);
+    window.addEventListener('keydown', pointerNav.handleKeyDown, true);
     window.addEventListener('mousedown', pointerNav.handleMouseDown);
     window.addEventListener('mouseup', pointerNav.handleMouseUp);
     window.addEventListener('wheel', pointerNav.handleWheel, { passive: true });
 
     return () => {
+      recordingShortcutRef.current = false;
+      window.removeEventListener(APP_SHORTCUT_RECORDING_EVENT, onShortcutRecordingChange);
+      window.removeEventListener('quick-capture-shortcut-recording', onShortcutRecordingChange);
+      window.removeEventListener('keydown', pointerNav.handleKeyDown, true);
       window.removeEventListener('mousedown', pointerNav.handleMouseDown);
       window.removeEventListener('mouseup', pointerNav.handleMouseUp);
       window.removeEventListener('wheel', pointerNav.handleWheel);

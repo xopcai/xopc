@@ -5,13 +5,15 @@ import {
   XopcQueuedInput, XopcAgentReaction, XopcChatRow, XopcStreamEvent, XopcChatAttachment, XopcContextRef, XopcInputState,
   XopcHistoryMedia, XopcMessage, XopcHistory, XopcStreamPayload, XopcNextTurnSuggestion,
   XopcSessionHandoffFromMeta, XopcSessionHandoffLinkMeta, XopcSecretRequestView, XopcSecretSubmission,
-  XopcSecretStreamPayload, extractSecretRequestErrorMessage, sanitizeSecretRequestView, upsertSecretRequest
+  XopcSecretStreamPayload, extractSecretRequestErrorMessage, sanitizeSecretRequestView, upsertSecretRequest,
+  streamErrorMessage, streamUserMessage, streamUserMessageText
 } from '../model/chat';
 import { dedupeChatHistory, chatHistoryOverlap } from '../common/chatHistory';
 import { XopcEvent } from '../model/realtime';
 import { SubscriptionSyncState, XopcSubscriptionState } from '../common/realtimeProtocol';
 import { historyRows } from '../common/chatProtocol';
 import { mergeAssistantRows, chatAnswerText, chatAttachments, refreshChatRow } from '../common/chatRichContent';
+import { chatPresentationRows } from '../common/chatPresentation';
 import { reduceChatStream } from '../common/chatStream';
 import { XopcChatStreamBuffer } from '../common/chatStreamBuffer';
 import { reduceChatSnapshotActivity } from '../common/chatLiveActivity';
@@ -93,7 +95,14 @@ export class XopcChatViewModel {
   @Trace musicJobsRevision: number = 0;
   private repository: XopcChatRepository;
   private creating: boolean = false;
+  private inFlightSendsByConv: Map<string, number> = new Map<string, number>();
+  private sendChainByConv: Map<string, Promise<void>> = new Map<string, Promise<void>>();
+  private frozenSegments: Map<string, string> = new Map<string, string>();
   private selection: number = 0;
+
+  private syncSendingForSelected(): void {
+    this.sending = (this.inFlightSendsByConv.get(this.selectedId) || 0) > 0;
+  }
   private historyRequest: number = 0;
   private secretSessionTopic: string = '';
   private secretRefreshRequest: number = 0;
@@ -375,6 +384,8 @@ export class XopcChatViewModel {
     this.observeNextTurnSuggestion('');
     this.settledRunStatus = '';
     this.selectedId = id; this.rows = []; this.runId = ''; this.stopping = false; this.streaming = ''; this.thinking = ''; this.tool = '';
+    this.frozenSegments.clear();
+    this.syncSendingForSelected();
     this.liveReaction = undefined; this.animatedReactionEntry = ''; this.firstAnswerRun = '';
     this.reactionsAvailable = undefined; this.reactionsAllowed = true;
     this.liveRow = undefined; this.liveActivityRow = undefined; this.historyMessages = []; this.rows = this.pendingRows();
@@ -629,7 +640,9 @@ export class XopcChatViewModel {
         this.historyLastSeq = result.pagination.revision ?? 0;
         this.historySyncToken = result.pagination.syncToken ?? '';
       }
-      if (!older && this.snapshotMode && !this.completedActivityRunId && !this.runId) {
+      const liveAlreadySaved = !older && !this.runId && !!this.liveRow && !this.completedActivityRunId
+        && this.isLiveRowSavedInHistory(this.liveRow, confirmed);
+      if (!older && !this.runId && ((this.snapshotMode && !this.completedActivityRunId) || liveAlreadySaved)) {
         this.liveRow = undefined; this.streaming = ''; this.thinking = ''; this.tool = '';
       }
       if (!older && this.liveRow?.blocks && this.runId && !this.snapshotMode) {
@@ -696,6 +709,7 @@ export class XopcChatViewModel {
 
   private trackRun(id: string): void {
     if (this.runId !== id) {
+      this.frozenSegments.clear();
       if (id) this.settledRunStatus = '';
       if (!id) this.flushStream();
       else { clearTimeout(this.streamTimer); this.streamTimer = -1; this.streamBuffer.drain(); }
@@ -983,37 +997,137 @@ export class XopcChatViewModel {
     } catch (_error) { /* Feedback is optional. */ }
   }
 
+  private freezeLiveRowIntoRows(): void {
+    this.flushStream();
+    const priorLive = this.liveRow;
+    if (!priorLive) return;
+    const savedAlready = this.isLiveRowSavedInHistory(priorLive, this.rows);
+    let frozenRowId = priorLive.id;
+    if (!savedAlready) {
+      const hasVisible = !!chatAnswerText(priorLive) || !!priorLive.text.trim()
+        || (priorLive.generatedMediaIds?.length ?? 0) > 0 || chatA2uiSurfaces(priorLive).length > 0;
+      if (hasVisible) {
+        priorLive.live = false;
+        const mergedTail = chatPresentationRows(this.rows.slice(-1), priorLive, '');
+        frozenRowId = mergedTail[mergedTail.length - 1]?.id || priorLive.id;
+        this.rows = this.rows.slice(0, -1).concat(mergedTail);
+      }
+    }
+    if (this.runId) {
+      this.frozenSegments.set(priorLive.id, frozenRowId);
+      const blocks = priorLive.blocks || [];
+      for (let i = 0; i < blocks.length; i++) {
+        const seg = blocks[i].segmentId;
+        if (seg) this.frozenSegments.set(seg, frozenRowId);
+      }
+      clearTimeout(this.streamTimer);
+      this.streamTimer = -1;
+      this.streamBuffer.drain();
+    }
+    this.liveRow = undefined;
+    this.streaming = '';
+  }
+
+  private ensurePendingLiveRowAfterSteer(): void {
+    if (!this.runId || this.liveRow) return;
+    this.liveRow = {
+      id: 'live:' + this.runId + ':steer:' + Date.now().toString(36),
+      role: 'assistant',
+      text: '',
+      turnId: this.runId,
+      live: true,
+    };
+  }
+
+  private applyTrailingDeltaToFrozenRow(segment: string, payload: XopcStreamPayload): boolean {
+    const rowId = this.frozenSegments.get(segment);
+    if (!rowId) return false;
+    const index = this.rows.findIndex((row: XopcChatRow): boolean => row.id === rowId);
+    if (index < 0) return true;
+    const updated = reduceChatStream(this.rows[index], 'assistant_delta', payload, this.runId);
+    updated.live = false;
+    const nextRows = this.rows.slice();
+    nextRows[index] = updated;
+    this.rows = nextRows;
+    return true;
+  }
+
   async send(content: string, attachments: XopcChatAttachment[] = [], refs: XopcContextRef[] = [],
     onEnqueued: (rowId: string) => void = (_rowId: string): void => {}): Promise<boolean> {
     const queue = this.canQueue(content) && (this.connection !== 'connected' ||
       this.pendingRows().some((row: XopcChatRow): boolean => !!this.outbox.get(row.id)?.durable));
-    if (this.disposed || this.creating || this.loading || this.sending || (this.cachedHistory && !queue) || !this.selectedId || (!content.trim() && !attachments.length && !refs.length)) return false;
+    if (this.disposed || this.creating || this.loading || (this.cachedHistory && !queue) || !this.selectedId || (!content.trim() && !attachments.length && !refs.length)) return false;
     const id = this.repository.uuid();
     const media = attachments.map((file: XopcChatAttachment, index: number): XopcHistoryMedia => ({
       id: id + ':attachment:' + index, name: file.name, type: file.type, mimeType: file.mimeType,
       size: file.size, uri: file.uri || '', data: file.data, workspaceRelativePath: file.workspaceRelativePath, duration: file.duration }));
     const row: XopcChatRow = { id, role: 'user', text: content, media: chatAttachments(media, id), refs: refs.slice(),
-      sendState: 'sending', timestampMs: this.nextLocalTimestampMs() };
+      sendState: 'sending', turnId: this.runId || undefined, timestampMs: this.nextLocalTimestampMs() };
     const accepted = this.acceptedSuggestion;
     const suggestion = accepted && accepted.scope === this.suggestionScope() && content.trim()
       && accepted.suggestion.conversationId === this.selectedId && accepted.suggestion.transcriptId === this.transcriptId
       ? accepted : undefined;
     if (suggestion) this.clearAcceptedSuggestion();
-    const input: XopcPendingChatSend = { scope: this.suggestionScope(), conversationId: this.selectedId, transcriptId: this.transcriptId,
+    const convId = this.selectedId;
+    const input: XopcPendingChatSend = { scope: this.suggestionScope(), conversationId: convId, transcriptId: this.transcriptId,
       row, attachments: attachments.slice(), refs: refs.slice(), suggestion };
     this.outbox.set(id, input);
+    if (this.liveRow) {
+      this.freezeLiveRowIntoRows();
+    }
+    if (!this.runId && this.liveActivityRow) {
+      this.snapshotMode = false;
+      this.liveActivityRow = undefined;
+      this.completedActivityRunId = '';
+      this.streaming = '';
+      this.thinking = '';
+      this.tool = '';
+    }
     this.rows = this.rows.concat([row]);
+    if (this.runId) {
+      this.ensurePendingLiveRowAfterSteer();
+    }
     this.historyRequest++; this.recoveryRequest++; this.olderPending = false;
     if (queue) {
-      this.sending = true;
+      this.inFlightSendsByConv.set(convId, (this.inFlightSendsByConv.get(convId) || 0) + 1);
+      this.syncSendingForSelected();
       try {
         const saved = await this.queueInput(input, false);
         if (saved && this.selectedId === input.conversationId && !this.disposed) onEnqueued(id);
         return saved;
-      } finally { this.sending = false; }
+      } finally {
+        const remaining = Math.max(0, (this.inFlightSendsByConv.get(convId) || 1) - 1);
+        if (remaining === 0) this.inFlightSendsByConv.delete(convId);
+        else this.inFlightSendsByConv.set(convId, remaining);
+        this.syncSendingForSelected();
+      }
     }
     onEnqueued(id);
-    return this.deliver(input);
+    return this.enqueueDelivery(input);
+  }
+
+  private enqueueDelivery(input: XopcPendingChatSend): Promise<boolean> {
+    const convId = input.conversationId;
+    this.inFlightSendsByConv.set(convId, (this.inFlightSendsByConv.get(convId) || 0) + 1);
+    this.syncSendingForSelected();
+    const previous = this.sendChainByConv.get(convId) || Promise.resolve();
+    let release: () => void = (): void => {};
+    const current = new Promise<void>((resolve: () => void): void => { release = resolve; });
+    this.sendChainByConv.set(convId, current);
+    return previous.then(async (): Promise<boolean> => {
+      try {
+        return await this.deliver(input);
+      } finally {
+        const remaining = Math.max(0, (this.inFlightSendsByConv.get(convId) || 1) - 1);
+        if (remaining === 0) this.inFlightSendsByConv.delete(convId);
+        else this.inFlightSendsByConv.set(convId, remaining);
+        if (this.sendChainByConv.get(convId) === current) {
+          this.sendChainByConv.delete(convId);
+        }
+        this.syncSendingForSelected();
+        release();
+      }
+    });
   }
 
   failedQueued(id: string): XopcQueuedInput | undefined {
@@ -1043,7 +1157,7 @@ export class XopcChatViewModel {
       this.wakeQueue();
       return true;
     }
-    return this.deliver(input);
+    return this.enqueueDelivery(input);
   }
 
   async replaceLatest(turnId: string, content: string, attachments: XopcChatAttachment[] = [], refs: XopcContextRef[] = []): Promise<boolean> {
@@ -1067,7 +1181,7 @@ export class XopcChatViewModel {
   }
 
   private async deliver(input: XopcPendingChatSend): Promise<boolean> {
-    this.sending = true; this.error = '';
+    this.error = '';
     this.executionInputIds.add(input.row.id);
     const selection = this.selection;
     this.updateSendState(input, 'sending');
@@ -1099,7 +1213,25 @@ export class XopcChatViewModel {
       this.setSyncError((error as Error).message);
       this.updateSendState(input, 'failed'); return false;
     }
-    finally { this.sending = false; }
+  }
+
+  private isLiveRowSavedInHistory(live: XopcChatRow, rows: XopcChatRow[]): boolean {
+    const liveAnswer = chatAnswerText(live);
+    const liveMedia = live.generatedMediaIds ?? [];
+    const liveSurfaces = chatA2uiSurfaces(live);
+    return rows.some((row: XopcChatRow): boolean => {
+      if (row.role !== 'assistant') return false;
+      const sameTurn = (!!live.turnId && (row.turnId === live.turnId || row.outcome?.runId === live.turnId))
+        || (row.sourceIds || [row.id]).includes(live.id);
+      if (!sameTurn) return false;
+      if (liveAnswer && chatAnswerText(row) !== liveAnswer) return false;
+      if (!liveAnswer && !liveMedia.length && !liveSurfaces.length) return false;
+      const mediaSaved = liveMedia.every((id: string): boolean => row.generatedMediaIds?.includes(id) === true);
+      const savedSurfaces = chatA2uiSurfaces(row);
+      const surfacesSaved = liveSurfaces.every(surface =>
+        savedSurfaces.some(item => item.surfaceId === surface.surfaceId));
+      return mediaSaved && surfacesSaved;
+    });
   }
 
   private flushStream(): void {
@@ -1250,7 +1382,37 @@ export class XopcChatViewModel {
       return true;
     }
     if (event.event === 'user_message') {
-      if (this.liveRow?.text) this.recover();
+      this.freezeLiveRowIntoRows();
+      const userMsg = streamUserMessage(payload);
+      if (userMsg) {
+        const cid = userMsg.metadata?.clientMessageId || '';
+        const existingIndex = cid
+          ? this.rows.findIndex((row: XopcChatRow): boolean =>
+            row.role === 'user' && (row.id === cid || (row.sourceIds || []).includes(cid)))
+          : -1;
+        if (existingIndex >= 0) {
+          const existingRow = this.rows[existingIndex];
+          existingRow.sendState = 'sent';
+          existingRow.turnId = this.runId || existingRow.turnId;
+          this.rows = this.rows.slice();
+        } else {
+          const text = streamUserMessageText(userMsg).trim();
+          if (text) {
+            const steerRow: XopcChatRow = {
+              id: cid || ('steer:' + this.runId + ':' + Date.now().toString(36)),
+              role: 'user',
+              text,
+              sendState: 'sent',
+              turnId: this.runId || undefined,
+              timestampMs: userMsg.timestamp ?? this.nextLocalTimestampMs(),
+            };
+            this.rows = this.rows.concat([steerRow]);
+          }
+        }
+        this.ensurePendingLiveRowAfterSteer();
+      } else if (this.liveRow?.text) {
+        this.recover();
+      }
       return true;
     }
     if (event.event === 'run_end') {
@@ -1264,7 +1426,7 @@ export class XopcChatViewModel {
       void this.refreshSecretRequests();
     } else if (event.event === 'error') {
       this.settledRunStatus = 'error';
-      this.error = payload.message ?? 'RUN_FAILED';
+      this.error = streamErrorMessage(payload) || 'RUN_FAILED';
       this.liveRow = reduceChatStream(this.liveRow || this.liveActivityRow, event.event, payload, this.runId);
       this.liveActivityRow = undefined;
       this.trackRun(''); this.stopping = false; this.streaming = ''; this.thinking = ''; this.tool = '';
@@ -1293,6 +1455,9 @@ export class XopcChatViewModel {
         (row.sourceIds || [row.id]).includes(payload.messageId || ''))) return true;
       if (event.event === 'assistant_delta') {
         const segment = payload.messageId || this.runId;
+        if (this.applyTrailingDeltaToFrozenRow(segment, payload)) {
+          return true;
+        }
         const displayed = this.liveRow?.blocks?.find((block): boolean => block.segmentId === segment)?.text || '';
         const result = this.streamBuffer.append(segment, displayed, payload);
         if (result === 'gap') {
