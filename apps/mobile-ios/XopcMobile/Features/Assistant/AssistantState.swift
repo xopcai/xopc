@@ -1275,7 +1275,7 @@ private extension AssistantState {
 }
 
 enum SuggestionPolling {
-    // Leave time for a queued prediction and one foreground retry.
+    /// Leave time for a queued prediction and one foreground retry.
     static func delay(after attempt: Int) -> Int? {
         guard attempt < 23 else { return nil }
         return attempt < 5 ? 600 : 1200

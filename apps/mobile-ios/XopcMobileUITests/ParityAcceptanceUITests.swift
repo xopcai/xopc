@@ -2390,7 +2390,9 @@ final class MobileLayoutParityUITests: XCTestCase {
         for _ in 0 ..< 20 {
             let (data, _) = try await URLSession.shared.data(for: request)
             count = try JSONDecoder().decode([String: Int].self, from: data)["count"] ?? 0
-            if count > 0 { break }
+            if count > 0 {
+                break
+            }
             try await Task.sleep(for: .milliseconds(100))
         }
         XCTAssertEqual(count, 1)
