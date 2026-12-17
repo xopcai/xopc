@@ -20,6 +20,8 @@ import {
 import type { McpConversationSetup } from '../agent/mcp/conversation-setup.js';
 import type { AgentService } from '../agent/service.js';
 import { AutomationService, type AutomationEvent } from '../automations/index.js';
+import { installEventPreflight } from '../connectors/eventAccess.js';
+import { preflightConnectorRequirements } from '../connectors/requirements-preflight.js';
 import { installFollowups } from '../event-center/followups.js';
 import { EventCenter } from '../event-center/delivery.js';
 import { CalendarService } from '../calendar/index.js';
@@ -197,6 +199,7 @@ export class GatewayService {
   private running = false;
   private stopping = false;
   private readonly eventCenter: EventCenter;
+  private stopEventPreflight?: () => void;
   private stopFollowups?: () => void;
   private startTime = Date.now();
   private workspacePath: string;
@@ -1137,6 +1140,12 @@ export class GatewayService {
     this.imageGenerationWorker.start();
     this.mediaGenerationDelivery.start();
     this.spaceWorker.start();
+    this.stopEventPreflight = installEventPreflight((agentId, principalId, connectorId, accountId) =>
+      preflightConnectorRequirements({
+        config: this.currentConfig, agentId, principalId,
+        requirements: [{ connectorId, accountIds: [accountId], scope: 'read' }],
+      }).ok,
+    );
     this.stopFollowups = installFollowups();
     this.eventCenter.start();
 
@@ -1299,6 +1308,8 @@ export class GatewayService {
     const isUpdateRestart = isRestart && restartReason === 'update';
     this.stopping = true;
     await this.eventCenter.stop();
+    this.stopEventPreflight?.();
+    this.stopEventPreflight = undefined;
     this.stopFollowups?.();
     this.stopFollowups = undefined;
     if (isRestart) {

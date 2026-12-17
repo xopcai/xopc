@@ -1,37 +1,15 @@
 import { validSelectors } from './subscriptions.js';
-import { stripUserMessageForDisplay } from '@xopcai/gateway-contract';
 import type { Config } from '../config/schema.js';
 import { forgottenHistoryEntries } from '../memory-learning/forgotten-history.js';
-import { extractExternalLinksFromMessages, parseExternalLink } from '../projects/context-link-parser.js';
 import { canRecallConversation, canRecallHistoryEntry } from '../session/history-recall-policy.js';
 import { getSqliteDatabase as db, runSqliteWriteTransaction as write } from '../storage/sqlite/transaction.js';
 
-export function locator(url: string) {
-  const parsed = parseExternalLink(url);
-  if (!parsed) return;
-  const u = new URL(parsed.normalizedUrl);
-  if (u.protocol !== 'https:' || u.username || u.password) return;
-  const pr = u.host === 'github.com' && u.pathname.match(/^\/([\w.-]+)\/([\w.-]+)\/pull\/([1-9]\d*)(?:\/|$)/i);
-  return pr ? `https://github.com/${pr[1].toLowerCase()}/${pr[2].toLowerCase()}/pull/${pr[3]}` : parsed.normalizedUrl;
-}
-export function links(text: string) {
-  const clean = stripUserMessageForDisplay(text).replace(
-    /```[\s\S]*?(?:```|$)|`[^`\n]*`|^\s*>.*$|^[- ]*Forwarded message[\s\S]*/gim,
-    '',
-  );
-  return [
-    ...new Set(
-      extractExternalLinksFromMessages(
-        [{ role: 'user', id: 'link', createdAt: 0, text: clean }],
-        Number.MAX_SAFE_INTEGER,
-      ).flatMap((x) => locator(x.target) ?? []),
-    ),
-  ];
-}
+import { links, locator } from './resourceLinks.js';
+import { privateSessionEligibilitySql } from './sessionEligibility.js';
+export { links, locator } from './resourceLinks.js';
 const scopeSql = `SELECT s.conversation_id AS id,s.active_transcript_id AS transcript,s.agent_id AS agent,t.cwd
   FROM sessions s JOIN transcripts t ON t.transcript_id=s.active_transcript_id
-  WHERE s.source_channel='webchat' AND s.project_id IS NULL AND s.status IN ('active','pinned')
-  AND s.hidden_from_session_list=0 AND s.parent_conversation_id IS NULL`;
+  WHERE ${privateSessionEligibilitySql('s', { excludeTemporary: false })}`;
 interface Scope {
   id: string;
   transcript: string;

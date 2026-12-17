@@ -6,6 +6,13 @@ import Testing
 
 @MainActor
 struct SecretRequestModelTests {
+    @Test func suggestionWaitsForSlowPredictionWithBoundedBackoff() {
+        #expect(SuggestionPolling.delay(after: 0) == 600)
+        #expect(SuggestionPolling.delay(after: 8) == 1200)
+        #expect(SuggestionPolling.delay(after: 23) == nil)
+        #expect((0 ... 23).compactMap { SuggestionPolling.delay(after: $0) }.reduce(0, +) == 24600)
+    }
+
     @Test func decodesSecretRequestList() throws {
         let listJSON = Data(#"""
         {"requests":[

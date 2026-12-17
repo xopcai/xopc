@@ -40,6 +40,30 @@ const page = (id: string, text: string, before = '') => ({
   pagination: { hasMore: !!before, nextBeforeCursor: before },
 });
 describe('chat history isolation', () => {
+  it('keeps polling past a slow first attempt and stops when the view is closed', async () => {
+    vi.useFakeTimers();
+    const chat = new XopcChatViewModel();
+    chat.selectedId = 'one'; chat.transcriptId = 't'; chat.connection = 'connected';
+    const suggestion = { id: 'slow', conversationId: 'one', transcriptId: 't', agentId: 'main',
+      locale: 'en', prompt: 'Follow up', expiresAt: Date.now() + 60_000 };
+    mocks.nextTurnSuggestion.mockReset().mockResolvedValue({ status: 'pending' });
+    try {
+      chat.observeNextTurnSuggestion('en');
+      await vi.advanceTimersByTimeAsync(8000);
+      expect(mocks.nextTurnSuggestion).toHaveBeenCalledTimes(10);
+      mocks.nextTurnSuggestion.mockResolvedValueOnce({ status: 'ready', suggestion });
+      await vi.advanceTimersByTimeAsync(1200);
+      expect(chat.nextTurnSuggestion?.id).toBe('slow');
+      chat.observeNextTurnSuggestion('en');
+      await vi.advanceTimersByTimeAsync(100);
+      chat.observeNextTurnSuggestion('');
+      const calls = mocks.nextTurnSuggestion.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(mocks.nextTurnSuggestion).toHaveBeenCalledTimes(calls);
+      expect(chat.nextTurnSuggestion).toBeUndefined();
+    } finally { chat.dispose(); vi.useRealTimers(); }
+  });
+
   it('accepts a suggestion as text and reports submission only after the edited message is sent', async () => {
     const chat = new XopcChatViewModel();
     chat.selectedId = 'one'; chat.transcriptId = 't'; chat.connection = 'connected';

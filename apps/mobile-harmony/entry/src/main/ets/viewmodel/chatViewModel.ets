@@ -91,7 +91,7 @@ export class XopcChatViewModel {
   private suggestionImpression?: XopcSuggestionImpression;
   private acceptedSuggestion?: XopcSuggestionImpression;
   @Trace musicJobsRevision: number = 0;
-  private repository: XopcChatRepository = new XopcChatRepository();
+  private repository: XopcChatRepository;
   private selection: number = 0;
   private historyRequest: number = 0;
   private secretSessionTopic: string = '';
@@ -131,6 +131,10 @@ export class XopcChatViewModel {
   private completedActivityRunId: string = '';
   private executionInputIds: Set<string> = new Set<string>();
   private executionAssistantIds: Set<string> = new Set<string>();
+
+  constructor(repository: XopcChatRepository = new XopcChatRepository()) {
+    this.repository = repository;
+  }
 
   start(initialId: string, onUnavailable?: (id: string) => void, active: boolean = true): void {
     this.onUnavailable = onUnavailable;
@@ -947,10 +951,10 @@ export class XopcChatViewModel {
         }
         this.nextTurnSuggestion = item;
         this.suggestionTimer = setTimeout((): void => { this.nextTurnSuggestion = undefined; }, item.expiresAt - Date.now());
-      } else if (result.status === 'pending' && attempt < 7) {
+      } else if (result.status === 'pending' && attempt < 23) {
         this.suggestionTimer = setTimeout((): void => {
           void this.loadNextTurnSuggestion(id, transcriptId, locale, scope, generation, attempt + 1);
-        }, 600);
+        }, attempt < 5 ? 600 : 1200);
       }
     } catch (_error) { /* The ordinary placeholder covers unavailable Gateways. */ }
   }

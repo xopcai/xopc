@@ -14,9 +14,14 @@ const { modelFixture } = vi.hoisted(() => ({ modelFixture: {
   cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 } }));
 vi.mock('../../../providers/index.js', async original => ({
-  ...await original<typeof import('../../../providers/index.js')>(), resolveModel: () => modelFixture,
+  ...await original<typeof import('../../../providers/index.js')>(), resolveModel: (ref: string) => {
+    if (ref !== 'fixture/prediction') throw new Error('Expected dedicated prediction model');
+    return modelFixture;
+  },
 }));
 
+import { seedTestAgentCatalog } from '../../../agent-catalog/test-support.js';
+import { getSqliteDatabase } from '../../../storage/sqlite/transaction.js';
 import { NextTurnSuggestionService } from '../service.js';
 import { auth } from '../../hono/middleware/auth.js';
 import { gatewayScopes } from '../../hono/middleware/scopes.js';
@@ -49,6 +54,10 @@ describe('next turn suggestion authenticated HTTP boundary', () => {
     modelFixture.baseUrl = `http://127.0.0.1:${(provider.address() as { port: number }).port}/v1`;
     resetXopcDatabaseSingletonForTest();
     openXopcDatabase({ path: join(dir, 'xopc.db') });
+    seedTestAgentCatalog({ agents: [{ id: 'main', enabled: true, models: { intents: {
+      fast: { primary: 'fixture/fast', fallbacks: [] },
+      suggestion: { primary: 'fixture/prediction', fallbacks: [] },
+    } } }] });
     ensureSessionRecord(conversationId, '', { agentId: 'main', sessionType: 'chat' });
     insertSessionInput({ conversationId, id: randomUUID(), clientMessageId: randomUUID(), requestedDelivery: 'next',
       effectiveDelivery: 'next', status: 'queued', content: '先给方案，不要实现',
@@ -58,7 +67,7 @@ describe('next turn suggestion authenticated HTTP boundary', () => {
     appendTranscriptEntry(conversationId, { role: 'assistant', content: [{ type: 'text', text: '方案已完成，第一阶段可进一步拆解。' }] } as never);
     finishSessionInputRun(conversationId, 'finished-run', 'completed');
     const suggestions = new NextTurnSuggestionService({ getConfig: () => ConfigSchema.parse({}),
-      emit: () => {}, isAcceptingInput: () => false, resolveModel: () => 'fixture/fast' });
+      emit: () => {}, isAcceptingInput: () => false });
     resetLazyRouteBundlesForTests();
     const app = new Hono();
     app.use('*', auth({ getResolvedAuth: () => ({ mode: 'token', token }) }));
@@ -74,6 +83,9 @@ describe('next turn suggestion authenticated HTTP boundary', () => {
     const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
     try {
       expect((await fetch(base + path)).status).toBe(401);
+      expect(modelRequests).toBe(0);
+      suggestions.completed(conversationId, 'finished-run', Date.now());
+      await vi.waitFor(() => expect(modelRequests).toBe(1), { timeout: 3000 });
       expect((await fetch(base + path, { headers })).status).toBe(200);
       let ready: { status: string; suggestion?: { id: string; prompt: string } } | undefined;
       await vi.waitFor(async () => {
@@ -82,6 +94,8 @@ describe('next turn suggestion authenticated HTTP boundary', () => {
       });
       expect(ready?.suggestion?.prompt).toBe('把第一阶段拆成可评审的任务');
       expect(modelRequests).toBe(1);
+      expect(getSqliteDatabase().prepare("SELECT run_id FROM ai_usage_events WHERE operation = 'chat.next_turn_suggestion'").all())
+        .toEqual([{ run_id: 'finished-run' }]);
       expect(JSON.stringify(requestBody)).toContain('先给方案，不要实现');
       expect(requestBody?.tools).toBeUndefined();
       expect(Number(requestBody?.max_tokens ?? requestBody?.max_completion_tokens)).toBe(200);

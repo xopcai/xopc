@@ -6,6 +6,7 @@ import type { Config } from '../config/schema.js';
 import { getSqliteDatabase as db, runSqliteWriteTransaction as write } from '../storage/sqlite/transaction.js';
 import { TaskOutboxService } from '../tasks/task-outbox-service.js';
 import { current } from './delivery.js';
+import { hasReviewAccess } from './followupCapabilities.js';
 import { githubAccounts, githubReader, readers, type Snapshot } from './followups.js';
 import { eventCenterEnabled, shadowMode } from './registry.js';
 import { captureReviewTask, draftTarget, invalidateDrafts } from './review.js';
@@ -34,7 +35,6 @@ const draftSql = `SELECT b.id,b.subscription_id,b.revision,s.resource,s.agent_id
  LEFT JOIN subscription_reviews r ON r.batch_id=b.id
  WHERE b.state='published' AND p.kind='draft' AND d.state='active' AND d.resource=s.resource
  AND s.state='active' AND s.revision=b.revision AND s.pending_action IS NULL
- AND EXISTS (SELECT 1 FROM subscription_selectors x WHERE x.subscription_id=s.id AND x.source LIKE 'extension:followups:%')
  AND s.conversation_id=?`;
 
 const prepare = z.strictObject({
@@ -79,7 +79,7 @@ function local(key: string, batch: string, config: ConfigReader) {
   const d = db()
     .prepare(draftSql + ' AND b.id=?')
     .get(key, batch) as unknown as Draft | undefined;
-  if (!d || !current(d, config)) throw new Error('Inactive draft');
+  if (!d || !hasReviewAccess(d.subscription_id, d.resource) || !current(d, config)) throw new Error('Inactive draft');
   return d;
 }
 
@@ -164,7 +164,7 @@ export function listReplies(key: string, config: ConfigReader) {
       .prepare(draftSql + ' ORDER BY b.opened DESC LIMIT 30')
       .all(key) as unknown as Draft[];
     for (const d of drafts) {
-      if (consumed.has(d.id) || !writer(d.resource)) continue;
+      if (consumed.has(d.id) || !hasReviewAccess(d.subscription_id, d.resource) || !writer(d.resource)) continue;
       try {
         if (current(d, config)) result.push({ batch: d.id, state: 'draft', body: draftBody(d) });
       } catch {

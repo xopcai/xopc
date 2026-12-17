@@ -7,7 +7,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const subscribeRealtimeTopicMock = vi.fn();
 const apiFetchMock = vi.fn();
 
-vi.mock('@/features/extensions/extension-provider', () => ({ useUiExtensions: () => [] }));
+let widgetsEnabled = false;
+vi.mock('@/features/extensions/extension-provider', () => ({
+  useUiExtensions: () => widgetsEnabled ? [{ id: 'sample' }] : [],
+}));
+vi.mock('@/features/extensions/use-chat-widget-match', () => ({
+  useChatWidgetMatch: () => widgetsEnabled ? { extensionId: 'sample', id: 'test' } : undefined,
+}));
+vi.mock('@/features/extensions/extension-chat-widget', () => ({
+  ExtensionChatWidget: ({ toolResult }: { toolResult: string }) => <div>{toolResult}</div>,
+}));
 vi.mock('@/features/gateway/gateway-realtime', () => ({
   subscribeRealtimeTopic: (...args: unknown[]) => subscribeRealtimeTopicMock(...args),
 }));
@@ -18,7 +27,7 @@ vi.mock('@/lib/fetch', () => ({
 import { AssistantStepsBlock, AssistantStepsTimeline } from '../assistant-steps-block';
 import type { AssistantTurnWorkLogPresentation, AssistantWorkLogItem } from '../assistant-turn-view-model';
 import { useChatSessionStore } from '@/features/chat/session/chat-session-store';
-import { clearToolCallDetailCache } from '@/features/chat/session/session-manager';
+import { clearToolCallDetailCache, getCachedToolCallDetail } from '@/features/chat/session/session-manager';
 import { useDevViewStore } from '@/stores/dev-view-store';
 import { useLocaleStore } from '@/stores/locale-store';
 import { messages } from '@/i18n/messages';
@@ -79,6 +88,7 @@ describe('AssistantStepsBlock on-demand tool-output subscription & lazy tool det
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
     useLocaleStore.setState({ language: 'en' });
     useDevViewStore.setState({ showRawToolData: false });
+    widgetsEnabled = false;
     clearToolCallDetailCache();
     subscribeRealtimeTopicMock.mockReset();
     apiFetchMock.mockReset();
@@ -110,6 +120,30 @@ describe('AssistantStepsBlock on-demand tool-output subscription & lazy tool det
       );
     });
   }
+
+  it('keeps surface-only tools live and caches their results without starting a disclosure', () => {
+    const render = (status: 'running' | 'done' | 'error', result?: string) => {
+      const workLog = makeWorkLog([{ type: 'tool_use', id: 'step', name: 'sample', input: {}, status, result }]);
+      act(() => root.render(<AssistantStepsBlock surfacesOnly conversationId="chat" workLog={workLog}
+        toolLabels={toolLabels} stepLabels={stepLabels} clusterLabels={clusterLabels} cardLabels={cardLabels} />));
+    };
+    render('running', 'partial');
+    expect(getCachedToolCallDetail('chat', 'step')).toBeUndefined();
+    render('done', 'finished');
+    expect(getCachedToolCallDetail('chat', 'step')?.result).toBe('finished');
+    expect(container.childElementCount).toBe(0);
+    widgetsEnabled = true;
+    render('done');
+    expect(container.textContent).toBe('finished');
+    render('running');
+    expect(container.childElementCount).toBe(0);
+    render('done', 'updated');
+    expect(container.textContent).toBe('updated');
+    render('error', 'failed');
+    expect(container.childElementCount).toBe(0);
+    expect(subscribeRealtimeTopicMock).not.toHaveBeenCalled();
+    expect(apiFetchMock).not.toHaveBeenCalled();
+  });
 
   it('renders the first timeline activity after an empty render and clears it again', () => {
     function renderTimeline(blocks: AssistantWorkLogItem[]) {
@@ -425,6 +459,7 @@ describe('AssistantStepsBlock on-demand tool-output subscription & lazy tool det
     expect(cardDetails.textContent).toContain('LOADED-OK');
 
     // Also verify closing ALL details mid-flight resets detailLoading so re-opening recovers cleanly.
+    widgetsEnabled = false;
     clearToolCallDetailCache();
     apiFetchMock.mockReset();
     let resolveSecond!: (res: Response) => void;

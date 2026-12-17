@@ -358,7 +358,7 @@ export function useChatScrollViewport({
         || element.dataset.clientSubmissionId === pendingReplyAnchorRef.current)) {
       pendingReplyAnchorRef.current = null;
     }
-    if (replySpaceRef.current) replySpaceRef.current.style.height = '0px';
+    if (replySpaceRef.current && replySpaceRef.current.style.height !== '0px') replySpaceRef.current.style.height = '0px';
     const viewport = scrollRef.current;
     const position = viewport && takeLinkedChatPosition(linkedOriginPath);
     if (viewport && position) {
@@ -443,8 +443,26 @@ export function useChatScrollViewport({
     const root = scrollRef.current;
     if (!root) return;
 
-    const viewportObserver = new ResizeObserver(scheduleResize);
+    // Connection and fork banners sit above the list inside the scrollport.
+    // Their height can change without resizing the list or the scrollport.
+    const banners = root.querySelector<HTMLElement>(':scope > [data-chat-viewport-banners]');
+    let previousBannerHeight = 0;
+    let previousBounds: DOMRect | undefined;
+    const viewportObserver = new ResizeObserver(() => {
+      const bounds = root.getBoundingClientRect();
+      const bannerHeight = banners?.getBoundingClientRect().height ?? 0;
+      if (previousBounds && !followingRef.current && chatVirtualScroll(root)) {
+        const shellShift = bounds.width === previousBounds.width && Math.abs(bounds.bottom - previousBounds.bottom) < 1
+          ? bounds.top - previousBounds.top : 0;
+        const shift = shellShift + bannerHeight - previousBannerHeight;
+        if (Math.abs(shift) > 0.5) root.scrollTop += shift;
+      }
+      previousBannerHeight = bannerHeight;
+      previousBounds = bounds;
+      scheduleResize();
+    });
     viewportObserver.observe(root);
+    if (banners) viewportObserver.observe(banners);
 
     const onWheel = (e: WheelEvent) => {
       if (e.ctrlKey || e.shiftKey) return;

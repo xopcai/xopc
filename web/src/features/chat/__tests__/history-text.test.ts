@@ -19,7 +19,9 @@ describe('history text residency', () => {
 
   it.each([true, false])('reads the same frozen part before and after packing with worker available = %s', async available => {
     vi.useFakeTimers();
+    const start = vi.fn();
     vi.stubGlobal('Worker', class {
+      constructor() { start(); }
       onmessage?: (message: { data: (Uint8Array | null)[] }) => void;
       postMessage(values: string[]) {
         if (!available) throw new Error('Worker blocked');
@@ -43,7 +45,10 @@ describe('history text residency', () => {
     }
     expect(JSON.stringify(rows)).toBe(original);
     await Promise.resolve();
+    vi.advanceTimersByTime(16);
+    expect(start).not.toHaveBeenCalled();
     vi.runAllTimers();
+    expect(start).toHaveBeenCalledTimes(1);
     expect(historyFieldLength(rows[0].content[1], 'result')).toBe(text.length);
     expect(JSON.stringify(rows)).toBe(original);
     expect(JSON.stringify(structuredClone(rows))).toBe(original);

@@ -85,6 +85,7 @@ describe('resolveEffectiveAgentConfig', () => {
           chat: { primary: 'google/gemini', fallbacks: [] },
           intents: {
             fast: null,
+            suggestion: { primary: 'openai/nano', fallbacks: ['openai/mini'] },
             review: { primary: 'anthropic/reviewer', fallbacks: [] },
           },
         },
@@ -93,6 +94,7 @@ describe('resolveEffectiveAgentConfig', () => {
 
     expect(result.config.models.chat).toEqual({ primary: 'google/gemini', fallbacks: [] });
     expect(result.config.models.intents.fast).toBeUndefined();
+    expect(result.config.models.intents.suggestion).toEqual({ primary: 'openai/nano', fallbacks: ['openai/mini'] });
     expect(result.config.models.intents.coding?.primary).toBe('openai/codex');
     expect(result.config.models.intents.review?.primary).toBe('anthropic/reviewer');
     expect(result.sources['models.chat.primary']).toBe('agent');

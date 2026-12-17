@@ -2,6 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { apiFetchWithStartupRetry } from '@/lib/gateway-startup-retry';
+import { rememberSessionTranscript } from '@/features/chat/session/local-session-drafts';
 import { SessionManager } from '@/features/chat/session/session-manager';
 import { useChatSessionStore } from '@/features/chat/session/chat-session-store';
 
@@ -24,6 +25,26 @@ const diagnostics = () => Array.from({ length: 50 }, () => ({ role: 'system', ki
 
 describe('SessionManager history backfill', () => {
   beforeEach(() => { fetchPage.mockReset(); useChatSessionStore.setState({ sessions: {} }); });
+
+  it('publishes the initial page without waiting on a transcript write and ignores older page identities', async () => {
+    let finish!: () => void;
+    const write = new Promise<void>(resolve => { finish = resolve; });
+    const remember = vi.mocked(rememberSessionTranscript).mockReset().mockReturnValueOnce(write);
+    const withIdentity = (transcriptId: string) => new Response(JSON.stringify({
+      session: { key: id, transcriptId, messages: history },
+      pagination: { total: 2, limit: 50, offset: 0, hasMore: false },
+    }));
+    fetchPage.mockResolvedValueOnce(withIdentity('current')).mockResolvedValueOnce(withIdentity('old'));
+    const manager = new SessionManager();
+    try {
+      const loaded = await manager.loadSession(id);
+      expect(loaded.messages).toHaveLength(2);
+      await manager.loadSession(id, 50, '12');
+      expect(remember).toHaveBeenCalledExactlyOnceWith(id, 'current');
+    } finally {
+      finish();
+    }
+  });
 
   it.each([
     ['diagnostics', false], ['tool-results', false],

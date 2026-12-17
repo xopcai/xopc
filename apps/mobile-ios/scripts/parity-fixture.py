@@ -3,7 +3,7 @@
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs
-import base64, json, time, wave, io, math, re, struct, sys
+import base64, hashlib, json, socket, time, wave, io, math, re, struct, sys
 public_assets = Path(__file__).resolve().parents[3] / 'web/public'
 capability_brands = {
  '/channel-icons/telegram.svg': (public_assets / 'channel-icons/telegram.svg').read_bytes(),
@@ -131,7 +131,39 @@ def global_model_payload():
  return envelope({'revision':str(global_model_revision), 'routing':routing,
   'tasks':[dict(key='coding',pool='chat',ref=None,name=None,inherited=True,allowInherit=True)],
   'fallbacks':[], 'pools':model_pools})
+suggestion_started = {}
+suggestion_sent = {}
+suggestion_prompt = '把刚才的结果拆成三个步骤'
+
+# The native composer enables direct send only after endpoint registration and realtime.ready.
+# The next-turn UI test requires Python websockets >= 14.
+def suggestion_socket(connection):
+ from websockets.server import ServerProtocol
+ from websockets.sync.server import ServerConnection
+ from websockets.exceptions import ConnectionClosed
+ ws = ServerConnection(connection, ServerProtocol(), close_timeout=1)
+ ws.handshake(timeout=5)
+ try:
+  for raw in ws:
+   frame=json.loads(raw)
+   kind=frame.get('kind')
+   payload=frame.get('payload',{})
+   if kind=='realtime.hello':
+    if payload.get('ticket')!='next-turn-fixture': break
+    reply='realtime.ready',{'endpoint':{'endpointId':payload['clientId'],'turnToken':'x'*32}}
+   elif kind=='realtime.ping': reply='realtime.pong',payload
+   elif kind=='realtime.subscribe': reply='realtime.subscribed',payload
+   else: continue
+   ws.send(json.dumps({'protocolVersion':2,'kind':reply[0],'payload':reply[1]}))
+ except ConnectionClosed: pass
+ finally: ws.close()
+
 class Handler(BaseHTTPRequestHandler):
+ def handle(self):
+  if self.connection.recv(64, socket.MSG_PEEK).startswith(b'GET /api/realtime/v1/ws '):
+   # Hand off the untouched upgrade request to the WebSocket implementation.
+   return suggestion_socket(self.connection)
+  super().handle()
  def log_message(self,*args): pass
  def do_PUT(self): self.do_GET()
  def do_POST(self): self.do_GET()
@@ -202,6 +234,7 @@ class Handler(BaseHTTPRequestHandler):
   if long_history_fixture: path = path.removeprefix('/long-history')
   if task_delivery_fixture: path = path.removeprefix('/task-delivery')
   if suggestion_fixture: path = path.removeprefix('/next-turn')
+  suggestion_scope=(hashlib.sha256(self.headers.get('Authorization','').encode()).digest(), path.split('/')[3] if path.startswith('/api/sessions/') else '')
   if bubble_fixture: path = path.removeprefix('/bubble-width')
   if table_fixture: path = path.removeprefix('/sidebar-table')
   if sidebar_fixture: path = path.removeprefix('/sidebar-pagination')
@@ -213,7 +246,9 @@ class Handler(BaseHTTPRequestHandler):
   if live_music_fixture: path = path.removeprefix('/music-live')
   length=int(self.headers.get('Content-Length','0')); body=self.rfile.read(length) if length else b''
   data=None; status=200
-  if path=='/fixture/space-reset' and self.command=='POST':
+  if suggestion_fixture and path=='/fixture/submissions':
+   data={'count':suggestion_sent.get((suggestion_scope[0],assistant),0)}
+  elif path=='/fixture/space-reset' and self.command=='POST':
    space_item=space_seed(); data={'ok':True}
   elif path=='/api/spaces/layout':
    removed = ['notes', 'library', 'workbench'][:5-bottom_tabs_count] if bottom_tabs_count else []
@@ -510,13 +545,33 @@ class Handler(BaseHTTPRequestHandler):
    if settings_link: history = [{'id':'settings-link','role':'assistant','content':
      '[打开语言设置](xopc://settings/language)\n\n[打开连接设置](xopc://capabilities/mcp?id=example&url=https%3A%2F%2Fexample.com%2Fmcp)'}]
    if key == assistant and (music_fixture or live_music_fixture): history = history + [music_reply]
+   if suggestion_fixture and suggestion_scope in suggestion_sent: history=history+[{'id':'next-turn-sent','role':'user','content':suggestion_prompt}]
    data={'session':{'key':key,'transcriptId':f'transcript-{key}','agentId':'main','messages':history},'pagination':{'hasMore':False}}
    if key==assistant and assistant_unread_fixture: data['pagination']['revision']=105
+  elif suggestion_fixture and path=='/api/endpoint-tools/compatibility':
+   data=envelope({'clarificationVersions':[2]})
+  elif suggestion_fixture and path=='/api/endpoint-tools/principals':
+   data=envelope({})
+  elif suggestion_fixture and path=='/api/realtime/tickets':
+   data=envelope({'ticket':'next-turn-fixture','realtime':{'minVersion':2,'maxVersion':2,'capabilities':['endpoint.tools.v3']}})
+  elif suggestion_fixture and path.endswith('/inputs') and self.command=='POST':
+   command=json.loads(body)
+   key=path.split('/')[3]
+   if command['input']['content']!=suggestion_prompt or command['expectedTranscriptId']!=f'transcript-{key}':
+    status=400; data={'ok':False}
+   else:
+    suggestion_sent[suggestion_scope]=suggestion_sent.get(suggestion_scope,0)+1
+    data=envelope({'receipt':{'conversationId':key,'clientMessageId':command['clientMessageId'],'transcriptId':f'transcript-{key}'},
+     'session':{'key':key,'transcriptId':f'transcript-{key}'},'inputState':{'conversationId':key,'revision':2}})
+  elif suggestion_fixture and path.endswith('/next-turn-suggestion') and suggestion_scope in suggestion_sent:
+   data={'status':'none'}
+  elif suggestion_fixture and path.endswith('/next-turn-suggestion') and time.monotonic() - suggestion_started.setdefault(suggestion_scope,time.monotonic()) < 5:
+   data={'status':'pending'}
   elif suggestion_fixture and path.endswith('/next-turn-suggestion'):
    key=path.split('/')[3]
    data={'status':'ready','suggestion':{'id':'99999999-9999-4999-8999-999999999999',
     'conversationId':key,'transcriptId':f'transcript-{key}','agentId':'assistant' if key==assistant else 'main',
-    'locale':query.get('locale',['zh'])[0],'prompt':'把刚才的结果拆成三个步骤',
+    'locale':query.get('locale',['zh'])[0],'prompt':suggestion_prompt,
     'sourceRunId':'fixture-run','inputRevision':1,'transcriptCursor':1,'expiresAt':int(time.time()*1000)+600000}}
   elif suggestion_fixture and path.endswith('/next-turn-suggestion-feedback'):
    data={'ok':True}

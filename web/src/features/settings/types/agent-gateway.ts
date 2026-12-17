@@ -1,7 +1,7 @@
 import type { ModelThinkingCapabilities, SpecialistProfile } from '@xopcai/gateway-contract';
 
 export type ModelRoute = { primary: string; fallbacks: string[] };
-export type ModelIntent = 'fast' | 'reasoning' | 'coding' | 'review' | 'vision' | 'understanding' | 'browser';
+export type ModelIntent = 'fast' | 'suggestion' | 'reasoning' | 'coding' | 'review' | 'vision' | 'understanding' | 'browser';
 export type AgentModelsDefaults = {
   chat: ModelRoute;
   background?: ModelRoute;

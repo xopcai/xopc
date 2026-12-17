@@ -4,7 +4,9 @@ import type { ReviewOutput } from '../review/review-types.js';
 import { getSqliteDatabase as db, runSqliteWriteTransaction as write } from '../storage/sqlite/transaction.js';
 import { TaskApplicationService } from '../tasks/task-application-service.js';
 import { taskVisibilityContext } from '../tasks/task-visibility.js';
+import { wakeDeliveryAfterCommit } from './changes.js';
 import { fingerprint, readers, type Snapshot } from './followups.js';
+import { hasReviewAccess } from './followupCapabilities.js';
 import { recordEvidence } from './resources.js';
 
 interface Target {
@@ -32,13 +34,7 @@ const output = z.strictObject({
 });
 export function reviewReader(row: Target) {
   const reader = readers.get(row.resource);
-  if (
-    !reader ||
-    !db()
-      .prepare("SELECT 1 FROM subscription_selectors WHERE subscription_id=? AND source LIKE 'extension:followups:%'")
-      .get(row.subscription_id)
-  )
-    return;
+  if (!reader || !hasReviewAccess(row.subscription_id, row.resource)) return;
   return reader;
 }
 export function invalidateDrafts(resource: string, state: Snapshot) {
@@ -104,6 +100,7 @@ export function requestReview(row: Target, state: Snapshot, raw: string, assertC
       .prepare('INSERT INTO subscription_reviews(id,batch_id,task_id,head,base,scope) VALUES(?,?,?,?,?,?)')
       .run(id, row.id, taskId, state.head, state.base, scope);
     conn.prepare("UPDATE subscription_batches SET state='waiting_task',lease=NULL,attempt=0 WHERE id=?").run(row.id);
+    wakeDeliveryAfterCommit();
   });
   return true;
 }
@@ -186,6 +183,7 @@ export async function runReview(
         relation: 'processed',
       });
     conn.prepare("UPDATE subscription_batches SET state='open',lease=NULL,attempt=0 WHERE id=?").run(row.id);
+    wakeDeliveryAfterCommit();
   });
   return true;
 }

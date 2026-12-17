@@ -2,35 +2,55 @@ import { Lexer } from 'marked';
 import { Component, createRef, startTransition, type ReactNode } from 'react';
 
 import { LONG_HISTORY_CHARS } from '../../messages/measuring-chat-tail';
+import { chatScrollDistanceFromBottom, isNearChatBottom } from '../../scroll/chat-scroll-geometry';
 
-// Only split independent, top-level blocks. The normal renderer still parses,
-// sanitizes and renders every section. Keep document-wide syntax together.
-export function historySections(source: string): string[] | undefined {
-  if (source.length < LONG_HISTORY_CHARS || source.length > 128 * 1024
-    || /[\r<$]|\\[([]|\[\^|\]\[|^ {0,3}\[[^\]]+\]:/m.test(source)) return;
+// Only split independent, top-level blocks. Keep document-wide syntax together.
+// Return the already-tokenized tail to avoid lexing literal content twice.
+export function splitHistory(source: string, tailChars = 900) {
+  const compact = source.length < LONG_HISTORY_CHARS;
+  if (compact && !/^1\. /m.test(source)) return;
+  if (source.length > 128 * 1024 || source.includes('\r')) return;
   let tokens;
   try {
     tokens = new Lexer({ gfm: true }).blockTokens(source);
   } catch {
     return;
   }
-  if (tokens.some(token => token.type === 'html' || token.type === 'def' || (token.type === 'code' && token.lang === 'chart'))
-    || tokens.map(token => token.raw).join('') !== source) return;
+  // Fenced source commonly contains comparisons, dollar signs and fragment-like
+  // strings. They are literals there, but can affect other blocks in prose.
+  for (const token of tokens) {
+    if (token.type === 'code') {
+      if (/^(?:chart|math)\b/i.test(token.lang ?? '')) return;
+      continue;
+    }
+    if (token.type === 'html' || token.type === 'def'
+      || /[<$]|\\[([]|\[\^|\]\[|\]\(#|\buser-content-|\bid\s*=|^ {0,3}\[[^\]]+\]:|(?:```|~~~)[ \t]*math\b/im.test(token.raw)) return;
+  }
+  if (tokens.map(token => token.raw).join('') !== source) return;
+  if (compact) return { parts: [source], tail: tokens };
   // Work backwards so the visible end is bounded even with a long preamble.
   const sections: string[] = [];
   let end = source.length;
   let offset = end;
+  let tailWeight = 0;
+  let tailIndex = 0;
   for (let i = tokens.length - 1; i > 0; i--) {
     const token = tokens[i];
     offset -= token.raw.length;
-    if (end - offset < (sections.length ? 1800 : 900)) continue;
+    // Code and headings consume more vertical space than flowing prose.
+    if (!sections.length && tailChars > 900) {
+      tailWeight += token.type === 'code' ? (token.text.split('\n').length + 1) * 60
+        : token.type === 'heading' ? 140 : token.raw.length;
+    }
+    if (sections.length ? end - offset < 1800 : Math.max(end - offset, tailWeight) < tailChars) continue;
     if (tokens[i - 1]?.type !== 'space' || offset < 1000) continue;
+    if (!sections.length) tailIndex = i;
     sections.push(source.slice(offset, end));
     end = offset;
   }
   if (!sections.length) return;
   sections.push(source.slice(0, end));
-  return sections.reverse();
+  return { parts: sections.reverse(), tail: tokens.slice(tailIndex) };
 }
 
 type DocumentProps = { className: string; sections: ReactNode[] };
@@ -72,7 +92,10 @@ export class HistoryMarkdown extends Component<DocumentProps, { complete: boolea
     if (state.complete || !this.state.complete) return null;
     const last = this.root.current?.lastElementChild;
     const viewport = last?.closest<HTMLElement>('[data-chat-scroll-viewport]');
-    if (!viewport || !last || viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= 1) return null;
+    if (!viewport || !last) return null;
+    // A late banner can open a small gap before ResizeObserver pins the tail.
+    // Only preserve such a gap if the reader actually moved.
+    if (this.readingOffset === undefined ? isNearChatBottom(viewport) : chatScrollDistanceFromBottom(viewport) <= 1) return null;
     const top = this.readingOffset === undefined
       ? last.getBoundingClientRect().top
       : this.readingOffset - viewport.scrollTop;

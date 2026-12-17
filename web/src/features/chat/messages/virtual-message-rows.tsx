@@ -1,5 +1,5 @@
 import { Component, startTransition, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
+import { Virtuoso, type ListProps, type VirtuosoHandle } from 'react-virtuoso';
 
 import { chatScrollBehavior, chatScrollDistanceFromBottom } from '@/features/chat/scroll/chat-scroll-geometry';
 import { pauseChatTailFollowing, registerChatVirtualScroll } from '@/features/chat/scroll/chat-virtual-scroll';
@@ -12,6 +12,7 @@ export interface MessageRowDescriptor {
   aliases: number[];
   compactTop?: boolean;
   longAnswer?: boolean;
+  toolAnswer?: boolean;
   previousVisibleIndex?: number;
   previousMessageIndex?: number;
 }
@@ -19,7 +20,32 @@ export interface MessageRowDescriptor {
 function MessageFooter({ context }: { context?: { footer: ReactNode } }) {
   return context?.footer;
 }
+
+type ListContext = { footer: ReactNode; seed?: { count: number; visible: number } };
+
+// Virtuoso initially reports an empty range until its custom scroll parent
+// is measured. Mount the keyed tail items in that first commit, with the
+// same estimated space above them as the measured window will have.
+function TailList({ context, children, style, ...props }: ListProps & { context: ListContext }) {
+  const seed = context.seed;
+  if (seed && Array.isArray(children) && children.length === seed.count
+    && !style?.paddingTop && Number(style?.paddingBottom) > 0) {
+    return <div {...props} style={{ ...style, paddingTop: (seed.count - seed.visible) * ESTIMATED_ROW_HEIGHT, paddingBottom: 0 }}>
+      {children.slice(-seed.visible)}
+    </div>;
+  }
+  return <div {...props} style={style}>{children}</div>;
+}
+
+// Delay expensive bubble creation until TailList has selected its children.
+function Row({ row, renderRow }: { row: MessageRowDescriptor; renderRow: (r: MessageRowDescriptor) => ReactNode }) {
+  return renderRow(row);
+}
+
 const virtualComponents = { Footer: MessageFooter };
+const seededComponents = { ...virtualComponents, List: TailList };
+// initialItemCount allocates an element per descriptor, even for skipped rows.
+const MAX_INITIAL_ITEMS = 64;
 const ESTIMATED_ROW_HEIGHT = 210;
 const INITIAL_OVERSCAN = { top: 240, bottom: 160 };
 const LONG_TAIL_OVERSCAN = { top: 0, bottom: INITIAL_OVERSCAN.bottom };
@@ -114,11 +140,22 @@ export function VirtualMessageRows({ rows, scrollRef, renderRow, footer }: {
   const [parent, setParent] = useState<HTMLElement | undefined>(() => scrollRef.current ?? undefined);
   // A long final answer commonly fills the whole viewport. Seed this
   // estimate only once so appends and prepends retain measured heights.
+  const [initialWindow] = useState(() => {
+    const last = rows.at(-1);
+    if (rows.length > MAX_INITIAL_ITEMS || (!last?.longAnswer && !last?.toolAnswer)) return;
+    // A collapsed tool log may leave several earlier messages visible.
+    const visible = last.longAnswer ? 1 : Math.min(rows.length, PROGRESSIVE_OVERSCAN_ROW_THRESHOLD);
+    return { key: last.key, count: rows.length, visible };
+  });
   const [initialTail] = useState(() => {
     const last = rows.at(-1);
     if (!last?.longAnswer) return;
     const heights = rows.map(row => row === last ? 1200 : ESTIMATED_ROW_HEIGHT);
-    return { key: last.key, heights, total: heights.reduce((sum, height) => sum + height, 0) };
+    return {
+      key: last.key,
+      heights,
+      total: heights.reduce((sum, height) => sum + height, 0),
+    };
   });
   const startOverscan = initialTail || rows.length > PROGRESSIVE_OVERSCAN_ROW_THRESHOLD ? INITIAL_OVERSCAN : HISTORY_OVERSCAN;
   const [baseOverscan, setBaseOverscan] = useState(startOverscan);
@@ -213,10 +250,14 @@ export function VirtualMessageRows({ rows, scrollRef, renderRow, footer }: {
   // During the unshift commit Virtuoso still supplies descriptors from the previous
   // range. Resolving their old indices against the new transcript measures unrelated rows.
   let currentByKey: Map<string, MessageRowDescriptor> | undefined;
+  const seed = baseOverscan === INITIAL_OVERSCAN && rows.length === initialWindow?.count
+    && rows.at(-1)?.key === initialWindow.key ? initialWindow : undefined;
   return <MeasuringChatTail value={baseOverscan === INITIAL_OVERSCAN}>
     <PrependAnchor parent={parent} first={position.first}>
       <Virtuoso ref={handle} customScrollParent={parent} data={rows}
-        skipAnimationFrameInResizeObserver components={virtualComponents} context={{ footer }}
+        skipAnimationFrameInResizeObserver components={initialWindow ? seededComponents : virtualComponents}
+        initialItemCount={initialWindow?.count ?? 0}
+        context={{ footer, seed }}
         firstItemIndex={position.first}
         style={{ height: initialTail?.total ?? rows.length * ESTIMATED_ROW_HEIGHT }}
         heightEstimates={initialTail?.heights}
@@ -229,7 +270,9 @@ export function VirtualMessageRows({ rows, scrollRef, renderRow, footer }: {
             row = currentByKey.get(descriptor.key) ?? descriptor;
           }
           return <div className={row === rows[0] ? undefined : row.compactTop ? 'pt-3' : 'pt-8'}>
-            <LongHistoryTail value={baseOverscan === INITIAL_OVERSCAN && row.key === initialTail?.key}>{renderRow(row)}</LongHistoryTail>
+            <LongHistoryTail value={baseOverscan === INITIAL_OVERSCAN && row.key === initialTail?.key}>
+              {initialWindow ? <Row row={row} renderRow={renderRow} /> : renderRow(row)}
+            </LongHistoryTail>
           </div>;
         }}
       />

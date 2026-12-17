@@ -4,6 +4,8 @@
 
 **结论**　事件中心默认开启，跨来源跟进按配置启用。隔离 Gateway 已从签名 Slack 事件走到旧会话内的 T7 评论草稿，浏览器实测完成用户选择。GitHub 响应和整链模型输出由本地样例提供。真实模型另测两种邮件判断。尚无专用账号，不能据此认定三平台实网联调通过。没有发评论、发送邮件、回 Slack 或添加表情。
 
+下列配置仅对应现有试点。[P9 已连接账号订阅方案](./event-conversation-connectors.md)已为精确资源接入连接器授权，参见[独立验收](./event-conversation-p9-acceptance.md)。
+
 ## 1. 试用范围和配置
 
 沿用本机 owner、非临时独立 Web 对话和常驻 Gateway。事件中心无需额外开启。启动前将下列 JSON 作为 `XOPC_EVENT_FOLLOWUPS` 的值。示例 ID 仅作示意。`token` 是独立环境变量名，凭据值只传给 Gateway，使用只读授权。Slack 复用已启用的同名渠道账号。重启 Gateway 生效。

@@ -232,6 +232,42 @@ describe('useNextTurnSuggestion', () => {
     expect(current.suggestion?.prompt).toBe(suggestion.prompt);
   });
 
+  it('waits for slow predictions beyond the original polling window and stops after a bounded wait', async () => {
+    vi.useFakeTimers();
+    try {
+      const pending = { ok: true, json: async () => ({ status: 'pending' }) };
+      apiFetch.mockResolvedValue(pending);
+      await render();
+      await act(async () => { await vi.advanceTimersByTimeAsync(8000); });
+      expect(apiFetch).toHaveBeenCalledTimes(10);
+      apiFetch.mockResolvedValueOnce(ready());
+      await act(async () => { await vi.advanceTimersByTimeAsync(1200); });
+      expect(current.suggestion?.id).toBe(suggestion.id);
+      apiFetch.mockClear();
+      await act(async () => { window.dispatchEvent(new CustomEvent('gateway-realtime-connected')); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(60000); });
+      expect(apiFetch).toHaveBeenCalledTimes(24);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('suspends hidden tabs and deduplicates impressions after reconnect', async () => {
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    try {
+      await render();
+      expect(apiFetch).not.toHaveBeenCalled();
+      hidden.mockReturnValue(false);
+      await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+      act(() => current.shown());
+      await act(async () => { window.dispatchEvent(new CustomEvent('gateway-realtime-connected')); });
+      act(() => current.shown());
+      expect(apiFetch.mock.calls.filter(call => call[1]?.method === 'POST')).toHaveLength(1);
+      hidden.mockReturnValue(true);
+      await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+      expect(current.suggestion).toBeNull();
+      expect(apiFetch).toHaveBeenCalledTimes(3);
+    } finally { hidden.mockRestore(); }
+  });
+
   it('does not call a gateway for a local draft or disabled composer', async () => {
     await render(id, false);
     expect(apiFetch).not.toHaveBeenCalled();

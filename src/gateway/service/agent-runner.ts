@@ -274,6 +274,10 @@ export class GatewayAgentRunner {
         if (persisted?.clientMessageId.startsWith('mcp-setup:')) await opts.afterConnectionResume?.(persisted, result?.status ?? 'error');
         return result;
       },
+      onTurnCompleted: (conversationId, runId, createdAt) => {
+        // Keep snapshot reads and model selection off the run settlement path.
+        setImmediate(() => this.nextTurnSuggestions.completed(conversationId, runId, createdAt));
+      },
       onInputReceived: conversationId => {
         opts.getAgentService().sessionStore.idleCompaction.interrupt(conversationId);
         this.nextTurnSuggestions.changed(conversationId);

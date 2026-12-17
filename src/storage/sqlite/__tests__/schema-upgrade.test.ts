@@ -518,3 +518,25 @@ it('retains the v316 Slack edit watermark and suspends existing temporary sessio
     expect(db.prepare('SELECT state,revision FROM conversation_subscriptions').get()).toEqual({ state: 'paused', revision: 2 });
   } finally { db.close(); }
 });
+
+it.each([318, 319])('retains live watch grants and consumer progress from v%i', (version) => {
+  const db = historicalDatabase(version);
+  try {
+    db.exec(`
+      INSERT INTO conversation_subscriptions(id,conversation_id,transcript_id,agent_id,purpose,resource,mode,notification,state,created_at)
+        VALUES('s','conversation-1','transcript-1','main','review','pr','collect','on_change','active',1);
+      INSERT INTO subscription_selectors VALUES('s','connected:test','review','g');
+      INSERT INTO event_watches(source,grant_id,cursor,generation) VALUES('connected:test','g','cursor',8);
+      INSERT INTO subscription_watch_bindings VALUES('s','connected:test','{}','digest',1);
+    `);
+    if (version === 319) db.exec(`INSERT INTO event_trigger_leases(source,watch_key,account,channel,cursor)
+      VALUES('connected:test','watch','a','C123',27)`);
+    ensureXopcDatabaseSchema(db);
+    expect(db.prepare(`SELECT grant_id,cursor,generation,digest,ready,started_at FROM event_watches
+      JOIN subscription_watch_bindings USING(source) WHERE subscription_id='s'`).get())
+      .toEqual({ grant_id: 'g', cursor: 'cursor', generation: 8, digest: 'digest', ready: 1, started_at: null });
+    expect(db.prepare('SELECT * FROM event_connection_epochs').all()).toEqual([]);
+    expect(db.prepare('SELECT * FROM subscription_restore_baselines').all()).toEqual([]);
+    if (version === 319) expect(db.prepare('SELECT cursor FROM event_trigger_leases').get()?.cursor).toBe(27);
+  } finally { db.close(); }
+});

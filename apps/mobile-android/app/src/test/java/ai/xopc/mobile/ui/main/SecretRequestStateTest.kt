@@ -11,6 +11,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SecretRequestStateTest {
+  @Test
+  fun suggestionPollingCoversSlowPredictionsAndStops() {
+    assertEquals(600L, suggestionPollDelay(0))
+    assertEquals(1200L, suggestionPollDelay(8))
+    assertNull(suggestionPollDelay(23))
+    assertEquals(24_600L, (0..23).mapNotNull(::suggestionPollDelay).sum())
+  }
+
   private fun sampleRequest(
     id: String = "sr-1",
     conversationId: String = "conv-assistant",

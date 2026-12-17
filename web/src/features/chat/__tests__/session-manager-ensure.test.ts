@@ -20,7 +20,7 @@ const drafts = vi.hoisted(() => ({ read: vi.fn(), save: vi.fn() }));
 vi.mock('@/features/chat/session/local-session-drafts', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/features/chat/session/local-session-drafts')>(),
   readLocalSessionDraft: drafts.read, saveLocalSessionDraft: drafts.save,
-  rememberSessionTranscript: vi.fn(),
+  rememberSessionTranscript: vi.fn().mockResolvedValue(undefined),
   readPendingSessionCommand: vi.fn(async () => undefined), confirmSessionCommand: vi.fn(),
 }));
 

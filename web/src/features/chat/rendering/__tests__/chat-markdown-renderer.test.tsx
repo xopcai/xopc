@@ -5,9 +5,13 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { LongHistoryTail } from '../../messages/measuring-chat-tail';
-import { HistoryMarkdown, historySections } from '../markdown/history-markdown';
+import { HistoryMarkdown, splitHistory } from '../markdown/history-markdown';
 import { ChatMarkdownRenderer } from '../markdown/chat-markdown-renderer';
 import { graphemeCommitBoundary, splitRevealText } from '../markdown/text-segments';
+
+function historySections(source: string, tailChars?: number) {
+  return splitHistory(source, tailChars)?.parts;
+}
 
 describe('React chat Markdown', () => {
   let container: HTMLDivElement;
@@ -41,6 +45,29 @@ describe('React chat Markdown', () => {
     expect(historySections(paragraph.repeat(6))).toBeUndefined();
   });
 
+  it('counts vertical space in fenced code without splitting a code block', () => {
+    const preamble = 'Independent paragraph. '.repeat(200);
+    const fence = '```ts\n' + 'const value = 1;\n'.repeat(45) + '```';
+    const text = [preamble, '## Example', fence, 'Last line'].join('\n\n');
+    const parts = historySections(text, 2600)!;
+    expect(parts.join('')).toBe(text);
+    expect(parts.at(-1)).toBe(fence + '\n\nLast line');
+  });
+
+  it('treats code literals as local while keeping document-wide syntax in prose intact', () => {
+    const paragraph = 'An independent section. '.repeat(30);
+    const fence = '```ts\nif (i < n) console.log("$", "[ref](#section)", "id=x");\n```';
+    const text = [paragraph, paragraph, fence, ...Array<string>(6).fill(paragraph)].join('\n\n');
+    const parts = historySections(text, 2600)!;
+    expect(parts.join('')).toBe(text);
+    expect(parts.at(-1)!.length).toBeGreaterThanOrEqual(2600);
+    expect(parts.some(part => part.includes(fence))).toBe(true);
+    expect(historySections(text.replace('```ts', '```math'))).toBeUndefined();
+    for (const suffix of ['[ref](#section)', 'note[^n]', 'a $b$', '[a][b]', 'a <b>word</b>']) {
+      expect(historySections(text + '\n\n' + suffix)).toBeUndefined();
+    }
+  });
+
   it('renders the last section first and keeps the answer mounted while backfilling', async () => {
     const frames = new Map<number, FrameRequestCallback>();
     let id = 0;
@@ -63,6 +90,35 @@ describe('React chat Markdown', () => {
     await next();
     expect(container.querySelectorAll('h2')).toHaveLength(24);
     expect(container.querySelector('strong')).toBe(end);
+  });
+
+  it.each([
+    'Summary.\n\n1. First step.\n2. 第二项。\n3. Last step.',
+    '1. First\n2. [See details](https://example.org)\n3. **Important**',
+    '1. First\n   - Child\n2. Second',
+    '1. First\n\n2. Second',
+    '1. First\n2. www.example.com',
+    '1. First\n2. <script>text</script>',
+  ])('keeps static list semantics in the initial history window for %s', source => {
+    render(source);
+    const expected = container.querySelector('.markdown-body')!.innerHTML;
+    act(() => root.render(<MemoryRouter><LongHistoryTail value>
+      <ChatMarkdownRenderer content={source} />
+    </LongHistoryTail></MemoryRouter>));
+    expect(container.querySelector('.markdown-body')!.innerHTML).toBe(expected);
+  });
+
+  it('keeps plain headings, punctuation and fenced code exact in the initial window', () => {
+    const code = 'const text = "<test>";\n\nif (a < b) log(text);';
+    const tail = ['## Report', 'A short summary. '.repeat(4).trim(), '```ts\n' + code + '\n```', '## After', 'Final text. '.repeat(176).trim()];
+    const text = ['Preamble. '.repeat(500), ...tail].join('\n\n');
+    act(() => root.render(<MemoryRouter><div data-chat-scroll-viewport>
+      <LongHistoryTail value><ChatMarkdownRenderer content={text} /></LongHistoryTail>
+    </div></MemoryRouter>));
+    expect(container.querySelector('pre code')?.textContent).toBe(code);
+    expect(container.querySelector('h2')?.textContent).toBe('Report');
+    expect(container.querySelector('test')).toBeNull();
+    expect(container.textContent).not.toContain('Preamble');
   });
 
   it('anchors before overscan changes, then yields immediately to new scroll input', async () => {

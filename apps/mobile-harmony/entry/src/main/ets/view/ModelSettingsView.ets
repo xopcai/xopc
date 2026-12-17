@@ -89,6 +89,7 @@ export struct XopcModelSettingsView {
       case 'video': return $r('app.string.ms_video');
       case 'music': return $r('app.string.ms_music');
       case 'fast': return $r('app.string.ms_fast');
+      case 'suggestion': return $r('app.string.ms_suggestion');
       case 'reasoning': return $r('app.string.ms_reasoning');
       case 'coding': return $r('app.string.ms_coding');
       case 'review': return $r('app.string.ms_review');
@@ -182,7 +183,8 @@ export struct XopcModelSettingsView {
       case 'conversation': return $r('sys.symbol.waveform');
       case 'video': return $r('sys.symbol.film');
       case 'music': return $r('sys.symbol.music');
-      case 'fast': return $r('sys.symbol.bolt');
+      case 'fast':
+      case 'suggestion': return $r('sys.symbol.bolt');
       case 'reasoning': return $r('sys.symbol.lightbulb');
       case 'coding': return $r('sys.symbol.code');
       case 'review': return $r('sys.symbol.checkmark_circle');

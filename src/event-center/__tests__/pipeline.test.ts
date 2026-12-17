@@ -19,7 +19,7 @@ import { appendTranscriptEntry, loadLlmMessagesForSession } from '../../storage/
 import { runSqliteWriteTransaction } from '../../storage/sqlite/transaction.js';
 import { onSubscriptionsChanged } from '../changes.js';
 import { validate } from '../decision.js';
-import { EventCenter } from '../delivery.js';
+import { classifyBatchError, EventCenter } from '../delivery.js';
 import { eventCenterEnabled, registerEventSource, shadowMode, sources } from '../registry.js';
 import { admitPage, SourceCoordinator } from '../sources.js';
 import { change, history, propose, view } from '../subscriptions.js';
@@ -365,7 +365,6 @@ function reply(content: AssistantMessage['content']) {
 }
 
 it('executes two real ephemeral turns with read-only history and no streamed parent writes', async () => {
-  vi.stubEnv('XOPC_EVENT_BUDGET_MICROUSD', '30000000');
   const expand = vi.fn();
   const service = Object.assign(Object.create(AgentService.prototype), {
     effectiveAppConfig: () => undefined,
@@ -430,6 +429,7 @@ it('executes two real ephemeral turns with read-only history and no streamed par
     send('over-budget');
     await worker().tick();
     expect(view(key).recent[0].state).toBe('retry');
+    expect(view(key).recent[0].error).toBe('budget_exhausted');
     expect(scripted.stream).toHaveBeenCalledTimes(4);
     expect(history(key).some((r) => r.eventId === 'over-budget')).toBe(false);
   } finally {
@@ -945,4 +945,127 @@ it('does not project an unrelated domain subject as a task or block real tasks b
   expect(
     db().prepare("SELECT published_at FROM domain_outbox WHERE event_id='unknown'").get()?.published_at,
   ).toBeNull();
+});
+
+it('runs batches concurrently across conversations, serializes same conversation, and wakes immediately after commit', async () => {
+  const secondKey = session();
+  subscribe();
+  const draft = propose(secondKey, spec) as { id: string; revision: number };
+  change(secondKey, { id: draft.id, revision: draft.revision, action: 'activate' });
+
+  let releaseFirst!: () => void;
+  const firstBlocked = new Promise<void>((resolve) => {
+    releaseFirst = resolve;
+  });
+  let firstStarted!: () => void;
+  const firstRunning = new Promise<void>((resolve) => {
+    firstStarted = resolve;
+  });
+  let secondDone!: () => void;
+  const secondFinished = new Promise<void>((resolve) => {
+    secondDone = resolve;
+  });
+  let firstSecondEventDone!: () => void;
+  const firstSecondEventFinished = new Promise<void>((resolve) => {
+    firstSecondEventDone = resolve;
+  });
+
+  const activeBySession = new Map<string, number>();
+  let overlapSameSession = false;
+  let secondCompletedWhileFirstBlocked = false;
+  let firstReleased = false;
+
+  const center = new EventCenter({
+    busy: () => false,
+    notify: vi.fn(),
+    maxConcurrency: 4,
+    run: async ({ key: sessionKey, content }) => {
+      const count = (activeBySession.get(sessionKey) ?? 0) + 1;
+      activeBySession.set(sessionKey, count);
+      if (count > 1) overlapSameSession = true;
+      try {
+        const parsed = JSON.parse(content) as { events: Array<{ eventId: string }> };
+        const eventId = parsed.events[0].eventId;
+        if (sessionKey === key && eventId === 'evt-1') {
+          firstStarted();
+          await firstBlocked;
+        }
+        if (sessionKey === secondKey && eventId === 'evt-1') {
+          if (!firstReleased) secondCompletedWhileFirstBlocked = true;
+          setTimeout(() => secondDone(), 0);
+        }
+        if (sessionKey === key && eventId === 'evt-2') {
+          setTimeout(() => firstSecondEventDone(), 0);
+        }
+        return response(eventId);
+      } finally {
+        activeBySession.set(sessionKey, (activeBySession.get(sessionKey) ?? 1) - 1);
+      }
+    },
+  });
+
+  center.start();
+  try {
+    send('evt-1');
+    await firstRunning;
+    // Wait for secondKey to finish via immediate post-commit wake-up while key is still blocked.
+    await Promise.race([
+      secondFinished,
+      new Promise((_, reject) => setTimeout(() => reject(new Error('Second conversation blocked by first')), 800)),
+    ]);
+    expect(secondCompletedWhileFirstBlocked).toBe(true);
+
+    // Queue a second event for the still-blocked first conversation; it must wait and then run sequentially.
+    send('evt-2');
+    firstReleased = true;
+    releaseFirst();
+    await Promise.race([
+      firstSecondEventFinished,
+      new Promise((_, reject) => setTimeout(() => reject(new Error('Queued same-session batch did not drain')), 800)),
+    ]);
+    expect(overlapSameSession).toBe(false);
+  } finally {
+    releaseFirst();
+    await center.stop();
+  }
+});
+
+it('keeps preview proposals transactionally pure via savepoint rollback', () => {
+  const changed = vi.fn();
+  const off = onSubscriptionsChanged(changed);
+  try {
+    const result = propose(key, spec, true) as { preview?: boolean; resource: string };
+    expect(result.preview).toBe(true);
+    expect(result.resource).toBe('T42');
+    expect(db().prepare('SELECT * FROM conversation_subscriptions').all()).toHaveLength(0);
+    expect(db().prepare('SELECT * FROM subscription_selectors').all()).toHaveLength(0);
+    expect(db().prepare('SELECT * FROM event_watches').all()).toHaveLength(0);
+    expect(changed).not.toHaveBeenCalled();
+  } finally {
+    off();
+  }
+});
+
+it('classifies batch evaluation failures into granular safe error codes', async () => {
+  expect(classifyBatchError(new Error('Event cost budget exhausted'))).toBe('budget_exhausted');
+  expect(classifyBatchError(new Error('Event evaluation budget exhausted'))).toBe('budget_exhausted');
+  expect(classifyBatchError(new Error('Unknown event model price'))).toBe('budget_exhausted');
+  expect(classifyBatchError(new Error('Stale evaluation'))).toBe('stale_evaluation');
+  expect(classifyBatchError(new Error('Batch too large'))).toBe('batch_too_large');
+  expect(classifyBatchError(new Error('Incomplete mail content'))).toBe('incomplete_batch');
+  expect(classifyBatchError(new SyntaxError('Unexpected token'))).toBe('invalid_decision');
+  expect(classifyBatchError(new Error('Invalid evidence or member'))).toBe('invalid_decision');
+  const abortErr = new Error('The operation was aborted');
+  abortErr.name = 'TimeoutError';
+  expect(classifyBatchError(abortErr)).toBe('timeout');
+  expect(classifyBatchError(new Error('Unexpected provider failure'))).toBe('evaluation_failed');
+
+  subscribe();
+  send('bad-json');
+  await new EventCenter({
+    busy: () => false,
+    notify: vi.fn(),
+    run: async () => 'not-json',
+  }).tick();
+  expect(view(key).recent[0]).toMatchObject({ state: 'retry', error: 'invalid_decision' });
 });

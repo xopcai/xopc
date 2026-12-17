@@ -176,10 +176,12 @@ export const MessageList = memo(function MessageList({
         followUpAsyncHandleTrigger: followUpAsyncHandleTriggerFor(msg, index) })) continue;
       if (msg.role === 'task' && (msg.taskTrigger || msg.asyncHandleTrigger) && msg.turnId
         && list[index + 1]?.role === 'assistant' && list[index + 1]?.turnId === msg.turnId) continue;
-      const longAnswer = index === lastCommittedIndex && msg.role === 'assistant' && !isStreamingRow(msg, index)
-        && msg.content.some(part => part.type === 'text'
-          && (historyFieldLength(part, 'text') ?? part.text.length) >= LONG_HISTORY_CHARS);
-      rows.push({ key: messageRowKey(msg, index), index, longAnswer, aliases: msg.role === 'assistant'
+      const finalAnswer = index === lastCommittedIndex && msg.role === 'assistant' && !isStreamingRow(msg, index);
+      const toolAnswer = finalAnswer && msg.content.some(part => part.type === 'tool_use');
+      const longAnswer = finalAnswer && msg.content.some(part => part.type === 'text'
+        && ((historyFieldLength(part, 'text') ?? part.text.length) >= LONG_HISTORY_CHARS
+          || (part.text.length >= 420 && /^(?:[^\n]*\n){20}/.test(part.text))));
+      rows.push({ key: messageRowKey(msg, index), index, longAnswer, toolAnswer, aliases: msg.role === 'assistant'
         && list[index - 1]?.role === 'task' && msg.turnId === list[index - 1]?.turnId ? [index - 1] : [] });
     }
     rows.push(...timelineEntries.map((entry, offset) => ({ key: entry.id, index: list.length + offset, aliases: [] })));
@@ -399,7 +401,7 @@ export const MessageList = memo(function MessageList({
       {trailingContent}
       {/* Reduced-motion duration overrides must not animate the spacer's height. */}
       {replySpaceRef && <div ref={replySpaceRef} className={cn(!virtualized && '-mt-8', 'shrink-0 transition-none')}
-        aria-hidden data-chat-reply-space />}
+        style={{ height: 0 }} aria-hidden data-chat-reply-space />}
     </div>
   );
   return (

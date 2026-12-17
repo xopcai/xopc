@@ -28,8 +28,17 @@ Object.assign(process.env, {
   HOME: root,
 });
 delete process.env.XOPC_EVENT_CENTER;
+const connectedTest=process.argv.includes('--connected');
+delete process.env.COMPOSIO_WEBHOOK_SECRET;
 const reviewTest = process.env.XOPC_EVENT_REVIEW_TEST === '1';
 delete process.env.XOPC_EVENT_FOLLOWUPS;
+const migrationTest=connectedTest&&process.argv.includes('--migrate');
+if(migrationTest){
+ process.env.XOPC_EVENT_FIXTURE_TOKEN='fixture-only';
+ process.env.XOPC_EVENT_FOLLOWUPS=JSON.stringify([{id:'pilot',gmail:{
+  account:'old',thread:'fixture01',address:'test@example.org',token:'XOPC_EVENT_FIXTURE_TOKEN'
+ }}]);
+}
 const replyTest = process.env.XOPC_EVENT_REPLY_TEST;
 delete process.env.XOPC_EVENT_GITHUB_SEND;
 delete process.env.XOPC_EVENT_GITHUB_WRITERS;
@@ -104,13 +113,14 @@ const model = httpServer(async (req, res) => {
   res.writeHead(200, { 'Content-Type': 'text/event-stream' });
   const subscribe =
     !interactive &&
-    prompt?.includes('Please watch T42') &&
+    prompt?.includes(connectedTest?'Please watch Gmail':'Please watch T42') &&
     body.tools?.some((t: { function?: { name: string } }) => t.function?.name === 'event_subscribe');
   if (subscribe) {
     assert(!JSON.stringify(body.messages).includes('evidenceRefs'));
     interactive = true;
   }
-  const proposal = {
+  const proposal = connectedTest?{version:2,purpose:'Interactive email subscription',mode:'immediate',
+    selectors:[{definition:'gmail.thread',type:'message.received',scope:{threadId:'fixture01'}}]}:{
     resource: 'T42',
     purpose: 'Interactive proposal',
     selectors: [{ source: 'tasks', type: 'task.changed.v2' }],
@@ -169,6 +179,10 @@ try {
               },
             }
           : {}),
+        ...(connectedTest ? {connectors:{instances:{'composio-gmail':{
+          xopcConnector:{managed:true,connectorId:'composio-gmail',enabled:true},
+          runtime:{type:'composio',role:'toolkit',toolkit:'gmail'},
+        }}}}:{}),
         gateway: { port, auth: { mode: 'token', token } },
       }),
     ),
@@ -213,6 +227,18 @@ try {
       timestamp: Date.now(),
     });
   }
+  if(connectedTest){
+    const {upsertConnectorInstallation,upsertConnectorConnection}=await import('../../src/storage/sqlite/connector-repository.js');
+    const {reconcileConnectorAccount}=await import('../../src/storage/sqlite/connector-account-repository.js');
+    const {addComposioBackend}=await import('../../src/connectors/composio-backends.js');
+    addComposioBackend({id:'fixture',mode:'managed',label:'Fixture'});
+    const connectorId='composio-gmail',principalId='local-owner',identity={email:'test@example.org'};
+    upsertConnectorInstallation({id:connectorId+'-'+principalId,connectorId,principalId,enabled:true,maxScope:'read',allowedAgentIds:[],
+      selectedAccountIds:null,confirmationPolicy:'writes'});
+    upsertConnectorConnection({id:'mail',connectorId,principalId,provider:'composio',providerConnectionId:'fixture-mail',
+      status:'active',identity,isDefault:true,metadata:{providerPrincipalId:'fixture-owner'}});
+    reconcileConnectorAccount({connectionId:'mail',backendId:'fixture',identityKey:'gmail:test@example.org',identity});
+  }
   closeXopcDatabase();
   const base = `http://127.0.0.1:${port}`;
   const start = async () => {
@@ -222,6 +248,7 @@ try {
         '--import',
         'tsx',
         ...(reviewTest ? ['--import', './experiments/event-followup/followup-fixture.mjs'] : []),
+        ...(connectedTest?['--import','./experiments/event-followup/connected-fixture.mjs']:[]),
         'src/cli/bin.ts',
         'gateway',
         '--port',
@@ -295,7 +322,89 @@ try {
   assert.equal((await request(path, 'PATCH', { action: 'pause', revision: 2 })).status, 200);
   assert.equal((await request(path, 'DELETE')).status, 200);
   assert.equal((await request(endpoint + '/cancel', 'POST', { targets: [{ id: spare.id, revision: 3 }] })).status, 200);
-  if (!reviewTest) {
+  if(connectedTest){
+    const sources=(await (await call(key)).json()).sources;
+    const mail=sources.find((s:{source:string})=>s.source==='gmail.thread');
+    assert.equal(mail.accounts.length,1);
+    assert(!JSON.stringify(sources).includes('fixture-mail'));
+    const spec={version:2,mode:'immediate',purpose:'Notify of thread changes',selectors:[
+      {definition:mail.source,type:mail.type,accountRef:mail.accounts[0].accountRef,scope:{threadId:'fixture01'}}]};
+    assert.equal((await call(other,{action:'propose',spec})).status,409);
+    const preview=await (await call(key,{action:'preview',spec})).json();
+    assert.equal(preview.preview,true,JSON.stringify(preview));
+    const {id,planDigest}=await (await call(key,{action:'propose',spec})).json();
+    assert.equal(preview.planDigest,planDigest);
+    assert.equal((await call(key,{id,revision:1,action:'activate'})).status,409);
+    assert.equal((await call(key,{id,revision:1,action:'activate',planDigest})).status,200);
+    console.log('PASS account-scoped preview → confirmed activation');
+    if (process.env.XOPC_UI_STATIC_ROOT) {
+      const { chromium } = createRequire(import.meta.url)('playwright-core') as typeof import('playwright-core');
+      const browser = await chromium.launch({ channel: 'chrome', headless: true });
+      try {
+        const context = await browser.newContext({ locale: 'en-US', viewport: { width: 1440, height: 900 } });
+        const auth = await context.request.post(base + '/api/browser-session', {
+          headers: {Authorization:'Bearer '+token,Origin:base,'Content-Type':'application/json','Sec-Fetch-Site':'same-origin'},
+        });
+        assert(auth.ok());
+        const page=await context.newPage();
+        page.setDefaultTimeout(18000);
+        await page.addInitScript(()=>localStorage.setItem('xopc.language','en'));
+        const later=page.getByRole('button',{name:'Maybe later',exact:true});
+        await page.addLocatorHandler(later,async()=>{await later.click();});
+        await page.goto(base+'/#/chat/'+other,{waitUntil:'domcontentloaded'});
+        const editor=page.locator('[role="textbox"][contenteditable="true"]:visible').last();
+        await editor.click();
+        await editor.fill('Please watch Gmail thread fixture01.');
+        await page.getByRole('button',{name:/^(Send|发送)$/}).click();
+        for(let i=0;i<60;i++){
+          if((await (await call(other)).json()).subscriptions?.[0]?.state==='draft')break;
+          await delay(250);
+        }
+        assert(interactive,'Agent did not receive event_subscribe');
+        assert.equal((await (await call(other)).json()).subscriptions?.[0]?.state,'draft');
+        await page.getByRole('button',{name:'Chat info'}).click();
+        await page.getByText(/test@example.org/).first().waitFor();
+        await page.getByText('gmail:fixture01',{exact:true}).waitFor();
+        await page.getByRole('button',{name:'activate',exact:true}).click();
+        await page.getByRole('button',{name:'pause',exact:true}).waitFor();
+        page.once('dialog',dialog=>void dialog.accept());
+        await page.getByRole('button',{name:'cancel',exact:true}).click();
+        await page.getByText('Ask in chat to follow a task.').waitFor();
+        console.log('PASS Chrome chat → event_subscribe → account and thread preview → activate → cancel');
+      } finally {await browser.close();}
+    }
+    let state;
+    for(let i=0;i<90;i++){
+      await delay(1000);
+      state=await (await call(key)).json();
+      if(state.recent.length && state.recent[0].state==='silent')break;
+      if(['degraded','unsupported'].includes(state.subscriptions[0].watch.status))break;
+    }
+    assert.equal(state.recent[0]?.state,'silent',JSON.stringify(state));
+    assert.equal(evaluations,1);
+    assert.equal(state.subscriptions[0].watch.status,'live');
+    assert.equal((await call(key,{id,revision:2,action:'pause'})).status,200);
+    assert.equal((await call(key,{id,revision:3,action:'resume',planDigest})).status,200);
+    assert.equal((await call(key,{id,revision:4,action:'cancel'})).status,200);
+    assert.equal((await (await call(key)).json()).subscriptions.length,0);
+    console.log('PASS authenticated Gateway → connector baseline → next poll → silent receipt → pause/resume/cancel');
+    if(migrationTest){
+      const previous=await (await call(key,{action:'propose',spec:{purpose:'Legacy mail',resource:'gmail:old:fixture01',
+        selectors:[{source:'extension:followups:pilot.gmail',type:'gmail.thread.message'}]}})).json();
+      assert.equal((await call(key,{action:'activate',id:previous.id,revision:1})).status,200);
+      const action={action:'migrate',id:previous.id,revision:2};
+      assert.equal((await call(other,action)).status,409);
+      const preview=await (await call(key,action)).json();
+      const replacement=preview.subscriptions.find((s:{migration:string})=>s.migration==='preview');
+      assert.equal(replacement.state,'draft');
+      const switched=await (await call(key,{action:'activate',id:replacement.id,revision:1,planDigest:replacement.planDigest})).json();
+      const active=(view:{subscriptions:Array<{id:string;state:string}>})=>view.subscriptions.filter(s=>s.state==='active').map(s=>s.id);
+      assert.deepEqual(active(switched),[replacement.id]);
+      const rolledBack=await (await call(key,{action:'rollbackMigration',id:replacement.id,revision:2})).json();
+      assert.deepEqual(active(rolledBack),[previous.id]);
+      console.log('PASS owner-only migration → confirmed cutover → manual rollback');
+    }
+  }else if (!reviewTest) {
     const preview = await call(key, { action: 'preview', spec });
     assert.equal(preview.status, 200, await preview.text());
     const { id, revision } = await (await call(key, { action: 'propose', spec })).json();

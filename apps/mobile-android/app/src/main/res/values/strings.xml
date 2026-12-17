@@ -1235,6 +1235,7 @@
     <string name="ms_conversation">Realtime voice</string>
     <string name="ms_video">Video generation</string>
     <string name="ms_music">Music generation</string>
+    <string name="ms_suggestion">Next turn suggestions</string>
     <string name="ms_fast">Fast tasks</string>
     <string name="ms_reasoning">Complex reasoning</string>
     <string name="ms_coding">Coding</string>

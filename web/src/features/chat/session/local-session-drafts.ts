@@ -172,13 +172,21 @@ export async function acknowledgeLocalSessionDraft(id: string): Promise<void> {
 export async function rememberSessionTranscript(id: string, transcriptId: string): Promise<void> {
   const storageKey = key(id);
   if (temporarySessions.has(storageKey)) { memoryTranscripts.set(storageKey, transcriptId); return; }
-  await transaction('readwrite', store => store.put(transcriptId, storageKey), 'identities');
+  try {
+    await transaction('readwrite', store => store.put(transcriptId, storageKey), 'identities');
+    memoryTranscripts.delete(storageKey);
+  } catch (error) {
+    // Never let a failed cache refresh expose the previous transcript to a send.
+    memoryTranscripts.set(storageKey, transcriptId);
+    throw error;
+  }
 }
 
 export async function readSessionTranscript(id: string): Promise<string | undefined> {
   const storageKey = key(id);
   if (temporarySessions.has(storageKey)) return memoryTranscripts.get(storageKey);
-  return transaction('readonly', store => store.get(storageKey), 'identities');
+  const persisted = await transaction('readonly', store => store.get(storageKey), 'identities');
+  return memoryTranscripts.get(storageKey) ?? persisted;
 }
 
 export async function readPendingSessionCommand(id: string): Promise<PendingSessionCommand | undefined> {
@@ -255,6 +263,7 @@ export async function confirmSessionCommand(id: string, transcriptId: string): P
     tx.onabort = () => reject(tx.error ?? new Error('Receipt persistence failed'));
     tx.onerror = () => reject(tx.error);
   });
+  memoryTranscripts.delete(storageKey);
   resolvedKeyIndex?.drafts.delete(storageKey);
   resolvedKeyIndex?.commands.delete(storageKey);
 }

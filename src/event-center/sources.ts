@@ -4,6 +4,7 @@ import { ingestAutomationEvent } from '../automations/events/event-repository.js
 import { getSqliteDatabase as db, runSqliteWriteTransaction as write } from '../storage/sqlite/transaction.js';
 import { createLogger } from '../utils/logger.js';
 import { eventCenterEnabled, readable, sources, type SourceChange } from './registry.js';
+import { privateSessionEligibilitySql } from './sessionEligibility.js';
 
 const log = createLogger('EventSources');
 const hash = (data: unknown) =>
@@ -23,16 +24,17 @@ export function watched(source: string, grant: string, resource?: string) {
     sources.get(source)?.grant === grant &&
     db()
       .prepare(
-        `SELECT DISTINCT s.resource FROM subscription_selectors x
+        `SELECT DISTINCT COALESCE(json_extract(b.plan,'$.resource'),s.resource) AS resource FROM subscription_selectors x
+    LEFT JOIN subscription_watch_bindings b ON b.subscription_id=x.subscription_id AND b.source=x.source
     JOIN conversation_subscriptions s ON s.id=x.subscription_id JOIN sessions c ON c.conversation_id=s.conversation_id
     WHERE x.source=? AND x.grant_id=? AND s.state='active' AND s.single_event IS NULL
       AND NOT EXISTS(SELECT 1 FROM subscription_exclusions ex WHERE ex.parent_id=s.id)
+      AND (? IS NULL OR NOT EXISTS(SELECT 1 FROM subscription_restore_baselines l WHERE l.subscription_id=s.id AND l.source=x.source))
       AND c.active_transcript_id=s.transcript_id
-      AND c.source_channel='webchat' AND c.hidden_from_session_list=0 AND c.parent_conversation_id IS NULL
-      AND NOT EXISTS (SELECT 1 FROM session_config cfg WHERE cfg.conversation_id=s.conversation_id AND cfg.user_context_mode='temporary')
-      AND c.agent_id=s.agent_id AND c.status IN ('active','pinned') AND c.project_id IS NULL AND (? IS NULL OR s.resource=?)`,
+      AND ${privateSessionEligibilitySql('c')}
+      AND c.agent_id=s.agent_id AND (? IS NULL OR COALESCE(json_extract(b.plan,'$.resource'),s.resource)=?)`,
       )
-      .all(source, grant, resource ?? null, resource ?? null)
+      .all(source, grant, resource ?? null, resource ?? null, resource ?? null)
       .some((r) => readable(source, String(r.resource)))
   );
 }
@@ -115,6 +117,7 @@ export class SourceCoordinator {
       }
     }
     for (const [source, { spec, grant }] of sources) {
+      if (source.startsWith('connected:')) continue;
       if (!watched(source, grant)) continue;
       let state = this.active.get(source);
       if (!state) {
@@ -125,9 +128,12 @@ export class SourceCoordinator {
           spec.watch?.((item) => {
             if (!abort.signal.aborted && sources.get(source) === registration) admitPage(source, grant, [item]);
           }, abort.signal);
-        } catch {
+        } catch (err) {
           abort.abort();
-          log.warn({ source }, 'Event watch start failed');
+          log.warn(
+            { errorType: err instanceof Error ? err.name : 'unknown', source, phase: 'watch_start' },
+            'Event watch start failed',
+          );
           continue;
         }
         this.active.set(source, state);
@@ -138,16 +144,30 @@ export class SourceCoordinator {
         const cursor = db()
           .prepare('SELECT cursor FROM event_source_cursors WHERE source=?')
           .get(`${source}:${grant}`)?.cursor;
+        const baselines = db()
+          .prepare('SELECT subscription_id,revision FROM subscription_restore_baselines WHERE source=?')
+          .all(source);
         state.reading = true;
         const read = spec.read;
         void Promise.resolve()
           .then(() => read(typeof cursor === 'string' ? cursor : undefined, signal))
           .then((page) => {
-            if (!signal.aborted && sources.get(source) === registration)
+            if (signal.aborted || sources.get(source) !== registration || !watched(source, grant)) return;
+            write((conn) => {
               admitPage(source, grant, page.items, page.cursor);
+              for (const baseline of baselines)
+                conn
+                  .prepare(
+                    'DELETE FROM subscription_restore_baselines WHERE subscription_id=? AND source=? AND revision=?',
+                  )
+                  .run(baseline.subscription_id, source, baseline.revision);
+            });
           })
-          .catch(() => {
-            log.warn({ source }, 'Event page not committed');
+          .catch((err) => {
+            log.warn(
+              { errorType: err instanceof Error ? err.name : 'unknown', source, phase: 'read_page' },
+              'Event page not committed',
+            );
           })
           .finally(() => {
             state.reading = false;
