@@ -139,14 +139,33 @@ Var XopcPowerShell
 !ifndef BUILD_UNINSTALLER
   Var XopcAutomaticUpdates
   Var XopcUpdateCheckbox
+  Var XopcCreateDesktopShortcut
+  Var XopcDesktopShortcutCheckbox
 !endif
 
 !macro customInit
   StrCpy $XopcAutomaticUpdates 0
+  StrCpy $XopcCreateDesktopShortcut 1
   SetRegView 64
   ReadRegDWORD $0 HKCU "Software\xopc\Desktop" "AutomaticUpdates"
   ${If} $0 == 1
     StrCpy $XopcAutomaticUpdates 1
+  ${EndIf}
+  ${If} ${isUpdated}
+    ${IfNot} ${FileExists} "$DESKTOP\${SHORTCUT_NAME}.lnk"
+      StrCpy $XopcCreateDesktopShortcut 0
+    ${EndIf}
+  ${Else}
+    ClearErrors
+    ReadRegDWORD $0 HKCU "Software\xopc\Desktop" "CreateDesktopShortcut"
+    ${IfNot} ${Errors}
+      ${If} $0 == 0
+        StrCpy $XopcCreateDesktopShortcut 0
+      ${EndIf}
+    ${EndIf}
+  ${EndIf}
+  ${If} ${isNoDesktopShortcut}
+    StrCpy $XopcCreateDesktopShortcut 0
   ${EndIf}
   ${GetParameters} $0
   ClearErrors
@@ -161,13 +180,25 @@ Var XopcPowerShell
       Abort
     ${EndIf}
   ${EndIf}
+  ClearErrors
+  ${GetOptions} $0 "/DESKTOPSHORTCUT=" $1
+  ${IfNot} ${Errors}
+    ${If} $1 == 1
+      StrCpy $XopcCreateDesktopShortcut 1
+    ${ElseIf} $1 == 0
+      StrCpy $XopcCreateDesktopShortcut 0
+    ${Else}
+      MessageBox MB_ICONSTOP "DESKTOPSHORTCUT must be 0 or 1"
+      Abort
+    ${EndIf}
+  ${EndIf}
 !macroend
 
 !macro customPageAfterChangeDir
   Page custom XopcPrivacyPage XopcPrivacyLeave
 
 Function XopcPrivacyPage
-  !insertmacro MUI_HEADER_TEXT "Privacy and desktop updates / 隐私与桌面更新" "Choose automatic updates; model and tool permissions remain separate."
+  !insertmacro MUI_HEADER_TEXT "Installation options and privacy / 安装选项与隐私" "Choose desktop shortcut and automatic updates; model and tool permissions remain separate."
   nsDialogs::Create 1018
   Pop $0
   ${If} $0 == error
@@ -178,7 +209,7 @@ Function XopcPrivacyPage
   InitPluginsDir
   SetOutPath "$PLUGINSDIR"
   File /oname=desktop-privacy.utf16.txt "${BUILD_RESOURCES_DIR}\desktop-privacy.utf16.txt"
-  nsDialogs::CreateControl EDIT ${WS_VISIBLE}|${WS_CHILD}|${WS_TABSTOP}|${WS_VSCROLL}|${ES_MULTILINE}|${ES_READONLY}|${ES_AUTOVSCROLL} ${WS_EX_CLIENTEDGE} 0 0 100% 100u ""
+  nsDialogs::CreateControl EDIT ${WS_VISIBLE}|${WS_CHILD}|${WS_TABSTOP}|${WS_VSCROLL}|${ES_MULTILINE}|${ES_READONLY}|${ES_AUTOVSCROLL} ${WS_EX_CLIENTEDGE} 0 0 100% 86u ""
   Pop $4
   ; Load the complete UTF-16 document without a bounded NSIS string or per-line message loop.
   System::Call 'kernel32::CreateFileW(w "$PLUGINSDIR\desktop-privacy.utf16.txt", i 0x80000000, i 1, p 0, i 3, i 0x80, p 0) p.r1'
@@ -211,10 +242,13 @@ Function XopcPrivacyPage
   IntOp $5 $3 + 2
   SendMessage $4 ${WM_SETTEXT} 0 $5
   System::Free $3
-  ${NSD_CreateCheckbox} 0 102u 100% 15u "Enable automatic desktop updates / 开启桌面自动更新"
+  ${NSD_CreateCheckbox} 0 90u 100% 14u "Create desktop shortcut / 创建桌面快捷方式"
+  Pop $XopcDesktopShortcutCheckbox
+  ${NSD_SetState} $XopcDesktopShortcutCheckbox $XopcCreateDesktopShortcut
+  ${NSD_CreateCheckbox} 0 106u 100% 14u "Enable automatic desktop updates / 开启桌面自动更新"
   Pop $XopcUpdateCheckbox
   ${NSD_SetState} $XopcUpdateCheckbox $XopcAutomaticUpdates
-  ${NSD_CreateLink} 0 120u 100% 12u "Read full desktop privacy and code signing policy"
+  ${NSD_CreateLink} 0 124u 100% 12u "Read full desktop privacy and code signing policy"
   Pop $0
   ${NSD_OnClick} $0 XopcOpenPrivacy
   nsDialogs::Show
@@ -231,6 +265,7 @@ Function XopcOpenPrivacy
 FunctionEnd
 
 Function XopcPrivacyLeave
+  ${NSD_GetState} $XopcDesktopShortcutCheckbox $XopcCreateDesktopShortcut
   ${NSD_GetState} $XopcUpdateCheckbox $XopcAutomaticUpdates
 FunctionEnd
 !macroend
@@ -251,7 +286,18 @@ FunctionEnd
   SetOutPath "$INSTDIR"
   SetRegView 64
   WriteRegDWORD HKCU "Software\xopc\Desktop" "AutomaticUpdates" $XopcAutomaticUpdates
+  WriteRegDWORD HKCU "Software\xopc\Desktop" "CreateDesktopShortcut" $XopcCreateDesktopShortcut
   SetRegView lastused
+  ${If} $XopcCreateDesktopShortcut == 1
+    CreateShortCut "$newDesktopLink" "$appExe" "" "$appExe" 0 "" "" "${APP_DESCRIPTION}"
+    ClearErrors
+    WinShell::SetLnkAUMI "$newDesktopLink" "${APP_ID}"
+  ${Else}
+    ${If} ${FileExists} "$newDesktopLink"
+      WinShell::UninstShortcut "$newDesktopLink"
+      Delete "$newDesktopLink"
+    ${EndIf}
+  ${EndIf}
   File /oname=desktop-privacy.txt "${BUILD_RESOURCES_DIR}\desktop-privacy.txt"
   WriteRegStr HKCU "Software\Classes\Applications\${APP_EXECUTABLE_FILENAME}" "FriendlyAppName" "xopc"
   WriteRegStr HKCU "Software\Classes\Applications\${APP_EXECUTABLE_FILENAME}\shell\open\command" "" '"$INSTDIR\${APP_EXECUTABLE_FILENAME}" "%1"'
@@ -278,6 +324,7 @@ FunctionEnd
 !macro customUnInstall
   SetRegView 64
   DeleteRegValue HKCU "Software\xopc\Desktop" "AutomaticUpdates"
+  DeleteRegValue HKCU "Software\xopc\Desktop" "CreateDesktopShortcut"
   DeleteRegKey /ifempty HKCU "Software\xopc\Desktop"
   SetRegView lastused
   !insertmacro xopcRemoveOpenWithExtension png

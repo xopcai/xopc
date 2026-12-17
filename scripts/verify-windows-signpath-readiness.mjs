@@ -28,6 +28,11 @@ const installed = join(state, 'app');
 const installedExecutable = join(installed, 'xopc.exe');
 const uninstaller = join(installed, 'Uninstall xopc.exe');
 const helper = join(installed, 'resources/bin/voice-hotkey-helper.exe');
+const desktopShortcut = join(psRun("[Environment]::GetFolderPath('Desktop')").trim(), 'xopc.lnk');
+function desktopShortcutTarget() {
+  if (!existsSync(desktopShortcut)) return null;
+  return psRun(`$s = (New-Object -ComObject WScript.Shell).CreateShortcut('${desktopShortcut.replaceAll("'", "''")}'); $s.TargetPath`).trim();
+}
 const report = { passed: false, version, arch: process.arch, state, installations: [], checks: {}, scope: 'Real NSIS privacy page, consent persistence, installed packaged app/Gateway; no Foundation signing or signed update claim' };
 
 async function installedFileState(path) {
@@ -114,7 +119,16 @@ try {
   report.checks.nativePrivacy = run(ps, ['-NoProfile', '-File', join(root, 'scripts/verify-windows-installer-ui.ps1'), '-Installer', installer], 90_000).includes('PASS:');
   await install('fresh install', [], false);
   assert((await readFile(join(installed, 'desktop-privacy.txt'), 'utf8')).includes('Automatic desktop updates'));
+  assert.equal((await realpath(desktopShortcutTarget() ?? '')).toLowerCase(), (await realpath(installedExecutable)).toLowerCase(), 'Fresh install must create desktop shortcut targeting installed xopc.exe');
+  report.checks.desktopShortcutCreated = true;
   report.checks.defaultOff = true;
+  await install('upgrade with desktop shortcut opt-out', ['/DESKTOPSHORTCUT=0'], false);
+  assert.equal(existsSync(desktopShortcut), false, 'DESKTOPSHORTCUT=0 must remove/skip desktop shortcut');
+  await install('upgrade preserving desktop shortcut opt-out', [], false);
+  assert.equal(existsSync(desktopShortcut), false, 'Upgrade must preserve desktop shortcut opt-out');
+  await install('upgrade with desktop shortcut opt-in', ['/DESKTOPSHORTCUT=1'], false);
+  assert.equal((await realpath(desktopShortcutTarget() ?? '')).toLowerCase(), (await realpath(installedExecutable)).toLowerCase(), 'DESKTOPSHORTCUT=1 must recreate desktop shortcut');
+  report.checks.desktopShortcutToggle = true;
   await install('upgrade with explicit opt-in', ['/AUTOMATICUPDATES=1'], true);
   await install('upgrade preserving opt-in', [], true);
   await install('upgrade with explicit opt-out', ['/AUTOMATICUPDATES=0'], false);
@@ -180,6 +194,7 @@ try {
   assert.equal(await automaticDesktopUpdatesEnabled(), false);
   report.checks.assistedUpgradeLaunch = true;
   assert(existsSync(uninstaller)); run(uninstaller, ['/S']);
+  assert.equal(existsSync(desktopShortcut), false, 'Uninstall must remove the desktop shortcut');
   report.checks.uninstall = true;
   report.installerSha256 = createHash('sha256').update(await readFile(installer)).digest('hex');
   report.passed = true;

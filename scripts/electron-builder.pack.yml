@@ -213,6 +213,9 @@ nsis:
   perMachine: false
   allowElevation: false
   runAfterFinish: true
+  createDesktopShortcut: always
+  createStartMenuShortcut: true
+  shortcutName: xopc
   buildUniversalInstaller: false
   include: _pack-resources/build-resources/external-intake.nsh
 
