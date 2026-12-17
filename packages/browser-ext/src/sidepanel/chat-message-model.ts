@@ -1,4 +1,4 @@
-import { resolveToolActivity, stripUserMessageForDisplay, type ToolActivity } from '@xopcai/gateway-contract';
+import { resolveToolActivity, sanitizeAssistantOutput, stripUserMessageForDisplay, type ToolActivity } from '@xopcai/gateway-contract';
 
 export type BrowserTextBlock = {
   type: 'text';
@@ -246,7 +246,13 @@ export function normalizeChatMessages(values: readonly unknown[]): BrowserChatMe
           const text = stripUserMessageForDisplay(block.text);
           return text.trim() ? [{ ...block, text }] : [];
         })
-      : parsedBlocks;
+      : row.role === 'assistant'
+        ? parsedBlocks.flatMap((block): BrowserMessageBlock[] => {
+            if (block.type !== 'text') return [block];
+            const text = sanitizeAssistantOutput(block.text);
+            return text.trim() ? [{ ...block, text }] : [];
+          })
+        : parsedBlocks;
     if (row.role === 'assistant') appendDeclaredTools(blocks, row, startedAt);
     const attachments = [...parseAttachments(row.media), ...parseAttachments(row.attachments)];
     const sourceContexts = parseSourceContexts(row.metadata);

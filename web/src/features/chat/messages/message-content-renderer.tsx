@@ -24,7 +24,7 @@ import type {
   ToolUseContent,
 } from '@/features/chat/messages/messages.types';
 import { UserMessageSegments } from '@/features/chat/messages/user-message-segments';
-import { stripUserMessageForDisplay } from '@/features/chat/messages/wire-text-scrub';
+import { sanitizeAssistantOutput, stripUserMessageForDisplay } from '@/features/chat/messages/wire-text-scrub';
 import { ProviderSetupRequiredCard } from '@/features/chat/messages/provider-setup-required-banner';
 import { parseProviderSetupRequired } from '@/features/chat/messages/provider-setup-required.parser';
 import {
@@ -313,7 +313,7 @@ function renderTextOrImageBlock(
         )}
       >
         <ChatMarkdownView
-          content={block.text}
+          content={sanitizeAssistantOutput(block.text ?? '')}
           sourcePartIds={textRunSourceIds(block)}
           sourceConversationId={conversationId}
           taskRunId={taskRunId}

@@ -61,6 +61,8 @@ export interface AgentInstanceGateway {
   replaceMessages?(conversationId: string, messages: AgentMessage[]): boolean;
   /** Optional secret-ref consumer for embedded tool execution. */
   getSecretRefConsumer?(): import('./embedded/execution-context.js').EmbeddedSecretConsumer | undefined;
+  /** Optional paired endpoint runtime for assembling live device capabilities in `<turn_context>`. */
+  getEndpointTools?(): import('../endpoint-tools/index.js').EndpointToolRuntime | undefined;
 
   // ── Turn-time hooks (called by direct-turn helpers + orchestrator) ────
   /** Build the bounded, policy-filtered context used for this model turn. */

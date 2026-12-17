@@ -172,6 +172,21 @@ export function getActiveClarification(conversationId: string): ClarificationWai
   return row ? rowToWait(row) : undefined;
 }
 
+export function listOpenClarifications(limit = 5): ClarificationWait[] {
+  if (!isXopcDatabaseOpen()) return [];
+  const bounded = Math.max(1, Math.min(20, Math.floor(limit)));
+  const rows = getSqliteDatabase().prepare(
+    `SELECT id, conversation_id, transcript_id, status, version, data_json
+     FROM session_clarification_waits
+     WHERE status = 'open'
+     ORDER BY rowid DESC LIMIT ?`,
+  ).all(bounded) as ClarificationRow[];
+  const now = Date.now();
+  return rows
+    .map(rowToWait)
+    .filter((wait) => !(wait.kind === 'approval' && wait.expiresAt !== undefined && wait.expiresAt <= now));
+}
+
 export function getClarificationSnapshot(conversationId: string): ClarificationWaitSnapshot | undefined {
   if (!isXopcDatabaseOpen()) return undefined;
   const transcriptId = readCurrentTranscriptId(getSqliteDatabase(), conversationId);

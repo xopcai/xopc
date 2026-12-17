@@ -9,6 +9,8 @@ import { createConversation } from '../../../storage/sqlite/conversation-reposit
 import type { ExternalAgentDriver } from '../types.js';
 
 const checkpointGate = vi.hoisted(() => ({
+  onBeforeStart: undefined as (() => void) | undefined,
+  beforePromise: undefined as Promise<void> | undefined,
   onAfterStart: undefined as (() => void) | undefined,
   afterPromise: undefined as Promise<void> | undefined,
 }));
@@ -17,6 +19,10 @@ const mockDrivers = vi.hoisted(() => new Map<string, ExternalAgentDriver>());
 
 vi.mock('../checkpoint.js', () => ({
   captureTurnCheckpoint: vi.fn(async (input: { stage: 'before' | 'after' }) => {
+    if (input.stage === 'before') {
+      checkpointGate.onBeforeStart?.();
+      if (checkpointGate.beforePromise) await checkpointGate.beforePromise;
+    }
     if (input.stage === 'after') {
       checkpointGate.onAfterStart?.();
       if (checkpointGate.afterPromise) await checkpointGate.afterPromise;
@@ -43,6 +49,8 @@ let root = '';
 afterEach(() => {
   closeXopcDatabase();
   mockDrivers.clear();
+  checkpointGate.onBeforeStart = undefined;
+  checkpointGate.beforePromise = undefined;
   checkpointGate.onAfterStart = undefined;
   checkpointGate.afterPromise = undefined;
   if (root) {
@@ -121,4 +129,76 @@ describe('external turn post-reply steering cutoff', () => {
       expect(events.some((event) => event.type === 'user_message' && event.content === 'Fix and push')).toBe(false);
     },
   );
+
+  it('absorbs interrupt_restart steers queued during pre-turn checkpointing before the first attempt starts', async () => {
+    root = mkdtempSync(join(tmpdir(), 'xopc-pre-attempt-steer-'));
+    openXopcDatabase({ path: join(root, 'xopc.db') });
+    const project = new ProjectStore().create({ name: 'Pre-attempt Steer', workspaceRoot: root });
+    const session = createConversation({ agentId: 'agy', projectId: project.id }, root);
+
+    let releaseBeforeCheckpoint!: () => void;
+    let beforeStartedResolve!: () => void;
+    const beforeStarted = new Promise<void>((resolve) => { beforeStartedResolve = resolve; });
+    checkpointGate.beforePromise = new Promise<void>((resolve) => { releaseBeforeCheckpoint = resolve; });
+    checkpointGate.onBeforeStart = beforeStartedResolve;
+
+    const seenPrompts: string[] = [];
+    mockDrivers.set('agy', {
+      kind: 'agy',
+      label: 'Mock AGY',
+      capabilities: {
+        steeringMode: 'interrupt_restart',
+        supportsAttachments: true,
+        supportsCompaction: false,
+        supportsFork: false,
+        supportsRollback: false,
+        supportsThinking: false,
+        supportsModelSelection: false,
+        supportsServiceTier: false,
+        supportsPlanMode: false,
+        supportsMcp: false,
+      },
+      probe: vi.fn(),
+      runTurn: vi.fn(async ({ content, emit }) => {
+        seenPrompts.push(content);
+        emit({ type: 'text_delta', messageId: 'm1', delta: 'Handled both.' });
+        emit({ type: 'message_end', messageId: 'm1' });
+        emit({ type: 'turn_done', status: 'completed' });
+      }),
+    } as unknown as ExternalAgentDriver);
+
+    const turn = Array.fromAsync(runExternalProjectTurn({
+      conversationId: session.key,
+      transcriptId: session.transcriptId!,
+      agentId: 'agy',
+      execution: { kind: 'agy' },
+      runId: 'run-pre-attempt',
+      content: 'Initial task',
+      hasAttachmentsOrContext: false,
+      signal: new AbortController().signal,
+    }));
+
+    await beforeStarted;
+
+    let handled = false;
+    const accepted = await steerExternalTurn(session.key, 'Focus on PR comment', 'run-pre-attempt', {
+      clientMessageId: 'steer-pre-1',
+      onHandled: () => { handled = true; },
+    });
+    expect(accepted).toBe(true);
+
+    releaseBeforeCheckpoint();
+    const events = await turn;
+
+    expect(handled).toBe(true);
+    expect(seenPrompts).toHaveLength(1);
+    expect(seenPrompts[0]).toContain('Initial task');
+    expect(seenPrompts[0]).toContain('Focus on PR comment');
+    expect(events.some((event) =>
+      event.type === 'user_message'
+      && event.content === 'Focus on PR comment'
+      && (event.metadata as { steered?: boolean; clientMessageId?: string } | undefined)?.steered === true
+      && (event.metadata as { clientMessageId?: string } | undefined)?.clientMessageId === 'steer-pre-1',
+    )).toBe(true);
+  });
 });

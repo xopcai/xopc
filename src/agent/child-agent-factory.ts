@@ -12,6 +12,7 @@ import { getCloudUsageReport } from '../usage/cloud-wire.js';
 import { createLogger } from '../utils/logger.js';
 import { startObservation } from '../observability/runtime.js';
 import { runXopcEmbeddedTurn } from './embedded/run-turn.js';
+import { buildTurnContextBlock } from './turn-context/index.js';
 import { evictEmbeddedSessionRunner } from './embedded/session-runner.js';
 import { getXopcToolMetadata, setXopcToolMetadata } from './embedded/tool-metadata.js';
 import { InMemoryTranscriptRuntime, type EmbeddedTranscriptRuntime } from './embedded/transcript-runtime.js';
@@ -271,10 +272,18 @@ export function createDelegateChildHandle(options: DelegateChildHandleOptions): 
         ...(options.requesterConversationId ? { 'xopc.subagent.parentConversationId': options.requesterConversationId } : {}),
       });
       try {
+        const childUserMessage = { role: 'user' as const, content: options.goal, timestamp: Date.now() };
         const params: Parameters<typeof runXopcEmbeddedTurn>[0] = {
           toolPolicyConversationId: options.requesterConversationId, conversationId, runId: childRunId, workspaceDir: options.workspace,
           isWorkspaceTrusted: options.isWorkspaceTrusted,
-          userMessage: { role: 'user', content: options.goal, timestamp: Date.now() },
+          userMessage: childUserMessage,
+          turnContextBlock: buildTurnContextBlock({
+            conversationId: options.requesterConversationId ?? conversationId,
+            runId: childRunId,
+            userMessage: childUserMessage,
+            config: options.getConfig(),
+            modeOverride: 'execution',
+          }),
           model: options.model, modelRef: `${options.model.provider}/${options.model.id}`,
           tools, transcriptRuntime: runtime, turnPolicy: policy, abortSignal: controller.signal,
           timeoutMs: options.researchCheckpoint ? Math.max(1, budget.researchRemainingMs()) : budget.snapshot().limits.timeoutMs, thinkingLevel: 'medium',

@@ -1,4 +1,4 @@
-import { AgentStreamUiSurfacePayloadSchema, readClarificationPresentation, secretRequestViewSchema, type AsyncHandleTrigger } from '@xopcai/gateway-contract';
+import { AgentStreamUiSurfacePayloadSchema, InternalContextOutputFilter, readClarificationPresentation, sanitizeAssistantOutput, secretRequestViewSchema, type AsyncHandleTrigger } from '@xopcai/gateway-contract';
 import type { AgentMessage } from '@earendil-works/pi-agent-core';
 import { isUserTurnDocument, parseTurnOutcome, resolveToolActivity } from '@xopcai/gateway-contract';
 
@@ -50,6 +50,7 @@ export class ChatStreamMapper {
   private lastAssistantMessageId: string | undefined;
   private currentAssistantText = '';
   private reasoningFilter?: LeadingAssistantReasoningFilter;
+  private outputSanitizer?: InternalContextOutputFilter;
   private lastAssistantText = '';
   private currentAssistantReviewEmitted = false;
   private toolCallToMessageId = new Map<string, string>();
@@ -277,6 +278,7 @@ export class ChatStreamMapper {
     this.currentAssistantMessageId = messageId;
     this.currentAssistantText = '';
     this.reasoningFilter = this.opts.textSurface === 'conversation' ? new LeadingAssistantReasoningFilter() : undefined;
+    this.outputSanitizer = new InternalContextOutputFilter();
     this.currentAssistantReviewEmitted = false;
     return [this.make('assistant_message_start', { messageId })];
   }
@@ -293,7 +295,10 @@ export class ChatStreamMapper {
     }
     const delta = event.assistantMessageEvent as { type?: unknown; delta?: unknown } | undefined;
     if (delta?.type === 'text_delta' && typeof delta.delta === 'string' && delta.delta) {
-      const visible = this.reasoningFilter?.append(delta.delta) ?? delta.delta;
+      const afterReasoning = this.reasoningFilter?.append(delta.delta) ?? delta.delta;
+      const visible = this.outputSanitizer
+        ? this.outputSanitizer.append(afterReasoning)
+        : afterReasoning;
       events.push(...this.appendAssistantText(messageId, visible));
     }
     if (delta?.type === 'thinking_delta' && typeof delta.delta === 'string' && delta.delta) {
@@ -348,8 +353,18 @@ export class ChatStreamMapper {
         this.reasoningFilter = new LeadingAssistantReasoningFilter();
         text = this.reasoningFilter.append(text, complete);
       } else if (complete) {
-        return this.appendAssistantText(messageId, this.reasoningFilter.append('', true));
+        const flushedReasoning = this.reasoningFilter.append('', true);
+        const flushed = this.outputSanitizer
+          ? this.outputSanitizer.append(flushedReasoning, true)
+          : flushedReasoning;
+        return this.appendAssistantText(messageId, flushed);
       }
+    }
+    if (text !== undefined) {
+      this.outputSanitizer = new InternalContextOutputFilter();
+      text = complete ? sanitizeAssistantOutput(text) : this.outputSanitizer.append(text, false);
+    } else if (complete && this.outputSanitizer) {
+      return this.appendAssistantText(messageId, this.outputSanitizer.append('', true));
     }
     const events = this.appendAssistantText(messageId, appendSuffix(this.currentAssistantText, text));
     if (text && (complete || events.length)) this.currentAssistantText = text;
@@ -394,6 +409,7 @@ export class ChatStreamMapper {
     this.currentAssistantMessageId = undefined;
     this.currentAssistantText = '';
     this.reasoningFilter = undefined;
+    this.outputSanitizer = undefined;
     this.currentAssistantReviewEmitted = false;
     return events;
   }
@@ -629,6 +645,7 @@ export class ChatStreamMapper {
     if (!this.currentAssistantMessageId) {
       this.currentAssistantMessageId = this.nextAssistantMessageId();
       this.reasoningFilter = this.opts.textSurface === 'conversation' ? new LeadingAssistantReasoningFilter() : undefined;
+      this.outputSanitizer = new InternalContextOutputFilter();
     }
     return this.currentAssistantMessageId;
   }

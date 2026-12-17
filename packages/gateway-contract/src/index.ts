@@ -30,6 +30,7 @@ export * from './browser-vault.js';
 export * from './automations.js';
 export * from './user-message-display.js';
 export * from './user-message-text.js';
+export * from './assistant-output-sanitize.js';
 export * from './user-turn-document.js';
 export * from './new-session.js';
 export * from './notifications.js';

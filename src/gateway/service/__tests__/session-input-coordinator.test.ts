@@ -272,6 +272,42 @@ describe('SessionInputCoordinator', () => {
     expect(coordinator.snapshot(conversationId).inputs).toEqual([]);
   });
 
+  it('publishes session.input-state when onHandled marks an injecting steer completed', async () => {
+    let complete!: (value: { status: string; summary: string }) => void;
+    let triggerHandled: (() => void) | undefined;
+    const emitted: Array<{ type: string; inputs?: Array<{ clientMessageId: string; status: string }> }> = [];
+    const coordinator = new SessionInputCoordinator({
+      sessionExists: async () => true,
+      execute: () => new Promise<{ status: string; summary: string }>((resolve) => { complete = resolve; }),
+      prepareAttachments: async (_key, attachments) => attachments,
+      prepareContexts: async () => undefined,
+      steer: async (_id, _text, _runId, options) => {
+        triggerHandled = options?.onHandled;
+        return true;
+      },
+      emit: (type, payload) => {
+        emitted.push({
+          type,
+          inputs: (payload as { inputs?: Array<{ clientMessageId: string; status: string }> }).inputs,
+        });
+      },
+    });
+
+    const endpointOrigin = { type: 'endpoint' as const, endpointId: 'browser-1' };
+    await coordinator.submit({ conversationId, clientMessageId: 'active', delivery: 'next', content: 'active', origin: endpointOrigin });
+    await coordinator.submit({ conversationId, clientMessageId: 'steer-handled', delivery: 'steer', content: 'adjust', origin: endpointOrigin });
+
+    expect(triggerHandled).toBeTypeOf('function');
+    const beforeCount = emitted.filter((e) => e.type === 'session.input-state').length;
+    triggerHandled?.();
+    const stateEvents = emitted.filter((e) => e.type === 'session.input-state');
+    expect(stateEvents.length).toBeGreaterThan(beforeCount);
+    expect(stateEvents.at(-1)?.inputs?.some((row) => row.clientMessageId === 'steer-handled')).toBe(false);
+
+    complete({ status: 'ok', summary: 'done' });
+    await expect(coordinator.waitForCompletion(conversationId, 'steer-handled')).resolves.toBeUndefined();
+  });
+
   it('preserves generated native voice provenance when steering an active run', async () => {
     let complete!: (value: { status: string; summary: string }) => void;
     const steer = vi.fn(async () => true);

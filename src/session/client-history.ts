@@ -1,5 +1,5 @@
 import { PROACTIVE_MESSAGE_TYPE, ProactiveProvenanceSchema, parseProactiveMessage, readRichUiDelivery, type ProactiveProvenance } from '@xopcai/gateway-contract';
-import { clarificationChoiceReceiptSchema, isAsyncHandleClientMessageId, isUserTurnDocument, normalizeAsyncHandleTrigger, parseAsyncHandleCompletionMessage, parseTurnOutcome, parseTaskResultDelivery, projectBrowserActivityDetails, toolActivityId, stripUserMessageForDisplay, TASK_RESULT_DELIVERY_TYPE,
+import { clarificationChoiceReceiptSchema, isAsyncHandleClientMessageId, isUserTurnDocument, normalizeAsyncHandleTrigger, parseAsyncHandleCompletionMessage, parseTurnOutcome, parseTaskResultDelivery, projectBrowserActivityDetails, sanitizeAssistantOutput, toolActivityId, stripUserMessageForDisplay, TASK_RESULT_DELIVERY_TYPE,
   type AsyncHandleTrigger, type ClarificationChoiceReceipt, type TaskResultDelivery, type TurnOutcome, type UserTurnDocument } from '@xopcai/gateway-contract';
 
 import type { Message } from './types.js';
@@ -509,7 +509,7 @@ export function messagesToClientHistory(
 
     if (m.role === 'assistant') {
       const stopReason = (m as Message & { stopReason?: string }).stopReason;
-      const text = flattenMessageContent(m.content);
+      const text = sanitizeAssistantOutput(flattenMessageContent(m.content));
       const rawToolCalls = collectMessageToolCalls(m.content, m.tool_calls);
       const toolCalls = toolCallsWithResults(
         rawToolCalls,
@@ -695,10 +695,14 @@ function optionalString(value: unknown): string | undefined {
 
 function rawAssistantContent(content: unknown, includeToolDetails: boolean): unknown[] | undefined {
   if (!Array.isArray(content)) return undefined;
-  if (includeToolDetails) return content;
   return content.map((value: unknown) => {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
     const block = value as Record<string, unknown>;
+    if (block.type === 'text' && typeof block.text === 'string') {
+      const sanitized = sanitizeAssistantOutput(block.text);
+      return sanitized === block.text ? value : { ...block, text: sanitized };
+    }
+    if (includeToolDetails) return value;
     if (block.type !== 'toolCall' || typeof block.name !== 'string' || toolActivityId(block.name) !== 'browser_use') return value;
     return { ...block, arguments: projectToolHistoryArgs(block.name, block.arguments) };
   });
@@ -1109,7 +1113,7 @@ export function transcriptRowsToClientHistory(
         ? { startsNewBubble: true } : {}),
       role: 'assistant',
       kind: 'message',
-      content: flattenMessageContent(messageRow.content ?? ''),
+      content: sanitizeAssistantOutput(flattenMessageContent(messageRow.content ?? '')),
       ...(messageRow.media?.length ? { media: messageRow.media } : {}),
       ...(rawContent ? { rawContent } : {}),
       ...(generatedMediaIds?.length ? { generatedMediaIds } : {}),

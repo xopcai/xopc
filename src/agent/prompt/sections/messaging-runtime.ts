@@ -61,7 +61,7 @@ export function buildTimeSection(timezone?: string, toolNames: string[] = []): s
     `Time zone: ${timezone}`,
     '',
     status
-      ? `For current date/time, use \`${status}\` or the inbound timestamp envelope.`
-      : 'Use the inbound timestamp envelope for current date/time when present; otherwise verify with an available clock source rather than guessing.',
+      ? `For current date/time and upcoming dates, use the per-turn \`<turn_context>\` block, the inbound timestamp envelope, or \`${status}\`.`
+      : 'Use the per-turn `<turn_context>` block or inbound timestamp envelope for current date/time when present; otherwise verify with an available clock source rather than guessing.',
   ].join('\n');
 }

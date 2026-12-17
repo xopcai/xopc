@@ -776,7 +776,10 @@ export class SessionInputCoordinator {
         ...(userTurnDocument ? { userTurnDocument } : {}),
         onHandled: () => {
           const current = getSessionInputById(row.conversationId, row.id);
-          if (current?.status === 'injecting' && current.targetRunId === runId) setSessionInputStatus(row.id, 'completed');
+          if (current?.status === 'injecting' && current.targetRunId === runId) {
+            setSessionInputStatus(row.id, 'completed');
+            this.publish(row.conversationId);
+          }
         },
       } : {}),
     });

@@ -8,7 +8,8 @@ const INITIAL_ROWS = BATCH * 4;
 type Props = {
   sessions: SessionMetadata[];
   projectNames?: ReadonlyMap<string, string>;
-  children: (session: SessionMetadata) => ReactNode;
+  activeIndex?: number;
+  children: (session: SessionMetadata, index: number) => ReactNode;
 };
 
 type VisibilityHandler = (visible: boolean) => void;
@@ -46,7 +47,7 @@ function observeBatch(root: Element, batch: HTMLElement, onChange: VisibilityHan
   };
 }
 
-function SessionBatch({ sessions, projectNames, children, start }: Props & { start: number }) {
+function SessionBatch({ sessions, projectNames, activeIndex, children, start }: Props & { start: number }) {
   const ref = useRef<HTMLDivElement>(null);
   const windowed = sessions.length > INITIAL_ROWS && typeof IntersectionObserver !== 'undefined';
   const [visible, setVisible] = useState(start < INITIAL_ROWS);
@@ -58,7 +59,8 @@ function SessionBatch({ sessions, projectNames, children, start }: Props & { sta
   }, [windowed]);
 
   const rows = sessions.slice(start, start + BATCH);
-  const render = !windowed || visible;
+  const hasActive = activeIndex !== undefined && activeIndex >= start && activeIndex < start + BATCH;
+  const render = !windowed || visible || hasActive;
   // One line is 30px minimum. A project label brings it to 20 + 14 + 8px.
   // The parent supplies the 2px gap between adjacent batches.
   const labels = !render && projectNames
@@ -66,7 +68,7 @@ function SessionBatch({ sessions, projectNames, children, start }: Props & { sta
   return (
     <div ref={ref} data-sidebar-window={start} className="flex flex-col gap-0.5"
       style={render ? undefined : { height: `${rows.length * 2 + labels * 0.75 - 0.125}rem` }}>
-      {render ? rows.map(children) : null}
+      {render ? rows.map((row, offset) => children(row, start + offset)) : null}
     </div>
   );
 }

@@ -788,6 +788,7 @@ export function createAcpExternalDriver(config: AcpDriverConfig): ExternalAgentD
       let cancelSent = false;
       let stopTimer: NodeJS.Timeout | undefined;
       let failed = false;
+      let promptCompleted = false;
       const promptAbort = new AbortController();
 
       const sendCancel = () => {
@@ -1198,6 +1199,9 @@ export function createAcpExternalDriver(config: AcpDriverConfig): ExternalAgentD
           promptAbort.signal,
           null,
         );
+        clearTimeout(stopTimer);
+        stopTimer = undefined;
+        promptCompleted = true;
 
         streamSequencer.flushAll();
         const promptUsage = asRecord(promptResult.usage);
@@ -1238,7 +1242,8 @@ export function createAcpExternalDriver(config: AcpDriverConfig): ExternalAgentD
         clearTimeout(stopTimer);
         const reusable =
           !failed
-          && !signal.aborted
+          && promptCompleted
+          && !promptAbort.signal.aborted
           && Boolean(client && sessionId)
           && client!.isAlive();
         if (reusable && client && sessionId) {
@@ -1246,6 +1251,7 @@ export function createAcpExternalDriver(config: AcpDriverConfig): ExternalAgentD
           pooledClient.setHandlers({});
           checkinPooledExternalSession<PooledAcpSession>(context.conversationId, {
             fingerprint: buildFingerprint(sessionId),
+            nativeSessionId: sessionId,
             resource: {
               client: pooledClient,
               sessionId,

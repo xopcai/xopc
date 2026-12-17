@@ -219,6 +219,11 @@ export function useChatFollowUpClarify(options: {
   const editingFollowUpIdRef = useRef<string | null>(null);
   const revisionRef = useRef(-1);
   const emptyResumeAttemptRef = useRef<string | null>(null);
+  const steerSettleTimersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  const clearSteerSettleTimers = useCallback(() => {
+    for (const timer of steerSettleTimersRef.current.values()) clearTimeout(timer);
+    steerSettleTimersRef.current.clear();
+  }, []);
   const [hydratedScope, setHydratedScope] = useState<typeof scopeRef.current | null>(null);
   const markComposerHydrated = useCallback(() => setHydratedScope(scopeRef.current), []);
 
@@ -243,14 +248,48 @@ export function useChatFollowUpClarify(options: {
     });
     const steers = state.activeRunId ? projectPendingSteers(state.inputs) : [];
     const store = useChatSessionStore.getState();
-    if (steers.length || store.sessions[state.conversationId as string]?.messages.some(message => message.pendingSteer)) {
+    const convId = state.conversationId as string;
+    const injectingIds = new Set(
+      steers.map(message => message.clientMessageId).filter((id): id is string => typeof id === 'string'),
+    );
+    if (steers.length || store.sessions[convId]?.messages.some(message => message.pendingSteer)) {
       const queuedIds = new Set(rows.map(row => row.clientMessageId));
-      store.updateSessionMessages(state.conversationId as string, messages => {
+      store.updateSessionMessages(convId, messages => {
         const next = messages.filter(message => !message.pendingSteer
           || (Boolean(state.activeRunId) && (!message.clientMessageId || !queuedIds.has(message.clientMessageId))));
         const present = new Set(next.map(message => message.clientMessageId));
         return [...next, ...steers.filter(message => !present.has(message.clientMessageId))];
       });
+      const currentMessages = useChatSessionStore.getState().sessions[convId]?.messages ?? [];
+      const currentPendingIds = new Set(
+        currentMessages
+          .filter(message => message.pendingSteer && typeof message.clientMessageId === 'string')
+          .map(message => message.clientMessageId as string),
+      );
+      for (const [id, timer] of steerSettleTimersRef.current) {
+        if (!currentPendingIds.has(id) || injectingIds.has(id)) {
+          clearTimeout(timer);
+          steerSettleTimersRef.current.delete(id);
+        }
+      }
+      if (state.activeRunId) {
+        const isCurrentScope = captureScope();
+        for (const id of currentPendingIds) {
+          if (injectingIds.has(id) || steerSettleTimersRef.current.has(id)) continue;
+          const timer = setTimeout(() => {
+            steerSettleTimersRef.current.delete(id);
+            if (!isCurrentScope()) return;
+            const latest = useChatSessionStore.getState().sessions[convId]?.messages
+              .find(message => message.pendingSteer && message.clientMessageId === id);
+            if (!latest) return;
+            const { pendingSteer: _pending, ...delivered } = latest;
+            useChatSessionStore.getState().appendUserMessageIfMissing(convId, delivered);
+          }, 300);
+          steerSettleTimersRef.current.set(id, timer);
+        }
+      }
+    } else if (steerSettleTimersRef.current.size > 0) {
+      clearSteerSettleTimers();
     }
     revisionRef.current = state.revision;
     const scope = scopeRef.current;
@@ -261,7 +300,7 @@ export function useChatFollowUpClarify(options: {
       control: state.control ?? (previous?.scope === scope ? previous.control : undefined),
     }));
 
-  }, [conversationIdRef, wakeStopWaiters]);
+  }, [captureScope, clearSteerSettleTimers, conversationIdRef, wakeStopWaiters]);
 
   const refreshState = useCallback(async (key: string, share = false) => {
     if (key !== conversationIdRef.current) return;
@@ -287,6 +326,7 @@ export function useChatFollowUpClarify(options: {
 
   useLayoutEffect(() => {
     wakeStopWaiters();
+    clearSteerSettleTimers();
     revisionRef.current = -1;
     emptyResumeAttemptRef.current = null;
     controlPendingRef.current = false;
@@ -298,7 +338,8 @@ export function useChatFollowUpClarify(options: {
     setSteeringFollowUpId(null);
     clarificationRefreshRef.current++;
     setClarifyPrompt(null);
-  }, [conversationId, gatewayIdentity, wakeStopWaiters]);
+    return clearSteerSettleTimers;
+  }, [clearSteerSettleTimers, conversationId, gatewayIdentity, wakeStopWaiters]);
 
   useEffect(() => {
     if (!conversationId || conversationId !== decodedKey) return;

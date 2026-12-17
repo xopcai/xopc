@@ -87,6 +87,8 @@ export type RunXopcEmbeddedTurnParams = {
   /** Synchronizes post-turn transcript messages back to the host session holder. */
   onTurnMessagesSynced?: (messages: AgentMessage[]) => void;
   images?: ImageContent[];
+  /** Frozen per-turn factual `<turn_context>` block injected in-memory at request time (never persisted). */
+  turnContextBlock?: string;
   /** Continue from the persisted trailing user row instead of appending it again. */
   resumeLastUserMessage?: boolean;
   recoveryMessage?: string;

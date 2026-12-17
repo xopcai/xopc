@@ -1,4 +1,4 @@
-import { parseProductDeliveryEnvelope, parseProductDeliveryText, type ProductDeliveryEnvelope } from '@xopcai/gateway-contract';
+import { parseProductDeliveryEnvelope, parseProductDeliveryText, sanitizeAssistantOutput, type ProductDeliveryEnvelope } from '@xopcai/gateway-contract';
 import { stripLeadingAssistantReasoning } from './assistant-reasoning-text.js';
 import { extractGeneratedMediaId, projectToolWaitDetails, type ClientHistoryMessage } from './client-history.js';
 
@@ -41,13 +41,17 @@ function personalReplyText(message: ClientHistoryMessage): string {
     ? blocks.filter(block => block.presentation === 'answer' || (!hasTools && block.presentation === undefined))
       .map(block => block.text).join('')
     : hasTools ? '' : message.content;
-  return stripLeadingAssistantReasoning(text);
+  return sanitizeAssistantOutput(stripLeadingAssistantReasoning(text));
 }
 
 /** Transport-only projection: stored transcripts and default clients remain unchanged. */
 export function compactHistory(messages: ClientHistoryMessage[], personal = false): ClientHistoryMessage[] {
   const contents = messages.map(message => {
     if (message.role === 'assistant' && personal) return personalReplyText(message);
+    if (message.role === 'assistant') {
+      const cleaned = sanitizeAssistantOutput(message.content);
+      return message.toolCalls?.length ? conciseProgress(cleaned) : cleaned;
+    }
     return message.toolCalls?.length ? conciseProgress(message.content) : message.content;
   });
   const replyIndex = new Map<string, number>();
