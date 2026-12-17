@@ -7,17 +7,55 @@ import { appendTranscriptEntry } from '../storage/sqlite/transcript-repository.j
 import { getSqliteDatabase as db, runSqliteWriteTransaction as write } from '../storage/sqlite/transaction.js';
 import { createLogger } from '../utils/logger.js';
 import type { Config } from '../config/schema.js';
+import { readConnectedPull } from './connectedReview.js';
+import { isWithdrawn, incompleteMail } from './followupCapabilities.js';
 import { draftTarget, invalidateDrafts, reviewReader, reviewContext, runReview, requestReview } from './review.js';
 import { eligible, indexPage } from './resources.js';
 import { discover } from './discovery.js';
 import { validate } from './decision.js';
 import { eventCenterEnabled, shadowMode } from './registry.js';
 import { recoverReplies } from './replyReceipts.js';
-import { onSubscriptionsChanged, subscriptionsChanged } from './changes.js';
+import { onDeliveryWake, onSubscriptionsChanged, subscriptionsChanged } from './changes.js';
+import { WatchCoordinator } from './watchCoordinator.js';
 import { SourceCoordinator } from './sources.js';
 import { history, target, validSelectors } from './subscriptions.js';
 
 const log = createLogger('EventDelivery');
+
+const INVALID_DECISION_MESSAGES = new Set([
+  'Invalid evidence or member',
+  'Delivery required',
+  'Missing receipt',
+  'Incomplete decision',
+  'Unverified draft',
+  'Unverified local draft',
+  'Missing verified coverage',
+  'Review results require a presentation',
+  'Unknown path',
+]);
+
+const STALE_EVALUATION_MESSAGES = new Set([
+  'Stale evaluation',
+  'Review obsolete',
+  'Revision changed',
+  'Outdated draft',
+  'Inactive review scope',
+  'Changed repository',
+]);
+
+export function classifyBatchError(err: unknown): string {
+  if (!(err instanceof Error)) return 'evaluation_failed';
+  const msg = err.message;
+  if (msg.includes('budget exhausted') || msg === 'Unknown event model price') return 'budget_exhausted';
+  if (err.name === 'TimeoutError' || err.name === 'AbortError' || msg.includes('timed out')) return 'timeout';
+  if (STALE_EVALUATION_MESSAGES.has(msg)) return 'stale_evaluation';
+  if (msg === 'Batch too large' || msg === 'Snapshot unsupported') return 'batch_too_large';
+  if (msg === 'Incomplete batch' || msg === 'Incomplete mail content') return 'incomplete_batch';
+  if (err instanceof SyntaxError || err.name === 'ZodError' || INVALID_DECISION_MESSAGES.has(msg)) {
+    return 'invalid_decision';
+  }
+  return 'evaluation_failed';
+}
 interface Batch {
   id: string;
   original_batch: string | null;
@@ -41,6 +79,7 @@ interface Dependencies {
   busy: (key: string) => boolean;
   notify: (key: string, entryId: string) => void;
   changed?: (key: string) => void;
+  maxConcurrency?: number;
 }
 const joined = `SELECT b.*,s.conversation_id,s.transcript_id,s.agent_id,s.purpose,s.resource,s.notification
   FROM subscription_batches b JOIN conversation_subscriptions s ON b.subscription_id=s.id`;
@@ -235,21 +274,106 @@ function flushNotifications(notify: Dependencies['notify']) {
 
 export class EventCenter {
   private sources = new SourceCoordinator();
+  private watches = new WatchCoordinator();
   private unsubscribe?: () => void;
+  private unwake?: () => void;
   private shutdown = new AbortController();
   private timer?: ReturnType<typeof setInterval>;
-  private pending?: Promise<void>;
+  private wakeTimer?: ReturnType<typeof setTimeout>;
+  private activeBatches = new Map<string, Promise<void>>();
   private maintenanceDue = 0;
   private nextIndex = 0;
   private indexOffset = 0;
+  private readonly maxConcurrency: number;
 
-  constructor(private deps: Dependencies) {}
+  constructor(private deps: Dependencies) {
+    this.maxConcurrency = Math.max(1, Math.floor(deps.maxConcurrency ?? 4));
+  }
+
+  private isConversationBusy(key: string) {
+    return this.activeBatches.has(key) || this.deps.busy(key);
+  }
+
+  private scheduleDispatch() {
+    if (!this.timer || this.shutdown.signal.aborted || this.wakeTimer) return;
+    this.wakeTimer = setTimeout(() => {
+      this.wakeTimer = undefined;
+      try {
+        this.dispatchAvailable();
+      } catch (err) {
+        log.warn({ err, phase: 'delivery' }, 'Event delivery dispatch failed');
+      }
+    }, 0);
+    this.wakeTimer.unref();
+  }
+
+  private prepareCycle() {
+    if (this.deps.config) discover(this.deps.config());
+    const answered = db()
+      .prepare(
+        `UPDATE subscription_batches SET state='answered' WHERE state='waiting_user' AND EXISTS (
+      SELECT 1 FROM subscription_publications p JOIN transcript_entries q ON q.entry_id=p.entry_id
+      WHERE p.batch_id=subscription_batches.id AND 'user'=(
+        SELECT reply.role FROM transcript_entries reply
+        WHERE reply.transcript_id=q.transcript_id AND reply.seq>q.seq AND reply.entry_kind='message'
+          AND reply.role IN ('user','assistant')
+          AND COALESCE(json_extract(reply.payload_json,'$.metadata.hiddenFromClient'),0)=0
+        ORDER BY reply.seq LIMIT 1
+      )
+    ) RETURNING (SELECT conversation_id FROM conversation_subscriptions WHERE id=subscription_batches.subscription_id) AS conversationId`,
+      )
+      .all();
+    for (const row of answered) if (row.conversationId) subscriptionsChanged(String(row.conversationId));
+    try {
+      flushNotifications(this.deps.notify);
+    } catch (err) {
+      log.warn({ err, phase: 'recovery' }, 'Event notification still pending');
+    }
+  }
+
+  private launchClaimedBatch(row: Batch): Promise<void> {
+    subscriptionsChanged(row.conversation_id);
+    let task!: Promise<void>;
+    task = (async () => {
+      try {
+        await this.processBatch(row);
+      } finally {
+        if (this.activeBatches.get(row.conversation_id) === task) {
+          this.activeBatches.delete(row.conversation_id);
+        }
+        subscriptionsChanged(row.conversation_id);
+      }
+    })();
+    this.activeBatches.set(row.conversation_id, task);
+    return task;
+  }
+
+  private dispatchAvailable() {
+    if (!eventCenterEnabled() || shadowMode() || this.shutdown.signal.aborted) return;
+    this.prepareCycle();
+    while (this.activeBatches.size < this.maxConcurrency && !this.shutdown.signal.aborted) {
+      const row = claim((key) => this.isConversationBusy(key), this.deps.config);
+      if (!row) break;
+      const task = this.launchClaimedBatch(row);
+      void task
+        .catch((err) => {
+          log.warn(
+            { err, batchId: row.id, subscriptionId: row.subscription_id, conversationId: row.conversation_id, phase: 'delivery' },
+            'Event delivery will retry',
+          );
+        })
+        .finally(() => {
+          this.scheduleDispatch();
+        });
+    }
+  }
 
   start() {
     if (!eventCenterEnabled() || this.timer) return;
     this.shutdown = new AbortController();
     recoverReplies(true);
     if (this.deps.changed) this.unsubscribe = onSubscriptionsChanged(this.deps.changed);
+    this.unwake = onDeliveryWake(() => this.scheduleDispatch());
     this.timer = setInterval(() => {
       try {
         recoverReplies();
@@ -281,22 +405,16 @@ export class EventCenter {
             this.indexOffset++;
             try {
               indexPage(this.deps.config(), String(row.conversation_id));
-            } catch {
-              log.warn({ phase: 'index' }, 'Discovery scope unavailable');
+            } catch (err) {
+              log.warn({ err, conversationId: String(row.conversation_id), phase: 'index' }, 'Discovery scope unavailable');
             }
           } else this.indexOffset = 0;
         }
+        this.watches.sync();
         this.sources.sync();
-        if (!this.pending)
-          this.pending = this.tick()
-            .catch(() => {
-              log.warn({ phase: 'delivery' }, 'Event delivery will retry');
-            })
-            .finally(() => {
-              this.pending = undefined;
-            });
-      } catch {
-        log.warn({ phase: 'watch' }, 'Source reconciliation failed');
+        this.dispatchAvailable();
+      } catch (err) {
+        log.warn({ err, phase: 'watch' }, 'Source reconciliation failed');
       }
     }, 1000);
     this.timer.unref();
@@ -305,44 +423,26 @@ export class EventCenter {
   async stop() {
     this.unsubscribe?.();
     this.unsubscribe = undefined;
+    this.unwake?.();
+    this.unwake = undefined;
+    if (this.wakeTimer) {
+      clearTimeout(this.wakeTimer);
+      this.wakeTimer = undefined;
+    }
     clearInterval(this.timer);
     this.timer = undefined;
     this.shutdown.abort();
+    this.watches.stop();
     this.sources.stop();
-    await this.pending;
+    await Promise.allSettled([...this.activeBatches.values()]);
   }
 
   async tick() {
     if (!eventCenterEnabled() || shadowMode() || this.shutdown.signal.aborted) return;
-    if (this.deps.config) discover(this.deps.config());
-    const answered = db()
-      .prepare(
-        `UPDATE subscription_batches SET state='answered' WHERE state='waiting_user' AND EXISTS (
-      SELECT 1 FROM subscription_publications p JOIN transcript_entries q ON q.entry_id=p.entry_id
-      WHERE p.batch_id=subscription_batches.id AND 'user'=(
-        SELECT reply.role FROM transcript_entries reply
-        WHERE reply.transcript_id=q.transcript_id AND reply.seq>q.seq AND reply.entry_kind='message'
-          AND reply.role IN ('user','assistant')
-          AND COALESCE(json_extract(reply.payload_json,'$.metadata.hiddenFromClient'),0)=0
-        ORDER BY reply.seq LIMIT 1
-      )
-    ) RETURNING (SELECT conversation_id FROM conversation_subscriptions WHERE id=subscription_batches.subscription_id) AS conversationId`,
-      )
-      .all();
-    for (const row of answered) if (row.conversationId) subscriptionsChanged(String(row.conversationId));
-    try {
-      flushNotifications(this.deps.notify);
-    } catch {
-      log.warn({ phase: 'recovery' }, 'Event notification still pending');
-    }
-    const row = claim(this.deps.busy, this.deps.config);
+    this.prepareCycle();
+    const row = claim((key) => this.isConversationBusy(key), this.deps.config);
     if (!row) return;
-    subscriptionsChanged(row.conversation_id);
-    try {
-      await this.processBatch(row);
-    } finally {
-      subscriptionsChanged(row.conversation_id);
-    }
+    await this.launchClaimedBatch(row);
   }
 
   private async processBatch(row: Batch) {
@@ -430,7 +530,9 @@ export class EventCenter {
           )
             return;
         }
+        const connectedPull = await readConnectedPull(row.subscription_id, assertCurrent, signal);
         const content = JSON.stringify({
+          connectedPull,
           pullRequest: snapshot ? reviewContext(row, snapshot) : undefined,
           purpose: row.purpose,
           resource: row.resource,
@@ -454,14 +556,7 @@ export class EventCenter {
         });
         if (content.length > 64000) throw new Error('Batch too large');
         const raw = await this.deps.run({ key: row.conversation_id, content, read, assertCurrent, signal });
-        const withdrawn =
-          events.length > 0 &&
-          events.every(
-            (e) =>
-              String(e.source).startsWith('extension:followups:') &&
-              e.type === 'slack.review.request' &&
-              e.payload.action === 'withdrawn',
-          );
+        const withdrawn = events.length > 0 && events.every((e) => isWithdrawn(String(e.source), e.payload));
         if (snapshot && !withdrawn && requestReview(row, snapshot, raw, assertCurrent)) return;
         const decision = validate(
           raw,
@@ -470,6 +565,14 @@ export class EventCenter {
           row.notification,
         );
         const output = decision.presentation;
+        if (output.kind === 'local_draft') {
+          if (
+            !connectedPull ||
+            !decision.items.some((i) => i.decision === 'execute') ||
+            (await readConnectedPull(row.subscription_id, assertCurrent, signal))?.version !== connectedPull.version
+          )
+            throw new Error('Unverified local draft');
+        }
         if (output.kind === 'draft') {
           if (withdrawn || !reader || !snapshot || !decision.items.some((x) => x.decision === 'execute'))
             throw new Error('Unverified draft');
@@ -477,15 +580,7 @@ export class EventCenter {
           if (draftTarget(latest, output.thread) !== draftTarget(snapshot, output.thread))
             throw new Error('Outdated draft');
         }
-        if (
-          output.kind === 'silent' &&
-          events.some(
-            (e) =>
-              String(e.source).startsWith('extension:followups:') &&
-              e.type === 'gmail.thread.message' &&
-              e.payload.incomplete,
-          )
-        )
+        if (output.kind === 'silent' && events.some((e) => incompleteMail(String(e.source), e.payload)))
           throw new Error('Incomplete mail content');
         if (snapshot && output.kind === 'silent' && reviewContext(row, snapshot).reviewResult)
           throw new Error('Review results require a presentation');
@@ -522,7 +617,9 @@ export class EventCenter {
                 presentation.kind,
                 presentation.kind === 'draft'
                   ? '[草稿 · ' + presentation.thread + '] ' + presentation.text
-                  : presentation.text,
+                  : presentation.kind === 'local_draft'
+                    ? '[站内草稿 · ' + (connectedPull?.head?.slice(0, 10) ?? row.resource) + '] ' + presentation.text
+                    : presentation.text,
                 randomUUID(),
               );
           }
@@ -530,15 +627,29 @@ export class EventCenter {
             .prepare('UPDATE subscription_batches SET state=?,lease=NULL WHERE id=?')
             .run(presentation.kind === 'silent' ? 'silent' : 'ready', row.id);
         });
-      } catch {
+      } catch (err) {
+        const errorCode = classifyBatchError(err);
+        // Parser and provider errors can include private event text.
+        log.warn(
+          {
+            batchId: row.id,
+            subscriptionId: row.subscription_id,
+            conversationId: row.conversation_id,
+            attempt: row.attempt,
+            errorCode,
+            phase: 'evaluate',
+          },
+          `Event batch evaluation failed (${errorCode})`,
+        );
         db()
           .prepare(
-            `UPDATE subscription_batches SET state=?,due=?,error='evaluation_failed',lease=NULL
+            `UPDATE subscription_batches SET state=?,due=?,error=?,lease=NULL
           WHERE id=? AND state='running' AND lease=?`,
           )
           .run(
             row.attempt >= 3 ? 'failed' : 'retry',
             Date.now() + 1000 * 2 ** Math.min(row.attempt, 6),
+            errorCode,
             row.id,
             row.lease,
           );

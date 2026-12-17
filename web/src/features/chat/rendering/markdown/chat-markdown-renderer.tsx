@@ -1,5 +1,5 @@
 import { LongHistoryTail } from '../../messages/measuring-chat-tail';
-import { HistoryMarkdown, historySections } from './history-markdown';
+import { HistoryMarkdown, splitHistory } from './history-markdown';
 import { longLiteral } from './long-markdown';
 import { createMathBudget } from './math-budget';
 import { createDuplicateImageLinkTracker, isGenericImageLinkLabel } from './duplicate-image-links';
@@ -8,7 +8,7 @@ import { remarkXopcMath, mathRanges } from '@xopcai/markdown-math/remark';
 import { rehypeXopcMath } from '@xopcai/markdown-math/rehype';
 import { cjk } from '@streamdown/cjk';
 import type { Element } from 'hast';
-import { createContext, createElement, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ComponentPropsWithoutRef, type JSX } from 'react';
+import { createContext, createElement, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ComponentPropsWithoutRef, type JSX, type ReactNode } from 'react';
 import rehypeSanitize, { defaultSchema } from 'rehype-sanitize';
 import { Block, Streamdown, defaultRemarkPlugins, defaultUrlTransform, useIsCodeFenceIncomplete, type BlockProps, type Components } from 'streamdown';
 
@@ -209,6 +209,53 @@ const FRAGMENT_CANDIDATE_RE = /\[\^|\buser-content-|\bid\s*=|\]\(#/i;
 const MATH_CANDIDATE_RE = /\$|\\\(|\\\[|```[ \t]*math\b|~~~[ \t]*math\b/i;
 const CJK_CANDIDATE_RE = /[\u3000-\u9fff\uf900-\ufaff\uff00-\uffef]/;
 const PLAIN_SINGLE_PARAGRAPH_RE = /^[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N} ，。！？；：、（）「」《》…—]*$/u;
+
+// Reuse the block lexer only for unambiguous literal text and closed fences.
+// Inline syntax, loose lists, links and extensions still use the complete pipeline.
+const PROSE_LINE = /^[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N} ，。！？；：、（）「」《》…—.,:;!?'"“”‘’()–-]*$/u;
+function isProse(text: string) {
+  return PROSE_LINE.test(text) && !/\.(?! |$)|^\d+[.)] | $/.test(text);
+}
+
+function literalTail({ tail, parts }: NonNullable<ReturnType<typeof splitHistory>>) {
+  const children: ReactNode[] = [];
+  for (const block of tail) {
+    if (block.type === 'space') continue;
+    if (children.length) children.push('\n');
+    const key = children.length;
+    if (block.type === 'list') {
+      if (!block.ordered || block.loose || block.start !== 1) return;
+      const items: ReactNode[] = [];
+      for (const [i, item] of block.items.entries()) {
+        if (!isProse(item.text) || item.raw.trimEnd() !== (i + 1) + '. ' + item.text) return;
+        items.push('\n', <li key={i}>{item.text}</li>);
+      }
+      children.push(<ol key={key}>{items}{'\n'}</ol>);
+      continue;
+    }
+    if (block.type === 'code') {
+      const { lang, text, raw } = block;
+      if (!lang || !/^[a-zA-Z0-9_+-]+$/.test(lang) || /^(chart|math|mermaid)$/i.test(lang)
+        || /\0|```/.test(text) || raw.trimEnd() !== '```' + lang + '\n' + text + '\n```') return;
+      children.push(<LiteralCode key={key} code={text} language={lang} />);
+      continue;
+    }
+    const heading = block.type === 'heading';
+    if (!heading && block.type !== 'paragraph') return;
+    const text = block.text;
+    if (!isProse(text)
+      || block.raw.trimEnd() !== (heading ? '## ' : '') + text) return;
+    children.push(heading ? <h2 key={key}>{text}</h2> : <p key={key}>{text}</p>);
+  }
+  if (parts.length === 1) return children;
+  return <div key={parts.length - 1} className="space-y-4 whitespace-normal [&>*:first-child]:mt-0 [&>*:last-child]:mb-0 markdown-stream-block">{children}</div>;
+}
+
+function LiteralCode({ code, language }: { code: string; language: string }) {
+  const { copy } = useContext(EnvironmentContext)!;
+  return <ChatCodeBlock code={code} language={language} incomplete={false} renderMermaid={false} actions={false} copy={copy} />;
+}
+
 const STATIC_NOOP_BLOCKS = () => [] as string[];
 
 const wholeDocument = (markdown: string) => /^\s{0,3}\[[^\]]+\]:|\[[^\]]+\]\[[^\]]*\]|\[\^/m.test(markdown);
@@ -315,10 +362,13 @@ export const ChatMarkdownRenderer = memo(function ChatMarkdownRenderer({
   }, [content, mode, streaming]);
   const longTail = useContext(LongHistoryTail);
   const [initialDocument] = useState(() => {
-    if (!longTail || literal || mode !== 'static' || FRAGMENT_CANDIDATE_RE.test(content)
-      || MATH_CANDIDATE_RE.test(content) || wholeDocument(content)) return;
-    const parts = historySections(content);
-    return parts && { content, parts };
+    if (!longTail || literal || mode !== 'static') return;
+    // English prose occupies fewer lines per character than CJK text.
+    const split = splitHistory(content, CJK_CANDIDATE_RE.test(content.slice(-900)) ? 900 : 2600);
+    if (!split) return;
+    const tail = literalTail(split);
+    if (split.parts.length === 1 && !tail) return;
+    return { content, parts: split.parts, tail };
   });
   const [initialBlocks] = useState(() => mode === 'streaming' && !literal ? chatBlocks(content).length : 0);
   const hasMath = mode === 'streaming' || MATH_CANDIDATE_RE.test(content);
@@ -379,8 +429,11 @@ export const ChatMarkdownRenderer = memo(function ChatMarkdownRenderer({
             : <ChatCodeBlock code={literal.text} language={literal.language} incomplete={literal.incomplete}
                 renderMermaid={false} actions={false} copy={codeCopy} />}
         </div> : initialDocument && initialDocument.content === content && !streaming
-          ? <HistoryMarkdown className={markdownClass} sections={initialDocument.parts.map((part, index) =>
-              renderMarkdown(part, 'markdown-stream-block', index))} />
+          ? initialDocument.parts.length === 1
+            ? <div className={markdownClass}>{initialDocument.tail}</div>
+            : <HistoryMarkdown className={markdownClass} sections={initialDocument.parts.map((part, index) =>
+              index === initialDocument.parts.length - 1 && initialDocument.tail
+                ? initialDocument.tail : renderMarkdown(part, 'markdown-stream-block', index))} />
           : renderMarkdown(content, markdownClass)}
       </PartErrorBoundary>
       {linkError ? <p role="alert" className="mt-2 text-sm text-danger">{messages(locale).chat.contentLinks.failed}</p> : null}

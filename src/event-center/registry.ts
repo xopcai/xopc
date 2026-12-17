@@ -37,7 +37,15 @@ export interface EventSource {
 export const sources = new Map<string, { grant: string; spec: EventSource }>();
 
 export function registerEventSource(extension: string, spec: EventSource, hostGrant?: string) {
-  const source = `extension:${extension}:${spec.id}`;
+  return registerInstance(`extension:${extension}:${spec.id}`, extension, spec, hostGrant);
+}
+
+export function registerConnectedSource(source: string, spec: EventSource, grant: string) {
+  if (!/^connected:[a-f0-9]{64}$/.test(source)) throw new Error('Invalid connected source');
+  return registerInstance(source, 'connected', spec, grant);
+}
+
+function registerInstance(source: string, extension: string, spec: EventSource, hostGrant?: string) {
   if (
     sources.has(source) ||
     !extension ||
@@ -53,7 +61,7 @@ export function registerEventSource(extension: string, spec: EventSource, hostGr
     !/^[\w.-]+$/.test(spec.type) ||
     !Number.isSafeInteger(spec.version) ||
     spec.version < 1 ||
-    (!spec.read && !spec.watch)
+    (!spec.read && !spec.watch && !source.startsWith('connected:'))
   ) {
     throw new Error('Invalid or duplicate event source');
   }
@@ -103,7 +111,9 @@ export function availableSources() {
   return [
     { source: 'tasks', type: 'task.changed.v2', version: 1, push: true, pull: false, ordered: false },
     ...Array.from(sources)
-      .filter(([source, { spec }]) => !spec.resource || readable(source, spec.resource))
+      .filter(
+        ([source, { spec }]) => !source.startsWith('connected:') && (!spec.resource || readable(source, spec.resource)),
+      )
       .map(([source, item]) => ({
         source,
         type: item.spec.type,

@@ -44,6 +44,7 @@ function stripRetiredModelFields(value: unknown): unknown {
 
 export const ModelIntentSchema = z.enum([
   'fast',
+  'suggestion',
   'reasoning',
   'coding',
   'review',

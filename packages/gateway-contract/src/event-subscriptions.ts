@@ -10,6 +10,10 @@ export interface EventSourceDescription extends EventSelector {
   pull?: boolean;
   ordered?: boolean;
   fields?: string[];
+  connectorId?: string;
+  accounts?: { accountRef: string; label: string; managed?: boolean }[];
+  example?: Record<string, string | string[]>;
+  recovery?: string;
 }
 
 export interface SubscriptionSpec {
@@ -25,6 +29,39 @@ export interface SubscriptionSpec {
 }
 
 export interface EventSubscription extends SubscriptionSpec {
+  planDigest?: string;
+  watches?: NonNullable<EventSubscription['watch']>[];
+  derived?: boolean;
+  migrationAccounts?: { toolkit: string; definition: string }[];
+  canMigrate?: boolean;
+  migration?: 'preview' | 'switched';
+  replaced?: boolean;
+  watch?: {
+    transport?: string;
+    verificationOnly?: boolean;
+    gap?: boolean;
+    startedAt?: number;
+    selector?: EventSelector;
+    removable?: boolean;
+    selfMention?: string;
+    requiresLink?: boolean;
+    follow?: {
+      repository: string;
+      maxTargets: number;
+      expires: number;
+      label: string;
+      changes: string[];
+      limited: boolean;
+      blocked: boolean;
+    };
+    definition: string;
+    label: string;
+    scope: Record<string, string | string[]>;
+    actions: string[];
+    status: string;
+    lastSuccess?: number;
+    lastEvent?: number;
+  };
   draftExpiresAt?: number | null;
   parentId?: string;
   singleEvent?: string;

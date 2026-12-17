@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 
+import { privateSignal } from './privateSignal.js';
 import type { Config } from '../config/schema.js';
 import {
   claimConnectorWebhookDelivery,
@@ -100,6 +101,7 @@ export class ManagedComposioEventPoller {
     const payload = event.payload && typeof event.payload === 'object' && !Array.isArray(event.payload)
       ? { ...event.payload as Record<string, unknown>, id: event.id }
       : { id: event.id, type: event.type, data: event.payload };
+    if (privateSignal(payload)) return;
     const hash = createHash('sha256').update(JSON.stringify(payload)).digest('hex');
     const claim = claimConnectorWebhookDelivery({ id: event.id, provider: 'composio', payloadHash: hash });
     if (claim !== 'claimed') return;

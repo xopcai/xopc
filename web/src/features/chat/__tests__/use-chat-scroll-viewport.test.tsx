@@ -68,7 +68,7 @@ describe('useChatScrollViewport', () => {
     vi.unstubAllGlobals();
   });
 
-  function Harness({ loadOlder, messages = chatMessages, conversationId = 'session-1', streaming = false, withComposer = false }: { loadOlder?: () => void; messages?: Message[]; conversationId?: string; streaming?: boolean; withComposer?: boolean }) {
+  function Harness({ loadOlder, messages = chatMessages, conversationId = 'session-1', streaming = false, withComposer = false, withBanners = false }: { loadOlder?: () => void; messages?: Message[]; conversationId?: string; streaming?: boolean; withComposer?: boolean; withBanners?: boolean }) {
     viewport = useChatScrollViewport({
       hasToken: true,
       showSessionLoading: false,
@@ -82,6 +82,7 @@ describe('useChatScrollViewport', () => {
     return (
       <>
       <div ref={viewport.scrollRef} onScroll={viewport.onScroll}>
+        {withBanners ? <div data-chat-viewport-banners /> : null}
         <div ref={viewport.registerListContentRef}>
           {messages.map((message, index) => <div key={index} data-chat-message-row data-message-render-key={message.renderKey} />)}
           <div ref={viewport.replySpaceRef} data-chat-reply-space />
@@ -210,6 +211,66 @@ describe('useChatScrollViewport', () => {
     expect(el.style.paddingBottom).toBe('136px');
     expect(top).toBe(100);
     measure.mockRestore();
+  });
+
+  it('follows a late inline banner at the tail and compensates its height while reading', () => {
+    act(() => root.render(<Harness withBanners />));
+    const el = container.firstElementChild as HTMLDivElement;
+    const banner = el.firstElementChild as HTMLDivElement;
+    const unregister = registerChatVirtualScroll(el, { end: vi.fn(), reveal: () => false });
+    let height = 0;
+    let top = 2400;
+    vi.spyOn(banner, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, 0, 720, height));
+    Object.defineProperties(el, {
+      clientHeight: { value: 600 },
+      scrollHeight: { get: () => 3000 + height },
+      scrollTop: { get: () => top, set: value => { top = Math.min(value, 2400 + height); } },
+    });
+    act(() => observers.get(el)?.());
+    height = 33;
+    act(() => observers.get(banner)?.());
+    expect(top).toBe(2433);
+    act(() => {
+      el.dispatchEvent(new WheelEvent('wheel', { deltaY: -600 }));
+      el.scrollTop -= 600;
+      viewport?.onScroll();
+    });
+    height = 0;
+    act(() => observers.get(banner)?.());
+    expect(top).toBe(1800);
+    height = 33;
+    act(() => observers.get(banner)?.());
+    expect(top).toBe(1833);
+    unregister();
+  });
+
+  it('keeps the same screen line when a top banner resizes a virtual history viewport', () => {
+    act(() => root.render(<Harness />));
+    const el = container.firstElementChild as HTMLDivElement;
+    const unregister = registerChatVirtualScroll(el, { end: vi.fn(), reveal: () => false });
+    let y = 40;
+    let bottom = 900;
+    const measure = vi.spyOn(el, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, y, 720, bottom - y));
+    Object.defineProperties(el, {
+      clientHeight: { get: () => bottom - y },
+      scrollHeight: { value: 3000 },
+    });
+    act(() => {
+      el.scrollTop = 1000;
+      viewport?.onScroll();
+      observers.get(el)?.();
+    });
+    y += 41;
+    act(() => observers.get(el)?.());
+    expect(el.scrollTop).toBe(1041);
+    y -= 41;
+    act(() => observers.get(el)?.());
+    expect(el.scrollTop).toBe(1000);
+    bottom -= 120;
+    act(() => observers.get(el)?.());
+    expect(el.scrollTop).toBe(1000);
+    measure.mockRestore();
+    unregister();
   });
 
   it('follows committed virtual measurements before another frame without moving history readers', async () => {

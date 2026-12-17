@@ -4,6 +4,8 @@
  * --case=standard|tools|markdown|mixed changes the end of each seeded transcript.
  * --pressure=8 runs eight CPU workers while measuring. Keep one CPU free.
  * --early-scroll moves up during the first Markdown frame and checks the reading position.
+ * --early-scroll --banner also alternates a 41px shell banner after the initial scroll.
+ * --inline-banner toggles 33px above the list to test tail following or --early-scroll.
  * --messages writes displayed extension messages instead of context records.
  * --profile collects Chrome rendering events and React commits across the cold switches.
  * --rounds=12 repeats --profile --switch-only with fresh Gateways, databases and browsers.
@@ -11,6 +13,8 @@
  * visibility polls are reported separately and never enter that percentile.
  * --live uses a paid DeepSeek call and an isolated local MCP tool instead of synthetic writes.
  * --live --rich asks for a long Markdown answer including tables and code.
+ * --pointer-pairs alternates untouched contexts and a neutral pointer move over the primer.
+ * --live --forks=16 measures first visits to distinct Gateway forks of one real answer in the same tab.
  * --live --reopen=4 also profiles four new browser contexts opening that completed result.
  * --latency adds 40ms in Chrome only. --wheel also drives native wheel input.
  */
@@ -40,9 +44,19 @@ const stats = (ms: number[]) => {
   const rank = (p: number) => +values[Math.ceil(values.length * p) - 1].toFixed(2);
   return { n: values.length, median: rank(0.5), p95: rank(0.95), max: rank(1) };
 };
+const forks = Number(process.argv.find(arg => arg.startsWith('--forks='))?.slice(8) ?? 0);
+const pointerPairs = process.argv.includes('--pointer-pairs');
 const reopens = Number(process.argv.find(arg => arg.startsWith('--reopen='))?.slice(9) ?? 0);
+assert(Number.isInteger(forks) && forks >= 0 && forks <= 16 && (!forks || live),
+  'Use --live --forks=1..16');
+assert(!pointerPairs || (reopens > 0 && reopens % 2 === 0), '--pointer-pairs requires an even --reopen count');
 assert(Number.isInteger(reopens) && reopens >= 0 && reopens <= 20 && (!reopens || live), 'Expected --live --reopen=0..20');
 const earlyScroll = process.argv.includes('--early-scroll');
+const banner = process.argv.includes('--banner');
+const inlineBanner = process.argv.includes('--inline-banner');
+assert(!inlineBanner || (withMarkdown && !banner && !process.argv.includes('--profile')),
+  'Use --inline-banner with Markdown and without --banner or --profile');
+assert(!banner || earlyScroll, '--banner requires --early-scroll');
 assert(!earlyScroll || (withMarkdown && !process.argv.includes('--profile')), 'Use --early-scroll with Markdown and without profiling');
 const rounds = process.argv.find((arg) => arg.startsWith('--rounds='));
 if (rounds) {
@@ -64,7 +78,7 @@ if (rounds) {
     samples.push(...JSON.parse(profile[1]!));
   }
   const summary = Object.fromEntries(Object.keys(samples[0]!).map((name) => {
-    const values = samples.map((row) => row[name]!);
+    const values = samples.map((row) => row[name]!).filter(value => name !== 'previousDrawMs' || value != null);
     assert(values.every(Number.isFinite), 'Incomplete samples for ' + name);
     return [name, stats(values)];
   }));
@@ -159,7 +173,7 @@ try {
     ],
   });
   const start = Date.now() - count * 1000;
-  const primer = reopens ? randomUUID() : undefined;
+  const primer = reopens || forks ? randomUUID() : undefined;
   for (const [n, key] of (primer ? [...keys, primer] : keys).entries()) {
     ensureSessionRecord(key, workspace, { agentId: 'main', sourceChannel: 'webchat', sourceChatId: key });
     replaceTranscriptRows(
@@ -282,6 +296,9 @@ try {
     if (!n) await page.goto(base + '/#/chat/' + key, { waitUntil: 'commit' });
     else {
       await clickColdSession(page, key, 'Bench' + n + 'Row' + (count - 1), withMarkdown);
+      // A moving sidebar can put an unvisited link under the pointer long
+      // enough to trigger its hover prefetch. Leave immediately after release.
+      await page.mouse.move(700, 420);
     }
     try {
       const handle = await page.waitForFunction(
@@ -327,7 +344,7 @@ try {
       const timing = await handle.jsonValue();
       if (!n || trace) console.log(n ? 'switch ' + n : 'first', timing);
       if (n) {
-        assert(timing.request >= 0, 'History prefetched before pointer down');
+        assert(timing.request >= 0, 'Session ' + n + ' history started ' + timing.request + ' ms relative to pointer down');
         timings.push(timing);
       }
     } catch (e) {
@@ -381,7 +398,31 @@ try {
       }
       if (trace) console.log((await page.locator('body').innerText()).slice(0, 800));
     }
-    await delay(500);
+    if (n && inlineBanner) {
+      await delay(240);
+      const delta = await page.locator('[data-chat-viewport-banners]').first().evaluate((banners, show) => {
+        const before = banners.getBoundingClientRect().height;
+        if (show) {
+          const status = document.createElement('div');
+          status.dataset.benchmarkStatus = '';
+          status.style.height = '33px';
+          banners.append(status);
+        } else banners.querySelector('[data-benchmark-status]')?.remove();
+        return banners.getBoundingClientRect().height - before;
+      }, Boolean(n % 2));
+      assert.equal(delta, n % 2 ? 33 : -33, 'Inline status did not shift the list');
+      await delay(260);
+    } else if (n && banner) {
+      await delay(240);
+      const delta = await page.locator('[data-app-top-chrome]').first().evaluate((chrome, show) => {
+        const view = document.querySelector('[data-chat-scroll-viewport]')!;
+        const before = view.getBoundingClientRect().top;
+        (chrome as HTMLElement).style.paddingTop = show ? '41px' : '';
+        return view.getBoundingClientRect().top - before;
+      }, Boolean(n % 2));
+      assert.equal(delta, n % 2 ? 41 : -41, 'Banner did not resize the chat viewport');
+      await delay(260);
+    } else await delay(500);
     if (withTools || withMarkdown) {
       const shape = await page.locator('[data-chat-conversation-id="' + key + '"]').evaluate(el => ({
         headings: el.querySelectorAll('h2').length, tables: el.querySelectorAll('table').length,
@@ -429,7 +470,22 @@ try {
     if (primer) {
       const cookies = (await context.storageState()).cookies;
       await page.close();
-      await profileLiveReopens(browser, base, cookies, primer, keys[0]!, code, reopens);
+      if (reopens) {
+        await profileLiveReopens(browser, base, cookies, primer, code,
+          Array.from({ length: reopens }, () => [keys[0]!]), pointerPairs);
+      }
+      const targets: string[] = [];
+      for (let i = 0; i < forks; i++) {
+        const targetKey = randomUUID();
+        const response = await context.request.post(base + '/api/sessions/' + keys[0] + '/fork', {
+          headers, data: { targetKey },
+        });
+        assert(response.ok(), 'Fork HTTP ' + response.status());
+        const fork = await response.json();
+        assert(fork.conversationId === targetKey && fork.rowCount > count, 'Missing persisted turn in fork');
+        targets.push(targetKey);
+      }
+      if (forks) await profileLiveReopens(browser, base, cookies, primer, code, [targets], false);
     }
   } else if (!process.argv.includes('--switch-only')) {
     const key = keys.at(-1)!;
@@ -625,6 +681,7 @@ try {
       }
     }
   }
+  assert(pressure.every(worker => worker.threadId !== -1), 'CPU pressure expired before measurement finished');
   assert(realtime, 'No Gateway realtime frames received');
   assert.deepEqual(errors, []);
 } catch (error) {

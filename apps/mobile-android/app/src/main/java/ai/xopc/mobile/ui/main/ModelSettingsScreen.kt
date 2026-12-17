@@ -32,6 +32,7 @@ private val useLabels = mapOf(
   "image" to R.string.ms_image, "transcription" to R.string.ms_transcription, "speech" to R.string.ms_speech,
   "conversation" to R.string.ms_conversation, "video" to R.string.ms_video, "music" to R.string.ms_music)
 private val taskLabels = mapOf(
+  "suggestion" to R.string.ms_suggestion,
   "fast" to R.string.ms_fast, "reasoning" to R.string.ms_reasoning, "coding" to R.string.ms_coding,
   "review" to R.string.ms_review, "vision" to R.string.ms_visual_task, "understanding" to R.string.ms_understanding)
 
@@ -46,6 +47,7 @@ private val modelRouteIcons = mapOf(
   "video" to R.drawable.action_film,
   "music" to R.drawable.action_music,
   "fast" to R.drawable.action_bolt,
+  "suggestion" to R.drawable.action_bolt,
   "reasoning" to R.drawable.action_lightbulb,
   "coding" to R.drawable.action_code,
   "review" to R.drawable.action_check_circle,

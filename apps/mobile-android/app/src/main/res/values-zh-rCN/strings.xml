@@ -1230,6 +1230,7 @@
     <string name="ms_conversation">实时语音对话</string>
     <string name="ms_video">生成视频</string>
     <string name="ms_music">生成音乐</string>
+    <string name="ms_suggestion">下一轮推荐</string>
     <string name="ms_fast">快速任务</string>
     <string name="ms_reasoning">复杂推理</string>
     <string name="ms_coding">编程</string>

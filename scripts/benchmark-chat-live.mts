@@ -198,18 +198,22 @@ export function createLiveChatProbe(page: Page, key: string, root: string, rich 
 /** Reopen the persisted real turn without sending any additional model requests. */
 export async function profileLiveReopens(
   browser: Browser, base: string, cookies: Awaited<ReturnType<BrowserContext['storageState']>>['cookies'],
-  primer: string, key: string, code: string, count: number,
+  primer: string, code: string, batches: string[][], pointerPairs: boolean,
 ) {
-  for (let i = 0; i < count; i++) {
+  for (const [i, targets] of batches.entries()) {
     const context = await browser.newContext({
       viewport: { width: 1440, height: 900 }, locale: 'en-US', storageState: { cookies, origins: [] },
     });
     try {
       const page = await context.newPage();
+      const errors: Error[] = [];
+      page.on('pageerror', error => errors.push(error));
       const profile = await createSwitchProfile(page);
       await page.addInitScript(() => {
         localStorage.setItem('xopc.language', 'en');
         localStorage.setItem('xopc.performance', '1');
+        performance.setResourceTimingBufferSize(2000);
+        window.addEventListener('pointermove', () => performance.mark('pointer-moved'), { once: true });
         window.addEventListener('pointerdown', () => performance.mark('down'), true);
       });
       await page.goto(base + '/#/chat/' + primer, { waitUntil: 'commit' });
@@ -219,28 +223,38 @@ export async function profileLiveReopens(
         const btn = page.getByRole('button', { name, exact: true });
         if (await btn.isVisible()) await btn.click();
       }
+      if (pointerPairs && i % 2) await page.mouse.move(700, 420);
       await delay(500);
+      const timings = [];
       await profile.start();
-      await clickColdSession(page, key, code);
-      await page.waitForFunction(() => performance.getEntriesByName('tail-layout').length > 0, null, { timeout: 10000 });
-      const timing = await page.evaluate(key => {
-        const down = performance.getEntriesByName('down').at(-1)!.startTime;
-        const resource = (performance.getEntriesByType('resource') as PerformanceResourceTiming[])
-          .find(entry => entry.name.includes(key + '/history?'))!;
-        return {
-          request: resource.startTime - down, api: resource.responseEnd - resource.startTime,
-          visible: performance.getEntriesByName('tail-layout')[0]!.startTime - down,
-        };
-      }, key);
-      assert(timing.request >= 0, 'History prefetched before pointer down');
-      await delay(500);
-      if (i === 0) {
-        console.log('persisted', await page.locator('[data-chat-conversation-id="' + key + '"]').evaluate(el => ({
+      for (const key of targets) {
+        const priorPointer = await page.evaluate(() => performance.getEntriesByName('pointer-moved').length);
+        if (pointerPairs) assert.equal(priorPointer, i % 2, 'Unexpected pointer input during setup');
+        await clickColdSession(page, key, code);
+        await page.waitForFunction(n => performance.getEntriesByName('tail-layout').length > n, timings.length, { timeout: 10000 });
+        const timing = await page.evaluate(key => {
+          const down = performance.getEntriesByName('down').at(-1)!.startTime;
+          const resource = (performance.getEntriesByType('resource') as PerformanceResourceTiming[])
+            .find(entry => entry.name.includes(key + '/history?'))!;
+          return {
+            request: resource.startTime - down, api: resource.responseEnd - resource.startTime,
+            visible: performance.getEntriesByName('tail-layout').at(-1)!.startTime - down,
+          };
+        }, key);
+        assert(timing.request >= 0, 'History prefetched before pointer down');
+        await delay(500);
+        const persisted = await page.locator('[data-chat-conversation-id="' + key + '"]').evaluate((el, code) => ({
+          initialHeadings: (performance.getEntriesByName('initial-headings').at(-1) as PerformanceMark).detail,
           headings: el.querySelectorAll('h2').length, tables: el.querySelectorAll('table').length,
           code: el.querySelectorAll('pre').length, drift: el.scrollHeight - el.scrollTop - el.clientHeight,
-        })));
+          matched: [...el.querySelectorAll('[data-chat-markdown]')].some(node => node.textContent?.includes(code)),
+        }), code);
+        console.log('persisted', JSON.stringify(persisted));
+        assert(persisted.matched && Math.abs(persisted.drift) <= 3, 'Lost persisted tail');
+        assert.deepEqual(errors, []);
+        timings.push({ ...timing, priorPointer });
       }
-      await profile.report([timing]);
+      await profile.report(timings);
     } finally {
       await context.close();
     }

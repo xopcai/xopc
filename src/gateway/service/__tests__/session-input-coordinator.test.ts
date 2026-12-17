@@ -39,6 +39,23 @@ describe('SessionInputCoordinator', () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
+  it('notifies predictions once after a successful interactive run is idle, never on failure or replay', async () => {
+    const onTurnCompleted = vi.fn();
+    const execute = vi.fn().mockResolvedValueOnce({ status: 'ok', summary: '' }).mockResolvedValue({ status: 'error', summary: '' });
+    const coordinator = new SessionInputCoordinator({
+      onTurnCompleted, sessionExists: async () => true, execute, emit: () => {},
+      prepareAttachments: async () => [], prepareContexts: async () => [], steer: async () => false,
+    });
+    const input = { conversationId, clientMessageId: 'completed', delivery: 'next' as const, content: 'Explain', origin };
+    await coordinator.submit(input);
+    await coordinator.waitForCompletion(conversationId, 'completed');
+    expect(coordinator.snapshot(conversationId).activeRunId).toBeUndefined();
+    await coordinator.submit(input);
+    await coordinator.submit({ ...input, clientMessageId: 'failed' });
+    await expect(coordinator.waitForCompletion(conversationId, 'failed')).rejects.toThrow();
+    expect(onTurnCompleted).toHaveBeenCalledExactlyOnceWith(conversationId, execute.mock.calls[0][0].runId, expect.any(Number));
+  });
+
   it('prioritizes accepted personal input with attachments while preserving explicit deferral and deduplication', async () => {
     let finish!: (value: { status: string; summary: string }) => void;
     const execute = vi.fn((_input: unknown) => new Promise<{ status: string; summary: string }>(resolve => { finish = resolve; }));

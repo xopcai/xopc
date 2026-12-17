@@ -130,6 +130,8 @@ export function prepareHistoryText(message: Message) {
   if (pending.length && !working) {
     working = true;
     clearTimeout(idle);
-    setTimeout(sendBatch, 0);
+    // Worker startup and the first structured clone compete with layout and
+    // raster on a cold switch. The original strings stay readable meanwhile.
+    setTimeout(sendBatch, worker ? 0 : 100);
   }
 }

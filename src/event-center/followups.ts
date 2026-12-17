@@ -4,6 +4,7 @@ import { fingerprint, observeReplies } from './replyReceipts.js';
 import { runSqliteWriteTransaction as write } from '../storage/sqlite/transaction.js';
 import { registerEventSource, sources, eventCenterEnabled, type SourceChange } from './registry.js';
 import { admitPage, watched } from './sources.js';
+import { followupScopes, type LegacyScope } from './followupCapabilities.js';
 import { links } from './resources.js';
 
 export { fingerprint } from './replyReceipts.js';
@@ -318,7 +319,7 @@ export function installFollowups(raw = process.env.XOPC_EVENT_FOLLOWUPS, makeRea
       const resource = g ? `github:${g.account}:${g.repositoryId}:${g.number}` : `gmail:${m!.account}:${m!.thread}`;
       const url = g ? `https://github.com/${g.owner}/${g.repo}/pull/${g.number}`.toLowerCase() : '';
       const register = (
-        kind: string,
+        kind: LegacyScope['kind'],
         type: string,
         schema: z.ZodObject,
         read?: Parameters<typeof registerEventSource>[1]['read'],
@@ -340,6 +341,16 @@ export function installFollowups(raw = process.env.XOPC_EVENT_FOLLOWUPS, makeRea
             fingerprint([spec, kind]),
           ),
         );
+        followupScopes.set(source, {
+          kind,
+          resource,
+          url,
+          repositoryId: g?.repositoryId,
+          login: g?.account,
+          slack: spec.slack && { team: spec.slack.team, owner: spec.slack.owner, channel: spec.slack.channel },
+          mail: m && { address: m.address, thread: m.thread },
+        });
+        releases.push(() => followupScopes.delete(source));
         return source;
       };
       if (g) {

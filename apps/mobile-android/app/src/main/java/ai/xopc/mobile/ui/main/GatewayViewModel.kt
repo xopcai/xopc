@@ -627,6 +627,12 @@ data class ConnectionUiState(
   }
 }
 
+internal fun suggestionPollDelay(attempt: Int): Long? = when {
+  attempt < 5 -> 600L
+  attempt < 23 -> 1200L
+  else -> null
+}
+
 internal fun ConnectionUiState.canSuggestNextTurn(): Boolean =
   historyTranscriptId != null && selectedConversationId != null && realtimeStatus == "connected" &&
     !historyLoading && !sending && draftModelReady && !modelSaving && !attachmentLoading &&
@@ -5770,7 +5776,8 @@ class GatewayViewModel internal constructor(application: Application, private va
     if (!current.canSuggestNextTurn()) return
     suggestionJob = viewModelScope.launch {
       try {
-        repeat(8) {
+        var attempt = 0
+        while (true) {
           val (status, suggestion) = withContext(Dispatchers.IO) { conversations.nextTurnSuggestion(id, locale) }
           val latest = mutableState.value
           if (latest.profile?.gatewayId != profile.gatewayId || latest.profile.deviceId != profile.deviceId ||
@@ -5792,7 +5799,7 @@ class GatewayViewModel internal constructor(application: Application, private va
             return@launch
           }
           if (status != "pending") return@launch
-          delay(600)
+          delay(suggestionPollDelay(attempt++) ?: return@launch)
         }
       } catch (error: CancellationException) {
         throw error

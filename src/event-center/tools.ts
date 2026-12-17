@@ -1,8 +1,8 @@
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 import { Type } from '@sinclair/typebox';
 
-import { availableSources, eventCenterEnabled } from './registry.js';
-import { history, propose, requestChange, view } from './subscriptions.js';
+import { eventCenterEnabled } from './registry.js';
+import { history, proposeChecked, requestChange, sessionSources, view } from './subscriptions.js';
 
 const result = (value: unknown) => ({ content: [{ type: 'text' as const, text: JSON.stringify(value) }], details: {} });
 
@@ -30,10 +30,11 @@ export function subscriptionTools(current: () => string | undefined): AgentTool[
     {
       name: 'event_sources',
       label: 'Event sources',
-      description: 'List source and event type pairs.',
+      description:
+        'List event sources and allowed connected accounts. For missing accounts find the exact candidate via tool_search and use xopc_require_connection. After resuming, refresh sources and preview again. If multiple accounts are possible, ask the user which one.',
       parameters: Type.Object({}),
       async execute() {
-        return result(availableSources());
+        return result(sessionSources(key()));
       },
     },
     {
@@ -43,11 +44,12 @@ export function subscriptionTools(current: () => string | undefined): AgentTool[
       parameters: Type.Object({ source: Type.String(), type: Type.String() }),
       async execute(_id, args) {
         const { source, type } = args as { source: string; type: string };
-        const definition = availableSources().find((s) => s.source === source && s.type === type);
+        const definition = sessionSources(key()).find((s) => s.source === source && s.type === type);
         return result({
           available: !!definition,
           definition,
-          required: ['resource', 'purpose'],
+          required:
+            definition && 'accounts' in definition ? ['version', 'purpose', 'selectors'] : ['resource', 'purpose'],
         });
       },
     },
@@ -86,7 +88,7 @@ export function subscriptionTools(current: () => string | undefined): AgentTool[
       name: 'event_subscribe',
       label: 'Propose event subscription',
       description:
-        'Draft a subscription for a specific task ID or resource. User must activate in Conversation info → Event subscriptions. Never claim activation.',
+        'Draft a subscription. For Slack, GitHub or Gmail, call event_sources first. Set version 2 and selectors with definition (source), type, accountRef and exact scope following example. Omit resource. Default to polling. Request managed only for a listed managed channel with user consent. For multiple scopes set target to an explicitly authorized github.pull URL and include that selector. Slack channel requests must mention the connected user and link the PR. Only with explicit history consent use discovery. For bounded dynamic PR tracking use one slack.channel selector, discovery and follow with an authorized GitHub account, repository, changes, maxTargets and expiry within 90 days. Never guess a resource or choose between ambiguous accounts. For other sources provide resource and source/type. User must activate in Conversation info → Event subscriptions. Never claim activation.',
       parameters: Type.Object({
         discovery: Type.Optional(
           Type.Object(
@@ -97,10 +99,32 @@ export function subscriptionTools(current: () => string | undefined): AgentTool[
             },
           ),
         ),
-        resource: Type.String(),
+        version: Type.Optional(Type.Literal(2)),
+        target: Type.Optional(Type.Object({ kind: Type.Literal('pull_request'), url: Type.String() })),
+        follow: Type.Optional(
+          Type.Object({
+            repository: Type.String({ description: 'owner/repo' }),
+            accountRef: Type.Optional(Type.String()),
+            maxTargets: Type.Integer({ minimum: 1, maximum: 50 }),
+            expires: Type.Integer({ description: 'UTC epoch milliseconds' }),
+            changes: Type.Array(Type.Union([Type.Literal('head'), Type.Literal('review_comment')])),
+          }),
+        ),
+        resource: Type.Optional(Type.String()),
         purpose: Type.String(),
         requiresDelivery: Type.Optional(Type.Boolean()),
-        selectors: Type.Array(Type.Object({ source: Type.String(), type: Type.String() })),
+        selectors: Type.Array(
+          Type.Union([
+            Type.Object({ source: Type.String(), type: Type.String() }),
+            Type.Object({
+              definition: Type.String(),
+              transport: Type.Optional(Type.Union([Type.Literal('poll'), Type.Literal('managed')])),
+              type: Type.String(),
+              accountRef: Type.Optional(Type.String()),
+              scope: Type.Record(Type.String(), Type.Union([Type.String(), Type.Array(Type.String())])),
+            }),
+          ]),
+        ),
         mode: Type.Optional(
           Type.Union([
             Type.Literal('immediate'),
@@ -116,7 +140,7 @@ export function subscriptionTools(current: () => string | undefined): AgentTool[
         ),
       }),
       async execute(_id, args) {
-        return result(propose(key(), args));
+        return result(await proposeChecked(key(), args));
       },
     },
   ];

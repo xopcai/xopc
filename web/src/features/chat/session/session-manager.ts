@@ -627,11 +627,13 @@ export class SessionManager {
       };
 
       let data = await loadPage(offset, beforeCursor);
+      assertScope();
       // Older pages cannot establish a new transcript identity. A late page
       // must not overwrite a reset, or block scrolling on an IndexedDB write.
       if (!offset && !beforeCursor && data.session.transcriptId) {
-        await rememberSessionTranscript(conversationId, data.session.transcriptId);
-        assertScope();
+        // Enqueue the identity write before publishing the page. Reads on the
+        // same object store are serialized behind it by IndexedDB.
+        void rememberSessionTranscript(conversationId, data.session.transcriptId).catch(() => undefined);
       }
       let raw = data.session.messages;
       let messages = sessionWireToUiMessages(raw);

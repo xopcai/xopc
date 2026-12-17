@@ -66,6 +66,94 @@ describe('session context panel', () => {
     await vi.waitFor(() => expect(document.body.textContent).toContain('Interactive proposal'));
   });
 
+  it('shows the connected account and submits the confirmed plan digest', async () => {
+    const draft = { id:'sub',revision:1,state:'draft',resource:'gmail:thread01',purpose:'Follow this thread',
+      mode:'collect',notification:'on_change',selectors:[{source:'connected:internal',type:'message.received'}],
+      watch:{definition:'gmail.thread',scope:{threadId:'thread01'},label:'mail@example.org',status:'pending'},planDigest:'digest' };
+    vi.mocked(fetchJson).mockImplementation(async url => String(url).includes('event-subscriptions')
+      ? {subscriptions:[draft],recent:[],sources:[]}
+      : {summary:{...summary('one'),eventSubscriptionsEnabled:true}});
+    await render();
+    await toggle();
+    expect(document.body.textContent).toContain('mail@example.org');
+    expect(document.body.textContent).toContain('thread01');
+    expect(document.body.textContent).not.toContain('connected:internal');
+    const activate=Array.from(document.body.querySelectorAll('button')).find(b=>b.textContent==='activate');
+    await act(async()=>activate!.click());
+    expect(fetchJson).toHaveBeenCalledWith(expect.stringContaining('/one/event-subscriptions'),
+      expect.objectContaining({method:'POST',body:JSON.stringify({id:'sub',revision:1,action:'activate',planDigest:'digest'})}));
+  });
+
+  it('shows when each scope started and confirms detaching a revoked secondary account', async () => {
+    const selector = { source: 'connected:private', type: 'message.received' };
+    const sub = {
+      id: 'sub',
+      revision: 3,
+      state: 'paused',
+      unavailable: true,
+      resource: 'PR',
+      purpose: 'Review',
+      mode: 'collect',
+      notification: 'on_change',
+      selectors: [selector],
+      watches: [
+        { definition: 'github.pull', scope: { url: 'PR' }, label: 'Reviewer', startedAt: 12345, status: 'pending' },
+        {
+          definition: 'gmail.thread',
+          scope: { threadId: 'mail' },
+          label: 'Inbox',
+          status: 'needs_auth',
+          removable: true,
+          selector,
+        },
+      ],
+    };
+    vi.mocked(fetchJson).mockImplementation(async (url) =>
+      String(url).includes('event-subscriptions')
+        ? { subscriptions: [sub], recent: [], sources: [] }
+        : { summary: { ...summary('one'), eventSubscriptionsEnabled: true } },
+    );
+    await render();
+    await toggle();
+    expect(document.body.textContent).toContain('Listening since');
+    expect(document.body.textContent).toContain('Check access for this account');
+    expect(document.body.textContent).not.toContain(selector.source);
+    const remove = Array.from(document.body.querySelectorAll('button')).filter(
+      (b) => b.textContent === 'Remove this source',
+    );
+    expect(remove).toHaveLength(1);
+    vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+    await act(async () => remove[0].click());
+    expect(vi.mocked(fetchJson).mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
+    await act(async () => remove[0].click());
+    expect(fetchJson).toHaveBeenCalledWith(
+      expect.stringContaining('/one/event-subscriptions'),
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ id: 'sub', revision: 3, action: 'remove', selector }),
+      }),
+    );
+  });
+
+  it('displays all watch scopes and creates a migration preview without activating it', async () => {
+    const base={purpose:'Follow',mode:'collect',notification:'on_change',selectors:[],state:'active',revision:2};
+    const old={...base,id:'old',resource:'legacy',canMigrate:true,migrationAccounts:[{toolkit:'gmail',definition:'gmail.thread'}]};
+    const watches=[{definition:'slack.channel',scope:{channelId:'C123'},label:'Team',transport:'live',gap:true},
+      {definition:'github.pull',scope:{url:'https://github.com/test/repo/pull/418'},label:'Reviewer',verificationOnly:true}];
+    const rule={...base,id:'new',resource:'review',migration:'preview',state:'draft',watch:watches[0],watches};
+    vi.mocked(fetchJson).mockImplementation(async url=>String(url).includes('event-subscriptions')
+      ? {subscriptions:[old,rule],recent:[],sources:[{source:'gmail.thread',accounts:[{label:'Mail',accountRef:'account'}]}]}
+      : {summary:{...summary('one'),eventSubscriptionsEnabled:true}});
+    await render();
+    await toggle();
+    const text=document.body.textContent;
+    for(const part of ['Managed channel trigger','Signal gap','C123','Reviewer','No PR updates','Updates may be missed'])expect(text).toContain(part);
+    const migrate=Array.from(document.body.querySelectorAll('button')).find(b=>b.textContent==='Preview switch to connected accounts');
+    await act(async()=>migrate!.click());
+    expect(fetchJson).toHaveBeenCalledWith(expect.stringContaining('/one/event-subscriptions'),
+      expect.objectContaining({method:'POST',body:JSON.stringify({action:'migrate',id:'old',revision:2,accounts:{}})}));
+  });
+
   it('lists a confirmed event selector and cancels only its revision', async () => {
     const sub = { id:'sub1',revision:2,state:'active',resource:'T42',purpose:'Follow task',
       mode:'immediate', notification:'always',selectors:[{source:'tasks',type:'task.changed.v2'}] };

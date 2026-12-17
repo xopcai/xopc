@@ -72,6 +72,7 @@
     {"name":"ms_conversation","value":"实时语音对话"},
     {"name":"ms_video","value":"生成视频"},
     {"name":"ms_music","value":"生成音乐"},
+    {"name":"ms_suggestion","value":"下一轮推荐"},
     {"name":"ms_fast","value":"快速任务"},
     {"name":"ms_reasoning","value":"复杂推理"},
     {"name":"ms_coding","value":"编程"},

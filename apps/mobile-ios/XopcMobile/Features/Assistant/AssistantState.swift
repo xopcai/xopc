@@ -1274,6 +1274,14 @@ private extension AssistantState {
     }
 }
 
+enum SuggestionPolling {
+    // Leave time for a queued prediction and one foreground retry.
+    static func delay(after attempt: Int) -> Int? {
+        guard attempt < 23 else { return nil }
+        return attempt < 5 ? 600 : 1200
+    }
+}
+
 extension AssistantState {
     func invalidateNextTurnSuggestion() {
         nextTurnSuggestion = nil
@@ -1288,7 +1296,8 @@ extension AssistantState {
         guard let conversation, let transcriptID else { return }
         let revision = suggestionRevision
         do {
-            for _ in 0 ..< 8 {
+            var attempt = 0
+            while true {
                 try Task.checkCancellation()
                 let response = try await gateway.fetchNextTurnSuggestion(conversationID: conversation.id, locale: locale)
                 try Task.checkCancellation()
@@ -1312,8 +1321,9 @@ extension AssistantState {
                     nextTurnSuggestion = nil
                     return
                 }
-                guard response.status == "pending" else { return }
-                try await Task.sleep(for: .milliseconds(600))
+                guard response.status == "pending", let delay = SuggestionPolling.delay(after: attempt) else { return }
+                attempt += 1
+                try await Task.sleep(for: .milliseconds(delay))
             }
         } catch { /* The ordinary placeholder also covers unavailable Gateways. */ }
     }

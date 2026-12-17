@@ -107,7 +107,9 @@ HTTP [验签并检查时间戳](https://docs.slack.dev/authentication/verifying-
 
 ### 连接与订阅是两项检查
 
-优先复用托管 Composio，但要实测[触发器实例](https://docs.composio.dev/reference/v3/api-reference/triggers)是否已建立，核对[回调版本和连接身份](https://docs.composio.dev/docs/setting-up-triggers/subscribing-to-events)。不要把原生 API 的字段、延迟和补偿保证套在托管事件上。每个来源展示「已连接 → 已订阅 → 最近收到 → 最近核对」，以及账号、覆盖区域、到期时间、权限缺口。托管来源缺少稳定 ID 时，按权限补读确认或仅提示。
+**[P9 已连接账号订阅](./technical/event-conversation-connectors.md)已接入[单资源拉取](./technical/event-conversation-p9-acceptance.md)和[托管信号、跨来源关联及旧订阅迁移](./technical/event-conversation-p94-p95-acceptance.md)。** 例如用户已连接两个 GitHub 账号，在会话说“跟进这个 PR 的新评论”。系统先按会话权限筛选账号，仍有歧义时让用户选择，再显示实际监听范围、延迟和允许的动作。权限不足时在聊天里补授权，返回原提案重新预览。确认后才开始采集。用户可在对话信息中查看监听状态、暂停或取消。整个过程无需用户配置额外环境变量。当前试点的配置见 [P7 验收](./technical/event-conversation-p6-p7-acceptance.md)。
+
+采用托管 Composio 时，要实测[触发器实例](https://docs.composio.dev/docs/setting-up-triggers/creating-triggers)是否已建立，核对[回调版本和连接身份](https://docs.composio.dev/docs/setting-up-triggers/subscribing-to-events)。不要把原生 API 的字段、延迟和补偿保证套在托管事件上。每个来源展示「已连接 → 已订阅 → 最近收到 → 最近核对」，以及账号、覆盖区域、到期时间、权限缺口。托管来源缺少稳定 ID 时，按权限补读确认或仅提示。
 
 本地 Gateway 默认回环监听。优先托管中转拉取、Slack Socket Mode 或受控增量轮询。需要公网回调时只暴露独立验签入口。设备睡眠期间若只有本地执行器，界面明确标记离线及补偿范围。没有持续在线的接收和执行端就不承诺即时答复。
 

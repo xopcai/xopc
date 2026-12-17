@@ -119,7 +119,14 @@ describe('model setup authenticated Gateway HTTP', () => {
     const reset = await read();
     expect(reset.tasks.find((row: { key: string }) => row.key === 'coding')).toMatchObject({ ref: null, inherited: true });
     expect(reset.fallbacks).toEqual(afterFallback.fallbacks);
-  });
+    const selected = await patch({ kind: 'task', key: 'suggestion', ref: backup, revision: reset.revision });
+    expect(selected.status).toBe(200);
+    const dedicated = (await selected.json()).payload;
+    expect(dedicated.tasks).toContainEqual(expect.objectContaining({ key: 'suggestion', ref: backup, inherited: false }));
+    const cleared = await patch({ kind: 'task', key: 'suggestion', ref: null, revision: dedicated.revision });
+    expect(cleared.status).toBe(200);
+    expect((await cleared.json()).payload.tasks).toContainEqual(expect.objectContaining({ key: 'suggestion', ref: null, inherited: true }));
+  }, 20_000);
   it.each(['qwen-token-plan-cn', 'xopc-cloud', 'xiaomi-token-plan-cn'])('previews and applies %s through lazy loading and authentication', async provider => {
     expect((await request(provider, '', undefined, false)).status).toBe(401);
     const response = await request(provider, '/preview', { mode: 'replace' });

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { lazy, startTransition, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import useSWR from 'swr';
 
@@ -261,8 +261,19 @@ export function ChatPage({
 
   const { data: sessionMetadata } = useChatSessionMetadata(chatConversationId);
   const automationSetup = automationSetupRequested || Boolean(sessionMetadata?.identity?.customData?.automationSetup);
+  // Media jobs and automation feedback start four independent requests. Let
+  // the transcript reach paint before mounting them, except on direct links.
+  const [paintedSession, setPaintedSession] = useState<string | null>(null);
+  useEffect(() => {
+    if (!readableHistoryReady || !chatConversationId) return;
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => startTransition(() => setPaintedSession(chatConversationId)));
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [chatConversationId, readableHistoryReady]);
+  const showHistoryExtras = readableHistoryReady && (paintedSession === chatConversationId || !msgSlice.items.length);
   const videoAvailable = (!embedded || personal) && !taskId && !agentSetup && !automationSetup;
-  const videoConversationId = videoAvailable && (readableHistoryReady || Boolean(mediaSourceId)) ? chatConversationId : null;
+  const videoConversationId = videoAvailable && (showHistoryExtras || Boolean(mediaSourceId)) ? chatConversationId : null;
   const adjustVideoDraft = useCallback(() => {
     pushWelcomeDraftSeed(
       language === 'zh' ? '把视频草稿改成' : 'Adjust the video draft to ',
@@ -934,19 +945,21 @@ export function ChatPage({
               tabIndex={0}
               data-chat-find-open={chatFind.open ? '' : undefined}
             >
-              {usesHeaderOverlay ? <ChatRealtimeStatus /> : null}
+              <div data-chat-viewport-banners className="flow-root">
+                {usesHeaderOverlay ? <ChatRealtimeStatus /> : null}
 
-              <ChatViewportTopBanners
-                embedded={embedded}
-                hasMessages={msgSlice.items.length > 0}
-                handoffFrom={sessionMetadata?.handoffFrom}
-                parentConversationId={sessionMetadata?.parentConversationId}
-                forkedFromSessionName={sessionMetadata?.forkedFromSessionName}
-                fromAgentEditor={Boolean((location.state as { fromAgentEditor?: boolean } | null)?.fromAgentEditor)}
-                displayAgentId={agents.displayAgentId}
-                selectableAgents={agents.selectableAgents}
-                m={m}
-              />
+                <ChatViewportTopBanners
+                  embedded={embedded}
+                  hasMessages={msgSlice.items.length > 0}
+                  handoffFrom={sessionMetadata?.handoffFrom}
+                  parentConversationId={sessionMetadata?.parentConversationId}
+                  forkedFromSessionName={sessionMetadata?.forkedFromSessionName}
+                  fromAgentEditor={Boolean((location.state as { fromAgentEditor?: boolean } | null)?.fromAgentEditor)}
+                  displayAgentId={agents.displayAgentId}
+                  selectableAgents={agents.selectableAgents}
+                  m={m}
+                />
+              </div>
 
               <div className={embedded && !personal ? 'px-3' : 'px-3 sm:px-5 xl:px-6'}>
                 <div
@@ -980,7 +993,7 @@ export function ChatPage({
                           <TaskSessionBanner taskId={taskId} />
                         </div>
                       ) : null}
-                      {!embedded && chatConversationId && readableHistoryReady ? (
+                      {!embedded && chatConversationId && showHistoryExtras ? (
                         <ProductAutomationFeedback
                           eventType="session.transcript.updated"
                           source="sessions"

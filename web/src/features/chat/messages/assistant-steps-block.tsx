@@ -113,23 +113,7 @@ const StepRoundDurationText = memo(function StepRoundDurationText({
   return <span className={className} aria-hidden={active || undefined}>{text}</span>;
 });
 
-/** One turn-level disclosure for narration, reasoning summaries, and tool execution. */
-export function AssistantStepsBlock({
-  workLog,
-  pendingStatus,
-  toolLabels,
-  stepLabels,
-  clusterLabels,
-  cardLabels,
-  conversationId,
-  simplified = true,
-  personal = false,
-  answerStarted = false,
-  showThinking = false,
-  surfacesOnly = false,
-  renderSurfaces = true,
-  flatInsideProcess = false,
-}: {
+type AssistantStepsProps = {
   surfacesOnly?: boolean;
   renderSurfaces?: boolean;
   showThinking?: boolean;
@@ -171,7 +155,41 @@ export function AssistantStepsBlock({
   };
   cardLabels: ToolCardLabels;
   conversationId?: string | null;
-}) {
+};
+
+function ToolSurfaces({ workLog, conversationId }: Pick<AssistantStepsProps, 'workLog' | 'conversationId'>) {
+  const extensions = useUiExtensions();
+  // Completed history strips tool output. Without widgets or inline data
+  // there is nothing to subscribe to or cache for a hidden step.
+  return <>{workLog.items.map(item => item.type === 'tool_use' && (workLog.active || extensions.length > 0
+    || item.result !== undefined || item.details !== undefined)
+    ? <ToolSurface key={item.id} block={item} conversationId={conversationId}
+        active={workLog.active} widgets={extensions.length > 0} />
+    : null)}</>;
+}
+
+/** One turn-level disclosure for narration, reasoning summaries, and tool execution. */
+export function AssistantStepsBlock(props: AssistantStepsProps) {
+  const surfaces = props.renderSurfaces === false ? null
+    : <ToolSurfaces workLog={props.workLog} conversationId={props.conversationId} />;
+  if (props.personal || props.surfacesOnly) return surfaces;
+  return <StepsDisclosure {...props} surfaces={surfaces} />;
+}
+
+function StepsDisclosure({
+  surfaces,
+  workLog,
+  pendingStatus,
+  toolLabels,
+  stepLabels,
+  clusterLabels,
+  cardLabels,
+  conversationId,
+  simplified = true,
+  answerStarted = false,
+  showThinking = false,
+  flatInsideProcess = false,
+}: AssistantStepsProps & { surfaces: ReactNode }) {
   const language = useLocaleStore((s) => s.language);
   const [waitingLong, setWaitingLong] = useState(false);
   useEffect(() => {
@@ -181,12 +199,6 @@ export function AssistantStepsBlock({
     return () => window.clearTimeout(id);
   }, [pendingStatus]);
   const chatLabels = messages(language).chat;
-  const extensions = useUiExtensions();
-  // Completed history strips tool output. With no widgets and no inline
-  // payload to cache, mounting a detail subscriber for each hidden step is redundant.
-  const surfaceTools = renderSurfaces ? workLog.items.filter((item): item is ToolUseContent =>
-    item.type === 'tool_use' && (workLog.active || extensions.length > 0
-      || item.result !== undefined || item.details !== undefined)) : [];
   const showRawToolData = useDevViewStore((s) => s.showRawToolData);
   const visibleItems = useMemo(() => workLog.items.filter((item) => (
     item.type !== 'thinking' || showRawToolData || showThinking
@@ -323,15 +335,6 @@ export function AssistantStepsBlock({
     memoryActivity: stepLabels.memoryActivity,
   };
 
-  if (personal || surfacesOnly) {
-    return <>
-      {surfaceTools.map((block) => (
-        <StepRow key={block.id} block={block} toolLabels={toolLabels} stepLabels={timelineLabels}
-          cardLabels={cardLabels} conversationId={conversationId} surfaceOnly runActive={anyActive} />
-      ))}
-    </>;
-  }
-
   const showTimelineHeading = expanded && (!simplified || showRawToolData)
     && runningCount === 1 && timelineItems.includes(runningTools[0]);
   const headerMain = anyActive ? (
@@ -392,10 +395,7 @@ export function AssistantStepsBlock({
       }) : [];
     return (
       <div data-assistant-work-log data-work-log-status={workLog.status} className="my-1 min-w-0 w-full text-left">
-        {surfaceTools.map((block) => (
-          <StepRow key={block.id} block={block} toolLabels={toolLabels} stepLabels={timelineLabels}
-            cardLabels={cardLabels} conversationId={conversationId} surfaceOnly runActive={anyActive} />
-        ))}
+        {surfaces}
         {progress.length > 0 ? <div data-assistant-activity-flow className="space-y-2.5 text-sm leading-relaxed text-fg-muted">
           {progress.map((block, index) => (
             <StepRow key={activityItemKey(block, index)} block={block} toolLabels={toolLabels}
@@ -416,10 +416,7 @@ export function AssistantStepsBlock({
   if (flatInsideProcess && !anyActive && !workLog.compact && visibleItems.length > 0) {
     return (
       <div data-assistant-work-log data-work-log-status={workLog.status} className="my-0.5 min-w-0 w-full border-l-2 border-edge-subtle pl-3">
-        {surfaceTools.map((block) => (
-          <StepRow key={block.id} block={block} toolLabels={toolLabels} stepLabels={timelineLabels}
-            cardLabels={cardLabels} conversationId={conversationId} surfaceOnly runActive={false} />
-        ))}
+        {surfaces}
         <div className="min-w-0 py-0.5" data-assistant-activity-flow>
           <AssistantStepsTimeline
             blocks={timelineItems}
@@ -469,10 +466,7 @@ export function AssistantStepsBlock({
           aria-hidden
         /> : null}
       </button> : null}
-      {surfaceTools.map((block) => (
-        <StepRow key={block.id} block={block} toolLabels={toolLabels} stepLabels={timelineLabels}
-          cardLabels={cardLabels} conversationId={conversationId} surfaceOnly runActive={anyActive} />
-      ))}
+      {surfaces}
       {expanded || hasOpened ? (
         <div className="assistant-activity-disclosure" data-open={expanded} aria-hidden={!expanded} inert={!expanded}>
           <div className="min-h-0 overflow-hidden">
@@ -814,17 +808,59 @@ function extractPlanMilestone(input: unknown, zh: boolean): string | null {
   return explanation ? explanation.slice(0, 80) : null;
 }
 
+function useStepData(snapshotBlock: AssistantWorkLogItem, conversationId: string | null | undefined, runActive: boolean) {
+  const currentPart = useChatContentPart(conversationId, knownPartRenderKey(snapshotBlock));
+  const rawBlock = currentPart?.type === snapshotBlock.type ? currentPart : snapshotBlock;
+  const toolCallId = rawBlock.type === 'tool_use' ? (rawBlock.toolCallId || rawBlock.id) : undefined;
+  const isToolStreaming = rawBlock.type === 'tool_use'
+    && runActive
+    && (rawBlock.status === 'running' || rawBlock.activity?.status === 'running');
+  const hasInlineToolData = rawBlock.type === 'tool_use'
+    && (rawBlock.result !== undefined || rawBlock.details !== undefined);
+
+  useEffect(() => {
+    if (rawBlock.type !== 'tool_use' || isToolStreaming || !conversationId || !toolCallId) return;
+    if (rawBlock.result === undefined && rawBlock.details === undefined) return;
+    seedToolCallDetailCache(conversationId, {
+      toolCallId,
+      name: rawBlock.name,
+      ...(typeof rawBlock.result === 'string'
+        ? { result: rawBlock.result }
+        : rawBlock.result !== undefined
+          ? { result: JSON.stringify(rawBlock.result) }
+          : {}),
+      ...(rawBlock.details !== undefined ? { details: rawBlock.details } : {}),
+      isError: rawBlock.status === 'error',
+    });
+  }, [rawBlock, conversationId, isToolStreaming, toolCallId]);
+
+  return { rawBlock, toolCallId, isToolStreaming, hasInlineToolData };
+}
+
+// Widget-only rows never open detail panels, request raw output or subscribe to the tool console.
+function ToolSurface({ block, conversationId, active, widgets }: {
+  block: ToolUseContent;
+  conversationId?: string | null;
+  active: boolean;
+  widgets: boolean;
+}) {
+  const { rawBlock, toolCallId, isToolStreaming, hasInlineToolData } = useStepData(block, conversationId, active);
+  if (!widgets || isToolStreaming || rawBlock.type !== 'tool_use'
+    || rawBlock.status === 'error' || rawBlock.activity?.status === 'failed') return null;
+  const result = !hasInlineToolData && conversationId && toolCallId
+    ? getCachedToolCallDetail(conversationId, toolCallId)?.result : rawBlock.result;
+  return <ToolUseWidgetSlot toolName={rawBlock.name} toolResult={result} />;
+}
+
 function StepRow({
   block: snapshotBlock,
   toolLabels,
   stepLabels,
   cardLabels,
   conversationId,
-  surfaceOnly = false,
   runActive = true,
   selfHealed = false,
 }: {
-  surfaceOnly?: boolean;
   runActive?: boolean;
   selfHealed?: boolean;
   block: AssistantWorkLogItem;
@@ -854,17 +890,9 @@ function StepRow({
   cardLabels: ToolCardLabels;
   conversationId?: string | null;
 }) {
-  const currentPart = useChatContentPart(conversationId, knownPartRenderKey(snapshotBlock));
-  const rawBlock = currentPart?.type === snapshotBlock.type ? currentPart : snapshotBlock;
+  const { rawBlock, toolCallId, isToolStreaming, hasInlineToolData } = useStepData(snapshotBlock, conversationId, runActive);
   const showRawToolData = useDevViewStore((s) => s.showRawToolData);
   const outputLanguage = useLocaleStore(state => state.language);
-
-  const toolCallId = rawBlock.type === 'tool_use' ? (rawBlock.toolCallId || rawBlock.id) : undefined;
-  const isToolStreaming = rawBlock.type === 'tool_use'
-    && runActive
-    && (rawBlock.status === 'running' || rawBlock.activity?.status === 'running');
-  const hasInlineToolData = rawBlock.type === 'tool_use'
-    && (rawBlock.result !== undefined || rawBlock.details !== undefined);
 
   const [cardDetailsOpen, setCardDetailsOpen] = useState(false);
   const [rawDetailsOpen, setRawDetailsOpen] = useState(false);
@@ -877,22 +905,6 @@ function StepRow({
   const [detailError, setDetailError] = useState<string | null>(null);
   const [retryNonce, setRetryNonce] = useState(0);
   const searchDetailsWrapperRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (rawBlock.type !== 'tool_use' || isToolStreaming || !conversationId || !toolCallId) return;
-    if (rawBlock.result === undefined && rawBlock.details === undefined) return;
-    seedToolCallDetailCache(conversationId, {
-      toolCallId,
-      name: rawBlock.name,
-      ...(typeof rawBlock.result === 'string'
-        ? { result: rawBlock.result }
-        : rawBlock.result !== undefined
-          ? { result: JSON.stringify(rawBlock.result) }
-          : {}),
-      ...(rawBlock.details !== undefined ? { details: rawBlock.details } : {}),
-      isError: rawBlock.status === 'error',
-    });
-  }, [rawBlock, conversationId, isToolStreaming, toolCallId]);
 
   useEffect(() => {
     const wrapper = searchDetailsWrapperRef.current;
@@ -1001,7 +1013,7 @@ function StepRow({
   }, [rawBlock, isToolStreaming, liveOutput, lazyDetail]);
 
   const toolResultText = useMemo(() => {
-    if (surfaceOnly || block.type !== 'tool_use') {
+    if (block.type !== 'tool_use') {
       return '';
     }
     if (block.status === 'running') {
@@ -1019,7 +1031,7 @@ function StepRow({
     } catch {
       return String(r);
     }
-  }, [block, surfaceOnly]);
+  }, [block]);
 
   if (block.type === 'text') {
     const text = block.text.trim();
@@ -1062,13 +1074,7 @@ function StepRow({
 
 
   const isStreaming = runActive && (block.status === 'running' || block.activity?.status === 'running');
-  const isError = surfaceOnly ? block.status === 'error' || block.activity?.status === 'failed' : isPublicToolFailure(block);
-  if (surfaceOnly) {
-    return <>
-      {!isStreaming && !isError ? <ToolUseWidgetSlot toolName={block.name} toolResult={block.result} /> : null}
-    </>;
-  }
-
+  const isError = isPublicToolFailure(block);
   const failureSummary = isError
     ? toolFailureSummary(block, stepLabels.toolError, cardLabels)
     : '';

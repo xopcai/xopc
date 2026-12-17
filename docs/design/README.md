@@ -14,7 +14,7 @@ See [Documentation information architecture](./documentation-information-archite
 
 Active proposed designs:
 
-- [事件中心与会话主动订阅技术方案](./technical/event-conversation-pipeline.md) · [实施计划](./technical/event-conversation-implementation.md) · [P0–P5 逐项验收](./technical/event-conversation-acceptance.md) · [P6–P7 历史发现与多来源复审验收](./technical/event-conversation-p6-p7-acceptance.md) · [P8 确认发送与对账](./technical/event-conversation-p8-acceptance.md) — 来源扩展、资源索引、历史关联、技术去重与合批、Agent 静默处理和可靠发布，附内存 SQLite 实验。
+- [事件中心与会话主动订阅技术方案](./technical/event-conversation-pipeline.md) · [实施计划](./technical/event-conversation-implementation.md) · [P9 已连接账号订阅方案](./technical/event-conversation-connectors.md) · [P9.1–P9.3 验收](./technical/event-conversation-p9-acceptance.md) · [P9.4–P9.5 验收](./technical/event-conversation-p94-p95-acceptance.md) · [P0–P5 逐项验收](./technical/event-conversation-acceptance.md) · [P6–P7 历史发现与多来源复审验收](./technical/event-conversation-p6-p7-acceptance.md) · [P8 确认发送与对账](./technical/event-conversation-p8-acceptance.md) — 来源扩展、资源索引、历史关联、技术去重与合批、Agent 静默处理和可靠发布，附内存 SQLite 实验。
 - [在会话里订阅和管理事件](./event-triggered-conversations.md) · [交互推演](./event-triggered-conversations.html) — 在对话信息面板查看和取消订阅，推演跨来源复审、回信和历史关联。
 - [过夜委托与晨间交付：第一梯队内部狗粮闭环技术方案](./overnight-delegation-dogfood-design-2026-12-15.md)：承接 PR #83，以「调研简报 / 资料整理成报告」为首轮试点，串通结构化过夜委托单、基于 `ai_usage_events` 的任务级预算保护与本机防睡眠续跑、存草稿并继续推进的统一 Task Outbox 首版，以及早晚简报/首页交付包闭环。
 - [移动端丝滑应用创作与微调交互 PRD](./mobile-app-creation-ux-prd.md)：移动端「说一句/拍张图/选配方/改现成 → 后台异步建造 + 自动验收发布 → 圈选+语音微调 & 一键撤销」的完整双状态机、页面线框规范与 Gateway 增量契约。

@@ -9,6 +9,7 @@ import { TASK_RESULT_DELIVERY_TYPE, TaskResultDeliverySchema, WAN_VIDEO_MODEL_RE
 import { NextTurnSuggestionService } from '../service.js';
 import { readSuggestionSnapshot } from '../snapshot.js';
 import { parseSuggestionOutput, generateNextTurnSuggestion } from '../generator.js';
+import { seedTestAgentCatalog } from '../../../agent-catalog/test-support.js';
 import { ConfigSchema } from '../../../config/schema.js';
 import { claimMusicJob, enqueueMusicJob, updateMusicJob } from '../../../music-generation/repository.js';
 import { appendTranscriptEntry, claimNextSessionInput, closeXopcDatabase, ensureSessionRecord, finishSessionInputRun,
@@ -23,11 +24,12 @@ import { setVideoModel } from '../../../video-generation/settings.js';
 describe('next turn suggestions', () => {
   let dir: string;
   let service: NextTurnSuggestionService;
-  const conversationId = '78fcccd3-a14f-4a70-87d9-69d9471f63d7';
+  const conversationId = randomUUID() as string;
   const emit = vi.fn();
   const generate = vi.fn<typeof generateNextTurnSuggestion>();
   const origin = { type: 'endpoint' as const, endpointId: 'test-endpoint' };
-  function completed(status: 'completed' | 'failed' | 'cancelled' | 'suspended' = 'completed') {
+  function completed(status: 'completed' | 'failed' | 'cancelled' | 'suspended' = 'completed', id = conversationId) {
+    const conversationId = id;
     ensureSessionRecord(conversationId, '', { agentId: 'main', sessionType: 'chat' });
     const runId = randomUUID();
     insertSessionInput({ conversationId, id: randomUUID(), clientMessageId: randomUUID(),
@@ -48,6 +50,7 @@ describe('next turn suggestions', () => {
       isAcceptingInput: () => false, generate, resolveModel: () => 'test/fast', timeoutMs: 30 });
   });
   afterEach(() => {
+    vi.useRealTimers();
     service.dispose();
     vi.unstubAllEnvs();
     closeXopcDatabase();
@@ -199,13 +202,150 @@ describe('next turn suggestions', () => {
     expect(readSuggestionSnapshot(conversationId)?.media).toEqual([]);
   });
 
-  it('bounds even a provider that ignores abort and caches timeout as none', async () => {
-    completed();
-    generate.mockImplementation(() => new Promise(() => {}));
-    service.get(conversationId, 'zh');
-    await vi.waitFor(() => expect(service.get(conversationId, 'zh').status).toBe('none'));
+  it('starts live without a GET and joins simultaneous catch-up requests for the same turn', async () => {
+    const run = completed();
+    service.completed(conversationId, run, Date.now());
+    expect(generate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ sourceRunId: run }),
+      'zh', 'test/fast', expect.any(AbortSignal), 'live');
+    expect(service.get(conversationId, 'zh').status).toBe('pending');
+    await vi.waitFor(() => expect(service.get(conversationId, 'zh').status).toBe('ready'));
+    appendTranscriptEntry(conversationId, { kind: 'context', text: 'audit only' });
+    expect(service.get(conversationId, 'zh').status).toBe('ready');
     expect(generate).toHaveBeenCalledOnce();
+  });
+
+  it('skips inactive and stale completions and remembers the active composer locale', async () => {
+    const run = completed();
+    service.completed(conversationId, run, 0);
+    service.completed(conversationId, 'superseded', Date.now());
+    expect(generate).not.toHaveBeenCalled();
+    service.get(conversationId, 'en');
+    service.changed(conversationId);
+    const latest = completed();
+    service.completed(conversationId, latest, 0);
+    expect(generate.mock.calls.at(-1)?.[1]).toBe('en');
+    expect(generate.mock.calls.at(-1)?.[4]).toBe('live');
+    await vi.waitFor(() => expect(service.get(conversationId, 'en').status).toBe('ready'));
+  });
+
+  it('bounds stalled providers and allows just one retry on a later foreground read', async () => {
+    const run = completed();
+    vi.useFakeTimers();
+    generate.mockImplementation(() => new Promise(() => {}));
+    service.completed(conversationId, run, Date.now());
+    await vi.advanceTimersByTimeAsync(31);
+    expect(generate.mock.calls[0][3].aborted).toBe(true);
+    expect(service.get(conversationId, 'zh').status).toBe('pending');
+    await vi.advanceTimersByTimeAsync(1300);
+    expect(generate).toHaveBeenCalledOnce();
+    expect(service.get(conversationId, 'zh').status).toBe('pending');
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(generate).toHaveBeenCalledTimes(2);
     expect(service.get(conversationId, 'zh').status).toBe('none');
+    expect(getSqliteDatabase().prepare('SELECT * FROM next_turn_suggestions').all()).toHaveLength(0);
+  });
+
+  it('uses the dedicated fallback on retry and reselects fast when the override is removed', async () => {
+    vi.useFakeTimers();
+    service.dispose();
+    const fast = { primary: 'fixture/fast', fallbacks: [] };
+    const catalog = seedTestAgentCatalog({ agents: [{ id: 'main', enabled: true, models: { intents: {
+      fast, suggestion: { primary: 'fixture/prediction', fallbacks: ['fixture/backup'] },
+    } } }] });
+    const config = ConfigSchema.parse({});
+    service = new NextTurnSuggestionService({ getConfig: () => config, emit, isAcceptingInput: () => false, generate });
+    const run = completed();
+    generate.mockRejectedValueOnce(new Error('unavailable'));
+    service.completed(conversationId, run, Date.now());
+    await vi.advanceTimersByTimeAsync(1201);
+    expect(service.get(conversationId, 'zh').status).toBe('pending');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(service.get(conversationId, 'zh').status).toBe('ready');
+    catalog.update('main', catalog.get('main')!.revision, { id: 'main', enabled: true, models: { intents: { fast } } });
+    expect(service.get(conversationId, 'zh').status).toBe('pending');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(generate.mock.calls.map(call => call[2])).toEqual(['fixture/prediction', 'fixture/backup', 'fixture/fast']);
+  });
+
+  it('recovers after a model error and persists intentional abstention without retrying', async () => {
+    completed();
+    vi.useFakeTimers();
+    generate.mockRejectedValueOnce(new Error('bad response')).mockResolvedValueOnce(null);
+    service.get(conversationId, 'zh');
+    await vi.advanceTimersByTimeAsync(1300);
+    expect(service.get(conversationId, 'zh').status).toBe('pending');
+    await vi.advanceTimersByTimeAsync(86_400_001);
+    expect(service.get(conversationId, 'zh').status).toBe('none');
+    expect(generate).toHaveBeenCalledTimes(2);
+    expect(getSqliteDatabase().prepare('SELECT state FROM next_turn_suggestions').get()).toMatchObject({ state: 'none' });
+  });
+
+  it('prioritizes queued live turns, drops invalidated work and drains when a slot opens', async () => {
+    vi.useFakeTimers();
+    const ids = Array.from({ length: 7 }, () => randomUUID());
+    const runs = ids.map(id => completed('completed', id));
+    const releases: Array<(value: string) => void> = [];
+    generate.mockImplementation(() => new Promise(resolve => releases.push(resolve)));
+    for (const id of ids.slice(0, 6)) expect(service.get(id, 'zh').status).toBe('pending');
+    service.completed(ids[6], runs[6], Date.now());
+    expect(generate).toHaveBeenCalledTimes(4);
+    service.changed(ids[4]);
+    releases[0]('first');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(generate).toHaveBeenCalledTimes(5);
+    expect(generate.mock.calls[4][0].conversationId).toBe(ids[6]);
+    service.changed(ids[1]);
+    expect(generate.mock.calls[5][0].conversationId).toBe(ids[5]);
+    expect(generate.mock.calls[1][3].aborted).toBe(true);
+  });
+
+  it('keeps overflow pending for a later read without exceeding queue capacity', async () => {
+    vi.useFakeTimers();
+    const ids = Array.from({ length: 17 }, () => randomUUID());
+    for (const id of ids) completed('completed', id);
+    generate.mockImplementation(() => new Promise(() => {}));
+    for (const id of ids) expect(service.get(id, 'zh').status).toBe('pending');
+    expect(generate).toHaveBeenCalledTimes(4);
+    await vi.advanceTimersByTimeAsync(125);
+    expect(generate).toHaveBeenCalledTimes(16);
+    expect(service.get(ids[16], 'zh').status).toBe('pending');
+    expect(generate.mock.calls[16][0].conversationId).toBe(ids[16]);
+  });
+
+  it('does not call a model on explicit closing messages or a tool call without a stop reason', () => {
+    const runId = completed();
+    appendTranscriptEntry(conversationId, { role: 'user', content: '谢谢，先这样', timestamp: 1 });
+    appendTranscriptEntry(conversationId, { role: 'assistant', content: [
+      { type: 'text', text: 'Internal progress' }, { type: 'toolCall', name: 'read' },
+    ] } as never);
+    expect(readSuggestionSnapshot(conversationId)).toBeNull();
+    appendTranscriptEntry(conversationId, { role: 'assistant', content: '不客气' } as never);
+    expect(readSuggestionSnapshot(conversationId)?.messages.at(-1)?.text).toBe('不客气');
+    service.completed(conversationId, runId, Date.now());
+    expect(service.get(conversationId, 'zh')).toEqual({ status: 'none' });
+    expect(generate).not.toHaveBeenCalled();
+  });
+
+  it('keeps the latest complete pair through long tool loops and history truncation', () => {
+    completed();
+    const user = '分析问题' + '用'.repeat(2000) + '不要修改';
+    appendTranscriptEntry(conversationId, { role: 'user', content: user, timestamp: 1 });
+    for (let i = 0; i < 25; i++) {
+      appendTranscriptEntry(conversationId, { role: 'assistant', stopReason: 'toolUse',
+        content: [{ type: 'text', text: 'TOOL_PROGRESS'.repeat(200) }, { type: 'toolCall', name: 'read' }] } as never);
+    }
+    expect(readSuggestionSnapshot(conversationId)).toBeNull();
+    appendTranscriptEntry(conversationId, { role: 'assistant', content: '答'.repeat(2000) + '最后结论' } as never);
+    const messages = readSuggestionSnapshot(conversationId)!.messages;
+    expect(messages.at(-2)).toEqual({ role: 'user', text: expect.stringMatching(/^分析问题.*不要修改$/) });
+    expect(messages.at(-1)).toEqual({ role: 'assistant', text: expect.stringMatching(/最后结论$/) });
+    expect(JSON.stringify(messages)).not.toContain('TOOL_PROGRESS');
+    expect(messages.every(message => message.text.length <= 1600)).toBe(true);
+  });
+
+  it('allows short Chinese actions and rejects filler or unsafe shapes', () => {
+    for (const prompt of ['继续', '实现吧', '展开说']) expect(parseSuggestionOutput(JSON.stringify({ prompt }))).toBe(prompt);
+    for (const prompt of ['好的', '谢谢', 'ok', 'a', '@someone', '/run']) expect(parseSuggestionOutput(JSON.stringify({ prompt }))).toBeNull();
   });
 
   it('regenerates from a delivered personal reply and discards the prediction made before it arrived', async () => {
@@ -247,17 +387,20 @@ describe('next turn suggestions', () => {
     expect(getSqliteDatabase().prepare('SELECT * FROM next_turn_suggestions').all()).toHaveLength(0);
   });
 
-  it('separates locale caches and regenerates after TTL expiry', async () => {
+  it('separates locale caches and renews expired display leases without new inference', async () => {
     completed();
     service.get(conversationId, 'zh');
     await vi.waitFor(() => expect(service.get(conversationId, 'zh').status).toBe('ready'));
     expect(service.get(conversationId, 'en').status).toBe('pending');
     await vi.waitFor(() => expect(service.get(conversationId, 'en').status).toBe('ready'));
     expect(generate).toHaveBeenCalledTimes(2);
-    getSqliteDatabase().prepare("UPDATE next_turn_suggestions SET expires_at = 0 WHERE locale = 'zh'").run();
-    expect(service.get(conversationId, 'zh').status).toBe('pending');
-    await vi.waitFor(() => expect(service.get(conversationId, 'zh').status).toBe('ready'));
-    expect(generate).toHaveBeenCalledTimes(3);
+    const first = service.get(conversationId, 'zh').suggestion!;
+    vi.useFakeTimers();
+    vi.setSystemTime(first.expiresAt + 1);
+    const renewed = service.get(conversationId, 'zh').suggestion!;
+    expect(renewed.id).toBe(first.id);
+    expect(renewed.expiresAt).toBeGreaterThan(Date.now());
+    expect(generate).toHaveBeenCalledTimes(2);
   });
 
   it('does not send tool output, thinking or audit rows to the predictor', () => {

@@ -3,11 +3,12 @@ import { z } from 'zod';
 import type { Config } from '../config/schema.js';
 import { createConversation } from '../storage/sqlite/conversation-repository.js';
 import { getSqliteDatabase as db, runSqliteWriteTransaction as write } from '../storage/sqlite/transaction.js';
+import { watchAccess, type WatchPlan } from './connected.js';
 import { subscriptionsChangedAfterCommit } from './changes.js';
 import { candidates, eligible, indexPage, locator } from './resources.js';
 import { shadowMode, sources } from './registry.js';
 import { enqueue } from './routing.js';
-import { selectorsFor, target, validSelectors, view } from './subscriptions.js';
+import { covers, selectorsFor, target, validSelectors, view } from './subscriptions.js';
 
 const pending = `SELECT q.id AS choice,q.observed,q.event_id,q.received,q.partition_id,s.*,e.source,e.event_type,e.payload_json
  FROM subscription_choices q JOIN conversation_subscriptions s ON q.parent_id=s.id AND q.revision=s.revision
@@ -52,7 +53,16 @@ function lookup(config: Config, row: Rule) {
       ].flatMap((x) => locator(x) ?? []),
     ),
   ];
-  const { complete, results } = candidates(config, row.conversation_id, row.resource, row.purpose, aliases);
+  const { complete, results: matches } = candidates(config, row.conversation_id, row.resource, row.purpose, aliases);
+  const plans = db()
+    .prepare('SELECT plan FROM subscription_watch_bindings WHERE subscription_id=?')
+    .all(row.id)
+    .map((x) => JSON.parse(String(x.plan)) as WatchPlan);
+  const results = matches.filter((candidate) =>
+    plans.every((p) =>
+      watchAccess({ conversationId: candidate.id, agent: row.agent_id, transcript: candidate.transcript }, p),
+    ),
+  );
   const stamp = createHash('sha256')
     .update(JSON.stringify([row.choice, row.revision, results, complete]))
     .digest('hex');
@@ -82,7 +92,8 @@ function direct(row: Rule) {
  WHERE t.cwd=(SELECT cwd FROM transcripts WHERE transcript_id=?) AND s.discovery IS NULL AND s.single_event IS NULL AND s.agent_id=? AND s.resource=? AND s.purpose=?
  AND x.source=? AND x.event_type=? AND s.state IN ('active','paused')`,
     )
-    .all(row.transcript_id, row.agent_id, row.resource, row.purpose, row.source, row.event_type);
+    .all(row.transcript_id, row.agent_id, row.resource, row.purpose, row.source, row.event_type)
+    .filter((d) => covers(row.id, String(d.id)) && validSelectors(String(d.id), row.resource));
 }
 function deliver(row: Rule, id: string) {
   enqueue(db(), id, row.event_id, row.partition_id, row.received, row.source, JSON.parse(row.payload_json));
@@ -90,6 +101,8 @@ function deliver(row: Rule, id: string) {
   db().prepare("UPDATE subscription_choices SET state='selected' WHERE id=?").run(row.choice);
 }
 function bind(row: Rule, destination: string, mode: 'once' | 'bind' | 'independent') {
+  if (mode === 'independent' && db().prepare('SELECT 1 FROM subscription_origins WHERE id=?').get(row.id))
+    throw new Error('Follow limits required');
   const s = target(destination);
   if (s.agent !== row.agent_id) throw new Error('Agent mismatch');
   const child = randomUUID();
@@ -115,6 +128,13 @@ function bind(row: Rule, destination: string, mode: 'once' | 'bind' | 'independe
       'INSERT INTO subscription_selectors SELECT ?,source,event_type,grant_id FROM subscription_selectors WHERE subscription_id=?',
     )
     .run(child, row.id);
+  conn
+    .prepare(
+      `INSERT INTO subscription_watch_bindings(subscription_id,source,plan,digest,ready,started_at)
+      SELECT ?,source,plan,digest,ready,started_at FROM subscription_watch_bindings WHERE subscription_id=?`,
+    )
+    .run(child, row.id);
+  if (!validSelectors(child, row.resource)) throw new Error('Destination lacks subscription access');
   deliver(row, child);
 }
 const selection = z.strictObject({
@@ -129,7 +149,8 @@ export function choose(config: Config, key: string, raw: unknown) {
   const v = selection.parse(raw);
   write((conn) => {
     const row = conn.prepare(pending + ' AND q.id=? AND s.conversation_id=?').get(v.choice, key) as unknown as
-      Rule | undefined;
+      | Rule
+      | undefined;
     if (!row) throw new Error('Already resolved');
     const fresh = lookup(config, row);
     if (fresh.stamp !== v.stamp) throw new Error('Refresh candidates');

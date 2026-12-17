@@ -2365,23 +2365,35 @@ final class MobileLayoutParityUITests: XCTestCase {
         }
     }
 
-    func testNextTurnSuggestionRendersBelowReplyAndSendsDirectly() {
+    func testNextTurnSuggestionRendersBelowReplyAndSendsDirectly() async throws {
         app.terminate()
         app.launchEnvironment["XOPC_E2E_GATEWAY_URL"] = fixtureBase + "/next-turn"
-        app.launchEnvironment["XOPC_E2E_GATEWAY_TOKEN"] = "next-turn-fixture-\(UUID().uuidString)"
+        let token = "next-turn-fixture-\(UUID().uuidString)"
+        app.launchEnvironment["XOPC_E2E_GATEWAY_TOKEN"] = token
         app.launch()
         tab("assistant")
 
         let suggestion = app.buttons["assistant-next-turn-suggestion"]
-        XCTAssertTrue(suggestion.waitForExistence(timeout: 8))
+        XCTAssertTrue(suggestion.waitForExistence(timeout: 15))
         let composer = app.descendants(matching: .any)["assistant-chat-composer"].firstMatch
         XCTAssertFalse(composer.frame.contains(CGPoint(x: suggestion.frame.midX, y: suggestion.frame.midY)))
         XCTAssertLessThanOrEqual(suggestion.frame.maxY, composer.frame.minY)
         XCTAssertFalse(app.buttons["assistant-chat-send"].exists)
+        XCTAssertTrue(suggestion.isEnabled)
         XCTAssertTrue(suggestion.label.contains("把刚才的结果拆成三个步骤"))
         suggestion.tap()
 
         XCTAssertTrue(suggestion.waitForNonExistence(timeout: 5))
+        var request = try URLRequest(url: XCTUnwrap(URL(string: fixtureBase + "/next-turn/fixture/submissions")))
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        var count = 0
+        for _ in 0 ..< 20 {
+            let (data, _) = try await URLSession.shared.data(for: request)
+            count = try JSONDecoder().decode([String: Int].self, from: data)["count"] ?? 0
+            if count > 0 { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTAssertEqual(count, 1)
         XCTAssertEqual((composer.value as? String) ?? "", "")
         XCTAssertFalse(app.keyboards.firstMatch.exists)
     }

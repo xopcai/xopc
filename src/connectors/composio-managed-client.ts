@@ -89,6 +89,14 @@ export class ManagedComposioClient implements ComposioSessionsClient {
     return this.request({ path: '/connectors/composio/status' });
   }
 
+  async privateTrigger(input: {
+    key: string; accountId: string; channel: string; after?: number;
+    action: 'describe' | 'ensure' | 'renew' | 'inspect' | 'release' | 'read';
+  }):Promise<unknown> {
+    const path = ['read', 'inspect', 'describe'].includes(input.action) ? 'private-signals' : 'private-triggers';
+    return this.request({ path: '/connectors/composio/' + path, method: 'POST', body: input });
+  }
+
   async events(after = 0, limit = 50): Promise<{
     items: Array<{ sequence: number; id: string; type: string; toolkit?: string; connectionId?: string; payload: unknown; createdAt: string }>;
     nextCursor: number;

@@ -12,11 +12,12 @@ import { ModelSelector } from '@/features/chat/model/model-selector';
 import { FallbackModels } from '@/features/settings/agents/fallback-models';
 import type { AgentDefaults, ModelIntent, ModelRoute } from '@/features/settings/types/agent-gateway';
 
-const INTENTS: ModelIntent[] = ['fast', 'browser', 'reasoning', 'coding', 'review', 'vision', 'understanding'];
+const INTENTS: ModelIntent[] = ['fast', 'suggestion', 'browser', 'reasoning', 'coding', 'review', 'vision', 'understanding'];
 const inputClass = 'w-full rounded-lg border border-edge bg-surface-panel px-3 py-2 text-sm text-fg outline-none focus:border-accent focus:ring-2 focus:ring-accent/15';
 
 const intentCopy = {
   en: {
+    suggestion: ['Next turn suggestions', 'Use a low-latency model. Inherits Fast tasks when available.'],
     fast: ['Fast tasks', 'Short, low-latency work'],
     browser: ['Browser use', 'Web browsing, forms, and multi-step automation'],
     reasoning: ['Complex reasoning', 'Planning and multi-step analysis'],
@@ -26,6 +27,7 @@ const intentCopy = {
     understanding: ['Understanding', 'Long-form content comprehension'],
   },
   zh: {
+    suggestion: ['下一轮推荐', '建议选择低延迟模型，未指定时优先沿用快速任务模型。'],
     fast: ['快速任务', '简短、低延迟的工作'],
     browser: ['浏览器操作', '网页浏览、表单操作与多步自动化'],
     reasoning: ['复杂推理', '规划和多步骤分析'],
@@ -145,11 +147,11 @@ export function ModelExecutionSettingsFields({
                 </div>
                 <ModelSelector
                   value={draft.models.intents[intent]?.primary ?? ''}
-                  placeholder={zh ? '使用默认对话模型' : 'Use default conversation model'}
+                  placeholder={intent === 'suggestion' ? (zh ? '自动选择' : 'Automatic') : zh ? '使用默认对话模型' : 'Use default conversation model'}
                   searchPlaceholder={zh ? '搜索模型或服务商' : 'Search models or providers'}
                   noMatches={zh ? '没有匹配的模型' : 'No matching models'}
                   allowEmpty
-                  emptyLabel={zh ? '使用默认对话模型' : 'Use default conversation model'}
+                  emptyLabel={intent === 'suggestion' ? (zh ? '自动选择' : 'Automatic') : zh ? '使用默认对话模型' : 'Use default conversation model'}
                   showProviderInTrigger={false}
                   contentAlign="start"
                   className="w-full"

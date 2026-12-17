@@ -4814,3 +4814,119 @@ END;
 CREATE INDEX idx_event_rules_transcript ON conversation_subscriptions(transcript_id,state);
 CREATE INDEX idx_event_choices_fact ON subscription_choices(event_id);
 CREATE INDEX idx_event_receipts_fact ON event_receipts(event_id);
+CREATE TABLE event_watches (
+  source TEXT PRIMARY KEY,
+  grant_id TEXT NOT NULL,
+  cursor TEXT,
+  generation INTEGER NOT NULL DEFAULT 0,
+  lease_until INTEGER NOT NULL DEFAULT 0,
+  due INTEGER NOT NULL DEFAULT 0,
+  last_success INTEGER,
+  last_event INTEGER,
+  error TEXT,
+  failures INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE subscription_watch_bindings (
+  subscription_id TEXT NOT NULL REFERENCES conversation_subscriptions(id) ON DELETE CASCADE,
+  source TEXT NOT NULL REFERENCES event_watches(source),
+  plan TEXT NOT NULL,
+  digest TEXT NOT NULL,
+  ready INTEGER NOT NULL DEFAULT 0,
+  started_at INTEGER,
+  PRIMARY KEY(subscription_id, source)
+);
+CREATE INDEX idx_subscription_watch_source ON subscription_watch_bindings(source);
+ALTER TABLE event_watches ADD COLUMN wake INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE event_trigger_retired (
+  trigger_id TEXT PRIMARY KEY,
+  until_ms INTEGER NOT NULL
+);
+CREATE TABLE event_trigger_leases (
+  source TEXT PRIMARY KEY,
+  watch_key TEXT NOT NULL UNIQUE,
+  account TEXT NOT NULL,
+  channel TEXT NOT NULL,
+  trigger_id TEXT,
+  expires INTEGER NOT NULL DEFAULT 0,
+  cursor INTEGER NOT NULL DEFAULT 0,
+  due INTEGER NOT NULL DEFAULT 0,
+  state TEXT NOT NULL DEFAULT 'pending',
+  gap INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE subscription_origins (
+  id TEXT PRIMARY KEY REFERENCES conversation_subscriptions(id) ON DELETE CASCADE,
+  origin TEXT NOT NULL REFERENCES conversation_subscriptions(id) ON DELETE CASCADE,
+  resource TEXT NOT NULL,
+  expires INTEGER NOT NULL,
+  UNIQUE(origin,resource)
+);
+CREATE TABLE subscription_match_candidates (
+  origin TEXT NOT NULL REFERENCES conversation_subscriptions(id) ON DELETE CASCADE,
+  revision INTEGER NOT NULL,
+  event_id TEXT NOT NULL,
+  url TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'pending',
+  due INTEGER NOT NULL DEFAULT 0,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY(origin,revision,event_id,url)
+);
+CREATE INDEX idx_match_pending ON subscription_match_candidates(state,due);
+CREATE TABLE subscription_migrations (
+  draft TEXT PRIMARY KEY REFERENCES conversation_subscriptions(id) ON DELETE CASCADE,
+  previous TEXT NOT NULL REFERENCES conversation_subscriptions(id) ON DELETE CASCADE,
+  revision INTEGER NOT NULL,
+  phase TEXT NOT NULL DEFAULT 'preview'
+);
+CREATE UNIQUE INDEX idx_subscription_migrated ON subscription_migrations(previous) WHERE phase='switched';
+CREATE TRIGGER subscription_scope_revision AFTER UPDATE OF revision ON conversation_subscriptions
+WHEN NEW.revision<>OLD.revision
+BEGIN
+  UPDATE subscription_match_candidates SET state='blocked' WHERE origin=OLD.id AND state='pending';
+  UPDATE conversation_subscriptions SET state='cancelled',revision=revision+1 WHERE id IN
+    (SELECT id FROM subscription_origins WHERE origin=OLD.id) AND state IN ('active','paused');
+END;
+
+-- Keep the existing fingerprint for uninterrupted grants. A reused connection id
+-- must never make an old draft, in-flight read, or approval valid again.
+CREATE TABLE event_connection_epochs (
+  connection_id TEXT PRIMARY KEY,
+  epoch TEXT NOT NULL
+);
+CREATE TRIGGER event_connection_revoked AFTER UPDATE ON connector_connections
+WHEN OLD.status='active' AND (NEW.status!='active' OR OLD.account_id IS NOT NEW.account_id
+  OR OLD.installation_id IS NOT NEW.installation_id OR OLD.provider_connection_id IS NOT NEW.provider_connection_id
+  OR OLD.principal_id IS NOT NEW.principal_id
+  OR json_extract(OLD.metadata_json,'$.providerPrincipalId') IS NOT json_extract(NEW.metadata_json,'$.providerPrincipalId')
+  OR json_extract(OLD.metadata_json,'$.authConfigId') IS NOT json_extract(NEW.metadata_json,'$.authConfigId'))
+BEGIN
+  INSERT INTO event_connection_epochs VALUES(OLD.id,hex(randomblob(16)))
+    ON CONFLICT(connection_id) DO UPDATE SET epoch=excluded.epoch;
+END;
+CREATE TRIGGER event_connection_removed AFTER DELETE ON connector_connections
+BEGIN
+  INSERT INTO event_connection_epochs VALUES(OLD.id,hex(randomblob(16)))
+    ON CONFLICT(connection_id) DO UPDATE SET epoch=excluded.epoch;
+END;
+CREATE TRIGGER event_account_revoked AFTER UPDATE ON connector_accounts
+WHEN OLD.current_connection_id IS NOT NULL AND (OLD.current_connection_id IS NOT NEW.current_connection_id
+  OR OLD.backend_id IS NOT NEW.backend_id OR OLD.identity_key IS NOT NEW.identity_key
+  OR (OLD.enabled=1 AND NEW.enabled=0))
+BEGIN
+  INSERT INTO event_connection_epochs VALUES(OLD.current_connection_id,hex(randomblob(16)))
+    ON CONFLICT(connection_id) DO UPDATE SET epoch=excluded.epoch;
+END;
+CREATE TRIGGER event_installation_disabled AFTER UPDATE OF enabled ON connector_installations
+WHEN OLD.enabled=1 AND NEW.enabled=0
+BEGIN
+  INSERT INTO event_connection_epochs SELECT id,hex(randomblob(16)) FROM connector_connections WHERE installation_id=OLD.id
+    ON CONFLICT(connection_id) DO UPDATE SET epoch=excluded.epoch;
+END;
+
+CREATE TABLE subscription_restore_baselines (
+  subscription_id TEXT NOT NULL REFERENCES conversation_subscriptions(id) ON DELETE CASCADE,
+  source TEXT NOT NULL,
+  revision INTEGER NOT NULL,
+  PRIMARY KEY(subscription_id, source)
+);

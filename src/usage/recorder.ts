@@ -31,8 +31,9 @@ export function continuesAfterTool(messages: readonly { role?: string }[]): bool
 }
 
 export function startAiUsageCall(model: AiUsageModel, context: AiUsageContext, input?: unknown): AiUsageCall {
+  const id = randomUUID();
   const authority = getExecutionAuthority();
-  authority?.reserveModel(model);
+  authority?.reserveModel(model, input, id);
   if (authority?.metadataOnly) context = { ...context, metadataOnly: true };
   const observation = startObservation(context.operation, 'generation', context);
   observation.update({
@@ -43,7 +44,6 @@ export function startAiUsageCall(model: AiUsageModel, context: AiUsageContext, i
   if (!context.metadataOnly) observation.input(input);
   const operation = context.operation;
   const scenario = resolveAiUsageScenario(operation);
-  const id = randomUUID();
   const startedAt = Date.now();
   const costSource = classifyCostSource(model);
   let persisted = false;
@@ -98,14 +98,16 @@ export function startAiUsageCall(model: AiUsageModel, context: AiUsageContext, i
       });
       observation.finish(result.status === 'failed' ? 'error' : result.status === 'aborted' ? 'cancelled' : 'success',
         context.metadataOnly ? undefined : result.output ?? result.errorSummary);
+      const estimatedCostMicrousd = costSource === 'local'
+        ? 0
+        : costSource === 'unknown' ? undefined : dollarsToMicrousd(result.usage?.cost?.total);
+      authority?.settleModel?.(id, result.status === 'succeeded' ? estimatedCostMicrousd : undefined);
       if (!persisted) return;
       try {
         finishAiUsageEvent(id, {
           ...result,
           ...(context.metadataOnly ? { errorSummary: undefined, output: undefined } : {}),
-          estimatedCostMicrousd: costSource === 'local'
-            ? 0
-            : costSource === 'unknown' ? undefined : dollarsToMicrousd(result.usage?.cost?.total),
+          estimatedCostMicrousd,
         });
         if (model.provider === 'xopc-cloud') void reconcileCloudUsageReceipt(id);
       } catch (err) {

@@ -4,7 +4,8 @@ import { subscriptionsChanged } from '../../../event-center/changes.js';
 import { listReplies, replyAction } from '../../../event-center/githubReplies.js';
 import { choose, ownerView } from '../../../event-center/discovery.js';
 import { availableSources, eventCenterEnabled } from '../../../event-center/registry.js';
-import { change, history, propose, view } from '../../../event-center/subscriptions.js';
+import { proposeMigration, rollbackMigration } from '../../../event-center/migration.js';
+import { change, changeChecked, history, proposeChecked, view } from '../../../event-center/subscriptions.js';
 import { getGatewayPrincipal } from '../../security/gateway-principal.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
 
@@ -40,19 +41,27 @@ export function registerEventSubscriptionRoutes(app: Hono, deps: AuthenticatedRo
         if (id) {
           if (!['pause', 'resume', 'activate', 'remove'].includes(body.action))
             return c.json({ error: 'Invalid action' }, 400);
-          change(key, { ...body, id });
-        } else if (c.req.path.endsWith('/preview')) return c.json(propose(key, body, true));
+          await changeChecked(key, { ...body, id });
+        } else if (c.req.path.endsWith('/preview')) return c.json(await proposeChecked(key, body, true));
         else if (c.req.path.endsWith('/cancel')) change(key, { action: 'cancelMany', targets: body.targets });
         else if (body.action === 'preview' || body.action === 'propose')
-          return c.json(propose(key, body.spec, body.action === 'preview'));
+          return c.json(await proposeChecked(key, body.spec, body.action === 'preview'));
+        else if (body.action === 'migrate') await proposeMigration(key, body);
+        else if (body.action === 'rollbackMigration') rollbackMigration(key, body);
         else if (body.action === 'choose') choose(deps.service.currentConfig, key, body);
         else if (typeof body.action === 'string' && body.action.endsWith('Reply')) {
-          try { await replyAction(key, body, config); }
-          finally { subscriptionsChanged(key); }
-        } else change(key, body);
+          try {
+            await replyAction(key, body, config);
+          } finally {
+            subscriptionsChanged(key);
+          }
+        } else await changeChecked(key, body);
       }
       return c.json(details());
-    } catch {
+    } catch (error) {
+      if (error instanceof Error && /^Missing verified read capability: [A-Z0-9_]+$/.test(error.message)) {
+        return c.json({ error: error.message, code: 'missing_read_capability' }, 409);
+      }
       return c.json({ error: 'Invalid or stale subscription. Refresh and retry.' }, 409);
     }
   };

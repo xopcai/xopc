@@ -766,6 +766,8 @@ export class AgentService {
       initialMessages: eventParentHistory(messages) });
     let calls = 0;
     let remaining = Number(process.env.XOPC_EVENT_BUDGET_MICROUSD ?? 5000000);
+    const reservedByCall = new Map<string, number>();
+    let authorityError: Error | undefined;
     let toolError = false;
     try {
       input.assertCurrent();
@@ -776,22 +778,62 @@ export class AgentService {
           input.assertCurrent();
           if (name !== 'event_history') throw new Error('Event tool not allowed');
         },
-        reserveModel(model) {
+        reserveModel(model, callInput, callId) {
           input.assertCurrent();
           const limits = model as typeof model & { contextWindow?: number; maxTokens?: number };
           const pricing = classifyCostSource(model);
-          if (pricing === 'unknown') throw new Error('Unknown event model price');
+          if (pricing === 'unknown') {
+            authorityError = new Error('Unknown event model price');
+            throw authorityError;
+          }
           if (pricing !== 'local') {
             const tiers = [model.cost, ...Object.values(model.cost).flatMap(rate => Array.isArray(rate) ? rate : [])];
             const inputRate = Math.max(...tiers.flatMap(tier => [tier.input, tier.cacheRead, tier.cacheWrite]));
             const outputRate = Math.max(...tiers.map(tier => tier.output));
-            const bound = Math.ceil((limits.contextWindow ?? NaN) * inputRate + (limits.maxTokens ?? NaN) * outputRate);
+            let inputTokensBound = limits.contextWindow ?? NaN;
+            if (callInput !== undefined && Number.isFinite(inputTokensBound)) {
+              try {
+                const serialized = JSON.stringify(callInput);
+                if (typeof serialized === 'string') {
+                  // 1 UTF-8 byte >= 1 BPE token; add framing margin while staying capped by contextWindow.
+                  inputTokensBound = Math.min(inputTokensBound, Buffer.byteLength(serialized, 'utf8') + 2048);
+                }
+              } catch {
+                // Fall back to full contextWindow if input cannot be serialized.
+              }
+            }
+            let outputTokensBound = limits.maxTokens ?? NaN;
+            if (callInput && typeof callInput === 'object' && Number.isFinite(outputTokensBound)) {
+              const requestedMax = (callInput as { options?: { maxTokens?: unknown } }).options?.maxTokens;
+              if (typeof requestedMax === 'number' && Number.isSafeInteger(requestedMax) && requestedMax > 0) {
+                outputTokensBound = Math.min(outputTokensBound, requestedMax);
+              }
+            }
+            const bound = Math.ceil(inputTokensBound * inputRate + outputTokensBound * outputRate);
             if (!Number.isSafeInteger(bound) || bound < 0 || !Number.isSafeInteger(remaining) || remaining < bound) {
-              throw new Error('Event cost budget exhausted');
+              authorityError = new Error('Event cost budget exhausted');
+              throw authorityError;
             }
             remaining -= bound;
+            if (callId) reservedByCall.set(callId, bound);
           }
-          if (++calls > 3) throw new Error('Event evaluation budget exhausted');
+          if (++calls > 3) {
+            authorityError = new Error('Event evaluation budget exhausted');
+            throw authorityError;
+          }
+        },
+        settleModel(callId, actualCostMicrousd) {
+          const reserved = reservedByCall.get(callId);
+          if (reserved === undefined) return;
+          reservedByCall.delete(callId);
+          if (
+            actualCostMicrousd !== undefined &&
+            Number.isSafeInteger(actualCostMicrousd) &&
+            actualCostMicrousd >= 0 &&
+            actualCostMicrousd < reserved
+          ) {
+            remaining += reserved - actualCostMicrousd;
+          }
         },
       }, () => this.runEphemeralTurn({
         parentConversationId: input.key, executionConversationId: runtimeId, runId: eventRunId(),
@@ -800,6 +842,7 @@ export class AgentService {
         onEvent: event => { if (event.type === 'tool_execution_end' && event.isError) toolError = true; },
       }));
       input.assertCurrent();
+      if (authorityError) throw authorityError;
       if (!result.ok || !result.lastAssistantText || toolError || input.signal.aborted) throw new Error('Event turn failed');
       return result.lastAssistantText;
     } finally {

@@ -72,6 +72,7 @@
     {"name":"ms_conversation","value":"Realtime voice"},
     {"name":"ms_video","value":"Video generation"},
     {"name":"ms_music","value":"Music generation"},
+    {"name":"ms_suggestion","value":"Next turn suggestions"},
     {"name":"ms_fast","value":"Fast tasks"},
     {"name":"ms_reasoning","value":"Complex reasoning"},
     {"name":"ms_coding","value":"Coding"},
