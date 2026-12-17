@@ -1,17 +1,26 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 let detached: (source: { tabId?: number }, reason: string) => void;
+let cdpEvent: (source: { tabId?: number }, method: string, params?: unknown) => void;
 let values: Record<string, unknown>;
 const attach = vi.fn();
+const detachMock = vi.fn();
 beforeEach(() => {
   vi.resetModules(); values = {}; attach.mockReset(); attach.mockResolvedValue(undefined);
+  detachMock.mockReset(); detachMock.mockResolvedValue(undefined);
   vi.stubGlobal('chrome', {
     storage: Object.fromEntries(['local', 'session'].map(area => [area, {
       get: vi.fn(async () => values), set: vi.fn(async input => Object.assign(values, input)),
       remove: vi.fn(async key => { delete values[key]; }),
     }])),
     tabs: { get: vi.fn(async () => ({ url: 'https://example.com' })) },
-    debugger: { attach, detach: vi.fn(), sendCommand: vi.fn().mockResolvedValue({}), onDetach: { addListener: vi.fn(listener => { detached = listener; }) } },
+    debugger: {
+      attach,
+      detach: detachMock,
+      sendCommand: vi.fn().mockResolvedValue({}),
+      onDetach: { addListener: vi.fn(listener => { detached = listener; }) },
+      onEvent: { addListener: vi.fn(listener => { cdpEvent = listener; }) },
+    },
   });
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -45,4 +54,25 @@ it('does not treat a closed tab as a user permission refusal', async () => {
   detached({ tabId: 1 }, 'target_closed');
   expect(await cdp.isControlPaused()).toBe(false);
   await cdp.ensureAttached(2); expect(attach).toHaveBeenCalledTimes(2);
+});
+it('pauses tab control immediately when in-page Stop overlay binding fires', async () => {
+  const cdp = await import('./cdp');
+  await cdp.ensureAttached(7);
+  cdpEvent({ tabId: 7 }, 'Runtime.bindingCalled', { name: '__xopcAgentOverlayStop', payload: '{"reason":"user_stop"}' });
+  await vi.waitFor(async () => {
+    expect(await cdp.isTabControlPaused(7)).toBe(true);
+  });
+  expect(detachMock).toHaveBeenCalledWith({ tabId: 7 });
+});
+it('auto-detaches debugger after idle timeout to dismiss Chrome yellow banner', async () => {
+  vi.useFakeTimers();
+  try {
+    const cdp = await import('./cdp');
+    await cdp.ensureAttached(9);
+    cdp.scheduleIdleDetach(9, 1_000);
+    await vi.advanceTimersByTimeAsync(1_100);
+    expect(detachMock).toHaveBeenCalledWith({ tabId: 9 });
+  } finally {
+    vi.useRealTimers();
+  }
 });

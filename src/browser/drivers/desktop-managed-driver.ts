@@ -28,6 +28,7 @@ import type {
   BrowserCreateSessionOptions,
   BrowserDriver,
   BrowserInteractiveInput,
+  BrowserOverlayStatus,
   BrowserPrimitiveInput,
   ManagedBrowserFrame,
   ManagedBrowserLiveHandle,
@@ -157,6 +158,20 @@ export class DesktopManagedBrowserDriver implements BrowserDriver {
 
   async tabs(sessionId: string, input: BrowserTabsInput, signal?: AbortSignal): Promise<BrowserControlResult> {
     return this.executeAction(sessionId, input, signal);
+  }
+
+  async setOverlayStatus(sessionId: string, status: BrowserOverlayStatus, signal?: AbortSignal): Promise<void> {
+    if (!this.sessions.has(sessionId)) return;
+    const mappedStatus = status.phase === 'acting' ? 'running' : status.phase;
+    await this.invoke({
+      version: EMBEDDED_BROWSER_PROTOCOL_VERSION,
+      op: 'setStatus',
+      sessionId,
+      status: mappedStatus,
+      ...(status.label ? { label: status.label } : {}),
+      ...(typeof status.x === 'number' ? { x: status.x } : {}),
+      ...(typeof status.y === 'number' ? { y: status.y } : {}),
+    }, signal).catch(() => {});
   }
 
   async captureRegion(

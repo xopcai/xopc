@@ -253,4 +253,125 @@ describe('browser-ext controller', () => {
       },
     });
   });
+
+  it('supports set_status thinking overlay, real CDP Input.insertText fill, and drag', async () => {
+    cdpMocks.sendCommand.mockResolvedValue({});
+    cdpMocks.evaluate.mockImplementation(async (_tabId: number, expression: string) => {
+      if (expression.includes('isContentEditable')) {
+        return { x: 180, y: 260, isContentEditable: false, isNativeInput: true };
+      }
+      return {
+        marker: 'https://github.com/xopcai/xopc/issues/48|1',
+        nodes: [{ ref: 'xopc-e1', role: 'textbox', name: 'Add a comment', states: [], bounds: { x: 40, y: 200, width: 400, height: 120 } }],
+        hasVisualSurface: false,
+      };
+    });
+    sessionMocks.automationSessions.set('sess-parity', { activeTabId: 42, groupId: 1, tabIds: [42] });
+
+    const { executeBrowserCommand } = await import('./controller');
+    const { BROWSER_EXTENSION_PROTOCOL_VERSION } = await import('./protocol');
+
+    const thinking = await executeBrowserCommand({
+      id: 'cmd-think',
+      protocolVersion: BROWSER_EXTENSION_PROTOCOL_VERSION,
+      connectionId: 'conn-1',
+      input: { action: 'set_status', sessionId: 'sess-parity', phase: 'thinking', label: 'Thinking...' },
+      timeoutMs: 10_000,
+      visualFallback: false,
+    });
+    expect(thinking.result.ok).toBe(true);
+    expect(cdpMocks.sendCommand).toHaveBeenCalledWith(
+      42,
+      'Runtime.evaluate',
+      expect.objectContaining({ expression: expect.stringContaining('Thinking...') }),
+    );
+
+    const obs = await executeBrowserCommand({
+      id: 'cmd-obs-2',
+      protocolVersion: BROWSER_EXTENSION_PROTOCOL_VERSION,
+      connectionId: 'conn-1',
+      input: { action: 'observe', sessionId: 'sess-parity' },
+      timeoutMs: 10_000,
+      visualFallback: false,
+    });
+    const rev = obs.result.ok ? obs.result.receipt.observation?.revision : 1;
+
+    const filled = await executeBrowserCommand({
+      id: 'cmd-fill',
+      protocolVersion: BROWSER_EXTENSION_PROTOCOL_VERSION,
+      connectionId: 'conn-1',
+      input: { action: 'fill', sessionId: 'sess-parity', revision: rev!, ref: 'xopc-e1', value: 'Updated launch films' },
+      timeoutMs: 10_000,
+      visualFallback: false,
+    });
+    expect(filled.result.ok).toBe(true);
+    expect(cdpMocks.sendCommand).toHaveBeenCalledWith(42, 'Input.insertText', { text: 'Updated launch films' });
+
+    const dragged = await executeBrowserCommand({
+      id: 'cmd-drag',
+      protocolVersion: BROWSER_EXTENSION_PROTOCOL_VERSION,
+      connectionId: 'conn-1',
+      input: { action: 'drag', sessionId: 'sess-parity', fromX: 10, fromY: 10, toX: 120, toY: 80, steps: 3 },
+      timeoutMs: 10_000,
+      visualFallback: false,
+    });
+    expect(dragged.result.ok).toBe(true);
+    expect(cdpMocks.sendCommand).toHaveBeenCalledWith(
+      42,
+      'Input.dispatchMouseEvent',
+      expect.objectContaining({ type: 'mouseReleased', x: 120, y: 80 }),
+    );
+  });
+
+  it('does not block set_status behind activeCommands and allows idle cleanup while paused', async () => {
+    cdpMocks.sendCommand.mockResolvedValue({});
+    sessionMocks.automationSessions.set('sess-race', { activeTabId: 42, groupId: 1, tabIds: [42] });
+
+    let releaseObserve!: () => void;
+    cdpMocks.evaluate.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        releaseObserve = () => resolve({
+          marker: 'https://example.com|1',
+          nodes: [],
+          hasVisualSurface: false,
+        });
+      }),
+    );
+
+    const { executeBrowserCommand } = await import('./controller');
+    const { BROWSER_EXTENSION_PROTOCOL_VERSION } = await import('./protocol');
+
+    const pendingObserve = executeBrowserCommand({
+      id: 'cmd-slow-obs',
+      protocolVersion: BROWSER_EXTENSION_PROTOCOL_VERSION,
+      connectionId: 'conn-1',
+      input: { action: 'observe', sessionId: 'sess-race' },
+      timeoutMs: 10_000,
+      visualFallback: false,
+    });
+
+    const concurrentStatus = await executeBrowserCommand({
+      id: 'cmd-concurrent-status',
+      protocolVersion: BROWSER_EXTENSION_PROTOCOL_VERSION,
+      connectionId: 'conn-1',
+      input: { action: 'set_status', sessionId: 'sess-race', phase: 'thinking', label: 'Thinking...' },
+      timeoutMs: 10_000,
+      visualFallback: false,
+    });
+    expect(concurrentStatus.result.ok).toBe(true);
+
+    releaseObserve();
+    expect((await pendingObserve).result.ok).toBe(true);
+
+    cdpMocks.isControlPaused.mockResolvedValue(true);
+    const idleCleanup = await executeBrowserCommand({
+      id: 'cmd-idle-paused',
+      protocolVersion: BROWSER_EXTENSION_PROTOCOL_VERSION,
+      connectionId: 'conn-1',
+      input: { action: 'set_status', sessionId: 'sess-race', phase: 'idle' },
+      timeoutMs: 10_000,
+      visualFallback: false,
+    });
+    expect(idleCleanup.result.ok).toBe(true);
+  });
 });

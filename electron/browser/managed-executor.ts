@@ -1,7 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import {
+  AGENT_OVERLAY_HOST_ID,
+  AGENT_OVERLAY_STOP_BINDING,
+  AGENT_PICKER_HOST_ID,
+  buildAgentOverlayScript,
+  buildAgentOverlayVisibilityScript,
   buildQueryDomScript,
   buildWebMcpExecuteScript,
+  cdpUploadViaFileChooser,
   extractPiercedAxNodes,
   filterNetworkEntries,
   indexCdpDomTree,
@@ -17,6 +23,7 @@ import {
   REMOTE_FOCUS_PROBE_SCRIPT,
   WEBMCP_DISCOVER_SCRIPT,
   verifyBrowserResult,
+  type AgentOverlayState,
   type BrowserActionInput,
   type BrowserControlResult,
   type BrowserExtractInput,
@@ -257,7 +264,13 @@ const EXTRACT_PAGE_SCRIPT = (opts: BrowserTextOptions) => `(() => {
   }
   function isVisible(el) {
     if (!el || !el.isConnected) return false;
-    if (el.id === 'xopc-managed-agent-pill' || el.id === 'xopc-som-overlay' || el.id === 'xopc-managed-action-ripple') return false;
+    if (
+      el.id === 'xopc-managed-agent-pill'
+      || el.id === 'xopc-som-overlay'
+      || el.id === 'xopc-managed-action-ripple'
+      || el.id === '${AGENT_OVERLAY_HOST_ID}'
+      || el.id === '${AGENT_PICKER_HOST_ID}'
+    ) return false;
     if (el.hidden || el.getAttribute('aria-hidden') === 'true') return false;
     const style = window.getComputedStyle(el);
     if (style && (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0')) return false;
@@ -288,7 +301,7 @@ const EXTRACT_PAGE_SCRIPT = (opts: BrowserTextOptions) => `(() => {
   for (const el of candidates) {
     if (boundary && (el === boundary || (boundary.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING))) break;
     if (!isVisible(el)) continue;
-    if (el.closest('#xopc-managed-agent-pill, #xopc-som-overlay, #xopc-managed-action-ripple, script, style, noscript, svg')) continue;
+    if (el.closest('#xopc-managed-agent-pill, #xopc-som-overlay, #xopc-managed-action-ripple, #${AGENT_OVERLAY_HOST_ID}, #${AGENT_PICKER_HOST_ID}, script, style, noscript, svg')) continue;
     // Skip container blocks that have nested block children we will visit individually.
     if (el.tagName === 'DIV' && el.querySelector('h1,h2,h3,p,li,tr,article')) continue;
     let text = '';
@@ -372,80 +385,9 @@ const EXTRACT_PAGE_SCRIPT = (opts: BrowserTextOptions) => `(() => {
   };
 })()`;
 
-const ACTION_RIPPLE_SCRIPT = (x: number, y: number) => `(() => {
-  const id = 'xopc-managed-action-ripple';
-  const prev = document.getElementById(id);
-  if (prev) prev.remove();
-  const host = document.createElement('div');
-  host.id = id;
-  host.setAttribute('aria-hidden', 'true');
-  host.style.cssText = 'position:fixed;inset:0;z-index:2147483647;pointer-events:none;margin:0;padding:0;';
-  const shadow = host.attachShadow({ mode: 'open' });
-  const style = document.createElement('style');
-  style.textContent = '@keyframes xopcRipple{0%{transform:translate(-50%,-50%) scale(0.45);opacity:0.92}100%{transform:translate(-50%,-50%) scale(1.75);opacity:0}}';
-  const ring = document.createElement('div');
-  ring.style.cssText = [
-    'position:fixed;',
-    'left:' + Math.round(${x}) + 'px;',
-    'top:' + Math.round(${y}) + 'px;',
-    'width:24px;height:24px;border-radius:9999px;',
-    'border:2px solid #2563eb;background:rgba(37,99,235,0.16);',
-    'box-shadow:0 0 0 1px rgba(255,255,255,0.75);',
-    'animation:xopcRipple 420ms cubic-bezier(0.22,1,0.36,1) forwards;',
-  ].join('');
-  shadow.appendChild(style);
-  shadow.appendChild(ring);
-  (document.documentElement || document.body)?.appendChild(host);
-  setTimeout(() => { if (host.isConnected) host.remove(); }, 460);
-  return true;
-})()`;
+const XOPC_OVERLAY_WORLD_NAME = 'xopc-overlay';
 
-const FLOATING_PILL_SCRIPT = (label: string | null) => `(() => {
-  const id = 'xopc-managed-agent-pill';
-  let host = document.getElementById(id);
-  if (!${JSON.stringify(label)}) {
-    if (host) host.remove();
-    return true;
-  }
-  if (!host) {
-    host = document.createElement('div');
-    host.id = id;
-    host.setAttribute('aria-hidden', 'true');
-    host.style.cssText = 'position:fixed;right:12px;bottom:12px;z-index:2147483647;pointer-events:none;margin:0;padding:0;';
-    const shadow = host.attachShadow({ mode: 'open' });
-    const pill = document.createElement('div');
-    pill.id = 'pill';
-    pill.style.cssText = [
-      'display:inline-flex;align-items:center;gap:6px;',
-      'max-width:260px;padding:4px 10px;border-radius:9999px;',
-      'background:rgba(15,23,42,0.76);color:#f8fafc;',
-      'border:1px solid rgba(255,255,255,0.12);',
-      'box-shadow:0 4px 12px rgba(0,0,0,0.18);',
-      'font:500 11px/1.3 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;',
-      'white-space:nowrap;overflow:hidden;text-overflow:ellipsis;',
-      'backdrop-filter:blur(6px);',
-    ].join('');
-    const dot = document.createElement('span');
-    dot.style.cssText = 'width:6px;height:6px;border-radius:9999px;background:#3b82f6;flex-shrink:0;';
-    const txt = document.createElement('span');
-    txt.id = 'txt';
-    txt.style.cssText = 'overflow:hidden;text-overflow:ellipsis;';
-    pill.appendChild(dot);
-    pill.appendChild(txt);
-    shadow.appendChild(pill);
-    (document.documentElement || document.body)?.appendChild(host);
-  }
-  const txt = host.shadowRoot?.getElementById('txt');
-  if (txt) txt.textContent = ${JSON.stringify(label)};
-  host.style.display = 'block';
-  return true;
-})()`;
-
-const TOGGLE_PILL_VISIBILITY_SCRIPT = (visible: boolean) => `(() => {
-  const host = document.getElementById('xopc-managed-agent-pill');
-  if (host) host.style.display = ${visible ? "'block'" : "'none'"};
-  return true;
-})()`;
+const TOGGLE_PILL_VISIBILITY_SCRIPT = (visible: boolean) => buildAgentOverlayVisibilityScript(visible);
 
 const SOM_OVERLAY_SCRIPT = (
   show: boolean,
@@ -508,6 +450,8 @@ interface BufferedNetworkRecord {
 
 export class ElectronManagedBrowserExecutor {
   private readonly caches = new Map<string, ManagedObservationCache>();
+  private onOverlayStop?: (wc: Electron.WebContents) => void;
+  private readonly lastOverlayLabel = new WeakMap<Electron.WebContents, string>();
   private readonly cdpGuarded = new WeakMap<
     Electron.WebContents,
     { listener: (event: Electron.Event, method: string, params: unknown) => void; onDetach: () => void }
@@ -611,14 +555,73 @@ export class ElectronManagedBrowserExecutor {
     return await wc.executeJavaScript(code, userGesture) as T;
   }
 
+  setOverlayStopHandler(handler: ((wc: Electron.WebContents) => void) | undefined): void {
+    this.onOverlayStop = handler;
+  }
+
+  private async runInOverlayWorld<T>(wc: Electron.WebContents, code: string): Promise<T | undefined> {
+    if (wc.isDestroyed()) return undefined;
+    const dbg = wc.debugger;
+    if (dbg && typeof dbg.isAttached === 'function' && dbg.isAttached() && typeof dbg.sendCommand === 'function') {
+      try {
+        const tree = await dbg.sendCommand('Page.getFrameTree') as { frameTree?: { frame?: { id?: string } } } | null;
+        const frameId = tree?.frameTree?.frame?.id;
+        if (frameId) {
+          const world = await dbg.sendCommand('Page.createIsolatedWorld', {
+            frameId,
+            worldName: XOPC_OVERLAY_WORLD_NAME,
+            grantUniveralAccess: true,
+          }) as { executionContextId?: number } | null;
+          if (typeof world?.executionContextId === 'number') {
+            const evalRes = await dbg.sendCommand('Runtime.evaluate', {
+              contextId: world.executionContextId,
+              expression: code,
+              returnByValue: true,
+            }) as { result?: { value?: T } } | null;
+            return evalRes?.result?.value;
+          }
+        }
+      } catch {
+        // Fall back to Electron isolated world when CDP frame tree or isolated world creation is unavailable.
+      }
+    }
+    return await this.runIsolated<T>(wc, code).catch(() => undefined);
+  }
+
+  async updateAgentOverlay(wc: Electron.WebContents, state: AgentOverlayState): Promise<void> {
+    if (wc.isDestroyed() || !wc.getURL()) return;
+    if (state.label) this.lastOverlayLabel.set(wc, state.label);
+    else if (state.phase === 'idle') this.lastOverlayLabel.delete(wc);
+    await this.runInOverlayWorld(wc, buildAgentOverlayScript(state)).catch(() => {});
+  }
+
   async updateFloatingPill(wc: Electron.WebContents, label: string | null): Promise<void> {
     if (wc.isDestroyed() || !wc.getURL()) return;
-    await this.runIsolated(wc, FLOATING_PILL_SCRIPT(label)).catch(() => {});
+    if (!label) {
+      await this.updateAgentOverlay(wc, { phase: 'idle' });
+      return;
+    }
+    await this.updateAgentOverlay(wc, {
+      phase: 'acting',
+      label,
+      showStop: true,
+    });
   }
 
   private flashActionRipple(wc: Electron.WebContents, x: number, y: number): void {
     if (wc.isDestroyed() || !wc.getURL() || !Number.isFinite(x) || !Number.isFinite(y)) return;
-    void this.runIsolated(wc, ACTION_RIPPLE_SCRIPT(x, y)).catch(() => {});
+    const label = this.lastOverlayLabel.get(wc);
+    void this.runInOverlayWorld(
+      wc,
+      buildAgentOverlayScript({
+        phase: 'acting',
+        ...(label ? { label } : {}),
+        x,
+        y,
+        ripple: true,
+        showStop: true,
+      }),
+    ).catch(() => {});
   }
 
   private async attachCdpGuard(wc: Electron.WebContents, policy?: DesktopManagedBrowserPolicy): Promise<void> {
@@ -640,6 +643,11 @@ export class ElectronManagedBrowserExecutor {
           maxTotalBufferSize: 10_000_000,
           maxResourceBufferSize: 2_000_000,
         }).catch(() => {});
+        await dbg.sendCommand('Runtime.enable').catch(() => {});
+        await dbg.sendCommand('Runtime.addBinding', {
+          name: AGENT_OVERLAY_STOP_BINDING,
+          executionContextName: XOPC_OVERLAY_WORLD_NAME,
+        }).catch(() => {});
         await dbg.sendCommand('Target.setAutoAttach', {
           autoAttach: true,
           waitForDebuggerOnStart: false,
@@ -649,6 +657,13 @@ export class ElectronManagedBrowserExecutor {
         const netBuf = this.getNetworkBuffer(wc);
         const requestMethods = new Map<string, string>();
         const listener = (_event: Electron.Event, method: string, params: unknown) => {
+          if (method === 'Runtime.bindingCalled') {
+            const p = params as { name?: string };
+            if (p.name === AGENT_OVERLAY_STOP_BINDING) {
+              this.onOverlayStop?.(wc);
+            }
+            return;
+          }
           if (method === 'Target.attachedToTarget') {
             const p = params as { sessionId?: string; targetInfo?: { targetId?: string; type?: string; url?: string } };
             if (p.sessionId && p.targetInfo?.type === 'iframe') {
@@ -1672,8 +1687,8 @@ export class ElectronManagedBrowserExecutor {
       }
       signal?.throwIfAborted();
       target.setActionLabel(label);
-      await this.updateFloatingPill(wc, label);
       await this.attachCdpGuard(wc, policy);
+      await this.updateFloatingPill(wc, label);
       signal?.throwIfAborted();
 
       if (input.action === 'observe') {
@@ -2154,13 +2169,37 @@ export class ElectronManagedBrowserExecutor {
         const dbg = wc.debugger;
         if (!dbg) return fail('DRIVER_UNAVAILABLE', 'CDP debugger unavailable for file upload.');
         if (!dbg.isAttached()) dbg.attach('1.3');
-        const docNode = await dbg.sendCommand('DOM.getDocument', { depth: 1 }) as { root: { nodeId: number } };
-        const q = await dbg.sendCommand('DOM.querySelector', {
-          nodeId: docNode.root.nodeId,
-          selector: `[data-xopc-ref="${normalizedRef}"]`,
-        }) as { nodeId?: number };
-        if (!q.nodeId) return fail('TARGET_NOT_FOUND', `Upload target "${input.ref}" not found.`);
-        await dbg.sendCommand('DOM.setFileInputFiles', { nodeId: q.nodeId, files: input.paths });
+        let uploadedDirectly = false;
+        if (inspected?.tagName === 'INPUT') {
+          const docNode = await dbg.sendCommand('DOM.getDocument', { depth: 1 }) as { root: { nodeId: number } };
+          const q = await dbg.sendCommand('DOM.querySelector', {
+            nodeId: docNode.root.nodeId,
+            selector: `[data-xopc-ref="${normalizedRef}"]`,
+          }) as { nodeId?: number };
+          if (q.nodeId) {
+            await dbg.sendCommand('DOM.setFileInputFiles', { nodeId: q.nodeId, files: input.paths });
+            uploadedDirectly = true;
+          }
+        }
+        if (!uploadedDirectly) {
+          if (!inspected?.center) return fail('TARGET_NOT_FOUND', `Upload target "${input.ref}" not found.`);
+          this.flashActionRipple(wc, inspected.center.x, inspected.center.y);
+          const transport = {
+            send: <T = unknown>(method: string, params?: Record<string, unknown>) =>
+              dbg.sendCommand(method, params ?? {}) as Promise<T>,
+            onEvent: (handler: (method: string, params: unknown) => void) => {
+              const listener = (_ev: Electron.Event, method: string, params: unknown) => handler(method, params);
+              dbg.on('message', listener);
+              return () => { dbg.removeListener?.('message', listener); };
+            },
+          };
+          const res = await cdpUploadViaFileChooser(
+            transport,
+            () => this.dispatchClickCoords(wc, inspected.center!.x, inspected.center!.y),
+            input.paths,
+          );
+          if (!res.ok) return fail('TARGET_NOT_FOUND', res.error || `Upload target "${input.ref}" did not open a file chooser.`);
+        }
       }
 
       await settle();

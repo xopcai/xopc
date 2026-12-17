@@ -11,7 +11,13 @@ import {
   type IpcMain,
   type IpcMainInvokeEvent,
 } from 'electron';
-import type { BrowserObservationDownload } from '@xopcai/browser-control-contract';
+import {
+  AGENT_OVERLAY_PICK_BINDING,
+  buildAgentOverlayVisibilityScript,
+  buildElementPickerScript,
+  type BrowserObservationDownload,
+  type PickedBrowserElement,
+} from '@xopcai/browser-control-contract';
 import {
   EMBEDDED_BROWSER_MAX_RUN_TTL_MS,
   EMBEDDED_BROWSER_PENDING_TTL_MS,
@@ -33,7 +39,11 @@ import { getElectronShellColorScheme } from '../ipc/system-settings-ipc.js';
 import { assertTrustedRenderer } from '../ipc/trusted-renderer.js';
 import { ElectronManagedBrowserExecutor } from './managed-executor.js';
 import { EmbeddedBrowserNativeExecutor } from './native-executor.js';
-import { buildCompatibleBrowserUserAgent, EmbeddedBrowserProfileStore } from './profile-store.js';
+import {
+  buildCompatibleBrowserUserAgent,
+  EmbeddedBrowserProfileStore,
+  sanitizeSecChUaHeaders,
+} from './profile-store.js';
 import { SiteSessionHandoffManager } from './site-handoff.js';
 import { fillSiteLogin, SiteLoginStore } from './site-login.js';
 import type { BrowserSiteLoginRequest } from '../ipc/electron-api-contract.js';
@@ -86,7 +96,7 @@ export interface EmbeddedBrowserControlBridge {
   approveCrossOrigin(input: { tabId: string; allowNavigate: boolean; reauthorize?: boolean }): Promise<{ ok: boolean; grantId?: string; error?: string }>;
 }
 
-const OAUTH_POPUP_HOST_PATTERN = /(?:^|\.)(?:accounts\.google\.com|login\.microsoftonline\.com|login\.live\.com|appleid\.apple\.com|auth0\.com|okta\.com|github\.com|gitlab\.com|slack\.com|feishu\.cn|larksuite\.com|dingtalk\.com)$/i;
+const OAUTH_POPUP_HOST_PATTERN = /(?:^|\.)(?:accounts\.google\.com|accounts\.youtube\.com|login\.microsoftonline\.com|login\.live\.com|appleid\.apple\.com|auth0\.com|okta\.com|github\.com|gitlab\.com|slack\.com|feishu\.cn|larksuite\.com|dingtalk\.com|id\.atlassian\.com|notion\.so|linear\.app|figma\.com|vercel\.com|auth\.openai\.com|claude\.ai)$/i;
 const OAUTH_POPUP_PATH_PATTERN = /\/(?:oauth|oauth2|authorize|login|signin|sso|auth|saml|oidc)(?:\/|$|\?)/i;
 
 function isSafeLoopbackPublisherUrl(rawUrl: string): boolean {
@@ -152,6 +162,7 @@ export class EmbeddedBrowserHost {
   private identity: string | null = null;
   private screenLocked = false;
   private downloadHandlers = new Map<Electron.Session, (event: Electron.Event, item: Electron.DownloadItem, source: Electron.WebContents) => void>();
+  private headerSanitizedSessions = new Set<Electron.Session>();
   private readonly executor = new EmbeddedBrowserNativeExecutor();
   private readonly managedExecutor = new ElectronManagedBrowserExecutor();
   private readonly vaultReceiver = new DesktopFillReceiver();
@@ -160,10 +171,11 @@ export class EmbeddedBrowserHost {
     conversationId: string;
     activeTabId: string;
     tabIds: string[];
-    status: 'running' | 'needs_user' | 'idle';
+    status: 'running' | 'thinking' | 'needs_user' | 'idle';
     actionLabel?: string;
     reason?: string;
   }>();
+  private readonly activePickers = new Map<string, () => void>();
   private readonly publisherWindows = new Map<string, { sessionId: string; window: BrowserWindow }>();
   private readonly profileStore?: EmbeddedBrowserProfileStore;
   private readonly siteLogins?: SiteLoginStore;
@@ -203,6 +215,9 @@ export class EmbeddedBrowserHost {
       options.handoffProviders,
     );
 
+    this.managedExecutor.setOverlayStopHandler((wc) => {
+      this.handleOverlayStopFromWebContents(wc);
+    });
     win.on('closed', () => this.dispose());
     win.webContents.on('render-process-gone', () => this.dispose());
     win.webContents.on('did-start-navigation', (_event, _url, inPlace, isMainFrame) => {
@@ -345,11 +360,19 @@ export class EmbeddedBrowserHost {
 
     const profile = session.fromPartition(partition);
     if (!this.downloadHandlers.has(profile)) {
+      let compatUa = '';
       if (typeof profile.getUserAgent === 'function' && typeof profile.setUserAgent === 'function') {
-        const compatUa = buildCompatibleBrowserUserAgent(profile.getUserAgent());
+        compatUa = buildCompatibleBrowserUserAgent(profile.getUserAgent());
         if (compatUa && compatUa !== profile.getUserAgent()) {
           profile.setUserAgent(compatUa);
         }
+      }
+      if (!this.headerSanitizedSessions.has(profile) && typeof profile.webRequest?.onBeforeSendHeaders === 'function') {
+        const effectiveUa = compatUa || (typeof profile.getUserAgent === 'function' ? profile.getUserAgent() : '');
+        profile.webRequest.onBeforeSendHeaders((details, callback) => {
+          callback({ requestHeaders: sanitizeSecChUaHeaders(details.requestHeaders, effectiveUa) });
+        });
+        this.headerSanitizedSessions.add(profile);
       }
       profile.setPermissionCheckHandler(() => false);
       profile.setPermissionRequestHandler((wc, permission, callback) => {
@@ -422,9 +445,31 @@ export class EmbeddedBrowserHost {
         this.command(tab.state.id, 'reload');
       }
     });
-    wc.on('before-mouse-event', (event) => {
+    wc.on('before-mouse-event', (event, mouse) => {
       if (tab.readOnly && tab.programmaticInputDepth === 0) {
         event.preventDefault();
+        // While readOnly blocks accidental page interaction, still honor clicks on
+        // the bottom-center floating Stop pill so the user can stop the agent immediately.
+        const managedStatus = tab.state.managed?.status;
+        if (
+          mouse?.type === 'mouseDown'
+          && (managedStatus === 'running' || managedStatus === 'thinking')
+          && typeof mouse.x === 'number'
+          && typeof mouse.y === 'number'
+        ) {
+          const bounds = tab.lastPresentedBounds
+            ?? (typeof tab.view.getBounds === 'function' ? tab.view.getBounds() : undefined);
+          if (
+            bounds
+            && bounds.width > 0
+            && bounds.height > 0
+            && Math.abs(mouse.x - bounds.width / 2) <= 92
+            && mouse.y >= bounds.height - 72
+            && mouse.y <= bounds.height
+          ) {
+            this.handleOverlayStopFromWebContents(wc);
+          }
+        }
       }
     });
 
@@ -469,6 +514,17 @@ export class EmbeddedBrowserHost {
 
       this.emit({ kind: 'popup', url: safeUrl, scope: tab.state.scope, sourceTabId: tab.state.workspaceTabId });
       return { action: 'deny' };
+    });
+
+    wc.on('did-create-window', (childWin) => {
+      try {
+        const childWc = childWin.webContents;
+        if (typeof childWc.getUserAgent === 'function' && typeof childWc.setUserAgent === 'function') {
+          const compat = buildCompatibleBrowserUserAgent(childWc.getUserAgent());
+          if (compat && compat !== childWc.getUserAgent()) childWc.setUserAgent(compat);
+        }
+        childWc.setWindowOpenHandler(() => ({ action: 'deny' }));
+      } catch { /* ignore child popup setup errors */ }
     });
 
     wc.on('will-navigate', (event, url) => {
@@ -1078,7 +1134,7 @@ export class EmbeddedBrowserHost {
       conversationId: string;
       activeTabId: string;
       tabIds: string[];
-      status: 'running' | 'needs_user' | 'idle';
+      status: 'running' | 'thinking' | 'needs_user' | 'idle';
       actionLabel?: string;
       reason?: string;
     };
@@ -1247,10 +1303,21 @@ export class EmbeddedBrowserHost {
           session.reason = request.reason;
           const tab = this.tabs.get(session.activeTabId);
           if (tab && !tab.contents.isDestroyed()) {
-            await this.managedExecutor.updateFloatingPill(
-              tab.contents,
-              request.status === 'running' ? (request.label ?? null) : null,
-            );
+            const overlayPhase = request.status === 'thinking'
+              ? 'thinking'
+              : request.status === 'running'
+                ? 'acting'
+                : request.status === 'needs_user'
+                  ? 'needs_user'
+                  : 'idle';
+            await this.managedExecutor.updateAgentOverlay(tab.contents, {
+              phase: overlayPhase,
+              ...(request.label ? { label: request.label } : {}),
+              ...(overlayPhase === 'needs_user' && request.reason ? { label: request.reason } : {}),
+              ...(typeof request.x === 'number' ? { x: request.x } : {}),
+              ...(typeof request.y === 'number' ? { y: request.y } : {}),
+              showStop: overlayPhase === 'thinking' || overlayPhase === 'acting',
+            });
             tab.state.managed = {
               sessionId: session.sessionId,
               conversationId: session.conversationId,
@@ -1504,7 +1571,185 @@ export class EmbeddedBrowserHost {
     }
   }
 
+  private handleOverlayStopFromWebContents(wc: Electron.WebContents): void {
+    for (const tab of this.tabs.values()) {
+      if (tab.contents !== wc) continue;
+      void this.managedExecutor.updateAgentOverlay(wc, { phase: 'idle' });
+      const managed = tab.state.managed;
+      if (managed) {
+        this.emit({
+          kind: 'overlay-stop',
+          sessionId: managed.sessionId,
+          conversationId: managed.conversationId,
+          workspaceTabId: tab.state.workspaceTabId,
+          tabId: tab.state.id,
+        });
+      } else {
+        this.revokeGrantForTab(tab.state.id, 'user_stop');
+        this.emit({
+          kind: 'overlay-stop',
+          conversationId: tab.state.scope,
+          workspaceTabId: tab.state.workspaceTabId,
+          tabId: tab.state.id,
+        });
+      }
+      return;
+    }
+  }
+
+  async captureScreenshot(tabId: string): Promise<
+    | { ok: true; dataBase64: string; mimeType: 'image/png'; width: number; height: number; url: string; title: string; filename: string }
+    | { ok: false; error: string }
+  > {
+    const tab = this.tabs.get(tabId);
+    if (!tab || tab.contents.isDestroyed()) {
+      return { ok: false, error: 'Browser tab is not available.' };
+    }
+    const wc = tab.contents;
+    await wc.executeJavaScriptInIsolatedWorld?.(999, [{ code: buildAgentOverlayVisibilityScript(false) }]).catch(() => {});
+    try {
+      const img = await wc.capturePage();
+      if (!img || img.isEmpty()) {
+        return { ok: false, error: 'Page screenshot was empty.' };
+      }
+      const size = img.getSize();
+      const png = img.toPNG();
+      const rawUrl = wc.getURL() || tab.state.url || '';
+      const hostSlug = (() => {
+        try { return new URL(rawUrl).hostname.replace(/[^a-z0-9.-]+/gi, '-'); } catch { return 'page'; }
+      })();
+      return {
+        ok: true,
+        dataBase64: png.toString('base64'),
+        mimeType: 'image/png',
+        width: size.width,
+        height: size.height,
+        url: rawUrl,
+        title: wc.getTitle() || tab.state.title || 'Browser',
+        filename: `screenshot-${hostSlug}-${Date.now()}.png`,
+      };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    } finally {
+      await wc.executeJavaScriptInIsolatedWorld?.(999, [{ code: buildAgentOverlayVisibilityScript(true) }]).catch(() => {});
+    }
+  }
+
+  cancelPickElement(tabId: string): { ok: boolean } {
+    const cancel = this.activePickers.get(tabId);
+    if (cancel) {
+      cancel();
+      return { ok: true };
+    }
+    const tab = this.tabs.get(tabId);
+    if (tab && !tab.contents.isDestroyed()) {
+      void tab.contents.executeJavaScriptInIsolatedWorld?.(999, [{ code: buildElementPickerScript(false) }]).catch(() => {});
+    }
+    return { ok: true };
+  }
+
+  async pickElement(tabId: string): Promise<
+    | { ok: true; element: PickedBrowserElement | null }
+    | { ok: false; error: string }
+  > {
+    const tab = this.tabs.get(tabId);
+    if (!tab || tab.contents.isDestroyed()) {
+      return { ok: false, error: 'Browser tab is not available.' };
+    }
+    this.cancelPickElement(tabId);
+    const wc = tab.contents;
+    const dbg = wc.debugger;
+    if (!dbg || typeof dbg.attach !== 'function') {
+      return { ok: false, error: 'Element picker requires CDP debugger support.' };
+    }
+    const wasAttached = dbg.isAttached();
+    const pickerWorldName = 'xopc-overlay';
+    let pickerContextId: number | undefined;
+    const evalPicker = async (code: string) => {
+      if (typeof pickerContextId === 'number' && !wc.isDestroyed() && dbg.isAttached()) {
+        await dbg.sendCommand('Runtime.evaluate', {
+          contextId: pickerContextId,
+          expression: code,
+          returnByValue: true,
+        });
+        return;
+      }
+      await wc.executeJavaScriptInIsolatedWorld?.(999, [{ code }]);
+    };
+    try {
+      if (!wasAttached) dbg.attach('1.3');
+      await dbg.sendCommand('Runtime.enable').catch(() => {});
+      await dbg.sendCommand('Runtime.addBinding', {
+        name: AGENT_OVERLAY_PICK_BINDING,
+        executionContextName: pickerWorldName,
+      });
+      const tree = await dbg.sendCommand('Page.getFrameTree').catch(() => null) as {
+        frameTree?: { frame?: { id?: string } };
+      } | null;
+      const frameId = tree?.frameTree?.frame?.id;
+      if (frameId) {
+        const world = await dbg.sendCommand('Page.createIsolatedWorld', {
+          frameId,
+          worldName: pickerWorldName,
+          grantUniveralAccess: true,
+        }).catch(() => null) as { executionContextId?: number } | null;
+        if (typeof world?.executionContextId === 'number') {
+          pickerContextId = world.executionContextId;
+        }
+      }
+
+      return await new Promise((resolve) => {
+        let settled = false;
+        const finish = (result: { ok: true; element: PickedBrowserElement | null } | { ok: false; error: string }) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          this.activePickers.delete(tabId);
+          dbg.removeListener('message', onMessage);
+          wc.removeListener('destroyed', onDestroyed);
+          if (!wc.isDestroyed()) {
+            void evalPicker(buildElementPickerScript(false)).catch(() => {});
+            if (!wasAttached && dbg.isAttached()) {
+              try { dbg.detach(); } catch { /* ignore detach race */ }
+            }
+          }
+          resolve(result);
+        };
+
+        const onDestroyed = () => finish({ ok: true, element: null });
+        const onMessage = (_event: Electron.Event, method: string, params: unknown) => {
+          if (method !== 'Runtime.bindingCalled') return;
+          const p = params as { name?: string; payload?: string };
+          if (p.name !== AGENT_OVERLAY_PICK_BINDING) return;
+          try {
+            const parsed = p.payload ? JSON.parse(p.payload) as PickedBrowserElement | null : null;
+            finish({ ok: true, element: parsed });
+          } catch {
+            finish({ ok: true, element: null });
+          }
+        };
+
+        const timer = setTimeout(() => finish({ ok: true, element: null }), 60_000);
+        this.activePickers.set(tabId, () => finish({ ok: true, element: null }));
+        dbg.on('message', onMessage);
+        wc.once('destroyed', onDestroyed);
+
+        void evalPicker(buildElementPickerScript(true))
+          .catch((error: unknown) => {
+            finish({ ok: false, error: error instanceof Error ? error.message : String(error) });
+          });
+      });
+    } catch (error) {
+      if (!wasAttached && !wc.isDestroyed() && dbg.isAttached()) {
+        try { dbg.detach(); } catch { /* ignore */ }
+      }
+      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
   dispose() {
+    for (const cancel of [...this.activePickers.values()]) cancel();
+    this.activePickers.clear();
     for (const publisherId of [...this.publisherWindows.keys()]) {
       this.closePublisherWindow(publisherId);
     }
@@ -1522,6 +1767,12 @@ export class EmbeddedBrowserHost {
       if (!tab.contents.isDestroyed()) tab.contents.close();
     }
     this.tabs.clear();
+    for (const profile of this.headerSanitizedSessions) {
+      if (typeof profile.webRequest?.onBeforeSendHeaders === 'function') {
+        profile.webRequest.onBeforeSendHeaders(null);
+      }
+    }
+    this.headerSanitizedSessions.clear();
     for (const [profile, handler] of this.downloadHandlers) {
       profile.removeListener('will-download', handler);
       profile.setPermissionCheckHandler(null);
@@ -1692,6 +1943,9 @@ export function registerBrowserIpc(
     return { ok: true };
   });
   ipc.handle('browser:site-login', (e, input: BrowserSiteLoginRequest) => host(e).siteLogin(input));
+  ipc.handle('browser:capture-screenshot', (e, id: string) => host(e).captureScreenshot(id));
+  ipc.handle('browser:pick-element', (e, id: string) => host(e).pickElement(id));
+  ipc.handle('browser:cancel-pick-element', (e, id: string) => host(e).cancelPickElement(id));
 
   return managed;
 }

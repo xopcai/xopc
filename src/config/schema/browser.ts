@@ -77,6 +77,14 @@ export const BrowserConfigSchema = z
       /** Coordinate space returned by the grounder. */
       coordinateSpace: z.enum(['auto', 'pixels', 'normalized_1000', 'normalized_1']).default('auto'),
     }).strict().prefault({}),
+    subagent: z.object({
+      /** Dedicated fast vision-capable model ref for the browser subagent (e.g. 'google/gemini-2.5-flash') or 'inherit'. */
+      model: z.string().min(1).max(160).default('inherit'),
+      /** Show live in-page Thinking... / cursor / Stop overlay while the browser subagent runs. */
+      thinkingOverlay: z.boolean().default(true),
+      /** Prefer batching multi-step deterministic browser interactions via run_script. */
+      preferBatchScript: z.boolean().default(true),
+    }).strict().prefault({}),
     limits: z.object({
       actionTimeoutMs: z.number().int().min(1_000).max(120_000).default(30_000),
       sessionTimeoutMs: z.number().int().min(60_000).max(3_600_000).default(900_000),

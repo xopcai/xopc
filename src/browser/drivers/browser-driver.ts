@@ -111,12 +111,20 @@ export interface BrowserCreateSessionOptions {
   viewportPreset?: ManagedViewportPreset;
 }
 
+export interface BrowserOverlayStatus {
+  phase: 'idle' | 'thinking' | 'acting' | 'needs_user';
+  label?: string;
+  x?: number;
+  y?: number;
+}
+
 export interface BrowserDriver {
   readonly kind: 'playwright' | 'extension' | 'desktop';
   readonly activityDriver?: 'cdp' | 'remote' | 'device';
   readonly abortClosesSession?: boolean;
   previewEndpoint?(sessionId: string): string | undefined;
   getLiveHandle?(sessionId: string): ManagedBrowserLiveHandle | undefined;
+  setOverlayStatus?(sessionId: string, status: BrowserOverlayStatus, signal?: AbortSignal): Promise<void>;
   prepareActionApproval?(sessionId: string, input: BrowserPrimitiveInput, observation: BrowserObservation, signal?: AbortSignal): Promise<{
     approval: BrowserActionApproval;
     execute: () => Promise<BrowserControlResult>;

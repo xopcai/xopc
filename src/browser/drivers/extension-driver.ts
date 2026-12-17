@@ -7,7 +7,7 @@ import type {
   BrowserTarget,
 } from '@xopcai/browser-control-contract';
 
-import type { BrowserDriver, BrowserPrimitiveInput } from './browser-driver.js';
+import type { BrowserDriver, BrowserOverlayStatus, BrowserPrimitiveInput } from './browser-driver.js';
 
 type ExtensionProvider = {
   start(): Promise<void>;
@@ -64,6 +64,17 @@ export class ExtensionDriver implements BrowserDriver {
 
   tabs(sessionId: string, input: BrowserTabsInput, signal?: AbortSignal): Promise<BrowserControlResult> {
     return this.send({ ...input, sessionId }, signal);
+  }
+
+  async setOverlayStatus(sessionId: string, status: BrowserOverlayStatus, signal?: AbortSignal): Promise<void> {
+    await this.send({
+      action: 'set_status',
+      sessionId,
+      phase: status.phase,
+      ...(status.label ? { label: status.label } : {}),
+      ...(typeof status.x === 'number' ? { x: status.x } : {}),
+      ...(typeof status.y === 'number' ? { y: status.y } : {}),
+    }, signal).catch(() => {});
   }
 
   previewEndpoint(sessionId: string): string | undefined { return this.previewEndpoints.get(sessionId); }

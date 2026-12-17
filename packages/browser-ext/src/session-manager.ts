@@ -42,6 +42,28 @@ export const networkListeners = new Map<
 export const WINDOW_IDLE_TIMEOUT = 120_000;
 export const DEFAULT_WORKSPACE = 'default';
 
+/** Update the Chrome tab group visual label/color to reflect live agent phase. */
+export async function updateAutomationGroupAppearance(
+  workspace: string,
+  phase: 'idle' | 'thinking' | 'acting' | 'needs_user',
+): Promise<void> {
+  const session = automationSessions.get(workspace);
+  if (!session || typeof chrome.tabGroups?.update !== 'function') return;
+  const title = phase === 'thinking'
+    ? `${XOPC_TAB_GROUP_TITLE} · Thinking`
+    : phase === 'acting'
+      ? `${XOPC_TAB_GROUP_TITLE} · Active`
+      : phase === 'needs_user'
+        ? `${XOPC_TAB_GROUP_TITLE} · Needs you`
+        : XOPC_TAB_GROUP_TITLE;
+  const color: chrome.tabGroups.ColorEnum = phase === 'needs_user'
+    ? 'yellow'
+    : phase === 'idle'
+      ? 'grey'
+      : 'blue';
+  await chrome.tabGroups.update(session.groupId, { title, color }).catch(() => {});
+}
+
 // ── Idle timer ───────────────────────────────────────────────────────
 
 export function resetWindowIdleTimer(workspace: string = DEFAULT_WORKSPACE): void {

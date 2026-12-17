@@ -1,7 +1,10 @@
-import { ArrowLeft, ArrowRight, Bot, ExternalLink, Globe, Hand, Info, KeyRound, Lock, Play, RotateCw, ShieldAlert, Square, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Bot, Camera, Crosshair, ExternalLink, Globe, Hand, Info, KeyRound, Lock, Play, RotateCw, ShieldAlert, Square, X } from 'lucide-react';
 import { useContext, useEffect, useRef, useState } from 'react';
 
 import { WorkspaceTreeControlContext } from '@/features/right-workspace/workspace-context';
+import { loadAttachment } from '@/features/chat/attachments/attachment-load';
+import { deliverExternalIntake } from '@/features/chat/composer/external-intake-receiver';
+import { dispatchFillChatComposer } from '@/features/chat/composer/fill-composer-dispatch';
 import { BrowserStopButton } from '@/features/browser-preview/browser-stop-button';
 import { ManagedBrowserVaultMenu } from '@/features/browser-preview/managed-browser-vault-menu';
 import { extractVaultOrigin } from '@/features/browser-preview/browser-vault-api';
@@ -56,6 +59,8 @@ export function BrowserTabView({ tab, scope, active }: { tab: Tab; scope: string
   const [grantMode, setGrantMode] = useState<'act' | 'read'>('read');
   const [showSiteLogin, setShowSiteLogin] = useState(false);
   const [busyAction, setBusyAction] = useState(false);
+  const [pickingElement, setPickingElement] = useState(false);
+  const [capturingShot, setCapturingShot] = useState(false);
   const [availability, setAvailability] = useState<EmbeddedBrowserAvailability | null>(null);
   const api = window.electronAPI?.browser;
   const managedState = state?.managed;
@@ -138,6 +143,84 @@ export function BrowserTabView({ tab, scope, active }: { tab: Tab; scope: string
       window.removeEventListener('browser-focus-address', focusAddress);
     };
   }, [active, tab.id]);
+
+  useEffect(() => {
+    const onOverlayStop = (event: Event) => {
+      const detail = (event as CustomEvent<{ workspaceTabId?: string; tabId?: string; sessionId?: string }>).detail;
+      if (!detail) return;
+      if (detail.workspaceTabId !== tab.id && (!state?.id || detail.tabId !== state.id)) return;
+      if (managedActive) {
+        void managed.stopTask();
+      } else if (state?.id && api?.stopGrant) {
+        void api.stopGrant({ tabId: state.id, reason: 'user_stop' });
+      }
+    };
+    window.addEventListener('browser-overlay-stop', onOverlayStop);
+    return () => window.removeEventListener('browser-overlay-stop', onOverlayStop);
+  }, [api, managed, managedActive, state?.id, tab.id]);
+
+  async function handleCaptureScreenshot() {
+    if (!api?.captureScreenshot || !state || capturingShot) return;
+    setError('');
+    setCapturingShot(true);
+    try {
+      const res = await api.captureScreenshot(state.id);
+      if (!res.ok) {
+        setError(res.error);
+        return;
+      }
+      const targetConversation = focusedConversationId || scope;
+      const binary = atob(res.dataBase64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+      const file = new File([bytes], res.filename, { type: res.mimeType });
+      const attachment = await loadAttachment(file);
+      const batchId = `browser-screenshot:${Date.now()}`;
+      const intakeScope = JSON.stringify([identity ?? '', targetConversation]);
+      await deliverExternalIntake(intakeScope, batchId, [{ ...attachment, id: batchId }]);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setCapturingShot(false);
+    }
+  }
+
+  async function handlePickElement() {
+    if (!api?.pickElement || !state) return;
+    if (pickingElement) {
+      setPickingElement(false);
+      await api.cancelPickElement?.(state.id).catch(() => {});
+      return;
+    }
+    setError('');
+    setPickingElement(true);
+    try {
+      const res = await api.pickElement(state.id);
+      if (!res.ok) {
+        setError(res.error);
+        return;
+      }
+      if (!res.element) return;
+      const el = res.element;
+      const parts = [
+        `[${el.tag}${el.role ? ` role="${el.role}"` : ''}] \`${el.selector}\``,
+        el.name ? `label: "${el.name}"` : '',
+        el.text ? `text: "${el.text.slice(0, 140)}"` : '',
+        el.url ? `(${el.url})` : '',
+      ].filter(Boolean);
+      const targetConversation = focusedConversationId || scope;
+      dispatchFillChatComposer(
+        parts.join(' · ') + ' ',
+        undefined,
+        undefined,
+        { conversationId: targetConversation, replace: false },
+      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setPickingElement(false);
+    }
+  }
 
   async function navigate(selectedEngine = engine) {
     if (!api || !state || !canUseNativePage) return;
@@ -359,6 +442,31 @@ export function BrowserTabView({ tab, scope, active }: { tab: Tab; scope: string
           aria-label={zh ? '保存和填写网站登录凭据' : 'Saved site login'} onClick={() => setShowSiteLogin(value => !value)}>
           <KeyRound className="size-3.5" aria-hidden />
         </button> : null}
+        {api?.pickElement && state?.url ? (
+          <button
+            type="button"
+            className={`${control} ${pickingElement ? 'bg-accent/15 text-accent' : ''}`}
+            aria-pressed={pickingElement}
+            aria-label={zh ? '拾取页面元素到对话' : 'Inspect element to chat'}
+            title={zh ? '点击页面元素引用到对话（Esc 取消）' : 'Pick a page element to reference in chat (Esc to cancel)'}
+            disabled={!canUseNativePage}
+            onClick={() => void handlePickElement()}
+          >
+            <Crosshair className="size-3.5" aria-hidden />
+          </button>
+        ) : null}
+        {api?.captureScreenshot && state?.url ? (
+          <button
+            type="button"
+            className={control}
+            aria-label={zh ? '截图并添加到对话' : 'Screenshot page to chat'}
+            title={zh ? '截取当前网页画面添加到对话' : 'Attach current browser screenshot to chat'}
+            disabled={capturingShot}
+            onClick={() => void handleCaptureScreenshot()}
+          >
+            <Camera className="size-3.5" aria-hidden />
+          </button>
+        ) : null}
         {treeControl?.button}
         <button type="button" className={control} aria-label={zh ? '在系统浏览器打开' : 'Open in system browser'} disabled={!state?.url} onClick={() => { if (state?.url) void window.electronAPI?.shell?.openExternalUrl(state.url).catch((e) => setError(e instanceof Error ? e.message : String(e))); }}><ExternalLink className="size-3.5" /></button>
       </form>
@@ -534,6 +642,8 @@ export function useBrowserEvents() {
       useRightWorkspaceStore.getState().updateBrowserTitle(event.state.workspaceTabId, event.state.title);
     } else if (event.kind === 'focus-address') {
       window.dispatchEvent(new CustomEvent('browser-focus-address', { detail: event.workspaceTabId }));
+    } else if (event.kind === 'overlay-stop') {
+      window.dispatchEvent(new CustomEvent('browser-overlay-stop', { detail: event }));
     } else if (event.kind === 'open-managed-tab') {
       const workspace = useRightWorkspaceStore.getState();
       const pane = workspace.panes[event.scope];

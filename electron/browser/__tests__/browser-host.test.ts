@@ -169,3 +169,65 @@ describe('address policy', () => {
     expect(() => browserHttpUrl(undefined as any)).toThrow();
   });
 });
+
+describe('Sec-CH-UA header sanitization', () => {
+  it('rewrites Electron client hints to standard Chrome brands while preserving other headers', async () => {
+    const { buildCompatibleBrowserUserAgent, sanitizeSecChUaHeaders } = await import('../profile-store.js');
+    const ua = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) xopc/0.0.587 Chrome/136.0.7103.48 Electron/36.1.0 Safari/537.36';
+    const compat = buildCompatibleBrowserUserAgent(ua);
+    expect(compat).not.toMatch(/Electron|xopc/i);
+
+    const sanitized = sanitizeSecChUaHeaders(
+      {
+        'User-Agent': ua,
+        'Sec-CH-UA': '"Electron";v="36", "Chromium";v="136"',
+        'Sec-CH-UA-Full-Version-List': '"Electron";v="36.1.0", "Chromium";v="136.0.7103.48"',
+        Accept: 'text/html',
+      },
+      compat,
+    );
+
+    expect(sanitized['User-Agent']).not.toMatch(/Electron|xopc/i);
+    expect(sanitized['Sec-CH-UA']).toBe('"Chromium";v="136", "Google Chrome";v="136", "Not-A.Brand";v="99"');
+    expect(sanitized['Sec-CH-UA-Full-Version-List']).toBe(
+      '"Chromium";v="136.0.7103.48", "Google Chrome";v="136.0.7103.48", "Not-A.Brand";v="99.0.0.0"',
+    );
+    expect(sanitized.Accept).toBe('text/html');
+  });
+});
+
+describe('readOnly in-page Stop pill hit-test', () => {
+  it('emits overlay-stop when clicking the bottom-center Stop pill while readOnly', async () => {
+    const host = new EmbeddedBrowserHost(win);
+    const created = await host.executeManagedCommand({
+      version: 1,
+      op: 'createSession',
+      sessionId: 'sess-stop',
+      conversationId: 'conv-stop',
+    });
+    expect(created.ok).toBe(true);
+    const view = mocks.views.at(-1);
+    const tabId = (host as unknown as { managedSessions: Map<string, { activeTabId: string }> }).managedSessions.get('sess-stop')!.activeTabId;
+    host.present(tabId, { x: 0, y: 0, width: 600, height: 800 }, { readOnly: true });
+    await host.executeManagedCommand({
+      version: 1,
+      op: 'setStatus',
+      sessionId: 'sess-stop',
+      status: 'thinking',
+      label: 'Thinking...',
+    });
+
+    const preventOutside = vi.fn();
+    view.webContents.emit('before-mouse-event', { preventDefault: preventOutside }, { type: 'mouseDown', x: 100, y: 100 });
+    expect(preventOutside).toHaveBeenCalledTimes(1);
+    expect(win.webContents.send).not.toHaveBeenCalledWith('browser:event', expect.objectContaining({ kind: 'overlay-stop' }));
+
+    const preventStop = vi.fn();
+    view.webContents.emit('before-mouse-event', { preventDefault: preventStop }, { type: 'mouseDown', x: 300, y: 765 });
+    expect(preventStop).toHaveBeenCalledTimes(1);
+    expect(win.webContents.send).toHaveBeenCalledWith(
+      'browser:event',
+      expect.objectContaining({ kind: 'overlay-stop', sessionId: 'sess-stop', conversationId: 'conv-stop' }),
+    );
+  });
+});

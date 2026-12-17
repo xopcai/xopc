@@ -104,6 +104,11 @@ export interface DelegateToolDeps {
   beginBrowserHostAudit?: (conversationId: string, preferredTarget?: BrowserPreferredTarget) => void;
   getBrowserHostFacts?: (conversationId: string, preferredTarget?: BrowserPreferredTarget) => BrowserHostFacts | undefined;
   getBrowserProfile?: (conversationId: string, preferredTarget?: BrowserPreferredTarget) => BrowserRuntimeProfile | undefined;
+  setBrowserOverlayStatus?: (
+    conversationId: string,
+    status: { phase: 'idle' | 'thinking' | 'acting' | 'needs_user'; label?: string; x?: number; y?: number },
+    preferredTarget?: BrowserPreferredTarget,
+  ) => Promise<void> | void;
   bus: import('../../infra/bus/index.js').MessageBus;
   getConfig: () => import('../../config/schema.js').Config | undefined;
   getCurrentContext?: () => { conversationId?: string; channel?: string; accountId?: string; to?: string; threadId?: string | number } | null;
@@ -244,6 +249,17 @@ export function createDelegateTool(deps: DelegateToolDeps): AgentTool {
               browserProfile: mode === 'browser' && parentConversationId
                 ? deps.getBrowserProfile?.(parentConversationId, browserTarget)
                 : undefined,
+              onModelRequestStart: mode === 'browser' && parentConversationId
+                ? () => {
+                    void Promise.resolve(
+                      deps.setBrowserOverlayStatus?.(
+                        parentConversationId,
+                        { phase: 'thinking', label: 'Thinking...' },
+                        browserTarget,
+                      ),
+                    ).catch(() => {});
+                  }
+                : undefined,
               conversationId: browserChildId,
               transcriptRuntime: browserTranscriptRuntime,
               workspace, goal: mode === 'review'
@@ -300,6 +316,11 @@ export function createDelegateTool(deps: DelegateToolDeps): AgentTool {
               if (current?.leaseToken === research.leaseToken) finishResearchCheckpoint(research, status, stopReason, String(error));
               research = getResearchCheckpoint(research.id, research.conversationId, research.workspace) ?? research;
             }
+            if (mode === 'browser' && parentConversationId) {
+              void Promise.resolve(
+                deps.setBrowserOverlayStatus?.(parentConversationId, { phase: 'idle' }, browserTarget),
+              ).catch(() => {});
+            }
             return { content: [{ type: 'text' as const, text: `Delegation failed: ${String(error)}${environmentId ? `; work retained in ${workspace} (${environmentId})` : ''}` }], details: {
               status, stopReason, mode,
               grantedTools: tools, rejectedTools: access.rejected,
@@ -325,6 +346,17 @@ export function createDelegateTool(deps: DelegateToolDeps): AgentTool {
         )).values()];
         const lastBrowserActivity = browserDetails.findLast(details => details.browserActivity)?.browserActivity;
         const assistance = result.browserAssistance;
+        if (mode === 'browser' && parentConversationId) {
+          void Promise.resolve(
+            deps.setBrowserOverlayStatus?.(
+              parentConversationId,
+              assistance
+                ? { phase: 'needs_user', label: assistance.reason }
+                : { phase: 'idle' },
+              browserTarget,
+            ),
+          ).catch(() => {});
+        }
         if (mode === 'browser' && browserChildId && browserTranscriptRuntime) {
           browserSubagentRegistry.save({
             resumeId: browserChildId,

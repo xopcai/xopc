@@ -1447,7 +1447,13 @@ export class AgentToolsFactory {
               getSubagentModel: (delegationMode) => {
                 if (delegationMode === 'browser') {
                   try {
-                    const route = resolveModelRouteForRole(this.deps.getConfig?.(), resolvedAgentId, 'browser');
+                    const cfg = this.deps.getConfig?.();
+                    const explicitSubagentModel = cfg?.browser?.subagent?.model?.trim();
+                    if (explicitSubagentModel && explicitSubagentModel !== 'inherit') {
+                      const direct = resolveModel(explicitSubagentModel);
+                      if (direct) return direct;
+                    }
+                    const route = resolveModelRouteForRole(cfg, resolvedAgentId, 'browser');
                     const resolved = resolveModel(route.primary);
                     if (resolved) return resolved;
                   } catch (error) {
@@ -1480,6 +1486,13 @@ export class AgentToolsFactory {
                   return this.browserRuntimeForTurn(conversationId, preferredTarget).describeProfile(conversationId);
                 } catch {
                   return undefined;
+                }
+              },
+              setBrowserOverlayStatus: async (conversationId, status, preferredTarget) => {
+                try {
+                  await this.browserRuntimeForTurn(conversationId, preferredTarget).setOverlayStatus(conversationId, status);
+                } catch {
+                  // Overlay updates are strictly best-effort.
                 }
               },
               bus: this.deps.bus,

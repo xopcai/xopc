@@ -104,6 +104,8 @@ export interface DelegateChildHandleOptions {
   researchCheckpoint?: ResearchCheckpointSink;
   mode?: string;
   browserProfile?: BrowserRuntimeProfile;
+  /** Invoked right before each LLM model turn begins (e.g. to display an in-page Thinking... overlay). */
+  onModelRequestStart?: () => void;
 }
 
 export interface DelegateChildBrowserAssistance {
@@ -241,9 +243,12 @@ export function createDelegateChildHandle(options: DelegateChildHandleOptions): 
           if (creditStop) budget.stop('credit_budget', creditStop);
           if (controller.signal.aborted) budget.stop(resolveAgentAbortReason(controller.signal.reason), 'Sub-agent cancelled');
           const stop = budget.policy.beforeModelRequest?.(signal);
-          if (!stop && options.progressHooks?.onModelTiming) {
-            modelStartedAt = performance.now();
-            firstDeltaMs = undefined;
+          if (!stop) {
+            options.onModelRequestStart?.();
+            if (options.progressHooks?.onModelTiming) {
+              modelStartedAt = performance.now();
+              firstDeltaMs = undefined;
+            }
           }
           return stop;
         },
