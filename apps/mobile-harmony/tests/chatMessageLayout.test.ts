@@ -159,7 +159,10 @@ describe('chat message layout parity', () => {
     expect(chat).not.toContain('assistantMessageActions(row: XopcChatRow)');
     expect(chat).not.toContain('assistantReplyActions');
     expect(chat).not.toMatch(/chat-reply-(copy|read|more)-/);
-    expect(assistantCard).toMatch(/\.bindContextMenu\(!item\.item\.live[\s\S]*this\.assistantMessageMenu\(item\.item\)[\s\S]*ResponseType\.LongPress/);
+    expect(assistantCard).toMatch(
+      /\.bindContextMenu\(\(!item\.item\.live \|\| !!this\.chat\.runId\) && this\.selectingMessageId !== item\.item\.id\s*\? this\.assistantMessageMenu\(item\.item\) : undefined, ResponseType\.LongPress/,
+    );
+    expect(chat).toMatch(/if \(this\.chat\.runId && row\.live\) \{\s*actions\.push\(\{\s*id: 'stop',/);
     expect(chat).toContain("MenuItem({ content: action.label, symbolStartIcon: new SymbolGlyphModifier(action.symbol) })");
   });
 
