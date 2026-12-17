@@ -276,7 +276,9 @@ export class GatewayService {
     setHumanControlled: (conversationId, active) => this.managedBrowserRuntimes.get(conversationId)?.setHumanControlled(conversationId, active),
     suspendForTakeover: (conversationId, checkpoint) => {
       const runId = this.agentRunner?.getActiveRunId(conversationId);
-      if (runId) requireBrowserAssistance(conversationId, runId, `managed-takeover:${runId}`, checkpoint, false);
+      if (!runId) return;
+      requireBrowserAssistance(conversationId, runId, `managed-takeover:${runId}`, checkpoint, false);
+      void this.agentRunner.abortAgentRun(runId).catch(() => {});
     },
     resumeBrowserAssistance: (conversationId, waitId) => this.resumeBrowserAssistance(conversationId, waitId),
     abortRun: async (conversationId, runId) => {

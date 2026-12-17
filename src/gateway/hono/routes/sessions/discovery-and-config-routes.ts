@@ -9,6 +9,7 @@ import {
   readConversationUnreadMap,
 } from '../../../../storage/sqlite/conversation-unread-repository.js';
 import { hasSidebarPositions } from '../../../../storage/sqlite/sidebar-layout-repository.js';
+import { listActiveChatSchedulesByConversation } from '../../../../chat-schedules/repository.js';
 import { listSidebarTaskGroups } from '../../../../tasks/task-sidebar-hierarchy.js';
 import { listMobileSessionPage, type SessionListPosition } from '../../../../storage/sqlite/session-repository.js';
 import type { SessionListQuery, SessionMetadata, SessionStatus } from '../../../../session/types.js';
@@ -112,8 +113,16 @@ export function registerSessionDiscoveryAndConfigRoutes(authenticated: Hono, dep
       ? listMobileSessions(filters, parsePositiveInt(query.limit, 20, 50), cursor, query.excludeConversationId)
       : await service.sessions.listSessions(filters);
     const conversationIds = result.items.map((item) => item.key);
+    const activeSchedulesByConversation = listActiveChatSchedulesByConversation(conversationIds);
     if (sidebar) {
-      return c.json({ ...result, childrenByConversationId: listSidebarTaskGroups(conversationIds) });
+      return c.json({
+        ...result,
+        items: result.items.map((item) => {
+          const activeSchedule = activeSchedulesByConversation.get(item.key);
+          return activeSchedule ? { ...item, activeSchedule } : item;
+        }),
+        childrenByConversationId: listSidebarTaskGroups(conversationIds),
+      });
     }
     const usageByConversation = mobile ? undefined : summarizeAiUsageByConversations(conversationIds);
     const unreadByConversation = readConversationUnreadMap(conversationIds);
@@ -127,11 +136,13 @@ export function registerSessionDiscoveryAndConfigRoutes(authenticated: Hono, dep
       items: result.items.map((item) => {
         const unread = unreadByConversation.get(item.key);
         const lastMessagePreview = previewByConversation.get(item.key);
+        const activeSchedule = activeSchedulesByConversation.get(item.key);
         return {
           ...(mobile ? mobileSummary(item) : item),
           unreadCount: unread?.unreadCount ?? 0,
           ...(unread ? { lastSeq: unread.lastSeq } : {}),
           ...(lastMessagePreview ? { lastMessagePreview } : {}),
+          ...(activeSchedule ? { activeSchedule } : {}),
           hasActiveRun: activeRunIds.has(item.key),
           ...(!usageByConversation ? {} : { usage: usageByConversation.get(item.key) ?? {
             calls: 0,

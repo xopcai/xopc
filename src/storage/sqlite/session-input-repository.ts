@@ -38,7 +38,7 @@ export type SessionInput = {
   status: SessionInputStatus;
   content: string;
   taskRunId?: string;
-  kind: 'message' | 'connection_resume' | 'clarification_resume' | 'secret_resume';
+  kind: 'message' | 'connection_resume' | 'clarification_resume' | 'secret_resume' | 'browser_resume';
   payload?: SessionInputPayload;
   restartContinuation?: SessionInputRestartContinuation;
   attachments?: unknown[];
@@ -352,7 +352,7 @@ export function claimNextSessionInput(
         AND json_extract(barrier.payload_json, '$.connectionBarrier') = 1
         AND json_extract(barrier.payload_json, '$.waitId') = json_extract(session_inputs.payload_json, '$.waitId')
         AND json_extract(barrier.payload_json, '$.objectiveRevision') = json_extract(session_inputs.payload_json, '$.objectiveRevision')
-      )) ORDER BY CASE WHEN kind = 'connection_resume' THEN 2 ELSE 1 END,
+      )) ORDER BY CASE WHEN kind = 'browser_resume' THEN 0 WHEN kind = 'connection_resume' THEN 2 ELSE 1 END,
       interrupt_requested DESC, position, created_at_ms, id LIMIT 1`).get(conversationId,
         permittedId, permittedId, permittedId) as InputRow | undefined;
     if (!row) {

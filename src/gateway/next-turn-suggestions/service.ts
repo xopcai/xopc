@@ -10,7 +10,10 @@ import { readNextTurnSuggestion, saveNextTurnSuggestion, SUGGESTION_DISPLAY_MS }
 import { getCurrentTranscriptId } from '../../storage/sqlite/session-repository.js';
 import { createLogger } from '../../utils/logger.js';
 import { onUserContextChange } from '../../user-context/changes.js';
-import { generateNextTurnSuggestion, isClosingTurn, SuggestionFailure } from './generator.js';
+import { generateNextTurnCandidates, isClosingTurn, SuggestionFailure } from './generator.js';
+import { recordSuggestionOutcomeFromFollowUp } from './outcomes-repository.js';
+import { readAgentSuggestionPriors } from './priors-repository.js';
+import { rankSuggestionCandidates, type SuggestionCandidate } from './ranker.js';
 import { readSuggestionSnapshot, suggestionSnapshotKey, type SuggestionSnapshot } from './snapshot.js';
 
 const log = createLogger('NextTurnSuggestion');
@@ -21,6 +24,13 @@ const PREDICTION_TIMEOUT_MS = 6500;
 const RETRY_DELAY_MS = 1200;
 type Locale = 'zh' | 'en';
 type Trigger = 'live' | 'catch_up';
+type SuggestionGeneratorFn = (
+  snapshot: SuggestionSnapshot,
+  locale: Locale,
+  modelRef: string,
+  signal: AbortSignal,
+  generationTrigger?: Trigger,
+) => Promise<string | null | SuggestionCandidate[]>;
 type Job = {
   id: string; key: string; locale: Locale; trigger: Trigger; snapshot: SuggestionSnapshot;
   modelRef: string; controller: AbortController; attempt: number;
@@ -49,9 +59,16 @@ export class NextTurnSuggestionService {
 
   constructor(private readonly deps: {
     getConfig: () => Config; emit: (conversationId: string) => void; isAcceptingInput: (conversationId: string) => boolean;
-    generate?: typeof generateNextTurnSuggestion; resolveModel?: (snapshot: SuggestionSnapshot) => string | undefined; timeoutMs?: number;
+    generate?: SuggestionGeneratorFn; resolveModel?: (snapshot: SuggestionSnapshot) => string | undefined; timeoutMs?: number;
   }) {
-    this.unsubscribeUserContext = onUserContextChange(change => { if (change.id && change.kind !== 'policy') this.changed(change.id); });
+    this.unsubscribeUserContext = onUserContextChange(change => {
+      if (change.id) {
+        this.changed(change.id);
+      } else {
+        // Policy or global user-model update: invalidate active viewers; unchanged keys still hit cache.
+        for (const conversationId of [...this.viewers.keys()]) this.changed(conversationId);
+      }
+    });
     this.unsubscribeMedia = onMediaGenerationChanged((conversationId, transcriptId) => {
       if (getCurrentTranscriptId(conversationId) === transcriptId) this.changed(conversationId);
     });
@@ -62,6 +79,20 @@ export class NextTurnSuggestionService {
     for (const locale of ['zh', 'en']) this.cancel(`${conversationId}:${locale}`);
     this.drain();
     this.deps.emit(conversationId);
+  }
+
+  /** Record a real user follow-up against the previous turn's suggestion for gradual adaptation. */
+  observeUserFollowUp(conversationId: string, userText: string): void {
+    if (this.disposed) return;
+    try {
+      recordSuggestionOutcomeFromFollowUp({
+        config: this.deps.getConfig(),
+        conversationId,
+        userText,
+      });
+    } catch (err) {
+      log.debug({ err, conversationId }, 'Failed to observe next turn suggestion follow-up');
+    }
   }
 
   /** Run only after the final input state has been committed and published. */
@@ -119,7 +150,7 @@ export class NextTurnSuggestionService {
     try {
       if (this.deps.isAcceptingInput(conversationId)) return skip('submitting');
       let reason = 'unavailable';
-      const snapshot = readSuggestionSnapshot(conversationId, value => { reason = value; });
+      const snapshot = readSuggestionSnapshot(conversationId, value => { reason = value; }, this.deps.getConfig());
       if (!snapshot) return skip(reason);
       if (expectedRun && snapshot.sourceRunId !== expectedRun) return skip('superseded');
       sourceRunId = snapshot.sourceRunId;
@@ -170,7 +201,7 @@ export class NextTurnSuggestionService {
 
   private current(job: Job) {
     if (this.disposed || this.deps.isAcceptingInput(job.snapshot.conversationId)) return false;
-    const latest = readSuggestionSnapshot(job.snapshot.conversationId);
+    const latest = readSuggestionSnapshot(job.snapshot.conversationId, undefined, this.deps.getConfig());
     return latest && suggestionSnapshotKey(latest, job.locale, JSON.stringify(this.models(latest))) === job.key;
   }
 
@@ -205,9 +236,10 @@ export class NextTurnSuggestionService {
     });
     report(job, 'generation_started');
     try {
-      let prompt: string | null;
+      let generated: string | null | SuggestionCandidate[];
       try {
-        prompt = await Promise.race([cancelled, (this.deps.generate ?? generateNextTurnSuggestion)(
+        const generator: SuggestionGeneratorFn = this.deps.generate ?? generateNextTurnCandidates;
+        generated = await Promise.race([cancelled, generator(
           snapshot, locale, modelRef, controller.signal, job.trigger)]);
       } catch (error) {
         if (this.running.get(job.id) !== job) return;
@@ -221,13 +253,76 @@ export class NextTurnSuggestionService {
       if (this.running.get(job.id) !== job) return;
       if (!this.current(job)) return report(job, 'superseded');
       this.failures.delete(job.key);
+
+      let selectedPrompt: string | null = null;
+      let selectedIntent: SuggestionCandidate['intent'] | undefined;
+      let selectedKind: SuggestionCandidate['kind'] | undefined;
+      let selectedStyle: SuggestionCandidate['style'] | undefined;
+      let candidatesJson: string | undefined;
+
+      if (Array.isArray(generated)) {
+        const priors = readAgentSuggestionPriors(snapshot.agentId, locale);
+        const decision = rankSuggestionCandidates({
+          candidates: generated,
+          snapshot,
+          priors,
+          snapshotKey: job.key,
+        });
+        candidatesJson = JSON.stringify({
+          ranked: decision.ranked,
+          filtered: decision.filtered,
+        });
+        if (decision.selected) {
+          selectedPrompt = decision.selected.prompt;
+          selectedIntent = decision.selected.intent;
+          selectedKind = decision.selected.kind;
+          selectedStyle = decision.selected.style;
+        }
+      } else if (typeof generated === 'string' && generated.trim()) {
+        selectedPrompt = generated;
+        selectedIntent = 'deepen';
+        selectedKind = 'question';
+        selectedStyle = 'direct';
+      }
+
       const suggestionId = randomUUID();
       const expiresAt = Date.now() + SUGGESTION_DISPLAY_MS;
-      saveNextTurnSuggestion(snapshot.conversationId, locale, job.key, suggestionId, expiresAt,
-        prompt ? { id: suggestionId, conversationId: snapshot.conversationId,
-          transcriptId: snapshot.transcriptId, sourceRunId: snapshot.sourceRunId, inputRevision: snapshot.inputRevision,
-          transcriptCursor: snapshot.transcriptCursor, agentId: snapshot.agentId, locale, prompt, expiresAt } : null);
-      report(job, prompt ? 'generated' : 'abstained', { suggestionId, durationMs: Date.now() - started });
+      saveNextTurnSuggestion(
+        snapshot.conversationId,
+        locale,
+        job.key,
+        suggestionId,
+        expiresAt,
+        selectedPrompt ? {
+          id: suggestionId,
+          conversationId: snapshot.conversationId,
+          transcriptId: snapshot.transcriptId,
+          sourceRunId: snapshot.sourceRunId,
+          inputRevision: snapshot.inputRevision,
+          transcriptCursor: snapshot.transcriptCursor,
+          agentId: snapshot.agentId,
+          locale,
+          prompt: selectedPrompt,
+          expiresAt,
+          ...(selectedIntent ? { intent: selectedIntent } : {}),
+          ...(selectedKind ? { kind: selectedKind } : {}),
+        } : null,
+        {
+          agentId: snapshot.agentId,
+          intent: selectedIntent,
+          kind: selectedKind,
+          style: selectedStyle,
+          candidatesJson,
+          contextPolicyRevision: snapshot.contextPolicyRevision,
+        },
+      );
+      report(job, selectedPrompt ? 'generated' : 'abstained', {
+        suggestionId,
+        intent: selectedIntent,
+        style: selectedStyle,
+        tendencyCount: snapshot.userTendencies.length,
+        durationMs: Date.now() - started,
+      });
       this.deps.emit(snapshot.conversationId);
     } catch {
       report(job, 'cache_error');

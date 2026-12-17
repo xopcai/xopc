@@ -12,6 +12,7 @@ import crypto from 'node:crypto';
 
 import { isAssistantConversation } from '../../assistant/repository.js';
 import { isXopcDatabaseOpen } from '../../storage/sqlite/index.js';
+import { getBrowserResumeInput } from '../../browser/assistance.js';
 import { getConnectionResumeInput } from '../../storage/sqlite/connection-wait-repository.js';
 import { getClarificationResumeInput } from '../../storage/sqlite/clarification-wait-repository.js';
 import { getSecretResumeInput } from '../../storage/sqlite/secret-request-repository.js';
@@ -181,9 +182,10 @@ export async function runDirectAgentTurn(
   const isConnectionResume = Boolean(getConnectionResumeInput(input.conversationId, turnId));
   const isClarificationResume = Boolean(getClarificationResumeInput(input.conversationId, turnId));
   const isSecretResume = Boolean(getSecretResumeInput(input.conversationId, turnId));
+  const isBrowserResume = Boolean(getBrowserResumeInput(input.conversationId, turnId));
   const isAsyncHandleWakeup = Boolean(getAsyncHandleWakeupInput(input.conversationId, turnId))
     || Boolean((input.userMessage as { metadata?: { asyncHandleTrigger?: unknown } }).metadata?.asyncHandleTrigger);
-  const isResume = isConnectionResume || isClarificationResume || isSecretResume || isAsyncHandleWakeup
+  const isResume = isConnectionResume || isClarificationResume || isSecretResume || isBrowserResume || isAsyncHandleWakeup
     || Boolean(getTaskContinuation(input.conversationId, turnId))
     || Boolean(getMcpSetupResumeInput(input.conversationId, turnId));
   const modelRef = deps.modelManager.getModelForSession(input.conversationId);

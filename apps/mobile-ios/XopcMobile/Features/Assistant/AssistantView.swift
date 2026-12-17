@@ -98,6 +98,7 @@ struct AssistantView<Dock: View>: View {
     @State private var presentedGeneratedVideo: GeneratedMediaCard?
     private let music = GeneratedMusicPlayback.shared
     @State private var visibleMusicCardIDs: Set<String> = []
+    @State private var browserActivityCardVisible = false
     @State private var startingVoice = false
     @State private var voiceStartError: String?
     @State private var voiceMaterializationIDs: [String: String] = [:]
@@ -628,6 +629,24 @@ struct AssistantView<Dock: View>: View {
                         GeneratedMusicDock(playback: music, sticky: true)
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { stickyMusicHeight = $0 }
                     }
+                    if pinsActiveBrowser, let status = activeBrowserLiveStatus, let conversation {
+                        ChatFloatingBrowserBar(
+                            status: status,
+                            isBusy: browserLive?.isBusy == true,
+                            onOpen: {
+                                composerFocused = false
+                                browserLive?.openViewer(conversationID: conversation.id, preferMiniPiP: false)
+                            },
+                            onTakeover: {
+                                composerFocused = false
+                                browserLive?.openTakeoverDirectly(conversationID: conversation.id, target: status)
+                            },
+                            onStop: {
+                                Task { await browserLive?.stopTask(conversationID: conversation.id, target: status) }
+                            }
+                        )
+                        .padding(.horizontal, 12)
+                    }
                 }
                 .padding(.top, 8)
                 .padding(.bottom, isAssistantConversation ? 6 : 8)
@@ -648,6 +667,13 @@ struct AssistantView<Dock: View>: View {
         guard isActive, music.phase == .playing, let track = music.track,
               track.conversationID == conversation?.id, !visibleMusicCardIDs.contains(track.id) else { return false }
         return mediaCards.contains { $0.kind == .music && $0.id == track.id }
+    }
+
+    private var pinsActiveBrowser: Bool {
+        guard isActive, !isStarterDeckOverlayActive, let conversation, !conversation.isDraft,
+              let status = activeBrowserLiveStatus, status.available, status.resolvedStatus != .ended,
+              !browserActivityCardVisible else { return false }
+        return true
     }
 
     private var chatLifecycle: AnyView {
@@ -1623,7 +1649,7 @@ struct AssistantView<Dock: View>: View {
         if browserActivityAnchor == nil, let browserStatus, browserStatus.available, browserStatus.resolvedStatus != .ended,
            browserStatus.runId == nil || state.runID == nil || browserStatus.runId == state.runID
         {
-            timelineBrowserActivity(browserStatus)
+            timelineBrowserActivity(browserStatus, viewportHeight: viewportHeight, headerClearance: chatHeaderClearance)
         }
         timelineActivity
         ForEach(state.answeredSecretRequests) { secretRequest in
@@ -1637,10 +1663,11 @@ struct AssistantView<Dock: View>: View {
     }
 
     @ViewBuilder
-    private func timelineBrowserActivity(_ status: BrowserPreviewStatus?) -> some View {
+    private func timelineBrowserActivity(_ status: BrowserPreviewStatus?, viewportHeight: CGFloat, headerClearance: CGFloat) -> some View {
         if let conversation, !conversation.isDraft, let status,
            status.outcome != nil || (status.available && status.resolvedStatus != .ended)
         {
+            let isLive = status.available && status.resolvedStatus != .ended
             ChatBrowserActivityCard(
                 status: status,
                 isBusy: browserLive?.isBusy == true,
@@ -1657,6 +1684,14 @@ struct AssistantView<Dock: View>: View {
                     Task { await browserLive?.stopTask(conversationID: conversation.id, target: status) }
                 }
             )
+            .onGeometryChange(for: Bool.self) { proxy in
+                guard isLive else { return false }
+                let frame = proxy.frame(in: .named("chat-scroll"))
+                return frame.height > 0 && frame.maxY > headerClearance + 8 && frame.minY < viewportHeight - 8
+            } action: { visible in
+                browserActivityCardVisible = isLive && visible
+            }
+            .onDisappear { browserActivityCardVisible = false }
         }
     }
 
@@ -1750,7 +1785,7 @@ struct AssistantView<Dock: View>: View {
             }
             VStack(spacing: ChatAppearance.messageSpacing) {
                 timelineMessageBubble(message, maximumWidth: layout.messageWidth)
-                timelineBrowserActivity(browserStatus)
+                timelineBrowserActivity(browserStatus, viewportHeight: layout.viewportHeight, headerClearance: layout.headerClearance)
                 generatedMediaRows(media, maximumWidth: layout.messageWidth,
                                    viewportHeight: layout.viewportHeight)
             }

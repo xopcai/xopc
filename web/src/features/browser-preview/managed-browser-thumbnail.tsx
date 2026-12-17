@@ -65,8 +65,8 @@ export function ManagedBrowserThumbnail({ conversationId, sessionId, zh, classNa
             lastFrameAt = Date.now();
             setImage(url);
             setPaused(false);
-            // Gentle throttle for inline chat thumbnails so high-FPS video doesn't thrash chat layout.
-            await sleep(160);
+            // Gentle throttle for inline chat thumbnails so high-FPS capture doesn't starve the desktop main process.
+            await sleep(400);
             continue;
           }
           if (response.status === 204) {

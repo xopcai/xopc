@@ -47,6 +47,7 @@ export interface AppEventMap {
     name?: string;
     handoffUpdated?: boolean;
   };
+  'session-schedule-updated': unknown;
   'ui-surface-updated': unknown;
 }
 

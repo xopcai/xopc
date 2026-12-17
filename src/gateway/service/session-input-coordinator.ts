@@ -187,7 +187,7 @@ export class SessionInputCoordinator {
 
   constructor(private readonly deps: {
     prioritizeInput?: (input: SubmitSessionInput) => boolean;
-    interrupt?: (conversationId: string, runId: string, reason?: 'connection_cancel' | 'user_stop') => Promise<void>;
+    interrupt?: (conversationId: string, runId: string, reason?: 'connection_cancel' | 'user_stop' | 'browser_suspend') => Promise<void>;
     coalesceWindowMs?: number;
     onInputReceived?: (conversationId: string) => void;
     onTurnCompleted?: (conversationId: string, runId: string, inputCreatedAt: number) => void;
@@ -310,8 +310,14 @@ export class SessionInputCoordinator {
     return getSessionInputState(conversationId);
   }
   resumeBrowser(conversationId: string, waitId: string, options?: { embeddedBrowserGrantId?: string }): void {
-    queueBrowserAssistance(conversationId, waitId, options);
+    const wait = queueBrowserAssistance(conversationId, waitId, options);
     this.publish(conversationId);
+    const activeRunId = this.snapshot(conversationId).activeRunId;
+    if (activeRunId && activeRunId === wait.originRunId && this.deps.interrupt) {
+      void this.deps.interrupt(conversationId, activeRunId, 'browser_suspend').catch((err) => {
+        log.warn({ err, conversationId, runId: activeRunId }, 'Suspended browser run abort on handback failed');
+      });
+    }
     void this.drain(conversationId);
   }
 

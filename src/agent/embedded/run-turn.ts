@@ -2,7 +2,7 @@ import { getSessionInteractionPolicy, PLAN_MODE_INSTRUCTIONS } from '../session/
 import { getMcpSetupResumeInput } from '../mcp/continuation-input.js';
 import type { BrowserObservation } from '@xopcai/browser-control-contract';
 import { withBrowserWriteGuard } from '../../browser/runtime/write-guard.js';
-import { browserAssistance, isBrowserAssistanceSuspended } from '../../browser/assistance.js';
+import { browserAssistance, getBrowserResumeInput, isBrowserAssistanceSuspended } from '../../browser/assistance.js';
 import {
   detectAssistantBarrierBlocker,
   detectAssistantTakeoverIntent,
@@ -1301,6 +1301,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
           const connectionResume = getConnectionResumeInput(conversationId, runId) ?? getMcpSetupResumeInput(conversationId, runId);
           const clarificationResume = getClarificationResumeInput(conversationId, runId);
           const secretResume = getSecretResumeInput(conversationId, runId);
+          const browserResume = getBrowserResumeInput(conversationId, runId);
           const onRetryScheduled = (attempt: number, maxAttempts: number) => onEvent?.({
             type: 'progress', runId, stage: 'model_retry', message: 'Reconnecting to the AI service',
             completed: attempt, total: maxAttempts,
@@ -1313,6 +1314,8 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
               await session.sendCustomMessage({ customType: 'clarification_resume', content: clarificationResume.content, display: false }, { triggerTurn: true });
             } else if (secretResume) {
               await session.sendCustomMessage({ customType: 'secret_resume', content: secretResume.content, display: false }, { triggerTurn: true });
+            } else if (browserResume) {
+              await session.sendCustomMessage({ customType: 'browser_resume', content: browserResume.content, display: false }, { triggerTurn: true });
             } else if (params.recoveryMessage && !params.resumeLastUserMessage) {
               const repair = ['acceptance_repair', 'model_failure'].includes(params.recoveryReason ?? '');
               if (!canResumeAfterModelFailure(session.agent.state.messages, {
@@ -1359,7 +1362,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
               conversationId, log, signal: runAbortSignal, budget: requestRetryBudget,
               initialError: error, onRetryScheduled,
               retryRequest: async () => {
-                const submitted = params.resumeLastUserMessage || params.recoveryMessage || restartContinuation || connectionResume || clarificationResume || secretResume
+                const submitted = params.resumeLastUserMessage || params.recoveryMessage || restartContinuation || connectionResume || clarificationResume || secretResume || browserResume
                   || session.agent.state.messages.some(message => message.role === 'user' && !messagesBeforeRequest.has(message));
                 // An OAuth preflight may fail before prompt() appends the input.
                 if (submitted) await session.agent.continue();
@@ -1551,7 +1554,10 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
         const wait = browserAssistance(conversationId);
         browserNotice ??= wait?.checkpoint.reason.slice(0, 500);
         const existingReply = lastAssistantPlainText(session)?.trim();
-        if (!autoTakeoverTriggered || !existingReply) {
+        const manualTakeover = Boolean(
+          wait?.toolCallId.startsWith('managed-takeover:') || wait?.toolCallId.startsWith('embedded-takeover:'),
+        );
+        if (!manualTakeover && (!autoTakeoverTriggered || !existingReply)) {
           const preferZh = existingReply
             ? /[\u4e00-\u9fff]/.test(existingReply)
             : !browserNotice || /[\u4e00-\u9fff]/.test(browserNotice);

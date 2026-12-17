@@ -751,7 +751,7 @@ function customRowToClientHistory(row: TranscriptStoredRow): ClientHistoryMessag
 
   const customType = optionalString(r.customType)?.trim();
   if (!customType) return null;
-  if (customType === 'secret_resume' || customType === 'secret_request_required') return null;
+  if (customType === 'secret_resume' || customType === 'secret_request_required' || customType === 'browser_resume') return null;
   if (customType === 'async_handle_completion' && r.display === false) return null;
   if (customType === 'clarification_answers' && r.display !== false) {
     const details = r.details as { waitId?: unknown; choice?: unknown } | undefined;
@@ -824,7 +824,7 @@ function customStateRowToClientHistory(row: TranscriptStoredRow): ClientHistoryM
 
   const customType = optionalString(r.customType)?.trim();
   if (!customType) return null;
-  if (customType === 'secret_resume' || customType === 'secret_request_required') return null;
+  if (customType === 'secret_resume' || customType === 'secret_request_required' || customType === 'browser_resume') return null;
   if (customType === 'async_handle_completion' && r.display === false) return null;
   if (customType === 'turn_outcome') {
     const outcome = parseTurnOutcome(r.data);

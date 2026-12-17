@@ -25,7 +25,11 @@ import {
   type ChatScheduleService,
 } from '../chat-schedules/index.js';
 
-const EmptyInputSchema = z.strictObject({});
+const ChatScheduleTargetInputSchema = z.strictObject({
+  scheduleId: z.string().trim().min(1).max(120).optional().describe(
+    'Optional schedule ID (e.g. cs_...) when the conversation has multiple schedules.',
+  ),
+});
 
 const ChatScheduleGetInputSchema = z.strictObject({
   limit: z.number().int().min(1).max(25).optional(),
@@ -64,6 +68,9 @@ const ChatScheduleProposeInputSchema = z.strictObject({
 });
 
 const ChatScheduleStopInputSchema = z.strictObject({
+  scheduleId: z.string().trim().min(1).max(120).optional().describe(
+    'Optional schedule ID (e.g. cs_...) when the conversation has multiple schedules.',
+  ),
   reason: z.string().trim().min(1).max(1000).describe('Concise explanation of why the schedule is stopping.'),
   evidence: z.string().trim().max(2000).optional().describe('Objective facts or tool output proving the stop condition is met.'),
 });
@@ -271,6 +278,7 @@ export function registerChatScheduleTools(
       const { conversationId, service } = requireConversationAndService(context, getChatSchedules);
       try {
         const stopped = service.stopByAgent(conversationId, {
+          scheduleId: input.scheduleId?.trim() || undefined,
           reason: input.reason,
           evidence: input.evidence?.trim() || undefined,
         });
@@ -293,16 +301,20 @@ export function registerChatScheduleTools(
     surfaces: ['mcp'],
     scopes: ['sessions.write'],
     requestScope: (context) => context.conversationId ?? context.principalId,
-    input: EmptyInputSchema,
+    input: ChatScheduleTargetInputSchema,
     output: ChatScheduleMutationOutputSchema,
-    execute(_input, context) {
+    execute(input, context) {
       const { conversationId, service } = requireConversationAndService(context, getChatSchedules);
       try {
         const state = service.getState(conversationId, 1);
-        if (!state.schedule || state.schedule.status !== 'active') {
+        const requestedId = input.scheduleId?.trim();
+        const target = requestedId
+          ? state.schedules.find((s) => s.id === requestedId && s.status === 'active')
+          : state.schedules.find((s) => s.status === 'active');
+        if (!target) {
           throw new CapabilityError('REVISION_CONFLICT', 'There is no active watch/schedule to pause in this conversation.');
         }
-        const updated = service.update(conversationId, state.schedule.id, { status: 'paused' });
+        const updated = service.update(conversationId, target.id, { status: 'paused' });
         return {
           ok: true as const,
           summary: `Scheduled follow-up paused (${updated.id}).`,
@@ -322,19 +334,21 @@ export function registerChatScheduleTools(
     surfaces: ['mcp'],
     scopes: ['sessions.write'],
     requestScope: (context) => context.conversationId ?? context.principalId,
-    input: EmptyInputSchema,
+    input: ChatScheduleTargetInputSchema,
     output: ChatScheduleMutationOutputSchema,
-    execute(_input, context) {
+    execute(input, context) {
       const { conversationId, service } = requireConversationAndService(context, getChatSchedules);
       try {
         const state = service.getState(conversationId, 1);
-        if (
-          !state.schedule
-          || (state.schedule.status !== 'paused' && state.schedule.status !== 'completed' && state.schedule.status !== 'expired')
-        ) {
+        const requestedId = input.scheduleId?.trim();
+        const canResume = (s: { status: string }) => s.status === 'paused' || s.status === 'completed' || s.status === 'expired';
+        const target = requestedId
+          ? state.schedules.find((s) => s.id === requestedId && canResume(s))
+          : state.schedules.find(canResume);
+        if (!target) {
           throw new CapabilityError('REVISION_CONFLICT', 'There is no paused or stopped watch/schedule to resume in this conversation.');
         }
-        const updated = service.update(conversationId, state.schedule.id, { status: 'active' });
+        const updated = service.update(conversationId, target.id, { status: 'active' });
         return {
           ok: true as const,
           summary: `Scheduled follow-up resumed (${updated.id}, ${describeScheduleRule(updated.schedule)}).`,

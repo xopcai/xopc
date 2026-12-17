@@ -3,6 +3,7 @@ import {
   ChatScheduleSchema,
   type ChatSchedule,
   type ChatScheduleRun,
+  type SessionActiveScheduleSummary,
 } from '@xopcai/gateway-contract';
 
 import { getSqliteDatabase, runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
@@ -153,6 +154,41 @@ export function listActiveChatSchedules(): ChatSchedule[] {
   return rows.map(rowToSchedule);
 }
 
+/** Batch-load active schedule summaries for a page of conversations without N+1 queries. */
+export function listActiveChatSchedulesByConversation(
+  conversationIds: readonly string[],
+): Map<string, SessionActiveScheduleSummary> {
+  const ids = [...new Set(conversationIds.filter(Boolean))];
+  const summaries = new Map<string, SessionActiveScheduleSummary>();
+  if (ids.length === 0) return summaries;
+  const db = getSqliteDatabase();
+  for (let offset = 0; offset < ids.length; offset += 200) {
+    const batch = ids.slice(offset, offset + 200);
+    const rows = db.prepare(
+      `SELECT schedule_id, conversation_id, mode, next_run_at_ms
+       FROM chat_schedules
+       WHERE status = 'active' AND conversation_id IN (${batch.map(() => '?').join(', ')})
+       ORDER BY CASE WHEN mode = 'watch' THEN 0 ELSE 1 END,
+                COALESCE(next_run_at_ms, 9223372036854775807) ASC,
+                updated_at_ms DESC`,
+    ).all(...batch) as Array<{
+      schedule_id: string;
+      conversation_id: string;
+      mode: ChatSchedule['mode'] | null;
+      next_run_at_ms: number | null;
+    }>;
+    for (const row of rows) {
+      if (summaries.has(row.conversation_id)) continue;
+      summaries.set(row.conversation_id, {
+        id: row.schedule_id,
+        mode: row.mode === 'direct' ? 'direct' : 'watch',
+        nextRunAtMs: row.next_run_at_ms,
+      });
+    }
+  }
+  return summaries;
+}
+
 export function listDueChatSchedules(nowMs: number): ChatSchedule[] {
   const rows = getSqliteDatabase()
     .prepare(`${SCHEDULE_SELECT} WHERE status = 'active' AND next_run_at_ms IS NOT NULL AND next_run_at_ms <= ? ORDER BY next_run_at_ms ASC`)
@@ -281,6 +317,13 @@ export function listChatScheduleRuns(scheduleId: string, limit = 25): ChatSchedu
   const rows = getSqliteDatabase()
     .prepare(`${RUN_SELECT} WHERE schedule_id = ? ORDER BY triggered_at_ms DESC LIMIT ?`)
     .all(scheduleId, Math.max(1, Math.min(limit, MAX_RUNS_PER_SCHEDULE))) as ChatScheduleRunRow[];
+  return rows.map(rowToRun);
+}
+
+export function listChatScheduleRunsForConversation(conversationId: string, limit = 50): ChatScheduleRun[] {
+  const rows = getSqliteDatabase()
+    .prepare(`${RUN_SELECT} WHERE conversation_id = ? ORDER BY triggered_at_ms DESC LIMIT ?`)
+    .all(conversationId, Math.max(1, Math.min(limit, MAX_RUNS_PER_SCHEDULE))) as ChatScheduleRunRow[];
   return rows.map(rowToRun);
 }
 

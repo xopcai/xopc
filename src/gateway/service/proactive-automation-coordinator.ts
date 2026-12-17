@@ -31,6 +31,7 @@ import {
 import { listKnowledgeItems } from '../../knowledge-memory/index.js';
 import { runMemoryMaintenance } from '../../memory-maintenance/index.js';
 import { runDreamingConsolidation } from '../../memory-store/index.js';
+import { synthesizeNextTurnTendencies } from '../next-turn-suggestions/tendency-learner.js';
 import type { NotificationService } from '../../notifications/service.js';
 import { reconcileProactivityAutomation } from '../../proactive-hub/proactivity/automation.js';
 import { listInterestCandidates, userText } from '../../proactive-hub/proactivity/repository.js';
@@ -756,6 +757,10 @@ export class GatewayProactiveAutomationCoordinator {
       }).catch((err) => {
         const message = err instanceof Error ? err.message : String(err);
         log.warn({ err, jobType }, `Scheduled cross-source synthesis failed: ${message}`);
+      });
+      void synthesizeNextTurnTendencies({ config }).catch((err) => {
+        const message = err instanceof Error ? err.message : String(err);
+        log.warn({ err, jobType }, `Scheduled next-turn tendency synthesis failed: ${message}`);
       });
     }
     return { summary: `Memory maintenance completed: ${JSON.stringify(result.metrics)}` };

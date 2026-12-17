@@ -1,5 +1,6 @@
 export type {
   PaginatedResult,
+  SessionActiveScheduleSummary,
   SessionDetail,
   SessionListQuery,
   SessionMetadata,

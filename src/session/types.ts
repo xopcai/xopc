@@ -1,7 +1,7 @@
 // Session management types
 
 import type { CompactionAudit } from './compaction-types.js';
-import type { SessionDiscoveryQuery } from '@xopcai/gateway-contract';
+import type { SessionActiveScheduleSummary, SessionDiscoveryQuery } from '@xopcai/gateway-contract';
 import type { TranscriptStoredRow } from './session-context-for-llm.js';
 
 export interface Message {
@@ -132,6 +132,8 @@ export interface SessionMetadata {
   sessionStartedAt?: string;
   /** Last transcript write / interaction (ISO), updated on each persist. */
   lastInteractionAt?: string;
+  /** Active recurring follow-up schedule attached to this session, if any. */
+  activeSchedule?: SessionActiveScheduleSummary;
 }
 
 /** Summary of wrapped transcript (no duplicate message bodies). */

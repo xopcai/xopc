@@ -9,6 +9,8 @@ import {
   ArchiveRestore,
   ChevronDown,
   ClipboardCopy,
+  Clock,
+  Eye,
   FolderInput,
   Loader2,
   MoreHorizontal,
@@ -30,6 +32,7 @@ import { useAutomationRefresh } from '@/features/automations/use-automation-refr
 import { automationApi } from '@/features/automations/automation-api';
 import { AutomationRunList } from '@/features/automations/automation-run-list';
 import { showComposerNotification } from '@/features/chat/composer/composer-notifications';
+import { useSessionActiveSchedule } from '@/features/chat/schedules/chat-schedule-presence-store';
 import { useChatRunPresenceStore } from '@/features/chat/session/chat-run-presence-store';
 import {
   cancelSessionPrefetch,
@@ -283,8 +286,12 @@ function SidebarTaskRowCore({
       ? sb.taskSessionSideChatWaiting
       : sb.taskSessionSideChatRunning;
   const runPresence = useChatRunPresenceStore((state) => state.runs[session.key]);
+  const activeSchedule = useSessionActiveSchedule(session.key, session.activeSchedule);
+  const activeScheduleLabel = activeSchedule
+    ? (activeSchedule.mode === 'direct' ? sb.taskSessionScheduleDirect : sb.taskSessionScheduleWatching)
+    : undefined;
   const title = sessionTitle(session, defaultUnnamedTitle);
-  const rowTooltip = [title, showChannelIcon ? identityLabel : undefined, runtimeSummary, contextLabel]
+  const rowTooltip = [title, activeScheduleLabel, showChannelIcon ? identityLabel : undefined, runtimeSummary, contextLabel]
     .filter(Boolean)
     .join(' — ');
   const isPinned = session.status === 'pinned';
@@ -328,6 +335,21 @@ function SidebarTaskRowCore({
     ? { ...sort, canMoveToProject: false }
     : sort;
 
+  const activeScheduleBadge = activeSchedule ? (
+    <span
+      className="flex size-3.5 shrink-0 items-center justify-center text-emerald-600 dark:text-emerald-400"
+      title={activeScheduleLabel}
+      aria-label={activeScheduleLabel}
+      data-session-active-schedule={activeSchedule.mode}
+    >
+      {activeSchedule.mode === 'direct' ? (
+        <Clock className="size-3" strokeWidth={2} aria-hidden />
+      ) : (
+        <Eye className="size-3" strokeWidth={2} aria-hidden />
+      )}
+    </span>
+  ) : null;
+
   const trailingBadge = showChannelIcon && showRuntimeBadge && externalRuntime ? (
     <span
       className="relative flex size-3.5 shrink-0 items-center justify-center text-fg-subtle opacity-75"
@@ -364,7 +386,7 @@ function SidebarTaskRowCore({
           data-actions-visible={menuOpen || pinBusy ? 'true' : undefined}
           className={cn(
             rowShellClass(isActive),
-            (trailingBadge || relativeTime) && '[--sidebar-fade-start:2.5rem] [--sidebar-fade-end:1.25rem]',
+            (activeScheduleBadge || trailingBadge || relativeTime) && '[--sidebar-fade-start:2.5rem] [--sidebar-fade-end:1.25rem]',
           )}
         >
           {hasExpandableContent ? (
@@ -446,8 +468,9 @@ function SidebarTaskRowCore({
                 </span>
               ) : null}
             </span>
-            {(trailingBadge || relativeTime) ? (
+            {(activeScheduleBadge || trailingBadge || relativeTime) ? (
               <span className="sidebar-hover-hide flex shrink-0 items-center gap-1 transition-opacity duration-150">
+                {activeScheduleBadge}
                 {trailingBadge}
                 {relativeTime ? (
                   <span className="text-[11px] font-normal leading-none tabular-nums text-fg-subtle/80">

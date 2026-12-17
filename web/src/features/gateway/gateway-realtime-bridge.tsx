@@ -1,7 +1,11 @@
 import { useEffect } from 'react';
-import { UiSurfaceStateSnapshotSchema } from '@xopcai/gateway-contract';
+import { ChatScheduleUpdatedEventSchema, UiSurfaceStateSnapshotSchema } from '@xopcai/gateway-contract';
 import { useSWRConfig } from 'swr';
 
+import {
+  applyChatScheduleListPresence,
+  clearChatSchedulePresence,
+} from '@/features/chat/schedules/chat-schedule-presence-store';
 import { useUiSurfaceStore } from '@/features/chat/ui-surface/ui-surface-store';
 
 import { clearChatSkillsCache, clearSkillPaletteCaches } from '@/features/chat/palette/command-palette-api';
@@ -27,6 +31,9 @@ export function GatewayRealtimeBridge() {
   const identity = useGatewayStore(state => state.conversationId);
   useEffect(() => startAgentRunStreamEventBridge(), []);
   useEffect(() => startChatRunStateBridge(), [identity]);
+  useEffect(() => {
+    clearChatSchedulePresence();
+  }, [identity]);
   useEffect(() => {
     let disposed = false;
     let flushScheduled = false;
@@ -149,7 +156,16 @@ export function GatewayRealtimeBridge() {
     const stopGap = subscribeAppEvent('realtime-gap', detail => {
       const topic = detail?.topic;
       if (topic === 'gateway') void invalidateConfiguredModelsCache();
-      if (topic === 'gateway' || topic === 'sessions') void mutate(() => true);
+      if (topic === 'gateway' || topic === 'sessions') {
+        clearChatSchedulePresence();
+        void mutate(() => true);
+      }
+    });
+    const stopScheduleUpdated = subscribeAppEvent('session-schedule-updated', detail => {
+      const parsed = ChatScheduleUpdatedEventSchema.safeParse(detail);
+      if (!parsed.success) return;
+      const list = parsed.data.schedules ?? (parsed.data.schedule ? [parsed.data.schedule] : []);
+      applyChatScheduleListPresence(parsed.data.conversationId, list);
     });
     const stopAgentAvatar = subscribeAppEvent('agent-avatar-updated', detail => {
       const agentId = detail?.agentId?.trim();
@@ -176,6 +192,7 @@ export function GatewayRealtimeBridge() {
       stopAgentAvatar();
       stopUiSurface();
       stopConfigReload();
+      stopScheduleUpdated();
       stopGap();
     };
   }, [mutate]);

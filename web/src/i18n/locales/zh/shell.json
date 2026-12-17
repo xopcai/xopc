@@ -176,6 +176,8 @@
     "taskSessionSideChatWaiting": "侧边对话等待处理",
     "taskSessionAgentCompleted": "有新的回复结果",
     "taskSessionAgentFailed": "回复需要处理",
+    "taskSessionScheduleWatching": "跟进中",
+    "taskSessionScheduleDirect": "定时发送中",
     "automationRunsExpand": "展开执行记录",
     "automationRunsCollapse": "收起执行记录",
     "delegatedTasksExpand": "展开派发任务",

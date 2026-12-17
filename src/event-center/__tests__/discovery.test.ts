@@ -357,3 +357,70 @@ it('requires an explicit choice before sending an older pending event past a lat
   receive('after');
   expect(view(destination).recent).toHaveLength(2);
 });
+
+it('isolates historical discovery and allowCreate strictly within the same project', () => {
+  db().exec(`
+    INSERT INTO projects(project_id,name,slug,created_at,updated_at) VALUES
+      ('proj-a','Project A','proj-a',1,1),
+      ('proj-b','Project B','proj-b',1,1);
+  `);
+  const projOrigin = createConversation({ agentId: 'main', sourceChannel: 'webchat', projectId: 'proj-a' }, dir).key;
+  const projCandidate = createConversation({ agentId: 'main', sourceChannel: 'webchat', projectId: 'proj-a' }, dir).key;
+  const otherProjChat = createConversation({ agentId: 'main', sourceChannel: 'webchat', projectId: 'proj-b' }, dir).key;
+  const standaloneChat = make();
+
+  // Direct rule in another project must not suppress discovery inside proj-a.
+  follow(otherProjChat, null);
+  note(projCandidate);
+  note(otherProjChat);
+  note(standaloneChat);
+
+  follow(projOrigin, { autoResume: false, allowCreate: false });
+  receive('proj-ev-1');
+  discover(config);
+
+  const projChoices = ownerView(projOrigin, config).choices!;
+  expect(projChoices).toHaveLength(1);
+  expect(projChoices[0].candidates.map((x) => x.id)).toEqual([projCandidate]);
+
+  // Choosing the same-project candidate binds and freezes project_id='proj-a'.
+  choose(config, projOrigin, {
+    action: 'choose',
+    choice: projChoices[0].id,
+    stamp: projChoices[0].stamp,
+    mode: 'bind',
+    destination: projCandidate,
+    transcript: target(projCandidate).transcript,
+  });
+  expect(view(projCandidate).recent).toHaveLength(1);
+  expect(
+    db()
+      .prepare('SELECT project_id FROM conversation_subscriptions WHERE conversation_id=?')
+      .get(projCandidate)?.project_id,
+  ).toBe('proj-a');
+
+  // Same-project direct rule in proj-b suppresses discovery inside proj-b.
+  const projBOrigin = createConversation(
+    { agentId: 'main', sourceChannel: 'webchat', projectId: 'proj-b' },
+    dir,
+  ).key;
+  follow(projBOrigin, { autoResume: false, allowCreate: true });
+  receive('proj-ev-2');
+  discover(config);
+  expect(ownerView(projBOrigin, config).choices ?? []).toHaveLength(0);
+
+  // allowCreate in a project with no matching candidates or direct rules creates the new conversation inside the same project.
+  db().exec("INSERT INTO projects(project_id,name,slug,created_at,updated_at) VALUES('proj-c','Project C','proj-c',1,1)");
+  const projCOrigin = createConversation({ agentId: 'main', sourceChannel: 'webchat', projectId: 'proj-c' }, dir).key;
+  follow(projCOrigin, { autoResume: false, allowCreate: true });
+  receive('proj-ev-3');
+  discover(config);
+  const created = db()
+    .prepare(
+      `SELECT c.conversation_id,c.project_id FROM conversation_subscriptions s
+       JOIN sessions c ON c.conversation_id=s.conversation_id
+       WHERE s.parent_id IS NOT NULL AND s.project_id='proj-c'`,
+    )
+    .get() as { conversation_id: string; project_id: string | null } | undefined;
+  expect(created?.project_id).toBe('proj-c');
+});

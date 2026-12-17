@@ -15,6 +15,7 @@ import {
   hasPendingVideoDraft,
   isVideoDraftConfirmationText,
 } from '../../video-generation/confirm-draft.js';
+import { getBrowserResumeInput } from '../../browser/assistance.js';
 import { getConnectionResumeInput } from '../../storage/sqlite/connection-wait-repository.js';
 import { getClarificationResumeInput } from '../../storage/sqlite/clarification-wait-repository.js';
 import { listTaskUpdateTriggers } from '../../storage/sqlite/session-input-repository.js';
@@ -289,7 +290,8 @@ async function* runProcessDirectStreamingInner(
   deps.sessionStore?.idleCompaction?.interrupt(conversationId);
   const isConnectionResume = Boolean(input.runId && getConnectionResumeInput(conversationId, input.runId));
   const isClarificationResume = Boolean(input.runId && getClarificationResumeInput(conversationId, input.runId));
-  const isInternalResume = isConnectionResume || isClarificationResume
+  const isBrowserResume = Boolean(input.runId && getBrowserResumeInput(conversationId, input.runId));
+  const isInternalResume = isConnectionResume || isClarificationResume || isBrowserResume
     || Boolean(input.runId && input.origin.type === 'system' && input.origin.source === 'internal' && getMcpSetupResumeInput(conversationId, input.runId))
     || Boolean(input.runId && getTaskContinuation(conversationId, input.runId));
   const isTaskUpdate = input.origin.type === 'system' && input.origin.source === 'task_update';

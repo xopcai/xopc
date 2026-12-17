@@ -1361,7 +1361,7 @@ CREATE TABLE "session_inputs" (
   context_refs_json TEXT,
   context_snapshots_json TEXT,
   kind TEXT NOT NULL DEFAULT 'message' CHECK (
-    kind IN ('message', 'connection_resume', 'clarification_resume', 'secret_resume')
+    kind IN ('message', 'connection_resume', 'clarification_resume', 'secret_resume', 'browser_resume')
   ),
   payload_json TEXT,
   task_run_id TEXT, interrupt_requested INTEGER NOT NULL DEFAULT 0 CHECK(interrupt_requested IN (0, 1)),
@@ -2654,6 +2654,13 @@ CREATE TABLE next_turn_suggestions (
   state TEXT NOT NULL CHECK (state IN ('ready', 'none')),
   payload_json TEXT,
   expires_at INTEGER NOT NULL,
+  agent_id TEXT NOT NULL DEFAULT 'main',
+  intent TEXT,
+  kind TEXT,
+  style_tag TEXT,
+  candidates_json TEXT,
+  context_policy_revision TEXT,
+  updated_at INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (conversation_id, locale)
 );
 
@@ -2664,7 +2671,48 @@ CREATE TABLE next_turn_suggestion_feedback (
   event TEXT NOT NULL CHECK (event IN ('shown', 'accepted', 'dismissed', 'submitted')),
   edited INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL,
+  agent_id TEXT NOT NULL DEFAULT 'main',
+  locale TEXT NOT NULL DEFAULT 'zh',
+  intent TEXT,
+  style_tag TEXT,
   PRIMARY KEY (suggestion_id, impression_id, event)
+);
+
+CREATE TABLE next_turn_intent_priors (
+  agent_id TEXT NOT NULL,
+  locale TEXT NOT NULL CHECK (locale IN ('zh', 'en')),
+  dimension TEXT NOT NULL CHECK (dimension IN ('intent', 'style')),
+  bucket TEXT NOT NULL,
+  decayed_shown REAL NOT NULL DEFAULT 0,
+  decayed_accepted REAL NOT NULL DEFAULT 0,
+  decayed_submitted REAL NOT NULL DEFAULT 0,
+  decayed_edited REAL NOT NULL DEFAULT 0,
+  decayed_dismissed REAL NOT NULL DEFAULT 0,
+  decayed_implicit_match REAL NOT NULL DEFAULT 0,
+  avg_actual_char_len REAL NOT NULL DEFAULT 0,
+  actual_len_weight REAL NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (agent_id, locale, dimension, bucket)
+);
+
+CREATE TABLE next_turn_suggestion_outcomes (
+  outcome_id TEXT PRIMARY KEY,
+  conversation_id TEXT NOT NULL REFERENCES sessions(conversation_id) ON DELETE CASCADE,
+  agent_id TEXT NOT NULL,
+  locale TEXT NOT NULL CHECK (locale IN ('zh', 'en')),
+  suggestion_id TEXT NOT NULL,
+  source_run_id TEXT NOT NULL,
+  suggested_prompt TEXT NOT NULL,
+  suggested_intent TEXT NOT NULL,
+  suggested_style TEXT NOT NULL,
+  candidates_summary_json TEXT,
+  feedback_state TEXT NOT NULL CHECK (feedback_state IN ('submitted_exact', 'submitted_edited', 'dismissed', 'ignored_followed')),
+  actual_next_preview TEXT NOT NULL,
+  actual_next_char_len INTEGER NOT NULL,
+  actual_next_hash TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  delete_after INTEGER NOT NULL,
+  synthesized_at INTEGER
 );
 
 CREATE TABLE task_allocations (
@@ -3466,6 +3514,8 @@ CREATE INDEX agent_selection_request ON agent_selection_records(assistant_reques
 CREATE INDEX agent_selection_origin ON agent_selection_records(conversation_id, created_at);
 
 CREATE INDEX idx_next_turn_feedback_created ON next_turn_suggestion_feedback(created_at);
+CREATE INDEX idx_next_turn_outcomes_pending ON next_turn_suggestion_outcomes(agent_id, synthesized_at, created_at);
+CREATE INDEX idx_next_turn_outcomes_delete_after ON next_turn_suggestion_outcomes(delete_after);
 
 CREATE INDEX task_allocations_pending ON task_allocations(status, next_attempt_at, lease_expires_at);
 
@@ -4532,6 +4582,7 @@ CREATE TABLE conversation_subscriptions (
   conversation_id TEXT NOT NULL REFERENCES sessions(conversation_id) ON DELETE CASCADE,
   transcript_id TEXT NOT NULL,
   agent_id TEXT NOT NULL,
+  project_id TEXT,
   purpose TEXT NOT NULL,
   resource TEXT NOT NULL,
   pending_action TEXT,
@@ -4619,12 +4670,20 @@ CREATE TABLE subscription_publications (
 CREATE TRIGGER subscription_scope_changed
 AFTER UPDATE OF active_transcript_id, agent_id, project_id, status, hidden_from_session_list, source_channel, parent_conversation_id ON sessions
 WHEN OLD.active_transcript_id <> NEW.active_transcript_id OR OLD.agent_id <> NEW.agent_id
-  OR NEW.project_id IS NOT NULL OR NEW.status NOT IN ('active','pinned')
+  OR OLD.project_id IS NOT NEW.project_id OR NEW.status NOT IN ('active','pinned')
   OR NEW.hidden_from_session_list=1 OR NEW.source_channel <> 'webchat' OR NEW.parent_conversation_id IS NOT NULL
 BEGIN
   UPDATE conversation_subscriptions SET state=CASE state WHEN 'draft' THEN 'cancelled' ELSE 'paused' END,
     revision=revision+1,pending_action=NULL
     WHERE conversation_id=NEW.conversation_id AND state IN ('draft','active');
+END;
+
+CREATE TRIGGER subscription_project_deleted
+AFTER DELETE ON projects
+BEGIN
+  UPDATE conversation_subscriptions SET state=CASE state WHEN 'draft' THEN 'cancelled' ELSE 'paused' END,
+    revision=revision+1,pending_action=NULL
+    WHERE project_id=OLD.project_id AND state IN ('draft','active');
 END;
 
 CREATE TRIGGER subscription_invalidate

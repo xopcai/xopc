@@ -189,7 +189,7 @@ describe('DesktopManagedBrowserDriver & Electron native WebContentsView routing'
     expect(strictDriver.kind).toBe('extension');
   });
 
-  it('prefers the built-in WebContentsView in Electron even when the Chrome extension is connected', async () => {
+  it('prefers a connected Chrome extension over the built-in WebContentsView unless builtin is explicitly requested', async () => {
     process.env.XOPC_SERVICE_MARKER = 'electron';
     const desktopEndpoint = {
       endpointId: 'ep-electron-local',
@@ -214,16 +214,35 @@ describe('DesktopManagedBrowserDriver & Electron native WebContentsView routing'
       },
       invocations: { invoke: vi.fn() },
     } as any;
-    const cfg = BrowserConfigSchema.parse({ driver: { kind: 'extension' } });
 
-    const driver = await createBrowserDriver(cfg, endpoints, {
+    const extCfg = BrowserConfigSchema.parse({ driver: { kind: 'extension' } });
+    const extDriver = await createBrowserDriver(extCfg, endpoints, {
       allowElectronFallback: true,
+      preferConnectedExtension: true,
     });
-    expect(driver).toBeInstanceOf(DesktopManagedBrowserDriver);
-    expect(driver.kind).toBe('desktop');
+    expect(extDriver).toBeInstanceOf(ExtensionDriver);
+    expect(extDriver.kind).toBe('extension');
+
+    // Default playwright config also prefers a connected Chrome extension in auto mode.
+    const defaultCfg = BrowserConfigSchema.parse(undefined);
+    const autoDriver = await createBrowserDriver(defaultCfg, endpoints, {
+      allowElectronFallback: true,
+      preferConnectedExtension: true,
+    });
+    expect(autoDriver).toBeInstanceOf(ExtensionDriver);
+    expect(autoDriver.kind).toBe('extension');
+
+    // Explicit builtin requests (preferConnectedExtension: false) still use DesktopManagedBrowserDriver.
+    const forcedBuiltin = await createBrowserDriver(defaultCfg, endpoints, {
+      allowElectronFallback: true,
+      preferConnectedExtension: false,
+      extensionConnected: false,
+    });
+    expect(forcedBuiltin).toBeInstanceOf(DesktopManagedBrowserDriver);
+    expect(forcedBuiltin.kind).toBe('desktop');
 
     // Explicit Chrome bindings use the attached-extension runtime, which never sets allowElectronFallback.
-    const attached = await createBrowserDriver(cfg, endpoints, {});
+    const attached = await createBrowserDriver(extCfg, endpoints, {});
     expect(attached).toBeInstanceOf(ExtensionDriver);
   });
 

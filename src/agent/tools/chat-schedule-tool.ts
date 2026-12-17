@@ -80,6 +80,9 @@ const ChatScheduleToolSchema = Type.Object({
   expiresInHours: Type.Optional(Type.Union([Type.Number({ minimum: 0.25, maximum: 720 }), Type.Null()], {
     description: `For propose: optional auto-expiration window in hours (default ${DEFAULT_CHAT_SCHEDULE_EXPIRES_HOURS}; null for no expiration).`,
   })),
+  scheduleId: Type.Optional(Type.String({
+    description: 'For stop/pause/resume: optional schedule ID (e.g. cs_...) when the conversation has multiple schedules.',
+  })),
   reason: Type.Optional(Type.String({
     description: 'For stop: concise explanation of why the schedule is being stopped.',
   })),
@@ -103,6 +106,7 @@ type ChatScheduleToolInput = {
   stopCondition?: string;
   maxRuns?: number | null;
   expiresInHours?: number | null;
+  scheduleId?: string;
   reason?: string;
   evidence?: string;
 };
@@ -169,23 +173,29 @@ export function createChatScheduleTool(
 
       try {
         if (params.action === 'get') {
-          const state = service.getState(conversationId, 5);
+          const state = service.getState(conversationId, 10);
           const lines: string[] = [];
-          if (state.schedule) {
-            lines.push(`Current schedule: ${formatScheduleSummary(state.schedule)}`);
-            if (state.schedule.watchPrompt) lines.push(`Watch check: ${state.schedule.watchPrompt}`);
-            lines.push(`Main chat prompt: ${state.schedule.prompt}`);
-            if (state.schedule.watcherState) lines.push(`Watcher cursor: ${state.schedule.watcherState}`);
+          if (state.schedules.length > 0) {
+            lines.push(`Schedules (${state.schedules.length}):`);
+            for (const sched of state.schedules) {
+              lines.push(`- ${formatScheduleSummary(sched)}`);
+              if (sched.watchPrompt) lines.push(`  Watch check: ${sched.watchPrompt}`);
+              lines.push(`  Main chat prompt: ${sched.prompt}`);
+              if (sched.watcherState) lines.push(`  Watcher cursor: ${sched.watcherState}`);
+            }
           } else {
             lines.push('No active or recent watch/schedule in this conversation.');
           }
-          if (state.draft) {
-            lines.push(`Pending draft proposal: ${formatScheduleSummary(state.draft)}`);
+          if (state.drafts.length > 0) {
+            lines.push(`Pending draft proposals (${state.drafts.length}):`);
+            for (const draft of state.drafts) {
+              lines.push(`- ${formatScheduleSummary(draft)}`);
+            }
           }
           if (state.runs.length > 0) {
             lines.push(
-              'Recent checks: ' + state.runs.slice(0, 5).map((r) =>
-                `#${r.roundNumber} ${r.status}${r.decision ? `:${r.decision}` : ''}${r.skipReason ? `(${r.skipReason})` : ''}`,
+              'Recent checks: ' + state.runs.slice(0, 8).map((r) =>
+                `[${r.scheduleId}] #${r.roundNumber} ${r.status}${r.decision ? `:${r.decision}` : ''}${r.skipReason ? `(${r.skipReason})` : ''}`,
               ).join(', '),
             );
           }
@@ -272,6 +282,7 @@ export function createChatScheduleTool(
             return textResult('Missing required field `reason` for stop.', { ok: false });
           }
           const stopped = service.stopByAgent(conversationId, {
+            scheduleId: params.scheduleId?.trim() || undefined,
             reason,
             evidence: params.evidence?.trim(),
           });
@@ -283,19 +294,28 @@ export function createChatScheduleTool(
 
         if (params.action === 'pause') {
           const state = service.getState(conversationId, 1);
-          if (!state.schedule || state.schedule.status !== 'active') {
+          const requestedId = params.scheduleId?.trim();
+          const target = requestedId
+            ? state.schedules.find((s) => s.id === requestedId && s.status === 'active')
+            : state.schedules.find((s) => s.status === 'active');
+          if (!target) {
             return textResult('There is no active scheduled follow-up to pause in this conversation.', { ok: false });
           }
-          const updated = service.update(conversationId, state.schedule.id, { status: 'paused' });
+          const updated = service.update(conversationId, target.id, { status: 'paused' });
           return textResult(`Scheduled follow-up paused (${updated.id}).`, { ok: true, schedule: updated });
         }
 
         if (params.action === 'resume') {
           const state = service.getState(conversationId, 1);
-          if (!state.schedule || (state.schedule.status !== 'paused' && state.schedule.status !== 'completed' && state.schedule.status !== 'expired')) {
+          const requestedId = params.scheduleId?.trim();
+          const canResume = (s: ChatSchedule) => s.status === 'paused' || s.status === 'completed' || s.status === 'expired';
+          const target = requestedId
+            ? state.schedules.find((s) => s.id === requestedId && canResume(s))
+            : state.schedules.find(canResume);
+          if (!target) {
             return textResult('There is no paused or stopped scheduled follow-up to resume in this conversation.', { ok: false });
           }
-          const updated = service.update(conversationId, state.schedule.id, { status: 'active' });
+          const updated = service.update(conversationId, target.id, { status: 'active' });
           return textResult(
             `Scheduled follow-up resumed (${updated.id}, ${describeScheduleRule(updated.schedule)}).`,
             { ok: true, schedule: updated },

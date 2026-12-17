@@ -417,6 +417,7 @@ export class AgentToolsFactory {
       checkExtensionInstall: false,
       desktopManagedConnected: Boolean(this.desktopManagedBrowserEndpointId()),
       allowElectronFallback: true,
+      preferConnectedExtension: true,
     });
     this.browserReadinessCache = { key, expiresAt: now + 30_000, inflight };
     try {
@@ -544,6 +545,7 @@ export class AgentToolsFactory {
           storageStatePath: defaultBrowserProfilePath(),
           getConversationId: (sessionId) => runtime.getTaskKeyForSession(sessionId),
           allowElectronFallback: true,
+          preferConnectedExtension: !builtin,
           extensionConnected: !builtin && this.hasBrowserEndpoint(),
         });
       },
@@ -575,7 +577,10 @@ export class AgentToolsFactory {
         }
         return 'desktop';
       },
-      isElectronManaged: () => isElectronEmbeddedGateway() && Boolean(this.desktopManagedBrowserEndpointId()),
+      preferExtension: () => !builtin && this.hasBrowserEndpoint(),
+      isElectronManaged: () => (builtin || !this.hasBrowserEndpoint())
+        && isElectronEmbeddedGateway()
+        && Boolean(this.desktopManagedBrowserEndpointId()),
     });
     return runtime;
   }

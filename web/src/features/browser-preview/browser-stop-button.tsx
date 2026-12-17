@@ -15,7 +15,7 @@ export function BrowserStopButton({ zh, disabled, stopping, onStop }: {
   return (
     <>
       <Button type="button" title={label} variant="ghost" disabled={disabled} onClick={() => setConfirming(true)}
-        className="h-7 gap-1 px-2 text-xs text-fg-muted hover:text-danger">
+        className="h-7 shrink-0 gap-1 px-2 text-xs text-fg-muted hover:text-danger">
         <Square className="size-2.5 fill-current @max-[30rem]/preview:size-3.5" aria-hidden />
         <span className="@max-[30rem]/preview:sr-only">{stopping ? (zh ? '正在停止…' : 'Stopping…') : label}</span>
       </Button>

@@ -36,8 +36,8 @@ import type {
   ManagedWebRtcPublisherSession,
 } from './browser-driver.js';
 
-const DESKTOP_FRAME_ACTIVE_INTERVAL_MS = 66;
-const DESKTOP_FRAME_IDLE_INTERVAL_MS = 180;
+const DESKTOP_FRAME_ACTIVE_INTERVAL_MS = 120;
+const DESKTOP_FRAME_IDLE_INTERVAL_MS = 350;
 const DESKTOP_FRAME_ACTIVE_WINDOW_MS = 1500;
 
 export interface DesktopManagedBrowserDriverOptions {

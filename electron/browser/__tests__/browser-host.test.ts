@@ -62,6 +62,9 @@ describe('native browser host', () => {
     const host = new EmbeddedBrowserHost(win), a = host.ensure(owner());
     host.present(a.id, { x: 700, y: 60, width: 500, height: 900 });
     expect(mocks.views[0].setBounds).toHaveBeenLastCalledWith({ x: 700, y: 60, width: 300, height: 740 });
+    const countAfterFirst = mocks.views[0].setBounds.mock.calls.length;
+    host.present(a.id, { x: 700, y: 60, width: 500, height: 900 });
+    expect(mocks.views[0].setBounds).toHaveBeenCalledTimes(countAfterFirst);
     host.present(a.id, null); expect(mocks.views[0].webContents.dead).toBe(false); expect(win.contentView.removeChildView).toHaveBeenCalled();
   });
   it('converts renderer CSS bounds to native DIP at application zoom', () => {

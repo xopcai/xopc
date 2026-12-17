@@ -333,4 +333,62 @@ describe('ChatScheduleService, Sidecar Watcher, and chat_schedule tool', () => {
     expect(result.input.mode).toBe('watch');
     expect(result.missingDetails.length).toBeGreaterThanOrEqual(2);
   });
+
+  it('supports multiple concurrent active schedules and drafts in a single conversation', async () => {
+    const { service, events } = createService();
+    const tool = createChatScheduleTool({
+      getChatScheduleService: () => service,
+      getCurrentConversationId: () => conversationId,
+    });
+
+    const first = service.create(conversationId, {
+      mode: 'watch',
+      watchPrompt: 'Watch PR #101',
+      prompt: 'Handle PR #101 comments',
+      schedule: { kind: 'interval', everyMs: 5 * 60_000 },
+    });
+    const draftA = service.proposeDraft(conversationId, {
+      mode: 'watch',
+      watchPrompt: 'Watch CI build #202',
+      prompt: 'Report CI build #202 result',
+      schedule: { kind: 'interval', everyMs: 3 * 60_000 },
+    });
+    const draftB = service.proposeDraft(conversationId, {
+      mode: 'direct',
+      prompt: 'Hourly status summary',
+      schedule: { kind: 'interval', everyMs: 60 * 60_000 },
+    });
+
+    const beforeActivate = service.getState(conversationId);
+    expect(beforeActivate.schedules.map((s) => s.id)).toEqual([first.id]);
+    expect(beforeActivate.drafts.map((d) => d.id).sort()).toEqual([draftA.id, draftB.id].sort());
+
+    // Activating draftA keeps first active and keeps draftB pending.
+    service.activateDraft(conversationId, draftA.id);
+    const afterActivate = service.getState(conversationId);
+    expect(afterActivate.schedules.map((s) => s.id)).toEqual([draftA.id, first.id]);
+    expect(afterActivate.schedules.every((s) => s.status === 'active')).toBe(true);
+    expect(afterActivate.drafts.map((d) => d.id)).toEqual([draftB.id]);
+
+    // Stopping a specific schedule via agent tool leaves the other active.
+    const stopRes = await tool.execute('tc-stop-specific', {
+      action: 'stop',
+      scheduleId: first.id,
+      reason: 'PR #101 merged',
+    });
+    expect(stopRes.details.ok).toBe(true);
+    const afterStop = service.getState(conversationId);
+    expect(afterStop.schedules.find((s) => s.id === first.id)?.status).toBe('completed');
+    expect(afterStop.schedules.find((s) => s.id === draftA.id)?.status).toBe('active');
+    const lastEvent = events.at(-1) as { schedule?: { id: string; status: string }; schedules?: Array<{ id: string }> };
+    expect(lastEvent.schedule?.id).toBe(first.id);
+    expect(lastEvent.schedule?.status).toBe('completed');
+    expect(lastEvent.schedules?.length).toBe(2);
+
+    // Reactivating first keeps draftA active; transcript reset pauses all active schedules.
+    service.update(conversationId, first.id, { status: 'active' });
+    expect(service.getState(conversationId).schedules.filter((s) => s.status === 'active')).toHaveLength(2);
+    service.pauseOnTranscriptReset(conversationId);
+    expect(service.getState(conversationId).schedules.every((s) => s.status === 'paused')).toBe(true);
+  });
 });

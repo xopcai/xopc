@@ -84,6 +84,7 @@ export function ChatComposerDock({
   const { data: scheduleState, mutate: mutateSchedule } = useChatSchedule(conversationId, scheduleEnabled);
   const [scheduleDialogOpen, setScheduleDialogOpen] = useState<boolean | null>(null);
   const [scheduleDialogTab, setScheduleDialogTab] = useState<'config' | 'runs'>('config');
+  const [scheduleDialogTargetId, setScheduleDialogTargetId] = useState<string | 'new' | undefined>(undefined);
   const [scheduleDialogPrefill, setScheduleDialogPrefill] = useState<OpenChatScheduleDialogDetail['prefill']>(undefined);
 
   useEffect(() => {
@@ -92,12 +93,16 @@ export function ChatComposerDock({
       const detail = (event as CustomEvent<OpenChatScheduleDialogDetail>).detail;
       if (!detail || detail.conversationId !== conversationId) return;
       setScheduleDialogTab(detail.initialTab ?? 'config');
+      setScheduleDialogTargetId(detail.scheduleId);
       setScheduleDialogPrefill(detail.prefill);
       setScheduleDialogOpen(true);
     };
     window.addEventListener(OPEN_CHAT_SCHEDULE_DIALOG_EVENT, onOpen);
     return () => window.removeEventListener(OPEN_CHAT_SCHEDULE_DIALOG_EVENT, onOpen);
   }, [conversationId, scheduleEnabled]);
+
+  const activeSchedulesList = scheduleState?.schedules ?? (scheduleState?.schedule ? [scheduleState.schedule] : []);
+  const activeDraftsList = scheduleState?.drafts ?? (scheduleState?.draft ? [scheduleState.draft] : []);
 
   return (
     <div
@@ -180,13 +185,13 @@ export function ChatComposerDock({
           ) : null}
           <ReadAloudDock />
           <DeviceInteractionPanel conversationId={conversationId} />
-          {scheduleEnabled && conversationId && (scheduleState?.schedule || scheduleState?.draft) ? (
+          {scheduleEnabled && conversationId && (activeSchedulesList.length > 0 || activeDraftsList.length > 0) ? (
             <ChatScheduleDock
               conversationId={conversationId}
               currentAgentId={composerProps.currentAgentId}
-              schedule={scheduleState?.schedule ?? null}
-              draft={scheduleState?.draft ?? null}
-              latestRun={scheduleState?.runs[0] ?? null}
+              schedules={activeSchedulesList}
+              drafts={activeDraftsList}
+              runs={scheduleState?.runs ?? []}
               language={language}
               onStateMutated={() => void mutateSchedule()}
             />
@@ -200,7 +205,7 @@ export function ChatComposerDock({
             <ChatComposer
               {...composerProps}
               scheduleAvailable={scheduleEnabled}
-              schedule={scheduleState?.schedule ?? scheduleState?.draft ?? undefined}
+              schedule={activeSchedulesList[0] ?? activeDraftsList[0] ?? undefined}
             />
           </div>
           {scheduleEnabled && conversationId && scheduleDialogOpen !== null ? (
@@ -208,13 +213,18 @@ export function ChatComposerDock({
               open={scheduleDialogOpen}
               onOpenChange={(nextOpen) => {
                 setScheduleDialogOpen(nextOpen);
-                if (!nextOpen) setScheduleDialogPrefill(undefined);
+                if (!nextOpen) {
+                  setScheduleDialogPrefill(undefined);
+                  setScheduleDialogTargetId(undefined);
+                }
               }}
               conversationId={conversationId}
               currentAgentId={composerProps.currentAgentId}
-              schedule={scheduleState?.schedule ?? null}
+              schedules={activeSchedulesList}
+              drafts={activeDraftsList}
               runs={scheduleState?.runs ?? []}
               initialTab={scheduleDialogTab}
+              initialScheduleId={scheduleDialogTargetId}
               prefill={scheduleDialogPrefill}
               language={language}
               onStateMutated={() => void mutateSchedule()}

@@ -350,4 +350,112 @@ describe('ElectronManagedBrowserExecutor captureFrame fallback', () => {
     expect(cropped.height).toBe(180);
     expect(Buffer.from(cropped.data, 'base64').toString()).toBe('crop:100,120,220x180');
   });
+
+  it('defers Network.getResponseBody until network action is requested and detaches CDP on detachSession', async () => {
+    let attached = false;
+    let messageHandler: ((event: unknown, method: string, params: unknown) => void) | undefined;
+    const attach = vi.fn(() => { attached = true; });
+    const detach = vi.fn(() => { attached = false; });
+    const removeListener = vi.fn((event: string, fn: unknown) => {
+      if (event === 'message' && fn === messageHandler) messageHandler = undefined;
+    });
+    const sendCommand = vi.fn(async (method: string, params?: Record<string, unknown>) => {
+      if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'main' } } };
+      if (method === 'Network.getResponseBody' && params?.requestId === 'req-1') {
+        return { body: JSON.stringify({ ok: true, count: 3 }), base64Encoded: false };
+      }
+      return {};
+    });
+    const wc = {
+      isDestroyed: () => false,
+      isLoading: () => false,
+      isLoadingMainFrame: () => false,
+      getURL: () => 'https://example.com/app',
+      getTitle: () => 'App',
+      executeJavaScript: vi.fn(async () => []),
+      executeJavaScriptInIsolatedWorld: vi.fn(async (_world: number, [{ code }]: Array<{ code: string }>) => {
+        if (code.includes('"op":"observe"')) {
+          return { url: 'https://example.com/app', title: 'App', nodes: [], omittedNodeCount: 0 };
+        }
+        return true;
+      }),
+      debugger: {
+        isAttached: () => attached,
+        attach,
+        detach,
+        on: vi.fn((event: string, fn: (e: unknown, m: string, p: unknown) => void) => {
+          if (event === 'message') messageHandler = fn;
+        }),
+        once: vi.fn(),
+        removeListener,
+        sendCommand,
+      },
+    } as unknown as Electron.WebContents;
+    const target: ManagedWebContentsTarget = {
+      tabId: 'net-tab',
+      contents: wc,
+      documentGeneration: () => 1,
+      markProgrammaticNavigation: vi.fn(),
+      setActionLabel: vi.fn(),
+    };
+
+    const executor = new ElectronManagedBrowserExecutor();
+    await executor.execute(target, 'sess-net', { action: 'observe', visual: 'never' });
+    expect(messageHandler).toBeDefined();
+
+    // Emit network events: loadingFinished must NOT eagerly call Network.getResponseBody.
+    messageHandler?.({}, 'Network.requestWillBeSent', { requestId: 'req-1', request: { method: 'GET' } });
+    messageHandler?.({}, 'Network.responseReceived', {
+      requestId: 'req-1',
+      type: 'Fetch',
+      response: { url: 'https://example.com/api/items', status: 200, mimeType: 'application/json' },
+    });
+    messageHandler?.({}, 'Network.loadingFinished', { requestId: 'req-1' });
+
+    expect(sendCommand).not.toHaveBeenCalledWith('Network.getResponseBody', expect.anything());
+
+    // Calling network action lazily fetches and sanitizes the matched body.
+    const netRes = await executor.execute(target, 'sess-net', { action: 'network', urlIncludes: '/api/items' });
+    expect(netRes.ok).toBe(true);
+    expect(sendCommand).toHaveBeenCalledWith('Network.getResponseBody', { requestId: 'req-1' });
+    if (netRes.ok && netRes.receipt.network) {
+      expect(netRes.receipt.network.entries[0]?.bodyJson).toEqual({ ok: true, count: 3 });
+    }
+
+    // Releasing the session disables CDP domains, removes listeners, and detaches debugger.
+    await executor.detachSession(wc);
+    expect(sendCommand).toHaveBeenCalledWith('Fetch.disable');
+    expect(sendCommand).toHaveBeenCalledWith('Network.disable');
+    expect(sendCommand).toHaveBeenCalledWith('Target.setAutoAttach', {
+      autoAttach: false,
+      waitForDebuggerOnStart: false,
+    });
+    expect(removeListener).toHaveBeenCalledWith('message', expect.any(Function));
+    expect(detach).toHaveBeenCalledTimes(1);
+    expect(attached).toBe(false);
+  });
+
+  it('coalesces concurrent captureFrame calls for the same WebContents', async () => {
+    let resolveCapture!: (value: unknown) => void;
+    const capturePage = vi.fn(() => new Promise((resolve) => { resolveCapture = resolve; }));
+    const wc = {
+      isDestroyed: () => false,
+      getURL: () => 'https://example.com/live',
+      getTitle: () => 'Live',
+      capturePage,
+      executeJavaScriptInIsolatedWorld: vi.fn(async () => ({ w: 800, h: 600 })),
+    } as unknown as Electron.WebContents;
+
+    const executor = new ElectronManagedBrowserExecutor();
+    const p1 = executor.captureFrame(wc);
+    const p2 = executor.captureFrame(wc);
+    resolveCapture({
+      isEmpty: () => false,
+      getSize: () => ({ width: 800, height: 600 }),
+      toJPEG: () => Buffer.from('frame-bytes'),
+    });
+    const [f1, f2] = await Promise.all([p1, p2]);
+    expect(capturePage).toHaveBeenCalledTimes(1);
+    expect(f1.data).toBe(f2.data);
+  });
 });

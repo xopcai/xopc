@@ -121,6 +121,15 @@ describe('browser readiness', () => {
     expect(playwrightDoctor).toHaveBeenCalledOnce();
   });
 
+  it('treats playwright driver as ready when a connected Chrome extension is preferred', async () => {
+    playwrightDoctor.mockResolvedValue({ installed: false, reason: 'missing' });
+    expect(await checkBrowserReadiness(cfg({ kind: 'playwright', headless: true }), {
+      extensionConnected: true,
+      preferConnectedExtension: true,
+    })).toBeNull();
+    expect(playwrightDoctor).not.toHaveBeenCalled();
+  });
+
   it('requires remote provider credentials', async () => {
     const error = await checkBrowserReadiness(cfg({ kind: 'remote', provider: 'browserbase' }));
     expect(error?.hint).toMatchObject({ driver: 'remote', reason: 'remote_api_key_missing' });

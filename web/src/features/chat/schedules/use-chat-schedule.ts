@@ -32,11 +32,15 @@ export function useChatSchedule(conversationId: string | null | undefined, enabl
             if (idx >= 0) runs[idx] = detail.latestRun;
             else runs.unshift(detail.latestRun);
           }
+          const schedules = detail.schedules ?? (detail.schedule ? [detail.schedule] : []);
+          const drafts = detail.drafts ?? (detail.draft ? [detail.draft] : []);
           return {
             conversationId,
-            schedule: detail.schedule,
-            draft: detail.draft,
-            runs: runs.slice(0, 25),
+            schedule: schedules[0] ?? detail.schedule,
+            draft: drafts[0] ?? detail.draft,
+            schedules,
+            drafts,
+            runs: runs.slice(0, 50),
           };
         },
         { revalidate: false },

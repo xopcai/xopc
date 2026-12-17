@@ -1,11 +1,14 @@
-import { ArrowUpRight, CheckCircle2, ChevronDown, ChevronUp, CreditCard, Globe, Hand, KeyRound, Lock, Maximize2, ShieldCheck } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowUpRight, CheckCircle2, CreditCard, Globe, Hand, KeyRound, Lock, Maximize2, ShieldCheck } from 'lucide-react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { projectBrowserActivityDetails, toolActivityId, type BrowserActivityDriver, type BrowserActivityStep, type TurnOutcomeDeliverable } from '@xopcai/gateway-contract';
 
 import { Button } from '@/components/ui/button';
-import { assistanceHint, assistanceTitle, canResumeWait, isChromePreviewPaused, openBrowserActivity, resumeManagedBrowserTask, stopManagedBrowserTask, useBrowserPreviewStatus, type BrowserPreviewStatus } from '@/features/browser-preview/managed-browser-control';
+import { useEmbeddedBrowserStore } from '@/features/browser/browser-store';
+import { localizeActionLabel, resolveBrowserDriver, resolveBrowserOpenAction, resolveBrowserSite, resolveBrowserSourceLabel } from '@/features/browser-preview/browser-activity-presentation';
 import { BrowserStopButton } from '@/features/browser-preview/browser-stop-button';
+import { useLiveBrowserCardRegistry } from '@/features/browser-preview/live-browser-card-registry';
+import { assistanceHint, assistanceTitle, canResumeWait, isChromePreviewPaused, openBrowserActivity, resumeManagedBrowserTask, stopManagedBrowserTask, useBrowserPreviewStatus, type BrowserPreviewStatus } from '@/features/browser-preview/managed-browser-control';
 import { ManagedBrowserThumbnail } from '@/features/browser-preview/managed-browser-thumbnail';
 import { parseToolResult } from '@/features/chat/tool-results/parse-tool-result';
 import { AttachmentRenderer } from '@/features/chat/attachments/attachment-renderer';
@@ -13,6 +16,7 @@ import { attachmentFromDeliverable } from '@/features/chat/attachments/attachmen
 import { apiFetch } from '@/lib/fetch';
 import { apiUrl } from '@/lib/url';
 import { useLocaleStore } from '@/stores/locale-store';
+import { useRightWorkspaceStore } from '@/stores/right-workspace-store';
 
 import type { MessageContent } from './messages.types';
 
@@ -89,42 +93,6 @@ const issueLabels: Record<string, [string, string]> = {
   UNSUPPORTED_PAGE: ['此页面不支持浏览器操作', 'This page does not support browser operations'],
 };
 
-function localizeActionLabel(raw: string | undefined, zh: boolean): string | undefined {
-  if (!raw?.trim()) return undefined;
-  const label = raw.trim();
-  if (!zh) return label;
-  if (label.startsWith('Opening ')) return `正在打开 ${label.slice(8)}`;
-  if (label.startsWith('Searching ')) return `正在搜索 ${label.slice(10)}`;
-  if (label.startsWith('Running ')) return `正在调用 ${label.slice(8)}`;
-  if (label.startsWith('Pressing ')) return `正在按键 ${label.slice(9)}`;
-  const map: Record<string, string> = {
-    'Opening page': '正在打开网页',
-    'Inspecting page': '正在查看页面',
-    'Reading page': '正在读取页面内容',
-    'Reading page data': '正在提取页面数据',
-    'Inspecting network': '正在查看网络响应',
-    'Working on page': '正在操作网页',
-    'Clicking element': '正在点击元素',
-    'Hovering element': '正在悬停查看',
-    'Filling saved login': '正在填入已保存的账号',
-    'Filling field': '正在填写表单',
-    'Choosing option': '正在选择选项',
-    'Unchecking option': '正在取消勾选',
-    'Checking option': '正在勾选选项',
-    'Scrolling up': '正在向上滚动',
-    'Scrolling down': '正在向下滚动',
-    'Waiting for page': '正在等待页面加载',
-    'Going back': '正在返回上一页',
-    'Going forward': '正在前往下一页',
-    'Reloading page': '正在刷新页面',
-    'Uploading file': '正在上传文件',
-    'Opening new tab': '正在打开新标签页',
-    'Switching tab': '正在切换标签页',
-    'Managing tabs': '正在管理标签页',
-  };
-  return map[label] ?? label;
-}
-
 function OutcomeReceiptThumbnail({ conversationId, runId, zh }: {
   conversationId: string;
   runId?: string;
@@ -182,7 +150,6 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
   const { search } = useLocation();
   const card = useRef<HTMLElement>(null);
   const clientId = useMemo(() => crypto.randomUUID(), []);
-  const [thumbnailHiddenFor, setThumbnailHiddenFor] = useState<string>();
   const [stopping, setStopping] = useState(false);
   const [resumingWait, setResumingWait] = useState(false);
   const activity = recordedActivity ?? emptyBrowserActivity;
@@ -193,6 +160,8 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
     !readonly && (streaming || activity.waitId || Boolean(recordedActivity && runId)) ? conversationId : null, trackLive ? 1200 : 0,
   );
   const target = readonly ? undefined : browserTargetForTurn(data, recordedActivity, streaming, runId);
+  const stopped = Boolean(data?.stopped && (Boolean(data.runId && data.runId === runId) || Boolean(activity.waitId && activity.sessionId === data.browserSessionId)));
+  const isLiveCard = Boolean(conversationId && target && !stopped && target.status !== 'ended');
   useEffect(() => {
     setTrackingWait(Boolean(target?.assistanceId || target?.status === 'human'));
   }, [target?.assistanceId, target?.status]);
@@ -203,13 +172,38 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
     }
   }, [search, target?.assistanceId, target?.status]);
   useEffect(() => { setActionError(''); }, [target?.browserSessionId, target?.assistanceId, target?.status]);
+  useLayoutEffect(() => {
+    if (!isLiveCard || !conversationId) return;
+    const element = card.current;
+    if (!element) return;
+    const { register, unregister } = useLiveBrowserCardRegistry.getState();
+    register(conversationId, element);
+    return () => unregister(conversationId, element);
+  }, [conversationId, isLiveCard]);
+  const activeWorkspaceBrowserTabId = useRightWorkspaceStore((state) => {
+    if (!conversationId || typeof window === 'undefined' || !window.electronAPI?.browser) return undefined;
+    const pane = state.panes[conversationId];
+    if (!pane?.open || !pane.activeId) return undefined;
+    const activeTab = pane.tabs.find((tab) => tab.id === pane.activeId);
+    return activeTab?.kind === 'browser' ? activeTab.id : undefined;
+  });
+  const nativeSessionVisible = useEmbeddedBrowserStore((state) => {
+    if (!activeWorkspaceBrowserTabId || !target?.browserSessionId) return false;
+    const tab = state.tabs[activeWorkspaceBrowserTabId];
+    return Boolean(
+      tab
+      && !tab.crashed
+      && !tab.error
+      && tab.managed?.sessionId === target.browserSessionId
+      && tab.managed.status !== 'idle',
+    );
+  });
   if (!recordedActivity && !target) return null;
 
   const needsUser = target?.status === 'needs_user';
   const human = target?.status === 'human';
   const chromePreviewPaused = isChromePreviewPaused(target);
   const resuming = target?.assistanceStatus === 'queued' || target?.assistanceStatus === 'resuming';
-  const stopped = data?.stopped && (Boolean(data.runId && data.runId === runId) || Boolean(activity.waitId && activity.sessionId === data.browserSessionId));
   const canShowThumbnail = target?.mode === 'managed'
     && (target.status === 'running' || target.status === 'needs_user')
     && !target.takeoverPending
@@ -217,22 +211,21 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
     && !target.privacyPaused
     ? target.browserSessionId
     : undefined;
-  const showInlineViewport = Boolean(canShowThumbnail && conversationId && thumbnailHiddenFor !== canShowThumbnail);
+  // Skip redundant frame-capture polling when Electron's native WebContentsView is already visible side-by-side.
+  const showInlineViewport = Boolean(canShowThumbnail && conversationId && !nativeSessionVisible);
   const availableFiles = activity.files.filter(file => file.availability === 'available' && file.uri?.startsWith('media://outbound/'));
   const failedFiles = activity.files.filter(file => file.availability !== 'available');
-  const driver = target?.handoffBrowser === 'embedded' ? 'desktop'
-    : target?.driver ?? activity.driver ?? (target?.mode === 'extension' ? 'extension' : target?.mode === 'managed' ? 'playwright' : undefined);
-  const source = driver === 'extension' ? 'Chrome'
-    : browserSourceLabels[driver ?? 'unknown'][zh ? 0 : 1];
+  const driver = resolveBrowserDriver(target, activity.driver);
+  const source = resolveBrowserSourceLabel(driver, zh);
   const issue = activity.issue ? issueLabels[activity.issue]?.[zh ? 0 : 1] ?? (zh ? '浏览器操作未完成' : 'Browser operation did not complete') : undefined;
-  const site = (target?.url ? URL.parse(target.url)?.hostname : undefined) || activity.site;
+  const site = resolveBrowserSite(target, activity.site);
   const isSecure = Boolean(target?.url?.startsWith('https://'));
   const liveNarration = localizeActionLabel(target?.actionLabel, zh);
   const expanded = needsUser || human || resuming || target?.approvalPending || target?.takeoverPending || (!issue && !activity.files.length && (activity.running || Boolean(target)));
 
   const needsUserTitle = assistanceTitle(target?.assistanceCategory, zh);
   const pending = stopping || resumingWait;
-  const blocking = target?.approvalPending || target?.takeoverPending || resuming;
+  const blocking = Boolean(target?.approvalPending || target?.takeoverPending || resuming);
   const title = stopped ? (zh ? '浏览器任务已停止' : 'Browser task stopped')
     : target?.approvalPending ? (zh ? '等待你的安全授权确认' : 'Approval needed to continue')
     : target?.takeoverPending ? (zh ? '正在交接控制权…' : 'Transferring control…')
@@ -248,22 +241,15 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
                     : activity.waitId ? (zh ? '曾请求人工接管' : 'Manual takeover was requested')
                       : (zh ? '已使用浏览器' : 'Used the browser'));
 
-  const openAction = needsUser && target.handoffBrowser === 'embedded' ? (zh ? '前往原标签' : 'Open original tab')
-    : needsUser && target.mode === 'extension' ? (zh ? '在 Chrome 中继续' : 'Continue in Chrome')
-      : needsUser && !blocking ? (zh ? '接管浏览器' : 'Take control')
-        : human ? (zh ? '返回浏览器' : 'Return to browser')
-          : chromePreviewPaused ? (zh ? '查看操作指引' : 'View instructions')
-            : target?.mode === 'extension' ? (zh ? '查看 Chrome' : 'View Chrome')
-              : (zh ? '打开浏览器' : 'Open browser');
+  const openAction = resolveBrowserOpenAction(target, zh);
 
   const openWatch = target && conversationId
     ? () => openBrowserActivity(conversationId, target, needsUser && !blocking && target.mode === 'managed')
     : undefined;
-  const openTakeover = target && conversationId && target.mode === 'managed' && !human && !target.takeoverPending && !target.approvalPending && !resuming
-    ? () => openBrowserActivity(conversationId, target, true)
-    : undefined;
-  const canResumeDirectly = canResumeWait(target) && conversationId;
+  const canResumeDirectly = Boolean(canResumeWait(target) && conversationId);
   const canStopTask = Boolean(target && conversationId && target.mode === 'managed' && !stopped && target.status !== 'ended');
+  const showHeaderOpenButton = Boolean(openWatch && (!expanded || (!showInlineViewport && !needsUser && !blocking)));
+  const showAssistanceActions = Boolean(expanded && !stopped && needsUser && !blocking && (openWatch || canResumeDirectly));
 
   const runAction = async (action: 'resume' | 'stop') => {
     if (!target || !conversationId || pending) return;
@@ -284,7 +270,8 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
   };
 
   return (
-    <section ref={card} data-browser-activity data-browser-wait-id={needsUser ? target.assistanceId : undefined}
+    <section ref={card} data-browser-activity data-browser-activity-live={isLiveCard ? 'true' : undefined}
+      data-browser-wait-id={needsUser ? target.assistanceId : undefined}
       data-browser-activity-state={stopped ? 'stopped' : needsUser ? 'needs-user' : expanded ? 'active' : 'summary'}
       className={`w-full max-w-md self-start overflow-hidden rounded-2xl border bg-surface-panel text-sm ${
         needsUser ? 'border-amber-500/45' : 'border-edge'
@@ -317,38 +304,35 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
             <span className="truncate">{[site, source].filter(Boolean).join(' · ')}</span>
           </p>
         </div>
-        {canShowThumbnail && conversationId && expanded && !stopped ? (
-          <button
-            type="button"
-            onClick={() => setThumbnailHiddenFor(showInlineViewport ? canShowThumbnail : undefined)}
-            className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-fg-muted hover:bg-surface-hover hover:text-fg"
-            aria-expanded={showInlineViewport}
-            aria-label={showInlineViewport ? (zh ? '收起实时画面' : 'Collapse live preview') : (zh ? '展开实时画面' : 'Expand live preview')}
-            title={showInlineViewport ? (zh ? '收起实时画面' : 'Collapse live preview') : (zh ? '展开实时画面' : 'Expand live preview')}
-          >
-            {showInlineViewport ? <ChevronUp className="size-4" aria-hidden /> : <ChevronDown className="size-4" aria-hidden />}
-          </button>
-        ) : !expanded && openWatch ? (
-          <Button type="button" variant={needsUser && !blocking ? 'primary' : 'secondary'} className="h-7 gap-1 px-2 text-xs"
-            disabled={pending} onClick={openWatch}>
-            {openAction}
-            <ArrowUpRight className="size-3" aria-hidden />
-          </Button>
+        {(showHeaderOpenButton || (expanded && !stopped && canStopTask)) ? (
+          <div className="flex shrink-0 items-center gap-1">
+            {showHeaderOpenButton && openWatch ? (
+              <Button type="button" variant={needsUser && !blocking ? 'primary' : 'secondary'} className="h-7 gap-1 px-2 text-xs"
+                disabled={pending} onClick={openWatch}>
+                {openAction}
+                <ArrowUpRight className="size-3" aria-hidden />
+              </Button>
+            ) : null}
+            {expanded && !stopped && canStopTask ? (
+              <BrowserStopButton key={target?.browserSessionId} zh={zh} disabled={pending} stopping={stopping}
+                onStop={() => void runAction('stop')} />
+            ) : null}
+          </div>
         ) : null}
       </div>
 
       {/* Inline Live Mini-Browser Viewport */}
       {expanded && !stopped && showInlineViewport && canShowThumbnail && conversationId ? (
-        <div className="group/viewport relative border-y border-edge-subtle bg-surface-inset">
+        <div className="group/viewport relative border-t border-edge-subtle bg-surface-inset">
           {openWatch ? (
             <button
               type="button"
               disabled={pending} onClick={openWatch}
-              className="relative block w-full text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
+              className="relative block w-full cursor-pointer text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
               aria-label={openAction}
             >
               <ManagedBrowserThumbnail key={canShowThumbnail} conversationId={conversationId} sessionId={canShowThumbnail} zh={zh} />
-              <span className="pointer-events-none absolute right-2 top-2 inline-flex items-center gap-1 rounded-full bg-black/60 px-2 py-0.5 text-[11px] font-medium text-white opacity-0 backdrop-blur-xs transition-opacity group-hover/viewport:opacity-100">
+              <span className="pointer-events-none absolute right-2 top-2 inline-flex items-center gap-1 rounded-full bg-black/60 px-2 py-0.5 text-[11px] font-medium text-white opacity-85 backdrop-blur-xs transition-opacity group-hover/viewport:opacity-100">
                 <Maximize2 className="size-3" aria-hidden />
                 {zh ? '放大' : 'Expand'}
               </span>
@@ -367,52 +351,30 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
         </div>
       ) : null}
 
-      {/* Muse 3-primitive footer bar: Open browser / Take control / Done, resume / Stop task */}
-      {expanded && !stopped ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-edge-subtle bg-surface-base/60 px-3 py-2">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {openWatch ? (
-              <Button
-                type="button"
-                variant={needsUser && !blocking ? 'primary' : 'secondary'}
-                disabled={pending} onClick={openWatch}
-                className="h-7 gap-1 px-2.5 text-xs"
-              >
-                {openAction}
-                {!needsUser ? <ArrowUpRight className="size-3" aria-hidden /> : null}
-              </Button>
-            ) : !needsUser ? (
-              <span className="text-xs text-fg-muted">
-                {resuming ? (zh ? '即将继续处理网页' : 'Continuing on the page') : (zh ? '正在打开页面' : 'Opening the page')}
-              </span>
-            ) : null}
-            {canResumeDirectly ? (
-              <Button
-                type="button"
-                variant="secondary"
-                disabled={pending}
-                onClick={() => { void runAction('resume'); }}
-                className="h-7 gap-1 px-2 text-xs"
-              >
-                <CheckCircle2 className="size-3" aria-hidden />
-                {resumingWait ? (zh ? '正在继续…' : 'Resuming…') : (zh ? '已完成，继续' : 'Done, resume')}
-              </Button>
-            ) : null}
-            {!needsUser && openTakeover ? (
-              <Button
-                type="button"
-                variant="ghost"
-                disabled={pending} onClick={openTakeover}
-                className="h-7 gap-1 px-2 text-xs text-fg-muted hover:text-fg"
-              >
-                <Hand className="size-3" aria-hidden />
-                {zh ? '接管浏览器' : 'Take control'}
-              </Button>
-            ) : null}
-          </div>
-          {canStopTask ? (
-            <BrowserStopButton key={target?.browserSessionId} zh={zh} disabled={pending} stopping={stopping}
-              onStop={() => void runAction('stop')} />
+      {/* Assistance actions when user intervention is explicitly required */}
+      {showAssistanceActions ? (
+        <div className="flex flex-wrap items-center gap-1.5 border-t border-edge-subtle bg-surface-base/60 px-3 py-2">
+          {openWatch ? (
+            <Button
+              type="button"
+              variant="primary"
+              disabled={pending} onClick={openWatch}
+              className="h-7 gap-1 px-2.5 text-xs"
+            >
+              {openAction}
+            </Button>
+          ) : null}
+          {canResumeDirectly ? (
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={pending}
+              onClick={() => { void runAction('resume'); }}
+              className="h-7 gap-1 px-2 text-xs"
+            >
+              <CheckCircle2 className="size-3" aria-hidden />
+              {resumingWait ? (zh ? '正在继续…' : 'Resuming…') : (zh ? '已完成，继续' : 'Done, resume')}
+            </Button>
           ) : null}
         </div>
       ) : null}
@@ -460,15 +422,6 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
     </section>
   );
 }
-
-const browserSourceLabels = {
-  desktop: ['应用内浏览器', 'In-app browser'],
-  playwright: ['应用内浏览器', 'In-app browser'],
-  cdp: ['已连接的浏览器', 'Connected browser'],
-  remote: ['云浏览器', 'Cloud browser'],
-  device: ['另一台设备上的浏览器', 'Browser on another device'],
-  unknown: ['浏览器', 'Browser'],
-} as const;
 
 const stepLabels = {
   navigate: ['打开网站', 'Open website'],

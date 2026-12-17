@@ -1,6 +1,6 @@
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 import { Type, type Static } from '@sinclair/typebox';
-import { appendProductDeliveryText, PRODUCT_DELIVERY_VERSION } from '@xopcai/gateway-contract';
+import { productReferenceDeepLink, productReferenceRoute } from '@xopcai/gateway-contract';
 
 import { createProductSearch, PRODUCT_SEARCH_KINDS } from '../../capabilities/runtime/product-search.js';
 import { canSearchConversation, canSearchHistoryEntry } from '../../session/history-recall-policy.js';
@@ -21,7 +21,7 @@ export function createProductSearchTool(
   return {
     name: 'product_search',
     label: 'Find chats, projects, tasks, and notes',
-    description: 'Find or open an existing xopc chat, project, task, or note at the user’s request. Returns clickable results with verified IDs. Use instead of web search for these objects. Leave ambiguous matches for the user to choose. Use session_search when the user wants to read or summarize conversation content.',
+    description: 'Find or open an existing xopc chat, project, task, or note at the user’s request. Returns matching items with verified IDs and xopc://open Markdown links you can include in your reply when presenting results. Use instead of web search for these objects. Leave ambiguous matches for the user to choose. Use session_search when the user wants to read or summarize conversation content.',
     parameters: schema,
     async execute(_id, params, signal) {
       const input = params as Static<typeof schema>;
@@ -43,17 +43,26 @@ export function createProductSearchTool(
           canReadEntry: (id, entryId, text) => canSearchHistoryEntry(history, id, entryId, text),
         } : undefined);
         const items = hits.slice(0, 6).map(({ reference }) => reference);
-        const delivery = {
-          version: PRODUCT_DELIVERY_VERSION,
-          operation: 'opened' as const,
-          presentation: { kind: 'table' as const, query, items, truncated: truncated || hits.length > items.length },
-        };
+        const resultTruncated = truncated || hits.length > items.length;
+        const openableLinks = items
+          .filter(item => productReferenceRoute(item) !== null)
+          .map(item => {
+            const locator = item.kind === 'task' ? { ...item, taskView: 'detail' as const } : item;
+            const label = item.title.replace(/[[\]()\r\n]/g, ' ').replace(/\s+/g, ' ').trim() || item.id;
+            return `[${label}](${productReferenceDeepLink(locator)})`;
+          });
+        const payload = JSON.stringify({
+          query,
+          items,
+          truncated: resultTruncated,
+          ...(!sessionSearchAvailable ? { sessionSearchAvailable } : {}),
+        });
+        const text = openableLinks.length
+          ? `${payload}\nOpen in xopc: ${openableLinks.join(' · ')}`
+          : payload;
         return {
-          content: [{ type: 'text', text: appendProductDeliveryText(JSON.stringify({
-            query, items, truncated: delivery.presentation.truncated,
-            ...(!sessionSearchAvailable ? { sessionSearchAvailable } : {}),
-          }), items.length ? delivery : undefined) }],
-          details: items.length ? { delivery } : {},
+          content: [{ type: 'text', text }],
+          details: {},
         };
       } catch (err) {
         if (signal?.aborted) throw err;

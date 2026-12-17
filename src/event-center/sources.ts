@@ -31,6 +31,7 @@ export function watched(source: string, grant: string, resource?: string) {
       AND NOT EXISTS(SELECT 1 FROM subscription_exclusions ex WHERE ex.parent_id=s.id)
       AND (? IS NULL OR NOT EXISTS(SELECT 1 FROM subscription_restore_baselines l WHERE l.subscription_id=s.id AND l.source=x.source))
       AND c.active_transcript_id=s.transcript_id
+      AND c.project_id IS s.project_id
       AND ${privateSessionEligibilitySql('c')}
       AND c.agent_id=s.agent_id AND (? IS NULL OR COALESCE(json_extract(b.plan,'$.resource'),s.resource)=?)`,
       )

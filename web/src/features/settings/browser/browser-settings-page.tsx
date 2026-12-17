@@ -158,8 +158,8 @@ function ClearSiteSignIn({ zh, disabled }: { zh: boolean; disabled: boolean }) {
 
 function DriverDescription({ kind, zh }: { kind: typeof driverKinds[number]; zh: boolean }) {
   const copy = {
-    playwright: zh ? '默认使用独立隔离的内置 Chromium，不打扰你的日常 Chrome，支持右侧实时预览、人工接管登录与自动记住登录态；如需控制当前 Chrome 标签页，仍可在对话中直接绑定标签页。' : 'Default isolated built-in Chromium that stays out of your personal Chrome, with live preview, human takeover, and persisted sign-ins. You can still explicitly attach any Chrome tab in chat.',
-    extension: zh ? '全局默认直接操作你正在使用的 Chrome 扩展，保留现有登录状态和标签页。' : 'Use your Chrome extension by default with its signed-in state and existing tabs.',
+    playwright: zh ? '内置浏览器模式；当检测到 Chrome 扩展已连接时，会自动优先使用你的 Chrome 扩展，扩展未连接或显式指定内置浏览器时使用隔离的内置浏览器（支持右侧实时预览、人工接管登录与自动记住登录态）。' : 'Uses the built-in browser with automatic preference for a connected Chrome extension; falls back to the isolated built-in browser when disconnected or when builtin is explicitly requested.',
+    extension: zh ? '优先操作已连接的 Chrome 扩展，保留现有登录状态和标签页；在桌面端未连接扩展时自动回退到内置浏览器。' : 'Prefers your connected Chrome extension with its signed-in state and existing tabs; falls back to the built-in browser on desktop when disconnected.',
     cdp: zh ? '连接已开启远程调试的 Chrome 或 Chromium，适合自定义浏览器启动方式。' : 'Connect to Chrome or Chromium already running with remote debugging.',
     remote: zh ? '使用 Browserbase 或 Browser Use 的云端浏览器，适合服务器环境和长任务。' : 'Use a Browserbase or Browser Use cloud browser for servers and long-running tasks.',
   };
