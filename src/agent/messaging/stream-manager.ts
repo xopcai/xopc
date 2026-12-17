@@ -4,6 +4,8 @@
  * Handles creation and lifecycle of stream handles for streaming responses.
  */
 
+import { sanitizeAssistantOutput } from '@xopcai/gateway-contract';
+
 export interface StreamHandle {
   update: (text: string) => void;
   updateReasoning?: (text: string) => void;
@@ -49,7 +51,7 @@ export class StreamManager {
    * Update the stream with text content
    */
   update(text: string): void {
-    this.currentHandle?.update(text);
+    this.currentHandle?.update(sanitizeAssistantOutput(text));
   }
 
   updateReasoning(text: string): void {

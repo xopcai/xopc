@@ -13,6 +13,7 @@
  * unit-testable and lets the parent `AgentService` shrink to a coordinator.
  */
 
+import { sanitizeAssistantOutput } from '@xopcai/gateway-contract';
 import type { MessageBus, InboundMessage } from '../../infra/bus/index.js';
 import type { HookHandler } from '../lifecycle/hook-handler.js';
 import type { SessionContext } from '../session/index.js';
@@ -113,7 +114,9 @@ export class OutboundCoordinator {
       return;
     }
 
-    const finalContent = this.getLastAssistantPlainText(sessionContext.conversationId);
+    const finalContent = sanitizeAssistantOutput(
+      this.getLastAssistantPlainText(sessionContext.conversationId),
+    );
     if (!finalContent?.trim()) {
       return;
     }

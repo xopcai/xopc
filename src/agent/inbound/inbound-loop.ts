@@ -41,6 +41,7 @@ import type { SessionStore } from '../../session/store.js';
 import { initSessionTurn } from '../../session/init-session-turn.js';
 import { shouldSkipResetOverlapCommand } from '../../session/reset-triggers.js';
 import type { StreamHandle } from '../service.types.js';
+import { sanitizeAssistantOutput } from '@xopcai/gateway-contract';
 import { runEmbeddedTurnForSession } from '../embedded/run-for-session.js';
 import {
   getExternalConversationAgent,
@@ -450,7 +451,8 @@ export class InboundLoop {
         getConfig: this.cfg.getConfig,
       });
 
-      const finalContent = result.lastAssistantText ?? this.cfg.getLastAssistantPlainText(context.conversationId);
+      const rawFinalContent = result.lastAssistantText ?? this.cfg.getLastAssistantPlainText(context.conversationId);
+      const finalContent = rawFinalContent ? sanitizeAssistantOutput(rawFinalContent) : '';
       if (finalContent) {
         this.cfg.sessionState.setLastAssistantText(context.conversationId, finalContent);
         const hookResult = await this.cfg.hookHandler.runMessageSending(

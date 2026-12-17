@@ -893,6 +893,14 @@ export class AgentService {
       agentManager: this.agentManager,
     });
     const llmTurn = await hydrateUserTurnForLlm({ message: userMessage, modelRef: canonicalModelRef });
+    const { buildTurnContextBlock } = await import('./turn-context/index.js');
+    const turnContextBlock = buildTurnContextBlock({
+      conversationId: params.parentConversationId,
+      runId: params.runId,
+      userMessage,
+      config: this.effectiveAppConfig(),
+      endpointRegistry: this.agentManager.getEndpointTools?.()?.registry,
+    });
     const { runXopcEmbeddedTurn } = await import('./embedded/run-turn.js');
     return runWithEmbeddedExecutionSession(params.executionConversationId, () =>
       runXopcEmbeddedTurn({
@@ -901,6 +909,7 @@ export class AgentService {
         verifyChanges: !params.eventHistory && ephemeral.agentId === 'coder',
         runId: params.runId,
         userMessage,
+        turnContextBlock,
         model,
         modelRef: canonicalModelRef,
         tools: ephemeral.agent.state.tools,

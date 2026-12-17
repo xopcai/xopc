@@ -157,6 +157,7 @@ export {
   getClarificationResumeInput,
   getClarificationSnapshot,
   isClarificationSuspended,
+  listOpenClarifications,
   resolveClarification,
   supersedeActiveClarification,
   type CreateClarificationInput,

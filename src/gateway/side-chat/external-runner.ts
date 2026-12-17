@@ -608,6 +608,23 @@ export async function runSideChatExternalTurn(
   input.registerSteerHandler?.(handleSteerRequest);
   try {
     while (!abortSignal.aborted) {
+      while (!abortSignal.aborted && pendingRestartSteers.length > 0) {
+        const queuedSteer = pendingRestartSteers.shift()!;
+        emitAndPersistSteeredUser(queuedSteer, false);
+        const preparedQueued = await prepareExternalAttachments({
+          attachments: queuedSteer.attachments,
+          cwd,
+        });
+        attachmentCleanups.push(preparedQueued.cleanup);
+        const expandedQueuedSteer = await expandAtFileMentionsInPlainText(queuedSteer.content, cwd);
+        activeContent = activeContent
+          ? `${activeContent}\n\n${expandedQueuedSteer}`
+          : expandedQueuedSteer;
+        activeAttachments = [...activeAttachments, ...preparedQueued.attachments];
+        activeClientMessageId = queuedSteer.clientMessageId;
+      }
+      if (abortSignal.aborted) break;
+
       const attemptAbort = new AbortController();
       currentAttemptAbort = attemptAbort;
       const attemptSignal = AbortSignal.any([abortSignal, attemptAbort.signal]);

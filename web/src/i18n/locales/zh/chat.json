@@ -1199,7 +1199,7 @@
     "userMessageEdit": "在输入框中编辑",
     "userMessageEditing": "正在编辑最新消息，发送后会覆盖原来的这一轮。",
     "userMessageEditingBadge": "正在编辑",
-    "userMessageSteeringStatus": "已插队引导，等待本步结束",
+    "userMessageSteeringStatus": "正在插队引导…",
     "userMessageForkAndEdit": "分支并编辑（不回滚本地文件）",
     "userMessageForkEditCreated": "已创建分支对话并将消息填入输入框（不回滚已修改的本地文件）",
     "userMessageEditCancel": "取消编辑",

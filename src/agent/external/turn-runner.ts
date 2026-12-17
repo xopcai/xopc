@@ -736,6 +736,25 @@ export async function* runExternalProjectTurn(
       signal.throwIfAborted();
 
       while (!signal.aborted) {
+        // Absorb steers queued before this attempt started (e.g. during pre-turn git checkpoint
+        // or inter-attempt attachment prep) so they never wait for a stale attempt to finish.
+        while (!signal.aborted && pendingRestartSteers.length > 0) {
+          const queuedSteer = pendingRestartSteers.shift()!;
+          emitAndPersistSteeredUser(queuedSteer);
+          queuedSteer.onHandled?.();
+          const preparedQueued = await prepareExternalAttachments({
+            attachments: queuedSteer.attachments,
+            cwd,
+          });
+          attachmentCleanups.push(preparedQueued.cleanup);
+          activeContent = activeContent
+            ? `${activeContent}\n\n${queuedSteer.promptContent}`
+            : queuedSteer.promptContent;
+          activeAttachments = [...activeAttachments, ...preparedQueued.attachments];
+          activeClientMessageId = queuedSteer.clientMessageId;
+        }
+        signal.throwIfAborted();
+
         if (attemptSeq > 0) existingBinding = readExternalSessionBinding(identity);
         const attemptAbort = new AbortController();
         currentAttemptAbort = attemptAbort;

@@ -438,4 +438,38 @@ describe('unified input editing', () => {
     expect(useChatSessionStore.getState().sessions[id].messages.some(row => row.pendingSteer)).toBe(false);
   });
 
+  it('settles stale pendingSteer placeholders after grace window when completed steer leaves session-input-state', async () => {
+    vi.useFakeTimers();
+    try {
+      const store = useChatSessionStore.getState();
+      store.mergeCommittedFromServer(id, sessionWireToUiMessages([{ role: 'user', content: 'Hello', turnId: 'active', timestamp: 1 }]));
+      store.setSessionFlags(id, { streaming: true });
+      state = {
+        ...state,
+        activeRunId: 'active',
+        revision: 1,
+        inputs: [{
+          id: 'steer-1', clientMessageId: 'steer-1', content: 'Fix comment', status: 'injecting',
+          effectiveDelivery: 'steer', origin: { type: 'endpoint', endpointId: 'browser' }, targetRunId: 'active',
+          createdAtMs: 2, version: 1,
+        }],
+      };
+      await act(async () => { window.dispatchEvent(new CustomEvent('session-input-state', { detail: state })); });
+      expect(useChatSessionStore.getState().sessions[id].messages.find(row => row.clientMessageId === 'steer-1')?.pendingSteer).toBe(true);
+
+      // Server marks steer completed and publishes updated input-state while run is still active.
+      state = { ...state, activeRunId: 'active', revision: 2, inputs: [] };
+      await act(async () => { window.dispatchEvent(new CustomEvent('session-input-state', { detail: state })); });
+      // Remains pending briefly so an arriving user_message event can transition without flicker.
+      expect(useChatSessionStore.getState().sessions[id].messages.find(row => row.clientMessageId === 'steer-1')?.pendingSteer).toBe(true);
+
+      await act(async () => { vi.advanceTimersByTime(350); });
+      const settled = useChatSessionStore.getState().sessions[id].messages.find(row => row.clientMessageId === 'steer-1');
+      expect(settled).toBeDefined();
+      expect(settled?.pendingSteer).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
 });

@@ -510,6 +510,10 @@ export class AgentManager implements AgentInstanceGateway {
     return this.config.gatewaySecretRequest?.consumeSecretRef;
   }
 
+  getEndpointTools(): import('../endpoint-tools/index.js').EndpointToolRuntime | undefined {
+    return this.config.endpointTools;
+  }
+
   getBrowserRuntime() {
     return this.toolsFactory.getBrowserRuntime();
   }

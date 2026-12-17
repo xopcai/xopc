@@ -14,7 +14,7 @@ import {
 } from '../../storage/sqlite/index.js';
 import { findSessionInputByRunId } from '../../storage/sqlite/session-input-repository.js';
 import type { AgentMessage, ThinkingLevel } from '@earendil-works/pi-agent-core';
-import { parseTurnOutcome } from '@xopcai/gateway-contract';
+import { parseTurnOutcome, sanitizeAssistantOutput } from '@xopcai/gateway-contract';
 
 import type { Config } from '../../config/schema.js';
 import type { AgentInstanceGateway } from '../agent-instance-gateway.js';
@@ -39,6 +39,7 @@ import { AgentRunSupervisor } from '../orchestration/agent-run-supervisor.js';
 import { projectTurnOutcome } from '../../session/turn-outcome-projector.js';
 import { getExternalAgentDriver, getExternalConversationAgent } from '../external/index.js';
 import { appendDynamicPromptSection, appendStablePromptSection } from '../prompt/cache-boundary.js';
+import { buildTurnContextBlock } from '../turn-context/index.js';
 import { buildMediaGenerationContextPrompt } from '../../media/generation-prompt-context.js';
 import { prepareNativeMcpConfig } from '../mcp/native-mcp.js';
 import { materializeNativeExternalTools } from './external-tool-discovery.js';
@@ -135,7 +136,7 @@ async function runEmbeddedTurnForSessionInner(params: RunEmbeddedForSessionParam
       }
     }
     if (voiceTranscriptId && isNaturalVoiceDelegation(findSessionInputByRunId(conversationId, runId))) {
-      const text = result.ok ? result.lastAssistantText
+      const text = result.ok ? sanitizeAssistantOutput(result.lastAssistantText ?? '')
         : result.terminationReason === 'user_cancelled' || result.terminationReason === 'parent_cancelled'
           ? (config?.voice?.language === 'en' ? 'The task was cancelled. Actions already completed remain in effect.' : '刚才的任务已取消，已完成的操作不会撤销。')
           : (config?.voice?.language === 'en' ? 'The task could not be completed. We can review the issue here.' : '刚才的任务未能完成，可以在这里继续处理。');
@@ -337,6 +338,15 @@ async function runEmbeddedTurnForSessionInner(params: RunEmbeddedForSessionParam
       if (supervisor.signal.aborted) return await finish({ ok: false, errorMessage: 'aborted' });
     }
 
+    const turnContextBlock = buildTurnContextBlock({
+      conversationId,
+      runId,
+      userMessage: userMessageForTurn,
+      config,
+      loadedMcpServers: Object.keys(mcp?.servers ?? {}),
+      endpointRegistry: agentManager.getEndpointTools?.()?.registry,
+    });
+
     try {
       await maybeAutoCompactBeforeTurn({
         conversationId,
@@ -426,6 +436,7 @@ async function runEmbeddedTurnForSessionInner(params: RunEmbeddedForSessionParam
               sessionPreparationMs: performance.now() - sessionStartedAt,
             },
             userMessage: userMessageForTurn,
+            turnContextBlock,
             images: params.llmImages,
             model: candidateModel,
             modelRef: candidateModelRef,

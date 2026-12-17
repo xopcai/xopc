@@ -961,7 +961,7 @@ rl.on('line', (line) => {
   )).toBe(true);
 }, 15_000);
 
-it('steers an active Antigravity/ACP turn via cancel-and-resume on the same native session', async () => {
+it('steers an active Antigravity/ACP turn by reusing the warm process after clean session/cancel', async () => {
   root = mkdtempSync(join(tmpdir(), 'xopc-agy-steer-'));
   const rpcLog = join(root, 'rpc.jsonl');
   const binPath = join(root, 'fake-agy-steer.mjs');
@@ -1056,13 +1056,106 @@ rl.on('line', (line) => {
   expect(handled).toBe(true);
   const logged = readFileSync(rpcLog, 'utf8').trim().split('\n').map(line => JSON.parse(line));
   expect(logged.some(entry => entry.method === 'session/cancel' && entry.params?.sessionId === 'agy-steer-session')).toBe(true);
-  expect(logged.some(entry => entry.method === 'session/resume' && entry.params?.sessionId === 'agy-steer-session')).toBe(true);
+  expect(logged.filter(entry => entry.method === 'initialize')).toHaveLength(1);
+  expect(logged.filter(entry => entry.method === 'session/resume')).toHaveLength(0);
+  expect(logged.filter(entry => entry.method === 'session/prompt')).toHaveLength(2);
   expect(events.some(e =>
     e.type === 'user_message'
     && e.content === 'Switch to Task B'
     && (e.metadata as { steered?: boolean; clientMessageId?: string } | undefined)?.steered === true
     && (e.metadata as { clientMessageId?: string } | undefined)?.clientMessageId === 'agy-steer-1',
   )).toBe(true);
+  const outcome = events.find(e => e.type === 'turn_outcome')?.outcome as { status?: string } | undefined;
+  expect(outcome?.status).toBe('succeeded');
+}, 15_000);
+
+it('falls back to cold session/resume when an ACP server ignores session/cancel during steer', async () => {
+  root = mkdtempSync(join(tmpdir(), 'xopc-agy-steer-stuck-'));
+  const rpcLog = join(root, 'rpc.jsonl');
+  const binPath = join(root, 'fake-agy-steer-stuck.mjs');
+  writeFileSync(binPath, `#!/usr/bin/env node
+import { appendFileSync } from 'node:fs';
+import { createInterface } from 'node:readline';
+
+const logPath = ${JSON.stringify(rpcLog)};
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + '\\n');
+const rl = createInterface({ input: process.stdin });
+rl.on('line', (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  appendFileSync(logPath, JSON.stringify(msg) + '\\n');
+  if (msg.method === 'initialize') {
+    send({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { resume: {} } } } });
+    return;
+  }
+  if (msg.method === 'session/new') {
+    send({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 'agy-stuck-steer-session' } });
+    return;
+  }
+  if (msg.method === 'session/resume') {
+    send({ jsonrpc: '2.0', id: msg.id, result: { sessionId: msg.params.sessionId } });
+    return;
+  }
+  if (msg.method === 'session/prompt') {
+    const promptText = msg.params?.prompt?.[0]?.text ?? '';
+    if (promptText.includes('Task A')) {
+      send({
+        jsonrpc: '2.0',
+        method: 'session/update',
+        params: {
+          sessionId: 'agy-stuck-steer-session',
+          update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Starting A...' } },
+        },
+      });
+      // Intentionally ignore session/cancel so ACP driver hits STOP_TIMEOUT_MS and falls back to session/resume.
+      return;
+    }
+    send({
+      jsonrpc: '2.0',
+      method: 'session/update',
+      params: {
+        sessionId: 'agy-stuck-steer-session',
+        update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Resumed for B.' } },
+      },
+    });
+    send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } });
+  }
+});
+`);
+  chmodSync(binPath, 0o755);
+
+  openXopcDatabase({ path: join(root, 'xopc.db') });
+  const project = new ProjectStore().create({ name: 'AGY Stuck Steer', workspaceRoot: root });
+  const session = createConversation({ agentId: 'agy-coder', projectId: project.id }, root);
+
+  let handled = false;
+  let steered = false;
+  const events: Array<{ type: string; [key: string]: unknown }> = [];
+  for await (const event of runExternalProjectTurn({
+    conversationId: session.key,
+    transcriptId: session.transcriptId!,
+    agentId: 'agy-coder',
+    execution: { kind: 'agy', binaryPath: binPath },
+    runId: 'agy-stuck-steer-run',
+    content: 'Work on Task A',
+    hasAttachmentsOrContext: false,
+    signal: new AbortController().signal,
+  })) {
+    events.push(event);
+    if (!steered && event.type === 'message_update') {
+      steered = true;
+      const accepted = await steerExternalTurn(session.key, 'Switch to Task B', 'agy-stuck-steer-run', {
+        clientMessageId: 'agy-stuck-steer-1',
+        onHandled: () => { handled = true; },
+      });
+      expect(accepted).toBe(true);
+    }
+  }
+
+  expect(handled).toBe(true);
+  const logged = readFileSync(rpcLog, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  expect(logged.some(entry => entry.method === 'session/cancel' && entry.params?.sessionId === 'agy-stuck-steer-session')).toBe(true);
+  expect(logged.some(entry => entry.method === 'session/resume' && entry.params?.sessionId === 'agy-stuck-steer-session')).toBe(true);
   const outcome = events.find(e => e.type === 'turn_outcome')?.outcome as { status?: string } | undefined;
   expect(outcome?.status).toBe('succeeded');
 }, 15_000);

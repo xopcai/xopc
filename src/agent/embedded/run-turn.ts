@@ -48,6 +48,7 @@ import { createLogger } from '../../utils/logger.js';
 import { acquireEmbeddedRunLease, EmbeddedRunConflictError, restoreEmbeddedSteeringImages } from './runs.js';
 import { ensureEmbeddedAsyncHandleWakeup } from '../async-handles/wakeup.js';
 import { projectSourceContextsForLlm } from '../source-context/source-context-projection.js';
+import { projectTurnContextForLlm } from '../turn-context/index.js';
 import { projectRepeatedReadResults, projectUnchangedBrowserReads, retainReadProjectionDetails } from '../memory/repeated-read-projection.js';
 import { subscribeEmbeddedSessionEvents, lastAssistantPlainText } from './subscribe-session.js';
 import { recallAnswerCorrection } from '../context/recall-grounding.js';
@@ -629,6 +630,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
     restoreTransformContext = () => {
       if (session.agent.transformContext === transformWorkEvidence) session.agent.transformContext = baseTransformContext;
     };
+    const turnContextBlock = params.turnContextBlock;
     const loggingStreamFn: typeof session.agent.streamFunction = (streamModel, context, options) => {
       const payloadStartedAt = firstModelRequestAt === undefined ? performance.now() : undefined;
       instructions.acknowledge();
@@ -647,7 +649,9 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
       const preservePrefix = promptCachePolicy.mode !== 'off';
       // Project using host tool-call ids before provider hygiene rewrites them.
       const projectedMessages = foldOlderBrowserObservations(
-        retainReadProjectionDetails(projectSourceContextsForLlm(sourceMessages)),
+        retainReadProjectionDetails(
+          projectTurnContextForLlm(projectSourceContextsForLlm(sourceMessages), turnContextBlock),
+        ),
         1, 3, preservePrefix,
       );
       const hygienicMessages = tryApplySessionTranscriptHygiene(projectedMessages, streamModel) as typeof sourceMessages;

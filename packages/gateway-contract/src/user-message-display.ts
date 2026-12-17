@@ -6,6 +6,16 @@ const USER_CONTEXT_TAGS = [
   'user-context',
 ] as const;
 
+const EPHEMERAL_TURN_CONTEXT_RE = /(?:^|\r?\n\r?\n)<(turn_context|runtime_context)>\r?\n[\s\S]*?<\/\1>(?=\r?\n|$)/giu;
+
+/** Remove ephemeral `<turn_context>` / `<runtime_context>` blocks if ever present in persisted user text. */
+export function stripTurnContextBlocks(text: string): string {
+  if (!text.includes('<turn_context>') && !text.includes('<runtime_context>')) {
+    return text;
+  }
+  return text.replace(EPHEMERAL_TURN_CONTEXT_RE, '').trim();
+}
+
 function stripLeadingTaggedBlock(text: string, tag: string): string | null {
   const opening = `<${tag}>`;
   if (!text.startsWith(opening)) return null;
@@ -37,7 +47,7 @@ export function stripSourceContextsEnvelope(text: string): string {
  * keeps equivalent user-authored XML visible.
  */
 export function stripRuntimeUserMessageEnvelope(text: string): string {
-  let remaining = text;
+  let remaining = stripTurnContextBlocks(text);
   const taskStripped = stripLeadingTaggedBlock(remaining.trimStart(), 'xopc_task_execution');
   if (taskStripped !== null && beginsWithGeneratedTurnPayload(taskStripped)) {
     remaining = taskStripped;

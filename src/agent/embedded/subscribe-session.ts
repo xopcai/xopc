@@ -1,5 +1,6 @@
 import type { AgentSession, AgentSessionEvent } from '@earendil-works/pi-coding-agent';
 import type { AgentEvent } from '@earendil-works/pi-agent-core';
+import { sanitizeAssistantOutput } from '@xopcai/gateway-contract';
 
 import { extractTextContent } from '../context/workspace.js';
 import type { EmbeddedStreamEvent } from './types.js';
@@ -94,10 +95,10 @@ export function lastAssistantPlainText(session: AgentSession): string | undefine
     }
     const content = msg.content;
     if (typeof content === 'string') {
-      return content;
+      return sanitizeAssistantOutput(content);
     }
     if (Array.isArray(content)) {
-      return extractTextContent(content as Array<{ type: string; text?: string }>);
+      return sanitizeAssistantOutput(extractTextContent(content as Array<{ type: string; text?: string }>));
     }
   }
   return undefined;
