@@ -160,27 +160,7 @@ extension GatewayClient {
                 origin: readyOrigin
             ))
         }
-        let cacheKey = appendConfigCacheKey(for: conversation.id)
-        let resolvedConfig: (transcriptId: String, configVersion: Int)
-        if allowCachedConfig, expectedTranscript == nil,
-           let cached = await SessionAppendConfigCache.shared.get(cacheKey)
-        {
-            resolvedConfig = cached
-        } else {
-            let config = try await fetchAgentConfiguration(conversationID: conversation.id)
-            let transcriptID: String?
-            if let current = config.transcriptId {
-                transcriptID = current
-            } else {
-                let history = try await fetchHistory(conversationID: conversation.id)
-                transcriptID = history.session.transcriptId ?? conversation.transcriptId
-            }
-            guard let transcriptID, let configVersion = config.configVersion else {
-                throw GatewayClientError.server("会话配置尚未就绪")
-            }
-            await SessionAppendConfigCache.shared.set(cacheKey, transcriptId: transcriptID, configVersion: configVersion)
-            resolvedConfig = (transcriptID, configVersion)
-        }
+        let resolvedConfig = try await resolveAppendConfig(for: conversation, preferCache: allowCachedConfig && expectedTranscript == nil)
         if let expectedTranscript, resolvedConfig.transcriptId != expectedTranscript {
             throw GatewayClientError.http(statusCode: 409, message: nil)
         }
@@ -193,6 +173,28 @@ extension GatewayClient {
             input: input,
             origin: readyOrigin
         ))
+    }
+
+    private func resolveAppendConfig(
+        for conversation: ConversationSelection, preferCache: Bool
+    ) async throws -> (transcriptId: String, configVersion: Int) {
+        let cacheKey = appendConfigCacheKey(for: conversation.id)
+        if preferCache, let cached = await SessionAppendConfigCache.shared.get(cacheKey) {
+            return cached
+        }
+        let config = try await fetchAgentConfiguration(conversationID: conversation.id)
+        let transcriptID: String?
+        if let current = config.transcriptId {
+            transcriptID = current
+        } else {
+            let history = try await fetchHistory(conversationID: conversation.id)
+            transcriptID = history.session.transcriptId ?? conversation.transcriptId
+        }
+        guard let transcriptID, let configVersion = config.configVersion else {
+            throw GatewayClientError.server("会话配置尚未就绪")
+        }
+        await SessionAppendConfigCache.shared.set(cacheKey, transcriptId: transcriptID, configVersion: configVersion)
+        return (transcriptID, configVersion)
     }
 
     private func startModelSelection(for conversation: ConversationSelection) async throws -> (model: String, thinking: String) {

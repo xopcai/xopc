@@ -225,7 +225,9 @@ final class SideChatStore {
         quotaSheetPresented = false
         await createAndOpen(parentConversationID: pending.parentID, selections: pending.selections, using: configuration)
     }
+}
 
+extension SideChatStore {
     func upsert(_ view: SideChatView) {
         if let serverDate = SideChatPresentation.parseISO8601(view.serverNow) {
             clockOffset = serverDate.timeIntervalSinceNow
@@ -299,9 +301,7 @@ final class SideChatStore {
         }
         errorByID[id] = error.localizedDescription
     }
-}
 
-extension SideChatStore {
     private func convertWireMessages(_ messages: [WireMessage], sideChatID: String) -> [SideChatMessageRow] {
         var rows: [SideChatMessageRow] = []
         var indexByID: [String: Int] = [:]
@@ -328,7 +328,7 @@ extension SideChatStore {
         return rows
     }
 
-    private func freezeLiveAssistantText(for id: String) {
+    func freezeLiveAssistantText(for id: String) {
         guard let live = liveTextByID.removeValue(forKey: id) else { return }
         let trimmed = live.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
@@ -336,7 +336,9 @@ extension SideChatStore {
             SideChatMessageRow(id: "live-frozen-\(UUID().uuidString.lowercased())", role: "assistant", text: live, timestamp: .now)
         )
     }
+}
 
+extension SideChatStore {
     func sendMessage(id: String, using configuration: GatewayConfiguration) async {
         guard let current = item(for: id), endedByID[id] == nil else { return }
         let draftText = draftsByID[id]?.text ?? ""
@@ -361,16 +363,7 @@ extension SideChatStore {
         sendSlotByID[id] = currentSlot
         await previousSlot?.wait()
         defer {
-            let remaining = max(0, (sendInFlightByID[id] ?? 1) - 1)
-            sendInFlightByID[id] = remaining
-            if remaining == 0 {
-                sendInFlightByID.removeValue(forKey: id)
-                sendingIDs.remove(id)
-            }
-            if sendSlotByID[id] === currentSlot {
-                sendSlotByID.removeValue(forKey: id)
-            }
-            currentSlot.finish()
+            finishSendSlot(currentSlot, for: id)
         }
 
         guard let latest = item(for: id), endedByID[id] == nil else { return }
@@ -396,6 +389,20 @@ extension SideChatStore {
             rowsByID[id]?.removeAll { $0.id == clientMessageID }
             handleMutationError(id, error: error)
         }
+    }
+
+    private func finishSendSlot(_ slot: SideChatSendSlot, for id: String) {
+        let remaining = max(0, (sendInFlightByID[id] ?? 1) - 1)
+        if remaining == 0 {
+            sendInFlightByID.removeValue(forKey: id)
+            sendingIDs.remove(id)
+        } else {
+            sendInFlightByID[id] = remaining
+        }
+        if sendSlotByID[id] === slot {
+            sendSlotByID.removeValue(forKey: id)
+        }
+        slot.finish()
     }
 
     func refreshDetail(_ id: String, using configuration: GatewayConfiguration) async {
@@ -448,55 +455,13 @@ private extension SideChatStore {
                     }
                 }
             } catch {
-                if Task.isCancelled { return }
+                if Task.isCancelled {
+                    return
+                }
                 // Reconcile on disconnect via refreshDetail below.
             }
             guard !Task.isCancelled else { return }
             await self?.refreshDetail(sideChatID, using: configuration)
-        }
-    }
-
-    private func applyStreamEvent(_ event: RunStreamEvent, sideChatID: String, using configuration: GatewayConfiguration) {
-        if !(sheetPresented && openID == sideChatID) {
-            unreadIDs.insert(sideChatID)
-        }
-        switch event.name {
-        case "user_message":
-            if let userMsg = event.userMessage {
-                freezeLiveAssistantText(for: sideChatID)
-                let cid = userMsg.clientMessageId
-                if let cid, !cid.isEmpty,
-                   rowsByID[sideChatID]?.contains(where: { $0.id == cid }) == true
-                {
-                    break
-                }
-                let trimmed = userMsg.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !trimmed.isEmpty {
-                    let rowID = cid ?? "sc-steer-\(event.sequence)"
-                    rowsByID[sideChatID, default: []].append(
-                        SideChatMessageRow(id: rowID, role: "user", text: trimmed, timestamp: .now)
-                    )
-                }
-            }
-        case "assistant_delta":
-            if let delta = event.delta {
-                liveTextByID[sideChatID, default: ""] += delta
-            }
-        case "clarify_request":
-            Task { await refreshDetail(sideChatID, using: configuration) }
-        case "error":
-            if let message = event.errorMessage, !message.isEmpty {
-                errorByID[sideChatID] = message
-            }
-        case "run_end":
-            mutateItem(sideChatID) {
-                $0.status = "idle"
-                $0.runId = nil
-                $0.clarification = nil
-            }
-            liveTextByID.removeValue(forKey: sideChatID)
-        default:
-            break
         }
     }
 

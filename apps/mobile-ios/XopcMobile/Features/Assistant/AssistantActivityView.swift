@@ -26,7 +26,7 @@ struct LiveExecutionStatusBar: View {
     var paused = false
     var connected = true
     var isStopping = false
-    var onStop: (() -> Void)? = nil
+    var onStop: (() -> Void)?
 
     @State private var displayedText = ""
     @State private var displayedToken = 0

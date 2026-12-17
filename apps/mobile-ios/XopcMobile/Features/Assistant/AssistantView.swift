@@ -1749,37 +1749,7 @@ struct AssistantView<Dock: View>: View {
                 ChatTimeSeparatorView(label: separator.label, messageID: message.id, topPadding: separator.topPadding)
             }
             VStack(spacing: ChatAppearance.messageSpacing) {
-                MessageBubble(
-                    message: message,
-                    configuration: configuration,
-                    conversationID: conversation?.isDraft == false ? conversation?.id : nil,
-                    assistantState: state,
-                    readAloud: readAloud,
-                    canReadAloud: realtimeVoiceCall.phase == .idle,
-                    previewEligible: ChatAppearance.isPreviewEligible(
-                        messageID: message.id,
-                        latestMessageID: state.messages.last?.id,
-                        collapseLongMessages: collapseLongMessages
-                    ),
-                    onReuseUserText: { draft = $0 },
-                    maximumWidth: layout.messageWidth,
-                    animateStreaming: followingBottom && !sidebarOpen && !userScrollingMessages,
-                    onReading: {
-                        followingBottom = false
-                        showJumpBottom = false
-                        readingHistory.bottomScrollTask?.cancel(); readingHistory.bottomScrollTask = nil
-                    },
-                    onEditScheduleProposal: { proposal in
-                        composerFocused = false
-                        scheduleSheetPresentation = ChatScheduleSheetPresentation(proposal: proposal)
-                    },
-                    onAskInSideChat: canOpenSideChat ? { askInSideChat($0, sourceMessageID: message.id) } : nil,
-                    canStopRun: state.isRunActive && message.role == "assistant" && message.turnId == state.runID,
-                    isStoppingRun: state.isStopping,
-                    onStopRun: {
-                        Task { await state.stop(using: GatewayClient(configuration: configuration)) }
-                    }
-                )
+                timelineMessageBubble(message, maximumWidth: layout.messageWidth)
                 timelineBrowserActivity(browserStatus)
                 generatedMediaRows(media, maximumWidth: layout.messageWidth,
                                    viewportHeight: layout.viewportHeight)
@@ -1798,6 +1768,40 @@ struct AssistantView<Dock: View>: View {
                 )
             }
         }
+    }
+
+    private func timelineMessageBubble(_ message: TimelineMessage, maximumWidth: CGFloat) -> some View {
+        MessageBubble(
+            message: message,
+            configuration: configuration,
+            conversationID: conversation?.isDraft == false ? conversation?.id : nil,
+            assistantState: state,
+            readAloud: readAloud,
+            canReadAloud: realtimeVoiceCall.phase == .idle,
+            previewEligible: ChatAppearance.isPreviewEligible(
+                messageID: message.id,
+                latestMessageID: state.messages.last?.id,
+                collapseLongMessages: collapseLongMessages
+            ),
+            onReuseUserText: { draft = $0 },
+            maximumWidth: maximumWidth,
+            animateStreaming: followingBottom && !sidebarOpen && !userScrollingMessages,
+            onReading: {
+                followingBottom = false
+                showJumpBottom = false
+                readingHistory.bottomScrollTask?.cancel(); readingHistory.bottomScrollTask = nil
+            },
+            onEditScheduleProposal: { proposal in
+                composerFocused = false
+                scheduleSheetPresentation = ChatScheduleSheetPresentation(proposal: proposal)
+            },
+            onAskInSideChat: canOpenSideChat ? { askInSideChat($0, sourceMessageID: message.id) } : nil,
+            canStopRun: state.isRunActive && message.role == "assistant" && message.turnId == state.runID,
+            isStoppingRun: state.isStopping,
+            onStopRun: {
+                Task { await state.stop(using: GatewayClient(configuration: configuration)) }
+            }
+        )
     }
 
     private func askInSideChat(_ snippet: String, sourceMessageID: String) {

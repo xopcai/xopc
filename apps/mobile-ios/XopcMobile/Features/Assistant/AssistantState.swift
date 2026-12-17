@@ -456,30 +456,13 @@ final class AssistantState {
         sendQueueTailByConversation[conversation.id] = currentSlot
         await previousSend?.wait()
 
-        let effectiveConversation: ConversationSelection
-        if conversation.isDraft, loadedConversationID == conversation.id,
-           let transcriptID = loadedTranscriptID, !transcriptID.isEmpty
-        {
-            effectiveConversation = conversation.materialized(transcriptId: transcriptID)
-        } else {
-            effectiveConversation = conversation
-        }
+        let effectiveConversation = materializeQueuedDraft(conversation)
 
         let materialized: ConversationSelection
         var followTask: Task<Void, Never>?
         do {
             defer {
-                let remaining = max(0, (sendInFlightByConversation[conversation.id] ?? 1) - 1)
-                if remaining == 0 {
-                    sendInFlightByConversation.removeValue(forKey: conversation.id)
-                } else {
-                    sendInFlightByConversation[conversation.id] = remaining
-                }
-                if sendQueueTailByConversation[conversation.id] === currentSlot {
-                    sendQueueTailByConversation.removeValue(forKey: conversation.id)
-                }
-                syncIsSendingForLoadedConversation()
-                currentSlot.finish()
+                finishSendSlot(currentSlot, conversationID: conversation.id)
             }
             let result = try await gateway.sendMessage(
                 content,
@@ -515,6 +498,26 @@ final class AssistantState {
             await followRun(of: materialized, using: gateway)
         }
         return materialized
+    }
+
+    private func materializeQueuedDraft(_ conversation: ConversationSelection) -> ConversationSelection {
+        guard conversation.isDraft, loadedConversationID == conversation.id,
+              let transcriptID = loadedTranscriptID, !transcriptID.isEmpty else { return conversation }
+        return conversation.materialized(transcriptId: transcriptID)
+    }
+
+    private func finishSendSlot(_ slot: SendSlot, conversationID: String) {
+        let remaining = max(0, (sendInFlightByConversation[conversationID] ?? 1) - 1)
+        if remaining == 0 {
+            sendInFlightByConversation.removeValue(forKey: conversationID)
+        } else {
+            sendInFlightByConversation[conversationID] = remaining
+        }
+        if sendQueueTailByConversation[conversationID] === slot {
+            sendQueueTailByConversation.removeValue(forKey: conversationID)
+        }
+        syncIsSendingForLoadedConversation()
+        slot.finish()
     }
 
     private func recoverSendFailure(
@@ -767,6 +770,10 @@ final class AssistantState {
         }
         handleMessageEnd(event, runID: runID)
         guard event.name == "assistant_delta" else { return }
+        applyAssistantDelta(event, runID: runID)
+    }
+
+    private func applyAssistantDelta(_ event: RunStreamEvent, runID: String) {
         let isConversationSurface = event.textSurface == "conversation" || runProgress.textSurface == "conversation"
         if isConversationSurface, let deltaID = event.messageId, !deltaID.isEmpty,
            messages.last?.id != deltaID || messages.last?.conversationSurface != true
