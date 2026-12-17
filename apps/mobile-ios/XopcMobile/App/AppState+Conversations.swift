@@ -74,6 +74,7 @@ extension AppState {
     }
 
     func resolveNewOrdinaryDraft(
+        transportPhase: TransportPhase,
         explicitAgentID: String? = nil,
         defaultAgentID: String,
         availableAgentIDs: Set<String> = [],
@@ -85,6 +86,15 @@ extension AppState {
             availableAgentIDs.isEmpty || availableAgentIDs.contains(candidate) ? candidate : nil
         }
         if let rememberedProjectID = prefs.lastChatScope.projectID {
+            let localAgent = NewSessionPreferences.resolveAgentID(
+                intentProject: .rememberLast,
+                explicitAgentID: explicitAgentID,
+                selectedAgentID: validSelectedAgent,
+                defaultAgentID: defaultAgentID
+            )
+            guard transportPhase == .connected else {
+                return makeDraft(agentId: localAgent, projectId: rememberedProjectID)
+            }
             do {
                 let project = try await fetchProject(rememberedProjectID)
                 if project.status != "archived" {
@@ -98,26 +108,10 @@ extension AppState {
                     return makeDraft(agentId: agentID, project: project)
                 }
                 newSessionPreferences.rememberLastChatScope(projectID: nil, scope: scope)
-            } catch let error as GatewayClientError {
-                if case .http(statusCode: 404, message: _) = error {
-                    newSessionPreferences.rememberLastChatScope(projectID: nil, scope: scope)
-                } else {
-                    let agentID = NewSessionPreferences.resolveAgentID(
-                        intentProject: .rememberLast,
-                        explicitAgentID: explicitAgentID,
-                        selectedAgentID: validSelectedAgent,
-                        defaultAgentID: defaultAgentID
-                    )
-                    return makeDraft(agentId: agentID, projectId: rememberedProjectID)
-                }
+            } catch GatewayClientError.http(statusCode: 404, message: _) {
+                newSessionPreferences.rememberLastChatScope(projectID: nil, scope: scope)
             } catch {
-                let agentID = NewSessionPreferences.resolveAgentID(
-                    intentProject: .rememberLast,
-                    explicitAgentID: explicitAgentID,
-                    selectedAgentID: validSelectedAgent,
-                    defaultAgentID: defaultAgentID
-                )
-                return makeDraft(agentId: agentID, projectId: rememberedProjectID)
+                return makeDraft(agentId: localAgent, projectId: rememberedProjectID)
             }
         }
         let agentID = NewSessionPreferences.resolveAgentID(

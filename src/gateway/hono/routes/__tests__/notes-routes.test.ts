@@ -350,6 +350,13 @@ describe('notes routes', () => {
     });
     expect(ticketRes.status).toBe(200);
 
+    const prematureRetry = await app.request(`/api/notes/rec-note-1/recordings/${clip1.id}/finish`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ retryTranscription: true }),
+    });
+    expect(prematureRetry.status).toBe(409);
+
     const finish1 = await app.request(`/api/notes/rec-note-1/recordings/${clip1.id}/finish`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },

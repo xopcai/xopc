@@ -92,6 +92,7 @@ export class XopcChatViewModel {
   private acceptedSuggestion?: XopcSuggestionImpression;
   @Trace musicJobsRevision: number = 0;
   private repository: XopcChatRepository;
+  private creating: boolean = false;
   private selection: number = 0;
   private historyRequest: number = 0;
   private secretSessionTopic: string = '';
@@ -320,21 +321,20 @@ export class XopcChatViewModel {
 
   async create(agentId: string = this.agentId, projectId: string | null = this.projectId || null, executionMode?: string,
     onCreated?: (id: string) => void): Promise<void> {
-    if (this.loading || this.sending || this.disposed) return;
-    this.loading = true;
+    if (this.creating || this.handoffSubmitting || this.sending || this.disposed) return;
+    this.creating = true;
     const selection = this.selection;
     try {
       const id = await this.repository.create(projectId, agentId || undefined, executionMode);
       if (this.disposed || selection !== this.selection || this.sending) return;
-      this.loading = false;
       onCreated?.(id);
       await this.open(id);
     } catch (error) { if (!this.disposed && selection === this.selection) this.error = (error as Error).message; }
-    finally { if (!this.disposed && selection === this.selection) this.loading = false; }
+    finally { this.creating = false; }
   }
 
   async handoff(targetAgentId: string, onCreated?: (id: string) => void): Promise<boolean> {
-    if (this.loading || this.sending || this.handoffSubmitting || this.disposed || !this.selectedId || this.localDraft) {
+    if (this.creating || this.loading || this.sending || this.handoffSubmitting || this.disposed || !this.selectedId || this.localDraft) {
       return false;
     }
     this.handoffSubmitting = true;
@@ -987,7 +987,7 @@ export class XopcChatViewModel {
     onEnqueued: (rowId: string) => void = (_rowId: string): void => {}): Promise<boolean> {
     const queue = this.canQueue(content) && (this.connection !== 'connected' ||
       this.pendingRows().some((row: XopcChatRow): boolean => !!this.outbox.get(row.id)?.durable));
-    if (this.disposed || this.loading || this.sending || (this.cachedHistory && !queue) || !this.selectedId || (!content.trim() && !attachments.length && !refs.length)) return false;
+    if (this.disposed || this.creating || this.loading || this.sending || (this.cachedHistory && !queue) || !this.selectedId || (!content.trim() && !attachments.length && !refs.length)) return false;
     const id = this.repository.uuid();
     const media = attachments.map((file: XopcChatAttachment, index: number): XopcHistoryMedia => ({
       id: id + ':attachment:' + index, name: file.name, type: file.type, mimeType: file.mimeType,

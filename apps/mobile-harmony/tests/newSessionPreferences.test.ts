@@ -12,6 +12,7 @@ const mock = vi.hoisted(() => ({
   turnClaim: vi.fn(),
   assertConnection: vi.fn(),
   gatewayId: 'gw-a',
+  connection: 'connected',
   backing: new Map<string, string>(),
 }));
 
@@ -25,6 +26,7 @@ vi.mock('../entry/src/main/ets/service/gatewaySession.ets', () => ({
 }));
 vi.mock('../entry/src/main/ets/service/realtimeClient.ets', () => ({
   realtimeClient: {
+    currentState: () => mock.connection,
     environment: () => undefined,
     turnClaim: mock.turnClaim,
     supportsClarificationV2: () => false,
@@ -85,6 +87,7 @@ describe('Harmony new-session preferences & context preservation', () => {
     vi.clearAllMocks();
     mock.backing.clear();
     mock.gatewayId = 'gw-a';
+    mock.connection = 'connected';
     mock.uuid.mockReturnValue('draft-uuid-1');
     await newSessionPreferences.remove('gw-a');
     await newSessionPreferences.remove('gw-b');
@@ -155,6 +158,23 @@ describe('Harmony new-session preferences & context preservation', () => {
     expect(chooseModelThinking(['off', 'low', 'medium'], 'medium', 'low', 'high')).toBe('low');
     expect(chooseModelThinking(['off', 'low'], 'low', 'high', undefined)).toBe('low');
     expect(parseNewSessionPreferences('{bad')).toEqual({ version: 1, modelByAgent: {}, lastChatScope: { kind: 'none' } });
+  });
+
+  it.each(['network_offline', 'reconnecting'])('opens remembered and inherited project drafts while %s', async state => {
+    mock.connection = state;
+    const repo = new XopcChatRepository();
+    await repo.rememberSessionContext('research', 'proj-1');
+    await repo.rememberModel('research', 'anthropic/claude', 'low');
+    await expect(repo.createRemembered()).resolves.toBe('draft-uuid-1');
+    mock.uuid.mockReturnValueOnce('draft-uuid-2');
+    await expect(repo.create('proj-1', 'research')).resolves.toBe('draft-uuid-2');
+    expect(mock.request).not.toHaveBeenCalled();
+    expect(mock.save).toHaveBeenCalledTimes(2);
+    for (const [draft] of mock.save.mock.calls) {
+      expect(draft.creation).toMatchObject({
+        projectId: 'proj-1', agentId: 'research', model: 'anthropic/claude', thinkingLevel: 'low',
+      });
+    }
   });
 
   it('restores remembered project, agent, and model in createRemembered and clears archived projects', async () => {

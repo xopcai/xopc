@@ -131,6 +131,7 @@ let lastTickAt: number | null = null;
 let elapsedMsRef = 0;
 let liveSegmentsRef: NoteRecordingSegment[] = [];
 let languageRef: string | undefined;
+let liveInterrupted = false;
 let runToken = 0;
 
 function stopElapsedTimer(): void {
@@ -237,6 +238,8 @@ function createAndStartLiveClient(
     },
     onStreamingAvailable: (available) => {
       if (runToken !== params.token) return;
+      if (activeLiveClient !== client) return;
+      if (!available) liveInterrupted = true;
       set({ streamingAvailable: available });
     },
   });
@@ -292,6 +295,7 @@ export const useNoteRecorderStore = create<NoteRecorderStoreState>((set, get) =>
     liveSegmentsRef = [];
     recordedChunks = [];
     languageRef = language;
+    liveInterrupted = false;
 
     set({
       noteId,
@@ -607,6 +611,7 @@ export const useNoteRecorderStore = create<NoteRecorderStoreState>((set, get) =>
         fileName: `note-recording-${rec.clipIndex}.${extensionForMime(mimeType)}`,
         durationMs: finalDurationMs,
         segments: liveSegmentsRef,
+        liveInterrupted,
         ...(languageRef ? { language: languageRef } : {}),
       });
 

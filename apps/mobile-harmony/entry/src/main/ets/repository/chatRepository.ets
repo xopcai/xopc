@@ -27,7 +27,7 @@ import {
   XopcSecretRequestView, XopcSecretSubmission, XopcSecretRequestsListResponse,
   XopcSecretRequestResponseResult
 } from '../model/chat';
-import { XopcProjectResult } from '../model/workspace';
+import { XopcProject, XopcProjectResult } from '../model/workspace';
 import {
   XopcSidebarChatListPayload,
   XopcSidebarProjectGroup,
@@ -353,6 +353,18 @@ export class XopcChatRepository {
     return list.filter((item: XopcSessionItem): boolean =>
       !!item && typeof item.key === 'string' && item.key.length > 0 && item.status !== 'archived');
   }
+
+  private async draftProject(projectId: string): Promise<XopcProject | undefined> {
+    if (realtimeClient.currentState() !== 'connected') return undefined;
+    try {
+      const result = JSON.parse(await gatewaySession.request('/api/projects/' + encodeURIComponent(projectId))) as XopcProjectResult;
+      return result.project;
+    } catch (error) {
+      if (this.recoverableSend(error as Error)) return undefined;
+      throw error as Error;
+    }
+  }
+
   async create(
     projectId?: string | null,
     agentId?: string,
@@ -368,16 +380,16 @@ export class XopcChatRepository {
     let effectiveAgentId = agentId?.trim() || '';
     let effectiveExecutionMode = executionMode;
     if (projectId && !skipProjectLookup && (!effectiveAgentId || !effectiveExecutionMode)) {
-      const result = JSON.parse(await gatewaySession.request('/api/projects/' + encodeURIComponent(projectId))) as XopcProjectResult;
-      if (!result.project?.id || typeof result.project.name !== 'string') throw new Error('INVALID_PROJECT');
+      const project = await this.draftProject(projectId);
+      if (project && (project.id !== projectId || typeof project.name !== 'string')) throw new Error('INVALID_PROJECT');
       if (!effectiveAgentId) {
         effectiveAgentId = resolveNewSessionAgentId(
           { kind: 'project', projectId },
           undefined,
-          { projectDefaultAgentId: result.project.defaultAgentId, selectedAgentId: prefs?.selectedAgentId, defaultAgentId: 'main' },
+          { projectDefaultAgentId: project?.defaultAgentId, selectedAgentId: prefs?.selectedAgentId, defaultAgentId: 'main' },
         );
       }
-      if (!effectiveExecutionMode && result.project.workspaceRoot?.trim()) effectiveExecutionMode = 'local_checkout';
+      if (!effectiveExecutionMode && project?.workspaceRoot?.trim()) effectiveExecutionMode = 'local_checkout';
     }
     effectiveAgentId = effectiveAgentId || 'main';
     const body: XopcCreateSession = { channel: 'webchat', projectId, agentId: effectiveAgentId, executionMode: effectiveExecutionMode };
@@ -427,40 +439,26 @@ export class XopcChatRepository {
       : undefined;
     const rememberedProjectId = prefs?.lastChatScope.kind === 'project' ? prefs.lastChatScope.projectId : undefined;
     if (rememberedProjectId) {
+      let project: XopcProject | undefined;
+      let unavailable = false;
       try {
-        const result = JSON.parse(
-          await gatewaySession.request('/api/projects/' + encodeURIComponent(rememberedProjectId)),
-        ) as XopcProjectResult;
-        if (result.project?.id === rememberedProjectId && result.project.status !== 'archived') {
-          const resolvedAgent = resolveNewSessionAgentId(
-            { kind: 'remember-last' },
-            explicitAgentId,
-            {
-              projectDefaultAgentId: result.project.defaultAgentId,
-              selectedAgentId: validSelected,
-              defaultAgentId,
-            },
-          );
-          const resolvedMode = result.project.workspaceRoot?.trim() ? 'local_checkout' : undefined;
-          const id = await this.create(rememberedProjectId, resolvedAgent, resolvedMode, agentSetupLanguage, true);
-          if (!agentSetupLanguage) {
-            await this.rememberSessionContext(resolvedAgent, rememberedProjectId);
-          }
-          return id;
-        }
-        if (gatewayId) await newSessionPreferences.rememberLastChatScope(gatewayId, null);
+        project = await this.draftProject(rememberedProjectId);
+        unavailable = !!project && (project.id !== rememberedProjectId || project.status === 'archived');
       } catch (error) {
-        if (error instanceof XopcHttpError && error.status === 404) {
-          if (gatewayId) await newSessionPreferences.rememberLastChatScope(gatewayId, null);
-        } else {
-          const resolvedAgent = resolveNewSessionAgentId(
-            { kind: 'remember-last' },
-            explicitAgentId,
-            { selectedAgentId: validSelected, defaultAgentId },
-          );
-          return this.create(rememberedProjectId, resolvedAgent, undefined, agentSetupLanguage, true);
-        }
+        unavailable = error instanceof XopcHttpError && error.status === 404;
       }
+      if (!unavailable) {
+        const resolvedAgent = resolveNewSessionAgentId(
+          { kind: 'remember-last' },
+          explicitAgentId,
+          { projectDefaultAgentId: project?.defaultAgentId, selectedAgentId: validSelected, defaultAgentId },
+        );
+        const resolvedMode = project?.workspaceRoot?.trim() ? 'local_checkout' : undefined;
+        const id = await this.create(rememberedProjectId, resolvedAgent, resolvedMode, agentSetupLanguage, true);
+        if (!agentSetupLanguage) await this.rememberSessionContext(resolvedAgent, rememberedProjectId);
+        return id;
+      }
+      if (gatewayId) await newSessionPreferences.rememberLastChatScope(gatewayId, null);
     }
     const resolvedAgent = resolveNewSessionAgentId(
       { kind: 'none' },

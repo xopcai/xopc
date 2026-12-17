@@ -503,7 +503,7 @@ export function GlobalNoteRecorderHost() {
                 </button>
               ) : null}
             </div>
-            {latestSegments.length > 0 || interimItems.length > 0 ? (
+            {streamingAvailable && (latestSegments.length > 0 || interimItems.length > 0) ? (
               <div className="max-h-20 space-y-1 overflow-y-auto leading-5 text-fg">
                 {latestSegments.map((seg) => (
                   <p key={seg.sequence} className="line-clamp-2 break-words">
@@ -532,7 +532,7 @@ export function GlobalNoteRecorderHost() {
                       ? (zh ? '录音已暂停，点击「继续」恢复录制。' : 'Recording paused. Click Resume to continue.')
                       : streamingAvailable
                         ? (zh ? '正在倾听，说话后文字会实时出现在这里…' : 'Listening… live transcript will appear here…')
-                        : (zh ? '正在录制音频，结束后自动生成原话…' : 'Recording audio; transcript will be generated on finish…')}
+                        : (zh ? '实时转写不可用，录音将继续，结束后会尝试补转。' : 'Live transcription unavailable. Recording continues. We’ll retry after saving.')}
               </p>
             )}
           </div>

@@ -2,6 +2,7 @@
  * Run after pnpm run build:ci. Only synthetic sessions in an isolated Gateway.
  * pnpm exec tsx scripts/benchmark-gateway-chat.mts [--messages] [--latency] [--wheel] [--trace] [--profile] [--switch-only]
  * --case=standard|tools|markdown|mixed changes the end of each seeded transcript.
+ * --sidebar=1000 [--projects] [--exhaust] measures startup and scroll with many recent sessions.
  * --pressure=8 runs eight CPU workers while measuring. Keep one CPU free.
  * --early-scroll moves up during the first Markdown frame and checks the reading position.
  * --early-scroll --banner also alternates a 41px shell banner after the initial scroll.
@@ -30,6 +31,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Browser } from 'playwright-core';
 
+import { measureSidebar, prepareSidebarProbe } from './benchmark-chat-sidebar.mjs';
 import { applyPressure, benchmarkTail, markdownAnswer, withMarkdown, withTools } from './benchmark-chat-workloads.mjs';
 import { clickColdSession, createSwitchProfile } from './benchmark-chat-profile.mjs';
 import { createLiveChatProbe, installBenchmarkTool, profileLiveReopens } from './benchmark-chat-live.mjs';
@@ -59,6 +61,12 @@ assert(!inlineBanner || (withMarkdown && !banner && !process.argv.includes('--pr
 assert(!banner || earlyScroll, '--banner requires --early-scroll');
 assert(!earlyScroll || (withMarkdown && !process.argv.includes('--profile')), 'Use --early-scroll with Markdown and without profiling');
 const rounds = process.argv.find((arg) => arg.startsWith('--rounds='));
+const sidebarArg = process.argv.find(arg => arg.startsWith('--sidebar='));
+const sidebarCount = Number(sidebarArg?.slice('--sidebar='.length) ?? 0);
+if (sidebarArg) {
+  assert(!live && !rounds && !earlyScroll && !process.argv.includes('--profile'), 'Run --sidebar separately from chat profiles');
+  assert(sidebarCount >= 50 && sidebarCount <= 10000 && Number.isInteger(sidebarCount), 'Use --sidebar=50..10000');
+}
 if (rounds) {
   assert(!live, 'Repeated profiling is for synthetic sessions only');
   const count = Number(rounds.slice('--rounds='.length));
@@ -117,8 +125,8 @@ const port = address.port;
 socket.close();
 const base = 'http://127.0.0.1:' + port;
 const headers = { Authorization: 'Bearer ' + token, Origin: base, 'Content-Type': 'application/json' };
-const count = live ? 600 : 10000;
-const keys = Array.from({ length: live ? 1 : 9 }, () => randomUUID());
+const count = sidebarCount ? 2 : live ? 600 : 10000;
+const keys = Array.from({ length: sidebarCount || (live ? 1 : 9) }, () => randomUUID());
 const pressure: import('node:worker_threads').Worker[] = [];
 let browser: Browser | undefined;
 let gateway: ReturnType<typeof spawn> | undefined;
@@ -174,8 +182,15 @@ try {
   });
   const start = Date.now() - count * 1000;
   const primer = reopens || forks ? randomUUID() : undefined;
-  for (const [n, key] of (primer ? [...keys, primer] : keys).entries()) {
-    ensureSessionRecord(key, workspace, { agentId: 'main', sourceChannel: 'webchat', sourceChatId: key });
+  let projectId: string | undefined;
+  if (sidebarCount && process.argv.includes('--projects')) {
+    const { ProjectStore } = await fromBuild('projects/project-store') as typeof import('../src/projects/project-store.js');
+    projectId = new ProjectStore().create({ name: 'Sidebar benchmark' }).id;
+  }
+  const seeds = (primer ? [...keys, primer] : keys).entries();
+  // Keep the initial chat in the newest sidebar page.
+  for (const [n, key] of sidebarCount ? [...seeds].reverse() : seeds) {
+    ensureSessionRecord(key, workspace, { agentId: 'main', sourceChannel: 'webchat', sourceChatId: key, projectId });
     replaceTranscriptRows(
       key,
       Array.from({ length: count }, (_, i) => {
@@ -290,8 +305,9 @@ try {
     observer.observe(document, { subtree: true, childList: true });
   });
   const timings: { visible: number; api: number; request: number }[] = [];
+  if (sidebarCount) await prepareSidebarProbe(page);
   await applyPressure(pressure);
-  for (const [n, key] of keys.entries()) {
+  for (const [n, key] of (sidebarCount ? keys.slice(0, 1) : keys).entries()) {
     if (n === 1) await profile?.start();
     if (!n) await page.goto(base + '/#/chat/' + key, { waitUntil: 'commit' });
     else {
@@ -463,9 +479,10 @@ try {
       console.log('metrics', await page.evaluate(() => (window as any).__xopcJourneyMetrics?.().slice(-14)));
   }
   await profile?.report(timings);
-  if (!live)
+  if (!live && !sidebarCount)
     console.log('switch', stats(timings.map((t) => t.visible)), 'history', stats(timings.map((t) => t.api)));
-  if (runLive) {
+  if (sidebarCount) await measureSidebar(page, sidebarCount);
+  else if (runLive) {
     const code = await runLive();
     if (primer) {
       const cookies = (await context.storageState()).cookies;

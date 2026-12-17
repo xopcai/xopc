@@ -6274,6 +6274,14 @@ class GatewayViewModel internal constructor(application: Application, private va
     val executionMode: String?,
   )
 
+  private fun currentDraftProjectId(source: ConnectionUiState, id: String): String? {
+    source.context?.let { return it.project?.id }
+    if (source.realtimeStatus == "connected") {
+      runCatching { conversations.context(id) }.getOrNull()?.let { return it.project?.id }
+    }
+    return source.projectChatOriginId ?: source.conversationSummary(id)?.projectId ?: conversations.draft(id)?.projectId
+  }
+
   private fun resolveOrdinaryDraftArgs(
     source: ConnectionUiState,
     explicitAgentId: String? = null,
@@ -6286,7 +6294,7 @@ class GatewayViewModel internal constructor(application: Application, private va
         source.taskConversationTaskId == null &&
         !source.automationConfigurationChat
       val currentProjectId = if (isOrdinaryCurrent) {
-        (source.context ?: runCatching { conversations.context(currentId) }.getOrNull())?.project?.id
+        currentDraftProjectId(source, currentId)
       } else null
       val currentAgentId = if (isOrdinaryCurrent) {
         source.selectedAgentId.ifBlank { source.conversationSummary(currentId)?.agentId.orEmpty() }.takeIf(String::isNotBlank)
@@ -6306,7 +6314,10 @@ class GatewayViewModel internal constructor(application: Application, private va
     }
     val rememberedProjectId = prefs.lastChatScope.projectIdOrNull
     if (rememberedProjectId != null) {
-      return when (val lookup = conversations.lookupProjectForNewSession(rememberedProjectId)) {
+      val lookup = if (source.realtimeStatus == "connected") {
+        conversations.lookupProjectForNewSession(rememberedProjectId)
+      } else ConversationRepository.RememberedProjectLookup.TransientFailure
+      return when (lookup) {
         is ConversationRepository.RememberedProjectLookup.Active -> {
           val project = lookup.project
           val agentId = NewSessionPreferences.resolveAgentId(
@@ -6367,7 +6378,8 @@ class GatewayViewModel internal constructor(application: Application, private va
         val active = session.currentProfile()
         check(active?.gatewayId == profile.gatewayId && active.deviceId == profile.deviceId) { "GATEWAY_CHANGED" }
         val resolved = resolveOrdinaryDraftArgs(source, inheritCurrent = inheritCurrent)
-        val created = conversations.createDraft(resolved.agentId, resolved.projectId, resolved.executionMode)
+        val created = conversations.createDraft(resolved.agentId, resolved.projectId, resolved.executionMode,
+          lookupProject = inheritCurrent && source.realtimeStatus == "connected")
         conversations.rememberSelectedAgent(created.agentId)
         conversations.rememberLastChatScope(created.projectId)
         created
@@ -6430,7 +6442,7 @@ class GatewayViewModel internal constructor(application: Application, private va
         defaultAgentId = current.defaultAgentId,
       )
       val created = conversations.createDraft(resolvedAgent,
-        projectId, "local_checkout".takeIf { !project.workspaceRoot.isNullOrBlank() })
+        projectId, "local_checkout".takeIf { !project.workspaceRoot.isNullOrBlank() }, lookupProject = false)
       conversations.rememberSelectedAgent(created.agentId)
       conversations.rememberLastChatScope(created.projectId)
       created
@@ -6999,11 +7011,12 @@ class GatewayViewModel internal constructor(application: Application, private va
             resolveOrdinaryDraftArgs(source, explicitAgentId = agentId.takeIf(String::isNotBlank))
           } else {
             val draftProjectId = if (retainCurrentProject && previousId != null) {
-              (source.context ?: conversations.context(previousId)).project?.id
+              currentDraftProjectId(source, previousId)
             } else projectId
             ResolvedOrdinaryDraftArgs(agentId, draftProjectId, executionMode)
           }
-          val created = conversations.createDraft(resolved.agentId, resolved.projectId, resolved.executionMode, agentSetupLanguage)
+          val created = conversations.createDraft(resolved.agentId, resolved.projectId, resolved.executionMode, agentSetupLanguage,
+            lookupProject = !resolveRememberedScope && source.realtimeStatus == "connected")
           if (agentSetupLanguage == null && prompt == null) {
             conversations.rememberSelectedAgent(created.agentId)
             conversations.rememberLastChatScope(created.projectId)

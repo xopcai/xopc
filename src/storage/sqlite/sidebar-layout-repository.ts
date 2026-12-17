@@ -13,6 +13,10 @@ export class SidebarLayoutConflictError extends Error {
   }
 }
 
+export function hasSidebarPositions(containerId: string): boolean {
+  return Boolean(getSqliteDatabase().prepare('SELECT 1 FROM sidebar_positions WHERE container_id = ? LIMIT 1').get(containerId));
+}
+
 export function getSidebarLayout(containerId: string): SidebarLayout {
   const db = getSqliteDatabase();
   const row = db.prepare('SELECT revision FROM sidebar_layouts WHERE container_id = ?').get(containerId) as

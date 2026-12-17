@@ -1324,6 +1324,7 @@ export class GatewayService {
     this.setupCoordinator.disposeMcpSetup();
     this.desktopPower.dispose();
     this.noteRecordingLiveStreams.close();
+    this.noteRecordings.close();
     this.managedBrowserLive.close();
     const { cancelAllPluginCliAuthorizations } = await import('../extensions/agent-plugins/cli-authorization.js');
     cancelAllPluginCliAuthorizations();

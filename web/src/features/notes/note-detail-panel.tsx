@@ -66,7 +66,7 @@ import { NoteBacklinksSection, NoteTagBar } from './note-tag-bar';
 import { isSystemAudioMixSupported, type NoteAudioCaptureMode } from './recordings/audio-capture-mixer';
 import { NoteLiveRecorderBar } from './recordings/note-live-recorder-bar';
 import { NotePostRecordSuggestions } from './recordings/note-post-record-suggestions';
-import { deleteNoteRecording, listNoteRecordings } from './recordings/note-recordings-api';
+import { deleteNoteRecording, listNoteRecordings, retryNoteTranscription } from './recordings/note-recordings-api';
 import { NoteRecordingsBar, type PlaybackSeekRequest } from './recordings/note-recordings-bar';
 import { NoteTranscriptDrawer } from './recordings/note-transcript-drawer';
 import { useNoteRecorder } from './recordings/use-note-recorder';
@@ -252,8 +252,13 @@ function NoteDetailPanelInner({
   );
   const { data: recordings = [], mutate: mutateRecordings } = useSWR<NoteRecording[]>(
     noteId ? ['note-recordings', noteId] : null,
-    () => listNoteRecordings(noteId).catch(() => []),
+    () => listNoteRecordings(noteId),
+    { refreshInterval: clips => clips?.some(clip => clip.transcriptionStatus === 'transcribing') ? 3000 : 0 },
   );
+
+  const finishedClip = recordings.find(clip => clip.id === justFinishedRecording?.id
+    && clip.status === 'ready' && (!clip.transcriptionStatus || clip.transcriptionStatus === 'ready')
+    && clip.transcriptText.trim());
 
   const recorder = useNoteRecorder({
     noteId,
@@ -1216,9 +1221,9 @@ function NoteDetailPanelInner({
       ) : null}
 
       {/* Calm post-recording suggestion strip (keeps user's handwritten notes intact) */}
-      {justFinishedRecording ? (
+      {finishedClip ? (
         <NotePostRecordSuggestions
-          recording={justFinishedRecording}
+          recording={finishedClip}
           totalClips={Math.max(1, readyRecordingsCount)}
           hasHandwrittenNotes={hasHandwrittenNotes}
           zh={zh}
@@ -1663,6 +1668,10 @@ function NoteDetailPanelInner({
                   interimItems={recorder.interimItems}
                   activePlayback={activePlayback}
                   zh={zh}
+                  onRetry={note.status === 'trashed' ? undefined : async (recordingId) => {
+                    const updated = await retryNoteTranscription(noteId, recordingId);
+                    await mutateRecordings(current => current?.map(clip => clip.id === recordingId ? updated : clip));
+                  }}
                   onJumpToSegment={(recordingId, startedAtMs) => {
                     setPlaybackRequest({ id: Date.now(), recordingId, atMs: startedAtMs });
                   }}

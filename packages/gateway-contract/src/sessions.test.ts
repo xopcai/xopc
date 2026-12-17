@@ -49,6 +49,14 @@ describe('sessions contract', () => {
     expect(sessionListDedupeKey(query)).toBe(sessionListDedupeKey({ ...query }));
   });
 
+  it('keeps lightweight sidebar pages separate from full lists and manual layouts', () => {
+    const root = { rootConversationsOnly: true };
+    const recent = { ...root, sidebarOrder: 'recent' } as const;
+    const manual = { ...root, sidebarOrder: 'manual' } as const;
+    expect(buildSessionListPath(manual)).toBe('/api/sessions?sidebarOrder=manual&rootConversationsOnly=true');
+    expect(new Set([{}, root, recent, manual].map(sessionListDedupeKey)).size).toBe(4);
+  });
+
   it('parses paginated session lists without rejecting extra row fields', () => {
     const parsed = parseSessionsListResponse({
       items: [

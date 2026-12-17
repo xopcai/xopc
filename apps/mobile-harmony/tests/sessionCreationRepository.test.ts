@@ -9,7 +9,7 @@ vi.mock('../entry/src/main/ets/service/gatewaySession.ets', () => ({ gatewaySess
   request: mock.request, currentProfile: () => undefined, connectionRevision: () => 0, assertConnection: mock.assertConnection,
 } }));
 vi.mock('../entry/src/main/ets/service/realtimeClient.ets', () => ({ realtimeClient: {
-  environment: () => undefined, turnClaim: mock.turnClaim, supportsClarificationV2: () => false,
+  currentState: () => 'connected', environment: () => undefined, turnClaim: mock.turnClaim, supportsClarificationV2: () => false,
 } }));
 vi.mock('../entry/src/main/ets/service/deviceCrypto.ets', () => ({ XopcDeviceCrypto: class { uuid() { return mock.uuid(); } } }));
 vi.mock('../entry/src/main/ets/service/secureStore.ets', () => ({ XopcSecureStore: class {} }));
@@ -215,6 +215,15 @@ describe('local-first session creation', () => {
       agentId: 'writer', projectId: 'project-1', execution: { mode: 'worktree' }, temporary: false, model: '', thinkingLevel: 'off',
     } }), 'gateway:device');
     expect(mock.request).not.toHaveBeenCalled();
+  });
+
+  it('keeps an inherited project draft when the connection drops during lookup', async () => {
+    mock.request.mockRejectedValueOnce(timeout());
+    await expect(new XopcChatRepository().create('project-1', 'writer')).resolves.toBe('draft-1');
+    expect(mock.request).toHaveBeenCalledTimes(1);
+    expect(mock.save).toHaveBeenCalledWith(expect.objectContaining({
+      creation: expect.objectContaining({ projectId: 'project-1', agentId: 'writer' }),
+    }), 'gateway:device');
   });
 
   it('inherits the project agent and defaults the draft to the project directory', async () => {

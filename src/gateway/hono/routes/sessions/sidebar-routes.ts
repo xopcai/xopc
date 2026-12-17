@@ -211,18 +211,18 @@ export function registerSessionSidebarRoutes(authenticated: Hono, deps: Authenti
     if (!Number.isInteger(body.expectedRevision) || (body.expectedRevision as number) < 0) {
       return c.json({ ok: false, error: 'expectedRevision must be a non-negative integer' }, 400);
     }
-    const itemIds = [...new Set(body.itemIds as string[])];
-    if (itemIds.length !== body.itemIds.length) {
+    const itemIds = body.itemIds as string[];
+    const requested = new Set(itemIds);
+    if (requested.size !== itemIds.length) {
       return c.json({ ok: false, error: 'itemIds must be unique' }, 400);
     }
 
-    let completeItemIds: string[] = itemIds;
+    let eligibleIds: string[];
     if (containerId === 'projects') {
       if (itemIds.some((id) => !service.projects.get(id))) {
         return c.json({ ok: false, error: 'Project not found' }, 404);
       }
-      const allIds = listAllSidebarProjects(service).map((project) => project.id);
-      completeItemIds = [...itemIds, ...allIds.filter((id) => !itemIds.includes(id))];
+      eligibleIds = listAllSidebarProjects(service).map((project) => project.id);
     } else {
       const projectId = containerId.startsWith('project:') ? containerId.slice('project:'.length) : undefined;
       if (projectId && !service.projects.get(projectId)) {
@@ -248,12 +248,17 @@ export function registerSessionSidebarRoutes(authenticated: Hono, deps: Authenti
         sortBy: 'updatedAt',
         sortOrder: 'desc',
       });
-      const eligibleIds = all.items
+      eligibleIds = all.items
         .filter((session) => containerId === 'pinned' || session.status !== SessionStatus.PINNED)
         .map((session) => session.key);
-      completeItemIds = [...itemIds, ...eligibleIds.filter((id) => !itemIds.includes(id))];
     }
 
+    // A paginated client can only reorder the loaded prefix. Keep the rest in
+    // the same order the next page would have returned before this edit.
+    const remaining = eligibleIds.filter(id => !requested.has(id));
+    const completeItemIds = remaining.length
+      ? [...itemIds, ...sortBySidebarLayout(remaining, getSidebarLayout(containerId), id => id)]
+      : itemIds;
     try {
       const layout = replaceSidebarLayout(containerId, completeItemIds, body.expectedRevision as number);
       return c.json({ ok: true, layout });

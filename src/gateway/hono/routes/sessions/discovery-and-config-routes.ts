@@ -8,6 +8,7 @@ import {
   readConversationLastMessagePreviewMap,
   readConversationUnreadMap,
 } from '../../../../storage/sqlite/conversation-unread-repository.js';
+import { hasSidebarPositions } from '../../../../storage/sqlite/sidebar-layout-repository.js';
 import { listSidebarTaskGroups } from '../../../../tasks/task-sidebar-hierarchy.js';
 import { listMobileSessionPage, type SessionListPosition } from '../../../../storage/sqlite/session-repository.js';
 import type { SessionListQuery, SessionMetadata, SessionStatus } from '../../../../session/types.js';
@@ -96,12 +97,24 @@ export function registerSessionDiscoveryAndConfigRoutes(authenticated: Hono, dep
       offset: query.offset ? parseInt(query.offset) : undefined,
     };
     const mobile = query.view === 'mobile';
+    const sidebar = !mobile && filters.rootConversationsOnly
+      && (query.sidebarOrder === 'recent' || query.sidebarOrder === 'manual');
+    if (sidebar && filters.projectId && !filters.includePinned) filters.excludePinned = true;
+    if (sidebar && query.sidebarOrder === 'manual') {
+      // Apply the layout before LIMIT/OFFSET, including items outside the first page.
+      const containerId = filters.projectId ? `project:${filters.projectId}`
+        : filters.unassigned ? 'inbox' : undefined;
+      if (containerId && hasSidebarPositions(containerId)) filters.sidebarContainerId = containerId;
+    }
     const cursor = mobile && query.cursor !== undefined ? parseMobileCursor(query.cursor) : undefined;
     if (mobile && query.cursor !== undefined && !cursor) return c.json({ error: 'Invalid session list cursor' }, 400);
     const result = mobile
       ? listMobileSessions(filters, parsePositiveInt(query.limit, 20, 50), cursor, query.excludeConversationId)
       : await service.sessions.listSessions(filters);
     const conversationIds = result.items.map((item) => item.key);
+    if (sidebar) {
+      return c.json({ ...result, childrenByConversationId: listSidebarTaskGroups(conversationIds) });
+    }
     const usageByConversation = mobile ? undefined : summarizeAiUsageByConversations(conversationIds);
     const unreadByConversation = readConversationUnreadMap(conversationIds);
     const previewByConversation = readConversationLastMessagePreviewMap(conversationIds);

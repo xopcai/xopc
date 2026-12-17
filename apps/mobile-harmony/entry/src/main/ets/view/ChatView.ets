@@ -1731,7 +1731,7 @@ export struct XopcChatView {
   }
 
   private async newConversation(agentId: string = this.options.agentId, projectId: string | null = this.chat.projectId || null, executionMode?: string): Promise<void> {
-    if (this.automationSetup || this.chat.loading || this.chat.sending || this.restoringDraft) return;
+    if (this.automationSetup || this.chat.handoffSubmitting || this.chat.sending || this.restoringDraft) return;
     if (this.draft.trim() || this.attachments.length || this.refs.length) {
       const confirmed = await xopcConfirmDialog(this.getUIContext(), {
         message: $r('app.string.discard_changes'),

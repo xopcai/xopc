@@ -22,10 +22,10 @@ export function NotePostRecordSuggestions({
 }) {
   const statusCopy = totalClips > 1
     ? (zh
-        ? `录音 ${recording.clipIndex} 已追加保存 · 共 ${totalClips} 段原话均已就绪`
-        : `Clip ${recording.clipIndex} appended · All ${totalClips} transcripts ready`)
+        ? `录音 ${recording.clipIndex} 已追加保存 · 本段原话已就绪`
+        : `Clip ${recording.clipIndex} appended · Transcript ready`)
     : (zh
-        ? '录音已保存 · 实时原话已就绪'
+        ? '录音已保存 · 原话已就绪'
         : 'Recording saved · Transcript ready');
 
   return (

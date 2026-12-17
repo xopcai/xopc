@@ -6,7 +6,6 @@ import {
   ExternalLink,
   Folder,
   FolderOpen,
-  Loader2,
   MoreHorizontal,
   Pencil,
   Pin,
@@ -14,7 +13,7 @@ import {
   Plus,
   Trash2,
 } from 'lucide-react';
-import { useContext, useState, type ReactNode } from 'react';
+import { useContext, useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 
 import { sidebarSectionLabelClass } from '@/components/shell/sidebar-create-section-header';
@@ -31,7 +30,6 @@ import {
   canMoveSessionToProject,
   interpolate,
   type MoveSessionToProjectHandler,
-  PROJECT_DEFAULT_VISIBLE_LIMIT,
   PROJECT_PREVIEW_LIMIT,
   type ProjectSidebarGroup,
   readSidebarDragPayload,
@@ -41,6 +39,8 @@ import {
   SidebarSortableItem,
   type SidebarSortSpec,
 } from './sidebar-task-list-shared';
+import { SidebarGroupActions } from './sidebar-group-actions';
+import { SidebarSessionRows } from './sidebar-session-rows';
 import { SidebarTaskRow } from './sidebar-task-row';
 
 function SidebarProjectMenu({
@@ -195,7 +195,8 @@ export function SidebarProjectSection({
   isExpanded,
   isCollapsed,
   activeConversationId,
-  onToggleExpanded,
+  onLoadMore,
+  onCollapse,
   onToggleCollapsed,
   onCreateProjectChat,
   onToggleProjectPin,
@@ -220,7 +221,8 @@ export function SidebarProjectSection({
   isExpanded: boolean;
   isCollapsed: boolean;
   activeConversationId?: string;
-  onToggleExpanded: (projectId: string, hasServerMore: boolean) => void;
+  onLoadMore: () => void;
+  onCollapse: () => void;
   onToggleCollapsed: (projectId: string) => void;
   onCreateProjectChat: (project: Project) => void;
   onToggleProjectPin: (project: Project) => void;
@@ -245,24 +247,16 @@ export function SidebarProjectSection({
   const { activeDrag, setActiveDrag } = useContext(SidebarDragContext);
   const [isProjectDropTarget, setIsProjectDropTarget] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
-  const unpinnedSessions = group.sessions.filter(
+  const unpinnedSessions = useMemo(() => group.sessions.filter(
     (session) => session.status !== 'pinned' && !excludedConversationIds?.has(session.key),
-  );
-  const activeSessionIndex = activeConversationId
-    ? unpinnedSessions.findIndex((session) => session.key === activeConversationId)
-    : -1;
-  const hasActiveSession = activeSessionIndex >= 0;
-  const basePreviewLimit = hasActiveSession ? PROJECT_PREVIEW_LIMIT : PROJECT_DEFAULT_VISIBLE_LIMIT;
-  const previewLimit = activeSessionIndex >= 0
-    ? Math.max(basePreviewLimit, activeSessionIndex + 1)
-    : basePreviewLimit;
-  const visibleSessions = isExpanded ? unpinnedSessions : unpinnedSessions.slice(0, previewLimit);
+  ), [group.sessions, excludedConversationIds]);
+  const itemIds = useMemo(() => unpinnedSessions.map(row => row.key), [unpinnedSessions]);
+  const hasActiveSession = unpinnedSessions.some(session => session.key === activeConversationId);
+  const visibleSessions = isExpanded ? unpinnedSessions : unpinnedSessions.slice(0, PROJECT_PREVIEW_LIMIT);
   const pinnedInGroupCount = group.sessions.length - unpinnedSessions.length;
   const totalUnpinnedCount = Math.max(unpinnedSessions.length, group.sessionTotal - pinnedInGroupCount);
   const remainingCount = Math.max(0, totalUnpinnedCount - visibleSessions.length);
-  const hasHiddenSessions = unpinnedSessions.length > visibleSessions.length;
-  const canToggleSessionLimit = group.sessionHasMore || hasHiddenSessions || (isExpanded && unpinnedSessions.length > previewLimit);
-  const showLess = isExpanded && !group.sessionHasMore && unpinnedSessions.length > previewLimit;
+  const hasMore = group.sessionHasMore || unpinnedSessions.length > visibleSessions.length;
   const acceptsSessionDrop = Boolean(activeDrag?.canMoveToProject && onMoveSessionToProject);
   const showProjectDropTarget = isProjectDropTarget && acceptsSessionDrop;
 
@@ -288,7 +282,7 @@ export function SidebarProjectSection({
     ? 'running'
     : projectRunPresence;
 
-  const hasExpandedBody = !isCollapsed && (visibleSessions.length > 0 || canToggleSessionLimit);
+  const hasExpandedBody = !isCollapsed && (visibleSessions.length > 0 || hasMore || isExpanded);
 
   return (
     <SidebarSortableItem spec={projectSort}>
@@ -422,7 +416,7 @@ export function SidebarProjectSection({
 
         {hasExpandedBody ? (
           <div className="ml-3 flex flex-col gap-0.5 border-l border-edge-subtle pl-2 pt-0.5">
-            {visibleSessions.map((session) => (
+            <SidebarSessionRows sessions={visibleSessions}>{(session) => (
               <SidebarTaskRow
                 key={session.key}
                 session={session}
@@ -440,40 +434,23 @@ export function SidebarProjectSection({
                 sort={{
                   containerId: `project:${group.project.id}`,
                   itemId: session.key,
-                  itemIds: unpinnedSessions.map((item) => item.key),
+                  itemIds,
                   onReorder,
                   onMoveSessionToProject,
                 }}
               />
-            ))}
-            {canToggleSessionLimit ? (
-              <button
-                type="button"
-                className="flex h-7 w-full items-center gap-1 rounded-lg px-2 text-xs font-medium text-fg-subtle transition-colors hover:bg-surface-hover hover:text-fg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-1 focus-visible:ring-offset-surface-base"
-                onClick={() => onToggleExpanded(group.project.id, group.sessionHasMore)}
-                data-sidebar-load-more={group.sessionHasMore ? '' : undefined}
-                disabled={group.sessionLoading}
-                aria-busy={group.sessionLoading || undefined}
-              >
-                {group.sessionLoading ? (
-                  <Loader2 className="size-3 animate-spin" strokeWidth={1.75} aria-hidden />
-                ) : (
-                  <ChevronDown
-                    className={cn(
-                      'size-3 transition-transform duration-150 ease-out',
-                      showLess && 'rotate-180',
-                    )}
-                    strokeWidth={1.75}
-                    aria-hidden
-                  />
-                )}
-                {showLess
-                  ? sb.projectShowLess
-                  : remainingCount > 0
-                    ? interpolate(sb.projectShowMoreCount, { count: remainingCount })
-                    : sb.projectShowMore}
-              </button>
-            ) : null}
+            )}</SidebarSessionRows>
+            <SidebarGroupActions
+              project={group.project}
+              hasMore={hasMore}
+              remaining={remainingCount}
+              expanded={isExpanded}
+              loading={group.sessionLoading}
+              onLoadMore={onLoadMore}
+              onCollapse={onCollapse}
+              onNavigate={onNavigate}
+              sb={sb}
+            />
           </div>
         ) : null}
       </section>
@@ -489,6 +466,8 @@ export function SidebarInboxSection({
   hasProjectsAbove = false,
   onToggleCollapsed,
   onCreateChat,
+  isExpanded = false,
+  onCollapse,
   onLoadMore,
   activeConversationId,
   onNavigate,
@@ -511,7 +490,9 @@ export function SidebarInboxSection({
   hasProjectsAbove?: boolean;
   onToggleCollapsed: () => void;
   onCreateChat: () => void;
-  onLoadMore: () => void;
+  isExpanded?: boolean;
+  onCollapse?: () => void;
+  onLoadMore?: () => void;
   activeConversationId?: string;
   onNavigate?: () => void;
   onRequestRename: (session: SessionMetadata) => void;
@@ -527,10 +508,12 @@ export function SidebarInboxSection({
   onReorder: (containerId: string, itemIds: string[]) => void;
   sortable?: boolean;
 }) {
-  const unpinnedSessions = sessions.filter(
+  const unpinnedSessions = useMemo(() => sessions.filter(
     (session) => session.status !== 'pinned' && !excludedConversationIds?.has(session.key),
-  );
-  if (unpinnedSessions.length === 0 && !hasMore) return null;
+  ), [sessions, excludedConversationIds]);
+  const itemIds = useMemo(() => unpinnedSessions.map(row => row.key), [unpinnedSessions]);
+  const visibleSessions = isExpanded || !sortable ? unpinnedSessions : unpinnedSessions.slice(0, PROJECT_PREVIEW_LIMIT);
+  if (unpinnedSessions.length === 0 && !hasMore && !isExpanded) return null;
 
   return (
     <section
@@ -572,7 +555,7 @@ export function SidebarInboxSection({
         </button>
       </div>
       <div className={cn('flex flex-col gap-0.5', isCollapsed && 'hidden')}>
-        {unpinnedSessions.map((session) => (
+        <SidebarSessionRows sessions={visibleSessions}>{(session) => (
           <SidebarTaskRow
             key={session.key}
             session={session}
@@ -590,30 +573,24 @@ export function SidebarInboxSection({
               ? {
                   containerId: 'inbox',
                   itemId: session.key,
-                  itemIds: unpinnedSessions.map((item) => item.key),
+                  itemIds,
                   onReorder,
                   canMoveToProject: canMoveSessionToProject(session),
                   sessionPinned: false,
                 }
               : undefined}
           />
-        ))}
-        {hasMore ? (
-          <button
-            type="button"
-            className="flex h-7 w-full items-center gap-1 rounded-lg px-2 text-xs font-medium text-fg-subtle transition-colors hover:bg-surface-hover hover:text-fg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-1 focus-visible:ring-offset-surface-base"
-            onClick={onLoadMore}
-            data-sidebar-load-more=""
-            disabled={loadingMore}
-            aria-busy={loadingMore || undefined}
-          >
-            {loadingMore ? (
-              <Loader2 className="size-3 animate-spin" strokeWidth={1.75} aria-hidden />
-            ) : (
-              <ChevronDown className="size-3" strokeWidth={1.75} aria-hidden />
-            )}
-            {sb.projectShowMore}
-          </button>
+        )}</SidebarSessionRows>
+        {onLoadMore && onCollapse ? (
+          <SidebarGroupActions
+            hasMore={hasMore || visibleSessions.length < unpinnedSessions.length}
+            expanded={isExpanded}
+            loading={loadingMore}
+            onLoadMore={onLoadMore}
+            onCollapse={onCollapse}
+            onNavigate={onNavigate}
+            sb={sb}
+          />
         ) : null}
       </div>
     </section>
@@ -652,6 +629,7 @@ export function SidebarPinnedSection({
   headerAction?: ReactNode;
 }) {
   const [isExpanded, setIsExpanded] = useState(false);
+  const itemIds = useMemo(() => sessions.map(row => row.key), [sessions]);
 
   if (sessions.length === 0) return null;
 
@@ -673,7 +651,7 @@ export function SidebarPinnedSection({
         {headerAction}
       </div>
       <div className="flex flex-col gap-0.5">
-        {visibleSessions.map((session) => (
+        <SidebarSessionRows sessions={visibleSessions} projectNames={projectNames}>{(session) => (
           <SidebarTaskRow
             key={session.key}
             session={session}
@@ -691,13 +669,13 @@ export function SidebarPinnedSection({
             sort={{
               containerId: 'pinned',
               itemId: session.key,
-              itemIds: sessions.map((item) => item.key),
+              itemIds,
               onReorder,
               canMoveToProject: canMoveSessionToProject(session),
               sessionPinned: true,
             }}
           />
-        ))}
+        )}</SidebarSessionRows>
         {canToggle ? (
           <button
             type="button"

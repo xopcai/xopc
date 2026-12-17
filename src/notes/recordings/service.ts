@@ -3,7 +3,7 @@ import type { NoteRecording, NoteRecordingSegment, NoteRecordingSource } from '@
 import type { Config } from '../../config/schema.js';
 import { syncNoteRecordingsIndex } from '../../storage/sqlite/notes-repository.js';
 import { createLogger } from '../../utils/logger.js';
-import { isSTTAvailable, mergeSttConfigFromAppConfig, transcribe } from '../../voice/stt/index.js';
+import { isSTTAvailable, mergeSttConfigFromAppConfig } from '../../voice/stt/index.js';
 import type { NotesService } from '../service.js';
 import {
   appendNoteRecordingSegment,
@@ -13,6 +13,7 @@ import {
   getNoteRecording,
   listNoteRecordings,
 } from './repository.js';
+import { transcribeRecording, transcriptionFailure } from './transcription.js';
 
 const log = createLogger('NoteRecordings');
 
@@ -58,6 +59,9 @@ export function formatRecordingsForAgentContext(recordings: NoteRecording[]): st
   for (const rec of recordings) {
     const duration = formatClock(rec.durationMs);
     sections.push('', `### 录音 ${rec.clipIndex} (${duration}, id: ${rec.id})`);
+    if (rec.status === 'failed' || rec.transcriptionStatus === 'failed' || rec.transcriptionStatus === 'transcribing') {
+      sections.push('(Transcript incomplete. Do not assume it covers the entire recording.)');
+    }
     if (rec.segments.length > 0) {
       for (const seg of rec.segments) {
         const speaker = seg.speakerLabel ? `${seg.speakerLabel}: ` : '';
@@ -74,16 +78,38 @@ export function formatRecordingsForAgentContext(recordings: NoteRecording[]): st
 }
 
 export class NoteRecordingsService {
+  private readonly active = new Map<string, AbortController>();
+  private readonly failures = new Map<string, NonNullable<NoteRecording['transcriptionError']>>();
+
   constructor(private readonly deps: NoteRecordingsServiceDeps) {}
+
+  private withTranscriptionState(recording: NoteRecording): NoteRecording {
+    if (recording.status === 'recording' || !recording.audioAttachmentId) return recording;
+    // Clients use status to enable audio playback independently of transcription.
+    const transcriptionStatus = this.active.has(recording.id) ? 'transcribing'
+      : recording.status === 'failed' || !recording.transcriptText.trim() ? 'failed' : 'ready';
+    const transcriptionError = transcriptionStatus === 'failed' && this.failures.get(recording.id);
+    return {
+      ...recording, status: 'ready', transcriptionStatus,
+      ...(transcriptionError ? { transcriptionError } : {}),
+    };
+  }
+
+  close(): void {
+    for (const controller of this.active.values()) controller.abort();
+    this.active.clear();
+    this.failures.clear();
+  }
 
   async list(noteId: string): Promise<NoteRecording[]> {
     const note = await this.deps.notesService.getNote(noteId);
     if (!note) throw new NoteRecordingError('not_found', 'Note not found');
-    return listNoteRecordings(noteId);
+    return listNoteRecordings(noteId).map(recording => this.withTranscriptionState(recording));
   }
 
   get(recordingId: string, noteId?: string): NoteRecording | null {
-    return getNoteRecording(recordingId, noteId);
+    const recording = getNoteRecording(recordingId, noteId);
+    return recording && this.withTranscriptionState(recording);
   }
 
   async start(input: {
@@ -123,11 +149,15 @@ export class NoteRecordingsService {
     transcriptText?: string;
     language?: string;
     segments?: NoteRecordingSegment[];
+    liveInterrupted?: boolean;
     audio?: { buffer: Buffer; mimeType: string; fileName?: string };
   }): Promise<NoteRecording> {
     const existing = getNoteRecording(input.recordingId, input.noteId);
     if (!existing) throw new NoteRecordingError('not_found', 'Recording not found');
 
+    if (!input.audio && !input.transcriptText?.trim() && !input.segments?.length && existing.status !== 'recording') {
+      return this.withTranscriptionState(existing);
+    }
     const previousAttachmentId = existing.audioAttachmentId;
     let newlyAddedAttachmentId: string | undefined;
     let audioAttachmentId = existing.audioAttachmentId;
@@ -159,58 +189,20 @@ export class NoteRecordingsService {
       throw new NoteRecordingError('not_found', 'Recording not found');
     }
 
-    let transcriptText = input.transcriptText?.trim() || latest.transcriptText.trim();
-    let replacementSegments: NoteRecordingSegment[] | undefined =
-      input.segments && input.segments.length > 0 ? input.segments : undefined;
-    let language = input.language || latest.language;
-
-    // If realtime streaming produced no text (e.g., offline mobile recording or streaming unavailable),
-    // do a clean, direct one-shot STT pass when an audio file was uploaded.
-    if (
-      !transcriptText
-      && !replacementSegments
-      && latest.segments.length === 0
-      && input.audio
-      && input.audio.buffer.length > 0
-    ) {
-      const cfg = this.deps.getConfig();
-      const sttConfig = mergeSttConfigFromAppConfig(cfg?.tools?.media?.audio, cfg?.tools?.media);
-      if (isSTTAvailable(sttConfig)) {
-        try {
-          const sttResult = await transcribe(input.audio.buffer, sttConfig, {
-            mime: mimeType || 'audio/webm',
-            fileName: input.audio.fileName || `recording.${extensionForMime(mimeType || 'audio/webm')}`,
-            ...(language ? { language } : {}),
-          });
-          const text = sttResult.text?.trim() ?? '';
-          if (text) {
-            transcriptText = text;
-            const totalMs = Math.max(1_000, input.durationMs ?? latest.durationMs ?? 0);
-            replacementSegments = [
-              {
-                sequence: 0,
-                startedAtMs: 0,
-                endedAtMs: totalMs,
-                text,
-              },
-            ];
-            if (sttResult.language) language = sttResult.language;
-          }
-        } catch (err) {
-          log.warn(
-            { err, noteId: input.noteId, recordingId: input.recordingId },
-            'Fallback one-shot transcription failed; keeping audio recording ready',
-          );
-        }
-      }
-    }
+    const transcriptText = input.transcriptText?.trim() || latest.transcriptText.trim();
+    const replacementSegments = input.segments?.length && (latest.status !== 'recording' || input.segments.length >= latest.segments.length)
+      ? input.segments : undefined;
+    const language = input.language || latest.language;
+    const hasTranscript = transcriptText || replacementSegments?.some(segment => segment.text.trim()) || latest.segments.length;
+    const needsTranscription = !!newlyAddedAttachmentId && (!hasTranscript || input.liveInterrupted);
 
     let updated: NoteRecording | null;
     try {
       updated = finalizeNoteRecording({
         recordingId: input.recordingId,
         noteId: input.noteId,
-        status: 'ready',
+        // A restart must leave an incomplete clip retryable, never stuck in progress.
+        status: needsTranscription ? 'failed' : 'ready',
         audioAttachmentId,
         mimeType,
         durationMs: input.durationMs,
@@ -232,13 +224,82 @@ export class NoteRecordingsService {
       throw new NoteRecordingError('not_found', 'Recording not found');
     }
 
+    this.cancelTranscription(updated.id);
     if (previousAttachmentId && newlyAddedAttachmentId && previousAttachmentId !== newlyAddedAttachmentId) {
       await this.deps.notesService.removeAttachment(input.noteId, previousAttachmentId).catch(() => undefined);
     }
 
     syncNoteRecordingsIndex(input.noteId);
+    if (needsTranscription) return this.retryTranscription(updated.noteId, updated.id);
     this.deps.emit?.('note.updated', { noteId: input.noteId, recordingId: updated.id });
-    return updated;
+    return this.withTranscriptionState(updated);
+  }
+
+  private cancelTranscription(recordingId: string): void {
+    this.active.get(recordingId)?.abort();
+    this.active.delete(recordingId);
+    this.failures.delete(recordingId);
+  }
+
+  retryTranscription(noteId: string, recordingId: string): NoteRecording {
+    const recording = getNoteRecording(recordingId, noteId);
+    if (!recording) throw new NoteRecordingError('not_found', 'Recording not found');
+    if (recording.status === 'recording' || !recording.audioAttachmentId) {
+      throw new NoteRecordingError('conflict', 'A saved recording is required');
+    }
+    if (this.active.has(recordingId) || (recording.status === 'ready' && recording.transcriptText.trim())) {
+      return this.withTranscriptionState(recording);
+    }
+
+    const controller = new AbortController();
+    this.active.set(recordingId, controller);
+    this.failures.delete(recordingId);
+    void this.runTranscription(recording, controller.signal).catch(err => {
+      if (!controller.signal.aborted) log.error({ err, recordingId, noteId }, 'Failed to save recording transcript');
+    }).finally(() => {
+      if (this.active.get(recordingId) !== controller) return;
+      this.active.delete(recordingId);
+      this.deps.emit?.('note.updated', { noteId, recordingId });
+    });
+    this.deps.emit?.('note.updated', { noteId, recordingId });
+    return this.withTranscriptionState(recording);
+  }
+
+  private async runTranscription(recording: NoteRecording, signal: AbortSignal): Promise<void> {
+    const { noteId, id: recordingId } = recording;
+    const segments: NoteRecordingSegment[] = [];
+    let language = recording.language;
+    let failure: NoteRecording['transcriptionError'];
+    try {
+      const cfg = this.deps.getConfig();
+      const config = mergeSttConfigFromAppConfig(cfg?.tools?.media?.audio, cfg?.tools?.media);
+      if (!isSTTAvailable(config)) {
+        failure = 'configuration';
+      } else {
+        const audio = await this.getAudioPath(noteId, recordingId);
+        language = await transcribeRecording(recording, audio, config, signal, segment => segments.push(segment));
+        if (!segments.length) failure = 'no_speech';
+      }
+    } catch (err) {
+      if (signal.aborted) return;
+      failure = err instanceof NoteRecordingError || (err as NodeJS.ErrnoException)?.code === 'ENOENT'
+        ? 'missing_audio' : transcriptionFailure(err);
+      log.warn({ err, noteId, recordingId, failure, completed: segments.length }, 'Recording transcription failed, audio retained');
+    }
+    if (signal.aborted) return;
+    const latest = getNoteRecording(recordingId, noteId);
+    if (!latest || latest.audioAttachmentId !== recording.audioAttachmentId || latest.updatedAt !== recording.updatedAt) return;
+    if (failure) {
+      if (this.failures.size >= 256) this.failures.delete(this.failures.keys().next().value!);
+      this.failures.set(recordingId, failure);
+    }
+    finalizeNoteRecording({
+      noteId, recordingId, language, status: failure ? 'failed' : 'ready',
+      // Keep the original live text if a replacement pass failed on a different timeline.
+      segments: failure && !recording.segments.every(previous => segments.includes(previous))
+        ? recording.segments : segments,
+    });
+    syncNoteRecordingsIndex(noteId);
   }
 
   async getAudioPath(noteId: string, recordingId: string): Promise<{ filePath: string; mimeType: string; fileName: string }> {
@@ -256,6 +317,7 @@ export class NoteRecordingsService {
   async delete(noteId: string, recordingId: string): Promise<{ deleted: true }> {
     const res = deleteNoteRecordingRecord(recordingId, noteId);
     if (!res.deleted) throw new NoteRecordingError('not_found', 'Recording not found');
+    this.cancelTranscription(recordingId);
     if (res.audioAttachmentId) {
       await this.deps.notesService.removeAttachment(noteId, res.audioAttachmentId).catch(() => undefined);
     }

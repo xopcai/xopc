@@ -700,22 +700,31 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
     if (content.isEmpty()) pendingStore?.remove(key) else pendingStore?.write(key, content)
   }
 
-  @Synchronized
   fun createDraft(agentId: String = "main", projectId: String? = null,
-    executionMode: String? = null, agentSetupLanguage: String? = null): LocalConversationDraft {
+    executionMode: String? = null, agentSetupLanguage: String? = null,
+    lookupProject: Boolean = true): LocalConversationDraft {
     val gatewayId = gateway.currentProfile()?.gatewayId ?: throw IllegalStateException("NOT_PAIRED")
     require(agentId.isNotBlank()) { "INVALID_AGENT_ID" }
     require(projectId == null || projectId.matches(Regex("[A-Za-z0-9_-]{1,128}"))) { "INVALID_PROJECT_ID" }
     require(executionMode == null || projectId != null &&
       executionMode in setOf("local_checkout", "managed_worktree")) { "INVALID_EXECUTION_MODE" }
-    val resolvedMode = if (projectId != null && executionMode == null)
-      defaultProjectExecutionMode(projectId) else executionMode
+    // First send resolves a missing mode for drafts created without a connection.
+    val resolvedMode = if (lookupProject && projectId != null && executionMode == null) {
+      when (val lookup = lookupProjectForNewSession(projectId)) {
+        is RememberedProjectLookup.Active -> "local_checkout".takeIf { !lookup.project.workspaceRoot.isNullOrBlank() }
+        RememberedProjectLookup.TransientFailure -> null
+        RememberedProjectLookup.UnavailableOrArchived -> throw IllegalArgumentException("INVALID_PROJECT")
+      }
+    } else executionMode
     val rememberedModel = newSessionPrefs.modelPreference(gatewayId, agentId)
     val initialModel = rememberedModel?.modelRef.orEmpty()
     val initialThinking = rememberedModel?.thinkingLevelFor(initialModel) ?: "off"
     val draft = LocalConversationDraft(UUID.randomUUID().toString(), agentId, initialModel, initialThinking, Instant.now().toString(),
       projectId, resolvedMode, agentSetupLanguage)
-    persistLocalDraft(gatewayId, draft)
+    synchronized(this) {
+      check(gateway.currentProfile()?.gatewayId == gatewayId) { "GATEWAY_CHANGED" }
+      persistLocalDraft(gatewayId, draft)
+    }
     return draft
   }
 
@@ -795,7 +804,6 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
     removeDraft(conversationId, gatewayId)
   }
 
-  @Synchronized
   fun prepareDraftModel(conversationId: String): LocalConversationDraft {
     val current = draft(conversationId) ?: throw IllegalStateException("DRAFT_NOT_FOUND")
     if (current.model.isNotBlank()) return current
@@ -821,9 +829,15 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
       current = current.thinkingLevel.takeIf { current.model.isNotBlank() },
       remembered = remembered?.thinkingLevelFor(chosen),
     )
-    val updated = current.copy(model = chosen, thinkingLevel = thinking)
-    pendingStore?.write(draftKey(gatewayId, conversationId), draftJson(updated).toString())
-    return updated
+    // Keep the network wait outside the draft lock. A selection or discard may have won the race.
+    return synchronized(this) {
+      check(gateway.currentProfile()?.gatewayId == gatewayId) { "GATEWAY_CHANGED" }
+      val latest = draft(conversationId) ?: throw IllegalStateException("DRAFT_NOT_FOUND")
+      if (latest.model.isNotBlank()) return@synchronized latest
+      val updated = latest.copy(model = chosen, thinkingLevel = thinking)
+      pendingStore?.write(draftKey(gatewayId, conversationId), draftJson(updated).toString())
+      updated
+    }
   }
 
   fun localDrafts(search: String = ""): List<ConversationSummary> {

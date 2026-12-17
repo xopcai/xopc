@@ -112,6 +112,26 @@ describe('AI-Native multi-clip Note Recordings UI', () => {
     expect(onOrganize).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps partial text visible and lets the user retry only the failed clip', async () => {
+    const onRetry = vi.fn().mockResolvedValue(undefined);
+    const show = async (clip: NoteRecording) => {
+      await act(async () => {
+        root.render(<NoteTranscriptDrawer recordings={[clip]} zh onRetry={onRetry} onJumpToSegment={vi.fn()} onClose={vi.fn()} />);
+      });
+    };
+    await show({ ...CLIPS[0], transcriptionStatus: 'failed', transcriptionError: 'provider' });
+    expect(container.textContent).toContain('语音识别服务暂不可用');
+    expect(container.textContent).toContain(CLIPS[0].transcriptText);
+    const retry = [...container.querySelectorAll('button')].find(b => b.textContent === '重试转写');
+    await act(async () => retry!.click());
+    expect(onRetry).toHaveBeenCalledExactlyOnceWith('rec-1');
+    await show({ ...CLIPS[0], transcriptionStatus: 'transcribing' });
+    expect(container.textContent).toContain('正在转写');
+    expect(container.textContent).not.toContain('重试转写');
+    await show({ ...CLIPS[0], transcriptText: '', segments: [] });
+    expect(container.textContent).toContain('重试转写');
+  });
+
   it('groups transcripts by clip and jumps playback when clicking a segment', async () => {
     const onJump = vi.fn();
     await act(async () => {

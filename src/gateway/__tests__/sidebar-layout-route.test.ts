@@ -38,12 +38,21 @@ describe('sidebar layout route', () => {
       layout: { containerId: 'inbox', itemIds: ['b', 'a'], revision: 1 },
     });
 
+    sessions.unshift({ key: 'c', status: 'active', projectId: undefined });
+    const partial = await app.request('/api/sidebar/layouts/inbox', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ itemIds: ['c'], expectedRevision: 1 }),
+    });
+    expect(partial.status).toBe(200);
+    expect(await partial.json()).toMatchObject({ layout: { itemIds: ['c', 'b', 'a'], revision: 2 } });
+
     const stale = await app.request('/api/sidebar/layouts/inbox', {
       method: 'PUT',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ itemIds: ['a', 'b'], expectedRevision: 0 }),
     });
     expect(stale.status).toBe(409);
-    expect(await stale.json()).toMatchObject({ layout: { itemIds: ['b', 'a'], revision: 1 } });
+    expect(await stale.json()).toMatchObject({ layout: { itemIds: ['c', 'b', 'a'], revision: 2 } });
   });
 });

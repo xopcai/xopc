@@ -10,6 +10,7 @@ import { fetchChatAgents } from '@/features/chat/agent-selection/chat-agents-api
 import { showComposerNotification } from '@/features/chat/composer/composer-notifications';
 import { newChatHrefForProject } from '@/features/chat/session/composer-handoff-params';
 import { navigateToNewChat } from '@/features/chat/session/new-chat-navigation';
+import { noteSidebarScroll } from '@/features/chat/session/session-prefetch';
 import { useDirectoryPicker } from '@/features/fs/use-directory-picker';
 import {
   archiveProject,
@@ -60,6 +61,7 @@ import {
   writeProjectCollapseState,
   writeSidebarSortMode,
 } from './sidebar-task-list/sidebar-task-list-shared';
+import { SidebarSessionRows } from './sidebar-task-list/sidebar-session-rows';
 import { SidebarTaskRow } from './sidebar-task-list/sidebar-task-row';
 import { useSidebarSessionData } from './sidebar-task-list/use-sidebar-session-data';
 
@@ -145,7 +147,6 @@ function SidebarTaskListContent({
   const [archivedOnly, setArchivedOnly] = useState(false);
   const [showAllLoadedOlder, setShowAllLoadedOlder] = useState(false);
   const [inboxCollapsed, setInboxCollapsed] = useState(false);
-  const [locallyExpandedProjectIds, setLocallyExpandedProjectIds] = useState<Set<string>>(() => new Set());
   const [projectCollapseState, setProjectCollapseState] = useState<ProjectCollapseState>(() => readProjectCollapseState(gateway));
   const scrollRegionRef = useRef<HTMLDivElement>(null);
   const previousScrollTop = useRef(0);
@@ -264,6 +265,8 @@ function SidebarTaskListContent({
 
   const onScroll = useCallback((e: UIEvent<HTMLDivElement>) => {
     const el = e.currentTarget;
+    noteSidebarScroll();
+    if (view === 'projects' && !archivedOnly) return;
     const lastScrollTop = previousScrollTop.current;
     previousScrollTop.current = el.scrollTop;
     if (el.scrollTop <= lastScrollTop) return;
@@ -278,7 +281,7 @@ function SidebarTaskListContent({
       if (!control.disabled) control.click();
       break;
     }
-  }, []);
+  }, [archivedOnly, view]);
 
   const openRename = useCallback((session: SessionMetadata) => {
     setRenameTarget({ key: session.key, name: sessionTitle(session, m.chat.newSession) });
@@ -338,7 +341,7 @@ function SidebarTaskListContent({
           options.placement.targetSessionKey,
           options.placement.after,
         );
-        const expectedRevision = data?.[0]?.layouts[containerId]?.revision ?? 0;
+        const expectedRevision = data?.find(page => page.layouts[containerId])?.layouts[containerId].revision ?? 0;
         await saveSidebarLayout({ containerId, itemIds: orderedIds, expectedRevision }).catch(() => undefined);
       }
       if (!options?.sourcePinned) {
@@ -508,41 +511,9 @@ function SidebarTaskListContent({
     }
   };
 
-  const toggleProjectExpanded = useCallback((projectId: string, hasServerMore: boolean) => {
-    const containerId = `project:${projectId}`;
-    if (expandedSessionLists[containerId]) {
-      releaseSessionLists(containerId);
-      setLocallyExpandedProjectIds((prev) => {
-        if (!prev.has(projectId)) return prev;
-        const next = new Set(prev);
-        next.delete(projectId);
-        return next;
-      });
-      return;
-    }
-    if (hasServerMore) {
-      void loadSessionList(containerId);
-      return;
-    }
-    setLocallyExpandedProjectIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(projectId)) next.delete(projectId);
-      else next.add(projectId);
-      return next;
-    });
-  }, [expandedSessionLists, loadSessionList, releaseSessionLists]);
-
   const toggleProjectCollapsed = useCallback((projectId: string) => {
     const currentlyCollapsed = resolvedCollapsedProjectIds.has(projectId);
-    if (!currentlyCollapsed) {
-      releaseSessionLists(`project:${projectId}`);
-      setLocallyExpandedProjectIds((prev) => {
-        if (!prev.has(projectId)) return prev;
-        const next = new Set(prev);
-        next.delete(projectId);
-        return next;
-      });
-    }
+    if (!currentlyCollapsed) releaseSessionLists(`project:${projectId}`);
     updateProjectCollapseState((current) => {
       const collapsed = new Set(current.collapsed);
       const expanded = new Set(current.expanded);
@@ -566,7 +537,6 @@ function SidebarTaskListContent({
       return;
     }
     for (const group of projectGroups) releaseSessionLists(`project:${group.project.id}`);
-    setLocallyExpandedProjectIds(new Set());
     updateProjectCollapseState(() => ({
       collapsed: new Set(projectGroups.map((group) => group.project.id)),
       expanded: new Set(),
@@ -577,10 +547,6 @@ function SidebarTaskListContent({
     if (!inboxCollapsed) releaseSessionLists('inbox');
     setInboxCollapsed(!inboxCollapsed);
   };
-
-  const loadMoreInbox = useCallback(() => {
-    if (inboxHasMore) void loadSessionList('inbox');
-  }, [inboxHasMore, loadSessionList]);
 
   const createProjectChat = useCallback((project: Project) => {
     navigateToNewChat(navigate, newChatHrefForProject(project.id), {
@@ -636,18 +602,17 @@ function SidebarTaskListContent({
   };
 
   const changeSortMode = useCallback((next: SidebarSortMode) => {
+    if (sortMode === next) return;
+    releaseSessionLists();
     setSortMode(next);
     writeSidebarSortMode(next);
-  }, []);
+  }, [releaseSessionLists, sortMode]);
 
   const changeView = (next: SessionView) => {
     if (next === view) return;
     resetPaginatedWindowOnLeave(view);
     if (view === 'recent') setShowAllLoadedOlder(false);
-    if (view === 'projects') {
-      releaseSessionLists();
-      setLocallyExpandedProjectIds(new Set());
-    }
+    if (view === 'projects') releaseSessionLists();
     if (scrollRegionRef.current) scrollRegionRef.current.scrollTop = 0;
     previousScrollTop.current = 0;
     setView(next);
@@ -667,9 +632,18 @@ function SidebarTaskListContent({
     }
   };
 
+  const projectIds = useMemo(() => projectGroups.map(group => group.project.id), [projectGroups]);
+  const [chats, system] = useMemo(() => {
+    const chats: SessionMetadata[] = [];
+    const system: SessionMetadata[] = [];
+    for (const session of inboxItems) {
+      (resolveSessionIdentity(session).source === 'system' ? system : chats).push(session);
+    }
+    return [chats, system];
+  }, [inboxItems]);
   const renderRecentRows = (sessions: SessionMetadata[]) => (
     <div className="flex flex-col gap-0.5">
-      {sessions.map((session) => (
+      <SidebarSessionRows sessions={sessions} projectNames={projectNames}>{(session) => (
         <SidebarTaskRow
           key={session.key}
           session={session}
@@ -677,7 +651,7 @@ function SidebarTaskListContent({
           isActive={activeConversationId === session.key}
           {...sessionRowProps}
         />
-      ))}
+      )}</SidebarSessionRows>
     </div>
   );
 
@@ -769,15 +743,7 @@ function SidebarTaskListContent({
                   <p className="px-2 py-3 text-[0.8125rem] text-fg-muted">{sb.archivedEmpty}</p>
                 ) : (
                   <div className="flex flex-col gap-0.5">
-                    {archivedItems.map((session) => (
-                      <SidebarTaskRow
-                        key={session.key}
-                        session={session}
-                        contextLabel={session.projectId ? projectNames.get(session.projectId) : undefined}
-                        isActive={activeConversationId === session.key}
-                        {...sessionRowProps}
-                      />
-                    ))}
+                    {renderRecentRows(archivedItems)}
                     {archivedLoadingMore ? (
                       <SidebarSessionSkeletonRow />
                     ) : archivedHasMore ? (
@@ -865,10 +831,11 @@ function SidebarTaskListContent({
                               <SidebarProjectSection
                                 key={group.project.id}
                                 group={group}
-                                isExpanded={Boolean(expandedSessionLists[`project:${group.project.id}`]) || locallyExpandedProjectIds.has(group.project.id)}
+                                isExpanded={Boolean(expandedSessionLists[`project:${group.project.id}`])}
                                 isCollapsed={resolvedCollapsedProjectIds.has(group.project.id)}
                                 activeConversationId={activeConversationId}
-                                onToggleExpanded={toggleProjectExpanded}
+                                onLoadMore={() => void loadSessionList(`project:${group.project.id}`)}
+                                onCollapse={() => releaseSessionLists(`project:${group.project.id}`)}
                                 onToggleCollapsed={toggleProjectCollapsed}
                                 onCreateProjectChat={(project) => void createProjectChat(project)}
                                 onToggleProjectPin={(project) => void toggleProjectPin(project)}
@@ -888,7 +855,7 @@ function SidebarTaskListContent({
                                 projectSort={{
                                   containerId: 'projects',
                                   itemId: group.project.id,
-                                  itemIds: projectGroups.map((item) => item.project.id),
+                                  itemIds: projectIds,
                                   onReorder: reorderSidebar,
                                 }}
                                 onReorder={reorderSidebar}
@@ -899,7 +866,7 @@ function SidebarTaskListContent({
                         ) : null}
 
                         <SidebarInboxSection
-                          sessions={inboxItems.filter((session) => resolveSessionIdentity(session).source !== 'system')}
+                          sessions={chats}
                           hasMore={inboxHasMore}
                           loadingMore={loadingInboxMore}
                           isCollapsed={inboxCollapsed}
@@ -908,7 +875,9 @@ function SidebarTaskListContent({
                           onCreateChat={() => {
                             navigateToNewChat(navigate, '/chat/new?projectScope=none', { state: { forceNewChat: true } }, onNavigate);
                           }}
-                          onLoadMore={loadMoreInbox}
+                          isExpanded={Boolean(expandedSessionLists.inbox)}
+                          onLoadMore={() => void loadSessionList('inbox')}
+                          onCollapse={() => releaseSessionLists('inbox')}
                           activeConversationId={activeConversationId}
                           onNavigate={onNavigate}
                           onRequestRename={openRename}
@@ -922,16 +891,16 @@ function SidebarTaskListContent({
                           excludedConversationIds={pinnedConversationIds}
                           onReorder={reorderSidebar}
                         />
-                        {inboxItems.some((session) => resolveSessionIdentity(session).source === 'system') ? (
+                        {system.length > 0 ? (
                           <details
                             className="mt-3"
-                            open={inboxItems.some((session) => session.key === activeConversationId && resolveSessionIdentity(session).source === 'system')}
+                            open={system.some((session) => session.key === activeConversationId)}
                           >
                             <summary className="cursor-pointer px-2 py-1.5 text-xs font-medium text-fg-subtle">
                               {language === 'zh' ? '系统活动' : 'System activity'}
                             </summary>
                             <SidebarInboxSection
-                              sessions={inboxItems.filter((session) => resolveSessionIdentity(session).source === 'system')}
+                              sessions={system}
                               hasMore={false}
                               loadingMore={loadingInboxMore}
                               isCollapsed={false}
@@ -939,7 +908,6 @@ function SidebarTaskListContent({
                               onCreateChat={() => {
                                 navigateToNewChat(navigate, '/chat/new?projectScope=none', { state: { forceNewChat: true } }, onNavigate);
                               }}
-                              onLoadMore={loadMoreInbox}
                               activeConversationId={activeConversationId}
                               onNavigate={onNavigate}
                               onRequestRename={openRename}
@@ -970,7 +938,7 @@ function SidebarTaskListContent({
                       <button
                         type="button"
                         className="mx-4 rounded-lg px-2 py-1.5 text-xs font-medium text-fg-subtle hover:bg-surface-hover hover:text-fg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                        data-sidebar-load-more=""
+                        data-sidebar-projects-more=""
                         onClick={() => setViewPageCount('projects', (data?.length ?? 0) + 1)}
                       >
                         {sb.sessionFilters.more}

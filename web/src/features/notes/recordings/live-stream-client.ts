@@ -69,7 +69,7 @@ export class NoteRecordingLiveStreamClient {
   private captures: PcmFrameCapture[] = [];
   private stopped = false;
   private paused = false;
-  private ready = false;
+  private degraded = false;
   private audioOffsetMs = 0;
   private nextSequence = 0;
   private heartbeatTimer: number | null = null;
@@ -127,7 +127,7 @@ export class NoteRecordingLiveStreamClient {
 
       ws.addEventListener('message', (event) => this.handleMessage(event.data));
       ws.addEventListener('close', () => {
-        this.ready = false;
+        this.degraded = true;
         this.clearHeartbeat();
         const activeCaptures = this.captures;
         this.captures = [];
@@ -148,13 +148,12 @@ export class NoteRecordingLiveStreamClient {
       });
 
       await this.startPcmCaptures();
-      if (this.stopped) {
+      if (this.stopped || this.degraded) {
         this.stopAllCaptures();
         this.closeSocket();
         return false;
       }
       this.startHeartbeat();
-      this.options.onStreamingAvailable?.(true);
       return true;
     } catch {
       this.clearHeartbeat();
@@ -236,7 +235,8 @@ export class NoteRecordingLiveStreamClient {
           if (entry.track === this.tracks[0]) {
             this.audioOffsetMs += durationMs;
           }
-          if (this.ready && this.ws?.readyState === WebSocket.OPEN) {
+          // The gateway buffers initial frames while opening the upstream session.
+          if (!this.degraded && this.ws?.readyState === WebSocket.OPEN) {
             try {
               this.ws.send(encodeLiveAudioBinaryFrame(entry.track, offset, pcm16));
             } catch { /* ignore transient send failure */ }
@@ -261,12 +261,15 @@ export class NoteRecordingLiveStreamClient {
       return;
     }
     if (msg.type === 'ready') {
-      this.ready = true;
+      if (!this.stopped && !this.degraded) this.options.onStreamingAvailable?.(true);
       return;
     }
     if (msg.type === 'degraded') {
-      this.ready = false;
+      this.degraded = true;
+      this.clearHeartbeat();
+      this.stopAllCaptures();
       this.options.onStreamingAvailable?.(false);
+      this.closeSocket();
       return;
     }
     if (msg.type === 'transcript.interim' && typeof msg.text === 'string') {

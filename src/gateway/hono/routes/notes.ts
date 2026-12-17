@@ -1158,6 +1158,7 @@ export function registerNotesRoutes(authenticated: Hono, deps: AuthenticatedRout
             transcriptText,
             language,
             segments,
+            liveInterrupted: body.liveInterrupted === 'true',
             audio,
           });
           return c.json(updated);
@@ -1167,6 +1168,9 @@ export function registerNotesRoutes(authenticated: Hono, deps: AuthenticatedRout
         const parsed = NoteRecordingFinishJsonBodySchema.safeParse(rawJson);
         if (!parsed.success) {
           return c.json({ error: 'Invalid finish payload' }, 400);
+        }
+        if (parsed.data.retryTranscription) {
+          return c.json(service.noteRecordings.retryTranscription(noteId, recordingId));
         }
         const updated = await service.noteRecordings.finish({
           noteId,

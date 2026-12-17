@@ -2280,12 +2280,17 @@ struct AppRootView: View {
         let fallbackAgent = defaultAgentID
         let knownAgents = availableAgentIDs
         startingNewConversationTask = Task {
+            let client = GatewayClient(configuration: configuration)
+            let host = await DeviceEndpointPool.shared.host(for: client)
+            let phase = await host.currentTransportPhase
+            guard !Task.isCancelled, configuration == appState.gatewayConfiguration else { return }
             let draft = await appState.resolveNewOrdinaryDraft(
+                transportPhase: phase,
                 explicitAgentID: explicitAgentID,
                 defaultAgentID: fallbackAgent,
                 availableAgentIDs: knownAgents
             ) { projectID in
-                try await GatewayClient(configuration: configuration).fetchProject(id: projectID)
+                try await client.fetchProject(id: projectID)
             }
             guard !Task.isCancelled, configuration == appState.gatewayConfiguration else { return }
             appState.rememberOrdinaryConversation(draft, recordProjectScope: true)

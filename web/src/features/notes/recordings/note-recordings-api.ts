@@ -56,6 +56,7 @@ export async function finishNoteRecording(
   recordingId: string,
   input: {
     audioBlob?: Blob | null;
+    liveInterrupted?: boolean;
     fileName?: string;
     durationMs?: number;
     transcriptText?: string;
@@ -70,6 +71,7 @@ export async function finishNoteRecording(
   if (input.audioBlob && input.audioBlob.size > 0) {
     const form = new FormData();
     form.append('file', input.audioBlob, input.fileName || 'recording.webm');
+    if (input.liveInterrupted) form.append('liveInterrupted', 'true');
     if (input.durationMs !== undefined) form.append('durationMs', String(Math.round(input.durationMs)));
     if (input.transcriptText !== undefined) form.append('transcriptText', input.transcriptText);
     if (input.language) form.append('language', input.language);
@@ -91,6 +93,13 @@ export async function finishNoteRecording(
       ...(input.segments?.length ? { segments: input.segments } : {}),
     }),
   });
+}
+
+export async function retryNoteTranscription(noteId: string, recordingId: string): Promise<NoteRecording> {
+  return fetchJson<NoteRecording>(
+    apiUrl(`/api/notes/${encodeURIComponent(noteId)}/recordings/${encodeURIComponent(recordingId)}/finish`),
+    { method: 'POST', body: JSON.stringify({ retryTranscription: true }) },
+  );
 }
 
 export async function deleteNoteRecording(noteId: string, recordingId: string): Promise<void> {
