@@ -78,7 +78,7 @@ describe('Electron managed browser first document', () => {
     expect(steps).toEqual([]);
 
     await executor.execute(target, 'session', { action: 'navigate', url });
-    expect(steps).toEqual(['about:blank', 'pill', 'guard', url]);
+    expect(steps).toEqual(['about:blank', 'guard', 'pill', url]);
   });
 
   it.each([
@@ -91,7 +91,7 @@ describe('Electron managed browser first document', () => {
     const result = await new ElectronManagedBrowserExecutor().execute(target, 'session', { action: 'navigate', url });
 
     expect(result).toMatchObject({ ok: false, error: { code: 'BLOCKED_URL' } });
-    expect(steps).toEqual(currentUrl ? ['pill', 'guard'] : ['guard']);
+    expect(steps).toEqual(currentUrl ? ['guard', 'pill'] : ['guard']);
   });
 
   it('does not initialize a fresh document for a canceled operation', async () => {

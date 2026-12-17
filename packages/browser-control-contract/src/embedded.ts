@@ -22,7 +22,7 @@ type DistributedOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> 
  * unexpanded sequences (expanded step-by-step by EmbeddedTabBrowserRuntime).
  */
 export type EmbeddedBrowserInput = DistributedOmit<
-  Exclude<BrowserActionInput, { action: 'upload' | 'sequence' | 'tabs' | 'query_dom' | 'run_script' | 'network' | 'webmcp_call' }>,
+  Exclude<BrowserActionInput, { action: 'upload' | 'sequence' | 'tabs' | 'query_dom' | 'run_script' | 'network' | 'webmcp_call' | 'set_status' }>,
   'target' | 'sessionId'
 >;
 
@@ -423,9 +423,11 @@ export type DesktopManagedBrowserRequest =
       version: typeof EMBEDDED_BROWSER_PROTOCOL_VERSION;
       op: 'setStatus';
       sessionId: string;
-      status: 'running' | 'needs_user' | 'idle';
+      status: 'running' | 'thinking' | 'needs_user' | 'idle';
       label?: string;
       reason?: string;
+      x?: number;
+      y?: number;
     }
   | {
       version: typeof EMBEDDED_BROWSER_PROTOCOL_VERSION;
@@ -512,9 +514,11 @@ export const DESKTOP_MANAGED_BROWSER_DESCRIPTOR = {
         required: ['x', 'y', 'width', 'height'],
         additionalProperties: false,
       },
-      status: { type: 'string', enum: ['running', 'needs_user', 'idle'] },
+      status: { type: 'string', enum: ['running', 'thinking', 'needs_user', 'idle'] },
       label: { type: 'string', maxLength: 240 },
       reason: { type: 'string', maxLength: 500 },
+      x: { type: 'number' },
+      y: { type: 'number' },
       preset: { type: 'string', enum: ['mobile', 'desktop'] },
       publisherId: { type: 'string', minLength: 1, maxLength: 128 },
       url: { type: 'string', minLength: 1, maxLength: 2048 },

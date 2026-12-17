@@ -836,9 +836,39 @@ export class BrowserScriptRepl {
       return { ok: false, payloadJson: built.error, errCode: 'INVALID_INPUT' };
     }
 
+    const priorObs = ctx.getLatestObservation();
     ctx.incrementSteps();
-    const res = await ctx.executeStep(built.input, ctx.signal);
+    let res = await ctx.executeStep(built.input, ctx.signal);
     ctx.updateFromResult(res);
+
+    // Automatic DOM-to-visual fallback: when a DOM click misses because the page
+    // re-rendered or moved a button into canvas/shadow layers, recover in-place via
+    // visual grounding using the node's semantic role + name without wasting an LLM turn.
+    if (
+      !res.ok
+      && res.error.code === 'TARGET_NOT_FOUND'
+      && built.input.action === 'click'
+      && ctx.executeClickVisual
+      && ctx.getStepsExecuted() < MAX_BROWSER_STEPS
+    ) {
+      const clickInput = built.input;
+      const priorNode = priorObs?.nodes.find((n) => n.ref === clickInput.ref);
+      const visualTarget = priorNode?.name
+        ? `${priorNode.role} "${priorNode.name}"`
+        : undefined;
+      if (visualTarget) {
+        ctx.incrementSteps();
+        const visualRes = await ctx.executeClickVisual({
+          target: visualTarget,
+          sessionId: ctx.sessionId,
+          ...(clickInput.expect ? { expect: clickInput.expect } : {}),
+        }, ctx.signal);
+        ctx.updateFromResult(visualRes);
+        if (visualRes.ok || FATAL_ERROR_CODES.has(visualRes.error.code)) {
+          res = visualRes;
+        }
+      }
+    }
 
     if (!res.ok) {
       if (FATAL_ERROR_CODES.has(res.error.code)) {

@@ -107,6 +107,9 @@ const electronApi = {
     cancelHandoff: (input: { tabId: string }) =>
       ipcRenderer.invoke('browser:cancel-handoff', input),
     siteLogin: (input: BrowserSiteLoginRequest) => ipcRenderer.invoke('browser:site-login', input),
+    captureScreenshot: (id: string) => ipcRenderer.invoke('browser:capture-screenshot', id),
+    pickElement: (id: string) => ipcRenderer.invoke('browser:pick-element', id),
+    cancelPickElement: (id: string) => ipcRenderer.invoke('browser:cancel-pick-element', id),
     onEvent: (callback: (event: EmbeddedBrowserEvent) => void) => {
       const listener = (_event: unknown, value: EmbeddedBrowserEvent) => callback(value);
       ipcRenderer.on('browser:event', listener);

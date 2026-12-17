@@ -86,8 +86,13 @@ export function buildQueryDomScript(opts: {
     }
     function isVisible(el) {
       if (!el || !el.isConnected) return false;
-      if (el.id === 'xopc-managed-agent-pill' || el.id === 'xopc-som-overlay') return false;
-      if (el.closest && el.closest('#xopc-managed-agent-pill, #xopc-som-overlay, script, style, noscript')) return false;
+      if (
+        el.id === 'xopc-managed-agent-pill'
+        || el.id === 'xopc-som-overlay'
+        || el.id === 'xopc-agent-overlay-host'
+        || el.id === 'xopc-element-picker-host'
+      ) return false;
+      if (el.closest && el.closest('#xopc-managed-agent-pill, #xopc-som-overlay, #xopc-agent-overlay-host, #xopc-element-picker-host, script, style, noscript')) return false;
       const tag = el.tagName;
       if (tag === 'META' || tag === 'OPTION') return true;
       if (el.hidden || el.getAttribute('aria-hidden') === 'true') return false;

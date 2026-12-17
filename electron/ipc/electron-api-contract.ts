@@ -81,7 +81,7 @@ export type EmbeddedBrowserAvailability = {
 export type EmbeddedBrowserManagedState = {
   sessionId: string;
   conversationId: string;
-  status: 'running' | 'needs_user' | 'idle';
+  status: 'running' | 'thinking' | 'needs_user' | 'idle';
   actionLabel?: string;
   reason?: string;
 };
@@ -107,7 +107,27 @@ export type EmbeddedBrowserEvent =
   | { kind: 'state'; state: EmbeddedBrowserState }
   | { kind: 'focus-address'; workspaceTabId: string }
   | { kind: 'popup'; url: string; scope: string; sourceTabId: string }
-  | { kind: 'open-managed-tab'; workspaceTabId: string; scope: string; title: string; url?: string };
+  | { kind: 'open-managed-tab'; workspaceTabId: string; scope: string; title: string; url?: string }
+  | { kind: 'overlay-stop'; sessionId?: string; conversationId: string; workspaceTabId: string; tabId: string };
+
+export type EmbeddedBrowserScreenshotResult =
+  | { ok: true; dataBase64: string; mimeType: 'image/png'; width: number; height: number; url: string; title: string; filename: string }
+  | { ok: false; error: string };
+
+export type EmbeddedBrowserPickedElement = {
+  tag: string;
+  role?: string;
+  name?: string;
+  selector: string;
+  text?: string;
+  url: string;
+  title: string;
+  bounds: { x: number; y: number; width: number; height: number };
+};
+
+export type EmbeddedBrowserPickElementResult =
+  | { ok: true; element: EmbeddedBrowserPickedElement | null }
+  | { ok: false; error: string };
 
 export type EmbeddedBrowserGrantResult =
   | { ok: true; grantId: string; tabId: string; origin: string; mode: 'read' | 'act'; conversationId: string; expiresAt: number }
@@ -135,6 +155,9 @@ export type EmbeddedBrowserAPI = {
   confirmHandoffSwitch?(input: { tabId: string; transactionId: string; allow: boolean }): Promise<{ ok: boolean; state?: EmbeddedBrowserHandoffView; error?: string }>;
   cancelHandoff?(input: { tabId: string }): Promise<{ ok: boolean }>;
   siteLogin?(input: BrowserSiteLoginRequest): Promise<{ ok: boolean; saved?: boolean; error?: string }>;
+  captureScreenshot?(id: string): Promise<EmbeddedBrowserScreenshotResult>;
+  pickElement?(id: string): Promise<EmbeddedBrowserPickElementResult>;
+  cancelPickElement?(id: string): Promise<{ ok: boolean }>;
   onEvent(listener: (event: EmbeddedBrowserEvent) => void): () => void;
 };
 

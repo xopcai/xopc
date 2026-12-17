@@ -1,11 +1,25 @@
 import {
+  AGENT_OVERLAY_HOST_ID,
+  AGENT_PICKER_HOST_ID,
   browserDom,
-  verifyBrowserResult,
+  buildAgentOverlayScript,
   buildQueryDomScript,
+  cdpCaptureCleanScreenshot,
+  cdpDispatchDrag,
+  cdpDispatchMouseClick,
+  cdpFillFocusedElement,
+  cdpObservePiercedAxNodes,
+  cdpPressKey,
+  cdpResolveBackendNodeCenter,
+  cdpUploadViaFileChooser,
   normalizeQueryDomOptions,
   sanitizeQueryDomItems,
+  verifyBrowserResult,
+  type AgentOverlayState,
   type BrowserDomQueryResult,
   type BrowserExtractedText,
+  type CdpPiercedTarget,
+  type CdpTransport,
   type RawQueryDomEvalResult,
 } from '@xopcai/browser-control-contract';
 import type {
@@ -18,6 +32,7 @@ import type {
 } from './protocol';
 import { BROWSER_EXTENSION_PROTOCOL_VERSION } from './protocol';
 import * as cdp from './cdp';
+import * as sessionManager from './session-manager';
 import {
   addTabToAutomationGroup,
   holdAutomationSession,
@@ -37,10 +52,72 @@ interface ObservationState {
   documentId: string;
   revision: number;
   nodes: BrowserNode[];
+  cdpTargets: Map<string, CdpPiercedTarget>;
 }
 
 const observations = new Map<string, ObservationState>();
 const activeCommands = new Set<string>();
+
+function getTabTransport(tabId: number): CdpTransport {
+  try {
+    if ('createTabTransport' in cdp && typeof cdp.createTabTransport === 'function') {
+      return cdp.createTabTransport(tabId);
+    }
+  } catch { /* partial unit-test mock */ }
+  return {
+    send: <T = unknown>(method: string, params?: Record<string, unknown>) =>
+      Promise.resolve(cdp.sendCommand(tabId, method, params)) as Promise<T>,
+  };
+}
+
+function tryScheduleIdleDetach(tabId: number): void {
+  try {
+    if ('scheduleIdleDetach' in cdp && typeof cdp.scheduleIdleDetach === 'function') {
+      cdp.scheduleIdleDetach(tabId);
+    }
+  } catch { /* partial unit-test mock */ }
+}
+
+async function tryUpdateGroupAppearance(
+  sessionId: string,
+  phase: 'idle' | 'thinking' | 'acting' | 'needs_user',
+): Promise<void> {
+  try {
+    if ('updateAutomationGroupAppearance' in sessionManager && typeof sessionManager.updateAutomationGroupAppearance === 'function') {
+      await sessionManager.updateAutomationGroupAppearance(sessionId, phase);
+    }
+  } catch { /* partial unit-test mock or unsupported Chrome API */ }
+}
+
+async function updateTabOverlay(tabId: number, state: AgentOverlayState): Promise<void> {
+  await Promise.resolve(
+    cdp.sendCommand(tabId, 'Runtime.evaluate', {
+      expression: buildAgentOverlayScript(state),
+      returnByValue: true,
+    }),
+  ).catch(() => {});
+}
+
+function actionOverlayLabel(input: BrowserActionInput): string {
+  switch (input.action) {
+    case 'navigate': return `Opening ${input.url.slice(0, 36)}`;
+    case 'click':
+    case 'click_at': return 'Clicking...';
+    case 'hover':
+    case 'hover_at': return 'Hovering...';
+    case 'drag': return 'Dragging...';
+    case 'fill': return 'Typing...';
+    case 'select': return 'Selecting...';
+    case 'check': return 'Toggling...';
+    case 'press': return `Pressing ${input.key}`;
+    case 'scroll': return 'Scrolling...';
+    case 'upload': return 'Uploading files...';
+    case 'wait': return 'Waiting...';
+    case 'extract':
+    case 'query_dom': return 'Reading page...';
+    default: return 'Working...';
+  }
+}
 
 type AttachedTarget = { binding: BrowserTabBinding; tabId: number; stateKey: string };
 
@@ -68,7 +145,7 @@ async function resolveAttachedTarget(input: BrowserActionInput): Promise<Attache
   if (input.action === 'navigate' || input.action === 'tabs' || input.action === 'sequence' || input.action === 'history') {
     return fail('INVALID_INPUT', `${input.action} is unavailable for an attached tab.`);
   }
-  const needsAct = !['observe', 'resolve', 'wait', 'close', 'extract', 'query_dom'].includes(input.action);
+  const needsAct = !['observe', 'resolve', 'wait', 'close', 'extract', 'query_dom', 'set_status'].includes(input.action);
   if (needsAct && binding.mode !== 'act') {
     return fail('INVALID_INPUT', 'This tab is attached in read-only mode. Enable Control tab in the side panel.');
   }
@@ -104,6 +181,24 @@ export async function executeBrowserCommand(command: BrowserWireCommand, signal?
       ),
     };
   }
+  if (command.input.action === 'set_status') {
+    try {
+      const result = await execute(command.input, command.timeoutMs, command.visualFallback, startedAt, signal);
+      return { id: command.id, connectionId: command.connectionId, result };
+    } catch (error) {
+      return {
+        id: command.id,
+        connectionId: command.connectionId,
+        result: {
+          ok: false,
+          error: {
+            code: 'DRIVER_UNAVAILABLE',
+            message: error instanceof Error ? error.message : String(error),
+          },
+        },
+      };
+    }
+  }
   const lockKey = command.input.target?.kind === 'attached_tab' ? command.input.target.bindingId : command.input.sessionId!;
   if (activeCommands.has(lockKey)) return { id: command.id, connectionId: command.connectionId, result: fail('INVALID_INPUT', 'This browser page is already executing an action.') };
   activeCommands.add(lockKey);
@@ -135,7 +230,8 @@ async function execute(
   startedAt: number,
   signal?: AbortSignal,
 ): Promise<BrowserControlResult> {
-  if (input.action !== 'close' && await cdp.isControlPaused()) return fail('DRIVER_UNAVAILABLE', 'BROWSER_CONTROL_REVOKED: You stopped Chrome control. Resume browser control in the xopc extension before retrying.');
+  const allowWhenPaused = input.action === 'close' || (input.action === 'set_status' && input.phase === 'idle');
+  if (!allowWhenPaused && await cdp.isControlPaused()) return fail('DRIVER_UNAVAILABLE', 'BROWSER_CONTROL_REVOKED: You stopped Chrome control. Resume browser control in the xopc extension before retrying.');
   const sessionId = input.sessionId;
   if (!sessionId) return fail('INVALID_INPUT', 'Extension actions require a session id.');
   const attached = await resolveAttachedTarget(input);
@@ -143,9 +239,35 @@ async function execute(
   if (signal?.aborted) return fail('ABORTED', 'Operation was cancelled.');
   const stateKey = attached?.stateKey ?? sessionId;
   if (input.action === 'close') {
-    if (!attached) await closeSession(sessionId);
+    const closeTabId = attached?.tabId ?? automationSessions.get(sessionId)?.activeTabId ?? undefined;
+    if (typeof closeTabId === 'number') {
+      await updateTabOverlay(closeTabId, { phase: 'idle' });
+    }
+    if (!attached) {
+      await tryUpdateGroupAppearance(sessionId, 'idle');
+      await closeSession(sessionId);
+    }
     observations.delete(stateKey);
     return success('close', 'read', startedAt);
+  }
+  if (input.action === 'set_status') {
+    const tabId = attached?.tabId ?? automationSessions.get(sessionId)?.activeTabId ?? undefined;
+    if (typeof tabId === 'number') {
+      await updateTabOverlay(tabId, {
+        phase: input.phase,
+        ...(input.label ? { label: input.label } : {}),
+        ...(typeof input.x === 'number' ? { x: input.x } : {}),
+        ...(typeof input.y === 'number' ? { y: input.y } : {}),
+        showStop: input.phase === 'thinking' || input.phase === 'acting',
+      });
+      if (input.phase === 'idle') {
+        tryScheduleIdleDetach(tabId);
+      }
+    }
+    if (!attached) {
+      await tryUpdateGroupAppearance(sessionId, input.phase);
+    }
+    return success('set_status', 'read', startedAt);
   }
   if (input.action === 'observe') {
     const mode = input.visual === 'always' ? 'always' : input.visual === 'never' || !visualFallback ? 'never' : 'auto';
@@ -204,6 +326,14 @@ async function execute(
     const tabId = attached?.tabId ?? await getActiveTabId(sessionId);
     await cdp.assertTabControl(tabId);
     const coordinates = { x: input.x, y: input.y };
+    await updateTabOverlay(tabId, {
+      phase: 'acting',
+      label: actionOverlayLabel(input),
+      x: coordinates.x,
+      y: coordinates.y,
+      ripple: input.action === 'click_at',
+      showStop: true,
+    });
     if (input.action === 'hover_at') {
       await cdp.dispatchInput(tabId, 'dispatchMouseEvent', { type: 'mouseMoved', ...coordinates });
     } else {
@@ -213,6 +343,39 @@ async function execute(
     await new Promise((resolve) => setTimeout(resolve, 200));
     const observation = await observe(sessionId, visualFallback ? 'auto' : 'never', attached);
     return success(input.action, input.action === 'hover_at' ? 'read' : 'draft', startedAt, observation);
+  }
+
+  if (input.action === 'drag') {
+    const tabId = attached?.tabId ?? await getActiveTabId(sessionId);
+    await cdp.assertTabControl(tabId);
+    const currentObs = observations.get(stateKey);
+    const resolveDragPoint = async (ref?: string, x?: number, y?: number): Promise<{ x: number; y: number } | null> => {
+      if (typeof x === 'number' && typeof y === 'number') return { x, y };
+      if (!ref) return null;
+      const pierced = currentObs?.cdpTargets.get(ref);
+      if (pierced) {
+        const center = await cdpResolveBackendNodeCenter(getTabTransport(tabId), pierced.backendNodeId, pierced.sessionId);
+        return center ? { x: center.x, y: center.y } : null;
+      }
+      const pt = await evaluateRef(tabId, ref, `(element) => {
+        element.scrollIntoView({ block: 'center', inline: 'center' });
+        const rect = element.getBoundingClientRect();
+        return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+      }`) as { x: number; y: number } | null;
+      return pt;
+    };
+    const start = await resolveDragPoint(input.fromRef, input.fromX, input.fromY);
+    if (!start) return fail('TARGET_NOT_FOUND', 'Drag start target could not be resolved.');
+    const end = (typeof input.deltaX === 'number' || typeof input.deltaY === 'number')
+      ? { x: start.x + (input.deltaX ?? 0), y: start.y + (input.deltaY ?? 0) }
+      : await resolveDragPoint(input.toRef, input.toX, input.toY);
+    if (!end) return fail('TARGET_NOT_FOUND', 'Drag end target could not be resolved.');
+    await updateTabOverlay(tabId, { phase: 'acting', label: 'Dragging...', x: start.x, y: start.y, ripple: true, showStop: true });
+    await cdpDispatchDrag(getTabTransport(tabId), start.x, start.y, end.x, end.y, { steps: input.steps });
+    await updateTabOverlay(tabId, { phase: 'acting', label: 'Dragging...', x: end.x, y: end.y, showStop: true });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    const observation = await observe(sessionId, visualFallback ? 'auto' : 'never', attached);
+    return success('drag', 'draft', startedAt, observation);
   }
 
   if (input.action === 'resolve') {
@@ -237,7 +400,7 @@ async function execute(
   ) {
     return fail(
       'INVALID_INPUT',
-      `Action "${(input as BrowserActionInput).action}" is not supported by the Chrome extension driver. Supported actions: observe, navigate, extract, query_dom, click, click_at, hover, hover_at, fill, select, check, press, scroll, wait, history, tabs, upload, sequence, close.`,
+      `Action "${(input as BrowserActionInput).action}" is not supported by the Chrome extension driver. Supported actions: observe, navigate, extract, query_dom, click, click_at, hover, hover_at, drag, fill, select, check, press, scroll, wait, history, tabs, upload, set_status, sequence, close.`,
     );
   }
   const current = observations.get(stateKey);
@@ -245,40 +408,84 @@ async function execute(
     return fail('STALE_OBSERVATION', 'The page changed. Observe it again.', await observe(sessionId, 'never', attached));
   }
   const tabId = attached?.tabId ?? await getActiveTabId(sessionId);
+  const transport = getTabTransport(tabId);
   const ref = 'ref' in input ? input.ref : undefined;
   if (ref && !current.nodes.some((node) => node.ref === ref)) {
     return fail('TARGET_NOT_FOUND', `Target ${ref} was not found.`);
   }
+  const piercedTarget = ref ? current.cdpTargets.get(ref) : undefined;
+  if (!attached) {
+    void tryUpdateGroupAppearance(sessionId, 'acting');
+  }
 
   if (input.action === 'click') {
-    const point = await evaluateRef(tabId, input.ref, `(element) => {
-      const rect = element.getBoundingClientRect();
-      return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
-    }`);
-    if (!point) return fail('TARGET_NOT_FOUND', `Target ${input.ref} was not found.`);
-    const coordinates = point as { x: number; y: number };
-    await cdp.dispatchInput(tabId, 'dispatchMouseEvent', { type: 'mousePressed', ...coordinates, button: 'left', clickCount: 1 });
-    await cdp.dispatchInput(tabId, 'dispatchMouseEvent', { type: 'mouseReleased', ...coordinates, button: 'left', clickCount: 1 });
+    const coordinates = piercedTarget
+      ? await cdpResolveBackendNodeCenter(transport, piercedTarget.backendNodeId, piercedTarget.sessionId)
+      : await evaluateRef(tabId, input.ref, `(element) => {
+          element.scrollIntoView({ block: 'center', inline: 'center' });
+          const rect = element.getBoundingClientRect();
+          return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+        }`) as { x: number; y: number } | null;
+    if (!coordinates) return fail('TARGET_NOT_FOUND', `Target ${input.ref} was not found.`);
+    await updateTabOverlay(tabId, { phase: 'acting', label: actionOverlayLabel(input), x: coordinates.x, y: coordinates.y, ripple: true, showStop: true });
+    await cdp.dispatchInput(tabId, 'dispatchMouseEvent', { type: 'mouseMoved', x: coordinates.x, y: coordinates.y });
+    await cdp.dispatchInput(tabId, 'dispatchMouseEvent', { type: 'mousePressed', x: coordinates.x, y: coordinates.y, button: 'left', clickCount: 1 });
+    await cdp.dispatchInput(tabId, 'dispatchMouseEvent', { type: 'mouseReleased', x: coordinates.x, y: coordinates.y, button: 'left', clickCount: 1 });
   } else if (input.action === 'hover') {
-    const point = await evaluateRef(tabId, input.ref, `(element) => {
-      const rect = element.getBoundingClientRect();
-      return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
-    }`);
-    if (!point) return fail('TARGET_NOT_FOUND', `Target ${input.ref} was not found.`);
-    const coordinates = point as { x: number; y: number };
-    await cdp.dispatchInput(tabId, 'dispatchMouseEvent', { type: 'mouseMoved', ...coordinates });
+    const coordinates = piercedTarget
+      ? await cdpResolveBackendNodeCenter(transport, piercedTarget.backendNodeId, piercedTarget.sessionId)
+      : await evaluateRef(tabId, input.ref, `(element) => {
+          element.scrollIntoView({ block: 'center', inline: 'center' });
+          const rect = element.getBoundingClientRect();
+          return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+        }`) as { x: number; y: number } | null;
+    if (!coordinates) return fail('TARGET_NOT_FOUND', `Target ${input.ref} was not found.`);
+    await updateTabOverlay(tabId, { phase: 'acting', label: actionOverlayLabel(input), x: coordinates.x, y: coordinates.y, showStop: true });
+    await cdp.dispatchInput(tabId, 'dispatchMouseEvent', { type: 'mouseMoved', x: coordinates.x, y: coordinates.y });
   } else if (input.action === 'fill') {
-    const changed = await evaluateRef(tabId, input.ref, `(element, value) => {
-      element.focus();
-      const prototype = element instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-      const setter = Object.getOwnPropertyDescriptor(prototype, 'value')?.set;
-      setter?.call(element, value);
-      element.dispatchEvent(new Event('input', { bubbles: true }));
-      element.dispatchEvent(new Event('change', { bubbles: true }));
-      return true;
-    }`, input.value);
-    if (!changed) return fail('TARGET_NOT_FOUND', `Target ${input.ref} was not found.`);
-    if (input.submit) await pressKey(tabId, 'Enter');
+    if (piercedTarget) {
+      const center = await cdpResolveBackendNodeCenter(transport, piercedTarget.backendNodeId, piercedTarget.sessionId);
+      if (!center) return fail('TARGET_NOT_FOUND', `Target ${input.ref} was not found.`);
+      await updateTabOverlay(tabId, { phase: 'acting', label: 'Typing...', x: center.x, y: center.y, ripple: true, showStop: true });
+      await cdpDispatchMouseClick(transport, center.x, center.y, { sessionId: piercedTarget.sessionId });
+      await cdpFillFocusedElement(transport, input.value, { submit: input.submit, sessionId: piercedTarget.sessionId });
+    } else {
+      const focused = await evaluateRef(tabId, input.ref, `(element) => {
+        element.scrollIntoView({ block: 'center', inline: 'center' });
+        element.focus();
+        const rect = element.getBoundingClientRect();
+        const isNativeInput = element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement;
+        if (isNativeInput && typeof element.select === 'function') {
+          try { element.select(); } catch {}
+        }
+        return {
+          x: rect.x + rect.width / 2,
+          y: rect.y + rect.height / 2,
+          isContentEditable: Boolean(element.isContentEditable),
+          isNativeInput,
+        };
+      }`) as { x: number; y: number; isContentEditable: boolean; isNativeInput: boolean } | null;
+      if (!focused) return fail('TARGET_NOT_FOUND', `Target ${input.ref} was not found.`);
+      await updateTabOverlay(tabId, { phase: 'acting', label: 'Typing...', x: focused.x, y: focused.y, ripple: true, showStop: true });
+      // Prefer genuine CDP Input.insertText so modern rich editors (GitHub Markdown, CodeMirror,
+      // Slate, ProseMirror, Lexical) and controlled React forms synchronize cleanly.
+      try {
+        await cdpDispatchMouseClick(transport, focused.x, focused.y);
+        await cdpFillFocusedElement(transport, input.value, { clearFirst: true, submit: input.submit });
+      } catch {
+        const changed = await evaluateRef(tabId, input.ref, `(element, value) => {
+          element.focus();
+          const prototype = element instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+          const setter = Object.getOwnPropertyDescriptor(prototype, 'value')?.set;
+          setter?.call(element, value);
+          element.dispatchEvent(new Event('input', { bubbles: true }));
+          element.dispatchEvent(new Event('change', { bubbles: true }));
+          return true;
+        }`, input.value);
+        if (!changed) return fail('TARGET_NOT_FOUND', `Target ${input.ref} was not found.`);
+        if (input.submit) await pressKey(tabId, 'Enter');
+      }
+    }
   } else if (input.action === 'check') {
     const changed = await evaluateRef(tabId, input.ref, `(element, checked) => {
       if (!['checkbox', 'radio'].includes(element.type)) return false;
@@ -296,7 +503,7 @@ async function execute(
     if (!changed) return fail('TARGET_NOT_FOUND', `Target ${input.ref} was not found.`);
   } else if (input.action === 'press') {
     if (input.ref) await evaluateRef(tabId, input.ref, '(element) => { element.focus(); return true; }');
-    await pressKey(tabId, input.key);
+    await cdpPressKey(transport, input.key).catch(() => pressKey(tabId, input.key));
   } else if (input.action === 'scroll') {
     const dy = Number.isFinite(input.deltaY) ? input.deltaY : 0;
     if (input.ref) {
@@ -329,17 +536,41 @@ async function execute(
   } else if (input.action === 'wait') {
     await wait(tabId, input, timeoutMs, signal);
   } else if (input.action === 'upload') {
-    const document = await cdp.sendCommand(tabId, 'DOM.getDocument', { depth: 1 }) as { root: { nodeId: number } };
-    const query = await cdp.sendCommand(tabId, 'DOM.querySelectorAll', {
-      nodeId: document.root.nodeId,
-      selector: `[data-xopc-ref="${input.ref}"]`,
-    }) as { nodeIds: number[] };
-    if (query.nodeIds.length !== 1) return fail('TARGET_NOT_FOUND', `Target ${input.ref} was not uniquely found.`);
-    await cdp.sendCommand(tabId, 'DOM.setFileInputFiles', { nodeId: query.nodeIds[0], files: input.paths });
+    const doc = await cdp.sendCommand(tabId, 'DOM.getDocument', { depth: 1 }) as { root?: { nodeId: number } } | undefined;
+    const query = doc?.root?.nodeId
+      ? await cdp.sendCommand(tabId, 'DOM.querySelectorAll', {
+          nodeId: doc.root.nodeId,
+          selector: `[data-xopc-ref="${input.ref}"]`,
+        }) as { nodeIds?: number[] }
+      : { nodeIds: [] };
+    let uploadedDirectly = false;
+    if (query.nodeIds && query.nodeIds.length === 1) {
+      const isFileInput = await evaluateRef(tabId, input.ref, '(el) => el.tagName === "INPUT" && el.type === "file"').catch(() => false);
+      if (isFileInput !== false) {
+        await cdp.sendCommand(tabId, 'DOM.setFileInputFiles', { nodeId: query.nodeIds[0], files: input.paths });
+        uploadedDirectly = true;
+      }
+    }
+    if (!uploadedDirectly) {
+      const point = piercedTarget
+        ? await cdpResolveBackendNodeCenter(transport, piercedTarget.backendNodeId, piercedTarget.sessionId)
+        : await evaluateRef(tabId, input.ref, `(element) => {
+            element.scrollIntoView({ block: 'center', inline: 'center' });
+            const rect = element.getBoundingClientRect();
+            return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+          }`) as { x: number; y: number } | null;
+      if (!point) return fail('TARGET_NOT_FOUND', `Target ${input.ref} was not uniquely found.`);
+      const res = await cdpUploadViaFileChooser(
+        transport,
+        () => cdpDispatchMouseClick(transport, point.x, point.y),
+        input.paths,
+      );
+      if (!res.ok) return fail('TARGET_NOT_FOUND', res.error || `Target ${input.ref} did not open a file chooser.`);
+    }
   } else {
     return fail(
       'INVALID_INPUT',
-      `Action "${(input as BrowserActionInput).action}" is not supported by the Chrome extension driver. Supported actions: observe, navigate, extract, query_dom, click, click_at, hover, hover_at, fill, select, check, press, scroll, wait, history, tabs, upload, sequence, close.`,
+      `Action "${(input as BrowserActionInput).action}" is not supported by the Chrome extension driver. Supported actions: observe, navigate, extract, query_dom, click, click_at, hover, hover_at, drag, fill, select, check, press, scroll, wait, history, tabs, upload, set_status, sequence, close.`,
     );
   }
 
@@ -361,6 +592,7 @@ async function observe(
     const nodes = [];
     const seenRefs = new Set();
     for (const element of Array.from(document.querySelectorAll(selector)).slice(0, 1500)) {
+      if (element.id === '${AGENT_OVERLAY_HOST_ID}' || element.id === '${AGENT_PICKER_HOST_ID}' || element.closest?.('#${AGENT_OVERLAY_HOST_ID}, #${AGENT_PICKER_HOST_ID}, #xopc-som-overlay')) continue;
       const rect = element.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) continue;
       const style = getComputedStyle(element);
@@ -389,20 +621,60 @@ async function observe(
     }
     return { marker: location.href + '|' + performance.timeOrigin, nodes, hasVisualSurface: !!document.querySelector('canvas,embed[type="application/pdf"],object[type="application/pdf"]') };
   })()` ) as { marker: string; nodes: BrowserNode[]; hasVisualSurface: boolean };
+  // Merge Shadow DOM and iframe nodes via the shared CDP AX-tree piercer (best-effort).
+  const transport = getTabTransport(tabId);
+  let mergedNodes = raw.nodes;
+  let cdpTargets = new Map<string, CdpPiercedTarget>();
+  if (raw.nodes.length < 480 && tab.url && (tab.url.startsWith('http://') || tab.url.startsWith('https://'))) {
+    const pierced = await cdpObservePiercedAxNodes(transport, {
+      baseUrl: tab.url,
+      maxNodes: Math.min(120, 500 - raw.nodes.length),
+      onlyUnstamped: true,
+    }).catch(() => ({ nodes: [] as BrowserNode[], targets: new Map<string, CdpPiercedTarget>() }));
+    if (pierced.nodes.length > 0) {
+      mergedNodes = [...raw.nodes, ...pierced.nodes];
+      cdpTargets = pierced.targets;
+    }
+  }
+
   const stateKey = attached?.stateKey ?? sessionId;
   const prior = observations.get(stateKey);
   const state: ObservationState = prior?.documentMarker === raw.marker
-    ? { ...prior, revision: prior.revision + 1, nodes: raw.nodes }
+    ? { ...prior, revision: prior.revision + 1, nodes: mergedNodes, cdpTargets }
     : {
         documentMarker: raw.marker,
         documentId: attached && !prior ? attached.binding.documentId : crypto.randomUUID(),
         revision: 1,
-        nodes: raw.nodes,
+        nodes: mergedNodes,
+        cdpTargets,
       };
-  const changes = diff(prior?.documentMarker === raw.marker ? prior.nodes : [], raw.nodes);
+  const changes = diff(prior?.documentMarker === raw.marker ? prior.nodes : [], mergedNodes);
   observations.set(stateKey, state);
-  const capture = visual === 'always' || (visual === 'auto' && (raw.nodes.length === 0 || raw.hasVisualSurface));
-  const image = capture ? await cdp.captureScreenshot(tabId, { format: 'jpeg', quality: 70, fullPage: false }) : undefined;
+  const capture = visual === 'always' || (visual === 'auto' && (mergedNodes.length === 0 || raw.hasVisualSurface));
+  let image: string | undefined;
+  if (capture) {
+    const somMarks = mergedNodes
+      .filter((node) => node.bounds && node.bounds.width > 0 && node.bounds.height > 0)
+      .slice(0, 60)
+      .map((node) => ({
+        label: node.ref.replace(/^xopc-/, ''),
+        x: Math.max(0, Math.round(node.bounds!.x)),
+        y: Math.max(0, Math.round(node.bounds!.y)),
+        w: Math.round(node.bounds!.width),
+        h: Math.round(node.bounds!.height),
+      }));
+    image = await cdpCaptureCleanScreenshot(transport, {
+      format: 'jpeg',
+      quality: 74,
+      somMarks: somMarks.length > 0 ? somMarks : undefined,
+      evaluate: async (expr) => {
+        await cdp.sendCommand(tabId, 'Runtime.evaluate', { expression: expr, returnByValue: true });
+      },
+    }).catch(() => undefined);
+    if (!image) {
+      image = await cdp.captureScreenshot(tabId, { format: 'jpeg', quality: 70, fullPage: false });
+    }
+  }
   return {
     sessionId,
     tabId: String(tabId),
@@ -410,8 +682,8 @@ async function observe(
     documentId: state.documentId,
     url: tab.url ?? '',
     title: tab.title ?? '',
-    focused: raw.nodes.find((node) => node.states.includes('focused'))?.ref,
-    nodes: raw.nodes,
+    focused: mergedNodes.find((node) => node.states.includes('focused'))?.ref,
+    nodes: mergedNodes,
     changes,
     visual: image ? { mimeType: 'image/jpeg', data: image } : undefined,
   };

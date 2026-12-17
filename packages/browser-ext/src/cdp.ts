@@ -5,10 +5,19 @@
  * input dispatching, and file input setting.
  */
 
+import {
+  AGENT_OVERLAY_STOP_BINDING,
+  buildAgentOverlayScript,
+  type CdpTransport,
+} from '@xopcai/browser-control-contract';
+
 import { createLogger } from './logger';
 
 const log = createLogger('CDP');
 const attached = new Set<number>();
+const eventListeners = new Map<number, Set<(method: string, params: unknown, sessionId?: string) => void>>();
+const idleDetachTimers = new Map<number, ReturnType<typeof setTimeout>>();
+const DEFAULT_IDLE_DETACH_MS = 25_000;
 export const CONTROL_PAUSED_KEY = 'xopc.browser.control-paused';
 let controlPaused = false;
 let pausePersistence: Promise<void> = Promise.resolve();
@@ -23,7 +32,14 @@ export async function isTabControlPaused(tabId: number): Promise<boolean> {
 }
 
 export async function pauseTabControl(tabId: number): Promise<void> {
+  cancelIdleDetach(tabId);
   pausedTabs.add(tabId);
+  if (attached.has(tabId)) {
+    await chrome.debugger.sendCommand({ tabId }, 'Runtime.evaluate', {
+      expression: buildAgentOverlayScript({ phase: 'idle' }),
+      returnByValue: true,
+    }).catch(() => {});
+  }
   await Promise.all([chrome.storage.session.set({ [tabPauseKey(tabId)]: true }), detach(tabId)]);
 }
 
@@ -114,6 +130,7 @@ export async function ensureAttached(tabId: number): Promise<void> {
 
       await chrome.debugger.sendCommand({ tabId }, 'Runtime.enable', {});
       await chrome.debugger.sendCommand({ tabId }, 'Page.enable', {});
+      await chrome.debugger.sendCommand({ tabId }, 'Runtime.addBinding', { name: AGENT_OVERLAY_STOP_BINDING }).catch(() => {});
 
       log.debug('Attached to tab', { tabId, attempt });
       return;
@@ -129,8 +146,32 @@ export async function ensureAttached(tabId: number): Promise<void> {
   throw new Error(`Failed to attach debugger to tab ${tabId}: ${lastError}`);
 }
 
+/** Cancel any pending idle auto-detach timer for a tab. */
+export function cancelIdleDetach(tabId: number): void {
+  const timer = idleDetachTimers.get(tabId);
+  if (timer) {
+    clearTimeout(timer);
+    idleDetachTimers.delete(tabId);
+  }
+}
+
+/**
+ * Schedule automatic debugger detach after a period of inactivity so Chrome's
+ * yellow "started debugging this browser" bar disappears when the agent is idle.
+ */
+export function scheduleIdleDetach(tabId: number, delayMs = DEFAULT_IDLE_DETACH_MS): void {
+  cancelIdleDetach(tabId);
+  if (!attached.has(tabId)) return;
+  const timer = setTimeout(() => {
+    idleDetachTimers.delete(tabId);
+    void detach(tabId);
+  }, delayMs);
+  idleDetachTimers.set(tabId, timer);
+}
+
 /** Detach from a tab. */
 export async function detach(tabId: number): Promise<void> {
+  cancelIdleDetach(tabId);
   if (!attached.has(tabId)) return;
   try {
     await chrome.debugger.detach({ tabId });
@@ -144,9 +185,38 @@ export async function sendCommand(
   method: string,
   params?: Record<string, unknown>,
 ): Promise<unknown> {
+  cancelIdleDetach(tabId);
   await ensureAttached(tabId);
   await assertTabControl(tabId);
   return chrome.debugger.sendCommand({ tabId }, method, params ?? {});
+}
+
+/** Subscribe to raw CDP events for a specific tab. */
+export function onTabCdpEvent(
+  tabId: number,
+  handler: (method: string, params: unknown, sessionId?: string) => void,
+): () => void {
+  let set = eventListeners.get(tabId);
+  if (!set) {
+    set = new Set();
+    eventListeners.set(tabId, set);
+  }
+  set.add(handler);
+  return () => {
+    const current = eventListeners.get(tabId);
+    if (!current) return;
+    current.delete(handler);
+    if (current.size === 0) eventListeners.delete(tabId);
+  };
+}
+
+/** Build a transport-agnostic CDP 1.3 adapter for the shared CDP engine. */
+export function createTabTransport(tabId: number): CdpTransport {
+  return {
+    send: <T = unknown>(method: string, params?: Record<string, unknown>) =>
+      sendCommand(tabId, method, params) as Promise<T>,
+    onEvent: (handler) => onTabCdpEvent(tabId, handler),
+  };
 }
 
 /** Evaluate JS expression in the tab page context. */
@@ -205,14 +275,39 @@ export async function dispatchInput(
   await sendCommand(tabId, `Input.${type}`, params);
 }
 
+/** Listen for CDP events (in-page Stop binding + engine subscribers). */
+chrome.debugger?.onEvent?.addListener((source, method, params) => {
+  const tabId = source.tabId;
+  if (tabId === undefined) return;
+  if (method === 'Runtime.bindingCalled') {
+    const payload = params as { name?: string } | undefined;
+    if (payload?.name === AGENT_OVERLAY_STOP_BINDING) {
+      log.info('User clicked in-page Stop button; pausing Chrome tab control', { tabId });
+      void pauseTabControl(tabId).catch((error) => {
+        log.warn('Failed to pause Chrome tab control from overlay Stop', { error: String(error) });
+      });
+      return;
+    }
+  }
+  const listeners = eventListeners.get(tabId);
+  if (listeners) {
+    for (const listener of [...listeners]) {
+      try { listener(method, params); } catch { /* isolate listener failures */ }
+    }
+  }
+});
+
 /** Listen for detach events. */
 chrome.debugger.onDetach.addListener((source, reason) => {
   if (source.tabId === undefined) return;
+  cancelIdleDetach(source.tabId);
   attached.delete(source.tabId);
   if (reason === 'canceled_by_user') void pauseTabControl(source.tabId)
     .catch(error => { log.warn('Could not persist Chrome tab pause', { error: String(error) }); });
 });
 
 chrome.tabs?.onRemoved?.addListener(tabId => {
+  cancelIdleDetach(tabId);
+  eventListeners.delete(tabId);
   void resumeTabControl(tabId).catch(() => {});
 });

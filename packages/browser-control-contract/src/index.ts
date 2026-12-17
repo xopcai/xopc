@@ -6,6 +6,8 @@ export * from './network.js';
 export * from './ax-tree.js';
 export * from './webmcp.js';
 export * from './managed-live.js';
+export * from './agent-overlay.js';
+export * from './cdp-engine.js';
 export { redactBrowserUrl, SENSITIVE_URL_PARAM_PATTERN } from './url-redact.js';
 import type { BrowserSemanticTarget } from './dom.js';
 export type BrowserRiskLevel = 'read' | 'draft' | 'external_effect' | 'destructive' | 'sensitive';
@@ -253,6 +255,14 @@ export interface BrowserWebMcpCallInput extends BrowserInputBase {
   args?: Record<string, unknown>;
 }
 
+export interface BrowserSetStatusInput extends BrowserInputBase {
+  action: 'set_status';
+  phase: 'idle' | 'thinking' | 'acting' | 'needs_user';
+  label?: string;
+  x?: number;
+  y?: number;
+}
+
 export interface BrowserCloseInput extends BrowserInputBase {
   action: 'close';
 }
@@ -281,6 +291,7 @@ export type BrowserActionInput =
   | BrowserRunScriptInput
   | BrowserNetworkInput
   | BrowserWebMcpCallInput
+  | BrowserSetStatusInput
   | BrowserCloseInput;
 
 export interface BrowserNode {

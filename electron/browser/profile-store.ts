@@ -127,3 +127,40 @@ export function buildCompatibleBrowserUserAgent(rawUserAgent: string): string {
     .replace(/\s{2,}/g, ' ')
     .trim();
 }
+
+/**
+ * Extracts the Chromium/Chrome version tuple from a User-Agent string.
+ */
+export function extractChromeVersion(userAgent: string): { major: string; full: string } {
+  const match = /\bChrom(?:e|ium)\/(\d+(?:\.\d+)*)/i.exec(userAgent || '');
+  const full = match?.[1] || '134.0.0.0';
+  const major = full.split('.')[0] || '134';
+  return { major, full };
+}
+
+/**
+ * Sanitizes Chromium Client Hints (`Sec-CH-UA`, `Sec-CH-UA-Full-Version-List`)
+ * and `User-Agent` headers so Electron brand tokens never leak to OAuth, SSO,
+ * or bot-protection endpoints (Google, GitHub, Cloudflare, etc.).
+ */
+export function sanitizeSecChUaHeaders(
+  headers: Record<string, string>,
+  compatUserAgent: string,
+): Record<string, string> {
+  const next: Record<string, string> = { ...headers };
+  const { major, full } = extractChromeVersion(compatUserAgent);
+  const cleanUaBrand = `"Chromium";v="${major}", "Google Chrome";v="${major}", "Not-A.Brand";v="99"`;
+  const cleanFullBrand = `"Chromium";v="${full}", "Google Chrome";v="${full}", "Not-A.Brand";v="99.0.0.0"`;
+
+  for (const key of Object.keys(next)) {
+    const lower = key.toLowerCase();
+    if (lower === 'user-agent' && next[key]) {
+      next[key] = buildCompatibleBrowserUserAgent(next[key]);
+    } else if (lower === 'sec-ch-ua') {
+      next[key] = cleanUaBrand;
+    } else if (lower === 'sec-ch-ua-full-version-list') {
+      next[key] = cleanFullBrand;
+    }
+  }
+  return next;
+}

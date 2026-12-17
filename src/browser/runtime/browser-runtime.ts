@@ -18,7 +18,7 @@ import { BrowserWriteGuard, currentBrowserWriteGuard } from './write-guard.js';
 import { resolveBrowserRuntimeProfile, type BrowserRuntimeProfile } from './browser-profile.js';
 import { checkPostRedirectUrl, assertBrowserUrlAllowed, containsApiKeyPattern, evaluateDomainPolicy } from '../url-policy.js';
 import { BrowserUploadStaging, isPathWithinAllowedRoots, isSensitiveUploadPath } from '../upload-staging.js';
-import type { BrowserDriver, BrowserPrimitiveInput, ManagedBrowserLiveHandle } from '../drivers/browser-driver.js';
+import type { BrowserDriver, BrowserOverlayStatus, BrowserPrimitiveInput, ManagedBrowserLiveHandle } from '../drivers/browser-driver.js';
 import { classifyBrowserRisk, classifyVisualTargetRisk } from '../policy/browser-policy.js';
 import { BrowserScriptRepl } from '../repl/browser-script-repl.js';
 import { verifyBrowserExpectation } from '../verification/expectation.js';
@@ -401,6 +401,13 @@ export class BrowserRuntime {
   }
 
   hasSessions(): boolean { return this.sessionsByTask.size > 0; }
+
+  async setOverlayStatus(taskKey: string, status: BrowserOverlayStatus): Promise<void> {
+    if (this.options.getConfig().subagent?.thinkingOverlay === false && status.phase !== 'idle') return;
+    const session = this.sessionsByTask.get(taskKey);
+    if (!session || session.closing || !this.driver?.setOverlayStatus) return;
+    await this.driver.setOverlayStatus(session.id, status).catch(() => {});
+  }
 
   async shutdown(): Promise<void> {
     await Promise.allSettled(this.opening.values());
