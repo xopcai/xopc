@@ -11,12 +11,15 @@ import type {
 
 import { fetchJson } from '@/lib/fetch';
 import { apiUrl } from '@/lib/url';
+import { applyChatScheduleListPresence } from './chat-schedule-presence-store';
 
 export const OPEN_CHAT_SCHEDULE_DIALOG_EVENT = 'open-chat-schedule-dialog';
 
 export interface OpenChatScheduleDialogDetail {
   conversationId: string;
   initialTab?: 'config' | 'runs';
+  /** Specific schedule ID to select, or `'new'` to start creating an additional schedule. */
+  scheduleId?: string | 'new';
   prefill?: {
     scheduleId?: string;
     mode?: ChatScheduleMode;
@@ -36,10 +39,16 @@ export function dispatchOpenChatScheduleDialog(detail: OpenChatScheduleDialogDet
   window.dispatchEvent(new CustomEvent<OpenChatScheduleDialogDetail>(OPEN_CHAT_SCHEDULE_DIALOG_EVENT, { detail }));
 }
 
-export async function fetchChatScheduleState(conversationId: string, limit = 25): Promise<ChatScheduleStatePayload> {
+function syncPresenceFromState(conversationId: string, state: ChatScheduleStatePayload): void {
+  const list = state.schedules ?? (state.schedule ? [state.schedule] : []);
+  applyChatScheduleListPresence(conversationId, list);
+}
+
+export async function fetchChatScheduleState(conversationId: string, limit = 50): Promise<ChatScheduleStatePayload> {
   const res = await fetchJson<{ ok: true; payload: ChatScheduleStatePayload }>(
     apiUrl(`/api/sessions/${encodeURIComponent(conversationId)}/schedules?limit=${limit}`),
   );
+  syncPresenceFromState(conversationId, res.payload);
   return res.payload;
 }
 
@@ -55,6 +64,7 @@ export async function createChatSchedule(
       body: JSON.stringify(input),
     },
   );
+  syncPresenceFromState(conversationId, res.payload.state);
   return res.payload;
 }
 
@@ -71,6 +81,7 @@ export async function updateChatSchedule(
       body: JSON.stringify(patch),
     },
   );
+  syncPresenceFromState(conversationId, res.payload.state);
   return res.payload;
 }
 
@@ -82,6 +93,7 @@ export async function deleteChatSchedule(
     apiUrl(`/api/sessions/${encodeURIComponent(conversationId)}/schedules/${encodeURIComponent(scheduleId)}`),
     { method: 'DELETE' },
   );
+  syncPresenceFromState(conversationId, res.payload.state);
   return res.payload;
 }
 
@@ -93,6 +105,7 @@ export async function activateChatScheduleDraft(
     apiUrl(`/api/sessions/${encodeURIComponent(conversationId)}/schedules/${encodeURIComponent(scheduleId)}/activate`),
     { method: 'POST' },
   );
+  syncPresenceFromState(conversationId, res.payload.state);
   return res.payload;
 }
 
@@ -104,6 +117,7 @@ export async function cancelChatScheduleDraft(
     apiUrl(`/api/sessions/${encodeURIComponent(conversationId)}/schedules/${encodeURIComponent(scheduleId)}/cancel-draft`),
     { method: 'POST' },
   );
+  syncPresenceFromState(conversationId, res.payload.state);
   return res.payload;
 }
 
@@ -118,6 +132,7 @@ export async function triggerChatScheduleNow(
     apiUrl(`/api/sessions/${encodeURIComponent(conversationId)}/schedules/${encodeURIComponent(scheduleId)}/trigger`),
     { method: 'POST' },
   );
+  syncPresenceFromState(conversationId, res.payload.state);
   return res.payload;
 }
 

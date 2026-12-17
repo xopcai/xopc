@@ -14,6 +14,7 @@ import {
   SidebarLayoutConflictError,
   sortBySidebarLayout,
 } from '../../../../storage/sqlite/sidebar-layout-repository.js';
+import { listActiveChatSchedulesByConversation } from '../../../../chat-schedules/repository.js';
 import { listSidebarTaskGroups } from '../../../../tasks/task-sidebar-hierarchy.js';
 import {
   DEFAULT_SIDEBAR_STALE_DAYS,
@@ -181,17 +182,28 @@ export function registerSessionSidebarRoutes(authenticated: Hono, deps: Authenti
       ...inbox.items.map((session) => session.key),
       ...pinned.map((session) => session.key),
     ];
+    const activeSchedules = listActiveChatSchedulesByConversation(parentIds);
+    const attachActiveSchedule = <T extends { key: string }>(session: T): T => {
+      const activeSchedule = activeSchedules.get(session.key);
+      return activeSchedule ? { ...session, activeSchedule } : session;
+    };
     return c.json({
       ok: true,
       projects: {
-        items: projectItems,
+        items: projectItems.map((entry) => ({
+          ...entry,
+          sessions: entry.sessions.map(attachActiveSchedule),
+        })),
         total: projects.total,
         limit: projects.limit,
         offset: projects.offset,
         hasMore: projects.hasMore,
       },
-      inbox,
-      pinned,
+      inbox: {
+        ...inbox,
+        items: inbox.items.map(attachActiveSchedule),
+      },
+      pinned: pinned.map(attachActiveSchedule),
       layouts,
       childrenByConversationId: listSidebarTaskGroups(parentIds),
     });

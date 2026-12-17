@@ -54,6 +54,7 @@ export interface BrowserRuntimeOptions {
   isHumanControlled?: (taskKey: string) => boolean;
   resolveTarget?: (taskKey: string) => BrowserTarget | undefined;
   attachedMode?: (taskKey: string) => 'read' | 'act' | undefined;
+  preferExtension?: () => boolean;
   isElectronManaged?: () => boolean;
   resolvePreferredViewport?: (taskKey: string) => ManagedViewportPreset | undefined;
   retainSessionsUntilStopped?: boolean;
@@ -160,13 +161,17 @@ export class BrowserRuntime {
     } catch {
       configuredDriver = undefined;
     }
+    const preferExtension = !this.driver
+      && (configuredDriver === 'playwright' || configuredDriver === 'extension')
+      && this.options.preferExtension?.() === true;
+    const effectiveConfiguredDriver = preferExtension ? 'extension' : configuredDriver;
     return resolveBrowserRuntimeProfile({
       driverKind: this.driver?.kind,
       activityDriver: this.getActivityDriver(),
-      configuredDriver,
+      configuredDriver: effectiveConfiguredDriver,
       target,
       attachedMode: taskKey && target?.kind === 'attached_tab' ? this.options.attachedMode?.(taskKey) : undefined,
-      isElectronManaged: !this.driver && (configuredDriver === 'playwright' || configuredDriver === 'extension')
+      isElectronManaged: !this.driver && !preferExtension && (configuredDriver === 'playwright' || configuredDriver === 'extension')
         && this.options.isElectronManaged?.(),
       supportsUserTakeover: this.supportsUserTakeover,
     });

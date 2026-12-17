@@ -20,6 +20,7 @@ interface Draft {
   revision: number;
   resource: string;
   agent_id: string;
+  project_id: string | null;
   conversation_id: string;
   transcript_id: string;
   body: string;
@@ -28,7 +29,7 @@ interface Draft {
   task_id: string | null;
 }
 
-const draftSql = `SELECT b.id,b.subscription_id,b.revision,s.resource,s.agent_id,s.conversation_id,s.transcript_id,
+const draftSql = `SELECT b.id,b.subscription_id,b.revision,s.resource,s.agent_id,s.project_id,s.conversation_id,s.transcript_id,
  p.body,d.target,d.version,r.task_id FROM subscription_drafts d
  JOIN subscription_batches b ON b.id=d.batch_id JOIN subscription_publications p ON p.batch_id=b.id
  JOIN conversation_subscriptions s ON s.id=b.subscription_id
@@ -114,7 +115,7 @@ function canRead(row: ReplyRow, config: ConfigReader) {
   try {
     const s = db()
       .prepare(
-        `SELECT b.subscription_id,b.revision,s.agent_id,s.conversation_id,s.transcript_id,s.resource FROM subscription_batches b
+        `SELECT b.subscription_id,b.revision,s.agent_id,s.project_id,s.conversation_id,s.transcript_id,s.resource FROM subscription_batches b
  JOIN conversation_subscriptions s ON s.id=b.subscription_id WHERE b.id=? AND s.pending_action IS NULL`,
       )
       .get(row.batch_id) as unknown as Draft | undefined;

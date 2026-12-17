@@ -30,9 +30,13 @@ export function ChatScheduleProposalCard({
   const [localResolved, setLocalResolved] = useState<'activated' | 'cancelled' | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const isCurrentActive = state?.schedule?.id === presentation.scheduleId && state.schedule.status === 'active';
-  const isCurrentStopped = state?.schedule?.id === presentation.scheduleId && state.schedule.status !== 'active' && state.schedule.status !== 'draft';
-  const isCurrentDraft = state?.draft?.id === presentation.scheduleId && state.draft.status === 'draft';
+  const allSchedules = state?.schedules ?? (state?.schedule ? [state.schedule] : []);
+  const allDrafts = state?.drafts ?? (state?.draft ? [state.draft] : []);
+  const matchedSchedule = allSchedules.find((item) => item.id === presentation.scheduleId);
+  const matchedDraft = allDrafts.find((item) => item.id === presentation.scheduleId);
+  const isCurrentActive = matchedSchedule?.status === 'active';
+  const isCurrentStopped = Boolean(matchedSchedule && matchedSchedule.status !== 'active' && matchedSchedule.status !== 'draft');
+  const isCurrentDraft = matchedDraft?.status === 'draft';
   const isSuperseded = Boolean(state) && !isCurrentDraft && !isCurrentActive && !isCurrentStopped;
 
   const effectiveState: 'pending' | 'activated' | 'stopped' | 'cancelled' =

@@ -12,11 +12,16 @@ import { privateSessionEligibilitySql } from './sessionEligibility.js';
 
 /** Called inside admission, only for authoritative producers. Never route targeted automation inputs. */
 export function routeFact(db: DatabaseSync, event: AutomationEventEnvelope, partition: string) {
-  if (!eventCenterEnabled() || !event.subject || (event.source === 'tasks' && event.payload.projectId)) return;
+  if (!eventCenterEnabled() || !event.subject) return;
   const grant = sourceGrant(event.source, event.type);
   if (!grant) return;
+  let taskProjectId: string | null | undefined;
   if (event.source === 'tasks') {
     if (event.trust !== 'system' || event.subject.kind !== 'task' || event.schemaVersion !== 1) return;
+    const rawProjectId = event.payload.projectId;
+    if (rawProjectId === undefined || rawProjectId === null) taskProjectId = null;
+    else if (typeof rawProjectId === 'string' && rawProjectId.length > 0) taskProjectId = rawProjectId;
+    else return;
   } else if (
     event.trust !== 'connector' ||
     event.subject.kind !== 'resource' ||
@@ -26,16 +31,19 @@ export function routeFact(db: DatabaseSync, event: AutomationEventEnvelope, part
   const now = event.ingestedAtMs;
   const rows = db
     .prepare(
-      `SELECT t.cwd,s.id,s.resource,s.conversation_id,s.revision,s.mode,s.digest_at,s.timezone,s.discovery,s.purpose,s.agent_id,s.parent_id FROM subscription_selectors x
+      `SELECT t.cwd,s.id,s.resource,s.conversation_id,s.revision,s.mode,s.digest_at,s.timezone,s.discovery,s.purpose,s.agent_id,s.project_id,s.parent_id FROM subscription_selectors x
     LEFT JOIN subscription_watch_bindings b ON b.subscription_id=x.subscription_id AND b.source=x.source
     JOIN conversation_subscriptions s ON s.id=x.subscription_id JOIN sessions c ON c.conversation_id=s.conversation_id JOIN transcripts t ON t.transcript_id=c.active_transcript_id
     WHERE x.source=? AND x.event_type=? AND x.grant_id=? AND COALESCE(json_extract(b.plan,'$.resource'),s.resource)=? AND s.state='active'
     AND NOT EXISTS (SELECT 1 FROM subscription_restore_baselines l WHERE l.subscription_id=s.id AND l.source=x.source)
-    AND c.active_transcript_id=s.transcript_id AND c.agent_id=s.agent_id AND s.single_event IS NULL
+    AND c.active_transcript_id=s.transcript_id AND c.agent_id=s.agent_id AND c.project_id IS s.project_id AND s.single_event IS NULL
     AND ${privateSessionEligibilitySql('c')}`,
     )
     .all(event.source, event.type, grant, event.subject.id);
   for (const row of rows) {
+    if (event.source === 'tasks') {
+      if ((row.project_id ?? null) !== taskProjectId || !validSelectors(String(row.id), String(row.resource))) continue;
+    }
     if (event.source.startsWith('connected:')) {
       const consumer = watchConsumer(String(row.id), event.source);
       if (!consumer?.ready || consumer.plan.verificationOnly || !validSelectors(String(row.id), String(row.resource)))
@@ -54,6 +62,7 @@ export function routeFact(db: DatabaseSync, event: AutomationEventEnvelope, part
             covers(String(row.id), String(d.id)) &&
             validSelectors(String(d.id), String(row.resource)) &&
             d.cwd === row.cwd &&
+            (d.project_id ?? null) === (row.project_id ?? null) &&
             d.purpose === row.purpose &&
             d.agent_id === row.agent_id,
         )

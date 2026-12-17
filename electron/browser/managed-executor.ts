@@ -498,19 +498,38 @@ function normalizeRef(ref: string): string {
   return trimmed;
 }
 
+interface BufferedNetworkRecord {
+  entry: BrowserNetworkEntry;
+  requestId: string;
+  contentType?: string;
+  finished: boolean;
+  bodyLoaded: boolean;
+}
+
 export class ElectronManagedBrowserExecutor {
   private readonly caches = new Map<string, ManagedObservationCache>();
-  private readonly cdpGuarded = new WeakSet<Electron.WebContents>();
+  private readonly cdpGuarded = new WeakMap<
+    Electron.WebContents,
+    { listener: (event: Electron.Event, method: string, params: unknown) => void; onDetach: () => void }
+  >();
   private readonly blockedNavigations = new WeakMap<Electron.WebContents, { code: 'BLOCKED_URL' | 'POLICY_REQUIRES_USER'; reason: string }>();
   private readonly activePolicy = new WeakMap<Electron.WebContents, DesktopManagedBrowserPolicy>();
   private readonly appliedEnvironment = new WeakMap<Electron.WebContents, string>();
   private readonly oopifSessions = new WeakMap<Electron.WebContents, Map<string, { sessionId: string; url: string }>>();
   private readonly networkBuffers = new WeakMap<Electron.WebContents, {
     origin?: string;
-    entries: BrowserNetworkEntry[];
-    pending: Map<string, { entry: BrowserNetworkEntry; contentType?: string }>;
-    reads: Set<Promise<void>>;
+    records: BufferedNetworkRecord[];
+    pending: Map<string, BufferedNetworkRecord>;
   }>();
+  private readonly inFlightCaptures = new WeakMap<Electron.WebContents, Promise<{
+    data: string;
+    mimeType: 'image/jpeg';
+    width: number;
+    height: number;
+    url: string;
+    title: string;
+    focus?: RemoteFocusInfo;
+  }>>();
 
   private getOopifSessions(wc: Electron.WebContents): Map<string, { sessionId: string; url: string }> {
     let map = this.oopifSessions.get(wc);
@@ -524,7 +543,7 @@ export class ElectronManagedBrowserExecutor {
   private getNetworkBuffer(wc: Electron.WebContents) {
     let buf = this.networkBuffers.get(wc);
     if (!buf) {
-      buf = { entries: [], pending: new Map(), reads: new Set() };
+      buf = { records: [], pending: new Map() };
       this.networkBuffers.set(wc, buf);
     }
     return buf;
@@ -532,6 +551,50 @@ export class ElectronManagedBrowserExecutor {
 
   clearTab(tabId: string): void {
     this.caches.delete(tabId);
+  }
+
+  /**
+   * Release CDP debugger domains and detach from a WebContents when a managed
+   * session ends so manual browsing incurs zero Fetch/Network/Target overhead.
+   */
+  async detachSession(wc: Electron.WebContents): Promise<void> {
+    const guarded = this.cdpGuarded.get(wc);
+    this.cdpGuarded.delete(wc);
+    this.blockedNavigations.delete(wc);
+    this.activePolicy.delete(wc);
+    this.appliedEnvironment.delete(wc);
+    this.oopifSessions.delete(wc);
+    this.networkBuffers.delete(wc);
+    this.interactiveBoundsCache.delete(wc);
+    this.viewportPresets.delete(wc);
+    this.inFlightCaptures.delete(wc);
+
+    if (wc.isDestroyed()) return;
+    const dbg = wc.debugger;
+    if (!dbg) return;
+    if (guarded) {
+      if (typeof dbg.removeListener === 'function') {
+        dbg.removeListener('message', guarded.listener);
+        dbg.removeListener('detach', guarded.onDetach);
+      }
+    }
+    if (typeof dbg.isAttached === 'function' && dbg.isAttached()) {
+      await Promise.allSettled([
+        dbg.sendCommand('Fetch.disable'),
+        dbg.sendCommand('Network.disable'),
+        dbg.sendCommand('Target.setAutoAttach', {
+          autoAttach: false,
+          waitForDebuggerOnStart: false,
+        }),
+      ]);
+      try {
+        if (typeof dbg.detach === 'function' && !wc.isDestroyed() && dbg.isAttached()) {
+          dbg.detach();
+        }
+      } catch {
+        // Ignore detach races if WebContents closed concurrently.
+      }
+    }
   }
 
   private async runIsolated<T>(wc: Electron.WebContents, code: string, userGesture = false): Promise<T> {
@@ -585,7 +648,7 @@ export class ElectronManagedBrowserExecutor {
         const oopifs = this.getOopifSessions(wc);
         const netBuf = this.getNetworkBuffer(wc);
         const requestMethods = new Map<string, string>();
-        dbg.on('message', (_event, method, params) => {
+        const listener = (_event: Electron.Event, method: string, params: unknown) => {
           if (method === 'Target.attachedToTarget') {
             const p = params as { sessionId?: string; targetInfo?: { targetId?: string; type?: string; url?: string } };
             if (p.sessionId && p.targetInfo?.type === 'iframe') {
@@ -644,17 +707,25 @@ export class ElectronManagedBrowserExecutor {
             if (!reqId || !isCapturableNetworkResponse(rawUrl, resourceType, mimeType)) return;
             const httpMethod = requestMethods.get(reqId) ?? 'GET';
             requestMethods.delete(reqId);
+            const status = Number(p.response?.status ?? 0);
             const entry: BrowserNetworkEntry = {
               url: redactBrowserUrl(rawUrl),
               method: httpMethod,
-              status: Number(p.response?.status ?? 0),
+              status,
               ...(mimeType ? { contentType: mimeType.split(';', 1)[0]?.trim() } : {}),
               ...(resourceType ? { resourceType: resourceType.toLowerCase() } : {}),
               timestamp: Date.now(),
             };
-            if (netBuf.entries.length >= MAX_BUFFERED_NETWORK_ENTRIES) netBuf.entries.shift();
-            netBuf.entries.push(entry);
-            netBuf.pending.set(reqId, { entry, contentType: mimeType });
+            const record: BufferedNetworkRecord = {
+              entry,
+              requestId: reqId,
+              contentType: mimeType,
+              finished: false,
+              bodyLoaded: status === 204 || status === 304,
+            };
+            if (netBuf.records.length >= MAX_BUFFERED_NETWORK_ENTRIES) netBuf.records.shift();
+            netBuf.records.push(record);
+            netBuf.pending.set(reqId, record);
             return;
           }
           if (method === 'Network.loadingFinished') {
@@ -664,21 +735,7 @@ export class ElectronManagedBrowserExecutor {
             const pending = netBuf.pending.get(reqId);
             if (!pending) return;
             netBuf.pending.delete(reqId);
-            if (pending.entry.status === 204 || pending.entry.status === 304) return;
-            const readPromise = dbg.sendCommand('Network.getResponseBody', { requestId: reqId })
-              .then((res: { body?: string; base64Encoded?: boolean }) => {
-                if (!res?.body) return;
-                const text = res.base64Encoded ? Buffer.from(res.body, 'base64').toString('utf8') : res.body;
-                const sanitized = sanitizeNetworkBody(text, pending.contentType);
-                if (sanitized.bodyJson !== undefined) pending.entry.bodyJson = sanitized.bodyJson;
-                if (sanitized.bodyPreview !== undefined) pending.entry.bodyPreview = sanitized.bodyPreview;
-                if (sanitized.bodyTruncated) pending.entry.bodyTruncated = true;
-              })
-              .catch(() => {})
-              .finally(() => {
-                netBuf.reads.delete(readPromise);
-              });
-            netBuf.reads.add(readPromise);
+            pending.finished = true;
             return;
           }
           if (method === 'Network.loadingFailed') {
@@ -688,8 +745,20 @@ export class ElectronManagedBrowserExecutor {
               requestMethods.delete(p.requestId);
             }
           }
-        });
-        this.cdpGuarded.add(wc);
+        };
+        const onDetach = () => {
+          this.cdpGuarded.delete(wc);
+          this.oopifSessions.delete(wc);
+          this.appliedEnvironment.delete(wc);
+          if (typeof dbg.removeListener === 'function') {
+            dbg.removeListener('message', listener);
+          }
+        };
+        dbg.on('message', listener);
+        if (typeof dbg.once === 'function') {
+          dbg.once('detach', onDetach);
+        }
+        this.cdpGuarded.set(wc, { listener, onDetach });
       }
 
       const env = policy?.environment;
@@ -1250,6 +1319,31 @@ export class ElectronManagedBrowserExecutor {
     focus?: RemoteFocusInfo;
   }> {
     if (wc.isDestroyed()) throw new Error('Tab is destroyed');
+    if (!options?.includeFocus) {
+      const existing = this.inFlightCaptures.get(wc);
+      if (existing) return existing;
+    }
+    const task = this.captureFrameUncached(wc, options).finally(() => {
+      if (this.inFlightCaptures.get(wc) === task) {
+        this.inFlightCaptures.delete(wc);
+      }
+    });
+    if (!options?.includeFocus) {
+      this.inFlightCaptures.set(wc, task);
+    }
+    return task;
+  }
+
+  private async captureFrameUncached(wc: Electron.WebContents, options?: { includeFocus?: boolean }): Promise<{
+    data: string;
+    mimeType: 'image/jpeg';
+    width: number;
+    height: number;
+    url: string;
+    title: string;
+    focus?: RemoteFocusInfo;
+  }> {
+    if (wc.isDestroyed()) throw new Error('Tab is destroyed');
     const [captured, focus] = await Promise.all([
       typeof wc.capturePage === 'function' ? wc.capturePage().catch(() => undefined) : Promise.resolve(undefined),
       options?.includeFocus
@@ -1259,7 +1353,7 @@ export class ElectronManagedBrowserExecutor {
     // Remote viewers map input in CSS pixels; downscale HiDPI captures to keep frames small and fast.
     const now = Date.now();
     let cachedBounds = this.interactiveBoundsCache.get(wc);
-    if (!cachedBounds || now - cachedBounds.at > 250) {
+    if (!cachedBounds || now - cachedBounds.at > 1000) {
       const measured = await this.runIsolated<{ w: number; h: number }>(
         wc,
         '(() => ({ w: window.innerWidth || 0, h: window.innerHeight || 0 }))()',
@@ -1636,13 +1730,51 @@ export class ElectronManagedBrowserExecutor {
 
       if (input.action === 'network') {
         const netBuf = this.getNetworkBuffer(wc);
-        if (netBuf.reads.size > 0) {
-          await Promise.race([
-            Promise.allSettled([...netBuf.reads]),
-            new Promise<void>((r) => setTimeout(r, 400)),
-          ]);
+        const includeBody = input.includeBody !== false;
+        const dbg = wc.debugger;
+        if (includeBody && !wc.isDestroyed() && dbg && typeof dbg.isAttached === 'function' && dbg.isAttached()) {
+          const urlNeedle = typeof input.urlIncludes === 'string' ? input.urlIncludes.trim().toLowerCase() : '';
+          const methodFilter = typeof input.method === 'string' ? input.method.trim().toUpperCase() : '';
+          const statusMin = typeof input.statusMin === 'number' && Number.isFinite(input.statusMin) ? input.statusMin : undefined;
+          const statusMax = typeof input.statusMax === 'number' && Number.isFinite(input.statusMax) ? input.statusMax : undefined;
+          const limit = Math.max(1, Math.min(30, Number.isFinite(input.limit) ? Math.trunc(input.limit!) : 10));
+          const toFetch: BufferedNetworkRecord[] = [];
+          for (let i = netBuf.records.length - 1; i >= 0 && toFetch.length < limit; i -= 1) {
+            const rec = netBuf.records[i]!;
+            if (urlNeedle && !rec.entry.url.toLowerCase().includes(urlNeedle)) continue;
+            if (methodFilter && rec.entry.method.toUpperCase() !== methodFilter) continue;
+            if (statusMin !== undefined && rec.entry.status < statusMin) continue;
+            if (statusMax !== undefined && rec.entry.status > statusMax) continue;
+            toFetch.push(rec);
+          }
+          const bodyReads = toFetch
+            .filter((rec) => rec.finished && !rec.bodyLoaded)
+            .map(async (rec) => {
+              rec.bodyLoaded = true;
+              try {
+                const res = await dbg.sendCommand('Network.getResponseBody', { requestId: rec.requestId }) as {
+                  body?: string;
+                  base64Encoded?: boolean;
+                };
+                if (!res?.body) return;
+                const text = res.base64Encoded ? Buffer.from(res.body, 'base64').toString('utf8') : res.body;
+                const sanitized = sanitizeNetworkBody(text, rec.contentType);
+                if (sanitized.bodyJson !== undefined) rec.entry.bodyJson = sanitized.bodyJson;
+                if (sanitized.bodyPreview !== undefined) rec.entry.bodyPreview = sanitized.bodyPreview;
+                if (sanitized.bodyTruncated) rec.entry.bodyTruncated = true;
+              } catch {
+                // Evicted from Chromium's buffer or tab navigated; metadata remains available.
+              }
+            });
+          if (bodyReads.length > 0) {
+            await Promise.race([
+              Promise.allSettled(bodyReads),
+              new Promise<void>((r) => setTimeout(r, 400)),
+            ]);
+          }
         }
-        const filtered = filterNetworkEntries(netBuf.entries, input);
+        const entries = netBuf.records.map((r) => r.entry);
+        const filtered = filterNetworkEntries(entries, input);
         const cached = this.caches.get(target.tabId);
         return {
           ok: true,
@@ -1657,7 +1789,7 @@ export class ElectronManagedBrowserExecutor {
               revision: cached?.revision ?? 0,
               url: redactBrowserUrl(wc.getURL()),
               title: wc.getTitle(),
-              totalBuffered: netBuf.entries.length,
+              totalBuffered: entries.length,
               returnedCount: filtered.length,
               entries: filtered,
             },
@@ -1708,7 +1840,7 @@ export class ElectronManagedBrowserExecutor {
         try {
           const nextOrigin = new URL(input.url).origin;
           if (netBuf.origin && netBuf.origin !== nextOrigin) {
-            netBuf.entries = [];
+            netBuf.records = [];
             netBuf.pending.clear();
           }
           netBuf.origin = nextOrigin;

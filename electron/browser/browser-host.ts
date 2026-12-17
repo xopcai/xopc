@@ -134,6 +134,8 @@ type Entry = {
   programmaticInputDepth: number;
   programmaticNavUrl?: string;
   hideDebounceTimer?: ReturnType<typeof setTimeout>;
+  lastPresentedBounds?: BrowserBounds;
+  lastEmittedStateJson?: string;
   managedDownloads?: {
     sessionId: string;
     accepting: boolean;
@@ -307,6 +309,9 @@ export class EmbeddedBrowserHost {
     if (!('handoff' in patch)) {
       tab.state.handoff = this.buildHandoffView(tab);
     }
+    const serialized = JSON.stringify(tab.state);
+    if (serialized === tab.lastEmittedStateJson) return;
+    tab.lastEmittedStateJson = serialized;
     this.emit({ kind: 'state', state: { ...tab.state } });
   }
 
@@ -339,19 +344,21 @@ export class EmbeddedBrowserHost {
     if (this.tabs.size >= 24) throw new Error('Close a browser tab before opening another (limit: 24)');
 
     const profile = session.fromPartition(partition);
-    if (typeof profile.getUserAgent === 'function' && typeof profile.setUserAgent === 'function') {
-      const compatUa = buildCompatibleBrowserUserAgent(profile.getUserAgent());
-      if (compatUa && compatUa !== profile.getUserAgent()) {
-        profile.setUserAgent(compatUa);
+    if (!this.downloadHandlers.has(profile)) {
+      if (typeof profile.getUserAgent === 'function' && typeof profile.setUserAgent === 'function') {
+        const compatUa = buildCompatibleBrowserUserAgent(profile.getUserAgent());
+        if (compatUa && compatUa !== profile.getUserAgent()) {
+          profile.setUserAgent(compatUa);
+        }
       }
+      profile.setPermissionCheckHandler(() => false);
+      profile.setPermissionRequestHandler((wc, permission, callback) => {
+        callback(false);
+        const tab = [...this.tabs.values()].find((t) => t.contents === wc);
+        if (tab) this.update(tab, { notice: `Site permission blocked: ${permission}` });
+      });
+      profile.setDevicePermissionHandler(() => false);
     }
-    profile.setPermissionCheckHandler(() => false);
-    profile.setPermissionRequestHandler((wc, permission, callback) => {
-      callback(false);
-      const tab = [...this.tabs.values()].find((t) => t.contents === wc);
-      if (tab) this.update(tab, { notice: `Site permission blocked: ${permission}` });
-    });
-    profile.setDevicePermissionHandler(() => false);
 
     const view = new WebContentsView({
       webPreferences: {
@@ -541,6 +548,8 @@ export class EmbeddedBrowserHost {
       view.setVisible(false);
       this.revokeGrantForTab(tab.state.id, 'render_process_gone');
       this.executor.clearTab(tab.state.id);
+      this.managedExecutor.clearTab(tab.state.id);
+      void this.managedExecutor.detachSession(tab.contents);
       this.update(tab, { crashed: true, loading: false, error: 'This page stopped responding. Reload to recover.' });
     });
     wc.on('will-prevent-unload', (event) => {
@@ -565,6 +574,8 @@ export class EmbeddedBrowserHost {
       this.revokeGrantForTab(tab.state.id, 'tab_closed');
       this.handoff.cancel(tab.state.id, 'tab_closed');
       this.executor.clearTab(tab.state.id);
+      this.managedExecutor.clearTab(tab.state.id);
+      void this.managedExecutor.detachSession(tab.contents);
       if (this.active === tab.state.id) this.hideActive();
       this.tabs.delete(tab.state.id);
       tab.closing?.(true);
@@ -581,12 +592,20 @@ export class EmbeddedBrowserHost {
         }
         item.setSaveDialogOptions({ title: 'Save download' });
         this.update(target, { notice: `Downloading ${item.getFilename()}` });
+        let lastProgressAt = 0;
+        let lastPercent = -1;
         item.on('updated', () => {
+          const now = Date.now();
           const total = item.getTotalBytes();
+          const percent = total > 0 ? Math.round((item.getReceivedBytes() / total) * 100) : -1;
+          if (percent >= 0 && percent === lastPercent && now - lastProgressAt < 500) return;
+          if (now - lastProgressAt < 250) return;
+          lastProgressAt = now;
+          lastPercent = percent;
           this.update(target, {
             notice:
-              total > 0
-                ? `Downloading ${item.getFilename()} (${Math.round((item.getReceivedBytes() / total) * 100)}%)`
+              percent >= 0
+                ? `Downloading ${item.getFilename()} (${percent}%)`
                 : `Downloading ${item.getFilename()}`,
           });
         });
@@ -1012,6 +1031,12 @@ export class EmbeddedBrowserHost {
       return;
     }
     clearTimeout(tab.hideDebounceTimer);
+    const sameBounds = this.active === id
+      && tab.lastPresentedBounds?.x === clipped.x
+      && tab.lastPresentedBounds?.y === clipped.y
+      && tab.lastPresentedBounds?.width === clipped.width
+      && tab.lastPresentedBounds?.height === clipped.height;
+    if (sameBounds) return;
     if (this.active !== id) {
       const previousActive = this.active;
       this.hideActive();
@@ -1019,6 +1044,7 @@ export class EmbeddedBrowserHost {
       this.win.contentView.addChildView(tab.view);
       this.active = id;
     }
+    tab.lastPresentedBounds = clipped;
     tab.view.setBounds(clipped);
     tab.view.setVisible(true);
     tab.contents.setAudioMuted(false);
@@ -1027,6 +1053,7 @@ export class EmbeddedBrowserHost {
   private hideActive() {
     const old = this.active && this.tabs.get(this.active);
     if (old) {
+      old.lastPresentedBounds = undefined;
       if (!old.contents.isDestroyed()) {
         old.view.setVisible(false);
         old.contents.setAudioMuted(true);
@@ -1148,6 +1175,8 @@ export class EmbeddedBrowserHost {
             const tab = this.tabs.get(tabId);
             if (tab && !tab.contents.isDestroyed()) {
               await this.managedExecutor.updateFloatingPill(tab.contents, null);
+              await this.managedExecutor.detachSession(tab.contents);
+              this.managedExecutor.clearTab(tabId);
               tab.state.managed = {
                 sessionId: session.sessionId,
                 conversationId: session.conversationId,
@@ -1488,6 +1517,8 @@ export class EmbeddedBrowserHost {
       tab.closing?.(true);
       tab.closing = undefined;
       this.executor.clearTab(tab.state.id);
+      this.managedExecutor.clearTab(tab.state.id);
+      void this.managedExecutor.detachSession(tab.contents);
       if (!tab.contents.isDestroyed()) tab.contents.close();
     }
     this.tabs.clear();

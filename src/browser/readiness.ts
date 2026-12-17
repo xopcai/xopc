@@ -43,6 +43,7 @@ export async function checkBrowserReadiness(
     checkExtensionInstall?: boolean;
     desktopManagedConnected?: boolean;
     allowElectronFallback?: boolean;
+    preferConnectedExtension?: boolean;
   } = {},
 ): Promise<BrowserNotReadyError | null> {
   if (!cfg?.browser.enabled) return null;
@@ -74,6 +75,9 @@ export async function checkBrowserReadiness(
         }
       }
     } else if (driver.kind === 'playwright') {
+      if (options.preferConnectedExtension && options.extensionConnected) {
+        return null;
+      }
       if (options.desktopManagedConnected && isElectronEmbeddedGateway()) {
         return null;
       }

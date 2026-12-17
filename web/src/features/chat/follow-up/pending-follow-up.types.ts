@@ -32,6 +32,13 @@ export function projectPendingFollowUps(inputs: readonly unknown[]): PendingFoll
   return inputs.flatMap((value): PendingFollowUp[] => {
     if (!value || typeof value !== 'object') return [];
     const row = value as Record<string, unknown>;
+    const origin = row.origin && typeof row.origin === 'object'
+      ? row.origin as { type?: unknown; source?: unknown }
+      : undefined;
+    if (
+      (origin?.type === 'system' && origin?.source === 'internal')
+      || (typeof row.clientMessageId === 'string' && row.clientMessageId.startsWith('browser-assistance:'))
+    ) return [];
     if (
       typeof row.id !== 'string'
       || typeof row.clientMessageId !== 'string'

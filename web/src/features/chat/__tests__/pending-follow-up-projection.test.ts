@@ -30,6 +30,13 @@ describe('projectPendingFollowUps', () => {
       row('running'),
       row('injecting'),
       row('interrupted'),
+      {
+        ...row('queued'),
+        id: 'browser-resume-1',
+        clientMessageId: 'browser-assistance:wait-1',
+        content: '用户已完成浏览器上的人工操作并交还控制权，请继续原任务。',
+        origin: { type: 'system', source: 'internal' },
+      },
     ]).map((input) => input.status)).toEqual(['queued', 'interrupted']);
   });
 });

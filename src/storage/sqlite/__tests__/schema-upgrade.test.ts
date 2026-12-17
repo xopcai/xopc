@@ -540,3 +540,140 @@ it.each([318, 319])('retains live watch grants and consumer progress from v%i', 
     if (version === 319) expect(db.prepare('SELECT cursor FROM event_trigger_leases').get()?.cursor).toBe(27);
   } finally { db.close(); }
 });
+
+it('upgrades v320 to v321 keeping legacy subscriptions standalone and triggering only on project_id changes', () => {
+  const db = historicalDatabase(320);
+  try {
+    db.exec(`
+      INSERT INTO projects(project_id,name,slug,created_at,updated_at) VALUES
+        ('proj-a','Project A','proj-a',1,1),
+        ('proj-b','Project B','proj-b',1,1);
+      UPDATE sessions SET source_channel='webchat' WHERE conversation_id='conversation-1';
+      INSERT INTO conversation_subscriptions(id,conversation_id,transcript_id,agent_id,purpose,resource,mode,notification,state,created_at)
+        VALUES('legacy-sub','conversation-1','transcript-1','main','review','pr','collect','on_change','active',1);
+      UPDATE sessions SET project_id='proj-a' WHERE conversation_id='conversation-1';
+    `);
+    // Before v321, moving into a project paused the standalone subscription.
+    expect(db.prepare("SELECT state,revision FROM conversation_subscriptions WHERE id='legacy-sub'").get()).toEqual({
+      state: 'paused',
+      revision: 2,
+    });
+
+    ensureXopcDatabaseSchema(db);
+    expect(readSchemaVersion(db)).toBe(XOPC_DB_SCHEMA_VERSION);
+    // Legacy subscription retains project_id = NULL so it cannot be resumed inside proj-a.
+    expect(db.prepare("SELECT project_id,state FROM conversation_subscriptions WHERE id='legacy-sub'").get()).toEqual({
+      project_id: null,
+      state: 'paused',
+    });
+
+    // A new project-scoped subscription stays active on unrelated session updates, and pauses when project_id changes.
+    db.exec(`
+      INSERT INTO conversation_subscriptions(id,conversation_id,transcript_id,agent_id,project_id,purpose,resource,mode,notification,state,created_at)
+        VALUES('proj-sub','conversation-1','transcript-1','main','proj-a','review','pr','collect','on_change','active',2);
+      UPDATE sessions SET status='pinned' WHERE conversation_id='conversation-1';
+    `);
+    expect(db.prepare("SELECT state,revision FROM conversation_subscriptions WHERE id='proj-sub'").get()).toEqual({
+      state: 'active',
+      revision: 1,
+    });
+    db.exec("UPDATE sessions SET project_id='proj-b' WHERE conversation_id='conversation-1'");
+    expect(db.prepare("SELECT state,revision FROM conversation_subscriptions WHERE id='proj-sub'").get()).toEqual({
+      state: 'paused',
+      revision: 2,
+    });
+
+    // Deleting a project immediately pauses active subscriptions and cancels drafts in that project.
+    db.exec(`
+      INSERT INTO conversation_subscriptions(id,conversation_id,transcript_id,agent_id,project_id,purpose,resource,mode,notification,state,created_at)
+        VALUES('proj-b-sub','conversation-1','transcript-1','main','proj-b','review','pr2','collect','on_change','active',3),
+              ('proj-b-draft','conversation-1','transcript-1','main','proj-b','review','pr3','collect','on_change','draft',4);
+      PRAGMA foreign_keys = ON;
+      DELETE FROM projects WHERE project_id='proj-b';
+    `);
+    expect(db.prepare("SELECT state,revision FROM conversation_subscriptions WHERE id='proj-b-sub'").get()).toEqual({
+      state: 'paused',
+      revision: 2,
+    });
+    expect(db.prepare("SELECT state,revision FROM conversation_subscriptions WHERE id='proj-b-draft'").get()).toEqual({
+      state: 'cancelled',
+      revision: 2,
+    });
+  } finally { db.close(); }
+});
+
+it('upgrades v321 to v322 preserving existing suggestions and enabling adaptation tables', () => {
+  const db = historicalDatabase(321);
+  try {
+    db.exec(`
+      INSERT INTO next_turn_suggestions(conversation_id, locale, suggestion_id, snapshot_key, state, payload_json, expires_at)
+        VALUES('conversation-1', 'zh', 'sug-1', 'snap-1', 'ready', '{"prompt":"继续"}', 999999);
+      INSERT INTO next_turn_suggestion_feedback(conversation_id, suggestion_id, impression_id, event, edited, created_at)
+        VALUES('conversation-1', 'sug-1', 'imp-1', 'shown', 0, 100);
+    `);
+
+    ensureXopcDatabaseSchema(db);
+    expect(readSchemaVersion(db)).toBe(XOPC_DB_SCHEMA_VERSION);
+    expect(db.prepare("SELECT suggestion_id, agent_id, state FROM next_turn_suggestions WHERE suggestion_id='sug-1'").get()).toEqual({
+      suggestion_id: 'sug-1',
+      agent_id: 'main',
+      state: 'ready',
+    });
+    expect(db.prepare("SELECT event, agent_id, locale FROM next_turn_suggestion_feedback WHERE suggestion_id='sug-1'").get()).toEqual({
+      event: 'shown',
+      agent_id: 'main',
+      locale: 'zh',
+    });
+
+    db.exec(`
+      PRAGMA foreign_keys = ON;
+      INSERT INTO next_turn_intent_priors(agent_id, locale, dimension, bucket, updated_at)
+        VALUES('main', 'zh', 'intent', 'challenge', 200);
+      INSERT INTO next_turn_suggestion_outcomes(
+        outcome_id, conversation_id, agent_id, locale, suggestion_id, source_run_id,
+        suggested_prompt, suggested_intent, suggested_style, feedback_state,
+        actual_next_preview, actual_next_char_len, actual_next_hash, created_at, delete_after
+      ) VALUES(
+        'out-1', 'conversation-1', 'main', 'zh', 'sug-1', 'run-1',
+        '继续', 'deepen', 'terse', 'ignored_followed',
+        '先看边界风险', 6, 'hash-1', 200, 999999
+      );
+      DELETE FROM sessions WHERE conversation_id = 'conversation-1';
+    `);
+    expect(db.prepare('SELECT * FROM next_turn_suggestion_outcomes').all()).toEqual([]);
+    expect(db.prepare('SELECT * FROM next_turn_intent_priors').all()).toHaveLength(1);
+  } finally { db.close(); }
+});
+
+it('upgrades v322 to v323 normalizing legacy browser-assistance inputs to browser_resume', () => {
+  const db = historicalDatabase(322);
+  try {
+    db.exec(`
+      INSERT INTO session_inputs(
+        id, conversation_id, client_message_id, requested_delivery, effective_delivery,
+        status, content, origin_json, position, created_at_ms, updated_at_ms, kind
+      ) VALUES (
+        'legacy-browser-resume', 'conversation-1', 'browser-assistance:wait-1', 'next', 'next',
+        'queued', 'Resume browser task', '{"type":"system","source":"internal"}', 2, 10, 10, 'message'
+      );
+    `);
+
+    ensureXopcDatabaseSchema(db);
+    expect(readSchemaVersion(db)).toBe(XOPC_DB_SCHEMA_VERSION);
+    expect(db.prepare("SELECT kind FROM session_inputs WHERE id = 'legacy-browser-resume'").get()).toEqual({
+      kind: 'browser_resume',
+    });
+    db.exec(`
+      INSERT INTO session_inputs(
+        id, conversation_id, client_message_id, requested_delivery, effective_delivery,
+        status, content, origin_json, position, created_at_ms, updated_at_ms, kind
+      ) VALUES (
+        'new-browser-resume', 'conversation-1', 'browser-assistance:wait-2', 'next', 'next',
+        'queued', 'Resume browser task 2', '{"type":"system","source":"internal"}', 3, 20, 20, 'browser_resume'
+      );
+    `);
+    expect(db.prepare("SELECT kind FROM session_inputs WHERE id = 'new-browser-resume'").get()).toEqual({
+      kind: 'browser_resume',
+    });
+  } finally { db.close(); }
+});

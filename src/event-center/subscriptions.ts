@@ -66,10 +66,10 @@ export function target(key: string) {
   if (!eventCenterEnabled()) throw new Error('Disabled');
   const row = db()
     .prepare(
-      `SELECT active_transcript_id AS transcript, agent_id AS agent FROM sessions
+      `SELECT active_transcript_id AS transcript, agent_id AS agent, project_id AS projectId FROM sessions
     WHERE conversation_id=? AND ${privateSessionEligibilitySql('sessions')}`,
     )
-    .get(key) as { transcript: string; agent: string } | undefined;
+    .get(key) as { transcript: string; agent: string; projectId: string | null } | undefined;
   if (!row) throw new Error('Unavailable conversation');
   return row;
 }
@@ -109,6 +109,14 @@ export function covers(rule: string, direct: string) {
 }
 
 export function validSelectors(id: string, resource: string) {
+  const scope = db()
+    .prepare(
+      `SELECT s.project_id AS projectId FROM conversation_subscriptions s
+    JOIN sessions c ON c.conversation_id=s.conversation_id
+    WHERE s.id=? AND c.project_id IS s.project_id`,
+    )
+    .get(id) as { projectId: string | null } | undefined;
+  if (!scope) return false;
   const values = selectorsFor(id);
   return (
     values.length > 0 &&
@@ -118,7 +126,7 @@ export function validSelectors(id: string, resource: string) {
         : sourceGrant(s.source, s.type) === s.auth &&
           (s.source === 'tasks' || readable(s.source, resource)) &&
           (s.source !== 'tasks' ||
-            !!db().prepare('SELECT 1 FROM tasks WHERE task_id=? AND project_id IS NULL').get(resource)),
+            !!db().prepare('SELECT 1 FROM tasks WHERE task_id=? AND project_id IS ?').get(resource, scope.projectId)),
     )
   );
 }
@@ -153,7 +161,8 @@ export async function checkConnectedPlan(key: string, input: z.infer<typeof conn
     input.follow,
   );
   for (const plan of plans) await checkWatchAccess(key, plan);
-  if (target(key).transcript !== ctx.transcript || target(key).agent !== ctx.agent)
+  const latest = target(key);
+  if (latest.transcript !== ctx.transcript || latest.agent !== ctx.agent || latest.projectId !== ctx.projectId)
     throw new Error('Conversation changed');
   return plans;
 }
@@ -170,7 +179,13 @@ async function checkWatchAccess(key: string, plan: WatchPlan) {
   const signal = AbortSignal.timeout(30000);
   const check = () => {
     signal.throwIfAborted();
-    if (target(key).transcript !== ctx.transcript || target(key).agent !== ctx.agent || !watchAccess(ctx, plan))
+    const latest = target(key);
+    if (
+      latest.transcript !== ctx.transcript ||
+      latest.agent !== ctx.agent ||
+      latest.projectId !== ctx.projectId ||
+      !watchAccess(ctx, plan)
+    )
       throw new Error('Stale subscription');
   };
   await openEventReader(ctx, access.account, access.definition.actions(plan.scope), check, signal);
@@ -214,8 +229,8 @@ export function persist(
   }
   return write((conn) => {
     const build = () => {
-      const { transcript, agent } = target(key);
-      const digest = fingerprint(key, transcript, agent, plans, spec);
+      const { transcript, agent, projectId } = target(key);
+      const digest = fingerprint(key, transcript, agent, projectId, plans, spec);
       const existing = !preview && reuseDraft?.(digest);
       if (existing) {
         if (!validSelectors(existing, spec.resource)) throw new Error('Expired grant');
@@ -225,14 +240,15 @@ export function persist(
       conn
         .prepare(
           `INSERT INTO conversation_subscriptions
-        (id,conversation_id,transcript_id,agent_id,purpose,resource,mode,notification,state,created_at,requires_delivery,digest_at,timezone)
-        VALUES (?,?,?,?,?,?,?,?,'draft',?,?,?,?)`,
+        (id,conversation_id,transcript_id,agent_id,project_id,purpose,resource,mode,notification,state,created_at,requires_delivery,digest_at,timezone)
+        VALUES (?,?,?,?,?,?,?,?,?,'draft',?,?,?,?)`,
         )
         .run(
           id,
           key,
           transcript,
           agent,
+          projectId,
           spec.purpose,
           spec.resource,
           spec.mode,
@@ -278,12 +294,12 @@ const PREVIEW_ROLLBACK = Symbol('event-subscription-preview-rollback');
 export async function changeChecked(key: string, raw: unknown) {
   const input = actionSchema.parse(raw);
   if (input.action === 'activate' || input.action === 'resume') {
-    const { agent, transcript } = target(key);
+    const { agent, transcript, projectId } = target(key);
     const bindings = db()
       .prepare(
         `SELECT b.plan,b.digest FROM subscription_watch_bindings b
       JOIN conversation_subscriptions s ON b.subscription_id=s.id WHERE s.id=? AND s.conversation_id=?
-      AND s.agent_id=? AND s.transcript_id=? AND s.revision=? AND s.state=?
+      AND s.agent_id=? AND s.transcript_id=? AND s.project_id IS ? AND s.revision=? AND s.state=?
       AND (s.state!='draft' OR s.created_at>=?)`,
       )
       .all(
@@ -291,6 +307,7 @@ export async function changeChecked(key: string, raw: unknown) {
         key,
         agent,
         transcript,
+        projectId,
         input.revision,
         input.action === 'activate' ? 'draft' : 'paused',
         Date.now() - 900000,
@@ -310,13 +327,13 @@ export function change(key: string, raw: unknown): void {
       for (const ref of input.targets) change(key, { ...ref, action: 'cancel' });
       return;
     }
-    const { transcript, agent } = target(key);
+    const { transcript, agent, projectId } = target(key);
     const row = conn
       .prepare(
         `SELECT * FROM conversation_subscriptions WHERE id=? AND conversation_id=?
-      AND transcript_id=? AND agent_id=?`,
+      AND transcript_id=? AND agent_id=? AND project_id IS ?`,
       )
-      .get(input.id, key, transcript, agent);
+      .get(input.id, key, transcript, agent, projectId);
     if (!row) throw new Error('Unavailable subscription');
     const bindings = conn
       .prepare('SELECT source,digest,plan FROM subscription_watch_bindings WHERE subscription_id=?')
@@ -521,9 +538,9 @@ export function requestChange(key: string, raw: unknown) {
       !conn
         .prepare(
           `UPDATE conversation_subscriptions SET pending_action=? WHERE id=? AND revision=?
-      AND conversation_id=? AND agent_id=? AND transcript_id=? AND state IN ('active','paused')`,
+      AND conversation_id=? AND agent_id=? AND transcript_id=? AND project_id IS ? AND state IN ('active','paused')`,
         )
-        .run(input.action, input.id, input.revision, key, session.agent, session.transcript).changes
+        .run(input.action, input.id, input.revision, key, session.agent, session.transcript, session.projectId).changes
     )
       throw new Error('Conflict');
     return { ...input, requiresConfirmation: true };
@@ -531,14 +548,14 @@ export function requestChange(key: string, raw: unknown) {
 }
 
 export function view(key: string): EventSubscriptionView {
-  const { transcript, agent } = target(key);
+  const { transcript, agent, projectId } = target(key);
   const rows = db()
     .prepare(
       `SELECT id,purpose,resource,discovery,CASE WHEN state='draft' THEN created_at+900000 END AS draftExpiresAt,parent_id AS parentId,single_event AS singleEvent,mode,digest_at AS digestAt,timezone,notification,state,revision,pending_action AS pendingAction,requires_delivery AS requiresDelivery FROM conversation_subscriptions
-    WHERE conversation_id=? AND transcript_id=? AND agent_id=? AND state!='cancelled'
+    WHERE conversation_id=? AND transcript_id=? AND agent_id=? AND project_id IS ? AND state!='cancelled'
     AND (state!='draft' OR created_at>=?) ORDER BY created_at DESC`,
     )
-    .all(key, transcript, agent, Date.now() - 900000) as unknown as EventSubscription[];
+    .all(key, transcript, agent, projectId, Date.now() - 900000) as unknown as EventSubscription[];
   const subscriptions = rows.map((row) => {
     const unavailable = !validSelectors(row.id, row.resource);
     const scopes = selectorsFor(row.id).map((s) => followupScopes.get(s.source));
@@ -589,10 +606,10 @@ export function view(key: string): EventSubscriptionView {
     FROM subscription_batches b JOIN conversation_subscriptions s ON b.subscription_id=s.id
     LEFT JOIN subscription_drafts d ON d.batch_id=b.id
     LEFT JOIN subscription_publications p ON p.batch_id=b.id AND b.state IN ('published','waiting_user','inbox','recorded','answered')
-    WHERE s.conversation_id=? AND s.transcript_id=? AND s.agent_id=? AND s.state='active' AND s.revision=b.revision
+    WHERE s.conversation_id=? AND s.transcript_id=? AND s.agent_id=? AND s.project_id IS ? AND s.state='active' AND s.revision=b.revision
     ORDER BY b.opened DESC LIMIT 20`,
     )
-    .all(key, transcript, agent) as EventSubscriptionView['recent'];
+    .all(key, transcript, agent, projectId) as EventSubscriptionView['recent'];
   return {
     shadow: shadowMode(),
     subscriptions,
@@ -604,7 +621,7 @@ export function view(key: string): EventSubscriptionView {
 }
 
 export function history(key: string, id?: string, partition?: string): Record<string, unknown>[] {
-  const { transcript, agent } = target(key);
+  const { transcript, agent, projectId } = target(key);
   const rows = db()
     .prepare(
       `SELECT i.event_id AS eventId,i.decision,i.reason,i.completed,i.batch_id AS receiptId,s.id AS subscriptionId,s.resource,
@@ -615,7 +632,7 @@ export function history(key: string, id?: string, partition?: string): Record<st
     LEFT JOIN automation_events e ON e.event_id=i.event_id
     LEFT JOIN subscription_publications p ON p.batch_id=b.id
     LEFT JOIN subscription_drafts d ON d.batch_id=b.id
-    WHERE s.conversation_id=? AND s.transcript_id=? AND s.agent_id=? AND s.state='active'
+    WHERE s.conversation_id=? AND s.transcript_id=? AND s.agent_id=? AND s.project_id IS ? AND s.state='active'
     AND (d.state IS NULL OR d.state!='stale')
     AND s.revision=b.revision AND i.completed>? AND b.state IN ('silent','published','inbox','recorded','waiting_user','answered')
     AND (? IS NULL OR s.id=?) AND (? IS NULL OR b.partition_id=?)
@@ -625,6 +642,7 @@ export function history(key: string, id?: string, partition?: string): Record<st
       key,
       transcript,
       agent,
+      projectId,
       Date.now() - 30 * 86400000,
       id ?? null,
       id ?? null,

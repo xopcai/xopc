@@ -17,6 +17,7 @@ import {
   MinusCircle,
   Pause,
   Play,
+  Plus,
   SkipForward,
   Trash2,
   X,
@@ -157,14 +158,21 @@ function formatWatcherStateSummary(raw: string): string {
   }
 }
 
+function scheduleShortTitle(item: ChatSchedule): string {
+  const raw = (item.watchPrompt || item.prompt).replace(/\s+/g, ' ').trim();
+  return raw.length > 22 ? `${raw.slice(0, 22)}…` : raw;
+}
+
 export function ChatScheduleDialog({
   open,
   onOpenChange,
   conversationId,
   currentAgentId,
-  schedule,
+  schedules,
+  drafts,
   runs,
   initialTab = 'config',
+  initialScheduleId,
   prefill,
   language,
   onStateMutated,
@@ -173,15 +181,19 @@ export function ChatScheduleDialog({
   onOpenChange: (open: boolean) => void;
   conversationId: string;
   currentAgentId?: string;
-  schedule: ChatSchedule | null;
+  schedules: ChatSchedule[];
+  drafts: ChatSchedule[];
   runs: ChatScheduleRun[];
   initialTab?: 'config' | 'runs';
+  initialScheduleId?: string | 'new';
   prefill?: OpenChatScheduleDialogDetail['prefill'];
   language: 'en' | 'zh';
   onStateMutated?: () => void;
 }) {
   const zh = language === 'zh';
   const agentsMessages = useMemo(() => messages(language).agentsSettings, [language]);
+  const allItems = useMemo(() => [...schedules, ...drafts], [drafts, schedules]);
+  const [selectedId, setSelectedId] = useState<string | 'new'>('new');
   const [tab, setTab] = useState<'config' | 'runs'>(initialTab);
   const [scheduleMode, setScheduleMode] = useState<ChatScheduleMode>('watch');
   const [watchPrompt, setWatchPrompt] = useState('');
@@ -217,18 +229,51 @@ export function ChatScheduleDialog({
     [agentsPayload?.items],
   );
 
+  const schedule = useMemo(
+    () => (selectedId === 'new' ? null : (allItems.find((item) => item.id === selectedId) ?? null)),
+    [allItems, selectedId],
+  );
+  const selectedRuns = useMemo(
+    () => (schedule ? runs.filter((run) => run.scheduleId === schedule.id) : []),
+    [runs, schedule],
+  );
+
+  // Pick initial target item whenever the dialog opens.
   useEffect(() => {
     if (!open) return;
     setTab(initialTab);
+    if (initialScheduleId === 'new') {
+      setSelectedId('new');
+      return;
+    }
+    const targetId = initialScheduleId ?? prefill?.scheduleId;
+    if (targetId && allItems.some((item) => item.id === targetId)) {
+      setSelectedId(targetId);
+      return;
+    }
+    if (allItems.length > 0 && !prefill) {
+      setSelectedId(allItems[0].id);
+      return;
+    }
+    setSelectedId('new');
+  }, [open, initialScheduleId, initialTab, prefill]);
+
+  // Hydrate form fields when switching selected item or opening with prefill.
+  useEffect(() => {
+    if (!open) return;
     setError(null);
-    const sourceMode: ChatScheduleMode = prefill?.mode ?? schedule?.mode ?? 'watch';
-    const sourceWatch = prefill?.watchPrompt ?? schedule?.watchPrompt ?? '';
-    const sourceAgent = prefill?.watcherAgentId ?? schedule?.watcherAgentId ?? '';
-    const sourceModel = prefill?.watcherModel ?? schedule?.watcherModel ?? '';
-    const sourcePrompt = prefill?.prompt ?? schedule?.prompt ?? '';
-    const sourceRule = prefill?.schedule ?? schedule?.schedule;
-    const sourceStop = prefill?.stopCondition ?? schedule?.stopCondition ?? '';
-    const sourceMaxRuns = prefill?.maxRuns !== undefined ? prefill.maxRuns : schedule?.maxRuns;
+    const activePrefill =
+      prefill && (selectedId === 'new' || prefill.scheduleId === selectedId)
+        ? prefill
+        : undefined;
+    const sourceMode: ChatScheduleMode = activePrefill?.mode ?? schedule?.mode ?? 'watch';
+    const sourceWatch = activePrefill?.watchPrompt ?? schedule?.watchPrompt ?? '';
+    const sourceAgent = activePrefill?.watcherAgentId ?? schedule?.watcherAgentId ?? '';
+    const sourceModel = activePrefill?.watcherModel ?? schedule?.watcherModel ?? '';
+    const sourcePrompt = activePrefill?.prompt ?? schedule?.prompt ?? '';
+    const sourceRule = activePrefill?.schedule ?? schedule?.schedule;
+    const sourceStop = activePrefill?.stopCondition ?? schedule?.stopCondition ?? '';
+    const sourceMaxRuns = activePrefill?.maxRuns !== undefined ? activePrefill.maxRuns : schedule?.maxRuns;
     setScheduleMode(sourceMode);
     setWatchPrompt(sourceWatch);
     setWatcherAgentId(sourceAgent);
@@ -250,9 +295,9 @@ export function ChatScheduleDialog({
       }
     }
     const nextMaxRuns = sourceMaxRuns === null ? '' : String(sourceMaxRuns ?? DEFAULT_CHAT_SCHEDULE_MAX_RUNS);
-    const nextExpires = prefill?.expiresInHours === null
+    const nextExpires = activePrefill?.expiresInHours === null
       ? ''
-      : String(prefill?.expiresInHours ?? DEFAULT_CHAT_SCHEDULE_EXPIRES_HOURS);
+      : String(activePrefill?.expiresInHours ?? DEFAULT_CHAT_SCHEDULE_EXPIRES_HOURS);
     const nextFailures = String(schedule?.maxConsecutiveFailures ?? DEFAULT_CHAT_SCHEDULE_MAX_FAILURES);
     setMaxRuns(nextMaxRuns);
     setExpiresHours(nextExpires);
@@ -265,7 +310,7 @@ export function ChatScheduleDialog({
       || nextFailures !== String(DEFAULT_CHAT_SCHEDULE_MAX_FAILURES),
     );
     setShowAdvanced(hasCustomAdvanced);
-  }, [open, initialTab, prefill, schedule]);
+  }, [open, selectedId, prefill]);
 
   const buildRule = (): ChatScheduleRule | null => {
     if (cadenceMode === 'cron') {
@@ -323,8 +368,12 @@ export function ChatScheduleDialog({
       const normalizedWatch = scheduleMode === 'watch' ? (trimmedWatch || effectivePrompt) : null;
       const normalizedAgent = scheduleMode === 'watch' ? (watcherAgentId.trim() || null) : null;
       const normalizedModel = scheduleMode === 'watch' ? (watcherModel.trim() || null) : null;
-      if (prefill?.scheduleId && (!schedule || schedule.id !== prefill.scheduleId)) {
-        await updateChatSchedule(conversationId, prefill.scheduleId, {
+      const draftIdToActivate =
+        schedule?.status === 'draft'
+          ? schedule.id
+          : (selectedId === 'new' && prefill?.scheduleId ? prefill.scheduleId : null);
+      if (draftIdToActivate) {
+        await updateChatSchedule(conversationId, draftIdToActivate, {
           mode: scheduleMode,
           prompt: effectivePrompt,
           watchPrompt: normalizedWatch,
@@ -336,8 +385,8 @@ export function ChatScheduleDialog({
           expiresInHours: parsedExpires,
           maxConsecutiveFailures: parsedFailures,
         });
-        await activateChatScheduleDraft(conversationId, prefill.scheduleId);
-      } else if (schedule && (schedule.status === 'active' || schedule.status === 'paused')) {
+        await activateChatScheduleDraft(conversationId, draftIdToActivate);
+      } else if (schedule) {
         await updateChatSchedule(conversationId, schedule.id, {
           mode: scheduleMode,
           prompt: effectivePrompt,
@@ -385,10 +434,15 @@ export function ChatScheduleDialog({
     setDeleting(true);
     setError(null);
     try {
+      const remaining = allItems.filter((item) => item.id !== schedule.id);
       await deleteChatSchedule(conversationId, schedule.id);
       onStateMutated?.();
       showComposerNotification('info', zh ? '已删除定时跟进' : 'Schedule deleted');
-      onOpenChange(false);
+      if (remaining.length > 0) {
+        setSelectedId(remaining[0].id);
+      } else {
+        onOpenChange(false);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : (zh ? '删除失败' : 'Failed to delete'));
     } finally {
@@ -416,7 +470,7 @@ export function ChatScheduleDialog({
   const templates = zh ? STARTER_TEMPLATES_ZH : STARTER_TEMPLATES_EN;
   const activeMinutes = cadenceMode === 'interval' && intervalUnit === 'minutes' ? Number(intervalValue) : null;
   const isWatch = scheduleMode === 'watch';
-  const showStarterTemplates = !schedule && !prefill?.scheduleId && !watchPrompt.trim() && !prompt.trim();
+  const showStarterTemplates = selectedId === 'new' && !prefill?.scheduleId && !watchPrompt.trim() && !prompt.trim();
 
   const applyStarterTemplate = (tpl: ScheduleStarterTemplate) => {
     setScheduleMode(tpl.mode);
@@ -476,8 +530,8 @@ export function ChatScheduleDialog({
                   )}
                 >
                   <span>{zh ? '记录' : 'Log'}</span>
-                  {runs.length > 0 ? (
-                    <span className="text-[10px] text-fg-subtle">{runs.length}</span>
+                  {selectedRuns.length > 0 ? (
+                    <span className="text-[10px] text-fg-subtle">{selectedRuns.length}</span>
                   ) : null}
                 </button>
               </div>
@@ -493,6 +547,60 @@ export function ChatScheduleDialog({
               </Dialog.Close>
             </div>
           </div>
+
+          {/* Multi-schedule selector strip */}
+          {allItems.length > 0 ? (
+            <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-edge-subtle bg-surface-grouped/40 px-6 py-2">
+              {allItems.map((item) => {
+                const isSelected = selectedId === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setSelectedId(item.id)}
+                    className={cn(
+                      'inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs transition-colors',
+                      isSelected
+                        ? 'border-accent/50 bg-surface-panel font-medium text-fg shadow-xs'
+                        : 'border-transparent bg-transparent text-fg-muted hover:bg-surface-hover hover:text-fg',
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        'size-1.5 shrink-0 rounded-full',
+                        item.status === 'active'
+                          ? 'bg-emerald-500'
+                          : item.status === 'draft'
+                            ? 'bg-accent'
+                            : 'bg-fg-subtle',
+                      )}
+                      aria-hidden
+                    />
+                    <span className="max-w-[140px] truncate">{scheduleShortTitle(item)}</span>
+                    <span className="text-[10px] text-fg-subtle">
+                      {formatScheduleCadence(item.schedule, language)}
+                    </span>
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedId('new');
+                  setTab('config');
+                }}
+                className={cn(
+                  'inline-flex shrink-0 items-center gap-1 rounded-lg border px-2.5 py-1 text-xs transition-colors',
+                  selectedId === 'new'
+                    ? 'border-accent/50 bg-accent-soft font-medium text-accent-fg'
+                    : 'border-dashed border-edge text-fg-muted hover:border-edge-strong hover:bg-surface-hover hover:text-fg',
+                )}
+              >
+                <Plus className="size-3" aria-hidden />
+                <span>{zh ? '新增跟进' : 'Add'}</span>
+              </button>
+            </div>
+          ) : null}
 
           {/* Body */}
           {tab === 'config' ? (
@@ -911,13 +1019,13 @@ export function ChatScheduleDialog({
                   </div>
                 ) : null}
 
-                {runs.length === 0 ? (
+                {selectedRuns.length === 0 ? (
                   <div className="py-16 text-center text-xs text-fg-subtle">
                     {zh ? '暂无记录' : 'No checks yet'}
                   </div>
                 ) : (
                   <ul className="space-y-1.5">
-                    {runs.map((run) => (
+                    {selectedRuns.map((run) => (
                       <li
                         key={run.id}
                         className="rounded-xl bg-surface-grouped px-3 py-2 text-xs"
@@ -984,7 +1092,7 @@ export function ChatScheduleDialog({
           {/* Minimal Fixed Footer */}
           <div className="flex shrink-0 items-center justify-between gap-2 border-t border-edge-subtle px-6 py-3.5">
             <div className="flex items-center gap-1.5">
-              {schedule && schedule.status !== 'draft' ? (
+              {schedule ? (
                 <>
                   <Button
                     variant="ghost"

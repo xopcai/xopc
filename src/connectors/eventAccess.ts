@@ -10,7 +10,12 @@ import { evaluateConnectorExecutionPolicy } from './policy.js';
 import { connectorPrincipalForSession } from './principal.js';
 
 export const fingerprint = (...parts: unknown[]) => createHash('sha256').update(JSON.stringify(parts)).digest('hex');
-export type EventContext = { conversationId: string; agent: string; transcript: string };
+export type EventContext = {
+  conversationId: string;
+  agent: string;
+  transcript: string;
+  projectId?: string | null;
+};
 
 type Preflight = (agentId: string, principalId: string, connectorId: string, accountId: string) => boolean;
 let preflight: Preflight | undefined;
@@ -93,7 +98,9 @@ export function eventAccounts(ctx: EventContext, toolkit: string) {
 
 export type EventAccount = ReturnType<typeof eventAccounts>[number];
 export function accountRef(ctx: EventContext, grant: string, expires = Date.now() + 900000) {
-  return expires + '.' + fingerprint(ctx.conversationId, ctx.agent, ctx.transcript, grant, expires);
+  return (
+    expires + '.' + fingerprint(ctx.conversationId, ctx.agent, ctx.transcript, ctx.projectId ?? null, grant, expires)
+  );
 }
 export function resolveEventAccount(ctx: EventContext, toolkit: string, ref?: string) {
   const accounts = eventAccounts(ctx, toolkit);

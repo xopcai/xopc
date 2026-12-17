@@ -90,8 +90,17 @@ export function BrowserTabView({ tab, scope, active }: { tab: Tab; scope: string
     if (!active || !api?.availability) return;
     let cancelled = false;
     const refresh = () => {
+      if (document.hidden) return;
       void api.availability?.().then((result) => {
-        if (!cancelled) setAvailability(result);
+        if (cancelled) return;
+        setAvailability((prev) => (
+          prev
+          && prev.available === result.available
+          && prev.reason === result.reason
+          && prev.detail === result.detail
+            ? prev
+            : result
+        ));
       }).catch(() => {});
     };
     refresh();

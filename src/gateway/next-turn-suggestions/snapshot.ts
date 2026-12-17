@@ -1,14 +1,20 @@
 import { createHash } from 'node:crypto';
 
-import { PROACTIVE_MESSAGE_TYPE, TASK_RESULT_DELIVERY_TYPE } from '@xopcai/gateway-contract';
+import { PROACTIVE_MESSAGE_TYPE, TASK_RESULT_DELIVERY_TYPE, type SuggestionIntent } from '@xopcai/gateway-contract';
 
+import type { Config } from '../../config/schema.js';
 import { mediaGenerationPhase } from '../../media/generation-changes.js';
+import { retrievalLexicalSimilarity } from '../../retrieval/textFeatures.js';
 import { getSessionMetadata, getCurrentTranscriptId } from '../../storage/sqlite/session-repository.js';
 import { getSqliteDatabase } from '../../storage/sqlite/transaction.js';
 import { getSessionInputState } from '../../storage/sqlite/session-input-repository.js';
 import { getActiveConnectionWait } from '../../storage/sqlite/connection-wait-repository.js';
 import { getActiveClarification } from '../../storage/sqlite/clarification-wait-repository.js';
+import { readRecentSessionSuggestions } from '../../storage/sqlite/next-turn-suggestion-repository.js';
 import { buildSessionContextForLlm, buildSessionDisplayMessages, isTranscriptCustomMessageEntry, type TranscriptStoredRow } from '../../session/session-context-for-llm.js';
+import { resolveUserContextSessionAccess } from '../../user-context/access-policy.js';
+import { inferInteractionState, type RelationshipRepairStatus, type SupportNeed } from '../../user-context/interaction-state.js';
+import { canUseAssertion, getAssertionSlot, listUserAssertions } from '../../user-model/index.js';
 import { getVideoDraft } from '../../video-generation/drafts.js';
 
 type MediaJob = { id: string; state: Parameters<typeof mediaGenerationPhase>[0] };
@@ -22,11 +28,104 @@ type SuggestionMedia = {
   errorCode?: string;
 };
 
-export type SuggestionSnapshot = {
-  conversationId: string; transcriptId: string; sourceRunId: string; inputRevision: number;
-  transcriptCursor: number; agentId: string; messages: Array<{ role: 'user' | 'assistant'; text: string }>;
-  media: SuggestionMedia[];
+export type SuggestionTendencyHint = {
+  assertionId: string;
+  predicate: string;
+  statement: string;
+  authority: 'user_explicit' | 'user_observed' | 'system_inferred';
+  confidence: number;
 };
+
+export type RecentShownPrompt = {
+  prompt: string;
+  intent?: SuggestionIntent;
+  accepted: boolean;
+};
+
+export type SuggestionSnapshot = {
+  conversationId: string;
+  transcriptId: string;
+  sourceRunId: string;
+  inputRevision: number;
+  transcriptCursor: number;
+  agentId: string;
+  messages: Array<{ role: 'user' | 'assistant'; text: string }>;
+  media: SuggestionMedia[];
+  interactionState: {
+    supportNeed: SupportNeed;
+    repairStatus: RelationshipRepairStatus;
+    confidence: number;
+  };
+  userTendencies: SuggestionTendencyHint[];
+  recentShownPrompts: RecentShownPrompt[];
+  contextPolicyRevision: string;
+};
+
+const TENDENCY_KINDS = new Set(['preference', 'value', 'routine', 'derived_insight']);
+const MAX_TENDENCY_HINTS = 5;
+const MAX_TENDENCY_TOTAL_CHARS = 600;
+const MAX_SINGLE_TENDENCY_CHARS = 120;
+
+function readAuthorizedUserTendencies(
+  config: Config | undefined,
+  conversationId: string,
+  agentId: string,
+  queryText: string,
+): { enabled: boolean; hints: SuggestionTendencyHint[] } {
+  if (!config) return { enabled: false, hints: [] };
+  const access = resolveUserContextSessionAccess(config, conversationId);
+  if (!access.userModel) return { enabled: false, hints: [] };
+
+  const now = Date.now();
+  const assertions = listUserAssertions({ statuses: ['active', 'candidate'], limit: 200 });
+  const scored: Array<{ hint: SuggestionTendencyHint; rank: number }> = [];
+
+  for (const item of assertions) {
+    if (!TENDENCY_KINDS.has(item.kind)) continue;
+    if (item.authority === 'external_untrusted') continue;
+    if (!canUseAssertion(item, now, { use: 'recommend', agentId })) continue;
+    const slot = getAssertionSlot(item.slotId);
+    if (!slot) continue;
+    const scopeOk = slot.scope.type === 'global'
+      || (slot.scope.type === 'agent' && slot.scope.id === agentId)
+      || (slot.scope.type === 'session' && slot.scope.id === conversationId);
+    if (!scopeOk) continue;
+
+    const isNextTurnPredicate = slot.predicate.startsWith('preference.next_turn.');
+    const lexical = queryText ? retrievalLexicalSimilarity(queryText, item.statement) : 0;
+    if (!isNextTurnPredicate && item.authority !== 'user_explicit' && lexical < 0.08 && item.confidence < 0.8) {
+      continue;
+    }
+    const statement = item.statement.trim().slice(0, MAX_SINGLE_TENDENCY_CHARS);
+    if (!statement) continue;
+    const rank = (isNextTurnPredicate ? 2.0 : 0)
+      + (slot.scope.type === 'agent' ? 0.35 : 0)
+      + (item.authority === 'user_explicit' ? 0.5 : 0.15)
+      + item.confidence * 0.4
+      + lexical * 0.6;
+    scored.push({
+      hint: {
+        assertionId: item.id,
+        predicate: slot.predicate,
+        statement,
+        authority: item.authority,
+        confidence: Math.round(item.confidence * 100) / 100,
+      },
+      rank,
+    });
+  }
+
+  scored.sort((a, b) => b.rank - a.rank || a.hint.assertionId.localeCompare(b.hint.assertionId));
+  const hints: SuggestionTendencyHint[] = [];
+  let charCount = 0;
+  for (const entry of scored) {
+    if (hints.length >= MAX_TENDENCY_HINTS) break;
+    if (charCount + entry.hint.statement.length > MAX_TENDENCY_TOTAL_CHARS) continue;
+    hints.push(entry.hint);
+    charCount += entry.hint.statement.length;
+  }
+  return { enabled: true, hints };
+}
 
 function readSuggestionMedia(conversationId: string, transcriptId: string): SuggestionMedia[] {
   const db = getSqliteDatabase();
@@ -65,8 +164,12 @@ function readSuggestionMedia(conversationId: string, transcriptId: string): Sugg
   return media;
 }
 
-/** Reads only this conversation; shared memory and tool results never enter the predictor. */
-export function readSuggestionSnapshot(conversationId: string, onSkip?: (reason: string) => void): SuggestionSnapshot | null {
+/** Reads this conversation plus strictly authorized recommend-use tendencies; tool outputs never enter. */
+export function readSuggestionSnapshot(
+  conversationId: string,
+  onSkip?: (reason: string) => void,
+  config?: Config,
+): SuggestionSnapshot | null {
   const skip = (reason: string) => { onSkip?.(reason); return null; };
   const metadata = getSessionMetadata(conversationId);
   const transcriptId = getCurrentTranscriptId(conversationId);
@@ -127,10 +230,42 @@ export function readSuggestionSnapshot(conversationId: string, onSkip?: (reason:
     messages.unshift(...pair);
     if (index === 0) transcriptCursor = answer.seq;
   }
-  return { conversationId, transcriptId, sourceRunId: last.run_id, inputRevision: state.revision,
-    transcriptCursor, agentId: metadata.agentId, messages, media: readSuggestionMedia(conversationId, transcriptId) };
+
+  const latestUserText = messages.findLast(message => message.role === 'user')?.text ?? '';
+  const inferred = inferInteractionState(latestUserText);
+  const interactionState = {
+    supportNeed: inferred.supportNeed,
+    repairStatus: inferred.repairStatus,
+    confidence: inferred.confidence,
+  };
+  const { enabled: userModelEnabled, hints: userTendencies } = readAuthorizedUserTendencies(
+    config,
+    conversationId,
+    metadata.agentId,
+    messages.slice(-2).map(m => m.text).join(' '),
+  );
+  const recentShownPrompts = readRecentSessionSuggestions(conversationId, last.run_id, 2);
+  const contextPolicyRevision = createHash('sha256').update(JSON.stringify({
+    userModelEnabled,
+    tendencies: userTendencies.map(t => `${t.assertionId}:${t.statement}:${t.confidence}`),
+  })).digest('hex').slice(0, 16);
+
+  return {
+    conversationId,
+    transcriptId,
+    sourceRunId: last.run_id,
+    inputRevision: state.revision,
+    transcriptCursor,
+    agentId: metadata.agentId,
+    messages,
+    media: readSuggestionMedia(conversationId, transcriptId),
+    interactionState,
+    userTendencies,
+    recentShownPrompts,
+    contextPolicyRevision,
+  };
 }
 
 export function suggestionSnapshotKey(snapshot: SuggestionSnapshot, locale: string, modelRef: string | undefined): string {
-  return createHash('sha256').update(JSON.stringify({ ...snapshot, locale, modelRef, version: 5 })).digest('hex');
+  return createHash('sha256').update(JSON.stringify({ ...snapshot, locale, modelRef, version: 6 })).digest('hex');
 }

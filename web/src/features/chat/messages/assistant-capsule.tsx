@@ -23,12 +23,13 @@ export function AssistantCapsuleContent({
 }) {
   return <>
     <span className="flex size-[18px] shrink-0 items-center justify-center text-accent-fg [&>svg]:size-[18px]" aria-hidden>{icon}</span>
-    <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+    <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
       <span className={cn('min-w-0 max-w-full break-words text-sm [overflow-wrap:anywhere]', !fullTitle && 'line-clamp-2', className)}>{title}</span>
-      {meta ? <span className="flex min-w-0 max-w-full items-center gap-1.5 text-xs text-fg-muted">
-        <span className="shrink-0" aria-hidden>·</span>
-        <span className="min-w-0 line-clamp-2 break-words [overflow-wrap:anywhere]">{meta}</span>
-      </span> : null}
+      {meta ? (
+        <span className="min-w-0 max-w-full line-clamp-2 break-words text-xs text-fg-muted [overflow-wrap:anywhere]">
+          {meta}
+        </span>
+      ) : null}
     </span>
     {trailing}
   </>;

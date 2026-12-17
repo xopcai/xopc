@@ -10,6 +10,7 @@ import { AgentService } from '../../agent/service.js';
 import { seedTestAgentCatalog } from '../../agent-catalog/test-support.js';
 import { claimAutomationEventsForProjection, ingestAutomationEvent, listAutomationEvents } from '../../automations/events/event-repository.js';
 import { DomainOutboxDispatcher } from '../../infra/domain-outbox-dispatcher.js';
+import { ProjectStore } from '../../projects/project-store.js';
 import { onSessionTranscriptUpdate } from '../../session/transcript-events.js';
 import { createConversation } from '../../storage/sqlite/conversation-repository.js';
 import { readConversationUnreadSnapshot } from '../../storage/sqlite/conversation-unread-repository.js';
@@ -1068,4 +1069,82 @@ it('classifies batch evaluation failures into granular safe error codes', async 
     run: async () => 'not-json',
   }).tick();
   expect(view(key).recent[0]).toMatchObject({ state: 'retry', error: 'invalid_decision' });
+});
+
+it('supports project conversations with strict same-project task isolation and project-move invalidation', async () => {
+  db().exec(`
+    INSERT INTO projects(project_id,name,slug,created_at,updated_at) VALUES
+      ('proj-a','Project A','proj-a',1,1),
+      ('proj-b','Project B','proj-b',1,1);
+    INSERT INTO tasks(task_id,project_id,title,phase,priority,source,created_at,updated_at) VALUES
+      ('TP1','proj-a','Project A task','active','normal','user',1,1),
+      ('TP2','proj-b','Project B task','active','normal','user',1,1);
+  `);
+  const projKey = createConversation({ agentId: 'main', sourceChannel: 'webchat', projectId: 'proj-a' }, dir).key;
+
+  // Cross-scope task subscriptions are rejected.
+  expect(() => propose(projKey, { ...spec, resource: 'T42' })).toThrow('Resource unavailable');
+  expect(() => propose(projKey, { ...spec, resource: 'TP2' })).toThrow('Resource unavailable');
+  expect(() => propose(key, { ...spec, resource: 'TP1' })).toThrow('Resource unavailable');
+
+  // Same-project task subscription succeeds and receives matching events with currentTask.
+  const sub = subscribe({ resource: 'TP1' }, projKey);
+  db()
+    .prepare(
+      `INSERT INTO domain_outbox(event_id,event_type,subject_kind,subject_id,correlation_id,payload_json,created_at)
+    VALUES (?,'task.changed.v2','task','TP1',?,'{"taskId":"TP1","projectId":"proj-a","changedFields":["phase"]}',?)`,
+    )
+    .run('tp1-evt', 'tp1-evt', Date.now());
+  expect(new DomainOutboxDispatcher().drain()).toBe(1);
+
+  const d = deps();
+  d.run.mockResolvedValueOnce(response('tp1-evt', 'question'));
+  await new EventCenter(d).tick();
+  expect(d.run).toHaveBeenCalledTimes(1);
+  const payload = JSON.parse(d.run.mock.calls[0][0].content) as { currentTask?: { title?: string } };
+  expect(payload.currentTask?.title).toBe('Project A task');
+
+  // Create a draft as well, then move the conversation to another project.
+  propose(projKey, { ...spec, resource: 'TP1', purpose: 'Second draft' });
+  db().prepare("UPDATE sessions SET project_id='proj-b' WHERE conversation_id=?").run(projKey);
+
+  // Trigger pauses active subscription, cancels draft, and hides old project subscriptions from the new project view.
+  expect(db().prepare('SELECT state,revision,project_id FROM conversation_subscriptions WHERE id=?').get(sub.id)).toEqual(
+    { state: 'paused', revision: 3, project_id: 'proj-a' },
+  );
+  expect(
+    db().prepare("SELECT state FROM conversation_subscriptions WHERE purpose='Second draft'").get()?.state,
+  ).toBe('cancelled');
+  expect(view(projKey).subscriptions).toHaveLength(0);
+  expect(() => change(projKey, { id: sub.id, revision: 3, action: 'resume' })).toThrow('Unavailable subscription');
+
+  // Moving into project B allows creating new subscriptions scoped to project B.
+  const subB = subscribe({ resource: 'TP2' }, projKey);
+  expect(view(projKey).subscriptions.map((s) => s.id)).toEqual([subB.id]);
+
+  // Moving the subscribed task out of project B marks the subscription unavailable and blocks routing.
+  db().exec("UPDATE tasks SET project_id='proj-a' WHERE task_id='TP2'");
+  expect(view(projKey).subscriptions[0]?.unavailable).toBe(true);
+  db()
+    .prepare(
+      `INSERT INTO domain_outbox(event_id,event_type,subject_kind,subject_id,correlation_id,payload_json,created_at)
+    VALUES (?,'task.changed.v2','task','TP2',?,'{"taskId":"TP2","projectId":"proj-b","changedFields":["phase"]}',?)`,
+    )
+    .run('tp2-stale', 'tp2-stale', Date.now());
+  expect(new DomainOutboxDispatcher().drain()).toBe(1);
+  expect(db().prepare('SELECT 1 FROM subscription_deliveries WHERE subscription_id=?').get(subB.id)).toBeUndefined();
+
+  // Deleting a project via ProjectStore detaches the session, pauses active subscriptions, and cancels drafts.
+  db().exec("UPDATE tasks SET project_id='proj-b' WHERE task_id='TP2'");
+  propose(projKey, { ...spec, resource: 'TP2', purpose: 'Draft before project delete' });
+  new ProjectStore().delete('proj-b');
+  expect(db().prepare('SELECT project_id FROM sessions WHERE conversation_id=?').get(projKey)?.project_id).toBeNull();
+  expect(db().prepare('SELECT state,revision FROM conversation_subscriptions WHERE id=?').get(subB.id)).toEqual({
+    state: 'paused',
+    revision: 3,
+  });
+  expect(
+    db().prepare("SELECT state FROM conversation_subscriptions WHERE purpose='Draft before project delete'").get()?.state,
+  ).toBe('cancelled');
+  expect(view(projKey).subscriptions).toHaveLength(0);
 });

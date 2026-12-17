@@ -121,9 +121,10 @@ export function watchConsumer(
   const row = db()
     .prepare(
       `SELECT s.conversation_id AS conversationId,s.agent_id AS agent,s.transcript_id AS transcript,
-    s.resource,s.revision,s.state,b.plan,b.ready FROM subscription_watch_bindings b
+    c.project_id AS projectId,s.resource,s.revision,s.state,b.plan,b.ready FROM subscription_watch_bindings b
     JOIN conversation_subscriptions s ON b.subscription_id=s.id JOIN sessions c ON s.conversation_id=c.conversation_id
     WHERE s.id=? AND b.source=? AND c.active_transcript_id=s.transcript_id AND c.agent_id=s.agent_id
+    AND c.project_id IS s.project_id
     AND ${privateSessionEligibilitySql('c')}`,
     )
     .get(id, source);
@@ -133,6 +134,7 @@ export function watchConsumer(
     conversationId: String(row.conversationId),
     agent: String(row.agent),
     transcript: String(row.transcript),
+    projectId: row.projectId == null ? null : String(row.projectId),
   };
   if (plan.source !== source || row.resource !== (plan.target ?? plan.resource)) return;
   if (

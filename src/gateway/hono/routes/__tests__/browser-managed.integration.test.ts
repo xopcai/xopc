@@ -13,7 +13,7 @@ import { ManagedBrowserLiveRuntime } from '../../../../browser/managed-live-runt
 import { ConfigSchema } from '../../../../config/schema.js';
 import { InMemoryTranscriptRuntime } from '../../../../agent/embedded/transcript-runtime.js';
 import { browserSubagentRegistry } from '../../../../browser/subagent-registry.js';
-import { getSessionInputById } from '../../../../storage/sqlite/session-input-repository.js';
+import { getSessionInputById, getSessionInputState } from '../../../../storage/sqlite/session-input-repository.js';
 import { BrowserPreviewRuntime } from '../../../../realtime/browser-preview.js';
 import { createDevice, issueDeviceTokenPair } from '../../../../storage/sqlite/device-access-repository.js';
 import { signedDeviceHeaders } from '../../../security/__tests__/signed-device-headers.js';
@@ -305,7 +305,10 @@ it('completes the managed browser live view, privacy-isolated takeover, input, a
     expect((await requestChrome('handback', 'POST', target)).status).toBe(200);
     const queuedInputId = browserAssistance(extensionConversation.key)?.queuedInputId;
     expect(queuedInputId).toBeTruthy();
-    const continuation = getSessionInputById(extensionConversation.key, queuedInputId!)!.content;
+    const continuationRow = getSessionInputById(extensionConversation.key, queuedInputId!)!;
+    expect(continuationRow.kind).toBe('browser_resume');
+    expect(getSessionInputState(extensionConversation.key).inputs).toEqual([]);
+    const continuation = continuationRow.content;
     expect(continuation).toContain('resumeId="chrome-child"');
     expect(continuation).toContain('browserTarget: "chrome"');
     expect((await requestChrome('handback', 'POST', target)).status).toBe(200);

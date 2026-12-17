@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ChatScheduleModeSchema, type ChatScheduleMode } from './chat-schedules.js';
 import { transcriptIdSchema } from './conversation-identity.js';
 import type { SessionDiscoveryQuery } from './session-identity.js';
 
@@ -98,6 +99,12 @@ export interface SessionRoutingMeta {
   scopeId?: string;
 }
 
+export interface SessionActiveScheduleSummary {
+  id: string;
+  mode: ChatScheduleMode;
+  nextRunAtMs?: number | null;
+}
+
 export interface SessionListItem {
   agentId?: string;
   projectId?: string;
@@ -112,6 +119,7 @@ export interface SessionListItem {
   sourceChannel?: string;
   status?: SessionStatus;
   routing?: SessionRoutingMeta;
+  activeSchedule?: SessionActiveScheduleSummary;
 }
 
 export interface SessionMetadata {
@@ -139,6 +147,7 @@ export interface SessionMetadata {
   transcriptId?: string;
   sessionStartedAt?: string;
   lastInteractionAt?: string;
+  activeSchedule?: SessionActiveScheduleSummary;
 }
 
 export interface SessionAiUsageSummary {
@@ -419,6 +428,12 @@ export const sessionRoutingMetaSchema = z
   })
   .passthrough();
 
+export const sessionActiveScheduleSummarySchema = z.object({
+  id: z.string().min(1),
+  mode: ChatScheduleModeSchema,
+  nextRunAtMs: z.number().int().positive().nullable().optional(),
+});
+
 export const sessionListItemSchema = z
   .object({
     agentId: z.string().optional(),
@@ -440,6 +455,7 @@ export const sessionListItemSchema = z
       costCompleteness: z.enum(['complete', 'partial', 'unknown']),
     }).optional(),
     routing: sessionRoutingMetaSchema.optional(),
+    activeSchedule: sessionActiveScheduleSummarySchema.optional(),
   })
   .passthrough();
 

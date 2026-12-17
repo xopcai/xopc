@@ -1,9 +1,11 @@
 import {
   Archive,
   ArchiveRestore,
+  Clock,
   Coins,
   Database,
   Download,
+  Eye,
   MessageSquare,
   Pin,
   PinOff,
@@ -11,6 +13,7 @@ import {
 } from 'lucide-react';
 
 import { ExternalRuntimePill } from '@/components/brand/external-runtime-badge';
+import { useSessionActiveSchedule } from '@/features/chat/schedules/chat-schedule-presence-store';
 import type { SessionMetadata } from '@/features/sessions/session.types';
 import { AgentAvatarDisplay } from '@/features/settings/agents/agent-avatar-display';
 import type { ExternalAgentKind } from '@/features/settings/types/agent-gateway';
@@ -91,7 +94,12 @@ export function SessionCard({
 }) {
   const displayName = session.name?.trim() || labels.unnamedSession;
   const language = useLocaleStore((state) => state.language);
-  const sourceLabel = sessionIdentityLabel(session, messages(language).sidebar.sessionFilters);
+  const sb = messages(language).sidebar;
+  const sourceLabel = sessionIdentityLabel(session, sb.sessionFilters);
+  const activeSchedule = useSessionActiveSchedule(session.key, session.activeSchedule);
+  const activeScheduleLabel = activeSchedule
+    ? (activeSchedule.mode === 'direct' ? sb.taskSessionScheduleDirect : sb.taskSessionScheduleWatching)
+    : undefined;
   const showKeySubtitle = Boolean(session.name?.trim());
   const isArchived = session.status === 'archived';
   const isPinned = session.status === 'pinned';
@@ -142,6 +150,20 @@ export function SessionCard({
           ) : null}
         </div>
         <div className="flex shrink-0 items-center gap-1.5 text-xs text-fg-muted">
+          {activeSchedule ? (
+            <span
+              className="inline-flex items-center text-emerald-600 dark:text-emerald-400"
+              title={activeScheduleLabel}
+              aria-label={activeScheduleLabel}
+              data-session-active-schedule={activeSchedule.mode}
+            >
+              {activeSchedule.mode === 'direct' ? (
+                <Clock className="size-3.5" strokeWidth={1.75} aria-hidden />
+              ) : (
+                <Eye className="size-3.5" strokeWidth={1.75} aria-hidden />
+              )}
+            </span>
+          ) : null}
           {isPinned ? <Pin className="size-3.5 text-accent-fg" strokeWidth={1.75} aria-hidden /> : null}
           <span>{formatRelativeDate(session.updatedAt)}</span>
         </div>

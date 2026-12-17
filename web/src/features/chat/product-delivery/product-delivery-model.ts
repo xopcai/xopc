@@ -28,7 +28,6 @@ function normalizedTaskTitle(title: string): string {
 export function isProductDeliveryVisibleResult(delivery: ProductDeliveryEnvelope): boolean {
   if (delivery.operation !== 'opened') return true;
   return Boolean(delivery.projectComparison)
-    || (delivery.presentation?.kind === 'table' && Boolean(delivery.presentation.query))
     || delivery.presentation?.kind === 'diff'
     || delivery.presentation?.kind === 'inline_app'
     || delivery.presentation?.kind === 'inline_preview'
@@ -136,12 +135,12 @@ export function productDeliveryReferences(
   ))).values()];
   const taskTitleKeys = new Map<string, string>();
   for (const item of byId) {
-    if (item.reference.kind !== 'task' || (item.delivery.presentation?.kind === 'table' && item.delivery.presentation.query)) continue;
+    if (item.reference.kind !== 'task') continue;
     const title = normalizedTaskTitle(item.reference.title);
     if (title) taskTitleKeys.set(title, item.reference.id);
   }
   return byId.filter((item) => {
-    if (item.reference.kind !== 'task' || (item.delivery.presentation?.kind === 'table' && item.delivery.presentation.query)) return true;
+    if (item.reference.kind !== 'task') return true;
     const title = normalizedTaskTitle(item.reference.title);
     return !title || taskTitleKeys.get(title) === item.reference.id;
   });

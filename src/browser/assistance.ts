@@ -4,7 +4,7 @@ import { DurableState } from '../storage/sqlite/durable-state.js';
 import { isXopcDatabaseOpen } from '../storage/sqlite/connection.js';
 import { getSqliteDatabase, runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
 import { readCurrentTranscriptId } from '../storage/sqlite/session-instance-repository.js';
-import { findSessionInputByRunId, getSessionInputById, insertSessionInput, type SessionInput } from '../storage/sqlite/session-input-repository.js';
+import { findSessionInputByRunId, getSessionInputById, getSessionInputState, insertSessionInput, type SessionInput } from '../storage/sqlite/session-input-repository.js';
 import { TaskRunRepository } from '../tasks/task-run-repository.js';
 
 import { browserSubagentRegistry } from './subagent-registry.js';
@@ -90,6 +90,14 @@ export function browserAssistance(conversationId: string): BrowserAssistance | u
 export function isBrowserAssistanceSuspended(conversationId: string, runId: string): boolean {
   const wait = browserAssistance(conversationId);
   return Boolean(wait && wait.originRunId === runId && ['open', 'queued', 'resuming'].includes(wait.status));
+}
+
+export function getBrowserResumeInput(conversationId: string, runId: string): SessionInput | undefined {
+  if (!isXopcDatabaseOpen()) return undefined;
+  const state = getSessionInputState(conversationId);
+  if (state.activeRunId !== runId || !state.activeInputId) return undefined;
+  const input = getSessionInputById(conversationId, state.activeInputId);
+  return input?.kind === 'browser_resume' ? input : undefined;
 }
 
 export function requireBrowserAssistance(
@@ -204,6 +212,7 @@ export function queueBrowserAssistance(
       requestedDelivery: 'next',
       effectiveDelivery: 'next',
       status: 'queued',
+      kind: 'browser_resume',
       content: `用户已完成浏览器上的人工操作并交还控制权，请继续原任务。原请求时间：${new Date(original?.createdAtMs ?? wait.createdAt).toISOString()}；原目标：${original?.content ?? wait.checkpoint.reason}。${observeHint}`,
       origin: { type: 'system', source: 'internal' },
       thinking: original?.thinking,
@@ -211,7 +220,7 @@ export function queueBrowserAssistance(
       contextRefs: original?.contextRefs,
       contextSnapshots: original?.contextSnapshots,
     });
-    if (input.origin.type !== 'system' || input.origin.source !== 'internal' || input.status !== 'queued') {
+    if (input.kind !== 'browser_resume' || input.origin.type !== 'system' || input.origin.source !== 'internal' || input.status !== 'queued') {
       throw new BrowserAssistanceError('BROWSER_ASSISTANCE_CHANGED', 'The continuation request changed. Refresh before continuing.', 409);
     }
     const next: BrowserAssistance = {
@@ -227,7 +236,7 @@ export function queueBrowserAssistance(
 }
 
 export function consumeBrowserAssistance(input: SessionInput): boolean {
-  if (!input.clientMessageId.startsWith('browser-assistance:')) return true;
+  if (input.kind !== 'browser_resume' && !input.clientMessageId.startsWith('browser-assistance:')) return true;
   return runSqliteWriteTransaction(() => {
     const wait = browserAssistance(input.conversationId);
     if (!wait || wait.queuedInputId !== input.id || wait.status !== 'queued'

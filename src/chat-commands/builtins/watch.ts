@@ -20,36 +20,39 @@ function usage(): string {
   ].join('\n');
 }
 
-function formatStatus(schedule: ChatSchedule | null, draft: ChatSchedule | null): string {
+function formatStatus(schedules: ChatSchedule[], drafts: ChatSchedule[]): string {
   const lines: string[] = [];
-  if (schedule) {
-    lines.push(
-      `**${schedule.mode === 'watch' ? '跟进' : '定时直发 (Direct)'}** · 状态: \`${schedule.status}\` · 频率: \`${describeScheduleRule(schedule.schedule)}\``,
-    );
-    lines.push(`- 已检查/执行: ${schedule.runCount}${schedule.maxRuns ? `/${schedule.maxRuns}` : ''} · 忙碌跳过: ${schedule.skipCount}`);
-    if (schedule.nextRunAtMs) {
-      lines.push(`- 下次触发: ${new Date(schedule.nextRunAtMs).toLocaleString()}`);
-    }
-    if (schedule.watchPrompt) {
-      lines.push(`- 后台检查: ${schedule.watchPrompt}`);
-    }
-    lines.push(`- 主对话指令: ${schedule.prompt}`);
-    if (schedule.stopCondition) {
-      lines.push(`- 自动停止条件: ${schedule.stopCondition}`);
-    }
-    if (schedule.watcherState) {
-      lines.push(`- 当前游标状态: ${schedule.watcherState}`);
-    }
-    if (schedule.stoppedReason) {
-      lines.push(`- 停止原因: ${schedule.stoppedReason}${schedule.stoppedEvidence ? ` (${schedule.stoppedEvidence})` : ''}`);
-    }
+  if (schedules.length > 0) {
+    schedules.forEach((schedule, idx) => {
+      if (idx > 0) lines.push('');
+      lines.push(
+        `**${schedule.mode === 'watch' ? '跟进' : '定时直发 (Direct)'}** (\`${schedule.id}\`) · 状态: \`${schedule.status}\` · 频率: \`${describeScheduleRule(schedule.schedule)}\``,
+      );
+      lines.push(`- 已检查/执行: ${schedule.runCount}${schedule.maxRuns ? `/${schedule.maxRuns}` : ''} · 忙碌跳过: ${schedule.skipCount}`);
+      if (schedule.nextRunAtMs) {
+        lines.push(`- 下次触发: ${new Date(schedule.nextRunAtMs).toLocaleString()}`);
+      }
+      if (schedule.watchPrompt) {
+        lines.push(`- 后台检查: ${schedule.watchPrompt}`);
+      }
+      lines.push(`- 主对话指令: ${schedule.prompt}`);
+      if (schedule.stopCondition) {
+        lines.push(`- 自动停止条件: ${schedule.stopCondition}`);
+      }
+      if (schedule.watcherState) {
+        lines.push(`- 当前游标状态: ${schedule.watcherState}`);
+      }
+      if (schedule.stoppedReason) {
+        lines.push(`- 停止原因: ${schedule.stoppedReason}${schedule.stoppedEvidence ? ` (${schedule.stoppedEvidence})` : ''}`);
+      }
+    });
   } else {
     lines.push('当前对话还没有运行中的定时跟进任务。');
-    if (!draft) {
+    if (drafts.length === 0) {
       lines.push('可直接输入 `/watch 15m 盯着 PR #418 有新评论就修，合了就停` 创建定时跟进，或点击输入框工具栏的定时图标打开配置窗口。');
     }
   }
-  if (draft) {
+  for (const draft of drafts) {
     lines.push('');
     lines.push(
       `待确认草稿 (\`${draft.id}\`, ${draft.mode === 'watch' ? '跟进' : '定时直发'}, \`${describeScheduleRule(draft.schedule)}\`): 请点击输入框上方提示条或确认卡片中的 **开启**。`,
@@ -89,9 +92,9 @@ const watchCommand: CommandDefinition = {
     const sub = subRaw?.toLowerCase();
 
     if (!sub || sub === 'status') {
-      const state = service.getState(ctx.conversationId, 5);
+      const state = service.getState(ctx.conversationId, 10);
       return {
-        content: formatStatus(state.schedule, state.draft),
+        content: formatStatus(state.schedules, state.drafts),
         success: true,
       };
     }
@@ -100,12 +103,17 @@ const watchCommand: CommandDefinition = {
       return { content: usage(), success: true };
     }
 
+    const explicitId = rest[0]?.startsWith('cs_') ? rest[0] : undefined;
+
     if (sub === 'pause') {
       const state = service.getState(ctx.conversationId, 1);
-      if (!state.schedule || state.schedule.status !== 'active') {
+      const target = explicitId
+        ? state.schedules.find((s) => s.id === explicitId && s.status === 'active')
+        : state.schedules.find((s) => s.status === 'active');
+      if (!target) {
         return { content: '当前没有运行中的定时跟进任务可暂停。', success: false };
       }
-      const updated = service.update(ctx.conversationId, state.schedule.id, { status: 'paused' });
+      const updated = service.update(ctx.conversationId, target.id, { status: 'paused' });
       return {
         content: `已暂停定时跟进（\`${updated.id}\`）。输入 \`/watch resume\` 可恢复。`,
         success: true,
@@ -114,10 +122,14 @@ const watchCommand: CommandDefinition = {
 
     if (sub === 'resume') {
       const state = service.getState(ctx.conversationId, 1);
-      if (!state.schedule || (state.schedule.status !== 'paused' && state.schedule.status !== 'completed' && state.schedule.status !== 'expired')) {
+      const canResume = (s: ChatSchedule) => s.status === 'paused' || s.status === 'completed' || s.status === 'expired';
+      const target = explicitId
+        ? state.schedules.find((s) => s.id === explicitId && canResume(s))
+        : state.schedules.find(canResume);
+      if (!target) {
         return { content: '当前没有可恢复的定时跟进任务。', success: false };
       }
-      const updated = service.update(ctx.conversationId, state.schedule.id, { status: 'active' });
+      const updated = service.update(ctx.conversationId, target.id, { status: 'active' });
       return {
         content: `已恢复定时跟进（\`${describeScheduleRule(updated.schedule)}\`）。`,
         success: true,
@@ -126,11 +138,16 @@ const watchCommand: CommandDefinition = {
 
     if (sub === 'stop') {
       const state = service.getState(ctx.conversationId, 1);
-      if (!state.schedule || (state.schedule.status !== 'active' && state.schedule.status !== 'paused')) {
+      const canStop = (s: ChatSchedule) => s.status === 'active' || s.status === 'paused';
+      const target = explicitId
+        ? state.schedules.find((s) => s.id === explicitId && canStop(s))
+        : state.schedules.find(canStop);
+      if (!target) {
         return { content: '当前没有运行中或已暂停的定时跟进任务。', success: false };
       }
-      const reason = rest.join(' ').trim() || 'Stopped via /watch stop';
-      const updated = service.update(ctx.conversationId, state.schedule.id, {
+      const reasonParts = explicitId ? rest.slice(1) : rest;
+      const reason = reasonParts.join(' ').trim() || 'Stopped via /watch stop';
+      const updated = service.update(ctx.conversationId, target.id, {
         status: 'completed',
         stoppedReason: reason,
       });
@@ -142,11 +159,15 @@ const watchCommand: CommandDefinition = {
 
     if (sub === 'now' || sub === 'run') {
       const state = service.getState(ctx.conversationId, 1);
-      if (!state.schedule || (state.schedule.status !== 'active' && state.schedule.status !== 'paused')) {
+      const canRun = (s: ChatSchedule) => s.status === 'active' || s.status === 'paused';
+      const target = explicitId
+        ? state.schedules.find((s) => s.id === explicitId && canRun(s))
+        : state.schedules.find(canRun);
+      if (!target) {
         return { content: '当前没有可执行的定时跟进任务。', success: false };
       }
       await ctx.setTyping(true);
-      const res = await service.triggerNow(ctx.conversationId, state.schedule.id);
+      const res = await service.triggerNow(ctx.conversationId, target.id);
       if (!res.triggered) {
         return {
           content: `本次检查已跳过（原因：\`${res.skipReason ?? 'busy'}\`）。`,

@@ -335,10 +335,47 @@ describe('project association routes', () => {
       getNotesService: () => notes, getProjectService: () => projects,
     }, () => ({ agentId: 'main', workspaceId: stateDir, conversationId: crypto.randomUUID() }), () => false);
     const result = await tool.execute('lookup', { query: 'basalt' });
-    expect(result.details).toMatchObject({
-      delivery: { presentation: { kind: 'table', query: 'basalt', items: [reference('project'), reference('note')] } },
+    expect(result.details).toEqual({});
+    const text = (result.content[0] as { text: string }).text;
+    expect(text).not.toContain('xopc-product-delivery:');
+    expect(text).toContain(`[Basalt briefing](xopc://open?kind=note&id=${note.id})`);
+    expect(JSON.parse(text.split('\nOpen in xopc:')[0])).toMatchObject({
+      query: 'basalt',
+      items: [reference('project'), reference('note')],
+      truncated: false,
     });
-    expect(result.content[0]).toMatchObject({ text: expect.stringContaining('xopc://open?kind=note&id=') });
+  });
+
+  it('strips internal source_contexts envelopes and markdown from session search snippets', async () => {
+    const projects = new ProjectService();
+    const notes = new NotesService(stateDir);
+    const key = crypto.randomUUID();
+    const noiseKey = crypto.randomUUID();
+    ensureSessionRecord(key, stateDir, { agentId: 'main', name: '灰度评估' });
+    appendTranscriptEntry(key, {
+      role: 'user',
+      content: '<source_contexts>\n<source_context kind="device_context" id="harmonyos:device-1">dev-cn metadata</source_context>\n</source_contexts>\n\n<user_message>\n看下最近的 browser use 灰度结论\n</user_message>',
+      timestamp: Date.now(),
+    });
+    appendTranscriptEntry(key, {
+      role: 'assistant',
+      content: '### 结论\n**今天不建议对 `prod-cn` 开灰度**，详见 [PR #14572](https://github.com/example/repo/pull/14572)。',
+      timestamp: Date.now(),
+    });
+    ensureSessionRecord(noiseKey, stateDir, { agentId: 'main', name: '询问助手身份' });
+    appendTranscriptEntry(noiseKey, {
+      role: 'user',
+      content: '<source_contexts>\n<source_context kind="device_context" id="harmonyos:device-2">prod-cn internal</source_context>\n</source_contexts>\n\n<user_message>\n你是谁？\n</user_message>',
+      timestamp: Date.now(),
+    });
+
+    const app = registerSearchRouteApp({ projects, notesServiceInstance: notes });
+    const response = await app.request('/api/search?q=prod-cn&types=session');
+    expect(response.status).toBe(200);
+    const { hits } = await response.json() as { hits: Array<{ reference: { id: string; summary?: string } }> };
+    expect(hits.map(hit => hit.reference.id)).toEqual([key]);
+    expect(hits[0]?.reference.summary).toBe('结论 今天不建议对 prod-cn 开灰度，详见 PR #14572。');
+    expect(hits[0]?.reference.summary).not.toMatch(/<source_contexts|###|\*\*|https?:\/\//);
   });
 
   it('searches tasks through /api/search?types=task with projected presentation status', async () => {

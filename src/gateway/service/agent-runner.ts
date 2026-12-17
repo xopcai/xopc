@@ -221,7 +221,7 @@ export class GatewayAgentRunner {
       prioritizeInput: input => (input.origin.type !== 'system' || input.origin.source === 'cli') && isAssistantConversation(input.conversationId),
       interrupt: async (conversationId, runId, reason) => {
         const execution = this.activeExecutionBySession.get(conversationId);
-        if (reason !== 'connection_cancel' && reason !== 'user_stop' && execution && execution.kind !== 'chat') return;
+        if (reason !== 'connection_cancel' && reason !== 'user_stop' && reason !== 'browser_suspend' && execution && execution.kind !== 'chat') return;
         await this.abortAgentRun(runId);
       },
       sessionExists: async (conversationId) => Boolean(await opts.sessionIndex.getSessionMetadata(conversationId)),
@@ -468,8 +468,15 @@ export class GatewayAgentRunner {
     }
   }
 
-  submitSessionInput(...args: Parameters<SessionInputCoordinator['submit']>) {
-    return this.inputs.submit(...args);
+  async submitSessionInput(...args: Parameters<SessionInputCoordinator['submit']>) {
+    const result = await this.inputs.submit(...args);
+    const [input] = args;
+    const isInteractiveOrigin = input.origin.type === 'endpoint'
+      || (input.origin.type === 'channel' && input.origin.channel === 'webchat');
+    if (result.ok && isInteractiveOrigin && typeof input.content === 'string' && input.content.trim()) {
+      this.nextTurnSuggestions.observeUserFollowUp(input.conversationId.trim(), input.content);
+    }
+    return result;
   }
 
   replaceLatestSessionTurn(input: ReplaceLatestTurnInput, actor?: GatewayPrincipal) {

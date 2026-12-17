@@ -7,13 +7,14 @@ import { getSqliteDatabase as db, runSqliteWriteTransaction as write } from '../
 import { links, locator } from './resourceLinks.js';
 import { privateSessionEligibilitySql } from './sessionEligibility.js';
 export { links, locator } from './resourceLinks.js';
-const scopeSql = `SELECT s.conversation_id AS id,s.active_transcript_id AS transcript,s.agent_id AS agent,t.cwd
+const scopeSql = `SELECT s.conversation_id AS id,s.active_transcript_id AS transcript,s.agent_id AS agent,s.project_id AS projectId,t.cwd
   FROM sessions s JOIN transcripts t ON t.transcript_id=s.active_transcript_id
   WHERE ${privateSessionEligibilitySql('s', { excludeTemporary: false })}`;
 interface Scope {
   id: string;
   transcript: string;
   agent: string;
+  projectId: string | null;
   cwd: string;
 }
 export function eligible(config: Config, origin: string) {
@@ -21,11 +22,16 @@ export function eligible(config: Config, origin: string) {
     .prepare(scopeSql + ' AND s.conversation_id=?')
     .get(origin) as unknown as Scope | undefined;
   if (!owner) throw new Error('Unavailable origin');
-  const context = { conversationId: origin, agentId: owner.agent, workspaceId: owner.cwd };
+  const context = {
+    conversationId: origin,
+    agentId: owner.agent,
+    workspaceId: owner.cwd,
+    ...(owner.projectId ? { projectId: owner.projectId } : {}),
+  };
   if (!canRecallConversation(config, context, origin)) throw new Error('History unavailable');
   const all = db()
-    .prepare(scopeSql + ' AND s.agent_id=? AND t.cwd=?')
-    .all(owner.agent, owner.cwd) as unknown as Scope[];
+    .prepare(scopeSql + ' AND s.agent_id=? AND t.cwd=? AND s.project_id IS ?')
+    .all(owner.agent, owner.cwd, owner.projectId) as unknown as Scope[];
   return { context, all: all.filter((x) => canRecallConversation(config, context, x.id)) };
 }
 function textOf(payload: string) {

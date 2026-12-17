@@ -176,6 +176,8 @@
     "taskSessionSideChatWaiting": "Side chat needs attention",
     "taskSessionAgentCompleted": "New response ready",
     "taskSessionAgentFailed": "Response needs attention",
+    "taskSessionScheduleWatching": "Watching",
+    "taskSessionScheduleDirect": "Scheduled",
     "automationRunsExpand": "Expand execution history",
     "automationRunsCollapse": "Collapse execution history",
     "delegatedTasksExpand": "Expand delegated tasks",

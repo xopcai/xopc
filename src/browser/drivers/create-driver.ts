@@ -30,6 +30,7 @@ export async function createBrowserDriver(
     storageStatePath?: string;
     navigationOrigin?: string;
     preferDesktopNative?: boolean;
+    preferConnectedExtension?: boolean;
     allowElectronFallback?: boolean;
     extensionConnected?: boolean;
     getConversationId?: (sessionId: string) => string | undefined;
@@ -38,24 +39,32 @@ export async function createBrowserDriver(
   const limits = config.limits;
   let driver = config.driver;
 
-  if (driver.kind === 'extension' && options?.allowElectronFallback && isElectronEmbeddedGateway()) {
-    // Agent-initiated browsing in the desktop app runs in the built-in WebContentsView so the desktop pane and
-    // paired phones can watch and take over. The user's own Chrome is used only through an explicit tab/endpoint
-    // binding, which routes through the dedicated attached-extension runtime instead of this fallback path.
-    if (options.preferDesktopNative !== false) {
-      const desktopEndpointId = findDesktopManagedBrowserEndpoint(endpointTools);
-      if (desktopEndpointId) {
-        log.info({ endpointId: desktopEndpointId }, 'Using Electron native WebContentsView built-in browser driver');
-        return new DesktopManagedBrowserDriver({
-          endpointTools,
-          endpointId: desktopEndpointId,
-          getConfig: () => config,
-          getConversationId: options.getConversationId,
-        });
-      }
+  if (driver.kind === 'playwright' && options?.preferConnectedExtension) {
+    const extensionConnected = options.extensionConnected ?? hasConnectedExtensionEndpoint(endpointTools);
+    if (extensionConnected) {
+      log.info('Chrome extension is connected; preferring ExtensionDriver over built-in browser');
+      driver = { kind: 'extension' };
     }
+  }
+
+  if (driver.kind === 'extension' && options?.allowElectronFallback && isElectronEmbeddedGateway()) {
     const extensionConnected = options.extensionConnected ?? hasConnectedExtensionEndpoint(endpointTools);
     if (!extensionConnected) {
+      if (options.preferDesktopNative !== false) {
+        const desktopEndpointId = findDesktopManagedBrowserEndpoint(endpointTools);
+        if (desktopEndpointId) {
+          log.info(
+            { endpointId: desktopEndpointId },
+            'Chrome extension is not connected; falling back to Electron native WebContentsView built-in browser driver',
+          );
+          return new DesktopManagedBrowserDriver({
+            endpointTools,
+            endpointId: desktopEndpointId,
+            getConfig: () => config,
+            getConversationId: options.getConversationId,
+          });
+        }
+      }
       const doctor = await playwrightChromiumDoctor().catch(() => ({
         installed: false as const,
         source: undefined as 'playwright' | 'system' | undefined,

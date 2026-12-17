@@ -3,7 +3,9 @@ import {
   Archive,
   ChevronDown,
   ChevronRight,
+  Clock,
   ExternalLink,
+  Eye,
   Folder,
   FolderOpen,
   MoreHorizontal,
@@ -18,6 +20,7 @@ import { Link } from 'react-router-dom';
 
 import { sidebarSectionLabelClass } from '@/components/shell/sidebar-create-section-header';
 import { showComposerNotification } from '@/features/chat/composer/composer-notifications';
+import { useChatSchedulePresenceStore } from '@/features/chat/schedules/chat-schedule-presence-store';
 import { useChatRunPresenceStore } from '@/features/chat/session/chat-run-presence-store';
 import { isSessionSliceLive, useChatSessionStore } from '@/features/chat/session/chat-session-store';
 import type { Project } from '@/features/projects/api';
@@ -281,6 +284,18 @@ export function SidebarProjectSection({
   const bubbledStatus = projectLiveRun || projectRunPresence === 'running'
     ? 'running'
     : projectRunPresence;
+  const projectActiveScheduleMode = useChatSchedulePresenceStore((state) => {
+    if (!isCollapsed) return null;
+    let hasDirect = false;
+    for (const session of unpinnedSessions) {
+      const live = state.byConversationId[session.key];
+      const active = live !== undefined ? live : session.activeSchedule;
+      if (!active) continue;
+      if (active.mode === 'watch') return 'watch';
+      hasDirect = true;
+    }
+    return hasDirect ? 'direct' : null;
+  });
 
   const hasExpandedBody = !isCollapsed && (visibleSessions.length > 0 || hasMore || isExpanded);
 
@@ -351,7 +366,7 @@ export function SidebarProjectSection({
             {group.project.pinnedAt ? (
               <Pin className="sidebar-hover-hide size-2.5 shrink-0 rotate-45 text-fg-subtle/75 transition-opacity duration-150" strokeWidth={2} aria-hidden />
             ) : null}
-            {isCollapsed && (bubbledStatus || totalUnpinnedCount > 0) ? (
+            {isCollapsed && (bubbledStatus || projectActiveScheduleMode || totalUnpinnedCount > 0) ? (
               <span className="sidebar-hover-hide flex shrink-0 items-center gap-1.5 pr-0.5 transition-opacity duration-150">
                 {bubbledStatus === 'running' ? (
                   <span
@@ -371,6 +386,20 @@ export function SidebarProjectSection({
                     title={bubbledStatus === 'failed' ? sb.taskSessionAgentFailed : sb.taskSessionAgentCompleted}
                     aria-label={bubbledStatus === 'failed' ? sb.taskSessionAgentFailed : sb.taskSessionAgentCompleted}
                   />
+                ) : null}
+                {projectActiveScheduleMode ? (
+                  <span
+                    className="flex size-3.5 shrink-0 items-center justify-center text-emerald-600 dark:text-emerald-400"
+                    title={projectActiveScheduleMode === 'direct' ? sb.taskSessionScheduleDirect : sb.taskSessionScheduleWatching}
+                    aria-label={projectActiveScheduleMode === 'direct' ? sb.taskSessionScheduleDirect : sb.taskSessionScheduleWatching}
+                    data-project-active-schedule={projectActiveScheduleMode}
+                  >
+                    {projectActiveScheduleMode === 'direct' ? (
+                      <Clock className="size-3" strokeWidth={2} aria-hidden />
+                    ) : (
+                      <Eye className="size-3" strokeWidth={2} aria-hidden />
+                    )}
+                  </span>
                 ) : null}
                 {totalUnpinnedCount > 0 ? (
                   <span className="text-[11px] font-normal tabular-nums text-fg-subtle">

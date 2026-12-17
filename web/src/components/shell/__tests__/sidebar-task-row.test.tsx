@@ -8,6 +8,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SidebarTaskRow } from '@/components/shell/sidebar-task-list/sidebar-task-row';
 import { SidebarAgentsContext, TaskGroupsContext } from '@/components/shell/sidebar-task-list/sidebar-task-list-shared';
 import type { ChatAgentOption } from '@/features/chat/agent-selection/chat-agents-api';
+import {
+  applyChatScheduleListPresence,
+  applyChatSchedulePresence,
+  clearChatSchedulePresence,
+} from '@/features/chat/schedules/chat-schedule-presence-store';
 import type { SessionMetadata } from '@/features/sessions/session.types';
 import { messages } from '@/i18n/messages';
 import { useSideChatStore } from '@/stores/side-chat-store';
@@ -29,6 +34,7 @@ afterEach(async () => {
   await act(async () => root?.unmount());
   container?.remove();
   useSideChatStore.setState({ panes: {}, tabs: [], drafts: {}, readings: {}, pendingCreate: null, creatingRequests: {} });
+  clearChatSchedulePresence();
   mockUseSidebarSessionAgentRun.mockReset();
   mockUseSidebarSessionAgentRun.mockReturnValue(false);
   vi.clearAllMocks();
@@ -250,5 +256,113 @@ describe('SidebarTaskRow Option A layout & trailing metadata', () => {
 
     expect(container.querySelector(`[aria-label="${m.sidebar.taskSessionAgentRunning}"]`)).not.toBeNull();
     expect(container.querySelector(`[aria-label="${m.sidebar.taskSessionSideChatRunning}"]`)).toBeNull();
+  });
+
+  it('shows a small trailing follow-up icon for active watch and direct schedules and updates live from presence store', () => {
+    renderRow(makeSession({
+      key: 'sess-watch',
+      sourceChannel: 'webchat',
+      name: 'Watch PR #42',
+      activeSchedule: { id: 'cs_1', mode: 'watch', nextRunAtMs: Date.now() + 60_000 },
+    }));
+
+    const link = container.querySelector<HTMLAnchorElement>('a[href="/chat/sess-watch"]')!;
+    const trailing = link.querySelector<HTMLElement>('.sidebar-hover-hide')!;
+    const badge = trailing.querySelector<HTMLElement>('[data-session-active-schedule="watch"]');
+    expect(badge).not.toBeNull();
+    expect(badge?.getAttribute('aria-label')).toBe(m.sidebar.taskSessionScheduleWatching);
+    expect(badge?.getAttribute('title')).toBe(m.sidebar.taskSessionScheduleWatching);
+
+    // Live pause clears the icon immediately without refetching session metadata.
+    act(() => {
+      applyChatSchedulePresence('sess-watch', {
+        id: 'cs_1',
+        conversationId: 'sess-watch',
+        transcriptId: 'tx-1',
+        mode: 'watch',
+        status: 'paused',
+        prompt: 'Check PR',
+        schedule: { kind: 'interval', everyMs: 180_000 },
+        busyPolicy: 'skip',
+        runCount: 0,
+        skipCount: 0,
+        consecutiveFailures: 0,
+        maxConsecutiveFailures: 3,
+        createdAtMs: 1,
+        updatedAtMs: 2,
+      });
+    });
+    expect(container.querySelector('[data-session-active-schedule]')).toBeNull();
+
+    // Live activation of a direct schedule shows the direct icon immediately.
+    act(() => {
+      applyChatSchedulePresence('sess-watch', {
+        id: 'cs_2',
+        conversationId: 'sess-watch',
+        transcriptId: 'tx-1',
+        mode: 'direct',
+        status: 'active',
+        prompt: 'Send reminder',
+        schedule: { kind: 'interval', everyMs: 300_000 },
+        busyPolicy: 'skip',
+        runCount: 0,
+        skipCount: 0,
+        consecutiveFailures: 0,
+        maxConsecutiveFailures: 3,
+        createdAtMs: 1,
+        updatedAtMs: 3,
+      });
+    });
+    const directBadge = container.querySelector<HTMLElement>('[data-session-active-schedule="direct"]');
+    expect(directBadge).not.toBeNull();
+    expect(directBadge?.getAttribute('aria-label')).toBe(m.sidebar.taskSessionScheduleDirect);
+    expect(directBadge?.textContent?.trim()).toBe('');
+
+    // Multiple active schedules still render a single small icon with no count number,
+    // and keep showing until all active schedules are paused.
+    const makeSched = (id: string, mode: 'watch' | 'direct', status: 'active' | 'paused') => ({
+      id,
+      conversationId: 'sess-watch',
+      transcriptId: 'tx-1',
+      mode,
+      status,
+      prompt: 'Check',
+      schedule: { kind: 'interval' as const, everyMs: 180_000 },
+      busyPolicy: 'skip' as const,
+      runCount: 0,
+      skipCount: 0,
+      consecutiveFailures: 0,
+      maxConsecutiveFailures: 3,
+      createdAtMs: 1,
+      updatedAtMs: 4,
+    });
+    act(() => {
+      applyChatScheduleListPresence('sess-watch', [
+        makeSched('cs_a', 'watch', 'active'),
+        makeSched('cs_b', 'direct', 'active'),
+      ]);
+    });
+    const multiBadges = container.querySelectorAll<HTMLElement>('[data-session-active-schedule]');
+    expect(multiBadges).toHaveLength(1);
+    expect(multiBadges[0].getAttribute('data-session-active-schedule')).toBe('watch');
+    expect(multiBadges[0].textContent?.trim()).toBe('');
+
+    // Pausing one leaves the other active -> icon stays visible.
+    act(() => {
+      applyChatScheduleListPresence('sess-watch', [
+        makeSched('cs_a', 'watch', 'paused'),
+        makeSched('cs_b', 'direct', 'active'),
+      ]);
+    });
+    expect(container.querySelector('[data-session-active-schedule="direct"]')).not.toBeNull();
+
+    // Pausing all hides the icon.
+    act(() => {
+      applyChatScheduleListPresence('sess-watch', [
+        makeSched('cs_a', 'watch', 'paused'),
+        makeSched('cs_b', 'direct', 'paused'),
+      ]);
+    });
+    expect(container.querySelector('[data-session-active-schedule]')).toBeNull();
   });
 });

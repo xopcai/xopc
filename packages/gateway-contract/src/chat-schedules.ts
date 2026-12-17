@@ -170,8 +170,14 @@ export type UpdateChatScheduleInput = z.infer<typeof UpdateChatScheduleInputSche
 
 export const ChatScheduleStatePayloadSchema = z.object({
   conversationId: z.string().min(1),
+  /** Primary non-draft schedule (soonest active, else paused, else latest terminal) for single-item compatibility. */
   schedule: ChatScheduleSchema.nullable(),
+  /** Latest pending draft proposal for single-item compatibility. */
   draft: ChatScheduleSchema.nullable(),
+  /** All non-draft, non-cancelled schedules attached to this conversation. */
+  schedules: z.array(ChatScheduleSchema).default([]),
+  /** All pending draft proposals attached to this conversation. */
+  drafts: z.array(ChatScheduleSchema).default([]),
   runs: z.array(ChatScheduleRunSchema),
 });
 
@@ -179,8 +185,13 @@ export type ChatScheduleStatePayload = z.infer<typeof ChatScheduleStatePayloadSc
 
 export const ChatScheduleUpdatedEventSchema = z.object({
   conversationId: z.string().min(1),
+  /** The specific schedule that changed (or primary schedule), used by notification planning and compat listeners. */
   schedule: ChatScheduleSchema.nullable(),
   draft: ChatScheduleSchema.nullable(),
+  /** Full current list of non-draft, non-cancelled schedules for this conversation. */
+  schedules: z.array(ChatScheduleSchema).optional(),
+  /** Full current list of pending draft proposals for this conversation. */
+  drafts: z.array(ChatScheduleSchema).optional(),
   latestRun: ChatScheduleRunSchema.nullable().optional(),
 });
 

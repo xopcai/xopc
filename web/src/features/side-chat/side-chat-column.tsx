@@ -9,6 +9,7 @@ import { noteDetailHref } from '@/features/notes/note-detail-route';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Skeleton } from '@/components/ui/skeleton';
+import { ChatFloatingBrowserBar } from '@/features/browser-preview/chat-floating-browser-bar';
 import { ChatAgentSelector } from '@/features/chat/agent-selection/chat-agent-selector';
 import { fetchChatAgents } from '@/features/chat/agent-selection/chat-agents-api';
 import { ClarifyPrompt } from '@/features/chat/composer/clarify-prompt';
@@ -1178,6 +1179,14 @@ export function SideChatConversation({
   return (
     <div hidden={!visible} className={cn("relative min-h-0 flex-1 flex-col", visible ? "flex" : "hidden")}>
       <div className="relative min-h-0 flex-1">
+        <ChatFloatingBrowserBar
+          conversationId={sideChatId}
+          scrollRef={scrollRef}
+          enabled={visible && !loading && !ended}
+          live={running}
+          containerClassName="px-5"
+          frameClassName="max-w-[var(--max-width-chat-frame)]"
+        />
         <div
           ref={scrollRef}
           data-side-chat-scroll-viewport

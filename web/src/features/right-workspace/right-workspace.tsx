@@ -63,6 +63,15 @@ import { WorkspaceFileTargetsContext, WorkspaceOwnerContext, WorkspaceTreeContro
 
 const buttonClass = 'inline-flex size-9 shrink-0 items-center justify-center rounded-md text-fg-muted hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent';
 
+function BrowserTabStatusIcon({ tabId }: { tabId: string }) {
+  const activeAgent = useEmbeddedBrowserStore(
+    (s) => s.tabs[tabId]?.managed?.status === 'running' || s.tabs[tabId]?.control?.status === 'active',
+  );
+  return activeAgent
+    ? <Play className="size-3 shrink-0 fill-current text-fg" aria-hidden />
+    : <Globe className="size-4 shrink-0" aria-hidden />;
+}
+
 export function RightWorkspace({ scope, enabled = true, elevated = false, onDockedWidthChange }: { scope: string; enabled?: boolean; elevated?: boolean; onDockedWidthChange?: (width: number) => void }) {
   const zh = useLocaleStore((s) => s.language) === 'zh';
   const panes = useRightWorkspaceStore((s) => s.panes);
@@ -77,7 +86,6 @@ export function RightWorkspace({ scope, enabled = true, elevated = false, onDock
   const notice = useRightWorkspaceStore((s) => s.notices[scope]);
   const fileStatus = useRightWorkspaceStore((s) => s.fileStatus);
   const newChatTerminal = useRightWorkspaceStore((s) => s.newChatTerminal);
-  const embeddedBrowserTabs = useEmbeddedBrowserStore((s) => s.tabs);
   const sideTabs = useSideChatStore((s) => s.tabs);
   const sidePanes = useSideChatStore((s) => s.panes);
   const pending = useSideChatStore((s) => s.pendingCreate);
@@ -592,9 +600,7 @@ export function RightWorkspace({ scope, enabled = true, elevated = false, onDock
               draggable={false}
               title={tab.kind === 'file' ? tab.path || title : tab.kind === 'terminal' && tab.cwd ? formatTerminalCwd(tab.cwd) : title} className={cn('flex max-w-56 items-center gap-1.5 rounded-md px-2 py-1 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent', canDrag && (dragging ? 'cursor-grabbing' : 'cursor-grab'))} onClick={() => select(tab.id)} onDoubleClick={() => { if (tab.kind === 'file') store.keepFileOpen(tab.id); }}>
               {tab.kind === 'browser' ? (
-                embeddedBrowserTabs[tab.id]?.managed?.status === 'running' || embeddedBrowserTabs[tab.id]?.control?.status === 'active'
-                  ? <Play className="size-3 shrink-0 fill-current text-fg" aria-hidden />
-                  : <Globe className="size-4 shrink-0" aria-hidden />
+                <BrowserTabStatusIcon tabId={tab.id} />
               ) : tab.kind === 'browser-preview' ? <Globe className="size-4 shrink-0" aria-hidden /> : tab.kind === 'terminal' ? <SquareTerminal className="size-4 shrink-0" aria-hidden /> : tab.kind === 'sidechat' ? <MessageSquare className="size-4 shrink-0" aria-hidden /> : tab.kind === 'files' ? <FolderOpen className="size-4 shrink-0" aria-hidden /> : tab.kind === 'personal-tasks' ? <ListTodo className="size-4 shrink-0" aria-hidden /> : <FileIcon name={tab.title} />}
               <span className={cn("truncate", tab.kind === 'file' && tab.preview && "italic")}>{title}</span>{stateLabel ? <span className="shrink-0 text-xs text-fg-muted">{stateLabel}</span> : null}
             </button>

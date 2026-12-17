@@ -68,7 +68,7 @@ import { XopcChatPromptViewModel } from '../viewmodel/chatPromptViewModel';
 import { XopcConnectionWaitViewModel } from '../viewmodel/connectionWaitViewModel';
 import { XopcChatPrompt } from './ChatPrompt';
 import { XopcSecretRequestCard } from './SecretRequestCard';
-import { XopcChatBrowserActivityCard } from './BrowserTakeoverBanner';
+import { XopcChatBrowserActivityCard, XopcFloatingBrowserBar } from './BrowserTakeoverBanner';
 import { BrowserLiveStatus } from '../common/browserLiveCoordinate';
 import { browserLiveController, XopcBrowserLiveController } from '../service/browserLiveAccess';
 import { XopcChatConnectionWait } from './ChatConnectionWait';
@@ -149,6 +149,7 @@ export struct XopcChatView {
   @Local generatedVideo?: XopcGeneratedMediaCard;
   @Local generatedVideoOpen: boolean = false;
   @Local pinPlayingMusic: boolean = false;
+  @Local pinActiveBrowser: boolean = false;
   @Local generatedMusic: XopcGeneratedMusicPlayback = generatedMusicPlayback;
   private locatedMusicRevision: number = 0;
   private generatedPlaybackScope: string = '';
@@ -2221,6 +2222,25 @@ export struct XopcChatView {
     this.pinPlayingMusic = !card.size.height || card.windowOffset.y + card.size.height <= top || card.windowOffset.y >= bottom;
   }
 
+  @Monitor('activeBrowserStatus', 'chat.selectedId', 'activePage', 'bottomRegionHeight', 'overlayHeaderHeight')
+  updateBrowserPin(): void {
+    const status = this.activeBrowserStatus;
+    if (!status || !this.activePage || !status.available || status.status === 'ended') {
+      this.pinActiveBrowser = false;
+      return;
+    }
+    const components = this.getUIContext().getComponentUtils();
+    const viewport = components.getRectangleById('chat-message-viewport');
+    if (!viewport.size.height) return;
+    const cardId = status.status === 'needs_user' ? 'browser-takeover-banner' : 'browser-activity-card';
+    const card = components.getRectangleById(cardId);
+    const composer = components.getRectangleById('chat-bottom-region');
+    const top = viewport.windowOffset.y + this.getUIContext().vp2px(this.overlayHeaderHeight);
+    const bottom = composer.size.height ? composer.windowOffset.y : viewport.windowOffset.y + viewport.size.height;
+    const edgePx = this.getUIContext().vp2px(8);
+    this.pinActiveBrowser = !card.size.height || card.windowOffset.y + card.size.height <= top + edgePx || card.windowOffset.y >= bottom - edgePx;
+  }
+
   @Builder
   generatedVideoDrawer() {
     if (this.generatedVideo) {
@@ -2363,7 +2383,7 @@ export struct XopcChatView {
         onStopTask: (): void => {
           void this.browserLive.stopTask(this.chat.selectedId, this.activeBrowserStatus);
         }
-      }).margin({ top: 8 })
+      }).margin({ top: 8 }).onAreaChange((): void => { this.updateBrowserPin(); })
     }
   }
 
@@ -2639,9 +2659,10 @@ export struct XopcChatView {
       .onWillScroll((_offset: number, _state: ScrollState, source: ScrollSource): void => {
         this.onMessageScrollSource(source);
       })
-      .onDidScroll((offset: number, state: ScrollState): void => { this.onMessageScroll(offset, state); this.updateMusicPin(); })
+      .onDidScroll((offset: number, state: ScrollState): void => { this.onMessageScroll(offset, state); this.updateMusicPin(); this.updateBrowserPin(); })
       .onScrollStop((): void => {
         this.updateMusicPin();
+        this.updateBrowserPin();
         const userScrolled = this.messageScrollFromUser;
         this.messageScrollFromUser = false;
         if (this.jumpingToBottom) {
@@ -3848,6 +3869,33 @@ export struct XopcChatView {
         .width('100%').justifyContent(FlexAlign.Center)
         .margin({ top: Math.max(this.chatHeaderHeight, this.showConnectionBanner ? this.connectionBannerHeight : 0) + 4 })
         .onAreaChange((_previous: Area, current: Area): void => { this.stickyMusicHeight = Number(current.height); })
+        .hitTestBehavior(HitTestMode.Transparent)
+    }
+    if (this.pinActiveBrowser && this.activeBrowserStatus) {
+      Row() {
+        XopcFloatingBrowserBar({
+          status: this.activeBrowserStatus,
+          busy: this.browserLive.busyAction !== '',
+          onOpen: (): void => {
+            this.dismissComposer();
+            void this.browserLive.openWatch(this.chat.selectedId);
+          },
+          onTakeover: (): void => {
+            this.dismissComposer();
+            void this.browserLive.startTakeover(this.chat.selectedId, this.activeBrowserStatus);
+          },
+          onStopTask: (): void => {
+            void this.browserLive.stopTask(this.chat.selectedId, this.activeBrowserStatus);
+          }
+        })
+      }
+        .width('100%')
+        .padding({ left: 12, right: 12 })
+        .margin({
+          top: Math.max(this.chatHeaderHeight, this.showConnectionBanner ? this.connectionBannerHeight : 0)
+            + 4
+            + (this.pinPlayingMusic ? this.stickyMusicHeight + 4 : 0)
+        })
         .hitTestBehavior(HitTestMode.Transparent)
     }
     if (this.searchOpen) { this.messageSearchSheet() }

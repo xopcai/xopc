@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { Hono } from 'hono';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 
+import { saveChatSchedule } from '../../../../chat-schedules/repository.js';
 import { closeXopcDatabase, ensureSessionRecord, getSqliteDatabase, openXopcDatabase, resetXopcDatabaseSingletonForTest } from '../../../../storage/sqlite/index.js';
 import { replaceSidebarLayout } from '../../../../storage/sqlite/sidebar-layout-repository.js';
 import { listSessionMetadata } from '../../../../storage/sqlite/session-repository.js';
@@ -120,4 +121,88 @@ it.each(['inbox', 'project:project-a'])('pages %s in saved order before applying
   expect(recent.hasMore).toBe(true);
   const full = await (await app.request(path)).json();
   expect(full.items[0]).toHaveProperty('usage');
+});
+
+it('attaches activeSchedule summary only for active chat schedules across sidebar and session list routes', async () => {
+  const now = Date.now();
+  const watching = ensureSessionRecord(randomUUID(), dir, {
+    agentId: 'main', name: 'watching', sourceChannel: 'webchat', hiddenFromSessionList: false,
+  });
+  const directProject = ensureSessionRecord(randomUUID(), dir, {
+    agentId: 'main', name: 'direct-project', projectId: 'project-a', sourceChannel: 'webchat', hiddenFromSessionList: false,
+  });
+  const pausedPinned = ensureSessionRecord(randomUUID(), dir, {
+    agentId: 'main', name: 'paused-pinned', status: 'pinned', sourceChannel: 'webchat', hiddenFromSessionList: false,
+  });
+
+  saveChatSchedule({
+    id: 'cs_watch',
+    conversationId: watching.key,
+    transcriptId: watching.transcriptId!,
+    mode: 'watch',
+    status: 'active',
+    prompt: 'Check PR',
+    schedule: { kind: 'interval', everyMs: 180_000 },
+    busyPolicy: 'skip',
+    runCount: 0,
+    skipCount: 0,
+    consecutiveFailures: 0,
+    maxConsecutiveFailures: 3,
+    nextRunAtMs: now + 180_000,
+    createdAtMs: now,
+    updatedAtMs: now,
+  });
+  saveChatSchedule({
+    id: 'cs_direct',
+    conversationId: directProject.key,
+    transcriptId: directProject.transcriptId!,
+    mode: 'direct',
+    status: 'active',
+    prompt: 'Send check-in',
+    schedule: { kind: 'interval', everyMs: 300_000 },
+    busyPolicy: 'skip',
+    runCount: 0,
+    skipCount: 0,
+    consecutiveFailures: 0,
+    maxConsecutiveFailures: 3,
+    nextRunAtMs: now + 300_000,
+    createdAtMs: now,
+    updatedAtMs: now,
+  });
+  saveChatSchedule({
+    id: 'cs_paused',
+    conversationId: pausedPinned.key,
+    transcriptId: pausedPinned.transcriptId!,
+    mode: 'watch',
+    status: 'paused',
+    prompt: 'Paused watch',
+    schedule: { kind: 'interval', everyMs: 180_000 },
+    busyPolicy: 'skip',
+    runCount: 0,
+    skipCount: 0,
+    consecutiveFailures: 0,
+    maxConsecutiveFailures: 3,
+    nextRunAtMs: null,
+    createdAtMs: now,
+    updatedAtMs: now,
+  });
+
+  const sidebar = await (await app.request('/api/sidebar/chat-list')).json();
+  const inboxWatching = sidebar.inbox.items.find((row: { key: string }) => row.key === watching.key);
+  const projectDirect = sidebar.projects.items[0].sessions.find((row: { key: string }) => row.key === directProject.key);
+  const pinnedPaused = sidebar.pinned.find((row: { key: string }) => row.key === pausedPinned.key);
+
+  expect(inboxWatching.activeSchedule).toEqual({ id: 'cs_watch', mode: 'watch', nextRunAtMs: now + 180_000 });
+  expect(projectDirect.activeSchedule).toEqual({ id: 'cs_direct', mode: 'direct', nextRunAtMs: now + 300_000 });
+  expect(pinnedPaused.activeSchedule).toBeUndefined();
+
+  const recentSidebar = await (await app.request('/api/sessions?rootConversationsOnly=true&sidebarOrder=recent')).json();
+  expect(recentSidebar.items.find((row: { key: string }) => row.key === watching.key)?.activeSchedule)
+    .toEqual({ id: 'cs_watch', mode: 'watch', nextRunAtMs: now + 180_000 });
+  expect(recentSidebar.items.find((row: { key: string }) => row.key === pausedPinned.key)?.activeSchedule)
+    .toBeUndefined();
+
+  const fullSessions = await (await app.request('/api/sessions')).json();
+  expect(fullSessions.items.find((row: { key: string }) => row.key === directProject.key)?.activeSchedule)
+    .toEqual({ id: 'cs_direct', mode: 'direct', nextRunAtMs: now + 300_000 });
 });

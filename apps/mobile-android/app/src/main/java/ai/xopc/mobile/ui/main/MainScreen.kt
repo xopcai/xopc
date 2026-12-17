@@ -4930,6 +4930,7 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
     }
   }
   var musicCardBounds by remember(activeMusic?.key, selectedMessageConversationId) { mutableStateOf<Rect?>(null) }
+  var browserCardBounds by remember(selectedMessageConversationId) { mutableStateOf<Rect?>(null) }
   var chatContentBounds by remember { mutableStateOf<Rect?>(null) }
   val confirmGeneratedMedia: (GeneratedMediaItem) -> Unit = { card ->
     if (!mediaRunActive && mediaScope != null && generatedMediaAccess != null) {
@@ -5191,6 +5192,12 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
       } ?: true
     } == true
   var stickyMusicHeightPx by remember { mutableIntStateOf(0) }
+  val showStickyBrowser = showLiveBrowserActivity &&
+    chatContentBounds?.let { viewport ->
+      browserCardBounds?.let { card ->
+        card.height <= 0 || card.bottom <= viewport.top + topClearancePx + 8f || card.top >= viewport.bottom - bottomClearancePx - 8f
+      } ?: true
+    } == true
   val timelineHeaderClearance = headerClearance + if (showStickyMusic) with(density) { stickyMusicHeightPx.toDp() } + 4.dp else 0.dp
   val chatStarters = LocalChatStartersController.current
   val starterState = chatStarters?.state?.collectAsState()?.value ?: ChatStartersUiState()
@@ -5651,6 +5658,7 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
                 onTakeover = browserTakeoverAction,
                 onStopTask = browserStopTaskAction,
                 modifier = Modifier.padding(top = 8.dp),
+                onBoundsChanged = { browserCardBounds = it },
               )
             }
             generatedCards[message.renderId]?.let { cards ->
@@ -5683,6 +5691,7 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
             onOpen = browserOpenAction,
             onTakeover = browserTakeoverAction,
             onStopTask = browserStopTaskAction,
+            onBoundsChanged = { browserCardBounds = it },
           )
         }
         if (showStagedProgress || showAssistantWaiting) {
@@ -5852,6 +5861,22 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
       MusicMiniPlayer(activeMusic, onExpandMusic,
         Modifier.align(Alignment.TopCenter).padding(top = headerClearance + 4.dp, start = 12.dp, end = 12.dp)
           .onSizeChanged { stickyMusicHeightPx = it.height }, sticky = true)
+    }
+    if (showStickyBrowser) {
+      val stickyStatus = browserStatus
+      if (stickyStatus != null) {
+      val stickyBrowserTop = headerClearance + 4.dp +
+        if (showStickyMusic) with(density) { stickyMusicHeightPx.toDp() } + 4.dp else 0.dp
+      FloatingBrowserActivityBar(
+        status = stickyStatus,
+        onOpen = browserOpenAction,
+        onTakeover = browserTakeoverAction,
+        onStopTask = browserStopTaskAction,
+        modifier = Modifier
+          .align(Alignment.TopCenter)
+          .padding(top = stickyBrowserTop, start = 12.dp, end = 12.dp),
+      )
+      }
     }
     val canvas = MaterialTheme.colorScheme.background
     Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(chatTopInset)

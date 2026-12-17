@@ -83,6 +83,25 @@ describe('compact history', () => {
     expect(JSON.stringify(result)).not.toContain('hidden');
     expect(productDeliveries(null)).toEqual([]);
   });
+  it('omits read-only search table deliveries from compact history and stream extraction', () => {
+    const searchTable = {
+      version: 2,
+      operation: 'opened',
+      presentation: {
+        kind: 'table',
+        query: 'browser',
+        truncated: false,
+        items: [{ kind: 'session', id: 'conv-1', title: 'Browser E2E', capabilities: ['open'] }],
+      },
+    };
+    expect(productDeliveries({ details: { delivery: searchTable } })).toEqual([]);
+    const result = compactHistory([{
+      role: 'assistant',
+      content: 'Found it.',
+      toolCalls: [{ id: 's1', name: 'product_search', result: 'ok', details: { delivery: searchTable } }],
+    }]);
+    expect(result[0]?.deliveries).toEqual([]);
+  });
   it('keeps a failed action without exposing its arguments or raw error', () => {
     const result = compactHistory([{ id: 'm', role: 'assistant', content: '',
       toolCalls: [{ id: 't', name: 'read_file', args: { path: '/private' }, isError: true, result: 'secret failure' }] }]);

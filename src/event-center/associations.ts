@@ -249,8 +249,8 @@ export async function resolveAssociation(signal: AbortSignal) {
       conn
         .prepare(
           `INSERT INTO conversation_subscriptions
-        (id,conversation_id,transcript_id,agent_id,purpose,resource,mode,notification,state,created_at,requires_delivery,digest_at,timezone,discovery)
-        SELECT ?,conversation_id,transcript_id,agent_id,purpose,?,mode,notification,'active',?,requires_delivery,digest_at,timezone,discovery
+        (id,conversation_id,transcript_id,agent_id,project_id,purpose,resource,mode,notification,state,created_at,requires_delivery,digest_at,timezone,discovery)
+        SELECT ?,conversation_id,transcript_id,agent_id,project_id,purpose,?,mode,notification,'active',?,requires_delivery,digest_at,timezone,discovery
         FROM conversation_subscriptions WHERE id=?`,
         )
         .run(child, url, Date.now(), id);

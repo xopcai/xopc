@@ -66,6 +66,7 @@ interface Batch {
   conversation_id: string;
   transcript_id: string;
   agent_id: string;
+  project_id: string | null;
   resource: string;
   purpose: string;
   notification: string;
@@ -81,7 +82,7 @@ interface Dependencies {
   changed?: (key: string) => void;
   maxConcurrency?: number;
 }
-const joined = `SELECT b.*,s.conversation_id,s.transcript_id,s.agent_id,s.purpose,s.resource,s.notification
+const joined = `SELECT b.*,s.conversation_id,s.transcript_id,s.agent_id,s.project_id,s.purpose,s.resource,s.notification
   FROM subscription_batches b JOIN conversation_subscriptions s ON b.subscription_id=s.id`;
 
 function version(transcript: string) {
@@ -93,34 +94,40 @@ function version(transcript: string) {
 }
 
 export function current(
-  row: Pick<Batch, 'subscription_id' | 'conversation_id' | 'transcript_id' | 'agent_id' | 'resource' | 'revision'>,
+  row: Pick<
+    Batch,
+    'subscription_id' | 'conversation_id' | 'transcript_id' | 'agent_id' | 'project_id' | 'resource' | 'revision'
+  >,
   config?: () => Config,
 ) {
   const parent = db()
     .prepare(
-      `SELECT p.conversation_id,p.state,p.transcript_id FROM conversation_subscriptions s
+      `SELECT p.conversation_id,p.state,p.transcript_id,p.project_id FROM conversation_subscriptions s
    JOIN conversation_subscriptions p ON p.id=s.parent_id WHERE s.id=?`,
     )
     .get(row.subscription_id);
-  if (
-    parent &&
-    (!config ||
-      parent.state !== 'active' ||
-      target(String(parent.conversation_id)).transcript !== parent.transcript_id ||
+  if (parent) {
+    if (!config || parent.state !== 'active') return false;
+    const parentTarget = target(String(parent.conversation_id));
+    if (
+      parentTarget.transcript !== parent.transcript_id ||
+      parentTarget.projectId !== (parent.project_id ?? null) ||
       !eligible(config(), String(parent.conversation_id)).all.some(
         (s) => s.id === row.conversation_id && s.transcript === row.transcript_id,
-      ))
-  )
-    return false;
+      )
+    )
+      return false;
+  }
   const key = row.conversation_id;
   const session = target(key);
   return (
     session.transcript === row.transcript_id &&
     session.agent === row.agent_id &&
+    session.projectId === (row.project_id ?? null) &&
     validSelectors(row.subscription_id, row.resource) &&
     !!db()
-      .prepare(`SELECT 1 FROM conversation_subscriptions WHERE id=? AND revision=? AND state='active'`)
-      .get(row.subscription_id, row.revision)
+      .prepare(`SELECT 1 FROM conversation_subscriptions WHERE id=? AND revision=? AND project_id IS ? AND state='active'`)
+      .get(row.subscription_id, row.revision, session.projectId)
   );
 }
 
@@ -259,7 +266,7 @@ function flushNotifications(notify: Dependencies['notify']) {
     .prepare(
       `SELECT p.entry_id,s.conversation_id FROM subscription_publications p
     JOIN subscription_batches b ON b.id=p.batch_id JOIN conversation_subscriptions s ON s.id=b.subscription_id
-    JOIN sessions c ON c.conversation_id=s.conversation_id AND c.active_transcript_id=s.transcript_id
+    JOIN sessions c ON c.conversation_id=s.conversation_id AND c.active_transcript_id=s.transcript_id AND c.project_id IS s.project_id
     WHERE p.notified=0 AND b.state IN ('published','waiting_user','answered') AND s.state='active' AND s.revision=b.revision
     LIMIT 20`,
     )
@@ -541,9 +548,9 @@ export class EventCenter {
             ? {
                 ...db()
                   .prepare(
-                    'SELECT title,phase,resolution,priority,version FROM tasks WHERE task_id=? AND project_id IS NULL',
+                    'SELECT title,phase,resolution,priority,version FROM tasks WHERE task_id=? AND project_id IS ?',
                   )
-                  .get(row.resource),
+                  .get(row.resource, row.project_id ?? null),
                 waits: db()
                   .prepare(
                     "SELECT kind,substr(reason,1,300) AS reason FROM task_waits WHERE task_id=? AND status='active' LIMIT 5",

@@ -71,27 +71,21 @@ describe('AssistantResultTail product deliveries', () => {
     expect(productDeliveryReferences(deliveries).map(({ reference }) => reference.id)).toEqual(['new-task']);
   });
 
-  it('shows same-title search results and separates task details from task chat', async () => {
+  it('does not render read-only product_search table results below the assistant message', async () => {
     const delivery: ProductDeliveryEnvelope = {
       version: 2,
       operation: 'opened',
       presentation: { kind: 'table', query: 'Launch', truncated: false, items: [
+        { kind: 'session', id: 'conv-1', title: 'Launch discussion', summary: 'Matched excerpt', capabilities: ['open'] },
         { kind: 'task', id: 'one', title: 'Launch', projectTitle: 'North', capabilities: ['open', 'continue_in_chat'] },
-        { kind: 'task', id: 'two', title: 'Launch', projectTitle: 'South', capabilities: ['open', 'continue_in_chat'] },
       ] },
     };
     await act(async () => root.render(<MemoryRouter initialEntries={['/chat/source']}>
       {renderDelivery(delivery)}<LocationProbe />
     </MemoryRouter>));
-    const rows = container.querySelectorAll('[data-product-delivery="task"]');
-    expect(rows).toHaveLength(2);
-    expect(rows[0].textContent).toContain('North');
-    expect(rows[1].textContent).toContain('South');
-    const [view, follow] = rows[1].querySelectorAll('button');
-    await act(async () => view.click());
-    expect(container.querySelector('[data-testid="location"]')?.textContent).toBe('/chat/source?task=two');
-    await act(async () => follow.click());
-    expect(container.querySelector('[data-testid="location"]')?.textContent).toBe('/chat/task/two');
+    expect(container.querySelector('[data-turn-tail]')).toBeNull();
+    expect(container.querySelectorAll('[data-product-delivery]')).toHaveLength(0);
+    expect(container.textContent).not.toContain('Launch discussion');
   });
 
   it('retries the failed run from the task card and shows the queue receipt', async () => {

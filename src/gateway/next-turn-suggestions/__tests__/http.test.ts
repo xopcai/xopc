@@ -98,7 +98,7 @@ describe('next turn suggestion authenticated HTTP boundary', () => {
         .toEqual([{ run_id: 'finished-run' }]);
       expect(JSON.stringify(requestBody)).toContain('先给方案，不要实现');
       expect(requestBody?.tools).toBeUndefined();
-      expect(Number(requestBody?.max_tokens ?? requestBody?.max_completion_tokens)).toBe(200);
+      expect(Number(requestBody?.max_tokens ?? requestBody?.max_completion_tokens)).toBe(320);
       expect(getLoadedLazyRouteBundleIdsForTests().authenticated).toContain('next-turn-suggestions');
       expect((await fetch(base + `/api/sessions/${conversationId}/next-turn-suggestion-other`, { headers })).status).toBe(404);
       expect((await fetch(base + path.replace('locale=zh', 'locale=bad'), { headers })).status).toBe(400);

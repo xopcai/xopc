@@ -27,7 +27,10 @@ export function productDeliveries(result: unknown): ProductDeliveryEnvelope[] {
   const delivery = parseProductDeliveryEnvelope(details?.delivery) ?? parseProductDeliveryEnvelope(details)
     ?? parseProductDeliveryText(text)
     ?? parseProductDeliveryJson(text);
-  return delivery ? [delivery] : [];
+  if (!delivery || (delivery.operation === 'opened' && delivery.presentation?.kind === 'table')) {
+    return [];
+  }
+  return [delivery];
 }
 
 function personalReplyText(message: ClientHistoryMessage): string {

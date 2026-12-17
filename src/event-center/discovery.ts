@@ -22,6 +22,7 @@ interface Rule {
   conversation_id: string;
   transcript_id: string;
   agent_id: string;
+  project_id: string | null;
   purpose: string;
   resource: string;
   discovery: string;
@@ -33,8 +34,11 @@ interface Rule {
   payload_json: string;
 }
 function check(row: Rule) {
+  const origin = target(row.conversation_id);
   if (
-    target(row.conversation_id).transcript !== row.transcript_id ||
+    origin.transcript !== row.transcript_id ||
+    origin.agent !== row.agent_id ||
+    origin.projectId !== (row.project_id ?? null) ||
     !validSelectors(row.id, row.resource) ||
     shadowMode()
   )
@@ -60,7 +64,15 @@ function lookup(config: Config, row: Rule) {
     .map((x) => JSON.parse(String(x.plan)) as WatchPlan);
   const results = matches.filter((candidate) =>
     plans.every((p) =>
-      watchAccess({ conversationId: candidate.id, agent: row.agent_id, transcript: candidate.transcript }, p),
+      watchAccess(
+        {
+          conversationId: candidate.id,
+          agent: row.agent_id,
+          transcript: candidate.transcript,
+          projectId: row.project_id ?? null,
+        },
+        p,
+      ),
     ),
   );
   const stamp = createHash('sha256')
@@ -88,11 +100,20 @@ function direct(row: Rule) {
   return db()
     .prepare(
       `SELECT s.id,s.state,s.parent_id,s.conversation_id FROM conversation_subscriptions s JOIN subscription_selectors x ON x.subscription_id=s.id
+ JOIN sessions c ON c.conversation_id=s.conversation_id
  JOIN transcripts t ON t.transcript_id=s.transcript_id
- WHERE t.cwd=(SELECT cwd FROM transcripts WHERE transcript_id=?) AND s.discovery IS NULL AND s.single_event IS NULL AND s.agent_id=? AND s.resource=? AND s.purpose=?
+ WHERE t.cwd=(SELECT cwd FROM transcripts WHERE transcript_id=?) AND s.discovery IS NULL AND s.single_event IS NULL AND s.agent_id=? AND s.project_id IS ? AND c.project_id IS s.project_id AND s.resource=? AND s.purpose=?
  AND x.source=? AND x.event_type=? AND s.state IN ('active','paused')`,
     )
-    .all(row.transcript_id, row.agent_id, row.resource, row.purpose, row.source, row.event_type)
+    .all(
+      row.transcript_id,
+      row.agent_id,
+      row.project_id ?? null,
+      row.resource,
+      row.purpose,
+      row.source,
+      row.event_type,
+    )
     .filter((d) => covers(row.id, String(d.id)) && validSelectors(String(d.id), row.resource));
 }
 function deliver(row: Rule, id: string) {
@@ -104,14 +125,14 @@ function bind(row: Rule, destination: string, mode: 'once' | 'bind' | 'independe
   if (mode === 'independent' && db().prepare('SELECT 1 FROM subscription_origins WHERE id=?').get(row.id))
     throw new Error('Follow limits required');
   const s = target(destination);
-  if (s.agent !== row.agent_id) throw new Error('Agent mismatch');
+  if (s.agent !== row.agent_id || s.projectId !== (row.project_id ?? null)) throw new Error('Scope mismatch');
   const child = randomUUID();
   const conn = db();
   conn
     .prepare(
       `INSERT INTO conversation_subscriptions
- (id,conversation_id,transcript_id,agent_id,purpose,resource,mode,notification,state,created_at,requires_delivery,digest_at,timezone,parent_id,single_event)
- SELECT ?,?,?,agent_id,purpose,resource,mode,notification,'active',?,requires_delivery,digest_at,timezone,?,?
+ (id,conversation_id,transcript_id,agent_id,project_id,purpose,resource,mode,notification,state,created_at,requires_delivery,digest_at,timezone,parent_id,single_event)
+ SELECT ?,?,?,agent_id,project_id,purpose,resource,mode,notification,'active',?,requires_delivery,digest_at,timezone,?,?
  FROM conversation_subscriptions WHERE id=?`,
     )
     .run(
@@ -181,7 +202,7 @@ export function discover(config: Config) {
         ` AND (q.observed IS NULL OR EXISTS(
     SELECT 1 FROM conversation_subscriptions d JOIN subscription_selectors x ON d.id=x.subscription_id
     JOIN transcripts dt ON dt.transcript_id=d.transcript_id JOIN transcripts st ON st.transcript_id=s.transcript_id
-    WHERE d.parent_id=s.id AND dt.cwd=st.cwd AND d.agent_id=s.agent_id AND d.resource=s.resource AND d.purpose=s.purpose AND d.state='active'
+    WHERE d.parent_id=s.id AND dt.cwd=st.cwd AND d.agent_id=s.agent_id AND d.project_id IS s.project_id AND d.resource=s.resource AND d.purpose=s.purpose AND d.state='active'
     AND d.discovery IS NULL AND d.single_event IS NULL AND x.source=e.source AND x.event_type=e.event_type))
     ORDER BY q.observed IS NOT NULL,q.received LIMIT 50`,
     )
@@ -225,7 +246,10 @@ export function discover(config: Config) {
           const { context } = eligible(config, row.conversation_id);
           bind(
             row,
-            createConversation({ agentId: row.agent_id, sourceChannel: 'webchat' }, context.workspaceId).key,
+            createConversation(
+              { agentId: row.agent_id, sourceChannel: 'webchat', ...(row.project_id ? { projectId: row.project_id } : {}) },
+              context.workspaceId,
+            ).key,
             'bind',
           );
         }

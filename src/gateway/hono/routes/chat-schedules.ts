@@ -39,7 +39,7 @@ export function registerChatScheduleRoutes(authenticated: Hono, deps: Authentica
       return c.json({ ok: false, error: { code: 'BAD_REQUEST', message: 'Invalid conversationId' } }, 400);
     }
     const limitParam = Number(c.req.query('limit'));
-    const limit = Number.isFinite(limitParam) && limitParam > 0 ? Math.min(100, Math.trunc(limitParam)) : 25;
+    const limit = Number.isFinite(limitParam) && limitParam > 0 ? Math.min(100, Math.trunc(limitParam)) : 50;
     return c.json({ ok: true, payload: service.chatScheduleServiceInstance.getState(id.data, limit) });
   });
 

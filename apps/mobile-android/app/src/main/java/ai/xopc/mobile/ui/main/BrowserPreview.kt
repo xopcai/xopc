@@ -89,6 +89,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -101,6 +102,8 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
@@ -134,6 +137,7 @@ import ai.xopc.mobile.gateway.RemoteFocusInfo
 import ai.xopc.mobile.gateway.parseBrowserPreviewStatus
 import ai.xopc.mobile.gateway.parseRemoteFocusInfo
 import ai.xopc.mobile.theme.LocalAttentionColors
+import ai.xopc.mobile.theme.LocalStatusColors
 import ai.xopc.mobile.theme.themedCorners
 import java.io.ByteArrayInputStream
 import java.net.URI
@@ -505,7 +509,209 @@ internal fun browserActivityMessageId(messages: List<ConversationMessage>, runId
 }
 
 @Composable
+private fun rememberBrowserActivitySubtitle(status: BrowserPreviewStatus, waiting: Boolean): String {
+  val domain = remember(status.url) { extractTrustedHost(status.url) }
+  val managedSubtitle = remember(domain, status.reason) {
+    listOfNotNull(
+      domain.takeIf(String::isNotBlank),
+      status.reason?.takeIf(String::isNotBlank),
+    ).joinToString(" · ")
+  }
+  val needsSourceDevice = status.mode == "extension" && waiting
+  return when {
+    status.handoffBrowser == "embedded" -> stringResource(R.string.browser_preview_embedded_handoff_hint)
+    needsSourceDevice -> stringResource(R.string.browser_preview_chrome_handoff_hint)
+    else -> managedSubtitle
+  }
+}
+
+@Composable
+private fun browserActivityTitleText(status: BrowserPreviewStatus, waiting: Boolean): String = when {
+  status.outcome == "stopped" -> stringResource(R.string.browser_preview_stopped)
+  status.outcome == "completed" -> stringResource(R.string.browser_preview_completed)
+  status.outcome == "incomplete" -> stringResource(R.string.browser_preview_incomplete)
+  waiting -> stringResource(R.string.browser_preview_banner_title)
+  status.status == "human" -> stringResource(R.string.browser_preview_manual)
+  status.assistanceId != null -> stringResource(R.string.browser_preview_resuming)
+  !status.actionLabel.isNullOrBlank() -> status.actionLabel
+  else -> stringResource(R.string.browser_preview_running)
+}
+
+@Composable
 internal fun BrowserActivityCard(
+  status: BrowserPreviewStatus,
+  onOpen: (() -> Unit)?,
+  onTakeover: (() -> Unit)?,
+  onStopTask: (() -> Unit)?,
+  modifier: Modifier = Modifier,
+  onBoundsChanged: ((Rect?) -> Unit)? = null,
+) {
+  var confirmStop by remember(status.browserSessionId, status.runId) { mutableStateOf(false) }
+  if (confirmStop && onStopTask != null && status.available) {
+    BrowserStopDialog({ confirmStop = false }) { confirmStop = false; onStopTask() }
+  }
+  DisposableEffect(onBoundsChanged) {
+    onDispose { onBoundsChanged?.invoke(null) }
+  }
+  val attention = LocalAttentionColors.current
+  val statusColors = LocalStatusColors.current
+  val inlineThumbnail = LocalBrowserInlineThumbnail.current
+  val waiting = status.status == "needs_user"
+  val needsSourceDevice = status.mode == "extension" && waiting
+  val subtitle = rememberBrowserActivitySubtitle(status, waiting)
+  val titleText = browserActivityTitleText(status, waiting)
+  val openAction = if (waiting) onTakeover else onOpen
+  val hasThumbnail = status.available && status.mode == "managed" && !status.privacyPaused && inlineThumbnail != null
+  val canOpenHeader = status.available && !needsSourceDevice && !status.privacyPaused && !waiting && !hasThumbnail && openAction != null
+  val canStop = status.available && status.mode == "managed" && status.status != "ended" && onStopTask != null
+  val dotColor = when {
+    waiting -> attention.foreground
+    status.status == "human" -> MaterialTheme.colorScheme.primary
+    else -> statusColors.success
+  }
+
+  Surface(
+    shape = themedCorners(16),
+    color = if (waiting) attention.fill else MaterialTheme.colorScheme.surfaceContainerHigh,
+    modifier = modifier
+      .fillMaxWidth()
+      .then(
+        if (onBoundsChanged != null) {
+          Modifier.onGloballyPositioned { coords -> onBoundsChanged(coords.boundsInRoot()) }
+        } else {
+          Modifier
+        },
+      )
+      .testTag(if (waiting) "browser-takeover-banner" else "browser-activity-card"),
+  ) {
+    Column(Modifier.fillMaxWidth()) {
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        Row(
+          modifier = Modifier
+            .weight(1f)
+            .clip(themedCorners(10))
+            .clickable(enabled = canOpenHeader) { openAction?.invoke() },
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          Box(
+            Modifier
+              .size(30.dp)
+              .background(if (waiting) attention.fill else MaterialTheme.colorScheme.surfaceContainerHighest, CircleShape),
+            contentAlignment = Alignment.Center,
+          ) {
+            Icon(
+              painter = painterResource(R.drawable.action_browser_preview),
+              contentDescription = null,
+              tint = if (waiting) attention.foreground else MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.size(17.dp),
+            )
+          }
+          Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              if (status.available && status.status != "ended") {
+                Box(Modifier.size(6.dp).background(dotColor, CircleShape))
+              }
+              Text(
+                text = titleText,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+            if (subtitle.isNotBlank()) {
+              Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+          }
+          if (canOpenHeader) {
+            Text(
+              text = "↗",
+              style = MaterialTheme.typography.labelLarge,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+        }
+        if (canStop) {
+          TextButton(
+            onClick = { confirmStop = true },
+            modifier = Modifier.height(32.dp).testTag("browser-takeover-banner-stop"),
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+          ) {
+            Text(stringResource(R.string.browser_preview_stop_task_full), maxLines = 1)
+          }
+        }
+      }
+      if (hasThumbnail) {
+        val thumbnailBitmap = inlineThumbnail
+        Box(
+          modifier = Modifier
+            .fillMaxWidth()
+            .height(if (status.viewportPreset == "mobile") 216.dp else 172.dp)
+            .background(colorResource(R.color.browser_preview_background))
+            .clickable(enabled = openAction != null) { openAction?.invoke() },
+        ) {
+          Image(
+            bitmap = thumbnailBitmap.asImageBitmap(),
+            contentDescription = stringResource(R.string.browser_preview_open),
+            modifier = Modifier.fillMaxSize(),
+            contentScale = ContentScale.Crop,
+            alignment = Alignment.TopCenter,
+          )
+          if (openAction != null) {
+            Surface(
+              shape = CircleShape,
+              color = statusColors.scrim,
+              modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
+            ) {
+              Text(
+                text = "↗",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onPrimary,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+              )
+            }
+          }
+        }
+      }
+      if (waiting && status.available && !needsSourceDevice && openAction != null && !status.privacyPaused) {
+        Row(
+          Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Button(
+            onClick = openAction,
+            modifier = Modifier.height(36.dp).testTag("browser-takeover-banner-action"),
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+          ) {
+            Text(stringResource(R.string.browser_preview_takeover), maxLines = 1)
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+internal fun FloatingBrowserActivityBar(
   status: BrowserPreviewStatus,
   onOpen: (() -> Unit)?,
   onTakeover: (() -> Unit)?,
@@ -517,47 +723,41 @@ internal fun BrowserActivityCard(
     BrowserStopDialog({ confirmStop = false }) { confirmStop = false; onStopTask() }
   }
   val attention = LocalAttentionColors.current
-  val inlineThumbnail = LocalBrowserInlineThumbnail.current
+  val statusColors = LocalStatusColors.current
   val waiting = status.status == "needs_user"
-  val domain = remember(status.url) { extractTrustedHost(status.url) }
-  val managedSubtitle = remember(domain, status.reason) {
-    listOfNotNull(
-      domain.takeIf(String::isNotBlank),
-      status.reason?.takeIf(String::isNotBlank),
-    ).joinToString(" · ")
-  }
   val needsSourceDevice = status.mode == "extension" && waiting
-  val subtitle = when {
-    status.handoffBrowser == "embedded" -> stringResource(R.string.browser_preview_embedded_handoff_hint)
-    needsSourceDevice -> stringResource(R.string.browser_preview_chrome_handoff_hint)
-    else -> managedSubtitle
-  }
-  val titleText = when {
-    status.outcome == "stopped" -> stringResource(R.string.browser_preview_stopped)
-    status.outcome == "completed" -> stringResource(R.string.browser_preview_completed)
-    status.outcome == "incomplete" -> stringResource(R.string.browser_preview_incomplete)
-    waiting -> stringResource(R.string.browser_preview_banner_title)
-    status.status == "human" -> stringResource(R.string.browser_preview_manual)
-    status.assistanceId != null -> stringResource(R.string.browser_preview_resuming)
-    !status.actionLabel.isNullOrBlank() -> status.actionLabel
-    else -> stringResource(R.string.browser_preview_running)
-  }
+  val subtitle = rememberBrowserActivitySubtitle(status, waiting)
+  val titleText = browserActivityTitleText(status, waiting)
   val openAction = if (waiting) onTakeover else onOpen
+  val canOpen = status.available && !needsSourceDevice && !status.privacyPaused && openAction != null
+  val canStop = status.available && status.mode == "managed" && status.status != "ended" && onStopTask != null
+  val dotColor = when {
+    waiting -> attention.foreground
+    status.status == "human" -> MaterialTheme.colorScheme.primary
+    else -> statusColors.success
+  }
 
   Surface(
     shape = themedCorners(16),
-    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-    modifier = modifier.fillMaxWidth().testTag(if (waiting) "browser-takeover-banner" else "browser-activity-card"),
+    color = if (waiting) attention.fill else MaterialTheme.colorScheme.surfaceContainerHigh,
+    modifier = modifier.fillMaxWidth().testTag("chat-floating-browser-bar"),
   ) {
-    Column(Modifier.fillMaxWidth()) {
+    Row(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
       Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+        modifier = Modifier
+          .weight(1f)
+          .clip(themedCorners(10))
+          .clickable(enabled = canOpen) { openAction?.invoke() },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
       ) {
         Box(
           Modifier
-            .size(30.dp)
+            .size(28.dp)
             .background(if (waiting) attention.fill else MaterialTheme.colorScheme.surfaceContainerHighest, CircleShape),
           contentAlignment = Alignment.Center,
         ) {
@@ -565,74 +765,59 @@ internal fun BrowserActivityCard(
             painter = painterResource(R.drawable.action_browser_preview),
             contentDescription = null,
             tint = if (waiting) attention.foreground else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(17.dp),
+            modifier = Modifier.size(16.dp),
           )
         }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-          Text(
-            text = titleText,
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            Box(Modifier.size(6.dp).background(dotColor, CircleShape))
+            Text(
+              text = titleText,
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.SemiBold,
+              color = MaterialTheme.colorScheme.onSurface,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
           if (subtitle.isNotBlank()) {
             Text(
               text = subtitle,
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
-              maxLines = 2,
+              maxLines = 1,
               overflow = TextOverflow.Ellipsis,
             )
           }
         }
-      }
-      if (status.available && status.mode == "managed" && !status.privacyPaused && inlineThumbnail != null) {
-        Box(
-          modifier = Modifier
-            .fillMaxWidth()
-            .height(if (status.viewportPreset == "mobile") 216.dp else 172.dp)
-            .background(colorResource(R.color.browser_preview_background))
-            .clickable(enabled = openAction != null) { openAction?.invoke() },
-        ) {
-          Image(
-            bitmap = inlineThumbnail.asImageBitmap(),
-            contentDescription = stringResource(R.string.browser_preview_open),
-            modifier = Modifier.fillMaxSize(),
-            contentScale = ContentScale.Crop,
-            alignment = Alignment.TopCenter,
+        if (canOpen && !waiting) {
+          Text(
+            text = "↗",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
         }
       }
-      if (status.available && !needsSourceDevice && openAction != null && !status.privacyPaused) {
-        Row(
-          Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-          verticalAlignment = Alignment.CenterVertically,
+      if (waiting && canOpen) {
+        Button(
+          onClick = openAction,
+          modifier = Modifier.height(32.dp),
+          contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
         ) {
-          Button(
-            onClick = openAction,
-            modifier = Modifier.weight(1f).height(38.dp).testTag("browser-takeover-banner-action"),
-            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-          ) {
-            Text(stringResource(if (waiting) R.string.browser_preview_takeover else R.string.browser_preview_open), maxLines = 1)
-          }
-          if (!waiting && status.mode == "managed" && status.status == "running" && onTakeover != null) {
-            TextButton(
-              onClick = onTakeover,
-              modifier = Modifier.height(38.dp),
-            ) {
-              Text(stringResource(R.string.browser_preview_takeover), maxLines = 1)
-            }
-          }
-          if (onStopTask != null) TextButton(
-            onClick = { confirmStop = true },
-            modifier = Modifier.height(38.dp).testTag("browser-takeover-banner-stop"),
-            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-          ) {
-            Text(stringResource(R.string.browser_preview_stop_task_full), maxLines = 1)
-          }
+          Text(stringResource(R.string.browser_preview_takeover), style = MaterialTheme.typography.labelMedium, maxLines = 1)
+        }
+      }
+      if (canStop) {
+        TextButton(
+          onClick = { confirmStop = true },
+          modifier = Modifier.height(32.dp),
+          contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+          colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+        ) {
+          Text(stringResource(R.string.browser_preview_stop_task_full), style = MaterialTheme.typography.labelMedium, maxLines = 1)
         }
       }
     }

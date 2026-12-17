@@ -886,3 +886,37 @@ it('releases a lease on disable and retires the ID of a trigger created after ca
   await vi.waitFor(() => expect(calls.mock.lastCall![0].action).toBe('release'));
   await vi.waitFor(() => expect(privateSignal({ metadata: { trigger_id: 'late' } })).toBe(true));
 });
+
+it('supports connected GitHub PR subscriptions in project conversations and invalidates them on project change', async () => {
+  db().exec(`
+    INSERT INTO projects(project_id,name,slug,created_at,updated_at) VALUES
+      ('proj-a','Project A','proj-a',1,1),
+      ('proj-b','Project B','proj-b',1,1);
+  `);
+  install('github');
+  const projKey = createConversation({ agentId: 'main', sourceChannel: 'webchat', projectId: 'proj-a' }, dir).key;
+  const oldRef = view(projKey).sources.find((s) => s.source === 'github.pull')!.accounts![0].accountRef;
+  const draft = (await proposeChecked(projKey, spec('github.pull', oldRef))) as {
+    id: string;
+    revision: number;
+    planDigest: string;
+    selectors: { source: string }[];
+  };
+  change(projKey, { id: draft.id, revision: draft.revision, action: 'activate', planDigest: draft.planDigest });
+  expect(db().prepare('SELECT project_id FROM conversation_subscriptions WHERE id=?').get(draft.id)?.project_id).toBe(
+    'proj-a',
+  );
+
+  // Baseline poll, then second poll with a new commit SHA delivers one batch.
+  execute.mockResolvedValueOnce(pr(418, 'a')).mockResolvedValueOnce([]);
+  await poll(draft.selectors[0].source);
+  execute.mockResolvedValueOnce(pr(418, 'b')).mockResolvedValueOnce([]);
+  await poll(draft.selectors[0].source);
+  expect(view(projKey).recent).toHaveLength(1);
+
+  // Moving the conversation to another project invalidates the previous accountRef and pauses the subscription.
+  db().prepare("UPDATE sessions SET project_id='proj-b' WHERE conversation_id=?").run(projKey);
+  expect(db().prepare('SELECT state FROM conversation_subscriptions WHERE id=?').get(draft.id)?.state).toBe('paused');
+  expect(view(projKey).subscriptions).toHaveLength(0);
+  await expect(proposeChecked(projKey, spec('github.pull', oldRef))).rejects.toThrow();
+});

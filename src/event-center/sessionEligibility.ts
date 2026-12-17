@@ -1,6 +1,8 @@
 /**
- * Shared SQL predicate defining private webchat sessions eligible for event subscriptions
- * and historical resource discovery. Keep aligned with SQLite triggers `subscription_scope_changed`
+ * Shared SQL predicate defining webchat sessions eligible for event subscriptions
+ * and historical resource discovery (both standalone and project conversations).
+ * Project isolation is enforced per subscription via `conversation_subscriptions.project_id`.
+ * Keep aligned with SQLite triggers `subscription_scope_changed`
  * and `event_temporary_insert`/`event_temporary_update`.
  */
 export function privateSessionEligibilitySql(
@@ -9,7 +11,7 @@ export function privateSessionEligibilitySql(
 ): string {
   const { excludeTemporary = true } = options;
   const base =
-    `${alias}.source_channel='webchat' AND ${alias}.project_id IS NULL ` +
+    `${alias}.source_channel='webchat' ` +
     `AND ${alias}.status IN ('active','pinned') AND ${alias}.hidden_from_session_list=0 ` +
     `AND ${alias}.parent_conversation_id IS NULL`;
   if (!excludeTemporary) return base;
