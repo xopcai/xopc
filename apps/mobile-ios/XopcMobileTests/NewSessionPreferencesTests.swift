@@ -175,7 +175,7 @@ struct NewSessionPreferencesTests {
         #expect(freshOptions.thinkingLevel == "low")
     }
 
-    @Test func appStateResolvesRememberedProjectAgentModelAndClearsArchivedProject() async throws {
+    @Test func disconnectedDraftUsesRememberedProjectAgentAndModelWithoutFetching() async throws {
         let fixture = try makeStore()
         let prefs = fixture.store
         let defaults = fixture.defaults
@@ -185,7 +185,6 @@ struct NewSessionPreferencesTests {
         let scope = state.currentAccountScope
         prefs.rememberSelectedAgent("research", scope: scope)
         prefs.rememberLastChatScope(projectID: "proj-1", scope: scope)
-        prefs.rememberAgentModel(agentID: "coder", modelRef: "openai/gpt-5", thinkingLevel: "high", scope: scope)
         prefs.rememberAgentModel(agentID: "research", modelRef: "anthropic/claude", thinkingLevel: "low", scope: scope)
 
         for phase in [TransportPhase.offline, .connecting(stage: .opening)] {
@@ -201,6 +200,20 @@ struct NewSessionPreferencesTests {
             #expect(draft.agentId == "research")
             #expect(draft.model == "anthropic/claude")
         }
+    }
+
+    @Test func appStateResolvesRememberedProjectAgentModelAndClearsArchivedProject() async throws {
+        let fixture = try makeStore()
+        let prefs = fixture.store
+        let defaults = fixture.defaults
+        defer { defaults.removePersistentDomain(forName: fixture.suiteName) }
+
+        let state = AppState(newSessionPreferences: prefs)
+        let scope = state.currentAccountScope
+        prefs.rememberSelectedAgent("research", scope: scope)
+        prefs.rememberLastChatScope(projectID: "proj-1", scope: scope)
+        prefs.rememberAgentModel(agentID: "coder", modelRef: "openai/gpt-5", thinkingLevel: "high", scope: scope)
+        prefs.rememberAgentModel(agentID: "research", modelRef: "anthropic/claude", thinkingLevel: "low", scope: scope)
 
         // Active project with defaultAgentId + workspaceRoot wins for generic new chat.
         let activeProject = try makeProject(id: "proj-1", status: "active", defaultAgentID: "coder", workspaceRoot: "/repo/app")
