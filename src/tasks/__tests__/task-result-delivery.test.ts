@@ -1120,7 +1120,21 @@ describe('background task result delivery', () => {
       new TaskResultDeliveryRepository().enqueue(ambiguous.runId, 'Old preview', 'succeeded'))).toBe(true);
     db.prepare('UPDATE tasks SET body = ? WHERE task_id = ?').run('Original workspace brief.', taskId);
     // Reconstruct the v278 schema before copying the seeded task state.
-    db.exec(`DROP TRIGGER review_cancelled;
+    db.exec(`DROP TRIGGER event_connection_revoked;
+      DROP TRIGGER event_connection_removed;
+      DROP TRIGGER event_account_revoked;
+      DROP TRIGGER event_installation_disabled;
+      DROP TRIGGER subscription_scope_revision;
+      DROP TABLE subscription_restore_baselines;
+      DROP TABLE subscription_migrations;
+      DROP TABLE subscription_match_candidates;
+      DROP TABLE subscription_origins;
+      DROP TABLE subscription_watch_bindings;
+      DROP TABLE event_trigger_leases;
+      DROP TABLE event_trigger_retired;
+      DROP TABLE event_connection_epochs;
+      DROP TABLE event_watches;
+      DROP TRIGGER review_cancelled;
       DROP TRIGGER review_retried;
       DROP TRIGGER event_history_edited;
       DROP TRIGGER event_history_removed;
