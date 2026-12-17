@@ -406,7 +406,7 @@ export class XopcSideChatStore {
     }
     this.bump();
 
-    const previous = this.sendChainById.get(sideChatId) || Promise.resolve();
+    const previous: Promise<void> = this.sendChainById.get(sideChatId) ?? Promise.resolve();
     let release: () => void = (): void => {};
     this.sendChainById.set(sideChatId, new Promise<void>((resolve: () => void): void => { release = resolve; }));
     await previous;
