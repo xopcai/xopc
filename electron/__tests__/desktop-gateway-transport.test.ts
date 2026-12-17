@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { Hono } from 'hono';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { WebSocket, WebSocketServer } from 'ws';
+import { NOTE_RECORDING_LIVE_WS_PATH, NOTE_RECORDING_LIVE_WS_PROTOCOL } from '@xopcai/gateway-contract';
 
 import { DesktopGatewayTransport } from '../gateway/desktop-transport.js';
 import { registerSideChatRoutes } from '../../src/gateway/hono/routes/side-chats.js';
@@ -97,6 +98,21 @@ it('serves the bundled HTML preview shell with its same-origin framing policy', 
   expect((await fetch(url + '/other')).status).toBe(401);
   expect((await fetch(url, { headers: { 'Sec-Fetch-Site': 'cross-site' } })).status).toBe(403);
   expect(calls).toHaveLength(0);
+});
+
+it('forwards the live recording protocol and ticket to the gateway', async () => {
+  transport.select(await backend('a'));
+  const cookie = await login();
+  const protocols = [NOTE_RECORDING_LIVE_WS_PROTOCOL, 'a'.repeat(43)];
+  const connected = once(peers[0]!, 'connection');
+  const ws = new WebSocket(transport.origin.replace('http', 'ws') + NOTE_RECORDING_LIVE_WS_PATH, protocols, {
+    origin: transport.origin, headers: { Cookie: cookie },
+  });
+  await once(ws, 'open');
+  const [, req] = await connected;
+  expect(req.headers['sec-websocket-protocol'].split(/,\s*/)).toEqual(protocols);
+  expect(ws.protocol).toBe(NOTE_RECORDING_LIVE_WS_PROTOCOL);
+  ws.close();
 });
 
 it('relays realtime and closes the old connection on Gateway switch', async () => {

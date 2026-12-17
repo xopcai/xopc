@@ -7,6 +7,7 @@ import { extname, resolve, sep } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 
 import { WebSocket, WebSocketServer } from 'ws';
+import { NOTE_RECORDING_LIVE_WS_PATH, NOTE_RECORDING_LIVE_WS_PROTOCOL } from '@xopcai/gateway-contract';
 
 import { HTML_PREVIEW_HEADERS, HTML_PREVIEW_PATH, HTML_PREVIEW_SHELL } from '../../src/gateway/html-preview-shell.js';
 
@@ -99,7 +100,15 @@ export class DesktopGatewayTransport {
     this.server.on('upgrade', (req, socket, head) => {
       const target = this.target;
       if (!target || !this.allowed(req) || !this.authenticated(req) || !req.url?.startsWith('/api/')) { socket.destroy(); return; }
-      const remote = new WebSocket(target.origin.replace(/^http/, 'ws') + req.url, { origin: target.origin, handshakeTimeout: 15_000, maxPayload: 32 * 1024 * 1024 });
+      // The recording gateway authenticates the upgrade with a single-use subprotocol ticket.
+      const liveRecording = req.url.split('?')[0] === NOTE_RECORDING_LIVE_WS_PATH;
+      const protocols = liveRecording
+        ? req.headers['sec-websocket-protocol']?.split(',').map(value => value.trim()) ?? []
+        : [];
+      if (liveRecording && (
+        protocols.length !== 2 || protocols[0] !== NOTE_RECORDING_LIVE_WS_PROTOCOL || !/^[\w-]{43}$/.test(protocols[1]!)
+      )) { socket.destroy(); return; }
+      const remote = new WebSocket(target.origin.replace(/^http/, 'ws') + req.url, protocols, { origin: target.origin, handshakeTimeout: 15_000, maxPayload: 32 * 1024 * 1024 });
       this.sockets.add(remote);
       const stop = () => { remote.terminate(); socket.destroy(); this.sockets.delete(remote); };
       socket.once('close', stop); remote.once('error', stop);

@@ -117,7 +117,7 @@ export function NoteLiveRecorderBar({
             <div className="flex items-center gap-2 text-fg-subtle">
               <span>{clipLabel} · {zh ? '实时原话' : 'Live transcript'}</span>
             </div>
-            {hasPreview ? (
+            {streamingAvailable && hasPreview ? (
               <div className="line-clamp-2 space-y-0.5 leading-5 text-fg">
                 {latestConfirmed.map((seg) => (
                   <span key={seg.sequence} className="mr-1.5">
@@ -146,7 +146,7 @@ export function NoteLiveRecorderBar({
                       ? (zh ? '录音已暂停，点击「继续」恢复录制。' : 'Recording paused. Click Resume to continue.')
                       : streamingAvailable
                         ? (zh ? '正在倾听，说话后文字会实时出现在这里…' : 'Listening… live transcript will appear here…')
-                        : (zh ? '正在录制音频，结束后自动生成原话…' : 'Recording audio; transcript will be generated on finish…')}
+                        : (zh ? '实时转写不可用，录音将继续，结束后会尝试补转。' : 'Live transcription unavailable. Recording continues. We’ll retry after saving.')}
               </p>
             )}
           </div>

@@ -183,6 +183,7 @@ function sameSortSpec(left?: SidebarSortSpec, right?: SidebarSortSpec): boolean 
   ) {
     return false;
   }
+  if (left.itemIds === right.itemIds) return true;
   for (let i = 0; i < left.itemIds.length; i++) {
     if (left.itemIds[i] !== right.itemIds[i]) return false;
   }
@@ -391,8 +392,8 @@ function SidebarTaskRowCore({
             title={rowTooltip}
             aria-label={rowTooltip}
             aria-current={isActive ? 'page' : undefined}
-            onPointerEnter={() => {
-              if (!isActive) scheduleSessionPrefetch(session.key);
+            onPointerEnter={(event) => {
+              if (!isActive) scheduleSessionPrefetch(session.key, event.currentTarget);
             }}
             onPointerLeave={() => {
               cancelSessionPrefetch(session.key);

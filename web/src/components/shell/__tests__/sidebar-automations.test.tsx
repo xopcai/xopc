@@ -288,7 +288,7 @@ it('shows Display options trigger on the Recent header when there are no pinned 
   expect(displayOptions?.parentElement?.querySelector('h2')?.textContent).toBe('Recent');
 });
 
-it.each(['project', 'inbox'])('loads more %s chats on downward scroll and keeps them visible during refresh', async (scope) => {
+it.each(['project', 'inbox'])('expands %s chats only on request and keeps them visible during refresh', async (scope) => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   localStorage.setItem('xopc-web-sidebar-session-view', 'projects');
   const project = { id: 'first-project', name: 'First project' } as Project;
@@ -331,8 +331,8 @@ it.each(['project', 'inbox'])('loads more %s chats on downward scroll and keeps 
   </SWRConfig>));
 
   const section = container.querySelector(`section[aria-label="${isProject ? project.name : 'Other chats'}"]`)!;
-  const expectedShowMoreLabel = isProject ? 'Show 4 more' : 'Show more';
-  const expectedPreviewCount = isProject ? 3 : 5;
+  const expectedShowMoreLabel = isProject ? 'Show 2 more' : 'Show more';
+  const expectedPreviewCount = 5;
   const control = [...section.querySelectorAll('button')].find((button) => button.textContent?.trim() === expectedShowMoreLabel)!;
   const { bounds, scrollTo } = mockSidebarScroll(control);
   bounds.mockReturnValue(new DOMRect(16, 600, 80, 24));
@@ -342,6 +342,10 @@ it.each(['project', 'inbox'])('loads more %s chats on downward scroll and keeps 
   expect(fetchExpanded).not.toHaveBeenCalled();
 
   await act(async () => { scrollTo(100); scrollTo(105); });
+  expect(fetchExpanded).not.toHaveBeenCalled();
+  expect(section.querySelectorAll('a')).toHaveLength(expectedPreviewCount);
+  expect(section.querySelector('[data-sidebar-load-more]')).toBeNull();
+  await clickSidebarButton(expectedShowMoreLabel, section);
   expect(fetchExpanded).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(
     isProject ? { projectId: project.id } : { unassigned: true },
   ));
@@ -408,7 +412,7 @@ it('releases extra project pages when leaving the tab, including a page still lo
 
   const extraProject = () => container.querySelector('section[aria-label="Extra project"]');
   const loadMore = async () => {
-    const control = container.querySelector<HTMLButtonElement>('button[data-sidebar-load-more]')!;
+    const control = container.querySelector<HTMLButtonElement>('button[data-sidebar-projects-more]')!;
     await act(async () => control.click());
   };
   const switchTabs = async () => {
@@ -429,4 +433,104 @@ it('releases extra project pages when leaving the tab, including a page still lo
   await loadMore();
   expect(fetchExtraPage).toHaveBeenCalledTimes(3);
   expect(extraProject()).not.toBeNull();
+});
+
+it.each(['recent', 'projects'])('bounds startup and pages a busy %s list without replaying earlier pages', async (view) => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  localStorage.setItem('xopc-web-sidebar-session-view', view);
+  const updatedAt = new Date().toISOString();
+  const chats = Array.from({ length: 200 }, (_, index) => ({
+    key: `chat-${index}`, name: `Chat ${index}`, sourceChannel: 'webchat', status: 'active', updatedAt, customData: {},
+  }) as SessionMetadata);
+  vi.mocked(fetchSidebarChatList).mockResolvedValue({
+    ok: true,
+    projects: { items: [], total: 0, limit: 12, offset: 0, hasMore: false },
+    inbox: { items: chats.slice(0, 20), total: 200, limit: 20, offset: 0, hasMore: true },
+    pinned: [], layouts: {}, childrenByConversationId: {},
+  });
+  const pages: number[][] = [];
+  vi.mocked(listSessions).mockImplementation(async (query) => {
+    const { offset = 0, limit = 20, unassigned } = query ?? {};
+    if (Boolean(unassigned) === (view === 'projects')) pages.push([offset, limit]);
+    const items = chats.slice(offset, offset + limit);
+    // Simulate a concurrent insertion shifting one row onto the next page.
+    if (offset === 25 && unassigned) items[0] = chats[24];
+    return { items, total: chats.length, limit, offset, hasMore: offset + limit < chats.length };
+  });
+  container = document.createElement('div');
+  document.body.append(container);
+  root = createRoot(container);
+  await act(async () => root.render(<SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+    <MemoryRouter><SidebarTaskList /></MemoryRouter>
+  </SWRConfig>));
+
+  if (view === 'recent') {
+    expect(pages).toEqual([[0, 20]]);
+    await clickSidebarButton('View more');
+    await clickSidebarButton('View more');
+    await clickSidebarButton('View more');
+    expect(pages).toEqual([[0, 20], [20, 20], [40, 80], [120, 80]]);
+    expect(container.querySelectorAll('section[aria-label="Today"] a')).toHaveLength(200);
+  } else {
+    expect(pages).toEqual([]);
+    await clickSidebarButton('Show more');
+    expect(container.querySelectorAll('section[aria-label="Other chats"] a')).toHaveLength(25);
+    await clickSidebarButton('Show more');
+    expect(pages).toEqual([[0, 25], [25, 20]]);
+    expect(container.querySelectorAll('a[href="/chat/chat-24"]')).toHaveLength(1);
+    expect(container.querySelectorAll('section[aria-label="Other chats"] a')).toHaveLength(44);
+    await act(async () => window.dispatchEvent(new Event('session-created')));
+    expect(pages.at(-1)).toEqual([0, 45]);
+    expect(container.querySelectorAll('section[aria-label="Other chats"] a')).toHaveLength(45);
+    await clickSidebarButton('Collapse');
+    expect(container.querySelectorAll('section[aria-label="Other chats"] a')).toHaveLength(5);
+  }
+});
+
+it('shows 5 project chats, adds 20 per click and can collapse before or after the last page', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  localStorage.setItem('xopc-web-sidebar-session-view', 'projects');
+  const project = { id: 'busy', name: 'Busy project' } as Project;
+  const chats = Array.from({ length: 48 }, (_, index) => ({
+    key: `session-${index}`, name: `Session ${index}`, projectId: project.id, sourceChannel: 'webchat',
+    status: 'active', updatedAt: new Date().toISOString(), customData: {},
+  }) as SessionMetadata);
+  vi.mocked(fetchSidebarChatList).mockResolvedValue({
+    ok: true,
+    projects: {
+      items: [{ project, sessions: chats.slice(0, 5), sessionTotal: chats.length, sessionHasMore: true }],
+      total: 1, offset: 0, limit: 12, hasMore: false,
+    },
+    inbox: { items: [], total: 0, limit: 20, offset: 0, hasMore: false },
+    pinned: [], layouts: {}, childrenByConversationId: {},
+  });
+  const pages: number[][] = [];
+  vi.mocked(listSessions).mockImplementation(async (query) => {
+    const { limit = 20, offset = 0 } = query ?? {};
+    if (query?.projectId) pages.push([offset, limit]);
+    return { items: chats.slice(offset, offset + limit), total: chats.length, offset, limit, hasMore: offset + limit < chats.length };
+  });
+  container = document.createElement('div');
+  document.body.append(container);
+  root = createRoot(container);
+  await act(async () => root.render(<SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+    <MemoryRouter><SidebarTaskList /></MemoryRouter>
+  </SWRConfig>));
+  const section = container.querySelector('section[aria-label="Busy project"]')!;
+  const count = () => section.querySelectorAll('a').length;
+  expect(count()).toBe(5);
+  expect(section.textContent).toContain('View all');
+  await clickSidebarButton('Show 20 more', section);
+  expect(count()).toBe(25);
+  await clickSidebarButton('Collapse', section);
+  expect(count()).toBe(5);
+  await clickSidebarButton('Show 20 more', section);
+  await clickSidebarButton('Show 20 more', section);
+  expect(count()).toBe(45);
+  await clickSidebarButton('Show 3 more', section);
+  expect(count()).toBe(48);
+  expect(pages).toEqual([[0, 25], [0, 25], [25, 20], [45, 20]]);
+  expect(section.textContent).not.toContain('more');
+  await clickSidebarButton('Collapse', section);
+  expect(count()).toBe(5);
 });

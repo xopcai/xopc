@@ -20,6 +20,8 @@ import java.security.spec.ECPoint
 import java.security.spec.ECPublicKeySpec
 import java.util.Base64
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
@@ -613,8 +615,34 @@ class GatewaySessionTest {
       draftIds += olderDraft.conversationId
       assertNull(olderDraft.executionMode)
       fake.projectWorkspaceRoot = "/workspace"
-      repository.prepareDraftModel(olderDraft.conversationId)
-      repository.send(olderDraft.conversationId, "Project kickoff", TurnClaim("endpoint", "claim"))
+      fake.projectReadOffline = true
+      val interrupted = repository.createDraft("research", "project-1")
+      draftIds += interrupted.conversationId
+      assertEquals("project-1", interrupted.projectId)
+      assertNull(interrupted.executionMode)
+      fake.projectReadOffline = false
+      fake.projectReadPaths.clear()
+      val started = CountDownLatch(1)
+      val resume = CountDownLatch(1)
+      fake.onModels = {
+        started.countDown()
+        assertTrue(resume.await(10, TimeUnit.SECONDS))
+      }
+      val offlineDraft = runBlocking {
+        launch(Dispatchers.IO) { repository.prepareDraftModel(olderDraft.conversationId) }
+        try {
+          assertTrue(started.await(5, TimeUnit.SECONDS))
+          repository.createDraft("research", "project-1", lookupProject = false).also { draftIds += it.conversationId }
+        } finally {
+          resume.countDown()
+        }
+      }
+      fake.onModels = null
+      assertTrue(fake.projectReadPaths.isEmpty())
+      assertNull(offlineDraft.executionMode)
+      assertEquals("project-1", repository.draft(offlineDraft.conversationId)?.projectId)
+      repository.prepareDraftModel(offlineDraft.conversationId)
+      repository.send(offlineDraft.conversationId, "Project kickoff", TurnClaim("endpoint", "claim"))
       assertEquals("local_checkout", fake.lastInputCommand!!.getJSONObject("creation")
         .getJSONObject("execution").getString("mode"))
     } finally {
@@ -1322,6 +1350,8 @@ class GatewaySessionTest {
     var restoredReceipt: Pair<String, String>? = null
     var inputPostCount = 0
     var expectedInputContent = "Quick topic"
+    var onModels: (() -> Unit)? = null
+    var projectReadOffline = false
     var projectWorkspaceRoot: String? = null
     var projectExecutionMode = "local_checkout"
     var lastInputCommand: JSONObject? = null
@@ -1397,6 +1427,7 @@ class GatewaySessionTest {
     }
     override fun request(origin: String, path: String, method: String, body: String, bearer: String): String {
       assertEquals(fakeOrigin, origin)
+      if (path.startsWith("/api/models?")) onModels?.invoke()
       val input = if (body.isEmpty()) JSONObject() else JSONObject(body)
       return when {
         path.startsWith("/api/spaces/items?") -> {
@@ -1492,6 +1523,7 @@ class GatewaySessionTest {
           """{"ok":true,"payload":{"currentPath":"/workspace","parentPath":"/","entries":[]}}"""
         path == "/api/projects/project-1" && method == "GET" -> {
           projectReadPaths += path
+          if (projectReadOffline) throw java.io.IOException("offline")
           progressProjectPaths += path
           JSONObject().put("ok", true).put("project", JSONObject().put("id", "project-1")
             .put("name", "Alpha").put("workspaceRoot", projectWorkspaceRoot ?: JSONObject.NULL)

@@ -4,6 +4,8 @@ import { SessionManager } from '@/features/chat/session/session-manager';
 import { useGatewayStore } from '@/stores/gateway-store';
 
 const HOVER_PREFETCH_DELAY_MS = 40;
+const SCROLL_QUIET_MS = 150;
+let lastSidebarScroll = -Infinity;
 const PREFETCH_COOLDOWN_MS = 12_000;
 const MAX_CONCURRENT_PREFETCHES = 3;
 const ROUTE_HISTORY_WAIT_MS = 48;
@@ -120,11 +122,18 @@ export function prefetchChatSession(conversationId: string): Promise<void> | und
   return history;
 }
 
-export function scheduleSessionPrefetch(conversationId: string): void {
+// Scrolling under a stationary cursor also fires pointerenter for each passing row.
+export function noteSidebarScroll(): void {
+  lastSidebarScroll = performance.now();
+}
+
+export function scheduleSessionPrefetch(conversationId: string, hoverTarget?: HTMLElement): void {
   const key = conversationId.trim();
+  if (hoverTarget && performance.now() - lastSidebarScroll < SCROLL_QUIET_MS) return;
   if (!key || hoverTimers.has(key)) return;
   const timer = window.setTimeout(() => {
     hoverTimers.delete(key);
+    if (hoverTarget && (!hoverTarget.isConnected || performance.now() - lastSidebarScroll < SCROLL_QUIET_MS)) return;
     prefetchChatSession(key);
   }, HOVER_PREFETCH_DELAY_MS);
   hoverTimers.set(key, timer);
@@ -141,6 +150,7 @@ export function cancelSessionPrefetch(conversationId: string): void {
 export function resetSessionPrefetchState(): void {
   for (const timer of hoverTimers.values()) window.clearTimeout(timer);
   hoverTimers.clear();
+  lastSidebarScroll = -Infinity;
   recentPrefetches.clear();
   pendingHistory.clear();
   activePrefetches = 0;

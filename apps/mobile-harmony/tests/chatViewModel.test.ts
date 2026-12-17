@@ -613,6 +613,26 @@ describe('chat history isolation', () => {
     expect(mocks.create).toHaveBeenCalledWith('project-a', 'reviewer', undefined);
     expect(chat.selectedId).toBe('draft'); expect(chat.agentId).toBe('reviewer'); chat.dispose();
   });
+  it('opens one local draft while offline history is pending and ignores the late history', async () => {
+    let finish!: (value: unknown) => void;
+    mocks.history.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const chat = new XopcChatViewModel();
+    chat.connection = 'network_offline';
+    const loading = chat.open('old');
+    await vi.waitFor(() => expect(finish).toBeTypeOf('function'));
+    mocks.create.mockResolvedValueOnce('draft');
+    mocks.draft.mockResolvedValue({ conversationId: 'draft', creation: { agentId: 'writer' } });
+    await Promise.all([chat.create('writer'), chat.create('writer')]);
+    expect(mocks.create).toHaveBeenCalledTimes(1);
+    expect(chat.selectedId).toBe('draft');
+    expect(chat.localDraft).toBe(true);
+    finish(page('old', 'late'));
+    await loading;
+    expect(chat.selectedId).toBe('draft');
+    expect(chat.rows).toEqual([]);
+    chat.dispose();
+  });
+
   it('does not let a late create clear the loading state of a selected conversation', async () => {
     let finishCreate!: (id: string) => void;
     let finishHistory!: (value: unknown) => void;

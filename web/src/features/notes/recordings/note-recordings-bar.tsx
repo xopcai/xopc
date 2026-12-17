@@ -312,6 +312,11 @@ export function NoteRecordingsBar({
           onClick={onOpenTranscript}
           className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg"
         >
+          {activeClip?.transcriptionStatus === 'transcribing' ? (
+            <span role="status">{zh ? '正在转写…' : 'Transcribing…'}</span>
+          ) : activeClip?.transcriptionStatus === 'failed' || activeClip?.status === 'failed' ? (
+            <span className="text-danger">{zh ? '转写未完成' : 'Transcript incomplete'}</span>
+          ) : null}
           <span>
             {readyRecordings.length > 1
               ? (zh ? `查看全部原话 (${readyRecordings.length} 段)` : `Transcript (${readyRecordings.length} clips)`)

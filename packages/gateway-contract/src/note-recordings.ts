@@ -23,6 +23,8 @@ export const NoteRecordingSchema = z.object({
   noteId: z.string().min(1),
   clipIndex: z.number().int().min(1),
   status: NoteRecordingStatusSchema,
+  transcriptionStatus: z.enum(['transcribing', 'ready', 'failed']).optional(),
+  transcriptionError: z.enum(['configuration', 'decoder', 'limit', 'timeout', 'provider', 'no_speech', 'missing_audio']).optional(),
   audioAttachmentId: z.string().optional(),
   audioUrl: z.string().optional(),
   mimeType: z.string().optional(),
@@ -52,6 +54,7 @@ export const NoteRecordingCreateBodySchema = z.object({
 export type NoteRecordingCreateBody = z.infer<typeof NoteRecordingCreateBodySchema>;
 
 export const NoteRecordingFinishJsonBodySchema = z.object({
+  retryTranscription: z.boolean().optional(),
   durationMs: z.number().int().min(0).optional(),
   transcriptText: z.string().optional(),
   language: z.string().trim().min(1).max(32).optional(),

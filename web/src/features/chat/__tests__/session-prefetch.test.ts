@@ -21,6 +21,7 @@ vi.mock('@/features/sessions/session-api', () => ({
 import { useChatSessionStore } from '@/features/chat/session/chat-session-store';
 import {
   cancelSessionPrefetch,
+  noteSidebarScroll,
   pendingChatHistory,
   prefetchChatSession,
   resetSessionPrefetchState,
@@ -59,6 +60,29 @@ describe('session prefetch', () => {
     expect(mocks.loadSession).not.toHaveBeenCalled();
     expect(mocks.loadSessionAgentConfig).not.toHaveBeenCalled();
     expect(mocks.getSessionDetail).not.toHaveBeenCalled();
+  });
+
+  it('suppresses hover during scrolling and after virtual rows unmount without delaying focus', async () => {
+    mocks.loadSession.mockResolvedValue({ messages: [], hasMore: false });
+    mocks.loadSessionAgentConfig.mockResolvedValue({ configVersion: 1 });
+    const link = document.createElement('a');
+    document.body.append(link);
+    scheduleSessionPrefetch('before', link);
+    noteSidebarScroll();
+    scheduleSessionPrefetch('passing', link);
+    await vi.advanceTimersByTimeAsync(50);
+    expect(mocks.loadSession).not.toHaveBeenCalled();
+    scheduleSessionPrefetch('keyboard');
+    await vi.advanceTimersByTimeAsync(50);
+    expect(mocks.loadSession).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(200);
+    scheduleSessionPrefetch('settled', link);
+    await vi.advanceTimersByTimeAsync(50);
+    expect(mocks.loadSession).toHaveBeenCalledTimes(2);
+    scheduleSessionPrefetch('removed', link);
+    link.remove();
+    await vi.advanceTimersByTimeAsync(50);
+    expect(mocks.loadSession).toHaveBeenCalledTimes(2);
   });
 
   it('only suspends a matching route briefly while its history request is in flight', async () => {

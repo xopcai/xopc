@@ -188,9 +188,24 @@ struct NewSessionPreferencesTests {
         prefs.rememberAgentModel(agentID: "coder", modelRef: "openai/gpt-5", thinkingLevel: "high", scope: scope)
         prefs.rememberAgentModel(agentID: "research", modelRef: "anthropic/claude", thinkingLevel: "low", scope: scope)
 
+        for phase in [TransportPhase.offline, .connecting(stage: .opening)] {
+            let draft = await state.resolveNewOrdinaryDraft(
+                transportPhase: phase,
+                defaultAgentID: "main"
+            ) { _ in
+                Issue.record("Disconnected drafts must not fetch a project")
+                throw URLError(.notConnectedToInternet)
+            }
+            #expect(draft.isDraft)
+            #expect(draft.projectId == "proj-1")
+            #expect(draft.agentId == "research")
+            #expect(draft.model == "anthropic/claude")
+        }
+
         // Active project with defaultAgentId + workspaceRoot wins for generic new chat.
         let activeProject = try makeProject(id: "proj-1", status: "active", defaultAgentID: "coder", workspaceRoot: "/repo/app")
         let resolvedProjectDraft = await state.resolveNewOrdinaryDraft(
+            transportPhase: .connected,
             defaultAgentID: "main",
             availableAgentIDs: ["main", "coder", "research"]
         ) { _ in activeProject }
@@ -202,6 +217,7 @@ struct NewSessionPreferencesTests {
 
         // Explicit agent overrides project defaultAgentId while keeping project & that agent's model.
         let explicitAgentDraft = await state.resolveNewOrdinaryDraft(
+            transportPhase: .connected,
             explicitAgentID: "research",
             defaultAgentID: "main",
             availableAgentIDs: ["main", "coder", "research"]
@@ -214,6 +230,7 @@ struct NewSessionPreferencesTests {
         // Archived project falls back to no-project and clears stale lastChatScope.
         let archivedProject = try makeProject(id: "proj-1", status: "archived", defaultAgentID: "coder", workspaceRoot: "/repo/app")
         let fallbackDraft = await state.resolveNewOrdinaryDraft(
+            transportPhase: .connected,
             defaultAgentID: "main",
             availableAgentIDs: ["main", "coder", "research"]
         ) { _ in archivedProject }

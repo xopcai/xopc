@@ -7,6 +7,7 @@ import { Hono } from 'hono';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 
 import { closeXopcDatabase, ensureSessionRecord, getSqliteDatabase, openXopcDatabase, resetXopcDatabaseSingletonForTest } from '../../../../storage/sqlite/index.js';
+import { replaceSidebarLayout } from '../../../../storage/sqlite/sidebar-layout-repository.js';
 import { listSessionMetadata } from '../../../../storage/sqlite/session-repository.js';
 import type { SessionListQuery } from '../../../../session/types.js';
 import type { AuthenticatedRouteDeps } from '../deps.js';
@@ -87,4 +88,36 @@ it('excludes pinned project sessions from project previews so they do not consum
   expect(sidebar.projects.items[0].sessionTotal).toBe(3);
   expect(sidebar.projects.items[0].sessionHasMore).toBe(true);
   expect(sidebar.projects.items[0].sessions.map((row: { key: string }) => row.key)).not.toContain(regularOldest.key);
+
+  const path = '/api/sessions?rootConversationsOnly=true&sidebarOrder=recent&projectId=project-a&excludeArchived=true';
+  expect((await (await app.request(path)).json()).total).toBe(3);
+  seedTimed('pinned-elsewhere', now, { status: 'pinned', projectId: 'project-b' });
+  seedTimed('pinned-archived', now, { status: 'archived' });
+  const search = await app.request(path + '&includePinned=true&search=pinned');
+  expect(search.status).toBe(200);
+  expect((await search.json()).items.map((row: { key: string }) => row.key)).toEqual([pinnedNew.key, pinnedOld.key]);
+});
+
+it.each(['inbox', 'project:project-a'])('pages %s in saved order before applying offsets', async (containerId) => {
+  const projectId = containerId === 'inbox' ? undefined : 'project-a';
+  const keys = [1, 2, 3].map(index => {
+    const { key } = ensureSessionRecord(randomUUID(), dir, {
+      agentId: 'main', projectId, sourceChannel: 'webchat', hiddenFromSessionList: false,
+    });
+    getSqliteDatabase().prepare('UPDATE sessions SET updated_at = ? WHERE conversation_id = ?').run(index, key);
+    return key;
+  });
+  replaceSidebarLayout(containerId, keys, 0);
+  const path = '/api/sessions?rootConversationsOnly=true&limit=1&' + (projectId ? 'projectId=project-a' : 'unassigned=true');
+  const manual = await (await app.request(path + '&sidebarOrder=manual&offset=2')).json();
+  expect(manual.items[0].key).toBe(keys[2]);
+  expect(manual.hasMore).toBe(false);
+  expect(manual.childrenByConversationId[keys[2]].items).toEqual([]);
+  expect(manual.items[0]).not.toHaveProperty('usage');
+  expect(manual.items[0]).not.toHaveProperty('hasActiveRun');
+  const recent = await (await app.request(path + '&sidebarOrder=recent')).json();
+  expect(recent.items[0].key).toBe(keys[2]);
+  expect(recent.hasMore).toBe(true);
+  const full = await (await app.request(path)).json();
+  expect(full.items[0]).toHaveProperty('usage');
 });

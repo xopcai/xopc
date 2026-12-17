@@ -7,9 +7,11 @@ import { collectFileMentionMatches, parseWorkspaceFileLinkTarget } from '@/compo
 import { normalizeGatewayChatImageSrc } from '@/features/chat/rendering/markdown/chat-media-image';
 import { resolveAppLink } from '@/lib/app-link';
 
-const webLinkifier = new LinkifyIt().tlds(['app', 'cloud', 'dev', 'online', 'site', 'tech', 'xyz'], true);
+// Shared production chunks can evaluate this module before LinkifyIt's regex tables.
+let webLinkifier: LinkifyIt | undefined;
 
 function bareWebLinks(text: string) {
+  webLinkifier ??= new LinkifyIt().tlds(['app', 'cloud', 'dev', 'online', 'site', 'tech', 'xyz'], true);
   // Treat CJK sentence punctuation as a boundary while preserving the match offsets.
   const matches = webLinkifier.match(text.replace(/[，。；！？、：（）【】《》「」『』]/g, ' '));
   return (matches ?? []).flatMap(match => {

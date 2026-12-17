@@ -185,6 +185,8 @@ export interface SessionDetail extends SessionMetadata {
 }
 
 export interface SessionListQuery extends SessionDiscoveryQuery {
+  /** Sidebar rows omit detail-page enrichment and can follow a saved layout. */
+  sidebarOrder?: 'recent' | 'manual';
   status?: SessionStatus;
   search?: string;
   channel?: string | null;
@@ -704,6 +706,7 @@ export function buildSessionListQueryString(query?: SessionListQuery): string {
   if (query.updatedAfter != null) params.set('updatedAfter', String(query.updatedAfter));
   if (query.includePinned) params.set('includePinned', 'true');
   if (query.includeConversationId) params.set('includeConversationId', query.includeConversationId);
+  if (query.sidebarOrder) params.set('sidebarOrder', query.sidebarOrder);
   if (query.rootConversationsOnly) params.set('rootConversationsOnly', 'true');
   if (query.sessionTypes?.length) params.set('types', query.sessionTypes.join(','));
   if (query.sortBy) params.set('sortBy', query.sortBy);
@@ -828,6 +831,8 @@ export function sessionListDedupeKey(query?: SessionListQuery): string {
     updatedAfter: query.updatedAfter,
     includePinned: query.includePinned,
     includeConversationId: query.includeConversationId,
+    rootConversationsOnly: query.rootConversationsOnly,
+    sidebarOrder: query.sidebarOrder,
     sessionTypes: query.sessionTypes,
     sortBy: query.sortBy,
     sortOrder: query.sortOrder,

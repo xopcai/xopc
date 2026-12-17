@@ -6,6 +6,57 @@ import { cn } from '@/lib/cn';
 import type { LiveInterimEvent } from './live-stream-client';
 import { formatClipClock, formatClipRecordedTime } from './note-recordings-bar';
 
+const failureMessages = {
+  configuration: ['请检查语音识别设置和授权。', 'Check speech recognition settings and credentials.'],
+  decoder: ['无法解码录音，请检查文件格式和 FFmpeg。', 'Check the audio format and FFmpeg installation.'],
+  limit: ['音频超出转写服务限制。', 'Audio exceeds the transcription limit.'],
+  timeout: ['转写超时，请稍后重试。', 'Transcription timed out. Try again later.'],
+  provider: ['语音识别服务暂不可用，请稍后重试。', 'Speech recognition is unavailable. Try again later.'],
+  no_speech: ['未识别到语音，请检查录音。', 'No speech detected. Check the recording.'],
+  missing_audio: ['找不到录音文件。', 'Audio file not found.'],
+} satisfies Record<NonNullable<NoteRecording['transcriptionError']>, [string, string]>;
+
+function TranscriptStatus({ clip, zh, onRetry }: {
+  clip: NoteRecording;
+  zh: boolean;
+  onRetry?: (recordingId: string) => Promise<void>;
+}) {
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState(false);
+  if (clip.transcriptionStatus === 'transcribing' || pending) {
+    return <p role="status" className="px-2 py-1 text-fg-muted">{zh ? '录音已保存，正在转写…' : 'Audio saved. Transcribing…'}</p>;
+  }
+  const failed = clip.transcriptionStatus === 'failed' || clip.status === 'failed';
+  if (!failed && (clip.segments.length || clip.transcriptText.trim())) return null;
+  const retry = async () => {
+    setPending(true);
+    setError(false);
+    try {
+      await onRetry?.(clip.id);
+    } catch {
+      setError(true);
+    } finally {
+      setPending(false);
+    }
+  };
+  const reason = clip.transcriptionError && failureMessages[clip.transcriptionError]?.[zh ? 0 : 1];
+  return (
+    <div className="flex flex-wrap items-center gap-2 px-2 py-1 text-fg-muted">
+      <span role="status">
+        {error ? (zh ? '无法提交重试请求，请检查连接。' : 'Could not retry. Check your connection.')
+          : failed
+            ? (zh ? '转写未完成。' : 'Transcription incomplete. ') + (reason ?? '')
+            : (zh ? '该段录音暂无转写文字。' : 'No transcript text for this clip.')}
+      </span>
+      {onRetry && clip.audioAttachmentId && clip.transcriptionError !== 'missing_audio' ? (
+        <button type="button" onClick={() => void retry()} className="rounded-md border border-edge px-2 py-1 text-fg hover:bg-surface-hover">
+          {zh ? '重试转写' : 'Retry transcription'}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
 export function NoteTranscriptDrawer({
   recordings,
   liveRecording,
@@ -15,6 +66,7 @@ export function NoteTranscriptDrawer({
   activePlayback,
   zh,
   onJumpToSegment,
+  onRetry,
   onClose,
 }: {
   recordings: NoteRecording[];
@@ -24,6 +76,7 @@ export function NoteTranscriptDrawer({
   interimItems?: LiveInterimEvent[];
   activePlayback?: { recordingId: string; positionMs: number; playing: boolean } | null;
   zh: boolean;
+  onRetry?: (recordingId: string) => Promise<void>;
   onJumpToSegment: (recordingId: string, startedAtMs: number) => void;
   onClose: () => void;
 }) {
@@ -133,6 +186,9 @@ export function NoteTranscriptDrawer({
                 <span className="font-mono tabular-nums">{formatClipClock(clip.durationMs)}</span>
               </div>
 
+              {!isLive && clip.status !== 'recording' ? (
+                <TranscriptStatus clip={clip} zh={zh} onRetry={onRetry} />
+              ) : null}
               {matchingSegments.length > 0 ? (
                 <div className="space-y-1">
                   {matchingSegments.map((seg) => {
@@ -169,10 +225,6 @@ export function NoteTranscriptDrawer({
                 <div className="rounded-lg border border-edge-subtle bg-surface-panel p-2.5 leading-5 text-fg whitespace-pre-wrap">
                   {clip.transcriptText}
                 </div>
-              ) : !isLive ? (
-                <p className="px-2 py-1 text-fg-muted">
-                  {zh ? '该段录音暂无转写文字。' : 'No transcript text for this clip.'}
-                </p>
               ) : null}
 
               {liveInterims.length > 0 ? (

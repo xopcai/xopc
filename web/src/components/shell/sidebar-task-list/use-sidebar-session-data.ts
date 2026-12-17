@@ -18,9 +18,11 @@ import type { SessionMetadata } from '@/features/sessions/session.types';
 import {
   groupRecentSessions,
   isSidebarConversation,
+  MORE_ROWS,
   OLDER_SESSION_PREVIEW_LIMIT,
   orderSidebarItems,
   PAGE_SIZE,
+  PROJECT_EXPAND_STEP,
   PROJECT_LIMIT,
   PROJECT_PREVIEW_LIMIT,
   type ProjectSidebarGroup,
@@ -30,6 +32,27 @@ import {
   type SidebarSessionPage,
   type SidebarSortMode,
 } from './sidebar-task-list-shared';
+
+// Keep the first viewport cheap, then fetch enough rows to scroll through
+// without stopping for a request every few frames.
+function pageRange(page: number) {
+  return page < 2
+    ? { offset: page * PAGE_SIZE, limit: PAGE_SIZE }
+    : { offset: 2 * PAGE_SIZE + (page - 2) * MORE_ROWS, limit: MORE_ROWS };
+}
+
+function isRecentSession(session: SessionMetadata) {
+  const { source } = resolveSessionIdentity(session);
+  return source !== 'automation' && source !== 'system';
+}
+
+const EMPTY_GROUPS: Record<string, SidebarTaskGroup> = {};
+
+type ExpandedList = {
+  page?: SidebarSessionPage;
+  pending: boolean;
+  revalidate?: () => void;
+};
 
 export function useSidebarSessionData({
   gateway,
@@ -61,7 +84,7 @@ export function useSidebarSessionData({
   const includedConversationId = useRef(activeConversationId);
   const [expandedSessionLists, setExpandedSessionLists] = useState<Record<string, SidebarSessionPage>>({});
   const [loadingSessionLists, setLoadingSessionLists] = useState<Set<string>>(() => new Set());
-  const sessionListScopes = useRef(new Map<string, { revalidate?: () => void } | null>());
+  const sessionListScopes = useRef(new Map<string, ExpandedList>());
   const pageWindows = useRef({ recent: { size: Infinity }, projects: { size: Infinity } });
   const { mutate: mutateCache } = useSWRConfig();
   const [pendingOrders, setPendingOrders] = useState<Record<string, string[]>>({});
@@ -104,7 +127,7 @@ export function useSidebarSessionData({
         includeConversationId: includedConversationId.current,
       }));
     },
-    { revalidateOnFocus: false },
+    { revalidateOnFocus: false, revalidateFirstPage: false },
   );
 
   const {
@@ -119,13 +142,13 @@ export function useSidebarSessionData({
       ? null
       : (['sidebar-recent-sessions', gateway, token, page] as const)),
     ([, , , page]: readonly ['sidebar-recent-sessions', string, string, number]) => fetchSidebarPage('recent', page, () => listSessions({
-      limit: PAGE_SIZE,
-      offset: page * PAGE_SIZE,
+      ...pageRange(page),
+      sidebarOrder: 'recent',
       excludeArchived: true,
       rootConversationsOnly: true,
       excludeAutomationRuns: true,
     })),
-    { revalidateOnFocus: false },
+    { revalidateOnFocus: false, revalidateFirstPage: false },
   );
 
   const {
@@ -140,19 +163,19 @@ export function useSidebarSessionData({
       : (['sidebar-archived-sessions', gateway, token, page] as const)),
     ([, , , page]: readonly ['sidebar-archived-sessions', string, string, number]) => listSessions({
       status: 'archived',
-      limit: PAGE_SIZE,
-      offset: page * PAGE_SIZE,
+      ...pageRange(page),
+      sidebarOrder: 'recent',
       rootConversationsOnly: true,
       excludeAutomationRuns: true,
     }),
-    { revalidateOnFocus: false },
+    { revalidateOnFocus: false, revalidateFirstPage: false },
   );
 
   const archivedItems = useMemo(() => {
     const sessions = new Map<string, SessionMetadata>();
     for (const page of archivedPages ?? []) {
       for (const session of page.items) {
-        if (!deletions.has(session.key) && !sessions.has(session.key) && isSidebarConversation(session) && resolveSessionIdentity(session).source !== 'system') {
+        if (!deletions.has(session.key) && !sessions.has(session.key) && isRecentSession(session)) {
           sessions.set(session.key, session);
         }
       }
@@ -171,7 +194,7 @@ export function useSidebarSessionData({
     for (const page of recentPages ?? []) {
       for (const session of page.items) {
         if (!deletions.has(session.key) && !sessions.has(session.key) && session.status !== 'archived'
-          && isSidebarConversation(session) && resolveSessionIdentity(session).source !== 'system') {
+          && isRecentSession(session)) {
           sessions.set(session.key, session);
         }
       }
@@ -196,14 +219,14 @@ export function useSidebarSessionData({
           ? [...rawSessions].sort((a, b) => sessionUpdatedAtMs(b) - sessionUpdatedAtMs(a))
           : orderSidebarItems(
               rawSessions,
-              pendingOrders[containerId] ?? data?.[0]?.layouts[containerId]?.itemIds,
+              pendingOrders[containerId] ?? p.layouts[containerId]?.itemIds,
               (session) => session.key,
             );
         groups.push({
           project: entry.project,
           sessions: orderedSessions,
-          sessionTotal: expanded ? rawSessions.length : Math.max((entry.sessionTotal ?? sessions.length) - removedCount, rawSessions.length),
-          sessionHasMore: !expanded && entry.sessionHasMore,
+          sessionTotal: Math.max((expanded?.total ?? entry.sessionTotal ?? sessions.length) - removedCount, rawSessions.length),
+          sessionHasMore: expanded?.hasMore ?? entry.sessionHasMore,
           sessionLoading: loadingSessionLists.has(containerId),
         });
       }
@@ -233,7 +256,8 @@ export function useSidebarSessionData({
     for (const page of recentPages ?? []) Object.assign(groups, page.childrenByConversationId);
     for (const page of data ?? []) Object.assign(groups, page.childrenByConversationId);
     for (const page of Object.values(expandedSessionLists)) Object.assign(groups, page.childrenByConversationId);
-    return groups;
+    // Avoid invalidating every row's context when paging through ordinary chats.
+    return Object.values(groups).some(group => group.items.length) ? groups : EMPTY_GROUPS;
   }, [data, expandedSessionLists, recentPages]);
 
   const firstInbox = data?.[0]?.inbox;
@@ -250,7 +274,7 @@ export function useSidebarSessionData({
       (session) => session.key,
     );
   }, [data, deletions, expandedInbox, firstInbox?.items, pendingOrders.inbox, sortMode]);
-  const inboxHasMore = !expandedInbox && (firstInbox?.hasMore ?? false);
+  const inboxHasMore = expandedInbox?.hasMore ?? firstInbox?.hasMore ?? false;
   const loadingInboxMore = loadingSessionLists.has('inbox');
 
   const items = useMemo(() => {
@@ -291,9 +315,9 @@ export function useSidebarSessionData({
     () => new Map(projectGroups.map(({ project }) => [project.id, project.name])),
     [projectGroups],
   );
-  const needsProjectNames = [...recentItems, ...pinnedSessions, ...archivedItems].some(
-    ({ projectId }) => projectId && !loadedProjectNames.has(projectId),
-  );
+  const needsProjectNames = useMemo(() => [recentItems, pinnedSessions, archivedItems].some(rows =>
+    rows.some(({ projectId }) => projectId && !loadedProjectNames.has(projectId))),
+  [recentItems, pinnedSessions, archivedItems, loadedProjectNames]);
   const { data: projectOptions, mutate: mutateProjectOptions } = useSWR(
     token && (data || !isValidating) && needsProjectNames ? ['sidebar-project-names', gateway, token] : null,
     allProjectOptions,
@@ -304,9 +328,9 @@ export function useSidebarSessionData({
     [loadedProjectNames, projectOptions],
   );
 
-  const recentGroups = groupRecentSessions(recentItems.filter(
+  const recentGroups = useMemo(() => groupRecentSessions(recentItems.filter(
     (session) => session.status !== 'pinned' && !pinnedConversationIds.has(session.key),
-  ));
+  )), [recentItems, pinnedConversationIds]);
   const activeOlderIndex = recentGroups.older.findIndex((session) => session.key === activeConversationId);
   const visibleOlder = showAllLoadedOlder
     ? recentGroups.older
@@ -356,39 +380,49 @@ export function useSidebarSessionData({
   }, []);
 
   const loadSessionList = useCallback(async function loadSessionList(containerId: string, background = false) {
-    const pending = sessionListScopes.current.get(containerId);
-    if (pending) {
-      if (background) pending.revalidate = () => void loadSessionList(containerId, true);
+    const scope: ExpandedList = sessionListScopes.current.get(containerId) ?? { pending: false };
+    if (scope.pending) {
+      if (background) scope.revalidate = () => void loadSessionList(containerId, true);
       return;
     }
 
-    let loaded = pending === null;
-    const request: { revalidate?: () => void } = {};
-    sessionListScopes.current.set(containerId, request);
+    const previous = scope.page;
+    const loaded = previous ? previous.offset + previous.limit : 0;
+    scope.pending = true;
+    sessionListScopes.current.set(containerId, scope);
     if (!background) setLoadingSessionLists((current) => new Set(current).add(containerId));
     try {
       const result = await listSessions({
         ...(containerId === 'inbox' ? { unassigned: true } : { projectId: containerId.slice('project:'.length) }),
-        limit: 5000,
-        offset: 0,
+        sidebarOrder: sortMode,
+        // Re-read the five preview rows once so a changed sort or new chat
+        // cannot leave a gap between the preview and the first expansion.
+        limit: previous ? (background ? loaded : PROJECT_EXPAND_STEP) : PROJECT_PREVIEW_LIMIT + PROJECT_EXPAND_STEP,
+        offset: background ? 0 : loaded,
         updatedAfter: sidebarUpdatedAfter,
-        includePinned: true,
+        includePinned: containerId === 'inbox',
         includeConversationId: activeConversationId,
         rootConversationsOnly: true,
         excludeAutomationRuns: true,
       });
-      if (sessionListScopes.current.get(containerId) === request) {
-        loaded = true;
-        setExpandedSessionLists((current) => ({ ...current, [containerId]: result }));
-      }
+      if (sessionListScopes.current.get(containerId) !== scope) return;
+      // A new conversation can shift offsets between requests. Preserve the
+      // original position and never mount the same conversation twice.
+      const page = !previous || background ? result : {
+        ...result,
+        items: [...new Map([...previous.items, ...result.items].map(row => [row.key, row])).values()],
+        childrenByConversationId: { ...previous.childrenByConversationId, ...result.childrenByConversationId },
+      };
+      scope.page = page;
+      setExpandedSessionLists((current) => ({ ...current, [containerId]: page }));
     } catch {
-      if (!background && sessionListScopes.current.get(containerId) === request) {
+      if (!background && sessionListScopes.current.get(containerId) === scope) {
         showComposerNotification('warning', sessionFilterErrorText);
       }
     } finally {
-      if (sessionListScopes.current.get(containerId) === request) {
-        if (loaded) sessionListScopes.current.set(containerId, null);
-        else sessionListScopes.current.delete(containerId);
+      if (sessionListScopes.current.get(containerId) === scope) {
+        scope.pending = false;
+        if (!scope.page) sessionListScopes.current.delete(containerId);
         if (!background) {
           setLoadingSessionLists((current) => {
             const next = new Set(current);
@@ -396,10 +430,12 @@ export function useSidebarSessionData({
             return next;
           });
         }
-        request.revalidate?.();
+        const revalidate = scope.revalidate;
+        scope.revalidate = undefined;
+        revalidate?.();
       }
     }
-  }, [activeConversationId, sessionFilterErrorText, sidebarUpdatedAfter]);
+  }, [activeConversationId, sessionFilterErrorText, sidebarUpdatedAfter, sortMode]);
 
   const revalidateExpandedSessionLists = useCallback(() => {
     // Keep expanded rows mounted while their data is refreshed.
@@ -415,7 +451,7 @@ export function useSidebarSessionData({
 
   const reorderSidebar = useCallback((containerId: string, itemIds: string[]) => {
     if (reorderBusyRef.current.has(containerId)) return;
-    const expectedRevision = data?.[0]?.layouts[containerId]?.revision ?? 0;
+    const expectedRevision = data?.find(page => page.layouts[containerId])?.layouts[containerId].revision ?? 0;
     setPendingOrders((current) => ({ ...current, [containerId]: itemIds }));
     reorderBusyRef.current.add(containerId);
     void (async () => {
@@ -500,16 +536,19 @@ export function useSidebarSessionData({
 
   const recentHasMore = recentPages?.at(-1)?.hasMore ?? false;
   const pendingRecentPage = Boolean(recentPages && recentSize > recentPages.length);
-  const needsOlderPreview = recentGroups.older.length < OLDER_SESSION_PREVIEW_LIMIT;
+  // A busy account may have thousands of rows from just today. Do not
+  // drain every page on mount looking for four older conversations.
+  const needsOlderPreview = recentSize === 1 && recentGroups.older.length < OLDER_SESSION_PREVIEW_LIMIT
+    && recentGroups.today.length + recentGroups.yesterday.length < PAGE_SIZE;
   const hasHiddenOlder = visibleOlder.length < recentGroups.older.length;
   const hasMoreOlder = hasHiddenOlder || (recentHasMore && !needsOlderPreview && !recentError);
   const canLoadRecentPage = recentHasMore && !recentError && !validatingRecent && !pendingRecentPage;
 
   useEffect(() => {
-    if (view === 'recent' && needsOlderPreview && canLoadRecentPage) {
+    if (!archivedOnly && view === 'recent' && needsOlderPreview && canLoadRecentPage) {
       setViewPageCount('recent', recentSize + 1);
     }
-  }, [canLoadRecentPage, needsOlderPreview, recentSize, setViewPageCount, view]);
+  }, [archivedOnly, canLoadRecentPage, needsOlderPreview, recentSize, setViewPageCount, view]);
 
   return {
     data,

@@ -73,10 +73,11 @@ export function readSidebarDragPayload(
 }
 
 export const PAGE_SIZE = 20;
+export const MORE_ROWS = 80;
 export const OLDER_SESSION_PREVIEW_LIMIT = 4;
 export const PROJECT_LIMIT = 12;
 export const PROJECT_PREVIEW_LIMIT = 5;
-export const PROJECT_DEFAULT_VISIBLE_LIMIT = 3;
+export const PROJECT_EXPAND_STEP = 20;
 export const PINNED_DEFAULT_VISIBLE_LIMIT = 5;
 export const DEFAULT_EXPANDED_PROJECT_COUNT = 2;
 export const SIDEBAR_STALE_DAYS = 60;
@@ -282,6 +283,7 @@ export function SidebarSortableItem({ spec, children }: { spec?: SidebarSortSpec
   return (
     <div
       draggable
+      data-sidebar-dragging={dragging || undefined}
       className={cn(
         'relative cursor-grab transition-[opacity,transform] duration-200 ease-out active:cursor-grabbing',
         dragging && 'opacity-50',

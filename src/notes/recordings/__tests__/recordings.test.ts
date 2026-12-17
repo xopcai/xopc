@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
@@ -10,6 +10,7 @@ import {
   resetXopcDatabaseSingletonForTest,
   upsertNoteRecord,
 } from '../../../storage/sqlite/index.js';
+import * as stt from '../../../voice/stt/index.js';
 import type { Note } from '../../types.js';
 import type { NotesService } from '../../service.js';
 import {
@@ -73,10 +74,103 @@ describe('NoteRecordingsService (multi-clip AI-Native recordings)', () => {
   });
 
   afterEach(() => {
+    service.close();
     closeXopcDatabase();
     resetXopcDatabaseSingletonForTest();
     rmSync(stateDir, { recursive: true, force: true });
     vi.restoreAllMocks();
+  });
+
+  it('keeps saved audio playable and reports disabled recognition', async () => {
+    const clip = await service.start({ noteId: 'note-1' });
+    const result = await service.finish({
+      noteId: clip.noteId, recordingId: clip.id, durationMs: 9_000,
+      audio: { buffer: Buffer.from('audio'), mimeType: 'audio/webm' },
+    });
+    expect(result.audioAttachmentId).toBeTruthy();
+    await vi.waitFor(() => expect(service.get(clip.id)).toMatchObject({
+      status: 'ready', transcriptionStatus: 'failed', transcriptionError: 'configuration',
+    }));
+    expect(() => service.retryTranscription('wrong-note', clip.id)).toThrow('Recording not found');
+  });
+
+  it('resumes after the last successful chunk and never replaces the saved audio', async () => {
+    vi.spyOn(stt, 'isSTTAvailable').mockReturnValue(true);
+    vi.spyOn(stt, 'resolveSTTProviderChain').mockReturnValue([]);
+    const result = (text: string) => ({ text, provider: 'test', attempts: [], attemptedProviders: [] });
+    const transcribe = vi.spyOn(stt, 'transcribe')
+      .mockResolvedValueOnce(result('first'))
+      .mockRejectedValueOnce(new stt.STTTranscriptionError('unauthorized', 'provider_error'))
+      .mockResolvedValueOnce(result('second'))
+      .mockResolvedValueOnce(result('tail'));
+    const clip = await service.start({ noteId: 'note-1', language: 'zh' });
+    const buffer = Buffer.alloc(44 + 151 * 32000, 48);
+    buffer.write('RIFF', 0);
+    buffer.writeUInt32LE(buffer.length - 8, 4);
+    buffer.write('WAVEfmt ', 8);
+    buffer.writeUInt32LE(16, 16);
+    buffer.writeUInt16LE(1, 20);
+    buffer.writeUInt16LE(1, 22);
+    buffer.writeUInt32LE(16000, 24);
+    buffer.writeUInt32LE(32000, 28);
+    buffer.writeUInt16LE(2, 32);
+    buffer.writeUInt16LE(16, 34);
+    buffer.write('data', 36);
+    buffer.writeUInt32LE(buffer.length - 44, 40);
+    writeFileSync(join(stateDir, 'att-note-recording-1.wav'), buffer);
+    const saved = await service.finish({
+      noteId: clip.noteId, recordingId: clip.id,
+      audio: { buffer, mimeType: 'audio/wav' },
+    });
+    expect(saved.transcriptionStatus).toBe('transcribing');
+    await vi.waitFor(() => expect(service.get(clip.id)).toMatchObject({
+      status: 'ready', transcriptionStatus: 'failed', transcriptionError: 'configuration', transcriptText: 'first',
+    }));
+    expect(transcribe).toHaveBeenCalledTimes(2);
+    for (let n = 0; n < 2; n++) {
+      expect(service.retryTranscription(clip.noteId, clip.id).transcriptionStatus).toBe('transcribing');
+    }
+    await vi.waitFor(() => expect(service.get(clip.id)?.transcriptionStatus).toBe('ready'));
+    const [finished] = await service.list(clip.noteId);
+    expect(finished?.audioAttachmentId).toBe(saved.audioAttachmentId);
+    expect(finished?.transcriptionError).toBeUndefined();
+    expect(finished?.transcriptText).toBe('first\nsecond\ntail');
+    expect(finished?.segments.map(s => [s.startedAtMs, s.endedAtMs])).toEqual([
+      [0, 75_000], [75_000, 150_000], [150_000, 151_000],
+    ]);
+    expect(transcribe.mock.calls.map(call => call[2]?.fileName)).toEqual([
+      'recording-0.wav', 'recording-1.wav', 'recording-1.wav', 'recording-2.wav',
+    ]);
+    expect(removedAttachments).toEqual([]);
+  });
+
+  it('retries a transient provider failure without a second upload', async () => {
+    vi.spyOn(stt, 'isSTTAvailable').mockReturnValue(true);
+    vi.spyOn(stt, 'resolveSTTProviderChain').mockReturnValue([]);
+    const transcribe = vi.spyOn(stt, 'transcribe')
+      .mockRejectedValueOnce(new stt.STTTranscriptionError('STT provider unavailable', 'provider_error'))
+      .mockResolvedValueOnce({ text: 'recovered', provider: 'test', attempts: [], attemptedProviders: [] });
+    const clip = await service.start({ noteId: 'note-1' });
+    const buffer = Buffer.from('audio');
+    writeFileSync(join(stateDir, 'att-note-recording-1.webm'), buffer);
+    await service.finish({ noteId: clip.noteId, recordingId: clip.id, durationMs: 9000,
+      audio: { buffer, mimeType: 'audio/webm' } });
+    await vi.waitFor(() => expect(service.get(clip.id)?.transcriptText).toBe('recovered'), { timeout: 3000 });
+    expect(transcribe).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not mark an interrupted live transcript complete when the fallback fails', async () => {
+    const clip = await service.start({ noteId: 'note-1' });
+    service.appendLiveSegment({
+      noteId: clip.noteId, recordingId: clip.id, startedAtMs: 200, endedAtMs: 800, text: 'live',
+    });
+    await service.finish({
+      noteId: clip.noteId, recordingId: clip.id, durationMs: 10_000, liveInterrupted: true,
+      audio: { buffer: Buffer.from('audio'), mimeType: 'audio/webm' },
+    });
+    await vi.waitFor(() => expect(service.get(clip.id)).toMatchObject({
+      status: 'ready', transcriptionStatus: 'failed', transcriptText: 'live',
+    }));
   });
 
   it('supports repeatedly appending multiple recording clips onto the same note', async () => {
