@@ -74,8 +74,12 @@ async function renderWizard(readiness: DevicePairingReadiness, targetKind?: 'mob
   });
 }
 
-afterEach(() => {
+afterEach(async () => {
   act(() => root?.unmount());
+  // Radix restores focus on the next timer tick after the dialog unmounts.
+  await act(async () => {
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  });
   container?.remove();
   vi.clearAllMocks();
 });
