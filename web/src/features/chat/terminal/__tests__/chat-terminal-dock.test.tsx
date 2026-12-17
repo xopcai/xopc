@@ -44,7 +44,12 @@ describe('ChatTerminalDock', () => {
   let container: HTMLDivElement;
   let root: ReturnType<typeof createRoot>;
   const api = {
-    create: vi.fn(async (input: { terminalKey: string }) => ({
+    create: vi.fn(async (input: { terminalKey: string }): Promise<{
+      terminalId: string;
+      cwd?: string;
+      replay: string;
+      replaySequence: number;
+    }> => ({
       terminalId: input.terminalKey,
       replay: '',
       replaySequence: 0,
@@ -71,7 +76,9 @@ describe('ChatTerminalDock', () => {
       openByConversationId: {},
       tabsByConversationId: {},
       activeTabKeyByConversationId: {},
+      hostConversationId: null,
       height: 300,
+      width: 520,
     });
     useTerminalPanelStore.getState().toggle('session-key');
     container = document.createElement('div');
@@ -88,17 +95,89 @@ describe('ChatTerminalDock', () => {
     vi.unstubAllGlobals();
   });
 
-  it('uses a full-width neutral canvas and starts the shell without confirmation', async () => {
+  it('docks on the right side with a neutral canvas and starts the shell without confirmation', async () => {
     await act(async () => root.render(<ChatTerminalDock conversationId="session-key" />));
 
-    expect(container.querySelector('section')?.classList.contains('w-full')).toBe(true);
-    expect(container.querySelector('section')?.classList.contains('bg-surface-terminal')).toBe(true);
+    const section = container.querySelector('section');
+    expect(section?.getAttribute('data-terminal-side')).toBe('right');
+    expect(section?.classList.contains('h-full')).toBe(true);
+    expect(section?.classList.contains('border-l')).toBe(true);
+    expect(section?.classList.contains('bg-surface-terminal')).toBe(true);
     expect(terminalOptions[0]).toMatchObject({
       minimumContrastRatio: 4.5,
       theme: { background: '#ffffff', foreground: '#111111', cursor: '#111111' },
     });
     expect(api.create).toHaveBeenCalledOnce();
     expect(container.querySelectorAll('[role="tab"]')).toHaveLength(1);
+  });
+
+  it('keeps the terminal instance alive across hide and reopen toggles without recreating the PTY', async () => {
+    await act(async () => root.render(<ChatTerminalDock conversationId="session-key" />));
+    expect(materialize).toHaveBeenCalledOnce();
+    expect(resolveSession).toHaveBeenCalledOnce();
+    expect(api.create).toHaveBeenCalledOnce();
+    expect(terminalOptions).toHaveLength(1);
+
+    await act(async () => {
+      useTerminalPanelStore.getState().close('session-key');
+    });
+    const section = container.querySelector('section');
+    expect(section?.getAttribute('aria-hidden')).toBe('true');
+    expect(section?.classList.contains('hidden')).toBe(true);
+
+    await act(async () => {
+      useTerminalPanelStore.getState().open('session-key');
+    });
+    expect(section?.getAttribute('aria-hidden')).toBe('false');
+    expect(section?.classList.contains('flex')).toBe(true);
+    expect(materialize).toHaveBeenCalledOnce();
+    expect(resolveSession).toHaveBeenCalledOnce();
+    expect(api.create).toHaveBeenCalledOnce();
+    expect(terminalOptions).toHaveLength(1);
+  });
+
+  it('displays the resolved working directory in the header sub-bar and tab label', async () => {
+    api.create.mockResolvedValueOnce({
+      terminalId: 'term-cwd',
+      cwd: '/Users/alice/develop/github/xopc',
+      replay: '',
+      replaySequence: 0,
+    });
+    await act(async () => root.render(<ChatTerminalDock conversationId="session-key" />));
+
+    expect(container.querySelector('[role="tab"]')?.textContent).toContain('xopc');
+    expect(container.querySelector('[data-terminal-cwd-bar]')?.textContent).toBe('~/develop/github/xopc');
+  });
+
+  it('animates panel open and close using GPU transform/opacity instead of layout width/height', async () => {
+    const animateMock = vi.fn(() => ({
+      finished: Promise.resolve(),
+      playState: 'finished',
+      cancel: vi.fn(),
+    }));
+    Object.defineProperty(HTMLElement.prototype, 'animate', {
+      configurable: true,
+      writable: true,
+      value: animateMock,
+    });
+    try {
+      await act(async () => root.render(<ChatTerminalDock conversationId="session-key" />));
+      expect(animateMock).toHaveBeenCalled();
+      const [enterKeyframes] = animateMock.mock.calls[0] as unknown as [Keyframe[]];
+      expect(enterKeyframes[0]).toMatchObject({ opacity: 0, transform: expect.stringContaining('translate3d') });
+      expect(enterKeyframes[0]).not.toHaveProperty('width');
+      expect(enterKeyframes[0]).not.toHaveProperty('height');
+
+      await act(async () => {
+        useTerminalPanelStore.getState().close('session-key');
+      });
+      const [exitKeyframes] = animateMock.mock.calls.at(-1) as unknown as [Keyframe[]];
+      expect(exitKeyframes[1]).toMatchObject({ opacity: 0, transform: expect.stringContaining('translate3d') });
+      expect(exitKeyframes[1]).not.toHaveProperty('width');
+      expect(exitKeyframes[1]).not.toHaveProperty('height');
+    } finally {
+      Reflect.deleteProperty(HTMLElement.prototype, 'animate');
+    }
   });
 
   it('materializes a new conversation before resolving its transcript and opening the PTY', async () => {
@@ -166,15 +245,26 @@ describe('ChatTerminalDock', () => {
     expect(api.create).toHaveBeenCalledOnce();
   });
 
-  it('keeps new-tab and tab-close actions available in the compact header', async () => {
+  it('keeps new-tab, expand, and tab-close actions available in the right-panel header and preserves tabs on switch', async () => {
     await act(async () => root.render(<ChatTerminalDock conversationId="session-key" />));
+    const firstKey = useTerminalPanelStore.getState().activeTabKeyByConversationId['session-key']!;
     await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="New terminal"]')!.click());
     expect(container.querySelectorAll('[role="tab"]')).toHaveLength(2);
+    expect(api.create).toHaveBeenCalledTimes(2);
+
+    // Switching back to the first tab reuses its mounted Terminal without recreating the PTY.
+    await act(async () => container.querySelectorAll<HTMLButtonElement>('[role="tab"]')[0].click());
+    expect(useTerminalPanelStore.getState().activeTabKeyByConversationId['session-key']).toBe(firstKey);
     expect(api.create).toHaveBeenCalledTimes(2);
 
     await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Close terminal 2"]')!.click());
     expect(container.querySelectorAll('[role="tab"]')).toHaveLength(1);
     expect(api.dispose).toHaveBeenCalledOnce();
-    expect(container.querySelectorAll('header button')).toHaveLength(4);
+    expect(container.querySelectorAll('header button')).toHaveLength(5);
+
+    const expandButton = container.querySelector<HTMLButtonElement>('[aria-label="Expand terminal"]');
+    expect(expandButton).not.toBeNull();
+    await act(async () => expandButton!.click());
+    expect(container.querySelector<HTMLButtonElement>('[aria-label="Restore terminal"]')).not.toBeNull();
   });
 });

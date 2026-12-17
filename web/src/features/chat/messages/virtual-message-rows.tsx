@@ -1,7 +1,7 @@
-import { Component, startTransition, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { Component, startTransition, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Virtuoso, type ListProps, type VirtuosoHandle } from 'react-virtuoso';
 
-import { chatScrollBehavior, chatScrollDistanceFromBottom } from '@/features/chat/scroll/chat-scroll-geometry';
+import { chatScrollBehavior, chatScrollDistanceFromBottom, chatScrollTopInset } from '@/features/chat/scroll/chat-scroll-geometry';
 import { pauseChatTailFollowing, registerChatVirtualScroll } from '@/features/chat/scroll/chat-virtual-scroll';
 
 import { LongHistoryTail, MeasuringChatTail } from './measuring-chat-tail';
@@ -191,7 +191,12 @@ export function VirtualMessageRows({ rows, scrollRef, renderRow, footer }: {
     const revealOffset = (offset: number) => {
       if (offset < 0) return false;
       pauseChatTailFollowing(parent);
-      handle.current?.scrollToIndex({ index: offset, align: 'start', offset: -16, behavior: 'auto' });
+      handle.current?.scrollToIndex({
+        index: offset,
+        align: 'start',
+        offset: -chatScrollTopInset(parent, 16),
+        behavior: 'auto',
+      });
       return true;
     };
     return registerChatVirtualScroll(parent, {
@@ -243,6 +248,13 @@ export function VirtualMessageRows({ rows, scrollRef, renderRow, footer }: {
     if (parent) parent.scrollTop = parent.scrollHeight;
   }, [parent]);
 
+  const seed = baseOverscan === INITIAL_OVERSCAN && rows.length === initialWindow?.count
+    && rows.at(-1)?.key === initialWindow.key ? initialWindow : undefined;
+  const listContext = useMemo<ListContext>(() => ({ footer, seed }), [footer, seed]);
+  const virtuosoStyle = useMemo(
+    () => ({ height: initialTail?.total ?? rows.length * ESTIMATED_ROW_HEIGHT }),
+    [initialTail, rows.length],
+  );
   if (!parent) return null;
   const selectionViewport = selectionExtra.top || selectionExtra.bottom
     ? { top: baseOverscan.top + selectionExtra.top, bottom: baseOverscan.bottom + selectionExtra.bottom }
@@ -250,16 +262,14 @@ export function VirtualMessageRows({ rows, scrollRef, renderRow, footer }: {
   // During the unshift commit Virtuoso still supplies descriptors from the previous
   // range. Resolving their old indices against the new transcript measures unrelated rows.
   let currentByKey: Map<string, MessageRowDescriptor> | undefined;
-  const seed = baseOverscan === INITIAL_OVERSCAN && rows.length === initialWindow?.count
-    && rows.at(-1)?.key === initialWindow.key ? initialWindow : undefined;
   return <MeasuringChatTail value={baseOverscan === INITIAL_OVERSCAN}>
     <PrependAnchor parent={parent} first={position.first}>
       <Virtuoso ref={handle} customScrollParent={parent} data={rows}
         skipAnimationFrameInResizeObserver components={initialWindow ? seededComponents : virtualComponents}
         initialItemCount={initialWindow?.count ?? 0}
-        context={{ footer, seed }}
+        context={listContext}
         firstItemIndex={position.first}
-        style={{ height: initialTail?.total ?? rows.length * ESTIMATED_ROW_HEIGHT }}
+        style={virtuosoStyle}
         heightEstimates={initialTail?.heights}
         defaultItemHeight={initialTail ? undefined : ESTIMATED_ROW_HEIGHT} increaseViewportBy={selectionViewport}
         computeItemKey={(_index, row) => row.key}

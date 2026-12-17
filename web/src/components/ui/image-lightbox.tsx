@@ -32,6 +32,12 @@ export type ImageLightboxProviderProps = {
 };
 
 export function ImageLightboxProvider({ children, closeLabel = 'Close', interactive = false }: ImageLightboxProviderProps) {
+  const parent = useContext(ImageLightboxContext);
+  if (parent) return <>{children}</>;
+  return <ImageLightboxProviderRoot closeLabel={closeLabel} interactive={interactive}>{children}</ImageLightboxProviderRoot>;
+}
+
+function ImageLightboxProviderRoot({ children, closeLabel = 'Close', interactive = false }: ImageLightboxProviderProps) {
   const labels = messages(useLocaleStore(s => s.language)).chat;
   const [zoom, setZoom] = useState(1);
   const [offset, setOffset] = useState({ x: 0, y: 0 });
@@ -55,7 +61,8 @@ export function ImageLightboxProvider({ children, closeLabel = 'Close', interact
   return (
     <ImageLightboxContext.Provider value={value}>
       {children}
-      <Dialog.Root open={image !== null} onOpenChange={(open) => { if (!open) { generation.current++; setImage(null); } }}>
+      {image !== null ? (
+      <Dialog.Root open onOpenChange={(open) => { if (!open) { generation.current++; setImage(null); } }}>
         <Dialog.Portal>
           <Dialog.Overlay className="fixed inset-0 z-[70] bg-scrim/90" />
           <Dialog.Content
@@ -125,6 +132,7 @@ export function ImageLightboxProvider({ children, closeLabel = 'Close', interact
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog.Root>
+      ) : null}
     </ImageLightboxContext.Provider>
   );
 }

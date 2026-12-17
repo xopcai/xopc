@@ -116,10 +116,28 @@ export function useChatScrollViewport({
     scrollHeight: number;
   }>({ first: undefined, len: 0, scrollHeight: 0 });
 
+  const syncVirtualMeasurementObserver = useCallback((following: boolean) => {
+    const observer = virtualMeasurementObserverRef.current;
+    if (!observer) return;
+    observer.disconnect();
+    const el = listContentRef.current;
+    if (following && el) {
+      observer.observe(el, {
+        subtree: true,
+        childList: true,
+        characterData: true,
+        attributes: true,
+        attributeFilter: ['style'],
+      });
+    }
+  }, []);
+
   const setFollowing = useCallback((next: boolean) => {
+    const changed = followingRef.current !== next;
     followingRef.current = next;
     if (next) readingAnchorRef.current = null;
-  }, []);
+    if (changed) syncVirtualMeasurementObserver(next);
+  }, [syncVirtualMeasurementObserver]);
 
   const reserveReplySpace = useCallback((messageRenderKey: string) => {
     const el = scrollRef.current;
@@ -197,6 +215,7 @@ export function useChatScrollViewport({
   );
 
   const stopFollowing = useCallback(() => {
+    if (!followingRef.current) return;
     const el = scrollRef.current;
     if (!el || el.scrollHeight <= el.clientHeight) return;
     // Input intent pauses auto-follow before scrolling, but does not imply a
@@ -264,11 +283,10 @@ export function useChatScrollViewport({
           scrollChatToEnd(viewport);
         }
       });
-      measurements.observe(el, { subtree: true, childList: true, characterData: true,
-        attributes: true, attributeFilter: ['style'] });
       virtualMeasurementObserverRef.current = measurements;
+      syncVirtualMeasurementObserver(followingRef.current);
     },
-    [scheduleResize, updateReplySpace],
+    [scheduleResize, syncVirtualMeasurementObserver, updateReplySpace],
   );
 
   useEffect(() => {
@@ -332,7 +350,7 @@ export function useChatScrollViewport({
     if (near) updateReplySpace();
 
     // Prefetch older history smoothly before the user slams into scrollTop === 0.
-    if (el.scrollTop < 600 && !near && hasMore && !loadingMore) {
+    if (el.scrollTop < 1000 && !near && hasMore && !loadingMore) {
       void loadMoreMessages();
     }
   }, [setFollowing, hasMore, loadingMore, loadMoreMessages, updateAtBottom, updateReplySpace, scheduleResize]);

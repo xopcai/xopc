@@ -1,5 +1,6 @@
 import { memo, useMemo, useState, type ReactNode, type RefObject } from 'react';
 
+import { ImageLightboxProvider } from '@/components/ui/image-lightbox';
 import type { ChatAgentOption } from '@/features/chat/agent-selection/chat-agents-api';
 import { ChatWelcomeSpotlight } from '@/features/chat/chat-welcome-spotlight';
 import { ConnectedMessageBubble } from '@/features/chat/rendering/connected-message-bubble';
@@ -25,6 +26,7 @@ import { LONG_HISTORY_CHARS } from './measuring-chat-tail';
 import { VirtualMessageRows, type MessageRowDescriptor } from './virtual-message-rows';
 import { hasVisibleMessageRow } from './message-row-visibility';
 import { AgentRunErrorBanner } from './agent-run-error-banner';
+import { ChatActionTooltipProvider } from './chat-action-tooltip';
 import { RunFeedbackContext } from './run-feedback-context';
 import { RunRecoveryStatus } from './run-recovery-status';
 import { userMessageTurnTarget } from './user-round-index';
@@ -220,6 +222,26 @@ export const MessageList = memo(function MessageList({
   }, [list, lastCommittedIndex, personal, reasoningLevel, sending, showAssistantWorkLog, streaming, timelineEntries]);
 
   const showWelcome = list.length === 0 && timelineEntries.length === 0 && !streaming && !sending && !runError;
+  const lastUserIndex = list.findLastIndex((message) => message.role === 'user' && !message.pendingSteer);
+  const currentRound = list.slice(lastUserIndex + 1);
+  const currentOutcome = currentRound.findLast(message => message.outcome)?.outcome;
+  const running = streaming || sending;
+  const canRetryLatest = !running && Boolean(onRetryUserMessageRound) && lastUserIndex >= 0
+    && !list[lastUserIndex].clarificationChoice
+    && Boolean(userMessageTurnTarget(list[lastUserIndex]) || (list[lastUserIndex].deliveryStatus === 'failed' && list[lastUserIndex].clientSubmissionId))
+    && !currentRound.some(message => message.content.some(part => part.type === 'tool_use'));
+  const retry = useMemo(
+    () => (canRetryLatest && onRetryUserMessageRound ? () => onRetryUserMessageRound(lastUserIndex) : undefined),
+    [canRetryLatest, lastUserIndex, onRetryUserMessageRound],
+  );
+  const feedback = useMemo(() => ({
+    conversationId: conversationId ?? undefined,
+    projectId: projectId ?? undefined,
+    turnId: currentOutcome?.turnId,
+    running,
+    error: runError,
+    onRetry: retry,
+  }), [conversationId, projectId, currentOutcome?.turnId, running, runError, retry]);
 
   if (showWelcome) {
     if (welcomeOverlay) {
@@ -242,23 +264,6 @@ export const MessageList = memo(function MessageList({
   }
 
   const now = Date.now();
-  const lastUserIndex = list.findLastIndex((message) => message.role === 'user' && !message.pendingSteer);
-  const currentRound = list.slice(lastUserIndex + 1);
-  const currentOutcome = currentRound.findLast(message => message.outcome)?.outcome;
-  const running = streaming || sending;
-  const retry = !running && onRetryUserMessageRound && lastUserIndex >= 0
-    && !list[lastUserIndex].clarificationChoice
-    && Boolean(userMessageTurnTarget(list[lastUserIndex]) || (list[lastUserIndex].deliveryStatus === 'failed' && list[lastUserIndex].clientSubmissionId))
-    && !currentRound.some(message => message.content.some(part => part.type === 'tool_use'))
-    ? () => onRetryUserMessageRound(lastUserIndex) : undefined;
-  const feedback = {
-    conversationId: conversationId ?? undefined,
-    projectId: projectId ?? undefined,
-    turnId: currentOutcome?.turnId,
-    running,
-    error: runError,
-    onRetry: retry,
-  };
   const recovering = running && (progress?.stage === 'model_retry' || progress?.stage === 'model_fallback');
 
   const renderRow = ({ index, compactTop, previousVisibleIndex, previousMessageIndex }: MessageRowDescriptor) => {
@@ -405,6 +410,8 @@ export const MessageList = memo(function MessageList({
     </div>
   );
   return (
+    <ImageLightboxProvider interactive closeLabel={m.chat.attachmentPreviewClose}>
+    <ChatActionTooltipProvider>
     <RunFeedbackContext value={feedback}>
     <InlinePreviewSchedulerProvider>
       <div ref={registerListContentRef} className={cn('w-full min-w-0 pb-8', !virtualized && 'flex flex-col gap-8')}
@@ -414,5 +421,7 @@ export const MessageList = memo(function MessageList({
       </div>
     </InlinePreviewSchedulerProvider>
     </RunFeedbackContext>
+    </ChatActionTooltipProvider>
+    </ImageLightboxProvider>
   );
 });

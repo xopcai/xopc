@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, type RefObject } from 'react';
 
 import type { Message } from '@/features/chat/messages/messages.types';
-import { chatScrollBehavior, chatTimelineAnchorIndex } from '@/features/chat/scroll/chat-scroll-geometry';
+import { chatScrollTopInset, chatTimelineAnchorIndex, fastScrollChatTo } from '@/features/chat/scroll/chat-scroll-geometry';
 import { chatVirtualScroll, pauseChatTailFollowing } from '@/features/chat/scroll/chat-virtual-scroll';
 import { useInitialHistoryNavigation, useInitialTurnNavigation } from '@/features/chat/session/use-initial-turn-navigation';
 import type { ChatMessages } from '@/i18n/messages';
@@ -57,6 +57,14 @@ export function useChatTimelineScrollSync({
   }, []);
   const timelineRafRef = useRef<number | null>(null);
   const pendingTimelineDisplayIndexRef = useRef<number | null>(null);
+  const jumpCancelRef = useRef<(() => void) | null>(null);
+  const jumpingActiveRef = useRef(false);
+
+  const cancelActiveJump = useCallback(() => {
+    jumpCancelRef.current?.();
+    jumpCancelRef.current = null;
+    jumpingActiveRef.current = false;
+  }, []);
 
   const timelineLength = useMemo(() => {
     let maxDisplayIndex = -1;
@@ -73,26 +81,74 @@ export function useChatTimelineScrollSync({
     (localMessageIndex: number) => {
       const root = scrollRef.current;
       if (!root) return false;
-      const target = root.querySelector<HTMLElement>(
-        `[data-chat-message-index="${localMessageIndex}"], [data-chat-timeline-index="${localMessageIndex}"]`,
-      );
+      cancelActiveJump();
+      const targetSelector = `[data-chat-message-index="${localMessageIndex}"], [data-chat-timeline-index="${localMessageIndex}"]`;
+      const target = root.querySelector<HTMLElement>(targetSelector);
+      const travelDirection: -1 | 1 = localMessageIndex < activeIndexRef.current ? -1 : 1;
+      const topInset = chatScrollTopInset(root, 16);
+
       if (!target) {
         const revealed = chatVirtualScroll(root)?.reveal(localMessageIndex) ?? false;
-        if (revealed && localMessageIndex < messages.length) setActiveMessageIndex(localMessageIndex);
-        return revealed;
+        if (!revealed) return false;
+        if (localMessageIndex < messages.length) setActiveMessageIndex(localMessageIndex);
+        jumpingActiveRef.current = true;
+        let attempts = 0;
+        let settleFrame = 0;
+        let glideCancel: (() => void) | null = null;
+        let cancelled = false;
+        const finish = () => {
+          jumpingActiveRef.current = false;
+          jumpCancelRef.current = null;
+        };
+        const alignMountedTarget = () => {
+          if (cancelled) return;
+          const mounted = root.querySelector<HTMLElement>(targetSelector);
+          if (!mounted) {
+            if (++attempts < 4) {
+              settleFrame = window.requestAnimationFrame(alignMountedTarget);
+            } else {
+              finish();
+            }
+            return;
+          }
+          const rootRect = root.getBoundingClientRect();
+          const targetRect = mounted.getBoundingClientRect();
+          const exactTop = Math.max(0, root.scrollTop + targetRect.top - rootRect.top - topInset);
+          glideCancel = fastScrollChatTo(root, exactTop, {
+            maxGlidePx: 96,
+            entryDirection: travelDirection,
+            onFinish: finish,
+          });
+        };
+        settleFrame = window.requestAnimationFrame(alignMountedTarget);
+        jumpCancelRef.current = () => {
+          cancelled = true;
+          if (settleFrame) window.cancelAnimationFrame(settleFrame);
+          glideCancel?.();
+          jumpingActiveRef.current = false;
+        };
+        return true;
       }
+
       pauseChatTailFollowing(root);
       if (localMessageIndex < messages.length) setActiveMessageIndex(localMessageIndex);
       const rootRect = root.getBoundingClientRect();
       const targetRect = target.getBoundingClientRect();
-      const scrollTop = root.scrollTop + targetRect.top - rootRect.top - 16;
-      root.scrollTo({ top: Math.max(0, scrollTop), behavior: chatScrollBehavior() });
+      const scrollTop = Math.max(0, root.scrollTop + targetRect.top - rootRect.top - topInset);
+      jumpingActiveRef.current = true;
+      jumpCancelRef.current = fastScrollChatTo(root, scrollTop, {
+        onFinish: () => {
+          jumpingActiveRef.current = false;
+          jumpCancelRef.current = null;
+        },
+      });
       return true;
     },
-    [messages.length, scrollRef, setActiveMessageIndex],
+    [cancelActiveJump, messages.length, scrollRef, setActiveMessageIndex],
   );
 
   const updateActiveMessageIndex = useCallback(() => {
+    if (jumpingActiveRef.current) return;
     const root = scrollRef.current;
     if (!root) return;
     const next = chatTimelineAnchorIndex(root);
@@ -175,7 +231,8 @@ export function useChatTimelineScrollSync({
 
   useEffect(() => {
     pendingTimelineDisplayIndexRef.current = null;
-  }, [conversationId]);
+    cancelActiveJump();
+  }, [cancelActiveJump, conversationId]);
 
   useEffect(() => {
     const pending = pendingTimelineDisplayIndexRef.current;
@@ -211,12 +268,13 @@ export function useChatTimelineScrollSync({
 
   useEffect(() => {
     return () => {
+      cancelActiveJump();
       if (timelineRafRef.current != null) {
         cancelAnimationFrame(timelineRafRef.current);
         timelineRafRef.current = null;
       }
     };
-  }, []);
+  }, [cancelActiveJump]);
 
   const timelineLabels = useMemo(
     () => ({

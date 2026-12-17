@@ -11,7 +11,44 @@ import type { Message } from './messages.types';
 import { usesConversationText } from './assistant-text-surface';
 import { messageRowKey } from './thinking-blocks';
 
+const CODE_FENCE_RE = /```[\s\S]*?```|~~~[\s\S]*?~~~/g;
+const URL_RE = /https?:\/\/\S+/gi;
 const speechText = new WeakMap<Message, { personal: boolean; text: string }>();
+
+function readAloudSourceId(message: Message, index: number, conversationId: string | null | undefined): string {
+  const key = message.turnId && !message.beforeSteer && !message.startsNewBubble
+    ? `turn:${message.turnId}`
+    : `row:${message.renderKey ?? message.transcriptEntryId ?? messageRowKey(message, index)}`;
+  return `${conversationId ?? 'chat'}:${key}`;
+}
+
+function hasSpeakableCandidateText(message: Message, personal: boolean): boolean {
+  const cached = speechText.get(message);
+  if (cached?.personal === personal) return Boolean(cached.text);
+  const visible = assistantVisibleMessage(message, { hideSilentReply: usesConversationText(message, personal), streaming: false });
+  for (const block of assistantAnswerContent(visible.content ?? [])) {
+    if (block.type !== 'text' || !block.text.trim()) continue;
+    const stripped = block.text.replace(CODE_FENCE_RE, ' ').replace(URL_RE, ' ').replace(/[#>*_`~[\]()!|-]/g, ' ').trim();
+    if (stripped) return true;
+  }
+  return false;
+}
+
+/** Lightweight render-time check that avoids running marked + DOMParser while scrolling history. */
+export function chatReadAloudSourceKey(
+  message: Message,
+  index: number,
+  conversationId: string | null | undefined,
+  personal: boolean,
+): { type: 'chat-message'; id: string } | undefined {
+  if (message.role !== 'assistant' || message.pendingResponseStatus
+    || message.attachments?.some(attachment => attachment.mimeType?.startsWith('audio/'))) return;
+  if (!hasSpeakableCandidateText(message, personal)) return;
+  return {
+    type: 'chat-message',
+    id: readAloudSourceId(message, index, conversationId),
+  };
+}
 
 function getSpeechText(message: Message, personal: boolean): string {
   const cached = speechText.get(message);
@@ -29,13 +66,10 @@ export function chatReadAloudInput(message: Message, index: number, conversation
     || message.attachments?.some(attachment => attachment.mimeType?.startsWith('audio/'))) return;
   const text = getSpeechText(message, personal);
   if (!text) return;
-  const key = message.turnId && !message.beforeSteer && !message.startsNewBubble
-    ? `turn:${message.turnId}`
-    : `row:${message.renderKey ?? message.transcriptEntryId ?? messageRowKey(message, index)}`;
   return {
     source: {
       type: 'chat-message',
-      id: `${conversationId ?? 'chat'}:${key}`,
+      id: readAloudSourceId(message, index, conversationId),
       conversationId: conversationId ?? undefined,
       title: text.split('\n')[0]?.slice(0, 48) || fallbackTitle,
       href: conversationId ? `#/chat/${encodeURIComponent(conversationId)}` : undefined,

@@ -410,6 +410,13 @@ export const MessageBubble = memo(function MessageBubble({
     const el = userMessageContentRef.current;
     if (!el) return;
 
+    const lineBreaks = userCopyText.includes('\n') ? userCopyText.split('\n').length - 1 : 0;
+    const mightOverflowTenLines = userCopyText.length >= 120 || lineBreaks >= 6;
+    if (!mightOverflowTenLines) {
+      setUserMessageCanExpand(false);
+      return;
+    }
+
     const measure = () => {
       const style = window.getComputedStyle(el);
       const lineHeightRaw = Number.parseFloat(style.lineHeight);
@@ -419,8 +426,8 @@ export const MessageBubble = memo(function MessageBubble({
     };
 
     // Reserve the disclosure before the first paint for long submissions.
-    // Observe short text too, since it can wrap past ten lines in a narrow pane.
-    if (userCopyText.length >= 240 || typeof ResizeObserver === 'undefined') measure();
+    // Observe medium-length text too, since it can wrap past ten lines in a narrow pane.
+    if (userCopyText.length >= 240 || lineBreaks >= 10 || typeof ResizeObserver === 'undefined') measure();
     if (typeof ResizeObserver === 'undefined') return;
     const resizeObserver = new ResizeObserver(measure);
     resizeObserver.observe(el);

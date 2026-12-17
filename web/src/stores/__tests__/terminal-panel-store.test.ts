@@ -3,7 +3,10 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import {
   TERMINAL_HEIGHT_MAX,
   TERMINAL_HEIGHT_MIN,
+  TERMINAL_WIDTH_MAX,
+  TERMINAL_WIDTH_MIN,
   clampTerminalHeight,
+  clampTerminalWidth,
   selectTerminalTabs,
   useTerminalPanelStore,
 } from '@/stores/terminal-panel-store';
@@ -14,7 +17,9 @@ describe('terminal panel store', () => {
       openByConversationId: {},
       tabsByConversationId: {},
       activeTabKeyByConversationId: {},
+      hostConversationId: null,
       height: 300,
+      width: 520,
     });
   });
 
@@ -78,5 +83,16 @@ describe('terminal panel store', () => {
   it('clamps panel height', () => {
     expect(clampTerminalHeight(0)).toBe(TERMINAL_HEIGHT_MIN);
     expect(clampTerminalHeight(TERMINAL_HEIGHT_MAX + 100)).toBeLessThanOrEqual(TERMINAL_HEIGHT_MAX);
+  });
+
+  it('clamps panel width and tracks the active host conversation', () => {
+    expect(clampTerminalWidth(0, 1280)).toBe(TERMINAL_WIDTH_MIN);
+    expect(clampTerminalWidth(TERMINAL_WIDTH_MAX + 200, 1280)).toBeLessThanOrEqual(1280 - 360);
+
+    useTerminalPanelStore.getState().setWidth(610, 1440);
+    expect(useTerminalPanelStore.getState().width).toBe(610);
+
+    useTerminalPanelStore.getState().setHostConversationId('conv-1');
+    expect(useTerminalPanelStore.getState().hostConversationId).toBe('conv-1');
   });
 });
