@@ -15,6 +15,7 @@ import { closeXopcDatabase, openXopcDatabase, resetXopcDatabaseSingletonForTest 
 import { createConversation } from '../../storage/sqlite/conversation-repository.js';
 import { getSqliteDatabase, runSqliteWriteTransaction } from '../../storage/sqlite/transaction.js';
 import { readSchemaVersion, setSchemaVersion, XOPC_DB_SCHEMA_VERSION } from '../../storage/sqlite/schema.js';
+import { readSqliteAsset } from '../../storage/sqlite/sql-assets.js';
 import { appendTranscriptEntry, loadTranscriptRowsForSession } from '../../storage/sqlite/transcript-repository.js';
 import { buildSessionContextForLlm } from '../../session/session-context-for-llm.js';
 import { materializeTaskHandoffFile, resolveTaskHandoffReferences } from '../task-handoff.js';
@@ -1120,7 +1121,12 @@ describe('background task result delivery', () => {
       new TaskResultDeliveryRepository().enqueue(ambiguous.runId, 'Old preview', 'succeeded'))).toBe(true);
     db.prepare('UPDATE tasks SET body = ? WHERE task_id = ?').run('Original workspace brief.', taskId);
     // Reconstruct the v278 schema before copying the seeded task state.
-    db.exec(`DROP TRIGGER event_connection_revoked;
+    db.exec(`DROP TABLE next_turn_suggestion_outcomes;
+      DROP TABLE next_turn_intent_priors;
+      DROP TABLE next_turn_suggestion_feedback;
+      DROP TABLE next_turn_suggestions;
+      DROP TRIGGER subscription_project_deleted;
+      DROP TRIGGER event_connection_revoked;
       DROP TRIGGER event_connection_removed;
       DROP TRIGGER event_account_revoked;
       DROP TRIGGER event_installation_disabled;
@@ -1270,6 +1276,7 @@ describe('background task result delivery', () => {
       DROP INDEX idx_task_result_sections_order;
       ALTER TABLE task_result_sections RENAME TO personal_result_sections;
       ALTER TABLE task_result_read_waits RENAME TO personal_result_read_waits`);
+    db.exec(readSqliteAsset('upgrades/248_next_turn_suggestions.sql'));
     setSchemaVersion(db, 278);
     const copyPath = join(stateDir, 'cutover-copy.db');
     db.prepare('VACUUM INTO ?').run(copyPath);
