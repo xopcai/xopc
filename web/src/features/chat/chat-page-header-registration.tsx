@@ -25,7 +25,6 @@ import { useSidebarStore } from '@/stores/sidebar-store';
 import { useRightWorkspaceStore } from '@/stores/right-workspace-store';
 import { useSideChatStore } from '@/stores/side-chat-store';
 import { useMediaQuery } from '@/lib/use-media-query';
-import { useTerminalPanelStore } from '@/stores/terminal-panel-store';
 import { NewChatLink } from '@/features/chat/session/new-chat-navigation';
 import { newChatHrefForProject } from '@/features/chat/session/composer-handoff-params';
 import { SessionAgentAvatar } from '@/features/chat/session/session-agent-avatar';
@@ -103,8 +102,6 @@ export const ChatPageHeaderRegistration = memo(function ChatPageHeaderRegistrati
   const m = messages(language);
   const sidebarCollapsed = useSidebarStore((s) => s.collapsed);
   const setSideChatOpen = useSideChatStore((s) => s.setOpen);
-  const toggleTerminalPanel = useTerminalPanelStore((s) => s.toggle);
-  const openTerminalPanel = useTerminalPanelStore((s) => s.open);
   const [terminalPreparing, setTerminalPreparing] = useState(false);
   const mobileNavOpen = useAppShellStore((s) => s.mobileNavOpen);
   const setPageHeader = usePageHeaderStore((s) => s.setPageHeader);
@@ -112,20 +109,54 @@ export const ChatPageHeaderRegistration = memo(function ChatPageHeaderRegistrati
   const terminalPlatform = window.electronAPI?.platform;
   const terminalAvailable = Boolean(showContextControls && window.electronAPI?.terminal && (activeConversationId || prepareTerminalSession));
 
-  const handleTerminalToggle = useCallback(() => {
-    if (!terminalAvailable || terminalDisabled || terminalPreparing) return;
-    if (activeConversationId) {
-      toggleTerminalPanel(activeConversationId);
-      return;
-    }
+  const openPreparedTerminal = useCallback(() => {
     if (!prepareTerminalSession) return;
     setTerminalPreparing(true);
     void prepareTerminalSession()
       .then((createdConversationId) => {
-        if (createdConversationId) openTerminalPanel(createdConversationId);
+        if (!createdConversationId) return;
+        const workspace = useRightWorkspaceStore.getState();
+        workspace.migrateScope('new', createdConversationId);
+        workspace.openTerminal(createdConversationId);
       })
+      .catch(() => undefined)
       .finally(() => setTerminalPreparing(false));
-  }, [activeConversationId, openTerminalPanel, prepareTerminalSession, terminalAvailable, terminalDisabled, terminalPreparing, toggleTerminalPanel]);
+  }, [prepareTerminalSession]);
+
+  useEffect(() => {
+    const available = Boolean(
+      !activeConversationId
+      && showContextControls
+      && window.electronAPI?.terminal
+      && prepareTerminalSession
+      && !terminalDisabled,
+    );
+    useRightWorkspaceStore.getState().setNewChatTerminal({
+      available,
+      preparing: !activeConversationId && terminalPreparing,
+    });
+    return () => {
+      useRightWorkspaceStore.getState().setNewChatTerminal({ available: false, preparing: false });
+    };
+  }, [activeConversationId, prepareTerminalSession, showContextControls, terminalDisabled, terminalPreparing]);
+
+  const handleTerminalToggle = useCallback(() => {
+    if (!terminalAvailable || terminalDisabled || terminalPreparing) return;
+    if (activeConversationId) {
+      useRightWorkspaceStore.getState().toggleTerminal(activeConversationId);
+      return;
+    }
+    openPreparedTerminal();
+  }, [activeConversationId, openPreparedTerminal, terminalAvailable, terminalDisabled, terminalPreparing]);
+
+  const handleWorkspaceOpenTerminal = useCallback(() => {
+    if (!terminalAvailable || terminalDisabled || terminalPreparing) return;
+    if (activeConversationId) {
+      useRightWorkspaceStore.getState().openTerminal(activeConversationId);
+      return;
+    }
+    openPreparedTerminal();
+  }, [activeConversationId, openPreparedTerminal, terminalAvailable, terminalDisabled, terminalPreparing]);
 
   const handleSideChatToggle = useCallback(() => {
     if (!activeConversationId || !hasMessages) return;
@@ -161,9 +192,9 @@ export const ChatPageHeaderRegistration = memo(function ChatPageHeaderRegistrati
       handleTerminalToggle();
     };
     window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('workspace-open-terminal', handleTerminalToggle);
-    return () => { window.removeEventListener('keydown', onKeyDown); window.removeEventListener('workspace-open-terminal', handleTerminalToggle); };
-  }, [handleTerminalToggle, terminalAvailable, terminalPlatform]);
+    window.addEventListener('workspace-open-terminal', handleWorkspaceOpenTerminal);
+    return () => { window.removeEventListener('keydown', onKeyDown); window.removeEventListener('workspace-open-terminal', handleWorkspaceOpenTerminal); };
+  }, [handleTerminalToggle, handleWorkspaceOpenTerminal, terminalAvailable, terminalPlatform]);
 
   useEffect(() => {
     if (!activeConversationId || !hasMessages) return;
@@ -302,20 +333,15 @@ export const ChatPageHeaderRegistration = memo(function ChatPageHeaderRegistrati
     m.chat.handoffBlankChatTooltip,
     m.chat.agentSearchPlaceholder,
     m.chat.agentNoMatches,
-    m.chat.terminal.open,
     m.sidebar.newTask,
     projectId,
     context,
-    terminalAvailable,
-    terminalDisabled,
     showContextControls,
     workspaceOpen,
-    terminalPreparing,
     activeConversationId,
     hasMessages,
     pinned,
     onFindOpen,
-    setSideChatOpen,
     workspacePath,
     workspaceAvailable,
     refreshContext,
@@ -323,8 +349,6 @@ export const ChatPageHeaderRegistration = memo(function ChatPageHeaderRegistrati
     canChangeWorkspace,
     workspaceDisabled,
     onWorkspaceChange,
-    handleTerminalToggle,
-    handleSideChatToggle,
   ]);
 
   useLayoutEffect(() => {

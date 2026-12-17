@@ -6,7 +6,7 @@ export type CloseActiveRequestDetail = {
   embeddedBrowserFocused?: boolean;
 };
 
-export type ActiveWorkspaceRegion = 'main' | 'right-workspace' | 'terminal';
+export type ActiveWorkspaceRegion = 'main' | 'right-workspace';
 
 export type ChatSessionCloseState = {
   localDraft?: boolean;
@@ -20,7 +20,6 @@ export type ChatSessionCloseState = {
 export type ChatCloseRouteKind = 'new-chat' | 'active-chat' | 'other';
 
 const RIGHT_WORKSPACE_SELECTOR = '[data-right-workspace], #app-workspace-panel, #app-side-chat-panel, [data-personal-preview-details]';
-const TERMINAL_DOCK_SELECTOR = '[data-chat-terminal-dock]';
 const MAIN_REGION_SELECTOR = '#app-main-content, #app-sidebar';
 
 let lastActiveRegion: ActiveWorkspaceRegion = 'main';
@@ -40,7 +39,6 @@ export function resetActiveRegionTrackerForTests(): void {
 export function resolveActiveRegionFromTarget(target: EventTarget | null): ActiveWorkspaceRegion | null {
   if (!(target instanceof Element)) return null;
   if (target.closest(RIGHT_WORKSPACE_SELECTOR)) return 'right-workspace';
-  if (target.closest(TERMINAL_DOCK_SELECTOR)) return 'terminal';
   if (target.closest(MAIN_REGION_SELECTOR)) return 'main';
   return null;
 }
@@ -62,10 +60,6 @@ export function isElementInRightWorkspace(element: Element | null): boolean {
   return Boolean(element?.closest(RIGHT_WORKSPACE_SELECTOR));
 }
 
-export function isElementInTerminalDock(element: Element | null): boolean {
-  return Boolean(element?.closest(TERMINAL_DOCK_SELECTOR));
-}
-
 function isBodyOrDocumentFocus(active: Element | null): boolean {
   return !active || active === document.body || active === document.documentElement;
 }
@@ -82,14 +76,6 @@ export function isRightWorkspaceInteractionActive(options: {
     return true;
   }
   return isBodyOrDocumentFocus(active) && lastActiveRegion === 'right-workspace';
-}
-
-export function isTerminalDockInteractionActive(sectionEl: HTMLElement | null): boolean {
-  const active = document.activeElement;
-  if (active && (sectionEl?.contains(active) || isElementInTerminalDock(active))) {
-    return true;
-  }
-  return isBodyOrDocumentFocus(active) && lastActiveRegion === 'terminal';
 }
 
 export function hasBlockingAlertDialog(): boolean {

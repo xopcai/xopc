@@ -20,6 +20,9 @@ import {
   XopcMessage,
   XopcStreamEvent,
   XopcStreamPayload,
+  streamErrorMessage,
+  streamUserMessage,
+  streamUserMessageText,
 } from '../model/chat';
 import { XopcClarificationCommand } from '../model/clarification';
 import { XopcEvent } from '../model/realtime';
@@ -70,6 +73,8 @@ export class XopcSideChatStore {
   private unreadIds: Set<string> = new Set<string>();
   private loadingIds: Set<string> = new Set<string>();
   private sendingIds: Set<string> = new Set<string>();
+  private sendInFlightById: Map<string, number> = new Map<string, number>();
+  private sendChainById: Map<string, Promise<void>> = new Map<string, Promise<void>>();
   private stoppingIds: Set<string> = new Set<string>();
   private errorById: Map<string, string> = new Map<string, string>();
   private noticeById: Map<string, string> = new Map<string, string>();
@@ -125,6 +130,8 @@ export class XopcSideChatStore {
     this.unreadIds.clear();
     this.loadingIds.clear();
     this.sendingIds.clear();
+    this.sendInFlightById.clear();
+    this.sendChainById.clear();
     this.stoppingIds.clear();
     this.errorById.clear();
     this.noticeById.clear();
@@ -217,12 +224,14 @@ export class XopcSideChatStore {
   }
 
   collapseSheet(): void {
+    if (!this.sheetOpen) return;
     this.sheetOpen = false;
     this.syncSubscriptions();
     this.bump();
   }
 
   closeQuotaSheet(): void {
+    if (!this.quotaSheetOpen && !this.quotaError && !this.pendingCreateAfterQuota) return;
     this.quotaSheetOpen = false;
     this.quotaError = '';
     this.pendingCreateAfterQuota = undefined;
@@ -338,9 +347,27 @@ export class XopcSideChatStore {
     }
   }
 
+  private freezeLiveRow(sideChatId: string): XopcChatRow[] {
+    const existing = this.rowsById.get(sideChatId) || [];
+    const staleLive = this.liveRowById.get(sideChatId);
+    if (!staleLive) return existing;
+    this.liveRowById.delete(sideChatId);
+    const liveText = staleLive.text.trim();
+    const lastRow = existing[existing.length - 1];
+    const alreadySaved = !!lastRow && lastRow.role === 'assistant' &&
+      (lastRow.id === staleLive.id || (!!liveText && lastRow.text.trim() === liveText));
+    if (!alreadySaved && liveText) {
+      staleLive.live = false;
+      const next = existing.concat([staleLive]);
+      this.rowsById.set(sideChatId, next);
+      return next;
+    }
+    return existing;
+  }
+
   async sendMessage(sideChatId: string): Promise<boolean> {
     const item = this.getItem(sideChatId);
-    if (!item || this.endedById.has(sideChatId) || this.sendingIds.has(sideChatId)) return false;
+    if (!item || this.endedById.has(sideChatId)) return false;
     const draft = this.draftFor(sideChatId);
     const content = draft.text.trim();
     const wireAttachments: XopcInputAttachment[] = draft.attachments.map((att: XopcChatAttachment): XopcInputAttachment => ({
@@ -357,11 +384,11 @@ export class XopcSideChatStore {
       return false;
     }
 
-    const isSteer = sideChatIsRunning(item);
     const savedDraft: XopcSideChatDraft = { text: draft.text, attachments: draft.attachments.slice() };
     const clientMessageId = 'sc-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
     this.draftsById.set(sideChatId, { text: '', attachments: [] });
     this.errorById.delete(sideChatId);
+    this.sendInFlightById.set(sideChatId, (this.sendInFlightById.get(sideChatId) || 0) + 1);
     this.sendingIds.add(sideChatId);
 
     const optimistic: XopcChatRow = {
@@ -370,8 +397,8 @@ export class XopcSideChatStore {
       text: content,
       timestampMs: Date.now(),
     };
-    const existing = this.rowsById.get(sideChatId) || [];
-    this.rowsById.set(sideChatId, existing.concat([optimistic]));
+    const baseRows = this.freezeLiveRow(sideChatId);
+    this.rowsById.set(sideChatId, baseRows.concat([optimistic]));
     if (!item.preview && content) {
       this.patchLocalItem(sideChatId, (entry: XopcSideChatView): void => {
         entry.preview = content.slice(0, 80);
@@ -379,7 +406,15 @@ export class XopcSideChatStore {
     }
     this.bump();
 
+    const previous = this.sendChainById.get(sideChatId) || Promise.resolve();
+    let release: () => void = (): void => {};
+    this.sendChainById.set(sideChatId, new Promise<void>((resolve: () => void): void => { release = resolve; }));
+    await previous;
+
     try {
+      const latest = this.getItem(sideChatId);
+      if (!latest || this.endedById.has(sideChatId)) return false;
+      const isSteer = sideChatIsRunning(latest);
       const result = await sideChatRepository.sendInput(
         sideChatId,
         content,
@@ -410,7 +445,12 @@ export class XopcSideChatStore {
       this.handleMutationError(sideChatId, error);
       return false;
     } finally {
-      this.sendingIds.delete(sideChatId);
+      const remaining = Math.max(0, (this.sendInFlightById.get(sideChatId) || 1) - 1);
+      this.sendInFlightById.set(sideChatId, remaining);
+      if (remaining === 0) {
+        this.sendingIds.delete(sideChatId);
+      }
+      release();
       this.bump();
     }
   }
@@ -572,6 +612,8 @@ export class XopcSideChatStore {
     this.unreadIds.delete(sideChatId);
     this.loadingIds.delete(sideChatId);
     this.sendingIds.delete(sideChatId);
+    this.sendInFlightById.delete(sideChatId);
+    this.sendChainById.delete(sideChatId);
     this.stoppingIds.delete(sideChatId);
     this.errorById.delete(sideChatId);
     this.noticeById.delete(sideChatId);
@@ -673,7 +715,27 @@ export class XopcSideChatStore {
     }
 
     if (event.event === 'user_message') {
-      void this.refreshDetail(sideChatId);
+      const baseRows = this.freezeLiveRow(sideChatId);
+      const userMsg = streamUserMessage(payload);
+      if (userMsg) {
+        const cid = userMsg.metadata?.clientMessageId || '';
+        const exists = !!cid && baseRows.some((r: XopcChatRow): boolean => r.id === cid);
+        if (!exists) {
+          const text = streamUserMessageText(userMsg).trim();
+          if (text) {
+            const steerRow: XopcChatRow = {
+              id: cid || ('sc-steer-' + Date.now().toString(36)),
+              role: 'user',
+              text,
+              timestampMs: userMsg.timestamp ?? Date.now(),
+            };
+            this.rowsById.set(sideChatId, baseRows.concat([steerRow]));
+          }
+        }
+        this.bump();
+      } else {
+        void this.refreshDetail(sideChatId);
+      }
       return;
     }
     if (event.event === 'clarify_request') {
@@ -681,7 +743,8 @@ export class XopcSideChatStore {
       return;
     }
     if (event.event === 'error') {
-      if (payload.message) this.errorById.set(sideChatId, payload.message);
+      const errorMsg = streamErrorMessage(payload);
+      if (errorMsg) this.errorById.set(sideChatId, errorMsg);
     }
     const reduced = reduceChatStream(this.liveRowById.get(sideChatId), event.event, payload, runId);
     this.liveRowById.set(sideChatId, reduced);

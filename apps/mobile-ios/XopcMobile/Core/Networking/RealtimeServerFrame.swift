@@ -27,11 +27,12 @@ struct RealtimeServerFrame: Decodable {
         }
         return RunStreamEvent(
             name: name, sequence: sequence, messageId: body?.messageId, delta: body?.delta,
-            offset: body?.offset, status: body?.status ?? payload.data?.status, errorMessage: body?.message,
+            offset: body?.offset, status: body?.status ?? payload.data?.status, errorMessage: body?.errorMessageText,
             toolName: body?.toolName, stage: body?.stage, presentation: body?.presentation,
             conversationId: payload.data?.conversationId, sessionUnread: sessionUnread,
             toolCallId: body?.toolCallId, toolActivity: body?.activity, liveStatus: body?.liveStatus, textSurface: body?.textSurface,
-            a2uiSurfaces: body?.a2uiSurfaces ?? []
+            a2uiSurfaces: body?.a2uiSurfaces ?? [],
+            userMessage: body?.userMessage
         )
     }
 }
@@ -59,12 +60,80 @@ struct RealtimeRunEnvelope: Decodable {
     let status: String?
 }
 
+enum RealtimeRunMessageField: Decodable {
+    case text(String)
+    case user(RealtimeUserMessagePayload)
+    case unknown
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if let raw = try? container.decode(String.self) {
+            self = .text(raw)
+        } else if let payload = try? container.decode(RealtimeUserMessagePayload.self) {
+            self = .user(payload)
+        } else {
+            self = .unknown
+        }
+    }
+}
+
+struct RealtimeUserMessagePayload: Decodable {
+    struct Metadata: Decodable {
+        let steered: Bool?
+        let clientMessageId: String?
+    }
+
+    struct ContentBlock: Decodable {
+        let type: String?
+        let text: String?
+    }
+
+    enum Content: Decodable {
+        case text(String)
+        case blocks([ContentBlock])
+        case empty
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.singleValueContainer()
+            if let raw = try? container.decode(String.self) {
+                self = .text(raw)
+            } else if let blocks = try? container.decode([ContentBlock].self) {
+                self = .blocks(blocks)
+            } else {
+                self = .empty
+            }
+        }
+    }
+
+    let role: String?
+    let content: Content?
+    let metadata: Metadata?
+    let timestamp: Double?
+
+    var asRunStreamUserMessage: RunStreamUserMessage {
+        let text: String = switch content {
+        case let .text(raw):
+            raw
+        case let .blocks(blocks):
+            blocks.compactMap { $0.type == "text" ? $0.text : nil }.joined(separator: "\n")
+        case .empty, nil:
+            ""
+        }
+        return RunStreamUserMessage(
+            clientMessageId: metadata?.clientMessageId,
+            text: text,
+            timestampMs: timestamp.map { Int64($0) },
+            steered: metadata?.steered == true
+        )
+    }
+}
+
 struct RealtimeRunPayload: Decodable {
     let messageId: String?
     let delta: String?
     let offset: Int?
     let status: String?
-    let message: String?
+    let message: RealtimeRunMessageField?
     let toolName: String?
     let stage: String?
     let presentation: String?
@@ -79,6 +148,20 @@ struct RealtimeRunPayload: Decodable {
     let operation: String?
     let messagesV1: [JSONValue]?
     let messagesV09: [JSONValue]?
+
+    var errorMessageText: String? {
+        if case let .text(text) = message {
+            return text
+        }
+        return nil
+    }
+
+    var userMessage: RunStreamUserMessage? {
+        if case let .user(payload) = message {
+            return payload.asRunStreamUserMessage
+        }
+        return nil
+    }
 
     var a2uiSurfaces: [ChatA2uiSurface] {
         if kind == "a2ui_surface", let surfaceId, let revision, revision > 0 {

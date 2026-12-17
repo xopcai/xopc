@@ -98,12 +98,6 @@ function sameAppContext(input: SubmitSessionInput, existing: SessionInput): bool
     && isDeepStrictEqual(identity(input.sourceContexts), identity(existing.contextSnapshots));
 }
 
-function canSteerContexts(state: SessionInputState, origin: TurnOrigin, contexts?: AgentSourceContext[]): boolean {
-  if (!contexts?.some(context => context.kind === 'device_context' || context.kind === 'app_context')) return true;
-  const active = state.activeInputId ? getSessionInputById(state.conversationId, state.activeInputId) : undefined;
-  return Boolean(active && isDeepStrictEqual(active.origin, origin));
-}
-
 function steeringText(content: string, contexts?: AgentSourceContext[]): string {
   const document = parseUserTurnDocument(content);
   if (document) content = renderUserTurnDocument(document, refId => contexts?.find(context => context.refId === refId)?.title ?? null);
@@ -241,9 +235,21 @@ export class SessionInputCoordinator {
       if (!target.ok) throw new SessionInputControlConflict('Only the latest user turn can be edited');
     }
     const row = command.inputId ? getSessionInputById(conversationId, command.inputId) : undefined;
-    if (!replay && command.action === 'steer' && (!row
-      || !canSteerContexts(this.snapshot(conversationId), row.origin, row.contextSnapshots))) {
-      throw new SessionInputControlConflict('This input cannot steer the active reply');
+    if (!replay && command.action === 'steer') {
+      if (!row) {
+        throw new SessionInputControlConflict('This input cannot steer the active reply');
+      }
+      if (row.contextSnapshots?.some(source => source.kind === 'app_context') && this.deps.beforeExecute) {
+        let allowed = false;
+        try {
+          allowed = await this.deps.beforeExecute(row);
+        } catch {
+          allowed = false;
+        }
+        if (!allowed) {
+          throw new SessionInputControlConflict('This input cannot steer the active reply');
+        }
+      }
     }
     const accepted = acceptSessionInputControl(conversationId, command);
     if (command.action === 'steer') {
@@ -350,7 +356,7 @@ export class SessionInputCoordinator {
         return;
       }
       if (row.requestedDelivery !== 'steer'
-        || !state.activeRunId || !canSteerContexts(state, row.origin, row.contextSnapshots)
+        || !state.activeRunId
         || (state.preparation && state.preparation.state !== 'ready')) return;
       setSessionInputStatus(row.id, 'injecting', { effectiveDelivery: 'steer', targetRunId: state.activeRunId });
       try {
@@ -681,8 +687,7 @@ export class SessionInputCoordinator {
     const payload = connectionInputPayload(wait, control);
     const priority = !runtime.control.paused && !wait && input.interrupt !== false && this.deps.prioritizeInput?.(input) === true;
     const canSteer = !runtime.control.paused && !wait && !priority && input.delivery === 'steer'
-      && runtime.activeRunId !== undefined
-      && canSteerContexts(runtime, input.origin, sourceContexts);
+      && runtime.activeRunId !== undefined;
     const effectiveDelivery: SessionInputDelivery = canSteer ? 'steer' : 'next';
     const row = runSqliteWriteTransaction(() => {
       const row = insertSessionInput({

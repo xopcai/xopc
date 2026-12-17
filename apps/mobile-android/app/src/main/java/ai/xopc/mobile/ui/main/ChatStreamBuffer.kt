@@ -373,6 +373,38 @@ internal class AdaptiveStreamPacer(initialLength: Int = 0) {
   }
 }
 
+internal fun matchesSavedHistoryReply(live: ConversationMessage, saved: ConversationMessage): Boolean =
+  live.id in saved.sourceIds ||
+    (live.role == "assistant" && saved.role == "assistant" &&
+      !live.turnId.isNullOrBlank() && live.turnId == saved.turnId &&
+      live.text.isNotBlank() && saved.text.trim() == live.text.trim() &&
+      live.a2uiSurfaces.isEmpty())
+
+internal fun retainUnsavedLiveMessages(
+  liveMessages: List<ConversationMessage>,
+  savedMessages: List<ConversationMessage>,
+  activeRunId: String?,
+): List<ConversationMessage> {
+  if (liveMessages.isEmpty()) return emptyList()
+  val savedSurfaceIds = savedMessages.flatMap { it.a2uiSurfaces }.mapTo(hashSetOf()) { it.id }
+  val combinedTextByTurn = liveMessages
+    .asSequence()
+    .filter { it.role == "assistant" && !it.turnId.isNullOrBlank() && it.text.isNotBlank() }
+    .groupBy { it.turnId!! }
+    .mapValues { (_, parts) -> parts.joinToString("\n") { it.text }.trim() }
+  return liveMessages.filterNot { live ->
+    val turnFinished = activeRunId == null || live.turnId != activeRunId
+    savedMessages.any { live.id in it.sourceIds } ||
+      (live.a2uiSurfaces.isNotEmpty() && live.a2uiSurfaces.all { it.id in savedSurfaceIds }) ||
+      ((live.answerConfirmed || turnFinished) &&
+        live.role == "assistant" && !live.turnId.isNullOrBlank() && live.text.isNotBlank() && live.a2uiSurfaces.isEmpty() &&
+        savedMessages.any { saved ->
+          saved.role == "assistant" && saved.turnId == live.turnId &&
+            (saved.text.trim() == live.text.trim() || saved.text.trim() == combinedTextByTurn[live.turnId])
+        })
+  }
+}
+
 internal fun chatPresentationMessages(history: List<ConversationMessage>, live: List<ConversationMessage>): List<ConversationMessage> =
   ChatPresentationHistory(history).withLive(live)
 
@@ -390,20 +422,34 @@ internal class ChatPresentationHistory(history: List<ConversationMessage>) {
   }
 
   private val prefixKeys = prefix.mapTo(hashSetOf()) { it.renderId }
+  private val savedPrefixSurfaceIds = prefix.flatMap { it.a2uiSurfaces }.mapTo(hashSetOf()) { it.id }
+  private val savedPrefixTurnTexts = prefix.asSequence()
+    .filter { it.role == "assistant" && !it.turnId.isNullOrBlank() && it.text.isNotBlank() }
+    .map { it.turnId!! to it.text.trim() }
+    .toHashSet()
   private val persisted = joinTail(listOfNotNull(last))
+
+  private fun isSavedInPrefix(part: ConversationMessage): Boolean =
+    (part.a2uiSurfaces.isNotEmpty() && part.a2uiSurfaces.all { it.id in savedPrefixSurfaceIds } && part.text.isBlank()) ||
+      (part.answerConfirmed && part.role == "assistant" && !part.turnId.isNullOrBlank() &&
+        part.text.isNotBlank() && part.a2uiSurfaces.isEmpty() &&
+        (part.turnId to part.text.trim()) in savedPrefixTurnTexts)
 
   private fun joinTail(tail: List<ConversationMessage>): List<ConversationMessage> {
     val unique = ensureUniqueRenderIds(tail, prefixKeys, prefix.size)
     return if (prefix.isEmpty()) unique else ProjectedRows(prefix, unique)
   }
 
-  fun withLive(live: List<ConversationMessage>): List<ConversationMessage> {
-    if (live.isEmpty()) return persisted
-    val rows = ArrayList<ConversationMessage>(live.size + 1)
+  fun withLive(
+    live: List<ConversationMessage>,
+    trailingOptimistic: ConversationMessage? = null,
+  ): List<ConversationMessage> {
+    if (live.isEmpty() && trailingOptimistic == null) return persisted
+    val rows = ArrayList<ConversationMessage>(live.size + 2)
     last?.let { rows.add(it) }
-    live.filter { it.isVisibleInTimeline() }.filterNot { it.id in saved }.forEach { part ->
+    live.filter { it.isVisibleInTimeline() }.filterNot { it.id in saved || isSavedInPrefix(it) }.forEach { part ->
       val previous = rows.lastOrNull()
-      if (previous?.role == "assistant" && part.turnId != null && part.turnId == previous.turnId) {
+      if (previous?.role == "assistant" && part.role == "assistant" && part.turnId != null && part.turnId == previous.turnId) {
         // Gateway history uses transcript row IDs while realtime uses generated message IDs.
         if (part.answerConfirmed && part.text.isNotBlank() && previous.text.trim() == part.text.trim() &&
           previous.sourceIds.all { it in saved }) {
@@ -422,6 +468,7 @@ internal class ChatPresentationHistory(history: List<ConversationMessage>) {
           executionStepCount = maxOf(previous.executionStepCount, part.executionStepCount))
       } else rows += part
     }
+    trailingOptimistic?.let { rows += it }
     return joinTail(rows)
   }
 }

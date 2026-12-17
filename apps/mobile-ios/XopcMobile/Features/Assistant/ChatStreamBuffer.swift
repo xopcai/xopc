@@ -35,11 +35,24 @@ import Foundation
     /// Compact history uses row IDs even when the live answer had a stream ID.
     func confirmSavedReplies(_ saved: [TimelineMessage], visible: [TimelineMessage]) {
         guard !liveIDs.isEmpty else { return }
+        let combinedTextByTurn: [String: String] = Dictionary(
+            grouping: visible.filter {
+                liveIDs.contains($0.id) && !$0.isPending && $0.role == "assistant" && !($0.turnId ?? "").isEmpty && !$0.text.isEmpty
+            },
+            by: { $0.turnId ?? "" }
+        ).mapValues { parts in
+            parts.map(\.text).joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        }
         for message in visible where liveIDs.contains(message.id) && !message.isPending {
             guard message.role == "assistant", let turn = message.turnId, !turn.isEmpty,
-                  !message.text.isEmpty, message.a2uiSurfaces.isEmpty else { continue }
+                  message.a2uiSurfaces.isEmpty else { continue }
+            let trimmed = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let combined = combinedTextByTurn[turn]
             if saved.contains(where: {
-                $0.role == "assistant" && $0.turnId == turn && $0.text == message.text && !$0.isPending
+                guard $0.role == "assistant", $0.turnId == turn, !$0.isPending else { return false }
+                let savedTrimmed = $0.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                return savedTrimmed == trimmed || (combined != nil && savedTrimmed == combined)
             }) {
                 liveIDs.remove(message.id)
             }

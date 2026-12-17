@@ -15,6 +15,13 @@ struct RunLiveExecutionStatus: Decodable, Equatable, Sendable {
     let locale: String?
 }
 
+struct RunStreamUserMessage: Equatable, Sendable {
+    let clientMessageId: String?
+    let text: String
+    let timestampMs: Int64?
+    let steered: Bool
+}
+
 struct RunStreamEvent: Equatable, Sendable {
     let name: String
     let sequence: Int
@@ -33,6 +40,7 @@ struct RunStreamEvent: Equatable, Sendable {
     var liveStatus: RunLiveExecutionStatus?
     var textSurface: String?
     var a2uiSurfaces: [ChatA2uiSurface] = []
+    var userMessage: RunStreamUserMessage? = nil
 
     var isTerminal: Bool {
         name == "run_end" || name == "error"

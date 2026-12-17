@@ -1,11 +1,3 @@
-.chat-terminal-panel {
-  contain: layout style paint;
-}
-
-.chat-terminal-panel[data-animating='true'] {
-  will-change: transform, opacity;
-}
-
 .chat-terminal-canvas .xterm {
   height: 100%;
   padding: 0;

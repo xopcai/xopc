@@ -8,7 +8,6 @@ import {
   hasBlockingAlertDialog,
   installActiveRegionTracker,
   isRightWorkspaceInteractionActive,
-  isTerminalDockInteractionActive,
   resetActiveRegionTrackerForTests,
   APP_CLOSE_ACTIVE_EVENT,
 } from '@/lib/close-active-shortcut';
@@ -76,36 +75,32 @@ describe('classifyChatRouteForClose', () => {
 });
 
 describe('active region tracking and interaction detection', () => {
-  it('tracks pointer clicks on non-focusable content in right workspace, terminal, and main chat', () => {
+  it('tracks pointer clicks on non-focusable content in right workspace (including terminal) and main chat', () => {
     const cleanup = installActiveRegionTracker();
     try {
       document.body.innerHTML = `
         <main id="app-main-content">
           <div id="chat-prose">Hello</div>
-          <section data-chat-terminal-dock=""><div id="term-area"></div></section>
         </main>
         <aside id="app-workspace-panel" data-right-workspace="">
           <div id="right-prose">Preview text</div>
+          <div data-workspace-terminal-tab="term-1"><div id="term-area"></div></div>
         </aside>
       `;
 
       const rightPanel = document.getElementById('app-workspace-panel')!;
-      const terminalSection = document.querySelector<HTMLElement>('[data-chat-terminal-dock]')!;
 
       document.getElementById('right-prose')!.dispatchEvent(new Event('pointerdown', { bubbles: true }));
       expect(getLastActiveRegion()).toBe('right-workspace');
       expect(isRightWorkspaceInteractionActive({ panelEl: rightPanel })).toBe(true);
-      expect(isTerminalDockInteractionActive(terminalSection)).toBe(false);
 
       document.getElementById('term-area')!.dispatchEvent(new Event('pointerdown', { bubbles: true }));
-      expect(getLastActiveRegion()).toBe('terminal');
-      expect(isTerminalDockInteractionActive(terminalSection)).toBe(true);
-      expect(isRightWorkspaceInteractionActive({ panelEl: rightPanel })).toBe(false);
+      expect(getLastActiveRegion()).toBe('right-workspace');
+      expect(isRightWorkspaceInteractionActive({ panelEl: rightPanel })).toBe(true);
 
       document.getElementById('chat-prose')!.dispatchEvent(new Event('pointerdown', { bubbles: true }));
       expect(getLastActiveRegion()).toBe('main');
       expect(isRightWorkspaceInteractionActive({ panelEl: rightPanel })).toBe(false);
-      expect(isTerminalDockInteractionActive(terminalSection)).toBe(false);
     } finally {
       cleanup();
     }

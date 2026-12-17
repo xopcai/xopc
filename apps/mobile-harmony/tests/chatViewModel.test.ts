@@ -1171,4 +1171,129 @@ describe('chat history isolation', () => {
       chat.dispose();
     }
   });
+
+  it('does not re-render a saved previous reply below a newly sent message while send is in flight', async () => {
+    const chat = new XopcChatViewModel();
+    chat.selectedId = 'one';
+    chat.transcriptId = 't1';
+    chat.connection = 'connected';
+    chat.rows = [
+      { id: 'u1', role: 'user', text: 'First question' },
+      { id: 'row-2', role: 'assistant', text: 'First answer', turnId: 'r1' },
+    ];
+    chat.liveRow = {
+      id: 'live:r1',
+      role: 'assistant',
+      text: 'First answer\n',
+      turnId: 'r1',
+      live: false,
+      blocks: [{ id: 'text', kind: 'text', text: 'First answer\n', presentation: 'answer' }],
+    };
+    mocks.uuid.mockReturnValueOnce('u2');
+    let resolveSend!: (runId: string) => void;
+    mocks.send.mockReturnValueOnce(new Promise<string>((resolve) => { resolveSend = resolve; }));
+
+    try {
+      const pending = chat.send('Second question');
+      const presented = chatPresentationRows(chat.rows.slice(0, -1), undefined, '')
+        .concat(chatPresentationRows(chat.rows.slice(-1), chat.liveRow || chat.liveActivityRow, chat.runId));
+      expect(chat.liveRow).toBeUndefined();
+      expect(presented.map((r) => `${r.role}:${r.text.trim()}`)).toEqual([
+        'user:First question',
+        'assistant:First answer',
+        'user:Second question',
+      ]);
+      resolveSend('r2');
+      expect(await pending).toBe(true);
+    } finally {
+      chat.dispose();
+    }
+  });
+
+  it('keeps an unsaved previous reply above a newly sent message while send is in flight', async () => {
+    const chat = new XopcChatViewModel();
+    chat.selectedId = 'one';
+    chat.transcriptId = 't1';
+    chat.connection = 'connected';
+    chat.rows = [{ id: 'u1', role: 'user', text: 'First question' }];
+    chat.liveRow = {
+      id: 'live:r1',
+      role: 'assistant',
+      text: 'First answer',
+      turnId: 'r1',
+      live: false,
+      blocks: [{ id: 'text', kind: 'text', text: 'First answer', presentation: 'answer' }],
+    };
+    mocks.uuid.mockReturnValueOnce('u2');
+    let resolveSend!: (runId: string) => void;
+    mocks.send.mockReturnValueOnce(new Promise<string>((resolve) => { resolveSend = resolve; }));
+
+    try {
+      const pending = chat.send('Second question');
+      const presented = chatPresentationRows(chat.rows.slice(0, -1), undefined, '')
+        .concat(chatPresentationRows(chat.rows.slice(-1), chat.liveRow || chat.liveActivityRow, chat.runId));
+      expect(chat.liveRow).toBeUndefined();
+      expect(presented.map((r) => `${r.role}:${r.text.trim()}`)).toEqual([
+        'user:First question',
+        'assistant:First answer',
+        'user:Second question',
+      ]);
+      resolveSend('r2');
+      expect(await pending).toBe(true);
+    } finally {
+      chat.dispose();
+    }
+  });
+
+  it('freezes pre-steer live reply above steered user message, keeps pending live status, and serializes rapid sends', async () => {
+    const chat = new XopcChatViewModel();
+    chat.selectedId = 'one';
+    chat.transcriptId = 't1';
+    chat.connection = 'connected';
+    chat.runId = 'r1';
+    chat.rows = [{ id: 'u1', role: 'user', text: 'Check today' }];
+    chat.liveRow = {
+      id: 'live:r1',
+      role: 'assistant',
+      text: 'Checking ',
+      turnId: 'r1',
+      live: true,
+      blocks: [{ id: 'a0', segmentId: 'a0', kind: 'text', text: 'Checking ', presentation: 'answer' }],
+    };
+    mocks.uuid.mockReturnValueOnce('u2').mockReturnValueOnce('u3');
+    const sentOrder: string[] = [];
+    let releaseFirst!: () => void;
+    mocks.send
+      .mockImplementationOnce(async (_conv: string, content: string) => {
+        sentOrder.push(content);
+        await new Promise<void>((resolve) => { releaseFirst = resolve; });
+        return 'r1';
+      })
+      .mockImplementationOnce(async (_conv: string, content: string) => {
+        sentOrder.push(content);
+        return 'r1';
+      });
+
+    try {
+      const p1 = chat.send('Check tomorrow');
+      const p2 = chat.send('Direct flights only');
+
+      expect(chat.liveRow?.live).toBe(true);
+      expect(chat.rows.map((r) => `${r.role}:${r.text.trim()}`)).toEqual([
+        'user:Check today',
+        'assistant:Checking',
+        'user:Check tomorrow',
+        'user:Direct flights only',
+      ]);
+      await Promise.resolve();
+      expect(sentOrder).toEqual(['Check tomorrow']);
+
+      releaseFirst();
+      expect(await p1).toBe(true);
+      expect(await p2).toBe(true);
+      expect(sentOrder).toEqual(['Check tomorrow', 'Direct flights only']);
+    } finally {
+      chat.dispose();
+    }
+  });
 });

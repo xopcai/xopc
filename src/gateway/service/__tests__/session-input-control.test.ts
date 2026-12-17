@@ -233,7 +233,7 @@ describe('durable session input control', () => {
     expect(getSessionInputState(id).inputs.find(input => input.id === row.id)?.status).toBe('injecting');
   });
 
-  it('rejects steering with automatic device context from another endpoint', async () => {
+  it('steers with automatic device context from another endpoint without queuing', async () => {
     enqueue('active'); claimNextSessionInput(id, 'active-run');
     const context = { kind: 'device_context' as const,
       sourceId: 'source', version: '1', title: 'Source', text: 'Context' };
@@ -242,7 +242,32 @@ describe('durable session input control', () => {
       origin: { type: 'endpoint', endpointId: 'other' },
       contextRefs: [context], contextSnapshots: [context] });
     const steer = vi.fn(async () => true);
-    await expect(coordinator({ steer }).control(id, {
+    await coordinator({ steer }).control(id, {
+      ...command('steer'), inputId: row.id, inputVersion: row.version,
+    });
+    expect(steer).toHaveBeenCalledOnce();
+    expect(getSessionInputState(id).inputs.find(input => input.id === row.id)?.status).toBe('injecting');
+  });
+
+  it('rejects steering a queued app_context input when authorization was revoked', async () => {
+    enqueue('active'); claimNextSessionInput(id, 'active-run');
+    const context = { kind: 'app_context' as const,
+      sourceId: 'note-1', version: '1', title: 'Note', text: 'Frozen note snapshot' };
+    const row = insertSessionInput({ id: 'guide-app', conversationId: id, clientMessageId: 'guide-app', status: 'queued',
+      content: 'Use this note', requestedDelivery: 'next', effectiveDelivery: 'next',
+      origin: { type: 'endpoint', endpointId: 'other' },
+      contextRefs: [context], contextSnapshots: [context] });
+    const steer = vi.fn(async () => true);
+    const service = new SessionInputCoordinator({
+      sessionExists: async () => true,
+      beforeExecute: async () => { throw new Error('FORBIDDEN'); },
+      execute: () => new Promise(() => {}),
+      prepareAttachments: async (_id, attachments) => attachments,
+      prepareContexts: async () => [],
+      steer,
+      emit: () => {},
+    });
+    await expect(service.control(id, {
       ...command('steer'), inputId: row.id, inputVersion: row.version,
     })).rejects.toThrow('This input cannot steer');
     expect(steer).not.toHaveBeenCalled();

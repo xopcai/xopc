@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -35,7 +36,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.BottomSheetDefaults
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -51,6 +51,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -282,11 +283,15 @@ internal fun SideChatModalSheet(
           items(rows, key = { it.id }) { row ->
             SideChatRowBubble(
               row = row,
+              isRunning = item?.isRunning == true,
+              stopping = sideChatId in state.stoppingIds,
+              isZh = isZh,
               onCopy = { clipboard.setText(AnnotatedString(row.text)) },
               onQuote = {
                 onQuoteToMainChat(row.text)
                 onCollapse()
               },
+              onAbort = onAbort,
             )
           }
           item { Spacer(Modifier.height(8.dp)) }
@@ -325,6 +330,46 @@ internal fun SideChatModalSheet(
           color = MaterialTheme.colorScheme.error,
           modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
         )
+      }
+
+      if (item?.isRunning == true && endedReason == null) {
+        val stopping = sideChatId in state.stoppingIds
+        val stopLabel = if (stopping) {
+          if (isZh) "正在停止" else "Stopping"
+        } else {
+          if (isZh) "停止" else "Stop"
+        }
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 6.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          BrandLoadingIndicator(extent = 14.dp)
+          Text(
+            text = if (isZh) "正在回复…" else "Replying…",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
+          )
+          Surface(
+            onClick = onAbort,
+            enabled = !stopping,
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            modifier = Modifier
+              .semantics { contentDescription = stopLabel }
+              .testTag("side-chat-stop"),
+          ) {
+            Text(
+              text = stopLabel,
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            )
+          }
+        }
       }
 
       // Bottom bar: Promoted / Ended / Composer
@@ -372,78 +417,12 @@ internal fun SideChatModalSheet(
           }
         }
         else -> {
-          Row(
-            modifier = Modifier
-              .fillMaxWidth()
-              .background(MaterialTheme.colorScheme.surface)
-              .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.Bottom,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-          ) {
-            OutlinedTextField(
-              value = draft,
-              onValueChange = onDraftChange,
-              placeholder = { Text(stringResource(R.string.side_chat_input_placeholder)) },
-              maxLines = 5,
-              shape = RoundedCornerShape(20.dp),
-              modifier = Modifier.weight(1f).testTag("side-chat-composer-input"),
-            )
-            val isRunning = item?.isRunning == true
-            val hasText = draft.isNotBlank()
-            if (isRunning && !hasText) {
-              val stopping = sideChatId in state.stoppingIds
-              val stopLabel = if (isZh) "停止" else "Stop"
-              IconButton(
-                onClick = onAbort,
-                enabled = !stopping,
-                modifier = Modifier
-                  .size(width = COMPOSER_ACTION_TOUCH_WIDTH, height = COMPOSER_ACTION_TOUCH_HEIGHT)
-                  .semantics { contentDescription = stopLabel }
-                  .testTag("side-chat-stop"),
-              ) {
-                Box(
-                  Modifier
-                    .size(COMPOSER_ACTION_CIRCLE_SIZE)
-                    .background(
-                      MaterialTheme.colorScheme.onSurface.copy(alpha = if (stopping) 0.55f else 1f),
-                      CircleShape,
-                    ),
-                  contentAlignment = Alignment.Center,
-                ) {
-                  Box(Modifier.size(10.dp).background(MaterialTheme.colorScheme.surface, RoundedCornerShape(2.5.dp)))
-                }
-              }
-            } else {
-              val sendEnabled = hasText && sideChatId !in state.sendingIds
-              val sendLabel = if (isZh) "发送" else "Send"
-              IconButton(
-                onClick = onSend,
-                enabled = sendEnabled,
-                modifier = Modifier
-                  .size(width = COMPOSER_ACTION_TOUCH_WIDTH, height = COMPOSER_ACTION_TOUCH_HEIGHT)
-                  .semantics { contentDescription = sendLabel }
-                  .testTag("side-chat-send"),
-              ) {
-                Box(
-                  Modifier
-                    .size(COMPOSER_ACTION_CIRCLE_SIZE)
-                    .background(
-                      if (sendEnabled) LocalChatColors.current.action
-                      else LocalChatColors.current.action.copy(alpha = 0.38f),
-                      CircleShape,
-                    ),
-                  contentAlignment = Alignment.Center,
-                ) {
-                  Icon(
-                    painterResource(R.drawable.action_arrow_up),
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                    tint = LocalChatColors.current.onAction,
-                  )
-                }
-              }
-            }
-          }
+          SideChatComposerBar(
+            draft = draft,
+            isZh = isZh,
+            onDraftChange = onDraftChange,
+            onSend = onSend,
+          )
         }
       }
     }
@@ -476,12 +455,132 @@ internal fun SideChatModalSheet(
   }
 }
 
+@Composable
+private fun SideChatComposerBar(
+  draft: String,
+  isZh: Boolean,
+  onDraftChange: (String) -> Unit,
+  onSend: () -> Unit,
+) {
+  val hasText = draft.isNotBlank()
+  val expanded = draft.isNotEmpty()
+  val composerScheme = MaterialTheme.colorScheme
+
+  Column(
+    modifier = Modifier
+      .fillMaxWidth()
+      .padding(
+        start = ROOT_DOCK_HORIZONTAL_PADDING,
+        end = ROOT_DOCK_HORIZONTAL_PADDING,
+        top = ROOT_DOCK_TOP_PADDING,
+        bottom = ROOT_DOCK_KEYBOARD_SPACING,
+      ),
+  ) {
+    Surface(
+      shape = themedCorners(XopcDesignTokens.RadiusComposer),
+      color = floatingPillSurfaceColor(composerScheme),
+      modifier = Modifier.fillMaxWidth().testTag("side-chat-composer-shell"),
+    ) {
+      Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = ROOT_DOCK_CONTROL_HEIGHT)
+            .padding(horizontal = 4.dp),
+          verticalAlignment = if (!expanded) Alignment.CenterVertically else Alignment.Bottom,
+        ) {
+          BasicTextField(
+            value = draft,
+            onValueChange = onDraftChange,
+            modifier = Modifier
+              .weight(1f)
+              .heightIn(min = 48.dp)
+              .padding(horizontal = 12.dp, vertical = 10.dp)
+              .testTag("side-chat-composer-input"),
+            textStyle = MaterialTheme.typography.bodyLarge.copy(color = composerScheme.onSurface),
+            cursorBrush = SolidColor(composerScheme.primary),
+            maxLines = 5,
+            decorationBox = { innerTextField ->
+              Box {
+                if (draft.isEmpty()) {
+                  Text(
+                    text = stringResource(R.string.side_chat_input_placeholder),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = composerScheme.onSurfaceVariant,
+                  )
+                }
+                innerTextField()
+              }
+            },
+          )
+          if (!expanded) {
+            SideChatComposerButtons(
+              hasText = hasText,
+              isZh = isZh,
+              onSend = onSend,
+            )
+          }
+        }
+        if (expanded) {
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+            horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            SideChatComposerButtons(
+              hasText = hasText,
+              isZh = isZh,
+              onSend = onSend,
+            )
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun SideChatComposerButtons(
+  hasText: Boolean,
+  isZh: Boolean,
+  onSend: () -> Unit,
+) {
+  if (hasText) {
+    val sendLabel = if (isZh) "发送" else "Send"
+    IconButton(
+      onClick = onSend,
+      modifier = Modifier
+        .size(width = COMPOSER_ACTION_TOUCH_WIDTH, height = COMPOSER_ACTION_TOUCH_HEIGHT)
+        .semantics { contentDescription = sendLabel }
+        .testTag("side-chat-send"),
+    ) {
+      Box(
+        Modifier
+          .size(COMPOSER_ACTION_CIRCLE_SIZE)
+          .background(LocalChatColors.current.action, CircleShape),
+        contentAlignment = Alignment.Center,
+      ) {
+        Icon(
+          painterResource(R.drawable.action_arrow_up),
+          contentDescription = null,
+          modifier = Modifier.size(16.dp),
+          tint = LocalChatColors.current.onAction,
+        )
+      }
+    }
+  }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SideChatRowBubble(
   row: SideChatMessageRow,
+  isRunning: Boolean,
+  stopping: Boolean,
+  isZh: Boolean,
   onCopy: () -> Unit,
   onQuote: () -> Unit,
+  onAbort: () -> Unit,
 ) {
   if (row.role == "user") {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
@@ -530,6 +629,22 @@ private fun SideChatRowBubble(
             onQuote()
           },
         )
+        if (isRunning) {
+          DropdownMenuItem(
+            text = {
+              Text(
+                if (stopping) (if (isZh) "正在停止" else "Stopping")
+                else (if (isZh) "停止回答" else "Stop"),
+                color = MaterialTheme.colorScheme.error,
+              )
+            },
+            enabled = !stopping,
+            onClick = {
+              menuOpen = false
+              onAbort()
+            },
+          )
+        }
       }
     }
   }

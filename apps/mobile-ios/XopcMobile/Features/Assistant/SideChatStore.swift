@@ -25,8 +25,34 @@ final class SideChatStore {
     var stoppingIDs: Set<String> = []
     var errorByID: [String: String] = [:]
 
+    @MainActor
+    private final class SideChatSendSlot {
+        private var completed = false
+        private var waiters: [CheckedContinuation<Void, Never>] = []
+
+        func wait() async {
+            guard !completed else { return }
+            await withCheckedContinuation { continuation in
+                waiters.append(continuation)
+            }
+        }
+
+        func finish() {
+            guard !completed else { return }
+            completed = true
+            let pending = waiters
+            waiters.removeAll()
+            for waiter in pending {
+                waiter.resume()
+            }
+        }
+    }
+
     private var gatewayScope = ""
     private var runTasks: [String: Task<Void, Never>] = [:]
+    private var runTaskRunIDs: [String: String] = [:]
+    private var sendInFlightByID: [String: Int] = [:]
+    private var sendSlotByID: [String: SideChatSendSlot] = [:]
     private var heartbeatTask: Task<Void, Never>?
     private var pendingCreateAfterQuota: (parentID: String, selections: [SideChatSelection])?
     private var isSyncing = false
@@ -38,6 +64,12 @@ final class SideChatStore {
             task.cancel()
         }
         runTasks.removeAll()
+        runTaskRunIDs.removeAll()
+        for slot in sendSlotByID.values {
+            slot.finish()
+        }
+        sendInFlightByID.removeAll()
+        sendSlotByID.removeAll()
         items = []
         openID = nil
         sheetPresented = false
@@ -112,10 +144,12 @@ final class SideChatStore {
     }
 
     func collapse() {
+        guard sheetPresented else { return }
         sheetPresented = false
     }
 
     func closeQuotaSheet() {
+        guard quotaSheetPresented || quotaError != nil || pendingCreateAfterQuota != nil else { return }
         quotaSheetPresented = false
         quotaError = nil
         pendingCreateAfterQuota = nil
@@ -212,6 +246,7 @@ final class SideChatStore {
         endedByID[id] = reason
         runTasks[id]?.cancel()
         runTasks.removeValue(forKey: id)
+        runTaskRunIDs.removeValue(forKey: id)
         liveTextByID.removeValue(forKey: id)
         if let rows = rowsByID[id], rows.count > SideChatPresentation.maxReadingMessages {
             rowsByID[id] = Array(rows.suffix(SideChatPresentation.maxReadingMessages))
@@ -235,6 +270,9 @@ final class SideChatStore {
     private func cleanupLocal(_ id: String) {
         runTasks[id]?.cancel()
         runTasks.removeValue(forKey: id)
+        runTaskRunIDs.removeValue(forKey: id)
+        sendInFlightByID.removeValue(forKey: id)
+        sendSlotByID.removeValue(forKey: id)?.finish()
         rowsByID.removeValue(forKey: id)
         liveTextByID.removeValue(forKey: id)
         draftsByID.removeValue(forKey: id)
@@ -290,25 +328,53 @@ extension SideChatStore {
         return rows
     }
 
+    private func freezeLiveAssistantText(for id: String) {
+        guard let live = liveTextByID.removeValue(forKey: id) else { return }
+        let trimmed = live.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        rowsByID[id, default: []].append(
+            SideChatMessageRow(id: "live-frozen-\(UUID().uuidString.lowercased())", role: "assistant", text: live, timestamp: .now)
+        )
+    }
+
     func sendMessage(id: String, using configuration: GatewayConfiguration) async {
-        guard let current = item(for: id), endedByID[id] == nil, !sendingIDs.contains(id) else { return }
+        guard let current = item(for: id), endedByID[id] == nil else { return }
         let draftText = draftsByID[id]?.text ?? ""
         let trimmed = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
 
-        let isSteer = current.isRunning
         let clientMessageID = "sc-ios-\(UUID().uuidString.lowercased())"
         draftsByID[id] = SideChatDraft(text: "")
         errorByID.removeValue(forKey: id)
+        sendInFlightByID[id, default: 0] += 1
         sendingIDs.insert(id)
-        defer { sendingIDs.remove(id) }
 
+        freezeLiveAssistantText(for: id)
         let optimistic = SideChatMessageRow(id: clientMessageID, role: "user", text: trimmed, timestamp: .now)
         rowsByID[id, default: []].append(optimistic)
         if (current.preview ?? "").isEmpty {
             mutateItem(id) { $0.preview = String(trimmed.prefix(80)) }
         }
 
+        let previousSlot = sendSlotByID[id]
+        let currentSlot = SideChatSendSlot()
+        sendSlotByID[id] = currentSlot
+        await previousSlot?.wait()
+        defer {
+            let remaining = max(0, (sendInFlightByID[id] ?? 1) - 1)
+            sendInFlightByID[id] = remaining
+            if remaining == 0 {
+                sendInFlightByID.removeValue(forKey: id)
+                sendingIDs.remove(id)
+            }
+            if sendSlotByID[id] === currentSlot {
+                sendSlotByID.removeValue(forKey: id)
+            }
+            currentSlot.finish()
+        }
+
+        guard let latest = item(for: id), endedByID[id] == nil else { return }
+        let isSteer = latest.isRunning
         let client = GatewayClient(configuration: configuration)
         do {
             let result = try await client.sendSideChatInput(
@@ -356,18 +422,24 @@ extension SideChatStore {
 
 private extension SideChatStore {
     private func ensureRunStream(sideChatID: String, runID: String, using configuration: GatewayConfiguration) {
-        if runTasks[sideChatID] != nil {
+        if runTasks[sideChatID] != nil, runTaskRunIDs[sideChatID] == runID {
             return
         }
+        runTasks[sideChatID]?.cancel()
+        runTaskRunIDs[sideChatID] = runID
         let client = GatewayClient(configuration: configuration)
         runTasks[sideChatID] = Task { [weak self] in
             defer {
                 Task { @MainActor [weak self] in
-                    self?.runTasks.removeValue(forKey: sideChatID)
+                    if self?.runTaskRunIDs[sideChatID] == runID {
+                        self?.runTasks.removeValue(forKey: sideChatID)
+                        self?.runTaskRunIDs.removeValue(forKey: sideChatID)
+                    }
                 }
             }
             do {
                 for try await event in client.streamRun(runID: runID) {
+                    guard !Task.isCancelled else { return }
                     await MainActor.run { [weak self] in
                         self?.applyStreamEvent(event, sideChatID: sideChatID, using: configuration)
                     }
@@ -376,8 +448,10 @@ private extension SideChatStore {
                     }
                 }
             } catch {
+                if Task.isCancelled { return }
                 // Reconcile on disconnect via refreshDetail below.
             }
+            guard !Task.isCancelled else { return }
             await self?.refreshDetail(sideChatID, using: configuration)
         }
     }
@@ -387,6 +461,23 @@ private extension SideChatStore {
             unreadIDs.insert(sideChatID)
         }
         switch event.name {
+        case "user_message":
+            if let userMsg = event.userMessage {
+                freezeLiveAssistantText(for: sideChatID)
+                let cid = userMsg.clientMessageId
+                if let cid, !cid.isEmpty,
+                   rowsByID[sideChatID]?.contains(where: { $0.id == cid }) == true
+                {
+                    break
+                }
+                let trimmed = userMsg.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty {
+                    let rowID = cid ?? "sc-steer-\(event.sequence)"
+                    rowsByID[sideChatID, default: []].append(
+                        SideChatMessageRow(id: rowID, role: "user", text: trimmed, timestamp: .now)
+                    )
+                }
+            }
         case "assistant_delta":
             if let delta = event.delta {
                 liveTextByID[sideChatID, default: ""] += delta
