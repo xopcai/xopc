@@ -33,7 +33,7 @@ describe('prompt tool capability boundaries', () => {
     const prompt = buildSystemPrompt('/ws', { toolNames: [' SKILL_VIEW ', 'EXEC_COMMAND', 'SESSION_STATUS'], userTimezone: 'Asia/Shanghai' });
     expect(prompt).toContain('SKILL_VIEW(name)');
     expect(prompt).toContain('use `EXEC_COMMAND` with a sufficient timeout');
-    expect(prompt).toContain('use `SESSION_STATUS`');
+    expect(prompt).toContain('or `SESSION_STATUS`.');
     expect(prompt).not.toContain('skill_view');
   });
 
