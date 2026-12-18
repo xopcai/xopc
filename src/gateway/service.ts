@@ -275,7 +275,13 @@ export class GatewayService {
     suspendForTakeover: (conversationId, checkpoint) => {
       const runId = this.agentRunner?.getActiveRunId(conversationId);
       if (!runId) return;
-      requireBrowserAssistance(conversationId, runId, `managed-takeover:${runId}`, checkpoint, false);
+      requireBrowserAssistance(
+        conversationId,
+        runId,
+        `managed-takeover:${runId}`,
+        hasActiveExternalTurn(conversationId) ? { ...checkpoint, toolSurface: 'mcp' } : checkpoint,
+        false,
+      );
       void this.agentRunner.abortAgentRun(runId).catch(() => {});
     },
     resumeBrowserAssistance: (conversationId, waitId) => this.resumeBrowserAssistance(conversationId, waitId),

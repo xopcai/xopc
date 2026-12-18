@@ -18,7 +18,7 @@ import { getSessionInteractionPolicy } from '../session/interaction-policy-state
 import { injectSourceContextsIntoUserMessage } from '../source-context/injector.js';
 import { summarizeSourceContext, type AgentSourceContext } from '../source-context/types.js';
 import { AsyncQueue } from '../service/async-queue.js';
-import { activeRuns, PendingMcpSurfaces, type SteerExternalTurnOptions } from './active-turns.js';
+import { activeRuns, PendingMcpBrowserActivities, PendingMcpSurfaces, type SteerExternalTurnOptions } from './active-turns.js';
 import { clearExternalSessionApprovals } from './approval-memory.js';
 import { resolveExternalPermissionMode } from './permission-mode.js';
 import { prepareExternalAttachments } from './attachments.js';
@@ -245,6 +245,7 @@ export async function* runExternalProjectTurn(
   const thoughts = new Map<string, string>();
   const tools = new Map<string, { toolCallId: string; tool: ExternalRuntimeToolCall }>();
   let pendingMcpSurfaces = new PendingMcpSurfaces();
+  let pendingMcpBrowser = new PendingMcpBrowserActivities();
   const finishedTools = new Set<string>();
   const finishedMessages = new Set<string>();
   const finishedThoughts = new Set<string>();
@@ -404,10 +405,14 @@ export async function* runExternalProjectTurn(
       });
       if (embedded) baseDetails.delivery = embedded;
     }
+    const capabilityId = normalizeXopcCapabilityId(tracked.tool.toolName);
     if (!isError) {
-      const capabilityId = normalizeXopcCapabilityId(tracked.tool.toolName);
       const surface = pendingMcpSurfaces.take(capabilityId, tracked.tool.args, baseDetails);
       if (surface) baseDetails.delivery ??= surface;
+    }
+    const browserDetails = pendingMcpBrowser.take(capabilityId, tracked.tool.args);
+    if (browserDetails) {
+      Object.assign(baseDetails, browserDetails);
     }
     const normalized = { content, details: baseDetails };
 
@@ -828,6 +833,7 @@ export async function* runExternalProjectTurn(
           thoughts.clear();
           tools.clear();
           pendingMcpSurfaces = new PendingMcpSurfaces();
+          pendingMcpBrowser = new PendingMcpBrowserActivities();
           finishedTools.clear();
           finishedMessages.clear();
           finishedThoughts.clear();
@@ -905,6 +911,7 @@ export async function* runExternalProjectTurn(
   activeRuns.set(conversationId, {
     runId, stop, finished: runPromise, steer: handleSteerRequest,
     get pendingMcpSurfaces() { return pendingMcpSurfaces; },
+    get pendingMcpBrowser() { return pendingMcpBrowser; },
   });
   void runPromise.catch(() => {});
   try {

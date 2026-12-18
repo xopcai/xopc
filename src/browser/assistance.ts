@@ -13,6 +13,7 @@ import type { BrowserAssistanceCategory } from './takeover-detection.js';
 export interface BrowserAssistanceCheckpoint {
   resumeId?: string;
   browserTarget?: 'builtin' | 'chrome';
+  toolSurface?: 'browser_use' | 'mcp';
   browserSessionId: string;
   category?: BrowserAssistanceCategory;
   reason: string;
@@ -201,6 +202,8 @@ export function queueBrowserAssistance(
     const target = wait.checkpoint.browserTarget ? `，browserTarget: "${wait.checkpoint.browserTarget}"` : '';
     const observeHint = resume
       ? `使用 delegate_subagent(mode="browser", resumeId="${resume.resumeId}"${target}) 恢复原浏览器任务，先观察当前页面，避免重复执行已完成的操作。`
+      : wait.checkpoint.toolSurface === 'mcp'
+      ? `请先调用 xopc_browser_read 的 observe（sessionId: "${wait.checkpoint.browserSessionId}"）读取当前最新页面状态，不要重复用户已经完成的登录或表单操作，然后继续完成原任务。`
       : isEmbedded
       ? '请先调用 browser_use 的 observe（无需传 sessionId）读取当前最新页面状态，不要重复用户已经完成的登录或表单操作，然后继续完成原任务。'
       : `请先调用 browser_use 的 observe（sessionId: "${wait.checkpoint.browserSessionId}"${target}）读取当前最新页面状态，不要重复用户已经完成的登录或表单操作，然后继续完成原任务。`;

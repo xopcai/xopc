@@ -246,6 +246,8 @@ export interface FormatBrowserObservationOptions {
   forceFull?: boolean;
   /** Safe, password-free Vault metadata matching this observation's exact origin. */
   vaultEntries?: readonly BrowserVaultEntryMeta[];
+  /** Tool call name to reference in takeover hints (defaults to `browser_use`). */
+  takeoverToolName?: string;
 }
 
 export function shouldEmitDeltaObservation(
@@ -403,6 +405,7 @@ export function formatBrowserObservation(
   }
   const barrier = detectBrowserTakeoverBarrier(observation);
   const vaultEntries = opts?.vaultEntries ?? [];
+  const takeoverTool = opts?.takeoverToolName?.trim() || 'browser_use';
   if (barrier?.category === 'login' && vaultEntries.length > 0) {
     const fillable = vaultEntries.filter((entry) => entry.policy !== 'manual_only');
     const hadPreviousLogin = vaultEntries.some((entry) => typeof entry.lastUsedAt === 'number');
@@ -416,11 +419,11 @@ export function formatBrowserObservation(
     );
     if (fillable.length > 0) {
       footerLines.push(
-        `Takeover hint (login): ${barrier.hint} You can call browser_use(action="fill_credential", credentialId=${JSON.stringify(fillable[0]!.id)}) to securely fill saved credentials (passwords stay hidden from you), or call browser_use(action="request_user", category="login", reason="...") if QR sign-in, CAPTCHA, or manual login is required. Replying in plain text without calling request_user will close the live browser preview.`,
+        `Takeover hint (login): ${barrier.hint} You can call browser_use(action="fill_credential", credentialId=${JSON.stringify(fillable[0]!.id)}) to securely fill saved credentials (passwords stay hidden from you), or call ${takeoverTool}(action="request_user", category="login", reason="...") if QR sign-in, CAPTCHA, or manual login is required. Replying in plain text without calling request_user will close the live browser preview.`,
       );
     } else {
       footerLines.push(
-        `Takeover hint (login): ${barrier.hint} Saved logins are manual-only; call browser_use(action="request_user", category="login", reason="...") so the user can take over and fill from the Vault toolbar. Replying in plain text without calling request_user will close the live browser preview.`,
+        `Takeover hint (login): ${barrier.hint} Saved logins are manual-only; call ${takeoverTool}(action="request_user", category="login", reason="...") so the user can take over and fill from the Vault toolbar. Replying in plain text without calling request_user will close the live browser preview.`,
       );
     }
   } else if (barrier) {
@@ -429,7 +432,7 @@ export function formatBrowserObservation(
       ? ` Saved 2FA authenticator is available in the Vault toolbar (${totpEntries[0]!.label}) once the user takes over.`
       : '';
     footerLines.push(
-      `Takeover hint (${barrier.category}): ${barrier.hint}${totpNote} If this step blocks the task, call browser_use(action="request_user", category="${barrier.category}", reason="...") now to keep the browser open for interactive user takeover. Replying in plain text without calling request_user will close the live browser preview.`,
+      `Takeover hint (${barrier.category}): ${barrier.hint}${totpNote} If this step blocks the task, call ${takeoverTool}(action="request_user", category="${barrier.category}", reason="...") now to keep the browser open for interactive user takeover. Replying in plain text without calling request_user will close the live browser preview.`,
     );
   }
   footerLines.push(

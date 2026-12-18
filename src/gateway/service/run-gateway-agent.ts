@@ -1,13 +1,19 @@
 import { currentDeviceExecutionActor } from '../../endpoint-tools/execution-actor.js';
 import { hasGatewayScope } from '../security/gateway-scopes.js';
 import type { RealtimeAudience } from '../../realtime/broker.js';
-import { getBrowserResumeInput, isBrowserAssistanceSuspended } from '../../browser/assistance.js';
+import { getBrowserResumeInput, isBrowserAssistanceSuspended, requireBrowserAssistance } from '../../browser/assistance.js';
+import {
+  detectAssistantBarrierBlocker,
+  detectAssistantTakeoverIntent,
+  detectBrowserTakeoverBarrier,
+  inferTakeoverCategory,
+} from '../../browser/takeover-detection.js';
 import { getConnectionResumeInput, isConnectionSuspended } from '../../storage/sqlite/connection-wait-repository.js';
 import { isClarificationSuspended } from '../../storage/sqlite/clarification-wait-repository.js';
 import { isSecretRequestSuspended } from '../../storage/sqlite/secret-request-repository.js';
 import crypto from 'crypto';
 import type { TurnOrigin } from '@xopcai/endpoint-tools-protocol';
-import { parseAsyncHandleCompletionMessage, parseTurnOutcome } from '@xopcai/gateway-contract';
+import { isBrowserToolActivityId, parseAsyncHandleCompletionMessage, parseTurnOutcome } from '@xopcai/gateway-contract';
 import { getAsyncHandleWakeupInput } from '../../agent/async-handles/wakeup.js';
 
 import type { AgentService } from '../../agent/service.js';
@@ -506,8 +512,29 @@ export async function *runGatewayAgent(
           },
         );
 
+        let externalBrowserUsed = false;
+        let externalBrowserClosed = false;
+        let lastExternalAssistantText = '';
         const mappedEvents = (async function* (): AsyncGenerator<ChatStreamEvent> {
           for await (const event of eventStream) {
+            if (externalAgent) {
+              if (event.type === 'tool_execution_start' && typeof event.toolName === 'string' && isBrowserToolActivityId(event.toolName)) {
+                externalBrowserUsed = true;
+                const action = (event.args as { action?: unknown } | undefined)?.action;
+                externalBrowserClosed = action === 'close';
+              }
+              if ((event.type === 'message_end' || event.type === 'assistant_snapshot') && event.message && typeof event.message === 'object') {
+                const msg = event.message as { role?: unknown; content?: unknown };
+                if (msg.role === 'assistant' && Array.isArray(msg.content)) {
+                  const text = msg.content
+                    .filter((part): part is { type: 'text'; text: string } => Boolean(part && typeof part === 'object' && (part as { type?: unknown }).type === 'text' && typeof (part as { text?: unknown }).text === 'string'))
+                    .map(part => part.text)
+                    .join('\n')
+                    .trim();
+                  if (text) lastExternalAssistantText = text;
+                }
+              }
+            }
             if (event.type === 'error') streamError ??= String(event.content ?? event.message ?? 'Agent run failed');
             if (event.type === 'turn_outcome' && parseTurnOutcome(event.outcome)?.status === 'failed') {
               streamError = parseTurnOutcome(event.outcome)?.summary ?? streamError ?? 'Agent run failed';
@@ -518,6 +545,67 @@ export async function *runGatewayAgent(
         })();
         for await (const event of coalesceThinkingDeltas(mappedEvents)) {
           yield* emitAndYield([event]);
+        }
+
+        if (
+          externalAgent
+          && externalBrowserUsed
+          && !externalBrowserClosed
+          && !streamError
+          && !mergedSignal.aborted
+          && !embeddedAborted
+          && !isBrowserAssistanceSuspended(conversationId, runId)
+        ) {
+          const runtime = agentService.getBrowserRuntime();
+          const liveHandle = runtime.getLiveHandle(conversationId);
+          const embeddedTab = runtime.getEmbeddedAssistanceTarget?.();
+          const extensionTab = runtime.getExtensionAssistanceTarget?.(conversationId);
+          const browserSessionId = liveHandle?.sessionId ?? runtime.getSessionId(conversationId);
+          const lastObservation = runtime.getLastObservationForTask?.(conversationId);
+          const barrier = detectBrowserTakeoverBarrier(lastObservation);
+          const assistantAskedForTakeover = detectAssistantTakeoverIntent(lastExternalAssistantText);
+          const blockedByBarrier = Boolean(barrier) && detectAssistantBarrierBlocker(lastExternalAssistantText);
+          if (
+            browserSessionId
+            && runtime.supportsUserTakeover !== false
+            && (liveHandle || embeddedTab || extensionTab)
+            && (assistantAskedForTakeover || blockedByBarrier)
+          ) {
+            const url = liveHandle?.getUrl() || lastObservation?.url || '';
+            const title = (liveHandle ? await liveHandle.getTitle().catch(() => '') : '') || lastObservation?.title || '';
+            const preferZh = lastExternalAssistantText ? /[\u4e00-\u9fff]/.test(lastExternalAssistantText) : true;
+            const category = barrier?.category ?? inferTakeoverCategory({
+              reason: lastExternalAssistantText,
+              url,
+              observation: lastObservation,
+            });
+            const reason = barrier
+              ? (preferZh ? barrier.defaultReasonZh : barrier.defaultReasonEn)
+              : (preferZh
+                ? '请在浏览器中完成当前操作，完成后点击「完成并交还」继续任务。'
+                : 'Complete the required step in the browser, then click "Done, hand back" to resume.');
+            try {
+              requireBrowserAssistance(conversationId, runId, `auto-takeover:${runId}`, {
+                browserTarget: extensionTab ? 'chrome' : undefined,
+                toolSurface: 'mcp',
+                browserSessionId: embeddedTab?.grantId ?? browserSessionId,
+                category,
+                reason,
+                url,
+                title,
+                embeddedTab,
+                extensionTab,
+              });
+              runtime.pinSession(conversationId);
+              runtime.recordTakeover?.(conversationId, { browserSessionId, reason, url });
+              log.info(
+                { conversationId, runId, category, assistantAskedForTakeover, barrierDetected: Boolean(barrier) },
+                'Auto-triggered browser takeover for external agent to keep live session open',
+              );
+            } catch (err) {
+              log.warn({ err, conversationId, runId }, 'Auto-triggered browser takeover failed for external agent');
+            }
+          }
         }
 
         const connectionSuspended = isConnectionSuspended(conversationId, runId);

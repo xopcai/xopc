@@ -140,8 +140,10 @@ export function createGatewayAgentService(deps: GatewayAgentServiceFactoryDeps):
         deps.emit(type, payload);
         return;
       }
-      const { conversationId, runId, source } = payload as Pick<BrowserPreviewTarget, 'conversationId' | 'runId'>
-        & { source?: Omit<BrowserPreviewTarget, 'conversationId' | 'runId'> };
+      const { conversationId, runId: providedRunId, source } = payload as Pick<BrowserPreviewTarget, 'conversationId'>
+        & { runId?: string; source?: Omit<BrowserPreviewTarget, 'conversationId' | 'runId'> };
+      const runId = providedRunId ?? deps.agentRunner.getActiveRunId(conversationId);
+      if (!runId) return;
       if (source) deps.browserPreviews.setTarget({ conversationId, runId, ...source });
       else deps.browserPreviews.clearTarget(conversationId, runId);
     },

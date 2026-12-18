@@ -484,10 +484,8 @@ export class AgentToolsFactory {
         isTrustedSetupUrl: (taskKey, url) => this.deps.getBrowserSetupService?.()?.allowsVerificationUrl(taskKey, url) === true,
         emit: this.deps.emitBrowserEvent,
         publishPreview: (conversationId, source) => {
-          const runId = getEmbeddedExecutionRunId();
-          if (runId && getEmbeddedExecutionSession() === conversationId) {
-            this.deps.emitBrowserEvent?.('browser.preview.target', { conversationId, runId, source });
-          }
+          const runId = getEmbeddedExecutionSession() === conversationId ? getEmbeddedExecutionRunId() : undefined;
+          this.deps.emitBrowserEvent?.('browser.preview.target', { conversationId, runId, source });
         },
         resolveTarget: (conversationId) => this.resolveBrowserEndpointTarget(conversationId),
         attachedMode: id => getBrowserTabBinding(id)?.mode,
@@ -552,10 +550,8 @@ export class AgentToolsFactory {
       isTrustedSetupUrl: (taskKey, url) => this.deps.getBrowserSetupService?.()?.allowsVerificationUrl(taskKey, url) === true,
       emit: this.deps.emitBrowserEvent,
       publishPreview: (conversationId, source) => {
-        const runId = getEmbeddedExecutionRunId();
-        if (runId && getEmbeddedExecutionSession() === conversationId) {
-          this.deps.emitBrowserEvent?.('browser.preview.target', { conversationId, runId, source });
-        }
+        const runId = getEmbeddedExecutionSession() === conversationId ? getEmbeddedExecutionRunId() : undefined;
+        this.deps.emitBrowserEvent?.('browser.preview.target', { conversationId, runId, source });
       },
       resolveTarget: builtin ? undefined : id => this.resolveBrowserEndpointTarget(id),
       attachedMode: id => getBrowserTabBinding(id)?.mode,
