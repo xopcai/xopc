@@ -26,10 +26,21 @@ export class GatewayHttpError extends Error {
 async function responseError(res: Awaited<ReturnType<typeof undiciFetch>>): Promise<GatewayHttpError> {
   const body = await res.json().catch(() => null) as { code?: unknown; operationId?: unknown; error?: unknown } | null;
   const code = CapabilityErrorCodeSchema.safeParse(body?.code);
-  const parsedCode = code.success ? code.data : undefined;
-  const rawHint = parsedCode && parsedCode !== 'INTERNAL' && parsedCode !== 'OUTCOME_UNKNOWN' && typeof body?.error === 'string'
+  const parsedCode: CapabilityErrorCode | undefined = code.success
+    ? code.data
+    : res.status === 429
+      ? 'RATE_LIMITED'
+      : undefined;
+  let rawHint = parsedCode && parsedCode !== 'INTERNAL' && parsedCode !== 'OUTCOME_UNKNOWN' && typeof body?.error === 'string'
     ? body.error.slice(0, 300)
     : undefined;
+  if (!rawHint && res.status === 429) {
+    const retryAfter = res.headers.get('retry-after')?.trim();
+    const retrySeconds = retryAfter && /^\d+$/.test(retryAfter) ? Number(retryAfter) : undefined;
+    rawHint = retrySeconds !== undefined
+      ? `Rate limit exceeded; retry after ${retrySeconds}s.`
+      : 'Rate limit exceeded; back off and retry.';
+  }
   return new GatewayHttpError(
     res.status,
     parsedCode,

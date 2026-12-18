@@ -43,6 +43,9 @@ export const McpFileListOutput = z.object({
   spaceId: z.string(),
   path: z.string(),
   items: z.array(fileResourceSummarySchema),
+  total: z.number().optional(),
+  hasMore: z.boolean().optional(),
+  truncated: z.boolean().optional(),
 });
 
 export const McpFileSearchOutput = z.object({
@@ -55,6 +58,12 @@ export const McpFileSearchOutput = z.object({
     relativePath: z.string(),
     kind: z.enum(['file', 'directory']),
   })),
+  totalHits: z.number().optional(),
+  hasMore: z.boolean().optional(),
+  truncated: z.boolean().optional(),
+  spacesSearched: z.number().optional(),
+  totalSpaces: z.number().optional(),
+  spacesTruncated: z.boolean().optional(),
 });
 
 export const McpFileReadOutput = z.object({
@@ -168,10 +177,15 @@ export function registerWorkspaceFiles(dispatcher: CapabilityDispatcher, getFile
       }
       try {
         const items = await getFiles().children(spaceId, path);
+        const sliced = items.slice(0, limit).map(summarizeResource);
+        const hasMore = items.length > limit;
         return {
           spaceId,
           path,
-          items: items.slice(0, limit).map(summarizeResource),
+          items: sliced,
+          total: items.length,
+          hasMore,
+          ...(hasMore ? { truncated: true } : {}),
         };
       } catch (error) {
         mapFileError(error);
@@ -197,13 +211,21 @@ export function registerWorkspaceFiles(dispatcher: CapabilityDispatcher, getFile
       }
       try {
         const files = getFiles();
+        const allowedProjects = context.mcpProjectIds?.length ? new Set(context.mcpProjectIds) : undefined;
+        const matchesAllowedProjects = (space: { bindings: Array<{ kind: string; id: string }> }) =>
+          !allowedProjects || space.bindings.some(binding => binding.kind === 'project' && allowedProjects.has(binding.id));
         const spaces = spaceId
-          ? [await files.get(spaceId)].filter(isWorkspaceSpace)
-          : (await files.list()).filter(isWorkspaceSpace).filter(space =>
-              !projectId || space.bindings.some(binding => binding.kind === 'project' && binding.id === projectId),
-            );
+          ? [await files.get(spaceId)].filter(isWorkspaceSpace).filter(matchesAllowedProjects)
+          : (await files.list())
+              .filter(isWorkspaceSpace)
+              .filter(matchesAllowedProjects)
+              .filter(space =>
+                !projectId || space.bindings.some(binding => binding.kind === 'project' && binding.id === projectId),
+              );
         const perSpace = Math.max(5, Math.min(limit, 25));
-        const nested = await Promise.all(spaces.slice(0, 12).map(async space => {
+        const searchedSpaces = spaces.slice(0, 12);
+        const spacesTruncated = spaces.length > searchedSpaces.length;
+        const nested = await Promise.all(searchedSpaces.map(async space => {
           const matches = await fuzzySearchWorkspaceFiles(space.root, query, perSpace).catch(() => []);
           return matches.map(match => ({
             id: fileResourceId(space.id, match.path),
@@ -214,7 +236,19 @@ export function registerWorkspaceFiles(dispatcher: CapabilityDispatcher, getFile
             kind: (match.isDirectory ? 'directory' : 'file') as 'file' | 'directory',
           }));
         }));
-        return { query, hits: nested.flat().slice(0, limit) };
+        const allHits = nested.flat();
+        const hits = allHits.slice(0, limit);
+        const hasMore = allHits.length > limit || spacesTruncated;
+        return {
+          query,
+          hits,
+          totalHits: allHits.length,
+          hasMore,
+          ...(hasMore ? { truncated: true } : {}),
+          spacesSearched: searchedSpaces.length,
+          totalSpaces: spaces.length,
+          ...(spacesTruncated ? { spacesTruncated: true } : {}),
+        };
       } catch (error) {
         mapFileError(error);
       }

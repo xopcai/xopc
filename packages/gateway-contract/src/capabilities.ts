@@ -30,8 +30,8 @@ export const SettingsSectionSchema = z.union([
   z.string().regex(/^ext\/[a-z0-9_-]+(?:\/[a-z0-9_-]+)?$/i).max(512),
 ]);
 export const CapabilityErrorCodeSchema = z.enum([
-  'INVALID_INPUT', 'FORBIDDEN', 'NOT_FOUND', 'REVISION_CONFLICT', 'CONTRACT_CHANGED',
-  'APPROVAL_REQUIRED', 'IN_PROGRESS', 'UNAVAILABLE', 'OUTCOME_UNKNOWN', 'CANCELLED', 'INTERNAL',
+  'INVALID_INPUT', 'FORBIDDEN', 'SCOPE_DENIED', 'NOT_FOUND', 'REVISION_CONFLICT', 'CONTRACT_CHANGED',
+  'APPROVAL_REQUIRED', 'IN_PROGRESS', 'RATE_LIMITED', 'UNAVAILABLE', 'OUTCOME_UNKNOWN', 'CANCELLED', 'INTERNAL',
 ]);
 export type CapabilityErrorCode = z.infer<typeof CapabilityErrorCodeSchema>;
 

@@ -17,6 +17,7 @@ import { AutomationService } from '../../automations/index.js';
 import { resolveEffectiveAgentConfigForAgent } from '../../config/agent-profile.js';
 import { loadConfig } from '../../config/index.js';
 import { colors } from '../utils/colors.js';
+import { CLI_EXIT, emitCliError, requireDestructiveConfirmation } from '../utils/agent-cli.js';
 
 export function registerAgentsCli(program: Command): void {
   const agents = program
@@ -56,18 +57,56 @@ export function registerAgentsCli(program: Command): void {
     .argument('<name>', 'Agent display name / id seed')
     .option('--workspace <dir>', 'Workspace directory for this agent')
     .option('--model <id>', 'Model id (e.g. anthropic/claude-sonnet-4-5)')
+    .option('--if-not-exists', 'Return the existing Agent instead of failing when it already exists', false)
     .option('--json', 'Output JSON summary')
     .action(
       async (
         name: string,
-        opts: { workspace?: string; model?: string; json?: boolean },
+        opts: { workspace?: string; model?: string; ifNotExists?: boolean; json?: boolean },
       ) => {
         const idRes = validateAgentIdForNewAgent(undefined, name);
         if (idRes.ok === false) {
-          console.error(colors.red('Error:'), idRes.error);
-          process.exit(1);
+          emitCliError(idRes.error, {
+            code: 'INVALID_INPUT',
+            exitCode: CLI_EXIT.INVALID_INPUT,
+            json: opts.json,
+          });
+          return;
         }
         const agentId = idRes.agentId;
+
+        const existing = new AgentCatalogRepository()
+          .snapshot()
+          .agents.find((a) => normalizeAgentId(a.id) === agentId);
+        if (existing) {
+          if (opts.ifNotExists) {
+            const wsPath = resolveAgentWorkspaceDir(agentId);
+            const adPath = resolveAgentDir(agentId);
+            const payload = {
+              agentId,
+              workspace: wsPath,
+              agentDir: adPath,
+              model: resolveEffectiveAgentConfigForAgent(agentId).config.models.chat.primary,
+              action: 'noop',
+              alreadyExists: true,
+            };
+            if (opts.json) {
+              console.log(JSON.stringify(payload, null, 2));
+            } else {
+              console.log(colors.green('✓'), `Agent "${agentId}" already exists (no-op)`);
+              console.log(`  Workspace:  ${wsPath}`);
+              console.log(`  Agent dir:  ${adPath}`);
+            }
+            return;
+          }
+          emitCliError(`Agent "${agentId}" already exists`, {
+            code: 'CONFLICT',
+            exitCode: CLI_EXIT.CONFLICT,
+            nextCommand: `xopc agents add ${JSON.stringify(name)} --if-not-exists`,
+            json: opts.json,
+          });
+          return;
+        }
 
         const workspace = opts.workspace?.trim();
         await new AgentCatalogService().create({
@@ -83,7 +122,7 @@ export function registerAgentsCli(program: Command): void {
         const wsPath = resolveAgentWorkspaceDir(agentId);
         const adPath = resolveAgentDir(agentId);
 
-        const payload = { agentId, workspace: wsPath, agentDir: adPath, model: opts.model };
+        const payload = { agentId, workspace: wsPath, agentDir: adPath, model: opts.model, action: 'created' };
         if (opts.json) {
           console.log(JSON.stringify(payload, null, 2));
         } else {
@@ -115,16 +154,35 @@ export function registerAgentsCli(program: Command): void {
     .description('Remove an Agent from the catalog (optional on-disk cleanup)')
     .argument('<id>', 'Agent id')
     .option('--purge', 'Also delete workspace and ~/.xopc/agents/<id> data', false)
+    .option('-y, --yes', 'Skip confirmation prompt (required for --purge in non-interactive shells)', false)
     .option('--json', 'Output JSON summary')
-    .action(async (id: string, opts: { purge?: boolean; json?: boolean }) => {
+    .action(async (id: string, opts: { purge?: boolean; yes?: boolean; json?: boolean }) => {
+      const purged = opts.purge === true;
+      if (purged) {
+        const check = await requireDestructiveConfirmation({
+          action: `delete agent "${id}" and purge on-disk workspace/state`,
+          message: `Permanently delete agent "${id}" and its on-disk workspace/state?`,
+          confirmed: opts.yes === true,
+          confirmFlag: '--yes',
+          json: opts.json === true,
+        });
+        if (!check.confirmed) return;
+      }
       let removedBindings: number;
       try {
-        ({ removedBindings } = await new AgentCatalogService().delete(id, { purge: opts.purge }));
+        ({ removedBindings } = await new AgentCatalogService().delete(id, { purge: purged }));
       } catch (error) {
-        console.error(colors.red('Error:'), error instanceof Error ? error.message : String(error));
-        process.exit(1);
+        const message = error instanceof Error ? error.message : String(error);
+        const isNotFound = /not found|does not exist|unknown agent/i.test(message);
+        const isConflict = /default|last agent|cannot delete|in use/i.test(message);
+        emitCliError(message, {
+          code: isNotFound ? 'NOT_FOUND' : isConflict ? 'CONFLICT' : 'INVALID_INPUT',
+          exitCode: isNotFound ? CLI_EXIT.NOT_FOUND : isConflict ? CLI_EXIT.CONFLICT : CLI_EXIT.INVALID_INPUT,
+          ...(isNotFound ? { nextCommand: 'xopc agents list' } : {}),
+          json: opts.json,
+        });
+        return;
       }
-      const purged = opts.purge === true;
       const payload = { deleted: id, removedBindings, purged };
       if (opts.json) {
         console.log(JSON.stringify(payload, null, 2));

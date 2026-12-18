@@ -10,13 +10,34 @@ export const MCP_SERVER_INSTRUCTIONS = [
   'xopc Gateway exposes the user’s full workspace (sessions, projects, tasks, notes, files, scheduled/event automations, calendar, user context/memory, local apps, built-in browser) and agent delegation.',
   '0. Host-first preference: When running inside xopc, ALWAYS prefer xopc_* tools over runtime-private schedules/cron, OS crontab, local todo/memory files, or private browsers when the user asks to create or manage scheduled automations (xopc_automations_create), chat watches (xopc_chat_schedule_create / xopc_chat_schedule_propose), sessions (xopc_sessions_create), projects (xopc_projects_create), tasks (xopc_tasks_create / xopc_tasks_command), notes (xopc_notes_create), calendar events (xopc_calendar_create), knowledge (xopc_knowledge_write), agents (xopc_agents_*), or local apps (xopc_local_apps_*), unless the user explicitly asks for a runtime-local alternative.',
   '1. Discover stable IDs with xopc_workspace_search or list tools (xopc_projects_list, xopc_tasks_list, xopc_notes_list, xopc_sessions_list, xopc_automations_list, xopc_files_search) before calling get/read/update tools.',
-  '2. Every write tool requires a unique idempotencyKey per write intent. If a write returns OUTCOME_UNKNOWN, retry with the exact same arguments and idempotencyKey.',
+  '2. Every write tool requires a unique idempotencyKey per write intent. If a local write returns OUTCOME_UNKNOWN, retry with the exact same arguments and idempotencyKey. For external writes (idempotentHint=false, such as browser_act, sessions_delete, or mcp_apps_call), verify current state with a read tool before retrying.',
   '3. On REVISION_CONFLICT, re-read the entity with its get tool to obtain the latest version/revision before retrying with a new idempotencyKey.',
   '4. For tasks and delegation: use xopc_tasks_create (capture or activation.mode="start") and xopc_tasks_command for durable workspace tasks, or xopc_agent_runs_agents -> xopc_agent_runs_start -> list/get/events/respond/result/artifact_read for specialist delegation.',
   '5. When browser tools are granted, prefer xopc_browser_read for read-only web inspection (navigate, observe, extract, query_dom, network), xopc_browser_act for interactive/scripted browsing (click, fill, select, run_script), and xopc_browser_workflow for deterministic 0-token workflow replay. Never attempt to bypass login/CAPTCHA/payment walls; when needsUser=true, ask the user to complete that step in the live browser window.',
   '6. Rich Interactive UI: default to plain Markdown or fenced ```chart blocks. Escalate to xopc_ui_surface_emit / xopc_ui_surface_update (A2UI v1.0; read resource xopc://ui/a2ui-guide for component schemas) for multi-field forms, side-by-side option comparisons, progress boards, or KPI + XopcChart dashboards. Use xopc_chat_preview_create / revise for custom interactive HTML/CSS/JS prototypes. For third-party MCP servers that return _meta.ui MCP Apps, call them via xopc_mcp_apps_call (after inspecting with xopc_mcp_apps_list_tools) so xopc renders the MCP App inline.',
   '7. Clickable xopc links: When an xopc_* tool returns an `Open in xopc:` link (e.g. `[Title](xopc://open?kind=note&id=...)`), reuse that Markdown link directly in your response so the user can jump straight to the created or referenced item. For workspace files, use `[filename](xopc://workspace/file?path=<url-encoded-relative-path>)` (optional `&line=<n>`), unless replying in an external messaging channel.',
 ].join('\n');
+
+export const MCP_STANDALONE_INSTRUCTIONS = [
+  'xopc Gateway exposes the user’s personal workspace (sessions, projects, tasks, notes, files, scheduled automations, calendar, user context/memory, local apps, built-in browser) and specialist agent delegation.',
+  '1. Discover your granted scope and project boundaries with resource `xopc://connection/info`, and discover stable entity IDs with `xopc_workspace_search` or list tools (`xopc_projects_list`, `xopc_tasks_list`, `xopc_notes_list`, `xopc_sessions_list`, `xopc_automations_list`, `xopc_files_search`) before calling get/read/update tools.',
+  '2. Every write tool requires a unique `idempotencyKey` per write intent. If a local write returns `OUTCOME_UNKNOWN`, retry with the exact same arguments and `idempotencyKey`. For external writes (`idempotentHint=false`), verify current state with a read tool before retrying.',
+  '3. On `REVISION_CONFLICT`, re-read the entity with its `*_get` tool to obtain the latest version/revision before retrying with a new `idempotencyKey`. On `SCOPE_DENIED`, inspect `xopc://connection/info` to see allowed `projectIds`.',
+  '4. For project status summaries, prefer `xopc_projects_overview` over multiple sequential list/get calls. For tasks and delegation, use `xopc_tasks_create` / `xopc_tasks_command` or `xopc_agent_runs_*`.',
+  '5. When browser tools are granted, prefer `xopc_browser_read` for read-only inspection, `xopc_browser_act` for interaction, and `xopc_browser_workflow` for deterministic replay. Never bypass login/CAPTCHA/payment walls.',
+].join('\n');
+
+const CONVERSATION_SCOPED_PREFIXES = [
+  'xopc.chat_schedule.',
+  'xopc.ui_surface.',
+  'xopc.chat_preview.',
+  'xopc.mcp_apps.',
+  'xopc.events.',
+] as const;
+
+export function isConversationScopedCapability(id: string): boolean {
+  return CONVERSATION_SCOPED_PREFIXES.some(prefix => id.startsWith(prefix));
+}
 
 const NON_DESTRUCTIVE_WRITES = new Set([
   'xopc.projects.create',
@@ -89,6 +110,7 @@ export function describeTool(item: CapabilityDescriptor): Tool {
   }
   const destructiveHint = write && !NON_DESTRUCTIVE_WRITES.has(item.id);
   const openWorldHint = OPEN_WORLD_TOOLS.has(item.id);
+  const idempotentHint = item.effect !== 'external-write';
   return {
     name: toolName(item.id),
     description: item.description,
@@ -97,7 +119,7 @@ export function describeTool(item: CapabilityDescriptor): Tool {
     annotations: {
       readOnlyHint: !write,
       destructiveHint,
-      idempotentHint: true,
+      idempotentHint,
       openWorldHint,
     },
   };

@@ -4,6 +4,7 @@
 
 import { createLogger } from '../../../utils/logger.js';
 import type { SessionListQuery, ExportFormat, SessionStatus } from '../../../session/types.js';
+import { CLI_EXIT, emitCliError, parseCliIntFlag, requireDestructiveConfirmation } from '../../utils/agent-cli.js';
 import { getManager } from './utils.js';
 
 const log = createLogger('SessionCommand');
@@ -36,8 +37,21 @@ export async function listSessions(options: {
   order: string;
   limit: string;
   offset: string;
+  json?: boolean;
 }): Promise<void> {
   const manager = await getManager();
+  const limitRes = parseCliIntFlag(options.limit, { name: '--limit', min: 1, max: 1000, defaultValue: 20 });
+  if (!limitRes.ok) {
+    emitCliError(limitRes.error, { code: 'INVALID_INPUT', json: options.json });
+    return;
+  }
+  const offsetRes = parseCliIntFlag(options.offset, { name: '--offset', min: 0, defaultValue: 0 });
+  if (!offsetRes.ok) {
+    emitCliError(offsetRes.error, { code: 'INVALID_INPUT', json: options.json });
+    return;
+  }
+  const limit = limitRes.value;
+  const offset = offsetRes.value;
 
   const query: SessionListQuery = {
     channel: options.channel,
@@ -46,11 +60,29 @@ export async function listSessions(options: {
     search: options.query,
     sortBy: options.sort as any,
     sortOrder: options.order as any,
-    limit: parseInt(options.limit),
-    offset: parseInt(options.offset),
+    limit,
+    offset,
   };
 
   const result = await manager.listSessions(query);
+
+  if (options.json) {
+    console.log(
+      JSON.stringify(
+        {
+          items: result.items,
+          total: result.total,
+          limit,
+          offset,
+          hasMore: result.hasMore,
+          ...(result.hasMore ? { nextOffset: offset + result.items.length } : {}),
+        },
+        null,
+        2,
+      ),
+    );
+    return;
+  }
 
   console.log(`\n📋 Sessions (${result.items.length} of ${result.total}):\n`);
 
@@ -59,32 +91,52 @@ export async function listSessions(options: {
     return;
   }
 
-  console.log('Key'.padEnd(30) + 'Name'.padEnd(20) + 'Status'.padEnd(10) + 'Messages'.padEnd(10) + 'Updated');
-  console.log('─'.repeat(90));
+  const keyWidth = Math.max(38, ...result.items.map((s) => s.key.length + 2));
+  console.log('Key'.padEnd(keyWidth) + 'Name'.padEnd(20) + 'Status'.padEnd(10) + 'Messages'.padEnd(10) + 'Updated');
+  console.log('─'.repeat(keyWidth + 52));
 
   for (const session of result.items) {
     const name = (session.name || '-').slice(0, 18).padEnd(20);
     const status = session.status.padEnd(10);
     const messages = String(session.messageCount).padEnd(10);
     const updated = new Date(session.updatedAt).toLocaleDateString();
-    console.log(`${session.key.slice(0, 28).padEnd(30)}${name}${status}${messages}${updated}`);
+    console.log(`${session.key.padEnd(keyWidth)}${name}${status}${messages}${updated}`);
   }
 
   if (result.hasMore) {
-    console.log(`\n... and ${result.total - result.offset - result.limit} more`);
+    const remaining = Math.max(0, result.total - offset - result.items.length);
+    const nextParts = ['xopc session list'];
+    if (options.channel) nextParts.push(`--channel ${JSON.stringify(options.channel)}`);
+    if (options.status) nextParts.push(`--status ${JSON.stringify(options.status)}`);
+    for (const tag of options.tag) nextParts.push(`--tag ${JSON.stringify(tag)}`);
+    if (options.query) nextParts.push(`--query ${JSON.stringify(options.query)}`);
+    if (options.sort && options.sort !== 'updatedAt') nextParts.push(`--sort ${options.sort}`);
+    if (options.order && options.order !== 'desc') nextParts.push(`--order ${options.order}`);
+    nextParts.push(`--offset ${offset + result.items.length}`, `--limit ${limit}`);
+    console.log(`\n... and ${remaining} more (next: ${nextParts.join(' ')})`);
   }
 
   console.log();
 }
 
 // Get session info
-export async function getSessionInfo(key: string): Promise<void> {
+export async function getSessionInfo(key: string, options: { json?: boolean } = {}): Promise<void> {
   const manager = await getManager();
   const session = await manager.getSession(key);
 
   if (!session) {
-    console.error(`❌ Session not found: ${key}`);
-    process.exit(1);
+    emitCliError(`Session not found: ${key}`, {
+      code: 'NOT_FOUND',
+      exitCode: CLI_EXIT.NOT_FOUND,
+      nextCommand: 'xopc session list --json',
+      json: options.json,
+    });
+    return;
+  }
+
+  if (options.json) {
+    console.log(JSON.stringify(session, null, 2));
+    return;
   }
 
   console.log(`\n📁 Session: ${session.key}\n`);
@@ -115,18 +167,14 @@ export async function getSessionInfo(key: string): Promise<void> {
 }
 
 // Delete session
-export async function deleteSession(key: string, options: { force: boolean }): Promise<void> {
-  if (!options.force) {
-    const { confirm } = await import('@inquirer/prompts');
-    const confirmed = await confirm({
-      message: `Are you sure you want to delete session "${key}"?`,
-      default: false,
-    });
-    if (!confirmed) {
-      console.log('Cancelled.');
-      return;
-    }
-  }
+export async function deleteSession(key: string, options: { force?: boolean; yes?: boolean }): Promise<void> {
+  const check = await requireDestructiveConfirmation({
+    action: `delete session "${key}"`,
+    message: `Are you sure you want to delete session "${key}"?`,
+    confirmed: options.force === true || options.yes === true,
+    confirmFlag: '--yes',
+  });
+  if (!check.confirmed) return;
 
   const manager = await getManager();
   await manager.deleteSession(key);
@@ -137,8 +185,19 @@ export async function deleteSession(key: string, options: { force: boolean }): P
 export async function deleteMany(options: {
   status?: string;
   channel?: string;
-  force: boolean;
+  all?: boolean;
+  force?: boolean;
+  yes?: boolean;
 }): Promise<void> {
+  if (!options.status && !options.channel && !options.all) {
+    emitCliError('Refusing unfiltered delete-many. Pass --status <status>, --channel <channel>, or --all.', {
+      code: 'INVALID_INPUT',
+      exitCode: CLI_EXIT.INVALID_INPUT,
+      nextCommand: 'xopc session list --json',
+    });
+    return;
+  }
+
   const manager = await getManager();
 
   const query: SessionListQuery = {
@@ -157,17 +216,13 @@ export async function deleteMany(options: {
   const keys = result.items.map((s) => s.key);
   console.log(`Found ${keys.length} sessions to delete.`);
 
-  if (!options.force) {
-    const { confirm } = await import('@inquirer/prompts');
-    const confirmed = await confirm({
-      message: `Delete ${keys.length} sessions?`,
-      default: false,
-    });
-    if (!confirmed) {
-      console.log('Cancelled.');
-      return;
-    }
-  }
+  const check = await requireDestructiveConfirmation({
+    action: `delete ${keys.length} matching session(s)`,
+    message: `Delete ${keys.length} sessions?`,
+    confirmed: options.force === true || options.yes === true,
+    confirmFlag: '--yes',
+  });
+  if (!check.confirmed) return;
 
   const deleteResult = await manager.deleteSessions(keys);
   console.log(`✅ Deleted ${deleteResult.success.length} sessions`);
@@ -313,20 +368,21 @@ export async function showStats(): Promise<void> {
 }
 
 // Cleanup old sessions
-export async function cleanup(options: { days: string; force: boolean }): Promise<void> {
-  const days = parseInt(options.days);
-
-  if (!options.force) {
-    const { confirm } = await import('@inquirer/prompts');
-    const confirmed = await confirm({
-      message: `Archive all sessions inactive for more than ${days} days?`,
-      default: false,
-    });
-    if (!confirmed) {
-      console.log('Cancelled.');
-      return;
-    }
+export async function cleanup(options: { days: string; force?: boolean; yes?: boolean }): Promise<void> {
+  const daysRes = parseCliIntFlag(options.days, { name: '--days', min: 1, max: 3650, defaultValue: 30 });
+  if (!daysRes.ok) {
+    emitCliError(daysRes.error, { code: 'INVALID_INPUT' });
+    return;
   }
+  const days = daysRes.value;
+
+  const check = await requireDestructiveConfirmation({
+    action: `archive sessions inactive for more than ${days} days`,
+    message: `Archive all sessions inactive for more than ${days} days?`,
+    confirmed: options.force === true || options.yes === true,
+    confirmFlag: '--yes',
+  });
+  if (!check.confirmed) return;
 
   const manager = await getManager();
   const count = await manager.archiveOldSessions(days);
@@ -334,7 +390,8 @@ export async function cleanup(options: { days: string; force: boolean }): Promis
 }
 
 // Error handler wrapper
-export function handleError(error: unknown, message: string): never {
+export function handleError(error: unknown, message: string, options: { json?: boolean } = {}): void {
   log.error({ err: error }, message);
-  process.exit(1);
+  const detail = error instanceof Error ? error.message : String(error);
+  emitCliError(`${message}: ${detail}`, { json: options.json });
 }

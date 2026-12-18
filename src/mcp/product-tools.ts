@@ -26,7 +26,7 @@ import { mcpSessionTools, registerSessionTools } from './session-tools.js';
 import { mcpUiSurfaceTools, registerUiSurfaceTools } from './ui-surface-tools.js';
 import { mcpUserContextTools, registerUserContextTools } from './user-context-tools.js';
 import { mcpFileTools, registerWorkspaceFiles } from './workspace-files.js';
-import { registerWorkspaceSearch, WorkspaceSearchOutput } from './workspace-search.js';
+import { ProjectOverviewOutput, registerWorkspaceSearch, WorkspaceSearchOutput } from './workspace-search.js';
 
 type ProductTool = { scope: GatewayScope; input?: z.ZodType; output: z.ZodType; description?: string };
 
@@ -106,6 +106,7 @@ const productTools = {
   ...mcpUserContextTools,
   'xopc.projects.list': { scope: 'workspace.read', input: ProjectListInputSchema.extend({ limit: listLimit }), output: LocalAppProjectListSchema },
   'xopc.projects.get': { scope: 'workspace.read', output: projectDetail, description: 'Read project planning details and its version by ID.' },
+  'xopc.projects.overview': { scope: 'workspace.read', output: ProjectOverviewOutput, description: 'Single-call project status snapshot combining project details, milestones, recent updates, active tasks, and linked notes.' },
   'xopc.projects.list_milestones': { scope: 'workspace.read', output: LocalAppMilestonesSchema },
   'xopc.projects.list_updates': {
     scope: 'workspace.read',
@@ -440,7 +441,7 @@ export const MCP_TOOLSETS: readonly McpToolsetDefinition[] = [
     includesWrite: false,
     capabilityIds: [
       'xopc.workspace.search',
-      'xopc.projects.list', 'xopc.projects.get', 'xopc.projects.list_milestones', 'xopc.projects.list_updates', 'xopc.projects.list_context',
+      'xopc.projects.list', 'xopc.projects.get', 'xopc.projects.overview', 'xopc.projects.list_milestones', 'xopc.projects.list_updates', 'xopc.projects.list_context',
       'xopc.notes.list', 'xopc.notes.get', 'xopc.notes.history', 'xopc.notes.snapshot', 'xopc.notes.project_summaries',
       'xopc.tasks.list', 'xopc.tasks.get', 'xopc.task_runs.list', 'xopc.task_runs.get',
       'xopc.sessions.list', 'xopc.sessions.search', 'xopc.sessions.read',
@@ -465,7 +466,7 @@ export const MCP_TOOLSETS: readonly McpToolsetDefinition[] = [
     includesWrite: true,
     capabilityIds: [
       'xopc.workspace.search',
-      'xopc.projects.list', 'xopc.projects.get', 'xopc.projects.list_milestones', 'xopc.projects.list_updates', 'xopc.projects.list_context',
+      'xopc.projects.list', 'xopc.projects.get', 'xopc.projects.overview', 'xopc.projects.list_milestones', 'xopc.projects.list_updates', 'xopc.projects.list_context',
       'xopc.projects.create', 'xopc.projects.update', 'xopc.projects.resolve_workspace', 'xopc.projects.delete', 'xopc.projects.set_pinned',
       'xopc.projects.create_milestone', 'xopc.projects.update_milestone', 'xopc.projects.delete_milestone', 'xopc.projects.create_update',
       'xopc.projects.save_context', 'xopc.projects.remove_context',

@@ -1,15 +1,30 @@
 /**
- * Simple color utilities for CLI output
+ * Simple color utilities for CLI output.
+ * Respects `NO_COLOR`, `FORCE_COLOR`, and non-TTY stdout so piped/agent output stays clean.
  */
 
+function shouldUseColor(): boolean {
+	if (process.env.NO_COLOR !== undefined && process.env.NO_COLOR !== '') {
+		return false;
+	}
+	if (process.env.FORCE_COLOR !== undefined && process.env.FORCE_COLOR !== '0') {
+		return true;
+	}
+	return Boolean(process.stdout.isTTY);
+}
+
+function wrap(code: number): (s: string) => string {
+	return (s: string) => (shouldUseColor() ? `\x1b[${code}m${s}\x1b[0m` : s);
+}
+
 export const colors = {
-	green: (s: string) => `\x1b[32m${s}\x1b[0m`,
-	red: (s: string) => `\x1b[31m${s}\x1b[0m`,
-	yellow: (s: string) => `\x1b[33m${s}\x1b[0m`,
-	cyan: (s: string) => `\x1b[36m${s}\x1b[0m`,
-	blue: (s: string) => `\x1b[34m${s}\x1b[0m`,
-	bold: (s: string) => `\x1b[1m${s}\x1b[0m`,
-	gray: (s: string) => `\x1b[90m${s}\x1b[0m`,
+	green: wrap(32),
+	red: wrap(31),
+	yellow: wrap(33),
+	cyan: wrap(36),
+	blue: wrap(34),
+	bold: wrap(1),
+	gray: wrap(90),
 };
 
 export function colorizeStatus(hasKey: boolean): string {

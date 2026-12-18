@@ -43,6 +43,7 @@ function buildProgram(ctx: CLIContext): Command {
     .name('xopc')
     .description(ROOT_COMMAND_DESCRIPTION)
     .version(pkg.version)
+    .showSuggestionAfterError(true)
     .option('--verbose', 'Enable verbose logging', false)
     .option('--config <path>', 'Config file path')
     .option('--workspace <path>', 'Workspace directory');
@@ -59,9 +60,9 @@ function buildProgram(ctx: CLIContext): Command {
     // MCP ingress commands use their own grant storage without initializing the Agent catalog.
     const action = actionCommand?.name() ?? '';
     const parent = actionCommand?.parent?.name();
-    const localMcp = parent === 'mcp' && ['serve', 'grant', 'revoke'].includes(action);
+    const localMcp = parent === 'mcp' && ['serve', 'grant', 'revoke', 'setup', 'toolsets', 'list-grants'].includes(action);
     const remoteMcp = parent === 'remote' && actionCommand?.parent?.parent?.name() === 'mcp';
-    if (localMcp || remoteMcp || ['backup', 'device-host', 'sandbox-host'].includes(action) || parent === 'backup' || parent === 'app') return;
+    if (localMcp || remoteMcp || ['backup', 'device-host', 'sandbox-host'].includes(action) || parent === 'backup' || parent === 'app' || parent === 'docs' || action === 'docs') return;
     try {
       bootstrapApplicationStateSync();
     } catch (error) {

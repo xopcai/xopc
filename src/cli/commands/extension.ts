@@ -22,6 +22,7 @@ import {
   checkAllExtensionsHealth,
 } from '../../extensions/health.js';
 import { getContextWithOpts } from '../context.js';
+import { emitCliError } from '../utils/agent-cli.js';
 import { colors } from '../utils/colors.js';
 import { createExtensionPackCommand } from './extension-pack.js';
 import { createExtensionCreateCommand } from './extension-create.js';
@@ -255,6 +256,9 @@ export function createExtensionHealthCommand(): Command {
 
         if (options.json) {
           console.log(JSON.stringify(report, null, 2));
+          if (report.summary.error > 0) {
+            process.exitCode = 1;
+          }
           return;
         }
 
@@ -262,12 +266,11 @@ export function createExtensionHealthCommand(): Command {
 
         // Exit with error code if there are errors
         if (report.summary.error > 0) {
-          process.exit(1);
+          process.exitCode = 1;
         }
       } catch (error) {
         log.error({ error }, 'Failed to check extension health');
-        console.error(colors.red('Error:'), error instanceof Error ? error.message : String(error));
-        process.exit(1);
+        emitCliError(error instanceof Error ? error.message : String(error), { json: options.json });
       }
     });
 }
@@ -541,7 +544,9 @@ export function createExtensionDoctorCommand(): Command {
         }
 
         if (options.json) {
-          console.log(JSON.stringify({ ok: issues.every((i) => i.level !== 'error'), issues }, null, 2));
+          const ok = issues.every((i) => i.level !== 'error');
+          console.log(JSON.stringify({ ok, issues }, null, 2));
+          if (!ok) process.exitCode = 1;
           return;
         }
 
@@ -558,8 +563,7 @@ export function createExtensionDoctorCommand(): Command {
         if (issues.some((i) => i.level === 'error')) process.exit(1);
       } catch (error) {
         log.error({ error }, 'Failed to run extension doctor');
-        console.error(colors.red('Error:'), error instanceof Error ? error.message : String(error));
-        process.exit(1);
+        emitCliError(error instanceof Error ? error.message : String(error), { json: options.json });
       }
     });
 }

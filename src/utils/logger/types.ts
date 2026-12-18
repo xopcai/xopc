@@ -170,4 +170,6 @@ export interface RotationResult {
   deleted: number;
   compressed: number;
   errors: string[];
+  dryRun?: boolean;
+  candidates?: string[];
 }

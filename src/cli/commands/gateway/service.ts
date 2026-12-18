@@ -1,6 +1,7 @@
 import { Command } from 'commander';
 import { resolveConfigPath } from '../../../config/paths.js';
 import { getContextWithOpts } from '../../context.js';
+import { CLI_EXIT, emitCliError } from '../../utils/agent-cli.js';
 import { createRestartCommand } from './restart.js';
 import { createStopCommand } from './stop.js';
 
@@ -121,15 +122,21 @@ export function createServiceStartCommand(): Command {
 
       const available = await isDaemonAvailableAsync();
       if (!available) {
-        console.error('❌ Daemon not available on this platform');
-        process.exit(1);
+        emitCliError('Daemon not available on this platform', {
+          code: 'UNAVAILABLE',
+          exitCode: CLI_EXIT.UNAVAILABLE,
+          json: options.json,
+        });
+        return;
       }
 
       const service = await resolveGatewayService();
       const result = await startGatewayService({ service });
 
       if (options.json) {
-        console.log(JSON.stringify({ ok: result.task === 'started', task: result.task }));
+        const ok = result.task === 'started';
+        console.log(JSON.stringify({ ok, task: result.task }));
+        if (!ok) process.exitCode = 1;
         return;
       }
 

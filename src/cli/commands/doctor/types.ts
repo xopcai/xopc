@@ -23,6 +23,9 @@ export interface DoctorOptions {
   deep: boolean;
   /** Run gateway security audit only (structured findings). */
   security: boolean;
+  /** Aggregate health checks + grouped recent error logs + follow-up commands. */
+  investigate?: boolean;
+  windowHours?: number;
 }
 
 export interface DoctorContext {

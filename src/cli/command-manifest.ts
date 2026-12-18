@@ -35,6 +35,7 @@ export const ROOT_HELP_COMMANDS: RootHelpCommand[] = [
   { name: 'session', description: 'Session management commands' },
   { name: 'project', description: 'Manage long-running projects' },
   { name: 'doctor [options]', description: 'Check xopc installation health and diagnose common issues' },
+  { name: 'docs', description: 'Print generated documentation matched to the installed xopc version' },
   { name: 'support', description: 'Create a redacted diagnostic report for an xopc problem' },
   { name: 'runtime', description: 'Manage agent runtimes' },
   { name: 'device-host [options]', description: 'Publish explicitly installed device-local MCP capabilities to a Gateway' },

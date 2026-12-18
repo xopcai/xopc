@@ -35,11 +35,12 @@ function createSessionCommand(_ctx: CLIContext): Command {
     .option('--order <order>', 'Sort order (asc, desc)', 'desc')
     .option('-l, --limit <n>', 'Limit results', '20')
     .option('-o, --offset <n>', 'Offset for pagination', '0')
+    .option('--json', 'Output as JSON', false)
     .action(async (options) => {
       try {
         await actions.listSessions(options);
       } catch (error) {
-        actions.handleError(error, 'Failed to list sessions');
+        actions.handleError(error, 'Failed to list sessions', { json: options.json });
       }
     });
 
@@ -47,11 +48,12 @@ function createSessionCommand(_ctx: CLIContext): Command {
   sessionCmd
     .command('info <key>')
     .description('Get detailed information about a session')
-    .action(async (key) => {
+    .option('--json', 'Output as JSON', false)
+    .action(async (key, options) => {
       try {
-        await actions.getSessionInfo(key);
+        await actions.getSessionInfo(key, options);
       } catch (error) {
-        actions.handleError(error, 'Failed to get session info');
+        actions.handleError(error, 'Failed to get session info', { json: options.json });
       }
     });
 
@@ -60,6 +62,7 @@ function createSessionCommand(_ctx: CLIContext): Command {
     .command('delete <key>')
     .description('Delete a session')
     .option('-f, --force', 'Skip confirmation', false)
+    .option('-y, --yes', 'Skip confirmation', false)
     .action(async (key, options) => {
       try {
         await actions.deleteSession(key, options);
@@ -74,7 +77,9 @@ function createSessionCommand(_ctx: CLIContext): Command {
     .description('Delete multiple sessions by status or channel')
     .option('-s, --status <status>', 'Delete all sessions with this status')
     .option('-c, --channel <channel>', 'Delete all sessions from this channel')
+    .option('--all', 'Allow deleting across all statuses and channels', false)
     .option('-f, --force', 'Skip confirmation', false)
+    .option('-y, --yes', 'Skip confirmation', false)
     .action(async (options) => {
       try {
         await actions.deleteMany(options);
@@ -223,6 +228,7 @@ function createSessionCommand(_ctx: CLIContext): Command {
     .description('Archive sessions older than N days')
     .option('-d, --days <n>', 'Days of inactivity before archiving', '30')
     .option('-f, --force', 'Skip confirmation', false)
+    .option('-y, --yes', 'Skip confirmation', false)
     .action(async (options) => {
       try {
         await actions.cleanup(options);

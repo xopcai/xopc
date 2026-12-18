@@ -113,12 +113,9 @@ Use \`calendar\` for the user's schedule events (do not confuse with \`automatio
 
 ## Projects
 
-Commands: \`list\`, \`get\`, \`compare\`, \`create\`, \`update\`, \`resolve_workspace\`,
-\`list_milestones\`, \`create_milestone\`, \`update_milestone\`, \`list_updates\`,
-and \`create_update\`.
-
-Use \`compare\` with \`{projectIds: [id1, id2]}\` (two to four distinct IDs)
-when the user asks to compare projects in chat. It returns an interactive panel and project links.
+Commands: \`list\`, \`get\`, \`create\`, \`update\`, \`pin\`, \`unpin\`, \`delete\`, \`resolve_workspace\`,
+\`list_milestones\`, \`create_milestone\`, \`update_milestone\`, \`delete_milestone\`, \`list_updates\`,
+\`create_update\`, \`list_context\`, \`save_context\`, and \`remove_context\`.
 
 Project statuses: \`planned\`, \`active\`, \`paused\`, \`completed\`, \`cancelled\`,
 \`archived\`. Health values: \`unknown\`, \`on_track\`, \`at_risk\`, \`off_track\`.
@@ -187,8 +184,8 @@ Milestone statuses: \`planned\`, \`active\`, \`completed\`, \`cancelled\`.
 }
 \`\`\`
 
-Use \`list_milestones\` with \`projectId\`. Use \`update_milestone\` with both
-\`projectId\` and \`milestoneId\`. Milestone deletion is intentionally not exposed.
+Use \`list_milestones\` with \`projectId\`. Use \`update_milestone\` or \`delete_milestone\` with both
+\`projectId\` and \`milestoneId\` (plus \`expectedRevision\`). Use \`dryRun: true\` before deleting a project or milestone when intent is ambiguous.
 
 ### Immutable project updates
 
@@ -383,7 +380,6 @@ Supported command types:
 - \`reopen\`: \`{ "phase": "ready | active" }\`
 - \`add_wait\`: \`{ "wait": { "kind": "dependency | approval | input | schedule | external | paused", "reason": "...", "condition": {} } }\`
 - \`resolve_wait\`: \`{ "waitId": "wait_id", "resolution": {} }\`
-- \`delegate\`: \`{ "agentId": "agent_id" }\`
 - \`revise_contract\`: \`{ "contract": { ...complete contract... } }\`
 
 \`\`\`json
@@ -495,9 +491,8 @@ Settings supports \`inspect\`, \`patch\`, \`changes\`, \`rollback\`, \`set_avata
 
 ## Deliberate boundaries
 
-- Project deletion and milestone deletion are not Agent APIs.
 - TaskRun mutation is internal to execution coordination except for optimistic cancellation.
 - Project updates are immutable.
-- Automation operations remain in their dedicated tools.
+- Destructive deletions (\`project.delete\`, \`project.delete_milestone\`, \`note.delete\`, \`agent.purge\`) should be previewed with \`dryRun: true\` when user intent is ambiguous.
 - Only the documented Task and TaskRun commands are valid; do not infer hidden aliases.
 `;

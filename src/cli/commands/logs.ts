@@ -15,6 +15,7 @@ import {
 } from '../../utils/logger/log-store.js';
 import { getLoggerConfig } from '../../utils/logger/config.js';
 import { rotateLogs, cleanOldLogs } from '../../utils/logger/rotation.js';
+import { emitCliError, emitCliNotice, parseCliIntFlag, requireDestructiveConfirmation } from '../utils/agent-cli.js';
 
 function createLogsCommand(_ctx: CLIContext): Command {
   const command = new Command('logs');
@@ -92,9 +93,22 @@ function createLogsCommand(_ctx: CLIContext): Command {
     .option('--from <date>', 'Start date (ISO 8601)')
     .option('--to <date>', 'End date (ISO 8601)')
     .option('-n, --limit <number>', 'Number of results', '50')
+    .option('-o, --offset <number>', 'Pagination offset', '0')
     .option('--json', 'Output as JSON')
     .action(async (options) => {
       try {
+        const limitRes = parseCliIntFlag(options.limit, { name: '--limit', min: 1, max: 1000, defaultValue: 50 });
+        if (!limitRes.ok) {
+          emitCliError(limitRes.error, { code: 'INVALID_INPUT', json: options.json });
+          return;
+        }
+        const offsetRes = parseCliIntFlag(options.offset, { name: '--offset', min: 0, defaultValue: 0 });
+        if (!offsetRes.ok) {
+          emitCliError(offsetRes.error, { code: 'INVALID_INPUT', json: options.json });
+          return;
+        }
+        const limit = limitRes.value;
+        const offset = offsetRes.value;
         const query: LogQuery = {
           levels: options.level ? [options.level as 'trace' | 'debug' | 'info' | 'warn' | 'error' | 'fatal'] : undefined,
           module: options.module,
@@ -104,14 +118,54 @@ function createLogsCommand(_ctx: CLIContext): Command {
           requestId: options.requestId,
           from: options.from,
           to: options.to,
-          limit: parseInt(options.limit, 10),
+          offset,
+          limit: limit + 1,
           order: 'desc',
         };
         
-        const entries = await queryLogs(query);
+        const rawEntries = await queryLogs(query);
+        const hasMore = rawEntries.length > limit;
+        const entries = hasMore ? rawEntries.slice(0, limit) : rawEntries;
+
+        const buildNextCommand = (withJson: boolean) => {
+          const parts = ['xopc logs query'];
+          if (options.level) parts.push(`--level ${options.level}`);
+          if (options.module) parts.push(`--module ${JSON.stringify(options.module)}`);
+          if (options.extension) parts.push(`--extension ${JSON.stringify(options.extension)}`);
+          if (options.search) parts.push(`--search ${JSON.stringify(options.search)}`);
+          if (options.transcriptId) parts.push(`--transcript-id ${JSON.stringify(options.transcriptId)}`);
+          if (options.requestId) parts.push(`--request-id ${JSON.stringify(options.requestId)}`);
+          if (options.from) parts.push(`--from ${JSON.stringify(options.from)}`);
+          if (options.to) parts.push(`--to ${JSON.stringify(options.to)}`);
+          parts.push(`--offset ${offset + entries.length}`, `--limit ${limit}`);
+          if (withJson) parts.push('--json');
+          return parts.join(' ');
+        };
         
         if (options.json) {
-          console.log(JSON.stringify({ entries }, null, 2));
+          console.log(
+            JSON.stringify(
+              {
+                entries,
+                limit,
+                offset,
+                hasMore,
+                ...(hasMore ? { nextOffset: offset + entries.length } : {}),
+              },
+              null,
+              2,
+            ),
+          );
+          if (hasMore) {
+            emitCliNotice(
+              {
+                notice: `Log results truncated at limit=${limit}`,
+                reason: 'limit_reached',
+                nextCommand: buildNextCommand(true),
+              },
+              { json: true },
+            );
+          }
           return;
         }
         
@@ -120,7 +174,7 @@ function createLogsCommand(_ctx: CLIContext): Command {
           return;
         }
         
-        console.log(`\nFound ${entries.length} log entry(ies):\n`);
+        console.log(`\nFound ${entries.length} log entry(ies)${hasMore ? ' (more available)' : ''}:\n`);
         
         for (const entry of entries) {
           const timestamp = new Date(entry.timestamp).toLocaleTimeString();
@@ -138,9 +192,14 @@ function createLogsCommand(_ctx: CLIContext): Command {
             console.log(`   ↳ userId: ${entry.userId}`);
           }
         }
+        if (hasMore) {
+          emitCliNotice({
+            notice: `Showing ${entries.length} entries (offset ${offset}).`,
+            nextCommand: buildNextCommand(false),
+          });
+        }
       } catch (err) {
-        console.error('Failed to query logs:', err);
-        process.exit(1);
+        emitCliError(`Failed to query logs: ${err instanceof Error ? err.message : String(err)}`, { json: options.json });
       }
     });
 
@@ -223,29 +282,56 @@ function createLogsCommand(_ctx: CLIContext): Command {
     .description('Clean old log files')
     .option('-d, --days <number>', 'Keep logs for N days', '7')
     .option('--dry-run', 'Show what would be deleted without actually deleting')
+    .option('-y, --yes', 'Skip confirmation prompt', false)
     .option('--json', 'Output as JSON')
     .action(async (options) => {
       try {
-        const keepDays = parseInt(options.days, 10);
-        
-        if (options.dryRun) {
-          console.log(`\n🔍 Dry run: would delete logs older than ${keepDays} days\n`);
+        const daysRes = parseCliIntFlag(options.days, { name: '--days', min: 0, max: 3650, defaultValue: 7 });
+        if (!daysRes.ok) {
+          emitCliError(daysRes.error, { code: 'INVALID_INPUT', json: options.json });
+          return;
         }
-        
-        const result = cleanOldLogs(keepDays);
-        
+        const keepDays = daysRes.value;
+        const dryRun = options.dryRun === true;
+
+        if (!dryRun) {
+          const check = await requireDestructiveConfirmation({
+            action: `delete log files older than ${keepDays} days`,
+            message: `Delete log files older than ${keepDays} days?`,
+            confirmed: options.yes === true,
+            confirmFlag: '--yes',
+            json: options.json === true,
+          });
+          if (!check.confirmed) return;
+        }
+
+        const result = cleanOldLogs(keepDays, { dryRun });
+
         if (options.json) {
           console.log(JSON.stringify(result, null, 2));
           return;
         }
-        
+
+        if (dryRun) {
+          const count = result.candidates?.length ?? 0;
+          if (count === 0) {
+            console.log(`Dry run: no log files older than ${keepDays} days would be deleted.`);
+            return;
+          }
+          console.log(`Dry run: would delete ${count} log file(s) older than ${keepDays} days:`);
+          for (const file of result.candidates ?? []) {
+            console.log(`  - ${file}`);
+          }
+          return;
+        }
+
         if (result.deleted === 0) {
           console.log('✅ No old logs to clean.');
           return;
         }
-        
+
         console.log(`\n🧹 Cleaned ${result.deleted} log file(s)`);
-        
+
         if (result.errors.length > 0) {
           console.log('\n⚠️  Errors:');
           for (const err of result.errors) {
@@ -253,8 +339,7 @@ function createLogsCommand(_ctx: CLIContext): Command {
           }
         }
       } catch (err) {
-        console.error('Failed to clean logs:', err);
-        process.exit(1);
+        emitCliError(`Failed to clean logs: ${err instanceof Error ? err.message : String(err)}`, { json: options.json });
       }
     });
 
@@ -266,25 +351,35 @@ function createLogsCommand(_ctx: CLIContext): Command {
     .option('--json', 'Output as JSON')
     .action(async (options) => {
       try {
-        if (options.dryRun) {
-          console.log('\n🔍 Dry run: would rotate large log files\n');
-        }
-        
-        const result = await rotateLogs();
-        
+        const dryRun = options.dryRun === true;
+        const result = await rotateLogs({ dryRun });
+
         if (options.json) {
           console.log(JSON.stringify(result, null, 2));
           return;
         }
-        
+
+        if (dryRun) {
+          const count = result.candidates?.length ?? 0;
+          if (count === 0) {
+            console.log('Dry run: no log files need rotation.');
+            return;
+          }
+          console.log(`Dry run: would rotate ${count} large log file(s):`);
+          for (const file of result.candidates ?? []) {
+            console.log(`  - ${file}`);
+          }
+          return;
+        }
+
         if (result.rotated === 0) {
           console.log('✅ No logs need rotation.');
           return;
         }
-        
+
         console.log(`\n🔄 Rotated ${result.rotated} log file(s)`);
         console.log(`   Compressed: ${result.compressed}`);
-        
+
         if (result.errors.length > 0) {
           console.log('\n⚠️  Errors:');
           for (const err of result.errors) {
@@ -292,8 +387,7 @@ function createLogsCommand(_ctx: CLIContext): Command {
           }
         }
       } catch (err) {
-        console.error('Failed to rotate logs:', err);
-        process.exit(1);
+        emitCliError(`Failed to rotate logs: ${err instanceof Error ? err.message : String(err)}`, { json: options.json });
       }
     });
 

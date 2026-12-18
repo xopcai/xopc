@@ -12,6 +12,7 @@ import {
   errorText,
   okText,
   record,
+  recoveryHintForXopcError,
   XOPC_USE_MODES,
   type XopcUseDetails,
   type XopcUseMode,
@@ -149,14 +150,25 @@ export function createXopcUseTool(deps: XopcUseToolDeps, options?: { typed?: boo
                             : { ok: false, error: `Unsupported mode: ${String(mode)}` },
         );
         const resultRecord = record(result);
+        // Ensure `{ ok: false, error }` returns still receive actionable recovery hints & "did you mean" guidance.
+        const enrichedResult =
+          resultRecord &&
+          resultRecord.ok === false &&
+          typeof resultRecord.error === 'string' &&
+          typeof resultRecord.nextAction !== 'string'
+            ? (() => {
+                const nextAction = recoveryHintForXopcError(resultRecord.error, details);
+                return nextAction ? { ...resultRecord, nextAction } : result;
+              })()
+            : result;
         const createdApp = mode === 'local_app' && command === 'create' ? record(resultRecord?.app) : undefined;
         const createdAppId = deliveryText(createdApp?.id);
         const deliveryResult = createdAppId
           ? { ...resultRecord, snapshot: deps.getLocalAppService?.()?.materializeSnapshot(createdAppId) }
-          : result;
+          : enrichedResult;
         return okText({
           ...details,
-          result,
+          result: enrichedResult,
           delivery: deliveryForXopcResult(mode, command, deliveryResult, dryRun),
         });
       } catch (err) {

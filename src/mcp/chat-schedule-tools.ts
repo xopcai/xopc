@@ -218,7 +218,7 @@ export function registerChatScheduleTools(
     if (directActivate && missingDetails.length > 0) {
       throw new CapabilityError(
         'INVALID_INPUT',
-        'Cannot directly activate a schedule with unresolved `missingDetails`. Use `xopc.chat_schedule.propose` instead.',
+        'Cannot directly activate a schedule with unresolved `missingDetails`. Use `xopc_chat_schedule_propose` instead.',
       );
     }
     if (input.expiresAt?.trim() && input.expiresInHours !== undefined) {

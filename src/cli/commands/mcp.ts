@@ -7,17 +7,49 @@ import { Command } from 'commander';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 
 import { loadConfig } from '../../config/loader.js';
+import { readConfigFileSnapshot } from '../../config/config-file.js';
+import { resolveConfigPath } from '../../config/paths.js';
 import { createCapabilityMcpServer } from '../../mcp/capability-server.js';
 import { GatewayHttpClient } from '../../mcp/gateway-http-client.js';
 import { createMcpConnection, listMcpConnections, revokeMcpConnection } from '../../mcp/connection-grants.js';
 import {
   isMcpProductTool, listMcpProductTools, MCP_TOOLSETS, resolveMcpToolsetCapabilities,
 } from '../../mcp/product-tools.js';
+import {
+  buildMcpClientSnippet,
+  detectInstalledAgentClients,
+  installMcpClientConfig,
+  isMcpAgentClientId,
+  MCP_AGENT_CLIENTS,
+  type McpAgentClientId,
+} from '../../mcp/client-setup.js';
+import { formatDidYouMean } from '../../utils/did-you-mean.js';
+import { CLI_EXIT, emitCliError } from '../utils/agent-cli.js';
 import { createGatewayCredential } from '../../gateway/credential.js';
 import { resolveEffectiveGatewayPort } from '../../gateway/host.js';
 import { resolveRemoteMcpIssuer } from '../../mcp/remote-config.js';
 import { grantRemoteMcpConnection, listRemoteMcpGrants, revokeRemoteMcpConnection } from '../../mcp/remote-grants.js';
 import { register, type CLIContext } from '../registry.js';
+
+function resolveMcpGatewayPort(configPath: string | undefined, explicitPort: string | undefined): number {
+  if (explicitPort !== undefined) {
+    const parsed = Number(explicitPort);
+    if (!Number.isInteger(parsed) || parsed < 1 || parsed > 65_535) {
+      throw new Error('Expected a Gateway port between 1 and 65535');
+    }
+    return parsed;
+  }
+  const path = configPath || process.env.XOPC_CONFIG_PATH || resolveConfigPath();
+  if (existsSync(path)) {
+    try {
+      const cfg = readConfigFileSnapshot(path).config;
+      return resolveEffectiveGatewayPort(cfg);
+    } catch {
+      // Fall back to default port when config cannot be read cleanly.
+    }
+  }
+  return resolveEffectiveGatewayPort({});
+}
 
 function parseExpiresInDays(raw: string | undefined): number | undefined {
   if (raw === undefined) return undefined;
@@ -82,36 +114,245 @@ function createMcpCommand(ctx: CLIContext, getCtx = () => ctx): Command {
   command.command('grant')
     .description('Create a local MCP connection grant (workspace-wide or scoped to specific projects/toolsets)')
     .option('--name <label>', 'Human-readable name for this connection (e.g. "Cursor", "Claude Desktop")')
-    .option('--toolset <id>', 'Capability profile preset (core-read, memory-read, workspace-write, delegation, automations, full-read, full-write)')
+    .option('--toolset <id>', 'Capability profile preset (core-read, memory-read, workspace-write, delegation, automations, browser, rich-ui, full-read, full-write)')
     .option('--write', 'Include all published write tools alongside read tools')
     .option('--allow-capability <ids...>', 'Grant only these exact capability IDs')
     .option('--project <ids...>', 'Restrict access to these specific project IDs')
     .option('--expires-in <days>', 'Automatically expire this grant after N days')
     .option('--max-concurrent-runs <n>', 'Maximum concurrent delegated agent runs (1-50)')
+    .option('--if-not-exists', 'Reuse an active grant with the same --name instead of creating a duplicate', false)
+    .option('--snippet <client>', `Include ready-to-use config snippet (${MCP_AGENT_CLIENTS.join(', ')})`)
+    .option('--port <number>', 'Gateway port to embed in --snippet (defaults to gateway.port)')
     .action((options: {
       name?: string; toolset?: string; write?: boolean; allowCapability?: string[];
       project?: string[]; expiresIn?: string; maxConcurrentRuns?: string;
+      ifNotExists?: boolean; snippet?: string; port?: string;
     }) => {
       if (options.write && options.allowCapability) throw new Error('Choose --write or --allow-capability');
       if (options.toolset && options.allowCapability) throw new Error('Choose --toolset or --allow-capability');
+      if (options.snippet && !isMcpAgentClientId(options.snippet)) {
+        const hint = formatDidYouMean(options.snippet, MCP_AGENT_CLIENTS);
+        throw new Error(`Unknown MCP client for --snippet: ${options.snippet}. Supported: ${MCP_AGENT_CLIENTS.join(', ')}.${hint ? ` ${hint}` : ''}`);
+      }
+      // Validate --port up front before persisting any grant.
+      const resolvedPort = options.snippet ? resolveMcpGatewayPort(getCtx().configPath, options.port) : undefined;
+      if (options.ifNotExists && !options.name?.trim()) {
+        throw new Error('--if-not-exists requires --name <label> so the existing grant can be identified.');
+      }
       let ids: string[];
       if (options.allowCapability) {
         ids = options.allowCapability;
       } else if (options.toolset) {
         const resolved = resolveMcpToolsetCapabilities(options.toolset, options.write ? true : undefined);
-        if (!resolved) throw new Error(`Unknown MCP toolset: ${options.toolset}`);
+        if (!resolved) {
+          const validToolsets = [...MCP_TOOLSETS.map(t => t.id), 'full-read', 'full-write'];
+          const hint = formatDidYouMean(options.toolset, validToolsets);
+          throw new Error(`Unknown MCP toolset: ${options.toolset}.${hint ? ` ${hint}` : ''} Run \`xopc mcp toolsets\` to list presets.`);
+        }
         ids = resolved;
       } else {
         ids = listMcpProductTools(Boolean(options.write));
       }
-      if (ids.some(id => !isMcpProductTool(id))) throw new Error('Unknown MCP capability ID');
-      console.log(JSON.stringify(createMcpConnection(ids, {
+      const unknownIds = ids.filter(id => !isMcpProductTool(id));
+      if (unknownIds.length > 0) {
+        const allIds = listMcpProductTools(true);
+        const suggestion = formatDidYouMean(unknownIds[0]!, allIds);
+        throw new Error(`Unknown MCP capability ID(s): ${unknownIds.join(', ')}.${suggestion ? ` ${suggestion}` : ''} Run \`xopc mcp toolsets\` to inspect capability IDs.`);
+      }
+
+      if (options.ifNotExists && options.name?.trim()) {
+        const normalizedName = options.name.trim().toLowerCase();
+        const existing = listMcpConnections().find(
+          (item) => !item.expired && item.name?.trim().toLowerCase() === normalizedName,
+        );
+        if (existing) {
+          const sameProjects =
+            JSON.stringify([...(existing.projectIds ?? [])].sort()) ===
+            JSON.stringify([...(options.project ?? [])].sort());
+          const sameCapabilities =
+            JSON.stringify([...existing.capabilityIds].sort()) ===
+            JSON.stringify([...new Set(ids)].sort());
+          if (!sameProjects || !sameCapabilities) {
+            emitCliError(
+              `Active grant "${existing.name}" (${existing.connectionId}) already exists with a different capability or project scope.`,
+              {
+                code: 'CONFLICT',
+                exitCode: CLI_EXIT.CONFLICT,
+                nextCommand: `xopc mcp revoke ${existing.connectionId}`,
+                json: true,
+              },
+            );
+            return;
+          }
+          console.log(JSON.stringify({
+            connectionId: existing.connectionId,
+            name: existing.name,
+            toolset: existing.toolset,
+            action: 'noop',
+            alreadyExists: true,
+            note: 'Existing grant reused. Tokens are only emitted at creation time; revoke and recreate if you need a fresh token.',
+          }, null, 2));
+          return;
+        }
+      }
+
+      const created = createMcpConnection(ids, {
         name: options.name,
         toolset: options.toolset,
         projectIds: options.project,
         expiresAt: parseExpiresInDays(options.expiresIn),
         maxConcurrentRuns: parseMaxConcurrentRuns(options.maxConcurrentRuns),
-      })));
+      });
+
+      if (options.snippet && isMcpAgentClientId(options.snippet)) {
+        const snippet = buildMcpClientSnippet({ client: options.snippet, port: resolvedPort!, token: created.token });
+        console.log(JSON.stringify({ ...created, snippet }, null, 2));
+        return;
+      }
+      console.log(JSON.stringify(created));
+    });
+
+  command.command('setup')
+    .description('Detect installed coding-agent clients (Claude Code, Cursor, Codex, Claude Desktop) and configure xopc MCP')
+    .argument('[client]', `Specific client to configure (${MCP_AGENT_CLIENTS.join(' | ')}); omit to detect installed clients`)
+    .option('--toolset <id>', 'Capability profile preset', 'workspace-write')
+    .option('--project <ids...>', 'Restrict access to specific project IDs')
+    .option('--port <number>', 'Gateway port (defaults to gateway.port)')
+    .option('--dry-run', 'Detect clients and preview target config files without writing', false)
+    .option('--json', 'Output structured JSON', false)
+    .action((clientArg: string | undefined, options: {
+      toolset: string; project?: string[]; port?: string; dryRun?: boolean; json?: boolean;
+    }) => {
+      const detected = detectInstalledAgentClients();
+      let targets: McpAgentClientId[];
+      if (clientArg) {
+        if (!isMcpAgentClientId(clientArg)) {
+          const hint = formatDidYouMean(clientArg, MCP_AGENT_CLIENTS);
+          emitCliError(
+            `Unknown client "${clientArg}". Supported clients: ${MCP_AGENT_CLIENTS.join(', ')}.${hint ? ` ${hint}` : ''}`,
+            { code: 'INVALID_INPUT', exitCode: CLI_EXIT.INVALID_INPUT, nextCommand: 'xopc mcp setup --dry-run', json: options.json },
+          );
+          return;
+        }
+        targets = [clientArg];
+      } else {
+        targets = detected.filter((c) => c.detected).map((c) => c.id);
+      }
+
+      const resolvedIds = resolveMcpToolsetCapabilities(options.toolset);
+      if (!resolvedIds) {
+        const validToolsets = [...MCP_TOOLSETS.map(t => t.id), 'full-read', 'full-write'];
+        const hint = formatDidYouMean(options.toolset, validToolsets);
+        emitCliError(
+          `Unknown MCP toolset: ${options.toolset}.${hint ? ` ${hint}` : ''}`,
+          { code: 'INVALID_INPUT', exitCode: CLI_EXIT.INVALID_INPUT, nextCommand: 'xopc mcp toolsets', json: options.json },
+        );
+        return;
+      }
+
+      let port: number;
+      try {
+        port = resolveMcpGatewayPort(getCtx().configPath, options.port);
+      } catch (err) {
+        emitCliError(err instanceof Error ? err.message : String(err), { code: 'INVALID_INPUT', json: options.json });
+        return;
+      }
+
+      if (targets.length === 0) {
+        const payload = {
+          ok: true,
+          dryRun: options.dryRun === true,
+          detected,
+          configured: [],
+          nextCommand: 'xopc mcp setup cursor',
+        };
+        if (options.json) {
+          console.log(JSON.stringify(payload, null, 2));
+        } else {
+          console.log('No supported coding-agent clients detected automatically.');
+          console.log(`Specify one explicitly: xopc mcp setup <${MCP_AGENT_CLIENTS.join('|')}>`);
+        }
+        return;
+      }
+
+      const existingGrants = listMcpConnections();
+      const configured = targets.map((client) => {
+        const label = detected.find((d) => d.id === client)?.label ?? client;
+        const priorIds = existingGrants
+          .filter((g) => !g.expired && g.name?.trim().toLowerCase() === label.toLowerCase())
+          .map((g) => g.connectionId);
+
+        if (options.dryRun) {
+          const installed = installMcpClientConfig({
+            client,
+            port,
+            token: '<dry-run-token>',
+            dryRun: true,
+          });
+          return {
+            ...installed,
+            connectionId: '<dry-run>',
+            replacedGrantIds: priorIds,
+            toolset: options.toolset,
+          };
+        }
+
+        const grant = createMcpConnection(resolvedIds, {
+          name: label,
+          toolset: options.toolset,
+          projectIds: options.project,
+        });
+        let installed: ReturnType<typeof installMcpClientConfig>;
+        try {
+          installed = installMcpClientConfig({
+            client,
+            port,
+            token: grant.token,
+            dryRun: false,
+          });
+        } catch (err) {
+          // Roll back the newly minted grant if writing the client config failed.
+          try {
+            revokeMcpConnection(grant.connectionId);
+          } catch {
+            // Best-effort rollback.
+          }
+          throw err;
+        }
+        // Revoke superseded prior grants for this client so re-runs never accumulate orphan tokens.
+        for (const oldId of priorIds) {
+          try {
+            revokeMcpConnection(oldId);
+          } catch {
+            // Ignore already-removed grants.
+          }
+        }
+        return {
+          ...installed,
+          connectionId: grant.connectionId,
+          replacedGrantIds: priorIds,
+          toolset: options.toolset,
+        };
+      });
+
+      const payload = {
+        ok: true,
+        dryRun: options.dryRun === true,
+        port,
+        toolset: options.toolset,
+        detected,
+        configured,
+        nextCommand: 'xopc docs agents',
+      };
+      if (options.json) {
+        console.log(JSON.stringify(payload, null, 2));
+        return;
+      }
+      for (const item of configured) {
+        const verb = item.action === 'dry-run' ? '[dry-run] Would configure' : 'Configured';
+        console.log(`✓ ${verb} ${item.label} (${item.configPath}) [toolset=${item.toolset}]`);
+      }
+      console.log('\nNext: ensure Gateway is running (`xopc gateway status`) or print agent reference (`xopc docs agents`).');
     });
 
   command.command('list-grants')
@@ -176,10 +417,10 @@ function createMcpCommand(ctx: CLIContext, getCtx = () => ctx): Command {
     .action(async (options: { port?: string }) => {
       const credential = createGatewayCredential('token', process.env.XOPC_MCP_TOKEN);
       if (!credential) throw new Error('Set XOPC_MCP_TOKEN to a token from xopc mcp grant');
-      const port = options.port === undefined ? resolveEffectiveGatewayPort(loadConfig(ctx.configPath)) : Number(options.port);
+      const port = resolveMcpGatewayPort(ctx.configPath, options.port);
       if (!Number.isInteger(port) || port < 1 || port > 65_535) throw new Error('Expected a Gateway port between 1 and 65535');
       const client = new GatewayHttpClient({ baseUrl: `http://127.0.0.1:${port}`, credential });
-      const server = createCapabilityMcpServer(client);
+      const server = createCapabilityMcpServer(client, { standalone: process.env.XOPC_MCP_HOSTED !== '1' });
       const transport = new StdioServerTransport();
       let resolveClosed!: () => void;
       const closed = new Promise<void>(resolve => { resolveClosed = resolve; });

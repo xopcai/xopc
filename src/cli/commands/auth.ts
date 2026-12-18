@@ -16,6 +16,7 @@ import { CredentialResolver } from '../../auth/credentials.js';
 import { getAllProviders } from '../../providers/index.js';
 import { createLogger } from '../../utils/logger.js';
 import { register, formatExamples, type CLIContext } from '../registry.js';
+import { requireDestructiveConfirmation } from '../utils/agent-cli.js';
 import { colors, colorizeStatus } from '../utils/colors.js';
 import { getOAuthProvider, getSupportedOAuthProviders } from '../utils/oauth-providers.js';
 import { runCliOAuthLogin } from '../utils/oauth-login.js';
@@ -209,7 +210,18 @@ function createAuthCommand(_ctx: CLIContext): Command {
 	cmd
 		.command('clear')
 		.description('Clear all authentication credentials')
-		.action(async () => {
+		.option('-y, --yes', 'Skip confirmation prompt', false)
+		.option('--json', 'Output JSON')
+		.action(async (options: { yes?: boolean; json?: boolean }) => {
+			const check = await requireDestructiveConfirmation({
+				action: 'clear all authentication credentials across all providers',
+				message: 'Clear ALL authentication credentials across all providers?',
+				confirmed: options.yes === true,
+				confirmFlag: '--yes',
+				json: options.json === true,
+			});
+			if (!check.confirmed) return;
+
 			const resolver = new CredentialResolver();
 			const profiles = listAllProfiles();
 			const oauthTokens = await resolver.listOAuthTokens();
@@ -219,8 +231,12 @@ function createAuthCommand(_ctx: CLIContext): Command {
 			for (const provider of providers) {
 				await disconnectProvider(provider);
 			}
-			
-			log.info('All authentication credentials cleared.');
+			const clearedProviders = [...providers];
+			if (options.json) {
+				console.log(JSON.stringify({ ok: true, clearedProviders }, null, 2));
+				return;
+			}
+			console.log(`All authentication credentials cleared (${clearedProviders.length} provider(s)).`);
 		});
 
 	// Providers command - show supported providers

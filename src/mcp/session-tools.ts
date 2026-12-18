@@ -71,6 +71,8 @@ export const McpSessionReadOutput = z.object({
     role: z.enum(['user', 'assistant', 'tool']),
     text: z.string(),
     entryId: z.string().optional(),
+    truncated: z.boolean().optional(),
+    totalChars: z.number().optional(),
     toolName: z.string().optional(),
     timestamp: z.number().optional(),
   })),
@@ -241,17 +243,39 @@ function extractReadableRow(
 }
 
 function visibleTranscriptMessages(
-  rows: ReadonlyArray<TranscriptStoredRow>,
+  rows: ReadonlyArray<{ entryId?: string; row: TranscriptStoredRow }>,
   includeToolCalls: boolean,
   maxChars = MAX_MESSAGE_TEXT_CHARS,
-): Array<{ role: 'user' | 'assistant' | 'tool'; text: string; toolName?: string; timestamp?: number }> {
-  const out: Array<{ role: 'user' | 'assistant' | 'tool'; text: string; toolName?: string; timestamp?: number }> = [];
-  for (const row of rows) {
-    const extracted = extractReadableRow(row, includeToolCalls);
+  predicate?: (entryId: string | null, fullText: string) => boolean,
+): Array<{
+  role: 'user' | 'assistant' | 'tool';
+  text: string;
+  entryId?: string;
+  truncated?: boolean;
+  totalChars?: number;
+  toolName?: string;
+  timestamp?: number;
+}> {
+  const out: Array<{
+    role: 'user' | 'assistant' | 'tool';
+    text: string;
+    entryId?: string;
+    truncated?: boolean;
+    totalChars?: number;
+    toolName?: string;
+    timestamp?: number;
+  }> = [];
+  for (const item of rows) {
+    const extracted = extractReadableRow(item.row, includeToolCalls);
     if (!extracted) continue;
+    // Evaluate history recall policy on fullText BEFORE slicing so markers past maxChars cannot bypass filtering.
+    if (predicate && !predicate(item.entryId ?? null, extracted.fullText)) continue;
+    const isTruncated = extracted.fullText.length > maxChars;
     out.push({
       role: extracted.role,
-      text: extracted.fullText.slice(0, maxChars),
+      text: isTruncated ? extracted.fullText.slice(0, maxChars) : extracted.fullText,
+      ...(item.entryId ? { entryId: item.entryId } : {}),
+      ...(isTruncated ? { truncated: true, totalChars: extracted.fullText.length } : {}),
       ...(extracted.toolName ? { toolName: extracted.toolName } : {}),
       ...(extracted.timestamp !== undefined ? { timestamp: extracted.timestamp } : {}),
     });
@@ -402,9 +426,16 @@ export function registerSessionTools(
         };
       }
 
-      const rows = loadTranscriptRowsForSession(conversationId);
-      const allMessages = visibleTranscriptMessages(rows, includeToolCalls, maxChars)
-        .filter(item => canSearchHistoryEntry({ conversationId: context.conversationId }, conversationId, null, item.text));
+      const snapshot = loadCompactionSourceSnapshot(conversationId);
+      const indexedRows: ReadonlyArray<{ entryId?: string; row: TranscriptStoredRow }> = snapshot
+        ? snapshot.entries
+        : loadTranscriptRowsForSession(conversationId).map(row => ({ row }));
+      const allMessages = visibleTranscriptMessages(
+        indexedRows,
+        includeToolCalls,
+        maxChars,
+        (entryIdForCheck, fullText) => canSearchHistoryEntry({ conversationId: context.conversationId }, conversationId, entryIdForCheck, fullText),
+      );
       const slice = allMessages.slice(offset, offset + limit);
       return {
         conversationId: meta.key,
