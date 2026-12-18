@@ -36,8 +36,12 @@ describe('assistant message bubble width', () => {
     expect(chatPlainAssistantBubbleText({ ...reply, refs: [{ kind: 'note', sourceId: 'note', expectedVersion: '1' }] })).toBe('');
   });
 
-  it('reserves the reading width for a project comparison during and after streaming', () => {
-    const deliveries = [{ version: 2, operation: 'opened', projectComparison: { surfaceId: 'comparison_test', messages: [] } }];
+  it('reserves the reading width for an A2UI card during and after streaming', () => {
+    const deliveries = [{
+      version: 2,
+      operation: 'opened' as const,
+      presentation: { kind: 'a2ui_surface' as const, surfaceId: 'surface_test', title: 'Native card' },
+    }];
     expect(chatPlainAssistantBubbleText({ ...reply, deliveries, live: true })).toBe('');
     expect(chatPlainAssistantBubbleText({ ...reply, deliveries })).toBe('');
   });
