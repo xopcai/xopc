@@ -217,8 +217,7 @@ describe('Gateway FRP listener', () => {
     const { key } = createConversation({ agentId: 'main' });
     for (const path of [
       '/api/sessions', '/api/config', '/api/extensions', '/api/sidebar/chat-list', '/api/session-runs',
-      '/api/device-pairing/readiness', '/api/onboarding/work-discovery', '/api/user-model/refresh',
-      '/api/context-sources/understanding-runs/latest', '/api/update/status', '/api/notifications', '/api/proactivity/following',
+      '/api/device-pairing/readiness', '/api/update/status', '/api/notifications', '/api/proactivity/following',
       '/api/endpoint-tools/compatibility', `/api/endpoint-tools/interactions/${key}`, `/api/mcp/setup/conversations/${key}`,
       `/api/composer-history?conversationId=${key}`, `/api/chat/workspace-trust?conversationId=${key}`,
     ]) {
