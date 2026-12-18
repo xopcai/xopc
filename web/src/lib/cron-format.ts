@@ -1,7 +1,5 @@
 import { CronExpressionParser } from 'cron-parser';
 
-import { numericFieldValues, uniformStep } from '@/features/scheduling/cron/cron-expression';
-
 export type ScheduleBadgeLabels = {
   everyMinute: string;
   everyNMinutes: string;
@@ -16,6 +14,22 @@ export type ScheduleBadgeLabels = {
   customSchedule: string;
   cronExpr: string;
 };
+
+function numericFieldValues(values: unknown): number[] {
+  if (!Array.isArray(values)) return [];
+  return values.filter((v): v is number => typeof v === 'number').sort((a, b) => a - b);
+}
+
+function uniformStep(sorted: number[], rangeEnd: number): number | null {
+  if (sorted.length < 2) return null;
+  const step = sorted[1] - sorted[0];
+  if (step <= 0) return null;
+  if (sorted[0] >= step || sorted[sorted.length - 1] + step < rangeEnd) return null;
+  for (let i = 2; i < sorted.length; i++) {
+    if (sorted[i] - sorted[i - 1] !== step) return null;
+  }
+  return step;
+}
 
 function formatHm(hour: number, minute: number, locale: string): string {
   const d = new Date();
@@ -60,6 +74,11 @@ function describeParsedCron(
     });
     const f = parsed.fields;
 
+    const secondVals = numericFieldValues(f.second.values);
+    if (secondVals.length !== 1 || secondVals[0] !== 0) {
+      return labels.customSchedule;
+    }
+
     const minuteVals = numericFieldValues(f.minute.values);
     const hourVals = numericFieldValues(f.hour.values);
     const dowVals = numericFieldValues(f.dayOfWeek.values);
@@ -83,7 +102,7 @@ function describeParsedCron(
       f.dayOfWeek.isWildcard &&
       minuteVals.length > 1
     ) {
-      const step = uniformStep(minuteVals);
+      const step = uniformStep(minuteVals, 60);
       if (step != null && step > 0) {
         return labels.everyNMinutes.replace('{{n}}', String(step));
       }
@@ -98,7 +117,7 @@ function describeParsedCron(
       f.month.isWildcard &&
       f.dayOfWeek.isWildcard
     ) {
-      const step = uniformStep(hourVals);
+      const step = uniformStep(hourVals, 24);
       if (step != null && step > 0) {
         return labels.everyNHours.replace('{{n}}', String(step));
       }

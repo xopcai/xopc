@@ -74,6 +74,7 @@ export function requiredGatewayScope(method: string, path: string): GatewayScope
   if (path === '/api/assistant/activity') return 'tasks.read';
   if (method === 'GET' && path === '/api/proactive/inbox') return 'tasks.read';
   if (method === 'POST' && /^\/api\/proactive\/inbox\/[^/]+\/act$/.test(path)) return 'tasks.write';
+  if (method === 'GET' && path === '/api/chat-schedules') return 'sessions.read';
   if (path === '/api/assistant/schedules' || path.startsWith('/api/assistant/schedules/')) {
     return methodScope(method, 'automations.read', 'automations.write');
   }

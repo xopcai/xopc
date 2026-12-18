@@ -235,7 +235,7 @@ export function ProjectSkillsPanel({ projectId, copy }: { projectId: string; cop
   const sessionSkillsByName = new Map(sessionSkills?.skills.map((skill) => [skill.name, skill]));
 
   return (
-    <section id="project-panel-skills" role="tabpanel" aria-labelledby="project-primary-tab-skills" className="grid content-start gap-4">
+    <section id="project-settings-skills-panel" className="grid content-start gap-4">
       <div className="rounded-lg bg-surface-panel p-4 shadow-surface">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>

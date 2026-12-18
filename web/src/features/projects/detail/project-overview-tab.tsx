@@ -17,6 +17,7 @@ import type { StoredLanguage } from '@/lib/storage';
 
 import { formatDate, interpolate, type TabId } from './project-detail-shared';
 import { ProjectContextCard } from './project-context-card';
+import { ProjectProgressTab } from './project-progress-tab';
 
 export function ProjectOverviewTab({
   project,
@@ -36,6 +37,8 @@ export function ProjectOverviewTab({
   onProjectTabLinkClick,
   projectTabHref,
   projectTabForHref,
+  onError,
+  focusProgress = false,
 }: {
   project: ProjectWithDetails;
   operatingView: ProjectOperatingView | null;
@@ -54,6 +57,8 @@ export function ProjectOverviewTab({
   onProjectTabLinkClick: (tab: TabId) => (event: MouseEvent<HTMLAnchorElement>) => void;
   projectTabHref: (tab: TabId) => string;
   projectTabForHref: (href: string) => TabId;
+  onError: (message: string | null) => void;
+  focusProgress?: boolean;
 }) {
   const overviewSessions = sessions.slice(0, 3);
   const overviewAttentionItems: Array<{
@@ -208,6 +213,14 @@ export function ProjectOverviewTab({
             ) : null}
           </div>
         ) : null}
+
+        <ProjectProgressTab
+          projectId={project.id}
+          pm={pm}
+          onError={onError}
+          embedded
+          defaultExpanded={focusProgress}
+        />
       </div>
 
       <aside className="grid min-w-0 content-start gap-4 xl:min-h-0 xl:overflow-y-auto xl:pr-1 xl:[scrollbar-gutter:stable]">

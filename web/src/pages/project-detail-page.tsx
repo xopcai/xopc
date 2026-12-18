@@ -11,12 +11,10 @@ import {
   Columns3,
   File,
   Folder,
-  History,
   LayoutDashboard,
   MessageSquarePlus,
   Plus,
   Settings,
-  Sparkles,
   Zap,
   type LucideIcon,
 } from 'lucide-react';
@@ -32,7 +30,7 @@ import {
   type FormEvent,
   type MouseEvent,
 } from 'react';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 
 import { Button } from '@/components/ui/button';
 import { PageTabs } from '@/components/ui/page-tabs';
@@ -61,7 +59,6 @@ import {
   type TabId,
 } from '@/features/projects/detail/project-detail-shared';
 import { ProjectOverviewTab } from '@/features/projects/detail/project-overview-tab';
-import { ProjectProgressTab } from '@/features/projects/detail/project-progress-tab';
 import { ProjectSessionsTab } from '@/features/projects/detail/project-sessions-tab';
 import { ProjectSwitcher } from '@/features/projects/detail/project-switcher';
 import {
@@ -96,9 +93,6 @@ const NotesWorkbench = lazy(() =>
 const ProjectTaskBoard = lazy(() =>
   import('@/features/projects/task-board/project-task-board').then((m) => ({ default: m.ProjectTaskBoard })),
 );
-const ProjectSkillsPanel = lazy(() =>
-  import('@/features/projects/project-skills-panel').then((m) => ({ default: m.ProjectSkillsPanel })),
-);
 const ProjectFilesTab = lazy(() =>
   import('@/features/projects/detail/project-files-tab').then((m) => ({ default: m.ProjectFilesTab })),
 );
@@ -118,6 +112,7 @@ function ProjectTabFallback() {
 
 export function ProjectDetailPage() {
   const { projectId = '', '*': subPath = '' } = useParams<{ projectId: string; '*': string }>();
+  const { hash } = useLocation();
   const subSegments = subPath.split('/').filter(Boolean);
   const tabId = subSegments[0];
   const noteId = tabId === 'notes' && subSegments[1] ? subSegments[1] : undefined;
@@ -216,6 +211,14 @@ export function ProjectDetailPage() {
 
   useEffect(() => {
     if (!projectId || !tabId || isProjectTabId(tabId)) return;
+    if (tabId === 'progress') {
+      navigate(`${projectTabHref('overview')}#progress`, { replace: true });
+      return;
+    }
+    if (tabId === 'skills') {
+      navigate(`${projectTabHref('settings')}#skills`, { replace: true });
+      return;
+    }
     navigate(projectTabHref(defaultTab), { replace: true });
   }, [defaultTab, navigate, projectId, projectTabHref, tabId]);
 
@@ -659,9 +662,7 @@ export function ProjectDetailPage() {
     { id: 'automations', icon: Zap, label: pm.tabs.automations },
     { id: 'files', icon: Folder, label: pm.tabs.files },
     { id: 'notes', icon: File, label: pm.tabs.notes },
-    { id: 'skills', icon: Sparkles, label: pm.tabs.skills },
     { id: 'sessions', icon: MessageSquarePlus, label: pm.tabs.sessions },
-    { id: 'progress', icon: History, label: pm.tabs.progress },
   ];
 
   return (
@@ -713,6 +714,8 @@ export function ProjectDetailPage() {
             onProjectTabLinkClick={onProjectTabLinkClick}
             projectTabHref={projectTabHref}
             projectTabForHref={projectTabForHref}
+            onError={setError}
+            focusProgress={hash === '#progress'}
           />
         ) : null}
 
@@ -771,12 +774,6 @@ export function ProjectDetailPage() {
           </section>
         ) : null}
 
-        {tab === 'skills' ? (
-          <Suspense fallback={<ProjectTabFallback />}>
-            <ProjectSkillsPanel projectId={project.id} copy={pm.skills} />
-          </Suspense>
-        ) : null}
-
         {tab === 'files' ? (
           <Suspense fallback={<ProjectTabFallback />}>
             <ProjectFilesTab
@@ -798,14 +795,6 @@ export function ProjectDetailPage() {
           />
         ) : null}
 
-        {tab === 'progress' ? (
-          <ProjectProgressTab
-            projectId={project.id}
-            pm={pm}
-            onError={setError}
-          />
-        ) : null}
-
         {tab === 'settings' ? (
           <Suspense fallback={<ProjectTabFallback />}>
             <ProjectSettingsTab
@@ -821,6 +810,7 @@ export function ProjectDetailPage() {
               onProjectUpdated={applyProjectUpdate}
               onAgentsChanged={() => void refreshAgents()}
               onError={setError}
+              focusSkills={hash === '#skills'}
               msg={msg}
               pm={pm}
               wd={wd}

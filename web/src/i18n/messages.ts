@@ -20,10 +20,8 @@ export type Tab =
   | 'settingsShares'
   | 'settingsAgentBrowser'
   | 'settingsAgentDefaults'
-  | 'settingsKeyboardShortcuts'
   | 'settingsAssistant'
-  | 'settingsSystem'
-  | 'settingsDesktopApp';
+  | 'settingsSystem';
 
 export type SettingsSectionId =
   | 'imports'

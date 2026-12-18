@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ChatScheduleService } from '../../../../chat-schedules/index.js';
 import { closeXopcDatabase, openXopcDatabase } from '../../../../storage/sqlite/connection.js';
 import { ensureSessionRecord } from '../../../../storage/sqlite/session-repository.js';
+import { getSqliteDatabase } from '../../../../storage/sqlite/transaction.js';
 import type { GatewayService } from '../../../service.js';
 import { registerChatScheduleRoutes } from '../chat-schedules.js';
 import type { AuthenticatedRouteDeps } from '../deps.js';
@@ -112,5 +113,68 @@ describe('chat-schedules gateway routes', () => {
     expect(body.ok).toBe(false);
     expect(body.error.code).toBe('SESSION_BUSY');
     expect(body.payload.skipReason).toBe('active_run');
+  });
+
+  it('lists cross-conversation chat schedules via GET /api/chat-schedules with optional projectId filter', async () => {
+    const conv1 = '44444444-4444-4444-8444-444444444444';
+    const conv2 = '55555555-5555-4555-8555-555555555555';
+    const session1 = ensureSessionRecord(conv1, '/tmp/workspace', { agentId: 'main' });
+    const session2 = ensureSessionRecord(conv2, '/tmp/workspace', { agentId: 'main' });
+    const db = getSqliteDatabase();
+    db.prepare('UPDATE sessions SET name = ?, project_id = ? WHERE conversation_id = ?').run(
+      'Alpha chat',
+      'proj-1',
+      conv1,
+    );
+    db.prepare('UPDATE sessions SET name = ?, project_id = ? WHERE conversation_id = ?').run(
+      'Unscoped chat',
+      null,
+      conv2,
+    );
+
+    const schedules = new ChatScheduleService();
+    schedules.setDeps({
+      getSession: (id) => {
+        if (id === conv1) return { conversationId: conv1, transcriptId: session1.transcriptId! };
+        if (id === conv2) return { conversationId: conv2, transcriptId: session2.transcriptId! };
+        return null;
+      },
+      submitScheduledInputIfIdle: async () => ({ ok: true, sessionInputId: 'in-1', agentRunId: 'run-1' }),
+    });
+    const app = new Hono();
+    registerChatScheduleRoutes(app, {
+      service: { chatScheduleServiceInstance: schedules } as unknown as GatewayService,
+    } as AuthenticatedRouteDeps);
+
+    const s1 = schedules.create(conv1, {
+      prompt: 'Check alpha',
+      schedule: { kind: 'interval', everyMs: 10 * 60_000 },
+    });
+    const s2 = schedules.create(conv2, {
+      prompt: 'Check unscoped',
+      schedule: { kind: 'interval', everyMs: 20 * 60_000 },
+    });
+
+    const allRes = await app.request('/api/chat-schedules');
+    expect(allRes.status).toBe(200);
+    const allBody = await allRes.json() as {
+      ok: boolean;
+      payload: { schedules: Array<{ id: string; conversationName?: string; projectId?: string }> };
+    };
+    expect(allBody.ok).toBe(true);
+    const relevant = allBody.payload.schedules.filter((item) => item.id === s1.id || item.id === s2.id);
+    expect(relevant).toHaveLength(2);
+    expect(relevant.find((item) => item.id === s1.id)).toMatchObject({
+      conversationName: 'Alpha chat',
+      projectId: 'proj-1',
+    });
+
+    const filteredRes = await app.request('/api/chat-schedules?projectId=proj-1');
+    expect(filteredRes.status).toBe(200);
+    const filteredBody = await filteredRes.json() as {
+      ok: boolean;
+      payload: { schedules: Array<{ id: string }> };
+    };
+    expect(filteredBody.payload.schedules.map((item) => item.id)).toEqual([s1.id]);
   });
 });

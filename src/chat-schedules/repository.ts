@@ -147,6 +147,57 @@ export function listChatSchedulesForConversation(conversationId: string): ChatSc
   return rows.map(rowToSchedule);
 }
 
+export type ChatScheduleOverviewItem = ChatSchedule & {
+  conversationName?: string;
+  projectId?: string;
+  agentId?: string;
+};
+
+type ChatScheduleOverviewRow = ChatScheduleRow & {
+  session_name: string | null;
+  session_project_id: string | null;
+  session_agent_id: string | null;
+};
+
+export function listChatSchedulesOverview(options?: { projectId?: string }): ChatScheduleOverviewItem[] {
+  const projectId = options?.projectId?.trim() || undefined;
+  const whereClauses = [`cs.status != 'cancelled'`];
+  const params: string[] = [];
+  if (projectId) {
+    whereClauses.push('s.project_id = ?');
+    params.push(projectId);
+  }
+  const rows = getSqliteDatabase()
+    .prepare(
+      `SELECT cs.schedule_id, cs.conversation_id, cs.transcript_id, cs.mode, cs.status, cs.prompt,
+              cs.watch_prompt, cs.watcher_state, cs.watcher_agent_id, cs.watcher_model,
+              cs.schedule_json, cs.stop_condition, cs.busy_policy, cs.max_runs, cs.run_count,
+              cs.skip_count, cs.consecutive_failures, cs.max_consecutive_failures, cs.expires_at_ms,
+              cs.next_run_at_ms, cs.last_run_at_ms, cs.last_run_status, cs.stopped_reason,
+              cs.stopped_evidence, cs.stopped_by, cs.stopped_at_ms, cs.created_at_ms, cs.updated_at_ms,
+              s.name AS session_name, s.project_id AS session_project_id, s.agent_id AS session_agent_id
+       FROM chat_schedules cs
+       LEFT JOIN sessions s ON s.conversation_id = cs.conversation_id
+       WHERE ${whereClauses.join(' AND ')}
+       ORDER BY CASE cs.status
+                  WHEN 'active' THEN 0
+                  WHEN 'draft' THEN 1
+                  WHEN 'paused' THEN 2
+                  ELSE 3
+                END,
+                COALESCE(cs.next_run_at_ms, 9223372036854775807) ASC,
+                cs.updated_at_ms DESC
+       LIMIT 200`,
+    )
+    .all(...params) as ChatScheduleOverviewRow[];
+  return rows.map((row) => ({
+    ...rowToSchedule(row),
+    ...(row.session_name?.trim() ? { conversationName: row.session_name.trim() } : {}),
+    ...(row.session_project_id?.trim() ? { projectId: row.session_project_id.trim() } : {}),
+    ...(row.session_agent_id?.trim() ? { agentId: row.session_agent_id.trim() } : {}),
+  }));
+}
+
 export function listActiveChatSchedules(): ChatSchedule[] {
   const rows = getSqliteDatabase()
     .prepare(`${SCHEDULE_SELECT} WHERE status = 'active' ORDER BY next_run_at_ms ASC`)

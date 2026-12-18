@@ -1,5 +1,5 @@
 import { Bell } from 'lucide-react';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 
 import {
   enableBrowserNotifications,
@@ -14,7 +14,7 @@ import { SettingsPageFrame, SettingsPageHeader } from '@/features/settings/setti
 import { messages } from '@/i18n/messages';
 import { useLocaleStore } from '@/stores/locale-store';
 
-export function BrowserNotificationSettings() {
+export function BrowserNotificationSettings({ children }: { children?: ReactNode } = {}) {
   const language = useLocaleStore((state) => state.language);
   const copy = messages(language).systemSettings.browserNotify;
   const [preferences, setPreferences] = useState(getBrowserNotificationPreferences);
@@ -85,6 +85,7 @@ export function BrowserNotificationSettings() {
         {feedback ? <p className="mt-3 text-sm text-fg-muted" role="status">{feedback}</p> : null}
         <p className="mt-4 text-xs text-fg-muted">{copy.limitation}</p>
       </SettingsFormSection>
+      {children}
     </SettingsPageFrame>
   );
 }

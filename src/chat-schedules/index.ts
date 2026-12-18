@@ -36,4 +36,6 @@ export {
   listActiveChatSchedules,
   listChatScheduleRuns,
   listChatSchedulesForConversation,
+  listChatSchedulesOverview,
+  type ChatScheduleOverviewItem,
 } from './repository.js';
