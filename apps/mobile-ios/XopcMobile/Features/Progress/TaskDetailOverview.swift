@@ -27,7 +27,9 @@ private struct TaskExternalActionsSection: View {
                     if !item.draftPreview.isEmpty {
                         DisclosureGroup("review_prepared_draft") { Text(item.draftPreview).textSelection(.enabled) }
                     }
-                    if let message = item.errorMessage { Text(message).foregroundStyle(.red).font(.caption) }
+                    if let message = item.errorMessage {
+                        Text(message).foregroundStyle(.red).font(.caption)
+                    }
                     HStack {
                         if item.status == "pending" {
                             Button("external_action_approve") { select(item, approve: true) }.buttonStyle(.borderedProminent)
@@ -43,7 +45,8 @@ private struct TaskExternalActionsSection: View {
         }
         .task(id: taskID) { await refresh() }
         .alert(approves ? Text("external_action_approve") : Text("external_action_discard"),
-               isPresented: $confirming, presenting: selection) { item in
+               isPresented: $confirming, presenting: selection)
+        { item in
             Button("取消", role: .cancel) {}
             let label: LocalizedStringKey = approves ? "external_action_approve" : "external_action_discard"
             Button(label, role: approves ? nil : .destructive) {

@@ -382,11 +382,11 @@ private extension FloatingTabBar {
     private func accessibilityValue(for tab: MobileTab) -> Text {
         switch tab {
         case .ada:
-            return unreadAccessibilityValue(assistantUnread, working: assistantWorking, workingLabel: "正在回答")
+            unreadAccessibilityValue(assistantUnread, working: assistantWorking, workingLabel: "正在回答")
         case .conversations:
-            return unreadAccessibilityValue(conversationsUnread, working: conversationsWorking, workingLabel: "有对话正在回答")
+            unreadAccessibilityValue(conversationsUnread, working: conversationsWorking, workingLabel: "有对话正在回答")
         case .notes, .library, .more, .pinnedSpace:
-            return Text("")
+            Text("")
         }
     }
 

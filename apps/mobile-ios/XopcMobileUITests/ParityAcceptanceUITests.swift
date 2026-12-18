@@ -2043,6 +2043,14 @@ final class MobileTaskActionsUITests: XCTestCase {
         app.launchEnvironment["XOPC_UI_TEST_RESET_NAVIGATION"] = "1"
         app.launch()
 
+        confirmTaskExternalActions(in: app)
+        app.terminate()
+        app.launch()
+        resolveAdaPendingItems(in: app)
+        try await verifyApprovalJourney(journey)
+    }
+
+    private func confirmTaskExternalActions(in app: XCUIApplication) {
         app.openHomeDestination("tasks")
         app.tapVisibleRow(app.buttons["task-task-header"])
         let details = app.buttons["task-chat-details-tip"]
@@ -2072,9 +2080,9 @@ final class MobileTaskActionsUITests: XCTestCase {
         let discarded = app.staticTexts["external-action-status-discard-sample"]
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "已丢弃"), object: discarded)], timeout: 8), .completed)
         capture(app, name: "task-external-actions-resolved")
+    }
 
-        app.terminate()
-        app.launch()
+    private func resolveAdaPendingItems(in app: XCUIApplication) {
         app.openHomeDestination("assistant")
         app.buttons["chat-header-assistant"].tap()
         let pendingApproval = app.buttons["assistant-pending-approve-pending-review"]
@@ -2095,16 +2103,18 @@ final class MobileTaskActionsUITests: XCTestCase {
         digest.tap()
         XCTAssertTrue(digest.waitForNonExistence(timeout: 8))
         capture(app, name: "ada-pending-items-resolved")
+    }
 
+    private func verifyApprovalJourney(_ journey: String) async throws {
         let url = try XCTUnwrap(URL(string: journey + "/fixture/approval-state"))
         let (data, _) = try await URLSession.shared.data(from: url)
         let state = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         XCTAssertEqual(state["decisions"] as? [[String: String]], [
-            ["id": "approve-sample", "decision": "approve"], ["id": "discard-sample", "decision": "discard"],
+            ["id": "approve-sample", "decision": "approve"], ["id": "discard-sample", "decision": "discard"]
         ])
         XCTAssertEqual(state["executed"] as? [String], ["approve-sample"])
         XCTAssertEqual(state["resolved"] as? [String: String], [
-            "pending-review": "approve", "pending-handled": "approve", "pending-digest": "move_to_digest",
+            "pending-review": "approve", "pending-handled": "approve", "pending-digest": "move_to_digest"
         ])
     }
 

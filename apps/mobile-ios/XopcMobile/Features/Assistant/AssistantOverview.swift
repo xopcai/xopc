@@ -39,7 +39,7 @@ struct AssistantOverview: View {
             Button("取消", role: .cancel) {}
             Button("ada_pending_approve") { resolvePending(item, action: "approve") }
         } message: { item in
-            Text([item.title, item.proposedAction?.label, item.preparedPayload?.preparedDraft].compactMap { $0 }.joined(separator: "\n\n"))
+            Text([item.title, item.proposedAction?.label, item.preparedPayload?.preparedDraft].compactMap(\.self).joined(separator: "\n\n"))
         }
         .onChange(of: tab) {
             if tab == .library {
@@ -231,7 +231,9 @@ struct AssistantOverview: View {
                         if item.requiresApproval {
                             pendingApproval = item
                             confirmingPending = true
-                        } else { resolvePending(item, action: "approve") }
+                        } else {
+                            resolvePending(item, action: "approve")
+                        }
                     }.accessibilityIdentifier("assistant-pending-approve-\(item.id)")
                     Button("ada_pending_digest") { resolvePending(item, action: "move_to_digest") }
                         .accessibilityIdentifier("assistant-pending-digest-\(item.id)")
