@@ -8,6 +8,7 @@ import react, { reactCompilerPreset } from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 
 import { dependencyInventoryPlugin } from '../scripts/electron-dependency-inventory.mjs';
+import { noCircularChunksPlugin } from '../scripts/vite-chunk-cycle-guard.mjs';
 
 import webPkg from './package.json' with { type: 'json' };
 
@@ -31,6 +32,7 @@ export default defineConfig(({ mode }) => ({
   },
   plugins: [
     dependencyInventoryPlugin(repoRoot),
+    noCircularChunksPlugin(),
     react(),
     babel({ presets: [reactCompilerPreset()] }),
     tailwindcss(),
@@ -60,13 +62,10 @@ export default defineConfig(({ mode }) => ({
             // Keep eager language registration independent of route chunk evaluation order.
             { name: 'vendor-markdown', test: /node_modules[/\\](highlight\.js|marked|marked-highlight)[/\\]/, priority: 3 },
             { name: 'shell', tags: ['$initial'], priority: 2 },
-            {
-              name: 'chat-page',
-              test: /[/\\]features[/\\]chat[/\\]chat-page\.tsx$/,
-              // Shared controls must not pull the whole conversation into unrelated routes.
-              entriesAware: true,
-              entriesAwareMergeThreshold: 160 * 1024,
-            },
+            // Do not merge lazy route subgroups with `entriesAwareMergeThreshold`:
+            // Rolldown merges small subgroups without preserving DAG order, which
+            // creates circular static ESM chunk imports and breaks CJS factory
+            // bindings at evaluation time (e.g. `TypeError: X is not a function`).
           ],
         },
       },
