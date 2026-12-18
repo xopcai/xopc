@@ -23,7 +23,7 @@ type ChatScheduleRow = {
   watcher_model: string | null;
   schedule_json: string;
   stop_condition: string | null;
-  busy_policy: 'skip';
+  busy_policy: ChatSchedule['busyPolicy'];
   max_runs: number | null;
   run_count: number;
   skip_count: number;

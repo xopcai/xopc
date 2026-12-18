@@ -583,18 +583,7 @@ export class GatewayService {
       },
     });
 
-    const getChatBusySkipReason = (conversationId: string): ChatScheduleSkipReason | null => {
-      const inputState = this.agentRunner.getSessionInputState(conversationId);
-      if (
-        this.agentRunner.hasActiveRun(conversationId)
-        || hasActiveExternalTurn(conversationId)
-        || Boolean(inputState.activeRunId)
-      ) {
-        return 'active_run';
-      }
-      if (inputState.inputs.some((item) => item.status === 'queued' || item.status === 'running' || item.status === 'injecting')) {
-        return 'queued_inputs';
-      }
+    const getChatQueueBlockReason = (conversationId: string): ChatScheduleSkipReason | null => {
       if (
         getActiveClarification(conversationId)
         || getActiveExternalInteractionSnapshot(conversationId)?.clarification
@@ -614,6 +603,21 @@ export class GatewayService {
       return null;
     };
 
+    const getChatBusySkipReason = (conversationId: string): ChatScheduleSkipReason | null => {
+      const inputState = this.agentRunner.getSessionInputState(conversationId);
+      if (
+        this.agentRunner.hasActiveRun(conversationId)
+        || hasActiveExternalTurn(conversationId)
+        || Boolean(inputState.activeRunId)
+      ) {
+        return 'active_run';
+      }
+      if (inputState.inputs.some((item) => item.status === 'queued' || item.status === 'running' || item.status === 'injecting')) {
+        return 'queued_inputs';
+      }
+      return getChatQueueBlockReason(conversationId);
+    };
+
     this.eventCenter = new EventCenter({
       changed: conversationId => {
         if (!this.stopping) this.realtime.broker.publish('sessions', 'session.event-subscriptions.changed',
@@ -631,6 +635,10 @@ export class GatewayService {
         return meta?.transcriptId ? { conversationId: meta.key, transcriptId: meta.transcriptId } : null;
       },
       getBusySkipReason: getChatBusySkipReason,
+      isSessionInputPending: (conversationId, sessionInputId) =>
+        this.agentRunner.getSessionInputState(conversationId).inputs.some(
+          (item) => item.id === sessionInputId && (item.status === 'queued' || item.status === 'running' || item.status === 'injecting'),
+        ),
       runWatcherCheck: ({ schedule, roundNumber }) =>
         runSidecarWatcherCheck({
           schedule,
@@ -651,18 +659,27 @@ export class GatewayService {
             sourceContexts: input.sourceContexts,
             origin: { type: 'system', source: 'automation' },
           },
-          () => getChatBusySkipReason(input.conversationId),
+          () => (input.busyPolicy === 'queue'
+            ? getChatQueueBlockReason(input.conversationId)
+            : getChatBusySkipReason(input.conversationId)),
         );
         if (!result.ok) {
           if (result.code === 'SESSION_BUSY') {
             return { ok: false, skipReason: result.skipReason };
           }
+          if (result.code === 'QUEUE_FULL') {
+            return { ok: false, skipReason: 'queued_inputs' };
+          }
           throw new Error(`Scheduled input rejected (${result.code})`);
         }
+        const sessionInputId = result.sessionInputId ?? input.clientMessageId;
+        const submittedRow = result.state.inputs.find((item) => item.id === sessionInputId);
+        // Only bind an agentRunId belonging to THIS input (never the active run we queued behind).
+        const ownAgentRunId = submittedRow?.runId ?? (input.busyPolicy === 'queue' ? undefined : result.state.activeRunId);
         return {
           ok: true,
-          sessionInputId: result.sessionInputId ?? input.clientMessageId,
-          agentRunId: result.state.activeRunId,
+          sessionInputId,
+          agentRunId: ownAgentRunId,
         };
       },
       onScheduleUpdated: (event) => {

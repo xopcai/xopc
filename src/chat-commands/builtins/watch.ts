@@ -28,7 +28,7 @@ function formatStatus(schedules: ChatSchedule[], drafts: ChatSchedule[]): string
       lines.push(
         `**${schedule.mode === 'watch' ? '跟进' : '定时直发 (Direct)'}** (\`${schedule.id}\`) · 状态: \`${schedule.status}\` · 频率: \`${describeScheduleRule(schedule.schedule)}\``,
       );
-      lines.push(`- 已检查/执行: ${schedule.runCount}${schedule.maxRuns ? `/${schedule.maxRuns}` : ''} · 忙碌跳过: ${schedule.skipCount}`);
+      lines.push(`- 已检查/执行: ${schedule.runCount}${schedule.maxRuns ? `/${schedule.maxRuns}` : ''} · 忙碌策略: ${schedule.busyPolicy === 'queue' ? '排队等待' : '忙碌跳过'} · 跳过: ${schedule.skipCount}`);
       if (schedule.nextRunAtMs) {
         lines.push(`- 下次触发: ${new Date(schedule.nextRunAtMs).toLocaleString()}`);
       }

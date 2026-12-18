@@ -22,6 +22,7 @@ const GRANT_REFRESH_MARGIN_MS = 15 * 60_000;
 
 const BUILTIN_CHAT_SCHEDULE_CAPABILITIES = [
   'xopc.chat_schedule.get',
+  'xopc.chat_schedule.create',
   'xopc.chat_schedule.propose',
   'xopc.chat_schedule.pause',
   'xopc.chat_schedule.resume',

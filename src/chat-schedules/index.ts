@@ -1,8 +1,10 @@
 export { ChatScheduleService, buildChatScheduleSourceContext, describeScheduleRule } from './service.js';
 export {
   composeWatchedDispatchContent,
+  createWatcherReadOnlyMcpGuard,
   draftScheduleFromNaturalLanguage,
   draftScheduleFromNaturalLanguageWithMeta,
+  isWatcherReadOnlyMcpTool,
   runSidecarWatcherCheck,
   type DraftScheduleFromNaturalLanguageResult,
   type WatcherEvaluationResult,
@@ -10,6 +12,7 @@ export {
 export {
   ChatScheduleError,
   type ChatSchedule,
+  type ChatScheduleBusyPolicy,
   type ChatScheduleErrorCode,
   type ChatScheduleMode,
   type ChatScheduleRule,

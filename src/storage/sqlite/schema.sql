@@ -3899,7 +3899,7 @@ CREATE TABLE chat_schedules (
   watcher_model TEXT,
   schedule_json TEXT NOT NULL,
   stop_condition TEXT,
-  busy_policy TEXT NOT NULL DEFAULT 'skip' CHECK(busy_policy IN ('skip')),
+  busy_policy TEXT NOT NULL DEFAULT 'skip' CHECK(busy_policy IN ('skip', 'queue')),
   max_runs INTEGER,
   run_count INTEGER NOT NULL DEFAULT 0,
   skip_count INTEGER NOT NULL DEFAULT 0,

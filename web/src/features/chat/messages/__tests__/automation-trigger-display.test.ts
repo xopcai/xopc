@@ -50,4 +50,59 @@ describe('automation user message display', () => {
     expect(userMessageFromStreamPayload({ role: 'user', content: duplicated, turnId: 'run-2', timestamp: 456 })?.content)
       .toEqual([{ type: 'text', text: brief }]);
   });
+
+  it('extracts scheduledFollowUp mode, label, and roundNumber from chat_schedule sourceContexts', () => {
+    const wireDirect = {
+      role: 'user',
+      content: '执行 prod-cn 灰度快速异常监测',
+      turnId: 'run-3',
+      timestamp: 789,
+      metadata: {
+        sourceContexts: [
+          {
+            kind: 'chat_schedule',
+            sourceId: 'cs_direct1',
+            version: '4',
+            title: 'Scheduled · 灰度快速异常监测',
+          },
+        ],
+      },
+    };
+    const wireWatch = {
+      role: 'user',
+      content: '修复 PR #418 新评论',
+      turnId: 'run-4',
+      timestamp: 890,
+      metadata: {
+        sourceContexts: [
+          {
+            kind: 'chat_schedule',
+            sourceId: 'cs_watch1',
+            version: '2',
+            title: 'Watch · 盯着 PR #418 评论',
+          },
+        ],
+      },
+    };
+
+    const [directMsg, watchMsg] = sessionWireToUiMessages([wireDirect, wireWatch]);
+    expect(directMsg?.scheduledFollowUp).toEqual({
+      scheduleId: 'cs_direct1',
+      roundNumber: 4,
+      mode: 'direct',
+      label: '灰度快速异常监测',
+    });
+    expect(watchMsg?.scheduledFollowUp).toEqual({
+      scheduleId: 'cs_watch1',
+      roundNumber: 2,
+      mode: 'watch',
+      label: '盯着 PR #418 评论',
+    });
+    expect(userMessageFromStreamPayload(wireDirect)?.scheduledFollowUp).toEqual({
+      scheduleId: 'cs_direct1',
+      roundNumber: 4,
+      mode: 'direct',
+      label: '灰度快速异常监测',
+    });
+  });
 });
