@@ -39,7 +39,6 @@
       "task_planning": "Task planning",
       "task_judging": "Task verification",
       "voice_summary": "Voice preparation",
-      "home_intelligence": "Workbench suggestions",
       "work_discovery": "Work discovery",
       "discussion_analysis": "Discussion analysis",
       "other": "Other"
@@ -67,7 +66,6 @@
       "taskJudging": "Verify a task result",
       "voiceSummary": "Prepare text for speech",
       "voiceSelection": "Refine voice text",
-      "homeAdvice": "Generate workbench suggestions",
       "workDiscovery": "Analyze work context",
       "workInvestigation": "Investigate work context",
       "discussionAnalysis": "Analyze a discussion",

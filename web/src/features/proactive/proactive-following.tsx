@@ -1,6 +1,5 @@
-import { AlertTriangle, Bell, Check, Compass, Eye, EyeOff, Inbox, MessageSquare, Pause, Play, Plus, Sparkles, Square, Trash2, X } from 'lucide-react';
+import { AlertTriangle, Bell, Check, Compass, Eye, EyeOff, MessageSquare, Pause, Play, Plus, Sparkles, Square, Trash2, X } from 'lucide-react';
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
 import useSWR, { useSWRConfig } from 'swr';
 import useSWRSubscription from 'swr/subscription';
 import type { OneShotFollowUpDto } from '@xopcai/gateway-contract';
@@ -10,7 +9,6 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/cn';
 import { fetchJson } from '@/lib/fetch';
 import { apiUrl } from '@/lib/url';
-import { WORK_PATH } from '@/navigation/product-navigation';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { ProactiveMatterDialog } from './proactive-matter-dialog';
 import { formatOneShotFollowUpStatus, OneShotFollowUpDialog } from './one-shot-follow-up';
@@ -172,13 +170,11 @@ export function ProactiveFollowingSection({
   scope,
   visible,
   zh,
-  onNavigate,
   onChatPrompt,
 }: {
   scope: string;
   visible: boolean;
   zh: boolean;
-  onNavigate?: () => void;
   onChatPrompt?: (prompt: string) => void;
 }) {
   const enabled = visible && scope !== 'new';
@@ -192,9 +188,8 @@ export function ProactiveFollowingSection({
   const oneShot = Array.isArray(data?.oneShot) ? data.oneShot : [];
   const recurring = Array.isArray(data?.recurring) ? data.recurring : [];
   const pendingPromotions = Array.isArray(promotions) ? promotions.filter(p => p.status === 'pending') : [];
-  const inboxPendingCount = typeof data?.inboxPendingCount === 'number' ? data.inboxPendingCount : 0;
 
-  const hasItems = matters.length > 0 || oneShot.length > 0 || recurring.length > 0 || inboxPendingCount > 0 || pendingPromotions.length > 0;
+  const hasItems = matters.length > 0 || oneShot.length > 0 || recurring.length > 0 || pendingPromotions.length > 0;
   if (!data && !error && visible) {
     return (
       <section className="space-y-1.5 px-2" aria-busy>
@@ -283,28 +278,6 @@ export function ProactiveFollowingSection({
             </div>
           </li>
         ))}
-
-        {inboxPendingCount > 0 ? (
-          <li>
-            <Link
-              to={WORK_PATH}
-              onClick={onNavigate}
-              className="flex min-w-0 items-start gap-2.5 rounded-xl bg-surface-hover/70 px-2 py-2 text-left transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
-            >
-              <span className="mt-0.5 grid size-5 shrink-0 place-items-center text-accent-fg" aria-hidden>
-                <Inbox className="size-4" strokeWidth={1.7} />
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm leading-5 font-medium text-fg">
-                  {zh ? `${inboxPendingCount} 项主动动态待你确认` : `${inboxPendingCount} proactive updates to review`}
-                </span>
-                <span className="block truncate text-xs leading-5 text-fg-muted">
-                  {zh ? '前往工作台查看预备草稿与依据' : 'Open workbench to review drafts & evidence'}
-                </span>
-              </span>
-            </Link>
-          </li>
-        ) : null}
 
         {matters.map(matter => {
           const dotTone = matter.lastError

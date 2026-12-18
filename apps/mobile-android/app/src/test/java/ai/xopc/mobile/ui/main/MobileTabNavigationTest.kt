@@ -16,19 +16,18 @@ import org.junit.Test
 class MobileTabNavigationTest {
 
   @Test
-  fun coreTabsContainFiveFixedSlotsInCanonicalOrder() {
+  fun coreTabsContainFourFixedSlotsInCanonicalOrder() {
     assertEquals(
       listOf(
         MobileTab.Ada,
         MobileTab.Conversations,
-        MobileTab.Workbench,
         MobileTab.Notes,
         MobileTab.Library,
       ),
       MobileTab.coreTabs,
     )
     val defaults = MobileNavSnapshot.defaultStacks()
-    assertEquals(6, defaults.size)
+    assertEquals(5, defaults.size)
     for (tab in MobileTab.coreTabs) {
       assertTrue("Default stack for ${tab.key} must exist and start empty", defaults[tab]?.isEmpty() == true)
     }
@@ -38,7 +37,7 @@ class MobileTabNavigationTest {
   fun coldStartDefaultsToConversationRootWithFourVisibleTabsAndSwipe() {
     val nav = MobileNavSnapshot()
     assertEquals(MobileTab.Conversations, nav.selectedTab)
-    assertEquals(listOf(MobileTab.Conversations, MobileTab.Ada, MobileTab.Workbench, MobileTab.More),
+    assertEquals(listOf(MobileTab.Conversations, MobileTab.Ada, MobileTab.Notes, MobileTab.More),
       MobileTab.primaryTabs)
     val defaultLayout = SpaceScheduleResolver.resolveMobileTabLayout(
       layout = SpacesLayout.Empty,
@@ -55,26 +54,26 @@ class MobileTabNavigationTest {
 
   @Test
   fun restoredLegacyOrderUsesFourTabDefault() {
-    val layout = SpacesLayout.Empty.copy(mobileTabOrder = listOf("conversations", "notes", "workbench", "library"))
+    val layout = SpacesLayout.Empty.copy(mobileTabOrder = listOf("conversations", "notes", "library"))
 
     val resolved = SpaceScheduleResolver.resolveMobileTabLayout(layout, emptySet(), preferFourCoreTabs = true)
 
-    assertEquals(listOf(MobileTab.Conversations, MobileTab.Ada, MobileTab.Workbench, MobileTab.More), resolved.visibleBottomTabs)
-    assertEquals(listOf(ReplaceableMobileTab.Notes, ReplaceableMobileTab.Library), resolved.relocatedCoreTabs)
+    assertEquals(listOf(MobileTab.Conversations, MobileTab.Ada, MobileTab.Notes, MobileTab.More), resolved.visibleBottomTabs)
+    assertEquals(listOf(ReplaceableMobileTab.Library), resolved.relocatedCoreTabs)
   }
 
   @Test
   fun quickPinReplacesTheShortcutAndKeepsTheFourTabDock() {
     val tabs = MobileTab.primaryTabs
+    val library = ReplaceableMobileTab.Library
     val notes = ReplaceableMobileTab.Notes
-    val progress = ReplaceableMobileTab.Workbench
-    assertEquals(listOf(progress), BottomTabLayoutEditor.shortcutReplacementTargets(tabs, notes))
-    assertNull(BottomTabLayoutEditor.replaceShortcut(SpacesLayout.Empty, tabs, notes, ReplaceableMobileTab.Conversations))
-    val layout = requireNotNull(BottomTabLayoutEditor.replaceShortcut(SpacesLayout.Empty, tabs, notes, progress))
-    assertEquals(listOf("conversations", "notes", "more"), layout.mobileTabOrder)
+    assertEquals(listOf(notes), BottomTabLayoutEditor.shortcutReplacementTargets(tabs, library))
+    assertNull(BottomTabLayoutEditor.replaceShortcut(SpacesLayout.Empty, tabs, library, ReplaceableMobileTab.Conversations))
+    val layout = requireNotNull(BottomTabLayoutEditor.replaceShortcut(SpacesLayout.Empty, tabs, library, notes))
+    assertEquals(listOf("conversations", "library", "more"), layout.mobileTabOrder)
     val pinned = SpaceScheduleResolver.resolveMobileTabLayout(layout, emptySet(), preferFourCoreTabs = true).visibleBottomTabs
-    assertEquals(listOf(MobileTab.Conversations, MobileTab.Ada, MobileTab.Notes, MobileTab.More), pinned)
-    val restored = requireNotNull(BottomTabLayoutEditor.replaceShortcut(layout, pinned, progress, notes))
+    assertEquals(listOf(MobileTab.Conversations, MobileTab.Ada, MobileTab.Library, MobileTab.More), pinned)
+    val restored = requireNotNull(BottomTabLayoutEditor.replaceShortcut(layout, pinned, notes, library))
     assertEquals(tabs, SpaceScheduleResolver.resolveMobileTabLayout(restored, emptySet(), preferFourCoreTabs = true).visibleBottomTabs)
   }
 
@@ -102,12 +101,12 @@ class MobileTabNavigationTest {
   }
 
   @Test
-  fun tabSwitchingPreservesIndependentStacksAcrossAllFiveCoreTabs() {
+  fun tabSwitchingPreservesIndependentStacksAcrossAllCoreTabs() {
     var nav = MobileNavSnapshot()
     nav = nav.selectTab(MobileTab.Conversations)
       .openOrdinaryChat(conversationId = "conv-1", title = "Chat 1")
 
-    nav = nav.selectTab(MobileTab.Workbench)
+    nav = nav.selectTab(MobileTab.More)
       .push(MobileRoute.ProjectDetail("proj-1"))
       .push(MobileRoute.ProjectChat("proj-1", "conv-p1"))
 
@@ -127,8 +126,8 @@ class MobileTabNavigationTest {
     assertEquals("conv-1", (nav.topRoute as MobileRoute.SessionChat).conversationId)
     assertTrue(nav.showBottomTabBar(imeVisible = false, fullScreenOverlayActive = false))
 
-    // Returning to Workbench restores its deep stack intact
-    nav = nav.selectTab(MobileTab.Workbench)
+    // Returning to More restores its deep stack intact
+    nav = nav.selectTab(MobileTab.More)
     assertEquals(
       listOf(MobileRoute.ProjectDetail("proj-1"), MobileRoute.ProjectChat("proj-1", "conv-p1")),
       nav.activeStack,
@@ -161,18 +160,18 @@ class MobileTabNavigationTest {
   @Test
   fun ordinaryChatSwitchesToConversationsAndReplacesTopSessionChatWithoutStacking() {
     var nav = MobileNavSnapshot()
-      .selectTab(MobileTab.Workbench)
+      .selectTab(MobileTab.More)
       .push(MobileRoute.ProjectDetail("proj-1"))
       .setSidebarOpen(true)
 
-    // Opening ordinary chat A from Workbench switches to Conversations and protects Workbench & Ada stacks
+    // Opening ordinary chat A from More switches to Conversations and protects More & Ada stacks
     nav = nav.openOrdinaryChat(conversationId = "chat-a", title = "Chat A")
     assertEquals(MobileTab.Conversations, nav.selectedTab)
     assertFalse(nav.sidebarOpen)
     assertEquals(1, nav.activeStack.size)
     assertEquals("chat-a", (nav.topRoute as MobileRoute.SessionChat).conversationId)
     assertTrue(nav.stackFor(MobileTab.Ada).isEmpty())
-    assertEquals(listOf(MobileRoute.ProjectDetail("proj-1")), nav.stackFor(MobileTab.Workbench))
+    assertEquals(listOf(MobileRoute.ProjectDetail("proj-1")), nav.stackFor(MobileTab.More))
 
     // Continuous switch A -> B -> C replaces top SessionChat on Conversations stack (depth stays 1)
     nav = nav.switchOrdinaryChat(conversationId = "chat-b", title = "Chat B")
@@ -297,12 +296,12 @@ class MobileTabNavigationTest {
     assertEquals(MobileTab.Ada, fromAda.selectedTab)
     assertEquals(listOf(MobileRoute.TaskChat("t-1")), fromAda.activeStack)
 
-    // From Workbench -> TaskDetail -> TaskChat
-    val fromWorkbench = MobileNavSnapshot()
-      .selectTab(MobileTab.Workbench)
+    // From More -> TaskDetail -> TaskChat
+    val fromMore = MobileNavSnapshot()
+      .selectTab(MobileTab.More)
       .openTaskDetail("t-2")
       .openTaskChat("t-2")
-    assertEquals(listOf(MobileRoute.TaskDetail("t-2"), MobileRoute.TaskChat("t-2")), fromWorkbench.activeStack)
+    assertEquals(listOf(MobileRoute.TaskDetail("t-2"), MobileRoute.TaskChat("t-2")), fromMore.activeStack)
 
     // From Library
     val fromLibrary = MobileNavSnapshot()
@@ -325,23 +324,23 @@ class MobileTabNavigationTest {
   @Test
   fun pushNotificationTargetsConstructSyntheticParentStacks() {
     val taskChat = MobileNavSnapshot().openPushTarget(PushNavTarget.TaskChat("t-9"))
-    assertEquals(MobileTab.Workbench, taskChat.selectedTab)
+    assertEquals(MobileTab.More, taskChat.selectedTab)
     assertEquals(
       listOf(MobileRoute.TaskDetail("t-9"), MobileRoute.TaskChat("t-9")),
       taskChat.activeStack,
     )
-    // Back chain: TaskChat -> TaskDetail -> WorkbenchRoot -> SystemBack
+    // Back chain: TaskChat -> TaskDetail -> MoreRoot -> SystemBack
     val s1 = taskChat.handleBack(false).state
     assertEquals(listOf(MobileRoute.TaskDetail("t-9")), s1.activeStack)
     val s2 = s1.handleBack(false).state
     assertTrue(s2.activeStack.isEmpty())
-    assertEquals(MobileTab.Workbench, s2.selectedTab)
+    assertEquals(MobileTab.More, s2.selectedTab)
     val s3 = s2.handleBack(false)
     assertEquals(BackAction.SystemBack, s3.action)
-    assertEquals(MobileTab.Workbench, s3.state.selectedTab)
+    assertEquals(MobileTab.More, s3.state.selectedTab)
 
     val autoRun = MobileNavSnapshot().openPushTarget(PushNavTarget.AutomationRun("run-7"))
-    assertEquals(MobileTab.Workbench, autoRun.selectedTab)
+    assertEquals(MobileTab.More, autoRun.selectedTab)
     assertEquals(listOf(MobileRoute.Automations, MobileRoute.AutomationRun("run-7")), autoRun.activeStack)
 
     val note = MobileNavSnapshot().openPushTarget(PushNavTarget.NoteDetail("note-5"))
@@ -414,13 +413,13 @@ class MobileTabNavigationTest {
     assertFalse(adaRoot.setSidebarOpen(true).shouldMarkAssistantRead(appInForeground = true, fullScreenOverlayActive = false))
     assertFalse(adaRoot.openOrdinaryChat("other-chat").shouldMarkAssistantRead(appInForeground = true, fullScreenOverlayActive = false))
     assertFalse(adaRoot.selectTab(MobileTab.Conversations).shouldMarkAssistantRead(appInForeground = true, fullScreenOverlayActive = false))
-    assertFalse(adaRoot.selectTab(MobileTab.Workbench).shouldMarkAssistantRead(appInForeground = true, fullScreenOverlayActive = false))
+    assertFalse(adaRoot.selectTab(MobileTab.More).shouldMarkAssistantRead(appInForeground = true, fullScreenOverlayActive = false))
   }
 
   @Test
   fun gatewaySwitchAtomicallyClearsStacksAndResetsToConversationRoot() {
     val dirty = MobileNavSnapshot()
-      .selectTab(MobileTab.Workbench)
+      .selectTab(MobileTab.More)
       .push(MobileRoute.ProjectDetail("p1"))
       .openOrdinaryChat("c1")
       .setSidebarOpen(true)
@@ -500,12 +499,13 @@ class MobileTabNavigationTest {
     for (tabTag in listOf(
       "floating-tab-ada",
       "floating-tab-conversations",
-      "floating-tab-workbench",
       "floating-tab-notes",
       "floating-tab-library",
+      "floating-tab-more",
     )) {
       assertTrue("FloatingTabBar must render $tabTag", tabBar.contains(tabTag))
     }
+    assertFalse("FloatingTabBar must not render removed workbench tab", tabBar.contains("floating-tab-workbench"))
 
     val sidebar = File(uiMainDir, "ChatSidebar.kt").readText()
     for (removedTag in listOf(
@@ -520,7 +520,7 @@ class MobileTabNavigationTest {
     for (keptTag in listOf("search", "conversation-", "new", "history", "more", "load-more")) {
       assertTrue("Conversation sidebar must contain $keptTag", sidebar.contains("chat-sidebar-$keptTag"))
     }
-    for (moreTag in listOf("spaces", "automations", "about-you", "goals", "settings")) {
+    for (moreTag in listOf("spaces", "projects", "tasks", "automations", "about-you", "goals", "settings")) {
       assertTrue("More must contain $moreTag", mainScreen.contains("more-$moreTag"))
     }
     for (capability in listOf("plugins", "skills", "connections", "devices", "agents", "channels")) {
@@ -643,7 +643,7 @@ class MobileTabNavigationTest {
     assertFalse(popped.state.canHandleBack(isPaired = true, hasTransientUi = false))
 
     // All other tab roots also disable BackHandler so system Back exits.
-    for (tab in listOf(MobileTab.Ada, MobileTab.Workbench, MobileTab.Notes, MobileTab.Library, MobileTab.More)) {
+    for (tab in listOf(MobileTab.Ada, MobileTab.Notes, MobileTab.Library, MobileTab.More)) {
       val tabRoot = MobileNavSnapshot(selectedTab = tab)
       assertFalse("Root of ${tab.key} must allow system back", tabRoot.canHandleBack(isPaired = true, hasTransientUi = false))
     }

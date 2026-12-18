@@ -37,7 +37,6 @@ import { submitAndConfirmTaskMainUpdate } from '../task-main-update-input.js';
 import { TaskResultDeliveryRepository } from '../task-result-delivery-repository.js';
 import { TaskCollaborationRepository } from '../task-collaboration-repository.js';
 import { TaskOriginRepository } from '../task-origin-repository.js';
-import { decisionFromTask } from '../home-query-service.js';
 import { isTaskInputNotificationActionable, notificationPlanFromGatewayEvent } from '../../notifications/planner.js';
 import { AssistantPromptContext } from '../../assistant/prompt-context.js';
 import type { ClientHistoryMessage } from '../../session/client-history.js';
@@ -132,7 +131,6 @@ describe('background task result delivery', () => {
       verification: { status: 'unverified' }, failure: { code: 'acceptance_incomplete' } });
     const model = new TaskReadModelProjector().get(taskId)!;
     expect(model.task.phase).toBe('active');
-    expect(decisionFromTask(model)).toBeNull();
     expect(new TaskOriginRepository().listCurrent(main.key)).toEqual([]);
     expect(getSqliteDatabase().prepare(`SELECT 1 FROM domain_outbox WHERE event_type = 'task.attention_required.v2'
       AND subject_id = ?`).get(taskId)).toBeUndefined();
@@ -161,7 +159,6 @@ describe('background task result delivery', () => {
     const waiting = runs.require(runId);
     expect(waiting).toMatchObject({ status: 'waiting', policySnapshot: { continuation: { reason: 'acceptance_repair' } } });
     expect(runs.getReceipt(runId)).toBeUndefined();
-    expect(decisionFromTask(new TaskReadModelProjector().get(taskId)!)).toBeNull();
     runs.setStatus({ runId, expectedVersion: waiting.version, from: ['waiting'], to: 'running' });
     expect(app.completeRun({ runId, expectedRunVersion: runs.require(runId).version, receipt: { ...receipt,
       evidence: [{ kind: 'test', title: 'Image check', summary: 'Image checked', provenance: 'tool', strength: 'verified', observedAt: 1 }],
@@ -184,13 +181,13 @@ describe('background task result delivery', () => {
     const origin = new TaskOriginRepository();
     const projector = new TaskReadModelProjector();
     expect(origin.listCurrent(main.key)).toMatchObject([{ id: taskId, presentation: { status: 'waiting' } }]);
-    expect(decisionFromTask(projector.get(taskId)!)).toBeNull();
+    expect(origin.listCurrent(main.key)[0]?.attention).toBeUndefined();
     board.markMainUpdateDelivered(question.id);
     expect(origin.listCurrent(main.key)).toMatchObject([{ id: taskId, attention: { kind: 'input_required', sourceId: wait.id },
       presentation: { status: 'needsUser' } }]);
-    expect(decisionFromTask(projector.get(taskId)!)).toMatchObject({ reason: 'needs_input', detail: question.body });
+    expect(projector.get(taskId)?.attention).toEqual(expect.arrayContaining([expect.objectContaining({ kind: 'input_required', summary: question.body })]));
     runs.resolveWait({ waitId: wait.id, actor: { kind: 'agent' }, resolution: { answer: 'The existing reference.' } });
-    expect(decisionFromTask(projector.get(taskId)!)).toBeNull();
+    expect(projector.get(taskId)?.attention).toEqual([]);
   });
 
   it('asks the user to check an unconfirmed external operation before continuing', () => {
@@ -207,7 +204,6 @@ describe('background task result delivery', () => {
     } });
     expect(result).toMatchObject({ ok: true, model: { task: { phase: 'active' }, presentation: { status: 'needsUser' } } });
     if (!result.ok) throw new Error('Expected final task state');
-    expect(decisionFromTask(result.model)).toMatchObject({ reason: 'needs_input', detail: '请先确认上一次操作是否已生效。' });
     expect(runs.require(runId).policySnapshot.continuation).toBeUndefined();
     const waits = runs.listActiveWaits(taskId);
     expect(waits).toMatchObject([{ condition: { type: 'run_decision', operation: { toolName: 'send_message' } } }]);
@@ -234,10 +230,8 @@ describe('background task result delivery', () => {
     const origin = new TaskOriginRepository();
     expect(model.task.phase).toBe('review');
     if (acceptancePolicy === 'manual') {
-      expect(decisionFromTask(model)).toMatchObject({ reason: 'decision_needed' });
       expect(origin.listCurrent(main.key)).toMatchObject([{ id: taskId, presentation: { status: 'review' } }]);
     } else {
-      expect(decisionFromTask(model)).toBeNull();
       expect(origin.listCurrent(main.key)).toEqual([]);
       expect(origin.listRecentEnded(main.key, 10, 0)).toMatchObject({ total: 1, items: [{ id: taskId }] });
     }
@@ -1276,7 +1270,11 @@ describe('background task result delivery', () => {
       DROP INDEX idx_task_result_sections_order;
       ALTER TABLE task_result_sections RENAME TO personal_result_sections;
       ALTER TABLE task_result_read_waits RENAME TO personal_result_read_waits`);
+    db.exec(readSqliteAsset('upgrades/204_home_intelligence.sql'));
     db.exec(readSqliteAsset('upgrades/248_next_turn_suggestions.sql'));
+    db.exec(readSqliteAsset('upgrades/272_home_observation.sql'));
+    db.exec(readSqliteAsset('upgrades/273_observation_routines.sql'));
+    db.exec(readSqliteAsset('upgrades/274_home_followups.sql'));
     setSchemaVersion(db, 278);
     const copyPath = join(stateDir, 'cutover-copy.db');
     db.prepare('VACUUM INTO ?').run(copyPath);

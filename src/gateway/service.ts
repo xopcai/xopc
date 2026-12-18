@@ -52,7 +52,6 @@ import {
   type ArtifactBroker,
 } from '../endpoint-tools/index.js';
 import type { ExtensionLoader } from '../extensions/index.js';
-import type { HomeIntelligenceHost } from '../home-intelligence/host.js';
 import { ImageGenerationWorker } from '../image-generation/worker.js';
 import { MediaGenerationDeliveryService } from '../media/generation-delivery.js';
 import { MessageBus } from '../infra/bus/index.js';
@@ -1014,7 +1013,6 @@ export class GatewayService {
       await this.startRuntime();
     } catch (err) {
       await this.stop().catch((cleanupError) => log.error({ err: cleanupError }, 'Gateway startup cleanup failed'));
-      this.proactiveAutomationCoordinator.stopHomeIntelligenceHost();
       this.stopRealtimeLogBridge?.();
       this.stopRealtimeLogBridge = null;
       setPairingBroadcastSink(null);
@@ -1044,7 +1042,6 @@ export class GatewayService {
     this.channelManager.setStatusChangeListener(() => this.channelExtensionCoordinator.scheduleChannelsStatusBroadcast());
 
     log.debug('Starting gateway service...');
-    this.proactiveAutomationCoordinator.initializeHomeIntelligenceHost();
     await this.localApps.recoverPendingReleases();
 
     const importOwners = ImportRepository.owners();
@@ -1191,7 +1188,6 @@ export class GatewayService {
       trace.mark('service.started-awaiting-http');
     }
 
-    this.proactiveAutomationCoordinator.startHomeIntelligenceHost();
     log.debug('Gateway service started');
   }
 
@@ -1357,7 +1353,6 @@ export class GatewayService {
     this.endpointTools.close();
     await this.endpointTools.terminals.whenStopped();
     await this.sideChats.disposeAll();
-    this.proactiveAutomationCoordinator.stopHomeIntelligenceHost();
     this.realtime.close();
     this.voiceRealtime.close();
 
@@ -1592,7 +1587,6 @@ export class GatewayService {
   }
   get currentConfig(): Config { return this.config; }
   get currentWorkspacePath(): string { return this.workspacePath; }
-  get homeIntelligence(): HomeIntelligenceHost { return this.proactiveAutomationCoordinator.homeIntelligence; }
   get messageBusInstance(): MessageBus { return this.bus; }
   getEffectiveListenPort(): number {
     return resolveEffectiveGatewayPort(this.config, this.serviceConfig.listenPort);
@@ -1686,16 +1680,6 @@ export class GatewayService {
       this.publishConversationUnread((payload as { conversationId: string }).conversationId, 'marked_read', 'assistant');
     }
     if (type === 'config.reload') notifyUserContextChange({ kind: 'policy' });
-    if (type === 'connector.learning.updated' && payload && typeof payload === 'object') {
-      const job = payload as Record<string, unknown>;
-      if (job.status === 'completed' && typeof job.sourceInstanceId === 'string' && typeof job.updatedAt === 'string') {
-        this.proactiveAutomationCoordinator.optionalHomeIntelligence?.sourceChanged({
-          sourceInstanceId: job.sourceInstanceId,
-          revision: job.updatedAt,
-          refresh: this.config.userContext.homeIntelligence.refreshOnContextChange,
-        });
-      }
-    }
     this.realtime.broker.publish('gateway', type, payload);
     if (type === 'spaces.layout.updated' || type.startsWith('local_app.')) {
       this.realtime.broker.publish('sessions', type, payload);

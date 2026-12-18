@@ -22,7 +22,7 @@ class TaskChatNavigationTest {
   }
 
   @Test fun returnsToTheSourceTabAndRestoresTheAssistantConversation() {
-    for (tab in listOf(HomeTab.Conversations, HomeTab.Progress)) {
+    for (tab in listOf(HomeTab.Conversations, HomeTab.Tasks)) {
       val navigation = TaskChatNavigation()
       val origin = ConnectionUiState(selectedConversationId = "assistant")
       navigation.open("task", origin, sourceTab = tab) {}

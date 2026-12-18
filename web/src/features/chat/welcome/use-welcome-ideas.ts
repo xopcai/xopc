@@ -64,7 +64,7 @@ export function useWelcomeIdeas({
 
   const { data: readinessPayload, mutate: mutateReadiness } = useSWR(
     enabled && hasSession ? ['welcome-ideas-readiness', baseUrl, sessionNamespace] : null,
-    () => fetchJson<unknown>(apiUrl('/api/home/welcome-readiness')),
+    () => fetchJson<unknown>(apiUrl('/api/chat/welcome-readiness')),
     {
       revalidateOnFocus: false,
       shouldRetryOnError: false,

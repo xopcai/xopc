@@ -66,7 +66,7 @@ export const ProactiveInterestCandidateSchema = z.object({
   lastSupportedAt: z.number(), expiresAt: z.number(),
   sources: z.array(z.object({ entryId: z.string(), excerpt: z.string(), observedAt: z.number() })),
 });
-export const OneShotDestinationSchema = z.enum(['assistant', 'workbench']);
+export const OneShotDestinationSchema = z.enum(['assistant']);
 export type OneShotDestination = z.infer<typeof OneShotDestinationSchema>;
 
 export const OneShotTerminalReasonSchema = z.enum([
@@ -105,9 +105,6 @@ export type OneShotOutreachSummary = z.infer<typeof OneShotOutreachSummarySchema
 /**
  * One-Shot Conditional Follow-Up (`proactive_attention_threads` with `follow_up_mode = 'one_shot'`).
  * Represents a single-check conditional reminder tied to one active `TaskWait` (`user_input | approval`).
- *
- * Distinct from Home Intelligence Continuing Goals (`HomeContinuingGoal` / `FollowUp` in `./follow-ups.ts`,
- * stored in `home_followups`).
  */
 export const OneShotFollowUpDtoSchema = z.object({
   followUpId: z.string().uuid(),
@@ -143,17 +140,6 @@ export const OneShotFollowUpDtoSchema = z.object({
   updatedAt: z.number(),
 });
 export type OneShotFollowUpDto = z.infer<typeof OneShotFollowUpDtoSchema>;
-
-export const OneShotWorkbenchAlertSchema = z.object({
-  followUpId: z.string().uuid(),
-  outreachId: z.string().uuid(),
-  taskId: z.string(),
-  waitId: z.string(),
-  title: z.string(),
-  text: z.string(),
-  publishedAt: z.number(),
-});
-export type OneShotWorkbenchAlert = z.infer<typeof OneShotWorkbenchAlertSchema>;
 
 export const StopOneShotFollowUpRequestSchema = z.object({
   expectedRevision: z.number().int().positive().optional(),

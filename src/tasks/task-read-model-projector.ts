@@ -114,8 +114,7 @@ export class TaskReadModelProjector {
     const hasResolvableWait = waits.some(wait => wait.condition.type !== 'connection' && wait.condition.type !== 'run_decision');
     const allowedCommands = this.allowedCommands(task, activeRun?.status, waits.length > 0, hasResolvableWait, paused)
       .filter(command => !(allocation && allocation.status !== 'assigned' && command === 'start'))
-      .filter(command => command !== 'start' || !hasIncompleteDependency)
-      .filter(command => command!=='start' || !getSqliteDatabase().prepare('SELECT 1 FROM home_followups WHERE root_task_id=?').get(task.id));
+      .filter(command => command !== 'start' || !hasIncompleteDependency);
     if (allocation && ['blocked', 'failed'].includes(allocation.status) && task.phase !== 'closed' && !activeRun && !waits.length) {
       allowedCommands.push('retry_allocation');
     }

@@ -10,13 +10,12 @@ import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.material3.ExperimentalMaterial3Api
 import ai.xopc.mobile.gateway.ProjectMutation
-import ai.xopc.mobile.gateway.ProgressItem
-import ai.xopc.mobile.gateway.ProgressHomeAction
 import ai.xopc.mobile.gateway.ProgressTask
 import ai.xopc.mobile.gateway.ProgressProject
 import ai.xopc.mobile.gateway.ProgressProjectSession
 import ai.xopc.mobile.gateway.TaskDeliverableItem
 import ai.xopc.mobile.gateway.TaskEvidenceItem
+import ai.xopc.mobile.gateway.TaskExternalActionsAccess
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.CircleShape
@@ -66,7 +65,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
@@ -85,18 +83,10 @@ import java.text.DateFormat
 import java.util.Date
 import java.util.UUID
 
-private val PROGRESS_DESTINATION_REGEX = Regex("^/(chat|tasks|automations)/([A-Za-z0-9_-]{1,128})$")
-
-/** Only known internal destinations may be opened from a Gateway-supplied home item. */
-internal fun progressDestination(href: String): Pair<String, String>? {
-  val match = PROGRESS_DESTINATION_REGEX.matchEntire(href) ?: return null
-  return match.groupValues[1] to match.groupValues[2]
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
-  onRefreshHome: () -> Unit, onRefreshTasks: () -> Unit, onLoadMore: () -> Unit,
+  onRefreshTasks: () -> Unit, onLoadMore: () -> Unit,
   onOpenTask: (String) -> Unit, onSearchChange: (String) -> Unit, onSubmitSearch: () -> Unit,
   onTaskCommand: (String) -> Unit,
   onStartTask: (String) -> Unit,
@@ -110,7 +100,6 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
   onOpenProjectChat: (ProgressProjectSession) -> Unit = { onOpenChat(it.id) },
   onOpenNote: (String) -> Unit = {},
   onCreateProjectChat: (String) -> Unit = {},
-  onHomeAction: (ProgressHomeAction) -> Unit = {},
   onLoadAutomations: () -> Unit = {},
   onOpenAutomation: (String) -> Unit = {},
   onOpenAutomationRun: (String) -> Unit = {},
@@ -121,23 +110,16 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
   onUpdateAutomation: (String, String, String, String, String) -> Unit = { _, _, _, _, _ -> },
   onDeleteAutomation: (String, String) -> Unit = { _, _ -> },
   onAutomationRunAction: (String, String) -> Unit = { _, _ -> },
-  initialPage: String = "overview",
+  initialPage: String = "tasks",
   initialItemId: String? = null,
   onExit: (() -> Unit)? = null,
   chatBusy: Boolean = false,
   initialDeliveryKind: String? = null,
   initialDeliveryId: String? = null,
   onCloseDelivery: () -> Unit = {},
-  onOpenLibrary: (() -> Unit)? = null,
-  onOpenSidebar: (() -> Unit)? = null,
   bottomChromeInset: Dp = 0.dp,
-  scrollToTopRevision: Int = 0,
-  onNavigateRoute: ((MobileRoute) -> Unit)? = null,
-  sidebarGesture: Modifier = Modifier,
-  dockSearchQuery: String? = null,
-  onDockSearchTitle: (Int) -> Unit = {},
+  externalActions: TaskExternalActionsAccess? = null,
   ) {
-  var pendingHomeAction by remember(state.gatewayId) { mutableStateOf<ProgressHomeAction?>(null) }
   val navigation = rememberNavigationPreferences()
   var page by rememberSaveable(state.gatewayId, initialPage) {
     mutableStateOf(when (initialDeliveryKind) {
@@ -150,7 +132,7 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
     mutableStateOf(initialDeliveryId.takeIf { initialDeliveryKind == "task" } ?: initialItemId.takeIf { initialPage == "detail" })
   }
   var detailReturnPage by rememberSaveable(state.gatewayId) {
-    mutableStateOf(if (initialDeliveryKind == "task") "delivery" else "overview")
+    mutableStateOf(if (initialDeliveryKind == "task") "delivery" else "tasks")
   }
   var taskSearchOpen by rememberSaveable(state.gatewayId) { mutableStateOf(false) }
   var projectSearchOpen by rememberSaveable(state.gatewayId) { mutableStateOf(false) }
@@ -166,16 +148,6 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
     taskSearchOpen = false
     focusManager.clearFocus(force = true)
     keyboardController?.hide()
-  }
-  LaunchedEffect(page, dockSearchQuery) {
-    if (dockSearchQuery != null) {
-      onDockSearchTitle(when (page) {
-        "tasks" -> R.string.progress_search
-        "projects" -> R.string.progress_search_projects
-        else -> R.string.dock_search_progress
-      })
-      if (page == "tasks" && state.taskSearchText != dockSearchQuery) onSearchChange(dockSearchQuery)
-    }
   }
   LaunchedEffect(page, state.taskSearchText, state.taskSearch) {
     if (page == "tasks" && state.taskSearchText.trim() != state.taskSearch) {
@@ -260,67 +232,9 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
   var runReturnPage by rememberSaveable(state.gatewayId) {
     mutableStateOf(if (initialDeliveryKind == "automation") "delivery" else "automation")
   }
-  val workPages = listOf(
-    SegmentOption("overview", stringResource(R.string.tab_progress), "work-page-progress"),
-    SegmentOption("tasks", stringResource(R.string.progress_tasks), "work-page-tasks"),
-    SegmentOption("projects", stringResource(R.string.progress_projects), "work-page-projects"),
-  )
-  val workPageIndex = workPages.indexOfFirst { it.value == page }
-  val workPager = rememberPagerState(initialPage = workPageIndex.coerceAtLeast(0)) { workPages.size }
-  val workPageStates = rememberSaveableStateHolder()
-  val workScope = rememberCoroutineScope()
-  fun returnToPage(target: String) {
-    val index = workPages.indexOfFirst { it.value == target }
-    if (index >= 0 && (index != workPager.settledPage || workPager.isScrollInProgress)) {
-      workPager.requestScrollToPage(index)
-    }
-    page = target
-  }
-  val selectWorkPage by rememberUpdatedState<(Int) -> Unit>({ index ->
-    val target = workPages[index].value
-    if (index == workPager.settledPage && workPages.any { it.value == page } && page != target) {
-      focusManager.clearFocus(force = true)
-      keyboardController?.hide()
-      page = target
-      when (target) {
-        "overview" -> onRefreshHome()
-        "projects" -> onLoadProjects()
-      }
-    }
-  })
-  fun scrollToWorkPage(target: String) {
-    val index = workPages.indexOfFirst { it.value == target }
-    if (index < 0 || index == workPager.settledPage) return
-    workScope.launch {
-      if (kotlin.math.abs(index - workPager.currentPage) == 1) workPager.animateScrollToPage(index)
-      else workPager.scrollToPage(index)
-    }
-  }
-  LaunchedEffect(workPager) {
-    snapshotFlow { workPager.settledPage }.collect { selectWorkPage(it) }
-  }
-  LaunchedEffect(scrollToTopRevision) {
-    if (scrollToTopRevision > 0 && workPageIndex >= 0) {
-      if (workPager.currentPage != 0) {
-        workPager.animateScrollToPage(0)
-      }
-      page = "overview"
-      onRefreshHome()
-    }
-  }
   LaunchedEffect(page, state.gatewayId) {
     if (page == "tasks") onRefreshTasks()
-  }
-  var automationListReturnPage by rememberSaveable(state.gatewayId) { mutableStateOf<String?>(null) }
-  fun openAutomationsFromOverview() {
-    if (onNavigateRoute != null && workPageIndex >= 0) {
-      onLoadAutomations()
-      onNavigateRoute(MobileRoute.Automations)
-      return
-    }
-    automationListReturnPage = "overview"
-    page = "automations"
-    onLoadAutomations()
+    if (page == "projects") onLoadProjects()
   }
   fun goBack() {
     when {
@@ -334,39 +248,27 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
       "edit" -> if (editDirty) discardEditOpen = true else page = "detail"
       "create" -> if (createTitle.isNotBlank() || createBody.isNotBlank() ||
         createProjectId != createSourceProjectId.orEmpty() || createPriority != "normal" || createDueAt != null) discardCreateOpen = true
-        else returnToPage(if (createSourceProjectId == null) "tasks" else "project")
+        else if (initialPage == "create" && createSourceProjectId == null) onExit?.invoke()
+        else page = if (createSourceProjectId == null) "tasks" else "project"
       "detail" -> when {
         detailReturnPage == "delivery" -> onCloseDelivery()
         initialPage == "detail" && selectedTaskId == initialItemId -> onExit?.invoke()
-        else -> returnToPage(detailReturnPage)
+        else -> page = detailReturnPage
       }
-      "project" -> if (initialPage == "project" && selectedProjectId == initialItemId) onExit?.invoke() else returnToPage("projects")
-      "automations" -> {
-        val parent = automationListReturnPage
-        if (parent != null) {
-          automationListReturnPage = null
-          returnToPage(parent)
-        } else if (onExit != null) onExit()
-        else returnToPage("overview")
-      }
-      "overview", "tasks", "projects" -> {
-        if (onExit != null) {
-          onExit()
-        } else returnToPage("overview")
-      }
+      "project" -> if (initialPage == "project" && selectedProjectId == initialItemId) onExit?.invoke() else page = "projects"
+      "automations", "tasks", "projects" -> onExit?.invoke()
       "automation-run" -> when {
         runReturnPage == "delivery" -> onCloseDelivery()
         initialPage == "automation-run" && runReturnPage == "automation" -> onExit?.invoke()
         else -> page = runReturnPage
       }
       "automation" -> if (initialPage == "automation" && selectedAutomationId == initialItemId &&
-        automationReturnPage == "automations") onExit?.invoke() else returnToPage(automationReturnPage)
+        automationReturnPage == "automations") onExit?.invoke() else page = automationReturnPage
       "automation-edit" -> if (automationEditDirty) discardAutomationEditOpen = true else page = "automation"
       else -> onExit?.invoke()
     }
   }
-  val isWorkbenchRoot = onOpenSidebar != null && workPageIndex >= 0
-  BackHandler(enabled = !isWorkbenchRoot && (page != "overview" || onExit != null)) {
+  BackHandler(enabled = onExit != null || page != initialPage) {
     goBack()
   }
   BackHandler(enabled = page == "tasks" && taskSearchOpen) { closeTaskSearch() }
@@ -411,7 +313,7 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
         page = "project"
       } else {
         val createdId = state.createdTaskId
-        if (createdId == null) returnToPage("tasks")
+        if (createdId == null) page = "tasks"
         else {
           selectedTaskId = createdId
           detailReturnPage = "tasks"
@@ -436,11 +338,6 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
   }
   val selectedTask = state.detailTask.takeIf { state.detailTaskId == selectedTaskId }
   fun openProject(id: String) {
-    if (onNavigateRoute != null && workPageIndex >= 0) {
-      onOpenProject(id)
-      onNavigateRoute(MobileRoute.ProjectDetail(id))
-      return
-    }
     selectedProjectId = id
     page = "project"
     onOpenProject(id)
@@ -448,11 +345,6 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
   fun createTask(projectId: String?) {
     focusManager.clearFocus(force = true)
     keyboardController?.hide()
-    if (onNavigateRoute != null && workPageIndex >= 0) {
-      if (state.projects.isEmpty() && !state.projectsLoading) onLoadProjects()
-      onNavigateRoute(MobileRoute.TaskEditor(projectId = projectId))
-      return
-    }
     createTitle = ""
     createBody = ""
     createSourceProjectId = projectId
@@ -482,11 +374,6 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
     }
   }
   fun openAutomation(id: String) {
-    if (onNavigateRoute != null && workPageIndex >= 0) {
-      onOpenAutomation(id)
-      onNavigateRoute(MobileRoute.AutomationDetail(id))
-      return
-    }
     pendingAutomationEditId = null
     automationReturnPage = page
     selectedAutomationId = id
@@ -513,11 +400,6 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
     }
   }
   fun openRun(id: String) {
-    if (onNavigateRoute != null && workPageIndex >= 0) {
-      onOpenAutomationRun(id)
-      onNavigateRoute(MobileRoute.AutomationRun(id))
-      return
-    }
     if (page != "automation-run") runReturnPage = page
     selectedRunId = id
     page = "automation-run"
@@ -526,43 +408,26 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
   LaunchedEffect(page, state.automations.rerunNavigationId) {
     if (page == "automation-run") state.automations.rerunNavigationId?.let(::openRun)
   }
-  val workbenchBottomPadding = if (isWorkbenchRoot) bottomChromeInset + 20.dp else 20.dp
-  @Composable
-  fun WorkPageContent(target: String) {
-    when (target) {
-      "projects" -> ProgressProjects(state, onLoadProjects, ::openProject, projectSearchOpen, page == target, workbenchBottomPadding, dockSearchQuery, onCreate = { openProjectEditor("create") })
-      "tasks" -> ProgressTaskList(state, taskFilter, { taskFilter = it }, onRefreshTasks,
-        onLoadMore, onSearchChange, onSubmitSearch, taskSearchOpen, page == target,
-        onCreateTaskWithChat, workbenchBottomPadding, onClearSearch = if (dockSearchQuery == null) ::closeTaskSearch else null,
-        onCreate = { createTask(null) }) { task -> onOpenTaskChat(task.id) }
-      "overview" -> ProgressOverview(state, onRefreshHome, onOpenChat, ::openAutomationsFromOverview,
-        ::openAutomation, onOpenTaskChat,
-        { action ->
-          val taskId = action.reviewTaskId
-          if (taskId != null) onOpenTaskChat(taskId) else pendingHomeAction = action
-        }, ::openRun, onOpenLibrary, workbenchBottomPadding, dockSearchQuery.orEmpty())
-    }
-  }
+  val listBottomPadding = bottomChromeInset + 20.dp
   val motionAllowed = rememberMotionAllowed()
   XopcFloatingHeaderScaffold(
-    modifier = Modifier.fillMaxSize().then(if (isWorkbenchRoot) sidebarGesture else Modifier).padding(insets),
+    modifier = Modifier.fillMaxSize().padding(insets),
     header = {
       val automationName = state.automations.detail?.takeIf { page == "automation" && it.id == selectedAutomationId }?.name
       XopcPageHeader(
         backTag = "progress-back",
         onBack = ::goBack,
         backEnabled = !state.commandBusy && !state.editBusy,
-        showBack = !isWorkbenchRoot && (page != "overview" || onExit != null),
-        leadingContent = if (isWorkbenchRoot) ({ PageSidebarButton("workbench-sidebar", onOpenSidebar) }) else null,
+        showBack = onExit != null || page != initialPage,
+        leadingContent = null,
         title = when {
           page == "automations" || page == "automation" -> automationName ?: stringResource(R.string.progress_automations)
           page == "projects" -> stringResource(R.string.progress_projects)
           page == "tasks" -> stringResource(R.string.progress_tasks)
           else -> null
         },
-        plainTitle = page == "automations" || (!isWorkbenchRoot && page in setOf("projects", "tasks")),
+        plainTitle = page in setOf("automations", "projects", "tasks"),
         titleContent = when {
-          workPageIndex >= 0 && (isWorkbenchRoot || page == "overview") -> ({ PageTitleMenu(workPages, page, "work-page-menu", Modifier.fillMaxWidth(), onSelect = ::scrollToWorkPage) })
           page == "project" && selectedProjectId != null -> ({
             PageTitleMenu(projectSections, projectSection, "progress-project-tabs", Modifier.fillMaxWidth()) { target ->
               val index = projectSections.indexOfFirst { it.value == target }
@@ -587,7 +452,7 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
               color = MaterialTheme.colorScheme.primary, size = XopcDesignTokens.IconHeader)
           }
         } else if (page == "projects") {
-          if (dockSearchQuery == null) PageSearchButton(projectSearchOpen, R.string.progress_search_projects, "projects-open-search") {
+          PageSearchButton(projectSearchOpen, R.string.progress_search_projects, "projects-open-search") {
             projectSearchOpen = !projectSearchOpen
           }
           XopcHeaderIconButton(onClick = { openProjectEditor("create") }, accent = true,
@@ -600,7 +465,7 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
           modifier = Modifier.testTag("project-open-actions")) {
           Icon(painterResource(R.drawable.action_add), stringResource(R.string.project_add_item))
         } else if (page == "tasks") {
-          if (dockSearchQuery == null) PageSearchButton(taskSearchOpen, R.string.progress_search, "progress-open-search") {
+          PageSearchButton(taskSearchOpen, R.string.progress_search, "progress-open-search") {
             if (taskSearchOpen) closeTaskSearch() else taskSearchOpen = true
           }
           XopcHeaderIconButton(onClick = { createTask(null) }, accent = true,
@@ -624,16 +489,31 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
         creating = true, requiresProject = createSourceProjectId != null) {
         onCreateTask(ProgressTaskEdit(createTitle, createBody, createProjectId, createPriority, createDueAt))
       }
-      "overview", "tasks", "projects" -> workPageStates.SaveableStateProvider("workbench") {
-        HorizontalPager(workPager, modifier = Modifier.fillMaxSize().testTag("work-page-pager"),
-          beyondViewportPageCount = 1, userScrollEnabled = false,
-          flingBehavior = PagerDefaults.flingBehavior(workPager, snapPositionalThreshold = 0.33f),
-          key = { workPages[it].value }) { index ->
-          val accessibility = if (index == workPager.settledPage) Modifier
-            else Modifier.clearAndSetSemantics { hideFromAccessibility() }
-          Box(accessibility.fillMaxSize()) { WorkPageContent(workPages[index].value) }
-        }
-      }
+      "projects" -> ProgressProjects(
+        state = state,
+        onRefresh = onLoadProjects,
+        onOpenProject = ::openProject,
+        searchOpen = projectSearchOpen,
+        active = true,
+        bottomContentPadding = listBottomPadding,
+        dockSearchQuery = null,
+        onCreate = { openProjectEditor("create") },
+      )
+      "tasks" -> ProgressTaskList(
+        state = state,
+        filter = taskFilter,
+        onFilterChange = { taskFilter = it },
+        onRefresh = onRefreshTasks,
+        onLoadMore = onLoadMore,
+        onSearchChange = onSearchChange,
+        onSubmitSearch = onSubmitSearch,
+        searchOpen = taskSearchOpen,
+        active = true,
+        onCreateTaskWithChat = onCreateTaskWithChat,
+        bottomContentPadding = listBottomPadding,
+        onClearSearch = ::closeTaskSearch,
+        onCreate = { createTask(null) },
+      ) { task -> onOpenTaskChat(task.id) }
       "project" -> when {
         state.projectId != selectedProjectId || state.projectLoading -> BrandLoadingPanel(
           modifier = Modifier.testTag("progress-project-loading"))
@@ -657,24 +537,7 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
               onOpenNote = onOpenNote, onOpenAutomation = ::openAutomation,
               onSchedule = { prompt -> onArrangeAutomation(state.project.id, prompt) },
               onCreateChat = { onCreateProjectChat(state.project.id) }, chatBusy = chatBusy,
-              onRetryProject = { selectedProjectId?.let(onOpenProject) },
-              deliveries = state.deliveries.filter { it.projectId == state.project.id },
-              onOpenRun = ::openRun,
-              needsUser = state.needsUser.filter { it.projectId == state.project.id },
-              homeActionBusy = state.homeActionBusy,
-              onOpenAttention = { item ->
-                item.openAction?.href?.let(::progressDestination)?.let { (destPage, id) ->
-                  when (destPage) {
-                    "chat" -> onOpenChat(id)
-                    "tasks" -> onOpenTaskChat(id)
-                    "automations" -> openAutomation(id)
-                  }
-                }
-              },
-              onRequestAction = { action ->
-                val taskId = action.reviewTaskId
-                if (taskId != null) onOpenTaskChat(taskId) else pendingHomeAction = action
-              })
+              onRetryProject = { selectedProjectId?.let(onOpenProject) })
           }
         }
       }
@@ -695,7 +558,8 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
         selectedTask != null -> ProgressTaskDetail(selectedTask, state.commandBusy || state.detailLoading,
           state.commandError || state.detailError, state.taskChatBusy, state.taskChatError,
           onTaskCommand, onStartTask, onOpenTaskChat, state.agents, state.agentsLoading, state.agentsError,
-          { selectedTaskId?.let(onOpenTask) }, projects = state.projects) {
+          { selectedTaskId?.let(onOpenTask) }, projects = state.projects,
+          externalActions = { state.gatewayId?.let { id -> externalActions?.let { TaskExternalActions(it, id, selectedTask.id) } } }) {
           editTitle = selectedTask.title
           editBody = selectedTask.body
           editProject = selectedTask.projectId ?: ""
@@ -802,7 +666,8 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
     onDismiss = { discardCreateOpen = false },
     onConfirm = {
       discardCreateOpen = false
-      returnToPage(if (createSourceProjectId == null) "tasks" else "project")
+      if (initialPage == "create" && createSourceProjectId == null) onExit?.invoke()
+      else page = if (createSourceProjectId == null) "tasks" else "project"
     },
     title = stringResource(R.string.progress_discard_title),
     message = stringResource(R.string.progress_discard_message),
@@ -810,16 +675,6 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
     destructive = true,
     confirmTag = "progress-create-discard-confirm",
   )
-  pendingHomeAction?.let { action ->
-    XopcConfirmDialog(
-      onDismiss = { pendingHomeAction = null },
-      onConfirm = { pendingHomeAction = null; onHomeAction(action) },
-      title = action.label,
-      message = stringResource(R.string.progress_home_action_confirm),
-      confirmLabel = stringResource(R.string.progress_confirm),
-      confirmTag = "progress-home-action-confirm",
-    )
-  }
 }
 
 @Composable
@@ -954,11 +809,7 @@ private fun ProgressProjectDetail(project: ProgressProject, section: String, tas
   onCreate: () -> Unit, onOpenTask: (String) -> Unit, onOpenChat: (ProgressProjectSession) -> Unit,
   onOpenNote: (String) -> Unit, onOpenAutomation: (String) -> Unit,
   onSchedule: (String) -> Unit, onCreateChat: () -> Unit, chatBusy: Boolean,
-  onRetryProject: () -> Unit,
-  deliveries: List<ai.xopc.mobile.gateway.ProgressDelivery>, onOpenRun: (String) -> Unit,
-  needsUser: List<ProgressItem> = emptyList(), homeActionBusy: Boolean = false,
-  onOpenAttention: (ProgressItem) -> Unit = {},
-  onRequestAction: (ProgressHomeAction) -> Unit = {}) {
+  onRetryProject: () -> Unit) {
   val overviewTasks = remember(tasks) { tasks.filter { it.phase != "closed" } }
   val headerTopPadding = LocalFloatingHeaderTopPadding.current
   LazyColumn(modifier = Modifier.fillMaxSize().testTag("progress-project-detail"),
@@ -973,24 +824,6 @@ private fun ProgressProjectDetail(project: ProgressProject, section: String, tas
           Text(project.brief.ifBlank { project.description }.ifBlank {
             stringResource(R.string.progress_project_no_description)
           })
-        }
-      }
-    }
-    if (section == "overview" && needsUser.isNotEmpty()) {
-      item { ProgressSectionTitle(R.string.progress_action_required) }
-      items(needsUser, key = { "project-needs-${it.id}" }) { item ->
-        ProgressAttentionRow(item, homeActionBusy, { onOpenAttention(item) }, onRequestAction)
-      }
-    }
-    if ((section == "overview" || section == "notes") && deliveries.isNotEmpty()) {
-      item { ProgressSectionTitle(R.string.library_recent_results) }
-      items(if (section == "overview") deliveries.take(5) else deliveries, key = { "project-delivery-${it.id}" }) { delivery ->
-        Card(onClick = { if (delivery.kind == "task") onOpenTask(delivery.subjectId) else onOpenRun(delivery.subjectId) },
-          modifier = Modifier.fillMaxWidth().testTag("project-delivery-${delivery.id}")) {
-          Column(Modifier.padding(12.dp)) {
-            Text(delivery.title, style = MaterialTheme.typography.titleSmall)
-            if (delivery.summary.isNotBlank()) Text(delivery.summary, maxLines = 2)
-          }
         }
       }
     }
@@ -1264,6 +1097,7 @@ internal fun TaskOverviewBody(
   onCommand: (String) -> Unit,
   projects: List<ProgressProject> = emptyList(),
   onOpenStatus: (() -> Unit)? = null,
+  externalActions: @Composable () -> Unit = {},
 ) {
   val hasResult = task.latestResult.isNotBlank() || task.remainingWork.isNotEmpty() ||
     task.deliverables.isNotEmpty() || task.evidence.isNotEmpty()
@@ -1344,6 +1178,7 @@ internal fun TaskOverviewBody(
     }
   }
 
+  externalActions()
   if (hasResult) {
     Card(
       shape = RoundedCornerShape(18.dp),
@@ -1860,6 +1695,7 @@ internal fun ProgressTaskDetail(task: ProgressTask, busy: Boolean, commandError:
   agentsLoading: Boolean, agentsError: Boolean,
   onRefresh: () -> Unit, statusOnly: Boolean = false,
   onStatusDismiss: () -> Unit = {}, projects: List<ProgressProject> = emptyList(),
+  externalActions: @Composable () -> Unit = {},
   onEdit: () -> Unit) {
   var confirmAction by rememberSaveable(task.id) { mutableStateOf<String?>(null) }
   var statusOpen by rememberSaveable(task.id) { mutableStateOf(statusOnly) }
@@ -1873,7 +1709,8 @@ internal fun ProgressTaskDetail(task: ProgressTask, busy: Boolean, commandError:
   }
   Column(modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
     verticalArrangement = Arrangement.spacedBy(12.dp)) {
-    TaskOverviewBody(task = task, busy = busy, onCommand = onCommand, projects = projects, onOpenStatus = { statusOpen = true })
+    TaskOverviewBody(task = task, busy = busy, onCommand = onCommand, projects = projects, onOpenStatus = { statusOpen = true },
+      externalActions = externalActions)
     Spacer(Modifier.height(4.dp))
   }
   TaskActionDock(

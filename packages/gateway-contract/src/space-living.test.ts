@@ -11,9 +11,7 @@ import {
   SpaceRecipeRunRequestSchema,
   SpaceRecordReviewInputSchema,
   SpaceRecordSchema,
-  SpaceSurfacingConditionSchema,
   SpaceVisibilityScheduleSchema,
-  SpaceWidgetProjectionSchema,
 } from './index.js';
 
 describe('Living Spaces gateway contracts', () => {
@@ -90,31 +88,14 @@ describe('Living Spaces gateway contracts', () => {
     expect(capture.reviewState).toBe('pending');
   });
 
-  it('validates surfacing conditions, enhanced widget projections, and promote_to_space host effect', () => {
-    const cond = SpaceSurfacingConditionSchema.parse({
-      kind: 'date_within_days',
-      collection: 'itinerary',
-      dateField: 'date',
-      withinDays: 7,
-    });
+  it('validates visibility schedules, recipes, decision packs, and promote_to_space host effect', () => {
     const schedule = SpaceVisibilityScheduleSchema.parse({
       id: 'trip-window',
       weekdays: [0, 1, 2, 3, 4, 5, 6],
       startMinute: 0,
       endMinute: 1440,
-      conditions: [cond],
     });
-    expect(schedule.conditions).toHaveLength(1);
-
-    const proj = SpaceWidgetProjectionSchema.parse({
-      collection: 'priorities',
-      variant: 'checklist',
-      titleField: 'title',
-      doneField: 'done',
-      showOnHome: true,
-      quickAction: { label: '快速添加', kind: 'quick_add' },
-    });
-    expect(proj.maxItems).toBe(3);
+    expect(schedule.enabled).toBe(true);
 
     const effect = HostEffectSpecSchema.parse({
       kind: 'promote_to_space',

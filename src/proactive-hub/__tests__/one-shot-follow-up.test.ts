@@ -27,13 +27,11 @@ import { claimNextSessionInput, finishSessionInputRun, insertSessionInput } from
 import { getSqliteDatabase } from '../../storage/sqlite/transaction.js';
 import { appendTranscriptEntry } from '../../storage/sqlite/transcript-repository.js';
 import { TaskApplicationService } from '../../tasks/task-application-service.js';
-import { HomeQueryService } from '../../tasks/home-query-service.js';
 import { TaskRunRepository } from '../../tasks/task-run-repository.js';
 import { resetAssistantConversation } from '../../assistant/conversation-reset.js';
 import {
   getOneShotFollowUpDto,
   listTaskOneShotFollowUps,
-  listUnreadWorkbenchFollowUps,
   publishOneShotOutreach,
   stopOneShotFollowUp,
 } from '../proactivity/one-shot-follow-up.js';
@@ -227,7 +225,8 @@ describe('Personal one-shot conditional follow-up acceptance & concurrency', () 
     rmSync(dir, { recursive: true, force: true });
   });
 
-  describe.each(['assistant', 'workbench'] as const)('Three core acceptance branches (destination=%s)', destination => {
+  describe('Three core acceptance branches (destination=assistant)', () => {
+    const destination = 'assistant' as const;
     it('Branch 1 (到点命中): delivers exactly once to the chosen surface, survives notify failure + restart + replay', async () => {
       const fixture = createPendingTaskFixture({
         title: '移动端试点发布看板',
@@ -244,9 +243,7 @@ describe('Personal one-shot conditional follow-up acceptance & concurrency', () 
         enabled: true,
       }, 'user_explicit', now);
 
-      const utterance = destination === 'assistant'
-        ? '周五 16:00 如果还需要我定试点范围，就告诉我一声。'
-        : '周五 16:00 如果还需要我定试点范围，就放工作台提醒我。';
+      const utterance = '周五 16:00 如果还需要我定试点范围，就告诉我一声。';
       const turn = submitUserUtterance(utterance, { taskRefId: fixture.task.id });
       const tool = createFollowUpTool({
         getConversationId: () => conversationId,
@@ -275,7 +272,7 @@ describe('Personal one-shot conditional follow-up acceptance & concurrency', () 
       });
       const followUpId = String(payload.followUpId);
 
-      // Workbench Task projection sees the exact same followUpId
+      // Task projection sees the exact same followUpId
       expect(listTaskOneShotFollowUps(fixture.task.id, ownerId)[0]).toMatchObject({
         followUpId,
         displayState: 'scheduled',
@@ -298,11 +295,9 @@ describe('Personal one-shot conditional follow-up acceptance & concurrency', () 
       // Advance to 16:00; simulate transient broadcast failure on first publish, then restart & replay at 16:05
       now = CHECK_AT;
       vi.setSystemTime(now);
-      if (destination === 'assistant') {
-        notify.mockImplementationOnce(() => {
-          throw new Error('Realtime socket transiently disconnected');
-        });
-      }
+      notify.mockImplementationOnce(() => {
+        throw new Error('Realtime socket transiently disconnected');
+      });
       enqueueDue(now);
       await service.drain();
 
@@ -343,27 +338,14 @@ describe('Personal one-shot conditional follow-up acceptance & concurrency', () 
         state: 'published',
         destination,
         published_at: CHECK_AT,
-        notified_at: destination === 'assistant' ? REPLAY_AT : CHECK_AT,
+        notified_at: REPLAY_AT,
       });
 
       const history = transcriptRowsToClientHistory(transcriptRows());
       const proactiveMessages = history.filter(msg => msg.metadata?.personalProvenance !== undefined);
-      const unreadWorkbench = listUnreadWorkbenchFollowUps(ownerId);
 
-      if (destination === 'assistant') {
-        expect(proactiveMessages).toHaveLength(1);
-        expect(assistantUnreadSnapshot(conversationId)?.unreadCount).toBe(1);
-        expect(unreadWorkbench).toHaveLength(0);
-      } else {
-        expect(proactiveMessages).toHaveLength(0);
-        expect(assistantUnreadSnapshot(conversationId)?.unreadCount).toBe(0);
-        expect(unreadWorkbench).toHaveLength(1);
-        expect(unreadWorkbench[0]).toMatchObject({
-          followUpId,
-          outreachId: outreachRows[0]!.id,
-          taskId: fixture.task.id,
-        });
-      }
+      expect(proactiveMessages).toHaveLength(1);
+      expect(assistantUnreadSnapshot(conversationId)?.unreadCount).toBe(1);
       expect(getOneShotFollowUpDto(followUpId, ownerId)).toMatchObject({
         status: 'completed',
         displayState: 'delivered',
@@ -379,10 +361,7 @@ describe('Personal one-shot conditional follow-up acceptance & concurrency', () 
         dueAt: VALID_UNTIL,
         linkToPersonal: true,
       });
-      const utterance = destination === 'assistant'
-        ? '周五 16:00 如果还需要我定范围就告诉我'
-        : '周五 16:00 如果还需要我定范围就放工作台提醒';
-      const turn = submitUserUtterance(utterance);
+      const turn = submitUserUtterance('周五 16:00 如果还需要我定范围就告诉我');
       const tool = createFollowUpTool({
         getConversationId: () => conversationId,
         getConfig: () => config,
@@ -391,7 +370,7 @@ describe('Personal one-shot conditional follow-up acceptance & concurrency', () 
       completeForegroundTurn(turn.inputId, turn.runId);
       const followUpId = String(payload.followUpId);
 
-      // 15:45 user resolves wait in Workbench (intentionally do NOT deliver outbox event first to verify SQLite re-read at 16:00 too)
+      // 15:45 user resolves wait (intentionally do NOT deliver outbox event first to verify SQLite re-read at 16:00 too)
       now = Date.parse('2026-11-27T15:45:00+08:00');
       vi.setSystemTime(now);
       const resolved = new TaskApplicationService().execute({
@@ -422,27 +401,22 @@ describe('Personal one-shot conditional follow-up acceptance & concurrency', () 
       });
       expect(getSqliteDatabase().prepare("SELECT COUNT(*) AS n FROM proactive_outreach WHERE state = 'published'").get()).toEqual({ n: 0 });
       expect(assistantUnreadSnapshot(conversationId)?.unreadCount).toBe(0);
-      expect(listUnreadWorkbenchFollowUps(ownerId)).toHaveLength(0);
     });
 
-    it('Branch 3 (排队后停止): stops cleanly from Personal or Workbench via real authenticated Gateway while preserving independent TaskWait', async () => {
+    it('Branch 3 (排队后停止): stops cleanly from Personal or HTTP via real authenticated Gateway while preserving independent TaskWait', async () => {
       const fixture = createPendingTaskFixture({
         title: '移动端试点发布看板',
         waitReason: '确认试点范围',
         dueAt: VALID_UNTIL,
         linkToPersonal: true,
       });
-      // Enable quiet hours covering 16:00 so both personal & workbench destinations enter ready queue at 16:00
       patchProactivitySettings(ownerId, {
         ...getProactivitySettings(ownerId),
         quietStart: 15,
         quietEnd: 17,
       });
 
-      const utterance = destination === 'assistant'
-        ? '周五 16:00 如果还需要我定范围就告诉我'
-        : '周五 16:00 如果还需要我定范围就放工作台提醒';
-      const turn = submitUserUtterance(utterance);
+      const turn = submitUserUtterance('周五 16:00 如果还需要我定范围就告诉我');
       const tool = createFollowUpTool({
         getConversationId: () => conversationId,
         getConfig: () => config,
@@ -462,9 +436,8 @@ describe('Personal one-shot conditional follow-up acceptance & concurrency', () 
         outreach: { state: 'ready', destination },
       });
       expect(assistantUnreadSnapshot(conversationId)?.unreadCount).toBe(0);
-      expect(listUnreadWorkbenchFollowUps(ownerId)).toHaveLength(0);
 
-      // Stop through real running authenticated Gateway HTTP server (for workbench) or Personal natural language (for personal)
+      // Verify real authenticated Gateway HTTP server endpoints and natural-language stop
       const token = 'gateway-followup-test-token';
       const app = createHonoApp({
         service: {
@@ -485,30 +458,17 @@ describe('Personal one-shot conditional follow-up acceptance & concurrency', () 
         expect((await fetch(`${base}/api/proactivity/attention/${followUpId}`)).status).toBe(401);
         expect((await fetch(`${base}/api/proactivity/attention/${followUpId}/stop`, { method: 'POST' })).status).toBe(401);
 
-        if (destination === 'assistant') {
-          const stopTurn = submitUserUtterance('这件不用盯了');
-          const stopRes = parseToolPayload(await tool.execute('nl-stop', { command: 'stop' }));
-          completeForegroundTurn(stopTurn.inputId, stopTurn.runId);
-          expect(stopRes.payload).toMatchObject({ outcome: 'stopped', followUpId });
-        } else {
-          const currentDetail = await (await fetch(`${base}/api/proactivity/attention/${followUpId}`, {
-            headers: { Authorization: `Bearer ${token}` },
-          })).json();
-          expect(currentDetail.payload.displayState).toBe('queued_delivery');
+        const currentDetail = await (await fetch(`${base}/api/proactivity/attention/${followUpId}`, {
+          headers: { Authorization: `Bearer ${token}` },
+        })).json();
+        expect(currentDetail.payload.displayState).toBe('queued_delivery');
 
-          const stopHttp = await fetch(`${base}/api/proactivity/attention/${followUpId}/stop`, {
-            method: 'POST',
-            headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-            body: JSON.stringify({ expectedRevision: currentDetail.payload.revision, idempotencyKey: 'workbench-stop-1' }),
-          });
-          expect(stopHttp.status).toBe(200);
-          expect((await stopHttp.json()).payload).toMatchObject({
-            outcome: 'stopped',
-            followUp: { followUpId, displayState: 'stopped', terminalReason: 'stopped' },
-          });
-        }
+        const stopTurn = submitUserUtterance('这件不用盯了');
+        const stopRes = parseToolPayload(await tool.execute('nl-stop', { command: 'stop' }));
+        completeForegroundTurn(stopTurn.inputId, stopTurn.runId);
+        expect(stopRes.payload).toMatchObject({ outcome: 'stopped', followUpId });
 
-        // Repeat stop from the other surface returns idempotent stopped state
+        // Repeat stop via HTTP returns idempotent stopped state
         const repeatStop = await fetch(`${base}/api/proactivity/attention/${followUpId}/stop`, {
           method: 'POST',
           headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
@@ -530,7 +490,6 @@ describe('Personal one-shot conditional follow-up acceptance & concurrency', () 
 
       expect(getSqliteDatabase().prepare("SELECT COUNT(*) AS n FROM proactive_outreach WHERE state = 'published'").get()).toEqual({ n: 0 });
       expect(assistantUnreadSnapshot(conversationId)?.unreadCount).toBe(0);
-      expect(listUnreadWorkbenchFollowUps(ownerId)).toHaveLength(0);
 
       // Original TaskWait remains active and can still be independently resolved
       expect(new TaskRunRepository().getWait(fixture.wait.id)?.status).toBe('active');
@@ -550,7 +509,7 @@ describe('Personal one-shot conditional follow-up acceptance & concurrency', () 
     });
   });
 
-  it('recovers and delivers a queued reminder after busy foreground + DND changes without mismarking it stale, and acknowledges workbench unread via real HTTP', async () => {
+  it('recovers and delivers a queued reminder after busy foreground + DND changes without mismarking it stale', async () => {
     const fixture = createPendingTaskFixture({
       title: '季度预算审批',
       waitReason: '确认研发预算调整项',
@@ -558,7 +517,7 @@ describe('Personal one-shot conditional follow-up acceptance & concurrency', () 
       linkToPersonal: true,
     });
     patchProactivitySettings(ownerId, { ...getProactivitySettings(ownerId), quietStart: 15, quietEnd: 17 });
-    const turn = submitUserUtterance('周五 16:00 如果还需要我定预算就放工作台提醒我');
+    const turn = submitUserUtterance('周五 16:00 如果还需要我定预算就告诉我');
     const tool = createFollowUpTool({ getConversationId: () => conversationId, getConfig: () => config });
     const { payload } = parseToolPayload(await tool.execute('q-follow', { command: 'follow', oneShot: true }));
     completeForegroundTurn(turn.inputId, turn.runId);
@@ -582,55 +541,7 @@ describe('Personal one-shot conditional follow-up acceptance & concurrency', () 
     const dto = getOneShotFollowUpDto(String(payload.followUpId), ownerId)!;
     expect(dto.displayState).toBe('delivered');
     expect(dto.outreach?.state).toBe('published');
-    expect(dto.outreach?.acknowledgedAt).toBeNull();
-
-    // Verify HomeQueryService projects unreadFollowUp onto needsUser and /api/home/attention/acknowledge clears it
-    const homeService = new HomeQueryService({
-      currentConfig: config,
-      automationServiceInstance: { list: async () => [], listRuns: async () => [] } as never,
-      projects: { list: async () => ({ items: [], total: 0 }) } as never,
-      sessions: { listActiveRuns: () => [], getSession: async () => null },
-    }, undefined, listUnreadWorkbenchFollowUps);
-    const beforeAck = await homeService.getSnapshot('zh');
-    expect(beforeAck.unreadFollowUps).toHaveLength(1);
-    expect(beforeAck.needsUser.find(item => item.id === `task:${fixture.task.id}`)?.unreadFollowUp?.outreachId)
-      .toBe(dto.outreach!.outreachId);
-
-    const token = 'ack-token';
-    const app = createHonoApp({
-      service: {
-        currentConfig: config,
-        getResolvedAuth: () => ({ mode: 'token', token }),
-        getAuthToken: () => token,
-        isGatewayReady: () => true,
-        getExtensionLoader: () => null,
-        emit: vi.fn(),
-      } as unknown as GatewayService,
-    });
-    const server = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 });
-    try {
-      if (!server.listening) await once(server, 'listening');
-      const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-      const ackRes = await fetch(`${base}/api/home/attention/acknowledge`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ kind: 'one_shot_follow_up', outreachId: dto.outreach!.outreachId }),
-      });
-      expect(ackRes.status).toBe(200);
-      // Idempotent second ack
-      const ackRes2 = await fetch(`${base}/api/home/attention/acknowledge`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ kind: 'one_shot_follow_up', outreachId: dto.outreach!.outreachId }),
-      });
-      expect(ackRes2.status).toBe(200);
-    } finally {
-      server.close();
-      await once(server, 'close');
-    }
-
-    const afterAck = await homeService.getSnapshot('zh');
-    expect(afterAck.unreadFollowUps).toHaveLength(0);
+    expect(assistantUnreadSnapshot(conversationId)?.unreadCount).toBe(1);
     expect(new TaskRunRepository().getWait(fixture.wait.id)?.status).toBe('active');
   });
 
@@ -765,8 +676,8 @@ describe('Personal one-shot conditional follow-up acceptance & concurrency', () 
     expect(reused2.payload).toMatchObject({ outcome: 'reused_active', followUpId: created1.payload.followUpId });
     expect(getOneShotFollowUpDto(String(created1.payload.followUpId), ownerId)?.sources).toHaveLength(2);
 
-    // Different destination without confirmReplace asks confirmation instead of silently altering
-    const turnDiff = submitUserUtterance('周五 16:00 如果评审材料还缺补充就放工作台提醒我', { taskRefId: fixture.task.id });
+    // Different check time without confirmReplace asks confirmation instead of silently altering
+    const turnDiff = submitUserUtterance('周五 16:30 如果评审材料还缺补充就告诉我', { taskRefId: fixture.task.id });
     const diffRes = parseToolPayload(await tool.execute('diff', { command: 'follow', oneShot: true }));
     completeForegroundTurn(turnDiff.inputId, turnDiff.runId);
     expect(diffRes.payload).toMatchObject({ saved: false, status: 'clarification_needed', reason: 'existing_active_follow_up_differs' });
@@ -812,7 +723,7 @@ describe('Personal one-shot conditional follow-up acceptance & concurrency', () 
       minute: '2-digit',
       hourCycle: 'h23',
     }).format(futureCheck).replace(' ', 'T');
-    const turn4 = submitUserUtterance('如果评审材料还缺补充就放工作台提醒我', { taskRefId: fixture.task.id });
+    const turn4 = submitUserUtterance('如果评审材料还缺补充就告诉我', { taskRefId: fixture.task.id });
     const followUp4 = String(parseToolPayload(await tool.execute('create-4', {
       command: 'follow',
       oneShot: true,

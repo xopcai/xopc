@@ -7,8 +7,6 @@
     <string name="p0_tab_assistant">Ada</string>
     <string name="tab_assistant">Ada</string>
     <string name="tab_conversations">Chats</string>
-    <string name="tab_workbench">Workbench</string>
-    <string name="tab_progress">Progress</string>
     <string name="progress_attention_count">%1$d items need attention</string>
     <string name="library_title">Library</string>
     <string name="chat_open_drawer">Open navigation</string>
@@ -420,16 +418,9 @@
     <string name="progress_task_detail">Task detail</string>
     <string name="progress_back">Back</string>
     <string name="progress_task_missing">Task unavailable. Refresh and try again.</string>
-    <string name="progress_summary">%1$d need you · %2$d in progress</string>
-    <string name="progress_action_required">Action required</string>
-    <string name="progress_frequent_tools">Quick access</string>
     <string name="progress_projects">Projects</string>
     <string name="progress_automations">Automations</string>
     <string name="progress_load_failed">Could not load progress. Tap to retry.</string>
-    <string name="progress_needs_you">Needs you</string>
-    <string name="progress_ongoing">Ongoing</string>
-    <string name="progress_upcoming">Upcoming</string>
-    <string name="progress_recent_closed">Recently closed</string>
     <string name="progress_tasks_error">Could not load tasks.</string>
     <string name="automation_filter">Filter automations</string>
     <string name="automation_more">Automation actions</string>
@@ -648,10 +639,6 @@
     <string name="notes_untitled">Untitled</string>
     <string name="notes_load_more">Load more</string>
     <string name="notes_more_error">Could not load more notes. Try again.</string>
-    <string name="progress_home_action_confirm">This action may change connected work. Continue?</string>
-    <string name="progress_home_action_error">Could not confirm this action. Refresh and check the latest state.</string>
-    <string name="progress_show_review">Show review details</string>
-    <string name="progress_hide_review">Hide review details</string>
     <string name="progress_no_tasks">No tasks yet.</string>
     <string name="progress_load_more">Load more</string>
     <string name="progress_loading_more">Loading…</string>
@@ -682,9 +669,6 @@
     <string name="progress_project_status_completed">Completed</string>
     <string name="progress_project_status_cancelled">Cancelled</string>
     <string name="progress_project_status_archived">Archived</string>
-    <string name="progress_view_library">View library</string>
-    <string name="progress_view_automations">View automations</string>
-    <string name="progress_overview_empty">Nothing needs your attention right now.</string>
     <string name="progress_loaded_count">Loaded %1$d tasks</string>
     <string name="progress_new_task">New task</string>
     <string name="progress_create_task_prompt">Create a task in “Project name”: task details</string>
@@ -707,7 +691,6 @@
     <string name="task_chat_return_conversation">Back to conversation</string>
     <string name="task_chat_return_task">Back to task details</string>
     <string name="task_chat_return_history">Back to conversations</string>
-    <string name="progress_delivered">Delivered</string>
     <string name="progress_history">History</string>
     <string name="progress_task_chat_error">Could not open task conversation. Try again.</string>
     <string name="assistant_task_scope_loading">Checking conversation scope before sending…</string>
@@ -1322,8 +1305,6 @@
     <string name="device_tool_contacts_prompt">Let me select a contact from this phone.</string>
     <string name="device_tool_calendar_prompt">Check today\'s events on this phone.</string>
     <string name="device_tool_location_prompt">Get my current location.</string>
-    <string name="progress_attention_provider_setup">Connect a model provider first so the assistant can continue.</string>
-    <string name="progress_attention_interrupted_run">The previous run was interrupted before finishing. You can continue from here.</string>
     <string name="notes_search_files">Search files</string>
     <string name="file_space_upload">Upload</string>
     <string name="file_space_upload_limit">Choose a file up to 32 MB.</string>
@@ -1584,7 +1565,6 @@
     <string name="more_reorder_done">Done</string>
     <string name="more_move_earlier">Move earlier</string>
     <string name="more_move_later">Move later</string>
-    <string name="dock_search_progress">Search progress</string>
     <string name="dock_search_page">Find on page</string>
     <string name="dock_search_no_results">No matching results</string>
     <string name="dock_search_hint">Search features</string>
@@ -1641,4 +1621,18 @@
     <string name="starter_deck_action_started">Started in background</string>
     <string name="starter_deck_action_failed">Could not complete action</string>
     <string name="starter_deck_count_badge">%1$d</string>
+  <string name="external_actions_title">External action approvals</string>
+  <string name="external_action_approve">Approve and run</string>
+  <string name="external_action_discard">Discard</string>
+  <string name="external_action_error">Could not update external actions.</string>
+  <string name="external_action_status_pending">Pending approval</string>
+  <string name="external_action_status_approved">Approved</string>
+  <string name="external_action_status_executing">Executing</string>
+  <string name="external_action_status_executed">Executed</string>
+  <string name="external_action_status_failed">Failed</string>
+  <string name="external_action_status_discarded">Discarded</string>
+  <string name="ada_pending_approve">Approve</string>
+  <string name="ada_pending_handled">Mark handled</string>
+  <string name="ada_pending_digest">Move to digest</string>
+  <string name="ada_pending_retry">Retry loading proactive items</string>
 </resources>

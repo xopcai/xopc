@@ -35,7 +35,6 @@ class UnreadSwipeClearTest {
   fun onlyConversationsAndAdaSupportSwipeClear() {
     assertTrue(UnreadSwipeClearGeometry.supportsSwipeClear(MobileTab.Conversations))
     assertTrue(UnreadSwipeClearGeometry.supportsSwipeClear(MobileTab.Ada))
-    assertFalse(UnreadSwipeClearGeometry.supportsSwipeClear(MobileTab.Workbench))
     assertFalse(UnreadSwipeClearGeometry.supportsSwipeClear(MobileTab.Notes))
     assertFalse(UnreadSwipeClearGeometry.supportsSwipeClear(MobileTab.Library))
     assertFalse(UnreadSwipeClearGeometry.supportsSwipeClear(MobileTab.More))
@@ -240,8 +239,8 @@ class UnreadSwipeClearTest {
     val controller = UnreadSwipeClearController(this)
     controller.updateAnchor(MobileTab.Conversations, Offset(120f, 800f))
 
-    // Workbench cannot be armed
-    assertFalse(controller.arm(MobileTab.Workbench, densityPx = 2f, badgeCount = 3, motionAllowed = false))
+    // Notes cannot be armed
+    assertFalse(controller.arm(MobileTab.Notes, densityPx = 2f, badgeCount = 3, motionAllowed = false))
     assertEquals(UnreadSwipeClearPhase.Idle, controller.phase)
 
     // Press -> Cancel before arm returns to Idle

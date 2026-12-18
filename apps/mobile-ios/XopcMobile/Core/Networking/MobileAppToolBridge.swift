@@ -86,7 +86,7 @@ final class MobileAppToolBridge {
         }
         let tab = arguments["tab"] as? String
         let spaceId = arguments["spaceId"] as? String
-        if target == "tab", let tab, !["ada", "conversations", "workbench", "notes", "library"].contains(tab) {
+        if target == "tab", let tab, !["ada", "conversations", "notes", "library"].contains(tab) {
             throw MobileAppToolError.failure(code: "INVALID_ARGUMENTS", message: "Invalid tab")
         }
         let trimmedSpaceId = spaceId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -173,7 +173,7 @@ final class MobileAppToolBridge {
         let language = defaults.string(forKey: "app.language") ?? "system"
         return MobileAppUIStateSnapshot(
             activeTab: "ada",
-            visibleTabs: ["ada", "conversations", "workbench", "notes", "library"],
+            visibleTabs: ["ada", "conversations", "notes", "library"],
             appearance: ["system", "light", "dark"].contains(appearance) ? appearance : "system",
             colorPreset: ["default", "porcelain", "emerald", "clay"].contains(colorPreset) ? colorPreset : "default",
             language: language

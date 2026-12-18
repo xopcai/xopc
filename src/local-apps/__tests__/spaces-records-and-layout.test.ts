@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { loadExtensionStore, saveExtensionStore } from '../../gateway/hono/lib/extension-store.js';
-import { openXopcDatabase, resetXopcDatabaseSingletonForTest } from '../../storage/sqlite/index.js';
+import { getSqliteDatabase, openXopcDatabase, resetXopcDatabaseSingletonForTest } from '../../storage/sqlite/index.js';
 import { buildLocalAppBundleManifest } from '../bundle-archive.js';
 import { SpacesLayoutStore } from '../layout-store.js';
 import {
@@ -125,7 +125,7 @@ describe('Spaces records, layout, and bundle archive', () => {
         { slot: 0, extensionId: 'local-a', mode: 'fixed' },
         { slot: 1, extensionId: 'local-b', mode: 'scheduled' },
       ],
-      mobileTabOrder: ['workbench', 'pinnedSpace:local-a', 'conversations', 'pinnedSpace:local-b'],
+      mobileTabOrder: ['pinnedSpace:local-a', 'conversations', 'pinnedSpace:local-b'],
       dynamicSlotIndex: 1,
       schedules: {
         'local-b': [
@@ -144,39 +144,55 @@ describe('Spaces records, layout, and bundle archive', () => {
     expect(updated.desktopPins).toEqual(['local-a', 'local-b']);
     expect(updated.mobilePins).toHaveLength(2);
     expect(updated.replacedMobileTabs).toEqual(['library', 'notes']);
-    expect(updated.mobileTabOrder).toEqual(['workbench', 'pinnedSpace:local-a', 'conversations', 'pinnedSpace:local-b']);
+    expect(updated.mobileTabOrder).toEqual(['pinnedSpace:local-a', 'conversations', 'pinnedSpace:local-b']);
     expect(updated.dynamicSlotIndex).toBe(1);
     expect(updated.schedules['local-b']).toHaveLength(1);
 
     const afterRemove = layoutStore.removeExtension('local-a');
-    expect(afterRemove.mobileTabOrder).toEqual(['workbench', 'conversations', 'pinnedSpace:local-b']);
+    expect(afterRemove.mobileTabOrder).toEqual(['conversations', 'pinnedSpace:local-b']);
 
-    // Variable 2..5 bottom tabs: 0 pins with 3 removed native tabs leaves 2 visible tabs (Ada + 1 native)
+    // Variable 2..4 bottom tabs: 0 pins with 2 removed native tabs leaves 2 visible tabs (Ada + 1 native)
     const compact = layoutStore.patchLayout({
       mobilePins: [],
-      replacedMobileTabs: ['library', 'notes', 'workbench'],
+      replacedMobileTabs: ['library', 'notes'],
       mobileTabOrder: ['conversations'],
     });
-    expect(compact.replacedMobileTabs).toEqual(['library', 'notes', 'workbench']);
+    expect(compact.replacedMobileTabs).toEqual(['library', 'notes']);
     expect(compact.mobileTabOrder).toEqual(['conversations']);
 
-    // Clamping to min 2 visible tabs: 4 replaced native tabs with 0 pins clamps to 3
+    // Clamping to min 2 visible tabs: 3 replaced native tabs with 0 pins clamps to 2
     const clamped = layoutStore.patchLayout({
       mobilePins: [],
-      replacedMobileTabs: ['library', 'notes', 'workbench', 'conversations'],
+      replacedMobileTabs: ['library', 'notes', 'conversations'],
     });
-    expect(clamped.replacedMobileTabs).toEqual(['library', 'notes', 'workbench']);
+    expect(clamped.replacedMobileTabs).toEqual(['library', 'notes']);
   });
 
   it('keeps More in the saved mobile order after a shortcut replacement', () => {
     const layoutStore = new SpacesLayoutStore();
     const saved = layoutStore.patchLayout({
-      replacedMobileTabs: ['workbench', 'library'],
+      replacedMobileTabs: ['library'],
       mobileTabOrder: ['conversations', 'notes', 'more'],
     });
     expect(saved.mobileTabOrder).toEqual(['conversations', 'notes', 'more']);
     expect(layoutStore.getLayout().mobileTabOrder).toEqual(saved.mobileTabOrder);
-    expect(layoutStore.getLayout().replacedMobileTabs).toEqual(['workbench', 'library']);
+    expect(layoutStore.getLayout().replacedMobileTabs).toEqual(['library']);
+  });
+
+  it('normalizes legacy replacedMobileTabs on read when a mobile pin remains after workbench removal', () => {
+    const db = getSqliteDatabase();
+    db.prepare(`
+      INSERT INTO local_app_presentation(extension_id, mobile_pin_slot, mobile_pin_mode, schedule_json, updated_at_ms)
+      VALUES ('local-a', 0, 'fixed', '[]', 100)
+    `).run();
+    db.prepare(`
+      INSERT INTO space_layout_settings(scope, replaced_mobile_tabs_json, mobile_tab_order_json, updated_at_ms)
+      VALUES ('default', '[]', '["conversations","pinnedSpace:local-a","more"]', 100)
+    `).run();
+
+    const layout = new SpacesLayoutStore().getLayout();
+    expect(layout.mobilePins).toHaveLength(1);
+    expect(layout.replacedMobileTabs).toEqual(['library']);
   });
 
   it('builds a verified bundle manifest with SHA-256 hashes and deterministic ETag', () => {

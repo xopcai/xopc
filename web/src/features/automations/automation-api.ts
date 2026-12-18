@@ -27,7 +27,7 @@ export type AutomationAction =
       workingDirectory?: string;
       model?: string;
       timeoutSeconds?: number;
-    } | { kind: 'routine'; routineId: string; version: number; hash: string } | {
+    } | {
       kind: 'assistant_task';
       conversationId: string;
       agentId: string;
@@ -39,7 +39,7 @@ export type AutomationAction =
       command: TaskCommand;
     } | {
       kind: 'system';
-      capability: 'home.advisor.refresh' | 'memory.temporal_sweep' | 'memory.daily_reconciliation' | 'memory.weekly_knowledge';
+      capability: 'memory.temporal_sweep' | 'memory.daily_reconciliation' | 'memory.weekly_knowledge';
     };
 
 export interface AutomationTaskOption {

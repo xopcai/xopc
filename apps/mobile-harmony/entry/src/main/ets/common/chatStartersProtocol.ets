@@ -5,8 +5,6 @@ import {
   XopcStarterCard,
   XopcStarterCitation,
   XopcStarterCitationSourceType,
-  XopcStarterClarification,
-  XopcStarterClarificationOption,
   XopcStarterContextBinding,
   XopcStarterFeedbackKind,
   XopcStarterFeedbackTarget,
@@ -23,7 +21,6 @@ const STARTER_SOURCES: string[] = [
   'project_context',
   'proactive_inbox',
   'follow_up_matter',
-  'home_opportunity',
   'pulse_digest',
   'welcome_readiness',
 ];
@@ -55,10 +52,9 @@ const CITATION_SOURCE_TYPES: string[] = [
   'user_model',
 ];
 
-const BACKGROUND_ACTION_KINDS: string[] = ['start_opportunity', 'approve_proactive_item'];
+const BACKGROUND_ACTION_KINDS: string[] = ['approve_proactive_item'];
 
 const FEEDBACK_KINDS: string[] = [
-  'home_opportunity',
   'proactive_item',
   'follow_up_matter',
   'readiness_idea',
@@ -127,24 +123,10 @@ interface RawStarterCard {
   expiresAt?: number;
 }
 
-interface RawStarterClarificationOption {
-  id?: string;
-  label?: string;
-}
-
-interface RawStarterClarification {
-  id?: string;
-  revision?: number;
-  question?: string;
-  options?: RawStarterClarificationOption[];
-  evidenceIds?: string[];
-}
-
 interface RawStarterPayload {
   greeting?: RawStarterGreeting;
   scope?: RawStarterScope;
   cards?: RawStarterCard[];
-  clarification?: RawStarterClarification;
   isColdStart?: boolean;
   generatedAt?: number;
 }
@@ -177,7 +159,7 @@ export function buildChatStartersPath(locale: string, projectId: string = '', li
   const clampedLimit = Number.isInteger(limit) && limit >= 1 && limit <= MAX_STARTER_CARDS ? limit : MAX_STARTER_CARDS;
   const trimmedProject = projectId.trim();
   const projectPart = trimmedProject ? '&projectId=' + encodeURIComponent(trimmedProject) : '';
-  return '/api/home/starters?locale=' + normalizedLocale + projectPart + '&limit=' + clampedLimit.toString();
+  return '/api/chat/starters?locale=' + normalizedLocale + projectPart + '&limit=' + clampedLimit.toString();
 }
 
 function parseCitation(raw: RawStarterCitation | undefined): XopcStarterCitation | undefined {
@@ -287,32 +269,6 @@ function parseCard(raw: RawStarterCard | undefined): XopcStarterCard | undefined
   return card;
 }
 
-function parseClarification(raw: RawStarterClarification | undefined): XopcStarterClarification | undefined {
-  if (!raw) return undefined;
-  const id = nonEmptyString(raw.id);
-  const question = nonEmptyString(raw.question);
-  const revision = optionalPositiveInt(raw.revision);
-  if (!id || !question || revision === undefined || !Array.isArray(raw.options)) return undefined;
-  const options: XopcStarterClarificationOption[] = [];
-  for (let i = 0; i < raw.options.length; i++) {
-    const entry = raw.options[i];
-    const optId = nonEmptyString(entry?.id);
-    const label = nonEmptyString(entry?.label);
-    if (optId && label) options.push({ id: optId, label });
-  }
-  if (options.length === 0) return undefined;
-  const clarification: XopcStarterClarification = { id, revision, question, options };
-  if (Array.isArray(raw.evidenceIds)) {
-    const evidenceIds: string[] = [];
-    for (let i = 0; i < raw.evidenceIds.length; i++) {
-      const evidenceId = nonEmptyString(raw.evidenceIds[i]);
-      if (evidenceId) evidenceIds.push(evidenceId);
-    }
-    if (evidenceIds.length > 0) clarification.evidenceIds = evidenceIds;
-  }
-  return clarification;
-}
-
 export function parseChatStartersResponse(raw: string): XopcChatStartersResponse {
   let parsed: RawStarterEnvelope | RawStarterPayload | undefined;
   try {
@@ -376,8 +332,6 @@ export function parseChatStartersResponse(raw: string): XopcChatStartersResponse
     isColdStart: payload.isColdStart,
     generatedAt,
   };
-  const clarification = parseClarification(payload.clarification);
-  if (clarification) result.clarification = clarification;
   return result;
 }
 

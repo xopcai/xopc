@@ -84,7 +84,7 @@ function makeDetail(overrides?: Partial<TaskDetail>): TaskDetail {
       waitId: 'wait-scope',
       waitKind: 'user_input',
       waitSummary: '请选择 iOS 先发还是双端同发',
-      destination: 'workbench',
+      destination: 'assistant',
       timezone: 'Asia/Shanghai',
       checkAt: Date.parse('2026-11-27T16:00:00+08:00'),
       validUntil: Date.parse('2026-11-27T17:00:00+08:00'),
@@ -95,7 +95,7 @@ function makeDetail(overrides?: Partial<TaskDetail>): TaskDetail {
       outreach: {
         outreachId: OUTREACH_ID,
         state: 'published',
-        destination: 'workbench',
+        destination: 'assistant',
         text: '「移动端试点发布看板」仍需你确认或补充决定：请选择 iOS 先发还是双端同发。',
         publishedAt: Date.parse('2026-11-27T16:00:00+08:00'),
         acknowledgedAt: null,
@@ -105,7 +105,7 @@ function makeDetail(overrides?: Partial<TaskDetail>): TaskDetail {
         conversationId: '33333333-4444-4555-8666-777777777777',
         transcriptId: 'transcript-1',
         entryId: 'entry-1',
-        excerpt: '周五 16:00 如果还需要我定试点范围就放工作台提醒我',
+        excerpt: '周五 16:00 如果还需要我定试点范围就提醒我',
       }],
       createdAt: 1_600,
       updatedAt: 2_000,
@@ -126,26 +126,13 @@ function LocationProbe({ onLocation }: { onLocation: (loc: { pathname: string; s
   return null;
 }
 
-describe('Workbench TaskCurrentAction one-shot follow-up integration', () => {
-  it('renders workbench unread reminder banner separately from TaskWait input, acknowledges it idempotently, and navigates to Personal with task contextRef without sending', async () => {
+describe('TaskCurrentAction one-shot follow-up integration', () => {
+  it('renders one-shot follow-up status alongside TaskWait input and navigates to Personal with task contextRef without sending', async () => {
     const detail = makeDetail();
     const onUpdated = vi.fn();
     let latestLocation: { pathname: string; state: unknown } = { pathname: '/tasks/task-pilot', state: null };
 
-    fetchTaskMock.mockResolvedValue(
-      makeDetail({
-        oneShotFollowUps: [{
-          ...detail.oneShotFollowUps![0],
-          outreach: { ...detail.oneShotFollowUps![0].outreach!, acknowledgedAt: 9_999 },
-        }],
-      }),
-    );
-    fetchJson.mockImplementation(async (url: string, init?: RequestInit) => {
-      if (url.endsWith('/api/home/attention/acknowledge') && init?.method === 'POST') {
-        return { ok: true, status: 'acknowledged' };
-      }
-      return { ok: true, payload: detail.oneShotFollowUps![0] };
-    });
+    fetchJson.mockResolvedValue({ ok: true, payload: detail.oneShotFollowUps![0] });
 
     const container = document.createElement('div');
     document.body.append(container);
@@ -163,26 +150,10 @@ describe('Workbench TaskCurrentAction one-shot follow-up integration', () => {
       container.remove();
     });
 
-    // Both the distinct unread workbench follow-up banner AND the original TaskInputCard are rendered
-    expect(container.querySelector('[data-workbench-followup-unread]')?.textContent).toContain('约定提醒已到达');
     expect(container.textContent).toContain('条件跟进：已提醒 · 跟进结束');
     expect(container.textContent).toContain('请选择 iOS 先发还是双端同发');
 
-    // Acknowledge the workbench reminder -> calls /api/home/attention/acknowledge with outreachId
-    const ackBtn = [...container.querySelectorAll('button')].find(b => b.textContent?.includes('知道了'))!;
-    await act(async () => {
-      ackBtn.click();
-    });
-    expect(fetchJson).toHaveBeenCalledWith(
-      expect.stringContaining('/api/home/attention/acknowledge'),
-      expect.objectContaining({
-        method: 'POST',
-        body: JSON.stringify({ kind: 'one_shot_follow_up', outreachId: OUTREACH_ID }),
-      }),
-    );
-    expect(onUpdated).toHaveBeenCalledTimes(1);
-
-    // Click "和智能体讨论" -> navigates to /personal carrying kind='task' contextRef without posting any session input
+    // Click "和智能体讨论" -> navigates to /assistant carrying kind='task' contextRef without posting any session input
     fetchJson.mockClear();
     const discussBtn = [...container.querySelectorAll('button')].find(b => b.textContent?.includes('和智能体讨论'))!;
     act(() => {

@@ -15,7 +15,7 @@ import {
 import type { XopcTaskPhaseChange } from '../model/workspace';
 import { taskDescriptionForDisplay } from '../common/chatDisplay';
 import { taskActiveRootRun, taskCompletionBlock, taskCriterionState, taskPausedWaitId, taskPhaseAction, taskReviewAction, taskSignoffResult } from '../common/taskManagement';
-import { XopcWorkspaceRepository } from '../repository/workspaceRepository';
+import { XopcTaskExternalAction, XopcWorkspaceRepository } from '../repository/workspaceRepository';
 import { XopcWorkspaceViewModel } from '../viewmodel/workspaceViewModel';
 import { XopcMarkdownView } from './MarkdownView';
 import {
@@ -98,14 +98,10 @@ export struct XopcWorkspaceView {
   @Param initialTaskAction: string = '';
   @Param createOnAppear: boolean = false;
   @Param projectId: string = '';
-  @Param embeddedInWorkbench: boolean = false;
-  @Param dockSearchQuery: string = '';
-  @Param workbenchRefresh: number = 0;
   @Param bottomChromeInset: number = 0;
   @Event onExit: () => void = (): void => {};
   @Event onCreated: (page: string, id: string) => void = (_page: string, _id: string): void => {};
   @Event onNavigate: (route: XopcMobileRoute) => void = (_route: XopcMobileRoute): void => {};
-  @Event onFilterSwipeRightChanged: (canSwipeRight: boolean) => void = (_canSwipeRight: boolean): void => {};
   @Local model: XopcWorkspaceViewModel = new XopcWorkspaceViewModel();
   @Local search: string = '';
   @Local searchOpen: boolean = false;
@@ -135,26 +131,13 @@ export struct XopcWorkspaceView {
   @Local expandedTaskEvidenceId: string = '';
 
   aboutToAppear(): void {
-    if (this.embeddedInWorkbench) this.search = this.dockSearchQuery;
     if (this.section === 'automations') {
       this.filter = appSettings.pageSelection('automation-filter', ['all', 'primary', 'secondary', 'attention'], 'all');
     }
-    this.notifyFilterSwipeRight();
     if (this.initialTaskAction) void this.openTaskAction();
     else this.model.start(this.section, this.initialId, this.createOnAppear, this.projectId);
     if (this.section === 'tasks') this.loadAgents();
     if (this.section === 'tasks' || this.section === 'automations') this.loadProjects();
-  }
-  @Monitor('workbenchRefresh')
-  private refreshWorkbenchList(): void {
-    if (this.embeddedInWorkbench) void this.model.list(this.section === 'tasks' ? this.search : '');
-  }
-
-  @Monitor('dockSearchQuery')
-  private updateWorkbenchSearch(): void {
-    if (!this.embeddedInWorkbench) return;
-    this.search = this.dockSearchQuery;
-    if (this.section === 'tasks') this.scheduleTaskSearch(this.search);
   }
 
   private clearSearchTimer(): void {
@@ -398,10 +381,6 @@ export struct XopcWorkspaceView {
     return Math.max(0, this.filterOptions().findIndex((option: XopcSegmentOption): boolean => option.key === key));
   }
 
-  private notifyFilterSwipeRight(): void {
-    this.onFilterSwipeRightChanged(this.filterIndex() > 0);
-  }
-
   private filterCount(filter: string): number {
     return this.model.items.filter((item: XopcWorkspaceItem): boolean => this.matchesFilter(item, filter)).length;
   }
@@ -439,7 +418,6 @@ export struct XopcWorkspaceView {
     const target = this.filterOptions().findIndex((option: XopcSegmentOption): boolean => option.key === key);
     this.filter = key;
     if (this.section === 'automations') appSettings.rememberPageSelection('automation-filter', key);
-    this.notifyFilterSwipeRight();
     if (target >= 0 && target !== previous) {
       this.filterPager.changeIndex(target, xopcPagerAnimated(this.layout.reduceMotion, target - previous));
     }
@@ -451,12 +429,10 @@ export struct XopcWorkspaceView {
     if (!next || next === this.filter) return;
     this.filter = next;
     if (this.section === 'automations') appSettings.rememberPageSelection('automation-filter', next);
-    this.notifyFilterSwipeRight();
   }
 
   private clearListFilters(): void {
     this.selectFilter('all');
-    if (this.embeddedInWorkbench) return;
     if (this.searchOpen) this.toggleSearch();
     else this.resetSearchOnClose();
   }
@@ -1039,7 +1015,7 @@ export struct XopcWorkspaceView {
         ListItem() {
           if (pageFilter !== 'all' || this.search.trim() || this.model.loadedSearch) {
             XopcEmptyHint({ message: $r('app.string.workspace_no_matches'), centered: true,
-              actionLabel: !this.embeddedInWorkbench || pageFilter !== 'all' ? $r('app.string.clear_filters') : '', onAction: (): void => { this.clearListFilters(); } })
+              actionLabel: $r('app.string.clear_filters'), onAction: (): void => { this.clearListFilters(); } })
           } else {
             XopcEmptyHint({ message: this.section === 'projects' ? $r('app.string.projects_empty') : $r('app.string.tasks_empty'),
               centered: true, actionLabel: this.createLabel(), onAction: (): void => { this.openCreate(); } })
@@ -1227,6 +1203,57 @@ export struct XopcWorkspaceView {
       && (info.acceptanceChecks?.length ?? 0) === 0;
   }
 
+  private externalActionStatus(status: string): ResourceStr {
+    switch (status) {
+      case 'pending': return $r('app.string.external_action_status_pending');
+      case 'approved': return $r('app.string.external_action_status_approved');
+      case 'executing': return $r('app.string.external_action_status_executing');
+      case 'executed': return $r('app.string.external_action_status_executed');
+      case 'failed': return $r('app.string.external_action_status_failed');
+      case 'discarded': return $r('app.string.external_action_status_discarded');
+      default: return status;
+    }
+  }
+
+  private async decideExternalAction(taskId: string, action: XopcTaskExternalAction, approve: boolean): Promise<void> {
+    const label = approve ? $r('app.string.external_action_approve') : $r('app.string.external_action_discard');
+    const confirmed = await xopcConfirmDialog(this.getUIContext(), {
+      title: label, message: action.targetSummary, confirmLabel: label, destructive: !approve,
+    });
+    if (confirmed) await this.model.decideExternalAction(taskId, action.id, approve);
+  }
+
+  @Builder taskExternalActions(taskId: string) {
+    Column({ space: 8 }) {
+      Text($r('app.string.external_actions_title')).fontSize(15).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
+      if (this.model.externalActionsLoading && this.model.externalActions.length === 0) { XopcListSkeleton() }
+      if (this.model.externalActionsError) {
+        Text($r('app.string.external_action_error')).fontSize(13).fontColor(this.colors.danger)
+        Button($r('app.string.retry')).enabled(!this.model.externalActionsLoading)
+          .onClick((): void => { void this.model.loadExternalActions(); })
+      }
+      ForEach(this.model.externalActions, (action: XopcTaskExternalAction) => {
+        Column({ space: 5 }) {
+          Text(action.targetSummary).fontSize(14).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
+          Text(this.externalActionStatus(action.status)).fontSize(12).fontColor(this.colors.secondary)
+          if (action.draftPreview) { Text(action.draftPreview).fontSize(13).fontColor(this.colors.foreground) }
+          if (action.errorMessage) { Text(action.errorMessage).fontSize(13).fontColor(this.colors.danger) }
+          Row({ space: 8 }) {
+            if (action.status === 'pending') {
+              Button($r('app.string.external_action_approve')).enabled(!this.model.externalActionsLoading && !this.model.externalActionsError)
+                .onClick((): void => { void this.decideExternalAction(taskId, action, true); })
+            }
+            if (action.status === 'pending' || action.status === 'failed') {
+              Button($r('app.string.external_action_discard')).enabled(!this.model.externalActionsLoading && !this.model.externalActionsError)
+                .onClick((): void => { void this.decideExternalAction(taskId, action, false); })
+            }
+          }
+        }.width('100%').alignItems(HorizontalAlign.Start)
+      }, (action: XopcTaskExternalAction): string => action.id)
+    }.width('100%').padding(16).alignItems(HorizontalAlign.Start)
+      .backgroundColor(this.colors.panel).borderRadius(this.colors.corner(16))
+  }
+
   @Builder
   taskDetailView(item: XopcWorkspaceItem, info: XopcMobileTaskDetail) {
     List({ space: 12 }) {
@@ -1281,6 +1308,9 @@ export struct XopcWorkspaceView {
           }.width('100%').padding(16).alignItems(HorizontalAlign.Start)
             .backgroundColor(this.colors.attentionFill).borderRadius(this.colors.corner(16))
         }
+      }
+      if (this.model.externalActions.length > 0 || this.model.externalActionsLoading || this.model.externalActionsError) {
+        ListItem() { this.taskExternalActions(item.id) }
       }
       if (this.latestTaskReceipt(info) || this.taskHasDeliverables(info)) {
         ListItem() {
@@ -1857,7 +1887,7 @@ export struct XopcWorkspaceView {
         }
         else { this.list() }
       }.height('100%').width('100%').padding({ top: XOPC_PAGE_HEADER_HEIGHT_VP })
-      if (!this.embeddedInWorkbench) { this.header() }
+      this.header()
     }.height('100%').width('100%').backgroundColor(this.colors.surface)
       .bindSheet($$this.sheetOpen, this.workspaceSheet, xopcSheetOptions('medium', {
         showClose: true,
@@ -1866,17 +1896,13 @@ export struct XopcWorkspaceView {
   }
 
   build() {
-    if (this.embeddedInWorkbench) {
+    NavDestination() {
       this.workspaceContent()
-    } else {
-      NavDestination() {
-        this.workspaceContent()
-      }.hideTitleBar(true).backgroundColor(this.colors.surface).onShown((): void => {
-        if (this.section === 'automations' && !this.model.selected && !this.model.openingId) void this.model.list('');
-      }).onBackPressed((): boolean => {
-        if (!this.model.busy || !!this.model.openingId || (!this.model.selected && this.searchOpen)) this.goBack();
-        return true;
-      })
-    }
+    }.hideTitleBar(true).backgroundColor(this.colors.surface).onShown((): void => {
+      if (this.section === 'automations' && !this.model.selected && !this.model.openingId) void this.model.list('');
+    }).onBackPressed((): boolean => {
+      if (!this.model.busy || !!this.model.openingId || (!this.model.selected && this.searchOpen)) this.goBack();
+      return true;
+    })
   }
 }

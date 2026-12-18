@@ -18,7 +18,6 @@ export type AiUsageCategory =
   | 'task_planning'
   | 'task_judging'
   | 'voice_summary'
-  | 'home_intelligence'
   | 'work_discovery'
   | 'discussion_analysis'
   | 'other';

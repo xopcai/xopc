@@ -3,7 +3,6 @@ import { randomUUID } from 'node:crypto';
 import type {
   TaskOutboxDecisionResult,
   TaskOutboxItem,
-  TaskOutboxStatus,
 } from '@xopcai/gateway-contract';
 
 import { getSqliteDatabase } from '../storage/sqlite/transaction.js';
@@ -64,23 +63,12 @@ export class TaskOutboxService {
     return this.#repo.get(id);
   }
 
-  list(query: { taskId?: string; status?: TaskOutboxStatus; limit?: number } = {}): {
-    items: TaskOutboxItem[];
-    pendingCount: number;
-  } {
-    return {
-      items: this.#repo.list(query),
-      pendingCount: this.#repo.countPending(query.taskId),
-    };
-  }
-
   countPending(taskId?: string): number {
     return this.#repo.countPending(taskId);
   }
 
   async approveAndExecute(input: {
     id: string;
-    editedArgs?: Record<string, unknown>;
     decisionNote?: string;
     actorId?: string;
     executor: TaskOutboxToolExecutor;
@@ -89,22 +77,8 @@ export class TaskOutboxService {
     if (!existing) {
       return { id: input.id, ok: false, reason: 'not_found', error: 'Outbox item not found' };
     }
-    if (input.editedArgs && existing.toolName === 'xopc_tool_execute') {
-      const origRef = typeof existing.args.toolRef === 'string' ? existing.args.toolRef : undefined;
-      const nextRef = typeof input.editedArgs.toolRef === 'string' ? input.editedArgs.toolRef : undefined;
-      if (origRef && nextRef && origRef !== nextRef) {
-        return {
-          id: input.id,
-          ok: false,
-          item: existing,
-          reason: 'invalid_edit',
-          error: `Cannot change target toolRef from "${origRef}" to "${nextRef}" during outbox approval`,
-        };
-      }
-    }
     const claimed = this.#repo.claimForExecution({
       id: input.id,
-      editedArgs: input.editedArgs,
       decisionNote: input.decisionNote,
     });
     if (!claimed) {
@@ -117,9 +91,8 @@ export class TaskOutboxService {
       };
     }
 
-    const effectiveArgs = claimed.editedArgs ?? claimed.args;
     try {
-      const executionResult = await input.executor(claimed, effectiveArgs);
+      const executionResult = await input.executor(claimed, claimed.args);
       const finalized = this.#repo.markExecuted(claimed.id, executionResult) ?? this.#repo.get(claimed.id)!;
       this.recordAudit(finalized, 'ack', input.actorId ?? 'user',
         `[Outbox approved & executed] ${finalized.category}:${finalized.toolName} — ${finalized.targetSummary}${finalized.decisionNote ? ` (${finalized.decisionNote})` : ''}`);
@@ -157,33 +130,6 @@ export class TaskOutboxService {
     this.recordAudit(discarded, 'ack', input.actorId ?? 'user',
       `[Outbox discarded] ${discarded.category}:${discarded.toolName} — ${discarded.targetSummary}${discarded.decisionNote ? ` (${discarded.decisionNote})` : ''}`);
     return { id: discarded.id, ok: true, item: discarded };
-  }
-
-  async batchDecide(input: {
-    ids: readonly string[];
-    decision: 'approve' | 'discard';
-    decisionNote?: string;
-    actorId?: string;
-    executor?: TaskOutboxToolExecutor;
-  }): Promise<TaskOutboxDecisionResult[]> {
-    const results: TaskOutboxDecisionResult[] = [];
-    for (const id of [...new Set(input.ids)]) {
-      if (input.decision === 'discard') {
-        results.push(this.discard({ id, decisionNote: input.decisionNote, actorId: input.actorId }));
-      } else {
-        if (!input.executor) {
-          results.push({ id, ok: false, reason: 'executor_unavailable', error: 'No outbox executor configured' });
-        } else {
-          results.push(await this.approveAndExecute({
-            id,
-            decisionNote: input.decisionNote,
-            actorId: input.actorId,
-            executor: input.executor,
-          }));
-        }
-      }
-    }
-    return results;
   }
 
   reconcileStaleExecuting(staleAfterMs = 5 * 60 * 1000, now = Date.now()): number {

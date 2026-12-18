@@ -35,6 +35,7 @@ import {
 import { AssistantSchedules, useAssistantSchedules } from './assistant-schedules';
 import { formatAssistantTaskTime } from './assistant-task-time';
 import { AssistantAvatar } from './assistant-avatar';
+import { AssistantPendingItems, useAssistantPendingItems } from './assistant-pending-items';
 import { AssistantWorkStatusTicker } from './assistant-work-status-ticker';
 import { useAssistantProfile } from './use-assistant-profile';
 import {
@@ -154,6 +155,7 @@ export function AssistantTaskPanel({ scope, zh, closeOnNavigate = false, visible
     activeFollowingCount,
   } = useAssistantWorkOverview(scope, zh);
   const tasksVisible = tab === 'tasks';
+  const proactivePending = useAssistantPendingItems(visible && tasksVisible && scope !== 'new');
   const followingVisible = tab === 'following';
   const deliverablesVisible = tab === 'deliverables';
   const followingDataActive = visible && (followingVisible || followingVisited);
@@ -216,11 +218,9 @@ export function AssistantTaskPanel({ scope, zh, closeOnNavigate = false, visible
       (following.matters?.length ?? 0) > 0
       || (following.oneShot?.length ?? 0) > 0
       || (following.recurring?.length ?? 0) > 0
-      || (following.inboxPendingCount ?? 0) > 0
     ),
   ) || pendingPromotionsCount > 0;
   const followingBadgeCount = activeFollowingCount
-    + (following?.inboxPendingCount ?? 0)
     + pendingPromotionsCount
     + enabledSchedulesCount;
   const followingLoaded = Boolean(following || schedulesData || focusRulesData);
@@ -235,7 +235,8 @@ export function AssistantTaskPanel({ scope, zh, closeOnNavigate = false, visible
     { id: 'following', label: zh ? '跟进' : 'Following', Icon: Compass, badge: followingBadgeCount },
     { id: 'deliverables', label: spaceLabel, Icon: Files, badge: 0 },
   ] as const;
-  const tasksEmpty = !current.length && !data?.total && !mainPrompt;
+  const hasProactivePending = Boolean(proactivePending.data?.length || proactivePending.error || proactivePending.isLoading);
+  const tasksEmpty = !current.length && !data?.total && !mainPrompt && !hasProactivePending;
   return <div className="flex min-h-0 flex-1 flex-col overflow-hidden" aria-label={zh ? '派发的任务' : 'Delegated tasks'}>
     <header data-personal-task-identity className="flex shrink-0 flex-col items-center px-4 pb-7 pt-1 text-center sm:px-6">
       <div className="relative size-[7.5rem] sm:size-32">
@@ -325,13 +326,14 @@ export function AssistantTaskPanel({ scope, zh, closeOnNavigate = false, visible
         </div>
       ) : null}
       <div className="space-y-5">
-        {mainPrompt || attention.length ? <WorkGroup title={zh ? '待你处理' : 'Needs your attention'}>
+        {mainPrompt || attention.length || hasProactivePending ? <WorkGroup title={zh ? '待你处理' : 'Needs your attention'}>
           {mainPrompt ? <li><Link to={personalHref} state={{ focusClarification: mainPrompt.id }} className={rowClass} onClick={closePanel}>
             <span className={rowIconClass} aria-hidden><ShieldCheck className="size-[1.125rem]" strokeWidth={1.7} /></span>
             <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium" title={mainPrompt.question}>{mainPrompt.question}</span>
               <span className="block text-xs leading-5 text-fg-muted">{mainPrompt.kind === 'approval' ? (zh ? '待确认' : 'Needs approval') : (zh ? '待回复' : 'Needs a reply')}</span></span>
           </Link></li> : null}
           {attention.map(item => row(item))}
+          <AssistantPendingItems pending={proactivePending} zh={zh} refreshWork={mutate} />
         </WorkGroup> : null}
         {active.length ? <WorkGroup title={zh ? '当前任务' : 'Current tasks'}>{active.map(item => row(item))}</WorkGroup> : null}
         {groups.map(({ title, items, dateInHeading }) => <WorkGroup key={title} title={title}>{items.map(item => row(item, dateInHeading))}</WorkGroup>)}
@@ -385,7 +387,7 @@ export function AssistantTaskPanel({ scope, zh, closeOnNavigate = false, visible
         </div>
       ) : (
         <div className="space-y-5">
-          <ProactiveFollowingSection scope={scope} visible={visible && followingVisible} zh={zh} onNavigate={closePanel} onChatPrompt={handleChatPrompt} />
+          <ProactiveFollowingSection scope={scope} visible={visible && followingVisible} zh={zh} onChatPrompt={handleChatPrompt} />
           <AssistantSchedules scope={scope} visible={visible && followingVisible} zh={zh} onChatPrompt={handleChatPrompt} hideWhenEmpty={followingEmpty} />
           <ProactiveFocusRulesSection scope={scope} visible={visible && followingVisible} zh={zh} onChatPrompt={handleChatPrompt} hideWhenEmpty />
         </div>

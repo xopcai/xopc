@@ -288,7 +288,7 @@ extension BottomTabLayoutEditor {
             }
             let slot = activePins.first(where: { $0.extensionId == existingID })?.slot ?? 0
             return .replacePinned(slot: slot, existingExtensionID: existingID)
-        case .conversations, .workbench, .notes, .library:
+        case .conversations, .notes, .library:
             guard let replaceable = replaceableTab(for: hoveredTab) else { return .lockedAda }
             if isDraggedPinned {
                 return .sameSlot

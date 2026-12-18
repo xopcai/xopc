@@ -119,27 +119,4 @@ describe('NotificationService', () => {
       }),
     ]);
   });
-
-  it('requires an explicit mobile preference before delivering home opportunities', async () => {
-    const fetchMock = vi.fn<typeof fetch>();
-    const sendPush = vi.fn().mockResolvedValue('huawei-request-id');
-    const service = new NotificationService({ publish: vi.fn(), fetch: fetchMock, sendPush });
-    const event = (notificationKey: string) => ({
-      notificationKey,
-      opportunityId: `opportunity-${notificationKey}`,
-      title: 'Prepare the launch review',
-    });
-
-    service.handleGatewayEvent('home.opportunity.ready', event('default-off'));
-    await service.drain();
-    expect(fetchMock).not.toHaveBeenCalled();
-
-    registerNotificationDevice({
-      deviceId: 'device-1', platform: 'harmonyos', pushToken: 'harmony-token',
-      permissions: 'granted', locale: 'en', preferences: { homeOpportunity: true },
-    });
-    service.handleGatewayEvent('home.opportunity.ready', event('explicit-on'));
-    await vi.waitFor(() => expect(notificationDeliveryMetrics()).toMatchObject({ accepted: 1 }));
-    expect(sendPush).toHaveBeenCalledOnce();
-  });
 });

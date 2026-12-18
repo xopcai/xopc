@@ -27,7 +27,7 @@ export type AutomationAction =
       workingDirectory?: string;
       model?: string;
       timeoutSeconds?: number;
-  } | { kind: 'routine'; routineId: string; version: number; hash: string } | {
+  } | {
       kind: 'browser_workflow';
       workflowId: string;
       params?: Record<string, string | number | boolean | null>;
@@ -48,7 +48,6 @@ export type AutomationAction =
     } | {
       kind: 'system';
       capability:
-        | 'home.advisor.refresh'
         | 'proactivity.tick'
         | 'proactive.pulse.flush'
         | 'memory.temporal_sweep'
@@ -336,8 +335,6 @@ export interface PrepareAutomationAgentSessionInput {
 }
 
 export interface AutomationDeps {
-  executeRoutine?: (input: { action: Extract<AutomationAction, { kind: 'routine' }>; run: AutomationRun;
-    signal: AbortSignal; deadlineAtMs: number; onConversation: (id: string) => Promise<void> }) => Promise<AutomationActionTask>;
   executeBrowserWorkflow?: (input: {
     action: Extract<AutomationAction, { kind: 'browser_workflow' }>;
     run: AutomationRun;

@@ -48,7 +48,6 @@ function normalizePreferences(input?: Partial<NotificationPreferences>): Notific
     taskCompleted: input?.taskCompleted ?? DEFAULT_NOTIFICATION_PREFERENCES.taskCompleted,
     automationCompleted: input?.automationCompleted ?? DEFAULT_NOTIFICATION_PREFERENCES.automationCompleted,
     automationFailed: input?.automationFailed ?? DEFAULT_NOTIFICATION_PREFERENCES.automationFailed,
-    homeOpportunity: input?.homeOpportunity ?? DEFAULT_NOTIFICATION_PREFERENCES.homeOpportunity,
   };
 }
 

@@ -26,7 +26,7 @@ struct AssistantView<Dock: View>: View {
     var onRunningStateChanged: ((Bool) -> Void)?
     var onBack: (() -> Void)?
     var onOpenSidebar: (() -> Void)?
-    var onOpenProgress: () -> Void = {}
+    var onOpenTasks: () -> Void = {}
     var onOpenAssistantOverview: (Bool) -> Void = { _ in }
     var onOpenAssistantTask: (String) -> Void = { _ in }
     var onConversationUnavailable: (String) async -> Void = { _ in }
@@ -34,7 +34,6 @@ struct AssistantView<Dock: View>: View {
     var assistantUnread: AssistantUnreadSnapshot?
     var onSessionReadTargetChanged: (AssistantReadTarget?) -> Void = { _ in }
     var sessionUnread: AssistantUnreadSnapshot?
-    var pendingAttention = 0
     var sidebarOpen = false
     var homeChatError: String?
     var onRetryHomeChat: () -> Void = {}
@@ -2827,9 +2826,8 @@ struct AssistantView<Dock: View>: View {
                 conversationID: assistantRecord?.conversationId ?? conversation?.id ?? "",
                 displayName: currentAgentName,
                 isActive: isActive && !showingMessageSearch,
-                pendingAttention: pendingAttention,
-                refreshToken: state.messages.count + (state.isRunActive ? 1 : 0) + pendingAttention,
-                onOpenAttention: onOpenProgress,
+                refreshToken: state.messages.count + (state.isRunActive ? 1 : 0),
+                onOpenAttention: onOpenTasks,
                 onOpenTask: onOpenAssistantTask
             )
         }

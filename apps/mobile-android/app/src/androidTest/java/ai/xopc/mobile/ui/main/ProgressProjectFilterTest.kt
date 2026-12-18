@@ -67,14 +67,13 @@ class ProgressProjectFilterTest {
     var opened = ""
     composeTestRule.setContent {
       ProgressScreen(state.value, PaddingValues(),
-        {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, { id ->
+        {}, {}, {}, {}, {}, {}, {}, {}, {}, { id ->
           opened = id
           state.value = state.value.copy(projectId = id, project = projects.first { it.id == id })
         }, {}, {},
-        { _, _, _ -> }, {})
+        { _, _, _ -> }, {},
+        initialPage = "projects")
     }
-    composeTestRule.onNodeWithTag("work-page-menu").performClick()
-    composeTestRule.onNodeWithTag("work-page-projects").performClick()
     composeTestRule.onNodeWithTag("progress-project-filter-all").assertIsSelected()
     composeTestRule.onNodeWithTag("progress-project-active-1").assertExists()
     composeTestRule.onNodeWithTag("progress-project-archived-1").assertExists()
@@ -117,13 +116,12 @@ class ProgressProjectFilterTest {
     var openedChat = ""
     composeTestRule.setContent {
       ProgressScreen(state.value, PaddingValues(),
-        {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, { id ->
+        {}, {}, {}, {}, {}, {}, {}, {}, {}, { id ->
           state.value = state.value.copy(projectId = id, project = project)
         }, {}, {}, { _, _, _ -> },
-        onOpenChat = { openedChat = it })
+        onOpenChat = { openedChat = it },
+        initialPage = "projects")
     }
-    composeTestRule.onNodeWithTag("work-page-menu").performClick()
-    composeTestRule.onNodeWithTag("work-page-projects").performClick()
     composeTestRule.onNodeWithTag("progress-project-project-1").performClick()
     composeTestRule.onNodeWithTag("progress-project-tabs").performClick()
     composeTestRule.onNodeWithTag("progress-project-tab-sessions").performClick()
@@ -140,13 +138,12 @@ class ProgressProjectFilterTest {
     var createdFor = ""
     composeTestRule.setContent {
       ProgressScreen(state.value, PaddingValues(),
-        {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, { id ->
+        {}, {}, {}, {}, {}, {}, {}, {}, {}, { id ->
           state.value = state.value.copy(projectId = id, project = project)
         }, {}, {}, { _, _, _ -> }, {},
-        onCreateProjectChat = { createdFor = it })
+        onCreateProjectChat = { createdFor = it },
+        initialPage = "projects")
     }
-    composeTestRule.onNodeWithTag("work-page-menu").performClick()
-    composeTestRule.onNodeWithTag("work-page-projects").performClick()
     composeTestRule.onNodeWithTag("progress-project-project-1").performClick()
     composeTestRule.onNodeWithTag("progress-project-tabs").performClick()
     composeTestRule.onNodeWithTag("progress-project-tab-sessions").performClick()
@@ -161,13 +158,12 @@ class ProgressProjectFilterTest {
     var requests = 0
     composeTestRule.setContent {
       ProgressScreen(state.value, PaddingValues(),
-        {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, { id ->
+        {}, {}, {}, {}, {}, {}, {}, {}, {}, { id ->
           state.value = state.value.copy(projectId = id, project = project)
         }, {}, {}, { _, _, _ -> }, {},
-        onCreateProjectChat = { requests++ }, chatBusy = busy.value)
+        onCreateProjectChat = { requests++ }, chatBusy = busy.value,
+        initialPage = "projects")
     }
-    composeTestRule.onNodeWithTag("work-page-menu").performClick()
-    composeTestRule.onNodeWithTag("work-page-projects").performClick()
     composeTestRule.onNodeWithTag("progress-project-project-1").performClick()
     composeTestRule.onNodeWithTag("progress-project-tabs").performClick()
     composeTestRule.onNodeWithTag("progress-project-tab-sessions").performClick()

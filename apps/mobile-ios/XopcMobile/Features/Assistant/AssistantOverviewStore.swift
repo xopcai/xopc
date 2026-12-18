@@ -2,6 +2,23 @@ import Foundation
 import Observation
 import SwiftUI
 
+struct AssistantPendingItem: Decodable, Identifiable, Sendable {
+    struct Prepared: Decodable, Sendable { let preparedDraft: String? }
+    struct Proposal: Decodable, Sendable { let kind: String; let label: String }
+
+    let id: String
+    let title: String
+    let summary: String
+    let preparedPayload: Prepared?
+    let proposedAction: Proposal?
+
+    var requiresApproval: Bool {
+        preparedPayload?.preparedDraft?.isEmpty == false || proposedAction.map { $0.kind != "acknowledge" } == true
+    }
+}
+
+private struct AssistantPendingPage: Decodable { let items: [AssistantPendingItem] }
+
 struct AssistantOverviewWork: Decodable, Identifiable, Sendable {
     let id: String
     let title: String
@@ -57,6 +74,7 @@ struct AssistantOverviewWorkPage: Decodable, Sendable {
     let current: [AssistantOverviewWork]
     let items: [AssistantOverviewWork]
     let total: Int
+    let inboxPendingCount: Int?
 }
 
 struct AssistantOverviewDelivery: Decodable, Identifiable, Sendable {
@@ -125,6 +143,18 @@ extension GatewayClient {
     func assistantOverviewSchedules() async throws -> [AutomationRecord] {
         try await assistantOverviewPayload(path: "/api/assistant/schedules")
     }
+
+    func assistantPendingItems() async throws -> [AssistantPendingItem] {
+        let page: AssistantPendingPage = try await assistantOverviewPayload(
+            path: "/api/proactive/inbox", query: [URLQueryItem(name: "limit", value: "100")]
+        )
+        return page.items
+    }
+
+    func resolveAssistantPendingItem(id: String, action: String) async throws {
+        let body = try encoder.encode(["action": action, "idempotencyKey": "ada-inbox:\(action):\(id)"])
+        let _: IgnoredResponse = try await request(path: "/api/proactive/inbox/\(pathSegment(id))/act", method: "POST", body: body)
+    }
 }
 
 @MainActor
@@ -136,6 +166,10 @@ final class AssistantOverviewStore {
     var workLoaded = false
     var workLoading = false
     var workError = false
+    var pendingItems: [AssistantPendingItem] = []
+    var pendingLoaded = false
+    var pendingBusy = false
+    var pendingError: String?
 
     var following: ProactiveFollowingSnapshot?
     var promotions: [ProactiveAutonomyPromotion] = []
@@ -163,7 +197,7 @@ final class AssistantOverviewStore {
     }
 
     func taskAttentionCount(fallback: Int) -> Int {
-        AssistantOverviewMetrics.taskAttentionCount(
+        pendingItems.count + AssistantOverviewMetrics.taskAttentionCount(
             current: current,
             workLoaded: workLoaded,
             fallbackAttention: fallback
@@ -181,7 +215,39 @@ final class AssistantOverviewStore {
     func refreshAll(configuration: GatewayConfiguration) async {
         async let work: Void = loadWork(reset: true, configuration: configuration)
         async let follow: Void = refreshFollowing(configuration: configuration)
-        _ = await (work, follow)
+        async let pending: Void = refreshPending(configuration: configuration)
+        _ = await (work, follow, pending)
+    }
+
+    func refreshPending(configuration: GatewayConfiguration) async {
+        guard !pendingBusy else { return }
+        pendingBusy = true
+        defer { pendingBusy = false }
+        await loadPending(client: GatewayClient(configuration: configuration))
+    }
+
+    func resolvePending(_ item: AssistantPendingItem, action: String, configuration: GatewayConfiguration) async {
+        guard !pendingBusy else { return }
+        pendingBusy = true
+        defer { pendingBusy = false }
+        let client = GatewayClient(configuration: configuration)
+        do {
+            try await client.resolveAssistantPendingItem(id: item.id, action: action)
+            pendingItems.removeAll { $0.id == item.id }
+            await loadPending(client: client)
+        } catch {
+            let message = error.localizedDescription
+            await loadPending(client: client)
+            pendingError = message
+        }
+    }
+
+    private func loadPending(client: GatewayClient) async {
+        do {
+            pendingItems = try await client.assistantPendingItems()
+            pendingLoaded = true
+            pendingError = nil
+        } catch is CancellationError {} catch { pendingError = error.localizedDescription }
     }
 
     func refreshFollowing(configuration: GatewayConfiguration) async {

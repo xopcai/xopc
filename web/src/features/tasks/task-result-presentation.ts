@@ -50,8 +50,8 @@ function taskRunIssue(text: string | undefined, language: Language, failureCode?
     case 'provider_setup_required':
       return {
         title: m.providerSetupRequiredTitle,
-        description: zh ? `本次任务缺少 ${provider} 的连接凭证。请在模型设置中完成配置，再回到工作台重试。`
-          : `Credentials for ${provider} are missing. Set them up in model settings, then return to the workbench and retry.`,
+        description: zh ? `本次任务缺少 ${provider} 的连接凭证。请在模型设置中完成配置，再回到任务页面重试。`
+          : `Credentials for ${provider} are missing. Set them up in model settings, then return to the task and retry.`,
         action: modelSettings,
       };
     case 'provider_auth_invalid':

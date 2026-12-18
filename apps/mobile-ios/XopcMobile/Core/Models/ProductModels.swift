@@ -164,81 +164,6 @@ struct NoteRecordingStreamTicket: Decodable, Equatable, Sendable {
     }
 }
 
-struct HomeSnapshot: Decodable, Sendable {
-    let needsUser: [HomeItem]
-    let background: [HomeItem]
-    let backgroundCount: Int
-    let recentDeliveries: [HomeDelivery]?
-}
-
-struct HomeDelivery: Decodable, Identifiable, Sendable {
-    let id: String
-    let projectId: String?
-    let title: String
-    let summary: String
-    let href: String
-}
-
-struct HomeItem: Decodable, Identifiable, Sendable {
-    var kind: String?
-    let id: String
-    let projectId: String?
-    let title: String
-    let summary: String
-    let statusLabel: String?
-    let recommendation: String?
-    let openAction: HomeAction?
-    let primaryAction: HomeAction?
-    let secondaryActions: [HomeAction]?
-}
-
-struct HomeAction: Decodable, Identifiable, Sendable {
-    let type: String
-    let label: String
-    let href: String?
-    let approvalId: String?
-    let decision: String?
-    let subjectKind: String?
-    let runId: String?
-    let taskId: String?
-
-    var route: HomeOpenRoute? {
-        if type == "task_review", let taskId, !taskId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return .task(taskId)
-        }
-        return type == "open" ? href.flatMap(HomeOpenRoute.init(href:)) : nil
-    }
-
-    var id: String {
-        [type, label, href ?? "", approvalId ?? "", decision ?? "", subjectKind ?? "", runId ?? "", taskId ?? ""]
-            .joined(separator: "|")
-    }
-
-    var command: HomeActionCommand? {
-        if type == "connector_decision", let approvalId,
-           decision == "approve" || decision == "deny"
-        {
-            return HomeActionCommand(kind: "connector_approval", runId: nil, approvalId: approvalId, decision: decision)
-        }
-        if type == "retry_run" || type == "acknowledge_run", let runId, let subjectKind,
-           subjectKind == "automation_run"
-        {
-            return HomeActionCommand(kind: subjectKind, runId: runId, approvalId: nil, decision: nil)
-        }
-        if type == "retry_task", let taskId, !taskId.isEmpty, let runId, !runId.isEmpty {
-            return HomeActionCommand(kind: "retry_task", runId: runId, approvalId: nil, decision: nil)
-        }
-        return nil
-    }
-}
-
-struct HomeActionCommand: Encodable, Equatable, Sendable {
-    let kind: String
-    let runId: String?
-    let approvalId: String?
-    let decision: String?
-}
-
 struct TaskPage: Decodable, Sendable {
     let ok: Bool
     let items: [TaskListItem]
@@ -551,16 +476,6 @@ struct ProjectSessionsEnvelope: Decodable, Sendable {
 
 struct AutomationPage: Decodable, Sendable {
     let automations: [AutomationRecord]
-}
-
-struct AutomationMetrics: Decodable, Sendable {
-    let nextRun: AutomationNextRun?
-}
-
-struct AutomationNextRun: Decodable, Sendable {
-    let automationId: String
-    let name: String
-    let runAtMs: Int64
 }
 
 struct AutomationRecord: Decodable, Identifiable, Hashable, Sendable {

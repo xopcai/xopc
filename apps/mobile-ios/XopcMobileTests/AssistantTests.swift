@@ -180,8 +180,7 @@ struct AssistantTests {
 
         let working = AssistantChatActivityPresentation.workingItems(from: items)
         #expect(working.map(\.id) == ["t-run", "t-queue"])
-        #expect(AssistantChatActivityPresentation.attentionCount(from: items, pendingAttention: 0) == 1)
-        #expect(AssistantChatActivityPresentation.attentionCount(from: items, pendingAttention: 3) == 3)
+        #expect(AssistantChatActivityPresentation.attentionCount(from: items) == 1)
         #expect(AssistantChatActivityPresentation.resolvedSlideID(currentID: "", items: working) == "t-run")
         #expect(AssistantChatActivityPresentation.resolvedSlideID(currentID: "t-queue", items: working) == "t-queue")
         #expect(AssistantChatActivityPresentation.nextSlideID(after: "t-run", items: working) == "t-queue")

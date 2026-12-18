@@ -59,7 +59,7 @@ export const FollowUpSchema = Type.Object({
   oneShot: Type.Optional(Type.Boolean({ description: 'True for a one-shot reminder tied to a Task pending item.' })),
   taskId: Type.Optional(Type.String()),
   waitId: Type.Optional(Type.String({ description: 'TaskWait ID when following up on a pending item.' })),
-  destination: Type.Optional(Type.Unsafe<'assistant' | 'workbench'>(Type.String({ enum: ['assistant', 'workbench'] }))),
+  destination: Type.Optional(Type.Unsafe<'assistant'>(Type.String({ enum: ['assistant'] }))),
   confirmReplace: Type.Optional(Type.Boolean({ description: 'True after explicit confirmation to replace active follow-up.' })),
   projectId: Type.Optional(Type.String()),
   mode: Type.Optional(Type.Unsafe<'off' | 'follow_up' | 'balanced'>(Type.String({ enum: ['off', 'follow_up', 'balanced'] }))),

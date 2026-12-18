@@ -61,7 +61,6 @@ internal fun SpaceDragDropDock(
 
   fun nativeLabel(tab: ReplaceableMobileTab): String = when (tab) {
     ReplaceableMobileTab.Conversations -> "对话"
-    ReplaceableMobileTab.Workbench -> "工作台"
     ReplaceableMobileTab.Notes -> "笔记"
     ReplaceableMobileTab.Library -> "资料库"
   }
@@ -153,7 +152,6 @@ internal fun SpaceDragDropDock(
           val title = when (tab) {
             MobileTab.Ada -> "Ada"
             MobileTab.Conversations -> "对话"
-            MobileTab.Workbench -> "工作台"
             MobileTab.Notes -> "笔记"
             MobileTab.Library -> "资料库"
             MobileTab.More -> "更多"
@@ -246,7 +244,6 @@ private fun DockSlotIcon(tab: MobileTab, label: String, highlight: Boolean, spac
   when (tab) {
     MobileTab.Ada -> Icon(painterResource(R.drawable.action_capabilities), null, Modifier.size(17.dp), tint = tint)
     MobileTab.Conversations -> Icon(painterResource(R.drawable.tab_conversations), null, Modifier.size(17.dp), tint = tint)
-    MobileTab.Workbench -> Icon(painterResource(R.drawable.tab_progress), null, Modifier.size(17.dp), tint = tint)
     MobileTab.Notes -> Icon(painterResource(R.drawable.tab_notes), null, Modifier.size(17.dp), tint = tint)
     MobileTab.Library -> Icon(painterResource(R.drawable.action_folder), null, Modifier.size(17.dp), tint = tint)
     MobileTab.More -> Icon(painterResource(R.drawable.action_capabilities), null, Modifier.size(18.dp), tint = tint)

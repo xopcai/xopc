@@ -140,14 +140,13 @@ struct UnreadSwipeClearControllerTests {
     @Test func onlyConversationsAndAdaSupportSwipeClear() {
         #expect(UnreadSwipeClearController.supportsSwipeClear(.conversations))
         #expect(UnreadSwipeClearController.supportsSwipeClear(.ada))
-        #expect(!UnreadSwipeClearController.supportsSwipeClear(.workbench))
         #expect(!UnreadSwipeClearController.supportsSwipeClear(.more))
         #expect(!UnreadSwipeClearController.supportsSwipeClear(.notes))
         #expect(!UnreadSwipeClearController.supportsSwipeClear(.library))
         #expect(!UnreadSwipeClearController.supportsSwipeClear(.pinnedSpace("space-1")))
 
         let controller = UnreadSwipeClearController(armDelaySeconds: 10)
-        controller.beginPress(tab: .workbench, location: CGPoint(x: 200, y: 780), unreadCount: 5)
+        controller.beginPress(tab: .notes, location: CGPoint(x: 200, y: 780), unreadCount: 5)
         #expect(controller.phase == .idle)
 
         controller.beginPress(tab: .conversations, location: CGPoint(x: 80, y: 780), unreadCount: 0)
@@ -327,7 +326,6 @@ struct UnreadSwipeClearControllerTests {
                 assistantUnread: 3,
                 assistantWorking: false,
                 conversationsUnread: 9,
-                pendingAttention: 2,
                 bottomPadding: 18,
                 onSelect: { _ in },
                 swipeClearController: controller
@@ -352,7 +350,7 @@ struct UnreadSwipeClearControllerTests {
         #expect(convAnchor.x > 0 && convAnchor.x < 393)
         #expect(convAnchor.y > 700 && convAnchor.y < 852)
         #expect(adaAnchor.x > convAnchor.x && adaAnchor.x < 393)
-        #expect(controller.badgeAnchors[.workbench] == nil)
+        #expect(controller.badgeAnchors[.notes] == nil)
 
         window.isHidden = true
         window.rootViewController = nil

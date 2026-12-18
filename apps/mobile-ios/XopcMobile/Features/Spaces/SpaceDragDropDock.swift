@@ -228,9 +228,6 @@ struct SpaceDragDropDock: View {
         case .conversations:
             Image(systemName: "bubble.left.and.bubble.right")
                 .font(.caption.weight(.semibold))
-        case .workbench:
-            Image(systemName: "square.grid.2x2")
-                .font(.caption.weight(.semibold))
         case .notes:
             Image(systemName: "note.text")
                 .font(.caption.weight(.semibold))
@@ -261,7 +258,6 @@ struct SpaceDragDropDock: View {
         switch tab {
         case .ada: "Ada"
         case .conversations: nativeLabel(.conversations)
-        case .workbench: nativeLabel(.workbench)
         case .notes: nativeLabel(.notes)
         case .library: nativeLabel(.library)
         case .more: "More"
@@ -273,7 +269,6 @@ struct SpaceDragDropDock: View {
     private func nativeLabel(_ tab: ReplaceableMobileTab) -> String {
         switch tab {
         case .conversations: isZh ? "对话" : "Chats"
-        case .workbench: isZh ? "工作台" : "Work"
         case .notes: isZh ? "笔记" : "Notes"
         case .library: isZh ? "资料库" : "Library"
         }

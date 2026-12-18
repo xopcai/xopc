@@ -38,7 +38,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -116,7 +115,6 @@ internal class TabDockSearch(private val tab: MobileTab) {
     private set
   var query by mutableStateOf("")
     private set
-  private var workbenchLabel by mutableIntStateOf(R.string.dock_search_progress)
   private var moreEditing by mutableStateOf(false)
 
   val anyOpen: Boolean
@@ -124,10 +122,6 @@ internal class TabDockSearch(private val tab: MobileTab) {
 
   fun updateExternalOpen(isOpen: Boolean) {
     externalOpen = isOpen
-  }
-
-  fun setWorkbenchTitle(title: Int) {
-    workbenchLabel = title
   }
 
   fun updateMoreEditing(editing: Boolean) {
@@ -148,7 +142,6 @@ internal class TabDockSearch(private val tab: MobileTab) {
   @Composable
   fun Content() {
     val label = when (tab) {
-      MobileTab.Workbench -> workbenchLabel
       MobileTab.Notes -> R.string.notes_search
       MobileTab.Library -> R.string.notes_search_files
       is MobileTab.PinnedSpace -> R.string.dock_search_page

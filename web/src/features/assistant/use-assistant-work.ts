@@ -26,7 +26,7 @@ export type AssistantWorkItem = {
   artifact?: TurnOutcomeDeliverable;
 };
 
-type PersonalWork = { current: AssistantWorkItem[]; items: AssistantWorkItem[]; total: number };
+type PersonalWork = { current: AssistantWorkItem[]; items: AssistantWorkItem[]; total: number; inboxPendingCount?: number };
 type PersonalPrompt = { id: string; question: string; kind: 'approval' | 'input'; status: string; expiresAt?: number };
 
 const RECENT_WORK_PAGE_SIZE = 10;
@@ -166,11 +166,11 @@ export function useAssistantWorkOverview(conversationId: string | undefined, zh:
   const current = work?.current ?? [];
   const pending = current.filter(needsAssistantWorkAttention);
   const promptExpired = useDeadlineReached(prompt?.expiresAt);
-  const taskAttentionCount = pending.length + Number(!promptExpired && isOpenAssistantPrompt(prompt) && !pending.some(item => item.prompt?.id === prompt.id));
-  const inboxPendingCount = typeof following?.inboxPendingCount === 'number' ? following.inboxPendingCount : 0;
+  const taskAttentionCount = pending.length + Number(!promptExpired && isOpenAssistantPrompt(prompt) && !pending.some(item => item.prompt?.id === prompt.id))
+    + (work?.inboxPendingCount ?? 0);
   const waitingMatterCount = typeof following?.waitingMatterCount === 'number' ? following.waitingMatterCount : 0;
   const activeFollowingCount = typeof following?.activeCount === 'number' ? following.activeCount : 0;
-  const followingAttentionCount = inboxPendingCount + waitingMatterCount;
+  const followingAttentionCount = waitingMatterCount;
   const attentionCount = taskAttentionCount + followingAttentionCount;
   const running = current.filter(item => item.operationalState === 'running' || item.operationalState === 'verifying');
   const queued = current.filter(item => item.operationalState === 'queued' || item.operationalState === 'allocating');

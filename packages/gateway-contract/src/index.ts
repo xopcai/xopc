@@ -21,9 +21,7 @@ export * from './session-input-reliability.js';
 export * from './session-input-command.js';
 export * from './welcome-suggestions.js';
 export * from './next-turn-suggestions.js';
-export * from './home.js';
-export * from './observation.js';
-export * from './observation-starters.js';
+export * from './chat-starters.js';
 export * from './tool-activity.js';
 export * from './browser-activity.js';
 export * from './browser-vault.js';
@@ -80,7 +78,6 @@ export * from './desktop-execution-stop.js';
 export * from './device-request-proof.js';
 export * from './local-app-delegation.js';
 
-export * from './follow-ups.js';
 
 export * from './video-generation.js';
 export * from './music-generation.js';

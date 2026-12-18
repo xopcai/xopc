@@ -18,23 +18,22 @@ class BottomTabLayoutEditorTest {
     val updated = BottomTabLayoutEditor.pinSpace(
       layout = SpacesLayout.Empty,
       extensionId = "brief",
-      displacedNativeTab = ReplaceableMobileTab.Workbench,
+      displacedNativeTab = ReplaceableMobileTab.Notes,
     )
     assertEquals(listOf("brief"), updated.mobilePins.map { it.extensionId })
-    assertEquals(listOf(ReplaceableMobileTab.Workbench), updated.replacedMobileTabs)
+    assertEquals(listOf(ReplaceableMobileTab.Notes), updated.replacedMobileTabs)
 
     val resolved = SpaceScheduleResolver.resolveMobileTabLayout(updated, installed)
     assertEquals(
       listOf(
         MobileTab.Ada,
         MobileTab.Conversations,
-        MobileTab.Notes,
         MobileTab.Library,
         MobileTab.PinnedSpace("brief"),
       ),
       resolved.visibleBottomTabs,
     )
-    assertEquals(listOf(ReplaceableMobileTab.Workbench), resolved.relocatedCoreTabs)
+    assertEquals(listOf(ReplaceableMobileTab.Notes), resolved.relocatedCoreTabs)
   }
 
   @Test
@@ -51,7 +50,7 @@ class BottomTabLayoutEditorTest {
     )
     assertEquals(
       BottomTabDropOutcome.SlotsFull,
-      BottomTabLayoutEditor.evaluateDrop(twoPins, "habits", MobileTab.Workbench, installed),
+      BottomTabLayoutEditor.evaluateDrop(twoPins, "habits", MobileTab.Conversations, installed),
     )
     assertEquals(
       BottomTabDropOutcome.ReplacePinned(slot = 0, existingExtensionId = "brief"),
@@ -81,10 +80,10 @@ class BottomTabLayoutEditorTest {
     val swappedNative = BottomTabLayoutEditor.restoreRelocatedNativeTab(
       layout = twoPins,
       nativeTab = ReplaceableMobileTab.Library,
-      replaceVisibleNativeTab = ReplaceableMobileTab.Workbench,
+      replaceVisibleNativeTab = ReplaceableMobileTab.Conversations,
     )
     assertEquals(listOf("brief", "bills"), swappedNative.mobilePins.map { it.extensionId })
-    assertEquals(listOf(ReplaceableMobileTab.Workbench, ReplaceableMobileTab.Notes), swappedNative.replacedMobileTabs)
+    assertEquals(listOf(ReplaceableMobileTab.Conversations, ReplaceableMobileTab.Notes), swappedNative.replacedMobileTabs)
 
     val restored = BottomTabLayoutEditor.restoreRelocatedNativeTab(
       layout = twoPins,
@@ -125,19 +124,18 @@ class BottomTabLayoutEditorTest {
     )
     assertTrue(BottomTabLayoutEditor.hasCustomization(reorderedNative))
     assertEquals(
-      listOf(MobileTab.Ada, MobileTab.Notes, MobileTab.Conversations, MobileTab.Workbench, MobileTab.Library),
+      listOf(MobileTab.Ada, MobileTab.Notes, MobileTab.Conversations, MobileTab.Library),
       SpaceScheduleResolver.resolveMobileTabLayout(reorderedNative, installed).visibleBottomTabs,
     )
 
-    // Drag out shrinks 5 -> 4 -> 3 -> 2 and refuses < 2
-    val four = BottomTabLayoutEditor.removeVisibleTabFromBottomBar(SpacesLayout.Empty, MobileTab.Library, installed)
-    assertNotNull(four)
+    // Drag out shrinks 4 -> 3 -> 2 and refuses < 2
+    val three = BottomTabLayoutEditor.removeVisibleTabFromBottomBar(SpacesLayout.Empty, MobileTab.Library, installed)
+    assertNotNull(three)
     assertEquals(
-      listOf(MobileTab.Ada, MobileTab.Conversations, MobileTab.Workbench, MobileTab.Notes),
-      SpaceScheduleResolver.resolveMobileTabLayout(four!!, installed).visibleBottomTabs,
+      listOf(MobileTab.Ada, MobileTab.Conversations, MobileTab.Notes),
+      SpaceScheduleResolver.resolveMobileTabLayout(three!!, installed).visibleBottomTabs,
     )
-    val three = BottomTabLayoutEditor.removeVisibleTabFromBottomBar(four, MobileTab.Notes, installed)!!
-    val two = BottomTabLayoutEditor.removeVisibleTabFromBottomBar(three, MobileTab.Workbench, installed)!!
+    val two = BottomTabLayoutEditor.removeVisibleTabFromBottomBar(three, MobileTab.Notes, installed)!!
     assertEquals(
       listOf(MobileTab.Ada, MobileTab.Conversations),
       SpaceScheduleResolver.resolveMobileTabLayout(two, installed).visibleBottomTabs,
@@ -152,7 +150,7 @@ class BottomTabLayoutEditorTest {
     )
     val fourWithNative = BottomTabLayoutEditor.insertRelocatedNativeTabIntoBottomBar(
       threeWithApp,
-      ReplaceableMobileTab.Workbench,
+      ReplaceableMobileTab.Notes,
       3,
       installed,
     )!!
@@ -163,19 +161,19 @@ class BottomTabLayoutEditorTest {
       installed,
     )!!
     assertEquals(
-      listOf(MobileTab.Ada, MobileTab.PinnedSpace("brief"), MobileTab.PinnedSpace("bills"), MobileTab.Conversations, MobileTab.Workbench),
+      listOf(MobileTab.Ada, MobileTab.PinnedSpace("brief"), MobileTab.PinnedSpace("bills"), MobileTab.Conversations, MobileTab.Notes),
       SpaceScheduleResolver.resolveMobileTabLayout(fiveWithSecondApp, installed).visibleBottomTabs,
     )
 
     // Full at 5/5: drag in replaces in place
     val replacedAtFull = BottomTabLayoutEditor.dropRelocatedNativeTabIntoBottomBar(
       fiveWithSecondApp,
-      ReplaceableMobileTab.Notes,
+      ReplaceableMobileTab.Library,
       MobileTab.PinnedSpace("brief"),
       installed,
     )!!
     assertEquals(
-      listOf(MobileTab.Ada, MobileTab.Notes, MobileTab.PinnedSpace("bills"), MobileTab.Conversations, MobileTab.Workbench),
+      listOf(MobileTab.Ada, MobileTab.Library, MobileTab.PinnedSpace("bills"), MobileTab.Conversations, MobileTab.Notes),
       SpaceScheduleResolver.resolveMobileTabLayout(replacedAtFull, installed).visibleBottomTabs,
     )
 
@@ -186,7 +184,7 @@ class BottomTabLayoutEditorTest {
       installed,
     )!!
     assertEquals(
-      listOf(MobileTab.Ada, MobileTab.Notes, MobileTab.Conversations, MobileTab.Workbench),
+      listOf(MobileTab.Ada, MobileTab.Library, MobileTab.Conversations, MobileTab.Notes),
       SpaceScheduleResolver.resolveMobileTabLayout(shrunk, installed).visibleBottomTabs,
     )
     assertTrue(shrunk.mobilePins.isEmpty())

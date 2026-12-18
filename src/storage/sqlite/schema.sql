@@ -66,13 +66,6 @@ CREATE TABLE automation_run_events (
   created_at_ms  INTEGER NOT NULL
 );
 
-CREATE TABLE home_attention_acknowledgements (
-  subject_kind TEXT NOT NULL CHECK (subject_kind IN ('automation_run')),
-  subject_id TEXT NOT NULL,
-  acknowledged_at INTEGER NOT NULL,
-  PRIMARY KEY (subject_kind, subject_id)
-);
-
 CREATE TABLE notes (
   note_id               TEXT PRIMARY KEY,
   title                 TEXT,
@@ -1770,66 +1763,6 @@ CREATE TABLE "collaboration_rules" (
   updated_at INTEGER NOT NULL
 );
 
-CREATE TABLE home_advice_generations (
-  generation_id TEXT PRIMARY KEY,
-  owner_id TEXT NOT NULL,
-  workspace_id TEXT NOT NULL,
-  idempotency_key TEXT NOT NULL,
-  status TEXT NOT NULL CHECK(status IN ('queued', 'running', 'succeeded', 'skipped', 'retry_wait', 'failed', 'cancelled')),
-  reasons_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(reasons_json)),
-  requested_at INTEGER NOT NULL,
-  started_at INTEGER,
-  completed_at INTEGER,
-  retry_at INTEGER,
-  lease_owner TEXT,
-  lease_until INTEGER,
-  lease_epoch INTEGER NOT NULL DEFAULT 0,
-  attempt INTEGER NOT NULL DEFAULT 0,
-  dirty_after_start INTEGER NOT NULL DEFAULT 0 CHECK(dirty_after_start IN (0, 1)),
-  snapshot_hash TEXT,
-  evidence_ids_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(evidence_ids_json)),
-  result_json TEXT CHECK(result_json IS NULL OR json_valid(result_json)),
-  model_ref TEXT,
-  input_tokens INTEGER,
-  output_tokens INTEGER,
-  estimated_cost_usd REAL,
-  outcome_reason TEXT,
-  error_code TEXT
-, strategy_version TEXT NOT NULL DEFAULT 'home-v1');
-
-CREATE TABLE home_opportunity_projections (
-  opportunity_id TEXT PRIMARY KEY,
-  generation_id TEXT NOT NULL REFERENCES home_advice_generations(generation_id) ON DELETE CASCADE,
-  owner_id TEXT NOT NULL,
-  workspace_id TEXT NOT NULL,
-  rank INTEGER NOT NULL CHECK(rank BETWEEN 0 AND 2),
-  kind TEXT NOT NULL CHECK(kind IN ('project_next_step', 'delivery_risk', 'meeting_prep', 'commitment_follow_up', 'automation_candidate')),
-  project_id TEXT,
-  dedupe_key TEXT NOT NULL,
-  content_json TEXT NOT NULL CHECK(json_valid(content_json)),
-  evidence_refs_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(evidence_refs_json)),
-  snapshot_hash TEXT NOT NULL,
-  state TEXT NOT NULL CHECK(state IN ('active', 'snoozed', 'accepted', 'discussing', 'dismissed', 'expired', 'superseded')),
-  revision INTEGER NOT NULL DEFAULT 1 CHECK(revision > 0),
-  created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL,
-  expires_at INTEGER NOT NULL,
-  snoozed_until INTEGER,
-  resolution_kind TEXT CHECK(resolution_kind IS NULL OR resolution_kind IN ('session', 'task')),
-  resolution_ref TEXT
-);
-
-CREATE TABLE home_opportunity_feedback (
-  feedback_id TEXT PRIMARY KEY,
-  opportunity_id TEXT NOT NULL REFERENCES home_opportunity_projections(opportunity_id) ON DELETE CASCADE,
-  idempotency_key TEXT NOT NULL UNIQUE,
-  kind TEXT NOT NULL CHECK(kind IN ('started', 'discussed', 'already_done', 'irrelevant', 'too_early', 'source_incorrect', 'less_like_this', 'snoozed')),
-  reason_code TEXT,
-  note TEXT,
-  scope_json TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(scope_json)),
-  created_at INTEGER NOT NULL
-);
-
 CREATE TABLE agent_catalog_settings (
   singleton_id INTEGER PRIMARY KEY CHECK(singleton_id = 1),
   default_agent_id TEXT NOT NULL REFERENCES agents(id),
@@ -2389,7 +2322,7 @@ CREATE TABLE proactive_attention_threads (
   created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
   follow_up_mode TEXT NOT NULL DEFAULT 'recurring' CHECK(follow_up_mode IN ('recurring','one_shot')),
   wait_id TEXT,
-  destination TEXT CHECK(destination IS NULL OR destination IN ('assistant','workbench')),
+  destination TEXT CHECK(destination IS NULL OR destination = 'assistant'),
   check_at INTEGER,
   valid_until INTEGER,
   timezone TEXT,
@@ -2427,7 +2360,7 @@ CREATE TABLE proactive_outreach (
   text TEXT, provenance_json TEXT NOT NULL CHECK(json_valid(provenance_json)),
   valid_until INTEGER NOT NULL, message_entry_id TEXT, notified_at INTEGER,
   created_at INTEGER NOT NULL, published_at INTEGER,
-  destination TEXT NOT NULL DEFAULT 'assistant' CHECK(destination IN ('assistant','workbench')),
+  destination TEXT NOT NULL DEFAULT 'assistant' CHECK(destination = 'assistant'),
   acknowledged_at INTEGER
 );
 
@@ -2862,9 +2795,6 @@ CREATE INDEX idx_automation_run_events_run_created
 CREATE INDEX idx_automation_run_events_automation_created
   ON automation_run_events(automation_id, created_at_ms DESC);
 
-CREATE INDEX idx_home_attention_acknowledged_at
-  ON home_attention_acknowledgements(acknowledged_at DESC);
-
 CREATE INDEX idx_notes_status_updated
   ON notes(status, updated_at DESC);
 
@@ -3271,29 +3201,6 @@ CREATE INDEX idx_context_snapshots_session
 CREATE INDEX idx_collaboration_rules_principal_status
   ON collaboration_rules(principal_id, status, priority, updated_at DESC);
 
-CREATE UNIQUE INDEX idx_home_advice_generation_idempotency
-  ON home_advice_generations(owner_id, workspace_id, idempotency_key);
-
-CREATE UNIQUE INDEX idx_home_advice_generation_active
-  ON home_advice_generations(owner_id, workspace_id)
-  WHERE status IN ('queued', 'running', 'retry_wait');
-
-CREATE INDEX idx_home_advice_generation_claim
-  ON home_advice_generations(status, retry_at, requested_at);
-
-CREATE INDEX idx_home_advice_generation_latest
-  ON home_advice_generations(owner_id, workspace_id, completed_at DESC);
-
-CREATE UNIQUE INDEX idx_home_opportunity_active_dedupe
-  ON home_opportunity_projections(owner_id, workspace_id, dedupe_key)
-  WHERE state IN ('active', 'snoozed');
-
-CREATE INDEX idx_home_opportunity_visible
-  ON home_opportunity_projections(owner_id, workspace_id, state, rank, expires_at);
-
-CREATE INDEX idx_home_opportunity_feedback_item
-  ON home_opportunity_feedback(opportunity_id, created_at DESC);
-
 CREATE INDEX idx_agents_available ON agents(enabled, provisioning_state, deleted_at, id);
 
 CREATE INDEX idx_agent_bindings_agent ON agent_bindings(agent_id, position);
@@ -3613,99 +3520,6 @@ CREATE TABLE desktop_operation_reviews (
   intent_fingerprint TEXT NOT NULL,
   observation_json TEXT NOT NULL CHECK (json_valid(observation_json)),
   created_at INTEGER NOT NULL
-);
-CREATE TABLE home_observation_sessions (
-  id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, workspace_id TEXT NOT NULL,
-  status TEXT NOT NULL CHECK(status IN ('active','paused')), revision INTEGER NOT NULL DEFAULT 1,
-  start_at INTEGER NOT NULL, last_processed_at INTEGER, analyzed_revision INTEGER NOT NULL DEFAULT 0,
-  UNIQUE(owner_id, workspace_id)
-);
-CREATE TABLE home_observation_topics (
-  id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES home_observation_sessions(id) ON DELETE CASCADE,
-  source_key TEXT NOT NULL, title TEXT NOT NULL, project_id TEXT, revision INTEGER NOT NULL DEFAULT 1,
-  excluded INTEGER NOT NULL DEFAULT 0, discussion_conversation_id TEXT, UNIQUE(session_id, source_key)
-);
-CREATE TABLE home_observation_cursors (
-  session_id TEXT NOT NULL REFERENCES home_observation_sessions(id) ON DELETE CASCADE,
-  source_id TEXT NOT NULL, through_seq INTEGER NOT NULL, PRIMARY KEY(session_id, source_id)
-);
-CREATE TABLE home_observation_entries (
-  id TEXT PRIMARY KEY, topic_id TEXT NOT NULL REFERENCES home_observation_topics(id) ON DELETE CASCADE,
-  source_key TEXT NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, source_ref TEXT,
-  created_at INTEGER NOT NULL, UNIQUE(topic_id, source_key)
-);
-CREATE INDEX home_observation_entries_topic ON home_observation_entries(topic_id, created_at);
-CREATE TABLE home_observation_feedback (
-  id TEXT PRIMARY KEY, topic_id TEXT NOT NULL REFERENCES home_observation_topics(id) ON DELETE CASCADE,
-  text TEXT NOT NULL, scope TEXT NOT NULL CHECK(scope IN ('once','project','similar')),
-  status TEXT NOT NULL CHECK(status IN ('active','retracted')), created_at INTEGER NOT NULL
-);
-CREATE TABLE home_observation_trials (
-  id TEXT PRIMARY KEY, topic_id TEXT NOT NULL REFERENCES home_observation_topics(id) ON DELETE CASCADE,
-  opportunity_id TEXT NOT NULL, task_id TEXT NOT NULL REFERENCES tasks(task_id),
-  feedback_json TEXT NOT NULL, created_at INTEGER NOT NULL, UNIQUE(topic_id, opportunity_id)
-);
-CREATE TABLE home_observation_operations (
-  session_id TEXT NOT NULL REFERENCES home_observation_sessions(id) ON DELETE CASCADE,
-  operation_id TEXT NOT NULL, request_json TEXT NOT NULL, response_json TEXT NOT NULL,
-  PRIMARY KEY(session_id, operation_id)
-);
-CREATE TABLE home_observation_analysis_sources (
-  generation_id TEXT NOT NULL REFERENCES home_advice_generations(generation_id) ON DELETE CASCADE,
-  topic_id TEXT NOT NULL REFERENCES home_observation_topics(id) ON DELETE CASCADE,
-  PRIMARY KEY(generation_id, topic_id)
-);
-CREATE TABLE observation_routines (
-  id TEXT PRIMARY KEY, topic_id TEXT NOT NULL UNIQUE REFERENCES home_observation_topics(id),
-  owner_id TEXT NOT NULL, workspace_id TEXT NOT NULL, source_conversation_id TEXT NOT NULL,
-  project_id TEXT, agent_id TEXT NOT NULL, title TEXT NOT NULL,
-  status TEXT NOT NULL CHECK(status IN ('active','paused','ended')), revision INTEGER NOT NULL DEFAULT 1,
-  adopted_version INTEGER NOT NULL, automation_id TEXT NOT NULL UNIQUE,
-  trial_task_id TEXT NOT NULL, contract_json TEXT NOT NULL, context_json TEXT NOT NULL,
-  valid_until INTEGER NOT NULL, created_at INTEGER NOT NULL
-);
-CREATE TABLE observation_methods (
-  routine_id TEXT NOT NULL REFERENCES observation_routines(id), version INTEGER NOT NULL,
-  base_version INTEGER, additions_json TEXT NOT NULL, feedback_ids_json TEXT NOT NULL,
-  content_hash TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('candidate','validating','validated','approved','rejected')),
-  validation_task_id TEXT, validation_contract_hash TEXT, created_at INTEGER NOT NULL,
-  PRIMARY KEY(routine_id, version)
-);
-CREATE TABLE observation_routine_executions (
-  automation_run_id TEXT PRIMARY KEY REFERENCES automation_runs(run_id),
-  routine_id TEXT NOT NULL REFERENCES observation_routines(id), version INTEGER NOT NULL,
-  task_id TEXT NOT NULL UNIQUE REFERENCES tasks(task_id), contract_hash TEXT NOT NULL, created_at INTEGER NOT NULL
-);
-CREATE TABLE observation_routine_operations (
-  owner_id TEXT NOT NULL, workspace_id TEXT NOT NULL, operation_id TEXT NOT NULL,
-  request_hash TEXT NOT NULL, result_id TEXT NOT NULL,
-  PRIMARY KEY(owner_id,workspace_id,operation_id)
-);
-
-CREATE INDEX observation_routines_owner ON observation_routines(owner_id, workspace_id, created_at DESC);
-CREATE INDEX observation_methods_validation ON observation_methods(validation_task_id);
-CREATE INDEX observation_routine_execution_history ON observation_routine_executions(routine_id, created_at DESC);
-
-CREATE TABLE home_followups (
-  id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, workspace_id TEXT NOT NULL,
-  root_task_id TEXT NOT NULL UNIQUE REFERENCES tasks(task_id) ON DELETE CASCADE, root_contract_hash TEXT NOT NULL,
-  topic_ids_json TEXT NOT NULL, goal TEXT NOT NULL, criteria_json TEXT NOT NULL, locale TEXT NOT NULL, agent_id TEXT NOT NULL,
-  status TEXT NOT NULL CHECK(status IN ('working','waiting','review','paused','done','ended')),
-  revision INTEGER NOT NULL DEFAULT 1, next_step TEXT NOT NULL, waiting_for TEXT NOT NULL DEFAULT '', summary TEXT NOT NULL DEFAULT '',
-  auto_continue INTEGER NOT NULL DEFAULT 0, remaining_steps INTEGER NOT NULL, next_sequence INTEGER NOT NULL DEFAULT 1, stop_pending INTEGER NOT NULL DEFAULT 0,
-  created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
-);
-CREATE INDEX home_followups_owner ON home_followups(owner_id,workspace_id,updated_at DESC);
-CREATE TABLE home_followup_steps (
-  followup_id TEXT NOT NULL REFERENCES home_followups(id) ON DELETE CASCADE, sequence INTEGER NOT NULL,
-  task_id TEXT NOT NULL UNIQUE REFERENCES tasks(task_id) ON DELETE CASCADE, action TEXT NOT NULL, contract_hash TEXT NOT NULL,
-  source_hash TEXT NOT NULL, processed_run_id TEXT, created_at INTEGER NOT NULL,
-  PRIMARY KEY(followup_id,sequence)
-);
-CREATE TABLE home_followup_operations (
-  owner_id TEXT NOT NULL, workspace_id TEXT NOT NULL, operation_id TEXT NOT NULL,
-  request_hash TEXT NOT NULL, result_id TEXT NOT NULL,
-  PRIMARY KEY(owner_id,workspace_id,operation_id)
 );
 CREATE TABLE video_generation_jobs (
   id TEXT PRIMARY KEY,

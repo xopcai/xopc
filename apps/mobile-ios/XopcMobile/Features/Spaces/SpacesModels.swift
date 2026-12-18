@@ -2,14 +2,12 @@ import Foundation
 
 enum ReplaceableMobileTab: String, Codable, Hashable, Sendable, CaseIterable {
     case conversations
-    case workbench
     case notes
     case library
 
     var mobileTab: MobileTab {
         switch self {
         case .conversations: .conversations
-        case .workbench: .workbench
         case .notes: .notes
         case .library: .library
         }
@@ -18,7 +16,6 @@ enum ReplaceableMobileTab: String, Codable, Hashable, Sendable, CaseIterable {
     var destination: HomeDestination {
         switch self {
         case .conversations: .conversations
-        case .workbench: .progress
         case .notes: .notes
         case .library: .library
         }
@@ -83,7 +80,8 @@ struct SpacesLayout: Codable, Hashable, Sendable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         desktopPins = try container.decodeIfPresent([String].self, forKey: .desktopPins) ?? []
         mobilePins = try container.decodeIfPresent([SpaceMobilePinEntry].self, forKey: .mobilePins) ?? []
-        replacedMobileTabs = try container.decodeIfPresent([ReplaceableMobileTab].self, forKey: .replacedMobileTabs) ?? []
+        let rawReplacedTabs = try container.decodeIfPresent([String].self, forKey: .replacedMobileTabs) ?? []
+        replacedMobileTabs = rawReplacedTabs.compactMap(ReplaceableMobileTab.init(rawValue:))
         mobileTabOrder = try container.decodeIfPresent([String].self, forKey: .mobileTabOrder) ?? []
         dynamicSlotIndex = try container.decodeIfPresent(Int.self, forKey: .dynamicSlotIndex)
         schedules = try container.decodeIfPresent([String: [SpaceVisibilitySchedule]].self, forKey: .schedules) ?? [:]

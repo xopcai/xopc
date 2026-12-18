@@ -1,17 +1,6 @@
 import {
   TaskCreateResponseSchema,
   TaskRetryResultSchema,
-  HomeOpportunityActionResponseSchema,
-  HomeOpportunityHistoryResponseSchema,
-  parseHomeResponse,
-  type HomeAttention,
-  type HomeDecision,
-  type HomeResponse,
-  type HomeOpportunity,
-  type HomeOpportunityActionRequest,
-  type HomeOpportunityActionResponse,
-  type HomeOpportunityFeedbackRequest,
-  type HomeOpportunityHistoryResponse,
   type TaskCommand,
   type TaskCreateRequest,
   type TaskCreateResponse,
@@ -27,7 +16,6 @@ import { fetchJson } from '@/lib/fetch';
 import { apiUrl } from '@/lib/url';
 import { readCapability } from '@/lib/capabilities';
 
-export type { HomeAttention, HomeDecision, HomeResponse };
 export type TaskDetail = TaskDetailResponse;
 export type TaskListItem = TaskListResponse['items'][number];
 
@@ -171,91 +159,5 @@ export async function submitTaskFeedback(
     method: 'POST',
     headers: { 'idempotency-key': crypto.randomUUID() },
     body: JSON.stringify({ rating, reason: reason?.trim() || undefined }),
-  });
-}
-
-export function fetchHome(locale?: 'en' | 'zh', includeAll = false): Promise<HomeResponse> {
-  const params = new URLSearchParams();
-  if (locale) params.set('locale', locale);
-  if (includeAll) params.set('attention', 'all');
-  const suffix = params.size ? `?${params.toString()}` : '';
-  return fetchJson<unknown>(apiUrl(`/api/home${suffix}`)).then(parseHomeResponse);
-}
-
-export function refreshHomeAdvisor(locale?: 'en' | 'zh'): Promise<{ ok: true; generationId: string }> {
-  return fetchJson(apiUrl('/api/home/advisor/refresh'), {
-    method: 'POST',
-    body: JSON.stringify({ idempotencyKey: crypto.randomUUID(), locale }),
-  });
-}
-
-export function fetchHomeAdvisorHistory(): Promise<HomeOpportunityHistoryResponse> {
-  return fetchJson<unknown>(apiUrl('/api/home/advisor/history'))
-    .then((value) => HomeOpportunityHistoryResponseSchema.parse(value));
-}
-
-export async function actOnHomeOpportunity(
-  opportunity: Pick<HomeOpportunity, 'id' | 'revision'>,
-  mode: HomeOpportunityActionRequest['mode'],
-): Promise<HomeOpportunityActionResponse> {
-  return HomeOpportunityActionResponseSchema.parse(await fetchJson<unknown>(
-    apiUrl(`/api/home/opportunities/${encodeURIComponent(opportunity.id)}/action`),
-    {
-      method: 'POST',
-      body: JSON.stringify({ idempotencyKey: crypto.randomUUID(), expectedRevision: opportunity.revision, mode }),
-    },
-  ));
-}
-
-export function submitHomeOpportunityFeedback(
-  opportunity: Pick<HomeOpportunity, 'id' | 'revision'>,
-  input: Omit<HomeOpportunityFeedbackRequest, 'idempotencyKey' | 'expectedRevision'>,
-): Promise<{ ok: true; idempotencyKey: string }> {
-  const idempotencyKey = crypto.randomUUID();
-  return fetchJson<{ ok: true }>(apiUrl(`/api/home/opportunities/${encodeURIComponent(opportunity.id)}/feedback`), {
-    method: 'POST',
-    body: JSON.stringify({
-      ...input,
-      idempotencyKey,
-      expectedRevision: opportunity.revision,
-    }),
-  }).then(() => ({ ok: true, idempotencyKey }));
-}
-
-export function undoHomeOpportunityFeedback(
-  opportunityId: string,
-  idempotencyKey: string,
-): Promise<{ ok: true }> {
-  return fetchJson(apiUrl(`/api/home/opportunities/${encodeURIComponent(opportunityId)}/feedback/undo`), {
-    method: 'POST',
-    body: JSON.stringify({ idempotencyKey }),
-  });
-}
-
-export function respondToWorkDecision(
-  response: Extract<NonNullable<HomeDecision['response']>, { kind: 'connector_approval' }>,
-  decision: 'approve' | 'deny',
-): Promise<{ ok: true; status: string }> {
-  return fetchJson(apiUrl('/api/home/decisions/respond'), {
-    method: 'POST',
-    body: JSON.stringify({ ...response, decision }),
-  });
-}
-
-export function acknowledgeWorkAttention(
-  item: Pick<HomeAttention, 'kind' | 'runId'>,
-): Promise<{ ok: true; status: 'acknowledged' }> {
-  return fetchJson(apiUrl('/api/home/attention/acknowledge'), {
-    method: 'POST',
-    body: JSON.stringify(item),
-  });
-}
-
-export function retryWorkAttention(
-  item: Pick<HomeAttention, 'kind' | 'runId'>,
-): Promise<{ ok: true; runId: string; conversationId?: string }> {
-  return fetchJson(apiUrl('/api/home/attention/retry'), {
-    method: 'POST',
-    body: JSON.stringify(item),
   });
 }

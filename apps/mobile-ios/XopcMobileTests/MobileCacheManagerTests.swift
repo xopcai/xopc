@@ -353,7 +353,6 @@ extension MobileCacheManagerTests {
             greeting: MobileChatStarterGreeting(callName: "Test", timezone: "UTC"),
             scope: MobileChatStarterScope(kind: "global", projectId: nil, projectName: nil),
             cards: [],
-            clarification: nil,
             isColdStart: false,
             generatedAt: 1_800_000_000_000
         )

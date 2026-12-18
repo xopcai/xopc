@@ -1,15 +1,4 @@
-import { TaskExecutorSelectionSchema, type TaskRetryResult } from '@xopcai/gateway-contract';
-
-import { fetchTask, retryTask, type TaskDetail } from './home-api';
-
-export async function retryHomeTask(taskId: string, language: 'zh' | 'en' = 'en'): Promise<TaskRetryResult> {
-  const detail = await fetchTask(taskId);
-  const action = detail.presentation.primaryAction;
-  if (action?.type !== 'retry_run') {
-    throw new Error(taskRetryMessage({ status: 'changed' }, language));
-  }
-  return retryTask(taskId, action.runId);
-}
+import type { TaskRetryResult } from '@xopcai/gateway-contract';
 
 export function taskRetryMessage(result: TaskRetryResult, language: 'zh' | 'en'): string {
   const zh = language === 'zh';
@@ -34,15 +23,4 @@ export function taskRetryMessage(result: TaskRetryResult, language: 'zh' | 'en')
       return zh ? '任务仍有待处理事项，请查看详情。' : 'The task has a pending item. Review the task details.';
   }
   return zh ? '任务暂时无法重试，请查看当前状态。' : 'Task is no longer available for retry. Review its current state.';
-}
-
-/** Reuse the current executor without inventing an agent or workflow assignment. */
-export function homeTaskExecutor(detail: TaskDetail) {
-  const latest = detail.runs.filter((run) => !run.parentRunId)
-    .sort((left, right) => right.queuedAt - left.queuedAt)[0];
-  const agentId = detail.conversation?.currentExecutorAgentId ?? detail.task.delegateAgentId;
-  const candidate = agentId ? { kind: 'agent', agentId }
-      : latest ? { ...latest.executorRef, kind: latest.executorKind } : undefined;
-  const parsed = TaskExecutorSelectionSchema.safeParse(candidate);
-  return parsed.success ? parsed.data : undefined;
 }

@@ -1,7 +1,6 @@
 import {
   Bot,
   Boxes,
-  BriefcaseBusiness,
   Calendar,
   CheckSquare,
   FileText,
@@ -20,7 +19,6 @@ import {
 import type { ProductSectionId } from '@/navigation/product-navigation';
 
 export const PRODUCT_SECTION_ICONS: Record<ProductSectionId, LucideIcon> = {
-  'work-overview': BriefcaseBusiness,
   'work-tasks': CheckSquare,
   'work-projects': FolderKanban,
   'work-calendar': Calendar,

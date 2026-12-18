@@ -4,12 +4,10 @@
  */
 export { hasCoveringOneShotFollowUp, isActionableOneShotWait } from './one-shot-coverage.js';
 export {
-  acknowledgeWorkbenchFollowUp,
   buildOneShotContractKey,
   formatOneShotReminderText,
   getOneShotFollowUpDto,
   listTaskOneShotFollowUps,
-  listUnreadWorkbenchFollowUps,
   OneShotFollowUpConflictError,
   OneShotFollowUpValidationError,
   oneShotWakeupKey,

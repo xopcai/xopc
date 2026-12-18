@@ -21,7 +21,6 @@ export const AutomationTriggerSchema = z.discriminatedUnion('kind', [
 ]);
 
 export const AutomationActionSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('routine'), routineId: z.string(), version: z.number().int().positive(), hash: z.string() }),
   z.object({
     kind: z.literal('browser_workflow'),
     workflowId: z.string(),
@@ -46,7 +45,6 @@ export const AutomationActionSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('system'),
     capability: z.enum([
-      'home.advisor.refresh',
       'proactivity.tick',
       'proactive.pulse.flush',
       'memory.temporal_sweep',

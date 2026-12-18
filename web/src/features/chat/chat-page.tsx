@@ -1315,7 +1315,6 @@ export function ChatPage({
                   <WelcomeIdeasList
                     items={welcomeIdeas.items}
                     language={language}
-                    testAttr="chat"
                     disabled={readOnly || isLoadingHistory || projectComposer.busy || updatingContext}
                     className="mb-2.5 px-1 sm:px-2"
                     onSelect={(item: WelcomeIdeaItem) => {

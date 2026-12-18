@@ -122,9 +122,4 @@ export interface XopcAutomationRun {
 }
 export interface XopcAutomationRunResult { run: XopcAutomationRun; }
 export interface XopcAutomationRuns { runs: XopcAutomationRun[]; }
-export interface XopcAutomationMetricsNext { automationId: string; name: string; runAtMs: number; }
-export interface XopcAutomationMetrics {
-  totalAutomations: number; enabledAutomations: number; runningRuns: number; failedLastHour: number;
-  nextRun?: XopcAutomationMetricsNext;
-}
 export interface XopcWorkspacePage { items: XopcWorkspaceItem[]; hasMore: boolean; }

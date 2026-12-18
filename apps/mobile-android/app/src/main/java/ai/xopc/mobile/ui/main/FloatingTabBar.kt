@@ -2,7 +2,6 @@ package ai.xopc.mobile.ui.main
 
 import ai.xopc.mobile.R
 import ai.xopc.mobile.gateway.SpaceSummary
-import ai.xopc.mobile.theme.LocalAttentionColors
 import ai.xopc.mobile.theme.LocalChatColors
 import android.graphics.Bitmap
 import android.os.Build
@@ -101,7 +100,6 @@ internal fun FloatingTabBar(
   assistantActive: Boolean,
   conversationsUnread: Int = 0,
   conversationsActive: Boolean = false,
-  workbenchAttention: Int,
   tabs: List<MobileTab> = MobileTab.primaryTabs,
   spaces: List<SpaceSummary> = emptyList(),
   spaceLabels: Map<String, String> = emptyMap(),
@@ -112,12 +110,10 @@ internal fun FloatingTabBar(
 ) {
   val scheme = MaterialTheme.colorScheme
   val chatColors = LocalChatColors.current
-  val attentionColors = LocalAttentionColors.current
   val haptics = LocalHapticFeedback.current
   val spacesById = remember(spaces) { spaces.associateBy { it.extensionId } }
   val barLabel = stringResource(R.string.tab_bar_description)
   val conversationsLabel = stringResource(R.string.tab_conversations)
-  val workbenchLabel = stringResource(R.string.tab_progress)
   val notesLabel = stringResource(R.string.tab_notes)
   val libraryLabel = stringResource(R.string.library_title)
   val clearUnreadActionLabel = stringResource(R.string.unread_swipe_a11y_clear)
@@ -251,41 +247,6 @@ internal fun FloatingTabBar(
           ) { selected ->
             Icon(
               painter = painterResource(R.drawable.chat_dock_conversations),
-              contentDescription = null,
-              tint = if (selected) scheme.primary else scheme.onSurfaceVariant,
-              modifier = Modifier.size(22.dp),
-            )
-          }
-
-          MobileTab.Workbench -> FloatingTabSlot(
-            label = workbenchLabel,
-            isSelected = selectedTab == MobileTab.Workbench,
-            tag = "floating-tab-workbench",
-            badgeCount = workbenchAttention,
-            badgeFill = attentionColors.fill,
-            badgeTextColor = attentionColors.foreground,
-            badgeTag = "floating-tab-workbench-badge",
-            badgeContentDescription = if (workbenchAttention > 0) {
-              stringResource(R.string.progress_attention_count, workbenchAttention)
-            } else null,
-            showDot = false,
-            dotColor = attentionColors.foreground,
-            dotTag = null,
-            dotDescription = null,
-            onClick = {
-              haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-              onSelectTab(MobileTab.Workbench)
-            },
-            onLongClick = onLongPressTab?.let { handler ->
-              {
-                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                handler(MobileTab.Workbench)
-              }
-            },
-            modifier = Modifier.weight(1f),
-          ) { selected ->
-            Icon(
-              painter = painterResource(R.drawable.chat_dock_progress),
               contentDescription = null,
               tint = if (selected) scheme.primary else scheme.onSurfaceVariant,
               modifier = Modifier.size(22.dp),

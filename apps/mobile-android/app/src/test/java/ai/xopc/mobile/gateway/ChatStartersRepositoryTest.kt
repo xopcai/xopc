@@ -28,7 +28,7 @@ class ChatStartersRepositoryTest {
         "cards": [
           {
             "id": "card-1",
-            "source": "home_opportunity",
+            "source": "proactive_item",
             "iconKind": "code_change",
             "title": "Review PR #42 regressions",
             "teaser": "2 tests failed on Android CI",
@@ -59,14 +59,14 @@ class ChatStartersRepositoryTest {
               "evidenceCount": 2
             },
             "backgroundAction": {
-              "kind": "start_opportunity",
-              "targetId": "opp-1",
+              "kind": "approve_proactive_item",
+              "targetId": "item-1",
               "expectedRevision": 3,
-              "label": "Run fix in background"
+              "label": "Approve in background"
             },
             "feedbackTarget": {
-              "kind": "home_opportunity",
-              "targetId": "opp-1",
+              "kind": "proactive_item",
+              "targetId": "item-1",
               "expectedRevision": 3
             },
             "expiresAt": ${nowMs + 7_200_000L}
@@ -87,16 +87,6 @@ class ChatStartersRepositoryTest {
             }
           }
         ],
-        "clarification": {
-          "id": "clar-1",
-          "revision": 2,
-          "question": "Focus on Android or iOS first?",
-          "options": [
-            { "id": "opt-a", "label": "Android" },
-            { "id": "opt-b", "label": "iOS" }
-          ],
-          "evidenceIds": ["ev-1", "ev-2"]
-        },
         "isColdStart": false,
         "generatedAt": $nowMs
       }
@@ -119,7 +109,7 @@ class ChatStartersRepositoryTest {
     assertEquals(2, response.cards.size)
     val first = response.cards[0]
     assertEquals("card-1", first.id)
-    assertEquals("home_opportunity", first.source)
+    assertEquals("proactive_item", first.source)
     assertEquals("code_change", first.iconKind)
     assertEquals("Review PR #42 regressions", first.title)
     assertEquals("2 tests failed on Android CI", first.teaser)
@@ -127,18 +117,11 @@ class ChatStartersRepositoryTest {
     assertEquals("/projects/proj-xopc", first.citations[0].href)
     assertEquals("XOPC Mobile", first.contextBinding?.projectName)
     assertEquals(2, first.contextBinding?.evidenceCount)
-    assertEquals("start_opportunity", first.backgroundAction?.kind)
-    assertEquals("opp-1", first.backgroundAction?.targetId)
+    assertEquals("approve_proactive_item", first.backgroundAction?.kind)
+    assertEquals("item-1", first.backgroundAction?.targetId)
     assertEquals(3, first.backgroundAction?.expectedRevision)
-    assertEquals("home_opportunity", first.feedbackTarget?.kind)
+    assertEquals("proactive_item", first.feedbackTarget?.kind)
     assertEquals(now + 7_200_000L, first.expiresAt)
-
-    val clarification = response.clarification
-    assertNotNull(clarification)
-    assertEquals("clar-1", clarification!!.id)
-    assertEquals(2, clarification.revision)
-    assertEquals(2, clarification.options.size)
-    assertEquals(listOf("ev-1", "ev-2"), clarification.evidenceIds)
   }
 
   @Test
@@ -147,7 +130,7 @@ class ChatStartersRepositoryTest {
     val cards = (1..7).map { idx ->
       ChatStarterCard(
         id = "card-$idx",
-        source = if (idx == 2) "welcome_readiness" else "home_opportunity",
+        source = if (idx == 2) "welcome_readiness" else "proactive_item",
         iconKind = "research",
         title = "Title $idx",
         teaser = "Teaser $idx",
@@ -179,20 +162,20 @@ class ChatStartersRepositoryTest {
   @Test
   fun buildsGlobalAndProjectScopedQueryUrls() {
     assertEquals(
-      "/api/home/starters?locale=zh&limit=5",
+      "/api/chat/starters?locale=zh&limit=5",
       buildStartersRequestPath(locale = "zh-CN", projectId = null, limit = 5),
     )
     assertEquals(
-      "/api/home/starters?locale=en&limit=5",
+      "/api/chat/starters?locale=en&limit=5",
       buildStartersRequestPath(locale = "en-US", projectId = "   ", limit = 99),
     )
     assertEquals(
-      "/api/home/starters?locale=zh&projectId=proj-xopc&limit=3",
+      "/api/chat/starters?locale=zh&projectId=proj-xopc&limit=3",
       buildStartersRequestPath(locale = "zh", projectId = "proj-xopc", limit = 3),
     )
     // Invalid project IDs containing slashes/query chars are dropped safely
     assertEquals(
-      "/api/home/starters?locale=en&limit=1",
+      "/api/chat/starters?locale=en&limit=1",
       buildStartersRequestPath(locale = "en", projectId = "../bad?id=1", limit = 0),
     )
   }
@@ -222,33 +205,6 @@ class ChatStartersRepositoryTest {
   @Test
   fun buildsFeedbackAndBackgroundActionPayloadsMatchingContract() {
     val now = 1_700_000_000_000L
-
-    val oppSnooze = buildStarterFeedbackRequest(
-      target = ChatStarterFeedbackTarget("home_opportunity", "opp-1", expectedRevision = 4),
-      action = StarterFeedbackAction.SNOOZED,
-      idempotencyKey = "idem-1",
-      nowMs = now,
-    )!!
-    assertEquals("/api/home/opportunities/opp-1/feedback", oppSnooze.path)
-    assertEquals("POST", oppSnooze.method)
-    val oppBody = JSONObject(oppSnooze.body)
-    assertEquals("idem-1", oppBody.getString("idempotencyKey"))
-    assertEquals(4, oppBody.getInt("expectedRevision"))
-    assertEquals("snoozed", oppBody.getString("kind"))
-    assertTrue(oppBody.getLong("snoozedUntil") > now)
-
-    val oppDiscuss = buildStarterFeedbackRequest(
-      target = ChatStarterFeedbackTarget("home_opportunity", "opp-1", expectedRevision = 4),
-      action = StarterFeedbackAction.DISCUSSED,
-      idempotencyKey = "idem-discuss-1",
-      nowMs = now,
-    )!!
-    assertEquals("/api/home/opportunities/opp-1/action", oppDiscuss.path)
-    assertEquals("POST", oppDiscuss.method)
-    val oppDiscussBody = JSONObject(oppDiscuss.body)
-    assertEquals("discuss", oppDiscussBody.getString("mode"))
-    assertEquals(4, oppDiscussBody.getInt("expectedRevision"))
-    assertEquals("idem-discuss-1", oppDiscussBody.getString("idempotencyKey"))
 
     val inboxMute = buildStarterFeedbackRequest(
       target = ChatStarterFeedbackTarget("proactive_item", "item-9"),
@@ -280,17 +236,6 @@ class ChatStartersRepositoryTest {
         action = StarterFeedbackAction.ALREADY_DONE,
       ),
     )
-
-    val startOpp = buildStarterBackgroundActionRequest(
-      action = ChatStarterBackgroundAction("start_opportunity", "opp-1", expectedRevision = 5, label = "Start"),
-      idempotencyKey = "idem-bg-1",
-    )!!
-    assertEquals("/api/home/opportunities/opp-1/action", startOpp.path)
-    assertEquals("POST", startOpp.method)
-    val bgBody = JSONObject(startOpp.body)
-    assertEquals("start", bgBody.getString("mode"))
-    assertEquals(5, bgBody.getInt("expectedRevision"))
-    assertEquals("idem-bg-1", bgBody.getString("idempotencyKey"))
 
     val approveItem = buildStarterBackgroundActionRequest(
       action = ChatStarterBackgroundAction("approve_proactive_item", "item-2", label = "Approve"),

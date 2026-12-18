@@ -218,7 +218,6 @@ struct UIArchitectureGuardTests {
         #expect(!spaceLibrary.contains(".pageSelectionSwipe("), "SpaceLibraryView must not fall back to discrete pageSelectionSwipe")
         for rel in [
             "Features/Conversations/ConversationsView.swift",
-            "Features/Progress/ProgressView.swift",
             "Features/Notes/NotesView.swift",
             "Features/Profile/SpaceLibraryView.swift"
         ] {

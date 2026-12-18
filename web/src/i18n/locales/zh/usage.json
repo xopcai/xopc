@@ -39,7 +39,6 @@
       "task_planning": "任务规划",
       "task_judging": "任务验证",
       "voice_summary": "语音准备",
-      "home_intelligence": "工作台建议",
       "work_discovery": "工作理解",
       "discussion_analysis": "讨论分析",
       "other": "其他"
@@ -67,7 +66,6 @@
       "taskJudging": "验证任务结果",
       "voiceSummary": "准备朗读文本",
       "voiceSelection": "优化语音文本",
-      "homeAdvice": "生成工作台建议",
       "workDiscovery": "分析工作上下文",
       "workInvestigation": "深入分析工作上下文",
       "discussionAnalysis": "分析讨论内容",

@@ -19,8 +19,8 @@ import {
 
 describe('HarmonyOS multi-stack mobile tab navigation', () => {
   it('enforces the global visibility, edge-swipe, bottom-inset and Ada unread formulas', () => {
-    expect(CORE_MOBILE_TABS).toEqual(['ada', 'conversations', 'workbench', 'notes', 'library']);
-    expect(PRIMARY_MOBILE_TABS).toEqual(['conversations', 'ada', 'workbench', 'more']);
+    expect(CORE_MOBILE_TABS).toEqual(['ada', 'conversations', 'notes', 'library']);
+    expect(PRIMARY_MOBILE_TABS).toEqual(['conversations', 'ada', 'notes', 'more']);
 
     // showBottomTabBar = activeStackDepth === 0 && !keyboardVisible && !fullScreenOverlayActive
     expect(shouldShowBottomTabBar(0, false, false)).toBe(true);
@@ -45,7 +45,7 @@ describe('HarmonyOS multi-stack mobile tab navigation', () => {
     expect(shouldMarkAssistantViewed('ada', 0, false, true, false)).toBe(true);
     expect(shouldMarkAssistantViewed('ada', 1, false, true, false)).toBe(false);
     expect(shouldMarkAssistantViewed('conversations', 0, false, true, false)).toBe(false);
-    expect(shouldMarkAssistantViewed('workbench', 0, false, true, false)).toBe(false);
+    expect(shouldMarkAssistantViewed('notes', 0, false, true, false)).toBe(false);
     expect(shouldMarkAssistantViewed('ada', 0, true, true, false)).toBe(false);
     expect(shouldMarkAssistantViewed('ada', 0, false, false, false)).toBe(false);
     expect(shouldMarkAssistantViewed('ada', 0, false, true, true)).toBe(false);
@@ -61,28 +61,28 @@ describe('HarmonyOS multi-stack mobile tab navigation', () => {
     nav.pushOnActiveTab({ page: 'session-chat', itemId: 'conv-1' });
     expect(nav.stackDepth('conversations')).toBe(1);
 
-    // Switch to workbench and push project-detail
-    expect(nav.selectTab('workbench')).toBe('switched');
+    // Switch to more and push project-detail
+    expect(nav.selectTab('more')).toBe('switched');
     nav.pushOnActiveTab({ page: 'project-detail', itemId: 'proj-1' });
-    expect(nav.stackDepth('workbench')).toBe(1);
+    expect(nav.stackDepth('more')).toBe(1);
 
     // Switch to notes and push note detail
     expect(nav.selectTab('notes')).toBe('switched');
     nav.pushOnActiveTab({ page: 'notes', itemId: 'note-1' });
     expect(nav.stackDepth('notes')).toBe(1);
 
-    // Switch back to workbench -> project-detail is preserved, conversations & notes untouched
-    expect(nav.selectTab('workbench')).toBe('switched');
-    expect(nav.topRoute('workbench')).toEqual({ page: 'project-detail', itemId: 'proj-1' });
+    // Switch back to more -> project-detail is preserved, conversations & notes untouched
+    expect(nav.selectTab('more')).toBe('switched');
+    expect(nav.topRoute('more')).toEqual({ page: 'project-detail', itemId: 'proj-1' });
     expect(nav.stackDepth('conversations')).toBe(1);
     expect(nav.stackDepth('notes')).toBe(1);
 
     // Active re-tap when depth > 0 pops to root
-    expect(nav.selectTab('workbench')).toBe('popped-to-root');
-    expect(nav.stackDepth('workbench')).toBe(0);
+    expect(nav.selectTab('more')).toBe('popped-to-root');
+    expect(nav.stackDepth('more')).toBe(0);
 
     // Active re-tap when already at root triggers scroll-to-top / reset
-    expect(nav.selectTab('workbench')).toBe('scroll-to-top');
+    expect(nav.selectTab('more')).toBe('scroll-to-top');
 
     // Switch back to conversations -> active re-tap pops session-chat, then scrolls to top
     expect(nav.selectTab('conversations')).toBe('switched');
@@ -93,19 +93,19 @@ describe('HarmonyOS multi-stack mobile tab navigation', () => {
 
   it('hosts ordinary session-chat on conversations stack, replaces top on consecutive switches, and isolates AdaRoot', () => {
     const nav = new XopcMobileTabNavState();
-    nav.selectTab('workbench');
+    nav.selectTab('more');
     nav.pushOnActiveTab({ page: 'task-detail', itemId: 'task-1' });
     nav.sidebarOpen = true;
 
-    // Opening ordinary chat A (or + New Chat from sidebar) while on workbench -> switches to conversations & pushes session-chat(A)
+    // Opening ordinary chat A (or + New Chat from sidebar) while on more -> switches to conversations & pushes session-chat(A)
     const first = nav.openSessionChat({ page: 'session-chat', itemId: 'chat-a' });
     expect(first.tab).toBe('conversations');
     expect(first.operation).toBe('push');
     expect(nav.sidebarOpen).toBe(false);
     expect(nav.selectedTab).toBe('conversations');
     expect(nav.stackFor('conversations')).toEqual([{ page: 'session-chat', itemId: 'chat-a' }]);
-    // Workbench and Ada stacks are untouched
-    expect(nav.stackFor('workbench')).toEqual([{ page: 'task-detail', itemId: 'task-1' }]);
+    // More and Ada stacks are untouched
+    expect(nav.stackFor('more')).toEqual([{ page: 'task-detail', itemId: 'task-1' }]);
     expect(nav.stackDepth('ada')).toBe(0);
 
     // Switching straight to ordinary chat B replaces top (no infinite stacking!)
@@ -221,7 +221,7 @@ describe('HarmonyOS multi-stack mobile tab navigation', () => {
   it('synthesizes parent stacks for notification routes', () => {
     const nav = new XopcMobileTabNavState();
 
-    expect(synthesizeNotificationPlan({ gatewayId: 'g', eventId: 'e1', target: { kind: 'home' } }, 'ada-1'))
+    expect(synthesizeNotificationPlan({ gatewayId: 'g', eventId: 'e1', target: { kind: 'unknown' } }, 'ada-1'))
       .toEqual({ tab: 'ada', routes: [] });
 
     expect(synthesizeNotificationPlan({ gatewayId: 'g', eventId: 'e2', target: { kind: 'chat', conversationId: 'ada-1' } }, 'ada-1'))
@@ -231,12 +231,12 @@ describe('HarmonyOS multi-stack mobile tab navigation', () => {
       .toEqual({ tab: 'conversations', routes: [{ page: 'session-chat', itemId: 'chat-7' }] });
 
     expect(synthesizeNotificationPlan({ gatewayId: 'g', eventId: 'e4', target: { kind: 'task', taskId: 't-1' } }, 'ada-1'))
-      .toEqual({ tab: 'workbench', routes: [{ page: 'task-detail', itemId: 't-1' }] });
+      .toEqual({ tab: 'more', routes: [{ page: 'task-detail', itemId: 't-1' }] });
 
     expect(synthesizeNotificationPlan({
       gatewayId: 'g', eventId: 'e5', target: { kind: 'task', taskId: 't-1', conversationId: 'tc-1' },
     }, 'ada-1')).toEqual({
-      tab: 'workbench',
+      tab: 'more',
       routes: [
         { page: 'task-detail', itemId: 't-1' },
         { page: 'task-conversation', itemId: 't-1', prompt: 'tc-1' },
@@ -246,8 +246,8 @@ describe('HarmonyOS multi-stack mobile tab navigation', () => {
     nav.applyNotificationRoute({
       gatewayId: 'g', eventId: 'e6', target: { kind: 'automation_run', runId: 'run-9', automationId: 'auto-3' },
     }, 'ada-1');
-    expect(nav.selectedTab).toBe('workbench');
-    expect(nav.stackFor('workbench')).toEqual([
+    expect(nav.selectedTab).toBe('more');
+    expect(nav.stackFor('more')).toEqual([
       { page: 'automations', itemId: 'auto-3' },
       { page: 'automation-run', itemId: 'run-9' },
     ]);
@@ -281,7 +281,7 @@ describe('HarmonyOS multi-stack mobile tab navigation', () => {
     nav.selectTab('library');
     nav.pushOnActiveTab({ page: 'files', itemId: 'f-1' });
     nav.pushOnTab('ada', { page: 'session-chat', itemId: 'c-1' });
-    nav.pushOnTab('workbench', { page: 'task-detail', itemId: 't-1' });
+    nav.pushOnTab('more', { page: 'task-detail', itemId: 't-1' });
     nav.sidebarOpen = true;
     nav.resetForGatewaySwitch();
     expect(nav.selectedTab).toBe('ada');
@@ -328,7 +328,7 @@ describe('HarmonyOS multi-stack mobile tab navigation', () => {
     expect(homeModel).not.toContain('returnToSidebar');
     expect(home).toContain('private adaStack: NavPathStack = new NavPathStack();');
     expect(home).toContain('private conversationsStack: NavPathStack = new NavPathStack();');
-    expect(home).toContain('private workbenchStack: NavPathStack = new NavPathStack();');
+    expect(home).not.toContain('workbenchStack');
     expect(home).toContain('private notesStack: NavPathStack = new NavPathStack();');
     expect(home).toContain('private libraryStack: NavPathStack = new NavPathStack();');
     expect(home).toContain("if (page === 'session-chat')");
@@ -337,7 +337,7 @@ describe('HarmonyOS multi-stack mobile tab navigation', () => {
     expect(home).toContain('XopcFloatingTabBar({');
     expect(home).toContain('Stack({ alignContent: Alignment.Bottom })');
     expect(home).not.toContain('.clip(this.showBottomTabBar || this.showGlobalMusicMiniPlayer)');
-    expect(home).toContain('bottomChromeInset: this.bottomChromeInset');
+    expect(home).toContain('bottomChromeInset: this.rootChatBottomInset');
     expect(home).toContain('bottomChromeInset: this.tabContentBottomInset');
     expect(home).not.toContain('XopcBottomEdgeFade');
     expect(sessions).not.toContain('XopcBottomEdgeFade');
@@ -357,10 +357,9 @@ describe('HarmonyOS multi-stack mobile tab navigation', () => {
     expect(sessions).toContain("drawerId: 'sessions-header-sidebar'");
     expect(sessions).not.toContain('sessions-mode-experts');
 
-    // Bottom tabs (Conversations, Workbench, Notes, Library) switch via top header menu only (no horizontal swipe),
+    // Bottom tabs (Conversations, Notes, Library) switch via top header menu only (no horizontal swipe),
     // while pushed sub-pages with top SegmentedTabs enable horizontal swipe switching.
     expect(sessions).toContain('.disableSwipe(true)');
-    expect(home).toContain('.disableSwipe(true)');
     expect(notes).toContain('.disableSwipe(this.rootTab || this.model.selecting)');
     expect(library).toContain('.disableSwipe(this.rootTab)');
     expect(library).toContain("titleMenuId: 'space-scope-menu'");
@@ -389,6 +388,10 @@ describe('HarmonyOS multi-stack mobile tab navigation', () => {
       expect(sidebar).not.toContain(`'${route}'`);
       expect(moreCardsBlock).toContain(`'${route}'`);
     }
+    expect(moreCardsBlock).toContain("'tasks'");
+    expect(moreCardsBlock).toContain("'projects'");
+    expect(moreCardsBlock).toContain("'more-tasks'");
+    expect(moreCardsBlock).not.toContain("'more-progress'");
     expect(home).not.toContain('more-capabilities');
     expect(home).not.toContain('more_capabilities');
     const mediaDir = new URL('../entry/src/main/resources/base/media/', import.meta.url);
@@ -414,7 +417,7 @@ describe('HarmonyOS multi-stack mobile tab navigation', () => {
     expect(tabBar).toContain(".id('floating-tab-ada')");
     expect(tabBar).toContain('this.conversationsTab()');
     expect(tabBar).toContain(".id('floating-tab-conversations')");
-    expect(tabBar).toContain("this.iconTab('workbench'");
+    expect(tabBar).not.toContain("this.iconTab('workbench'");
     expect(tabBar).toContain("this.iconTab('notes'");
     expect(tabBar).toContain("this.iconTab('library'");
     expect(tabBar).not.toContain('.backgroundBlurStyle(');

@@ -30,7 +30,7 @@ describe('mobileAppToolBridge', () => {
     registerMobileAppToolHooks({
       readUIState: () => ({
         activeTab: 'ada',
-        visibleTabs: ['ada', 'conversations', 'workbench', 'notes', 'library'],
+        visibleTabs: ['ada', 'conversations', 'notes', 'library'],
         appearance: 'system',
         colorPreset: 'default',
         language: 'zh-CN',
@@ -65,6 +65,11 @@ describe('mobileAppToolBridge', () => {
     await new Promise((r) => setTimeout(r, 10));
     expect(openedCalls).toEqual([{ target: 'bottom_tab_editor', tab: '', spaceId: '' }]);
     expect(frames.at(-1)?.body.content[0].value).toEqual({ opened: true, target: 'bottom_tab_editor' });
+
+    invokeMobileAppTool(makeRequest('provider_mobile_app.open_ui', { target: 'tab', tab: 'workbench' }, true), send, true);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(frames.at(-1)?.kind).toBe('tool.error');
+    expect(frames.at(-1)?.body.code).toBe('INVALID_ARGUMENTS');
 
     invokeMobileAppTool(makeRequest('provider_mobile_app.set_appearance', { appearance: 'dark', colorPreset: 'emerald' }, true), send, true);
     await new Promise((r) => setTimeout(r, 10));

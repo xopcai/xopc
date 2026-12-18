@@ -1,18 +1,5 @@
 import Foundation
 
-private struct StarterOpportunityFeedbackRequest: Encodable {
-    let idempotencyKey: String
-    let expectedRevision: Int?
-    let kind: String
-    let snoozedUntil: Int64?
-}
-
-private struct StarterOpportunityActionRequest: Encodable {
-    let mode: String
-    let expectedRevision: Int?
-    let idempotencyKey: String
-}
-
 private struct StarterProactiveActRequest: Encodable {
     let action: String
     let idempotencyKey: String
@@ -55,7 +42,7 @@ extension GatewayClient {
     ) async throws -> MobileChatStartersResponse {
         let queryItems = Self.chatStartersQueryItems(locale: locale, projectID: projectID, limit: limit)
         let envelope: GatewayEnvelope<MobileChatStartersResponse> = try await request(
-            path: "/api/home/starters",
+            path: "/api/chat/starters",
             queryItems: queryItems
         )
         guard envelope.isSuccessful, let payload = envelope.payload else {
@@ -71,8 +58,6 @@ extension GatewayClient {
     ) async throws {
         let segment = try pathSegment(target.targetId)
         switch target.kind {
-        case "home_opportunity":
-            try await submitOpportunityFeedback(segment: segment, expectedRevision: target.expectedRevision, action: action, nowMs: nowMs)
         case "proactive_item":
             try await submitProactiveItemFeedback(segment: segment, action: action, nowMs: nowMs)
         case "follow_up_matter":
@@ -80,39 +65,6 @@ extension GatewayClient {
         default:
             return
         }
-    }
-
-    private func submitOpportunityFeedback(
-        segment: String,
-        expectedRevision: Int?,
-        action: ChatStarterFeedbackAction,
-        nowMs: Int64
-    ) async throws {
-        if action == .discussed {
-            let body = try encoder.encode(StarterOpportunityActionRequest(
-                mode: "discuss",
-                expectedRevision: expectedRevision,
-                idempotencyKey: UUID().uuidString.lowercased()
-            ))
-            let _: IgnoredResponse = try await request(
-                path: "/api/home/opportunities/\(segment)/action",
-                method: "POST",
-                body: body
-            )
-            return
-        }
-        let snoozedUntil: Int64? = action == .snoozed ? nowMs + 86_400_000 : nil
-        let body = try encoder.encode(StarterOpportunityFeedbackRequest(
-            idempotencyKey: UUID().uuidString.lowercased(),
-            expectedRevision: expectedRevision,
-            kind: action.rawValue,
-            snoozedUntil: snoozedUntil
-        ))
-        let _: IgnoredResponse = try await request(
-            path: "/api/home/opportunities/\(segment)/feedback",
-            method: "POST",
-            body: body
-        )
     }
 
     private func submitProactiveItemFeedback(
@@ -159,17 +111,6 @@ extension GatewayClient {
         let segment = try pathSegment(action.targetId)
         let idempotencyKey = UUID().uuidString.lowercased()
         switch action.kind {
-        case "start_opportunity":
-            let body = try encoder.encode(StarterOpportunityActionRequest(
-                mode: "start",
-                expectedRevision: action.expectedRevision,
-                idempotencyKey: idempotencyKey
-            ))
-            let _: IgnoredResponse = try await request(
-                path: "/api/home/opportunities/\(segment)/action",
-                method: "POST",
-                body: body
-            )
         case "approve_proactive_item":
             let body = try encoder.encode(StarterProactiveActRequest(
                 action: "approve",

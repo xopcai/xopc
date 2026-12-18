@@ -8,7 +8,6 @@ const options = readFileSync(new URL('../entry/src/main/ets/view/ChatOptions.ets
 const home = readFileSync(new URL('../entry/src/main/ets/view/HomeView.ets', import.meta.url), 'utf8');
 const sessions = readFileSync(new URL('../entry/src/main/ets/view/SessionsView.ets', import.meta.url), 'utf8');
 const notesTab = readFileSync(new URL('../entry/src/main/ets/view/NotesTabView.ets', import.meta.url), 'utf8');
-const homeHubs = readFileSync(new URL('../entry/src/main/ets/view/HomeHubs.ets', import.meta.url), 'utf8');
 const mobileComponents = readFileSync(new URL('../entry/src/main/ets/view/MobileComponents.ets', import.meta.url), 'utf8');
 const sidebar = readFileSync(new URL('../entry/src/main/ets/view/ChatSidebar.ets', import.meta.url), 'utf8');
 const actionPanel = readFileSync(new URL('../entry/src/main/ets/view/ChatActionPanel.ets', import.meta.url), 'utf8');
@@ -144,7 +143,7 @@ describe('chat bottom region composition', () => {
   });
 
   it('keeps the bottom surface flush with the app safe-area edge', () => {
-    const chatRoots = home.slice(home.indexOf('  adaTabStack()'), home.indexOf('  workbenchTabStack()'));
+    const chatRoots = home.slice(home.indexOf('  adaTabStack()'), home.indexOf('  notesTabStack()'));
     expect(chatRoots.match(/rootChat: true/g)).toHaveLength(2);
     expect(chatRoots.match(/bottomChromeInset: this.rootChatBottomInset/g)).toHaveLength(2);
     expect(chatRoots.match(/\.height\(LayoutPolicy\.matchParent\)\s+\.ignoreLayoutSafeArea\(\[LayoutSafeAreaType\.SYSTEM\], this.rootChatSafeAreaEdges\)/g)).toHaveLength(2);
@@ -176,7 +175,6 @@ describe('chat bottom region composition', () => {
   });
 
   it('keeps the phone library content transparent over the shared page surface', () => {
-    expect(home).toContain('deliveries: this.attention.deliveries');
     expect(notesTab).toContain("}.id('notes-tab-content-viewport').width('100%').height('100%')");
     expect(notesTab).not.toContain('.padding({ bottom: this.bottomInset }).clip(true)');
     expect(notesTab).toContain("}.id('notes-tab-list-pane').width(this.contentWidth >= 840 ? 400 : '100%').height('100%')");
@@ -192,7 +190,6 @@ describe('chat bottom region composition', () => {
     expect(notesTab).toContain('titleOptions: this.rootTab ? this.statusOptions : []');
     expect(notesTab).toMatch(/if \(!this\.rootTab && !this\.model\.selecting\) \{\s*Column\(\) \{\s*XopcSegmentedTabs\(/);
     expect(sessions).not.toContain("padding({ left: 20, right: 20, bottom: 20 }).cachedCount(5)");
-    expect(homeHubs).not.toContain("padding({ left: 20, right: 20, bottom: 28 })");
   });
 
   it('keeps the leading new button and trailing search and settings visible while history scrolls', () => {
@@ -348,8 +345,7 @@ describe('chat bottom region composition', () => {
     const mainChat = home.slice(home.indexOf('requestedId: this.adaConversationId'),
       home.indexOf(".id('home-chat-viewport')"));
     expect(mainChat).not.toContain('pendingAttention');
-    expect(home).toContain('return this.attention.pendingCount;');
-    expect(home).toContain('XopcWorkbenchView({');
+    expect(home).not.toContain('XopcWorkbenchView');
     expect(options).toContain("heading: $r('app.string.chat_model')");
     expect(options).toContain("onOpen: (): void => { this.onMode('model'); }");
   });

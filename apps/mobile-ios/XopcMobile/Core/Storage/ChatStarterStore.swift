@@ -204,9 +204,6 @@ final class ChatStarterDeckController {
         guard configuration.isUsableForNetwork else { return }
         Task {
             let client = GatewayClient(configuration: configuration)
-            if let target, target.kind == "home_opportunity" {
-                try? await client.submitChatStarterFeedback(target: target, action: .discussed)
-            }
             try? await client.consumeChatStarterAttention(itemKey: card.id, action: .discussed)
         }
     }
@@ -268,7 +265,6 @@ final class ChatStarterDeckController {
                 greeting: response.greeting,
                 scope: response.scope,
                 cards: updatedCards,
-                clarification: response.clarification,
                 isColdStart: response.isColdStart,
                 generatedAt: response.generatedAt
             )

@@ -66,10 +66,11 @@ describe('sidebar scroll layout', () => {
     expect(scrollRegion?.querySelector('[role="separator"] span')?.className).toContain('bg-transparent');
     expect(scrollRegion?.querySelector('[role="separator"]')?.getAttribute('aria-valuenow')).toBe('4');
     expect(menu?.querySelector('a[href="/assistant"]')).not.toBeNull();
-    expect(menu?.querySelector('a[href="/work"]')).not.toBeNull();
+    expect(menu?.querySelector('a[href="/work"]')).toBeNull();
     expect(menu?.querySelector('a[href="/tasks"]')).not.toBeNull();
     expect(menu?.querySelector('a[href="/notes"]')).not.toBeNull();
     expect(menu?.querySelector('a[href="/space"]')).not.toBeNull();
+    expect(menu?.querySelector('a[href="/projects"]')).not.toBeNull();
     expect(newChat?.className).toContain('leading-6');
     expect(newChat?.className).toContain('text-fg-muted');
     expect(newChat?.className).toContain('md:py-1.5');

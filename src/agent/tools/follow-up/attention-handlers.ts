@@ -340,7 +340,7 @@ export function handleFollowAttention(params: {
             saved: false,
             status: 'clarification_needed',
             reason: 'missing_task_target',
-            message: '尚未识别到关联的待处理任务，请先确认用户指的是哪项任务，或从工作台任务详情带引用发起讨论。',
+            message: '尚未识别到关联的待处理任务，请先确认用户指的是哪项任务，或从任务详情带引用发起讨论。',
           }),
         }],
         details: {},

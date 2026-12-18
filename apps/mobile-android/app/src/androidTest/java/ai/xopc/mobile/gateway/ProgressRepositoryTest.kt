@@ -5,38 +5,6 @@ import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class ProgressRepositoryTest {
-  @Test fun preservesScheduledHomeItemKind() {
-    val home = ProgressRepository.parseHome("""{"needsUser":[],"background":[
-      {"id":"next","kind":"scheduled","title":"Morning brief","summary":"Tomorrow",
-        "openAction":{"type":"open","label":"Open automation","href":"/automations/auto-1"}},
-      {"id":"running","title":"Research","summary":"Working"}]}""")
-    assertEquals("scheduled", home.background.first().kind)
-    assertEquals("/automations/auto-1", home.background.first().openAction?.href)
-    assertEquals("", home.background.last().kind)
-  }
-  @Test fun parsesHomeWorkbenchActionsAndReviewDetail() {
-    val home = ProgressRepository.parseHome("""{
-      "needsUser":[{"id":"wait-1","title":"Review plan","summary":"Awaiting approval",
-        "statusLabel":"Needs you","recommendation":"Check scope",
-        "openAction":{"type":"open","label":"Open chat","href":"/chat/chat-1"},
-        "primaryAction":{"type":"connector_decision","label":"Approve","approvalId":"approval-1","decision":"approve"},
-        "secondaryActions":[{"type":"connector_decision","label":"Deny","approvalId":"approval-1","decision":"deny"}]}],
-      "background":[{"id":"run-1","title":"Build","summary":"Running",
-        "openAction":{"type":"resolve","label":"Approve","href":"/tasks/task-1"},
-        "primaryAction":{"type":"retry_run","label":"Retry","subjectKind":"automation_run","runId":"run-1"},
-        "secondaryActions":[{"type":"retry_run","label":"Unsafe","subjectKind":"other","runId":"run-1"}]}],
-      "decisions":[{"detail":"Full permission scope","response":{"approvalId":"approval-1"}}]
-    }""")
-    assertEquals("/chat/chat-1", home.needsUser.single().openAction?.href)
-    assertEquals("Check scope", home.needsUser.single().recommendation)
-    assertEquals("Full permission scope", home.needsUser.single().reviewDetail)
-    assertEquals("approve", home.needsUser.single().primaryAction?.decision)
-    assertEquals("deny", home.needsUser.single().secondaryActions.single().decision)
-    assertEquals(null, home.background.single().openAction)
-    assertEquals("retry_run", home.background.single().primaryAction?.type)
-    assertEquals(emptyList<ProgressHomeAction>(), home.background.single().secondaryActions)
-  }
-
   @Test fun parsesTaskPageAndRejectsUnknownPhase() {
     val raw = """{"ok":true,"total":2,"items":[{"task":{"id":"task-1","title":"Build",
       "phase":"closed","body":"Done","resolution":"done","updatedAt":10,"closedAt":11,"version":2}}]}"""
@@ -141,10 +109,7 @@ class ProgressRepositoryTest {
       ProgressRepository.parseProjectSessions(raw.replace("\"messageCount\":4", "\"messageCount\":-1"))
     }
   }
-  @Test fun taskReviewActionsPreserveTheTargetAndTaskDetailsKeepEditableContent() {
-    val home = ProgressRepository.parseHome("""{"needsUser":[{"id":"review","title":"Review","summary":"",
-      "primaryAction":{"type":"task_review","label":"Review result","taskId":"task-1"}}],"background":[]}""")
-    assertEquals("task-1", home.needsUser.single().primaryAction?.reviewTaskId)
+  @Test fun taskDetailsKeepEditableContent() {
     val title = "T".repeat(300)
     val body = "Body ".repeat(1000)
     val raw = org.json.JSONObject().put("ok", true).put("task", org.json.JSONObject()

@@ -56,32 +56,6 @@ it('routes desktop-power endpoints without capturing neighboring desktop-host ro
   }
 });
 
-it('routes task-overnight and task-outbox endpoints without capturing generic task routes', () => {
-  for (const path of [
-    '/api/tasks/overnight-templates',
-    '/api/tasks/overnight-draft',
-    '/api/tasks/overnight-start',
-    '/api/tasks/task-123/delivery-pack',
-  ]) {
-    expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('task-overnight');
-  }
-  for (const path of ['/api/tasks', '/api/tasks/task-123', '/api/tasks/task-123/retry', '/api/tasks/task-123/delivery-pack/extra']) {
-    expect(findAuthenticatedLazyRouteBundle(path)?.id).not.toBe('task-overnight');
-  }
-  for (const path of [
-    '/api/outbox',
-    '/api/outbox/outbox-1',
-    '/api/outbox/outbox-1/approve',
-    '/api/outbox/outbox-1/discard',
-    '/api/outbox/batch-decide',
-  ]) {
-    expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('task-outbox');
-  }
-  for (const path of ['/api/outbox-other', '/api/tasks/outbox']) {
-    expect(findAuthenticatedLazyRouteBundle(path)?.id).not.toBe('task-outbox');
-  }
-});
-
 it('routes each ticketed chat attachment type to its existing authenticated bundle', () => {
   expect(findAuthenticatedLazyRouteBundle('/api/media/read')?.id).toBe('media');
   expect(findAuthenticatedLazyRouteBundle('/api/files/space.ZmlsZQ/content')?.id).toBe('files');
@@ -91,6 +65,15 @@ it('routes each ticketed chat attachment type to its existing authenticated bund
 });
 
 describe('lazy route bundles', () => {
+  it('registers task-scoped external actions without reviving the old outbox routes', () => {
+    for (const path of ['/api/tasks/t1/external-actions', '/api/tasks/t1/external-actions/a1/decision']) {
+      expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('task-external-actions');
+    }
+    for (const path of ['/api/tasks/t1/external-actions/a1', '/api/tasks/t1/retry', '/api/outbox', '/api/home']) {
+      expect(findAuthenticatedLazyRouteBundle(path)?.id).not.toBe('task-external-actions');
+    }
+  });
+
   it('loads unread session endpoints without capturing neighboring session routes', () => {
     for (const path of ['/api/sessions/unread-summary', '/api/sessions/read-all', '/api/sessions/session-1/read']) {
       expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('session-unread');
@@ -224,7 +207,6 @@ describe('lazy route bundles', () => {
   it('loads custom spaces bundle, records, layout, and mobile-refine routes without overlapping space library or local-app development routes', () => {
     for (const path of [
       '/api/spaces/layout',
-      '/api/spaces/glances',
       '/api/local-apps/promote',
       '/api/local-apps/capture',
       '/api/local-apps/blueprint/import',
@@ -649,30 +631,20 @@ describe('lazy route bundles', () => {
     }
     expect(findAuthenticatedLazyRouteBundle('/api/usage-other')).toBeUndefined();
   });
-  it('maps every home intelligence route without capturing neighboring paths', () => {
+  it('maps chat-starters routes and does not register retired workbench routes', () => {
     for (const path of [
+      '/api/chat/welcome-readiness',
+      '/api/chat/starters',
+    ]) expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('chat-starters');
+    for (const path of [
+      '/api/chat/other',
       '/api/home',
-      '/api/home/welcome-readiness',
       '/api/home/starters',
-      '/api/home/drafts',
-      '/api/home/follow-ups',
-      '/api/home/follow-ups/id/command',
-      '/api/home/observation/command',
-      '/api/home/observation/trial',
-      '/api/home/observation/prepare',
-      '/api/home/observation/discussion',
-      '/api/home/routines',
-      '/api/home/routines/adopt',
-      '/api/home/routines/id/command',
-      '/api/home/advisor/refresh',
-      '/api/home/advisor/metrics',
-      '/api/home/advisor/history',
-      '/api/home/opportunities/id/action',
-      '/api/home/opportunities/id/prepare-draft',
-      '/api/home/opportunities/id/feedback',
-      '/api/home/opportunities/id/feedback/undo',
-    ]) expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('home');
-    expect(findAuthenticatedLazyRouteBundle('/api/home-other')).toBeUndefined();
+      '/api/home/welcome-readiness',
+      '/api/outbox',
+      '/api/spaces/glances',
+      '/api/tasks/overnight-templates',
+    ]) expect(findAuthenticatedLazyRouteBundle(path)).toBeUndefined();
   });
   it('maps Agent Plugin lifecycle before the native extension bundle', () => {
     expect(findAuthenticatedLazyRouteBundle('/api/mcp/servers/plugin_demo/oauth/callback')).toBeUndefined();
@@ -1090,7 +1062,7 @@ it('maps the screenshot AI analysis endpoint without matching neighboring routes
   expect(findAuthenticatedLazyRouteBundle('/api/screenshot-other/analyze')).toBeUndefined();
 });
 
-it('maps personal one-shot follow-up detail, stop, and home acknowledge routes without neighboring overlap', () => {
+it('maps personal one-shot follow-up detail and stop routes without neighboring overlap', () => {
   expect(findAuthenticatedLazyRouteBundle('/api/proactivity/following')?.id).toBe('proactivity');
   expect(findAuthenticatedLazyRouteBundle('/api/proactivity/focus-rules')?.id).toBe('proactivity');
   expect(findAuthenticatedLazyRouteBundle('/api/proactivity/focus-rules/rule-1')?.id).toBe('proactivity');
@@ -1103,8 +1075,7 @@ it('maps personal one-shot follow-up detail, stop, and home acknowledge routes w
   expect(findAuthenticatedLazyRouteBundle('/api/proactivity/attention/thread-1')?.id).toBe('proactivity');
   expect(findAuthenticatedLazyRouteBundle('/api/proactivity/attention/thread-1/stop')?.id).toBe('proactivity');
   expect(findAuthenticatedLazyRouteBundle('/api/proactivity-other/attention/thread-1')).toBeUndefined();
-  expect(findAuthenticatedLazyRouteBundle('/api/home/attention/acknowledge')?.id).toBe('home');
-  expect(findAuthenticatedLazyRouteBundle('/api/home-other/attention/acknowledge')).toBeUndefined();
+  expect(findAuthenticatedLazyRouteBundle('/api/home/attention/acknowledge')).toBeUndefined();
 });
 
 it('maps external runtime probe and auth endpoints through the agents bundle', () => {

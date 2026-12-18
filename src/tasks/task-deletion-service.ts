@@ -17,8 +17,7 @@ export class TaskDeletionService {
   inspect(taskId: string): TaskDeletionInspection {
     const task = this.tasks.get(taskId);
     if (!task) return { ok: false, reason: 'not_found' };
-    const relatedRunId = this.runs.findActiveContinuingGoalRunId(taskId);
-    const run = this.runs.getActiveRoot(taskId) ?? (relatedRunId ? this.runs.get(relatedRunId) : undefined);
+    const run = this.runs.getActiveRoot(taskId);
     return run ? { ok: false, reason: 'active_run', run } : { ok: true, task };
   }
 

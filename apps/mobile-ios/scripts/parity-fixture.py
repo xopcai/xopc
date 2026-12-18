@@ -33,6 +33,24 @@ def space_seed():
   'versions':[space_version,older_space_version],'origins':[space_origin,older_space_origin]}
 space_item = space_seed()
 more_shortcut_layouts = {}
+approval_journeys = {}
+
+def new_approval_journey():
+ return {
+  'actions': [
+   {'id':'approve-sample','targetSummary':'验收动作：批准','draftPreview':'批准测试草稿','status':'pending'},
+   {'id':'discard-sample','targetSummary':'验收动作：丢弃','draftPreview':'丢弃测试草稿','status':'pending'},
+  ],
+  'pending': [
+   {'id':'pending-review','title':'验收事项：审阅草稿','summary':'只用于测试的主动事项',
+    'preparedPayload':{'preparedDraft':'验收用的主动草稿'},
+    'proposedAction':{'kind':'approve_draft','label':'采纳验收草稿'}},
+   {'id':'pending-handled','title':'验收事项：无需进一步行动','summary':'可直接标记已处理'},
+   {'id':'pending-digest','title':'验收事项：稍后读简报','summary':'可移入简报'},
+  ],
+  'decisions': [], 'executed': [], 'resolved': {},
+ }
+
 task_space_origin = dict(space_origin, kind='task', taskId='task-header', label='任务顶部栏检查')
 task_space_item = dict(space_seed(), origin=task_space_origin, origins=[task_space_origin])
 memory_entries = [
@@ -192,6 +210,11 @@ class Handler(BaseHTTPRequestHandler):
   global assistant_unread_count
   global sidebar_unread_count
   path=urlparse(self.path).path; query=parse_qs(urlparse(self.path).query)
+  approval = None
+  if path.startswith('/approval-journey/'):
+   _, _, run_id, rest = path.split('/', 3)
+   approval = approval_journeys.setdefault(run_id, new_approval_journey())
+   path = '/' + rest
   shortcut_fixture = ''
   if path.startswith('/more-shortcuts/'):
    _, _, shortcut_fixture, rest = path.split('/', 3)
@@ -246,15 +269,40 @@ class Handler(BaseHTTPRequestHandler):
   if live_music_fixture: path = path.removeprefix('/music-live')
   length=int(self.headers.get('Content-Length','0')); body=self.rfile.read(length) if length else b''
   data=None; status=200
-  if suggestion_fixture and path=='/fixture/submissions':
+  if approval is not None and path=='/fixture/approval-state':
+   data={'decisions':approval['decisions'],'executed':approval['executed'],'resolved':approval['resolved']}
+  elif approval is not None and path=='/api/tasks/task-header/external-actions':
+   data={'ok':True,'items':approval['actions']}
+  elif approval is not None and path.startswith('/api/tasks/task-header/external-actions/') and self.command=='POST':
+   action_id=path.split('/')[5]
+   action=next((item for item in approval['actions'] if item['id']==action_id),None)
+   decision=json.loads(body).get('decision')
+   if action is None or action['status']!='pending' or decision not in ('approve','discard'):
+    status=409; data={'ok':False,'error':'Expected a decision on a pending test action'}
+   else:
+    action['status']='executed' if decision=='approve' else 'discarded'
+    approval['decisions'].append({'id':action_id,'decision':decision})
+    if decision=='approve': approval['executed'].append(action_id)
+    data={'ok':True,'item':action}
+  elif approval is not None and path.startswith('/api/proactive/inbox/') and self.command=='POST':
+   item_id=path.split('/')[4]
+   decision=json.loads(body)
+   row=next((item for item in approval['pending'] if item['id']==item_id),None)
+   if row is None or decision.get('action') not in ('approve','move_to_digest') or not decision.get('idempotencyKey'):
+    status=409; data={'ok':False,'error':'Expected an idempotent test inbox decision'}
+   else:
+    approval['pending'].remove(row)
+    approval['resolved'][item_id]=decision['action']
+    data=envelope(row)
+  elif suggestion_fixture and path=='/fixture/submissions':
    data={'count':suggestion_sent.get((suggestion_scope[0],assistant),0)}
   elif path=='/fixture/space-reset' and self.command=='POST':
    space_item=space_seed(); data={'ok':True}
   elif path=='/api/spaces/layout':
-   removed = ['notes', 'library', 'workbench'][:5-bottom_tabs_count] if bottom_tabs_count else []
+   removed = ['library', 'notes'][:4-bottom_tabs_count] if bottom_tabs_count else []
    data={'desktopPins':[], 'mobilePins':[], 'replacedMobileTabs':removed, 'schedules':{}, 'updatedAtMs':0}
    if dock_search_tabs:
-    data['replacedMobileTabs'] = ['workbench']
+    data['replacedMobileTabs'] = []
     data['mobileTabOrder'] = ['conversations','notes','library','more']
    if shortcut_fixture:
     if self.command == 'PATCH':
@@ -455,7 +503,9 @@ class Handler(BaseHTTPRequestHandler):
     data=envelope({'current':[{'id':'task-header','title':'任务顶部栏检查','phase':'running','operationalState':'needs_user',
          'attention':{'kind':'prompt'},'updatedAt':now}] + [
         {'id':f'active-{i}','title':f'进行中的助理任务 {i}','phase':'paused','updatedAt':now} for i in range(8)],
-       'items':[],'total':0})
+       'items':[],'total':0,'inboxPendingCount':len(approval['pending']) if approval is not None else 0})
+  elif path=='/api/proactive/inbox': data=envelope({'items':approval['pending'] if approval is not None else []})
+  elif path.startswith('/api/tasks/') and path.endswith('/external-actions'): data={'ok':True,'items':[]}
   elif path=='/api/assistant/schedules': data=envelope([])
   elif path=='/api/assistant/profile':
    patch=json.loads(body)
@@ -590,9 +640,6 @@ class Handler(BaseHTTPRequestHandler):
    active=child in path or (live_music_fixture and path == f'/api/sessions/{assistant}/run')
    data=envelope({'active':active,'runId':'fixture-live' if active else None})
   elif path.endswith('/execution-detail'): data={'detail':{'turnId':query.get('turnId',['turn-1'])[0],'steps':[]}}
-  elif path=='/api/home':
-   data={'needsUser':[{'id':'attention','kind':'task','title':'需要验收','summary':'执行已完成，等待确认。','statusLabel':'待验收','recommendation':'查看结果后验收。','openAction':{'type':'open','label':'查看任务','href':'/tasks'},'primaryAction':{'type':'task_review','label':'查看结果并验收','taskId':'task-header'}}], 'background':[{'id':'running','kind':'task','title':'进行中的工作','summary':'正在处理。'},{'id':'scheduled','kind':'scheduled','title':'明日计划','summary':'明天上午执行。'}],'backgroundCount':2,
-    'recentDeliveries':[{'id':'task:fixture-delivery','kind':'task','subjectId':'task-header','projectId':'fixture-project','title':'交付纪要','summary':'测试用成果摘要','completedAt':now,'read':False,'href':'/tasks/task-header'}]}
   elif path=='/api/commands':
    data=envelope({'commands':[{'id':'help','name':'help','description':'Help','acceptsArgs':False}]})
   elif path=='/api/skills':
@@ -636,7 +683,7 @@ class Handler(BaseHTTPRequestHandler):
    else:
     data={'ok':True,'task':dict(task,id='task-created',title=mutation['title'],phase='backlog',body=mutation.get('body',''))}
   elif path=='/api/tasks':
-   entries=[task]
+   entries=[dict(task,title='隔夜任务验收') if approval is not None else task]
    if workspace_parity:
     entries += [dict(task,id=f'task-history-{i}',title=f'历史任务 {i}') for i in range(1,81)]
    search=query.get('search',[''])[0]
@@ -648,7 +695,7 @@ class Handler(BaseHTTPRequestHandler):
    if path.endswith('task-created'):
     selected_task=dict(task,id='task-created',title='模拟器新增任务',phase='backlog')
    else:
-    selected_task=task if path.endswith('task-header') else dict(task,id='task-child',title='移动端子任务')
+    selected_task=(dict(task,title='隔夜任务验收') if approval is not None else task) if path.endswith('task-header') else dict(task,id='task-child',title='移动端子任务')
    data={'ok':True,'task':selected_task,'operationalState':'idle','allowedCommands':['move','close'],'runs':[],'waits':[],'criterionReviews':[]}
   elif path in ('/api/tasks/task-header/conversation','/api/tasks/task-child/conversation','/api/tasks/task-created/conversation'):
    data={'ok':True,'conversationId':child}

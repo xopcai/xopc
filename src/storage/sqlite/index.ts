@@ -185,11 +185,6 @@ export {
   type ReplaceLatestSessionTurnResult,
 } from './session-turn-replace-repository.js';
 export {
-  acknowledgeHomeAttention,
-  isHomeAttentionAcknowledged,
-  type HomeAttentionSubjectKind,
-} from './home-attention-repository.js';
-export {
   claimNextConnectorLearningJob,
   enqueueConnectorLearningJob,
   listConnectorLearningJobs,

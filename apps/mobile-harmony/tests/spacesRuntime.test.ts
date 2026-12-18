@@ -23,14 +23,14 @@ async function nodeSha256Hex(bytes: Uint8Array): Promise<string> {
 }
 
 describe('HarmonyOS Spaces runtime', () => {
-  it('uses the four-tab default after restoring an order from the old five-tab dock', () => {
+  it('uses the four-tab default after restoring an order from the old dock', () => {
     const layout = createEmptySpacesLayout();
-    layout.mobileTabOrder = ['conversations', 'notes', 'workbench', 'library'];
+    layout.mobileTabOrder = ['conversations', 'notes', 'library'];
 
     const resolved = resolveMobileTabLayout(layout, [], [], Date.now(), true);
 
-    expect(resolved.visibleBottomTabs).toEqual(['conversations', 'ada', 'workbench', 'more']);
-    expect(resolved.relocatedCoreTabs).toEqual(['notes', 'library']);
+    expect(resolved.visibleBottomTabs).toEqual(['conversations', 'ada', 'notes', 'more']);
+    expect(resolved.relocatedCoreTabs).toEqual(['library']);
   });
 
   it('resolves dynamic bottom tabs with Ada locked, max 2 pins, schedule & attention priority', () => {
@@ -78,7 +78,6 @@ describe('HarmonyOS Spaces runtime', () => {
     expect(resolved.visibleBottomTabs).toEqual([
       'ada',
       'conversations',
-      'workbench',
       pinnedSpaceTabId('morning-brief'),
       pinnedSpaceTabId('work-focus'),
     ]);
@@ -91,7 +90,7 @@ describe('HarmonyOS Spaces runtime', () => {
       ['evening-journal'],
       wedMorningMs,
     );
-    expect(attentionResolved.visibleBottomTabs[4]).toBe(pinnedSpaceTabId('evening-journal'));
+    expect(attentionResolved.visibleBottomTabs[3]).toBe(pinnedSpaceTabId('evening-journal'));
   });
 
   it('matches cross-midnight schedule windows accurately', () => {
@@ -338,5 +337,25 @@ describe('HarmonyOS Spaces runtime', () => {
     expect(settingsSheet).toContain('固定到底部导航栏');
     expect(settingsSheet).toContain('编辑底部导航');
     expect(settingsSheet).toContain('管理全部应用');
+  });
+
+  it('backfills vacated shortcut slots when upgrading from a legacy workbench mobileTabOrder', () => {
+    const resolved = resolveMobileTabLayout(
+      {
+        desktopPins: ['local-water'],
+        mobilePins: [],
+        replacedMobileTabs: ['conversations', 'notes', 'library'],
+        mobileTabOrder: ['workbench', 'more'],
+        dynamicSlotIndex: null,
+        schedules: {},
+        updatedAtMs: 42,
+      },
+      ['local-water'],
+      [],
+      Date.now(),
+      true,
+    );
+    expect(resolved.relocatedCoreTabs).toEqual(['conversations', 'notes']);
+    expect(resolved.visibleBottomTabs).toEqual(['library', 'ada', 'more']);
   });
 });

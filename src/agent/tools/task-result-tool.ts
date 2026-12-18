@@ -5,11 +5,6 @@ import { submitTaskResearchResult, type TaskResearchSubmission } from '../../tas
 
 const id = Type.String({ minLength: 1, maxLength: 120 });
 const schema = Type.Object({
-  followUp: Type.Optional(Type.Union([
-    Type.Object({ state: Type.Literal('next_step'), nextStep: Type.String({ minLength: 1, maxLength: 1000 }), reason: Type.String({ minLength: 1, maxLength: 1000 }) }, { additionalProperties: false }),
-    Type.Object({ state: Type.Literal('waiting'), waitingFor: Type.String({ minLength: 1, maxLength: 1000 }), nextStep: Type.Optional(Type.String({ minLength: 1, maxLength: 1000 })) }, { additionalProperties: false }),
-    Type.Object({ state: Type.Literal('review_goal'), reason: Type.String({ minLength: 1, maxLength: 1000 }) }, { additionalProperties: false }),
-  ], { description: 'For continuing-goal steps only: propose next_step, report waitingFor input, or request review_goal.' })),
   finalText: Type.Optional(Type.String({
     minLength: 1,
     maxLength: 16_000,
@@ -49,7 +44,7 @@ export function createTaskResultTool(getConversationId: () => string | undefined
     name: 'publish_task_result',
     label: 'Publish task result',
     parameters: schema,
-    description: 'Finalize a Task deliverable selection or submit explicit research claims for criterion verification. The host automatically captures tool provenance from successful reads. Supply finalArtifactIds to pick exact published deliverables ([] for text-only), finalText when a chat answer is the deliverable, followUp for continuing-goal steps, and optional sources/claims only when explicit per-criterion claim auditing is needed.',
+    description: 'Finalize a Task deliverable selection or submit explicit research claims for criterion verification. The host automatically captures tool provenance from successful reads. Supply finalArtifactIds to pick exact published deliverables ([] for text-only), finalText when a chat answer is the deliverable, and optional sources/claims only when explicit per-criterion claim auditing is needed.',
     supportsParallel: false,
     mutationScope: 'none',
     idempotent: false,

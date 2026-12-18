@@ -1,11 +1,11 @@
 import { XopcMobileRoute } from '../model/home';
 import { XopcNotificationRoute } from './notificationRoute';
 
-export type XopcCoreMobileTab = 'ada' | 'conversations' | 'workbench' | 'notes' | 'library' | 'more';
+export type XopcCoreMobileTab = 'ada' | 'conversations' | 'notes' | 'library' | 'more';
 export type XopcMobileTab = XopcCoreMobileTab | string;
 
-export const CORE_MOBILE_TABS: XopcCoreMobileTab[] = ['ada', 'conversations', 'workbench', 'notes', 'library'];
-export const PRIMARY_MOBILE_TABS: XopcCoreMobileTab[] = ['conversations', 'ada', 'workbench', 'more'];
+export const CORE_MOBILE_TABS: XopcCoreMobileTab[] = ['ada', 'conversations', 'notes', 'library'];
+export const PRIMARY_MOBILE_TABS: XopcCoreMobileTab[] = ['conversations', 'ada', 'notes', 'more'];
 export const PINNED_SPACE_TAB_PREFIX: string = 'pinnedSpace:';
 
 export const FLOATING_TAB_ITEM_HEIGHT_VP: number = 44;
@@ -102,9 +102,6 @@ export function synthesizeNotificationPlan(
   assistantConversationId: string,
 ): XopcNotificationPlan {
   const target = route.target;
-  if (target.kind === 'home') {
-    return { tab: 'ada', routes: [] };
-  }
   if (target.kind === 'task' && target.taskId) {
     const routes: XopcMobileRoute[] = [{ page: 'task-detail', itemId: target.taskId }];
     if (target.conversationId) {
@@ -114,11 +111,11 @@ export function synthesizeNotificationPlan(
         prompt: target.conversationId,
       });
     }
-    return { tab: 'workbench', routes };
+    return { tab: 'more', routes };
   }
   if (target.kind === 'automation_run' && target.runId) {
     return {
-      tab: 'workbench',
+      tab: 'more',
       routes: [
         { page: 'automations', itemId: target.automationId ?? '' },
         { page: 'automation-run', itemId: target.runId },
@@ -139,7 +136,7 @@ export function synthesizeNotificationPlan(
 
 /**
  * Pure multi-stack navigation state machine shared by HomeView and host unit tests.
- * Keeps 5 core tab stacks (plus extensible pinnedSpace:<id> tabs) strictly isolated.
+ * Keeps 4 core tab stacks (plus extensible pinnedSpace:<id> tabs) strictly isolated.
  */
 export class XopcMobileTabNavState {
   selectedTab: XopcMobileTab = 'ada';

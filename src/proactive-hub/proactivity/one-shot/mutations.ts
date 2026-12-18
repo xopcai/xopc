@@ -20,7 +20,6 @@ import {
   isExplicitFollowUp,
   isExplicitOneShotFollowUp,
   parseLocalCheckTime,
-  parseOneShotDestination,
   requestedCheckTime,
   requestedValidUntilTime,
 } from '../follow-up-request.js';
@@ -202,9 +201,7 @@ export function createOrReuseOneShotFollowUp(input: CreateOneShotFollowUpInput):
     throw new OneShotFollowUpValidationError('invalid_valid_until', 'Valid-until deadline must be later than the check time');
   }
 
-  const destination: OneShotDestination = parseOneShotDestination(sourceText)
-    ?? input.destination
-    ?? 'assistant';
+  const destination: OneShotDestination = input.destination ?? 'assistant';
   const contractKey = buildOneShotContractKey({
     taskId: task.id,
     waitId: wait.id,

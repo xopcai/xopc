@@ -1,4 +1,3 @@
-import { listPreparedHomeDrafts } from '../home-intelligence/draft-preparer.js';
 import { countAttentionConsumptions } from './attention-sync.js';
 import { listDailyBriefings } from './daily-briefing.js';
 import { listFocusRules } from './focus-rules.js';
@@ -17,7 +16,6 @@ export interface ProactivityObservabilitySnapshot {
     activeFocusRules: number;
     pendingAutonomyPromotions: number;
     acceptedAutonomyPromotions: number;
-    preparedPrivateDrafts: number;
     briefingsGenerated: number;
     crossSurfaceConsumptions: number;
   };
@@ -43,7 +41,6 @@ export function getProactivityObservabilitySnapshot(
   const promotions = listAutonomyPromotions(ownerId);
   const pendingAutonomyPromotions = promotions.filter((p) => p.status === 'pending').length;
   const acceptedAutonomyPromotions = promotions.filter((p) => p.status === 'accepted').length;
-  const preparedPrivateDrafts = listPreparedHomeDrafts(ownerId, now).length;
   const briefingsGenerated = listDailyBriefings(ownerId, 30).filter((b) => b.createdAt >= sinceMs).length;
   const crossSurfaceConsumptions = countAttentionConsumptions(ownerId, sinceMs);
 
@@ -59,7 +56,6 @@ export function getProactivityObservabilitySnapshot(
       activeFocusRules,
       pendingAutonomyPromotions,
       acceptedAutonomyPromotions,
-      preparedPrivateDrafts,
       briefingsGenerated,
       crossSurfaceConsumptions,
     },

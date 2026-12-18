@@ -38,9 +38,7 @@ export function formatDate(ms: number | undefined, labels: AutomationsMessages, 
 }
 
 export function actionLabel(action: AutomationAction, labels: AutomationsMessages): string {
-  if (action.kind === 'routine') return `Routine · v${action.version}`;
   if (action.kind === 'system') {
-    if (action.capability === 'home.advisor.refresh') return 'Home AI suggestions refresh';
     if (action.capability === 'memory.temporal_sweep') return 'Memory temporal sweep';
     if (action.capability === 'memory.daily_reconciliation') return 'Memory daily reconciliation';
     return 'Memory weekly knowledge maintenance';

@@ -4,9 +4,9 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import type { CalendarOccurrence, HomeAdvisor } from '@xopcai/gateway-contract';
+import type { CalendarOccurrence } from '@xopcai/gateway-contract';
 
-import { buildMobileChatStarters } from '../../home-intelligence/chat-starters.js';
+import { buildMobileChatStarters } from '../../gateway/chat-starters.js';
 import { closeXopcDatabase, openXopcDatabase, resetXopcDatabaseSingletonForTest } from '../../storage/sqlite/index.js';
 import {
   buildTaskDeliveryDedupeKey,
@@ -44,7 +44,6 @@ describe('Ada Structured Daily Briefings', () => {
       matters: [],
       proactiveItems: [],
       bufferedDigestItems: [],
-      advisor: { state: 'quiet', reason: 'no_change' },
     });
 
     expect(empty).toBeNull();
@@ -66,11 +65,6 @@ describe('Ada Structured Daily Briefings', () => {
       notes: '讨论移动端卡片交互与主动简报',
     } as CalendarOccurrence];
 
-    const advisor: HomeAdvisor = {
-      state: 'quiet',
-      reason: 'no_change',
-    };
-
     const briefing = generateDailyBriefing({
       ownerId: OWNER,
       window: 'morning',
@@ -82,7 +76,6 @@ describe('Ada Structured Daily Briefings', () => {
       matters: [],
       proactiveItems: [],
       bufferedDigestItems: [],
-      advisor,
       focusTopics: ['XOPC 仓库变更'],
     });
 
@@ -96,7 +89,6 @@ describe('Ada Structured Daily Briefings', () => {
       locale: 'zh',
       now: NOW,
       latestBriefing: briefing!,
-      advisor,
     });
     expect(starters.cards).toHaveLength(1);
     expect(starters.cards[0]).toMatchObject({

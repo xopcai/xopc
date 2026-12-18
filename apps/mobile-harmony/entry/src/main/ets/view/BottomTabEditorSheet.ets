@@ -178,7 +178,6 @@ export struct XopcBottomTabEditorSheet {
     if (tab === 'ada') return '助理';
     if (tab === 'more') return '更多';
     if (tab === 'conversations') return '对话';
-    if (tab === 'workbench') return '进展';
     if (tab === 'notes') return '笔记';
     if (tab === 'library') return '资料库';
     if (isPinnedSpaceTab(tab)) return this.spaceName(pinnedSpaceIdFromTab(tab));
@@ -187,7 +186,6 @@ export struct XopcBottomTabEditorSheet {
 
   private nativeSymbol(tab: XopcReplaceableMobileTab): Resource {
     if (tab === 'conversations') return $r('sys.symbol.ellipsis_bubble');
-    if (tab === 'workbench') return $r('sys.symbol.square_grid_2x2');
     if (tab === 'notes') return $r('sys.symbol.doc_text');
     return $r('sys.symbol.doc');
   }
@@ -584,9 +582,8 @@ export struct XopcBottomTabEditorSheet {
             appearance: this.assistant?.appearance ?? 'loopi',
             revision: this.assistant?.revision ?? 0,
           })
-        } else if (tab === 'conversations' || tab === 'workbench' || tab === 'more') {
-          Image(tab === 'conversations' ? $r('app.media.chat_dock_conversations')
-            : tab === 'workbench' ? $r('app.media.chat_dock_progress') : $r('app.media.chat_dock_more'))
+        } else if (tab === 'conversations' || tab === 'more') {
+          Image(tab === 'conversations' ? $r('app.media.chat_dock_conversations') : $r('app.media.chat_dock_more'))
             .width(20).height(20)
             .fillColor(this.selectedTab === tab ? this.colors.accent : this.colors.secondary)
         } else if (isPinnedSpaceTab(tab)) {

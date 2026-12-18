@@ -22,7 +22,6 @@ import {
   type LocalAppPreviewSnapshot,
   type MobileAppAccentPreset,
   type SpaceRecord,
-  type SpacesGlancesResponse,
   type StoreAppCatalogResponse,
   type StoreAppDetail,
   type StoreAppRemoveResult,
@@ -80,7 +79,6 @@ import { SpaceRecipeStore } from './recipe-store.js';
 import { SpaceRecipeExecutor } from './recipe-executor.js';
 import { SpaceBlueprintService } from './blueprint-service.js';
 import { SpaceShareService } from './share-service.js';
-import { evaluateSpaceGlances } from './surfacing-evaluator.js';
 import { readCollectionsFromWorkspace, SpaceRecordsStore } from './records-store.js';
 import { LocalAppStore } from './store.js';
 import { LocalAppSnapshotStore } from './snapshot-store.js';
@@ -311,15 +309,6 @@ export class LocalAppService {
         feeds: this.feeds,
       },
       emit: (event, payload) => this.options.emit(event, payload),
-    });
-  }
-
-  getGlances(nowMs?: number): SpacesGlancesResponse {
-    return evaluateSpaceGlances({
-      apps: this.list(),
-      layoutStore: this.layout,
-      recordsStore: this.records,
-      nowMs,
     });
   }
 

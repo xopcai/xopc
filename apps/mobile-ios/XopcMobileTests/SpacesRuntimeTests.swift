@@ -52,7 +52,7 @@ final class SpacesRuntimeTests: XCTestCase {
             calendar: calendar
         )
 
-        XCTAssertEqual(resolved.visibleBottomTabs.count, 5)
+        XCTAssertEqual(resolved.visibleBottomTabs.count, 4)
         XCTAssertEqual(resolved.visibleBottomTabs.first, .ada)
         XCTAssertEqual(resolved.relocatedCoreTabs, [.library, .notes])
         XCTAssertTrue(resolved.visibleBottomTabs.contains(.pinnedSpace("local-work")))
@@ -298,5 +298,28 @@ extension SpacesRuntimeTests {
         """
         let decoded = try JSONDecoder().decode(SpaceRecordDTO.self, from: Data(primitiveDataJSON.utf8))
         XCTAssertEqual(decoded.dataJSON, "{}")
+    }
+
+    func testLegacyWorkbenchLayoutDecodesLossilyAndBackfillsVacatedSlots() throws {
+        let legacyJSON = """
+        {
+          "desktopPins": ["local-water"],
+          "mobilePins": [],
+          "replacedMobileTabs": ["conversations", "notes", "workbench", "library"],
+          "mobileTabOrder": ["workbench", "more"],
+          "schedules": {},
+          "updatedAtMs": 42
+        }
+        """
+        let decoded = try JSONDecoder().decode(SpacesLayout.self, from: Data(legacyJSON.utf8))
+        XCTAssertEqual(decoded.desktopPins, ["local-water"])
+        XCTAssertEqual(decoded.replacedMobileTabs, [.conversations, .notes, .library])
+        let resolved = SpaceScheduleResolver.resolveMobileTabLayout(
+            layout: decoded,
+            installedExtensionIDs: ["local-water"],
+            preferFourCoreTabs: true
+        )
+        XCTAssertEqual(resolved.relocatedCoreTabs, [.conversations, .notes])
+        XCTAssertEqual(resolved.visibleBottomTabs, [.library, .ada, .more])
     }
 }

@@ -830,22 +830,6 @@ export class TaskRunRepository {
     return row.count;
   }
 
-  findActiveContinuingGoalRunId(
-    taskId: string,
-    db: DatabaseSync = getSqliteDatabase(),
-  ): string | undefined {
-    const row = db.prepare(
-      `SELECT run.run_id FROM task_runs run
-       JOIN home_followup_steps s ON s.task_id = run.task_id
-       JOIN home_followups g ON g.id = s.followup_id
-       WHERE (g.root_task_id = ? OR g.id = (SELECT followup_id FROM home_followup_steps WHERE task_id = ?))
-         AND run.parent_run_id IS NULL
-         AND run.status IN ('queued', 'running', 'waiting', 'verifying')
-       LIMIT 1`,
-    ).get(taskId, taskId) as { run_id: string } | undefined;
-    return row?.run_id;
-  }
-
   listActiveDependencyWaitIds(
     dependencyTaskId: string,
     db: DatabaseSync = getSqliteDatabase(),

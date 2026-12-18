@@ -6,8 +6,6 @@
     <string name="p0_tab_assistant">Ada</string>
     <string name="tab_assistant">Ada</string>
     <string name="tab_conversations">对话</string>
-    <string name="tab_workbench">工作台</string>
-    <string name="tab_progress">进展</string>
     <string name="progress_attention_count">%1$d 项待处理</string>
     <string name="library_title">资料库</string>
     <string name="chat_open_drawer">打开侧栏</string>
@@ -419,16 +417,9 @@
     <string name="progress_task_detail">任务详情</string>
     <string name="progress_back">返回</string>
     <string name="progress_task_missing">任务暂不可用，请刷新后重试。</string>
-    <string name="progress_summary">%1$d 项待处理 · %2$d 项进行中</string>
-    <string name="progress_action_required">待处理</string>
-    <string name="progress_frequent_tools">常用功能</string>
     <string name="progress_projects">项目</string>
     <string name="progress_automations">自动化</string>
     <string name="progress_load_failed">进展加载失败，点击重试</string>
-    <string name="progress_needs_you">需要你处理</string>
-    <string name="progress_ongoing">正在推进</string>
-    <string name="progress_upcoming">接下来</string>
-    <string name="progress_recent_closed">最近完成</string>
     <string name="progress_tasks_error">任务加载失败。</string>
     <string name="automation_filter">筛选自动化</string>
     <string name="automation_more">自动化操作</string>
@@ -647,10 +638,6 @@
     <string name="notes_untitled">无标题</string>
     <string name="notes_load_more">加载更多</string>
     <string name="notes_more_error">无法加载更多笔记，请重试。</string>
-    <string name="progress_home_action_confirm">此操作可能影响关联的工作项，是否继续？</string>
-    <string name="progress_home_action_error">无法确认此操作。请刷新并核对最新状态。</string>
-    <string name="progress_show_review">查看复核详情</string>
-    <string name="progress_hide_review">收起复核详情</string>
     <string name="progress_no_tasks">还没有任务。</string>
     <string name="progress_load_more">加载更多</string>
     <string name="progress_loading_more">加载中…</string>
@@ -681,9 +668,6 @@
     <string name="progress_project_status_completed">已完成</string>
     <string name="progress_project_status_cancelled">已取消</string>
     <string name="progress_project_status_archived">已归档</string>
-    <string name="progress_view_library">查看资料库</string>
-    <string name="progress_view_automations">查看自动化</string>
-    <string name="progress_overview_empty">暂时没有需要你处理的事项。</string>
     <string name="progress_loaded_count">已加载 %1$d 项任务</string>
     <string name="progress_new_task">新建任务</string>
     <string name="progress_create_task_prompt">在「项目名称」下创建任务：任务内容</string>
@@ -706,7 +690,6 @@
     <string name="task_chat_return_conversation">返回对话</string>
     <string name="task_chat_return_task">返回任务详情</string>
     <string name="task_chat_return_history">返回对话</string>
-    <string name="progress_delivered">已交付</string>
     <string name="progress_history">历史</string>
     <string name="progress_task_chat_error">无法打开任务对话，请重试。</string>
     <string name="assistant_task_scope_loading">发送前正在核对对话范围…</string>
@@ -1317,8 +1300,6 @@
     <string name="device_tool_contacts_prompt">请打开本机通讯录，让我选择一个联系人。</string>
     <string name="device_tool_calendar_prompt">查看今天手机日历的日程。</string>
     <string name="device_tool_location_prompt">获取我当前的位置。</string>
-    <string name="progress_attention_provider_setup">需要先配置模型服务，助手才能继续。</string>
-    <string name="progress_attention_interrupted_run">上次执行意外中断，可以从这里继续。</string>
     <string name="notes_search_files">搜索文件</string>
     <string name="file_space_upload">上传</string>
     <string name="file_space_upload_limit">请选择不超过 32 MB 的文件。</string>
@@ -1579,7 +1560,6 @@
     <string name="more_reorder_done">完成</string>
     <string name="more_move_earlier">向前移动</string>
     <string name="more_move_later">向后移动</string>
-    <string name="dock_search_progress">搜索进展</string>
     <string name="dock_search_page">在此页查找</string>
     <string name="dock_search_no_results">没有匹配的结果</string>
     <string name="dock_search_hint">搜索功能</string>
@@ -1636,4 +1616,18 @@
     <string name="starter_deck_action_started">已在后台启动</string>
     <string name="starter_deck_action_failed">操作未能完成，请稍后重试</string>
     <string name="starter_deck_count_badge">%1$d</string>
+  <string name="external_actions_title">外部动作审批</string>
+  <string name="external_action_approve">批准并执行</string>
+  <string name="external_action_discard">丢弃</string>
+  <string name="external_action_error">无法更新外部动作。</string>
+  <string name="external_action_status_pending">待审批</string>
+  <string name="external_action_status_approved">已批准</string>
+  <string name="external_action_status_executing">执行中</string>
+  <string name="external_action_status_executed">已执行</string>
+  <string name="external_action_status_failed">执行失败</string>
+  <string name="external_action_status_discarded">已丢弃</string>
+  <string name="ada_pending_approve">采纳</string>
+  <string name="ada_pending_handled">标记已处理</string>
+  <string name="ada_pending_digest">移入简报</string>
+  <string name="ada_pending_retry">重新加载主动事项</string>
 </resources>

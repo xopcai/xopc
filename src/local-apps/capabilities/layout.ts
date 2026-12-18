@@ -66,7 +66,7 @@ export function registerLocalAppLayoutCapabilities(
     id: 'xopc.local_apps.layout_patch',
     majorVersion: 1,
     effect: 'local-write',
-    description: 'Update mobile bottom bar pins (slots 0..1), replaced native mobile tabs (library|notes|workbench|conversations), desktop pins, or schedules, and broadcast the update to connected devices.',
+    description: 'Update mobile bottom bar pins (slots 0..1), replaced native mobile tabs (library|notes|conversations), desktop pins, or schedules, and broadcast the update to connected devices.',
     surfaces: ['agent', 'extension', 'http'],
     scopes: ['workspace.write'],
     input: LayoutPatchInputSchema,

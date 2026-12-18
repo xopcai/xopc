@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type { AutomationEventEnvelope } from '../automations/domain/types.js';
 import { hasCoveringOneShotFollowUp } from './proactivity/one-shot-coverage.js';
 import { evaluateFocusRulesForEvent } from './focus-rules.js';
+import { recordProactiveApprovalForAutonomy } from './graduated-autonomy.js';
 import { getSqliteDatabase, runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
 import {
   computeCoalesceKey,
@@ -960,7 +961,7 @@ export function recordProactiveExecutedAction(
       .get(itemId, ownerId) as unknown as ItemRow | undefined;
     if (!row) return undefined;
     const current = mapItem(row);
-    if (!current.humanResolution) return current;
+    if (!current.humanResolution || current.humanResolution.executedAction) return current;
     const nextResolution: ProactiveHumanResolution = {
       ...current.humanResolution,
       executedAction,
@@ -970,9 +971,26 @@ export function recordProactiveExecutedAction(
       SET human_resolution_json = ?, updated_at = ?
       WHERE id = ? AND owner_id = ?
     `).run(JSON.stringify(nextResolution), now, itemId, ownerId);
+    const parameters = current.proposedAction?.parameters;
+    recordProactiveApprovalForAutonomy({
+      ownerId,
+      kind: current.category,
+      projectId: current.provenance.matchedProjectId,
+      title: current.title,
+      risk: parameters?.externalWrite === true ? 'external_write' : parameters?.fileWrite === true ? 'file_write' : 'analysis',
+      now,
+    });
     const updated = db.prepare('SELECT * FROM proactive_items WHERE id = ?').get(itemId) as unknown as ItemRow;
     return mapItem(updated);
   });
+}
+
+export function countPendingProactiveItems(ownerId: string, now = Date.now()): number {
+  const row = getSqliteDatabase().prepare(`
+    SELECT COUNT(*) AS n FROM proactive_items WHERE owner_id = ?
+      AND tier IN ('tier_a_inbox', 'tier_s_chat') AND state IN ('ready', 'delivered') AND valid_until > ?
+  `).get(ownerId, now) as { n: number };
+  return Number(row.n);
 }
 
 export function getProactiveHubMetrics(ownerId: string, now = Date.now()): ProactiveHubMetrics {
@@ -984,7 +1002,7 @@ export function getProactiveHubMetrics(ownerId: string, now = Date.now()): Proac
     activeSubscriptions: count('SELECT COUNT(*) AS n FROM proactive_subscriptions WHERE owner_id = ? AND enabled = 1', ownerId),
     bufferingSignals: count("SELECT COUNT(*) AS n FROM proactive_coalesced_signals WHERE owner_id = ? AND status = 'buffering'", ownerId),
     droppedSignalsTotal: count("SELECT COALESCE(SUM(event_count), 0) AS n FROM proactive_coalesced_signals WHERE owner_id = ? AND status = 'dropped'", ownerId),
-    inboxPendingCount: count("SELECT COUNT(*) AS n FROM proactive_items WHERE owner_id = ? AND tier IN ('tier_a_inbox', 'tier_s_chat') AND state IN ('ready', 'delivered') AND valid_until > ?", ownerId, now),
+    inboxPendingCount: countPendingProactiveItems(ownerId, now),
     chatEscalatedCount: count("SELECT COUNT(*) AS n FROM proactive_items WHERE owner_id = ? AND tier = 'tier_s_chat'", ownerId),
     digestBufferedCount: count("SELECT COUNT(*) AS n FROM proactive_items WHERE owner_id = ? AND tier = 'tier_b_digest' AND state = 'buffered_digest' AND valid_until > ?", ownerId, now),
     actedCount: count("SELECT COUNT(*) AS n FROM proactive_items WHERE owner_id = ? AND state = 'acted'", ownerId),

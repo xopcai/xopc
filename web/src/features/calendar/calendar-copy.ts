@@ -72,15 +72,6 @@ export interface CalendarCopy {
     lessOptions: string;
     submitHint: string;
   };
-  homeCard: {
-    title: string;
-    openCalendar: string;
-    empty: string;
-    allDay: string;
-    moreCount: (count: number) => string;
-    conflictBadge: string;
-    nextUp: string;
-  };
 }
 
 const ZH_COPY: CalendarCopy = {
@@ -166,15 +157,6 @@ const ZH_COPY: CalendarCopy = {
     lessOptions: '收起更多选项',
     submitHint: '⌘↵ 快速创建',
   },
-  homeCard: {
-    title: '今日日程',
-    openCalendar: '打开日历',
-    empty: '今天暂无日程安排',
-    allDay: '全天',
-    moreCount: (count) => `还有 ${count} 项`,
-    conflictBadge: '冲突',
-    nextUp: '下一项',
-  },
 };
 
 const EN_COPY: CalendarCopy = {
@@ -259,15 +241,6 @@ const EN_COPY: CalendarCopy = {
     moreOptions: 'Add location, link, or more',
     lessOptions: 'Hide extra options',
     submitHint: '⌘↵ to create',
-  },
-  homeCard: {
-    title: "Today's schedule",
-    openCalendar: 'Open calendar',
-    empty: 'Clear schedule today',
-    allDay: 'All day',
-    moreCount: (count) => `+${count} more`,
-    conflictBadge: 'Overlap',
-    nextUp: 'Next',
   },
 };
 

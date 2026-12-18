@@ -47,7 +47,6 @@ struct AppRootView: View {
     @State private var dockSearchOpen = false
     @State private var dockSearchQuery = ""
     @State private var notesSearchOpen = false
-    @State private var dockWorkPage = WorkPage.progress
     @AppStorage("more.cardOrder") private var storedMoreOrder = ""
     @State private var moreMenu: MoreCardMenuSelection?
     @State private var moreEditingPage: String?
@@ -62,7 +61,6 @@ struct AppRootView: View {
     @State private var bottomSafeAreaInset: CGFloat = 0
     @State private var actionPanelVisible = false
     @State private var homeRetry = 0
-    @State private var pendingAttention = 0
     @State private var defaultAgentID = "main"
     @State private var availableAgentIDs: Set<String> = []
     @State private var startingNewConversationTask: Task<Void, Never>?
@@ -305,12 +303,6 @@ struct AppRootView: View {
 
     private var dockSearchTitle: LocalizedStringKey {
         switch appState.selectedTab {
-        case .workbench:
-            switch dockWorkPage {
-            case .progress: "搜索进展"
-            case .tasks: "搜索任务"
-            case .projects: "搜索项目"
-            }
         case .notes: "搜索笔记"
         case .library: "搜索资料"
         case .pinnedSpace: "在此页查找"
@@ -364,7 +356,6 @@ struct AppRootView: View {
                     sessionChatScreen(route: appState.ordinaryRootRoute, in: .conversations, root: true)
                 }
                 tabStack(for: .more) { morePage(in: .more, showsSidebar: true) }
-                tabStack(for: .workbench) { workbenchRoot }
                 if appState.selectedTab == .notes || appState.visibleBottomTabs.contains(.notes) {
                     tabStack(for: .notes) { notesRoot }
                 }
@@ -422,7 +413,6 @@ struct AppRootView: View {
                                 assistantWorking: assistantWorking || unreadState.assistantWorking(using: appState.gatewayConfiguration),
                                 conversationsUnread: unreadState.conversationsTotal(using: appState.gatewayConfiguration),
                                 conversationsWorking: unreadState.conversationsWorking(using: appState.gatewayConfiguration),
-                                pendingAttention: pendingAttention,
                                 bottomPadding: tabBarBottomPadding,
                                 onSelect: { tab in
                                     appState.switchTab(tab)
@@ -638,14 +628,6 @@ struct AppRootView: View {
                         viewedSession: viewed
                     )
                 }
-                .task(id: SidebarAttentionLoad(configuration: appState.gatewayConfiguration, language: language)) {
-                    let configuration = appState.gatewayConfiguration
-                    guard configuration.isUsableForNetwork else { return }
-                    while !Task.isCancelled {
-                        await loadAttention(using: configuration)
-                        do { try await Task.sleep(for: .seconds(30)) } catch { return }
-                    }
-                }
                 .task(id: appState.gatewayConfiguration) {
                     guard appState.gatewayConfiguration.isUsableForNetwork else { return }
                     await loadDefaultAgent(using: appState.gatewayConfiguration)
@@ -670,10 +652,8 @@ struct AppRootView: View {
                     sidebarStore.configure(scope: ComposerDraftStore.accountScope(configuration))
                     guard configuration.isUsableForNetwork else { return }
                     async let agents: Void = loadDefaultAgent(using: configuration)
-                    async let attention: Void = loadAttention(using: configuration)
                     await refreshSidebarModeData(using: configuration)
                     await agents
-                    await attention
                 }
                 .onChange(of: ComposerDraftStore.accountScope(appState.gatewayConfiguration)) {
                     sidebarMenuConversationID = nil
@@ -689,7 +669,6 @@ struct AppRootView: View {
                     sidebarNextCursor = nil
                     sidebarRequest = nil
                     sidebarHistoryError = false
-                    pendingAttention = 0
                     assistantWorking = false
                     assistantReadTarget = nil
                     sessionReadTarget = nil
@@ -759,13 +738,12 @@ struct AppRootView: View {
             scrollToLatestToken: appState.retapRevision(for: .ada),
             onRunningStateChanged: { assistantWorking = $0 },
             onOpenSidebar: isAdaRootActive ? { setSidebar(true) } : nil,
-            onOpenProgress: { appState.switchTab(.workbench) },
+            onOpenTasks: { appState.push(.tasks, in: .ada) },
             onOpenAssistantOverview: { appState.push(.assistantOverview(allowsConversationSharing: $0), in: .ada) },
             onOpenAssistantTask: { appState.openTaskChat(taskID: $0, in: .ada) },
             onConversationUnavailable: { _ in },
             onAssistantReadTargetChanged: { assistantReadTarget = $0 },
             assistantUnread: assistantUnreadLoad.viewed == nil ? nil : unreadState.assistantItem(using: configuration)?.asAssistantUnreadSnapshot,
-            pendingAttention: pendingAttention,
             sidebarOpen: sidebarOpen,
             homeChatError: assistantAgent.errorMessage,
             onRetryHomeChat: { homeRetry += 1 },
@@ -821,6 +799,7 @@ struct AppRootView: View {
 
     private enum MoreEntry: String, CaseIterable {
         case workshop = "more-spaces"
+        case tasks = "more-tasks"
         case projects = "more-projects"
         case automations = "more-automations"
         case notes = "more-notes"
@@ -831,7 +810,6 @@ struct AppRootView: View {
         case devices = "more-capability-devices"
         case agents = "more-capability-agents"
         case channels = "more-capability-channels"
-        case progress = "more-progress"
         case about = "more-about-you"
         case goals = "more-goals"
         case share = "more-share-center"
@@ -855,11 +833,11 @@ struct AppRootView: View {
             }
             switch self {
             case .workshop: return "应用工坊"
+            case .tasks: return "任务"
             case .projects: return "项目"
             case .automations: return "自动化"
             case .notes: return "笔记"
             case .library: return "资料库"
-            case .progress: return "进展"
             case .about: return "关于我"
             case .goals: return "目标"
             case .share: return "分享中心"
@@ -895,8 +873,7 @@ struct AppRootView: View {
 
     private func moreVisibleEntries(profile: Bool, query: String = "") -> [MoreEntry] {
         moreEntries.filter {
-            $0.isProfile == profile && ($0 != .progress || !appState.visibleBottomTabs.contains(.workbench))
-                && moreMatches($0.searchTitle, query: query)
+            $0.isProfile == profile && moreMatches($0.searchTitle, query: query)
         }
     }
 
@@ -1106,6 +1083,10 @@ struct AppRootView: View {
                 moreCard("应用工坊", icon: "MoreWorkshop", placement: placement, colors: (mobileTheme.action, mobileTheme.accentSoft)) {
                     appState.push(.spacesHub, in: tab)
                 }
+            case .tasks:
+                moreCard("任务", icon: "ChatDockProgress", placement: placement, colors: (mobileTheme.action, mobileTheme.accentSoft)) {
+                    appState.push(.tasks, in: tab)
+                }
             case .projects:
                 moreCard("项目", icon: "MoreProjects", placement: placement, colors: (mobileTheme.warningForeground, mobileTheme.warningFill)) {
                     appState.push(.projects, in: tab)
@@ -1121,10 +1102,6 @@ struct AppRootView: View {
             case .library:
                 moreCard("资料库", icon: "MoreLibrary", placement: placement, colors: (mobileTheme.secondary, mobileTheme.input), pinTab: .library) {
                     appState.push(.library, in: tab)
-                }
-            case .progress:
-                moreCard("进展", icon: "ChatDockProgress", placement: placement, colors: (mobileTheme.action, mobileTheme.accentSoft), pinTab: .workbench) {
-                    appState.push(.progress, in: tab)
                 }
             case .about, .goals, .share:
                 moreProfileEntry(entry, in: tab, page: page)
@@ -1346,7 +1323,6 @@ struct AppRootView: View {
     private func moreShortcutPresentation(_ tab: ReplaceableMobileTab) -> (LocalizedStringKey, String) {
         switch tab {
         case .conversations: ("对话", "bubble.left")
-        case .workbench: ("进展", "chart.bar.xaxis")
         case .notes: ("笔记", "note.text")
         case .library: ("资料库", "archivebox")
         }
@@ -1367,24 +1343,6 @@ struct AppRootView: View {
             } catch {
                 morePinFailed = true
             }
-        }
-    }
-
-    private var workbenchRoot: some View {
-        let configuration = appState.gatewayConfiguration
-        return WorkPagesView(
-            configuration: configuration,
-            initialPage: .progress,
-            isTabActive: appState.selectedTab == .workbench && appState.path(for: .workbench).isEmpty,
-            canSwipeToTasks: canDragSidebar && !sidebarPresented,
-            retapToken: appState.retapRevision(for: .workbench),
-            dockSearchQuery: appState.selectedTab == .workbench ? dockSearchQuery : "",
-            onDockSearchPage: { dockWorkPage = $0 },
-            onOpenSidebar: { setSidebar(true) },
-            onNavigate: { route in appState.push(route, in: .workbench) },
-            onOpenConversation: appState.openConversation
-        ) {
-            appState.switchTab(.library)
         }
     }
 
@@ -1512,16 +1470,13 @@ struct AppRootView: View {
                 },
                 onDelete: handleConversationDeleted
             ))
-        case .progress:
-            return AnyView(WorkPagesView(
+        case .tasks:
+            return AnyView(TasksView(
                 configuration: configuration,
-                initialPage: .progress,
-                isTabActive: appState.selectedTab == tab && appState.path(for: tab).last == .progress,
-                onNavigate: { appState.push($0, in: tab) },
-                onOpenConversation: appState.openConversation
-            ) {
-                appState.switchTab(.library)
-            })
+                isActive: appState.selectedTab == tab && appState.path(for: tab).last == .tasks,
+                onNavigate: { appState.push($0, in: tab) }
+            )
+            .mobilePlainPageTitle(Text("任务")))
         case .projects:
             return AnyView(ProjectsView(
                 configuration: configuration,
@@ -1649,7 +1604,6 @@ struct AppRootView: View {
                let conversation = appState.assistantConversation, conversation.id == agent.conversationId
             {
                 return AnyView(AssistantOverview(configuration: configuration, agent: agent, conversation: conversation,
-                                                 attention: pendingAttention,
                                                  allowsConversationSharing: allowsConversationSharing,
                                                  onEdit: { updated in
                                                      assistantAgent.applyProfile(updated, using: configuration)
@@ -2148,7 +2102,6 @@ struct AppRootView: View {
         switch tab {
         case .ada: "ada"
         case .conversations: "conversations"
-        case .workbench: "workbench"
         case .notes: "notes"
         case .library: "library"
         case .more: "more"
@@ -2160,7 +2113,6 @@ struct AppRootView: View {
         switch name {
         case "ada": .ada
         case "conversations": .conversations
-        case "workbench": .workbench
         case "notes": .notes
         case "library": .library
         case "more": .more
@@ -2350,26 +2302,12 @@ struct AppRootView: View {
         defaultAgentID = catalog.defaultId
         availableAgentIDs = Set(catalog.agents.map { $0.id.lowercased() })
     }
-
-    private func loadAttention(using configuration: GatewayConfiguration) async {
-        let resolvedLocale = (AppLanguage(rawValue: language) ?? .system).locale
-        if let home = try? await GatewayClient(configuration: configuration).fetchHome(locale: resolvedLocale.identifier),
-           !Task.isCancelled, configuration == appState.gatewayConfiguration
-        {
-            pendingAttention = home.needsUser.count
-        }
-    }
 }
 
 private struct HomeChatLoad: Hashable {
     let configuration: GatewayConfiguration
     let needsSelection: Bool
     let retry: Int
-}
-
-private struct SidebarAttentionLoad: Hashable {
-    let configuration: GatewayConfiguration
-    let language: String
 }
 
 private struct AssistantUnreadLoad: Hashable {

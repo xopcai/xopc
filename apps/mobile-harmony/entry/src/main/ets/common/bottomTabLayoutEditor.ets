@@ -19,7 +19,6 @@ export const MAX_MOBILE_PINNED_SPACES: number = 2;
 export const DEFAULT_MOBILE_REPLACEMENT_ORDER: XopcReplaceableMobileTab[] = [
   'library',
   'notes',
-  'workbench',
   'conversations',
 ];
 
@@ -63,7 +62,7 @@ export function toneForSpaceSeed(seed: string): string {
 }
 
 export function replaceableTabFromMobileTab(tab: XopcMobileTab): XopcReplaceableMobileTab | undefined {
-  if (tab === 'conversations' || tab === 'workbench' || tab === 'notes' || tab === 'library') {
+  if (tab === 'conversations' || tab === 'notes' || tab === 'library') {
     return tab;
   }
   return undefined;
@@ -124,7 +123,6 @@ export function normalizedReplacedMobileTabs(
 
 const DEFAULT_NON_ADA_CORE_ORDER: XopcMobileTab[] = [
   'conversations',
-  'workbench',
   'notes',
   'library',
 ];
@@ -755,7 +753,6 @@ export function applyBottomTabDrop(
 
 export function nativeTabChineseLabel(tab: XopcReplaceableMobileTab): string {
   if (tab === 'conversations') return '对话';
-  if (tab === 'workbench') return '工作台';
   if (tab === 'notes') return '笔记';
   return '资料库';
 }

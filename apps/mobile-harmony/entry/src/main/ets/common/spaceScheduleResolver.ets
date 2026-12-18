@@ -7,6 +7,7 @@ import {
   XopcMobileTab,
 } from './mobileTabNavigation';
 import {
+  isReplaceableMobileTab,
   XopcReplaceableMobileTab,
   XopcResolvedMobileTabLayout,
   XopcSpacesLayout,
@@ -16,7 +17,6 @@ import {
 const FALLBACK_REPLACEMENT_ORDER: XopcReplaceableMobileTab[] = [
   'library',
   'notes',
-  'workbench',
   'conversations',
 ];
 
@@ -140,20 +140,21 @@ export function resolveMobileTabLayout(
 
   const customOrder = layout.mobileTabOrder ?? [];
   const hasModernOrder = customOrder.includes('more');
-  // Legacy native order alone still represented the old five-tab dock.
+  // Legacy native order alone still represented the old dock.
   if (preferFourCoreTabs && !hasModernOrder && layout.replacedMobileTabs.length === 0 && resolvedPinIds.length === 0) {
     return {
       visibleBottomTabs: PRIMARY_MOBILE_TABS.slice(),
-      relocatedCoreTabs: ['notes', 'library'],
+      relocatedCoreTabs: ['library'],
       activeScheduledSpaceIds: scheduledNow,
     };
   }
   const replaced: XopcReplaceableMobileTab[] = [];
-  const minReplaced = resolvedPinIds.length;
-  const maxReplaced = Math.min(4, 3 + resolvedPinIds.length);
+  const replaceableCoreCount = CORE_MOBILE_TABS.length - 1;
+  const minReplaced = Math.max(0, replaceableCoreCount + resolvedPinIds.length - 4);
+  const maxReplaced = Math.min(replaceableCoreCount, (replaceableCoreCount - 1) + resolvedPinIds.length);
   for (const tab of layout.replacedMobileTabs) {
     if (replaced.length >= maxReplaced) break;
-    if (!replaced.includes(tab)) replaced.push(tab);
+    if (isReplaceableMobileTab(tab) && !replaced.includes(tab)) replaced.push(tab);
   }
   for (const tab of FALLBACK_REPLACEMENT_ORDER) {
     if (replaced.length >= minReplaced) break;
@@ -182,6 +183,10 @@ export function resolveMobileTabLayout(
       const mappedId = pinOriginMap.get(rawId) ?? rawId;
       const tab = isPinnedSpaceTab(token) ? pinnedSpaceTabId(mappedId) : token;
       if (defaultNonAda.includes(tab) && !shortcuts.includes(tab)) shortcuts.push(tab);
+    }
+    for (const tab of defaultNonAda) {
+      if (shortcuts.length >= 3) break;
+      if (!shortcuts.includes(tab)) shortcuts.push(tab);
     }
     shortcuts.splice(Math.min(1, shortcuts.length), 0, 'ada');
     shortcuts.push('more');

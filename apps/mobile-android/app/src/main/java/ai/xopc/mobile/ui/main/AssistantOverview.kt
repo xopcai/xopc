@@ -4,6 +4,7 @@ import ai.xopc.mobile.R
 import ai.xopc.mobile.gateway.AssistantDelivery
 import ai.xopc.mobile.gateway.AssistantDeliveryPage
 import ai.xopc.mobile.gateway.AssistantOverviewAccess
+import ai.xopc.mobile.gateway.AssistantPendingItem
 import ai.xopc.mobile.gateway.AssistantRecord
 import ai.xopc.mobile.gateway.AssistantWork
 import ai.xopc.mobile.gateway.AssistantWorkPage
@@ -37,6 +38,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
@@ -45,6 +48,7 @@ import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -120,6 +124,7 @@ internal fun AssistantOverview(
   onOpenSchedule: (String) -> Unit,
   onDelivery: (AssistantDelivery) -> Unit,
   modifier: Modifier = Modifier,
+  gatewayId: String? = null,
 ) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
@@ -141,6 +146,23 @@ internal fun AssistantOverview(
   var focusRuleRevision by remember { mutableIntStateOf(0) }
   var deliveryRevision by remember { mutableIntStateOf(0) }
   var busyIds by remember(agent.conversationId) { mutableStateOf<Set<String>>(emptySet()) }
+  var proactive by remember(access, gatewayId, agent.conversationId) {
+    mutableStateOf(AssistantOverviewList<List<AssistantPendingItem>>(loading = access != null && gatewayId != null))
+  }
+  var proactiveRevision by remember(gatewayId, agent.conversationId) { mutableIntStateOf(0) }
+  var pendingApproval by remember(gatewayId, agent.conversationId) { mutableStateOf<AssistantPendingItem?>(null) }
+
+  LaunchedEffect(access, gatewayId, agent.conversationId, proactiveRevision) {
+    if (access == null || gatewayId == null) return@LaunchedEffect
+    proactive = proactive.copy(loading = true, failed = false)
+    try {
+      proactive = AssistantOverviewList(runInterruptible(Dispatchers.IO) { access.pending(gatewayId) }, loading = false)
+    } catch (error: CancellationException) {
+      throw error
+    } catch (_: Exception) {
+      proactive = proactive.copy(loading = false, failed = true)
+    }
+  }
 
   LaunchedEffect(access, agent.conversationId, workRevision, workOffset) {
     val previous = work.value
@@ -256,6 +278,26 @@ internal fun AssistantOverview(
     }
   }
 
+  fun resolvePending(item: AssistantPendingItem, action: String) {
+    if (gatewayId == null) return
+    runMutation(key = "pending-${item.id}", block = { checkNotNull(access).resolvePending(gatewayId, item.id, action) },
+      onSuccess = {
+        proactive = proactive.copy(value = proactive.value.orEmpty().filterNot { it.id == item.id })
+        proactiveRevision++
+      })
+  }
+
+  pendingApproval?.let { item ->
+    AlertDialog(onDismissRequest = { pendingApproval = null },
+      title = { Text(stringResource(R.string.ada_pending_approve)) },
+      text = { Text(listOfNotNull(item.title, item.proposal, item.draft).joinToString("\n\n"),
+        modifier = Modifier.heightIn(max = 300.dp).verticalScroll(rememberScrollState())) },
+      dismissButton = { TextButton(onClick = { pendingApproval = null }) { Text(stringResource(android.R.string.cancel)) } },
+      confirmButton = { TextButton(onClick = { pendingApproval = null; resolvePending(item, "approve") }) {
+        Text(stringResource(R.string.ada_pending_approve))
+      } })
+  }
+
   AssistantOverviewContent(
     agent = agent,
     avatar = avatar,
@@ -267,6 +309,10 @@ internal fun AssistantOverview(
       if (next == AssistantOverviewTab.Library) libraryOpened = true
     },
     work = work,
+    proactive = proactive,
+    onProactiveRetry = { proactiveRevision++ },
+    onProactiveApprove = { item -> if (item.requiresApproval) pendingApproval = item else resolvePending(item, "approve") },
+    onProactiveDigest = { item -> resolvePending(item, "move_to_digest") },
     following = following,
     promotions = promotions,
     schedules = schedules,
@@ -370,6 +416,10 @@ internal fun AssistantOverviewContent(
   schedules: AssistantOverviewList<List<AutomationSummary>> = AssistantOverviewList(emptyList(), loading = false),
   focusRules: AssistantOverviewList<List<ProactiveFocusRule>> = AssistantOverviewList(emptyList(), loading = false),
   deliveries: AssistantOverviewList<AssistantDeliveryPage> = AssistantOverviewList(),
+  proactive: AssistantOverviewList<List<AssistantPendingItem>> = AssistantOverviewList(loading = false),
+  onProactiveRetry: () -> Unit = {},
+  onProactiveApprove: (AssistantPendingItem) -> Unit = {},
+  onProactiveDigest: (AssistantPendingItem) -> Unit = {},
   busyIds: Set<String> = emptySet(),
   onClose: () -> Unit = {},
   onEdit: () -> Unit = {},
@@ -420,7 +470,7 @@ internal fun AssistantOverviewContent(
   val current = work.value?.current.orEmpty()
   val needsAttention = current.filter { it.needsAttention }
   val active = current.filter { !it.needsAttention && !it.ended }
-  val attention = needsAttention.size + if (clarification != null) 1 else 0
+  val attention = needsAttention.size + proactive.value.orEmpty().size + (if (clarification != null) 1 else 0)
   val running = active.count { it.operationalState in setOf("running", "verifying") }
   val followingBadge = ProactivityRepository.followingBadgeCount(following.value, promotions.value, schedules.value)
 
@@ -510,7 +560,7 @@ internal fun AssistantOverviewContent(
               item("tasks-loading") { XopcListSkeleton(rows = 3) }
             }
 
-            if (attention > 0) {
+            if (attention > 0 || proactive.failed) {
               item("tasks-attention-header") { OverviewSection(stringResource(R.string.assistant_overview_attention)) }
             }
             clarification?.let { question ->
@@ -526,6 +576,27 @@ internal fun AssistantOverviewContent(
               }
             }
             items(needsAttention, key = { it.id }) { task -> OverviewTaskRow(task, onTask) }
+            if (proactive.loading && proactive.value == null) item("proactive-loading") { XopcListSkeleton(rows = 1) }
+            if (proactive.failed) item("proactive-error") {
+              TextButton(onClick = onProactiveRetry, enabled = !proactive.loading) {
+                Text(stringResource(R.string.ada_pending_retry))
+              }
+            }
+            items(proactive.value.orEmpty(), key = { "pending-${it.id}" }) { item ->
+              Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+                Text(item.title, style = MaterialTheme.typography.titleSmall)
+                Text(item.summary, style = MaterialTheme.typography.bodySmall)
+                val enabled = !proactive.failed && "pending-${item.id}" !in busyIds
+                Row {
+                  TextButton(enabled = enabled, onClick = { onProactiveApprove(item) }) {
+                    Text(stringResource(if (item.requiresApproval) R.string.ada_pending_approve else R.string.ada_pending_handled))
+                  }
+                  TextButton(enabled = enabled, onClick = { onProactiveDigest(item) }) {
+                    Text(stringResource(R.string.ada_pending_digest))
+                  }
+                }
+              }
+            }
 
             if (active.isNotEmpty()) {
               item("tasks-current-header") { OverviewSection(stringResource(R.string.assistant_overview_current)) }
@@ -552,7 +623,7 @@ internal fun AssistantOverviewContent(
               items(tasks, key = { it.id }) { task -> OverviewTaskRow(task, onTask) }
             }
 
-            val tasksEmpty = !work.loading && !work.failed &&
+            val tasksEmpty = !work.loading && !work.failed && !proactive.loading && !proactive.failed && proactive.value.orEmpty().isEmpty() &&
               clarification == null && needsAttention.isEmpty() && active.isEmpty() && history.isEmpty()
             if (tasksEmpty) {
               item("tasks-empty") {

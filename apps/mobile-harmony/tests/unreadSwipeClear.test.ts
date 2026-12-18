@@ -146,11 +146,11 @@ describe('HarmonyOS unread swipe-clear geometry & state machine', () => {
   it('only allows conversations and ada tabs with unread > 0', () => {
     expect(isUnreadClearableTab('conversations')).toBe(true);
     expect(isUnreadClearableTab('ada')).toBe(true);
-    expect(isUnreadClearableTab('workbench')).toBe(false);
+    expect(isUnreadClearableTab('notes')).toBe(false);
     expect(isUnreadClearableTab('more')).toBe(false);
 
     const state = new XopcUnreadSwipeState();
-    expect(state.beginPress('workbench', 5, 200, 760)).toBe(0);
+    expect(state.beginPress('notes', 5, 200, 760)).toBe(0);
     expect(state.beginPress('conversations', 0, 100, 760)).toBe(0);
     expect(state.phase).toBe('idle');
   });
@@ -281,7 +281,7 @@ describe('HarmonyOS unread swipe-clear geometry & state machine', () => {
     // Guard against ArkUI V2 @Builder pass-by-value freezing tab badge counts after unread clears.
     expect(tabBar).toContain('if (this.badgeCountForTab(tab) > 0)');
     expect(tabBar).toContain('Text(this.badgeText(this.badgeCountForTab(tab)))');
-    expect(tabBar).not.toMatch(/this\.(?:tabBadge|iconTabContent|iconTab)\([^)]*this\.(?:conversationsUnread|assistantUnread|pendingAttention)/);
+    expect(tabBar).not.toMatch(/this\.(?:tabBadge|iconTabContent|iconTab)\([^)]*this\.(?:conversationsUnread|assistantUnread)/);
     expect(overlay).not.toMatch(/['"]#[0-9a-fA-F]{6,8}['"]/);
     expect(home).toContain('XopcUnreadClearOverlay(');
     expect(home).toContain('handleClearTabUnread(');

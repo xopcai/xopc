@@ -473,7 +473,6 @@ extension BottomTabEditorSheet {
         return switch tab {
         case .ada: agentName.isEmpty ? "Ada" : agentName
         case .conversations: nativeLabel(.conversations)
-        case .workbench: nativeLabel(.workbench)
         case .notes: nativeLabel(.notes)
         case .library: nativeLabel(.library)
         case .more: "More"

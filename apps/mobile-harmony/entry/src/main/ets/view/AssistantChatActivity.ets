@@ -50,7 +50,8 @@ export struct XopcAssistantChatActivity {
   @Local visibleTaskId: string = '';
 
   @Computed get attentionCount(): number {
-    return this.model.attention.length + (assistantPromptNeedsAttention(this.promptId, this.model.attention) ? 1 : 0);
+    return this.model.attention.length + this.model.inboxPendingCount
+      + (assistantPromptNeedsAttention(this.promptId, this.model.attention) ? 1 : 0);
   }
 
   @Computed get taskIndex(): number {

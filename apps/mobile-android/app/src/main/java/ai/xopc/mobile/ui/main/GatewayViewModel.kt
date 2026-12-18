@@ -66,15 +66,11 @@ import ai.xopc.mobile.gateway.ConnectionWaitSnapshot
 import ai.xopc.mobile.gateway.TaskWelcomeInfo
 import ai.xopc.mobile.gateway.ProjectWelcomeInfo
 import ai.xopc.mobile.gateway.ProgressRepository
-import ai.xopc.mobile.gateway.ProgressDelivery
-import ai.xopc.mobile.gateway.ProgressItem
-import ai.xopc.mobile.gateway.ProgressHomeAction
 import ai.xopc.mobile.gateway.ProgressTask
 import ai.xopc.mobile.gateway.ConversationHistoryScope
 import ai.xopc.mobile.gateway.ProgressProject
 import ai.xopc.mobile.gateway.ProgressProjectSession
 import ai.xopc.mobile.gateway.AutomationRepository
-import ai.xopc.mobile.gateway.AutomationMetrics
 import ai.xopc.mobile.gateway.AutomationSummary
 import ai.xopc.mobile.gateway.AutomationRunSummary
 import ai.xopc.mobile.gateway.AutomationRunEvent
@@ -150,16 +146,9 @@ private fun Exception.isChatConnectionError(): Boolean = this is IOException ||
 
 data class ProgressUiState(
   val gatewayId: String? = null,
-  val needsUser: List<ProgressItem> = emptyList(),
-  val background: List<ProgressItem> = emptyList(),
-  val deliveries: List<ProgressDelivery> = emptyList(),
   val tasks: List<ProgressTask> = emptyList(),
   val taskTotal: Int = 0,
   val loading: Boolean = false,
-  val homeLoading: Boolean = false,
-  val homeError: Boolean = false,
-  val homeActionBusy: Boolean = false,
-  val homeActionError: Boolean = false,
   val tasksError: Boolean = false,
   val loadingMore: Boolean = false,
   val moreError: Boolean = false,
@@ -204,7 +193,6 @@ data class ProgressUiState(
   val createdTaskId: String? = null,
   val taskChatBusy: Boolean = false,
   val taskChatError: Boolean = false,
-  val automationMetrics: AutomationMetrics? = null,
   val automations: AutomationUiState = AutomationUiState(),
 )
 data class AutomationUiState(
@@ -756,8 +744,6 @@ class GatewayViewModel internal constructor(application: Application, private va
   private var referenceJob: Job? = null
   private var referenceRevision = 0
   private var progressJob: Job? = null
-  private var progressHomeJob: Job? = null
-  private var progressMetricsJob: Job? = null
   private var progressMoreJob: Job? = null
   private var progressDetailJob: Job? = null
   private var progressCommandJob: Job? = null
@@ -786,7 +772,6 @@ class GatewayViewModel internal constructor(application: Application, private va
   private var noteDetailRevision = 0
   private var automationRevision = 0
   private var progressRevision = 0
-  private var progressHomeRevision = 0
   private var progressDetailRevision = 0
   private var progressCommandRevision = 0
   private var projectsRevision = 0
@@ -2533,77 +2518,6 @@ class GatewayViewModel internal constructor(application: Application, private va
     }
   }
 
-  fun refreshProgress() {
-    refreshProgressHome()
-    refreshProgressTasks()
-  }
-
-  fun refreshProgressHome() {
-    val gatewayId = mutableState.value.profile?.gatewayId ?: return
-    progressHomeJob?.cancel()
-    progressMetricsJob?.cancel()
-    val revision = ++progressHomeRevision
-    mutableState.update { state ->
-      val previous = state.progress.takeIf { it.gatewayId == gatewayId } ?: ProgressUiState(gatewayId = gatewayId)
-      state.copy(progress = previous.copy(homeLoading = true, homeError = false))
-    }
-    progressHomeJob = viewModelScope.launch {
-      val locale = LanguagePreference.localizedContext(getApplication()).resources.configuration.locales[0]
-      val language = if (locale.language.startsWith("zh")) "zh" else "en"
-      try {
-        val home = runInterruptible(Dispatchers.IO) { progressRepository.home(language) }
-        if (revision == progressHomeRevision && mutableState.value.profile?.gatewayId == gatewayId) mutableState.update {
-          it.copy(progress = it.progress.copy(needsUser = home.needsUser, background = home.background, deliveries = home.deliveries))
-        }
-      } catch (error: CancellationException) { throw error }
-      catch (_: Exception) {
-        if (revision == progressHomeRevision && mutableState.value.profile?.gatewayId == gatewayId) mutableState.update {
-          it.copy(progress = it.progress.copy(homeError = true))
-        }
-      }
-      if (revision == progressHomeRevision && mutableState.value.profile?.gatewayId == gatewayId) mutableState.update {
-        it.copy(progress = it.progress.copy(homeLoading = false))
-      }
-    }
-    progressMetricsJob = viewModelScope.launch {
-      try {
-        val metrics = runInterruptible(Dispatchers.IO) { automationRepository.metrics() }
-        if (revision == progressHomeRevision && mutableState.value.profile?.gatewayId == gatewayId) mutableState.update {
-          it.copy(progress = it.progress.copy(automationMetrics = metrics))
-        }
-      } catch (error: CancellationException) { throw error }
-      catch (_: Exception) {
-        if (revision == progressHomeRevision && mutableState.value.profile?.gatewayId == gatewayId) mutableState.update {
-          it.copy(progress = it.progress.copy(automationMetrics = null))
-        }
-      }
-    }
-  }
-
-  fun actOnProgressHome(action: ProgressHomeAction) {
-    val gatewayId = mutableState.value.profile?.gatewayId ?: return
-    if (mutableState.value.progress.homeActionBusy) return
-    mutableState.update { it.copy(progress = it.progress.copy(homeActionBusy = true, homeActionError = false)) }
-    viewModelScope.launch {
-      try {
-        runInterruptible(Dispatchers.IO) { progressRepository.act(action) }
-        if (mutableState.value.profile?.gatewayId == gatewayId) refreshProgressHome()
-      } catch (error: CancellationException) { throw error }
-      catch (_: Exception) {
-        if (mutableState.value.profile?.gatewayId == gatewayId) mutableState.update {
-          it.copy(progress = it.progress.copy(homeActionError = true))
-        }
-      } finally {
-        if (mutableState.value.profile?.gatewayId == gatewayId) mutableState.update {
-          it.copy(progress = it.progress.copy(homeActionBusy = false))
-        }
-      }
-    }
-  }
-
-
-
-
   fun loadAutomations() {
     val gatewayId = mutableState.value.profile?.gatewayId ?: return
     automationJob?.cancel()
@@ -3204,7 +3118,6 @@ class GatewayViewModel internal constructor(application: Application, private va
           state.copy(progress = progress.copy(detailTask = selected, commandBusy = false,
             tasks = progress.tasks.map { if (it.id == updated.id) updated else it }))
         }
-        if (mutableState.value.profile?.gatewayId == gatewayId) refreshProgressHome()
       } catch (error: CancellationException) { throw error }
       catch (_: Exception) {
         if (revision == progressCommandRevision && mutableState.value.profile?.gatewayId == gatewayId) {
@@ -3668,7 +3581,7 @@ class GatewayViewModel internal constructor(application: Application, private va
     }
     val readers = listOf(searchJob, recentConversationsJob, historyJob, desktopTargetJob, olderHistoryJob, runStateJob, modelJob, agentJob,
       contextJob, contextPanelJob, connectionWaitJob, clarificationJob, secretRequestJob, secretRequestPollJob, referenceJob, suggestionJob,
-      progressJob, progressHomeJob, progressMetricsJob, progressMoreJob, progressDetailJob, progressCommandJob, progressEditJob,
+      progressJob, progressMoreJob, progressDetailJob, progressCommandJob, progressEditJob,
       projectsJob, projectDetailJob, automationJob, notesJob, sharesJob, noteDetailJob, noteHistoryJob,
       noteSnapshotJob, noteRestoreJob, assistantJob, deleteJob)
     clarificationAttempt = null
@@ -3682,7 +3595,7 @@ class GatewayViewModel internal constructor(application: Application, private va
     realtime.watchRun(null)
     listRevision++; historyRevision++; contextRevision++; contextPanelRevision++
     connectionWaitRevision++; referenceRevision++
-    progressRevision++; progressHomeRevision++; progressDetailRevision++
+    progressRevision++; progressDetailRevision++
     projectsRevision++; projectDetailRevision++; automationRevision++
     notesRevision++; noteDetailRevision++
     sharesRevision++

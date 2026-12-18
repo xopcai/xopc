@@ -84,7 +84,7 @@ const appTools = [
       type: 'object',
       properties: {
         target: { enum: ['tab', 'space', 'spaces_hub', 'bottom_tab_editor', 'settings', 'search'] },
-        tab: { enum: ['ada', 'conversations', 'workbench', 'notes', 'library'] },
+        tab: { enum: ['ada', 'conversations', 'notes', 'library'] },
         spaceId: { type: 'string', minLength: 1, maxLength: 128 },
       },
       required: ['target'],

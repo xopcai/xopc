@@ -20,21 +20,15 @@ import {
   type ConnectorLearningCoordinator,
 } from '../../connectors/learning-coordinator.js';
 import { startConnectorSupervisor, type ConnectorSupervisor } from '../../connectors/supervisor.js';
-import { HomeCapabilityPreflightService } from '../../home-intelligence/capability-preflight.js';
-import { HomeAdviceGenerator } from '../../home-intelligence/generator.js';
-import { HomeIntelligenceHost } from '../../home-intelligence/host.js';
-import { HomeSnapshotBuilder } from '../../home-intelligence/snapshot.js';
 import {
   startConnectedKnowledgeCoordinator,
   type ConnectedKnowledgeCoordinator,
 } from '../../knowledge/index.js';
-import { listKnowledgeItems } from '../../knowledge-memory/index.js';
 import { runMemoryMaintenance } from '../../memory-maintenance/index.js';
 import { runDreamingConsolidation } from '../../memory-store/index.js';
 import { synthesizeNextTurnTendencies } from '../next-turn-suggestions/tendency-learner.js';
 import type { NotificationService } from '../../notifications/service.js';
 import { reconcileProactivityAutomation } from '../../proactive-hub/proactivity/automation.js';
-import { listInterestCandidates, userText } from '../../proactive-hub/proactivity/repository.js';
 import { ProactivityService, type ProactiveOutreachNotificationDetails } from '../../proactive-hub/proactivity/service.js';
 import { getAssistant, resolveAssistantOwnerId } from '../../assistant/repository.js';
 import {
@@ -52,36 +46,27 @@ import {
   type WatchedFolderDescriptor,
 } from '../../proactive-hub/index.js';
 import { getProactivitySettings } from '../../proactive-hub/proactivity/settings.js';
-import {
-  isOpportunityEligibleForPrivateDraft,
-  preparePrivateDraftForOpportunity,
-} from '../../home-intelligence/draft-preparer.js';
 import type { ProjectService } from '../../projects/index.js';
 import type { RealtimeRuntime } from '../../realtime/runtime.js';
 import { resolveAgentMainConversationId } from '../../routing/agent-session-key.js';
 import { getDefaultAgentId } from '../../routing/resolve-route.js';
 import type { SessionIndex } from '../../session/index.js';
 import { onSessionTranscriptUpdate } from '../../session/transcript-events.js';
-import { getSessionMetadata, listSessionMetadata } from '../../storage/sqlite/session-repository.js';
-import { readCurrentTranscriptId } from '../../storage/sqlite/session-instance-repository.js';
-import { getSqliteDatabase } from '../../storage/sqlite/transaction.js';
+import { getSessionMetadata } from '../../storage/sqlite/session-repository.js';
 import { TaskApplicationService, TaskRepository } from '../../tasks/index.js';
-import { resolveUserContextSessionAccess } from '../../user-context/access-policy.js';
-import { resolveKnowledgeReadPolicy } from '../../user-context/config.js';
 import { getUserProfileSnapshot } from '../../user-model/profile.js';
 import { createLogger } from '../../utils/logger.js';
 import type { VoiceRealtimeRuntime } from '../../voice/realtime/runtime.js';
 import type { WorkDiscoveryService } from '../../work-discovery/service.js';
 import { prepareAutomationAgentSession } from '../automation-agent-session.js';
 import { deliverAutomationCompletion } from '../automation-completion-delivery.js';
-import { reconcileHomeIntelligenceAutomation } from '../home-intelligence-automation-reconciler.js';
 import { reconcileMemoryMaintenanceAutomations } from '../memory-maintenance-automation-reconciler.js';
 import type { GatewayStartupTrace } from '../startup-trace.js';
 import type { GatewayAgentRunner } from './agent-runner.js';
 
 const log = createLogger('Gateway:ProactiveAutomation');
 
-export function resolveHomeIntelligenceLocale(config: Config): 'zh' | 'en' {
+export function resolveProactiveLocale(config: Config): 'zh' | 'en' {
   try {
     const profileLocale = getUserProfileSnapshot().locale?.trim().toLowerCase();
     if (profileLocale?.startsWith('zh')) return 'zh';
@@ -99,90 +84,6 @@ export function resolveHomeIntelligenceLocale(config: Config): 'zh' | 'en' {
     // Ignore Intl errors in constrained environments.
   }
   return 'en';
-}
-
-function isSafeHomeExcerpt(text: string): boolean {
-  const trimmed = text.trim();
-  if (!trimmed) return false;
-  const sensitivity = inferMemorySensitivity(trimmed);
-  return sensitivity !== 'secret' && sensitivity !== 'regulated';
-}
-
-function readRecentSessionExcerpt(conversationId: string): string | undefined {
-  try {
-    const db = getSqliteDatabase();
-    const transcriptId = readCurrentTranscriptId(db, conversationId);
-    if (!transcriptId) return undefined;
-    const rows = db.prepare(`
-      SELECT payload_json
-      FROM transcript_entries
-      WHERE transcript_id = ? AND role IN ('user', 'assistant')
-      ORDER BY seq DESC
-      LIMIT 4
-    `).all(transcriptId) as Array<{ payload_json: string }>;
-    const snippets: string[] = [];
-    for (const row of rows.reverse()) {
-      const parsed = JSON.parse(row.payload_json) as { role?: string; content?: unknown };
-      const text = userText(parsed).replace(/\s+/gu, ' ').trim();
-      if (!text || !isSafeHomeExcerpt(text)) continue;
-      snippets.push(text.slice(0, 140));
-    }
-    if (!snippets.length) return undefined;
-    return snippets.slice(-2).join(' / ').slice(0, 320);
-  } catch {
-    return undefined;
-  }
-}
-
-function listRecentNotesForHome(): Array<{ id: string; title: string; snippet?: string; updatedAt: number }> {
-  try {
-    const db = getSqliteDatabase();
-    const rows = db.prepare(`
-      SELECT note_id, title, snippet, updated_at
-      FROM notes
-      WHERE status IN ('inbox', 'processed')
-      ORDER BY updated_at DESC
-      LIMIT 8
-    `).all() as Array<{ note_id: string; title: string | null; snippet: string | null; updated_at: number }>;
-    return rows.flatMap((row) => {
-      const title = (row.title ?? '').trim();
-      const snippet = (row.snippet ?? '').replace(/\s+/gu, ' ').trim();
-      const combined = `${title} ${snippet}`.trim();
-      if (!combined || !isSafeHomeExcerpt(combined)) return [];
-      return [{
-        id: row.note_id,
-        title: title || snippet.slice(0, 60),
-        ...(snippet ? { snippet: snippet.slice(0, 320) } : {}),
-        updatedAt: row.updated_at,
-      }];
-    });
-  } catch {
-    return [];
-  }
-}
-
-function listHighConfidenceInterestsForHome(
-  ownerId: string,
-  config: Config,
-): Array<{ id: string; subject: string; summary: string; updatedAt: number; expiresAt: number }> {
-  try {
-    const personal = getAssistant(ownerId);
-    if (!personal || !resolveUserContextSessionAccess(config, personal.conversationId).userModel) {
-      return [];
-    }
-    return listInterestCandidates(personal.conversationId)
-      .filter((item) => item.status === 'candidate' && item.independentDays >= 2)
-      .filter((item) => isSafeHomeExcerpt(`${item.subject} ${item.summary}`))
-      .map((item) => ({
-        id: item.id,
-        subject: item.subject,
-        summary: item.summary,
-        updatedAt: item.lastSupportedAt,
-        expiresAt: item.expiresAt,
-      }));
-  } catch {
-    return [];
-  }
 }
 
 export interface GatewayProactiveAutomationDeps {
@@ -212,7 +113,6 @@ export class GatewayProactiveAutomationCoordinator {
   readonly webWatchProducer: WebWatchSignalProducer;
   readonly matterInvestigator: MatterInvestigatorService;
 
-  private homeIntelligenceHost: HomeIntelligenceHost | null = null;
   private connectorSupervisor: ConnectorSupervisor | null = null;
   private connectorLearningCoordinator: ConnectorLearningCoordinator | null = null;
   private managedComposioEventPoller?: ManagedComposioEventPoller;
@@ -397,89 +297,6 @@ export class GatewayProactiveAutomationCoordinator {
     });
   }
 
-  get homeIntelligence(): HomeIntelligenceHost {
-    if (!this.homeIntelligenceHost) throw new Error('Home intelligence is not running');
-    return this.homeIntelligenceHost;
-  }
-
-  get optionalHomeIntelligence(): HomeIntelligenceHost | null {
-    return this.homeIntelligenceHost;
-  }
-
-  initializeHomeIntelligenceHost(): HomeIntelligenceHost {
-    const homeCapabilities = new HomeCapabilityPreflightService({
-      config: () => this.deps.getConfig(),
-      agentId: () => resolveDefaultAgentId(),
-      skills: (agentId) => this.deps.getAgentService().getAgentSkillAvailability(agentId).skills,
-      principalId: 'local-owner',
-    });
-    this.homeIntelligenceHost = new HomeIntelligenceHost(getSqliteDatabase(), {
-      principal: { ownerId: 'local-owner', workspaceId: this.deps.getWorkspacePath() },
-      automations: this.deps.automationService,
-      stopRoutineConversation: async (conversationId) => {
-        const active = this.deps.agentRunner.listActiveRuns().filter((run) => run.conversationId === conversationId);
-        const stopped = await Promise.all(active.map((run) => this.deps.agentRunner.abortAgentRun(run.runId)));
-        return stopped.every((result) => result.idle);
-      },
-      canObserve: (id) => resolveUserContextSessionAccess(this.deps.getConfig(), id).crossSessionHistory,
-      snapshot: new HomeSnapshotBuilder({
-        projects: () => this.deps.projects.list({ limit: 500 }).items,
-        tasks: () => new TaskRepository().list({ limit: 200 }),
-        knowledge: () => listKnowledgeItems({ statuses: ['active'], limit: 200 }),
-        knowledgePolicy: () => {
-          const cfg = this.deps.getConfig();
-          return cfg.userContext.knowledgeMemory.enabled
-            ? resolveKnowledgeReadPolicy(cfg.userContext.knowledgeMemory)
-            : { scopes: [], contentSources: [] };
-        },
-        sessions: () => listSessionMetadata({ limit: 50, excludeArchived: true }).items,
-        sessionExcerpt: (conversationId) => {
-          const cfg = this.deps.getConfig();
-          if (!resolveUserContextSessionAccess(cfg, conversationId).crossSessionHistory) return undefined;
-          return readRecentSessionExcerpt(conversationId);
-        },
-        notes: () => listRecentNotesForHome(),
-        interests: () => listHighConfidenceInterestsForHome(resolveAssistantOwnerId(), this.deps.getConfig()),
-      }),
-      generator: new HomeAdviceGenerator(() => this.deps.getConfig()),
-      capabilities: () => homeCapabilities.inventory(),
-      resolveCapabilities: (requirements, options) => homeCapabilities.resolve(requirements, options),
-      publish: (type, payload) => {
-        this.deps.realtime.broker.publish('gateway', type, payload);
-        if (type === 'home.advisor.updated') {
-          const locale = resolveHomeIntelligenceLocale(this.deps.getConfig());
-          const advisor = this.homeIntelligenceHost?.getAdvisor(locale);
-          if (advisor?.state === 'ready' && isOpportunityEligibleForPrivateDraft(advisor.primary)) {
-            void preparePrivateDraftForOpportunity({
-              ownerId: resolveAssistantOwnerId(),
-              opportunity: advisor.primary,
-              locale,
-            }).catch((err) => {
-              log.debug({ err, opportunityId: advisor.primary.id, phase: 'draft_first_prepare' }, 'Skipped automatic private draft preparation');
-            });
-          }
-        }
-      },
-      notifyOpportunity: (payload) => this.deps.emit('home.opportunity.ready', payload),
-      locale: () => resolveHomeIntelligenceLocale(this.deps.getConfig()),
-      enabled: () => {
-        const cfg = this.deps.getConfig();
-        return cfg.userContext.enabled && cfg.userContext.homeIntelligence.enabled;
-      },
-      dispatchTaskRuns: () => this.deps.dispatchTaskRuns(),
-    });
-    return this.homeIntelligenceHost;
-  }
-
-  startHomeIntelligenceHost(): void {
-    this.homeIntelligenceHost?.start();
-  }
-
-  stopHomeIntelligenceHost(): void {
-    this.homeIntelligenceHost?.stop();
-    this.homeIntelligenceHost = null;
-  }
-
   wireAutomationDeps(agentService: AgentService, includeEventProjection: boolean): void {
     this.deps.automationService.setDeps({
       getConfig: () => this.deps.getConfig(),
@@ -514,11 +331,6 @@ export class GatewayProactiveAutomationCoordinator {
         if (result.ok && result.runId) this.deps.dispatchTaskRuns();
         if (result.ok === false) return { ok: false, reason: result.reason };
         return { ok: true, ...(result.runId ? { runId: result.runId } : {}) };
-      },
-      executeRoutine: (input) => {
-        const routines = this.homeIntelligenceHost?.routines;
-        if (!routines) throw new Error('Routine execution is unavailable');
-        return routines.execute(input);
       },
       executeBrowserWorkflow: async ({ action, run, signal, selfHeal }) => {
         const runtime = agentService.getBrowserRuntime();
@@ -578,8 +390,6 @@ export class GatewayProactiveAutomationCoordinator {
   async initializeAutomationsAndProactivity(trace: GatewayStartupTrace): Promise<void> {
     this.startSessionTranscriptEventIngestion();
     await trace.measure('automations.initialize', () => this.deps.automationService.initialize());
-    await trace.measure('homeIntelligence.reconcileAutomation', () =>
-      reconcileHomeIntelligenceAutomation(this.deps.automationService));
     this.personalProactivity.start();
     this.proactiveHub.start();
     await trace.measure('personalProactivity.reconcile', () =>
@@ -680,7 +490,7 @@ export class GatewayProactiveAutomationCoordinator {
       const bufferedDigestItems = listBufferedDigestCandidates(ownerId);
       const digest = this.proactiveHub.flushDigest();
       const settings = getProactivitySettings(ownerId);
-      const locale = resolveHomeIntelligenceLocale(this.deps.getConfig());
+      const locale = resolveProactiveLocale(this.deps.getConfig());
       let localHour = new Date().getUTCHours();
       try {
         localHour = Number(new Intl.DateTimeFormat('en-GB', {
@@ -692,15 +502,11 @@ export class GatewayProactiveAutomationCoordinator {
         // Fall back to UTC hour if settings.timezone is an invalid IANA string.
       }
       const window = localHour < 14 ? 'morning' : 'evening';
-      const advisor = (() => {
-        try { return this.homeIntelligenceHost?.getAdvisor(locale); } catch { return undefined; }
-      })();
       const briefing = generateDailyBriefing({
         ownerId,
         window,
         locale,
         timezone: settings.timezone,
-        advisor,
         bufferedDigestItems,
       });
       if (briefing) {
@@ -718,10 +524,6 @@ export class GatewayProactiveAutomationCoordinator {
             ? `Pulse digest created: ${digest.id}`
             : 'Daily briefing and pulse digest buffer were empty',
       };
-    }
-    if (input.capability === 'home.advisor.refresh') {
-      const generationId = this.homeIntelligence.requestRefresh('scheduled_refresh', `automation:${input.runId}`);
-      return { summary: generationId === 'disabled' ? 'Home AI suggestions are disabled' : `Home advice refresh queued: ${generationId}` };
     }
     const config = this.deps.getConfig();
     const maintenance = config.userContext.userModel.maintenance;
@@ -897,19 +699,5 @@ export class GatewayProactiveAutomationCoordinator {
       }
     }
     if (event.type.startsWith('task.')) this.deps.emit(event.type, event.payload);
-    const config = this.deps.getConfig();
-    if (
-      config.userContext.homeIntelligence.refreshOnContextChange
-      && ((event.type.startsWith('task.') && event.type !== 'task.collaboration_entry_added')
-        || event.type.startsWith('project.'))
-    ) {
-      const payload = event.payload as Record<string, unknown>;
-      const objectId = event.type.startsWith('task.') ? payload.taskId : payload.projectId;
-      const revision = payload.version ?? payload.revision ?? 'unknown';
-      this.homeIntelligenceHost?.requestRefresh(
-        event.type.startsWith('task.') ? 'task_changed' : 'project_changed',
-        `domain:${event.type}:${String(objectId)}:${String(revision)}`,
-      );
-    }
   }
 }

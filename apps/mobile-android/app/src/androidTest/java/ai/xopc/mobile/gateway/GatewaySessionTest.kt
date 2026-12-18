@@ -1013,15 +1013,6 @@ class GatewaySessionTest {
           "/api/projects/project-1", "/api/tasks?projectId=project-1&limit=30&offset=0"),
           fake.progressProjectPaths)
         assertEquals(listOf("/api/tasks"), fake.progressCreatePaths)
-        assertEquals("Review task", progress.home("en").needsUser.single().title)
-        assertThrows(IllegalArgumentException::class.java) {
-          progress.act(ProgressHomeAction("connector_decision", "Approve", "../bad", "approve"))
-        }
-        progress.act(ProgressHomeAction("connector_decision", "Approve", "approval-1", "approve"))
-        progress.act(ProgressHomeAction("retry_run", "Retry", subjectKind = "automation_run", runId = "run-1"))
-        progress.act(ProgressHomeAction("acknowledge_run", "Ignore", subjectKind = "automation_run", runId = "run-2"))
-        assertEquals(listOf("/api/home/decisions/respond", "/api/home/attention/retry",
-          "/api/home/attention/acknowledge"), fake.progressHomeActionPaths)
         assertEquals("task-2", progress.tasks().items.single().id)
         assertEquals("task-2", progress.tasks(search = "alpha beta").items.single().id)
         val task = progress.task("task-2")
@@ -1036,7 +1027,7 @@ class GatewaySessionTest {
         }
         assertEquals("active", progress.command(startTask, "start", "fixed-start-command-key", " research ").phase)
         assertEquals(listOf("/api/tasks/task-2/commands", "/api/tasks/task-start/commands"), fake.progressCommandPaths)
-        assertEquals(listOf("/api/home?locale=en", "/api/tasks?limit=50&offset=0",
+        assertEquals(listOf("/api/tasks?limit=50&offset=0",
           "/api/tasks?limit=50&offset=0&search=alpha+beta", "/api/tasks/task-2", "/api/tasks/task-2",
           "/api/tasks/task-start", "/api/tasks/task-start"),
           fake.progressReadPaths)
@@ -1384,7 +1375,6 @@ class GatewaySessionTest {
     val progressEditPaths = mutableListOf<String>()
     val progressProjectPaths = mutableListOf<String>()
     val progressCreatePaths = mutableListOf<String>()
-    val progressHomeActionPaths = mutableListOf<String>()
     val automationReadPaths = mutableListOf<String>()
     val automationActionPaths = mutableListOf<String>()
     val automationConfigurationScopes = mutableListOf<Map<String, String>>()
@@ -1536,11 +1526,6 @@ class GatewaySessionTest {
         path == "/api/projects/project-1/operating-view" && method == "GET" -> {
           projectReadPaths += path
           """{"ok":true,"view":{"project":{"id":"project-1"},"digest":{"health":"attention","recommendedAction":"Ship release"},"blockers":[{"title":"Waiting","detail":"Approval needed"}],"recentResults":[]}}"""
-        }
-        path == "/api/home?locale=en" && method == "GET" -> {
-          progressReadPaths += path
-          """{"needsUser":[{"id":"work-1","title":"Review task","summary":"Waiting",
-            "openAction":{"type":"open","label":"Open","href":"/tasks/task-2"}}],"background":[]}"""
         }
         path == "/api/automations" && method == "GET" -> {
           automationReadPaths += path
@@ -1738,26 +1723,6 @@ class GatewaySessionTest {
           automationRunActionPaths += path
           """{"run":{"id":"run-retry","automationId":"auto-1","automationName":"Morning brief",
             "status":"queued","createdAtMs":3000}}"""
-        }
-        path in setOf("/api/home/decisions/respond", "/api/home/attention/retry",
-          "/api/home/attention/acknowledge") && method == "POST" -> {
-          progressHomeActionPaths += path
-          when (path) {
-            "/api/home/decisions/respond" -> {
-              assertEquals("connector_approval", input.getString("kind"))
-              assertEquals("approval-1", input.getString("approvalId"))
-              assertEquals("approve", input.getString("decision"))
-            }
-            "/api/home/attention/retry" -> {
-              assertEquals("automation_run", input.getString("kind"))
-              assertEquals("run-1", input.getString("runId"))
-            }
-            else -> {
-              assertEquals("automation_run", input.getString("kind"))
-              assertEquals("run-2", input.getString("runId"))
-            }
-          }
-          """{"ok":true}"""
         }
         path == "/api/tasks?limit=50&offset=0" && method == "GET" -> {
           progressReadPaths += path

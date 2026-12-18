@@ -133,39 +133,12 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
     },
   },
   {
-    id: 'task-overnight',
-    samplePaths: [
-      '/api/tasks/overnight-templates',
-      '/api/tasks/overnight-draft',
-      '/api/tasks/overnight-start',
-      '/api/tasks/task-id/delivery-pack',
-    ],
-    match: anyOfMatchers(
-      exactPaths(
-        '/api/tasks/overnight-templates',
-        '/api/tasks/overnight-draft',
-        '/api/tasks/overnight-start',
-      ),
-      resourceSubpaths('/api/tasks', ['delivery-pack']),
-    ),
+    id: 'task-external-actions',
+    samplePaths: ['/api/tasks/task-id/external-actions', '/api/tasks/task-id/external-actions/action-id/decision'],
+    match: routeTemplates('/api/tasks/:taskId/external-actions', '/api/tasks/:taskId/external-actions/:actionId/decision'),
     load: async () => {
-      const { registerTaskOvernightRoutes } = await import('./task-overnight.js');
-      return { register: registerTaskOvernightRoutes };
-    },
-  },
-  {
-    id: 'task-outbox',
-    samplePaths: [
-      '/api/outbox',
-      '/api/outbox/outbox-id',
-      '/api/outbox/outbox-id/approve',
-      '/api/outbox/outbox-id/discard',
-      '/api/outbox/batch-decide',
-    ],
-    match: prefixPaths('/api/outbox'),
-    load: async () => {
-      const { registerTaskOutboxRoutes } = await import('./task-outbox.js');
-      return { register: registerTaskOutboxRoutes };
+      const { registerTaskExternalActionRoutes } = await import('./task-external-actions.js');
+      return { register: registerTaskExternalActionRoutes };
     },
   },
   {
@@ -515,7 +488,6 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
     id: 'local-app-spaces',
     samplePaths: [
       '/api/spaces/layout',
-      '/api/spaces/glances',
       '/api/local-apps/promote',
       '/api/local-apps/capture',
       '/api/local-apps/blueprint/import',
@@ -549,7 +521,6 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
     ],
     match: routeTemplates(
       '/api/spaces/layout',
-      '/api/spaces/glances',
       '/api/local-apps/promote',
       '/api/local-apps/capture',
       '/api/local-apps/blueprint/import',
@@ -1167,12 +1138,12 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
     },
   },
   {
-    id: 'home',
-    samplePaths: ['/api/home', '/api/home/follow-ups'],
-    match: prefixPaths('/api/home'),
+    id: 'chat-starters',
+    samplePaths: ['/api/chat/welcome-readiness', '/api/chat/starters'],
+    match: exactPaths('/api/chat/welcome-readiness', '/api/chat/starters'),
     load: async () => {
-      const { registerHomeRoutes } = await import('./home.js');
-      return { register: registerHomeRoutes };
+      const { registerChatStarterRoutes } = await import('./chat-starters.js');
+      return { register: registerChatStarterRoutes };
     },
   },
   {

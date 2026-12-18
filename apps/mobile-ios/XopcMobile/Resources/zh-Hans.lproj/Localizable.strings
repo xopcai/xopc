@@ -51,13 +51,7 @@
 "需要你处理" = "需要你处理";
 "最近完成" = "最近完成";
 "确认操作" = "确认操作";
-"此操作会更新 Gateway 中的工作状态。" = "此操作会更新网关中的工作状态。";
 "操作未完成" = "操作未完成";
-"此入口尚未在 iOS 支持。" = "此入口暂不支持在 iOS 上使用。";
-"不支持的进展操作" = "不支持的进展操作";
-"进展操作未完成" = "进展操作未完成";
-"正在读取工作状态…" = "正在读取工作状态…";
-"工作状态暂不可用" = "工作状态暂不可用";
 "搜索网页" = "搜索网页";
 "打开网页" = "打开网页";
 "读取文件" = "读取文件";
@@ -370,8 +364,6 @@
 "device_connection_contact_prompt" = "请打开本机通讯录，让我选择一个联系人。";
 "device_connection_calendar_prompt" = "查看今天手机日历的日程。";
 "device_connection_location_prompt" = "获取我当前的位置。";
-"暂无进展" = "暂时没有需要处理的进展。";
-"查看资料库" = "查看资料库";
 "没有匹配的任务" = "没有匹配的任务";
 "新建任务" = "新建任务";
 "没有匹配的项目" = "没有匹配的项目";
@@ -808,3 +800,17 @@
 "需要在电脑的 Chrome 中完成，完成后在扩展里选择「交还给 Agent」" = "需要在电脑的 Chrome 中完成，完成后在扩展里选择「交还给 Agent」";
 "需要你在浏览器中完成登录或验证操作" = "需要你在浏览器中完成登录或验证操作";
 "放大查看实时浏览器" = "放大查看实时浏览器";
+
+"external_actions_title" = "外部动作审批";
+"external_action_approve" = "批准并执行";
+"external_action_discard" = "丢弃";
+"external_action_status_pending" = "待审批";
+"external_action_status_approved" = "已批准";
+"external_action_status_executing" = "执行中";
+"external_action_status_executed" = "已执行";
+"external_action_status_failed" = "执行失败";
+"external_action_status_discarded" = "已丢弃";
+"review_prepared_draft" = "查看草稿";
+"ada_pending_approve" = "采纳";
+"ada_pending_handled" = "标记已处理";
+"ada_pending_digest" = "移入简报";
