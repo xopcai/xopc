@@ -14,14 +14,12 @@ import { messages, tabLabel } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
 import { ExtensionSettingsNav } from '@/features/extensions/extension-settings-nav';
 import {
-  ELECTRON_ONLY_SETTINGS_TABS,
   isSettingsTabActiveAtPath,
   pathForTab,
   SETTINGS_SHELL_NAV_GROUPS,
 } from '@/navigation';
 import type { SettingsShellNavGroup } from '@/navigation';
 import { isSettingsPathVisibleInMode, isSettingsTabVisibleInMode } from '@/navigation/settings-nav-visibility';
-import { isElectron } from '@/lib/electron-env';
 import { preloadRouteForPath } from '@/lib/route-preload';
 import { SETTINGS_SHEET_PORTAL_BODY_MQ } from '@/lib/settings-shell-dialog-layer';
 import { useMediaQuery } from '@/lib/use-media-query';
@@ -58,12 +56,7 @@ const mobileToolbarButtonClass = cn(
 );
 
 function visibleSettingsNavTabs(group: SettingsShellNavGroup, settingsMode: ReturnType<typeof useSettingsModeStore.getState>['mode']) {
-  return group.tabs.filter((tab) => {
-    if (!isSettingsTabVisibleInMode(tab, settingsMode)) {
-      return false;
-    }
-    return !ELECTRON_ONLY_SETTINGS_TABS.has(tab) || isElectron();
-  });
+  return group.tabs.filter((tab) => isSettingsTabVisibleInMode(tab, settingsMode));
 }
 
 function SettingsNavGroupBlock({

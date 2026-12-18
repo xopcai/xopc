@@ -33,6 +33,12 @@ function handleScheduleError(c: Context, err: unknown): Response {
 export function registerChatScheduleRoutes(authenticated: Hono, deps: AuthenticatedRouteDeps): void {
   const { service } = deps;
 
+  authenticated.get('/api/chat-schedules', (c) => {
+    const projectId = c.req.query('projectId')?.trim() || undefined;
+    const schedules = service.chatScheduleServiceInstance.listOverview({ projectId });
+    return c.json({ ok: true, payload: { schedules } });
+  });
+
   authenticated.get('/api/sessions/:conversationId/schedules', (c) => {
     const id = conversationIdSchema.safeParse(c.req.param('conversationId'));
     if (!id.success) {

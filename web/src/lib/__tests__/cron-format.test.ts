@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { formatCronExpressionLabel } from '@/features/scheduling/cron/format-cron-label';
+import { formatCronExpressionLabel } from '@/lib/cron-format';
 
 const labels = {
   everyMinute: 'Every minute',
@@ -50,5 +50,13 @@ describe('formatCronExpressionLabel', () => {
     const label = formatCronExpressionLabel('15 10 1,15 * 2,4', 'en-US', labels);
     expect(label).toBe('Custom schedule');
     expect(label).not.toContain('1,15');
+  });
+
+  it('describes true stepped minute and hour schedules without mislabeling sparse lists or 6-field seconds', () => {
+    expect(formatCronExpressionLabel('*/15 * * * *', 'en-US', labels)).toBe('Every 15 minutes');
+    expect(formatCronExpressionLabel('0 */6 * * *', 'en-US', labels)).toBe('Every 6 hours');
+    expect(formatCronExpressionLabel('0 9,17 * * *', 'en-US', labels)).toBe('Custom schedule');
+    expect(formatCronExpressionLabel('5,15,25 * * * *', 'en-US', labels)).toBe('Custom schedule');
+    expect(formatCronExpressionLabel('*/10 * * * * *', 'en-US', labels)).toBe('Custom schedule');
   });
 });

@@ -22,7 +22,6 @@ export const loadAppearanceSettingsPanel = () => import('@/features/settings/app
 export const loadKeyboardShortcutsSettingsPanel = () => import('@/features/settings/keyboard-shortcuts-settings');
 export const loadAssistantSettingsPanel = () => import('@/features/settings/assistant-settings-panel');
 export const loadSystemSettingsPanel = () => import('@/features/settings/system-settings-panel');
-export const loadAppManagementSettingsPanel = () => import('@/features/settings/app-management-settings-panel');
 export const loadCapabilitiesSettingsPanel = () => import('@/features/settings/models-hub/capabilities-settings-panel');
 export const loadGatewaySettingsPanel = () => import('@/features/settings/gateway-settings');
 export const loadMcpServerSettingsPage = () => import('@/features/settings/mcp-server/mcp-server-settings-page');
@@ -62,11 +61,9 @@ function preloadSettingsSection(path: string) {
 
   const section = path.slice('/settings/'.length);
   if (section === 'overview') return preload(loadSetupStatusPanel);
-  if (section === 'appearance') return preload(loadAppearanceSettingsPanel);
-  if (section === 'keyboard-shortcuts') return preload(loadKeyboardShortcutsSettingsPanel);
+  if (section === 'appearance' || section === 'keyboard-shortcuts') return preload(loadAppearanceSettingsPanel);
   if (section === 'assistant') return preload(loadAssistantSettingsPanel);
-  if (section === 'system') return preload(loadSystemSettingsPanel);
-  if (section === 'desktop-app') return preload(loadAppManagementSettingsPanel);
+  if (section === 'system' || section === 'desktop-app') return preload(loadSystemSettingsPanel);
   if (section.startsWith('capabilities/')) return preload(loadCapabilitiesSettingsPanel);
   if (section === 'gateway') return preload(loadGatewaySettingsPanel);
   if (section === 'mcp-server') return preload(loadMcpServerSettingsPage);

@@ -126,6 +126,7 @@ describe('lazy route bundles', () => {
 
   it('loads chat-schedules endpoints without capturing neighboring session routes', () => {
     for (const path of [
+      '/api/chat-schedules',
       '/api/sessions/session-1/schedules',
       '/api/sessions/session-1/schedules/cs_1',
       '/api/sessions/session-1/schedules/cs_1/activate',
@@ -134,7 +135,7 @@ describe('lazy route bundles', () => {
     ]) {
       expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('chat-schedules');
     }
-    for (const path of ['/api/sessions/session-1', '/api/sessions/session-1/inputs', '/api/sessions/session-1/schedule']) {
+    for (const path of ['/api/chat-schedules/extra', '/api/sessions/session-1', '/api/sessions/session-1/inputs', '/api/sessions/session-1/schedule']) {
       expect(findAuthenticatedLazyRouteBundle(path)?.id).not.toBe('chat-schedules');
     }
   });

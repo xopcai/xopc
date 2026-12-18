@@ -9,6 +9,7 @@ import { resolveExternalSlashCommandDispositionFromCommands } from '../../agent/
 import { createChatScheduleTool } from '../../agent/tools/chat-schedule-tool.js';
 import { closeXopcDatabase, openXopcDatabase } from '../../storage/sqlite/connection.js';
 import { ensureSessionRecord } from '../../storage/sqlite/session-repository.js';
+import { getSqliteDatabase } from '../../storage/sqlite/transaction.js';
 import { buildChatScheduleSourceContext, ChatScheduleService } from '../service.js';
 import {
   createWatcherReadOnlyMcpGuard,
@@ -660,5 +661,71 @@ describe('ChatScheduleService, Sidecar Watcher, and chat_schedule tool', () => {
     await expect(service.triggerNow(conversationId, watchSched.id)).rejects.toThrow(/could not be triggered/i);
     expect(service.getSchedule(watchSched.id)).toBeNull();
     expect(submitScheduledInputIfIdle.mock.calls.length).toBe(submitsBefore);
+  });
+
+  it('lists cross-conversation overview with session metadata, projectId filtering, and excludes cancelled drafts', () => {
+    const conv2 = randomUUID();
+    const session2 = ensureSessionRecord(conv2, '/tmp/workspace', { agentId: 'coder' });
+    const db = getSqliteDatabase();
+    db.prepare('UPDATE sessions SET name = ?, project_id = ? WHERE conversation_id = ?').run(
+      'Release PR chat',
+      'proj-alpha',
+      conversationId,
+    );
+    db.prepare('UPDATE sessions SET name = ?, project_id = ? WHERE conversation_id = ?').run(
+      'Daily ops chat',
+      null,
+      conv2,
+    );
+
+    const service = new ChatScheduleService();
+    service.setDeps({
+      getSession: (id) => {
+        if (id === conversationId) return { conversationId, transcriptId };
+        if (id === conv2) return { conversationId: conv2, transcriptId: session2.transcriptId! };
+        return null;
+      },
+      submitScheduledInputIfIdle: async () => ({ ok: true as const, sessionInputId: 'in-1', agentRunId: 'run-1' }),
+      now: () => nowMs,
+    });
+
+    const activeSched = service.create(conversationId, {
+      mode: 'watch',
+      watchPrompt: 'Watch PR #10',
+      prompt: 'Fix comments',
+      schedule: { kind: 'interval', everyMs: 10 * 60_000 },
+    });
+    const cancelledDraft = service.proposeDraft(conversationId, {
+      mode: 'direct',
+      prompt: 'Draft to cancel',
+      schedule: { kind: 'interval', everyMs: 15 * 60_000 },
+    });
+    service.cancelDraft(conversationId, cancelledDraft.id);
+
+    const pausedSched = service.create(conv2, {
+      mode: 'direct',
+      prompt: 'Daily status check',
+      schedule: { kind: 'interval', everyMs: 30 * 60_000 },
+    });
+    service.update(conv2, pausedSched.id, { status: 'paused' });
+
+    const all = service.listOverview();
+    const relevant = all.filter((item) => item.conversationId === conversationId || item.conversationId === conv2);
+    expect(relevant.map((item) => item.id)).toEqual([activeSched.id, pausedSched.id]);
+    expect(relevant[0]).toMatchObject({
+      id: activeSched.id,
+      conversationName: 'Release PR chat',
+      projectId: 'proj-alpha',
+      agentId: 'main',
+    });
+    expect(relevant[1]).toMatchObject({
+      id: pausedSched.id,
+      conversationName: 'Daily ops chat',
+      agentId: 'coder',
+    });
+    expect(relevant[1]?.projectId).toBeUndefined();
+
+    const filtered = service.listOverview({ projectId: 'proj-alpha' });
+    expect(filtered.map((item) => item.id)).toEqual([activeSched.id]);
   });
 });

@@ -2,11 +2,9 @@ import {
   Columns3,
   File,
   Folder,
-  History,
   LayoutDashboard,
   MessageSquarePlus,
   Settings,
-  Sparkles,
   Zap,
   type LucideIcon,
 } from 'lucide-react';
@@ -29,9 +27,7 @@ export type TabId =
   | 'automations'
   | 'files'
   | 'notes'
-  | 'skills'
   | 'sessions'
-  | 'progress'
   | 'settings';
 
 export type WorkspaceMigrationMode = 'follow' | 'fixed';
@@ -42,9 +38,7 @@ export const TABS: Array<{ id: TabId; icon: LucideIcon }> = [
   { id: 'automations', icon: Zap },
   { id: 'files', icon: Folder },
   { id: 'notes', icon: File },
-  { id: 'skills', icon: Sparkles },
   { id: 'sessions', icon: MessageSquarePlus },
-  { id: 'progress', icon: History },
   { id: 'settings', icon: Settings },
 ];
 

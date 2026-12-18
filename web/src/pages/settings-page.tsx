@@ -3,14 +3,12 @@ import { Navigate, useParams } from 'react-router-dom';
 
 import { messages } from '@/i18n/messages';
 import {
-  loadAppManagementSettingsPanel,
   loadAppearanceSettingsPanel,
   loadGatewaySettingsPanel,
   loadMcpServerSettingsPage,
   loadUpdatesSettingsPanel,
   loadRuntimeToolsSettingsPanel,
   loadEndpointToolsManagementSettings,
-  loadKeyboardShortcutsSettingsPanel,
   loadAgentDefaultsSettingsPanel,
   loadRemoteAccessHub,
   loadSetupStatusPanel,
@@ -42,14 +40,8 @@ const SetupStatusPanel = lazy(() => loadSetupStatusPanel().then((m) => ({ defaul
 const AppearanceSettingsPanel = lazy(() =>
   loadAppearanceSettingsPanel().then((m) => ({ default: m.AppearanceSettingsPanel })),
 );
-const KeyboardShortcutsSettingsPanel = lazy(() =>
-  loadKeyboardShortcutsSettingsPanel().then((m) => ({ default: m.KeyboardShortcutsSettingsPanel })),
-);
 const AssistantSettingsPanel = lazy(() => loadAssistantSettingsPanel().then(m => ({ default: m.AssistantSettingsPanel })));
 const SystemSettingsPanel = lazy(() => loadSystemSettingsPanel().then((m) => ({ default: m.SystemSettingsPanel })));
-const AppManagementSettingsPanel = lazy(() =>
-  loadAppManagementSettingsPanel().then((m) => ({ default: m.AppManagementSettingsPanel })),
-);
 const GatewaySettingsPanel = lazy(() =>
   loadGatewaySettingsPanel().then((m) => ({ default: m.GatewaySettingsPanel })),
 );
@@ -111,7 +103,7 @@ export function SettingsPage() {
   }
 
   if (id === 'keyboard-shortcuts') {
-    return renderLazySection(KeyboardShortcutsSettingsPanel);
+    return <Navigate to="/settings/appearance?tab=shortcuts" replace />;
   }
 
   if (id === 'assistant') {
@@ -123,7 +115,7 @@ export function SettingsPage() {
   }
 
   if (id === 'desktop-app') {
-    return renderLazySection(AppManagementSettingsPanel);
+    return <Navigate to="/settings/system" replace />;
   }
 
   if (id === 'agent-defaults') {

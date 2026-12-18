@@ -26,7 +26,9 @@ import {
   listActiveChatSchedules,
   listChatScheduleRunsForConversation,
   listChatSchedulesForConversation,
+  listChatSchedulesOverview,
   listDueChatSchedules,
+  type ChatScheduleOverviewItem,
   listRunningChatScheduleRuns,
   saveChatSchedule,
   saveChatScheduleRun,
@@ -238,6 +240,10 @@ export class ChatScheduleService {
 
   getSchedule(scheduleId: string): ChatSchedule | null {
     return getChatSchedule(scheduleId);
+  }
+
+  listOverview(options?: { projectId?: string }): ChatScheduleOverviewItem[] {
+    return listChatSchedulesOverview(options);
   }
 
   proposeDraft(conversationId: string, rawInput: CreateChatScheduleInput): ChatSchedule {

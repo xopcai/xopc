@@ -10,8 +10,6 @@ const TAB_TO_SETTINGS_SECTION: Record<
   | 'settingsAppearance'
   | 'settingsAssistant'
   | 'settingsSystem'
-  | 'settingsDesktopApp'
-  | 'settingsKeyboardShortcuts'
   | 'settingsAgentDefaults'
   | 'settingsGateway'
   | 'settingsMcpServer'
@@ -25,10 +23,8 @@ const TAB_TO_SETTINGS_SECTION: Record<
   settingsImports: 'imports',
   settingsOverview: 'overview',
   settingsAppearance: 'appearance',
-  settingsKeyboardShortcuts: 'keyboard-shortcuts',
   settingsAssistant: 'assistant',
   settingsSystem: 'system',
-  settingsDesktopApp: 'desktop-app',
   settingsAgentDefaults: 'agent-defaults',
   settingsGateway: 'gateway',
   settingsMcpServer: 'mcp-server',
@@ -51,16 +47,12 @@ export type SettingsShellNavGroup = {
   tabs: readonly Tab[];
 };
 
-export const ELECTRON_ONLY_SETTINGS_TABS = new Set<Tab>([
-  'settingsDesktopApp',
-]);
-
-/** Group by user intent; platform and advanced-mode visibility are applied by the rail. */
+/** Group by user intent; advanced-mode visibility is applied by the rail. */
 export const SETTINGS_SHELL_NAV_GROUPS: readonly SettingsShellNavGroup[] = [
-  { id: 'general', tabs: ['settingsOverview', 'settingsAppearance', 'settingsKeyboardShortcuts', 'settingsSystem', 'settingsUpdates'] },
+  { id: 'general', tabs: ['settingsOverview', 'settingsAppearance', 'settingsSystem', 'settingsUpdates'] },
   { id: 'capabilities', tabs: ['settingsAssistant', 'settingsModels', 'settingsSearch', 'settingsAgentDefaults'] },
   { id: 'connection', tabs: ['settingsGateway', 'settingsDevices', 'settingsAgentBrowser', 'settingsTunnel', 'settingsMcpServer'] },
-  { id: 'data', tabs: ['settingsImports', 'usage', 'settingsShares', 'settingsDesktopApp'] },
+  { id: 'data', tabs: ['settingsImports', 'usage', 'settingsShares'] },
   { id: 'diagnostics', tabs: ['settingsRuntimes', 'tracing', 'logs'] },
 ] as const;
 
@@ -108,7 +100,6 @@ export function browserDocsUrl(language: StoredLanguage): string {
 
 /** Path for React Router `to` prop (hash router, no `#`). */
 export function pathForTab(tab: Tab): string {
-  if (tab === 'settingsKeyboardShortcuts') return '/settings/keyboard-shortcuts';
   if (tab === 'settingsAgentBrowser') return '/settings/agent-browser';
   if (tab === 'settingsModels') return capabilitySettingsPath('models');
   if (tab === 'settingsSearch') return capabilitySettingsPath('search');

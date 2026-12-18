@@ -1,7 +1,7 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import type { ProjectEnvironmentOptions } from '@xopcai/gateway-contract';
 import { AlertCircle, Archive, ArrowUpRight, Copy, Folder, FolderPlus, Loader2, Pin, PinOff, Plus, RotateCcw, Trash2 } from 'lucide-react';
-import { useCallback, useState, type FormEvent } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import useSWR from 'swr';
 
@@ -11,6 +11,7 @@ import { AutosaveStatus } from '@/components/ui/autosave-status';
 import type { AutosaveStatus as AutosaveState } from '@/lib/use-autosave';
 import { Button } from '@/components/ui/button';
 import { Select, SelectOption } from '@/components/ui/popover-select';
+import { Skeleton } from '@/components/ui/skeleton';
 import { showComposerNotification } from '@/features/chat/composer/composer-notifications';
 import { DirectoryPickerPathField } from '@/features/fs/directory-picker-path-field';
 import {
@@ -52,6 +53,10 @@ import {
   type WorkspaceMigrationMode,
 } from './project-detail-shared';
 
+const ProjectSkillsPanel = lazy(() =>
+  import('@/features/projects/project-skills-panel').then((m) => ({ default: m.ProjectSkillsPanel })),
+);
+
 export function ProjectSettingsTab({
   project,
   draft,
@@ -65,6 +70,7 @@ export function ProjectSettingsTab({
   onProjectUpdated,
   onAgentsChanged,
   onError,
+  focusSkills = false,
   msg,
   pm,
   wd,
@@ -81,13 +87,20 @@ export function ProjectSettingsTab({
   onProjectUpdated: (updated: Project) => void;
   onAgentsChanged?: () => void;
   onError: (message: string | null) => void;
+  focusSkills?: boolean;
   msg: ReturnType<typeof messages>;
   pm: ReturnType<typeof messages>['projectDetailPage'];
   wd: ReturnType<typeof messages>['chat']['workingDirectory'];
 }) {
   const navigate = useNavigate();
+  const skillsSectionRef = useRef<HTMLDivElement>(null);
   const zh = useLocaleStore((s) => s.language) === 'zh';
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!focusSkills) return;
+    skillsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, [focusSkills]);
   const { installedKinds: installedExternalKinds } = useExternalRuntimesFast(true);
   const {
     connectingKind: connectingExternalKind,
@@ -237,8 +250,8 @@ export function ProjectSettingsTab({
   }
 
   return (
-    <>
-      <form id="project-panel-settings" role="tabpanel" aria-labelledby="project-primary-tab-settings" onSubmit={saveProject} onBlurCapture={onBlurCapture} className="grid min-h-full content-start gap-4 pb-1">
+    <div id="project-panel-settings" role="tabpanel" aria-labelledby="project-primary-tab-settings" className="grid min-h-full content-start gap-4 pb-1">
+      <form onSubmit={saveProject} onBlurCapture={onBlurCapture} className="grid content-start gap-4">
         <section className="flex min-w-0 items-start justify-between gap-3 rounded-lg bg-surface-panel p-4 shadow-surface">
           <div className="min-w-0">
             <h2 className="text-sm font-semibold text-fg">{pm.settings.summaryTitle}</h2>
@@ -440,6 +453,13 @@ export function ProjectSettingsTab({
         </div>
       </form>
 
+      {/* Keep ProjectSkillsPanel outside <form onBlurCapture> so skill dialogs/inputs never trigger project autosave */}
+      <div ref={skillsSectionRef} id="project-settings-skills">
+        <Suspense fallback={<Skeleton className="h-44 rounded-lg" />}>
+          <ProjectSkillsPanel projectId={project.id} copy={pm.skills} />
+        </Suspense>
+      </div>
+
       <Dialog.Root
         open={deleteConfirmOpen}
         onOpenChange={(open) => {
@@ -597,6 +617,6 @@ export function ProjectSettingsTab({
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog.Root>
-    </>
+    </div>
   );
 }

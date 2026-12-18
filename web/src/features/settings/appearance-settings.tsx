@@ -1,6 +1,8 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 
 import { PreferenceSelectFields } from '@/components/shell/preference-select-fields';
+import { PageTabs, type PageTabItem } from '@/components/ui/page-tabs';
 import { Select, SelectOption } from '@/components/ui/popover-select';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { ReasoningLevel } from '@/features/chat/messages/messages.types';
@@ -16,10 +18,17 @@ import { UserAvatarField } from '@/features/settings/user-avatar-field';
 import { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
 import { interaction } from '@/lib/interaction';
+import { loadKeyboardShortcutsSettingsPanel } from '@/lib/route-preload';
 import { useDevViewStore } from '@/stores/dev-view-store';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
 import { type ColorScheme, useThemeStore } from '@/stores/theme-store';
+
+const KeyboardShortcutsSettingsPanel = lazy(() =>
+  loadKeyboardShortcutsSettingsPanel().then((m) => ({ default: m.KeyboardShortcutsSettingsPanel })),
+);
+
+type AppearanceTab = 'preferences' | 'shortcuts';
 
 /**
  * Mini chrome preview per globals.css tokens — left: light, right: dark for the same palette.
@@ -276,27 +285,70 @@ export function AppearanceSettingsPanel() {
   const language = useLocaleStore((s) => s.language);
   const m = messages(language);
   const a = m.appearanceSettings;
+  const k = m.keyboardShortcutsSettings;
+  const [searchParams, setSearchParams] = useSearchParams();
+  const activeTab: AppearanceTab = searchParams.get('tab') === 'shortcuts' ? 'shortcuts' : 'preferences';
+
+  const tabs: readonly PageTabItem<AppearanceTab>[] = [
+    { id: 'preferences', label: language === 'zh' ? '偏好设置' : 'Preferences' },
+    { id: 'shortcuts', label: k.pageTitle },
+  ];
+
+  const selectTab = (nextTab: AppearanceTab) => {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      if (nextTab === 'preferences') next.delete('tab');
+      else next.set('tab', nextTab);
+      return next;
+    }, { replace: true });
+  };
 
   return (
     <SettingsPageFrame gap="gap-6">
       <SettingsPageHeader title={a.pageTitle} />
 
-      <SettingsGroup>
-        <UserAvatarField />
-        <PreferenceSelectFields variant="page" sections={['language']} />
-      </SettingsGroup>
+      <PageTabs
+        items={tabs}
+        activeTab={activeTab}
+        onChange={selectTab}
+        ariaLabel={a.pageTitle}
+        tabIdPrefix="appearance-tab"
+        panelIdPrefix="appearance-panel"
+      />
 
-      <SettingsGroup>
-        <PreferenceSelectFields variant="page" sections={['theme', 'font']} />
-        <ColorSchemeSelector />
-        <ActivityDetailDefaultSection />
-      </SettingsGroup>
+      {activeTab === 'shortcuts' ? (
+        <div id="appearance-panel-shortcuts" role="tabpanel" aria-labelledby="appearance-tab-shortcuts">
+          <Suspense
+            fallback={(
+              <div className="space-y-4" aria-busy="true">
+                <Skeleton className="h-24 w-full rounded-xl" />
+                <Skeleton className="h-44 w-full rounded-xl" />
+              </div>
+            )}
+          >
+            <KeyboardShortcutsSettingsPanel embedded />
+          </Suspense>
+        </div>
+      ) : (
+        <div id="appearance-panel-preferences" role="tabpanel" aria-labelledby="appearance-tab-preferences" className="flex flex-col gap-6">
+          <SettingsGroup>
+            <UserAvatarField />
+            <PreferenceSelectFields variant="page" sections={['language']} />
+          </SettingsGroup>
 
-      <SettingsAdvancedGate>
-        <SettingsGroup title={a.developerGroupTitle}>
-          <DeveloperOptionsSection />
-        </SettingsGroup>
-      </SettingsAdvancedGate>
+          <SettingsGroup>
+            <PreferenceSelectFields variant="page" sections={['theme', 'font']} />
+            <ColorSchemeSelector />
+            <ActivityDetailDefaultSection />
+          </SettingsGroup>
+
+          <SettingsAdvancedGate>
+            <SettingsGroup title={a.developerGroupTitle}>
+              <DeveloperOptionsSection />
+            </SettingsGroup>
+          </SettingsAdvancedGate>
+        </div>
+      )}
     </SettingsPageFrame>
   );
 }

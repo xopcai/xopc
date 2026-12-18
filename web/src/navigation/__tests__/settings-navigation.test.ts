@@ -10,10 +10,10 @@ import {
 describe('settings navigation information architecture', () => {
   it('groups destinations by user intent without duplicates or a catch-all system group', () => {
     expect(SETTINGS_SHELL_NAV_GROUPS.map(group => [group.id, group.tabs])).toEqual([
-      ['general', ['settingsOverview', 'settingsAppearance', 'settingsKeyboardShortcuts', 'settingsSystem', 'settingsUpdates']],
+      ['general', ['settingsOverview', 'settingsAppearance', 'settingsSystem', 'settingsUpdates']],
       ['capabilities', ['settingsAssistant', 'settingsModels', 'settingsSearch', 'settingsAgentDefaults']],
       ['connection', ['settingsGateway', 'settingsDevices', 'settingsAgentBrowser', 'settingsTunnel', 'settingsMcpServer']],
-      ['data', ['settingsImports', 'usage', 'settingsShares', 'settingsDesktopApp']],
+      ['data', ['settingsImports', 'usage', 'settingsShares']],
       ['diagnostics', ['settingsRuntimes', 'tracing', 'logs']],
     ]);
     const tabs = SETTINGS_SHELL_NAV_GROUPS.flatMap(group => group.tabs);

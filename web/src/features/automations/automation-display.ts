@@ -1,4 +1,4 @@
-import { formatCronExpressionLabel } from '@/features/scheduling/cron/format-cron-label';
+import { formatCronExpressionLabel } from '@/lib/cron-format';
 import type { MessageBundle } from '@/i18n/messages';
 import type { StoredLanguage } from '@/lib/storage';
 

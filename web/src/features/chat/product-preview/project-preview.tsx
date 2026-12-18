@@ -51,11 +51,12 @@ export function ProjectPreview({
   );
   const origin = `${location.pathname}${location.search}`;
   const projectPath = `/projects/${encodeURIComponent(target.id)}`;
-  const projectHref = (tab: string) => {
+  const projectHref = (tab: string, hash?: string) => {
     const params = new URLSearchParams();
     if (target.ownerAgentId) params.set('agentId', target.ownerAgentId);
+    const suffix = hash ? `#${hash}` : '';
     return withReturnTo(
-      `${projectPath}/${tab}${params.size ? `?${params}` : ''}`,
+      `${projectPath}/${tab}${params.size ? `?${params}` : ''}${suffix}`,
       origin,
     );
   };
@@ -111,7 +112,7 @@ export function ProjectPreview({
       summary: update.summary,
       at: update.createdAt,
       title: zh ? '项目进展' : 'Project update',
-      href: projectHref('progress'),
+      href: projectHref('overview', 'progress'),
     })),
     ...(view?.recentResults ?? []).map(({ taskId, taskTitle, receipt }) => ({
       id: `receipt:${receipt.runId}`,
@@ -327,7 +328,7 @@ export function ProjectPreview({
           <h3 className="text-sm font-semibold text-fg">
             {zh ? '最近进展' : 'Recent progress'}
           </h3>
-          <Link to={projectHref('progress')} className={linkClass}>
+          <Link to={projectHref('overview', 'progress')} className={linkClass}>
             {zh ? '查看记录' : 'View history'}
           </Link>
         </div>

@@ -10,9 +10,17 @@ import type {
   UpdateChatScheduleInput,
 } from '@xopcai/gateway-contract';
 
+import { messages } from '@/i18n/messages';
+import { formatCronExpressionLabel } from '@/lib/cron-format';
 import { fetchJson } from '@/lib/fetch';
 import { apiUrl } from '@/lib/url';
 import { applyChatScheduleListPresence } from './chat-schedule-presence-store';
+
+export interface ChatScheduleOverviewItem extends ChatSchedule {
+  conversationName?: string;
+  projectId?: string;
+  agentId?: string;
+}
 
 export const OPEN_CHAT_SCHEDULE_DIALOG_EVENT = 'open-chat-schedule-dialog';
 
@@ -44,6 +52,14 @@ export function dispatchOpenChatScheduleDialog(detail: OpenChatScheduleDialogDet
 function syncPresenceFromState(conversationId: string, state: ChatScheduleStatePayload): void {
   const list = state.schedules ?? (state.schedule ? [state.schedule] : []);
   applyChatScheduleListPresence(conversationId, list);
+}
+
+export async function fetchAllChatSchedules(projectId?: string): Promise<ChatScheduleOverviewItem[]> {
+  const qs = projectId ? `?projectId=${encodeURIComponent(projectId)}` : '';
+  const res = await fetchJson<{ ok: true; payload: { schedules: ChatScheduleOverviewItem[] } }>(
+    apiUrl(`/api/chat-schedules${qs}`),
+  );
+  return res.payload.schedules;
 }
 
 export async function fetchChatScheduleState(conversationId: string, limit = 50): Promise<ChatScheduleStatePayload> {
@@ -141,7 +157,19 @@ export async function triggerChatScheduleNow(
 export function formatScheduleCadence(rule: ChatScheduleRule, language: 'en' | 'zh'): string {
   const zh = language === 'zh';
   if (rule.kind === 'cron') {
-    return zh ? `Cron (${rule.expr})` : `Cron (${rule.expr})`;
+    const locale = language === 'zh' ? 'zh-CN' : 'en-US';
+    const badgeLabels = messages(language).cron.scheduleBadge;
+    const label = formatCronExpressionLabel(
+      rule.expr,
+      locale,
+      badgeLabels,
+      rule.tz ? { timezone: rule.tz } : undefined,
+    );
+    const tzSuffix = rule.tz ? ` (${rule.tz})` : '';
+    if (!label || label === badgeLabels.customSchedule) {
+      return `Cron (${rule.expr})${tzSuffix}`;
+    }
+    return `${label}${tzSuffix}`;
   }
   const minutes = Math.round(rule.everyMs / 60_000);
   if (minutes >= 60 && minutes % 60 === 0) {

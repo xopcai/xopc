@@ -314,7 +314,7 @@ function ShortcutSection({ title, shortcuts }: ShortcutCategory) {
   );
 }
 
-export function KeyboardShortcutsSettingsPanel() {
+export function KeyboardShortcutsSettingsPanel({ embedded = false }: { embedded?: boolean } = {}) {
   const language = useLocaleStore((s) => s.language);
   const m = messages(language);
   const k = m.keyboardShortcutsSettings;
@@ -403,9 +403,9 @@ export function KeyboardShortcutsSettingsPanel() {
     ],
   });
 
-  return (
-    <SettingsPageFrame gap="gap-6">
-      <SettingsPageHeader title={k.pageTitle} subtitle={k.subtitle} />
+  const content = (
+    <>
+      {embedded ? <p className="text-sm text-fg-muted">{k.subtitle}</p> : null}
 
       {screenshot && screenshotShortcut ? (
         <ShortcutEditor
@@ -476,6 +476,17 @@ export function KeyboardShortcutsSettingsPanel() {
       {categories.map((cat) => (
         <ShortcutSection key={cat.title} {...cat} />
       ))}
+    </>
+  );
+
+  if (embedded) {
+    return <div className="flex flex-col gap-6">{content}</div>;
+  }
+
+  return (
+    <SettingsPageFrame gap="gap-6">
+      <SettingsPageHeader title={k.pageTitle} subtitle={k.subtitle} />
+      {content}
     </SettingsPageFrame>
   );
 }

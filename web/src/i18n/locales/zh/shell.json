@@ -36,10 +36,8 @@
     "settingsCron": "自动化",
     "settingsAgentBrowser": "浏览器",
     "settingsAgentDefaults": "默认设置",
-    "settingsKeyboardShortcuts": "快捷键",
     "settingsAssistant": "Ada",
     "settingsSystem": "本机权限",
-    "settingsDesktopApp": "应用数据",
     "settingsImports": "导入",
     "tracing": "运行追踪"
   },

@@ -327,7 +327,7 @@ export function invokeAppMenuAction(
       break;
     case 'help.checkForUpdates':
       checkForUpdates(true);
-      wc.send('menu:navigate', '/settings/desktop-app');
+      wc.send('menu:navigate', '/settings/updates');
       break;
     default:
       return { ok: false, error: 'UNKNOWN_MENU_ACTION' };

@@ -3,6 +3,9 @@ import { useCallback, useEffect, useReducer, useRef } from 'react';
 
 import { uiPatchReducer } from '@/lib/settings-form-draft';
 
+import { AppManagementSection } from '@/features/settings/app-management-section';
+import { MigrationStatusCard } from '@/features/settings/migration-status-card';
+import { SettingsAdvancedSection } from '@/features/settings/settings-advanced-section';
 import { SettingsFormSection } from '@/features/settings/settings-form-section';
 import { SettingsPageFrame, SettingsPageHeader } from '@/features/settings/settings-page-layout';
 import { settingsFormSectionClassName } from '@/features/settings/settings-form-section.utils';
@@ -327,7 +330,18 @@ export function SystemSettingsPanel() {
   }, [api, load]);
 
   if (!isElectron() || !api) {
-    return <BrowserNotificationSettings />;
+    return (
+      <BrowserNotificationSettings>
+        <SettingsAdvancedSection
+          title={t.desktopApp.title}
+          summary={language === 'zh'
+            ? '查看数据库升级状态与服务数据维护信息。'
+            : 'Inspect database migration history and service data maintenance status.'}
+        >
+          <MigrationStatusCard messages={t.desktopApp.migrations} />
+        </SettingsAdvancedSection>
+      </BrowserNotificationSettings>
+    );
   }
 
   const patchBehavior = async (patch: {
@@ -885,6 +899,16 @@ export function SystemSettingsPanel() {
           </ul>
         </section>
       ) : null}
+
+      <SettingsAdvancedSection
+        title={t.desktopApp.title}
+        summary={language === 'zh'
+          ? '查看数据库升级记录、应用数据路径、清理本地数据或卸载应用。'
+          : 'Inspect database migrations, application data locations, clear local data, or uninstall.'}
+      >
+        <MigrationStatusCard messages={t.desktopApp.migrations} />
+        <AppManagementSection api={api} messages={t.desktopApp} embedded />
+      </SettingsAdvancedSection>
     </SettingsPageFrame>
   );
 }

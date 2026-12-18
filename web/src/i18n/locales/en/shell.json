@@ -36,10 +36,8 @@
     "settingsCron": "Automations",
     "settingsAgentBrowser": "Browser",
     "settingsAgentDefaults": "Default settings",
-    "settingsKeyboardShortcuts": "Keyboard shortcuts",
     "settingsAssistant": "Ada",
     "settingsSystem": "Local permissions",
-    "settingsDesktopApp": "Application data",
     "settingsImports": "Import",
     "tracing": "Runtime tracing"
   },
