@@ -270,8 +270,13 @@ it('recovers a lost response by exact echo, not by a similar comment, and never 
   const outbox = new TaskOutboxService();
   expect(outbox.reconcileStaleExecuting(0, Date.now() + 100000)).toBe(0);
   const executor = vi.fn();
-  const item = outbox.list().items[0];
-  expect((await outbox.approveAndExecute({ id: item.id, executor })).ok).toBe(false);
+  const reserved = db()
+    .prepare('SELECT outbox_id FROM event_reply_approvals WHERE send_key = ?')
+    .get(action.key) as { outbox_id: string } | undefined;
+  expect(reserved?.outbox_id).toEqual(expect.any(String));
+  expect(outbox.get(reserved!.outbox_id)?.toolName).toBe('github_review_reply');
+  expect(await outbox.approveAndExecute({ id: reserved!.outbox_id, executor }))
+    .toMatchObject({ ok: false, reason: 'conflict' });
   expect(executor).not.toHaveBeenCalled();
   db().exec("UPDATE event_reply_approvals SET state='sending'");
   reopen();
