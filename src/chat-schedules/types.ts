@@ -1,5 +1,6 @@
 import type {
   ChatSchedule,
+  ChatScheduleBusyPolicy,
   ChatScheduleMode,
   ChatScheduleRule,
   ChatScheduleRun,
@@ -18,6 +19,7 @@ import type { WatcherEvaluationResult } from './watcher-runner.js';
 
 export type {
   ChatSchedule,
+  ChatScheduleBusyPolicy,
   ChatScheduleMode,
   ChatScheduleRule,
   ChatScheduleRun,
@@ -62,6 +64,8 @@ export type ChatScheduleSubmitIfIdleResult =
 export interface ChatScheduleServiceDeps {
   getSession: (conversationId: string) => ChatScheduleSessionSnapshot | null;
   getBusySkipReason?: (conversationId: string) => ChatScheduleSkipReason | null;
+  /** Checks whether a previously submitted session input is still queued or running in the coordinator. */
+  isSessionInputPending?: (conversationId: string, sessionInputId: string) => boolean;
   runWatcherCheck?: (input: {
     schedule: ChatSchedule;
     roundNumber: number;
@@ -72,6 +76,7 @@ export interface ChatScheduleServiceDeps {
     clientMessageId: string;
     content: string;
     sourceContexts: AgentSourceContext[];
+    busyPolicy?: ChatScheduleBusyPolicy;
   }) => Promise<ChatScheduleSubmitIfIdleResult>;
   onScheduleUpdated?: (event: ChatScheduleUpdatedEvent) => void;
   now?: () => number;

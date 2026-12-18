@@ -421,9 +421,19 @@ function normalizeScheduledFollowUp(metadata: unknown): Message['scheduledFollow
   const source = rows.map(asRecord).find(row => row?.kind === 'chat_schedule');
   if (!source || typeof source.sourceId !== 'string') return undefined;
   const round = typeof source.version === 'string' ? Number(source.version) : NaN;
+  const title = typeof source.title === 'string' ? source.title.trim() : '';
+  const mode: 'watch' | 'direct' | undefined = title.startsWith('Watch')
+    ? 'watch'
+    : title.startsWith('Scheduled')
+      ? 'direct'
+      : undefined;
+  const sepIndex = title.indexOf(' · ');
+  const label = sepIndex >= 0 ? title.slice(sepIndex + 3).trim() : '';
   return {
     scheduleId: source.sourceId,
     ...(Number.isFinite(round) && round > 0 ? { roundNumber: Math.trunc(round) } : {}),
+    ...(mode ? { mode } : {}),
+    ...(label ? { label } : {}),
   };
 }
 

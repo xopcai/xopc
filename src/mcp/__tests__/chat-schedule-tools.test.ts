@@ -180,6 +180,7 @@ describe('MCP xopc.chat_schedule tools & external agent bridge', () => {
     const auth = authenticateMcpConnection(token!);
 
     expect(auth?.projectIds).toBeUndefined();
+    expect(auth?.capabilityIds).toContain('xopc.chat_schedule.create');
     expect(auth?.capabilityIds).toContain('xopc.chat_schedule.propose');
     expect(auth?.capabilityIds).toContain('xopc.chat_schedule.stop');
     // Ordinary non-project sessions also receive full read-only workspace capabilities
@@ -196,8 +197,54 @@ describe('MCP xopc.chat_schedule tools & external agent bridge', () => {
       builtInMcpMounted: true,
       cfg,
     });
+    expect(brief).toContain('xopc_chat_schedule_create');
     expect(brief).toContain('xopc_chat_schedule_propose');
     expect(brief).toContain('xopc_chat_schedule_stop');
     expect(brief).toContain('xopc_workspace_search');
+  });
+
+  it('directly creates and activates a schedule via xopc.chat_schedule.create with expiresAt', async () => {
+    const expiresAt = new Date(Date.now() + 2 * 60 * 60_000).toISOString();
+    const created = await callCap(
+      'xopc.chat_schedule.create',
+      {
+        mode: 'direct',
+        prompt: '检查 prod-cn 灰度异常并在异常时发 Slack DM',
+        intervalMinutes: 2,
+        busyPolicy: 'queue',
+        expiresAt,
+      },
+      conversationId,
+      'create-direct-1',
+    ) as { ok: true; schedule: { id: string; status: string; busyPolicy: string; maxRuns: number | null; expiresAtMs: number | null }; delivery: unknown };
+
+    expect(created.ok).toBe(true);
+    expect(created.schedule.status).toBe('active');
+    expect(created.schedule.busyPolicy).toBe('queue');
+    expect(created.schedule.maxRuns).toBeNull();
+    expect(created.schedule.expiresAtMs).toBe(Date.parse(expiresAt));
+
+    const envelope = parseProductDeliveryEnvelope(created.delivery);
+    expect(envelope?.presentation?.kind).toBe('chat_schedule_proposal');
+    if (envelope?.presentation?.kind === 'chat_schedule_proposal') {
+      expect(envelope.presentation.status).toBe('active');
+      expect(envelope.presentation.busyPolicy).toBe('queue');
+      expect(envelope.presentation.expiresAtMs).toBe(Date.parse(expiresAt));
+    }
+
+    await expect(
+      callCap(
+        'xopc.chat_schedule.create',
+        {
+          mode: 'direct',
+          prompt: 'Conflicting expiry',
+          intervalMinutes: 5,
+          expiresAt,
+          expiresInHours: 2,
+        },
+        conversationId,
+        'create-conflict-1',
+      ),
+    ).rejects.toThrow(/not both/i);
   });
 });

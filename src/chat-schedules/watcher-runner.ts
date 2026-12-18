@@ -1,5 +1,7 @@
+import { join } from 'node:path';
 import { Agent, type AgentMessage, type AgentTool, type ThinkingLevel } from '@earendil-works/pi-agent-core';
 import type { Api, Model } from '@earendil-works/pi-ai';
+import type { ExtensionAPI, ExtensionFactory } from '@earendil-works/pi-coding-agent';
 import { Type } from '@sinclair/typebox';
 import {
   DEFAULT_CHAT_SCHEDULE_EXPIRES_HOURS,
@@ -12,6 +14,10 @@ import {
 } from '@xopcai/gateway-contract';
 
 import { extractTextContent } from '../agent/context/workspace.js';
+import { createEmbeddedModelRuntime } from '../agent/embedded/model-runtime.js';
+import { xopcToolsToDefinitions } from '../agent/embedded/xopc-tools-bridge.js';
+import { getNativePiAgentDir, prepareNativeMcpConfig, type NativeMcpConfig } from '../agent/mcp/native-mcp.js';
+import { createXopcMcpTransport } from '../agent/mcp/transport.js';
 import { readAgentMessageContent } from '../agent/memory/agent-message-access.js';
 import { runAgentTurnWithTimeout } from '../agent/orchestration/run-agent-turn-with-timeout.js';
 import type { AgentSourceContext } from '../agent/source-context/types.js';
@@ -130,15 +136,151 @@ function readRecentConversationSnippet(conversationId: string, maxMessages = 6):
     .join('\n\n');
 }
 
-function lastAssistantText(agent: Agent): string {
-  for (let i = agent.state.messages.length - 1; i >= 0; i -= 1) {
-    const msg = agent.state.messages[i];
+function lastAssistantText(messages: readonly AgentMessage[]): string {
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const msg = messages[i];
     if (msg.role !== 'assistant') continue;
     const content = readAgentMessageContent(msg);
     if (typeof content === 'string') return content;
     if (Array.isArray(content)) return extractTextContent(content as Array<{ type: string; text?: string }>);
   }
   return '';
+}
+
+/**
+ * Only non-MCP built-in watcher tools and MCP tools explicitly annotated read-only
+ * (and not destructive or hidden) may be registered or executed by the Sidecar Watcher.
+ */
+export function isWatcherReadOnlyMcpTool(tool: {
+  name: string;
+  exposure?: string;
+  annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean };
+}): boolean {
+  if (!tool.name.startsWith('mcp__')) return true;
+  if (tool.exposure === 'hidden') return false;
+  return tool.annotations?.readOnlyHint === true && tool.annotations?.destructiveHint !== true;
+}
+
+/** Defense-in-depth pi extension guard that blocks any non-read-only MCP tool call inside the Sidecar Watcher. */
+export function createWatcherReadOnlyMcpGuard(): ExtensionFactory {
+  return (pi) => {
+    pi.on('tool_call', (event) => {
+      if (!event.toolName.startsWith('mcp__')) return;
+      const actual = pi.getAllTools().find((tool) => tool.name === event.toolName);
+      if (!actual || !isWatcherReadOnlyMcpTool(actual)) {
+        return {
+          block: true,
+          reason:
+            'Sidecar Watcher is strictly read-only and may only call MCP tools explicitly annotated read-only. '
+            + 'Call `report_watch_result` with `decision: "dispatch"` so the main chat can perform write or notification actions.',
+        };
+      }
+    });
+  };
+}
+
+async function runWatcherWithReadOnlyMcp(params: {
+  mcp: NativeMcpConfig;
+  workspace: string;
+  model: Model<Api>;
+  tools: AgentTool<any, any>[];
+  userPrompt: string;
+  conversationId: string;
+}): Promise<string> {
+  const { mcp, workspace, model, tools, userPrompt, conversationId } = params;
+  const {
+    createAgentSession,
+    createMcpExtension,
+    createToolSearchExtension,
+    DefaultResourceLoader,
+    SessionManager,
+    SettingsManager,
+  } = await import('@earendil-works/pi-coding-agent');
+  const agentDir = await getNativePiAgentDir();
+  const settingsManager = SettingsManager.inMemory({ compaction: { enabled: false }, retry: { enabled: false } });
+  settingsManager.setCompactionEnabled(false);
+
+  const createMcpTransport = createXopcMcpTransport({}, mcp.assertPluginCallAccess);
+  const loader = new DefaultResourceLoader({
+    cwd: workspace,
+    agentDir,
+    settingsManager,
+    systemPrompt: WATCHER_SYSTEM_PROMPT,
+    noExtensions: true,
+    noSkills: true,
+    noPromptTemplates: true,
+    noThemes: true,
+    noContextFiles: true,
+    extensionFactories: [
+      (pi: ExtensionAPI) => {
+        pi.on('before_agent_start', (event) => {
+          event.systemPromptOptions.customPrompt = WATCHER_SYSTEM_PROMPT;
+        });
+        pi.on('context_with_system', (_event, ctx) => {
+          const baseOpts = (ctx as { getSystemPromptOptions?: () => { customPrompt?: string } }).getSystemPromptOptions?.();
+          if (baseOpts) baseOpts.customPrompt = WATCHER_SYSTEM_PROMPT;
+        });
+      },
+      createToolSearchExtension(),
+      (pi: ExtensionAPI) => createMcpExtension({
+        createTransport: (entry, cwd, authProvider) => createMcpTransport(entry, cwd, authProvider),
+        loadConfig: () => ({ ...mcp, autoEnableCodemode: false }),
+        credentials: mcp.credentials,
+        logPath: join(agentDir, 'mcp.log'),
+        // Unattended sidecar watcher must never pop open an interactive browser OAuth window.
+        openUrl: () => {},
+      })({
+        ...pi,
+        registerTool(definition) {
+          if (!isWatcherReadOnlyMcpTool(definition)) return;
+          pi.registerTool(definition);
+        },
+      }),
+      createWatcherReadOnlyMcpGuard(),
+    ],
+  });
+  await loader.reload();
+
+  const modelRuntime = await createEmbeddedModelRuntime(model.provider);
+  const toolDefs = xopcToolsToDefinitions(tools);
+  const { session } = await createAgentSession({
+    cwd: workspace,
+    agentDir,
+    model,
+    thinkingLevel: 'off' as ThinkingLevel,
+    sessionManager: SessionManager.inMemory(),
+    settingsManager,
+    modelRuntime,
+    resourceLoader: loader,
+    noTools: 'builtin',
+    customTools: toolDefs,
+  });
+
+  let shutdown: Promise<unknown> | undefined;
+  const close = () => shutdown ??= session.extensionRunner?.emit({ type: 'session_shutdown', reason: 'quit' }) ?? Promise.resolve();
+  try {
+    await session.bindExtensions({});
+    const baseStreamFn = session.agent.streamFunction;
+    session.agent.streamFunction = (m, ctx, options) => trackAiUsageStream(
+      m,
+      { operation: 'chat_schedule.watch', conversationId },
+      () => baseStreamFn(m, ctx, options),
+    );
+
+    await withModelUsageOrigin('background', () =>
+      runAgentTurnWithTimeout(session.agent, async () => {
+        await session.prompt(userPrompt);
+        await session.agent.waitForIdle();
+      }, WATCHER_TIMEOUT_MS),
+    );
+    return lastAssistantText(session.agent.state.messages).trim();
+  } finally {
+    try {
+      await close();
+    } finally {
+      session.dispose();
+    }
+  }
 }
 
 /**
@@ -164,7 +306,7 @@ const WATCHER_SYSTEM_PROMPT = [
   '- `stop`: Objective facts/tool outputs confirm the user stop condition is satisfied (include `reason` and `evidence`).',
   '',
   'CRITICAL RELIABILITY & SAFETY RULES:',
-  '1. STRICTLY READ-ONLY: NEVER modify repository files, create commits, push branches, post comments, or merge PRs yourself. The main chat performs all write actions when you `dispatch`.',
+  '1. STRICTLY READ-ONLY: NEVER modify repository files, create commits, push branches, post comments, send external alerts/DMs, or merge PRs yourself. If read-only MCP tools are available (directly or via `tool_search`), you may use them to inspect external metrics, tickets, or messages; the main chat performs all write and notification actions when you `dispatch`.',
   '2. STRUCTURED JSON CURSOR: Always write `nextState` as a compact single-line JSON object string (never loose prose) containing the exact objective identifiers observed, e.g. `{"target":"PR #418","state":"OPEN","headSha":"...","selfLogin":"...","seenCommentIds":["..."],"unresolvedThreadIds":["..."],"reviewDecision":"...","ciStatus":"...","lastBranch":null}`.',
   '3. ANTI-ECHO (IGNORE SELF REPLIES): Never treat comments, review replies, or commits authored by the user/bot itself (`selfLogin` in `previous_watch_state` or workspace context), already-resolved threads, or comment IDs already in `previous_watch_state` as new actionable feedback.',
   '4. ANTI-PREMATURE-ACTION GATE: Never interpret "0 comments" or "nobody reviewed yet" as "no issues / ready to merge". Only dispatch high-risk branches (such as merging a PR, deploying, or closing an issue) when objective tool outputs confirm EVERY required precondition in `<watch_instruction>` (for example explicit approval / `reviewDecision === "APPROVED"`, CI checks passing, zero unresolved threads, and mergeable status). Otherwise return `noop`.',
@@ -229,23 +371,6 @@ export async function runSidecarWatcherCheck(params: {
     createWebFetchTool(() => getConfig()),
   ];
 
-  const providerStreamFn = createExtensionAwareStreamFn();
-  const watcherAgent = new Agent({
-    initialState: {
-      systemPrompt: WATCHER_SYSTEM_PROMPT,
-      model,
-      thinkingLevel: 'off' as ThinkingLevel,
-      tools,
-      messages: [],
-    },
-    streamFn: (m, ctx, options) => trackAiUsageStream(
-      m,
-      { operation: 'chat_schedule.watch', conversationId: schedule.conversationId },
-      () => providerStreamFn(m, ctx, options),
-    ),
-    getApiKey: (provider: string) => resolveProviderApiKeySync(provider) ?? getApiKeySync(provider) ?? '',
-  });
-
   const conversationSnippet = readRecentConversationSnippet(schedule.conversationId, 6);
   const rawWatchInstruction = schedule.watchPrompt?.trim() || schedule.prompt.trim();
   const watchInstruction = expandSkillText ? expandSkillText(rawWatchInstruction) : rawWatchInstruction;
@@ -280,24 +405,76 @@ export async function runSidecarWatcherCheck(params: {
   }
   userLines.push(
     '',
-    'Inspect the latest state using your tools, then call `report_watch_result` with your decision (`noop`, `dispatch`, or `stop`).',
+    'Inspect the latest state using your read-only tools (and read-only MCP tools if configured), then call `report_watch_result` with your decision (`noop`, `dispatch`, or `stop`).',
   );
+  const userPrompt = userLines.join('\n');
 
-  await withModelUsageOrigin('background', () =>
-    runAgentTurnWithTimeout(watcherAgent, async () => {
-      await watcherAgent.prompt({
-        role: 'user',
-        content: userLines.join('\n'),
-        timestamp: Date.now(),
+  let preparedMcp: NativeMcpConfig | undefined;
+  if (config) {
+    try {
+      const effectiveAgentId = schedule.watcherAgentId?.trim() || extractProfileAgentId(schedule.conversationId);
+      const loaded = await prepareNativeMcpConfig(config, workspace, effectiveAgentId);
+      const enabledServers = loaded.servers.filter((entry) => entry.config.enabled !== false);
+      if (enabledServers.length > 0) {
+        preparedMcp = { ...loaded, servers: enabledServers };
+      }
+    } catch (err) {
+      log.warn(
+        { err, conversationId: schedule.conversationId, scheduleId: schedule.id },
+        'Sidecar watcher MCP projection failed; continuing with local read-only tools only',
+      );
+    }
+  }
+
+  let fallbackText = '';
+  if (preparedMcp) {
+    try {
+      fallbackText = await runWatcherWithReadOnlyMcp({
+        mcp: preparedMcp,
+        workspace,
+        model,
+        tools,
+        userPrompt,
+        conversationId: schedule.conversationId,
       });
-      await watcherAgent.waitForIdle();
-    }, WATCHER_TIMEOUT_MS),
-  );
+    } catch (err) {
+      if (reported) return reported;
+      throw err;
+    }
+  } else {
+    const providerStreamFn = createExtensionAwareStreamFn();
+    const watcherAgent = new Agent({
+      initialState: {
+        systemPrompt: WATCHER_SYSTEM_PROMPT,
+        model,
+        thinkingLevel: 'off' as ThinkingLevel,
+        tools,
+        messages: [],
+      },
+      streamFn: (m, ctx, options) => trackAiUsageStream(
+        m,
+        { operation: 'chat_schedule.watch', conversationId: schedule.conversationId },
+        () => providerStreamFn(m, ctx, options),
+      ),
+      getApiKey: (provider: string) => resolveProviderApiKeySync(provider) ?? getApiKeySync(provider) ?? '',
+    });
+
+    await withModelUsageOrigin('background', () =>
+      runAgentTurnWithTimeout(watcherAgent, async () => {
+        await watcherAgent.prompt({
+          role: 'user',
+          content: userPrompt,
+          timestamp: Date.now(),
+        });
+        await watcherAgent.waitForIdle();
+      }, WATCHER_TIMEOUT_MS),
+    );
+    fallbackText = lastAssistantText(watcherAgent.state.messages).trim();
+  }
 
   if (reported) return reported;
 
   // Fallback: if model forgot to call the tool, treat as noop with its summary text so we never crash or spam.
-  const fallbackText = lastAssistantText(watcherAgent).trim();
   log.warn(
     { conversationId: schedule.conversationId, scheduleId: schedule.id, roundNumber },
     'Sidecar watcher finished without calling report_watch_result; defaulting to noop',
@@ -388,6 +565,7 @@ export async function draftScheduleFromNaturalLanguageWithMeta(params: {
         '  "watchPrompt": "concise, natural, human-readable check description shown directly in the user UI (exact PR/file/target, ignore self-replies, clear conditions for notifying or merging; NO internal jargon like noop/dispatch/[BRANCH:...]/nextState)",',
         '  "prompt": "concise, human-readable instruction sent to the main chat when triggered (keep any /skill:<name> at the very start; NO internal tool syntax like chat_schedule action=stop or [BRANCH:...])",',
         '  "stopCondition": "short, objectively verifiable natural-language stop condition" | null,',
+        '  "expiresInHours": number | null, // optional bounded duration in hours if the user mentions one (e.g. "2小时后停止" -> 2)',
         '  "missingDetails": string[] // short user-facing strings (matching user language) for critical info NOT found in prompt/context (e.g. missing PR number/URL, ambiguous auto-merge gate). Empty array [] if everything is clear.',
         '}',
         'Rules:',
@@ -423,7 +601,7 @@ export async function draftScheduleFromNaturalLanguageWithMeta(params: {
         await parserAgent.waitForIdle();
       }, DRAFT_TIMEOUT_MS),
     );
-    const raw = lastAssistantText(parserAgent).trim();
+    const raw = lastAssistantText(parserAgent.state.messages).trim();
     const jsonText = raw.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
     const parsed = JSON.parse(jsonText) as {
       mode?: unknown;
@@ -432,6 +610,7 @@ export async function draftScheduleFromNaturalLanguageWithMeta(params: {
       watchPrompt?: unknown;
       prompt?: unknown;
       stopCondition?: unknown;
+      expiresInHours?: unknown;
       missingDetails?: unknown;
     };
     const mode = parsed.mode === 'direct' ? 'direct' : 'watch';
@@ -459,6 +638,12 @@ export async function draftScheduleFromNaturalLanguageWithMeta(params: {
           .map((item) => item.trim().slice(0, 200))
           .slice(0, 6)
       : [];
+    const parsedExpiresHours = typeof parsed.expiresInHours === 'number'
+      && Number.isFinite(parsed.expiresInHours)
+      && parsed.expiresInHours > 0
+      && parsed.expiresInHours <= 24 * 30
+      ? parsed.expiresInHours
+      : undefined;
     return {
       input: {
         mode,
@@ -466,8 +651,8 @@ export async function draftScheduleFromNaturalLanguageWithMeta(params: {
         ...(watchPrompt ? { watchPrompt } : {}),
         schedule,
         ...(stopCondition ? { stopCondition } : {}),
-        maxRuns: DEFAULT_CHAT_SCHEDULE_MAX_RUNS,
-        expiresInHours: DEFAULT_CHAT_SCHEDULE_EXPIRES_HOURS,
+        maxRuns: parsedExpiresHours !== undefined ? null : DEFAULT_CHAT_SCHEDULE_MAX_RUNS,
+        expiresInHours: parsedExpiresHours ?? DEFAULT_CHAT_SCHEDULE_EXPIRES_HOURS,
       },
       missingDetails,
     };

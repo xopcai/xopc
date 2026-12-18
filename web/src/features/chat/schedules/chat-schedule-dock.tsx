@@ -187,6 +187,7 @@ export function ChatScheduleDock({
         watcherModel: draft.watcherModel,
         schedule: draft.schedule,
         stopCondition: draft.stopCondition,
+        busyPolicy: draft.busyPolicy,
         maxRuns: draft.maxRuns,
       },
     });

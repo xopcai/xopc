@@ -8,6 +8,9 @@ export const DEFAULT_CHAT_SCHEDULE_EXPIRES_HOURS = 24;
 export const ChatScheduleModeSchema = z.enum(['watch', 'direct']);
 export type ChatScheduleMode = z.infer<typeof ChatScheduleModeSchema>;
 
+export const ChatScheduleBusyPolicySchema = z.enum(['skip', 'queue']);
+export type ChatScheduleBusyPolicy = z.infer<typeof ChatScheduleBusyPolicySchema>;
+
 export const ChatScheduleRuleSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('interval'),
@@ -89,7 +92,7 @@ export const ChatScheduleSchema = z.object({
   watcherModel: z.string().trim().min(1).max(200).optional(),
   schedule: ChatScheduleRuleSchema,
   stopCondition: z.string().max(2000).optional(),
-  busyPolicy: z.literal('skip'),
+  busyPolicy: ChatScheduleBusyPolicySchema.default('skip'),
   maxRuns: z.number().int().positive().max(1000).nullable().optional(),
   runCount: z.number().int().nonnegative(),
   skipCount: z.number().int().nonnegative(),
@@ -141,6 +144,7 @@ export const CreateChatScheduleInputSchema = z.object({
   watcherModel: z.string().trim().min(1).max(200).optional(),
   schedule: ChatScheduleRuleSchema,
   stopCondition: z.string().trim().max(2000).optional(),
+  busyPolicy: ChatScheduleBusyPolicySchema.optional(),
   maxRuns: z.number().int().positive().max(1000).nullable().optional(),
   maxConsecutiveFailures: z.number().int().positive().max(20).optional(),
   expiresAtMs: z.number().int().positive().nullable().optional(),
@@ -158,6 +162,7 @@ export const UpdateChatScheduleInputSchema = z.object({
   watcherModel: z.string().trim().max(200).nullable().optional(),
   schedule: ChatScheduleRuleSchema.optional(),
   stopCondition: z.string().trim().max(2000).nullable().optional(),
+  busyPolicy: ChatScheduleBusyPolicySchema.optional(),
   status: z.enum(['active', 'paused', 'completed', 'cancelled']).optional(),
   maxRuns: z.number().int().positive().max(1000).nullable().optional(),
   maxConsecutiveFailures: z.number().int().positive().max(20).optional(),

@@ -1,5 +1,5 @@
 import { renderUserTurnDocument, spaceWorkbookRoute } from '@xopcai/gateway-contract';
-import { ChevronDown, ChevronUp } from 'lucide-react';
+import { ChevronDown, ChevronUp, Clock } from 'lucide-react';
 import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 
@@ -405,14 +405,17 @@ export const MessageBubble = memo(function MessageBubble({
     setDeleteConfirmOpen(false);
   }, []);
 
+  const userMaxCollapsedLines = message.scheduledFollowUp ? 3 : 10;
+
   useLayoutEffect(() => {
     if (!isUser) return;
     const el = userMessageContentRef.current;
     if (!el) return;
 
     const lineBreaks = userCopyText.includes('\n') ? userCopyText.split('\n').length - 1 : 0;
-    const mightOverflowTenLines = userCopyText.length >= 120 || lineBreaks >= 6;
-    if (!mightOverflowTenLines) {
+    const alwaysMeasure = userMaxCollapsedLines <= 3;
+    const mightOverflow = alwaysMeasure || userCopyText.length >= 120 || lineBreaks >= 6;
+    if (!mightOverflow) {
       setUserMessageCanExpand(false);
       return;
     }
@@ -422,17 +425,24 @@ export const MessageBubble = memo(function MessageBubble({
       const lineHeightRaw = Number.parseFloat(style.lineHeight);
       const fontSize = Number.parseFloat(style.fontSize) || 14;
       const lineHeight = Number.isFinite(lineHeightRaw) ? lineHeightRaw : fontSize * 1.625;
-      setUserMessageCanExpand(el.scrollHeight > lineHeight * 10 + 1);
+      setUserMessageCanExpand(el.scrollHeight > lineHeight * userMaxCollapsedLines + 1);
     };
 
     // Reserve the disclosure before the first paint for long submissions.
-    // Observe medium-length text too, since it can wrap past ten lines in a narrow pane.
-    if (userCopyText.length >= 240 || lineBreaks >= 10 || typeof ResizeObserver === 'undefined') measure();
+    // Observe medium-length text too, since it can wrap past the limit in a narrow pane.
+    if (
+      alwaysMeasure
+      || userCopyText.length >= 240
+      || lineBreaks >= userMaxCollapsedLines
+      || typeof ResizeObserver === 'undefined'
+    ) {
+      measure();
+    }
     if (typeof ResizeObserver === 'undefined') return;
     const resizeObserver = new ResizeObserver(measure);
     resizeObserver.observe(el);
     return () => resizeObserver.disconnect();
-  }, [isUser, displayForFlow, userCopyText]);
+  }, [isUser, displayForFlow, userCopyText, userMaxCollapsedLines]);
 
   useLayoutEffect(() => {
     if (isUser) setUserMessageExpanded(false);
@@ -526,6 +536,26 @@ export const MessageBubble = memo(function MessageBubble({
             </div>
           ) : null}
 
+          {isUser && message.scheduledFollowUp ? (
+            <div
+              data-scheduled-task-header
+              className="mb-1 flex max-w-full items-center justify-end gap-1.5 text-xs text-fg-subtle"
+            >
+              <Clock className="size-3 shrink-0" aria-hidden />
+              <span className="truncate">
+                {message.scheduledFollowUp.mode === 'watch'
+                  ? (language === 'zh' ? '由定时跟进派发' : 'Sent by scheduled watch')
+                  : (language === 'zh' ? '由定时任务发送' : 'Sent by scheduled task')}
+                {message.scheduledFollowUp.label ? ` · ${message.scheduledFollowUp.label}` : ''}
+                {message.scheduledFollowUp.roundNumber
+                  ? (language === 'zh'
+                    ? ` · 第 ${message.scheduledFollowUp.roundNumber} 轮`
+                    : ` · #${message.scheduledFollowUp.roundNumber}`)
+                  : ''}
+              </span>
+            </div>
+          ) : null}
+
           <div
             dir={isUser ? 'auto' : undefined}
             className={cn(
@@ -580,7 +610,7 @@ export const MessageBubble = memo(function MessageBubble({
                       'flex flex-col gap-3',
                       isUser && !userMessageExpanded && 'overflow-hidden',
                     )}
-                    style={isUser && !userMessageExpanded ? { maxHeight: 'calc(10lh)' } : undefined}
+                    style={isUser && !userMessageExpanded ? { maxHeight: `calc(${userMaxCollapsedLines}lh)` } : undefined}
                   >
                     {processDisclosure.summary}
                     {browserActivityCard}
@@ -714,14 +744,6 @@ export const MessageBubble = memo(function MessageBubble({
                     String(assistantTurnView.sources.length),
                   )}
                 />
-              ) : null}
-
-              {isUser && message.scheduledFollowUp ? (
-                <p className="mt-1 text-xs text-fg-subtle">
-                  {language === 'zh'
-                    ? `⏱ 定时跟进${message.scheduledFollowUp.roundNumber ? ` · 第 ${message.scheduledFollowUp.roundNumber} 轮` : ''}`
-                    : `⏱ Scheduled follow-up${message.scheduledFollowUp.roundNumber ? ` · Round #${message.scheduledFollowUp.roundNumber}` : ''}`}
-                </p>
               ) : null}
 
               {isUser && message.sourceDevice ? (

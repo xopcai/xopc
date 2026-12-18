@@ -780,3 +780,53 @@ it('upgrades v323 to v324 removing workbench tables, routines, home notification
     expect(db.prepare("SELECT key FROM durable_state WHERE namespace = 'proactivity'").all()).toEqual([{ key: 'settings' }]);
   } finally { db.close(); }
 });
+
+it('upgrades v324 to v325 preserving chat_schedules and runs while enabling busy_policy=queue', () => {
+  const db = historicalDatabase(324, ':memory:', true);
+  try {
+    db.exec(`
+      INSERT INTO chat_schedules(
+        schedule_id, conversation_id, transcript_id, mode, status, prompt, watch_prompt,
+        watcher_agent_id, watcher_model, schedule_json, busy_policy, created_at_ms, updated_at_ms
+      ) VALUES (
+        'cs_legacy_skip', 'conversation-1', 'transcript-1', 'watch', 'active', 'Fix PR comments',
+        'Check PR comments', 'main', 'openai/gpt-5', '{"kind":"interval","everyMs":300000}', 'skip', 10, 20
+      );
+      INSERT INTO chat_schedule_runs(
+        run_id, schedule_id, conversation_id, round_number, status, stopped_schedule, triggered_at_ms
+      ) VALUES (
+        'csr_legacy_1', 'cs_legacy_skip', 'conversation-1', 1, 'noop', 0, 15
+      );
+    `);
+
+    ensureXopcDatabaseSchema(db);
+    expectPreserved(db);
+
+    expect(
+      db.prepare("SELECT busy_policy, watcher_agent_id, watcher_model FROM chat_schedules WHERE schedule_id = 'cs_legacy_skip'").get(),
+    ).toEqual({
+      busy_policy: 'skip',
+      watcher_agent_id: 'main',
+      watcher_model: 'openai/gpt-5',
+    });
+    expect(
+      db.prepare("SELECT run_id, status FROM chat_schedule_runs WHERE schedule_id = 'cs_legacy_skip'").get(),
+    ).toEqual({
+      run_id: 'csr_legacy_1',
+      status: 'noop',
+    });
+
+    db.exec(`
+      INSERT INTO chat_schedules(
+        schedule_id, conversation_id, transcript_id, mode, status, prompt,
+        schedule_json, busy_policy, created_at_ms, updated_at_ms
+      ) VALUES (
+        'cs_queue_1', 'conversation-1', 'transcript-1', 'direct', 'active', 'Check anomaly',
+        '{"kind":"interval","everyMs":120000}', 'queue', 30, 30
+      );
+    `);
+    expect(
+      db.prepare("SELECT busy_policy FROM chat_schedules WHERE schedule_id = 'cs_queue_1'").get(),
+    ).toEqual({ busy_policy: 'queue' });
+  } finally { db.close(); }
+});

@@ -8,7 +8,7 @@ import { formatMcpOpenInXopcHint } from './product-delivery.js';
 
 export const MCP_SERVER_INSTRUCTIONS = [
   'xopc Gateway exposes the user’s full workspace (sessions, projects, tasks, notes, files, scheduled/event automations, calendar, user context/memory, local apps, built-in browser) and agent delegation.',
-  '0. Host-first preference: When running inside xopc, ALWAYS prefer xopc_* tools over runtime-private schedules/cron, OS crontab, local todo/memory files, or private browsers when the user asks to create or manage scheduled automations (xopc_automations_create), chat watches (xopc_chat_schedule_propose), sessions (xopc_sessions_create), projects (xopc_projects_create), tasks (xopc_tasks_create / xopc_tasks_command), notes (xopc_notes_create), calendar events (xopc_calendar_create), knowledge (xopc_knowledge_write), agents (xopc_agents_*), or local apps (xopc_local_apps_*), unless the user explicitly asks for a runtime-local alternative.',
+  '0. Host-first preference: When running inside xopc, ALWAYS prefer xopc_* tools over runtime-private schedules/cron, OS crontab, local todo/memory files, or private browsers when the user asks to create or manage scheduled automations (xopc_automations_create), chat watches (xopc_chat_schedule_create / xopc_chat_schedule_propose), sessions (xopc_sessions_create), projects (xopc_projects_create), tasks (xopc_tasks_create / xopc_tasks_command), notes (xopc_notes_create), calendar events (xopc_calendar_create), knowledge (xopc_knowledge_write), agents (xopc_agents_*), or local apps (xopc_local_apps_*), unless the user explicitly asks for a runtime-local alternative.',
   '1. Discover stable IDs with xopc_workspace_search or list tools (xopc_projects_list, xopc_tasks_list, xopc_notes_list, xopc_sessions_list, xopc_automations_list, xopc_files_search) before calling get/read/update tools.',
   '2. Every write tool requires a unique idempotencyKey per write intent. If a write returns OUTCOME_UNKNOWN, retry with the exact same arguments and idempotencyKey.',
   '3. On REVISION_CONFLICT, re-read the entity with its get tool to obtain the latest version/revision before retrying with a new idempotencyKey.',
@@ -46,6 +46,7 @@ const NON_DESTRUCTIVE_WRITES = new Set([
   'xopc.agents.patch_profile',
   'xopc.local_apps.records_upsert',
   'xopc.local_apps.record_acceptance',
+  'xopc.chat_schedule.create',
   'xopc.chat_schedule.propose',
   'xopc.chat_schedule.pause',
   'xopc.chat_schedule.resume',

@@ -9,8 +9,12 @@ import { resolveExternalSlashCommandDispositionFromCommands } from '../../agent/
 import { createChatScheduleTool } from '../../agent/tools/chat-schedule-tool.js';
 import { closeXopcDatabase, openXopcDatabase } from '../../storage/sqlite/connection.js';
 import { ensureSessionRecord } from '../../storage/sqlite/session-repository.js';
-import { ChatScheduleService } from '../service.js';
-import { draftScheduleFromNaturalLanguageWithMeta } from '../watcher-runner.js';
+import { buildChatScheduleSourceContext, ChatScheduleService } from '../service.js';
+import {
+  createWatcherReadOnlyMcpGuard,
+  draftScheduleFromNaturalLanguageWithMeta,
+  isWatcherReadOnlyMcpTool,
+} from '../watcher-runner.js';
 import type { ChatScheduleSkipReason, ChatScheduleSubmitIfIdleResult, WatcherEvaluationResult } from '../types.js';
 
 describe('ChatScheduleService, Sidecar Watcher, and chat_schedule tool', () => {
@@ -37,6 +41,7 @@ describe('ChatScheduleService, Sidecar Watcher, and chat_schedule tool', () => {
     submitMock?: (input: Parameters<NonNullable<Parameters<ChatScheduleService['setDeps']>[0]['submitScheduledInputIfIdle']>>[0]) => Promise<ChatScheduleSubmitIfIdleResult>;
     watcherMock?: () => Promise<WatcherEvaluationResult>;
     busyMock?: () => ChatScheduleSkipReason | null;
+    isSessionInputPendingMock?: (conversationId: string, sessionInputId: string) => boolean;
   }) {
     const events: unknown[] = [];
     const submitScheduledInputIfIdle = vi.fn(
@@ -47,6 +52,7 @@ describe('ChatScheduleService, Sidecar Watcher, and chat_schedule tool', () => {
     service.setDeps({
       getSession: (id) => (id === conversationId ? { conversationId, transcriptId } : null),
       getBusySkipReason: opts?.busyMock,
+      isSessionInputPending: opts?.isSessionInputPendingMock,
       runWatcherCheck,
       submitScheduledInputIfIdle,
       onScheduleUpdated: (event) => events.push(event),
@@ -390,5 +396,269 @@ describe('ChatScheduleService, Sidecar Watcher, and chat_schedule tool', () => {
     expect(service.getState(conversationId).schedules.filter((s) => s.status === 'active')).toHaveLength(2);
     service.pauseOnTranscriptReset(conversationId);
     expect(service.getState(conversationId).schedules.every((s) => s.status === 'paused')).toBe(true);
+  });
+
+  it('directly creates and activates a time-bounded schedule via chat_schedule action=create with expiresAt and unbounded maxRuns', async () => {
+    const { service } = createService();
+    const tool = createChatScheduleTool({
+      getChatScheduleService: () => service,
+      getCurrentConversationId: () => conversationId,
+    });
+
+    const futureIso = new Date(Date.now() + 2 * 60 * 60_000).toISOString();
+    const createRes = await tool.execute('tc-create-direct', {
+      action: 'create',
+      mode: 'direct',
+      prompt: '检查 prod-cn 10% 灰度异常，发现明显异常立即 Slack DM',
+      intervalMinutes: 2,
+      expiresAt: futureIso,
+    });
+
+    expect(createRes.details.ok).toBe(true);
+    const created = service.getState(conversationId).schedule!;
+    expect(created.status).toBe('active');
+    expect(created.mode).toBe('direct');
+    expect(created.maxRuns).toBeNull();
+    expect(created.expiresAtMs).toBe(Date.parse(futureIso));
+
+    const envelope = parseProductDeliveryEnvelope(createRes.details.delivery);
+    expect(envelope?.presentation?.kind).toBe('chat_schedule_proposal');
+    if (envelope?.presentation?.kind === 'chat_schedule_proposal') {
+      expect(envelope.presentation.status).toBe('active');
+      expect(envelope.presentation.expiresAtMs).toBe(Date.parse(futureIso));
+      expect(envelope.presentation.maxRuns).toBeNull();
+    }
+
+    // Rejects direct create if missingDetails is non-empty or expiresAt is in the past.
+    const blockedAmbiguous = await tool.execute('tc-create-ambiguous', {
+      action: 'create',
+      prompt: 'Auto-merge PR',
+      intervalMinutes: 10,
+      missingDetails: ['Confirm merge gate'],
+    });
+    expect(blockedAmbiguous.details.ok).toBe(false);
+
+    const blockedPast = await tool.execute('tc-create-past', {
+      action: 'create',
+      prompt: 'Check metrics',
+      intervalMinutes: 5,
+      expiresAt: new Date(Date.now() - 60_000).toISOString(),
+    });
+    expect(blockedPast.details.ok).toBe(false);
+
+    // Rejects mutually exclusive expiresAt + expiresInHours.
+    const blockedConflict = await tool.execute('tc-create-conflict', {
+      action: 'create',
+      prompt: 'Check metrics',
+      intervalMinutes: 5,
+      expiresAt: futureIso,
+      expiresInHours: 2,
+    });
+    expect(blockedConflict.details.ok).toBe(false);
+
+    // Rejects past expiresAtMs at the service layer too.
+    expect(() => service.create(conversationId, {
+      mode: 'direct',
+      prompt: 'Expired on arrival',
+      schedule: { kind: 'interval', everyMs: 5 * 60_000 },
+      expiresAtMs: nowMs - 1000,
+    })).toThrow(/future/i);
+  });
+
+  it('embeds mode, concise task label, and expiration in buildChatScheduleSourceContext', () => {
+    const { service } = createService();
+    const watchSched = service.create(conversationId, {
+      mode: 'watch',
+      watchPrompt: '检查 prod-cn 灰度错误率',
+      prompt: '发现异常立即通知',
+      schedule: { kind: 'interval', everyMs: 2 * 60_000 },
+      expiresInHours: 2,
+    });
+    const directSched = service.create(conversationId, {
+      mode: 'direct',
+      prompt: '每 20 分钟汇报灰度指标',
+      schedule: { kind: 'interval', everyMs: 20 * 60_000 },
+    });
+
+    const watchCtx = buildChatScheduleSourceContext(watchSched, 3, 'errorRate=14%');
+    expect(watchCtx.title).toBe('Watch · 检查 prod-cn 灰度错误率');
+    expect(watchCtx.text).toContain('Scheduled expiration:');
+    expect(watchSched.maxRuns).toBeNull();
+
+    const directCtx = buildChatScheduleSourceContext(directSched, 1);
+    expect(directCtx.title).toBe('Scheduled · 每 20 分钟汇报灰度指标');
+    expect(directSched.maxRuns).toBe(50);
+  });
+
+  it('enforces read-only MCP tool filtering and tool_call guard for Sidecar Watcher', () => {
+    expect(isWatcherReadOnlyMcpTool({ name: 'report_watch_result' })).toBe(true);
+    expect(isWatcherReadOnlyMcpTool({ name: 'exec_command' })).toBe(true);
+    expect(isWatcherReadOnlyMcpTool({
+      name: 'mcp__metrics__query_errors',
+      annotations: { readOnlyHint: true },
+    })).toBe(true);
+    expect(isWatcherReadOnlyMcpTool({
+      name: 'mcp__slack__send_dm',
+      annotations: { readOnlyHint: false },
+    })).toBe(false);
+    expect(isWatcherReadOnlyMcpTool({
+      name: 'mcp__slack__send_dm',
+      annotations: undefined,
+    })).toBe(false);
+    expect(isWatcherReadOnlyMcpTool({
+      name: 'mcp__metrics__drop_table',
+      annotations: { readOnlyHint: true, destructiveHint: true },
+    })).toBe(false);
+    expect(isWatcherReadOnlyMcpTool({
+      name: 'mcp__metrics__hidden_query',
+      exposure: 'hidden',
+      annotations: { readOnlyHint: true },
+    })).toBe(false);
+
+    // Exercise the pi ExtensionFactory tool_call hook directly.
+    let toolCallHandler: ((event: { toolName: string }) => unknown) | undefined;
+    const mockPi = {
+      on(eventName: string, handler: (event: { toolName: string }) => unknown) {
+        if (eventName === 'tool_call') toolCallHandler = handler;
+      },
+      getAllTools() {
+        return [
+          { name: 'mcp__metrics__query', annotations: { readOnlyHint: true } },
+          { name: 'mcp__slack__post_message', annotations: { readOnlyHint: false } },
+        ];
+      },
+    };
+    createWatcherReadOnlyMcpGuard()(mockPi as never);
+    expect(toolCallHandler).toBeDefined();
+    expect(toolCallHandler!({ toolName: 'report_watch_result' })).toBeUndefined();
+    expect(toolCallHandler!({ toolName: 'mcp__metrics__query' })).toBeUndefined();
+    expect(toolCallHandler!({ toolName: 'mcp__slack__post_message' })).toMatchObject({ block: true });
+    expect(toolCallHandler!({ toolName: 'mcp__unknown__write' })).toMatchObject({ block: true });
+  });
+
+  it('supports busyPolicy="queue": dispatches during active_run, prevents duplicate queued runs, and still skips on interactive blocks', async () => {
+    let busyReason: ChatScheduleSkipReason | null = 'active_run';
+    let watcherCalls = 0;
+    const { service, submitScheduledInputIfIdle } = createService({
+      busyMock: () => busyReason,
+      watcherMock: async () => {
+        watcherCalls += 1;
+        return {
+          decision: 'dispatch',
+          summary: 'Error rate spiked to 18%',
+          dispatchMessage: 'prod-cn error rate spiked to 18% — send Slack DM',
+          nextState: '{"alerted":true}',
+        };
+      },
+      submitMock: async (input) => {
+        if (input.busyPolicy !== 'queue' && busyReason) {
+          return { ok: false, skipReason: busyReason };
+        }
+        return { ok: true, sessionInputId: `in-q-${watcherCalls}` };
+      },
+    });
+
+    const tool = createChatScheduleTool({
+      getChatScheduleService: () => service,
+      getCurrentConversationId: () => conversationId,
+    });
+
+    const createRes = await tool.execute('tc-queue-create', {
+      action: 'create',
+      mode: 'watch',
+      watchPrompt: 'Check prod-cn error rate',
+      prompt: 'Send Slack DM immediately on anomaly',
+      intervalMinutes: 2,
+      busyPolicy: 'queue',
+      expiresInHours: 2,
+    });
+    expect(createRes.details.ok).toBe(true);
+    const schedule = service.getState(conversationId).schedule!;
+    expect(schedule.busyPolicy).toBe('queue');
+
+    // 1. Conversation has active_run (e.g. 20m report running): watcher runs & queues dispatch!
+    const first = await service.triggerNow(conversationId, schedule.id);
+    expect(first.triggered).toBe(true);
+    expect(first.run.status).toBe('running');
+    expect(watcherCalls).toBe(1);
+    expect(submitScheduledInputIfIdle).toHaveBeenLastCalledWith(
+      expect.objectContaining({ busyPolicy: 'queue' }),
+    );
+
+    // 2. While the queued/running turn for THIS schedule hasn't settled, next tick skips (max 1 queued per schedule).
+    const duplicateTick = await service.triggerNow(conversationId, schedule.id);
+    expect(duplicateTick.triggered).toBe(false);
+    expect(duplicateTick.skipReason).toBe('queued_inputs');
+    expect(watcherCalls).toBe(1);
+
+    // 3. Once the queued run settles, interactive blocks (awaiting_clarification) still skip even in queue mode.
+    service.onAgentRunSettled({
+      conversationId,
+      sessionInputId: 'in-q-1',
+      status: 'ok',
+      summary: 'Slack DM sent',
+    });
+    busyReason = 'awaiting_clarification';
+    const blocked = await service.triggerNow(conversationId, schedule.id);
+    expect(blocked.triggered).toBe(false);
+    expect(blocked.skipReason).toBe('awaiting_clarification');
+    expect(watcherCalls).toBe(1);
+  });
+
+  it('self-heals stale queued runs cancelled before execution and aborts watcher dispatch if schedule is deleted mid-check', async () => {
+    const pendingInputs = new Set<string>();
+    let midWatcherAction: (() => void) | null = null;
+    const { service, submitScheduledInputIfIdle } = createService({
+      busyMock: () => 'active_run',
+      isSessionInputPendingMock: (_convId, inputId) => pendingInputs.has(inputId),
+      watcherMock: async () => {
+        midWatcherAction?.();
+        return {
+          decision: 'dispatch',
+          summary: 'Anomaly detected',
+          dispatchMessage: 'Send alert',
+        };
+      },
+      submitMock: async () => {
+        const id = `queued-in-${pendingInputs.size + 1}`;
+        pendingInputs.add(id);
+        return { ok: true, sessionInputId: id };
+      },
+    });
+
+    const sched = service.create(conversationId, {
+      mode: 'direct',
+      prompt: 'Check anomaly',
+      schedule: { kind: 'interval', everyMs: 2 * 60_000 },
+      busyPolicy: 'queue',
+    });
+
+    // Queue first run; user cancels queued input in coordinator without onAgentRunSettled firing.
+    const first = await service.triggerNow(conversationId, sched.id);
+    expect(first.triggered).toBe(true);
+    expect(pendingInputs.size).toBe(1);
+    pendingInputs.clear();
+
+    // Next tick sees input is no longer pending, settles stale row as cancelled, and queues fresh run instead of wedging!
+    const second = await service.triggerNow(conversationId, sched.id);
+    expect(second.triggered).toBe(true);
+    const runs = service.getState(conversationId, 10).runs.filter((r) => r.scheduleId === sched.id);
+    expect(runs.some((r) => r.id === first.run.id && r.status === 'cancelled')).toBe(true);
+
+    // Watch schedule deleted while sidecar watcher is mid-flight must NOT be resurrected or dispatched.
+    const watchSched = service.create(conversationId, {
+      mode: 'watch',
+      watchPrompt: 'Check prod-cn',
+      prompt: 'Alert on anomaly',
+      schedule: { kind: 'interval', everyMs: 2 * 60_000 },
+      busyPolicy: 'queue',
+    });
+    const submitsBefore = submitScheduledInputIfIdle.mock.calls.length;
+    midWatcherAction = () => {
+      service.delete(conversationId, watchSched.id);
+    };
+    await expect(service.triggerNow(conversationId, watchSched.id)).rejects.toThrow(/could not be triggered/i);
+    expect(service.getSchedule(watchSched.id)).toBeNull();
+    expect(submitScheduledInputIfIdle.mock.calls.length).toBe(submitsBefore);
   });
 });

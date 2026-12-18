@@ -1,5 +1,6 @@
 import type {
   ChatSchedule,
+  ChatScheduleBusyPolicy,
   ChatScheduleMode,
   ChatScheduleRule,
   ChatScheduleRun,
@@ -29,6 +30,7 @@ export interface OpenChatScheduleDialogDetail {
     watcherModel?: string;
     schedule?: ChatScheduleRule;
     stopCondition?: string;
+    busyPolicy?: ChatScheduleBusyPolicy;
     maxRuns?: number | null;
     expiresInHours?: number | null;
   };

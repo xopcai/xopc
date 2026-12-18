@@ -4,6 +4,7 @@ import {
   DEFAULT_CHAT_SCHEDULE_MAX_FAILURES,
   DEFAULT_CHAT_SCHEDULE_MAX_RUNS,
   type ChatSchedule,
+  type ChatScheduleBusyPolicy,
   type ChatScheduleMode,
   type ChatScheduleRule,
   type ChatScheduleRun,
@@ -205,9 +206,11 @@ export function ChatScheduleDialog({
   const [intervalUnit, setIntervalUnit] = useState<'minutes' | 'hours'>('minutes');
   const [cronExpr, setCronExpr] = useState('*/15 * * * *');
   const [stopCondition, setStopCondition] = useState('');
+  const [busyPolicy, setBusyPolicy] = useState<ChatScheduleBusyPolicy>('skip');
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [maxRuns, setMaxRuns] = useState(String(DEFAULT_CHAT_SCHEDULE_MAX_RUNS));
   const [expiresHours, setExpiresHours] = useState(String(DEFAULT_CHAT_SCHEDULE_EXPIRES_HOURS));
+  const [expiresDirty, setExpiresDirty] = useState(false);
   const [maxFailures, setMaxFailures] = useState(String(DEFAULT_CHAT_SCHEDULE_MAX_FAILURES));
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -273,6 +276,7 @@ export function ChatScheduleDialog({
     const sourcePrompt = activePrefill?.prompt ?? schedule?.prompt ?? '';
     const sourceRule = activePrefill?.schedule ?? schedule?.schedule;
     const sourceStop = activePrefill?.stopCondition ?? schedule?.stopCondition ?? '';
+    const sourceBusyPolicy: ChatScheduleBusyPolicy = activePrefill?.busyPolicy ?? schedule?.busyPolicy ?? 'skip';
     const sourceMaxRuns = activePrefill?.maxRuns !== undefined ? activePrefill.maxRuns : schedule?.maxRuns;
     setScheduleMode(sourceMode);
     setWatchPrompt(sourceWatch);
@@ -280,6 +284,7 @@ export function ChatScheduleDialog({
     setWatcherModel(sourceModel);
     setPrompt(sourcePrompt);
     setStopCondition(sourceStop);
+    setBusyPolicy(sourceBusyPolicy);
     if (sourceRule?.kind === 'cron') {
       setCadenceMode('cron');
       setCronExpr(sourceRule.expr);
@@ -295,16 +300,28 @@ export function ChatScheduleDialog({
       }
     }
     const nextMaxRuns = sourceMaxRuns === null ? '' : String(sourceMaxRuns ?? DEFAULT_CHAT_SCHEDULE_MAX_RUNS);
-    const nextExpires = activePrefill?.expiresInHours === null
-      ? ''
-      : String(activePrefill?.expiresInHours ?? DEFAULT_CHAT_SCHEDULE_EXPIRES_HOURS);
+    let nextExpires: string;
+    if (activePrefill?.expiresInHours !== undefined) {
+      nextExpires = activePrefill.expiresInHours === null ? '' : String(activePrefill.expiresInHours);
+    } else if (schedule) {
+      if (schedule.expiresAtMs == null) {
+        nextExpires = '';
+      } else {
+        const remainingHours = Math.max(0.25, Math.round(((schedule.expiresAtMs - Date.now()) / 3_600_000) * 100) / 100);
+        nextExpires = String(remainingHours);
+      }
+    } else {
+      nextExpires = String(DEFAULT_CHAT_SCHEDULE_EXPIRES_HOURS);
+    }
     const nextFailures = String(schedule?.maxConsecutiveFailures ?? DEFAULT_CHAT_SCHEDULE_MAX_FAILURES);
     setMaxRuns(nextMaxRuns);
     setExpiresHours(nextExpires);
+    setExpiresDirty(false);
     setMaxFailures(nextFailures);
     const hasCustomAdvanced = Boolean(
       sourceAgent.trim()
       || sourceModel.trim()
+      || sourceBusyPolicy !== 'skip'
       || nextMaxRuns !== String(DEFAULT_CHAT_SCHEDULE_MAX_RUNS)
       || nextExpires !== String(DEFAULT_CHAT_SCHEDULE_EXPIRES_HOURS)
       || nextFailures !== String(DEFAULT_CHAT_SCHEDULE_MAX_FAILURES),
@@ -381,8 +398,9 @@ export function ChatScheduleDialog({
           watcherModel: normalizedModel,
           schedule: rule,
           stopCondition: stopCondition.trim() || null,
+          busyPolicy,
           maxRuns: parsedMaxRuns,
-          expiresInHours: parsedExpires,
+          ...(expiresDirty ? { expiresInHours: parsedExpires } : {}),
           maxConsecutiveFailures: parsedFailures,
         });
         await activateChatScheduleDraft(conversationId, draftIdToActivate);
@@ -395,8 +413,9 @@ export function ChatScheduleDialog({
           watcherModel: normalizedModel,
           schedule: rule,
           stopCondition: stopCondition.trim() || null,
+          busyPolicy,
           maxRuns: parsedMaxRuns,
-          expiresInHours: parsedExpires,
+          ...(expiresDirty ? { expiresInHours: parsedExpires } : {}),
           maxConsecutiveFailures: parsedFailures,
           status: 'active',
         });
@@ -409,6 +428,7 @@ export function ChatScheduleDialog({
           ...(normalizedModel ? { watcherModel: normalizedModel } : {}),
           schedule: rule,
           ...(stopCondition.trim() ? { stopCondition: stopCondition.trim() } : {}),
+          busyPolicy,
           maxRuns: parsedMaxRuns,
           expiresInHours: parsedExpires,
           maxConsecutiveFailures: parsedFailures,
@@ -885,11 +905,42 @@ export function ChatScheduleDialog({
                   </button>
                   <p className="mt-1 pl-4 text-[11px] text-fg-subtle">
                     {zh
-                      ? `忙碌跳过 · ${maxRuns || '不限'} 次 · ${expiresHours ? `${expiresHours}h` : '不过期'}`
-                      : `Skip busy · ${maxRuns || '∞'}× · ${expiresHours ? `${expiresHours}h` : 'No TTL'}`}
+                      ? `${busyPolicy === 'queue' ? '忙碌排队' : '忙碌跳过'} · ${maxRuns || '不限'} 次 · ${expiresHours ? `${expiresHours}h` : '不过期'}`
+                      : `${busyPolicy === 'queue' ? 'Queue busy' : 'Skip busy'} · ${maxRuns || '∞'}× · ${expiresHours ? `${expiresHours}h` : 'No TTL'}`}
                   </p>
                   {showAdvanced ? (
                     <div className="mt-3 space-y-3 pl-1">
+                      <div>
+                        <span className="mb-1 block text-[11px] text-fg-subtle">
+                          {zh ? '对话忙碌时' : 'When chat is busy'}
+                        </span>
+                        <div className="grid grid-cols-2 rounded-lg bg-surface-grouped p-0.5 text-xs">
+                          <button
+                            type="button"
+                            onClick={() => setBusyPolicy('skip')}
+                            className={cn(
+                              'rounded-md py-1 font-medium transition-colors',
+                              busyPolicy === 'skip'
+                                ? 'bg-surface-panel text-fg shadow-xs'
+                                : 'text-fg-muted hover:text-fg',
+                            )}
+                          >
+                            {zh ? '跳过本轮' : 'Skip'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setBusyPolicy('queue')}
+                            className={cn(
+                              'rounded-md py-1 font-medium transition-colors',
+                              busyPolicy === 'queue'
+                                ? 'bg-surface-panel text-fg shadow-xs'
+                                : 'text-fg-muted hover:text-fg',
+                            )}
+                          >
+                            {zh ? '排队等待' : 'Queue'}
+                          </button>
+                        </div>
+                      </div>
                       {isWatch ? (
                         <div className="space-y-2.5">
                           <div>
@@ -961,10 +1012,14 @@ export function ChatScheduleDialog({
                           </label>
                           <input
                             type="number"
-                            min={1}
+                            min={0.25}
+                            step="any"
                             max={720}
                             value={expiresHours}
-                            onChange={(e) => setExpiresHours(e.target.value)}
+                            onChange={(e) => {
+                              setExpiresHours(e.target.value);
+                              setExpiresDirty(true);
+                            }}
                             placeholder={zh ? '不过期' : 'Never'}
                             className="h-8 w-full rounded-lg border border-edge bg-surface-panel px-2.5 text-xs text-fg focus:border-accent focus:outline-none"
                           />
