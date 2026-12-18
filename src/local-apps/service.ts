@@ -78,7 +78,6 @@ import { SpacePromotionService } from './promotion-service.js';
 import { SpaceRecipeStore } from './recipe-store.js';
 import { SpaceRecipeExecutor } from './recipe-executor.js';
 import { SpaceBlueprintService } from './blueprint-service.js';
-import { SpaceShareService } from './share-service.js';
 import { readCollectionsFromWorkspace, SpaceRecordsStore } from './records-store.js';
 import { LocalAppStore } from './store.js';
 import { LocalAppSnapshotStore } from './snapshot-store.js';
@@ -257,7 +256,6 @@ export class LocalAppService {
   readonly recipes = new SpaceRecipeStore();
   readonly recipeExecutor: SpaceRecipeExecutor;
   readonly blueprints: SpaceBlueprintService;
-  readonly shares: SpaceShareService;
   readonly promotion: SpacePromotionService;
   readonly previews = new LocalAppPreviewSessions(() => resolveStateDir(),
     (appId, hash) => this.previewSource(appId, hash), (appId, hash) => {
@@ -289,11 +287,6 @@ export class LocalAppService {
         feeds: this.feeds,
         recipes: this.recipes,
       },
-      emit: (event, payload) => this.options.emit(event, payload),
-    });
-    this.shares = new SpaceShareService({
-      records: this.records,
-      getAppById: (appId) => this.get(appId),
       emit: (event, payload) => this.options.emit(event, payload),
     });
     this.promotion = new SpacePromotionService({

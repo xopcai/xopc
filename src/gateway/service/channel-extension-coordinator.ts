@@ -19,7 +19,6 @@ import { MessageBusShutdownError, type MessageBus } from '../../infra/bus/index.
 import { prewarmModelRegistry } from '../../providers/index.js';
 import type { ModelCatalogSyncService } from '../../providers/model-catalog-sync-service.js';
 import { createLogger } from '../../utils/logger.js';
-import type { WorkDiscoveryService } from '../../work-discovery/service.js';
 import { resolveChannelConnectDeferSet } from '../resolve-channel-connect-defer.js';
 import type { GatewayStartupTrace } from '../startup-trace.js';
 import type {
@@ -107,7 +106,6 @@ export interface GatewayChannelExtensionDeps {
   isChannelReloadInFlight: () => boolean;
   deferChannelConnectUntilAfterHttp: boolean;
   modelCatalogSync: ModelCatalogSyncService;
-  getWorkDiscovery: () => WorkDiscoveryService;
   getStartupTrace: () => GatewayStartupTrace | null;
   emit: (type: string, payload: unknown) => void;
 }
@@ -248,7 +246,6 @@ export class GatewayChannelExtensionCoordinator {
     }
 
     this.deps.modelCatalogSync.start();
-    if (this.deps.isRunning()) this.deps.getWorkDiscovery().resumeProjectUnderstanding();
 
     if (!this.extensionLoader || areExtensionsGloballyDisabled(this.deps.getConfig())) {
       return;

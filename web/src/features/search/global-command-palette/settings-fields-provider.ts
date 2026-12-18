@@ -197,14 +197,14 @@ function buildFieldSeeds(language: StoredLanguage): FieldSeed[] {
       id: 'field:automations:enabled',
       title: isZh ? '自动化' : 'Automations',
       subtitle: isZh ? '创建和管理自动化' : 'Create and manage automations',
-      path: '/automations',
+      path: '/tasks/automations',
       keywords: ['automation', 'automations', 'scheduler', 'timer', '自动化', '调度'],
     },
     {
       id: 'field:automations:runs',
       title: isZh ? '自动化运行记录' : 'Automation Runs',
       subtitle: isZh ? '查看自动化执行历史' : 'Review automation run history',
-      path: '/automations',
+      path: '/tasks/automations',
       keywords: ['automation', 'runs', 'history', '自动化', '历史'],
     },
 
@@ -231,6 +231,15 @@ function buildFieldSeeds(language: StoredLanguage): FieldSeed[] {
       subtitle: isZh ? '外部 MCP 工具服务器列表' : 'External MCP tool server registry',
       path: '/capabilities/connectors',
       keywords: ['mcp', 'server', 'tools', 'external', 'stdio', '服务器', 'connector'],
+    },
+
+    // --- Memory & Privacy ---
+    {
+      id: 'field:memory:privacy',
+      title: isZh ? '长期记忆与隐私策略' : 'Long-Term Memory & Privacy',
+      subtitle: isZh ? '开关长期记忆、对话引用显示与敏感信息写入策略' : 'Toggle long-term memory, chat references, and sensitive data policy',
+      path: '/user-model?pane=settings',
+      keywords: ['memory', 'privacy', 'profile', 'sensitive', 'export', '记忆', '隐私', '画像', '敏感信息'],
     },
 
     // --- Remote Access ---

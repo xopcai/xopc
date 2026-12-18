@@ -36,7 +36,7 @@ describe('task execution schedule panel', () => {
     expect(container.textContent).toContain('单次执行：2099');
     expect(container.textContent).toContain('下次执行：2099');
     act(() => button('修改时间').click()); expect(onEdit).toHaveBeenCalledWith(value);
-    expect(container.querySelector('a')?.getAttribute('href')).toBe('/automations?automation=schedule-1');
+    expect(container.querySelector('a')?.getAttribute('href')).toBe('/tasks/automations?automation=schedule-1');
   });
 
   it('cancels future triggers without deleting the automation and updates the parent cache', async () => {

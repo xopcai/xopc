@@ -17,7 +17,6 @@ import { SpaceRecipeExecutor } from '../../../../local-apps/recipe-executor.js';
 import { SpaceRecipeStore } from '../../../../local-apps/recipe-store.js';
 import { SpaceRecordsStore } from '../../../../local-apps/records-store.js';
 import type { LocalAppService } from '../../../../local-apps/service.js';
-import { SpaceShareService } from '../../../../local-apps/share-service.js';
 import type { LocalApp } from '../../../../local-apps/types.js';
 import { closeXopcDatabase, openXopcDatabase } from '../../../../storage/sqlite/connection.js';
 import { getSqliteDatabase } from '../../../../storage/sqlite/index.js';
@@ -354,11 +353,6 @@ describe('local-app-spaces mobile creation routes (authenticated running Gateway
       },
       emit,
     });
-    const shares = new SpaceShareService({
-      records,
-      getAppById: (id) => apps.find((a) => a.id === id) ?? null,
-      emit,
-    });
     const promotion = new SpacePromotionService({
       localApps: {
         list: () => apps,
@@ -389,7 +383,6 @@ describe('local-app-spaces mobile creation routes (authenticated running Gateway
         recipes,
         recipeExecutor,
         blueprints,
-        shares,
         promotion,
       },
     } as unknown as GatewayService;
@@ -552,7 +545,7 @@ describe('local-app-spaces mobile creation routes (authenticated running Gateway
         'finance.currency',
       ]);
 
-      // 8. M3 routes: blueprint export/import + authenticated share create/list/revoke + public token-gated read & guest contribute
+      // 8. M3 routes: blueprint export/import
       const exportRes = await fetch(`${base}/api/local-apps/${promoted.appId}/blueprint/export`, { headers });
       expect(exportRes.status).toBe(200);
       const exportedBp = ((await exportRes.json()) as { blueprint: Record<string, unknown> }).blueprint;
@@ -565,46 +558,6 @@ describe('local-app-spaces mobile creation routes (authenticated running Gateway
       });
       expect(importRes.status).toBe(201);
       expect(((await importRes.json()) as { name: string }).name).toBe('东京蓝图 Remix');
-
-      const shareCreateRes = await fetch(`${base}/api/local-apps/${promoted.appId}/shares`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          mode: 'scoped_contribute',
-          allowedCollections: [captured.collection],
-          fieldRedactions: {},
-          contributeMode: 'pending',
-          expiresInHours: 24,
-        }),
-      });
-      expect(shareCreateRes.status).toBe(201);
-      const createdShare = (await shareCreateRes.json()) as { share: { id: string }; publicApiPath: string };
-
-      // Public GET without Bearer token succeeds via high-entropy share token!
-      const publicGetRes = await fetch(`${base}${createdShare.publicApiPath}`);
-      expect(publicGetRes.status).toBe(200);
-      expect(((await publicGetRes.json()) as { mode: string }).mode).toBe('scoped_contribute');
-
-      // Public guest contribution without Bearer token succeeds into pending inbox!
-      const publicPostRes = await fetch(`${base}${createdShare.publicApiPath}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          collection: captured.collection,
-          guestName: '同行好友',
-          data: { title: '补充：上野公园' },
-        }),
-      });
-      expect(publicPostRes.status).toBe(201);
-      expect(((await publicPostRes.json()) as { reviewState: string }).reviewState).toBe('pending');
-
-      // Owner revokes share -> public endpoint immediately returns 404!
-      const revokeRes = await fetch(`${base}/api/local-apps/${promoted.appId}/shares/${createdShare.share.id}`, {
-        method: 'DELETE',
-        headers,
-      });
-      expect(revokeRes.status).toBe(200);
-      expect((await fetch(`${base}${createdShare.publicApiPath}`)).status).toBe(404);
     } finally {
       await new Promise<void>((done, reject) => server.close((error) => (error ? reject(error) : done())));
       rmSync(tempDir, { recursive: true, force: true });

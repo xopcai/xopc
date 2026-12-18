@@ -6,7 +6,6 @@ import { enqueueProjectChanged } from './project-change-events.js';
 import { drainProjectWorkspaceCreation, queueProjectWorkspaceCreation } from './project-workspace-creation.js';
 import { DomainOutboxDispatcher } from '../infra/domain-outbox-dispatcher.js';
 import { ExecutionEnvironmentStore } from '../execution-environments/store.js';
-import { listPendingProjectUnderstandingRuns } from '../work-discovery/repository.js';
 import { bindSessionToProject, listProjectConversationIds, unbindSessionFromProject } from './session-bind.js';
 import type { CreateProjectInput, Project, ProjectHealth, ProjectListQuery, ProjectListResult, ProjectMilestone, ProjectUpdate, ProjectWithDetails, SidebarProjectListQuery, UpdateProjectInput } from './types.js';
 import {
@@ -221,9 +220,8 @@ export class ProjectService {
       const project = this.store.get(id);
       if (!project) return;
       if (new ExecutionEnvironmentStore().list({ projectId: id, limit: 1 }).length) throw new ProjectDeletionBlockedError();
-      const deletedUnderstandingRunIds = listPendingProjectUnderstandingRuns(id).map(run => run.id);
       this.store.delete(id);
-      enqueueProjectChanged({ ...project, version: project.version + 1, updatedAt: Math.max(Date.now(), project.updatedAt + 1) }, [], 'deleted', deletedUnderstandingRunIds);
+      enqueueProjectChanged({ ...project, version: project.version + 1, updatedAt: Math.max(Date.now(), project.updatedAt + 1) }, [], 'deleted', []);
     });
   }
 

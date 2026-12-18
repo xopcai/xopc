@@ -291,7 +291,6 @@
 		CE4E3929D4A862434AED5352 /* GatewayModelsTests+History.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3BBA656595C9ACFD17C6770 /* GatewayModelsTests+History.swift */; };
 		D11B5DAE8C6A294756024772 /* ChatHeaderModelName.swift in Sources */ = {isa = PBXBuildFile; fileRef = F01557E8C62A690E24510651 /* ChatHeaderModelName.swift */; };
 		D1AC366C652CBF7C398A77F7 /* RealtimeVoiceCall.swift in Sources */ = {isa = PBXBuildFile; fileRef = 011E551E82084F5A029CEABC /* RealtimeVoiceCall.swift */; };
-		D1BF0627C8631AF1F81D2CD2 /* ProjectComparisonPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39EC59599BB3FB361F0A1345 /* ProjectComparisonPanel.swift */; };
 		D1BF37F60F3DB1AC67A68E3E /* AssistantOverviewTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2CD1454460F2F601173C8B06 /* AssistantOverviewTests.swift */; };
 		D1FDC69D2A43C3BD75C1FA16 /* ProjectManageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D23702EE31DB8F887C088F2F /* ProjectManageView.swift */; };
 		D32024AC92F728079D7A4EF3 /* AssistantState+RunLookup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70704AB00AC699933B3594B2 /* AssistantState+RunLookup.swift */; };
@@ -524,7 +523,6 @@
 		38FB27EE6DE5358EA2365AE1 /* CapabilityLogo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CapabilityLogo.swift; sourceTree = "<group>"; };
 		390E698F139D6E95B996C88A /* FeatureStateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeatureStateTests.swift; sourceTree = "<group>"; };
 		3949218C78B0D653998C39DE /* MobileStates.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileStates.swift; sourceTree = "<group>"; };
-		39EC59599BB3FB361F0A1345 /* ProjectComparisonPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectComparisonPanel.swift; sourceTree = "<group>"; };
 		3A2DFD3FEE245285A0EB8A7E /* XopcMobile.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = XopcMobile.entitlements; sourceTree = "<group>"; };
 		3A76D1C85BDD3510FF6DD74D /* ProjectComparisonUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectComparisonUITests.swift; sourceTree = "<group>"; };
 		3B5399156DB80FDFA0CC9CDF /* AssistantView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssistantView.swift; sourceTree = "<group>"; };
@@ -882,7 +880,6 @@
 				65006E6F85747615D3F2767B /* MathMarkdownView.swift */,
 				C9329B786AE1D1FD018CE9DE /* MessageBubble.swift */,
 				18359BD966C6EB92C033C1D4 /* MessageDetailView.swift */,
-				39EC59599BB3FB361F0A1345 /* ProjectComparisonPanel.swift */,
 				3E0EBB6C3755BDF0256201CB /* RealtimeVoiceAudio.swift */,
 				011E551E82084F5A029CEABC /* RealtimeVoiceCall.swift */,
 				2C60A2CB1866CC9F7F23E108 /* RealtimeVoiceCallView.swift */,
@@ -1757,7 +1754,6 @@
 				70A51C553D3BD1A9B6328751 /* ProgressRow.swift in Sources */,
 				5D920CCBB7A84AD1D36DE686 /* ProgressView.swift in Sources */,
 				0DE9AD48625D956AD247667D /* ProjectAssistantChat.swift in Sources */,
-				D1BF0627C8631AF1F81D2CD2 /* ProjectComparisonPanel.swift in Sources */,
 				DF0C9AD8363A65CB867D125F /* ProjectDetailSections.swift in Sources */,
 				89CA9F4A07F760665A7EA923 /* ProjectDetailView.swift in Sources */,
 				D1FDC69D2A43C3BD75C1FA16 /* ProjectManageView.swift in Sources */,

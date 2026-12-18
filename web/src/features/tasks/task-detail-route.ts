@@ -13,15 +13,20 @@ export function taskDetailModalHref(backgroundPath: string, taskId: string): str
   return `${pathname}?${search.toString()}`;
 }
 
+const RESERVED_TASK_SUBROUTES = new Set(['automations', 'calendar']);
+
 export function taskDetailHref(backgroundPath: string, taskId: string): string {
-  return backgroundPath.split('?')[0]?.startsWith('/tasks/')
+  const pathname = backgroundPath.split('?')[0] ?? '';
+  const inTaskDetailPage = pathname.startsWith('/tasks/')
+    && !RESERVED_TASK_SUBROUTES.has(pathname.slice('/tasks/'.length).split('/')[0] ?? '');
+  return inTaskDetailPage
     ? `/tasks/${encodeURIComponent(taskId)}`
     : taskDetailModalHref(backgroundPath, taskId);
 }
 
 export function modalizeTaskDetailHref(backgroundPath: string, href: string): string {
   const match = /^\/tasks\/([^/?#]+)/.exec(href);
-  if (!match) return href;
+  if (!match || RESERVED_TASK_SUBROUTES.has(match[1])) return href;
 
   try {
     return taskDetailHref(backgroundPath, decodeURIComponent(match[1]));

@@ -416,7 +416,7 @@ internal class ChatPresentationHistory(history: List<ConversationMessage>) {
   init {
     val visible = history.filterTo(ArrayList()) { it.role != "assistant" || it.text.isNotBlank() || it.media.isNotEmpty() ||
       it.references.isNotEmpty() || it.targets.isNotEmpty() || it.generatedMediaIds.isNotEmpty() || it.outcome != null ||
-      it.scheduleProposals.isNotEmpty() || it.projectComparisons.isNotEmpty() || it.a2uiSurfaces.isNotEmpty() }
+      it.scheduleProposals.isNotEmpty() || it.a2uiSurfaces.isNotEmpty() }
     last = visible.removeLastOrNull()
     prefix = ensureUniqueRenderIds(visible)
   }

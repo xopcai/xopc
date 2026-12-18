@@ -37,6 +37,7 @@ import { cn } from '@/lib/cn';
 import { preloadRouteForPath } from '@/lib/route-preload';
 import {
   FLAT_SIDEBAR_NAV_ENTRIES,
+  productDomainAtPath,
   productSectionAtLocation,
   type FlatNavGroupId,
 } from '@/navigation/product-navigation';
@@ -93,6 +94,7 @@ export function SidebarNavItems({
   const language = useLocaleStore((state) => state.language);
   const m = messages(language);
   const copy = m.productNavigation;
+  const activeDomain = matchPath('/chat/*', pathname) ? null : productDomainAtPath(pathname);
   const activeSection = matchPath('/chat/*', pathname) ? null : productSectionAtLocation(pathname, search);
   const uiExtensions = useUiExtensions();
   const { profile, displayName } = useAssistantProfile();
@@ -123,10 +125,12 @@ export function SidebarNavItems({
 
   const flatBuiltins: MenuItem[] = FLAT_SIDEBAR_NAV_ENTRIES.map((entry) => ({
     id: entry.id,
-    label: copy.sections[entry.sectionId],
+    label: entry.group === 'capabilities' ? copy.domains.capabilities : copy.sections[entry.sectionId],
     to: entry.path,
     Icon: PRODUCT_SECTION_ICONS[entry.sectionId],
-    active: activeSection === entry.sectionId,
+    active: entry.group === 'capabilities'
+      ? activeDomain === 'capabilities'
+      : activeSection === entry.sectionId,
     group: entry.group,
   }));
 

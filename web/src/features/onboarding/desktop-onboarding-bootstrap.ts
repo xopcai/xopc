@@ -6,19 +6,10 @@ import {
   type ExternalRuntimeProbeResult,
 } from '@/features/settings/agents-admin-api';
 import { createPriority } from '@/features/user-model/user-model-api';
-import {
-  discoverWorkDiscoveryCandidates,
-  type WorkDiscoveryCandidate,
-  type WorkDiscoveryProcessingTarget,
-  type WorkDiscoveryRecentFile,
-} from '@/features/work-discovery/api';
 import { fetchJson } from '@/lib/fetch';
 import { apiUrl } from '@/lib/url';
 
 export type DesktopOnboardingPreload = {
-  candidates: WorkDiscoveryCandidate[];
-  recentFiles: WorkDiscoveryRecentFile[];
-  processingTarget: WorkDiscoveryProcessingTarget | null;
   importSources: DetectedImportSource[];
   externalRuntimesFast: ExternalRuntimeFastDetection[];
 };
@@ -73,18 +64,14 @@ export function prefetchExternalRuntimesFull(force = false): Promise<ExternalRun
 export function prefetchDesktopOnboardingContext(force = false): Promise<DesktopOnboardingPreload> {
   if (!force && pendingPreload) return pendingPreload;
   const run = Promise.allSettled([
-    discoverWorkDiscoveryCandidates(),
     importRequest<{ sources: DetectedImportSource[] }>('/sources'),
     prefetchExternalRuntimesFast(force),
-  ]).then(([discovery, imports, externalFast]) => {
-    const candidates = discovery.status === 'fulfilled' ? discovery.value.candidates : [];
-    const recentFiles = discovery.status === 'fulfilled' ? discovery.value.recentFiles : [];
-    const processingTarget = discovery.status === 'fulfilled' ? discovery.value.processingTarget : null;
+  ]).then(([imports, externalFast]) => {
     const importSources = imports.status === 'fulfilled'
       ? imports.value.sources.filter((source) => source.detected && !source.lastImport)
       : [];
     const externalRuntimesFast = externalFast.status === 'fulfilled' ? externalFast.value : [];
-    return { candidates, recentFiles, processingTarget, importSources, externalRuntimesFast };
+    return { importSources, externalRuntimesFast };
   });
   pendingPreload = run;
   return run;

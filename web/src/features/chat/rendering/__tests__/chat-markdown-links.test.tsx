@@ -62,7 +62,7 @@ describe('chat Markdown links', () => {
     const anchor = container.querySelector('a');
     expect(anchor?.getAttribute('href')).toBe('#/automations?automation=a1&view=run');
     act(() => anchor?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })));
-    expect(container.querySelector('[data-location]')?.textContent).toContain('preview=%2Fautomations%3Fautomation%3Da1%26view%3Drun');
+    expect(container.querySelector('[data-location]')?.textContent).toContain('preview=%2Ftasks%2Fautomations%3Fautomation%3Da1%26view%3Drun');
   });
 
   const key = 'agent:coder:webchat:default:direct:chat_801605448ec548c9b90d1c4eb5024727';
@@ -150,7 +150,7 @@ describe('chat Markdown links', () => {
 
   it.each([
     ['xopc://open?kind=project&id=p1', '/projects/p1'],
-    ['xopc://open?kind=automation&id=a1', '/automations?automation=a1'],
+    ['xopc://open?kind=automation&id=a1', '/tasks/automations?automation=a1'],
     ['xopc://open?kind=local_app&id=app1', '/apps/app1'],
   ])('opens a product preview from chat: %s', (href, preview) => {
     const container = renderMarkdown(`[Open](${href})`, undefined, '/chat/c1');

@@ -17,7 +17,6 @@ import type { ProjectService } from '../../projects/index.js';
 import type { SelfConfigService, UnifiedSetupSceneService } from '../../self-config/index.js';
 import { getSessionMetadata } from '../../storage/sqlite/index.js';
 import type { TaskApplicationService } from '../../tasks/task-application-service.js';
-import type { WorkDiscoveryService } from '../../work-discovery/service.js';
 import type { McpConversationSetup } from '../mcp/conversation-setup.js';
 import type { AgentServiceConfig } from '../service.types.js';
 
@@ -66,7 +65,6 @@ export interface XopcUseToolDeps {
   getCalendarService?: () => CalendarService | undefined;
   getNotesService?: () => NotesService | undefined;
   getProjectService?: () => ProjectService | undefined;
-  getWorkDiscovery?: () => WorkDiscoveryService | undefined;
   getLocalAppService?: () => LocalAppService | undefined;
   getChatPreviewService?: () => ChatPreviewService | undefined;
   dispatchTaskEvents?: () => void;

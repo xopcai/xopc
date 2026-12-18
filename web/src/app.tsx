@@ -9,7 +9,6 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { pendingChatHistory } from '@/features/chat/session/session-prefetch';
 import { ChatRouteLayout } from '@/features/chat/chat-route-layout';
 import { CHAT_SESSION_ROUTE_PATH } from '@/features/chat/chat-session-route';
-import { DesktopPetEventBridge } from '@/features/desktop-pet/desktop-pet-event-bridge';
 import { ExtensionProvider } from '@/features/extensions/extension-provider';
 import { TASK_DETAIL_MODAL_PARAM } from '@/features/tasks/task-detail-route';
 import {
@@ -17,8 +16,6 @@ import {
   loadAutomationsPage,
   loadCalendarPage,
   loadTaskDetailPage,
-  loadProjectDetailPage,
-  loadProjectsPage,
   loadExtensionPage,
   loadExtensionSettingsPage,
   loadLogsPage,
@@ -26,21 +23,18 @@ import {
   loadSettingsPage,
   loadSharePreviewPage,
   loadSpacePage,
-  loadSessionsPage,
   loadUsagePage,
   loadUserModelPage,
   loadLocalAppsPage,
   loadLocalAppWorkbenchPage,
   loadProductOpenPage,
   loadCapabilitiesSettingsPanel,
-  loadDeepUnderstandingOnboarding,
 } from '@/lib/route-preload';
 import { SwrProvider } from '@/providers/swr-provider';
 import { syncFontScaleAfterHydration, useFontScaleStore } from '@/stores/font-scale-store';
 import { syncElectronLocaleAfterHydration, useLocaleStore } from '@/stores/locale-store';
 import { subscribeSystemTheme, syncThemeAfterHydration, useThemeStore } from '@/stores/theme-store';
 
-const SessionsPage = lazy(() => loadSessionsPage().then((m) => ({ default: m.SessionsPage })));
 const TracingSettingsPage = lazy(() => import('@/features/tracing/tracing-settings-page').then(m => ({ default: m.TracingSettingsPage })));
 const WorkbenchPage = lazy(() => import('@/features/workbench/workbench-page').then(m => ({ default: m.WorkbenchPage })));
 const UsageSettingsPage = lazy(() => loadUsagePage().then((m) => ({ default: m.UsageSettingsPage })));
@@ -50,8 +44,6 @@ const SetupInteractionPage = lazy(() => import('@/features/settings/setup-intera
 const McpConversationSetupPage = lazy(() => import('@/features/connectors/mcp/mcp-conversation-setup-page').then(m => ({ default: m.McpConversationSetupPage })));
 const TasksPage = lazy(() => import('@/pages/tasks-page').then((m) => ({ default: m.TasksPage })));
 const TaskDetailPage = lazy(() => loadTaskDetailPage().then((m) => ({ default: m.TaskDetailPage })));
-const ProjectsPage = lazy(() => loadProjectsPage().then((m) => ({ default: m.ProjectsPage })));
-const ProjectDetailPage = lazy(() => loadProjectDetailPage().then((m) => ({ default: m.ProjectDetailPage })));
 const SpacePage = lazy(() => loadSpacePage().then((m) => ({ default: m.SpacePage })));
 const NotesPage = lazy(() => loadNotesPage().then((m) => ({ default: m.NotesPage })));
 const ImportsPage = lazy(() => import('@/features/imports/imports-page').then(m => ({ default: m.ImportsPage })));
@@ -71,12 +63,9 @@ const ExtensionSettingsPage = lazy(() =>
   loadExtensionSettingsPage().then((m) => ({ default: m.ExtensionSettingsPage })),
 );
 const SharePreviewPage = lazy(() => loadSharePreviewPage().then((m) => ({ default: m.SharePreviewPage })));
-const SpaceSharePage = lazy(() => import('@/pages/space-share-page').then((m) => ({ default: m.SpaceSharePage })));
-const DesktopPetPage = lazy(() => import('@/pages/desktop-pet').then((m) => ({ default: m.DesktopPetPage })));
 const LocalAppsPage = lazy(() => loadLocalAppsPage().then((m) => ({ default: m.LocalAppsPage })));
 const LocalAppWorkbenchPage = lazy(() => loadLocalAppWorkbenchPage().then((m) => ({ default: m.LocalAppWorkbenchPage })));
 const ProductOpenPage = lazy(() => loadProductOpenPage().then((m) => ({ default: m.ProductOpenPage })));
-const DeepUnderstandingOnboarding = lazy(() => loadDeepUnderstandingOnboarding().then((m) => ({ default: m.DeepUnderstandingOnboarding })));
 const LazyChatPage = lazy(() => import('@/features/chat/chat-page').then((m) => ({ default: m.ChatPage })));
 let initialChatPage: typeof import('@/features/chat/chat-page').ChatPage | undefined;
 
@@ -146,6 +135,11 @@ function SettingsRouteFallback() {
   );
 }
 
+function LegacyTasksSubrouteRedirect({ target }: { target: '/tasks/automations' | '/tasks/calendar' }) {
+  const { search, hash, state } = useLocation();
+  return <Navigate to={{ pathname: target, search, hash }} state={state} replace />;
+}
+
 function LegacyAppsRedirect() {
   const { appId } = useParams<{ appId?: string }>();
   const location = useLocation();
@@ -172,15 +166,6 @@ function NotFoundRoute() {
 
 const router = createHashRouter([
   {
-    path: '/desktop-pet',
-    errorElement: <RouteErrorFallback />,
-    element: (
-      <Suspense fallback={null}>
-        <DesktopPetPage />
-      </Suspense>
-    ),
-  },
-  {
     // Public share preview — bypasses `AppShell`'s gateway-token gate so any
     // recipient of a share link can render it. Talks only to /s/:token/* APIs.
     path: '/share/:token',
@@ -188,17 +173,6 @@ const router = createHashRouter([
     element: (
       <Suspense fallback={<SecondaryRouteFallback className="bg-surface-panel" />}>
         <SharePreviewPage />
-      </Suspense>
-    ),
-  },
-  {
-    // Public Living Space guest view / scoped contribute — bypasses AppShell's
-    // gateway-token gate and talks only to /api/public/space-shares/:token.
-    path: '/space-share/:token',
-    errorElement: <RouteErrorFallback />,
-    element: (
-      <Suspense fallback={<SecondaryRouteFallback className="bg-surface-base" />}>
-        <SpaceSharePage />
       </Suspense>
     ),
   },
@@ -226,14 +200,6 @@ const router = createHashRouter([
         ),
       },
       {
-        path: 'onboarding/workspace',
-        element: (
-          <Suspense fallback={<SecondaryRouteFallback />}>
-            <DeepUnderstandingOnboarding />
-          </Suspense>
-        ),
-      },
-      {
         path: 'chat',
         element: <ChatRouteLayout />,
         children: [
@@ -251,19 +217,11 @@ const router = createHashRouter([
       },
       {
         path: 'automations',
-        element: (
-          <Suspense fallback={<SecondaryRouteFallback />}>
-            <AutomationsPage />
-          </Suspense>
-        ),
+        element: <LegacyTasksSubrouteRedirect target="/tasks/automations" />,
       },
       {
         path: 'calendar',
-        element: (
-          <Suspense fallback={<SecondaryRouteFallback />}>
-            <CalendarPage />
-          </Suspense>
-        ),
+        element: <LegacyTasksSubrouteRedirect target="/tasks/calendar" />,
       },
       {
         path: 'user-model',
@@ -282,6 +240,22 @@ const router = createHashRouter([
         ),
       },
       {
+        path: 'tasks/automations',
+        element: (
+          <Suspense fallback={<SecondaryRouteFallback />}>
+            <AutomationsPage />
+          </Suspense>
+        ),
+      },
+      {
+        path: 'tasks/calendar',
+        element: (
+          <Suspense fallback={<SecondaryRouteFallback />}>
+            <CalendarPage />
+          </Suspense>
+        ),
+      },
+      {
         path: 'tasks/:taskId',
         element: (
           <Suspense fallback={<SecondaryRouteFallback />}>
@@ -290,41 +264,12 @@ const router = createHashRouter([
         ),
       },
       {
+        path: 'projects/*',
+        element: <Navigate to="/tasks" replace />,
+      },
+      {
         path: 'projects',
-        children: [
-          {
-            index: true,
-            element: (
-              <Suspense fallback={<SecondaryRouteFallback />}>
-                <ProjectsPage />
-              </Suspense>
-            ),
-          },
-          {
-            path: ':projectId',
-            element: (
-              <Suspense fallback={<SecondaryRouteFallback />}>
-                <ProjectDetailPage />
-              </Suspense>
-            ),
-          },
-          {
-            path: ':projectId/:tabId',
-            element: (
-              <Suspense fallback={<SecondaryRouteFallback />}>
-                <ProjectDetailPage />
-              </Suspense>
-            ),
-          },
-          {
-            path: ':projectId/notes/:noteId',
-            element: (
-              <Suspense fallback={<SecondaryRouteFallback />}>
-                <ProjectDetailPage />
-              </Suspense>
-            ),
-          },
-        ],
+        element: <Navigate to="/tasks" replace />,
       },
       {
         path: 'space',
@@ -441,14 +386,6 @@ const router = createHashRouter([
           { index: true, element: <Navigate to="overview" replace /> },
           { path: 'imports', element: <Suspense fallback={<SettingsRouteFallback />}><ImportsPage /></Suspense> },
           {
-            path: 'sessions',
-            element: (
-              <Suspense fallback={<SecondaryRouteFallback />}>
-                <SessionsPage />
-              </Suspense>
-            ),
-          },
-          {
             path: 'tracing',
             element: <Suspense fallback={<SettingsRouteFallback />}><TracingSettingsPage /></Suspense>,
           },
@@ -543,7 +480,6 @@ export function App() {
         <div className="flex min-h-0 flex-1 flex-col">
           <ThemeEffects />
           <div className="flex min-h-0 flex-1 flex-col *:min-h-0 *:flex-1">
-            <DesktopPetEventBridge />
             <RouterProvider router={router} />
           </div>
         </div>

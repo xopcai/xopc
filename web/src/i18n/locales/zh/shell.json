@@ -15,7 +15,7 @@
     "sessions": "对话记录",
     "usage": "用量与费用",
     "localApps": "应用",
-    "profile": "你",
+    "profile": "记忆与个人画像",
     "skills": "技能",
     "connectors": "连接",
     "channels": "消息通道",
@@ -39,7 +39,6 @@
     "settingsKeyboardShortcuts": "快捷键",
     "settingsAssistant": "Ada",
     "settingsSystem": "本机权限",
-    "settingsDesktopPet": "桌面宠物",
     "settingsDesktopApp": "应用数据",
     "settingsImports": "导入",
     "tracing": "运行追踪"
@@ -52,15 +51,11 @@
       "space": "资料库",
       "capabilities": "能力",
       "apps": "应用",
-      "me": "我的"
+      "me": "记忆"
     },
     "sections": {
-      "work-calendar": "日历",
       "work-tasks": "任务",
-      "work-projects": "项目",
-      "work-automations": "自动化",
-      "space-files": "资料",
-      "space-notes": "笔记",
+      "space-library": "资料",
       "capabilities-agents": "智能体",
       "capabilities-skills": "技能",
       "capabilities-connectors": "连接",
@@ -68,7 +63,7 @@
       "capabilities-channels": "消息通道",
       "capabilities-extensions": "插件",
       "apps-library": "应用",
-      "me-overview": "我的"
+      "me-overview": "记忆"
     },
     "pinToSidebar": "放到左侧导航",
     "moveToMore": "收进「更多」",
@@ -418,7 +413,7 @@
       "manageCron": "管理自动化",
       "manageCronSubtitle": "查看和编辑自动化",
       "createLocalApp": "创建应用",
-      "createLocalAppSubtitle": "描述想法，让 Coder 开始构建",
+      "createLocalAppSubtitle": "描述想法，让 Ada 开始构建",
       "manageSkills": "管理技能",
       "manageSkillsSubtitle": "启用或禁用技能",
       "reloadSkills": "重新加载技能",

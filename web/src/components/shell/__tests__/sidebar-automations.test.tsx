@@ -154,7 +154,7 @@ it('expands executions below the configuration chat and opens the selected run',
   expect(history.textContent).toContain('failed');
   await act(async () => history.querySelector<HTMLAnchorElement>('a')!.click());
   expect(container.querySelector('[data-testid="location"]')!.textContent)
-    .toBe('/automations?automation=news&view=execution&run=execution-1&projectId=project-a');
+    .toBe('/tasks/automations?automation=news&view=execution&run=execution-1&projectId=project-a');
   expect(onNavigate).toHaveBeenCalledOnce();
   expect(container.querySelector('[aria-current="true"]')).not.toBeNull();
   await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Collapse execution history"]')!.click());

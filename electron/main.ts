@@ -19,15 +19,6 @@ import {
 } from './auto-updater.js';
 import { EmbeddedBrowserService, registerBrowserIpc } from './browser/browser-host.js';
 import { xopcDeepLinkTarget } from './deep-link.js';
-import { registerDesktopPetIpc } from './desktop-pet/ipc.js';
-import {
-  destroyDesktopPetWindow,
-  getDesktopPetState,
-  getDesktopPetWindow,
-  initDesktopPetWindow,
-  maybeShowDesktopPetOnStartup,
-  toggleDesktopPet,
-} from './desktop-pet/window.js';
 import {
   appendElectronStartupLog,
   devToolsGlobalShortcutAccelerator,
@@ -76,7 +67,6 @@ import {
 } from './generated/shell-tokens.js';
 import { registerTerminalIpc, stopAllTerminals } from './ipc/terminal-ipc.js';
 import { createMainRendererGuard } from './ipc/trusted-renderer.js';
-import { registerUnderstandingSourcesIpc } from './ipc/understanding-sources-ipc.js';
 import { registerUpdaterIpc } from './ipc/updater-ipc.js';
 import {
   attachExternalUrlHandlers,
@@ -105,7 +95,6 @@ import { ScreenshotManager } from './screenshot/screenshot-manager.js';
 import {
   createTray,
   destroyTray,
-  updateTrayDesktopPetState,
   updateTrayLanguage,
   updateTrayShortcuts,
 } from './tray.js';
@@ -436,7 +425,6 @@ let embeddedBrowserService: EmbeddedBrowserService | undefined;
 
 const gatewayCoordinator = createDesktopGatewayCoordinator({
   getMainWindow: () => mainWindow,
-  getPetWindow: () => getDesktopPetWindow(),
   assertMainRenderer,
   loadMainWindowUrl,
   get embeddedBrowser() {
@@ -531,19 +519,6 @@ function handleVoiceInputSystemHotkey(event: VoiceHotkeyEvent): void {
     win.webContents.once('did-finish-load', send);
   } else {
     send();
-  }
-}
-
-function resolveDesktopPetUrl(): string | null {
-  const rendererUrl = process.env['ELECTRON_RENDERER_URL'];
-  const baseHref = rendererUrl || lastGatewayConsoleHref;
-  if (!baseHref) return null;
-  try {
-    const u = new URL(baseHref);
-    u.hash = '#/desktop-pet';
-    return u.toString();
-  } catch {
-    return null;
   }
 }
 
@@ -650,20 +625,12 @@ function createWindow(): void {
         focusOrCreateMainWindow();
         toggleMainWindowDevTools(mainWindow);
       },
-      toggleDesktopPet: () => {
-        void toggleDesktopPet();
-      },
       quit: () => {
         app.quit();
       },
     },
     menuMessages,
   );
-  void getDesktopPetState()
-    .then((state) => {
-      updateTrayDesktopPetState({ enabled: state.prefs.enabled, visible: state.visible });
-    })
-    .catch(() => {});
 
   void import('./update-preferences.js').then(async ({ automaticDesktopUpdatesEnabled }) => {
     const automaticUpdates = await automaticDesktopUpdatesEnabled();
@@ -752,7 +719,6 @@ function createWindow(): void {
       // will-navigate / window.open handlers interfere with that transition on Windows.
       attachExternalUrlHandlersOnce();
       markMainWindowNavigationReady(win);
-      void maybeShowDesktopPetOnStartup();
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       if (embed && !win.isDestroyed()) {
@@ -796,7 +762,6 @@ app.whenReady().then(async () => {
   registerAgentIpc(ipcMain);
   registerBrowserIpc(ipcMain, () => mainWindow, embeddedBrowserService);
   registerTerminalIpc(ipcMain);
-  registerUnderstandingSourcesIpc(ipcMain);
   registerPermissionGuideIpc(ipcMain, () => mainWindow);
   registerSystemSettingsIpc(ipcMain, {
     onLanguageChanged: (language) => {
@@ -819,21 +784,6 @@ app.whenReady().then(async () => {
       ),
     navigateMainWindow,
   });
-  initDesktopPetWindow({
-    resolveUrl: resolveDesktopPetUrl,
-    openMainWindow: (hashPath) => {
-      if (hashPath) {
-        navigateMainWindow(hashPath);
-      } else {
-        focusOrCreateMainWindow();
-      }
-    },
-    disableSandbox: win32DisableSandbox,
-    onStateChanged: (state) => {
-      updateTrayDesktopPetState(state);
-    },
-  });
-  registerDesktopPetIpc(ipcMain);
   registerCronDisplayWakeIpc(ipcMain);
   registerUpdaterIpc(ipcMain);
 
@@ -948,7 +898,6 @@ app.on('before-quit', (event) => {
   if (!quitCleanupPromise) {
     quitCleanupPromise = finishQuitCleanup(
       [
-        () => destroyDesktopPetWindow(),
         () => destroyTray(),
         () => stopVoiceInputHotkey(),
         () => screenshotManager?.dispose(),

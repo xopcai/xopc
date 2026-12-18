@@ -70,7 +70,6 @@ export function SidebarFooter({
 
   useEffect(() => {
     void import('@/pages/settings-page');
-    void import('@/pages/sessions-page');
     void import('@/pages/logs-page');
     void import('@/pages/automations-page');
     void import('@/features/capabilities/capabilities-page');

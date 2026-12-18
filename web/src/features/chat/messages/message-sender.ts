@@ -1154,8 +1154,7 @@ export class MessageSender {
       }
       case 'secret_request': {
         if (!cb?.onSecretRequest) break;
-        const { petFeedback: _petFeedback, ...candidate } = payload;
-        const parsedSecret = secretRequestViewSchema.safeParse(candidate);
+        const parsedSecret = secretRequestViewSchema.safeParse(payload);
         if (parsedSecret.success) {
           cb.onSecretRequest(parsedSecret.data);
         }

@@ -302,7 +302,7 @@ extension AppState {
                 selectedTab = .more
                 setPath([.automations, .libraryAutomationRun(id)], for: .more)
             }
-        case "chat", "work_discovery", "browser_takeover":
+        case "chat", "browser_takeover":
             if let id = target.conversationId, MobilePushClick.validID(id) {
                 if id == assistantConversationID || id == assistantConversation?.id {
                     selectedTab = .ada

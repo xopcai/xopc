@@ -24,11 +24,13 @@ export function withReturnTo(path: string, returnTo?: string | null): string {
   return `${base}${separator}returnTo=${encodeURIComponent(target)}${hash}`;
 }
 
-const RETURN_AWARE_DETAIL_PREFIXES = ['/notes/', '/tasks/', '/projects/'] as const;
+const RETURN_AWARE_DETAIL_PREFIXES = ['/notes/', '/tasks/'] as const;
+const NON_DETAIL_TASK_ROUTES = new Set(['/tasks/automations', '/tasks/calendar']);
 
 /** Adds an origin only to detail routes whose pages know how to consume it. */
 export function withDetailReturnTo(path: string, returnTo?: string | null): string {
   const routePath = path.split(/[?#]/, 1)[0] ?? '';
+  if (NON_DETAIL_TASK_ROUTES.has(routePath)) return path;
   if (!RETURN_AWARE_DETAIL_PREFIXES.some((prefix) => routePath.startsWith(prefix))) return path;
   const query = path.slice(routePath.length).split('#', 1)[0];
   if (new URLSearchParams(query.startsWith('?') ? query.slice(1) : query).has('returnTo')) return path;

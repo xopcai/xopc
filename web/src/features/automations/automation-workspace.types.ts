@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import type { MessageBundle } from '@/i18n/messages';
 
 import type { AutomationAction } from './automation-api';
@@ -13,6 +14,7 @@ export type RunEventLabels = AutomationsMessages['events'];
 export type AutomationsWorkspaceProps = {
   projectId?: string;
   embedded?: boolean;
+  headerMain?: ReactNode;
   title?: string;
   subtitle?: string;
 };

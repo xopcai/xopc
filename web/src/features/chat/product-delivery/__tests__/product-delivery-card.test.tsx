@@ -270,7 +270,7 @@ describe('AssistantResultTail product deliveries', () => {
 
     await act(async () => link!.click());
     expect(container.querySelector('[data-testid="location"]')?.textContent).toBe(
-      '/chat/session-1?preview=%2Fautomations%3Fautomation%3Dautomation-1',
+      '/chat/session-1?preview=%2Ftasks%2Fautomations%3Fautomation%3Dautomation-1',
     );
   });
 
@@ -291,7 +291,7 @@ describe('AssistantResultTail product deliveries', () => {
     await act(async () => link!.click());
 
     expect(container.querySelector('[data-testid="location"]')?.textContent).toBe(
-      '/assistant?preview=%2Fautomations%3Fautomation%3Dautomation-1',
+      '/assistant?preview=%2Ftasks%2Fautomations%3Fautomation%3Dautomation-1',
     );
   });
 

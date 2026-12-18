@@ -45,7 +45,6 @@ export const GATEWAY_BUILTIN_TOOLS = [
   { id: 'execute_code', description: { en: 'Run code in a managed execution environment.', zh: '在托管的运行环境中执行代码。' } },
   { id: 'image', description: { en: 'Analyze images with a vision-capable model.', zh: '使用视觉模型分析图片。' } },
   { id: 'image_generate', description: { en: 'Generate or edit images from instructions.', zh: '根据指令生成或编辑图片。' } },
-  { id: 'create_desktop_pet', description: { en: 'Create and install a custom desktop pet.', zh: '创建并安装自定义桌面宠物。' } },
   { id: 'browser_use', description: { en: 'Navigate and interact with websites in a browser.', zh: '在浏览器中访问并操作网站。' } },
   { id: EXTERNAL_TOOL_NAMES.search, description: { en: 'Search connected apps, MCP servers, and extension tools.', zh: '搜索连接器、MCP 服务和扩展提供的工具。' } },
   { id: EXTERNAL_TOOL_NAMES.describe, description: { en: 'Load the exact contract for an external tool.', zh: '读取外部工具的完整调用约定。' } },

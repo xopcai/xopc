@@ -86,7 +86,7 @@ export function TaskScheduleDialog({ taskId, taskTitle, projectId, executorAgent
           <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5">
             <p role="status" className="text-sm font-medium text-fg">{editing ? (zh ? '执行时间已更新' : 'Schedule updated') : (zh ? '执行时间已设置' : 'Schedule created')}</p>
             <p className="break-words text-sm text-fg-muted">{created.name}</p>
-            <Button asChild variant="primary"><Link to={`/automations?automation=${encodeURIComponent(created.id)}`}>{zh ? '查看自动化' : 'View automation'}</Link></Button>
+            <Button asChild variant="primary"><Link to={`/tasks/automations?automation=${encodeURIComponent(created.id)}`}>{zh ? '查看自动化' : 'View automation'}</Link></Button>
           </div>
           <footer className="shrink-0 border-t border-edge-subtle p-4"><Button onClick={onClose}>{zh ? '完成' : 'Done'}</Button></footer>
         </> : <form onSubmit={(event) => void submit(event)} className="flex min-h-0 flex-1 flex-col">

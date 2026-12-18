@@ -57,7 +57,6 @@ import { TaskApplicationService, TaskRepository } from '../../tasks/index.js';
 import { getUserProfileSnapshot } from '../../user-model/profile.js';
 import { createLogger } from '../../utils/logger.js';
 import type { VoiceRealtimeRuntime } from '../../voice/realtime/runtime.js';
-import type { WorkDiscoveryService } from '../../work-discovery/service.js';
 import { prepareAutomationAgentSession } from '../automation-agent-session.js';
 import { deliverAutomationCompletion } from '../automation-completion-delivery.js';
 import { reconcileMemoryMaintenanceAutomations } from '../memory-maintenance-automation-reconciler.js';
@@ -99,7 +98,6 @@ export interface GatewayProactiveAutomationDeps {
   channelManager: ChannelManager;
   automationService: AutomationService;
   getAgentService: () => AgentService;
-  getWorkDiscovery: () => WorkDiscoveryService | undefined;
   getNotificationService: () => NotificationService;
   dispatchTaskRuns: () => void;
   emit: (type: string, payload: unknown) => void;
@@ -660,12 +658,6 @@ export class GatewayProactiveAutomationCoordinator {
     }
     this.matterInvestigator.wakeByEvent(event);
     if (event.source === 'local_apps') this.deps.emit(event.type, event.payload);
-    if (event.type === 'project.deleted' && typeof event.payload.projectId === 'string') {
-      const runIds = event.payload.deletedUnderstandingRunIds;
-      if (Array.isArray(runIds) && runIds.every((id) => typeof id === 'string')) {
-        this.deps.getWorkDiscovery()?.abortDeletedProjectRuns(event.payload.projectId, runIds);
-      }
-    }
     if (
       event.type === 'note.created'
       || event.type === 'note.updated'

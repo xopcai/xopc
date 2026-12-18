@@ -6,7 +6,6 @@ import type { EmbeddedStreamEvent } from '../../agent/embedded/types.js';
 import { LeadingAssistantReasoningFilter } from '../../session/assistant-reasoning-text.js';
 import { productDeliveries } from '../../session/compact-history.js';
 import { stripRuntimeContextFromUserContent } from '../../session/user-message-display.js';
-import { createPetFeedback } from './pet-feedback.js';
 import { LiveStatusProjector, type LiveStatusLocale } from './live-status-projector.js';
 import type { ChatStreamEvent, ChatStreamStatus } from './protocol.js';
 import type { TaskUpdateTrigger } from '../../storage/sqlite/session-input-repository.js';
@@ -123,7 +122,8 @@ export class ChatStreamMapper {
         const completed = typeof event.completed === 'number' ? event.completed : undefined;
         const total = typeof event.total === 'number' ? event.total : undefined;
         const stage = String(event.stage ?? '');
-        const publicSummary = typeof event.publicSummary === 'string' ? event.publicSummary : undefined;
+        const rawSummary = typeof event.publicSummary === 'string' ? event.publicSummary.replace(/\s+/g, ' ').trim() : '';
+        const publicSummary = rawSummary ? rawSummary.slice(0, 160) : undefined;
         const liveStatus = this.statusProjector.onProgress(stage, publicSummary);
         return [
           this.make('progress', {
@@ -133,11 +133,8 @@ export class ChatStreamMapper {
             ...(typeof event.toolName === 'string' ? { toolName: event.toolName } : {}),
             ...(completed !== undefined ? { completed } : {}),
             ...(total !== undefined ? { total } : {}),
+            ...(publicSummary ? { publicSummary } : {}),
             ...(liveStatus ? { liveStatus } : {}),
-            petFeedback: createPetFeedback('progress', {
-              publicSummary,
-              progress: { completed, total },
-            }),
           }),
         ];
       }
@@ -172,7 +169,6 @@ export class ChatStreamMapper {
             version: typeof event.version === 'number' ? event.version : 1,
             createdAt: typeof event.createdAt === 'number' ? event.createdAt : Date.now(),
             expiresAt: typeof event.expiresAt === 'number' ? event.expiresAt : undefined,
-            petFeedback: createPetFeedback('clarify'),
           }),
         ];
       case 'secret_request': {
@@ -195,10 +191,7 @@ export class ChatStreamMapper {
         });
         if (!parsed.success) return [];
         return [
-          this.make('secret_request', {
-            ...parsed.data,
-            petFeedback: createPetFeedback('clarify'),
-          }),
+          this.make('secret_request', parsed.data),
         ];
       }
       case 'turn_outcome': {
@@ -215,7 +208,7 @@ export class ChatStreamMapper {
         return [this.make('error', {
           code: 'AGENT_RUN_ERROR',
           message: String(event.content ?? event.message ?? 'Unknown error'),
-          petFeedback: createPetFeedback('error', { recoverable: event.recoverable === true }),
+          ...(event.recoverable === true ? { recoverable: true } : {}),
         })];
       default:
         return [];
@@ -239,12 +232,11 @@ export class ChatStreamMapper {
     return [this.make('run_end', {
       status,
       summary,
-      petFeedback: createPetFeedback(status === 'suspended' ? 'clarify' : status === 'success' ? 'success' : 'error', { recoverable: status !== 'error' }),
     })];
   }
 
   error(message: string, code = 'AGENT_RUN_ERROR'): ChatStreamEvent[] {
-    return [this.make('error', { code, message, petFeedback: createPetFeedback('error', { recoverable: false }) })];
+    return [this.make('error', { code, message })];
   }
 
   getLastAssistantText(): string {
@@ -267,7 +259,6 @@ export class ChatStreamMapper {
       stage: 'narrating',
       message: '',
       liveStatus,
-      petFeedback: createPetFeedback('progress'),
     });
   }
 
@@ -309,7 +300,6 @@ export class ChatStreamMapper {
           stage: 'thinking',
           message: '',
           liveStatus: thinkingStatus,
-          petFeedback: createPetFeedback('progress'),
         }));
       }
     }
@@ -461,7 +451,6 @@ export class ChatStreamMapper {
                 message: '',
                 toolName,
                 liveStatus,
-                petFeedback: createPetFeedback('progress'),
               })
             : undefined;
         })()

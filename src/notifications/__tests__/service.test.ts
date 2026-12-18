@@ -90,33 +90,4 @@ describe('NotificationService', () => {
     rescheduleNotificationDelivery(published[0]!.id, 'device-1', 'accepted', 0, 'receipt now');
     await service.drain(); expect(fetchMock).not.toHaveBeenCalled();
   });
-
-  it('publishes and queues a review notification when work discovery completes', async () => {
-    const published: unknown[] = [];
-    const fetchMock = vi.fn<typeof fetch>();
-    const sendPush = vi.fn().mockResolvedValue('huawei-request-id');
-    const service = new NotificationService({
-      publish: (_type, payload) => published.push(payload),
-      fetch: fetchMock,
-      sendPush,
-    });
-
-    service.handleGatewayEvent('work-discovery.completed', {
-      runId: 'run-understanding',
-      conversationId: 'session-understanding',
-      status: 'completed',
-    });
-
-    await vi.waitFor(() => expect(notificationDeliveryMetrics()).toMatchObject({ accepted: 1 }));
-    expect(published).toEqual([
-      expect.objectContaining({
-        type: 'work_discovery.completed',
-        target: {
-          kind: 'work_discovery',
-          runId: 'run-understanding',
-          conversationId: 'session-understanding',
-        },
-      }),
-    ]);
-  });
 });

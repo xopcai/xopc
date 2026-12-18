@@ -138,7 +138,7 @@ function SidebarTaskRowWithExpandable(props: SidebarTaskRowProps & {
   const { session, taskGroup, automationId } = props;
   const location = useLocation();
   const searchParams = new URLSearchParams(location.search);
-  const selectedRunId = location.pathname === '/automations' && searchParams.get('automation') === automationId
+  const selectedRunId = (location.pathname === '/automations' || location.pathname === '/tasks/automations') && searchParams.get('automation') === automationId
     ? (searchParams.get('run') ?? undefined)
     : undefined;
   const { data: automationHistory, mutate: refreshHistory } = useSWR(
@@ -628,7 +628,7 @@ function SidebarTaskRowCore({
                 runHref={(run) => {
                   const params = new URLSearchParams({ automation: automationId, view: 'execution', run: run.id });
                   if (session.projectId) params.set('projectId', session.projectId);
-                  return `/automations?${params}`;
+                  return `/tasks/automations?${params}`;
                 }}
                 onSelectRun={() => onNavigate?.()}
               />

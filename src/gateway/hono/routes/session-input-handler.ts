@@ -71,9 +71,6 @@ export async function submitSessionInput(
     && (attachments?.length || contextRefs.length || browserContexts.data.length || body.appContext !== undefined)) {
     return c.json({ ok: false, error: { code: 'BAD_REQUEST', message: `${externalDriver.label} Project sessions currently accept text messages only.` } }, 400);
   }
-  if (contextRefs.some(ref => ref.kind === 'workbook') && !hasGatewayScope(getGatewayPrincipal(c).scopes, 'workspace.read')) {
-    return c.json({ ok: false, error: { code: 'FORBIDDEN', message: 'Workbook context requires workspace access' } }, 403);
-  }
   const content = typeof body.content === 'string' ? body.content : '';
   if (!contextDocumentIsValid(content, contextRefs)) {
     return c.json({ ok: false, error: { code: 'BAD_REQUEST', message: 'Input contains an unknown context reference' } }, 400);
@@ -247,9 +244,6 @@ export async function replaceLatestSessionTurn(
   const contextRefs = parseTurnContextRefs(body.contextRefs, MAX_TURN_CONTEXTS);
   if (contextRefs === null) {
     return c.json({ ok: false, error: { code: 'BAD_REQUEST', message: `contextRefs must contain at most ${MAX_TURN_CONTEXTS} valid source references` } }, 400);
-  }
-  if (contextRefs.some(ref => ref.kind === 'workbook') && !hasGatewayScope(getGatewayPrincipal(c).scopes, 'workspace.read')) {
-    return c.json({ ok: false, error: { code: 'FORBIDDEN', message: 'Workbook context requires workspace access' } }, 403);
   }
   const content = typeof body.content === 'string' ? body.content : '';
   if (!contextDocumentIsValid(content, contextRefs)) {

@@ -51,6 +51,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
 import { htmlLangAttribute } from '@/lib/locale-default';
+import { LibrarySectionSwitcher } from '@/features/space/library-section-switcher';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
 import { usePageHeaderStore } from '@/stores/page-header-store';
@@ -522,6 +523,16 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
     [setStreamCollapsedPersisted, zh],
   );
 
+  const detailLeadingHeaderAction = useMemo(
+    () => (
+      <div className="hidden items-center gap-1.5 lg:flex">
+        {streamCollapsed ? expandStreamButton : null}
+        <LibrarySectionSwitcher active="notes" />
+      </div>
+    ),
+    [expandStreamButton, streamCollapsed],
+  );
+
   useLayoutEffect(() => {
     if (!token) {
       clearPageHeader();
@@ -533,7 +544,7 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
     }
     setPageHeader({
       startExtra: streamCollapsed ? expandStreamButton : null,
-      main: <h1 className="truncate text-base font-semibold text-fg">{n.title}</h1>,
+      main: <LibrarySectionSwitcher active="notes" />,
       end: (
         <div className={cn('flex min-w-0 items-center gap-2', APP_CHROME_NO_DRAG_CLASS)}>
           <button
@@ -857,16 +868,6 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
                           <span className="text-[11px] font-medium text-fg-subtle">
                             {h.projects}
                           </span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setFilterOpen(false);
-                              navigate('/projects');
-                            }}
-                            className="text-[11px] text-fg-subtle transition-colors hover:text-fg"
-                          >
-                            {zh ? '全部' : 'All'}
-                          </button>
                         </div>
 
                         {orderedProjects.length > FILTER_PROJECT_LIMIT ? (
@@ -1162,14 +1163,6 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
                     <Folder className="size-2.5 shrink-0" aria-hidden />
                     <span className="max-w-32 truncate">{currentProjectLabel}</span>
                     <X className="size-2.5 shrink-0" aria-hidden />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => navigate(`/projects/${encodeURIComponent(projectId)}`)}
-                    className="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[11px] text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg"
-                  >
-                    <span>{h.openProject}</span>
-                    <ArrowRight className="size-2.5" aria-hidden />
                   </button>
                 </>
               ) : unassigned ? (
@@ -1755,7 +1748,7 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
             onSaved={refresh}
             showBackButton
             backButtonClassName="lg:hidden"
-            leadingHeaderAction={streamCollapsed ? expandStreamButton : null}
+            leadingHeaderAction={detailLeadingHeaderAction}
             clearHeaderOnCleanup
             onOpenSearch={() => {
               if (typeof window !== 'undefined' && window.innerWidth < 1024) {

@@ -137,6 +137,26 @@ function mockOverflowGridGeometry() {
   return { popover, grid, tiles };
 }
 
+function addMockExtensions(count: number, prefix = 'extra') {
+  for (let i = 0; i < count; i += 1) {
+    extensionState.items.push({
+      id: `${prefix}-extension-${i}`,
+      name: `Extra app ${i}`,
+      source: 'local',
+      active: true,
+      activationEligible: true,
+      hasUi: true,
+      ui: {
+        contributions: {
+          pages: [
+            { id: 'main', title: `Extra dashboard ${i}`, path: '/main', entrypoint: 'main.js', showInNav: true, navIcon: 'sparkles' },
+          ],
+        },
+      },
+    });
+  }
+}
+
 describe('flat product primary navigation', () => {
   it('keeps the personal assistant first and active on its page', () => {
     renderAt('/assistant', <SidebarNavItems />);
@@ -145,7 +165,7 @@ describe('flat product primary navigation', () => {
     expect(container.querySelector('a[aria-current="page"]')?.getAttribute('href')).toBe('/assistant');
   });
 
-  it('flattens top-level navigation with Tasks first and renders remaining items in a flat 3-column More grid', () => {
+  it('shows the four core top-level destinations without More when no extra apps overflow, and renders overflow apps in a flat 3-column More grid', () => {
     renderAt('/tasks', <SidebarNavItems />);
 
     const visibleLinks = [...container.querySelectorAll('a')];
@@ -153,10 +173,17 @@ describe('flat product primary navigation', () => {
       '/assistant',
       '/tasks',
       '/notes',
-      '/space',
-      '/projects',
+      '/apps',
+      '/capabilities/extensions',
     ]);
     expect(container.querySelector('a[href="/tasks"]')?.getAttribute('aria-current')).toBe('page');
+    expect(container.querySelector('button[aria-label="More navigation items"]')).toBeNull();
+
+    // With custom extension pages beyond the default visible limit, More appears as a flat 3-column grid.
+    act(unmount);
+    container.remove();
+    addMockExtensions(5);
+    renderAt('/tasks', <SidebarNavItems />);
     expect(container.querySelector('button[aria-label="More navigation items"]')).not.toBeNull();
 
     openMore();
@@ -165,15 +192,11 @@ describe('flat product primary navigation', () => {
     expect(grid?.className).toContain('grid-cols-3');
     const popoverLinks = [...document.body.querySelectorAll('[data-nav-popover-list] a')];
     expect(popoverLinks.map((link) => link.getAttribute('href'))).toEqual([
-      '/calendar',
-      '/automations',
-      '/capabilities/extensions',
-      '/capabilities/skills',
-      '/capabilities/connectors',
-      '/capabilities/agents',
-      '/capabilities/devices',
-      '/capabilities/channels',
-      '/apps',
+      '/extensions/extra-extension-0/main',
+      '/extensions/extra-extension-1/main',
+      '/extensions/extra-extension-2/main',
+      '/extensions/extra-extension-3/main',
+      '/extensions/extra-extension-4/main',
     ]);
     // Flat grid omits category headings, hides search, and expands naturally when <= 12 overflow items.
     expect(document.body.querySelectorAll('[data-nav-popover-list] section')).toHaveLength(0);
@@ -184,30 +207,24 @@ describe('flat product primary navigation', () => {
   });
 
   it.each([
-    ['/tasks', '/tasks', false],
-    ['/tasks/task-123', '/tasks', false],
-    ['/notes/note-1', '/notes', false],
-    ['/space', '/space', false],
-    ['/projects/example', '/projects', false],
-    ['/calendar', '/calendar', true],
-    ['/automations?view=activity', '/automations', true],
-    ['/capabilities/extensions', '/capabilities/extensions', true],
-    ['/capabilities/skills', '/capabilities/skills', true],
-    ['/capabilities/connectors/service', '/capabilities/connectors', true],
-    ['/capabilities/agents/main', '/capabilities/agents', true],
-    ['/capabilities/devices', '/capabilities/devices', true],
-    ['/capabilities/channels/telegram', '/capabilities/channels', true],
-    ['/apps/demo', '/apps', true],
-  ])('highlights exact flat entry for %s → %s', (path, expectedHref, inOverflow) => {
+    ['/tasks', '/tasks'],
+    ['/tasks/task-123', '/tasks'],
+    ['/tasks/automations?view=activity', '/tasks'],
+    ['/tasks/calendar', '/tasks'],
+    ['/calendar', '/tasks'],
+    ['/automations?view=activity', '/tasks'],
+    ['/notes/note-1', '/notes'],
+    ['/space', '/notes'],
+    ['/apps/demo', '/apps'],
+    ['/capabilities/extensions', '/capabilities/extensions'],
+    ['/capabilities/skills', '/capabilities/extensions'],
+    ['/capabilities/connectors/service', '/capabilities/extensions'],
+    ['/capabilities/agents/main', '/capabilities/extensions'],
+    ['/capabilities/devices', '/capabilities/extensions'],
+    ['/capabilities/channels/telegram', '/capabilities/extensions'],
+  ])('highlights unified top-level entry for %s → %s', (path, expectedHref) => {
     renderAt(path, <SidebarNavItems />);
-    if (inOverflow) {
-      const more = openMore();
-      expect(more.className).toContain('bg-surface-active');
-      const active = document.body.querySelector<HTMLAnchorElement>('[data-nav-popover-list] a[aria-current="page"]');
-      expect(active?.getAttribute('href')).toBe(expectedHref);
-    } else {
-      expect(container.querySelector('a[aria-current="page"]')?.getAttribute('href')).toBe(expectedHref);
-    }
+    expect(container.querySelector('a[aria-current="page"]')?.getAttribute('href')).toBe(expectedHref);
   });
 
   it.each([1, 9, 99, 100, 123])('shows %i unread replies beside Personal AI', (count) => {
@@ -231,12 +248,12 @@ describe('flat product primary navigation', () => {
   });
 
   it('reorders visible sidebar items smoothly via pointer drag and persists across remount', () => {
-    renderAt('/projects', <SidebarNavItems />);
+    renderAt('/capabilities/extensions', <SidebarNavItems />);
     const { visibleLinks } = mockSidebarGeometry();
-    const projects = visibleLinks[3]; // /projects at index 3 (top: 214)
+    const extensions = visibleLinks[3]; // /capabilities/extensions at index 3 (top: 214)
 
-    // Drag Projects (index 3) up above Tasks (index 0, top: 100).
-    dispatchPointer(projects, 'pointerdown', { clientX: 60, clientY: 230 });
+    // Drag Extensions (index 3) up above Tasks (index 0, top: 100).
+    dispatchPointer(extensions, 'pointerdown', { clientX: 60, clientY: 230 });
     dispatchPointer(window, 'pointermove', { clientX: 60, clientY: 110 });
     // Live drop pocket and floating overlay should render during drag.
     expect(container.querySelector('[data-nav-drop-pocket]')).not.toBeNull();
@@ -245,77 +262,79 @@ describe('flat product primary navigation', () => {
 
     expect([...container.querySelectorAll('a')].map((link) => link.getAttribute('href'))).toEqual([
       '/assistant',
-      '/projects',
+      '/capabilities/extensions',
       '/tasks',
       '/notes',
-      '/space',
+      '/apps',
     ]);
     const saved = JSON.parse(localStorage.getItem(NAV_ORDER_STORAGE_KEY)!);
-    expect(saved.slice(0, 2)).toEqual(['nav:work-projects', 'nav:work-tasks']);
+    expect(saved.slice(0, 2)).toEqual(['nav:capabilities', 'nav:work-tasks']);
 
     act(unmount);
     container.remove();
-    renderAt('/projects', <SidebarNavItems collapsed />);
-    expect(container.querySelector('a[href="/projects"]')?.nextElementSibling?.getAttribute('href')).toBe('/tasks');
+    renderAt('/capabilities/extensions', <SidebarNavItems collapsed />);
+    expect(container.querySelector('a[href="/capabilities/extensions"]')?.nextElementSibling?.getAttribute('href')).toBe('/tasks');
   });
 
   it('promotes an item out of More into visible sidebar (auto-expanding visible count) and demotes back to More', () => {
+    addMockExtensions(2);
     renderAt('/', <SidebarNavItems />);
     openMore();
     const { moreBtn } = mockSidebarGeometry();
     const popover = document.body.querySelector<HTMLElement>('[data-nav-popover-list]')!;
     mockRect(popover, { left: 240, top: 180, width: 220, height: 320 });
-    const skills = document.body.querySelector<HTMLAnchorElement>('[data-nav-popover-list] a[href="/capabilities/skills"]')!;
-    mockRect(skills, { left: 248, top: 280, width: 204, height: 34 });
+    const extra0 = document.body.querySelector<HTMLAnchorElement>('[data-nav-popover-list] a[href="/extensions/extra-extension-0/main"]')!;
+    mockRect(extra0, { left: 248, top: 280, width: 204, height: 34 });
 
-    // Drag Skills from More into the top of the visible sidebar.
-    dispatchPointer(skills, 'pointerdown', { clientX: 300, clientY: 295 });
+    // Drag Extra 0 from More into the top of the visible sidebar.
+    dispatchPointer(extra0, 'pointerdown', { clientX: 300, clientY: 295 });
     dispatchPointer(window, 'pointermove', { clientX: 80, clientY: 110 });
     dispatchPointer(window, 'pointerup', { clientX: 80, clientY: 110 });
 
-    // Auto-expanded from 4 to 5 visible items with Skills at position 0.
+    // Auto-expanded from 4 to 5 visible items with Extra 0 at position 0.
     expect(useNavOrderStore.getState().visibleAppCount).toBe(DEFAULT_VISIBLE_NAV_ITEMS + 1);
     expect([...container.querySelectorAll('a')].map((link) => link.getAttribute('href'))).toEqual([
       '/assistant',
-      '/capabilities/skills',
+      '/extensions/extra-extension-0/main',
       '/tasks',
       '/notes',
-      '/space',
-      '/projects',
+      '/apps',
+      '/capabilities/extensions',
     ]);
 
-    // Now drag Skills back onto More trigger to demote & auto-contract back to 4.
+    // Now drag Extra 0 back onto More trigger to demote & auto-contract back to 4.
     const nextGeom = mockSidebarGeometry();
-    const skillsVisible = nextGeom.visibleLinks[0];
+    const extra0Visible = nextGeom.visibleLinks[0];
     const moreTarget = nextGeom.moreBtn ?? moreBtn!;
     const moreRect = moreTarget.getBoundingClientRect();
-    dispatchPointer(skillsVisible, 'pointerdown', { clientX: 60, clientY: 118 });
+    dispatchPointer(extra0Visible, 'pointerdown', { clientX: 60, clientY: 118 });
     dispatchPointer(window, 'pointermove', { clientX: 60, clientY: moreRect.top + 16 });
     dispatchPointer(window, 'pointerup', { clientX: 60, clientY: moreRect.top + 16 });
 
     expect(useNavOrderStore.getState().visibleAppCount).toBe(DEFAULT_VISIBLE_NAV_ITEMS);
-    expect(container.querySelector('a[href="/capabilities/skills"]')).toBeNull();
+    expect(container.querySelector('a[href="/extensions/extra-extension-0/main"]')).toBeNull();
     openMore();
-    expect(document.body.querySelector('[data-nav-popover-list] a[href="/capabilities/skills"]')).not.toBeNull();
+    expect(document.body.querySelector('[data-nav-popover-list] a[href="/extensions/extra-extension-0/main"]')).not.toBeNull();
   });
 
   it('reorders items inside the More 3-column grid via pointer drag in real time and persists across remount', () => {
+    addMockExtensions(5);
     renderAt('/', <SidebarNavItems />);
     openMore();
     mockSidebarGeometry();
     const { tiles } = mockOverflowGridGeometry();
-    const calendarTile = tiles[0]; // /calendar at (row 0, col 0)
-    const connectorsTile = tiles[4]; // /capabilities/connectors at (row 1, col 1)
-    const calendarRect = calendarTile.getBoundingClientRect();
-    const connectorsRect = connectorsTile.getBoundingClientRect();
+    const firstTile = tiles[0]; // extra-0 at (row 0, col 0)
+    const fifthTile = tiles[4]; // extra-4 at (row 1, col 1)
+    const firstRect = firstTile.getBoundingClientRect();
+    const fifthRect = fifthTile.getBoundingClientRect();
 
-    dispatchPointer(calendarTile, 'pointerdown', {
-      clientX: calendarRect.left + 40,
-      clientY: calendarRect.top + 35,
+    dispatchPointer(firstTile, 'pointerdown', {
+      clientX: firstRect.left + 40,
+      clientY: firstRect.top + 35,
     });
     dispatchPointer(window, 'pointermove', {
-      clientX: connectorsRect.left + 44,
-      clientY: connectorsRect.top + 37,
+      clientX: fifthRect.left + 44,
+      clientY: fifthRect.top + 37,
     });
 
     // Live 2D drop pocket and tile-shaped floating overlay render during drag.
@@ -323,19 +342,19 @@ describe('flat product primary navigation', () => {
     expect(document.body.querySelector('[data-nav-drag-overlay]')?.getAttribute('data-nav-drag-visual')).toBe('tile');
 
     dispatchPointer(window, 'pointerup', {
-      clientX: connectorsRect.left + 44,
-      clientY: connectorsRect.top + 37,
+      clientX: fifthRect.left + 44,
+      clientY: fifthRect.top + 37,
     });
 
     // Popover stays open after in-grid reorder, and order updates immediately.
     const reorderedHrefs = [...document.body.querySelectorAll('[data-nav-popover-grid] a')]
       .map((link) => link.getAttribute('href'));
     expect(reorderedHrefs.slice(0, 5)).toEqual([
-      '/automations',
-      '/capabilities/extensions',
-      '/capabilities/skills',
-      '/capabilities/connectors',
-      '/calendar',
+      '/extensions/extra-extension-1/main',
+      '/extensions/extra-extension-2/main',
+      '/extensions/extra-extension-3/main',
+      '/extensions/extra-extension-4/main',
+      '/extensions/extra-extension-0/main',
     ]);
 
     // Persists across remount.
@@ -346,59 +365,50 @@ describe('flat product primary navigation', () => {
     const persistedHrefs = [...document.body.querySelectorAll('[data-nav-popover-grid] a')]
       .map((link) => link.getAttribute('href'));
     expect(persistedHrefs.slice(0, 5)).toEqual([
-      '/automations',
-      '/capabilities/extensions',
-      '/capabilities/skills',
-      '/capabilities/connectors',
-      '/calendar',
+      '/extensions/extra-extension-1/main',
+      '/extensions/extra-extension-2/main',
+      '/extensions/extra-extension-3/main',
+      '/extensions/extra-extension-4/main',
+      '/extensions/extra-extension-0/main',
     ]);
   });
 
   it('demotes a visible sidebar item into a targeted slot inside the More 3-column grid', () => {
+    addMockExtensions(2);
     renderAt('/', <SidebarNavItems />);
     openMore();
     const { visibleLinks } = mockSidebarGeometry();
     const { tiles } = mockOverflowGridGeometry();
     const tasksVisible = visibleLinks[0]; // /tasks
-    const automationsTile = tiles[1]; // overflow slot 1
-    const automationsRect = automationsTile.getBoundingClientRect();
+    const secondTile = tiles[1]; // overflow slot 1
+    const secondRect = secondTile.getBoundingClientRect();
 
     dispatchPointer(tasksVisible, 'pointerdown', { clientX: 60, clientY: 155 });
     dispatchPointer(window, 'pointermove', {
-      clientX: automationsRect.left + 44,
-      clientY: automationsRect.top + 37,
+      clientX: secondRect.left + 44,
+      clientY: secondRect.top + 37,
     });
     expect(document.body.querySelector('[data-nav-grid-drop-pocket]')).not.toBeNull();
     expect(document.body.querySelector('[data-nav-drag-overlay]')?.getAttribute('data-nav-drag-visual')).toBe('tile');
 
     dispatchPointer(window, 'pointerup', {
-      clientX: automationsRect.left + 44,
-      clientY: automationsRect.top + 37,
+      clientX: secondRect.left + 44,
+      clientY: secondRect.top + 37,
     });
 
     expect(useNavOrderStore.getState().visibleAppCount).toBe(DEFAULT_VISIBLE_NAV_ITEMS - 1);
     openMore();
     const overflowHrefs = [...document.body.querySelectorAll('[data-nav-popover-grid] a')]
       .map((link) => link.getAttribute('href'));
-    expect(overflowHrefs.slice(0, 3)).toEqual(['/calendar', '/tasks', '/automations']);
+    expect(overflowHrefs.slice(0, 3)).toEqual([
+      '/extensions/extra-extension-0/main',
+      '/tasks',
+      '/extensions/extra-extension-1/main',
+    ]);
   });
 
   it('shows search only when More exceeds 12 items, filters tiles, and disables drag while searching', () => {
-    extensionState.items.push({
-      id: 'extra-extension',
-      name: 'Extra app',
-      source: 'local',
-      active: true,
-      activationEligible: true,
-      hasUi: true,
-      ui: {
-        contributions: {
-          pages: [
-            { id: 'main', title: 'Extra dashboard', path: '/main', entrypoint: 'main.js', showInNav: true, navIcon: 'sparkles' },
-          ],
-        },
-      },
-    });
+    addMockExtensions(10);
     renderAt('/', <SidebarNavItems visibleLimit={1} />);
     openMore();
 
@@ -417,18 +427,18 @@ describe('flat product primary navigation', () => {
       });
     };
 
-    setInputValue(searchInput!, 'skill');
+    setInputValue(searchInput!, 'capabilit');
     const filteredLinks = [...document.body.querySelectorAll('[data-nav-popover-grid] a')];
-    expect(filteredLinks.map((link) => link.getAttribute('href'))).toEqual(['/capabilities/skills']);
+    expect(filteredLinks.map((link) => link.getAttribute('href'))).toEqual(['/capabilities/extensions']);
 
     // Dragging is disabled while search filtering is active.
     mockOverflowGridGeometry();
-    const skillsTile = filteredLinks[0];
-    const skillsRect = skillsTile.getBoundingClientRect();
-    dispatchPointer(skillsTile, 'pointerdown', { clientX: skillsRect.left + 40, clientY: skillsRect.top + 35 });
-    dispatchPointer(window, 'pointermove', { clientX: skillsRect.left + 120, clientY: skillsRect.top + 35 });
+    const capabilitiesTile = filteredLinks[0];
+    const capabilitiesRect = capabilitiesTile.getBoundingClientRect();
+    dispatchPointer(capabilitiesTile, 'pointerdown', { clientX: capabilitiesRect.left + 40, clientY: capabilitiesRect.top + 35 });
+    dispatchPointer(window, 'pointermove', { clientX: capabilitiesRect.left + 120, clientY: capabilitiesRect.top + 35 });
     expect(document.body.querySelector('[data-nav-drag-overlay]')).toBeNull();
-    dispatchPointer(window, 'pointerup', { clientX: skillsRect.left + 120, clientY: skillsRect.top + 35 });
+    dispatchPointer(window, 'pointerup', { clientX: capabilitiesRect.left + 120, clientY: capabilitiesRect.top + 35 });
 
     // Empty query state
     setInputValue(searchInput!, 'no-such-app-xyz');
@@ -444,24 +454,31 @@ describe('flat product primary navigation', () => {
   });
 
   it('supports Alt+Arrow keyboard reordering inside the More 3-column grid', () => {
+    addMockExtensions(5);
     renderAt('/', <SidebarNavItems />);
     openMore();
-    const calendarTile = document.body.querySelector<HTMLAnchorElement>('[data-nav-popover-grid] a[href="/calendar"]')!;
+    const firstTile = document.body.querySelector<HTMLAnchorElement>('[data-nav-popover-grid] a[href="/extensions/extra-extension-0/main"]')!;
 
     act(() => {
-      calendarTile.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', altKey: true, bubbles: true }));
+      firstTile.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', altKey: true, bubbles: true }));
     });
     expect(
       [...document.body.querySelectorAll('[data-nav-popover-grid] a')].slice(0, 2).map((l) => l.getAttribute('href')),
-    ).toEqual(['/automations', '/calendar']);
+    ).toEqual(['/extensions/extra-extension-1/main', '/extensions/extra-extension-0/main']);
 
-    const movedCalendar = document.body.querySelector<HTMLAnchorElement>('[data-nav-popover-grid] a[href="/calendar"]')!;
+    const movedFirst = document.body.querySelector<HTMLAnchorElement>('[data-nav-popover-grid] a[href="/extensions/extra-extension-0/main"]')!;
     act(() => {
-      movedCalendar.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', altKey: true, bubbles: true }));
+      movedFirst.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', altKey: true, bubbles: true }));
     });
     expect(
       [...document.body.querySelectorAll('[data-nav-popover-grid] a')].slice(0, 5).map((l) => l.getAttribute('href')),
-    ).toEqual(['/automations', '/capabilities/extensions', '/capabilities/skills', '/capabilities/connectors', '/calendar']);
+    ).toEqual([
+      '/extensions/extra-extension-1/main',
+      '/extensions/extra-extension-2/main',
+      '/extensions/extra-extension-3/main',
+      '/extensions/extra-extension-4/main',
+      '/extensions/extra-extension-0/main',
+    ]);
   });
 
   it('supports keyboard reordering (Alt+ArrowUp/Down) and right-click context menu actions', () => {
@@ -499,8 +516,8 @@ describe('flat product primary navigation', () => {
       '/assistant',
       '/tasks',
       '/notes',
-      '/space',
-      '/projects',
+      '/apps',
+      '/capabilities/extensions',
     ]);
   });
 
@@ -537,7 +554,7 @@ describe('flat product primary navigation', () => {
       },
     );
 
-    renderAt('/extensions/sample-extension/dashboard', <SidebarNavItems />);
+    renderAt('/extensions/sample-extension/dashboard', <SidebarNavItems visibleLimit={3} />);
 
     const more = openMore();
     expect(more.className).toContain('bg-surface-active');
@@ -548,7 +565,7 @@ describe('flat product primary navigation', () => {
     expect(extensionLink?.getAttribute('title')).toContain('My app');
     expect(extensionLink?.querySelector('[data-nav-custom-badge]')).not.toBeNull();
     // Built-in entries stay bare monochrome icons without the custom app badge.
-    const builtinLink = document.body.querySelector<HTMLAnchorElement>('[data-nav-popover-grid] a[href="/calendar"]');
+    const builtinLink = document.body.querySelector<HTMLAnchorElement>('[data-nav-popover-grid] a[href="/capabilities/extensions"]');
     expect(builtinLink?.getAttribute('data-nav-custom-app')).toBeNull();
     expect(builtinLink?.querySelector('[data-nav-custom-badge]')).toBeNull();
     expect(document.body.textContent).not.toContain('Hidden page');
@@ -580,6 +597,7 @@ describe('flat product primary navigation', () => {
   });
 
   it('closes More popover on outside click (including stopPropagation targets & iframes) and window blur', () => {
+    addMockExtensions(2);
     renderAt('/', <SidebarNavItems />);
     openMore();
     expect(document.documentElement.dataset.navMoreOpen).toBe('true');
@@ -614,7 +632,7 @@ describe('flat product primary navigation', () => {
     expect(links.map((link) => link.getAttribute('href'))).toEqual([
       '/tasks',
       '/notes',
-      '/space',
+      '/apps',
       '/user-model',
     ]);
     expect(container.querySelector('a[aria-current="page"]')?.getAttribute('href')).toBe('/notes');

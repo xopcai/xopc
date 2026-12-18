@@ -2,7 +2,6 @@ import { z } from 'zod';
 import { ChatPreviewSourceHashSchema } from './chat-previews.js';
 import { ChatScheduleBusyPolicySchema, ChatScheduleModeSchema, ChatScheduleRuleSchema } from './chat-schedules.js';
 import { LocalAppSourceHashSchema } from './local-apps.js';
-import { projectComparisonSchema } from './project-comparison.js';
 import { A2uiSurfacePresentationSchema, McpAppPresentationSchema } from './ui-surface.js';
 
 export const PRODUCT_DELIVERY_VERSION = 2 as const;
@@ -141,7 +140,6 @@ export const ProductDeliveryEnvelopeSchema = z.object({
   primary: ProductReferenceSchema.optional(),
   related: z.array(ProductReferenceSchema).optional(),
   presentation: ProductDeliveryPresentationSchema.optional(),
-  projectComparison: projectComparisonSchema.optional(),
 });
 
 export type ProductDeliveryEnvelope = z.infer<typeof ProductDeliveryEnvelopeSchema>;
@@ -156,8 +154,8 @@ export function readRichUiDelivery(details: unknown): ProductDeliveryEnvelope | 
   if (!details || typeof details !== 'object') return null;
   const raw = (details as { delivery?: unknown }).delivery ?? details;
   if (!raw || typeof raw !== 'object') return null;
-  const { projectComparison, presentation } = raw as { projectComparison?: unknown; presentation?: { kind?: string } };
-  if (!projectComparison && presentation?.kind !== 'a2ui_surface' && presentation?.kind !== 'mcp_app') return null;
+  const { presentation } = raw as { presentation?: { kind?: string } };
+  if (presentation?.kind !== 'a2ui_surface' && presentation?.kind !== 'mcp_app') return null;
   return parseProductDeliveryEnvelope(raw);
 }
 
@@ -171,7 +169,7 @@ export function appendProductDeliveryText(
   const table = delivery.presentation?.kind === 'table' ? delivery.presentation : undefined;
   const openableItems = table
     ? table.items.filter(item => productReferenceRoute(item) !== null)
-    : (delivery.projectComparison ? delivery.related ?? [] : []).filter(item => productReferenceRoute(item) !== null);
+    : [];
   const accessLink = delivery.primary && productReferenceRoute(delivery.primary) !== null
     ? `\nOpen in xopc: [Open](${productReferenceDeepLink(delivery.primary)})`
     : openableItems.length
@@ -235,7 +233,7 @@ export function productReferenceRoute(reference: ProductReference & Pick<Product
         'capabilities/voice': '/settings/capabilities/models?configure=speech',
         'capabilities/image': '/settings/capabilities/models?configure=image',
         'capabilities/web-search': '/settings/capabilities/search',
-        session: '/settings/sessions',
+        session: '/settings/agent-defaults?panel=session',
       };
       if (Object.hasOwn(capabilityHubRoutes, normalized)) {
         return capabilityHubRoutes[normalized]!;

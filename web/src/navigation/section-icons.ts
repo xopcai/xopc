@@ -1,10 +1,7 @@
 import {
   Bot,
   Boxes,
-  Calendar,
   CheckSquare,
-  FileText,
-  FolderKanban,
   FolderOpen,
   MessageSquare,
   MonitorSmartphone,
@@ -12,7 +9,6 @@ import {
   Puzzle,
   Sparkles,
   UserRound,
-  Workflow,
   type LucideIcon,
 } from 'lucide-react';
 
@@ -20,11 +16,7 @@ import type { ProductSectionId } from '@/navigation/product-navigation';
 
 export const PRODUCT_SECTION_ICONS: Record<ProductSectionId, LucideIcon> = {
   'work-tasks': CheckSquare,
-  'work-projects': FolderKanban,
-  'work-calendar': Calendar,
-  'work-automations': Workflow,
-  'space-files': FolderOpen,
-  'space-notes': FileText,
+  'space-library': FolderOpen,
   'capabilities-extensions': Puzzle,
   'capabilities-skills': Sparkles,
   'capabilities-connectors': Plug,

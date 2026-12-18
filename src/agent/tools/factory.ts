@@ -1,6 +1,5 @@
 import { join } from 'node:path';
 import { subscriptionTools } from '../../event-center/tools.js';
-import { createWorkbookEditTool, createWorkbookReadTool } from './workbook-tools.js';
 import { createFollowUpTool } from './follow-up-tool.js';
 import { createInboxTool } from './inbox-tool.js';
 import { withCoreToolExposure } from './toolExposure.js';
@@ -78,7 +77,6 @@ import {
   createEmitA2uiSurfaceTool,
   createUpdateA2uiSurfaceTool,
   createMcpSetupTool,
-  createDesktopPetTool,
   createSkillInstallTool,
   createSkillsMarketplaceSearchTool,
   type SkillInstallToolOptions,
@@ -224,7 +222,6 @@ export interface ToolFactoryDeps {
   /** Gateway: enables the `xopc_use` product-object tool. */
   getNotesService?: () => NotesService | undefined;
   getProjectService?: () => ProjectService | undefined;
-  getWorkDiscovery?: () => import('../../work-discovery/service.js').WorkDiscoveryService | undefined;
   getLocalAppService?: () => LocalAppService | undefined;
   getChatPreviewService?: () => import('../../chat-previews/index.js').ChatPreviewService | undefined;
   /** Gateway: publishes durable Task change notifications. */
@@ -918,9 +915,6 @@ export class AgentToolsFactory {
         ]
       : [];
     const optionalTools = [imageTool, imageGenerateTool, ...asyncMediaTools].filter((t) => t != null) as any[];
-    if (registerWebMediaTools && !executionToolPolicy.taskExecution) {
-      optionalTools.push(createWorkbookReadTool(webMediaConversation), createWorkbookEditTool(webMediaConversation));
-    }
 
     const readTool = createReadFileTool(workspace, {
       allowOutsideWorkspace,
@@ -973,7 +967,6 @@ export class AgentToolsFactory {
       getCalendarService: this.deps.getCalendarService,
       getNotesService: this.deps.getNotesService,
       getProjectService: this.deps.getProjectService,
-      getWorkDiscovery: this.deps.getWorkDiscovery,
       getLocalAppService: this.deps.getLocalAppService,
       getChatPreviewService: this.deps.getChatPreviewService,
       getBrowserSetupService: this.deps.getBrowserSetupService,
@@ -1596,15 +1589,12 @@ export class AgentToolsFactory {
     for (const toolName of getAgentCapabilityToolNames(capabilityNames)) {
       if (disabled?.has(toolName) || (allowed && !allowed.has(toolName)) || toolNames.has(toolName)) continue;
       toolNames.add(toolName);
-      if (toolName === 'create_desktop_pet') raw.push(createDesktopPetTool() as AgentTool<any, any>);
     }
     return wrapToolsWithProtection(raw, this.executorConfigFor());
   }
 
   getLazyCapabilityToolNames(): string[] {
-    return [
-      'create_desktop_pet',
-    ];
+    return [];
   }
 
   createAllTools(coreOptions?: CreateCoreToolsOptions): AgentTool<any, any>[] {

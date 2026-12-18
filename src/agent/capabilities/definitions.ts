@@ -46,18 +46,6 @@ export type AgentCapabilityCatalogEntry = AgentCapabilityDefinition & {
 
 export const AGENT_CAPABILITY_DEFINITIONS = [
   {
-    id: 'desktop-pet-authoring',
-    label: 'Desktop pet authoring',
-    description: 'Create, repair, and update local animated desktop pet packages.',
-    category: 'authoring',
-    tools: ['create_desktop_pet'],
-    requiredSkills: ['hatch-pet'],
-    promptHint:
-      'Use clarify when the pet concept is vague. Create or update the pet only after appearance, personality, and animation goals are clear.',
-    activation: { mode: 'explicit', ttl: 'until-complete' },
-    permissions: { writesFiles: true },
-  },
-  {
     id: 'automation-authoring',
     label: 'Automation authoring',
     description: 'Create and update reminders, monitors, recurring checks, and scheduled follow-ups.',

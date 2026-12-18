@@ -17,7 +17,6 @@ import {
   SpaceRecordsSyncRequestSchema,
   SpaceRecordUpsertInputSchema,
   SpaceRollbackRequestSchema,
-  SpaceShareCreateRequestSchema,
   SpacesLayoutPatchSchema,
 } from '@xopcai/gateway-contract';
 
@@ -649,56 +648,6 @@ export function registerLocalAppSpacesRoutes(app: Hono, deps: AuthenticatedRoute
       }
       const imported = await deps.service.localApps.blueprints.importBlueprint(parsed.data);
       return c.json(imported, 201);
-    } catch (error) {
-      return capabilityHttpError(c, error);
-    }
-  });
-
-  app.get('/api/local-apps/:appId/shares', (c) => {
-    try {
-      const principal = getGatewayPrincipal(c);
-      if (!hasGatewayScope(principal.scopes, 'gateway.admin')) {
-        return c.json({ error: 'Admin scope required to list Space shares' }, 403);
-      }
-      const target = resolveAppOr404(deps, c.req.param('appId'));
-      if (!target) return c.json({ error: 'Space not found' }, 404);
-      return c.json(deps.service.localApps.shares.listShares(target.id));
-    } catch (error) {
-      return capabilityHttpError(c, error);
-    }
-  });
-
-  app.post('/api/local-apps/:appId/shares', async (c) => {
-    try {
-      const principal = getGatewayPrincipal(c);
-      if (!hasGatewayScope(principal.scopes, 'gateway.admin')) {
-        return c.json({ error: 'Admin scope required to create Space shares' }, 403);
-      }
-      const target = resolveAppOr404(deps, c.req.param('appId'));
-      if (!target) return c.json({ error: 'Space not found' }, 404);
-      const raw = await c.req.json().catch(() => null);
-      const parsed = SpaceShareCreateRequestSchema.safeParse(raw);
-      if (!parsed.success) {
-        return c.json({ error: 'Invalid space share payload', issues: parsed.error.issues }, 400);
-      }
-      const created = deps.service.localApps.shares.createShare(target, parsed.data);
-      return c.json(created, 201);
-    } catch (error) {
-      return capabilityHttpError(c, error);
-    }
-  });
-
-  app.delete('/api/local-apps/:appId/shares/:shareId', (c) => {
-    try {
-      const principal = getGatewayPrincipal(c);
-      if (!hasGatewayScope(principal.scopes, 'gateway.admin')) {
-        return c.json({ error: 'Admin scope required to revoke Space shares' }, 403);
-      }
-      const target = resolveAppOr404(deps, c.req.param('appId'));
-      if (!target) return c.json({ error: 'Space not found' }, 404);
-      const outcome = deps.service.localApps.shares.revokeShare(target.id, c.req.param('shareId'));
-      if (!outcome.revoked) return c.json({ error: 'Share not found or already revoked' }, 404);
-      return c.json(outcome);
     } catch (error) {
       return capabilityHttpError(c, error);
     }

@@ -153,8 +153,6 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
       '/api/spaces/items/:itemId',
       '/api/spaces/items/:itemId/restore',
       '/api/spaces/items/:itemId/purge',
-      '/api/spaces/items/:itemId/workbook',
-      '/api/spaces/items/:itemId/workbook-actions',
       '/api/spaces/items/:itemId/versions',
       '/api/spaces/items/:itemId/versions/:versionId/content',
       '/api/spaces/artifacts/:artifactId',
@@ -235,15 +233,6 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
     load: async () => {
       const { registerSessionUnreadRoutes } = await import('./session-unread.js');
       return { register: registerSessionUnreadRoutes };
-    },
-  },
-  {
-    id: 'project-comparison',
-    samplePaths: ['/api/project-comparison/action'],
-    match: routeTemplates('/api/project-comparison/action'),
-    load: async () => {
-      const { registerProjectComparisonRoutes } = await import('./project-comparison.js');
-      return { register: registerProjectComparisonRoutes };
     },
   },
   {
@@ -510,8 +499,6 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
       '/api/local-apps/app-1/decision-packs/dpack-1/review',
       '/api/local-apps/app-1/memory-slices',
       '/api/local-apps/app-1/blueprint/export',
-      '/api/local-apps/app-1/shares',
-      '/api/local-apps/app-1/shares/sh-1',
       '/api/local-apps/app-1/mobile-refine',
       '/api/local-apps/app-1/blueprint/confirm',
       '/api/local-apps/app-1/mobile-publish',
@@ -543,8 +530,6 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
       '/api/local-apps/:appId/decision-packs/:packId/review',
       '/api/local-apps/:appId/memory-slices',
       '/api/local-apps/:appId/blueprint/export',
-      '/api/local-apps/:appId/shares',
-      '/api/local-apps/:appId/shares/:shareId',
       '/api/local-apps/:appId/mobile-refine',
       '/api/local-apps/:appId/blueprint/confirm',
       '/api/local-apps/:appId/mobile-publish',
@@ -770,15 +755,6 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
     load: async () => {
       const { registerImportRoutes } = await import('./imports.js');
       return { register: registerImportRoutes };
-    },
-  },
-  {
-    id: 'project-understanding',
-    samplePaths: ['/api/projects/project-1/understanding'],
-    match: resourceSubpaths('/api/projects', ['understanding']),
-    load: async () => {
-      const { registerProjectUnderstandingRoutes } = await import('./project-understanding.js');
-      return { register: registerProjectUnderstandingRoutes };
     },
   },
   {
@@ -1282,15 +1258,6 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
     load: async () => {
       const { registerMemoryV2Routes } = await import('./memory-v2.js');
       return { register: registerMemoryV2Routes };
-    },
-  },
-  {
-    id: 'user-model-refresh',
-    samplePaths: ['/api/user-model/refresh', '/api/user-model/refresh/batch-1'],
-    match: prefixPaths('/api/user-model/refresh'),
-    load: async () => {
-      const { registerUserModelRefreshRoutes } = await import('./user-model-refresh.js');
-      return { register: registerUserModelRefreshRoutes };
     },
   },
   {

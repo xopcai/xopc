@@ -15,5 +15,5 @@ export async function openAutomationConfigurationChat(input: { automationId?: st
   const params = new URLSearchParams(input.automationId ? { automation: input.automationId.trim() } : { new: '1', setupChat: conversationId });
   if (input.projectId?.trim()) params.set('projectId', input.projectId.trim());
   if (input.prompt?.trim()) params.set('chatDraft', input.prompt.trim());
-  return `/automations?${params.toString()}`;
+  return `/tasks/automations?${params.toString()}`;
 }

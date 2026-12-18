@@ -49,12 +49,6 @@ const SKILL_PRESETS = [
     en: 'Local App',
     zh: '本地应用',
   },
-  {
-    id: 'desktop-pet',
-    names: [...CORE_SKILL_NAMES, 'hatch-pet'],
-    en: 'Desktop Pet',
-    zh: '桌面宠物',
-  },
 ] as const;
 
 export function AgentDefaultsSkillsPanel({

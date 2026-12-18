@@ -3,7 +3,7 @@ import { constants, lstatSync } from 'node:fs';
 import { open, type FileHandle } from 'node:fs/promises';
 import type { SQLInputValue } from 'node:sqlite';
 
-import { SPACE_WORKBOOK_MIME, type SpaceArtifactLink, type SpaceDetail, type SpaceItem, type SpaceList, type SpaceOrigin, type SpaceVersion, type SpaceVersionLink } from '@xopcai/gateway-contract';
+import { type SpaceArtifactLink, type SpaceDetail, type SpaceItem, type SpaceList, type SpaceOrigin, type SpaceVersion, type SpaceVersionLink } from '@xopcai/gateway-contract';
 
 import { parseByteRange } from '../media-shared/http/byte-range.js';
 import { toFileWebStream } from '../media-shared/http/file-response.js';
@@ -12,7 +12,6 @@ import { escapeFts5Query, escapeSqlLike } from '../storage/sqlite/fts.js';
 import { isXopcDatabaseOpen } from '../storage/sqlite/connection.js';
 import { getSqliteDatabase, runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
 import { archiveSpaceContent, spaceMarkdown, SPACE_VIDEO_MAX_BYTES } from './ingest.js';
-import { purgeWorkbookProposals } from './workbook-proposals.js';
 
 type VersionRow = {
   id: string; item_id: string; ordinal: number; file_name: string; mime_type: string; size_bytes: number;
@@ -117,8 +116,8 @@ export function listSpaceItems(input: ListInput): SpaceList {
   if (input.versionTargetFor) {
     const source = versionSource(input.versionTargetFor);
     if (!source?.standalone || input.view === 'trash') return { items: [] };
-    filters.push("i.id != ? AND CASE i.kind WHEN 'pdf' THEN 'document' ELSE i.kind END = ? AND v.mime_type != ?");
-    params.push(source.item_id, versionKind(String(source.kind)), SPACE_WORKBOOK_MIME);
+    filters.push("i.id != ? AND CASE i.kind WHEN 'pdf' THEN 'document' ELSE i.kind END = ?");
+    params.push(source.item_id, versionKind(String(source.kind)));
   }
   if (input.view === 'favorites') filters.push('i.favorite = 1');
   if (input.kind === 'document') filters.push("i.kind IN ('document', 'pdf')");
@@ -190,7 +189,7 @@ export function saveSpaceVersion(id: string, sourceVersionId: string, revision: 
       // A retry after a successful move must not promote an old version again.
       return source.standalone ? 'conflict' : { id, versionId: sourceVersionId };
     }
-    if (!source.standalone || target.revision !== revision || target.mime_type === SPACE_WORKBOOK_MIME
+    if (!source.standalone || target.revision !== revision
       || versionKind(String(source.kind)) !== versionKind(String(target.kind))) return 'conflict';
     try {
       const stat = lstatSync(resolveMediaBufferPath(String(source.media_id), 'outbound'), { throwIfNoEntry: false });
@@ -366,7 +365,6 @@ export function purgeSpaceItem(id: string, revision: number): 'ok' | 'missing' |
     const row = db.prepare('SELECT revision, trashed_at FROM space_items WHERE id = ?').get(id);
     if (!row) return 'missing';
     if (row.revision !== revision || row.trashed_at === null) return 'conflict';
-    purgeWorkbookProposals(id);
     db.prepare('DELETE FROM space_search WHERE version_id IN (SELECT id FROM space_versions WHERE item_id = ?)').run(id);
     db.prepare('DELETE FROM space_search_short WHERE version_id IN (SELECT id FROM space_versions WHERE item_id = ?)').run(id);
     db.prepare('INSERT OR IGNORE INTO space_media_cleanup SELECT media_id FROM space_versions WHERE item_id = ? AND media_id IS NOT NULL').run(id);

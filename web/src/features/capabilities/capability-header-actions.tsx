@@ -49,7 +49,7 @@ export const CapabilityHeaderSearch = memo(function CapabilityHeaderSearch({
 });
 
 export function CapabilityHeaderActions({ contribution }: { contribution: CapabilityHeaderContribution | null }) {
-  const showInlineSearch = useMediaQuery('(min-width: 768px)');
+  const showInlineSearch = useMediaQuery('(min-width: 1280px)');
 
   return (
     <div className="flex min-w-0 items-center justify-end gap-2">

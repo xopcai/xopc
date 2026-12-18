@@ -6,6 +6,7 @@ import { SWRConfig } from 'swr';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useLocaleStore } from '@/stores/locale-store';
+import { useSettingsModeStore } from '@/stores/settings-mode-store';
 
 vi.mock('@/components/block-editor', () => ({
   BlockEditor: ({ initialContent, onChange }: { initialContent: string; onChange: (value: string) => void }) => (
@@ -342,6 +343,35 @@ describe('UserModelPage (Memory 2.0 Modified Option A)', () => {
       else Reflect.deleteProperty(navigator, 'clipboard');
       if (electronApiDescriptor) Object.defineProperty(window, 'electronAPI', electronApiDescriptor);
       else Reflect.deleteProperty(window, 'electronAPI');
+    }
+  });
+
+  it('gates MemoryRecallDebugger behind advanced settings mode on the privacy settings pane', async () => {
+    const previousMode = useSettingsModeStore.getState().mode;
+    try {
+      useSettingsModeStore.getState().setMode('simple');
+      await act(async () => {
+        root.render(
+          <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+            <MemoryRouter initialEntries={['/user-model?pane=settings']}>
+              <UserModelPage />
+            </MemoryRouter>
+          </SWRConfig>,
+        );
+      });
+      await flush();
+
+      expect(container.textContent).toContain('隐私与记忆引擎');
+      expect(container.textContent).not.toContain('召回测试沙盒');
+
+      await act(async () => {
+        useSettingsModeStore.getState().setMode('advanced');
+      });
+      await flush();
+
+      expect(container.textContent).toContain('召回测试沙盒');
+    } finally {
+      useSettingsModeStore.getState().setMode(previousMode);
     }
   });
 });

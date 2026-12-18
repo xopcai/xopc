@@ -2181,7 +2181,7 @@ struct AppRootView: View {
         if target.isBrowserTakeover, let id = target.conversationId, MobilePushClick.validID(id) {
             Task { await browserLive.refreshStatus(for: id) }
         }
-        if target.kind == "chat" || target.kind == "work_discovery" || target.isBrowserTakeover,
+        if target.kind == "chat" || target.isBrowserTakeover,
            let id = target.conversationId, MobilePushClick.validID(id),
            id != assistantID, id != appState.assistantConversation?.id
         {

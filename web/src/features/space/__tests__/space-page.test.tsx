@@ -5,7 +5,7 @@ import { createRoot } from 'react-dom/client';
 import { createMemoryRouter, Outlet, RouterProvider } from 'react-router-dom';
 import { SWRConfig } from 'swr';
 import { expect, it, vi } from 'vitest';
-import { SPACE_WORKBOOK_MIME, type SpaceDetail } from '@xopcai/gateway-contract';
+import type { SpaceDetail } from '@xopcai/gateway-contract';
 
 import { PrimaryAppHeader } from '@/components/shell/primary-app-header';
 import { useLocaleStore } from '@/stores/locale-store';
@@ -20,9 +20,6 @@ vi.mock('../space-api', async (importOriginal) => ({
 }));
 vi.mock('../space-preview', () => ({
   SpacePreview: () => <div data-space-preview-mock />,
-}));
-vi.mock('../space-workbook', () => ({
-  default: () => <div data-space-workbook-mock />,
 }));
 
 function SpaceRouteShell() {
@@ -142,49 +139,6 @@ it('expands and restores file preview in the Library, exiting expand before clos
 
     await act(async () => container.querySelector<HTMLButtonElement>('ul li button')!.click());
     expect(container.querySelector('#space-file-preview')?.hasAttribute('data-space-preview-expanded')).toBe(false);
-  } finally {
-    act(() => root.unmount());
-    router.dispose();
-    container.remove();
-  }
-});
-
-it('omits the expand toggle for full-surface workbooks in the Library', async () => {
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  useLocaleStore.setState({ language: 'en' });
-  const version = {
-    id: 'ver-wb',
-    ordinal: 1,
-    fileName: 'budget.xopc-workbook.json',
-    mimeType: SPACE_WORKBOOK_MIME,
-    sizeBytes: 200,
-    createdAt: 1_700_000_000_000,
-    indexStatus: 'ready' as const,
-  };
-  const detail = makeSpaceDetail({ id: 'wb-1', title: 'Budget', kind: 'spreadsheet', currentVersion: version, versions: [version] });
-  vi.mocked(getSpaceList).mockResolvedValue({ items: [detail] });
-  vi.mocked(getSpaceDetail).mockResolvedValue(detail);
-
-  const router = createMemoryRouter([
-    {
-      element: <SpaceRouteShell />,
-      children: [{ path: '/space', element: <SpacePage /> }],
-    },
-  ], { initialEntries: ['/space?item=wb-1'] });
-  const container = document.createElement('div');
-  document.body.append(container);
-  const root = createRoot(container);
-
-  try {
-    await act(async () => {
-      root.render(<SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}><RouterProvider router={router} /></SWRConfig>);
-      await Promise.resolve();
-    });
-
-    const preview = container.querySelector<HTMLElement>('#space-file-preview')!;
-    expect(preview.hasAttribute('data-space-workbook-surface')).toBe(true);
-    expect(preview.querySelector('[aria-label="Expand preview"]')).toBeNull();
-    expect(preview.querySelector('[aria-label="Exit expanded preview"]')).toBeNull();
   } finally {
     act(() => root.unmount());
     router.dispose();

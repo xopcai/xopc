@@ -82,7 +82,6 @@ import {
   buildWelcomeSpotlight,
   type WelcomeSuggestionSelection,
 } from '@/features/chat/welcome/welcome-suggestions';
-import { WorkDiscoverySuggestion } from '@/features/onboarding/work-discovery-suggestion';
 import {
   useExternalRuntimesFast,
   useQuickConnectExternalRuntime,
@@ -883,12 +882,6 @@ export function ChatPage({
       />
     ) : (
       <>
-        <WorkDiscoverySuggestion
-          active={!embedded && !readOnly && !personal && !automationWorkspace && !taskId}
-          conversationId={session.conversationId || null}
-          hasAssistantMessage={hasAssistantMessage}
-          running={running}
-        />
         {!embedded && sessionMetadata?.handoffs.length ? (
           <SessionHandoffOutgoingStrip
             handoffs={sessionMetadata.handoffs}
@@ -1107,7 +1100,7 @@ export function ChatPage({
                         />
                       ) : null}
                       {automationSetup && !automationWorkspace && msgSlice.items.length > 0 ? (
-                        <Link className="mb-4 inline-block rounded-md px-2 py-1 text-xs text-fg-muted hover:bg-surface-hover" to="/automations">
+                        <Link className="mb-4 inline-block rounded-md px-2 py-1 text-xs text-fg-muted hover:bg-surface-hover" to="/tasks/automations">
                           {language === 'zh' ? '← 自动化' : '← Automations'}
                         </Link>
                       ) : null}
@@ -1364,7 +1357,7 @@ export function ChatPage({
                   const prepared = beforeSend || prepareSendContext ? await prepareContext(contextRefs) : { refs: contextRefs };
                   if (!prepared) {
                     throw new Error(prepareSendContext
-                      ? (language === 'zh' ? '工作簿还未就绪，请重试。' : 'The workbook is not ready. Try again.')
+                      ? (language === 'zh' ? '上下文还未就绪，请重试。' : 'Context is not ready. Try again.')
                       : (language === 'zh' ? '请先保存笔记，再发送消息。' : 'Save the note before sending.'));
                   }
                   await followUp.addPendingFollowUp(text, atts, prepared.refs, pageContextDraft?.envelope, interrupt, delivery);

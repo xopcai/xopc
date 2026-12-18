@@ -123,7 +123,6 @@ import {
   type ProductLanguage,
 } from '../voice/language-profile.js';
 import type { VoiceRealtimeRuntime } from '../voice/realtime/runtime.js';
-import { WorkDiscoveryService } from '../work-discovery/service.js';
 import {
   assertGatewayAuthConfigured,
   extractToken,
@@ -338,7 +337,6 @@ export class GatewayService {
   readonly sessions: GatewaySessionsApi;
   readonly marketplace: GatewayMarketplaceService;
   readonly projects: ProjectService;
-  private _workDiscovery: WorkDiscoveryService | undefined;
 
   readonly noteRecordings: NoteRecordingsService;
   readonly localApps: LocalAppService;
@@ -436,7 +434,6 @@ export class GatewayService {
       isChannelReloadInFlight: () => this.configCoordinator.isChannelReloadInFlight(),
       deferChannelConnectUntilAfterHttp: this.serviceConfig.deferChannelConnectUntilAfterHttp === true,
       modelCatalogSync: this.modelCatalogSync,
-      getWorkDiscovery: () => this.workDiscovery,
       getStartupTrace: () => this.startupTrace,
       emit: (type, payload) => this.emit(type, payload),
     });
@@ -711,7 +708,6 @@ export class GatewayService {
       channelManager: this.channelManager,
       automationService: this.automationService,
       getAgentService: () => this.agentService,
-      getWorkDiscovery: () => this._workDiscovery,
       getNotificationService: () => this.createNotificationService(),
       dispatchTaskRuns: () => this.dispatchTaskRuns(),
       emit: (type, payload) => this.emit(type, payload),
@@ -740,7 +736,6 @@ export class GatewayService {
       resumePendingMcpSetup: () => this.setupCoordinator.resumePendingMcpSetupIfInitialized(),
       notesService: this.notesService,
       projects: this.projects,
-      getWorkDiscovery: () => this._workDiscovery,
       dispatchTaskEvents: () => this.dispatchTaskEvents(),
       agentRunner: this.agentRunner,
       isStopping: () => this.stopping,
@@ -765,15 +760,6 @@ export class GatewayService {
   get selfConfig(): SelfConfigService { return this.setupCoordinator.selfConfig; }
   get setupScenes(): UnifiedSetupSceneService { return this.setupCoordinator.setupScenes; }
   get browserSetup(): BrowserSetupService { return this.setupCoordinator.browserSetup; }
-
-  get workDiscovery(): WorkDiscoveryService {
-    return this._workDiscovery ??= new WorkDiscoveryService({
-      projects: this.projects,
-      sessions: this.sessionIndex,
-      getConfig: () => this.config,
-      emit: (type, payload) => this.emit(type, payload),
-    });
-  }
 
   get agentService(): AgentService {
     return this.ensureAgentService();
@@ -827,7 +813,6 @@ export class GatewayService {
       localApps: this.localApps,
       chatPreviews: this.chatPreviews,
       agentRunner: this.agentRunner,
-      getWorkDiscovery: () => this._workDiscovery,
       getProactiveHub: () => this.proactiveAutomationCoordinator.proactiveHub,
       getMatterInvestigator: () => this.proactiveAutomationCoordinator.matterInvestigator,
       getBrowserSetup: () => this.browserSetup,
@@ -1364,7 +1349,6 @@ export class GatewayService {
     this.stopRealtimeLogBridge = null;
 
     log.debug('Stopping gateway service...');
-    await this._workDiscovery?.stop();
     this.readiness.markStarting();
     await this.endpointTools.locations.close();
     this.endpointTools.close();

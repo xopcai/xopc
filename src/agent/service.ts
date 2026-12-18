@@ -321,7 +321,6 @@ export class AgentService {
       embeddedBrowserGrants: config.embeddedBrowserGrants,
       getNotesService: config.getNotesService,
       getProjectService: config.getProjectService,
-      getWorkDiscovery: config.getWorkDiscovery,
       getLocalAppService: config.getLocalAppService,
       getChatPreviewService: config.getChatPreviewService,
       dispatchTaskEvents: config.dispatchTaskEvents,

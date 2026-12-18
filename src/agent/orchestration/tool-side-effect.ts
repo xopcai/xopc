@@ -43,7 +43,6 @@ export const PURE_READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   'web_extract',
   'web_search',
   'data_batch',
-  'workbook_read',
   'capability_catalog',
   'wait_async',
   'research_checkpoint',

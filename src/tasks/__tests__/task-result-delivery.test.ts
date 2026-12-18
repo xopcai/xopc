@@ -1169,7 +1169,8 @@ describe('background task result delivery', () => {
       DROP TABLE conversation_subscriptions;
       DROP TABLE event_source_cursors;
       DROP TABLE event_receipts;
-      ALTER TABLE work_discovery_onboarding DROP COLUMN first_chat_completed_at;
+      CREATE TABLE IF NOT EXISTS work_discovery_onboarding (id TEXT PRIMARY KEY);
+      CREATE TABLE IF NOT EXISTS work_discovery_runs (id TEXT PRIMARY KEY, agent_id TEXT);
       DROP TABLE browser_subagent_sessions;
       DROP INDEX idx_sessions_mobile_recent;
       ALTER TABLE task_runs DROP COLUMN owner_boot_id;
@@ -1200,7 +1201,7 @@ describe('background task result delivery', () => {
       DROP TABLE local_app_recipe_runs;
       DROP TABLE local_app_recipes;
       DROP TABLE local_app_feeds;
-      DROP TABLE local_app_shares;
+      DROP TABLE IF EXISTS local_app_shares;
       DROP TABLE local_app_record_mutations;
       DROP TABLE local_app_records;
       DROP TABLE IF EXISTS memory_entries_fts;

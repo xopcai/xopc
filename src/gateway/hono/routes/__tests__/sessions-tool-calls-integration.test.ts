@@ -11,7 +11,6 @@ import { A2UI_PROTOCOL_V1, A2UI_V1_BASIC_CATALOG_ID, A2uiSurfacePresentationSche
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { ConfigSchema } from '../../../../config/schema.js';
-import { buildProjectComparison } from '../../../../projects/project-comparison.js';
 import { SessionIndex } from '../../../../session/index.js';
 import { closeXopcDatabase, openXopcDatabase } from '../../../../storage/sqlite/connection.js';
 import { createDevice, issueDeviceTokenPair } from '../../../../storage/sqlite/device-access-repository.js';
@@ -80,14 +79,12 @@ describe('sessions stripped snapshots & lazy tool call detail endpoint', () => {
         serverName: 'fixture', toolName: 'lookup', resourceUri: 'ui://fixture/dashboard.html',
       }),
     ];
-    const deliveries = [
-      ...presentations.map(presentation => ({ version: PRODUCT_DELIVERY_VERSION, operation: 'created', presentation })),
-      buildProjectComparison(['Alpha', 'Beta'].map((name, index) => ({
-        id: `project-${index}`, slug: name.toLowerCase(), name, status: 'active', executionMode: 'local_checkout',
-        successCriteria: [], nonGoals: [], scope: {}, health: 'on_track', version: 1, createdAt: 1000, updatedAt: 1000,
-      }))),
-    ];
-    const toolNames = ['emit_a2ui_surface', 'mcp__fixture__lookup', 'xopc_use'];
+    const deliveries = presentations.map(presentation => ({
+      version: PRODUCT_DELIVERY_VERSION,
+      operation: 'created',
+      presentation,
+    }));
+    const toolNames = ['emit_a2ui_surface', 'mcp__fixture__lookup'];
     await sessionIndex.createSessionFromRows({
       targetKey: conversationId, cwd: tempDir, metadata: { agentId: 'main', sourceChannel: 'webchat', sessionType: 'chat' },
       rows: [{ role: 'assistant', content: toolNames.map((name, index) => ({ type: 'tool_use', id: `card-${index}`, name, input: {} })) },

@@ -292,7 +292,7 @@ export function ExecutionDevicePicker({ conversationId, disabled }: { conversati
         </button>
         {inRouter ? (
           <Link
-            to="/settings/devices"
+            to="/capabilities/devices"
             className="inline-flex items-center gap-1 rounded-lg px-1.5 py-1 text-xs text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
           >
             <Settings2 className="size-3.5 shrink-0" aria-hidden />

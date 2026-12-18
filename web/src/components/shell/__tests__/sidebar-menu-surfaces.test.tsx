@@ -17,7 +17,6 @@ vi.mock('@/features/endpoint-tools/device-access-api', async (importOriginal) =>
   fetchDevicePairingReadiness: vi.fn(),
 }));
 vi.mock('@/pages/settings-page', () => ({}));
-vi.mock('@/pages/sessions-page', () => ({}));
 vi.mock('@/pages/logs-page', () => ({}));
 vi.mock('@/pages/automations-page', () => ({}));
 vi.mock('@/features/capabilities/capabilities-page', () => ({}));

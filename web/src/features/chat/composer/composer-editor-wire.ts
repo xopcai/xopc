@@ -61,7 +61,7 @@ function isSlashCommandPill(el: HTMLElement): boolean {
 
 export interface ComposerContextRefPresentation {
   title: string;
-  kind: 'result' | 'note' | 'task' | 'file' | 'session' | 'browser_tab' | 'workbook';
+  kind: 'result' | 'note' | 'task' | 'file' | 'session' | 'browser_tab';
   fileKind?: 'file' | 'directory';
 }
 

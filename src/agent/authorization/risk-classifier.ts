@@ -50,7 +50,7 @@ const READ_ONLY_TOOLS = new Set([
   'web_search', 'web_fetch', 'fetch_text', 'web_extract',
   'knowledge_search', 'knowledge_get', 'session_status', 'session_search', 'session_recall',
   'product_search', 'user_context_search', 'user_context_get',
-  'skills_list', 'skill_view', 'tool_manual', 'clarify', 'update_plan', 'workbook_read',
+  'skills_list', 'skill_view', 'tool_manual', 'clarify', 'update_plan',
   'media_read', 'image', 'capability_catalog', 'read_task_result', 'research_checkpoint',
   'language_diagnostics', 'todo', 'review_workspace',
 ]);

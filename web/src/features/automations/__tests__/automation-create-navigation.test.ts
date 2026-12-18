@@ -10,14 +10,14 @@ describe('persistent task configuration navigation', () => {
     const href = await openAutomationConfigurationChat({ prompt: '  My weekly report  ', projectId: ' p1 ' });
     expect(automationApi.openConfiguration).toHaveBeenLastCalledWith({ automationId: undefined, projectId: 'p1' });
     const url = new URL(href, 'https://xopc.local');
-    expect(url.pathname).toBe('/automations');
+    expect(url.pathname).toBe('/tasks/automations');
     expect(url.searchParams.get('setupChat')).toBe('persistent-config');
     expect(url.searchParams.get('new')).toBe('1');
     expect(url.searchParams.get('chatDraft')).toBe('My weekly report');
     expect(url.searchParams.has('autoSend')).toBe(false);
   });
   it('resumes the server-owned conversation instead of inventing a new edit chat', async () => {
-    expect(await openAutomationConfigurationChat({ automationId: 'task-1' })).toBe('/automations?automation=task-1');
+    expect(await openAutomationConfigurationChat({ automationId: 'task-1' })).toBe('/tasks/automations?automation=task-1');
     expect(automationApi.openConfiguration).toHaveBeenLastCalledWith({ automationId: 'task-1', projectId: undefined });
   });
   it('keeps the scene and draft when passing through the chat routing handoff', () => {

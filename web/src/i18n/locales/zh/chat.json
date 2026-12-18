@@ -42,18 +42,18 @@
       "undo": "无法撤销策略"
     },
     "productDelivery": {
-    "relatedTaskCount": "关联任务 · {{count}} 项",
-    "viewAllTasks": "查看全部 {{count}} 项任务",
-    "closeTaskList": "关闭任务列表",
-    "relatedTasksDescription": "查看本条消息关联的任务，点击任务打开详情。",
-    "heading": "本轮产出",
-    "partialResults": "仅显示部分结果",
-    "diffPreview": "编辑预览",
-    "proposedChanges": "建议修改（尚未应用）",
-    "replaceRange": "替换范围",
-    "partialDiff": "仅显示部分内容，请查看完整工具结果。",
-    "loadingAppPreview": "正在加载应用预览",
-    "previewTimeout": "预览未在 7 秒内就绪。",
+      "relatedTaskCount": "关联任务 · {{count}} 项",
+      "viewAllTasks": "查看全部 {{count}} 项任务",
+      "closeTaskList": "关闭任务列表",
+      "relatedTasksDescription": "查看本条消息关联的任务，点击任务打开详情。",
+      "heading": "本轮产出",
+      "partialResults": "仅显示部分结果",
+      "diffPreview": "编辑预览",
+      "proposedChanges": "建议修改（尚未应用）",
+      "replaceRange": "替换范围",
+      "partialDiff": "仅显示部分内容，请查看完整工具结果。",
+      "loadingAppPreview": "正在加载应用预览",
+      "previewTimeout": "预览未在 7 秒内就绪。",
       "kinds": {
         "agent": "智能体",
         "task": "任务",
@@ -108,8 +108,11 @@
     },
     "taskTrigger": {
       "about": "关于",
-      "progress": "有新进展", "question": "有个问题需要处理",
-      "result": "有新结果", "failure": "遇到了问题", "openTask": "查看详情"
+      "progress": "有新进展",
+      "question": "有个问题需要处理",
+      "result": "有新结果",
+      "failure": "遇到了问题",
+      "openTask": "查看详情"
     },
     "asyncHandleTrigger": {
       "command": "后台命令",
@@ -125,10 +128,15 @@
       }
     },
     "pageContext": {
-      "label": "页面上下文", "capture": "引用到新对话", "preview": "预览上下文",
-      "remove": "移除页面上下文", "frozen": "已采集的快照，仅在发送这条消息时附带。",
-      "truncated": "仅包含前 16,000 个字符。", "draft": "未保存草稿（用户提供）",
-      "selection": "选中文本", "pending": "请在当前运行结束后作为新消息发送页面上下文，或先移除它。",
+      "label": "页面上下文",
+      "capture": "引用到新对话",
+      "preview": "预览上下文",
+      "remove": "移除页面上下文",
+      "frozen": "已采集的快照，仅在发送这条消息时附带。",
+      "truncated": "仅包含前 16,000 个字符。",
+      "draft": "未保存草稿（用户提供）",
+      "selection": "选中文本",
+      "pending": "请在当前运行结束后作为新消息发送页面上下文，或先移除它。",
       "unavailable": "无法采集此页面，请保存编辑、刷新页面后重试。"
     },
     "contentLinks": {
@@ -354,104 +362,338 @@
     "toolActivity": {
       "operations": {
         "automation": {
-          "create": {"running": "正在创建自动化…", "completed": "已创建自动化"},
-          "update": {"running": "正在更新自动化…", "completed": "已更新自动化"},
-          "delete": {"running": "正在删除自动化…", "completed": "已删除自动化"},
-          "pause": {"running": "正在暂停自动化…", "completed": "已暂停自动化"},
-          "resume": {"running": "正在恢复自动化…", "completed": "已恢复自动化"},
-          "run": {"running": "正在触发自动化运行…", "completed": "已触发自动化运行"},
-          "rerun": {"running": "正在重新触发自动化运行…", "completed": "已重新触发自动化运行"},
-          "cancel": {"running": "正在取消自动化运行…", "completed": "已取消自动化运行"},
-          "history": {"running": "正在查看自动化运行记录…", "completed": "已查看自动化运行记录"},
-          "list": {"running": "正在查看自动化列表…", "completed": "已查看自动化列表"}
+          "create": {
+            "running": "正在创建自动化…",
+            "completed": "已创建自动化"
+          },
+          "update": {
+            "running": "正在更新自动化…",
+            "completed": "已更新自动化"
+          },
+          "delete": {
+            "running": "正在删除自动化…",
+            "completed": "已删除自动化"
+          },
+          "pause": {
+            "running": "正在暂停自动化…",
+            "completed": "已暂停自动化"
+          },
+          "resume": {
+            "running": "正在恢复自动化…",
+            "completed": "已恢复自动化"
+          },
+          "run": {
+            "running": "正在触发自动化运行…",
+            "completed": "已触发自动化运行"
+          },
+          "rerun": {
+            "running": "正在重新触发自动化运行…",
+            "completed": "已重新触发自动化运行"
+          },
+          "cancel": {
+            "running": "正在取消自动化运行…",
+            "completed": "已取消自动化运行"
+          },
+          "history": {
+            "running": "正在查看自动化运行记录…",
+            "completed": "已查看自动化运行记录"
+          },
+          "list": {
+            "running": "正在查看自动化列表…",
+            "completed": "已查看自动化列表"
+          }
         },
         "job": {
-          "start": {"running": "正在启动后台任务…", "completed": "已启动后台任务"},
-          "status": {"running": "正在查看后台任务状态…", "completed": "已查看后台任务状态"},
-          "wait": {"running": "正在等待后台任务更新…", "completed": "已检查后台任务更新"},
-          "stdin": {"running": "正在向后台任务发送输入…", "completed": "已向后台任务发送输入"},
-          "cancel": {"running": "正在取消后台任务…", "completed": "已请求取消后台任务"},
-          "list": {"running": "正在查看后台任务列表…", "completed": "已查看后台任务列表"}
+          "start": {
+            "running": "正在启动后台任务…",
+            "completed": "已启动后台任务"
+          },
+          "status": {
+            "running": "正在查看后台任务状态…",
+            "completed": "已查看后台任务状态"
+          },
+          "wait": {
+            "running": "正在等待后台任务更新…",
+            "completed": "已检查后台任务更新"
+          },
+          "stdin": {
+            "running": "正在向后台任务发送输入…",
+            "completed": "已向后台任务发送输入"
+          },
+          "cancel": {
+            "running": "正在取消后台任务…",
+            "completed": "已请求取消后台任务"
+          },
+          "list": {
+            "running": "正在查看后台任务列表…",
+            "completed": "已查看后台任务列表"
+          }
         },
         "todo": {
-          "read": {"running": "正在查看待办清单…", "completed": "已查看待办清单"},
-          "write": {"running": "正在更新待办清单…", "completed": "已更新待办清单"}
+          "read": {
+            "running": "正在查看待办清单…",
+            "completed": "已查看待办清单"
+          },
+          "write": {
+            "running": "正在更新待办清单…",
+            "completed": "已更新待办清单"
+          }
         },
         "browser": {
-          "observe": {"running": "正在查看网页内容…", "completed": "已查看网页内容"},
-          "navigate": {"running": "正在打开网页…", "completed": "已打开网页"},
-          "click": {"running": "正在点击网页控件…", "completed": "已点击网页控件"},
-          "fill": {"running": "正在填写网页表单…", "completed": "已填写网页表单字段"},
-          "select": {"running": "正在选择网页选项…", "completed": "已选择网页选项"},
-          "press": {"running": "正在向网页发送按键…", "completed": "已向网页发送按键"},
-          "scroll": {"running": "正在滚动网页…", "completed": "已滚动网页"},
-          "wait": {"running": "正在等待网页更新…", "completed": "已检查网页状态"},
-          "upload": {"running": "正在为网页表单选取文件…", "completed": "已在网页表单中选取文件"},
-          "tabs": {"running": "正在处理浏览器标签页…", "completed": "已处理浏览器标签页"},
-          "sequence": {"running": "正在执行一组网页操作…", "completed": "已执行一组网页操作"},
-          "close": {"running": "正在结束浏览器控制…", "completed": "已结束浏览器控制"}
+          "observe": {
+            "running": "正在查看网页内容…",
+            "completed": "已查看网页内容"
+          },
+          "navigate": {
+            "running": "正在打开网页…",
+            "completed": "已打开网页"
+          },
+          "click": {
+            "running": "正在点击网页控件…",
+            "completed": "已点击网页控件"
+          },
+          "fill": {
+            "running": "正在填写网页表单…",
+            "completed": "已填写网页表单字段"
+          },
+          "select": {
+            "running": "正在选择网页选项…",
+            "completed": "已选择网页选项"
+          },
+          "press": {
+            "running": "正在向网页发送按键…",
+            "completed": "已向网页发送按键"
+          },
+          "scroll": {
+            "running": "正在滚动网页…",
+            "completed": "已滚动网页"
+          },
+          "wait": {
+            "running": "正在等待网页更新…",
+            "completed": "已检查网页状态"
+          },
+          "upload": {
+            "running": "正在为网页表单选取文件…",
+            "completed": "已在网页表单中选取文件"
+          },
+          "tabs": {
+            "running": "正在处理浏览器标签页…",
+            "completed": "已处理浏览器标签页"
+          },
+          "sequence": {
+            "running": "正在执行一组网页操作…",
+            "completed": "已执行一组网页操作"
+          },
+          "close": {
+            "running": "正在结束浏览器控制…",
+            "completed": "已结束浏览器控制"
+          }
         }
       },
       "resultsFound": "找到 {{count}} 条结果",
       "noResults": "未找到匹配结果",
       "noActionsExecuted": "未触发界面操作",
       "actionsExecuted": "执行了 {{count}} 次界面操作",
-      "manualSubjects": {"browser_use": "浏览器操作", "xopc_use": "工作区操作", "web_search": "网页搜索"},
+      "manualSubjects": {
+        "browser_use": "浏览器操作",
+        "xopc_use": "工作区操作",
+        "web_search": "网页搜索"
+      },
       "manualFor": "{{title}} · {{tool}}",
       "stepFailed": "未完成 · {{operation}}",
       "waitingApproval": "等待批准",
       "waitingInput": "等待你的回答",
       "builtins": {
-        "codeExecution": { "running": "正在运行代码…", "completed": "运行代码" },
-        "toolSearch": { "running": "正在查找可用工具…", "completed": "查找可用工具" },
-        "automation": { "running": "正在管理自动化…", "completed": "管理了自动化" },
-        "browser": { "running": "正在操作浏览器…", "completed": "操作了浏览器" },
-        "clarification": { "running": "正在请求补充信息…", "completed": "请求了补充信息" },
-        "connection": { "running": "正在连接账号…", "completed": "请求了账号连接" },
-        "desktopPet": { "running": "正在创建桌面宠物…", "completed": "创建了桌面宠物" },
-        "delegation": { "running": "正在安排相关工作…", "completed": "已安排相关工作" },
-        "diagnostics": { "running": "正在检查诊断信息…", "completed": "检查了诊断信息" },
-        "imageGeneration": { "running": "正在生成图片…", "completed": "生成了图片" },
-        "imageInspection": { "running": "正在查看图片…", "completed": "查看了图片" },
-        "musicGeneration": { "running": "正在生成音乐…", "completed": "生成了音乐" },
-        "videoDraft": { "running": "正在准备视频草稿…", "completed": "准备了视频草稿" },
-        "job": { "running": "正在管理后台任务…", "completed": "管理了后台任务" },
-        "manual": { "running": "正在查看工具使用说明…", "completed": "已查看工具使用说明" },
-        "mediaRead": { "running": "正在读取媒体…", "completed": "读取了媒体" },
-        "mediaSend": { "running": "正在发送媒体…", "completed": "发送了媒体" },
-        "memoryMaintenance": { "running": "正在整理记忆…", "completed": "整理了记忆" },
-        "memoryRead": { "running": "正在读取记忆…", "completed": "读取了记忆" },
-        "memoryUpdate": { "running": "正在更新记忆…", "completed": "更新了记忆" },
-        "message": { "running": "正在发送消息…", "completed": "发送了消息" },
-        "publish": { "running": "正在发布成果…", "completed": "发布了成果" },
-        "planning": { "running": "正在更新计划…", "completed": "已更新执行计划" },
-        "review": { "running": "正在检查工作内容…", "completed": "已检查工作内容" },
-        "connectedAppLookup": { "running": "正在查询应用连接…", "completed": "已查询应用连接" },
-        "workspaceRecordsRead": { "running": "正在读取笔记、项目或自动化…", "completed": "已读取笔记、项目或自动化" },
-        "sessionRecall": { "running": "正在回顾会话…", "completed": "回顾了会话" },
-        "sessionSearch": { "running": "正在搜索会话…", "completed": "搜索了会话" },
-        "sessionStatus": { "running": "正在检查会话状态…", "completed": "检查了会话状态" },
-        "share": { "running": "正在创建分享链接…", "completed": "创建了分享链接" },
-        "skillInstall": { "running": "正在安装技能…", "completed": "安装了技能" },
-        "skillManage": { "running": "正在管理技能…", "completed": "管理了技能" },
-        "skillSearch": { "running": "正在搜索技能…", "completed": "搜索了技能" },
-        "skillView": { "running": "正在查阅参考资料…", "completed": "已查阅参考资料" },
-        "speech": { "running": "正在生成语音…", "completed": "生成了语音" },
-        "structuredOutput": { "running": "正在整理结果…", "completed": "已整理结果" },
-        "todo": { "running": "正在更新任务清单…", "completed": "更新了任务清单" },
-        "webExtract": { "running": "正在提取网页内容…", "completed": "提取了网页内容" }
+        "codeExecution": {
+          "running": "正在运行代码…",
+          "completed": "运行代码"
+        },
+        "toolSearch": {
+          "running": "正在查找可用工具…",
+          "completed": "查找可用工具"
+        },
+        "automation": {
+          "running": "正在管理自动化…",
+          "completed": "管理了自动化"
+        },
+        "browser": {
+          "running": "正在操作浏览器…",
+          "completed": "操作了浏览器"
+        },
+        "clarification": {
+          "running": "正在请求补充信息…",
+          "completed": "请求了补充信息"
+        },
+        "connection": {
+          "running": "正在连接账号…",
+          "completed": "请求了账号连接"
+        },
+        "delegation": {
+          "running": "正在安排相关工作…",
+          "completed": "已安排相关工作"
+        },
+        "diagnostics": {
+          "running": "正在检查诊断信息…",
+          "completed": "检查了诊断信息"
+        },
+        "imageGeneration": {
+          "running": "正在生成图片…",
+          "completed": "生成了图片"
+        },
+        "imageInspection": {
+          "running": "正在查看图片…",
+          "completed": "查看了图片"
+        },
+        "musicGeneration": {
+          "running": "正在生成音乐…",
+          "completed": "生成了音乐"
+        },
+        "videoDraft": {
+          "running": "正在准备视频草稿…",
+          "completed": "准备了视频草稿"
+        },
+        "job": {
+          "running": "正在管理后台任务…",
+          "completed": "管理了后台任务"
+        },
+        "manual": {
+          "running": "正在查看工具使用说明…",
+          "completed": "已查看工具使用说明"
+        },
+        "mediaRead": {
+          "running": "正在读取媒体…",
+          "completed": "读取了媒体"
+        },
+        "mediaSend": {
+          "running": "正在发送媒体…",
+          "completed": "发送了媒体"
+        },
+        "memoryMaintenance": {
+          "running": "正在整理记忆…",
+          "completed": "整理了记忆"
+        },
+        "memoryRead": {
+          "running": "正在读取记忆…",
+          "completed": "读取了记忆"
+        },
+        "memoryUpdate": {
+          "running": "正在更新记忆…",
+          "completed": "更新了记忆"
+        },
+        "message": {
+          "running": "正在发送消息…",
+          "completed": "发送了消息"
+        },
+        "publish": {
+          "running": "正在发布成果…",
+          "completed": "发布了成果"
+        },
+        "planning": {
+          "running": "正在更新计划…",
+          "completed": "已更新执行计划"
+        },
+        "review": {
+          "running": "正在检查工作内容…",
+          "completed": "已检查工作内容"
+        },
+        "connectedAppLookup": {
+          "running": "正在查询应用连接…",
+          "completed": "已查询应用连接"
+        },
+        "workspaceRecordsRead": {
+          "running": "正在读取笔记、项目或自动化…",
+          "completed": "已读取笔记、项目或自动化"
+        },
+        "sessionRecall": {
+          "running": "正在回顾会话…",
+          "completed": "回顾了会话"
+        },
+        "sessionSearch": {
+          "running": "正在搜索会话…",
+          "completed": "搜索了会话"
+        },
+        "sessionStatus": {
+          "running": "正在检查会话状态…",
+          "completed": "检查了会话状态"
+        },
+        "share": {
+          "running": "正在创建分享链接…",
+          "completed": "创建了分享链接"
+        },
+        "skillInstall": {
+          "running": "正在安装技能…",
+          "completed": "安装了技能"
+        },
+        "skillManage": {
+          "running": "正在管理技能…",
+          "completed": "管理了技能"
+        },
+        "skillSearch": {
+          "running": "正在搜索技能…",
+          "completed": "搜索了技能"
+        },
+        "skillView": {
+          "running": "正在查阅参考资料…",
+          "completed": "已查阅参考资料"
+        },
+        "speech": {
+          "running": "正在生成语音…",
+          "completed": "生成了语音"
+        },
+        "structuredOutput": {
+          "running": "正在整理结果…",
+          "completed": "已整理结果"
+        },
+        "todo": {
+          "running": "正在更新任务清单…",
+          "completed": "更新了任务清单"
+        },
+        "webExtract": {
+          "running": "正在提取网页内容…",
+          "completed": "提取了网页内容"
+        }
       },
       "actions": {
-        "inspect": { "running": "正在查看{{object}}…", "completed": "查看了{{object}}" },
-        "create": { "running": "正在创建{{object}}…", "completed": "创建了{{object}}" },
-        "update": { "running": "正在更新{{object}}…", "completed": "更新了{{object}}" },
-        "remove": { "running": "正在删除{{object}}…", "completed": "删除了{{object}}" },
-        "run": { "running": "正在运行{{object}}…", "completed": "运行了{{object}}" },
-        "stop": { "running": "正在停止{{object}}…", "completed": "停止了{{object}}" },
-        "validate": { "running": "正在检查{{object}}…", "completed": "检查了{{object}}" },
-        "open": { "running": "正在打开{{object}}…", "completed": "打开了{{object}}" },
-        "continue": { "running": "正在继续{{object}}…", "completed": "继续了{{object}}" },
-        "use": { "running": "正在使用{{object}}…", "completed": "使用了{{object}}" }
+        "inspect": {
+          "running": "正在查看{{object}}…",
+          "completed": "查看了{{object}}"
+        },
+        "create": {
+          "running": "正在创建{{object}}…",
+          "completed": "创建了{{object}}"
+        },
+        "update": {
+          "running": "正在更新{{object}}…",
+          "completed": "更新了{{object}}"
+        },
+        "remove": {
+          "running": "正在删除{{object}}…",
+          "completed": "删除了{{object}}"
+        },
+        "run": {
+          "running": "正在运行{{object}}…",
+          "completed": "运行了{{object}}"
+        },
+        "stop": {
+          "running": "正在停止{{object}}…",
+          "completed": "停止了{{object}}"
+        },
+        "validate": {
+          "running": "正在检查{{object}}…",
+          "completed": "检查了{{object}}"
+        },
+        "open": {
+          "running": "正在打开{{object}}…",
+          "completed": "打开了{{object}}"
+        },
+        "continue": {
+          "running": "正在继续{{object}}…",
+          "completed": "继续了{{object}}"
+        },
+        "use": {
+          "running": "正在使用{{object}}…",
+          "completed": "使用了{{object}}"
+        }
       },
       "objects": {
         "context": "上下文",
@@ -467,7 +709,10 @@
         "localApp": "应用",
         "settings": "设置"
       },
-      "fallback": { "running": "正在执行操作…", "completed": "其他操作" }
+      "fallback": {
+        "running": "正在执行操作…",
+        "completed": "其他操作"
+      }
     },
     "stepsClusterIng": {
       "thinking": "正在思考…",
@@ -932,7 +1177,7 @@
     "imageDownloadFailed": "图片下载失败，请重试。",
     "attachmentPreviewImage": "预览图片",
     "turnOutcome": {
-    "evidenceCount": "{{count}} 项验证",
+      "evidenceCount": "{{count}} 项验证",
       "heading": "本轮结果",
       "statusPartial": "部分完成",
       "checkedRevision": "已检查版本",

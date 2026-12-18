@@ -39,7 +39,7 @@ import { useDebounce } from 'use-debounce';
 import { Button } from '@/components/ui/button';
 import { Select, SelectOption } from '@/components/ui/popover-select';
 import { Skeleton } from '@/components/ui/skeleton';
-import { UnderstandingStatusButton } from '@/features/work-discovery/understanding-status-button';
+import { SettingsAdvancedGate } from '@/features/settings/settings-advanced-gate';
 import { cn } from '@/lib/cn';
 import { copyTextToClipboard } from '@/lib/copy-to-clipboard';
 import { useLocaleStore } from '@/stores/locale-store';
@@ -196,7 +196,12 @@ export function MemoryCenterPage() {
     () => fetchMemoryRevisions(50),
   );
 
-  const { data: privacySettings, mutate: mutatePrivacy } = useSWR<MemoryPrivacySettings>(
+  const {
+    data: privacySettings,
+    isLoading: privacyLoading,
+    error: privacyError,
+    mutate: mutatePrivacy,
+  } = useSWR<MemoryPrivacySettings>(
     activePane === 'settings' ? 'memory-v2:privacy' : null,
     fetchMemoryPrivacySettings,
   );
@@ -244,7 +249,6 @@ export function MemoryCenterPage() {
       main: <span className="text-sm font-semibold text-fg">{zh ? '记忆' : 'Memory'}</span>,
       end: (
         <div className="flex items-center gap-1.5">
-          <UnderstandingStatusButton />
           <Button
             type="button"
             variant="secondary"
@@ -1024,7 +1028,22 @@ export function MemoryCenterPage() {
                 </p>
               </header>
 
-              <section className="divide-y divide-edge-subtle rounded-xl border border-edge-subtle bg-surface-panel">
+              {privacyLoading ? (
+                <section className="space-y-3 rounded-xl border border-edge-subtle bg-surface-panel p-4">
+                  <Skeleton className="h-12 w-full rounded-lg" />
+                  <Skeleton className="h-12 w-full rounded-lg" />
+                  <Skeleton className="h-12 w-full rounded-lg" />
+                  <Skeleton className="h-12 w-full rounded-lg" />
+                </section>
+              ) : privacyError ? (
+                <section role="alert" className="flex items-center justify-between gap-3 rounded-xl border border-danger/30 bg-danger-soft px-4 py-3 text-xs text-danger">
+                  <span>{zh ? '加载记忆隐私设置失败，请重试。' : 'Failed to load memory privacy settings.'}</span>
+                  <Button type="button" variant="secondary" className="h-7 px-2.5 text-xs" onClick={() => void mutatePrivacy()}>
+                    {zh ? '重试' : 'Retry'}
+                  </Button>
+                </section>
+              ) : (
+                <section className="divide-y divide-edge-subtle rounded-xl border border-edge-subtle bg-surface-panel">
                 <div className="flex items-center justify-between gap-4 px-4 py-3.5">
                   <div>
                     <p className="text-sm font-medium text-fg">{zh ? '启用长期记忆' : 'Long-term memory'}</p>
@@ -1132,9 +1151,12 @@ export function MemoryCenterPage() {
                     </Link>
                   </div>
                 </div>
-              </section>
+                </section>
+              )}
 
-              <MemoryRecallDebugger zh={zh} />
+              <SettingsAdvancedGate>
+                <MemoryRecallDebugger zh={zh} />
+              </SettingsAdvancedGate>
             </div>
           ) : docLoading ? (
             /* LOADING SKELETON */

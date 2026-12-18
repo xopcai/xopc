@@ -10,7 +10,6 @@ const TAB_TO_SETTINGS_SECTION: Record<
   | 'settingsAppearance'
   | 'settingsAssistant'
   | 'settingsSystem'
-  | 'settingsDesktopPet'
   | 'settingsDesktopApp'
   | 'settingsKeyboardShortcuts'
   | 'settingsAgentDefaults'
@@ -29,7 +28,6 @@ const TAB_TO_SETTINGS_SECTION: Record<
   settingsKeyboardShortcuts: 'keyboard-shortcuts',
   settingsAssistant: 'assistant',
   settingsSystem: 'system',
-  settingsDesktopPet: 'desktop-pet',
   settingsDesktopApp: 'desktop-app',
   settingsAgentDefaults: 'agent-defaults',
   settingsGateway: 'gateway',
@@ -54,16 +52,15 @@ export type SettingsShellNavGroup = {
 };
 
 export const ELECTRON_ONLY_SETTINGS_TABS = new Set<Tab>([
-  'settingsDesktopPet',
   'settingsDesktopApp',
 ]);
 
 /** Group by user intent; platform and advanced-mode visibility are applied by the rail. */
 export const SETTINGS_SHELL_NAV_GROUPS: readonly SettingsShellNavGroup[] = [
-  { id: 'general', tabs: ['settingsOverview', 'settingsAppearance', 'settingsKeyboardShortcuts', 'settingsSystem', 'settingsUpdates', 'settingsDesktopPet'] },
+  { id: 'general', tabs: ['settingsOverview', 'settingsAppearance', 'settingsKeyboardShortcuts', 'settingsSystem', 'settingsUpdates'] },
   { id: 'capabilities', tabs: ['settingsAssistant', 'settingsModels', 'settingsSearch', 'settingsAgentDefaults'] },
   { id: 'connection', tabs: ['settingsGateway', 'settingsDevices', 'settingsAgentBrowser', 'settingsTunnel', 'settingsMcpServer'] },
-  { id: 'data', tabs: ['settingsImports', 'sessions', 'usage', 'settingsShares', 'settingsDesktopApp'] },
+  { id: 'data', tabs: ['settingsImports', 'usage', 'settingsShares', 'settingsDesktopApp'] },
   { id: 'diagnostics', tabs: ['settingsRuntimes', 'tracing', 'logs'] },
 ] as const;
 
@@ -117,7 +114,7 @@ export function pathForTab(tab: Tab): string {
   if (tab === 'settingsSearch') return capabilitySettingsPath('search');
   const section = tabToSettingsSection(tab);
   if (section) return `/settings/${section}`;
-  if (tab === 'sessions' || tab === 'usage' || tab === 'tracing' || tab === 'logs') {
+  if (tab === 'usage' || tab === 'tracing' || tab === 'logs') {
     return `/settings/${tab}`;
   }
   return `/${tab}`;

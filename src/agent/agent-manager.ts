@@ -243,7 +243,6 @@ export interface AgentManagerConfig {
   /** Gateway: exposes first-class xopc product objects for the `xopc_use` tool. */
   getNotesService?: () => NotesService | undefined;
   getProjectService?: () => ProjectService | undefined;
-  getWorkDiscovery?: () => import('../work-discovery/service.js').WorkDiscoveryService | undefined;
   getLocalAppService?: () => import('../local-apps/index.js').LocalAppService | undefined;
   getChatPreviewService?: () => import('../chat-previews/index.js').ChatPreviewService | undefined;
   dispatchTaskEvents?: () => void;
@@ -565,7 +564,6 @@ export class AgentManager implements AgentInstanceGateway {
       embeddedBrowserGrants: this.config.embeddedBrowserGrants,
       getNotesService: this.config.getNotesService,
       getProjectService: this.config.getProjectService,
-      getWorkDiscovery: this.config.getWorkDiscovery,
       getLocalAppService: this.config.getLocalAppService,
       getChatPreviewService: this.config.getChatPreviewService,
       dispatchTaskEvents: this.config.dispatchTaskEvents,

@@ -6,7 +6,6 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { useDirectoryPicker } from '@/features/fs/use-directory-picker';
 import type { Project } from '@/features/projects/api';
-import { ProjectUnderstandingCheckbox } from '@/features/projects/project-understanding';
 import { SessionRenameDialog } from '@/features/sessions/session-rename-dialog';
 import type { SessionMetadata } from '@/features/sessions/session.types';
 import type { messages } from '@/i18n/messages';
@@ -27,10 +26,8 @@ export function SidebarTaskListDialogs({
   createProjectName,
   createProjectWorkspace,
   createProjectError,
-  autoUnderstand,
   onCreateProjectOpenChange,
   onCreateProjectNameChange,
-  onAutoUnderstandChange,
   onSubmitCreateProject,
   workspacePicker,
   renameTarget,
@@ -65,10 +62,8 @@ export function SidebarTaskListDialogs({
   createProjectName: string;
   createProjectWorkspace: string;
   createProjectError: string | null;
-  autoUnderstand: boolean;
   onCreateProjectOpenChange: (open: boolean) => void;
   onCreateProjectNameChange: (value: string) => void;
-  onAutoUnderstandChange: (checked: boolean) => void;
   onSubmitCreateProject: (event: FormEvent<HTMLFormElement>) => void;
   workspacePicker: ReturnType<typeof useDirectoryPicker>;
   renameTarget: { key: string; name: string } | null;
@@ -158,11 +153,6 @@ export function SidebarTaskListDialogs({
                   </button>
                   <p className="text-xs font-normal text-fg-muted">{projectsText.workspaceSelectionHint}</p>
                 </div>
-                <ProjectUnderstandingCheckbox
-                  checked={autoUnderstand}
-                  onChange={onAutoUnderstandChange}
-                  disabled={creatingProject || !createProjectWorkspace.trim()}
-                />
                 {createProjectError ? (
                   <p className="rounded-lg bg-danger-soft px-3 py-2 text-xs text-danger" role="alert">
                     {createProjectError}

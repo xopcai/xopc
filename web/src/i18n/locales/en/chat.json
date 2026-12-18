@@ -42,18 +42,18 @@
       "undo": "Unable to undo strategy"
     },
     "productDelivery": {
-    "relatedTaskCount": "Related tasks · {{count}}",
-    "viewAllTasks": "View all {{count}} tasks",
-    "closeTaskList": "Close task list",
-    "relatedTasksDescription": "Tasks associated with this message. Select a task to open its details.",
-    "heading": "Turn outputs",
-    "partialResults": "Showing partial results",
-    "diffPreview": "Edit preview",
-    "proposedChanges": "Proposed changes (not applied)",
-    "replaceRange": "Replace range",
-    "partialDiff": "Partial content shown. Inspect the full tool result.",
-    "loadingAppPreview": "Loading app preview",
-    "previewTimeout": "Preview did not report ready within 7 seconds.",
+      "relatedTaskCount": "Related tasks · {{count}}",
+      "viewAllTasks": "View all {{count}} tasks",
+      "closeTaskList": "Close task list",
+      "relatedTasksDescription": "Tasks associated with this message. Select a task to open its details.",
+      "heading": "Turn outputs",
+      "partialResults": "Showing partial results",
+      "diffPreview": "Edit preview",
+      "proposedChanges": "Proposed changes (not applied)",
+      "replaceRange": "Replace range",
+      "partialDiff": "Partial content shown. Inspect the full tool result.",
+      "loadingAppPreview": "Loading app preview",
+      "previewTimeout": "Preview did not report ready within 7 seconds.",
       "kinds": {
         "agent": "Agent",
         "task": "Task",
@@ -108,8 +108,11 @@
     },
     "taskTrigger": {
       "about": "About",
-      "progress": "has an update", "question": "needs an answer",
-      "result": "has a new result", "failure": "ran into a problem", "openTask": "View details"
+      "progress": "has an update",
+      "question": "needs an answer",
+      "result": "has a new result",
+      "failure": "ran into a problem",
+      "openTask": "View details"
     },
     "asyncHandleTrigger": {
       "command": "Background command ",
@@ -125,10 +128,15 @@
       }
     },
     "pageContext": {
-      "label": "Page context", "capture": "Reference in a new chat", "preview": "Preview context",
-      "remove": "Remove page context", "frozen": "Captured snapshot. Only included when you send this message.",
-      "truncated": "Only the first 16,000 characters are included.", "draft": "Unsaved draft (user-provided)",
-      "selection": "Selected text", "pending": "Send page context as a new message after the current run, or remove it first.",
+      "label": "Page context",
+      "capture": "Reference in a new chat",
+      "preview": "Preview context",
+      "remove": "Remove page context",
+      "frozen": "Captured snapshot. Only included when you send this message.",
+      "truncated": "Only the first 16,000 characters are included.",
+      "draft": "Unsaved draft (user-provided)",
+      "selection": "Selected text",
+      "pending": "Send page context as a new message after the current run, or remove it first.",
       "unavailable": "Could not capture this page. Save your edits, refresh the page, and try again."
     },
     "contentLinks": {
@@ -354,104 +362,338 @@
     "toolActivity": {
       "operations": {
         "automation": {
-          "create": {"running": "Creating an automation…", "completed": "Created an automation"},
-          "update": {"running": "Updating an automation…", "completed": "Updated an automation"},
-          "delete": {"running": "Deleting an automation…", "completed": "Deleted an automation"},
-          "pause": {"running": "Pausing an automation…", "completed": "Paused an automation"},
-          "resume": {"running": "Resuming an automation…", "completed": "Resumed an automation"},
-          "run": {"running": "Triggering an automation run…", "completed": "Triggered an automation run"},
-          "rerun": {"running": "Retrying an automation run…", "completed": "Triggered an automation retry"},
-          "cancel": {"running": "Canceling an automation run…", "completed": "Canceled an automation run"},
-          "history": {"running": "Checking automation run history…", "completed": "Checked automation run history"},
-          "list": {"running": "Checking available automations…", "completed": "Checked available automations"}
+          "create": {
+            "running": "Creating an automation…",
+            "completed": "Created an automation"
+          },
+          "update": {
+            "running": "Updating an automation…",
+            "completed": "Updated an automation"
+          },
+          "delete": {
+            "running": "Deleting an automation…",
+            "completed": "Deleted an automation"
+          },
+          "pause": {
+            "running": "Pausing an automation…",
+            "completed": "Paused an automation"
+          },
+          "resume": {
+            "running": "Resuming an automation…",
+            "completed": "Resumed an automation"
+          },
+          "run": {
+            "running": "Triggering an automation run…",
+            "completed": "Triggered an automation run"
+          },
+          "rerun": {
+            "running": "Retrying an automation run…",
+            "completed": "Triggered an automation retry"
+          },
+          "cancel": {
+            "running": "Canceling an automation run…",
+            "completed": "Canceled an automation run"
+          },
+          "history": {
+            "running": "Checking automation run history…",
+            "completed": "Checked automation run history"
+          },
+          "list": {
+            "running": "Checking available automations…",
+            "completed": "Checked available automations"
+          }
         },
         "job": {
-          "start": {"running": "Starting a background job…", "completed": "Started a background job"},
-          "status": {"running": "Checking background job status…", "completed": "Checked background job status"},
-          "wait": {"running": "Waiting for a background job update…", "completed": "Checked for a background job update"},
-          "stdin": {"running": "Sending input to a background job…", "completed": "Sent input to a background job"},
-          "cancel": {"running": "Canceling a background job…", "completed": "Requested background job cancellation"},
-          "list": {"running": "Checking background jobs…", "completed": "Checked background jobs"}
+          "start": {
+            "running": "Starting a background job…",
+            "completed": "Started a background job"
+          },
+          "status": {
+            "running": "Checking background job status…",
+            "completed": "Checked background job status"
+          },
+          "wait": {
+            "running": "Waiting for a background job update…",
+            "completed": "Checked for a background job update"
+          },
+          "stdin": {
+            "running": "Sending input to a background job…",
+            "completed": "Sent input to a background job"
+          },
+          "cancel": {
+            "running": "Canceling a background job…",
+            "completed": "Requested background job cancellation"
+          },
+          "list": {
+            "running": "Checking background jobs…",
+            "completed": "Checked background jobs"
+          }
         },
         "todo": {
-          "read": {"running": "Checking the to-do list…", "completed": "Checked the to-do list"},
-          "write": {"running": "Updating the to-do list…", "completed": "Updated the to-do list"}
+          "read": {
+            "running": "Checking the to-do list…",
+            "completed": "Checked the to-do list"
+          },
+          "write": {
+            "running": "Updating the to-do list…",
+            "completed": "Updated the to-do list"
+          }
         },
         "browser": {
-          "observe": {"running": "Inspecting the web page…", "completed": "Inspected the web page"},
-          "navigate": {"running": "Opening a web page…", "completed": "Opened a web page"},
-          "click": {"running": "Clicking a page control…", "completed": "Clicked a page control"},
-          "fill": {"running": "Filling a web form field…", "completed": "Filled a web form field"},
-          "select": {"running": "Selecting a page option…", "completed": "Selected a page option"},
-          "press": {"running": "Sending a keystroke to the page…", "completed": "Sent a keystroke to the page"},
-          "scroll": {"running": "Scrolling the page…", "completed": "Scrolled the page"},
-          "wait": {"running": "Waiting for the page to update…", "completed": "Checked the page state"},
-          "upload": {"running": "Selecting files for a web form…", "completed": "Selected files for a web form"},
-          "tabs": {"running": "Working with browser tabs…", "completed": "Handled browser tabs"},
-          "sequence": {"running": "Running a series of browser actions…", "completed": "Ran a series of browser actions"},
-          "close": {"running": "Ending browser control…", "completed": "Ended browser control"}
+          "observe": {
+            "running": "Inspecting the web page…",
+            "completed": "Inspected the web page"
+          },
+          "navigate": {
+            "running": "Opening a web page…",
+            "completed": "Opened a web page"
+          },
+          "click": {
+            "running": "Clicking a page control…",
+            "completed": "Clicked a page control"
+          },
+          "fill": {
+            "running": "Filling a web form field…",
+            "completed": "Filled a web form field"
+          },
+          "select": {
+            "running": "Selecting a page option…",
+            "completed": "Selected a page option"
+          },
+          "press": {
+            "running": "Sending a keystroke to the page…",
+            "completed": "Sent a keystroke to the page"
+          },
+          "scroll": {
+            "running": "Scrolling the page…",
+            "completed": "Scrolled the page"
+          },
+          "wait": {
+            "running": "Waiting for the page to update…",
+            "completed": "Checked the page state"
+          },
+          "upload": {
+            "running": "Selecting files for a web form…",
+            "completed": "Selected files for a web form"
+          },
+          "tabs": {
+            "running": "Working with browser tabs…",
+            "completed": "Handled browser tabs"
+          },
+          "sequence": {
+            "running": "Running a series of browser actions…",
+            "completed": "Ran a series of browser actions"
+          },
+          "close": {
+            "running": "Ending browser control…",
+            "completed": "Ended browser control"
+          }
         }
       },
       "resultsFound": "Results found: {{count}}",
       "noResults": "No matching results",
       "noActionsExecuted": "No UI actions performed",
       "actionsExecuted": "UI actions performed: {{count}}",
-      "manualSubjects": {"browser_use": "Browser control", "xopc_use": "Workspace actions", "web_search": "Web search"},
+      "manualSubjects": {
+        "browser_use": "Browser control",
+        "xopc_use": "Workspace actions",
+        "web_search": "Web search"
+      },
       "manualFor": "{{title}} · {{tool}}",
       "stepFailed": "Step failed · {{operation}}",
       "waitingApproval": "Waiting for approval",
       "waitingInput": "Waiting for your answer",
       "builtins": {
-        "codeExecution": { "running": "Running code…", "completed": "Ran code" },
-        "toolSearch": { "running": "Finding available tools…", "completed": "Found available tools" },
-        "automation": { "running": "Managing automation…", "completed": "Managed automation" },
-        "browser": { "running": "Using browser…", "completed": "Used browser" },
-        "clarification": { "running": "Requesting clarification…", "completed": "Requested clarification" },
-        "connection": { "running": "Connecting account…", "completed": "Requested account connection" },
-        "desktopPet": { "running": "Creating desktop pet…", "completed": "Created desktop pet" },
-        "delegation": { "running": "Delegating task…", "completed": "Delegated task" },
-        "diagnostics": { "running": "Checking diagnostics…", "completed": "Checked diagnostics" },
-        "imageGeneration": { "running": "Generating image…", "completed": "Generated image" },
-        "imageInspection": { "running": "Inspecting image…", "completed": "Inspected image" },
-        "musicGeneration": { "running": "Creating music…", "completed": "Created music" },
-        "videoDraft": { "running": "Preparing video draft…", "completed": "Prepared video draft" },
-        "job": { "running": "Managing background job…", "completed": "Managed background job" },
-        "manual": { "running": "Reading tool guide…", "completed": "Read tool guide" },
-        "mediaRead": { "running": "Reading media…", "completed": "Read media" },
-        "mediaSend": { "running": "Sending media…", "completed": "Sent media" },
-        "memoryMaintenance": { "running": "Organizing memory…", "completed": "Organized memory" },
-        "memoryRead": { "running": "Reading memory…", "completed": "Read memory" },
-        "memoryUpdate": { "running": "Updating memory…", "completed": "Updated memory" },
-        "message": { "running": "Sending message…", "completed": "Sent message" },
-        "publish": { "running": "Publishing artifacts…", "completed": "Published artifacts" },
-        "planning": { "running": "Updating plan…", "completed": "Updated plan" },
-        "review": { "running": "Reviewing workspace…", "completed": "Reviewed workspace" },
-        "connectedAppLookup": { "running": "Checking app connections…", "completed": "Checked app connections" },
-        "workspaceRecordsRead": { "running": "Reading notes, projects, or automations…", "completed": "Read notes, projects, or automations" },
-        "sessionRecall": { "running": "Recalling conversation…", "completed": "Recalled conversation" },
-        "sessionSearch": { "running": "Searching conversations…", "completed": "Searched conversations" },
-        "sessionStatus": { "running": "Checking conversation status…", "completed": "Checked conversation status" },
-        "share": { "running": "Creating share link…", "completed": "Created share link" },
-        "skillInstall": { "running": "Installing skill…", "completed": "Installed skill" },
-        "skillManage": { "running": "Managing skills…", "completed": "Managed skills" },
-        "skillSearch": { "running": "Searching skills…", "completed": "Searched skills" },
-        "skillView": { "running": "Reviewing reference material…", "completed": "Reviewed reference material" },
-        "speech": { "running": "Generating speech…", "completed": "Generated speech" },
-        "structuredOutput": { "running": "Preparing results…", "completed": "Prepared results" },
-        "todo": { "running": "Updating task list…", "completed": "Updated task list" },
-        "webExtract": { "running": "Extracting webpage…", "completed": "Extracted webpage" }
+        "codeExecution": {
+          "running": "Running code…",
+          "completed": "Ran code"
+        },
+        "toolSearch": {
+          "running": "Finding available tools…",
+          "completed": "Found available tools"
+        },
+        "automation": {
+          "running": "Managing automation…",
+          "completed": "Managed automation"
+        },
+        "browser": {
+          "running": "Using browser…",
+          "completed": "Used browser"
+        },
+        "clarification": {
+          "running": "Requesting clarification…",
+          "completed": "Requested clarification"
+        },
+        "connection": {
+          "running": "Connecting account…",
+          "completed": "Requested account connection"
+        },
+        "delegation": {
+          "running": "Delegating task…",
+          "completed": "Delegated task"
+        },
+        "diagnostics": {
+          "running": "Checking diagnostics…",
+          "completed": "Checked diagnostics"
+        },
+        "imageGeneration": {
+          "running": "Generating image…",
+          "completed": "Generated image"
+        },
+        "imageInspection": {
+          "running": "Inspecting image…",
+          "completed": "Inspected image"
+        },
+        "musicGeneration": {
+          "running": "Creating music…",
+          "completed": "Created music"
+        },
+        "videoDraft": {
+          "running": "Preparing video draft…",
+          "completed": "Prepared video draft"
+        },
+        "job": {
+          "running": "Managing background job…",
+          "completed": "Managed background job"
+        },
+        "manual": {
+          "running": "Reading tool guide…",
+          "completed": "Read tool guide"
+        },
+        "mediaRead": {
+          "running": "Reading media…",
+          "completed": "Read media"
+        },
+        "mediaSend": {
+          "running": "Sending media…",
+          "completed": "Sent media"
+        },
+        "memoryMaintenance": {
+          "running": "Organizing memory…",
+          "completed": "Organized memory"
+        },
+        "memoryRead": {
+          "running": "Reading memory…",
+          "completed": "Read memory"
+        },
+        "memoryUpdate": {
+          "running": "Updating memory…",
+          "completed": "Updated memory"
+        },
+        "message": {
+          "running": "Sending message…",
+          "completed": "Sent message"
+        },
+        "publish": {
+          "running": "Publishing artifacts…",
+          "completed": "Published artifacts"
+        },
+        "planning": {
+          "running": "Updating plan…",
+          "completed": "Updated plan"
+        },
+        "review": {
+          "running": "Reviewing workspace…",
+          "completed": "Reviewed workspace"
+        },
+        "connectedAppLookup": {
+          "running": "Checking app connections…",
+          "completed": "Checked app connections"
+        },
+        "workspaceRecordsRead": {
+          "running": "Reading notes, projects, or automations…",
+          "completed": "Read notes, projects, or automations"
+        },
+        "sessionRecall": {
+          "running": "Recalling conversation…",
+          "completed": "Recalled conversation"
+        },
+        "sessionSearch": {
+          "running": "Searching conversations…",
+          "completed": "Searched conversations"
+        },
+        "sessionStatus": {
+          "running": "Checking conversation status…",
+          "completed": "Checked conversation status"
+        },
+        "share": {
+          "running": "Creating share link…",
+          "completed": "Created share link"
+        },
+        "skillInstall": {
+          "running": "Installing skill…",
+          "completed": "Installed skill"
+        },
+        "skillManage": {
+          "running": "Managing skills…",
+          "completed": "Managed skills"
+        },
+        "skillSearch": {
+          "running": "Searching skills…",
+          "completed": "Searched skills"
+        },
+        "skillView": {
+          "running": "Reviewing reference material…",
+          "completed": "Reviewed reference material"
+        },
+        "speech": {
+          "running": "Generating speech…",
+          "completed": "Generated speech"
+        },
+        "structuredOutput": {
+          "running": "Preparing results…",
+          "completed": "Prepared results"
+        },
+        "todo": {
+          "running": "Updating task list…",
+          "completed": "Updated task list"
+        },
+        "webExtract": {
+          "running": "Extracting webpage…",
+          "completed": "Extracted webpage"
+        }
       },
       "actions": {
-        "inspect": { "running": "Inspecting {{object}}…", "completed": "Inspected {{object}}" },
-        "create": { "running": "Creating {{object}}…", "completed": "Created {{object}}" },
-        "update": { "running": "Updating {{object}}…", "completed": "Updated {{object}}" },
-        "remove": { "running": "Removing {{object}}…", "completed": "Removed {{object}}" },
-        "run": { "running": "Running {{object}}…", "completed": "Ran {{object}}" },
-        "stop": { "running": "Stopping {{object}}…", "completed": "Stopped {{object}}" },
-        "validate": { "running": "Checking {{object}}…", "completed": "Checked {{object}}" },
-        "open": { "running": "Opening {{object}}…", "completed": "Opened {{object}}" },
-        "continue": { "running": "Continuing {{object}}…", "completed": "Continued {{object}}" },
-        "use": { "running": "Using {{object}}…", "completed": "Used {{object}}" }
+        "inspect": {
+          "running": "Inspecting {{object}}…",
+          "completed": "Inspected {{object}}"
+        },
+        "create": {
+          "running": "Creating {{object}}…",
+          "completed": "Created {{object}}"
+        },
+        "update": {
+          "running": "Updating {{object}}…",
+          "completed": "Updated {{object}}"
+        },
+        "remove": {
+          "running": "Removing {{object}}…",
+          "completed": "Removed {{object}}"
+        },
+        "run": {
+          "running": "Running {{object}}…",
+          "completed": "Ran {{object}}"
+        },
+        "stop": {
+          "running": "Stopping {{object}}…",
+          "completed": "Stopped {{object}}"
+        },
+        "validate": {
+          "running": "Checking {{object}}…",
+          "completed": "Checked {{object}}"
+        },
+        "open": {
+          "running": "Opening {{object}}…",
+          "completed": "Opened {{object}}"
+        },
+        "continue": {
+          "running": "Continuing {{object}}…",
+          "completed": "Continued {{object}}"
+        },
+        "use": {
+          "running": "Using {{object}}…",
+          "completed": "Used {{object}}"
+        }
       },
       "objects": {
         "context": "context",
@@ -467,7 +709,10 @@
         "localApp": "app",
         "settings": "settings"
       },
-      "fallback": { "running": "Running an action…", "completed": "Other actions" }
+      "fallback": {
+        "running": "Running an action…",
+        "completed": "Other actions"
+      }
     },
     "stepsClusterIng": {
       "thinking": "Thinking…",
@@ -932,7 +1177,7 @@
     "imageDownloadFailed": "Could not download the image. Please try again.",
     "attachmentPreviewImage": "Preview image",
     "turnOutcome": {
-    "evidenceCount": "{{count}} checks",
+      "evidenceCount": "{{count}} checks",
       "heading": "Result from this turn",
       "statusPartial": "Partially complete",
       "checkedRevision": "Checked revision",

@@ -8,7 +8,6 @@ import { registerExecutionEnvironmentRoutes } from './execution-environments.js'
 import { registerSideChatRoutes } from './side-chats.js';
 import { registerStatusRoutes } from './status.js';
 import { registerProjectsRoutes } from './projects.js';
-import { registerProjectSkillRoutes } from './project-skills.js';
 import { registerSearchRoutes } from './search.js';
 import { registerDevicePushRoutes } from './device-push.js';
 import { registerNotificationRoutes } from './notifications.js';
@@ -19,7 +18,6 @@ import { registerRealtimeRoutes } from './realtime.js';
 import { registerDeviceRoutes } from './devices.js';
 import { registerLocalAppsRoutes } from './local-apps.js';
 import { registerChatPreviewRoutes } from './chat-previews.js';
-import { registerWorkDiscoveryRoutes } from './work-discovery.js';
 import { registerContextSourceRoutes } from './context-sources.js';
 import { registerTaskRoutes } from './tasks.js';
 import { registerMobilePrivacyRoutes } from './mobile-privacy.js';
@@ -42,10 +40,8 @@ export function registerCoreAuthenticatedRoutes(
   registerSideChatRoutes(authenticated, deps);
   registerActivityRoutes(authenticated, deps);
   registerProjectsRoutes(authenticated, deps);
-  registerProjectSkillRoutes(authenticated, deps);
   registerLocalAppsRoutes(authenticated, deps);
   registerChatPreviewRoutes(authenticated, deps);
-  registerWorkDiscoveryRoutes(authenticated, deps);
   registerContextSourceRoutes(authenticated, deps);
   registerTaskRoutes(authenticated, deps);
   registerSearchRoutes(authenticated, deps);

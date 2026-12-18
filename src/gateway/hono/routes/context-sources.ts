@@ -20,22 +20,7 @@ import {
   updateUnderstandingSourceGrantPolicies,
 } from '../../../user-context/sources/repository.js';
 import type { UnderstandingSourcePlatform } from '../../../user-context/sources/types.js';
-import type { DeepUnderstandingConfirmationInput } from '../../../work-discovery/types.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
-
-function stringField(value: unknown, field: string): string {
-  if (!value || typeof value !== 'object') return '';
-  const fieldValue = (value as Record<string, unknown>)[field];
-  return typeof fieldValue === 'string' ? fieldValue.trim() : '';
-}
-
-function stringArray(value: unknown, max = 32): string[] {
-  if (!Array.isArray(value)) return [];
-  return value
-    .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
-    .map((item) => item.trim())
-    .slice(0, max);
-}
 
 function assertionIdsForSource(instanceId: string): string[] {
   return (getSqliteDatabase().prepare(`SELECT DISTINCT ae.assertion_id
@@ -45,7 +30,6 @@ function assertionIdsForSource(instanceId: string): string[] {
 }
 
 export function registerContextSourceRoutes(authenticated: Hono, deps: AuthenticatedRouteDeps): void {
-  const service = deps.service.workDiscovery;
   const limited = deps.strictRateLimitMiddleware;
 
   authenticated.get('/api/context-sources/catalog', (c) => {
@@ -120,90 +104,6 @@ export function registerContextSourceRoutes(authenticated: Hono, deps: Authentic
       return c.json({ result: await readConnectedContent({
         sourceItemIds, agentId: resolveDefaultAgentId(),
       }) });
-    } catch (error) {
-      return c.json({ error: error instanceof Error ? error.message : String(error) }, 400);
-    }
-  });
-
-  authenticated.get('/api/context-sources/work-folders', (c) => c.json({ sources: service.listDirectorySources() }));
-  authenticated.post('/api/context-sources/work-folders', limited, async (c) => {
-    const input = await c.req.json().catch(() => null);
-    const rootPath = stringField(input, 'rootPath');
-    const processingPolicy = stringField(input, 'processingPolicy');
-    if (!rootPath || (processingPolicy !== 'local_only' && processingPolicy !== 'remote_allowed')) {
-      return c.json({ error: 'rootPath and an explicit processingPolicy are required' }, 400);
-    }
-    try {
-      return c.json({ source: await service.grantDirectorySource(rootPath, processingPolicy) }, 201);
-    } catch (error) {
-      return c.json({ error: error instanceof Error ? error.message : String(error) }, 400);
-    }
-  });
-
-  authenticated.get('/api/context-sources/local-preview', async (c) => {
-    const rawDirs = c.req.query('customNoteDirectories');
-    const customNoteDirectories = rawDirs
-      ? rawDirs.split(',').map((dir) => dir.trim()).filter(Boolean).slice(0, 10)
-      : undefined;
-    const previews = await service.previewLocalUnderstandingSources(customNoteDirectories);
-    return c.json({ platform: process.platform, previews });
-  });
-
-  authenticated.post('/api/context-sources/understanding-runs', limited, async (c) => {
-    const input = await c.req.json().catch(() => null);
-    if (!input || typeof input !== 'object') return c.json({ error: 'Invalid JSON body' }, 400);
-    const raw = input as Record<string, unknown>;
-    const processingPolicy = stringField(raw, 'processingPolicy');
-    if (processingPolicy !== 'local_only' && processingPolicy !== 'remote_allowed') {
-      return c.json({ error: 'An explicit processingPolicy is required' }, 400);
-    }
-    const selectedTier1Sources = stringArray(raw.selectedTier1Sources, 16);
-    const customNoteDirectories = stringArray(raw.customNoteDirectories, 10);
-    const excludeIds = stringArray(raw.excludeIds, 64);
-    const precollectedItems = Array.isArray(raw.precollectedItems) ? raw.precollectedItems.slice(0, 1_200) : [];
-    const locale = stringField(raw, 'locale') || undefined;
-    const sourceCheckpoints = raw.sourceCheckpoints && typeof raw.sourceCheckpoints === 'object' && !Array.isArray(raw.sourceCheckpoints)
-      ? raw.sourceCheckpoints as Record<string, unknown>
-      : undefined;
-    try {
-      const run = service.startDeepUnderstandingRun({
-        selectedTier1Sources,
-        customNoteDirectories,
-        excludeIds,
-        precollectedItems,
-        sourceCheckpoints,
-        processingPolicy,
-        locale,
-      });
-      return c.json({ run }, 202);
-    } catch (error) {
-      return c.json({ error: error instanceof Error ? error.message : String(error) }, 400);
-    }
-  });
-
-  authenticated.get('/api/context-sources/understanding-runs/latest', (c) => {
-    return c.json({ run: service.getLatestDeepUnderstandingRun() });
-  });
-
-  authenticated.get('/api/context-sources/understanding-runs/:runId', (c) => {
-    const run = service.getDeepUnderstandingRun(c.req.param('runId'));
-    return run ? c.json({ run }) : c.json({ error: 'Understanding run not found' }, 404);
-  });
-
-  authenticated.post('/api/context-sources/understanding-runs/:runId/cancel', (c) => {
-    const run = service.cancelDeepUnderstandingRun(c.req.param('runId'));
-    return run ? c.json({ run }) : c.json({ error: 'Understanding run not found' }, 404);
-  });
-
-  authenticated.post('/api/context-sources/understanding-runs/:runId/confirm', limited, async (c) => {
-    const input = await c.req.json().catch(() => null);
-    if (!input || typeof input !== 'object') return c.json({ error: 'Invalid JSON body' }, 400);
-    try {
-      const result = service.confirmDeepUnderstandingRun(
-        c.req.param('runId'),
-        input as DeepUnderstandingConfirmationInput,
-      );
-      return c.json(result);
     } catch (error) {
       return c.json({ error: error instanceof Error ? error.message : String(error) }, 400);
     }

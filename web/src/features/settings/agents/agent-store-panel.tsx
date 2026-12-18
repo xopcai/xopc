@@ -220,7 +220,7 @@ export function AgentStoreDetailModal({
                         {zh ? '立即开始对话' : 'Start Chat'}
                       </Button>
                       {installReceipt.createdRoutineIds.length > 0 ? (
-                        <Button variant="secondary" className="px-3 py-1.5 text-xs" onClick={() => { onClose(); navigate('/automations'); }}>
+                        <Button variant="secondary" className="px-3 py-1.5 text-xs" onClick={() => { onClose(); navigate('/tasks/automations'); }}>
                           <Clock className="size-3.5" />
                           {zh ? '查看自动化' : 'Review automations'}
                         </Button>

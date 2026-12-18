@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { basename } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 
 import { getSqliteDatabase, runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
@@ -78,8 +77,6 @@ type AssertionSourceRow = {
   grant_adapter_id: string | null;
   grant_display_name: string | null;
   grant_category: UserAssertionSource['category'] | null;
-  work_project_id: string | null;
-  work_root_path: string | null;
 };
 
 export type UserAssertionSource = {
@@ -482,15 +479,13 @@ export function listUserAssertionSources(assertionIds: string[]): Map<string, Us
   const rows = getSqliteDatabase().prepare(`
     SELECT ae.assertion_id, e.source_type, e.source_instance_id, e.source_ref, e.observed_at,
       g.adapter_id AS grant_adapter_id, g.display_name AS grant_display_name,
-      g.category AS grant_category, w.project_id AS work_project_id, w.root_path AS work_root_path
+      g.category AS grant_category
     FROM user_assertion_evidence ae
     JOIN context_evidence e ON e.evidence_id = ae.evidence_id
     LEFT JOIN understanding_source_grants g
       ON e.source_ref LIKE ('understanding-source-grant:' || g.grant_id || ':%')
       OR (e.source_instance_id IS NOT NULL
         AND json_extract(g.config_json, '$.sourceInstanceId') = e.source_instance_id)
-    LEFT JOIN work_discovery_runs w
-      ON e.source_ref LIKE ('work-discovery:' || w.id || ':%')
     WHERE ae.assertion_id IN (${placeholders}) AND ae.relation = 'supports'
     ORDER BY e.observed_at DESC
   `).all(...uniqueIds) as unknown as AssertionSourceRow[];
@@ -500,7 +495,7 @@ export function listUserAssertionSources(assertionIds: string[]): Map<string, Us
   }
   for (const assertionId of uniqueIds) {
     const assertionRows = rowsByAssertion.get(assertionId) ?? [];
-    const hasSpecificUnderstandingSource = assertionRows.some((row) => row.grant_adapter_id || row.work_root_path);
+    const hasSpecificUnderstandingSource = assertionRows.some((row) => row.grant_adapter_id);
     const sources = new Map<string, UserAssertionSource>();
     for (const row of assertionRows) {
       let source: UserAssertionSource;
@@ -526,14 +521,6 @@ export function listUserAssertionSources(assertionIds: string[]): Map<string, Us
           kind: 'local_source',
           label: row.grant_display_name ?? row.grant_adapter_id,
           ...(row.grant_category ? { category: row.grant_category } : {}),
-          observedAt: row.observed_at,
-        };
-      } else if (row.work_root_path) {
-        source = {
-          id: `work-folder:${row.work_project_id ?? basename(row.work_root_path)}`,
-          kind: 'work_folder',
-          label: basename(row.work_root_path),
-          category: 'files',
           observedAt: row.observed_at,
         };
       } else if (row.source_type === 'user') {
@@ -771,13 +758,6 @@ export function deleteUserAssertion(id: string, now = Date.now()): boolean {
       suppressMemory(db, assertionFingerprints({ ...assertion, ...slot, principalId: slot.principalId }), now);
       clearMemoryAudit(db, 'assertion', assertion.id);
       db.prepare('DELETE FROM user_assertions_fts WHERE assertion_id = ?').run(assertion.id);
-      db.prepare(`UPDATE work_discovery_runs SET result_json = json_set(result_json, '$.profileCandidates',
-        json((SELECT COALESCE(json_group_array(json(value)), '[]')
-          FROM json_each(result_json, '$.profileCandidates')
-          WHERE COALESCE(json_extract(value, '$.assertionId'), '') != ?)))
-        WHERE EXISTS (SELECT 1 FROM json_each(result_json, '$.profileCandidates')
-          WHERE json_extract(value, '$.assertionId') = ?)`).run(assertion.id, assertion.id);
-
     }
     for (const row of rows) db.prepare('DELETE FROM user_assertions WHERE assertion_id = ?').run(row.assertion_id);
     for (const evidenceId of evidenceIds) {

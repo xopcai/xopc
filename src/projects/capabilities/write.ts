@@ -6,7 +6,6 @@ import { CapabilityError, defineAtomicCapability, type CapabilityDispatcher } fr
 import { ProjectContextRepository } from '../project-context-repository.js';
 import { ProjectDeletionBlockedError, ProjectWorkspaceInvalidError, ProjectWorkspaceInUseError, type ProjectService } from '../project-service.js';
 import type { Config } from '../../config/schema.js';
-import type { WorkDiscoveryService } from '../../work-discovery/service.js';
 import { isValidProjectAgentId, normalizeProjectAgentId } from '../project-agent.js';
 import { inferSuggestedProjectDefaultAgentId } from '../project-agent-suggestion.js';
 import { ProjectWorkspaceConflictError, ProjectWorkspaceMissingError } from '../workspace-project.js';
@@ -15,7 +14,6 @@ import { LocalAppProjectOutputSchema, LocalAppMilestoneOutputSchema, LocalAppPro
 
 export interface ProjectWriteCapabilityDeps {
   getConfig?: () => Config | undefined;
-  getWorkDiscovery?: () => WorkDiscoveryService | undefined;
 }
 
 function projectMutation<T>(execute: () => T): T {
@@ -57,14 +55,11 @@ export function registerProjectWriteCapabilities(dispatcher: CapabilityDispatche
   dispatcher.register(defineAtomicCapability({
     ...policy, id: 'xopc.projects.create', description: 'Create a project with a durable receipt and recoverable post-commit workspace creation.',
     input: ProjectCreateInputSchema, output: ProjectMutationOutputSchema,
-    execute({ autoUnderstand, ...input }) {
-      const understanding = autoUnderstand ? deps.getWorkDiscovery?.() : undefined;
-      if (autoUnderstand && !understanding) throw new CapabilityError('UNAVAILABLE', 'Project understanding service is unavailable');
+    execute({ autoUnderstand: _autoUnderstand, ...input }) {
       const config = deps.getConfig?.();
       const defaultAgentId = input.defaultAgentId !== undefined ? agentId(input.defaultAgentId)
         : config ? inferSuggestedProjectDefaultAgentId({ config, ...input }) : undefined;
       const project = projectMutation(() => service.create({ ...input, defaultAgentId }));
-      understanding?.startProjectUnderstanding(project.id);
       return { ok: true as const, project: { ...project } };
     },
     afterCommit: result => flushWorkspace(result.project.id),

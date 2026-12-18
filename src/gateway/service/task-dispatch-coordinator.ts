@@ -37,7 +37,6 @@ import { TaskRunRepository } from '../../tasks/task-run-repository.js';
 import { TaskSignalService } from '../../tasks/task-signal-service.js';
 import { createLogger } from '../../utils/logger.js';
 import type { VoiceRealtimeRuntime } from '../../voice/realtime/runtime.js';
-import type { WorkDiscoveryService } from '../../work-discovery/service.js';
 import type { GatewayAgentRunner } from './agent-runner.js';
 
 const log = createLogger('Gateway:TaskDispatch');
@@ -204,7 +203,6 @@ export interface TaskRunBackgroundDeps {
   resumePendingMcpSetup: () => Promise<void>;
   notesService: NotesService;
   projects: ProjectService;
-  getWorkDiscovery: () => WorkDiscoveryService | undefined;
   dispatchTaskEvents: () => void;
   agentRunner: GatewayAgentRunner;
   isStopping: () => boolean;
@@ -217,7 +215,6 @@ export function createTaskRunDispatchTask(deps: TaskRunBackgroundDeps): () => vo
     new TaskSignalService().tick();
     deps.notesService.flushCommittedEffects();
     deps.projects.flushCommittedEffects();
-    deps.getWorkDiscovery()?.dispatchProjectUnderstanding();
     deps.dispatchTaskEvents();
     await new TaskCollaborationDelivery().drain(async (input) => {
       const state = deps.agentRunner.inputs.snapshot(input.conversationId);

@@ -287,7 +287,7 @@ function buildPersistedDetailsFallback(
 }
 
 function compactPersistedRichUiDelivery(delivery: ProductDeliveryEnvelope): ProductDeliveryEnvelope {
-  const { version, operation, presentation, projectComparison } = delivery;
+  const { version, operation, presentation } = delivery;
   if (presentation?.kind === 'a2ui_surface') {
     const { surfaceId, catalogId, fallbackMarkdown } = presentation;
     return { version, operation, presentation: {
@@ -301,9 +301,7 @@ function compactPersistedRichUiDelivery(delivery: ProductDeliveryEnvelope): Prod
   if (presentation?.kind === 'mcp_app') {
     return { version, operation, presentation: { ...presentation, fallbackMarkdown: presentation.fallbackMarkdown.slice(0, 400) } };
   }
-  return projectComparison
-    ? { version, operation, projectComparison: { surfaceId: projectComparison.surfaceId, messages: projectComparison.messages } }
-    : delivery;
+  return delivery;
 }
 
 function enforcePersistedDetailsByteCap(

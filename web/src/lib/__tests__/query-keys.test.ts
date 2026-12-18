@@ -41,7 +41,6 @@ describe('queryKeys and matchesResourceCacheKey', () => {
     expect(matchesResourceCacheKey(queryKeys.notes.home('tok', {}), 'note')).toBe(true);
     expect(matchesResourceCacheKey(queryKeys.tasks.detail('t-1', 'tok'), 'task')).toBe(true);
     expect(matchesResourceCacheKey(queryKeys.projects.all(), 'project')).toBe(true);
-    expect(matchesResourceCacheKey(queryKeys.projects.understanding('gw', 'c-1', 'p-1'), 'project')).toBe(true);
 
     expect(matchesResourceCacheKey(queryKeys.projects.all(), 'task')).toBe(false);
     expect(matchesResourceCacheKey(queryKeys.tasks.detail('t-1', 'tok'), 'project')).toBe(false);

@@ -24,7 +24,6 @@ import type { SelfConfigService, UnifiedSetupSceneService } from '../../self-con
 import type { SessionIndex } from '../../session/index.js';
 import type { TaskRetryInput } from '../../tasks/task-retry-service.js';
 import { createLogger } from '../../utils/logger.js';
-import type { WorkDiscoveryService } from '../../work-discovery/service.js';
 import type { ClarificationStreamEvent } from '../ephemeral-clarification-waiter.js';
 import type { GatewayAgentRunner } from './agent-runner.js';
 
@@ -53,7 +52,6 @@ export interface GatewayAgentServiceFactoryDeps {
   localApps: LocalAppService;
   chatPreviews: ChatPreviewService;
   agentRunner: GatewayAgentRunner;
-  getWorkDiscovery: () => WorkDiscoveryService | undefined;
   getProactiveHub: () => ProactiveHubService;
   getMatterInvestigator: () => MatterInvestigatorService;
   getBrowserSetup: () => BrowserSetupService;
@@ -149,7 +147,6 @@ export function createGatewayAgentService(deps: GatewayAgentServiceFactoryDeps):
     },
     getNotesService: () => deps.notesService,
     getProjectService: () => deps.projects,
-    getWorkDiscovery: () => deps.getWorkDiscovery(),
     getLocalAppService: () => deps.localApps,
     getChatPreviewService: () => deps.chatPreviews,
     dispatchTaskEvents: () => deps.dispatchTaskEvents(),

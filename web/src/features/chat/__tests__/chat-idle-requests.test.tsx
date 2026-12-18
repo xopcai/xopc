@@ -11,7 +11,6 @@ import { DeviceInteractionPanel } from '@/features/endpoint-tools/device-interac
 import { ChatExecutionTargetPill } from '@/features/endpoint-tools/chat-execution-target-pill';
 import { useExecutionTarget } from '@/features/endpoint-tools/execution-device-picker';
 import { dispatchGatewayRealtimeEvent } from '@/features/gateway/dispatch-realtime-event';
-import { UnderstandingRefreshCoordinator } from '@/features/work-discovery/understanding-refresh-coordinator';
 import { apiFetch, fetchJson } from '@/lib/fetch';
 import { useGatewayStore } from '@/stores/gateway-store';
 
@@ -38,7 +37,6 @@ function Chat() {
   return <>
     <ChatExecutionTargetPill conversationId={id} />
     <ProductAutomationFeedback eventType="session.transcript.updated" source="sessions" payloadKey="conversationId" payloadValue={id} />
-    <UnderstandingRefreshCoordinator />
   </>;
 }
 
@@ -72,8 +70,8 @@ afterEach(async () => {
 it('performs one initial read per resource and no periodic reads in an idle chat', async () => {
   await idle();
   expect(target).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('/targets/' + id + '?optional=1'));
-  expect(json).toHaveBeenCalledTimes(3);
-  for (const path of ['/sessions/unread-summary', '/user-model/refresh', '/automation-runs/product-events']) {
+  expect(json).toHaveBeenCalledTimes(2);
+  for (const path of ['/sessions/unread-summary', '/automation-runs/product-events']) {
     expect(json.mock.calls.filter(([url]) => String(url).includes(path))).toHaveLength(1);
   }
 });
@@ -105,12 +103,10 @@ it('refreshes silent automation runs, recovers incomplete snapshots and shares t
   expect(json.mock.calls[1][0]).toContain('/sessions/unread-summary');
   await signal('session.unread.updated', { domain: 'conversations', conversationId: id });
   expect(json.mock.calls[2][0]).toContain('/sessions/unread-summary');
-  await signal('understanding.refresh.updated', {});
-  expect(json.mock.calls[3][0]).toContain('/user-model/refresh');
   await idle();
-  expect(json).toHaveBeenCalledTimes(4);
+  expect(json).toHaveBeenCalledTimes(3);
   await signal('gateway-realtime-connected', {});
-  expect(json).toHaveBeenCalledTimes(7);
+  expect(json).toHaveBeenCalledTimes(5);
   expect(target).toHaveBeenCalledTimes(2);
 });
 

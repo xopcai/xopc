@@ -1,9 +1,5 @@
 import { z } from 'zod';
 
-export const SPACE_WORKBOOK_MIME = 'application/vnd.xopc.univer-workbook+json';
-export const SPACE_WORKBOOK_SELECTION_MIME = 'text/vnd.xopc.workbook-selection+json';
-export const SPACE_WORKBOOK_SELECTION_MAX_BYTES = 12_000;
-
 export const SpacePatchSchema = z.object({
   revision: z.number().int().positive(),
   title: z.string().trim().min(1).max(240).optional(),
@@ -22,37 +18,6 @@ export const SpaceSaveVersionSchema = z.object({
 }).strict();
 
 export type SpaceVersionLink = { id: string; versionId: string };
-export const SpaceWorkbookReferenceSchema = z.strictObject({ id: z.uuid(), versionId: z.uuid() });
-export const SpaceWorkbookActionSchema = z.discriminatedUnion('action', [
-  z.strictObject({ action: z.literal('apply'), proposalId: z.uuid() }),
-  z.strictObject({ action: z.literal('undo'), versionId: z.uuid(), sourceVersionId: z.uuid() }),
-]);
-export type SpaceWorkbookCellValue = string | number | boolean | null;
-export type SpaceWorkbookCellChange = {
-  sheetId: string;
-  sheetName: string;
-  cell: string;
-  before: SpaceWorkbookCellValue;
-  after: SpaceWorkbookCellValue;
-  beforeFormula?: string;
-  afterFormula?: string;
-};
-export type SpaceWorkbookProposal = SpaceVersionLink & {
-  proposalId: string;
-  appliedVersionId?: string;
-  changes: SpaceWorkbookCellChange[];
-  effects: SpaceWorkbookCellChange[];
-};
-
-export function spaceWorkbookRoute(id: string, versionId?: string, options?: { sheetId?: string; range?: string; proposalId?: string; undo?: string }) {
-  const query = new URLSearchParams({ item: id });
-  if (versionId) query.set('version', versionId);
-  if (options?.sheetId) query.set('sheet', options.sheetId);
-  if (options?.range) query.set('range', options.range);
-  if (options?.proposalId) query.set('proposal', options.proposalId);
-  if (options?.undo) query.set('undo', options.undo);
-  return `/space?${query}`;
-}
 export type SpaceArtifactLink = SpaceVersionLink & { canSaveAsVersion: boolean };
 
 export type SpaceOrigin = {

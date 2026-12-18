@@ -113,13 +113,6 @@ export function buildRouteSeeds(language: StoredLanguage): RouteHitSeed[] {
       keywords: ['app', 'apps', 'local app', 'tool', 'workshop', 'coder', '应用', '本地应用', '工具', '工坊'],
     },
     {
-      id: 'route:sessions',
-      title: m.nav.sessions,
-      subtitle: r.sessionsSubtitle,
-      path: '/settings/sessions',
-      keywords: ['history', 'archive', 'pin'],
-    },
-    {
       id: 'route:usage',
       title: m.nav.usage,
       subtitle: r.usageSubtitle,
@@ -146,6 +139,20 @@ export function buildRouteSeeds(language: StoredLanguage): RouteHitSeed[] {
       subtitle: r.connectorsSubtitle,
       path: capabilityPath('connectors'),
       keywords: ['connector', 'mcp', 'registry', 'integration', 'tools'],
+    },
+    {
+      id: 'route:devices',
+      title: m.nav.settingsDevices,
+      subtitle: language === 'zh' ? '管理已配对的手机与本机浏览器' : 'Manage paired phones and local browsers',
+      path: capabilityPath('devices'),
+      keywords: ['device', 'devices', 'phone', 'mobile', 'pairing', 'qr', '设备', '手机', '配对'],
+    },
+    {
+      id: 'route:memory',
+      title: language === 'zh' ? '记忆与个人画像' : 'Memory & profile',
+      subtitle: language === 'zh' ? '查看和编辑 AI 记住的偏好、主题笔记与修订记录' : 'Inspect and edit remembered preferences, topics, and revisions',
+      path: '/user-model',
+      keywords: ['memory', 'profile', 'user model', 'about', '记忆', '画像', '偏好', '关于你'],
     },
     {
       id: 'route:channels',
@@ -193,7 +200,7 @@ export function buildRouteSeeds(language: StoredLanguage): RouteHitSeed[] {
       id: 'route:automations',
       title: 'Automations',
       subtitle: 'Triggers, actions, and run history',
-      path: '/automations',
+      path: '/tasks/automations',
       keywords: ['automation', 'automations', 'schedule', 'history', 'scheduler'],
     },
     {

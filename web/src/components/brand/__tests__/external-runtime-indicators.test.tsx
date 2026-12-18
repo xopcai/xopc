@@ -19,7 +19,6 @@ import {
   externalRuntimeLabel,
 } from '@/components/brand/external-runtime-badge';
 import { resolveSessionAgentId } from '@/features/sessions/session-agent-resolve';
-import { SessionCard } from '@/features/sessions/session-card';
 import type { SessionMetadata } from '@/features/sessions/session.types';
 import { AgentAvatarDisplay } from '@/features/settings/agents/agent-avatar-display';
 import { AgentStatusBadges } from '@/features/settings/agents/agent-status-badges';
@@ -91,7 +90,7 @@ describe('external runtime indicators', () => {
     expect(container.querySelector('[data-external-runtime-pill="claude"]')?.textContent).toBe('Claude Code');
   });
 
-  it('resolves session agentId from routing or direct session.agentId and renders runtime pill on SessionCard', async () => {
+  it('resolves session agentId from routing or direct session.agentId', () => {
     const now = '2026-11-26T00:00:00.000Z';
     const session: SessionMetadata = {
       key: 'sess-claude-1',
@@ -110,39 +109,5 @@ describe('external runtime indicators', () => {
     };
 
     expect(resolveSessionAgentId(session, 'main')).toBe('claude-dev');
-
-    await act(async () => {
-      root.render(
-        <SessionCard
-          session={session}
-          variant="grid"
-          sessionAgentId="claude-dev"
-          sessionAgentName="Claude Dev"
-          sessionAgentAvatar="https://example.com/custom.png"
-          sessionAgentRuntime="claude"
-          labels={{
-            continueChat: 'Continue',
-            archive: 'Archive',
-            unarchive: 'Unarchive',
-            pin: 'Pin',
-            unpin: 'Unpin',
-            export: 'Export',
-            delete: 'Delete',
-            tokens: 'tok',
-            cost: 'Cost',
-            costPartial: 'Partial',
-            costUnknown: 'Unknown',
-            noUsage: '—',
-            unnamedSession: 'Untitled',
-          }}
-          onOpen={() => {}}
-          onAction={() => {}}
-        />,
-      );
-    });
-
-    expect(container.querySelector('[data-external-runtime-pill="claude"]')?.textContent).toBe('Claude Code');
-    expect(container.querySelector('[data-external-runtime-badge="claude"]')).not.toBeNull();
-    expect(container.textContent).toContain('Claude Dev');
   });
 });

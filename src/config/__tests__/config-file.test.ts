@@ -107,7 +107,7 @@ describe('existing configuration after assistant settings were renamed', () => {
     expect(config.experimental.assistantMessageReactions).toBe(false);
     expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({
       ...settings,
-      experimental: { workDiscoveryOnboarding: false, assistantMessageReactions: false },
+      experimental: { assistantMessageReactions: false },
       userContext: { contextPlanning: { maxKnowledge: 4, compaction: { reserveTokens: 4096, assistantIdle: idle } } },
     });
     expect(loadConfig(path)).toEqual(config);
@@ -266,5 +266,24 @@ describe('existing configuration after Workbench removal', () => {
     expect(() => readConfigFileSnapshot(path)).toThrow();
     expect(readFileSync(path, 'utf8')).toBe(original);
     expect(writeTextAtomicSync).not.toHaveBeenCalled();
+  });
+
+  it('strips retired experimental.workDiscoveryOnboarding while keeping strict validation for unknown experimental keys', () => {
+    const path = configFile({
+      ...settings,
+      experimental: { workDiscoveryOnboarding: true, personalAgentMessageReactions: false },
+    });
+    const config = loadConfig(path);
+    expect(config.experimental).toEqual({ assistantMessageReactions: false });
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({
+      ...settings,
+      experimental: { assistantMessageReactions: false },
+    });
+
+    const invalidPath = configFile({
+      ...settings,
+      experimental: { workDiscoveryOnboarding: true, unknownExpFlag: true },
+    });
+    expect(() => readConfigFileSnapshot(invalidPath)).toThrow();
   });
 });

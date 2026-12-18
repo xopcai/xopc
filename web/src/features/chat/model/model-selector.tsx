@@ -254,7 +254,10 @@ export function ModelSelector({
                   'hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40',
                 )}
                 onClick={() => {
-                  if (footerLink.path === '/settings/capabilities/models') openCapabilitySettings(location.pathname.startsWith('/automations') ? 'background' : 'chat', 'services', location.pathname.startsWith('/automations') ? 'automation' : undefined);
+                  if (footerLink.path === '/settings/capabilities/models') {
+                    const isAutomation = location.pathname.startsWith('/automations') || location.pathname.startsWith('/tasks/automations');
+                    openCapabilitySettings(isAutomation ? 'background' : 'chat', 'services', isAutomation ? 'automation' : undefined);
+                  }
                   else navigate(footerLink.path, { state: { settingsBackPath: `${location.pathname}${location.search}` } });
                   setOpen(false);
                   setQuery('');

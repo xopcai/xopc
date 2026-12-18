@@ -34,14 +34,10 @@ export function presentProductNotification(
     || notification.type === 'task.blocked'
     || notification.type === 'task.failed'
     || notification.type === 'task.needs_input'
-    || notification.type === 'automation.failed'
-    || notification.type === 'work_discovery.failed';
+    || notification.type === 'automation.failed';
   const source = notification.target.kind === 'automation_run'
     ? 'automation'
-
-      : notification.target.kind === 'work_discovery'
-        ? 'understanding'
-        : notification.target.kind;
+    : notification.target.kind;
   return {
     systemAllowed: notification.payload.deliveryMode !== 'auto' && (!notification.payload.deliveryChannel || ['all', 'browser'].includes(String(notification.payload.deliveryChannel))),
     id: notification.id,

@@ -44,7 +44,7 @@ describe('scheduled task card and shared editor', () => {
     vi.mocked(automationApi.get).mockResolvedValue({ automation: { ...task, state: { ...task.state, lastRunId: 'newer-run' } } as Automation });
     await act(async () => root.render(<SWRConfig value={{ provider: () => new Map() }}><MemoryRouter><AutomationTaskCard automationId="weekly" runId="original-run" language="zh" /></MemoryRouter></SWRConfig>));
     const link = Array.from(container.querySelectorAll('a')).find(anchor => anchor.textContent?.includes('查看运行情况'));
-    expect(link?.getAttribute('href')).toBe('/automations?automation=weekly&view=run&run=original-run');
+    expect(link?.getAttribute('href')).toBe('/tasks/automations?automation=weekly&view=run&run=original-run');
   });
   it('saves a completed task without rescheduling or losing its original seconds', async () => {
     vi.mocked(automationApi.update).mockResolvedValue({ automation: task });
@@ -82,7 +82,7 @@ describe('scheduled task card and shared editor', () => {
     expect(link?.textContent).toContain('Current saved task');
     expect(link?.textContent).toContain('10:00');
     await act(async () => link!.click());
-    expect(container.querySelector('output')?.textContent).toBe('/assistant?preview=%2Fautomations%3Fautomation%3Dweekly');
+    expect(container.querySelector('output')?.textContent).toBe('/assistant?preview=%2Ftasks%2Fautomations%3Fautomation%3Dweekly');
   });
 
   it('reads the saved schedule and resumes the canonical configuration conversation', async () => {
@@ -92,7 +92,7 @@ describe('scheduled task card and shared editor', () => {
     expect(container.textContent).toContain('Asia/Shanghai');
     await act(async () => button('继续对话').click());
     expect(automationApi.openConfiguration).toHaveBeenCalledWith({ automationId: 'weekly', projectId: undefined });
-    expect(container.querySelector('output')?.textContent).toBe('/automations?automation=weekly');
+    expect(container.querySelector('output')?.textContent).toBe('/tasks/automations?automation=weekly');
   });
 
   it('keeps the original revision and user edits on a conflicting save', async () => {

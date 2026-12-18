@@ -830,3 +830,38 @@ it('upgrades v324 to v325 preserving chat_schedules and runs while enabling busy
     ).toEqual({ busy_policy: 'queue' });
   } finally { db.close(); }
 });
+
+it('upgrades v325 to v326 dropping work_discovery tables, local_app_shares, and work_discovery notifications', () => {
+  const db = historicalDatabase(325, ':memory:', true);
+  try {
+    db.exec(`
+      INSERT INTO notification_events (
+        event_id, dedupe_key, event_type, target_json, priority, title_en, title_zh, payload_json, created_at
+      ) VALUES (
+        'notif-wd-1', 'wd:1', 'work_discovery.completed',
+        '{"kind":"work_discovery","runId":"r1","conversationId":"conversation-1"}',
+        'normal', 'Done', '完成', '{}', 100
+      );
+      INSERT INTO notification_events (
+        event_id, dedupe_key, event_type, target_json, priority, title_en, title_zh, payload_json, created_at
+      ) VALUES (
+        'notif-chat-1', 'chat:1', 'chat.completed',
+        '{"kind":"chat","conversationId":"conversation-1"}',
+        'normal', 'Done', '完成', '{}', 101
+      );
+    `);
+
+    ensureXopcDatabaseSchema(db);
+    expectPreserved(db);
+
+    const remainingTables = (
+      db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('work_discovery_onboarding','work_discovery_runs','work_discovery_feedback','work_understanding_investigations','work_understanding_evidence','local_app_shares')").all() as Array<{ name: string }>
+    ).map((row) => row.name);
+    expect(remainingTables).toEqual([]);
+
+    const remainingNotifs = (
+      db.prepare('SELECT event_id FROM notification_events ORDER BY event_id').all() as Array<{ event_id: string }>
+    ).map((row) => row.event_id);
+    expect(remainingNotifs).toEqual(['notif-chat-1']);
+  } finally { db.close(); }
+});
