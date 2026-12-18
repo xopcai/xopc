@@ -10,6 +10,7 @@ import { TaskDetailModal } from '@/features/tasks/task-detail-modal';
 import { commandTask, ensureTaskConversation, fetchTask, reviewTaskCriterion, type TaskDetail } from '@/features/tasks/home-api';
 import { automationApi, type Automation } from '@/features/automations/automation-api';
 import { taskCopy } from '@/features/tasks/task-copy';
+import { fetchJson } from '@/lib/fetch';
 
 const state = { detail: {} as TaskDetail, automations: [] as Automation[], schedulesLoading: false };
 vi.mock('@/components/ui/date-time-picker', () => ({
@@ -22,6 +23,10 @@ vi.mock('@/features/chat/context/page-context-capture-button', () => ({ PageCont
 vi.mock('@/features/tasks/task-expandable-content', () => ({ TaskExpandableContent: ({ content, children }: { content: string; children?: ReactNode }) => <div>{children ?? content}</div> }));
 vi.mock('@/features/chat/agent-selection/chat-agents-api', () => ({ fetchChatAgents: async () => ({ items: [{ id: 'main', name: 'Main' }] }) }));
 vi.mock('@/features/tasks/home-api', () => ({ commandTask: vi.fn(), ensureTaskConversation: vi.fn(), fetchTask: vi.fn(), deleteTask: vi.fn(), handoffTask: vi.fn(), reviewTaskCriterion: vi.fn(), submitTaskFeedback: vi.fn(), updateTask: vi.fn(), updateTaskDependencies: vi.fn(), cancelTaskRun: vi.fn() }));
+vi.mock('@/lib/fetch', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/lib/fetch')>(),
+  fetchJson: vi.fn(),
+}));
 vi.mock('@/stores/activity-store', () => ({ showActivity: vi.fn() }));
 vi.mock('@/stores/locale-store', () => ({ useLocaleStore: (selector: (value: { language: string }) => unknown) => selector({ language: 'zh' }) }));
 
@@ -57,6 +62,10 @@ describe('task detail stage-adaptive layout', () => {
     state.detail = detail();
     state.automations = [];
     state.schedulesLoading = false;
+    vi.mocked(fetchJson).mockImplementation(async (url) => {
+      if (String(url).endsWith('/api/tasks/task-1/external-actions')) return { ok: true, items: [] };
+      throw new Error(`Unexpected request: ${String(url)}`);
+    });
     vi.mocked(fetchTask).mockImplementation(async () => state.detail);
     vi.mocked(automationApi.list).mockImplementation(async () => state.schedulesLoading
       ? new Promise(() => {})
@@ -217,7 +226,7 @@ describe('task detail stage-adaptive layout', () => {
     await render();
     expect(ensureTaskConversation).not.toHaveBeenCalled();
     await act(async () => button('创建会话').click());
-    expect(container.querySelector('[role="alert"]')?.textContent).toBe('任务会话创建失败');
+    expect(container.querySelector('aside[aria-label="任务会话"] [role="alert"]')?.textContent).toBe('任务会话创建失败');
     await act(async () => button('重试创建').click());
     expect(container.querySelector('[data-conversation="conversation-1"]')).not.toBeNull();
   });
