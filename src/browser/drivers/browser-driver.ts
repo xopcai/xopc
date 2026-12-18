@@ -1,12 +1,14 @@
 import type {
   BrowserActionInput,
   BrowserControlResult,
+  BrowserInteractiveModifier,
   BrowserNavigateInput,
   BrowserObservation,
   BrowserObserveInput,
   BrowserTabsInput,
   BrowserTarget,
   BrowserVisual,
+  ManagedBrowserTabSummary,
   ManagedDataChannelClientMessage,
   ManagedDataChannelServerMessage,
   ManagedViewportPreset,
@@ -44,11 +46,15 @@ export type BrowserInteractiveInput =
       y: number;
       button?: 'left' | 'right' | 'middle';
       inputMode?: 'touch' | 'mouse';
+      clickCount?: 1 | 2 | 3;
+      modifiers?: BrowserInteractiveModifier[];
     }
   | { kind: 'wheel'; x: number; y: number; deltaX: number; deltaY: number }
   | { kind: 'text'; text: string }
-  | { kind: 'key'; key: BrowserInteractiveKey }
-  | { kind: 'navigate'; action: 'back' | 'forward' | 'reload' };
+  | { kind: 'key'; key: BrowserInteractiveKey | string; modifiers?: BrowserInteractiveModifier[] }
+  | { kind: 'navigate'; action: 'back' | 'forward' | 'reload' }
+  | { kind: 'navigate'; action: 'goto'; url: string }
+  | { kind: 'tab'; action: 'activate' | 'close' | 'create'; tabId?: string; url?: string };
 
 export interface ManagedBrowserFrame {
   bytes: Uint8Array;
@@ -85,6 +91,7 @@ export interface ManagedBrowserLiveHandle {
   getViewport(): ManagedBrowserViewport;
   getUrl(): string;
   getActiveTabId?(): string | undefined;
+  getTabs?(): ManagedBrowserTabSummary[];
   getTitle(): Promise<string>;
   startScreencast(onFrame: (frame: ManagedBrowserFrame) => void): Promise<() => Promise<void>>;
   dispatchInput(input: BrowserInteractiveInput): Promise<void>;

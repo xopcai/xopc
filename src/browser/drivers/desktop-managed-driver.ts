@@ -1,4 +1,7 @@
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createServer } from 'node:http';
+import { createRequire } from 'node:module';
+import type { AddressInfo } from 'node:net';
 import {
   resolveBrowserEnvironment,
   type BrowserActionInput,
@@ -8,9 +11,12 @@ import {
   type BrowserObserveInput,
   type BrowserTabsInput,
   type BrowserTarget,
+  type ManagedBrowserTabSummary,
   type ManagedViewportPreset,
   type RemoteFocusInfo,
 } from '@xopcai/browser-control-contract';
+
+const { WebSocketServer } = createRequire(import.meta.url)('ws') as typeof import('ws');
 import {
   DESKTOP_MANAGED_BROWSER_TOOL,
   EMBEDDED_BROWSER_LAUNCH_ENV,
@@ -79,6 +85,7 @@ export class DesktopManagedBrowserDriver implements BrowserDriver {
     viewportPreset: ManagedViewportPreset;
     viewportVersion: number;
     tabId?: string;
+    tabs: ManagedBrowserTabSummary[];
     liveHandle?: ManagedBrowserLiveHandle;
   }>();
 
@@ -114,6 +121,7 @@ export class DesktopManagedBrowserDriver implements BrowserDriver {
       dpr: preset === 'mobile' ? 2 : 1,
       viewportPreset: preset,
       viewportVersion: 1,
+      tabs: reply.tabs ?? [],
     };
     this.sessions.set(sessionId, session);
     if (preset === 'mobile') {
@@ -219,7 +227,7 @@ export class DesktopManagedBrowserDriver implements BrowserDriver {
       });
       if (reply.ok && reply.frame && this.sessions.get(sessionId) === session) {
         const { url, title, width, height, focus } = reply.frame;
-        Object.assign(session, { url, title, width, height });
+        Object.assign(session, { url, title, width, height, ...(reply.tabs ? { tabs: reply.tabs } : {}) });
         if (focus) {
           const signature = JSON.stringify(focus);
           for (const subscription of subscriptions) {
@@ -261,12 +269,141 @@ export class DesktopManagedBrowserDriver implements BrowserDriver {
       getViewport,
       getUrl: () => this.sessions.get(sessionId)?.url ?? '',
       getActiveTabId: () => this.sessions.get(sessionId)?.tabId,
+      getTabs: () => this.sessions.get(sessionId)?.tabs ?? [],
       getTitle: async () => this.sessions.get(sessionId)?.title ?? 'Browser',
       startScreencast: async (onFrame: (frame: ManagedBrowserFrame) => void) => {
         let stopped = false;
+        let usingNativePush = false;
         screencastActive = true;
         lastFrameData = '';
         activeUntil = Date.now() + DESKTOP_FRAME_ACTIVE_WINDOW_MS;
+
+        // Fast path: event-driven CDP Page.startScreencast pushed over authenticated 127.0.0.1 WebSocket.
+        const streamId = randomUUID();
+        const token = randomBytes(24).toString('hex');
+        const tokenBuf = Buffer.from(token, 'utf8');
+        let httpServer: ReturnType<typeof createServer> | undefined;
+        let wss: InstanceType<typeof WebSocketServer> | undefined;
+        let focusTimer: ReturnType<typeof setInterval> | undefined;
+
+        const closePushServer = async () => {
+          if (focusTimer) {
+            clearInterval(focusTimer);
+            focusTimer = undefined;
+          }
+          const activeWss = wss;
+          const activeHttp = httpServer;
+          wss = undefined;
+          httpServer = undefined;
+          if (activeWss) {
+            for (const client of activeWss.clients) client.terminate();
+            await new Promise<void>((r) => activeWss.close(() => r()));
+          }
+          if (activeHttp) {
+            await new Promise<void>((r) => {
+              activeHttp.close(() => r());
+              activeHttp.closeAllConnections?.();
+            });
+          }
+        };
+
+        try {
+          httpServer = createServer((_req, res) => {
+            res.writeHead(404);
+            res.end();
+          });
+          await new Promise<void>((resolve, reject) => {
+            httpServer!.once('listening', () => resolve());
+            httpServer!.once('error', reject);
+            httpServer!.listen(0, '127.0.0.1');
+          });
+          const addr = httpServer.address() as AddressInfo;
+          const wsUrl = `ws://127.0.0.1:${addr.port}/?token=${encodeURIComponent(token)}`;
+          wss = new WebSocketServer({ server: httpServer, maxPayload: 4 * 1024 * 1024 });
+          wss.on('connection', (ws, req) => {
+            const remote = req.socket.remoteAddress ?? '';
+            const isLoopback = remote === '127.0.0.1' || remote === '::1' || remote === '::ffff:127.0.0.1';
+            const parsedUrl = new URL(req.url ?? '/', 'http://127.0.0.1');
+            const provided = Buffer.from(parsedUrl.searchParams.get('token') ?? '', 'utf8');
+            if (!isLoopback || provided.length !== tokenBuf.length || !timingSafeEqual(provided, tokenBuf)) {
+              ws.close(1008, 'Unauthorized');
+              return;
+            }
+            ws.on('message', (data, isBinary) => {
+              if (stopped || this.sessions.get(sessionId) !== session) return;
+              if (!isBinary) {
+                try {
+                  const msg = JSON.parse(data.toString('utf8')) as {
+                    type?: string;
+                    url?: string;
+                    title?: string;
+                    tabs?: ManagedBrowserTabSummary[];
+                  };
+                  if (msg.type === 'meta') {
+                    if (typeof msg.url === 'string') session.url = msg.url;
+                    if (typeof msg.title === 'string') session.title = msg.title;
+                    if (Array.isArray(msg.tabs)) session.tabs = msg.tabs;
+                  }
+                } catch { /* ignore */ }
+                return;
+              }
+              const buf = Buffer.isBuffer(data) ? data : Buffer.from(data as ArrayBuffer);
+              if (buf.byteLength <= 4) return;
+              const width = buf.readUInt16BE(0) || session.width;
+              const height = buf.readUInt16BE(2) || session.height;
+              const bytes = new Uint8Array(buf.buffer, buf.byteOffset + 4, buf.byteLength - 4);
+              session.width = width;
+              session.height = height;
+              onFrame({ bytes: Uint8Array.from(bytes), width, height, timestamp: Date.now() });
+            });
+          });
+
+          const startReply: DesktopManagedBrowserReply = await this.invoke({
+            version: EMBEDDED_BROWSER_PROTOCOL_VERSION,
+            op: 'startScreencast',
+            sessionId,
+            streamId,
+            url: wsUrl,
+            maxWidth: 1280,
+            maxHeight: 1280,
+            quality: 68,
+          }).catch((): DesktopManagedBrowserReply => ({
+            version: EMBEDDED_BROWSER_PROTOCOL_VERSION,
+            ok: false,
+            screencastStarted: false,
+          }));
+
+          if (!stopped && startReply.ok && startReply.screencastStarted === true) {
+            usingNativePush = true;
+            if (startReply.tabs) session.tabs = startReply.tabs;
+            // Lightweight focus probe only while a human remote takeover is subscribed.
+            let probingFocus = false;
+            focusTimer = setInterval(() => {
+              if (stopped || probingFocus || focusSubscriptions.size === 0 || this.sessions.get(sessionId) !== session) return;
+              probingFocus = true;
+              void capture().catch(() => {}).finally(() => { probingFocus = false; });
+            }, 350);
+            focusTimer.unref?.();
+            return async () => {
+              stopped = true;
+              screencastActive = false;
+              await this.invoke({
+                version: EMBEDDED_BROWSER_PROTOCOL_VERSION,
+                op: 'stopScreencast',
+                sessionId,
+                streamId,
+              }).catch(() => {});
+              await closePushServer();
+            };
+          }
+        } catch {
+          // Fall back cleanly to captureFrame polling.
+        }
+
+        if (!usingNativePush) {
+          await closePushServer();
+        }
+
         const poll = async () => {
           while (!stopped && this.sessions.get(sessionId) === session) {
             try {
@@ -312,12 +449,21 @@ export class DesktopManagedBrowserDriver implements BrowserDriver {
       },
       dispatchInput: async (input: BrowserInteractiveInput) => {
         activeUntil = Date.now() + DESKTOP_FRAME_ACTIVE_WINDOW_MS;
-        await this.invoke({
+        const reply = await this.invoke({
           version: EMBEDDED_BROWSER_PROTOCOL_VERSION,
           op: 'dispatchInput',
           sessionId,
           event: input as unknown as Record<string, unknown>,
         });
+        if (reply.ok && reply.tabs && this.sessions.get(sessionId) === session) {
+          session.tabs = reply.tabs;
+          const activeTab = reply.tabs.find((t) => t.active);
+          if (activeTab) {
+            session.tabId = activeTab.id;
+            session.url = activeTab.url;
+            session.title = activeTab.title;
+          }
+        }
       },
       setViewportPreset: async (preset: ManagedViewportPreset): Promise<ManagedBrowserViewport> => {
         const state = this.sessions.get(sessionId);
@@ -423,7 +569,11 @@ export class DesktopManagedBrowserDriver implements BrowserDriver {
         state.url = obs.url;
         state.title = obs.title;
         state.tabId = obs.tabId;
+        if (reply.tabs) state.tabs = reply.tabs;
       }
+    } else if (reply.tabs) {
+      const state = this.sessions.get(sessionId);
+      if (state) state.tabs = reply.tabs;
     }
     return reply.result;
   }

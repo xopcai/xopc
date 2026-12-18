@@ -99,6 +99,21 @@ export interface EmbeddedBrowserControlBridge {
 const OAUTH_POPUP_HOST_PATTERN = /(?:^|\.)(?:accounts\.google\.com|accounts\.youtube\.com|login\.microsoftonline\.com|login\.live\.com|appleid\.apple\.com|auth0\.com|okta\.com|github\.com|gitlab\.com|slack\.com|feishu\.cn|larksuite\.com|dingtalk\.com|id\.atlassian\.com|notion\.so|linear\.app|figma\.com|vercel\.com|auth\.openai\.com|claude\.ai)$/i;
 const OAUTH_POPUP_PATH_PATTERN = /\/(?:oauth|oauth2|authorize|login|signin|sso|auth|saml|oidc)(?:\/|$|\?)/i;
 
+function isSafeLoopbackScreencastUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'ws:') return false;
+    if (parsed.hostname !== '127.0.0.1') return false;
+    const port = Number(parsed.port);
+    if (!Number.isInteger(port) || port < 1024 || port > 65535) return false;
+    if (parsed.pathname !== '/') return false;
+    const token = parsed.searchParams.get('token');
+    return Boolean(token && token.length >= 16);
+  } catch {
+    return false;
+  }
+}
+
 function isSafeLoopbackPublisherUrl(rawUrl: string): boolean {
   try {
     const parsed = new URL(rawUrl);
@@ -177,6 +192,7 @@ export class EmbeddedBrowserHost {
   }>();
   private readonly activePickers = new Map<string, () => void>();
   private readonly publisherWindows = new Map<string, { sessionId: string; window: BrowserWindow }>();
+  private readonly screencastStreams = new Map<string, { sessionId: string; stop: () => Promise<void> }>();
   private readonly profileStore?: EmbeddedBrowserProfileStore;
   private readonly siteLogins?: SiteLoginStore;
   readonly handoff: SiteSessionHandoffManager;
@@ -1057,6 +1073,7 @@ export class EmbeddedBrowserHost {
   present(id: string, bounds: BrowserBounds | null, options?: { readOnly?: boolean }) {
     if (bounds === null && !this.tabs.has(id)) return;
     const tab = this.entry(id);
+    const wasReadOnly = tab.readOnly;
     tab.readOnly = Boolean(options?.readOnly);
     if (!bounds) {
       if (this.active === id) {
@@ -1092,7 +1109,14 @@ export class EmbeddedBrowserHost {
       && tab.lastPresentedBounds?.y === clipped.y
       && tab.lastPresentedBounds?.width === clipped.width
       && tab.lastPresentedBounds?.height === clipped.height;
-    if (sameBounds) return;
+    if (sameBounds) {
+      // When transitioning out of readOnly (human takeover), immediately focus the native WebContents
+      // so the user can type directly into the page without an extra click.
+      if (wasReadOnly && !tab.readOnly && !tab.contents.isDestroyed()) {
+        tab.contents.focus();
+      }
+      return;
+    }
     if (this.active !== id) {
       const previousActive = this.active;
       this.hideActive();
@@ -1104,6 +1128,9 @@ export class EmbeddedBrowserHost {
     tab.view.setBounds(clipped);
     tab.view.setVisible(true);
     tab.contents.setAudioMuted(false);
+    if (wasReadOnly && !tab.readOnly && !tab.contents.isDestroyed()) {
+      tab.contents.focus();
+    }
   }
 
   private hideActive() {
@@ -1126,6 +1153,18 @@ export class EmbeddedBrowserHost {
       tab.closing = resolve;
       tab.contents.close({ waitForBeforeUnload: true });
     });
+  }
+
+  private buildManagedTabList(session: { activeTabId: string; tabIds: string[] }) {
+    return session.tabIds
+      .map((id) => this.tabs.get(id))
+      .filter((entry): entry is Entry => Boolean(entry && !entry.contents.isDestroyed()))
+      .map((entry) => ({
+        id: entry.state.id,
+        url: entry.contents.getURL() || entry.state.url || 'about:blank',
+        title: entry.contents.getTitle() || entry.state.title || 'Browser',
+        active: entry.state.id === session.activeTabId,
+      }));
   }
 
   private ensureManagedSessionTab(sessionId: string, conversationId?: string): {
@@ -1217,12 +1256,13 @@ export class EmbeddedBrowserHost {
       }
 
       if (request.op === 'createSession') {
-        this.ensureManagedSessionTab(request.sessionId, request.conversationId);
-        return { version: EMBEDDED_BROWSER_PROTOCOL_VERSION, ok: true };
+        const { session } = this.ensureManagedSessionTab(request.sessionId, request.conversationId);
+        return { version: EMBEDDED_BROWSER_PROTOCOL_VERSION, ok: true, tabs: this.buildManagedTabList(session) };
       }
 
       if (request.op === 'closeSession') {
         this.closePublisherWindowsForSession(request.sessionId);
+        await this.stopScreencastStreamsForSession(request.sessionId);
         const session = this.managedSessions.get(request.sessionId);
         if (session) {
           session.status = 'idle';
@@ -1295,6 +1335,35 @@ export class EmbeddedBrowserHost {
         return { version: EMBEDDED_BROWSER_PROTOCOL_VERSION, ok: true };
       }
 
+      if (request.op === 'stopScreencast') {
+        await this.stopScreencastStream(request.streamId);
+        return { version: EMBEDDED_BROWSER_PROTOCOL_VERSION, ok: true };
+      }
+
+      if (request.op === 'startScreencast') {
+        if (!isSafeLoopbackScreencastUrl(request.url) || typeof WebSocket !== 'function') {
+          return { version: EMBEDDED_BROWSER_PROTOCOL_VERSION, ok: true, screencastStarted: false };
+        }
+        const { session, tab } = this.ensureManagedSessionTab(request.sessionId);
+        await this.stopScreencastStream(request.streamId);
+        try {
+          const started = await this.openNativeScreencastStream(request.streamId, session, tab, {
+            url: request.url,
+            maxWidth: request.maxWidth,
+            maxHeight: request.maxHeight,
+            quality: request.quality,
+          });
+          return {
+            version: EMBEDDED_BROWSER_PROTOCOL_VERSION,
+            ok: true,
+            screencastStarted: started,
+            tabs: this.buildManagedTabList(session),
+          };
+        } catch {
+          return { version: EMBEDDED_BROWSER_PROTOCOL_VERSION, ok: true, screencastStarted: false };
+        }
+      }
+
       if (request.op === 'setStatus') {
         const session = this.managedSessions.get(request.sessionId);
         if (session) {
@@ -1337,8 +1406,11 @@ export class EmbeddedBrowserHost {
       );
 
       if (request.op === 'captureFrame') {
-        const frame = await this.managedExecutor.captureFrame(tab.contents, { includeFocus: request.includeFocus === true });
-        return { version: EMBEDDED_BROWSER_PROTOCOL_VERSION, ok: true, frame };
+        const frame = await this.managedExecutor.captureFrame(tab.contents, {
+          includeFocus: request.includeFocus === true,
+          bounds: tab.lastPresentedBounds ?? (typeof tab.view.getBounds === 'function' ? tab.view.getBounds() : undefined),
+        });
+        return { version: EMBEDDED_BROWSER_PROTOCOL_VERSION, ok: true, frame, tabs: this.buildManagedTabList(session) };
       }
 
       if (request.op === 'captureRegion') {
@@ -1352,13 +1424,60 @@ export class EmbeddedBrowserHost {
       }
 
       if (request.op === 'dispatchInput') {
+        if (request.event.kind === 'tab') {
+          const action = String(request.event.action ?? '');
+          const tabId = typeof request.event.tabId === 'string' ? request.event.tabId : undefined;
+          const rawUrl = typeof request.event.url === 'string' ? request.event.url : undefined;
+          if (action === 'create') {
+            const newWorkspaceTabId = `managed-browser:${session.conversationId}:${randomUUID().slice(0, 6)}`;
+            const identity = this.identity || this.options.resolveVerifiedGatewayId?.() || 'managed-desktop';
+            const created = this.ensure({ workspaceTabId: newWorkspaceTabId, scope: session.conversationId, identity });
+            const newTab = this.entry(created.id);
+            session.tabIds.push(newTab.state.id);
+            session.activeTabId = newTab.state.id;
+            newTab.state.managed = { sessionId: session.sessionId, conversationId: session.conversationId, status: session.status };
+            this.emit({ kind: 'open-managed-tab', workspaceTabId: newWorkspaceTabId, scope: session.conversationId, title: 'Browser', url: rawUrl });
+            if (rawUrl) {
+              try {
+                const safeUrl = browserHttpUrl(rawUrl);
+                newTab.requested = safeUrl;
+                void newTab.contents.loadURL(safeUrl).catch(() => {});
+              } catch { /* ignore invalid url */ }
+            }
+          } else if (action === 'activate' && tabId && session.tabIds.includes(tabId) && this.tabs.has(tabId)) {
+            session.activeTabId = tabId;
+            const switched = this.tabs.get(tabId)!;
+            this.emit({ kind: 'open-managed-tab', workspaceTabId: switched.state.workspaceTabId, scope: session.conversationId, title: switched.state.title, url: switched.state.url });
+          } else if (action === 'close' && tabId && session.tabIds.length > 1) {
+            const targetTab = this.tabs.get(tabId);
+            if (targetTab && !targetTab.contents.isDestroyed()) targetTab.contents.close();
+            session.tabIds = session.tabIds.filter((id) => id !== tabId);
+            if (session.activeTabId === tabId && session.tabIds.length > 0) {
+              session.activeTabId = session.tabIds[0]!;
+            }
+          }
+          return { version: EMBEDDED_BROWSER_PROTOCOL_VERSION, ok: true, tabs: this.buildManagedTabList(session) };
+        }
+        if (request.event.kind === 'navigate' && request.event.action === 'goto' && typeof request.event.url === 'string') {
+          try {
+            const safeUrl = browserHttpUrl(request.event.url);
+            tab.requested = safeUrl;
+            this.update(tab, { error: undefined, notice: undefined, crashed: false, url: safeUrl });
+            await tab.contents.loadURL(safeUrl).catch(() => {});
+          } catch { /* reject unsupported protocol silently */ }
+          return { version: EMBEDDED_BROWSER_PROTOCOL_VERSION, ok: true, tabs: this.buildManagedTabList(session) };
+        }
         tab.programmaticInputDepth += 1;
         try {
-          await this.managedExecutor.dispatchInteractiveInput(tab.contents, request.event);
+          await this.managedExecutor.dispatchInteractiveInput(
+            tab.contents,
+            request.event,
+            tab.lastPresentedBounds ?? (typeof tab.view.getBounds === 'function' ? tab.view.getBounds() : undefined),
+          );
         } finally {
           tab.programmaticInputDepth = Math.max(0, tab.programmaticInputDepth - 1);
         }
-        return { version: EMBEDDED_BROWSER_PROTOCOL_VERSION, ok: true };
+        return { version: EMBEDDED_BROWSER_PROTOCOL_VERSION, ok: true, tabs: this.buildManagedTabList(session) };
       }
 
       if (request.op === 'action') {
@@ -1500,7 +1619,7 @@ export class EmbeddedBrowserHost {
         if (observation && downloads.files.length) {
           observation.downloads = [...downloads.files];
         }
-        return { version: EMBEDDED_BROWSER_PROTOCOL_VERSION, ok: true, result };
+        return { version: EMBEDDED_BROWSER_PROTOCOL_VERSION, ok: true, result, tabs: this.buildManagedTabList(session) };
       }
 
       return { version: EMBEDDED_BROWSER_PROTOCOL_VERSION, ok: false, error: { code: 'INVALID_INPUT', message: 'Unsupported managed browser operation' } };
@@ -1552,6 +1671,91 @@ export class EmbeddedBrowserHost {
     } catch {
       return { ok: false, error: 'The saved login operation could not be completed.' };
     }
+  }
+
+  private async openNativeScreencastStream(
+    streamId: string,
+    session: { sessionId: string; activeTabId: string; tabIds: string[] },
+    initialTab: Entry,
+    opts: { url: string; maxWidth?: number; maxHeight?: number; quality?: number },
+  ): Promise<boolean> {
+    const ws = new WebSocket(opts.url);
+    let stopped = false;
+    let stopCdp: (() => Promise<void>) | undefined;
+    let lastMetaJson = '';
+
+    const sendFrame = (frame: { bytes: Uint8Array; width: number; height: number; url: string; title: string }) => {
+      if (stopped || ws.readyState !== WebSocket.OPEN) return;
+      const meta = JSON.stringify({
+        type: 'meta',
+        url: frame.url,
+        title: frame.title,
+        tabs: this.buildManagedTabList(session),
+      });
+      if (meta !== lastMetaJson) {
+        lastMetaJson = meta;
+        try { ws.send(meta); } catch { /* ignore */ }
+      }
+      const packet = Buffer.allocUnsafe(4 + frame.bytes.byteLength);
+      packet.writeUInt16BE(Math.max(1, Math.min(65535, Math.round(frame.width))), 0);
+      packet.writeUInt16BE(Math.max(1, Math.min(65535, Math.round(frame.height))), 2);
+      packet.set(frame.bytes, 4);
+      try { ws.send(packet); } catch { /* ignore */ }
+    };
+
+    const cleanup = async () => {
+      if (stopped) return;
+      stopped = true;
+      this.screencastStreams.delete(streamId);
+      const stop = stopCdp;
+      stopCdp = undefined;
+      await stop?.().catch(() => {});
+      try {
+        if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
+          ws.close();
+        }
+      } catch { /* ignore */ }
+    };
+
+    const opened = await new Promise<boolean>((resolve) => {
+      const timer = setTimeout(() => resolve(false), 1500);
+      ws.addEventListener('open', () => { clearTimeout(timer); resolve(true); }, { once: true });
+      ws.addEventListener('error', () => { clearTimeout(timer); resolve(false); }, { once: true });
+      ws.addEventListener('close', () => { clearTimeout(timer); resolve(false); }, { once: true });
+    });
+    if (!opened) {
+      await cleanup();
+      return false;
+    }
+
+    ws.addEventListener('close', () => { void cleanup(); }, { once: true });
+    ws.addEventListener('error', () => { void cleanup(); }, { once: true });
+
+    try {
+      stopCdp = await this.managedExecutor.startNativeScreencast(
+        initialTab.contents,
+        { maxWidth: opts.maxWidth, maxHeight: opts.maxHeight, quality: opts.quality },
+        sendFrame,
+      );
+    } catch {
+      await cleanup();
+      return false;
+    }
+
+    this.screencastStreams.set(streamId, { sessionId: session.sessionId, stop: cleanup });
+    return true;
+  }
+
+  private async stopScreencastStream(streamId: string): Promise<void> {
+    const entry = this.screencastStreams.get(streamId);
+    if (!entry) return;
+    this.screencastStreams.delete(streamId);
+    await entry.stop().catch(() => {});
+  }
+
+  private async stopScreencastStreamsForSession(sessionId: string): Promise<void> {
+    const matches = [...this.screencastStreams.entries()].filter(([, entry]) => entry.sessionId === sessionId);
+    await Promise.allSettled(matches.map(([streamId]) => this.stopScreencastStream(streamId)));
   }
 
   private closePublisherWindow(publisherId: string): void {
@@ -1752,6 +1956,9 @@ export class EmbeddedBrowserHost {
     this.activePickers.clear();
     for (const publisherId of [...this.publisherWindows.keys()]) {
       this.closePublisherWindow(publisherId);
+    }
+    for (const streamId of [...this.screencastStreams.keys()]) {
+      void this.stopScreencastStream(streamId);
     }
     this.managedSessions.clear();
     this.revokeAllGrants('host_disposed');

@@ -26,12 +26,15 @@ export interface CdpPierceObserveParams {
   frameCdpCache: WeakMap<Frame, CDPSession>;
   maxAdditionalNodes: number;
   validateNavigationUrl?: (url: string) => { code: 'BLOCKED_URL' | 'POLICY_REQUIRES_USER'; reason: string } | null;
+  /** Skip full main-frame `DOM.getDocument({ depth: -1, pierce: true })` when this document was already verified to have no closed shadow roots. */
+  skipClosedShadowScan?: boolean;
 }
 
 export interface CdpPierceObserveResult {
   nodes: BrowserNode[];
   targets: Map<string, CdpPiercedTarget>;
   mainCdp?: CDPSession;
+  confirmedNoClosedShadow?: boolean;
 }
 
 const MAX_PIERCED_IFRAMES = 6;
@@ -104,18 +107,21 @@ export async function observePiercedCdpNodes(params: CdpPierceObserveParams): Pr
   let mainDomIndex: ReturnType<typeof indexCdpDomTree> | undefined;
   let mainFrameTreeByUrl: Map<string, string> | undefined;
   let nextRefIndex = 1;
+  let confirmedNoClosedShadow = false;
   const pageUrl = params.page.url();
   const mainOrigin = parseOrigin(pageUrl);
 
-  // 1. Main frame: detect and pierce Closed Shadow DOM roots via CDP.
-  if (mainOrigin) {
+  // 1. Main frame: detect and pierce Closed Shadow DOM roots via CDP (skipped when cached clean for this document).
+  if (mainOrigin && !params.skipClosedShadowScan) {
     try {
       if (!mainCdp) {
         mainCdp = await params.context.newCDPSession(params.page);
       }
       const docRes = await mainCdp.send('DOM.getDocument', { depth: -1, pierce: true }) as { root?: CdpDomNode };
       mainDomIndex = indexCdpDomTree(docRes?.root, pageUrl);
-      if (mainDomIndex.closedShadowBackendIds.size > 0) {
+      if (mainDomIndex.closedShadowBackendIds.size === 0) {
+        confirmedNoClosedShadow = true;
+      } else {
         const axRes = await mainCdp.send('Accessibility.getFullAXTree') as { nodes?: CdpAxNode[] };
         const pierced = extractPiercedAxNodes({
           axNodes: axRes?.nodes ?? [],
@@ -270,7 +276,7 @@ export async function observePiercedCdpNodes(params: CdpPierceObserveParams): Pr
     }
   }
 
-  return { nodes, targets, mainCdp };
+  return { nodes, targets, mainCdp, confirmedNoClosedShadow };
 }
 
 export function normalizeAxRef(rawRef: string): string {

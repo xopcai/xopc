@@ -1,37 +1,41 @@
-import { Square } from 'lucide-react';
-import { useState } from 'react';
+import { CircleDot } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
-import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { cn } from '@/lib/cn';
 
-export function BrowserStopButton({ zh, disabled, stopping, onStop }: {
+export function BrowserStopButton({
+  zh,
+  disabled,
+  stopping,
+  compact = false,
+  className,
+  onStop,
+}: {
   zh: boolean;
   disabled: boolean;
   stopping?: boolean;
+  compact?: boolean;
+  className?: string;
   onStop: () => void;
 }) {
-  const [confirming, setConfirming] = useState(false);
-  const label = zh ? '停止任务' : 'Stop task';
+  const label = zh ? '停止' : 'Stop';
+  const ariaLabel = zh ? '停止任务' : 'Stop task';
   return (
-    <>
-      <Button type="button" title={label} variant="ghost" disabled={disabled} onClick={() => setConfirming(true)}
-        className="h-7 shrink-0 gap-1 px-2 text-xs text-fg-muted hover:text-danger">
-        <Square className="size-2.5 fill-current @max-[30rem]/preview:size-3.5" aria-hidden />
-        <span className="@max-[30rem]/preview:sr-only">{stopping ? (zh ? '正在停止…' : 'Stopping…') : label}</span>
-      </Button>
-      <ConfirmDialog
-        open={confirming && !disabled}
-        title={zh ? '停止浏览器任务？' : 'Stop browser task?'}
-        description={zh ? '当前任务将终止。如果想让助手继续，请选择交还控制权。' : 'This ends the current task. To let the agent continue, hand back control.'}
-        confirmLabel={label}
-        cancelLabel={zh ? '取消' : 'Cancel'}
-        destructive
-        onCancel={() => setConfirming(false)}
-        onConfirm={() => {
-          setConfirming(false);
-          if (!disabled) onStop();
-        }}
-      />
-    </>
+    <Button
+      type="button"
+      title={ariaLabel}
+      aria-label={ariaLabel}
+      variant="ghost"
+      disabled={disabled}
+      onClick={() => { if (!disabled) onStop(); }}
+      className={cn(
+        'h-8 shrink-0 gap-1.5 rounded-lg px-2.5 text-xs font-medium text-rose-500 hover:bg-rose-500/10 hover:text-rose-500 dark:text-rose-400 dark:hover:text-rose-300',
+        compact && 'h-7 px-2',
+        className,
+      )}
+    >
+      <CircleDot className="size-3.5 shrink-0" aria-hidden />
+      <span>{stopping ? (zh ? '正在停止…' : 'Stopping…') : label}</span>
+    </Button>
   );
 }

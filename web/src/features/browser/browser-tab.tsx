@@ -5,10 +5,10 @@ import { WorkspaceTreeControlContext } from '@/features/right-workspace/workspac
 import { loadAttachment } from '@/features/chat/attachments/attachment-load';
 import { deliverExternalIntake } from '@/features/chat/composer/external-intake-receiver';
 import { dispatchFillChatComposer } from '@/features/chat/composer/fill-composer-dispatch';
-import { BrowserStopButton } from '@/features/browser-preview/browser-stop-button';
 import { ManagedBrowserVaultMenu } from '@/features/browser-preview/managed-browser-vault-menu';
 import { extractVaultOrigin } from '@/features/browser-preview/browser-vault-api';
-import { canResumeWait, useBrowserPreviewStatus, useManagedBrowserControl } from '@/features/browser-preview/managed-browser-control';
+import { MuseBrowserPanelHeader } from '@/features/browser-preview/browser-panel-header';
+import { useBrowserPreviewStatus, useManagedBrowserControl } from '@/features/browser-preview/managed-browser-control';
 import { ManagedBrowserSurface } from '@/features/browser-preview/managed-browser-view';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useChatSessionStore } from '@/features/chat/session/chat-session-store';
@@ -68,7 +68,7 @@ export function BrowserTabView({ tab, scope, active }: { tab: Tab; scope: string
   const { data: browserPreview } = useBrowserPreviewStatus(active && !managedAttached && Boolean(state?.id) ? scope : null);
   const embeddedWait = browserPreview?.status === 'needs_user' && browserPreview.handoffBrowser === 'embedded'
     && state && state.id === browserPreview.browserTabId ? browserPreview : undefined;
-  const managed = useManagedBrowserControl(scope, tab.id, active && managedAttached, managedState?.sessionId);
+  const managed = useManagedBrowserControl(scope, tab.id, active && managedAttached, managedState?.sessionId, { nativeView: true });
   const managedStatus = managed.status;
   const vaultOrigin = managedStatus?.ownControl && managedStatus.vaultAvailable ? extractVaultOrigin(managedStatus.url) : undefined;
   const managedActive = managedAttached && (!managed.resolved || Boolean(managedStatus));
@@ -395,7 +395,33 @@ export function BrowserTabView({ tab, scope, active }: { tab: Tab; scope: string
   if (!active) return <div ref={content} hidden />;
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-browser-tab>
-      <form data-workspace-toolbar className="flex h-10 shrink-0 items-center gap-1 border-b border-edge-subtle bg-surface-inset px-2" onSubmit={(event) => { event.preventDefault(); void navigate(); }}>
+      {managedActive ? (
+        <>
+          <MuseBrowserPanelHeader
+            status={managedStatus}
+            zh={zh}
+            busy={managed.busy}
+            fallbackUrl={state?.url}
+            fallbackNeedsUser={managedState?.status === 'needs_user'}
+            fallbackActionLabel={managedState?.actionLabel}
+            vaultSlot={vaultOrigin && managedStatus ? (
+              <ManagedBrowserVaultMenu
+                conversationId={scope}
+                clientId={managed.clientId}
+                epoch={managedStatus.controlEpoch}
+                origin={vaultOrigin}
+                zh={zh}
+              />
+            ) : null}
+            onTakeover={() => { void managed.changeControl('takeover'); }}
+            onHandback={() => { void managed.changeControl('handback'); }}
+            onStop={() => { void managed.stopTask(); }}
+          />
+          {managed.error ? <p role="alert" className="border-b border-edge bg-rose-500/5 px-3.5 py-1.5 text-xs text-rose-500">{managed.error}</p> : null}
+        </>
+      ) : null}
+
+      <form data-workspace-toolbar className="flex h-9 shrink-0 items-center gap-1 border-b border-edge-subtle bg-surface-base px-2" onSubmit={(event) => { event.preventDefault(); void navigate(); }}>
         <button type="button" className={control} aria-label={zh ? '网页后退' : 'Browser back'} disabled={!state?.canGoBack} onClick={() => command('back')}><ArrowLeft className="size-3.5" /></button>
         <button type="button" className={control} aria-label={zh ? '网页前进' : 'Browser forward'} disabled={!state?.canGoForward} onClick={() => command('forward')}><ArrowRight className="size-3.5" /></button>
         <button type="button" className={control} aria-label={state?.loading ? (zh ? '停止加载网页' : 'Stop loading page') : (zh ? '刷新网页' : 'Reload page')} disabled={!state?.url && !state?.loading} onClick={() => command(state?.loading ? 'stop' : 'reload')}>{state?.loading ? <X className="size-3.5" /> : <RotateCw className="size-3.5" />}</button>
@@ -473,68 +499,6 @@ export function BrowserTabView({ tab, scope, active }: { tab: Tab; scope: string
 
       {showSiteLogin && loginOrigin && state && api?.siteLogin ? <BrowserSiteLogin key={loginOrigin}
         tabId={state.id} origin={loginOrigin} send={api.siteLogin} zh={zh} /> : null}
-
-      {managedActive ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-edge bg-surface-panel px-3 py-2 text-xs text-fg">
-          <div className="flex min-w-0 flex-[1_1_12rem] items-center gap-2">
-            <span
-              className={`size-2 shrink-0 rounded-full ${
-                managedStatus?.ownControl
-                  ? 'bg-accent'
-                  : managedStatus?.privacyPaused
-                    ? 'bg-fg-subtle'
-                    : managedStatus?.status === 'needs_user' || managedState?.status === 'needs_user'
-                      ? 'animate-pulse bg-amber-500'
-                      : 'animate-pulse bg-emerald-500'
-              }`}
-              aria-hidden
-            />
-            <span role="status" className="min-w-0 break-words font-medium">
-              {managedStatus?.ownControl
-                ? (zh ? '你正在操作，助手已暂停' : 'You are in control · Agent paused')
-                : managedStatus?.privacyPaused
-                  ? (zh ? `${managedStatus.controlOwner || '另一台设备'} 正在操作` : `${managedStatus.controlOwner || 'Another device'} has control`)
-                  : managedStatus?.assistanceStatus === 'queued' || managedStatus?.assistanceStatus === 'resuming'
-                    ? (zh ? '控制权已交还，正在自动继续任务…' : 'Control returned — resuming task…')
-                    : managedStatus?.status === 'needs_user' || managedState?.status === 'needs_user'
-                      ? (managedStatus?.reason || (zh ? '浏览器已保持打开，等待你操作' : 'Browser open — waiting for your action'))
-                      : (managedStatus?.actionLabel || managedState?.actionLabel || (zh ? 'Agent 正在操作浏览器' : 'Agent is operating the browser'))}
-            </span>
-          </div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            {vaultOrigin && managedStatus && (
-              <ManagedBrowserVaultMenu conversationId={scope} clientId={managed.clientId} epoch={managedStatus.controlEpoch} origin={vaultOrigin} zh={zh} />
-            )}
-            {canResumeWait(managedStatus) ? (
-                <button type="button"
-                  className="inline-flex h-7 items-center gap-1 rounded-md border border-edge bg-surface-base px-2.5 text-xs text-fg hover:bg-surface-hover disabled:opacity-50"
-                  disabled={managed.busy}
-                  onClick={() => void managed.changeControl('handback')}>
-                  {zh ? '已完成，继续' : 'Done, resume'}
-                </button>
-              ) : null}
-            {managedStatus && !managedStatus.privacyPaused ? (
-              <button type="button"
-                className={`inline-flex h-7 items-center gap-1 rounded-md px-2.5 text-xs font-medium disabled:opacity-50 ${
-                  managedStatus.ownControl || managedStatus.status === 'needs_user'
-                    ? 'bg-accent text-white hover:opacity-90'
-                    : 'border border-edge bg-surface-base text-fg hover:bg-surface-hover'
-                }`}
-                disabled={managed.busy || managedStatus.approvalPending || managedStatus.takeoverPending || managedStatus.assistanceStatus === 'queued' || managedStatus.assistanceStatus === 'resuming'}
-                onClick={() => void managed.changeControl(managedStatus.ownControl ? 'handback' : 'takeover')}>
-                {managedStatus.ownControl
-                  ? (zh ? '完成并交还' : 'Done, hand back')
-                  : (zh ? '接管浏览器' : 'Take control')}
-              </button>
-            ) : null}
-            {managedStatus && !managedStatus.stopped ? (
-              <BrowserStopButton key={managedStatus.browserSessionId} zh={zh} disabled={managed.busy}
-                onStop={() => void managed.stopTask()} />
-            ) : null}
-          </div>
-          {managed.error ? <p role="alert" className="w-full text-red-500">{managed.error}</p> : null}
-        </div>
-      ) : null}
 
       {embeddedWait ? (
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-edge bg-surface-inset px-3 py-2 text-xs">

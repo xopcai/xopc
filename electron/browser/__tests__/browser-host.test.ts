@@ -230,4 +230,23 @@ describe('readOnly in-page Stop pill hit-test', () => {
       expect.objectContaining({ kind: 'overlay-stop', sessionId: 'sess-stop', conversationId: 'conv-stop' }),
     );
   });
+
+  it('focuses native WebContents immediately when transitioning from readOnly to interactive takeover with unchanged bounds', async () => {
+    const host = new EmbeddedBrowserHost(win);
+    await host.executeManagedCommand({
+      version: 1,
+      op: 'createSession',
+      sessionId: 'sess-focus',
+      conversationId: 'conv-focus',
+    });
+    const view = mocks.views.at(-1);
+    view.webContents.focus = vi.fn();
+    const tabId = (host as unknown as { managedSessions: Map<string, { activeTabId: string }> }).managedSessions.get('sess-focus')!.activeTabId;
+    host.present(tabId, { x: 0, y: 0, width: 600, height: 800 }, { readOnly: true });
+    expect(view.webContents.focus).not.toHaveBeenCalled();
+
+    // Same bounds, readOnly flips to false (user clicked Take control) -> must focus WebContents immediately.
+    host.present(tabId, { x: 0, y: 0, width: 600, height: 800 }, { readOnly: false });
+    expect(view.webContents.focus).toHaveBeenCalledOnce();
+  });
 });

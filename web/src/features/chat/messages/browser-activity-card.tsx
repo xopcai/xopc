@@ -1,14 +1,29 @@
-import { ArrowUpRight, CheckCircle2, CreditCard, Globe, Hand, KeyRound, Lock, Maximize2, ShieldCheck } from 'lucide-react';
+import { CheckCircle2, CreditCard, Globe, Hand, KeyRound, ShieldCheck } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
-import { projectBrowserActivityDetails, toolActivityId, type BrowserActivityDriver, type BrowserActivityStep, type TurnOutcomeDeliverable } from '@xopcai/gateway-contract';
+import { projectBrowserActivityDetails, toolActivityId, type BrowserActivityDriver, type TurnOutcomeDeliverable } from '@xopcai/gateway-contract';
 
 import { Button } from '@/components/ui/button';
 import { useEmbeddedBrowserStore } from '@/features/browser/browser-store';
-import { localizeActionLabel, resolveBrowserDriver, resolveBrowserOpenAction, resolveBrowserSite, resolveBrowserSourceLabel } from '@/features/browser-preview/browser-activity-presentation';
+import {
+  localizeActionLabel,
+  resolveBrowserDriver,
+  resolveBrowserOpenAction,
+  resolveBrowserSite,
+  resolveBrowserSourceLabel,
+} from '@/features/browser-preview/browser-activity-presentation';
 import { BrowserStopButton } from '@/features/browser-preview/browser-stop-button';
 import { useLiveBrowserCardRegistry } from '@/features/browser-preview/live-browser-card-registry';
-import { assistanceHint, assistanceTitle, canResumeWait, isChromePreviewPaused, openBrowserActivity, resumeManagedBrowserTask, stopManagedBrowserTask, useBrowserPreviewStatus, type BrowserPreviewStatus } from '@/features/browser-preview/managed-browser-control';
+import {
+  assistanceTitle,
+  canResumeWait,
+  isChromePreviewPaused,
+  openBrowserActivity,
+  resumeManagedBrowserTask,
+  stopManagedBrowserTask,
+  useBrowserPreviewStatus,
+  type BrowserPreviewStatus,
+} from '@/features/browser-preview/managed-browser-control';
 import { ManagedBrowserThumbnail } from '@/features/browser-preview/managed-browser-thumbnail';
 import { parseToolResult } from '@/features/chat/tool-results/parse-tool-result';
 import { AttachmentRenderer } from '@/features/chat/attachments/attachment-renderer';
@@ -28,7 +43,6 @@ export function browserActivityForTurn(content: MessageContent[]) {
   let waitId: string | undefined;
   let verified = false;
   let running = false;
-  const steps: BrowserActivityStep[] = [];
   const artifacts = new Map<string, TurnOutcomeDeliverable>();
   for (const block of content) {
     if (block.type !== 'tool_use') continue;
@@ -51,19 +65,15 @@ export function browserActivityForTurn(content: MessageContent[]) {
       waitId = details.waitId;
     }
     for (const item of details?.artifacts ?? []) artifacts.set(item.artifactId, item);
-    for (const step of details?.browserSteps ?? []) {
-      const previous = steps.at(-1);
-      if (previous?.action !== step.action || previous.site !== step.site || previous.result !== step.result) steps.push(step);
-    }
   }
   if (!running && !sessionId && !issue && artifacts.size === 0) return undefined;
-  return { sessionId, driver, site, issue, waitId, running, verified, files: [...artifacts.values()], steps: steps.slice(-20) };
+  return { sessionId, driver, site, issue, waitId, running, verified, files: [...artifacts.values()] };
 }
 
 type BrowserActivity = NonNullable<ReturnType<typeof browserActivityForTurn>>;
 const emptyBrowserActivity: BrowserActivity = {
   sessionId: undefined, driver: undefined, site: undefined, issue: undefined, waitId: undefined,
-  running: false, verified: false, files: [], steps: [],
+  running: false, verified: false, files: [],
 };
 
 export function browserTargetForTurn(data: BrowserPreviewStatus | undefined, activity: BrowserActivity | undefined, streaming: boolean, runId?: string) {
@@ -127,13 +137,15 @@ function OutcomeReceiptThumbnail({ conversationId, runId, zh }: {
 
   if (!src) return null;
   return (
-    <div className="border-t border-edge-subtle bg-surface-inset">
-      <img
-        src={src}
-        alt={zh ? '任务完成时的页面快照' : 'Page snapshot at task completion'}
-        draggable={false}
-        className="block aspect-[16/9] max-h-36 w-full select-none object-cover object-top"
-      />
+    <div className="px-3 pb-3">
+      <div className="overflow-hidden rounded-xl border border-edge-subtle bg-surface-inset">
+        <img
+          src={src}
+          alt={zh ? '任务完成时的页面快照' : 'Page snapshot at task completion'}
+          draggable={false}
+          className="block aspect-[16/10] max-h-40 w-full select-none object-cover object-top"
+        />
+      </div>
     </div>
   );
 }
@@ -219,37 +231,35 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
   const source = resolveBrowserSourceLabel(driver, zh);
   const issue = activity.issue ? issueLabels[activity.issue]?.[zh ? 0 : 1] ?? (zh ? '浏览器操作未完成' : 'Browser operation did not complete') : undefined;
   const site = resolveBrowserSite(target, activity.site);
-  const isSecure = Boolean(target?.url?.startsWith('https://'));
   const liveNarration = localizeActionLabel(target?.actionLabel, zh);
   const expanded = needsUser || human || resuming || target?.approvalPending || target?.takeoverPending || (!issue && !activity.files.length && (activity.running || Boolean(target)));
 
-  const needsUserTitle = assistanceTitle(target?.assistanceCategory, zh);
   const pending = stopping || resumingWait;
   const blocking = Boolean(target?.approvalPending || target?.takeoverPending || resuming);
-  const title = stopped ? (zh ? '浏览器任务已停止' : 'Browser task stopped')
-    : target?.approvalPending ? (zh ? '等待你的安全授权确认' : 'Approval needed to continue')
-    : target?.takeoverPending ? (zh ? '正在交接控制权…' : 'Transferring control…')
-    : human ? (zh ? '浏览器已由人工接管' : 'Browser under manual control')
-    : needsUser && !resuming ? needsUserTitle
-      : resuming ? (zh ? '控制权已交还，正在自动继续…' : 'Control returned — resuming…')
-        : availableFiles.length ? (zh ? `已下载 ${availableFiles.length} 个文件` : `Downloaded ${availableFiles.length} ${availableFiles.length === 1 ? 'file' : 'files'}`)
-          : failedFiles.length ? (zh ? '文件未能交付' : 'Files could not be delivered')
-            : chromePreviewPaused ? (zh ? 'Chrome 预览已暂停' : 'Chrome preview paused')
-              : issue ?? (liveNarration && (activity.running || target) ? liveNarration
-                : activity.running || target ? (zh ? '正在浏览网页' : 'Browsing the web')
-                  : activity.verified ? (zh ? '已浏览网页' : 'Browsed the web')
-                    : activity.waitId ? (zh ? '曾请求人工接管' : 'Manual takeover was requested')
-                      : (zh ? '已使用浏览器' : 'Used the browser'));
+
+  const heading = expanded && !stopped
+    ? (zh ? '浏览器' : 'Browser')
+    : stopped ? (zh ? '已停止浏览' : 'Browser stopped')
+      : availableFiles.length ? (zh ? `已下载 ${availableFiles.length} 个文件` : `Downloaded ${availableFiles.length} ${availableFiles.length === 1 ? 'file' : 'files'}`)
+        : failedFiles.length ? (zh ? '文件未能交付' : 'Files could not be delivered')
+          : issue ?? (zh ? '浏览器' : 'Browser');
+
+  const statusLine = stopped ? (site || (zh ? '任务已停止' : 'Task stopped'))
+    : target?.approvalPending ? (zh ? '等待你的安全确认' : 'Approval required')
+      : target?.takeoverPending ? (zh ? '正在交接控制权…' : 'Taking control…')
+        : human ? [zh ? '你正在接管' : "You're in control", site].filter(Boolean).join(' · ')
+          : needsUser && !resuming ? [assistanceTitle(target?.assistanceCategory, zh), site].filter(Boolean).join(' · ')
+            : resuming ? (zh ? '正在继续任务…' : 'Resuming…')
+              : chromePreviewPaused ? (zh ? 'Chrome 预览已暂停' : 'Chrome preview paused')
+                : expanded ? [liveNarration || (zh ? '正在操作' : 'Working'), site].filter(Boolean).join(' · ')
+                  : [site, source].filter(Boolean).join(' · ') || (zh ? '已完成' : 'Done');
 
   const openAction = resolveBrowserOpenAction(target, zh);
-
   const openWatch = target && conversationId
     ? () => openBrowserActivity(conversationId, target, needsUser && !blocking && target.mode === 'managed')
     : undefined;
   const canResumeDirectly = Boolean(canResumeWait(target) && conversationId);
   const canStopTask = Boolean(target && conversationId && target.mode === 'managed' && !stopped && target.status !== 'ended');
-  const showHeaderOpenButton = Boolean(openWatch && (!expanded || (!showInlineViewport && !needsUser && !blocking)));
-  const showAssistanceActions = Boolean(expanded && !stopped && needsUser && !blocking && (openWatch || canResumeDirectly));
 
   const runAction = async (action: 'resume' | 'stop') => {
     if (!target || !conversationId || pending) return;
@@ -270,116 +280,119 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
   };
 
   return (
-    <section ref={card} data-browser-activity data-browser-activity-live={isLiveCard ? 'true' : undefined}
+    <section
+      ref={card}
+      data-browser-activity
+      data-browser-activity-live={isLiveCard ? 'true' : undefined}
       data-browser-wait-id={needsUser ? target.assistanceId : undefined}
       data-browser-activity-state={stopped ? 'stopped' : needsUser ? 'needs-user' : expanded ? 'active' : 'summary'}
-      className={`w-full max-w-md self-start overflow-hidden rounded-2xl border bg-surface-panel text-sm ${
+      className={`w-full max-w-[21rem] self-start overflow-hidden rounded-2xl border bg-surface-panel text-sm ${
         needsUser ? 'border-amber-500/45' : 'border-edge'
-      }`}>
-      {/* Muse-style compact mini-browser header */}
-      <div className="flex items-center gap-2.5 px-3 py-2.5">
-        <span className={`flex size-7 shrink-0 items-center justify-center rounded-lg ${
-          needsUser ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400' : 'bg-surface-base text-fg-muted'
-        }`} aria-hidden>
+      }`}
+    >
+      {/* Muse-style compact card header */}
+      <div className="flex items-center gap-2.5 px-3.5 py-3">
+        <span
+          className={`flex size-8 shrink-0 items-center justify-center rounded-xl ${
+            needsUser
+              ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+              : expanded && !stopped
+                ? 'bg-accent/15 text-accent'
+                : 'bg-surface-base text-fg-muted'
+          }`}
+          aria-hidden
+        >
           {needsUser ? (
-            target?.assistanceCategory === 'login' ? <KeyRound className="size-3.5" />
-              : target?.assistanceCategory === 'payment' ? <CreditCard className="size-3.5" />
-                : target?.assistanceCategory === 'captcha' || target?.assistanceCategory === 'mfa' ? <ShieldCheck className="size-3.5" />
-                  : <Hand className="size-3.5" />
-          ) : <Globe className="size-3.5" />}
+            target?.assistanceCategory === 'login' ? <KeyRound className="size-4" />
+              : target?.assistanceCategory === 'payment' ? <CreditCard className="size-4" />
+                : target?.assistanceCategory === 'captcha' || target?.assistanceCategory === 'mfa' ? <ShieldCheck className="size-4" />
+                  : <Hand className="size-4" />
+          ) : <Globe className="size-4" />}
         </span>
         <div className="min-w-0 flex-1" role="status">
-          <div className="flex items-center gap-1.5">
+          <p className="truncate text-[13px] font-semibold leading-tight text-fg">{heading}</p>
+          <p className="mt-0.5 flex items-center gap-1.5 truncate text-xs text-fg-muted">
             {expanded && !stopped ? (
-              <span className={`size-1.5 shrink-0 rounded-full ${
-                needsUser ? 'motion-safe:animate-pulse bg-amber-500'
-                  : human ? 'bg-accent'
-                    : 'motion-safe:animate-pulse bg-emerald-500'
-              }`} aria-hidden />
+              <span
+                className={`size-1.5 shrink-0 rounded-full ${
+                  needsUser ? 'motion-safe:animate-pulse bg-amber-500'
+                    : human ? 'bg-accent'
+                      : 'motion-safe:animate-pulse bg-emerald-500'
+                }`}
+                aria-hidden
+              />
             ) : null}
-            <p className="truncate text-[13px] font-medium text-fg">{title}</p>
-          </div>
-          <p className="flex items-center gap-1 truncate text-xs text-fg-muted">
-            {isSecure ? <Lock className="size-2.5 shrink-0 opacity-75" aria-hidden /> : null}
-            <span className="truncate">{[site, source].filter(Boolean).join(' · ')}</span>
+            <span className="truncate">{statusLine}</span>
           </p>
         </div>
-        {(showHeaderOpenButton || (expanded && !stopped && canStopTask)) ? (
-          <div className="flex shrink-0 items-center gap-1">
-            {showHeaderOpenButton && openWatch ? (
-              <Button type="button" variant={needsUser && !blocking ? 'primary' : 'secondary'} className="h-7 gap-1 px-2 text-xs"
-                disabled={pending} onClick={openWatch}>
-                {openAction}
-                <ArrowUpRight className="size-3" aria-hidden />
-              </Button>
-            ) : null}
-            {expanded && !stopped && canStopTask ? (
-              <BrowserStopButton key={target?.browserSessionId} zh={zh} disabled={pending} stopping={stopping}
-                onStop={() => void runAction('stop')} />
-            ) : null}
-          </div>
+        {expanded && !stopped && canStopTask ? (
+          <BrowserStopButton
+            key={target?.browserSessionId}
+            zh={zh}
+            compact
+            disabled={pending}
+            stopping={stopping}
+            onStop={() => void runAction('stop')}
+          />
         ) : null}
       </div>
 
-      {/* Inline Live Mini-Browser Viewport */}
+      {/* Muse-style inset live viewport preview */}
       {expanded && !stopped && showInlineViewport && canShowThumbnail && conversationId ? (
-        <div className="group/viewport relative border-t border-edge-subtle bg-surface-inset">
-          {openWatch ? (
-            <button
-              type="button"
-              disabled={pending} onClick={openWatch}
-              className="relative block w-full cursor-pointer text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
-              aria-label={openAction}
-            >
+        <div className="px-3 pb-2.5">
+          <div className="overflow-hidden rounded-xl border border-edge-subtle bg-surface-inset">
+            {openWatch ? (
+              <button
+                type="button"
+                disabled={pending}
+                onClick={openWatch}
+                className="block w-full cursor-pointer text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
+                aria-label={openAction}
+              >
+                <ManagedBrowserThumbnail key={canShowThumbnail} conversationId={conversationId} sessionId={canShowThumbnail} zh={zh} />
+              </button>
+            ) : (
               <ManagedBrowserThumbnail key={canShowThumbnail} conversationId={conversationId} sessionId={canShowThumbnail} zh={zh} />
-              <span className="pointer-events-none absolute right-2 top-2 inline-flex items-center gap-1 rounded-full bg-black/60 px-2 py-0.5 text-[11px] font-medium text-white opacity-85 backdrop-blur-xs transition-opacity group-hover/viewport:opacity-100">
-                <Maximize2 className="size-3" aria-hidden />
-                {zh ? '放大' : 'Expand'}
-              </span>
-            </button>
-          ) : (
-            <ManagedBrowserThumbnail key={canShowThumbnail} conversationId={conversationId} sessionId={canShowThumbnail} zh={zh} />
-          )}
+            )}
+          </div>
         </div>
       ) : null}
 
-      {/* Muse-style Sentinel reason & privacy banner when user assistance is needed */}
-      {expanded && !stopped && needsUser && !blocking ? (
-        <div className="space-y-1 border-t border-edge-subtle bg-amber-500/5 px-3 py-2 text-xs text-fg">
-          {target.reason && <p className="break-words">{target.reason}</p>}
-          {target.mode === 'managed' && <p className="leading-5 text-fg-muted">{assistanceHint(target.assistanceCategory, zh)}</p>}
-        </div>
+      {/* Concise reason when user action is required */}
+      {expanded && !stopped && needsUser && !blocking && target?.reason ? (
+        <p className="px-3.5 pb-2.5 text-xs leading-relaxed text-fg-muted">{target.reason}</p>
       ) : null}
 
-      {/* Assistance actions when user intervention is explicitly required */}
-      {showAssistanceActions ? (
-        <div className="flex flex-wrap items-center gap-1.5 border-t border-edge-subtle bg-surface-base/60 px-3 py-2">
+      {/* Muse-style full-width bottom CTA button ("Open tab" / "Take control") */}
+      {expanded && !stopped && (openWatch || (needsUser && !blocking && canResumeDirectly)) ? (
+        <div className="flex flex-col gap-1.5 px-3 pb-3">
           {openWatch ? (
             <Button
               type="button"
-              variant="primary"
-              disabled={pending} onClick={openWatch}
-              className="h-7 gap-1 px-2.5 text-xs"
+              variant={needsUser && !blocking ? 'primary' : 'secondary'}
+              disabled={pending}
+              onClick={openWatch}
+              className="h-9 w-full justify-center rounded-xl text-xs font-medium"
             >
               {openAction}
             </Button>
           ) : null}
-          {canResumeDirectly ? (
+          {needsUser && !blocking && canResumeDirectly ? (
             <Button
               type="button"
-              variant="secondary"
+              variant="ghost"
               disabled={pending}
               onClick={() => { void runAction('resume'); }}
-              className="h-7 gap-1 px-2 text-xs"
+              className="h-8 w-full justify-center gap-1.5 rounded-xl text-xs text-fg-muted hover:text-fg"
             >
-              <CheckCircle2 className="size-3" aria-hidden />
+              <CheckCircle2 className="size-3.5" aria-hidden />
               {resumingWait ? (zh ? '正在继续…' : 'Resuming…') : (zh ? '已完成，继续' : 'Done, resume')}
             </Button>
           ) : null}
         </div>
       ) : null}
 
-      {actionError && <p role="alert" className="px-3 py-2 text-xs text-danger">{actionError}</p>}
+      {actionError && <p role="alert" className="px-3.5 pb-3 text-xs text-danger">{actionError}</p>}
 
       {/* Post-run visual receipt thumbnail (only clean Agent-completed snapshots) */}
       {!expanded && !stopped && conversationId && data?.status === 'ended' && data.outcome === 'completed'
@@ -387,9 +400,9 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
           <OutcomeReceiptThumbnail conversationId={conversationId} runId={data.runId} zh={zh} />
         ) : null}
 
-      {/* Post-run receipt details / issues / downloaded files / collapsible steps */}
-      {(activity.issue === 'oauth_redirect' || activity.issue === 'chrome_control_stopped' || availableFiles.length > 0 || failedFiles.length > 0 || activity.steps.length > 0) ? (
-        <div className="space-y-2 border-t border-edge-subtle px-3 py-2.5">
+      {/* Post-run deliverables & actionable issues only (no repetitive step log) */}
+      {(activity.issue === 'oauth_redirect' || activity.issue === 'chrome_control_stopped' || availableFiles.length > 0 || failedFiles.length > 0) ? (
+        <div className="space-y-2 border-t border-edge-subtle px-3.5 py-2.5">
           {activity.issue === 'oauth_redirect' ? (
             <p className="text-xs text-fg-muted">{zh ? '可从站点原入口重新发起登录。' : 'You can start sign-in again from the original site.'}</p>
           ) : null}
@@ -404,29 +417,8 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
               {zh ? '未能交付' : 'Unavailable'} · {failedFiles.map(file => file.title).join(', ')}
             </p>
           ) : null}
-          {activity.steps.length ? (
-            <details className="text-xs text-fg-muted">
-              <summary className="cursor-pointer py-0.5 select-none">{zh ? `浏览步骤（${activity.steps.length}）` : `Browser steps (${activity.steps.length})`}</summary>
-              <ol className="ms-4 mt-1 list-decimal space-y-1">
-                {activity.steps.map((step, index) => (
-                  <li key={index}>{[
-                    stepLabels[step.action][zh ? 0 : 1], step.site,
-                    step.result === 'incomplete' ? (zh ? '未完成' : 'Incomplete') : undefined,
-                  ].filter(Boolean).join(' · ')}</li>
-                ))}
-              </ol>
-            </details>
-          ) : null}
         </div>
       ) : null}
     </section>
   );
 }
-
-const stepLabels = {
-  navigate: ['打开网站', 'Open website'],
-  read: ['查看页面', 'Read page'],
-  interact: ['操作网页', 'Interact with page'],
-  download: ['下载文件', 'Download files'],
-  assist: ['请求人工操作', 'Request manual input'],
-} as const;

@@ -77,14 +77,15 @@ describe('BrowserActivityCard streamlined controls and ChatFloatingBrowserBar', 
       // No collapse/expand toggle
       expect(container.querySelector('button[aria-expanded]')).toBeNull();
 
-      // Buttons: only Stop task in header + clickable viewport thumbnail (no separate Open browser / Take control footer buttons)
+      // Muse card layout: Stop in header, live preview, and single full-width Open tab button (no Browser steps clutter)
       const buttons = Array.from(container.querySelectorAll('button'));
       expect(buttons.some((btn) => /接管浏览器|Take control/.test(btn.textContent ?? ''))).toBe(false);
-      expect(buttons.some((btn) => /打开浏览器|Open browser/.test(btn.textContent ?? ''))).toBe(false);
-      expect(buttons.some((btn) => /停止任务|Stop task/.test(btn.textContent ?? ''))).toBe(true);
+      expect(buttons.some((btn) => /打开标签页|Open tab/.test(btn.textContent ?? ''))).toBe(true);
+      expect(buttons.some((btn) => /停止|Stop/.test(btn.textContent ?? ''))).toBe(true);
+      expect(container.querySelector('details')).toBeNull();
 
-      // Clicking the live viewport opens the browser
-      const viewportButton = buttons.find((btn) => /打开浏览器|Open browser/.test(btn.getAttribute('aria-label') ?? ''));
+      // Clicking the live viewport or Open tab opens the browser
+      const viewportButton = buttons.find((btn) => /打开标签页|Open tab/.test(btn.getAttribute('aria-label') ?? ''));
       expect(viewportButton).toBeDefined();
       await act(async () => { viewportButton!.click(); });
       expect(preview.openBrowserActivity).toHaveBeenCalledWith('conv-1', preview.data, false);
@@ -212,7 +213,7 @@ describe('BrowserActivityCard streamlined controls and ChatFloatingBrowserBar', 
       const buttons = Array.from(container.querySelectorAll('button'));
       expect(buttons.some((btn) => /接管浏览器|Take control/.test(btn.textContent ?? ''))).toBe(true);
       expect(buttons.some((btn) => /已完成，继续|Done, resume/.test(btn.textContent ?? ''))).toBe(true);
-      expect(buttons.some((btn) => /停止任务|Stop task/.test(btn.textContent ?? ''))).toBe(true);
+      expect(buttons.some((btn) => /停止|Stop/.test(btn.textContent ?? ''))).toBe(true);
     } finally {
       await act(async () => root.unmount());
       vi.unstubAllGlobals();

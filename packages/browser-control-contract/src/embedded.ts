@@ -1,5 +1,5 @@
 import type { BrowserActionInput, BrowserControlResult } from './index.js';
-import type { ManagedViewportPreset, RemoteFocusInfo } from './managed-live.js';
+import type { ManagedBrowserTabSummary, ManagedViewportPreset, RemoteFocusInfo } from './managed-live.js';
 
 export const EMBEDDED_BROWSER_CONTROL_TOOL = 'desktop.embedded_browser.control';
 export const DESKTOP_MANAGED_BROWSER_TOOL = 'desktop.managed_browser.control';
@@ -447,6 +447,22 @@ export type DesktopManagedBrowserRequest =
       op: 'closePublisherPage';
       sessionId: string;
       publisherId: string;
+    }
+  | {
+      version: typeof EMBEDDED_BROWSER_PROTOCOL_VERSION;
+      op: 'startScreencast';
+      sessionId: string;
+      streamId: string;
+      url: string;
+      maxWidth?: number;
+      maxHeight?: number;
+      quality?: number;
+    }
+  | {
+      version: typeof EMBEDDED_BROWSER_PROTOCOL_VERSION;
+      op: 'stopScreencast';
+      sessionId: string;
+      streamId: string;
     };
 
 export interface DesktopManagedBrowserReply {
@@ -454,6 +470,8 @@ export interface DesktopManagedBrowserReply {
   ok: boolean;
   result?: BrowserControlResult;
   vault?: { filledUsername: boolean; filledPassword: boolean } | { filled: boolean };
+  tabs?: ManagedBrowserTabSummary[];
+  screencastStarted?: boolean;
   frame?: {
     data: string;
     mimeType: 'image/jpeg' | 'image/png';
@@ -494,9 +512,15 @@ export const DESKTOP_MANAGED_BROWSER_DESCRIPTOR = {
           'setViewportPreset',
           'openPublisherPage',
           'closePublisherPage',
+          'startScreencast',
+          'stopScreencast',
         ],
       },
       sessionId: { type: 'string', minLength: 1, maxLength: 128 },
+      streamId: { type: 'string', minLength: 1, maxLength: 128 },
+      maxWidth: { type: 'integer', minimum: 160, maximum: 2560 },
+      maxHeight: { type: 'integer', minimum: 160, maximum: 2560 },
+      quality: { type: 'integer', minimum: 20, maximum: 100 },
       conversationId: { type: 'string', minLength: 1, maxLength: 128 },
       input: { type: 'object', additionalProperties: true },
       policy: { type: 'object', additionalProperties: true },

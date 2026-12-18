@@ -111,6 +111,15 @@ export const REMOTE_FOCUS_PROBE_SCRIPT = `(() => {
   };
 })()`;
 
+export type BrowserInteractiveModifier = 'Control' | 'Meta' | 'Alt' | 'Shift';
+
+export interface ManagedBrowserTabSummary {
+  id: string;
+  url: string;
+  title: string;
+  active: boolean;
+}
+
 export interface ManagedBrowserTakeoverCardMetadata {
   kind: 'browser_assistance_required';
   waitId: string;
@@ -135,6 +144,8 @@ export type ManagedDataChannelClientMessage =
             y: number;
             button?: 'left' | 'right' | 'middle';
             inputMode?: 'touch' | 'mouse';
+            clickCount?: 1 | 2 | 3;
+            modifiers?: BrowserInteractiveModifier[];
           }
         | {
             kind: 'wheel';
@@ -144,8 +155,10 @@ export type ManagedDataChannelClientMessage =
             deltaY: number;
           }
         | { kind: 'text'; text: string }
-        | { kind: 'key'; key: string }
-        | { kind: 'navigate'; action: 'back' | 'forward' | 'reload' };
+        | { kind: 'key'; key: string; modifiers?: BrowserInteractiveModifier[] }
+        | { kind: 'navigate'; action: 'back' | 'forward' | 'reload' }
+        | { kind: 'navigate'; action: 'goto'; url: string }
+        | { kind: 'tab'; action: 'activate' | 'close' | 'create'; tabId?: string; url?: string };
     }
   | { type: 'takeover'; browserSessionId?: string; assistanceId?: string }
   | { type: 'heartbeat'; epoch: number }
