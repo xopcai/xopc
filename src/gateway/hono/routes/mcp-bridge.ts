@@ -160,15 +160,16 @@ export function registerMcpBridgeRoutes(app: Hono, deps: AuthenticatedRouteDeps)
       }
       capabilityId = capability;
       // Capture the issuing attempt before dispatch. A late response must never enter a new turn.
-      const surfaces = context.conversationId
-        ? activeRuns.get(context.conversationId)?.pendingMcpSurfaces
-        : undefined;
+      const activeRun = context.conversationId ? activeRuns.get(context.conversationId) : undefined;
+      const surfaces = activeRun?.pendingMcpSurfaces;
+      const browserActivities = activeRun?.pendingMcpBrowser;
       const rawResult = await dispatcher.call(capabilityId, input, context, {
         ...contract, idempotencyKey: scopedMcpIdempotencyKey(principalId, capabilityId, idempotencyKey),
       });
       context.assertCurrent?.();
       const result = filterMcpOutputForProjects(capabilityId, rawResult, projectIds);
       surfaces?.record(capabilityId, idempotencyKey, result);
+      browserActivities?.record(capabilityId, idempotencyKey, result);
       status = 'succeeded';
       return c.json({ data: result });
     } catch (error) {

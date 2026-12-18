@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { resolveToolActivity, toolActivityId } from './tool-activity.js';
+import { isBrowserToolActivityId, resolveToolActivity, toolActivityId } from './tool-activity.js';
 
 describe('tool activity contract', () => {
   it('resolves explicit built-in and namespaced tool ids', () => {
@@ -46,6 +46,19 @@ describe('tool activity contract', () => {
   it('surfaces structured tool failures even when transport completion succeeded', () => {
     expect(resolveToolActivity('memory_search', 'completed', { details: { error: 'unavailable' } })).toMatchObject({
       category: 'memory', status: 'failed',
+    });
+  });
+
+  it('identifies built-in and MCP browser tools across naming formats', () => {
+    expect(isBrowserToolActivityId('browser_use')).toBe(true);
+    expect(isBrowserToolActivityId('xopc_browser_read')).toBe(true);
+    expect(isBrowserToolActivityId('xopc_browser_act')).toBe(true);
+    expect(isBrowserToolActivityId('xopc_browser_workflow')).toBe(true);
+    expect(isBrowserToolActivityId('mcp__xopc__xopc_browser_act')).toBe(true);
+    expect(isBrowserToolActivityId('xopc.browser.read')).toBe(true);
+    expect(isBrowserToolActivityId('read_file')).toBe(false);
+    expect(resolveToolActivity('mcp__xopc__xopc_browser_act', 'running')).toMatchObject({
+      category: 'navigation', action: 'open', source: 'internet', status: 'running',
     });
   });
 });

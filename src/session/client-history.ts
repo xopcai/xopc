@@ -1,5 +1,5 @@
 import { PROACTIVE_MESSAGE_TYPE, ProactiveProvenanceSchema, parseProactiveMessage, readRichUiDelivery, type ProactiveProvenance } from '@xopcai/gateway-contract';
-import { clarificationChoiceReceiptSchema, isAsyncHandleClientMessageId, isUserTurnDocument, normalizeAsyncHandleTrigger, parseAsyncHandleCompletionMessage, parseTurnOutcome, parseTaskResultDelivery, projectBrowserActivityDetails, sanitizeAssistantOutput, toolActivityId, stripUserMessageForDisplay, TASK_RESULT_DELIVERY_TYPE,
+import { clarificationChoiceReceiptSchema, isAsyncHandleClientMessageId, isBrowserToolActivityId, isUserTurnDocument, normalizeAsyncHandleTrigger, parseAsyncHandleCompletionMessage, parseTurnOutcome, parseTaskResultDelivery, projectBrowserActivityDetails, sanitizeAssistantOutput, toolActivityId, stripUserMessageForDisplay, TASK_RESULT_DELIVERY_TYPE,
   type AsyncHandleTrigger, type ClarificationChoiceReceipt, type TaskResultDelivery, type TurnOutcome, type UserTurnDocument } from '@xopcai/gateway-contract';
 
 import type { Message } from './types.js';
@@ -233,7 +233,7 @@ export function projectToolWaitDetails(value: unknown): { status: 'waiting'; kin
 
 function projectToolHistoryDetails(tool: string, details: unknown, isError?: boolean) {
   const toolId = toolActivityId(tool);
-  if (toolId === 'browser_use' || toolId === 'delegate_subagent') {
+  if (isBrowserToolActivityId(tool) || toolId === 'delegate_subagent') {
     const browser = projectBrowserActivityDetails(details);
     if (browser) return browser;
   }
@@ -243,7 +243,7 @@ function projectToolHistoryDetails(tool: string, details: unknown, isError?: boo
 }
 
 function projectToolHistoryArgs(tool: string, args: unknown): unknown {
-  if (toolActivityId(tool) !== 'browser_use' || !args || typeof args !== 'object' || Array.isArray(args)) return args;
+  if (!isBrowserToolActivityId(tool) || !args || typeof args !== 'object' || Array.isArray(args)) return args;
   const input = args as Record<string, unknown>;
   const url = typeof input.url === 'string' ? URL.parse(input.url) : null;
   return {
@@ -703,7 +703,7 @@ function rawAssistantContent(content: unknown, includeToolDetails: boolean): unk
       return sanitized === block.text ? value : { ...block, text: sanitized };
     }
     if (includeToolDetails) return value;
-    if (block.type !== 'toolCall' || typeof block.name !== 'string' || toolActivityId(block.name) !== 'browser_use') return value;
+    if (block.type !== 'toolCall' || typeof block.name !== 'string' || !isBrowserToolActivityId(block.name)) return value;
     return { ...block, arguments: projectToolHistoryArgs(block.name, block.arguments) };
   });
 }

@@ -1,7 +1,7 @@
 import { CheckCircle2, CreditCard, Globe, Hand, KeyRound, ShieldCheck } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
-import { projectBrowserActivityDetails, toolActivityId, type BrowserActivityDriver, type TurnOutcomeDeliverable } from '@xopcai/gateway-contract';
+import { isBrowserToolActivityId, projectBrowserActivityDetails, toolActivityId, type BrowserActivityDriver, type TurnOutcomeDeliverable } from '@xopcai/gateway-contract';
 
 import { Button } from '@/components/ui/button';
 import { useEmbeddedBrowserStore } from '@/features/browser/browser-store';
@@ -35,6 +35,23 @@ import { useRightWorkspaceStore } from '@/stores/right-workspace-store';
 
 import type { MessageContent } from './messages.types';
 
+function extractBrowserDetails(block: Extract<MessageContent, { type: 'tool_use' }>, isBrowserTool: boolean) {
+  const parsed = parseToolResult(block.result);
+  const direct = projectBrowserActivityDetails(parsed.details ?? block.details);
+  if (direct) return direct;
+  if (isBrowserTool && typeof block.result === 'string') {
+    const trimmed = block.result.trim();
+    if (trimmed.startsWith('{')) {
+      try {
+        return projectBrowserActivityDetails(JSON.parse(trimmed));
+      } catch {
+        // ignore non-JSON tool text
+      }
+    }
+  }
+  return undefined;
+}
+
 export function browserActivityForTurn(content: MessageContent[]) {
   let sessionId: string | undefined;
   let driver: BrowserActivityDriver | undefined;
@@ -46,11 +63,12 @@ export function browserActivityForTurn(content: MessageContent[]) {
   const artifacts = new Map<string, TurnOutcomeDeliverable>();
   for (const block of content) {
     if (block.type !== 'tool_use') continue;
+    const isBrowserTool = isBrowserToolActivityId(block.name);
     const toolId = toolActivityId(block.name);
-    if (toolId !== 'browser_use' && toolId !== 'delegate_subagent') continue;
-    const details = projectBrowserActivityDetails(parseToolResult(block.result).details ?? block.details);
+    if (!isBrowserTool && toolId !== 'delegate_subagent') continue;
+    const details = extractBrowserDetails(block, isBrowserTool);
     const input = block.input as { mode?: unknown } | undefined;
-    running ||= block.status === 'running' && (toolId === 'browser_use' || input?.mode === 'browser');
+    running ||= block.status === 'running' && (isBrowserTool || input?.mode === 'browser');
     const activity = details?.browserActivity;
     if (activity) {
       sessionId = activity.sessionId ?? sessionId;

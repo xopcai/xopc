@@ -11,7 +11,8 @@ import {
   setActiveExternalMcpGatewayPort,
 } from '../../agent/external/mcp-bridge.js';
 import { setSessionInteractionPolicy } from '../../agent/session/interaction-policy.js';
-import type { BrowserDriver, BrowserPrimitiveInput } from '../../browser/drivers/browser-driver.js';
+import { browserAssistance, isBrowserAssistanceSuspended, queueBrowserAssistance } from '../../browser/assistance.js';
+import type { BrowserDriver, BrowserPrimitiveInput, ManagedBrowserLiveHandle } from '../../browser/drivers/browser-driver.js';
 import { BrowserRuntime } from '../../browser/runtime/browser-runtime.js';
 import { BrowserWorkflowStore } from '../../browser/workflow/index.js';
 import { CapabilityDispatcher } from '../../capabilities/runtime/dispatcher.js';
@@ -19,6 +20,7 @@ import { ConfigSchema, type Config } from '../../config/schema.js';
 import { ProjectStore } from '../../projects/project-store.js';
 import { closeXopcDatabase, openXopcDatabase } from '../../storage/sqlite/connection.js';
 import { createConversation } from '../../storage/sqlite/conversation-repository.js';
+import { getSessionInputById } from '../../storage/sqlite/session-input-repository.js';
 import { mcpBrowserTools, registerBrowserTools } from '../browser-tools.js';
 import { authenticateMcpConnection } from '../connection-grants.js';
 import { resolveMcpToolsetCapabilities } from '../product-tools.js';
@@ -356,5 +358,142 @@ describe('xopc.browser.* MCP capabilities for external agents', () => {
     const disabledToken = disabled.servers.find((s) => s.name === 'xopc' && s.transport === 'stdio')?.env?.XOPC_MCP_TOKEN;
     const disabledGrant = authenticateMcpConnection(disabledToken!);
     expect(disabledGrant?.capabilityIds).not.toContain('xopc.browser.read');
+  });
+
+  it('supports action="request_user" on xopc.browser.act and xopc.browser.read to keep live preview open and resume with MCP hints', async () => {
+    const dir = makeTempDir('xopc-mcp-takeover-');
+    openXopcDatabase({ path: join(dir, 'xopc.db') });
+    const cfg: Config = ConfigSchema.parse({});
+    const conv = createConversation({ agentId: 'claude-ext', sourceChannel: 'webchat' }, dir);
+    const baseDriver = makeFakeDriver();
+    const liveHandleFor = (sessionId: string): ManagedBrowserLiveHandle => ({
+      sessionId,
+      getUrl: () => 'https://accounts.example.test/login',
+      getTitle: async () => 'Sign in',
+      getViewport: () => ({ width: 1280, height: 720, dpr: 1, preset: 'desktop', version: 1 }),
+      captureFrame: async () => ({ bytes: Buffer.from([1]), mimeType: 'image/jpeg', width: 1280, height: 720, capturedAt: Date.now() }),
+      sendInput: async () => {},
+      setViewportPreset: async () => ({ width: 1280, height: 720, dpr: 1, preset: 'desktop', version: 1 }),
+    });
+    const driver: BrowserDriver = {
+      ...baseDriver,
+      async navigate(sessionId, input) {
+        const res = await baseDriver.navigate(sessionId, input);
+        if (res.ok && res.receipt.observation) {
+          res.receipt.observation = {
+            ...res.receipt.observation,
+            url: input.url,
+            title: 'Sign in',
+            nodes: [
+              { ref: 'xopc-e1', role: 'textbox', name: 'Email', states: [] },
+              { ref: 'xopc-e2', role: 'textbox', name: 'Password', inputType: 'password', states: [] },
+              { ref: 'xopc-e3', role: 'button', name: 'Sign in', states: [] },
+            ],
+            textExcerpt: 'Sign in to continue',
+          };
+        }
+        return res;
+      },
+      getLiveHandle(sessionId) {
+        return liveHandleFor(sessionId);
+      },
+    };
+    const emitted: Array<{ type: string; payload: unknown }> = [];
+    const runtime = new BrowserRuntime({
+      getConfig: () => cfg.browser,
+      createDriver: async () => driver,
+      emit: (type, payload) => emitted.push({ type, payload }),
+    });
+
+    const dispatcher = new CapabilityDispatcher();
+    registerBrowserTools(dispatcher, {
+      getConfig: () => cfg,
+      getBrowserRuntime: () => runtime,
+      getActiveRunId: (conversationId) => (conversationId === conv.key ? 'run-ext-login-1' : undefined),
+    });
+    for (const [id, spec] of Object.entries(mcpBrowserTools)) {
+      dispatcher.exposeToMcp(id, spec);
+    }
+
+    const ctx = {
+      principalId: 'mcp:conn-login',
+      conversationId: conv.key,
+      allowedCapabilities: ['xopc.browser.read', 'xopc.browser.act', 'xopc.browser.workflow'],
+      actor: { kind: 'integration' as const, id: 'mcp:conn-login' },
+      surface: 'mcp' as const,
+      scopes: ['workspace.read' as const, 'workspace.write' as const],
+      authorize: () => true,
+    };
+
+    const nav = await dispatcher.call('xopc.browser.read', {
+      action: 'navigate',
+      url: 'https://accounts.example.test/login',
+    }, ctx) as { ok: boolean; sessionId?: string; text: string; browserActivity?: { sessionId?: string; site?: string } };
+    expect(nav.ok).toBe(true);
+    expect(nav.text).toContain('xopc_browser_act(action="request_user"');
+    expect(nav.browserActivity).toMatchObject({
+      sessionId: nav.sessionId,
+      site: 'accounts.example.test',
+    });
+
+    const actDesc = dispatcher.describe('xopc.browser.act', ctx);
+    const takeover = await dispatcher.call('xopc.browser.act', {
+      action: 'request_user',
+      category: 'login',
+      reason: '请在内置浏览器中完成账号登录。',
+    }, ctx, {
+      majorVersion: actDesc.majorVersion,
+      descriptorDigest: actDesc.descriptorDigest,
+      idempotencyKey: 'k-req-user-1',
+    }) as {
+      ok: boolean;
+      kind?: string;
+      waitId?: string;
+      browserSessionId?: string;
+      needsUser?: boolean;
+      browserActivity?: { sessionId?: string; site?: string };
+    };
+
+    expect(takeover.ok).toBe(true);
+    expect(takeover.kind).toBe('browser_assistance_required');
+    expect(takeover.waitId).toBeTruthy();
+    expect(takeover.browserSessionId).toBe(nav.sessionId);
+    expect(takeover.needsUser).toBe(true);
+    expect(takeover.browserActivity).toMatchObject({
+      sessionId: nav.sessionId,
+      site: 'accounts.example.test',
+    });
+    expect(isBrowserAssistanceSuspended(conv.key, 'run-ext-login-1')).toBe(true);
+    expect(emitted.some((e) => e.type === 'browser.assistance.required')).toBe(true);
+
+    const wait = browserAssistance(conv.key);
+    expect(wait?.checkpoint.toolSurface).toBe('mcp');
+    const queued = queueBrowserAssistance(conv.key, wait!.id);
+    const resumeInput = getSessionInputById(conv.key, queued.queuedInputId!);
+    expect(resumeInput?.content).toContain('xopc_browser_read');
+    expect(resumeInput?.content).toContain(nav.sessionId!);
+
+    // Also works from xopc.browser.read in read-only sessions (hints reference xopc_browser_read)
+    const roCtx = {
+      ...ctx,
+      allowedCapabilities: ['xopc.browser.read'],
+      scopes: ['workspace.read' as const],
+    };
+    const roNav = await dispatcher.call('xopc.browser.read', {
+      action: 'navigate',
+      url: 'https://accounts.example.test/login',
+    }, roCtx) as { ok: boolean; text: string };
+    expect(roNav.ok).toBe(true);
+    expect(roNav.text).toContain('xopc_browser_read(action="request_user"');
+
+    const roTakeover = await dispatcher.call('xopc.browser.read', {
+      action: 'request_user',
+      category: 'login',
+      reason: 'Sign in to read this page.',
+    }, roCtx) as { ok: boolean; kind?: string; waitId?: string };
+    expect(roTakeover.ok).toBe(true);
+    expect(roTakeover.kind).toBe('browser_assistance_required');
+
+    await runtime.shutdown();
   });
 });

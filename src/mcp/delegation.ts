@@ -58,6 +58,7 @@ export interface McpDelegationDeps {
   getMcpAppBridge?: () => McpAppRuntimeBridge | undefined;
   onUiSurfaceEvent?: (payload: import('@xopcai/gateway-contract').AgentStreamUiSurfacePayload, conversationId: string) => void;
   getBrowserRuntime?: () => BrowserRuntime | undefined;
+  getActiveRunId?: (conversationId: string) => string | undefined;
   getWorkflowStore?: () => BrowserWorkflowStore | undefined;
   wake: () => void;
   stop: (runId: string) => void;
