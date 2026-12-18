@@ -295,6 +295,7 @@ function getOrCreateBuiltInXopcMcpServer(params: {
   const env: Record<string, string> = {
     ...(cli.env ?? {}),
     XOPC_MCP_TOKEN: token,
+    XOPC_MCP_HOSTED: '1',
   };
   if (process.env.XOPC_CONFIG_PATH?.trim()) env.XOPC_CONFIG_PATH = process.env.XOPC_CONFIG_PATH.trim();
   if (process.env.XOPC_STATE_DIR?.trim()) env.XOPC_STATE_DIR = process.env.XOPC_STATE_DIR.trim();

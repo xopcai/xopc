@@ -31,6 +31,7 @@ export const REGISTRY_COMMAND_MODULES: Record<string, CommandLoader> = {
   project: () => import('./commands/project.js'),
   config: () => import('./commands/config.js'),
   doctor: () => import('./commands/doctor/index.js'),
+  docs: () => import('./commands/docs.js'),
   support: () => import('./commands/support.js'),
   runtime: () => import('./commands/runtime.js'),
   'device-host': () => import('./commands/device-host.js'),

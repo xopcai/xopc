@@ -1,4 +1,5 @@
 import { CapabilityError, type CapabilityContext, type CapabilityDispatcher } from '../capabilities/runtime/dispatcher.js';
+import { isConversationScopedCapability } from './tool-contract.js';
 
 export interface McpResourceDescriptor {
   uri: string;
@@ -46,14 +47,38 @@ export interface McpPromptResult {
   }>;
 }
 
-function visibleIds(dispatcher: CapabilityDispatcher, context: CapabilityContext): Set<string> {
-  return new Set(dispatcher.list(context).map(item => item.id));
+export type McpVisibilityFilter = (item: { id: string; effect: string }) => boolean;
+
+function visibleIds(
+  dispatcher: CapabilityDispatcher,
+  context: CapabilityContext,
+  filterVisible?: McpVisibilityFilter,
+): Set<string> {
+  return new Set(
+    dispatcher
+      .list(context)
+      .filter(item => Boolean(context.conversationId) || !isConversationScopedCapability(item.id))
+      .filter(item => !filterVisible || filterVisible(item))
+      .map(item => item.id),
+  );
 }
 
-export function listMcpResources(dispatcher: CapabilityDispatcher, context: CapabilityContext): McpResourceDescriptor[] {
+export function listMcpResources(
+  dispatcher: CapabilityDispatcher,
+  context: CapabilityContext,
+  filterVisible?: McpVisibilityFilter,
+): McpResourceDescriptor[] {
   context.assertCurrent?.();
-  const visible = visibleIds(dispatcher, context);
-  const resources: McpResourceDescriptor[] = [];
+  const visible = visibleIds(dispatcher, context, filterVisible);
+  const resources: McpResourceDescriptor[] = [
+    {
+      uri: 'xopc://connection/info',
+      name: 'connection-info',
+      title: 'xopc MCP Connection Scope & Capabilities',
+      description: 'Inspect this MCP connection’s mode (hosted vs standalone), allowed projectIds, and granted tool count.',
+      mimeType: 'application/json',
+    },
+  ];
 
   if (visible.has('xopc.projects.list') || visible.has('xopc.tasks.list') || visible.has('xopc.notes.list')) {
     resources.push({
@@ -161,13 +186,32 @@ export async function readMcpResource(
   dispatcher: CapabilityDispatcher,
   context: CapabilityContext,
   filterOutput?: (capabilityId: string, result: unknown) => unknown,
+  filterVisible?: McpVisibilityFilter,
 ): Promise<McpResourceReadResult> {
   context.assertCurrent?.();
-  const visible = visibleIds(dispatcher, context);
+  const visible = visibleIds(dispatcher, context, filterVisible);
   const callFiltered = async (capabilityId: string, input: Record<string, unknown>) => {
     const raw = await dispatcher.call(capabilityId, input, context);
     return filterOutput ? filterOutput(capabilityId, raw) : raw;
   };
+
+  if (uri === 'xopc://connection/info') {
+    const grantedTools = [...visible].sort();
+    return {
+      contents: [{
+        uri,
+        mimeType: 'application/json',
+        text: JSON.stringify({
+          principalId: context.principalId,
+          mode: context.conversationId ? 'hosted' : 'standalone',
+          projectScoped: Boolean(context.mcpProjectIds?.length),
+          projectIds: context.mcpProjectIds ?? null,
+          grantedToolCount: grantedTools.length,
+          grantedTools: grantedTools.map(id => id.replaceAll('.', '_')),
+        }),
+      }],
+    };
+  }
 
   if (uri === 'xopc://workspace/overview') {
     const [projects, tasks, notes] = await Promise.all([
@@ -437,8 +481,8 @@ export function getMcpPrompt(
           type: 'text',
           text: [
             `Compile a project status report for projectId "${projectId}".`,
-            '1. Call `xopc_projects_get`, `xopc_projects_list_milestones`, and `xopc_projects_list_updates`.',
-            '2. Call `xopc_tasks_list` and `xopc_notes_list` filtered by `projectId`.',
+            '1. Call `xopc_projects_overview` with `{ projectId }` (or if unavailable, fall back to `xopc_projects_get`, `xopc_projects_list_milestones`, `xopc_projects_list_updates`, `xopc_tasks_list`, and `xopc_notes_list`).',
+            '2. If any section in `truncatedSections` needs deeper detail, fetch additional pages with the dedicated list tool.',
             '3. Summarize: Health & Goal Alignment, Milestone Progress, Completed vs Remaining Tasks, Risks/Blockers, and Proposed Next Update.',
           ].join('\n'),
         },

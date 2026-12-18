@@ -20,10 +20,11 @@ import {
 } from '../../../mcp/resources-and-prompts.js';
 import { createMcpProjectScopeAuthorizer, filterMcpOutputForProjects } from '../../../mcp/scope-guard.js';
 import {
-  describeTool, MCP_SERVER_INSTRUCTIONS, parseToolArguments, safeCapabilityHint,
+  describeTool, isConversationScopedCapability, MCP_STANDALONE_INSTRUCTIONS, parseToolArguments, safeCapabilityHint,
   scopedMcpIdempotencyKey, toolFailure, toolName, toolResult,
 } from '../../../mcp/tool-contract.js';
 import { PACKAGE_VERSION } from '../../../package-version.js';
+import { formatDidYouMean } from '../../../utils/did-you-mean.js';
 import { createLogger } from '../../../utils/logger.js';
 import { isLoopbackIpAddress, isTrustedProxyAddress } from '../../client-ip.js';
 import { isP2pIngress } from '../../security/tunnel-ingress.js';
@@ -200,7 +201,9 @@ export function registerRemoteMcpRoutes(app: Hono, service: GatewayService): voi
     };
     const catalog = () => {
       assertCurrent();
-      return product.list(context).filter(item => item.effect === 'read' || item.effect === 'local-write');
+      return product
+        .list(context)
+        .filter(item => (item.effect === 'read' || item.effect === 'local-write') && !isConversationScopedCapability(item.id));
     };
     const hasDelegationTasks = capabilityIds.includes('xopc.agent_runs.get') || capabilityIds.includes('xopc.agent_runs.list');
 
@@ -208,7 +211,7 @@ export function registerRemoteMcpRoutes(app: Hono, service: GatewayService): voi
       const server = new Server(
         { name: 'xopc-gateway', version: PACKAGE_VERSION },
         {
-          instructions: MCP_SERVER_INSTRUCTIONS,
+          instructions: MCP_STANDALONE_INSTRUCTIONS,
           capabilities: {
             tools: {},
             resources: {},
@@ -228,8 +231,18 @@ export function registerRemoteMcpRoutes(app: Hono, service: GatewayService): voi
         let status = 'FORBIDDEN';
         let operationId: string | undefined;
         try {
-          const item = catalog().find(tool => toolName(tool.id) === params.name);
-          if (!item) return toolFailure(status);
+          const visibleTools = catalog();
+          const item = visibleTools.find(tool => toolName(tool.id) === params.name);
+          if (!item) {
+            const suggestion = visibleTools.length > 0
+              ? formatDidYouMean(params.name, visibleTools.map(tool => toolName(tool.id)))
+              : undefined;
+            return toolFailure(
+              status,
+              undefined,
+              suggestion ? `${suggestion} Call tools/list to inspect granted tools.` : undefined,
+            );
+          }
           capabilityId = item.id;
           const signal = AbortSignal.any([c.req.raw.signal, ctx.mcpReq.signal, AbortSignal.timeout(30_000)]);
           const args = parseToolArguments(item, params.arguments);
@@ -269,8 +282,11 @@ export function registerRemoteMcpRoutes(app: Hono, service: GatewayService): voi
         }
       });
 
+      const remoteVisibility = (item: { effect: string }) =>
+        item.effect === 'read' || item.effect === 'local-write';
+
       server.setRequestHandler('resources/list', () => ({
-        resources: listMcpResources(product, context),
+        resources: listMcpResources(product, context, remoteVisibility),
       }));
       server.setRequestHandler('resources/templates/list', () => ({
         resourceTemplates: listMcpResourceTemplates(product, context),
@@ -282,6 +298,7 @@ export function registerRemoteMcpRoutes(app: Hono, service: GatewayService): voi
           product,
           { ...context, signal },
           (id, res) => filterMcpOutputForProjects(id, res, grant.projectIds),
+          remoteVisibility,
         );
       });
 

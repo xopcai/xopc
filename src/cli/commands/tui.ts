@@ -1,4 +1,6 @@
 import { Command } from 'commander';
+import { isInteractiveTerminal } from '../utils/agent-cli.js';
+import { formatRootHelp } from '../command-manifest.js';
 
 import { AgentCatalogService } from '../../agent-catalog/service.js';
 import { register, formatExamples, type CLIContext } from '../registry.js';
@@ -45,6 +47,13 @@ function createTuiCommand(ctx: CLIContext): Command {
           process.exit(1);
         }
         console.log(`TUI default Agent set to "${options.setDefaultAgent.trim().toLowerCase()}".`);
+        return;
+      }
+      if (!isInteractiveTerminal()) {
+        console.error('Error: `xopc tui` requires an interactive terminal (TTY).');
+        console.error('Next: run a non-interactive command such as `xopc agent -m "..."`, `xopc doctor --json`, or `xopc docs agents`.');
+        console.error('\n' + formatRootHelp());
+        process.exitCode = 1;
         return;
       }
       await runTuiFromCliOptions(options);

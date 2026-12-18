@@ -14,6 +14,7 @@ import { ensureFrpcBinary } from '../../tunnel/index.js';
 import { applyTunnelConsentToConfig, mergeTunnelConfigPatch } from '../../tunnel/tunnel-config.js';
 import { loadTunnelState } from '../../tunnel/tunnel-state.js';
 import { formatExamples, register, type CLIContext } from '../registry.js';
+import { requireDestructiveConfirmation } from '../utils/agent-cli.js';
 
 const log = createLogger('TunnelCommand');
 
@@ -258,18 +259,14 @@ function createTunnelCommand(ctx: CLIContext): Command {
     .option('--yes', 'Skip confirmation when using --release')
     .action(async (opts: { release?: boolean; yes?: boolean }) => {
       if (opts.release) {
-        if (!opts.yes && isInteractive()) {
-          const { confirm } = await import('@inquirer/prompts');
-          const ok = await confirm({
-            message:
-              'Release will revoke the public URL and subdomain on the broker. Continue?',
-            default: false,
-          });
-          if (!ok) {
-            console.log('Cancelled.');
-            return;
-          }
-        }
+        const check = await requireDestructiveConfirmation({
+          action: 'release tunnel broker registration and revoke public subdomain',
+          message:
+            'Release will revoke the public URL and subdomain on the broker. Continue?',
+          confirmed: opts.yes === true,
+          confirmFlag: '--yes',
+        });
+        if (!check.confirmed) return;
       }
       const { released } = await requestTunnelGateway<{ released: boolean }>(loadConfig(ctx.configPath), 'stop', { release: opts.release === true });
       console.log(released ? 'Tunnel stopped and broker registration released.' : 'Tunnel stopped.');

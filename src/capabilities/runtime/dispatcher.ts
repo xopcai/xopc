@@ -178,7 +178,9 @@ export class CapabilityDispatcher {
 
   describe(id: string, context: CapabilityContext): CapabilityDescriptor {
     const entry = this.entries.get(id);
-    if (!entry || !this.visible(entry, context)) throw new CapabilityError('NOT_FOUND', 'Capability not available');
+    if (!entry || !this.visible(entry, context)) {
+      throw new CapabilityError('NOT_FOUND', 'Capability not available; call tools/list to inspect granted tools.');
+    }
     return this.readDescriptor(entry, context.surface);
   }
 
@@ -192,7 +194,15 @@ export class CapabilityDispatcher {
     }
     const parsed = definition.input.safeParse(input);
     if (!parsed.success) throw new CapabilityError('INVALID_INPUT', parsed.error.message);
-    if (!await context.authorize(id, parsed.data)) throw new CapabilityError('FORBIDDEN', 'Capability resource access denied');
+    if (!await context.authorize(id, parsed.data)) {
+      if (context.mcpProjectIds?.length) {
+        throw new CapabilityError(
+          'SCOPE_DENIED',
+          'Resource is outside the project scope granted to this MCP connection. Read xopc://connection/info to inspect allowed projectIds.',
+        );
+      }
+      throw new CapabilityError('FORBIDDEN', 'Capability resource access denied');
+    }
     context.assertCurrent?.();
     if (context.signal?.aborted) throw new CapabilityError('CANCELLED', 'Capability call cancelled');
     return parsed.data;

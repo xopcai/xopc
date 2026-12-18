@@ -19,6 +19,7 @@ import { getSessionMetadata } from '../../storage/sqlite/index.js';
 import type { TaskApplicationService } from '../../tasks/task-application-service.js';
 import type { McpConversationSetup } from '../mcp/conversation-setup.js';
 import type { AgentServiceConfig } from '../service.types.js';
+import { formatDidYouMean } from '../../utils/did-you-mean.js';
 
 export const XOPC_USE_MODES = [
   'context',
@@ -83,16 +84,83 @@ export type XopcUseDetails = {
   delivery?: ProductDeliveryEnvelope;
 };
 
+export const XOPC_USE_COMMANDS_BY_MODE: Record<XopcUseMode, readonly string[]> = {
+  context: ['resolve'],
+  project: [
+    'list', 'get', 'create', 'update', 'pin', 'unpin', 'delete', 'resolve_workspace',
+    'list_milestones', 'create_milestone', 'update_milestone', 'delete_milestone',
+    'list_updates', 'create_update', 'list_context', 'save_context', 'remove_context',
+  ],
+  automation: [
+    'list', 'get', 'create', 'update', 'delete', 'run', 'rerun', 'pause', 'resume', 'cancel',
+    'history', 'get_run', 'run_events', 'metrics', 'events', 'deliveries', 'product_events',
+    'replay_event', 'retry_delivery', 'read', 'read_all', 'prepare_source', 'draft', 'repair_draft', 'simulate',
+  ],
+  note: ['list', 'get', 'project_summaries', 'history', 'snapshot', 'create', 'append', 'preview_edit', 'update', 'delete'],
+  calendar: ['agenda', 'list', 'search', 'get', 'create', 'upsert', 'batch_upsert', 'update', 'delete', 'check_conflicts', 'find_free_slots'],
+  task: [
+    'list', 'get', 'create', 'update_dependencies', 'add_context', 'remove_context',
+    'command', 'delete', 'metrics', 'delegated_tasks', 'collaboration', 'collaboration_post',
+  ],
+  task_run: ['list', 'get', 'feedback', 'cancel'],
+  local_app: [
+    'list', 'get', 'create', 'validate', 'record_acceptance', 'capabilities', 'invoke',
+    'layout_get', 'layout_patch', 'records_collections', 'records_list', 'records_upsert',
+    'records_delete', 'records_review', 'store_search', 'store_install',
+  ],
+  chat_preview: ['create', 'revise', 'get'],
+  agent: ['list', 'get', 'create', 'update', 'patch_profile', 'set_default', 'disable', 'delete', 'purge'],
+  settings: ['open', 'inspect', 'patch', 'set_avatar', 'delete_avatar', 'rollback', 'changes'],
+  setup: ['inspect', 'start', 'get', 'recheck', 'verify', 'cancel'],
+  browser_setup: ['inspect', 'start', 'get', 'recheck', 'verify', 'cancel'],
+  mcp_setup: ['inspect', 'start', 'reauth', 'get', 'advance', 'cancel', 'set_enabled', 'remove'],
+};
+
+const MAX_XOPC_USE_OUTPUT_CHARS = 48_000;
+
+function safeUtf16Slice(input: string, maxChars: number): string {
+  if (input.length <= maxChars) return input;
+  let end = maxChars;
+  // Avoid splitting a UTF-16 surrogate pair.
+  if (end > 0) {
+    const code = input.charCodeAt(end - 1);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      end -= 1;
+    }
+  }
+  return input.slice(0, end);
+}
+
 export function okText(details: XopcUseDetails): AgentToolResult<XopcUseDetails> {
-  const text = JSON.stringify(details.result ?? {}, null, 2);
+  const fullText = JSON.stringify(details.result ?? {}, null, 2);
+  let text = fullText;
+  if (fullText.length > MAX_XOPC_USE_OUTPUT_CHARS) {
+    const previewBudget = MAX_XOPC_USE_OUTPUT_CHARS - 512;
+    text = JSON.stringify(
+      {
+        truncated: true,
+        totalChars: fullText.length,
+        notice: `Output exceeded ${MAX_XOPC_USE_OUTPUT_CHARS} chars; narrow your query with limit/offset or specific fields.`,
+        preview: safeUtf16Slice(fullText, previewBudget),
+      },
+      null,
+      2,
+    );
+  }
   return {
     content: [{ type: 'text', text: appendProductDeliveryText(text, details.delivery) }],
     details,
   };
 }
 
-function recoveryHintForXopcError(message: string, details: XopcUseDetails): string | undefined {
+export function recoveryHintForXopcError(message: string, details: XopcUseDetails): string | undefined {
   const lower = message.toLowerCase();
+  if (/unsupported mode|unknown mode/i.test(lower)) {
+    const suggestion = formatDidYouMean(String(details.mode), XOPC_USE_MODES);
+    return suggestion
+      ? `${suggestion} Valid modes: ${XOPC_USE_MODES.join(', ')}.`
+      : `Valid modes: ${XOPC_USE_MODES.join(', ')}.`;
+  }
   if (/expectedrevision|expectedversion|revision|version|conflict|stale/i.test(lower)) {
     const readCmd = details.mode === 'agent' && details.command === 'set_default' ? 'list'
       : details.mode === 'settings' ? 'inspect' : 'get';
@@ -100,8 +168,25 @@ function recoveryHintForXopcError(message: string, details: XopcUseDetails): str
     return `Read the current object with ${tool} command="${readCmd}" to get the latest revision/version, preserve concurrent changes, then retry once.`;
   }
   if (/unknown.*command|unsupported.*command|invalid.*command/i.test(lower)) {
+    const validCommands = XOPC_USE_COMMANDS_BY_MODE[details.mode];
+    const suggestion = validCommands ? formatDidYouMean(details.command, validCommands) : undefined;
     const topic = ['agent', 'settings', 'automation'].includes(details.mode) ? `, topic: "${details.mode}"` : '';
-    return `Check valid commands in tool_manual({ tool: "xopc_use"${topic} }).`;
+    const manualHint = `Check valid commands in tool_manual({ tool: "xopc_use"${topic} }).`;
+    return suggestion ? `${suggestion} ${manualHint}` : manualHint;
+  }
+  if (/not found/i.test(lower) && details.command !== 'list') {
+    const inferredMode: XopcUseMode =
+      /\bproject\b/i.test(lower) ? 'project'
+        : /\bnote\b/i.test(lower) ? 'note'
+          : /\bagent\b/i.test(lower) ? 'agent'
+            : /\bautomation\b/i.test(lower) ? 'automation'
+              : /\btask.?run\b/i.test(lower) ? 'task_run'
+                : /\btask\b/i.test(lower) ? 'task'
+                  : /\bcalendar|event\b/i.test(lower) ? 'calendar'
+                    : /\blocal.?app\b/i.test(lower) ? 'local_app'
+                      : details.mode;
+    const tool = details.typed && inferredMode === details.mode ? `xopc_${inferredMode}` : `mode="${inferredMode}",`;
+    return `Run ${tool} command="list" to discover valid IDs before retrying.`;
   }
   if (/required|missing/i.test(lower) && details.mode === 'settings' && details.command === 'patch') {
     return 'Run settings inspect first, pass { target, patch }, and set confirm:true after a Tier 2 dryRun preview.';

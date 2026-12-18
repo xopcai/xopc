@@ -16,7 +16,7 @@ import {
   getMcpPrompt, listMcpPrompts, listMcpResources, listMcpResourceTemplates, readMcpResource,
 } from '../../../mcp/resources-and-prompts.js';
 import { createMcpProjectScopeAuthorizer, filterMcpOutputForProjects } from '../../../mcp/scope-guard.js';
-import { scopedMcpIdempotencyKey } from '../../../mcp/tool-contract.js';
+import { isConversationScopedCapability, scopedMcpIdempotencyKey } from '../../../mcp/tool-contract.js';
 import { createLogger } from '../../../utils/logger.js';
 import { getGatewayFileSpaceService } from '../../file-space-service.js';
 import type { GatewayService } from '../../service.js';
@@ -88,7 +88,10 @@ export function registerMcpBridgeRoutes(app: Hono, deps: AuthenticatedRouteDeps)
   app.get(MCP_BRIDGE_PATH, c => {
     try {
       const { context } = bridgeContext(c, deps.service);
-      return c.json({ capabilities: dispatcher.list(context) });
+      const capabilities = dispatcher
+        .list(context)
+        .filter(item => Boolean(context.conversationId) || !isConversationScopedCapability(item.id));
+      return c.json({ capabilities });
     } catch (error) {
       return capabilityHttpError(c, error);
     }
@@ -151,6 +154,9 @@ export function registerMcpBridgeRoutes(app: Hono, deps: AuthenticatedRouteDeps)
       const { capability, input, idempotencyKey, ...contract } = call.data;
       if (!context.allowedCapabilities?.includes(capability)) {
         throw new CapabilityError('FORBIDDEN', 'Capability not granted to this connection');
+      }
+      if (!context.conversationId && isConversationScopedCapability(capability)) {
+        throw new CapabilityError('FORBIDDEN', 'Conversation-scoped capabilities require an active xopc conversation');
       }
       capabilityId = capability;
       // Capture the issuing attempt before dispatch. A late response must never enter a new turn.

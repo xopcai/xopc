@@ -60,7 +60,7 @@ export function registerEventTools(dispatcher: CapabilityDispatcher) {
         if (!('version' in input)) return;
         if (!context.conversationId) throw new CapabilityError('FORBIDDEN', 'Missing conversation');
         if (input.selectors.some((s) => !s.accountRef) || (input.follow && !input.follow.accountRef))
-          throw new CapabilityError('INVALID_INPUT', 'Select an account from xopc.events.inspect.');
+          throw new CapabilityError('INVALID_INPUT', 'Select an account from xopc_events_inspect.');
         prepared.set(input, await checkConnectedPlan(context.conversationId, input));
       },
       execute(input, context) {

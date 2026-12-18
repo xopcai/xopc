@@ -18,10 +18,14 @@ import { PACKAGE_VERSION } from '../package-version.js';
 import { MCP_BRIDGE_PATH } from './connection-grants.js';
 import { GatewayHttpError, type GatewayHttpClient } from './gateway-http-client.js';
 import {
-  describeTool, MCP_SERVER_INSTRUCTIONS, parseToolArguments, toolFailure, toolName, toolResult,
+  describeTool, MCP_SERVER_INSTRUCTIONS, MCP_STANDALONE_INSTRUCTIONS, parseToolArguments, toolFailure, toolName, toolResult,
 } from './tool-contract.js';
+import { formatDidYouMean } from '../utils/did-you-mean.js';
 
-export function createCapabilityMcpServer(client: Pick<GatewayHttpClient, 'getJson' | 'postJson'>): Server {
+export function createCapabilityMcpServer(
+  client: Pick<GatewayHttpClient, 'getJson' | 'postJson'>,
+  options: { standalone?: boolean } = {},
+): Server {
   const server = new Server({ name: 'xopc-gateway', version: PACKAGE_VERSION }, {
     capabilities: {
       tools: {},
@@ -29,7 +33,7 @@ export function createCapabilityMcpServer(client: Pick<GatewayHttpClient, 'getJs
       prompts: {},
       tasks: { list: {}, cancel: {} },
     },
-    instructions: MCP_SERVER_INSTRUCTIONS,
+    instructions: options.standalone ? MCP_STANDALONE_INSTRUCTIONS : MCP_SERVER_INSTRUCTIONS,
   });
   const catalog = async (signal: AbortSignal) => {
     const result = await client.getJson<{ capabilities: CapabilityDescriptor[] }>(MCP_BRIDGE_PATH, signal);
@@ -46,8 +50,14 @@ export function createCapabilityMcpServer(client: Pick<GatewayHttpClient, 'getJs
   server.setRequestHandler(CallToolRequestSchema, async ({ params }, { signal }) => {
     let writeDispatched = false;
     try {
-      const item = (await catalog(signal)).find(tool => toolName(tool.id) === params.name);
-      if (!item) return toolFailure('FORBIDDEN');
+      const items = await catalog(signal);
+      const item = items.find(tool => toolName(tool.id) === params.name);
+      if (!item) {
+        const suggestion = items.length > 0
+          ? formatDidYouMean(params.name, items.map(tool => toolName(tool.id)))
+          : undefined;
+        return toolFailure('FORBIDDEN', undefined, suggestion ? `${suggestion} Call tools/list to inspect granted tools.` : undefined);
+      }
       const previous = discovered.get(item.id);
       if (previous && previous !== item.descriptorDigest) {
         return toolFailure('CONTRACT_CHANGED', undefined, 'Tool schema changed; call tools/list to refresh.');
@@ -68,7 +78,8 @@ export function createCapabilityMcpServer(client: Pick<GatewayHttpClient, 'getJs
       if (error instanceof GatewayHttpError) {
         const code = error.code ?? ((error.status === 401 || error.status === 403) ? 'FORBIDDEN'
           : (error.status === 400 || error.status === 413) ? 'INVALID_INPUT'
-          : writeDispatched && error.status !== 429 ? 'OUTCOME_UNKNOWN' : 'UNAVAILABLE');
+          : error.status === 429 ? 'RATE_LIMITED'
+          : writeDispatched ? 'OUTCOME_UNKNOWN' : 'UNAVAILABLE');
         return toolFailure(code, error.operationId, error.hint);
       }
       return toolFailure(writeDispatched ? 'OUTCOME_UNKNOWN' : signal.aborted ? 'CANCELLED' : 'UNAVAILABLE');

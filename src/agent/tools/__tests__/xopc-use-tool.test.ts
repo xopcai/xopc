@@ -421,7 +421,12 @@ describe('xopc_use tool', () => {
         action: { kind: 'agent', instruction: 'This must not be created.' },
       },
     }));
-    expect(missingProject).toEqual({ ok: false, error: 'Project not found', code: 'NOT_FOUND' });
+    expect(missingProject).toMatchObject({
+      ok: false,
+      error: 'Project not found',
+      code: 'NOT_FOUND',
+      nextAction: expect.stringContaining('mode="project", command="list"'),
+    });
   });
 
   it('deletes an automation without delivering a stale product link', async () => {
@@ -613,7 +618,11 @@ describe('xopc_use tool', () => {
       command: 'delete',
       args: { noteId: note.id },
     }));
-    expect(missing).toEqual({ ok: false, error: `Note not found: ${note.id}` });
+    expect(missing).toMatchObject({
+      ok: false,
+      error: `Note not found: ${note.id}`,
+      nextAction: expect.stringContaining('mode="note", command="list"'),
+    });
   });
 
   it('creates and lists notes in the current session project', async () => {

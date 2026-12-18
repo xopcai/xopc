@@ -227,14 +227,26 @@ export function filterMcpOutputForProjects(
 
   if (capabilityId === 'xopc.projects.list' && Array.isArray(record.items)) {
     const items = record.items.filter(item => typeof (item as { id?: unknown })?.id === 'string' && allowed.has((item as { id: string }).id));
-    return { ...record, items, total: items.length };
+    const filteredOut = items.length < record.items.length;
+    return {
+      ...record,
+      items,
+      total: items.length,
+      ...(typeof record.hasMore === 'boolean' && filteredOut ? { hasMore: Boolean(record.hasMore && items.length > 0), scopeFiltered: true } : {}),
+    };
   }
   if (capabilityId === 'xopc.tasks.list' && Array.isArray(record.items)) {
     const items = record.items.filter(item => {
       const task = (item as { task?: { projectId?: string } })?.task;
       return Boolean(task?.projectId && allowed.has(task.projectId));
     });
-    return { ...record, items, total: items.length };
+    const filteredOut = items.length < record.items.length;
+    return {
+      ...record,
+      items,
+      total: items.length,
+      ...(typeof record.hasMore === 'boolean' && filteredOut ? { hasMore: Boolean(record.hasMore && items.length > 0), scopeFiltered: true } : {}),
+    };
   }
   if (capabilityId === 'xopc.notes.list' && Array.isArray(record.items)) {
     const objectLinks = new ObjectLinkService();
@@ -242,17 +254,34 @@ export function filterMcpOutputForProjects(
       const candidate = item as { id?: string };
       return noteMatchesProjects(candidate.id, candidate, allowed, objectLinks);
     });
-    return { ...record, items, total: items.length };
-  }
-  if (capabilityId === 'xopc.notes.project_summaries' && Array.isArray(record.summaries)) {
+    const filteredOut = items.length < record.items.length;
     return {
       ...record,
-      summaries: record.summaries.filter(item => {
-        const summary = item as { id?: string; projectId?: string };
-        const pid = summary.projectId ?? summary.id;
-        return Boolean(pid && allowed.has(pid));
-      }),
+      items,
+      total: items.length,
+      ...(typeof record.hasMore === 'boolean' && filteredOut ? { hasMore: Boolean(record.hasMore && items.length > 0), scopeFiltered: true } : {}),
     };
+  }
+  if (capabilityId === 'xopc.notes.project_summaries') {
+    const filterSummary = (item: unknown) => {
+      const summary = item as { id?: string; projectId?: string };
+      const pid = summary.projectId ?? summary.id;
+      return Boolean(pid && allowed.has(pid));
+    };
+    if (Array.isArray(record.items)) {
+      const items = record.items.filter(filterSummary);
+      return {
+        ...record,
+        items,
+        ...(typeof record.total === 'number' ? { total: items.length } : {}),
+      };
+    }
+    if (Array.isArray(record.summaries)) {
+      return {
+        ...record,
+        summaries: record.summaries.filter(filterSummary),
+      };
+    }
   }
   if (capabilityId === 'xopc.files.spaces' && Array.isArray(record.spaces)) {
     return {
@@ -285,7 +314,7 @@ export function filterMcpOutputForProjects(
     return {
       ...record,
       hits: record.hits.filter(hit => {
-        const item = hit as { kind?: string; id?: string };
+        const item = hit as { kind?: string; id?: string; spaceId?: string };
         if (item.kind === 'project') return Boolean(item.id && allowed.has(item.id));
         if (item.kind === 'task') {
           const task = item.id ? tasksRepo.get(item.id) : undefined;
@@ -294,7 +323,21 @@ export function filterMcpOutputForProjects(
         if (item.kind === 'note') {
           return noteMatchesProjects(item.id, undefined, allowed, objectLinks);
         }
-        return true;
+        if (item.kind === 'session') {
+          const meta = item.id ? getSessionMetadata(item.id) : null;
+          return Boolean(meta?.projectId && allowed.has(meta.projectId));
+        }
+        if (item.kind === 'file') {
+          // Files are already restricted to project-bound spaces inside xopc.files.search,
+          // and host/non-project spaces are excluded there; reject missing spaceId defensively.
+          return Boolean(item.spaceId && !item.spaceId.startsWith('host-'));
+        }
+        if (item.kind === 'knowledge') {
+          // Knowledge items are filtered to global/workspace/allowed-project inside xopc.knowledge.search.
+          return Boolean(item.id);
+        }
+        // Fail closed for non-project-scoped kinds such as calendar_event or unknown future kinds.
+        return false;
       }),
     };
   }

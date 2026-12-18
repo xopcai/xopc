@@ -66,11 +66,15 @@ export const McpUserProfileOutput = z.object({
 
 export const McpKnowledgeListOutput = z.object({
   items: z.array(knowledgeSummarySchema),
+  hasMore: z.boolean().optional(),
+  truncated: z.boolean().optional(),
 });
 
 export const McpKnowledgeSearchOutput = z.object({
   query: z.string(),
   items: z.array(knowledgeSummarySchema),
+  hasMore: z.boolean().optional(),
+  truncated: z.boolean().optional(),
 });
 
 export const McpKnowledgeWriteOutput = z.object({
@@ -95,6 +99,12 @@ function isSafeForExternalMcp(item: KnowledgeItem): boolean {
   if (item.originClass === 'untrusted') return false;
   if (item.sensitivity === 'secret' || item.sensitivity === 'regulated') return false;
   return true;
+}
+
+function isAllowedByMcpProjects(item: KnowledgeItem, mcpProjectIds?: readonly string[]): boolean {
+  if (!mcpProjectIds?.length) return true;
+  if (item.scope.type === 'global' || item.scope.type === 'workspace') return true;
+  return item.scope.type === 'project' && Boolean(item.scope.id && mcpProjectIds.includes(item.scope.id));
 }
 
 function summarizeKnowledge(item: KnowledgeItem) {
@@ -183,8 +193,12 @@ export function registerUserContextTools(dispatcher: CapabilityDispatcher): void
         scope: projectId ? { type: 'project', id: projectId } : undefined,
         limit: limit * 2,
       });
+      const safe = raw.filter(item => isSafeForExternalMcp(item) && isAllowedByMcpProjects(item, context.mcpProjectIds));
+      const hasMore = safe.length > limit;
       return {
-        items: raw.filter(isSafeForExternalMcp).slice(0, limit).map(summarizeKnowledge),
+        items: safe.slice(0, limit).map(summarizeKnowledge),
+        hasMore,
+        ...(hasMore ? { truncated: true } : {}),
       };
     },
   }));
@@ -216,9 +230,13 @@ export function registerUserContextTools(dispatcher: CapabilityDispatcher): void
         },
         limit: limit * 2,
       });
+      const safe = raw.filter(item => isSafeForExternalMcp(item) && isAllowedByMcpProjects(item, context.mcpProjectIds));
+      const hasMore = safe.length > limit;
       return {
         query,
-        items: raw.filter(isSafeForExternalMcp).slice(0, limit).map(summarizeKnowledge),
+        items: safe.slice(0, limit).map(summarizeKnowledge),
+        hasMore,
+        ...(hasMore ? { truncated: true } : {}),
       };
     },
   }));

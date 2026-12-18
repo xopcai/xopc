@@ -21,9 +21,12 @@ export function capabilityHttpContext(c: Context): CapabilityContext {
 export function capabilityHttpError(c: Context, error: unknown): Response {
   const code = error instanceof CapabilityError ? error.code : 'INTERNAL';
   if (code === 'INTERNAL') log.error({ err: error, path: c.req.path, phase: 'invoke' }, 'Capability execution failed');
-  const status: ContentfulStatusCode = code === 'INVALID_INPUT' ? 400 : code === 'FORBIDDEN' ? 403
-    : code === 'NOT_FOUND' ? 404 : ['CONTRACT_CHANGED', 'REVISION_CONFLICT', 'IN_PROGRESS', 'OUTCOME_UNKNOWN'].includes(code) ? 409
-      : code === 'UNAVAILABLE' ? 503 : code === 'CANCELLED' ? 409 : 500;
+  const status: ContentfulStatusCode = code === 'INVALID_INPUT' ? 400
+    : (code === 'FORBIDDEN' || code === 'SCOPE_DENIED') ? 403
+      : code === 'NOT_FOUND' ? 404
+        : code === 'RATE_LIMITED' ? 429
+          : ['CONTRACT_CHANGED', 'REVISION_CONFLICT', 'IN_PROGRESS', 'OUTCOME_UNKNOWN'].includes(code) ? 409
+            : code === 'UNAVAILABLE' ? 503 : code === 'CANCELLED' ? 409 : 500;
   return c.json({ ok: false, code, error: error instanceof CapabilityError ? error.message : 'Capability execution failed',
     ...(error instanceof CapabilityError && error.operationId ? { operationId: error.operationId } : {}) }, status);
 }
