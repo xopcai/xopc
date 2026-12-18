@@ -17,16 +17,68 @@ function fingerprint(call: RecentToolCall): string {
   return createHash('sha256').update(value).digest('hex');
 }
 
-/** Warn on a stalled tail, without removing tools needed to recover or verify a repair. */
-export function detectToolLoops(recentCalls: readonly RecentToolCall[]): { injection: string | null } {
+export interface ToolLoopDetectionResult {
+  injection: string | null;
+  stalledStreak: number;
+  alternating: boolean;
+  escalateToClosing: boolean;
+  toolName?: string;
+}
+
+const LOOP_ESCALATION_STREAK = 6;
+
+/** Warn on a stalled tail, and signal escalation to closing after sustained no-progress loops. */
+export function detectToolLoops(
+  recentCalls: readonly RecentToolCall[],
+  escalationThreshold = LOOP_ESCALATION_STREAK,
+): ToolLoopDetectionResult {
   const calls = recentCalls.slice(-12);
   const last = calls.at(-1);
-  if (!last) return { injection: null };
+  if (!last) {
+    return { injection: null, stalledStreak: 0, alternating: false, escalateToClosing: false };
+  }
   const hashes = calls.map(fingerprint);
-  let count = 0;
-  for (let index = hashes.length - 1; index >= 0 && hashes[index] === hashes.at(-1); index--) count++;
-  const alternating = [2, 3].some(period => hashes.length >= period * 2
-    && hashes.slice(-period * 2, -period).every((hash, index) => hash === hashes.at(-period + index)));
-  if (count < 2 && !alternating) return { injection: null };
-  return { injection: `Repeated tool calls are producing no new evidence (${last.name}, ${count >= 2 ? `${count} identical calls` : 'repeated cycle'}). Change the query or fix the cause before retrying. For a running job use managed_job wait. Tools remain available for a different argument or a changed workspace.` };
+  let identicalCount = 0;
+  for (let index = hashes.length - 1; index >= 0 && hashes[index] === hashes.at(-1); index--) {
+    identicalCount += 1;
+  }
+
+  let alternatingStreak = 0;
+  for (const period of [2, 3]) {
+    if (hashes.length >= period * 2) {
+      const cycle = hashes.slice(-period);
+      let matched = period;
+      for (let cursor = hashes.length - period - 1; cursor >= 0; cursor -= 1) {
+        const expected = cycle[((cursor - (hashes.length - period)) % period + period) % period];
+        if (hashes[cursor] === expected) {
+          matched += 1;
+        } else {
+          break;
+        }
+      }
+      if (matched >= period * 2) {
+        alternatingStreak = Math.max(alternatingStreak, matched);
+      }
+    }
+  }
+
+  const alternating = alternatingStreak >= 4;
+  const stalledStreak = Math.max(identicalCount >= 2 ? identicalCount : 0, alternatingStreak);
+  if (stalledStreak < 2) {
+    return { injection: null, stalledStreak: 0, alternating: false, escalateToClosing: false };
+  }
+
+  const escalateToClosing = stalledStreak >= escalationThreshold;
+  const detail = identicalCount >= 2 ? `${identicalCount} identical calls` : 'repeated cycle';
+  const injection = escalateToClosing
+    ? `Sustained tool loop detected (${last.name}, ${detail}, streak ${stalledStreak}) with no new evidence. Stop exploratory retries immediately, publish any verified artifacts/findings you already have, and deliver a concise final handoff stating the remaining blocker.`
+    : `Repeated tool calls are producing no new evidence (${last.name}, ${detail}). Change the query or fix the cause before retrying. For a running job use managed_job wait. Tools remain available for a different argument or a changed workspace.`;
+
+  return {
+    injection,
+    stalledStreak,
+    alternating,
+    escalateToClosing,
+    toolName: last.name,
+  };
 }

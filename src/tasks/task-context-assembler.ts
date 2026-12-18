@@ -7,7 +7,7 @@ import { TaskRepository, type TaskAggregate } from './task-repository.js';
 import { mcpDelegatedRunPrincipal, TaskRunRepository } from './task-run-repository.js';
 import { TaskCollaborationRepository } from './task-collaboration-repository.js';
 import { isLightweightDefaultContract } from './task-contract-definition.js';
-import { getTaskHandoff } from './task-handoff.js';
+import { getTaskHandoff, type ForegroundActionRecord } from './task-handoff.js';
 import { currentTaskJsonAcceptance } from './task-json-acceptance.js';
 import { getTaskLiveActivity } from './task-live-activity.js';
 import { TaskOriginRepository } from './task-origin-repository.js';
@@ -127,6 +127,35 @@ export function buildTaskExecutionStaticGuidance(conversationId: string): string
   return brief ? TASK_EXECUTION_STATIC_GUIDANCE : '';
 }
 
+export function formatForegroundActionsSection(
+  actions: readonly ForegroundActionRecord[] | undefined,
+): string {
+  if (!actions || actions.length === 0) return '';
+  const reusable = actions.filter((action) => action.disposition === 'reusable_fact');
+  const leads = actions.filter((action) => action.disposition === 'unverified_lead');
+  const inFlight = actions.filter((action) => action.disposition === 'in_flight_do_not_duplicate');
+  const lines: string[] = ['Foreground actions captured before delegation:'];
+  if (reusable.length > 0) {
+    lines.push('  [reusable_fact — deterministic local/metadata reads; may reuse directly]:');
+    for (const item of reusable) {
+      lines.push(`  - ${item.summary}`);
+    }
+  }
+  if (leads.length > 0) {
+    lines.push('  [unverified_lead — rough foreground search/external leads; MUST verify independently before citing as final evidence]:');
+    for (const item of leads) {
+      lines.push(`  - ${item.summary}`);
+    }
+  }
+  if (inFlight.length > 0) {
+    lines.push('  [in_flight_do_not_duplicate — side-effect actions already completed in the user turn; DO NOT repeat]:');
+    for (const item of inFlight) {
+      lines.push(`  - ${item.summary}`);
+    }
+  }
+  return lines.join('\n');
+}
+
 export function buildTaskExecutionDirective(
   conversationId: string,
   options: { includeStaticGuidance?: boolean } = {},
@@ -155,9 +184,11 @@ export function buildTaskExecutionDirective(
   const superseded = new Set((getSqliteDatabase().prepare('SELECT supersedes_json FROM task_work_revisions WHERE task_id = ?').all(task.id) as Array<{ supersedes_json: string }>).flatMap(row => JSON.parse(row.supersedes_json) as string[]));
   const collaboration = [...new Map([...board.recent(task.id, undefined, 12), ...board.coordination(task.id).filter(entry => ['answer', 'instruction'].includes(entry.kind))]
     .map(entry => [entry.id, entry])).values()].sort((left, right) => left.sequence - right.sequence);
+  const taskHandoff = getTaskHandoff(task.id);
+  const foregroundActionsSection = formatForegroundActionsSection(taskHandoff?.foregroundActions);
   const verifyJson = !collaboration.some(entry => ['answer', 'instruction'].includes(entry.kind))
     && contract.expectedOutputs.length === 1 && /^[A-Za-z0-9_.-]+\.json$/i.test(contract.expectedOutputs[0] ?? '')
-    && currentTaskJsonAcceptance(task, getTaskHandoff(task.id));
+    && currentTaskJsonAcceptance(task, taskHandoff);
   const lightweight = !verifyJson && isLightweightDefaultContract(contract);
   return [
     '<xopc_task_execution>',
@@ -181,6 +212,7 @@ export function buildTaskExecutionDirective(
     ...contextEdges.filter((edge) => typeof edge.metadata.userAnswer === 'string')
       .slice(-20).map((edge) => `User response to ${edge.title ?? 'question'}: ${JSON.stringify(edge.metadata.userAnswer)}`),
     handoffPayload ? `Handoff snapshot: ${handoffPayload}` : '',
+    foregroundActionsSection,
     collaboration.length ? `Recent task collaboration:\n${collaboration.map((entry) =>
       `- ${entry.sequence} id=${entry.id} ${entry.authorKind} ${entry.kind} superseded=${superseded.has(entry.id)} delivery=${entry.deliveryStatus ?? 'none'}${entry.causationId ? ` replyTo=${entry.causationId}` : ''}: ${JSON.stringify(entry.body)}`).join('\n')}` : '',
     mcpDelegation

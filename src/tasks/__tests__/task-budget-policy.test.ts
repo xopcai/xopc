@@ -210,4 +210,84 @@ describe('TaskBudgetPolicy', () => {
     expect(exhausted).toMatchObject({ block: true, terminate: true });
     expect(composed.stopReason?.()).toBe('limit');
   });
+
+  it('transitions two-stage from Reserve (80%) to Closing (92%) with progressive tool narrowing', async () => {
+    let tokens = 82_000;
+    const budget = createTaskBudgetPolicy({
+      taskId: 'task-budget-1',
+      runId: 'run-two-stage',
+      zh: true,
+      limits: {
+        maxTotalTokens: 100_000,
+        handoffRatio: 0.8,
+      },
+      closingRatio: 0.92,
+      readCumulativeUsage: () => ({
+        totalTokens: tokens,
+        estimatedCostMicrousd: 0,
+        unknownCostCalls: 0,
+        durationMs: 0,
+        costCompleteness: 'unknown',
+      }),
+    });
+
+    // At 82%: enters Reserve phase.
+    expect(budget.policy.shouldStopAfterTurn(turnContext(true))).toBe(false);
+    expect(budget.snapshot().phase).toBe('reserve');
+    expect(budget.policy.takeContinuationMessage?.()).toContain('80%');
+
+    // Reserve blocks heavy external exploration, but still allows local verification/writing & publish.
+    expect((await budget.policy.beforeToolCall(toolContext('web_search')))?.block).toBe(true);
+    expect((await budget.policy.beforeToolCall(toolContext('browser_use')))?.block).toBe(true);
+    expect(await budget.policy.beforeToolCall(toolContext('read_file'))).toBeUndefined();
+    expect(await budget.policy.beforeToolCall(toolContext('write_file'))).toBeUndefined();
+
+    // Advance to 93%: transitions into Closing phase.
+    tokens = 93_000;
+    expect(budget.policy.beforeModelRequest?.()).toBeUndefined();
+    expect(budget.policy.shouldStopAfterTurn(turnContext(true))).toBe(false);
+    expect(budget.snapshot().phase).toBe('closing');
+    expect(budget.policy.takeContinuationMessage?.()).toContain('最终收口阶段');
+
+    // Closing blocks read_file / write_file and only permits finalize/publish tools.
+    expect((await budget.policy.beforeToolCall(toolContext('read_file')))?.block).toBe(true);
+    expect((await budget.policy.beforeToolCall(toolContext('write_file')))?.block).toBe(true);
+    expect(await budget.policy.beforeToolCall(toolContext('publish_artifacts'))).toBeUndefined();
+
+    // Closing allows publish_artifacts + a follow-up closing summary turn before stopping cleanly.
+    expect(budget.policy.beforeModelRequest?.()).toBeUndefined();
+    expect(await budget.policy.beforeToolCall(toolContext('publish_artifacts'))).toBeUndefined();
+    expect(budget.policy.shouldStopAfterTurn(turnContext(true))).toBe(false);
+    expect(budget.policy.beforeModelRequest?.()).toBeUndefined();
+    expect(budget.policy.shouldStopAfterTurn(turnContext(false))).toBe(true);
+    expect(budget.policy.stopReason?.()).toBe('limit');
+  });
+
+  it('forces immediate Closing phase when loop guard signals 6 consecutive no-progress calls', async () => {
+    const budget = createTaskBudgetPolicy({
+      taskId: 'task-budget-1',
+      runId: 'run-loop-close',
+      limits: {
+        maxTotalTokens: 100_000,
+      },
+      readCumulativeUsage: () => ({
+        totalTokens: 10_000,
+        estimatedCostMicrousd: 0,
+        unknownCostCalls: 0,
+        durationMs: 0,
+        costCompleteness: 'unknown',
+      }),
+    });
+
+    budget.policy.onToolLoopDetected?.({ toolName: 'exec_command', streak: 3, alternating: false });
+    expect(budget.snapshot().phase).toBe('normal');
+
+    budget.policy.onToolLoopDetected?.({ toolName: 'exec_command', streak: 6, alternating: false });
+    expect(budget.snapshot().phase).toBe('closing');
+    expect(budget.snapshot().handoffReason).toBe('loop_stalled');
+    expect(budget.policy.takeContinuationMessage?.()).toContain('loop_stalled');
+
+    expect((await budget.policy.beforeToolCall(toolContext('exec_command')))?.block).toBe(true);
+    expect(await budget.policy.beforeToolCall(toolContext('publish_task_result'))).toBeUndefined();
+  });
 });

@@ -17,13 +17,15 @@ import { TaskRunRepository } from './task-run-repository.js';
 
 const log = createLogger('TaskBudgetPolicy');
 
-export type TaskBudgetDimension = 'duration' | 'deadline' | 'total_tokens' | 'cost' | 'tool_calls';
+export type TaskBudgetDimension = 'duration' | 'deadline' | 'total_tokens' | 'cost' | 'tool_calls' | 'loop_stalled';
+export type TaskBudgetPhase = 'normal' | 'reserve' | 'closing';
 
 export interface TaskBudgetSnapshot {
   taskId: string;
   runId: string;
   limits: TaskBudgetSpec;
   dueAt?: number;
+  phase: TaskBudgetPhase;
   spent: {
     elapsedMs: number;
     totalTokens: number;
@@ -46,6 +48,10 @@ export interface CreateTaskBudgetPolicyOptions {
   dueAt?: number;
   zh?: boolean;
   now?: () => number;
+  /** Ratio (default 0.92) at which Reserve narrows strictly to Closing publish/checkpoint tools. */
+  closingRatio?: number;
+  /** Consecutive no-progress tool loop streak (default 6) that forces Closing phase immediately. */
+  loopEscalationStreak?: number;
   /** Reads cumulative persisted usage (across restarts) for this task. */
   readCumulativeUsage?: () => Pick<TaskAiUsageTotals, 'totalTokens' | 'estimatedCostMicrousd' | 'unknownCostCalls' | 'durationMs' | 'costCompleteness'>;
   /** Reads prior wall-clock elapsed time (ms) from previous task runs. */
@@ -53,19 +59,37 @@ export interface CreateTaskBudgetPolicyOptions {
   onBudgetUpdate?: (snapshot: TaskBudgetSnapshot) => void;
 }
 
+/** Heavy external exploration tools blocked as soon as the task enters Reserve phase. */
+const RESERVE_BLOCKED_EXPLORE_TOOLS = new Set([
+  'web_search',
+  'web_fetch',
+  'web_extract',
+  'fetch_text',
+  'browser_use',
+  'delegate_subagent',
+  'image_generate',
+  'clarify',
+]);
+
+/** Finalize-only tools permitted during Closing phase. */
 const HANDOFF_ALLOWED_TOOLS = new Set([
   'research_checkpoint',
   'publish_artifacts',
   'publish_task_result',
+  'task_collaboration',
 ]);
 
-const MAX_HANDOFF_FINALIZE_CALLS = 2;
+const MAX_RESERVE_TOOL_TURNS = 2;
+const MAX_CLOSING_MODEL_REQUESTS = 3;
+const MAX_HANDOFF_FINALIZE_CALLS = 3;
 const DEADLINE_HANDOFF_RESERVE_MS = 15 * 60 * 1000;
 
 export function createTaskBudgetPolicy(options: CreateTaskBudgetPolicyOptions) {
   const now = options.now ?? Date.now;
   const startedAt = now();
   const handoffRatio = Math.min(0.95, Math.max(0.5, options.limits.handoffRatio ?? 0.8));
+  const closingRatio = Math.min(0.98, Math.max(handoffRatio + 0.05, options.closingRatio ?? 0.92));
+  const loopEscalationStreak = Math.max(2, options.loopEscalationStreak ?? 6);
   const readUsage = options.readCumulativeUsage ?? (() => summarizeAiUsageForTask(options.taskId));
   let cachedUsage = readUsage();
   const priorElapsedMs = Math.max(
@@ -78,9 +102,12 @@ export function createTaskBudgetPolicy(options: CreateTaskBudgetPolicyOptions) {
   );
 
   let toolCalls = 0;
+  let phase: TaskBudgetPhase = 'normal';
+  let reserveToolTurns = 0;
   let handoffFinalizeCalls = 0;
   let handoffRequested = false;
   let handoffRequestStarted = false;
+  let closingModelRequests = 0;
   let handoffReason: TaskBudgetDimension | undefined;
   let stopReason: TaskBudgetDimension | undefined;
   let continuation: string | undefined;
@@ -160,12 +187,20 @@ export function createTaskBudgetPolicy(options: CreateTaskBudgetPolicyOptions) {
       + 'Do not run additional exploratory tool calls. Immediately deliver a partial handoff summarizing confirmed findings with source/file evidence, deliverables produced so far, remaining incomplete work, and whether the user should extend the budget to continue. Do not claim unverified work is complete.';
   };
 
+  const buildClosingMessage = (reason: TaskBudgetDimension): string => {
+    if (options.zh) {
+      return `任务已进入最终收口阶段（原因：${reason}）。仅保留产物发布与阶段汇报工具（publish_artifacts / publish_task_result / research_checkpoint / task_collaboration）。请立即发布已有成果并输出简洁结论，停止所有新探测。`;
+    }
+    return `Task entered final Closing phase (reason: ${reason}). Only finalization tools (publish_artifacts, publish_task_result, research_checkpoint, task_collaboration) remain available. Immediately publish verified deliverables and deliver a concise summary; stop all new exploration.`;
+  };
+
   const emitSnapshot = (measured = measure()): TaskBudgetSnapshot => {
     const snap: TaskBudgetSnapshot = {
       taskId: options.taskId,
       runId: options.runId,
       limits: options.limits,
       ...(options.dueAt ? { dueAt: options.dueAt } : {}),
+      phase,
       spent: {
         elapsedMs: measured.elapsedMs,
         totalTokens: measured.totalTokens,
@@ -195,14 +230,27 @@ export function createTaskBudgetPolicy(options: CreateTaskBudgetPolicyOptions) {
     return snap;
   };
 
-  const requestHandoff = (reason: TaskBudgetDimension, costAvailable: boolean) => {
-    if (handoffRequested) return;
+  const enterReserve = (reason: TaskBudgetDimension, costAvailable: boolean) => {
+    if (phase !== 'normal') return;
+    phase = 'reserve';
     handoffRequested = true;
     handoffReason = reason;
     continuation = buildHandoffMessage(reason, costAvailable);
     log.info(
-      { taskId: options.taskId, runId: options.runId, reason, handoffRatio },
-      `Task budget reached ${Math.round(handoffRatio * 100)}% (${reason}); requesting partial handoff`,
+      { taskId: options.taskId, runId: options.runId, reason, handoffRatio, phase },
+      `Task budget reached ${Math.round(handoffRatio * 100)}% (${reason}); entering Reserve phase`,
+    );
+  };
+
+  const enterClosing = (reason: TaskBudgetDimension) => {
+    if (phase === 'closing') return;
+    phase = 'closing';
+    handoffRequested = true;
+    handoffReason ??= reason;
+    continuation = buildClosingMessage(reason);
+    log.warn(
+      { taskId: options.taskId, runId: options.runId, reason, closingRatio, phase },
+      `Task entering Closing phase (${reason}); restricting tools to finalize/publish only`,
     );
   };
 
@@ -210,6 +258,13 @@ export function createTaskBudgetPolicy(options: CreateTaskBudgetPolicyOptions) {
     reset() {
       // Preserve cumulative spend across resets within the same task run.
       emitSnapshot();
+    },
+
+    onToolLoopDetected(signal) {
+      if (signal.streak >= loopEscalationStreak && phase !== 'closing') {
+        enterClosing('loop_stalled');
+        emitSnapshot(measure(false));
+      }
     },
 
     beforeModelRequest(signal) {
@@ -225,12 +280,15 @@ export function createTaskBudgetPolicy(options: CreateTaskBudgetPolicyOptions) {
         );
         return `Task budget exhausted (${stopReason}). Partial progress and evidence have been preserved.`;
       }
-      if (handoffRequested) {
-        if (handoffRequestStarted) {
+      if (phase === 'closing') {
+        if (closingModelRequests >= MAX_CLOSING_MODEL_REQUESTS) {
           stopReason = handoffReason ?? 'duration';
           emitSnapshot(measured);
           return `Task budget handoff already completed (${stopReason}); no additional model request is permitted.`;
         }
+        closingModelRequests += 1;
+        handoffRequestStarted = true;
+      } else if (phase === 'reserve') {
         handoffRequestStarted = true;
       }
       emitSnapshot(measured);
@@ -251,12 +309,17 @@ export function createTaskBudgetPolicy(options: CreateTaskBudgetPolicyOptions) {
         };
       }
 
-      const near = firstAtThreshold(measured.ratios, handoffRatio);
-      if (near) {
-        requestHandoff(near, measured.costAvailable);
+      const closingHit = firstAtThreshold(measured.ratios, closingRatio);
+      if (closingHit) {
+        enterClosing(closingHit);
+      } else {
+        const near = firstAtThreshold(measured.ratios, handoffRatio);
+        if (near) {
+          enterReserve(near, measured.costAvailable);
+        }
       }
 
-      if (handoffRequested) {
+      if (phase === 'closing') {
         const allowFinalizeTool = HANDOFF_ALLOWED_TOOLS.has(context.toolCall.name)
           && handoffFinalizeCalls < MAX_HANDOFF_FINALIZE_CALLS;
         if (allowFinalizeTool) {
@@ -268,9 +331,35 @@ export function createTaskBudgetPolicy(options: CreateTaskBudgetPolicyOptions) {
         return {
           block: true,
           reason: options.zh
-            ? `任务预算已达 ${Math.round(handoffRatio * 100)}%（${handoffReason ?? 'duration'}），已禁用新的探索性工具调用。请直接整理已确认成果并完成收口。`
-            : `Task budget reached ${Math.round(handoffRatio * 100)}% (${handoffReason ?? 'duration'}); exploratory tool calls are disabled. Deliver your partial handoff now.`,
+            ? `任务已进入最终收口阶段（${handoffReason ?? 'duration'}），仅允许发布成果或保存检查点（publish_artifacts / publish_task_result / research_checkpoint）。请直接完成收口。`
+            : `Task is in final Closing phase (${handoffReason ?? 'duration'}); only finalize/publish tools are permitted. Deliver your final handoff now.`,
         };
+      }
+
+      if (phase === 'reserve') {
+        if (RESERVE_BLOCKED_EXPLORE_TOOLS.has(context.toolCall.name)) {
+          emitSnapshot(measured);
+          return {
+            block: true,
+            reason: options.zh
+              ? `任务预算已达 ${Math.round(handoffRatio * 100)}%（${handoffReason ?? 'duration'}），已进入保留收尾期，禁用新的外部探索工具。请使用本地验证与发布工具整理已确认成果。`
+              : `Task budget reached ${Math.round(handoffRatio * 100)}% (${handoffReason ?? 'duration'}); in Reserve phase, new external exploration tools are disabled. Use local verification and publish tools to finalize confirmed deliverables.`,
+          };
+        }
+        if (HANDOFF_ALLOWED_TOOLS.has(context.toolCall.name)) {
+          if (handoffFinalizeCalls >= MAX_HANDOFF_FINALIZE_CALLS) {
+            emitSnapshot(measured);
+            return {
+              block: true,
+              reason: options.zh
+                ? '最终发布工具调用已达上限，请直接输出收口总结。'
+                : 'Finalize tool call limit reached; output your concise closing summary now.',
+            };
+          }
+          handoffFinalizeCalls += 1;
+        }
+        emitSnapshot(measured);
+        return undefined;
       }
 
       if (context.toolCall.name !== 'data_batch' && context.toolCall.name !== 'research_checkpoint') {
@@ -293,18 +382,43 @@ export function createTaskBudgetPolicy(options: CreateTaskBudgetPolicyOptions) {
         emitSnapshot(measured);
         return true;
       }
-      if (handoffRequestStarted) {
-        stopReason = handoffReason ?? 'duration';
-        emitSnapshot(measured);
-        return true;
-      }
-      if (handoffRequested) {
+      if (phase === 'closing') {
+        if (
+          closingModelRequests >= 1
+          && (context.toolResults.length === 0 || closingModelRequests >= MAX_CLOSING_MODEL_REQUESTS)
+        ) {
+          stopReason = handoffReason ?? 'duration';
+          emitSnapshot(measured);
+          return true;
+        }
         emitSnapshot(measured);
         return false;
       }
-      const near = firstAtThreshold(measured.ratios, handoffRatio);
-      if (near && context.toolResults.length > 0) {
-        requestHandoff(near, measured.costAvailable);
+      if (phase === 'reserve') {
+        if (handoffRequestStarted && context.toolResults.length === 0) {
+          stopReason = handoffReason ?? 'duration';
+          emitSnapshot(measured);
+          return true;
+        }
+        if (handoffRequestStarted && context.toolResults.length > 0) {
+          reserveToolTurns += 1;
+          const closingHit = firstAtThreshold(measured.ratios, closingRatio);
+          if (closingHit || reserveToolTurns >= MAX_RESERVE_TOOL_TURNS) {
+            enterClosing(closingHit ?? handoffReason ?? 'duration');
+          }
+        }
+        emitSnapshot(measured);
+        return false;
+      }
+
+      const closingHit = firstAtThreshold(measured.ratios, closingRatio);
+      if (closingHit && context.toolResults.length > 0) {
+        enterClosing(closingHit);
+      } else {
+        const near = firstAtThreshold(measured.ratios, handoffRatio);
+        if (near && context.toolResults.length > 0) {
+          enterReserve(near, measured.costAvailable);
+        }
       }
       emitSnapshot(measured);
       return false;

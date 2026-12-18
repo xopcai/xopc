@@ -24,6 +24,24 @@ describe('loop guard', () => {
     expect(detectToolLoops([call('a'), call('b')]).injection).toBeNull();
   });
   it('warns about a repeated three-call cycle', () => {
-    expect(detectToolLoops([call('a'), call('b'), call('c'), call('a'), call('b'), call('c')]).injection).toContain('repeated cycle');
+    const res = detectToolLoops([call('a'), call('b'), call('c'), call('a'), call('b'), call('c')]);
+    expect(res.injection).toContain('repeated cycle');
+    expect(res.stalledStreak).toBe(6);
+    expect(res.escalateToClosing).toBe(true);
+  });
+  it('signals escalation to closing after 6 identical calls or 3x two-call cycles', () => {
+    const identical = detectToolLoops([call(), call(), call(), call(), call(), call()]);
+    expect(identical.stalledStreak).toBe(6);
+    expect(identical.escalateToClosing).toBe(true);
+    expect(identical.injection).toContain('Sustained tool loop detected');
+
+    const cycle2 = detectToolLoops([call('a'), call('b'), call('a'), call('b'), call('a'), call('b')]);
+    expect(cycle2.alternating).toBe(true);
+    expect(cycle2.stalledStreak).toBe(6);
+    expect(cycle2.escalateToClosing).toBe(true);
+
+    const shortWarn = detectToolLoops([call(), call(), call()]);
+    expect(shortWarn.stalledStreak).toBe(3);
+    expect(shortWarn.escalateToClosing).toBe(false);
   });
 });

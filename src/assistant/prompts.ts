@@ -4,7 +4,7 @@ import {
   PERSONAL_FILE_DELIVERY_RULE,
   PERSONAL_RELIABILITY_RULES,
 } from './communication.js';
-import { PERSONAL_CHAT_STYLE_EXAMPLES, PERSONAL_REPLY_STYLE_RULES } from './reply-style.js';
+import { buildPersonalReplyStyleRules, PERSONAL_CHAT_STYLE_EXAMPLES } from './reply-style.js';
 
 /**
  * Concise Personal Assistant overlay appended onto the unified xopc system prompt.
@@ -42,7 +42,7 @@ export function buildAssistantPromptSection(toolNames: readonly string[]): strin
   }
 
   lines.push(
-    ...PERSONAL_REPLY_STYLE_RULES.map(rule => `- ${rule}`),
+    ...buildPersonalReplyStyleRules(toolNames).map(rule => `- ${rule}`),
     PERSONAL_CHAT_STYLE_EXAMPLES,
     ...PERSONAL_RELIABILITY_RULES.map(rule => `- ${rule}`),
     ...PERSONAL_COMMUNICATION_RULES,

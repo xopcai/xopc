@@ -17,6 +17,8 @@ import { evictEmbeddedSessionRunner } from './embedded/session-runner.js';
 import { getXopcToolMetadata, setXopcToolMetadata } from './embedded/tool-metadata.js';
 import { InMemoryTranscriptRuntime, type EmbeddedTranscriptRuntime } from './embedded/transcript-runtime.js';
 import { createAgentTurnPolicy } from './orchestration/agent-turn-policy.js';
+import { createPreEffectGatePolicy, resolveTaskPreEffectGateForSession } from './orchestration/pre-effect-gate-policy.js';
+import { classifyToolSideEffect } from './orchestration/tool-side-effect.js';
 import { createDelegationBudgetPolicy, resolveDelegationBudget, type DelegationBudgetTier, type DelegationStopReason } from './orchestration/delegation-budget.js';
 import type { RunVerification } from './coding/run-verification.js';
 import { buildSubagentSystemPrompt } from './prompt/subagent-context.js';
@@ -115,6 +117,11 @@ export interface DelegateChildBrowserAssistance {
   url: string;
 }
 
+export interface SubagentExecutionSnapshot {
+  writtenFiles: string[];
+  completedSideEffects: Array<{ toolName: string; summary: string }>;
+}
+
 export interface DelegateChildRunResult {
   summary: string;
   finalAnswer?: string;
@@ -126,11 +133,55 @@ export interface DelegateChildRunResult {
   handoff: { requested: boolean; completed: boolean; summary: string };
   verification?: Awaited<ReturnType<RunVerification['summary']>>;
   browserAssistance?: DelegateChildBrowserAssistance;
+  executionSnapshot?: SubagentExecutionSnapshot;
 }
 
 export interface DelegateChildHandle {
   run(): Promise<DelegateChildRunResult>;
   abort(reason?: AgentAbortReason): void;
+  getExecutionSnapshot(): SubagentExecutionSnapshot;
+}
+
+const CHILD_FILE_WRITE_TOOLS = new Set(['write_file', 'edit_file', 'patch_file', 'apply_patch']);
+
+function extractWrittenPathsFromToolArgs(toolName: string, args: Record<string, unknown> | undefined): string[] {
+  if (!args || !CHILD_FILE_WRITE_TOOLS.has(toolName)) return [];
+  for (const key of ['path', 'filePath', 'file_path', 'targetPath']) {
+    const val = args[key];
+    if (typeof val === 'string' && val.trim()) return [val.trim()];
+  }
+  const patchText = typeof args.patch === 'string'
+    ? args.patch
+    : typeof args.input === 'string'
+      ? args.input
+      : undefined;
+  if (!patchText) return [];
+  const paths: string[] = [];
+  for (const match of patchText.matchAll(/^\*\*\*\s+(?:Add|Update|Move to)\s*(?:File)?:\s*(.+?)\s*$/gmu)) {
+    const target = match[1]?.trim();
+    if (target) paths.push(target);
+  }
+  return paths;
+}
+
+const CHILD_SECRET_RE = /\b(?:authorization\s*[:=]\s*(?:Bearer|Basic|Token)\s+[^\s"',;}{]+|Bearer\s+[A-Za-z0-9._~+/=-]{8,}|sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9_]{12,}|(?:api[_-]?key|token|password|passwd|secret|authorization)\s*[:=]\s*["']?[^\s"',;}{]{6,})/gi;
+
+function summarizeChildSideEffect(toolName: string, args: Record<string, unknown> | undefined): string {
+  if (!args) return toolName;
+  const patchPaths = (toolName === 'apply_patch' || toolName === 'patch_file')
+    ? extractWrittenPathsFromToolArgs(toolName, args)
+    : [];
+  if (patchPaths.length > 0) {
+    return `${toolName}(${patchPaths.slice(0, 4).join(', ').slice(0, 180)})`;
+  }
+  for (const key of ['path', 'filePath', 'file_path', 'command', 'cmd', 'url', 'target']) {
+    const val = args[key];
+    if (typeof val === 'string' && val.trim()) {
+      const redacted = val.trim().replace(CHILD_SECRET_RE, '[REDACTED]');
+      return `${toolName}(${redacted.slice(0, 180)})`;
+    }
+  }
+  return toolName;
 }
 
 /** Leaf workers use the same execution, transcript and verification harness as foreground turns. */
@@ -139,8 +190,16 @@ export function createDelegateChildHandle(options: DelegateChildHandleOptions): 
   const conversationId = options.conversationId ?? randomUUID();
   const runtime = options.transcriptRuntime ?? new InMemoryTranscriptRuntime({ runtimeId: conversationId, cwd: options.workspace });
   let started = false;
+  const inFlightToolArgs = new Map<string, { toolName: string; args?: Record<string, unknown> }>();
+  const writtenFiles = new Set<string>();
+  const completedSideEffects: Array<{ toolName: string; summary: string }> = [];
+  const getExecutionSnapshot = (): SubagentExecutionSnapshot => ({
+    writtenFiles: [...writtenFiles],
+    completedSideEffects: [...completedSideEffects],
+  });
   return {
     abort: (reason = 'parent_cancelled') => { controller.abort(Object.assign(new Error(reason), { code: reason })); },
+    getExecutionSnapshot,
     async run() {
       if (started) throw new Error('A child handle can only run once');
       started = true;
@@ -223,6 +282,14 @@ export function createDelegateChildHandle(options: DelegateChildHandleOptions): 
       const limit = budget.snapshot().limits.maxToolCalls;
       let handoffCompleted = false;
       let browserAssistance: DelegateChildBrowserAssistance | undefined;
+      const childRunId = randomUUID();
+      const parentPreEffectGate = (options.requesterConversationId
+        ? resolveTaskPreEffectGateForSession(options.requesterConversationId, undefined, controller.signal)
+        : undefined) ?? createPreEffectGatePolicy({
+        conversationId,
+        runId: childRunId,
+        parentSignal: controller.signal,
+      });
       const expanded = createAgentTurnPolicy({
         authorizeToolCall: async (context, signal) => {
           const { toolCall } = context;
@@ -232,6 +299,13 @@ export function createDelegateChildHandle(options: DelegateChildHandleOptions): 
             return { block: true, terminate: true, reason: creditStop };
           }
           if (!allow.has(toolCall.name)) return { block: true, reason: 'Tool is outside the delegated capability set.' };
+          const gateDecision = await parentPreEffectGate.beforeToolCall(context, signal);
+          if (gateDecision?.block) {
+            if (gateDecision.terminate) {
+              budget.stop(resolveAgentAbortReason(controller.signal.reason), gateDecision.reason ?? 'Pre-effect gate blocked tool call');
+            }
+            return gateDecision;
+          }
           return budget.policy.beforeToolCall(context, signal);
         },
       });
@@ -258,7 +332,6 @@ export function createDelegateChildHandle(options: DelegateChildHandleOptions): 
           return budget.policy.shouldStopAfterTurn(context);
         },
       };
-      const childRunId = randomUUID();
       const childAgentId = options.agentId ?? (isXopcDatabaseOpen() && options.requesterConversationId ? getSessionMetadata(options.requesterConversationId)?.agentId : undefined);
       const childModelRef = `${options.model.provider}/${options.model.id}`;
       const monitor = monitorChildRun({ id: conversationId, parentConversationId: options.requesterConversationId, task: options.goal, workspace: options.workspace, modelRef: childModelRef, agentId: childAgentId, allowedTools: [...allow], maxIterations: options.maxIterations,
@@ -334,8 +407,29 @@ export function createDelegateChildHandle(options: DelegateChildHandleOptions): 
                 && event.message.content.some(item => item.type === 'text' && item.text.trim())
                 && !event.message.content.some(item => item.type === 'toolCall')) handoffCompleted = true;
             }
-            if (event.type === 'tool_execution_start') progress?.onProgress({ type: 'tool_start', toolCallId: event.toolCallId, toolName: event.toolName, args: event.args as Record<string, unknown> });
+            if (event.type === 'tool_execution_start') {
+              const args = event.args && typeof event.args === 'object' && !Array.isArray(event.args)
+                ? (event.args as Record<string, unknown>)
+                : undefined;
+              if (event.toolCallId) {
+                inFlightToolArgs.set(event.toolCallId, { toolName: event.toolName, args });
+              }
+              progress?.onProgress({ type: 'tool_start', toolCallId: event.toolCallId, toolName: event.toolName, args });
+            }
             if (event.type === 'tool_execution_end') {
+              const startedCall = event.toolCallId ? inFlightToolArgs.get(event.toolCallId) : undefined;
+              if (event.toolCallId) inFlightToolArgs.delete(event.toolCallId);
+              if (!event.isError) {
+                for (const filePath of extractWrittenPathsFromToolArgs(event.toolName, startedCall?.args)) {
+                  writtenFiles.add(filePath);
+                }
+                if (classifyToolSideEffect(event.toolName, startedCall?.args) !== 'read_only' && completedSideEffects.length < 20) {
+                  completedSideEffects.push({
+                    toolName: event.toolName,
+                    summary: summarizeChildSideEffect(event.toolName, startedCall?.args),
+                  });
+                }
+              }
               if (event.toolName === 'browser_use') {
                 const details = event.result.details as Record<string, unknown> | undefined;
                 if (details?.kind === 'browser_assistance_required' && typeof details.waitId === 'string') {
@@ -417,11 +511,15 @@ export function createDelegateChildHandle(options: DelegateChildHandleOptions): 
           'xopc.subagent.toolIterations': snapshot.usage.toolCalls,
         });
         subagentObservation.finish(status === 'failed' ? 'error' : status === 'cancelled' ? 'cancelled' : 'success', summary.slice(0, 1000));
+        const executionSnapshot = getExecutionSnapshot();
+        const hasExecutionSnapshot = executionSnapshot.writtenFiles.length > 0
+          || executionSnapshot.completedSideEffects.length > 0;
         return { summary, finalAnswer: result.lastAssistantText, stopReason, budget: { ...snapshot, stopReason }, handoff: { requested: snapshot.handoffRequested, completed: handoffCompleted, summary },
           toolIterations: snapshot.usage.toolCalls, messages,
           status,
           ...(verification?.type === 'custom' ? { verification: verification.data as Awaited<ReturnType<RunVerification['summary']>> } : {}),
           ...(browserAssistance ? { browserAssistance } : {}),
+          ...(hasExecutionSnapshot ? { executionSnapshot } : {}),
         };
       } catch (error) {
         subagentObservation.finish('error', error instanceof Error ? error.message : String(error));

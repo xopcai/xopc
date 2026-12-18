@@ -657,6 +657,13 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
       const hygienicMessages = tryApplySessionTranscriptHygiene(projectedMessages, streamModel) as typeof sourceMessages;
       const recentToolCalls = extractRecentToolCalls(session.agent.state.messages);
       const loopGuard = detectToolLoops(recentToolCalls);
+      if (loopGuard.stalledStreak >= 2 && loopGuard.toolName) {
+        params.turnPolicy?.onToolLoopDetected?.({
+          toolName: loopGuard.toolName,
+          streak: loopGuard.stalledStreak,
+          alternating: loopGuard.alternating,
+        });
+      }
 
       let effectiveContext: typeof context = { ...context, messages: hygienicMessages };
       const readAuthorization = originalReadAuthorizationNotice(historyContext,
@@ -1088,7 +1095,17 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
       if (scoped && context.toolCall.name === 'data_batch') {
         checked.result = { content: [{ type: 'text', text: `${scoped}\n\nNew directory instructions were discovered. Apply them before retrying the affected data queries; this result is not evidence of a complete search.` }], details: { status: 'retry_required' } };
       } else if (scoped) checked.result.content.unshift({ type: 'text', text: scoped });
-      await params.turnPolicy?.afterToolCall({ ...externalPolicyContext(context, liveTools), result: checked.result, isError: checked.isError });
+      const afterPolicyResult = await params.turnPolicy?.afterToolCall({
+        ...externalPolicyContext(context, liveTools),
+        result: checked.result,
+        isError: checked.isError,
+      });
+      if (afterPolicyResult && typeof afterPolicyResult === 'object' && afterPolicyResult.appendText?.trim()) {
+        checked.result = {
+          ...checked.result,
+          content: [...checked.result.content, { type: 'text', text: afterPolicyResult.appendText.trim() }],
+        };
+      }
       if (isXopcDatabaseOpen() && transcriptRuntime.persistent) {
         settledJournalToolCallIds.add(context.toolCall.id);
         try {
@@ -1434,6 +1451,38 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
             await session.sendCustomMessage({ customType: 'configuration_capability_current', content: capabilityCorrection, display: false }, { triggerTurn: true });
             await session.agent.waitForIdle();
             await recoverSettledTurn();
+          }
+          const hasEmptyVisibleReply = !sentVisibleMessage && !connectionStopped && !clarificationStopped
+            && !secretStopped && !browserStopped && !taskWaitStopped
+            && !runAbortSignal.aborted && !isAssistantTurnFailed(session.agent) && !isAssistantTurnAborted(session.agent)
+            && (lastAssistantMessage(session.agent.state.messages) === previousAssistant
+              || !lastAssistantPlainText(session)?.trim()
+              || lastAssistantPlainText(session)?.trim() === NO_REPLY);
+          if (hasEmptyVisibleReply) {
+            const fallbackReply = params.turnPolicy?.resolveFallbackAssistantText?.()?.trim();
+            if (fallbackReply) {
+              const synthesized: AssistantMessage = {
+                role: 'assistant',
+                content: [{ type: 'text', text: fallbackReply }],
+                api: resolvedModel.api,
+                provider: resolvedModel.provider,
+                model: resolvedModel.id,
+                usage: {
+                  input: 0,
+                  output: 0,
+                  cacheRead: 0,
+                  cacheWrite: 0,
+                  totalTokens: 0,
+                  cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+                },
+                stopReason: 'stop',
+                timestamp: Date.now(),
+              };
+              piSm.appendMessage(synthesized);
+              session.agent.state.messages = [...session.agent.state.messages, synthesized];
+              onEvent?.({ type: 'message_start', runId, message: synthesized });
+              onEvent?.({ type: 'message_end', runId, message: synthesized });
+            }
           }
           if (needsVisibleReply() && !policyStopped
             && !runAbortSignal.aborted && !isAssistantTurnFailed(session.agent)
