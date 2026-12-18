@@ -161,6 +161,11 @@ it('combines OAuth scopes with revocable Gateway authority for remote reads and 
     expect((await fetch(gatewayUrl + '/api/capabilities/operations', { headers: headers(token) })).status).toBe(401);
     expect((await fetch(gatewayUrl + '/api/mcp/bridge', { headers: headers(token) })).status).toBe(403);
 
+    const parseError = (res: unknown) => {
+      const result = res as { isError?: boolean; content: Array<{ text: string }> };
+      expect(result.isError).toBe(true);
+      return JSON.parse(result.content[0]!.text) as { code: string; operationId?: string; hint?: string };
+    };
     await client.connect(new StreamableHTTPClientTransport(new URL(resource), { requestInit: { headers: headers(token) } }));
     expect((await client.listTools()).tools.map(tool => tool.name).sort()).toEqual([
       'xopc_agent_runs_agents', 'xopc_agent_runs_artifact_read', 'xopc_agent_runs_events', 'xopc_agent_runs_get',
@@ -170,7 +175,7 @@ it('combines OAuth scopes with revocable Gateway authority for remote reads and 
     const read = await client.callTool({ name: 'xopc_notes_get', arguments: { id: 'fixture' } });
     expect(read.structuredContent).toEqual({ note });
     const write = await client.callTool({ name: 'xopc_notes_create', arguments: { title: 'Denied' } });
-    expect(write).toMatchObject({ isError: true, content: [{ text: '{"code":"FORBIDDEN"}' }] });
+    expect(parseError(write)).toMatchObject({ code: 'FORBIDDEN', hint: expect.stringContaining('tools/list') });
 
     const modern = await rpc('tools/call', { name: 'xopc_notes_get', arguments: { id: 'fixture' } }, token, true);
     expect(modern.status).toBe(200);
@@ -182,11 +187,6 @@ it('combines OAuth scopes with revocable Gateway authority for remote reads and 
     expect(await ungrantedWrite.json()).toMatchObject({ result: { isError: true } });
     await writer.connect(new StreamableHTTPClientTransport(new URL(resource), { requestInit: { headers: headers(writeToken) } }));
     expect((await writer.listTools()).tools.some(tool => tool.name === 'xopc_notes_create')).toBe(true);
-    const parseError = (res: unknown) => {
-      const result = res as { isError?: boolean; content: Array<{ text: string }> };
-      expect(result.isError).toBe(true);
-      return JSON.parse(result.content[0]!.text) as { code: string; operationId?: string; hint?: string };
-    };
     const create = (args: Record<string, string>) => writer.callTool({ name: 'xopc_notes_create', arguments: args });
     expect(parseError(await create({ title: 'Missing key' }))).toMatchObject({ code: 'INVALID_INPUT', hint: expect.stringContaining('idempotencyKey') });
     const payload = { title: 'Remote fixture discoverable', markdown: '文'.repeat(25_000), idempotencyKey: 'fixture-key' };
