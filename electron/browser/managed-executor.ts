@@ -475,6 +475,9 @@ export class ElectronManagedBrowserExecutor {
     focus?: RemoteFocusInfo;
   }>>();
 
+  private readonly noClosedShadowGeneration = new WeakMap<Electron.WebContents, number>();
+  private readonly webMcpCache = new WeakMap<Electron.WebContents, { generation: number; tools: BrowserWebMcpTool[] }>();
+
   private getOopifSessions(wc: Electron.WebContents): Map<string, { sessionId: string; url: string }> {
     let map = this.oopifSessions.get(wc);
     if (!map) {
@@ -512,6 +515,8 @@ export class ElectronManagedBrowserExecutor {
     this.interactiveBoundsCache.delete(wc);
     this.viewportPresets.delete(wc);
     this.inFlightCaptures.delete(wc);
+    this.noClosedShadowGeneration.delete(wc);
+    this.webMcpCache.delete(wc);
 
     if (wc.isDestroyed()) return;
     const dbg = wc.debugger;
@@ -803,6 +808,8 @@ export class ElectronManagedBrowserExecutor {
     wc: Electron.WebContents,
     pageUrl: string,
     maxAdditionalNodes: number,
+    documentGeneration: number,
+    hasDomNodes: boolean,
   ): Promise<{ nodes: BrowserNode[]; targets: Map<string, ElectronCdpPiercedTarget> }> {
     const nodes: BrowserNode[] = [];
     const targets = new Map<string, ElectronCdpPiercedTarget>();
@@ -813,25 +820,30 @@ export class ElectronManagedBrowserExecutor {
     const policy = this.activePolicy.get(wc);
     let nextRefIndex = 1;
 
-    // 1. Main frame: pierce closed shadow roots and in-process child frames via CDP.
+    // 1. Main frame: scan closed shadow roots ONCE per documentGeneration (skip on subsequent observes when confirmed empty).
     let mainDomIndex: ReturnType<typeof indexCdpDomTree> | undefined;
+    const skipClosedShadow = hasDomNodes && this.noClosedShadowGeneration.get(wc) === documentGeneration;
     try {
-      const docRes = await dbg.sendCommand('DOM.getDocument', { depth: -1, pierce: true }) as { root?: CdpDomNode };
-      mainDomIndex = indexCdpDomTree(docRes?.root, pageUrl);
-      if (mainDomIndex.closedShadowBackendIds.size > 0) {
-        const axRes = await dbg.sendCommand('Accessibility.getFullAXTree') as { nodes?: CdpAxNode[] };
-        const pierced = extractPiercedAxNodes({
-          axNodes: axRes?.nodes ?? [],
-          domIndex: mainDomIndex,
-          onlyUnstamped: true,
-          onlyClosedShadow: true,
-          startRefIndex: nextRefIndex,
-          maxNodes: maxAdditionalNodes,
-        });
-        for (const item of pierced) {
-          nodes.push(item.node);
-          targets.set(item.node.ref, { backendNodeId: item.backendNodeId, frameUrl: pageUrl });
-          nextRefIndex += 1;
+      if (!skipClosedShadow) {
+        const docRes = await dbg.sendCommand('DOM.getDocument', { depth: -1, pierce: true }) as { root?: CdpDomNode };
+        mainDomIndex = indexCdpDomTree(docRes?.root, pageUrl);
+        if (mainDomIndex.closedShadowBackendIds.size === 0) {
+          this.noClosedShadowGeneration.set(wc, documentGeneration);
+        } else {
+          const axRes = await dbg.sendCommand('Accessibility.getFullAXTree') as { nodes?: CdpAxNode[] };
+          const pierced = extractPiercedAxNodes({
+            axNodes: axRes?.nodes ?? [],
+            domIndex: mainDomIndex,
+            onlyUnstamped: true,
+            onlyClosedShadow: true,
+            startRefIndex: nextRefIndex,
+            maxNodes: maxAdditionalNodes,
+          });
+          for (const item of pierced) {
+            nodes.push(item.node);
+            targets.set(item.node.ref, { backendNodeId: item.backendNodeId, frameUrl: pageUrl });
+            nextRefIndex += 1;
+          }
         }
       }
       // The DOM observer does not collect nodes inside iframes.
@@ -850,14 +862,23 @@ export class ElectronManagedBrowserExecutor {
           }
         };
         walk(treeRes?.frameTree, true);
-        let inspectedInProc = 0;
-        for (const cf of childFrames) {
-          if (inspectedInProc >= 6 || nodes.length >= maxAdditionalNodes) break;
-          if (!isPiercableIframeUrl(cf.url)) continue;
-          if (validateManagedNavigationUrl(cf.url, policy)) continue;
-          inspectedInProc += 1;
-          try {
-            const axRes = await dbg.sendCommand('Accessibility.getFullAXTree', { frameId: cf.id }) as { nodes?: CdpAxNode[] };
+        const eligibleFrames = childFrames
+          .filter((cf) => isPiercableIframeUrl(cf.url) && !validateManagedNavigationUrl(cf.url, policy))
+          .slice(0, 6);
+        if (eligibleFrames.length > 0) {
+          if (!mainDomIndex) {
+            const docRes = await dbg.sendCommand('DOM.getDocument', { depth: -1, pierce: true }) as { root?: CdpDomNode };
+            mainDomIndex = indexCdpDomTree(docRes?.root, pageUrl);
+          }
+          const frameResults = await Promise.allSettled(
+            eligibleFrames.map(async (cf) => ({
+              cf,
+              axRes: await dbg.sendCommand('Accessibility.getFullAXTree', { frameId: cf.id }) as { nodes?: CdpAxNode[] },
+            })),
+          );
+          for (const settled of frameResults) {
+            if (settled.status !== 'fulfilled' || nodes.length >= maxAdditionalNodes) continue;
+            const { cf, axRes } = settled.value;
             const frameHost = (() => { try { return new URL(cf.url).hostname; } catch { return 'iframe'; } })();
             const pierced = extractPiercedAxNodes({
               axNodes: axRes?.nodes ?? [],
@@ -872,8 +893,6 @@ export class ElectronManagedBrowserExecutor {
               targets.set(item.node.ref, { backendNodeId: item.backendNodeId, frameUrl: cf.url });
               nextRefIndex += 1;
             }
-          } catch {
-            // Skip frames that belong to separate OOPIF sessions (handled below).
           }
         }
       }
@@ -881,44 +900,44 @@ export class ElectronManagedBrowserExecutor {
       // Non-fatal: continue with standard DOM observation.
     }
 
-    // 2. Cross-origin OOPIF targets attached via Target.setAutoAttach.
+    // 2. Cross-origin OOPIF targets attached via Target.setAutoAttach (queried in parallel).
     const oopifs = this.oopifSessions.get(wc);
     if (oopifs && oopifs.size > 0 && nodes.length < maxAdditionalNodes) {
-      let inspected = 0;
-      for (const frameInfo of oopifs.values()) {
-        if (inspected >= 6 || nodes.length >= maxAdditionalNodes) break;
-        const frameUrl = frameInfo.url;
-        if (!isPiercableIframeUrl(frameUrl)) continue;
-        if (validateManagedNavigationUrl(frameUrl, policy)) continue;
-        inspected += 1;
-        try {
+      const eligibleOopifs = [...oopifs.values()]
+        .filter((frameInfo) => isPiercableIframeUrl(frameInfo.url) && !validateManagedNavigationUrl(frameInfo.url, policy))
+        .slice(0, 6);
+      const oopifResults = await Promise.allSettled(
+        eligibleOopifs.map(async (frameInfo) => {
           const [docRes, axRes] = await Promise.all([
             dbg.sendCommand('DOM.getDocument', { depth: -1, pierce: true }, frameInfo.sessionId) as Promise<{ root?: CdpDomNode }>,
             dbg.sendCommand('Accessibility.getFullAXTree', {}, frameInfo.sessionId) as Promise<{ nodes?: CdpAxNode[] }>,
           ]);
-          const domIndex = indexCdpDomTree(docRes?.root, frameUrl);
-          const frameHost = (() => {
-            try { return new URL(frameUrl).hostname; } catch { return 'iframe'; }
-          })();
-          const pierced = extractPiercedAxNodes({
-            axNodes: axRes?.nodes ?? [],
-            domIndex,
-            onlyUnstamped: false,
-            frameTag: frameHost,
-            startRefIndex: nextRefIndex,
-            maxNodes: maxAdditionalNodes - nodes.length,
+          return { frameInfo, docRes, axRes };
+        }),
+      );
+      for (const settled of oopifResults) {
+        if (settled.status !== 'fulfilled' || nodes.length >= maxAdditionalNodes) continue;
+        const { frameInfo, docRes, axRes } = settled.value;
+        const domIndex = indexCdpDomTree(docRes?.root, frameInfo.url);
+        const frameHost = (() => {
+          try { return new URL(frameInfo.url).hostname; } catch { return 'iframe'; }
+        })();
+        const pierced = extractPiercedAxNodes({
+          axNodes: axRes?.nodes ?? [],
+          domIndex,
+          onlyUnstamped: false,
+          frameTag: frameHost,
+          startRefIndex: nextRefIndex,
+          maxNodes: maxAdditionalNodes - nodes.length,
+        });
+        for (const item of pierced) {
+          nodes.push(item.node);
+          targets.set(item.node.ref, {
+            sessionId: frameInfo.sessionId,
+            backendNodeId: item.backendNodeId,
+            frameUrl: frameInfo.url,
           });
-          for (const item of pierced) {
-            nodes.push(item.node);
-            targets.set(item.node.ref, {
-              sessionId: frameInfo.sessionId,
-              backendNodeId: item.backendNodeId,
-              frameUrl,
-            });
-            nextRefIndex += 1;
-          }
-        } catch {
-          // Skip detached or unresponsive OOPIF session.
+          nextRefIndex += 1;
         }
       }
     }
@@ -1058,150 +1077,154 @@ export class ElectronManagedBrowserExecutor {
     opts: { maxNodes?: number; visual?: 'auto' | 'always' | 'never'; visualFallback?: boolean; expectedText?: string } = {},
   ): Promise<BrowserObservation> {
     const wc = target.contents;
-    await this.runIsolated(wc, TOGGLE_PILL_VISIBILITY_SCRIPT(false)).catch(() => {});
-    try {
-      const code = buildEmbeddedDomScript({
-        op: 'observe',
-        maxNodes: opts.maxNodes ?? 180,
-        maxTextLength: 240,
-      });
-      const raw = await this.runIsolated<EmbeddedDomObserveResult & { error?: string; textExcerpt?: string }>(
-        wc, withExpectedText(code, opts.expectedText),
-      );
-      if (!raw || raw.error) {
-        throw new Error(raw?.error || 'Failed to observe page');
-      }
+    const code = buildEmbeddedDomScript({
+      op: 'observe',
+      maxNodes: opts.maxNodes ?? 180,
+      maxTextLength: 240,
+    });
+    const raw = await this.runIsolated<EmbeddedDomObserveResult & { error?: string; textExcerpt?: string }>(
+      wc, withExpectedText(code, opts.expectedText),
+    );
+    if (!raw || raw.error) {
+      throw new Error(raw?.error || 'Failed to observe page');
+    }
 
-      const maxAdditional = Math.max(0, (opts.maxNodes ?? 180) - raw.nodes.length);
-      const pierced = await this.collectPiercedCdpNodes(wc, raw.url, maxAdditional);
-      const mergedNodes = pierced.nodes.length > 0 ? [...raw.nodes, ...pierced.nodes] : raw.nodes;
+    const generation = target.documentGeneration();
+    const maxAdditional = Math.max(0, (opts.maxNodes ?? 180) - raw.nodes.length);
+    const pierced = await this.collectPiercedCdpNodes(wc, raw.url, maxAdditional, generation, raw.nodes.length > 0);
+    const mergedNodes = pierced.nodes.length > 0 ? [...raw.nodes, ...pierced.nodes] : raw.nodes;
 
-      const generation = target.documentGeneration();
-      const existing = this.caches.get(target.tabId);
-      const sameDoc = existing && existing.documentGeneration === generation;
-      const documentId = sameDoc ? existing.documentId : `${target.tabId}:g${generation}:${randomUUID().slice(0, 8)}`;
-      const revision = sameDoc ? existing.revision + 1 : 1;
-      const changes = sameDoc ? computeChanges(existing.nodes, mergedNodes) : { added: mergedNodes, changed: [], removed: [] };
+    const existing = this.caches.get(target.tabId);
+    const sameDoc = existing && existing.documentGeneration === generation;
+    const documentId = sameDoc ? existing.documentId : `${target.tabId}:g${generation}:${randomUUID().slice(0, 8)}`;
+    const revision = sameDoc ? existing.revision + 1 : 1;
+    const changes = sameDoc ? computeChanges(existing.nodes, mergedNodes) : { added: mergedNodes, changed: [], removed: [] };
 
-      this.caches.set(target.tabId, {
-        documentGeneration: generation,
-        documentId,
-        revision,
-        nodes: mergedNodes,
-        cdpTargets: pierced.targets,
-      });
+    this.caches.set(target.tabId, {
+      documentGeneration: generation,
+      documentId,
+      revision,
+      nodes: mergedNodes,
+      cdpTargets: pierced.targets,
+    });
 
-      let shouldCaptureVisual = opts.visual === 'always'
-        || (opts.visual !== 'never' && opts.visualFallback !== false && mergedNodes.length === 0);
-      if (!shouldCaptureVisual && opts.visual !== 'never' && opts.visualFallback !== false) {
-        shouldCaptureVisual = await this.runIsolated<boolean>(
-          wc,
-          `(() => Boolean(document.querySelector('canvas,embed[type="application/pdf"],object[type="application/pdf"]')))()`,
-        ).catch(() => false);
-      }
-      let visual: BrowserObservation['visual'];
-      if (shouldCaptureVisual && (typeof wc.capturePage === 'function' || wc.debugger)) {
-        const vpW = raw.viewport?.width || 1280;
-        const vpH = raw.viewport?.height || 720;
-        const somMarks = mergedNodes
-          .filter((node) => node.bounds
-            && node.role !== 'text'
-            && node.role !== 'heading'
-            && node.role !== 'status'
-            && node.role !== 'alert'
-            && node.bounds.width > 0
-            && node.bounds.height > 0
-            && node.bounds.y + node.bounds.height >= 0
-            && node.bounds.y <= vpH
-            && node.bounds.x + node.bounds.width >= 0
-            && node.bounds.x <= vpW)
-          .slice(0, 60)
-          .map((node) => ({
-            label: node.ref.replace(/^xopc-/, ''),
-            x: Math.max(0, Math.round(node.bounds!.x)),
-            y: Math.max(0, Math.round(node.bounds!.y)),
-            w: Math.round(node.bounds!.width),
-            h: Math.round(node.bounds!.height),
-          }));
-        try {
-          await this.runIsolated(wc, SOM_OVERLAY_SCRIPT(true, somMarks)).catch(() => {});
-          const image = typeof wc.capturePage === 'function'
-            ? await wc.capturePage().catch(() => undefined)
-            : undefined;
-          const jpeg = image && !image.isEmpty() ? image.toJPEG(78).toString('base64') : undefined;
-          const fallback = !jpeg && wc.debugger
-            ? await (async () => {
-                if (!wc.debugger.isAttached() && typeof wc.debugger.attach === 'function') {
-                  wc.debugger.attach('1.3');
-                }
-                return wc.debugger.isAttached()
-                  ? await wc.debugger.sendCommand('Page.captureScreenshot', {
-                      format: 'jpeg', quality: 78, fromSurface: true,
-                    }).catch(() => undefined) as { data?: string } | undefined
-                  : undefined;
-              })()
-            : undefined;
-          const data = jpeg || fallback?.data;
-          if (data) {
-            visual = {
-              mimeType: 'image/jpeg',
-              data,
-              ...(raw.viewport?.width ? { width: raw.viewport.width } : {}),
-              ...(raw.viewport?.height ? { height: raw.viewport.height } : {}),
-            };
-          }
-        } finally {
-          await this.runIsolated(wc, SOM_OVERLAY_SCRIPT(false)).catch(() => {});
+    let shouldCaptureVisual = opts.visual === 'always'
+      || (opts.visual !== 'never' && opts.visualFallback !== false && mergedNodes.length === 0);
+    if (!shouldCaptureVisual && opts.visual !== 'never' && opts.visualFallback !== false) {
+      shouldCaptureVisual = await this.runIsolated<boolean>(
+        wc,
+        `(() => Boolean(document.querySelector('canvas,embed[type="application/pdf"],object[type="application/pdf"]')))()`,
+      ).catch(() => false);
+    }
+    let visual: BrowserObservation['visual'];
+    if (shouldCaptureVisual && (typeof wc.capturePage === 'function' || wc.debugger)) {
+      const vpW = raw.viewport?.width || 1280;
+      const vpH = raw.viewport?.height || 720;
+      const somMarks = mergedNodes
+        .filter((node) => node.bounds
+          && node.role !== 'text'
+          && node.role !== 'heading'
+          && node.role !== 'status'
+          && node.role !== 'alert'
+          && node.bounds.width > 0
+          && node.bounds.height > 0
+          && node.bounds.y + node.bounds.height >= 0
+          && node.bounds.y <= vpH
+          && node.bounds.x + node.bounds.width >= 0
+          && node.bounds.x <= vpW)
+        .slice(0, 60)
+        .map((node) => ({
+          label: node.ref.replace(/^xopc-/, ''),
+          x: Math.max(0, Math.round(node.bounds!.x)),
+          y: Math.max(0, Math.round(node.bounds!.y)),
+          w: Math.round(node.bounds!.width),
+          h: Math.round(node.bounds!.height),
+        }));
+      try {
+        await this.runIsolated(wc, TOGGLE_PILL_VISIBILITY_SCRIPT(false)).catch(() => {});
+        await this.runIsolated(wc, SOM_OVERLAY_SCRIPT(true, somMarks)).catch(() => {});
+        const image = typeof wc.capturePage === 'function'
+          ? await wc.capturePage().catch(() => undefined)
+          : undefined;
+        const jpeg = image && !image.isEmpty() ? image.toJPEG(78).toString('base64') : undefined;
+        const fallback = !jpeg && wc.debugger
+          ? await (async () => {
+              if (!wc.debugger.isAttached() && typeof wc.debugger.attach === 'function') {
+                wc.debugger.attach('1.3');
+              }
+              return wc.debugger.isAttached()
+                ? await wc.debugger.sendCommand('Page.captureScreenshot', {
+                    format: 'jpeg', quality: 78, fromSurface: true,
+                  }).catch(() => undefined) as { data?: string } | undefined
+                : undefined;
+            })()
+          : undefined;
+        const data = jpeg || fallback?.data;
+        if (data) {
+          visual = {
+            mimeType: 'image/jpeg',
+            data,
+            ...(raw.viewport?.width ? { width: raw.viewport.width } : {}),
+            ...(raw.viewport?.height ? { height: raw.viewport.height } : {}),
+          };
         }
+      } finally {
+        await this.runIsolated(wc, SOM_OVERLAY_SCRIPT(false)).catch(() => {});
+        await this.runIsolated(wc, TOGGLE_PILL_VISIBILITY_SCRIPT(true)).catch(() => {});
       }
+    }
 
-      const webMcpTools = typeof wc.executeJavaScript === 'function'
+    let webMcpTools: BrowserWebMcpTool[];
+    const cachedMcp = this.webMcpCache.get(wc);
+    if (cachedMcp && cachedMcp.generation === generation) {
+      webMcpTools = cachedMcp.tools;
+    } else {
+      webMcpTools = typeof wc.executeJavaScript === 'function'
         ? await (wc.executeJavaScript(WEBMCP_DISCOVER_SCRIPT, true) as Promise<BrowserWebMcpTool[]>).catch(() => [] as BrowserWebMcpTool[])
         : [];
-
-      const siteIssue = mergedNodes.length === 0 ? await this.runIsolated<'oauth_redirect' | undefined>(wc, `(() => {
-        const text = document.querySelector('pre')?.textContent ?? document.body?.innerText ?? '';
-        if (!text || text.length > 1200) return;
-        try {
-          const body = JSON.parse(text);
-          if (body?.error === 'invalid_request' && typeof body.error_description === 'string'
-            && /redirect_uri/i.test(body.error_description)) return 'oauth_redirect';
-        } catch { /* A non-JSON response has no structured OAuth error. */ }
-      })()`).catch(() => undefined) : undefined;
-
-      const viewport = raw.viewport
-        ? {
-            width: raw.viewport.width,
-            height: raw.viewport.height,
-            scrollX: raw.viewport.scrollX,
-            scrollY: raw.viewport.scrollY,
-            scrollHeight: raw.viewport.scrollHeight ?? raw.viewport.height,
-            scrollPercent: raw.viewport.scrollPercent ?? 100,
-          }
-        : undefined;
-
-      return {
-        sessionId,
-        tabId: target.tabId,
-        revision,
-        documentId,
-        url: raw.url,
-        title: raw.title,
-        ...(raw.textExcerpt ? { textExcerpt: raw.textExcerpt } : {}),
-        ...(viewport ? { viewport } : {}),
-        ...(siteIssue ? { siteIssue } : {}),
-        ...(raw.focused ? { focused: raw.focused } : {}),
-        nodes: mergedNodes,
-        changes,
-        ...(visual ? { visual } : {}),
-        ...(Array.isArray(webMcpTools) && webMcpTools.length > 0 ? { webMcpTools } : {}),
-        ...(raw.omittedNodeCount > 0
-          ? { truncation: { omittedNodeCount: raw.omittedNodeCount, visualOmitted: !visual, changesOmitted: false } }
-          : {}),
-      };
-    } finally {
-      await this.runIsolated(wc, TOGGLE_PILL_VISIBILITY_SCRIPT(true)).catch(() => {});
+      this.webMcpCache.set(wc, { generation, tools: Array.isArray(webMcpTools) ? webMcpTools : [] });
     }
+
+    const siteIssue = mergedNodes.length === 0 ? await this.runIsolated<'oauth_redirect' | undefined>(wc, `(() => {
+      const text = document.querySelector('pre')?.textContent ?? document.body?.innerText ?? '';
+      if (!text || text.length > 1200) return;
+      try {
+        const body = JSON.parse(text);
+        if (body?.error === 'invalid_request' && typeof body.error_description === 'string'
+          && /redirect_uri/i.test(body.error_description)) return 'oauth_redirect';
+      } catch { /* A non-JSON response has no structured OAuth error. */ }
+    })()`).catch(() => undefined) : undefined;
+
+    const viewport = raw.viewport
+      ? {
+          width: raw.viewport.width,
+          height: raw.viewport.height,
+          scrollX: raw.viewport.scrollX,
+          scrollY: raw.viewport.scrollY,
+          scrollHeight: raw.viewport.scrollHeight ?? raw.viewport.height,
+          scrollPercent: raw.viewport.scrollPercent ?? 100,
+        }
+      : undefined;
+
+    return {
+      sessionId,
+      tabId: target.tabId,
+      revision,
+      documentId,
+      url: raw.url,
+      title: raw.title,
+      ...(raw.textExcerpt ? { textExcerpt: raw.textExcerpt } : {}),
+      ...(viewport ? { viewport } : {}),
+      ...(siteIssue ? { siteIssue } : {}),
+      ...(raw.focused ? { focused: raw.focused } : {}),
+      nodes: mergedNodes,
+      changes,
+      ...(visual ? { visual } : {}),
+      ...(Array.isArray(webMcpTools) && webMcpTools.length > 0 ? { webMcpTools } : {}),
+      ...(raw.omittedNodeCount > 0
+        ? { truncation: { omittedNodeCount: raw.omittedNodeCount, visualOmitted: !visual, changesOmitted: false } }
+        : {}),
+    };
   }
 
   private async observeText(
@@ -1244,17 +1267,22 @@ export class ElectronManagedBrowserExecutor {
     };
   }
 
-  private async settleActionNetwork(wc: Electron.WebContents, signal?: AbortSignal): Promise<void> {
+  private async settleActionNetwork(
+    wc: Electron.WebContents,
+    signal?: AbortSignal,
+    maxWaitMs = 1_000,
+    initialDelayMs = 40,
+  ): Promise<void> {
     if (wc.isDestroyed() || signal?.aborted) return;
-    await new Promise((r) => setTimeout(r, 60));
+    await new Promise((r) => setTimeout(r, initialDelayMs));
     const netBuf = this.networkBuffers.get(wc);
     if (netBuf && netBuf.pending.size > 0) {
-      const deadline = Date.now() + 1_500;
+      const deadline = Date.now() + maxWaitMs;
       while (netBuf.pending.size > 0 && Date.now() < deadline && !wc.isDestroyed() && !signal?.aborted) {
-        await new Promise((r) => setTimeout(r, 40));
+        await new Promise((r) => setTimeout(r, 35));
       }
       if (!wc.isDestroyed() && !signal?.aborted) {
-        await new Promise((r) => setTimeout(r, 50));
+        await new Promise((r) => setTimeout(r, 30));
       }
     }
   }
@@ -1324,7 +1352,72 @@ export class ElectronManagedBrowserExecutor {
     wc.sendInputEvent({ type: 'mouseUp', x: px, y: py, button: 'left', clickCount: 1 });
   }
 
-  async captureFrame(wc: Electron.WebContents, options?: { includeFocus?: boolean }): Promise<{
+  async startNativeScreencast(
+    wc: Electron.WebContents,
+    opts: { maxWidth?: number; maxHeight?: number; quality?: number },
+    onFrame: (frame: { bytes: Uint8Array; width: number; height: number; url: string; title: string }) => void,
+  ): Promise<() => Promise<void>> {
+    if (wc.isDestroyed() || !wc.debugger || typeof wc.debugger.sendCommand !== 'function') {
+      throw new Error('CDP screencast is unavailable for this WebContents.');
+    }
+    const dbg = wc.debugger;
+    if (!dbg.isAttached() && typeof dbg.attach === 'function') {
+      dbg.attach('1.3');
+    }
+    if (!dbg.isAttached()) {
+      throw new Error('Could not attach CDP debugger for screencast.');
+    }
+    let stopped = false;
+    const listener = (_event: Electron.Event, method: string, params: unknown) => {
+      if (stopped || method !== 'Page.screencastFrame') return;
+      const p = params as {
+        data?: string;
+        sessionId?: number;
+        metadata?: { deviceWidth?: number; deviceHeight?: number };
+      };
+      if (typeof p.sessionId === 'number') {
+        void dbg.sendCommand('Page.screencastFrameAck', { sessionId: p.sessionId }).catch(() => {});
+      }
+      if (!p.data || wc.isDestroyed()) return;
+      const bytes = Uint8Array.from(Buffer.from(p.data, 'base64'));
+      const cached = this.interactiveBoundsCache.get(wc);
+      onFrame({
+        bytes,
+        width: p.metadata?.deviceWidth || cached?.w || 1280,
+        height: p.metadata?.deviceHeight || cached?.h || 720,
+        url: wc.getURL() || '',
+        title: wc.getTitle() || 'Browser',
+      });
+    };
+    dbg.on('message', listener);
+    try {
+      await dbg.sendCommand('Page.startScreencast', {
+        format: 'jpeg',
+        quality: opts.quality ?? 68,
+        maxWidth: opts.maxWidth ?? 1280,
+        maxHeight: opts.maxHeight ?? 1280,
+        everyNthFrame: 1,
+      });
+    } catch (error) {
+      dbg.removeListener('message', listener);
+      throw error;
+    }
+    return async () => {
+      if (stopped) return;
+      stopped = true;
+      if (typeof dbg.removeListener === 'function') {
+        dbg.removeListener('message', listener);
+      }
+      if (!wc.isDestroyed() && dbg.isAttached()) {
+        await dbg.sendCommand('Page.stopScreencast').catch(() => {});
+      }
+    };
+  }
+
+  async captureFrame(
+    wc: Electron.WebContents,
+    options?: { includeFocus?: boolean; bounds?: { width: number; height: number } },
+  ): Promise<{
     data: string;
     mimeType: 'image/jpeg';
     width: number;
@@ -1349,7 +1442,10 @@ export class ElectronManagedBrowserExecutor {
     return task;
   }
 
-  private async captureFrameUncached(wc: Electron.WebContents, options?: { includeFocus?: boolean }): Promise<{
+  private async captureFrameUncached(
+    wc: Electron.WebContents,
+    options?: { includeFocus?: boolean; bounds?: { width: number; height: number } },
+  ): Promise<{
     data: string;
     mimeType: 'image/jpeg';
     width: number;
@@ -1366,18 +1462,30 @@ export class ElectronManagedBrowserExecutor {
         : Promise.resolve(undefined),
     ]);
     // Remote viewers map input in CSS pixels; downscale HiDPI captures to keep frames small and fast.
-    const now = Date.now();
-    let cachedBounds = this.interactiveBoundsCache.get(wc);
-    if (!cachedBounds || now - cachedBounds.at > 1000) {
-      const measured = await this.runIsolated<{ w: number; h: number }>(
-        wc,
-        '(() => ({ w: window.innerWidth || 0, h: window.innerHeight || 0 }))()',
-      ).catch(() => ({ w: cachedBounds?.w ?? 0, h: cachedBounds?.h ?? 0 }));
-      cachedBounds = { w: measured.w || cachedBounds?.w || 0, h: measured.h || cachedBounds?.h || 0, at: now };
-      this.interactiveBoundsCache.set(wc, cachedBounds);
+    let cssWidth = 0;
+    let cssHeight = 0;
+    if (this.viewportPresets.get(wc) === 'mobile') {
+      cssWidth = 390;
+      cssHeight = 844;
+    } else if (options?.bounds && options.bounds.width > 0 && options.bounds.height > 0) {
+      const zoom = typeof wc.getZoomFactor === 'function' ? wc.getZoomFactor() : 1;
+      cssWidth = Math.round(options.bounds.width / zoom);
+      cssHeight = Math.round(options.bounds.height / zoom);
+      this.interactiveBoundsCache.set(wc, { w: cssWidth, h: cssHeight, at: Date.now() });
+    } else {
+      const now = Date.now();
+      let cachedBounds = this.interactiveBoundsCache.get(wc);
+      if (!cachedBounds || now - cachedBounds.at > 1000) {
+        const measured = await this.runIsolated<{ w: number; h: number }>(
+          wc,
+          '(() => ({ w: window.innerWidth || 0, h: window.innerHeight || 0 }))()',
+        ).catch(() => ({ w: cachedBounds?.w ?? 0, h: cachedBounds?.h ?? 0 }));
+        cachedBounds = { w: measured.w || cachedBounds?.w || 0, h: measured.h || cachedBounds?.h || 0, at: now };
+        this.interactiveBoundsCache.set(wc, cachedBounds);
+      }
+      cssWidth = cachedBounds.w;
+      cssHeight = cachedBounds.h;
     }
-    const cssWidth = cachedBounds.w;
-    const cssHeight = cachedBounds.h;
 
     let data = '';
     let width = cssWidth || 1280;
@@ -1539,20 +1647,88 @@ export class ElectronManagedBrowserExecutor {
     };
   }
 
-  async dispatchInteractiveInput(wc: Electron.WebContents, event: Record<string, unknown>): Promise<void> {
+  async dispatchInteractiveInput(
+    wc: Electron.WebContents,
+    event: Record<string, unknown>,
+    knownBounds?: { width: number; height: number },
+  ): Promise<void> {
     if (wc.isDestroyed()) return;
     const kind = String(event.kind ?? '');
-    const now = Date.now();
-    let bounds = this.interactiveBoundsCache.get(wc);
-    if (!bounds || now - bounds.at > 250) {
-      const measured = await this.runIsolated<{ w: number; h: number }>(
-        wc,
-        '(() => ({ w: window.innerWidth || 1280, h: window.innerHeight || 720 }))()',
-      ).catch(() => ({ w: bounds?.w ?? 1280, h: bounds?.h ?? 720 }));
-      bounds = { ...measured, at: now };
-      this.interactiveBoundsCache.set(wc, bounds);
+    const mapModifiers = (raw: unknown): Array<'control' | 'meta' | 'alt' | 'shift'> => {
+      if (!Array.isArray(raw)) return [];
+      const out: Array<'control' | 'meta' | 'alt' | 'shift'> = [];
+      for (const item of raw) {
+        if (item === 'Control') out.push(process.platform === 'darwin' ? 'meta' : 'control');
+        else if (item === 'Meta') out.push(process.platform === 'darwin' ? 'meta' : 'control');
+        else if (item === 'Alt') out.push('alt');
+        else if (item === 'Shift') out.push('shift');
+      }
+      return [...new Set(out)];
+    };
+
+    if (kind === 'text') {
+      const text = String(event.text ?? '');
+      if (!text) return;
+      wc.focus();
+      if (wc.debugger?.isAttached()) {
+        try {
+          await wc.debugger.sendCommand('Input.insertText', { text });
+          return;
+        } catch {
+          // Fall back to Electron WebContents insertText.
+        }
+      }
+      await wc.insertText(text);
+      return;
     }
+
+    if (kind === 'key') {
+      const key = String(event.key ?? '');
+      const keyCode = REMOTE_KEY_CODES[key] ?? (key.length === 1 ? key : '');
+      if (!keyCode) return;
+      const modifiers = mapModifiers(event.modifiers);
+      wc.focus();
+      wc.sendInputEvent({ type: 'keyDown', keyCode, ...(modifiers.length ? { modifiers } : {}) });
+      const hasCommandMod = modifiers.includes('control') || modifiers.includes('meta') || modifiers.includes('alt');
+      if (!hasCommandMod) {
+        const char = key === 'Enter' ? '\r' : key === 'Tab' ? '\t' : key === 'Space' ? ' ' : key.length === 1 ? key : '';
+        if (char) wc.sendInputEvent({ type: 'char', keyCode: char, ...(modifiers.length ? { modifiers } : {}) });
+      }
+      wc.sendInputEvent({ type: 'keyUp', keyCode, ...(modifiers.length ? { modifiers } : {}) });
+      return;
+    }
+
+    if (kind === 'navigate') {
+      if (event.action === 'back' && wc.navigationHistory.canGoBack()) wc.navigationHistory.goBack();
+      else if (event.action === 'forward' && wc.navigationHistory.canGoForward()) wc.navigationHistory.goForward();
+      else if (event.action === 'reload') wc.reload();
+      else if (event.action === 'goto' && typeof event.url === 'string' && /^https?:\/\//i.test(event.url.trim())) {
+        await wc.loadURL(event.url.trim()).catch(() => {});
+      }
+      return;
+    }
+
+    // Only pointer/wheel events need viewport dimensions. Prefer synchronous WebContentsView bounds over IPC JS.
     const zoom = typeof wc.getZoomFactor === 'function' ? wc.getZoomFactor() : 1;
+    let bounds: { w: number; h: number };
+    if (this.viewportPresets.get(wc) === 'mobile') {
+      bounds = { w: 390, h: 844 };
+    } else if (knownBounds && knownBounds.width > 0 && knownBounds.height > 0) {
+      bounds = { w: Math.round(knownBounds.width / zoom), h: Math.round(knownBounds.height / zoom) };
+    } else {
+      const now = Date.now();
+      let cached = this.interactiveBoundsCache.get(wc);
+      if (!cached || now - cached.at > 1000) {
+        const measured = await this.runIsolated<{ w: number; h: number }>(
+          wc,
+          '(() => ({ w: window.innerWidth || 1280, h: window.innerHeight || 720 }))()',
+        ).catch(() => ({ w: cached?.w ?? 1280, h: cached?.h ?? 720 }));
+        cached = { ...measured, at: now };
+        this.interactiveBoundsCache.set(wc, cached);
+      }
+      bounds = { w: cached.w, h: cached.h };
+    }
+
     const clamp = (v: unknown) => Math.max(0, Math.min(1, Number(v) || 0));
     if (kind === 'pointer') {
       const cssX = Math.round(clamp(event.x) * bounds.w);
@@ -1560,6 +1736,8 @@ export class ElectronManagedBrowserExecutor {
       const x = Math.round(cssX * zoom);
       const y = Math.round(cssY * zoom);
       const button = event.button === 'right' ? 'right' : event.button === 'middle' ? 'middle' : 'left';
+      const clickCount = event.clickCount === 3 ? 3 : event.clickCount === 2 ? 2 : 1;
+      const modifiers = mapModifiers(event.modifiers);
       const phase = String(event.phase ?? '');
       const useTouch = event.inputMode === 'touch' && this.viewportPresets.get(wc) === 'mobile' && Boolean(wc.debugger);
       if (useTouch && wc.debugger) {
@@ -1599,17 +1777,17 @@ export class ElectronManagedBrowserExecutor {
       }
       if (phase === 'click') {
         wc.focus();
-        wc.sendInputEvent({ type: 'mouseMove', x, y });
-        wc.sendInputEvent({ type: 'mouseDown', x, y, button, clickCount: 1 });
-        wc.sendInputEvent({ type: 'mouseUp', x, y, button, clickCount: 1 });
+        wc.sendInputEvent({ type: 'mouseMove', x, y, ...(modifiers.length ? { modifiers } : {}) });
+        wc.sendInputEvent({ type: 'mouseDown', x, y, button, clickCount, ...(modifiers.length ? { modifiers } : {}) });
+        wc.sendInputEvent({ type: 'mouseUp', x, y, button, clickCount, ...(modifiers.length ? { modifiers } : {}) });
       } else if (phase === 'down') {
         wc.focus();
-        wc.sendInputEvent({ type: 'mouseMove', x, y });
-        wc.sendInputEvent({ type: 'mouseDown', x, y, button, clickCount: 1 });
+        wc.sendInputEvent({ type: 'mouseMove', x, y, ...(modifiers.length ? { modifiers } : {}) });
+        wc.sendInputEvent({ type: 'mouseDown', x, y, button, clickCount, ...(modifiers.length ? { modifiers } : {}) });
       } else if (phase === 'move') {
-        wc.sendInputEvent({ type: 'mouseMove', x, y });
+        wc.sendInputEvent({ type: 'mouseMove', x, y, ...(modifiers.length ? { modifiers } : {}) });
       } else if (phase === 'up' || phase === 'cancel') {
-        wc.sendInputEvent({ type: 'mouseUp', x, y, button, clickCount: 1 });
+        wc.sendInputEvent({ type: 'mouseUp', x, y, button, clickCount, ...(modifiers.length ? { modifiers } : {}) });
       }
     } else if (kind === 'wheel') {
       const x = Math.round(clamp(event.x) * bounds.w * zoom);
@@ -1621,23 +1799,6 @@ export class ElectronManagedBrowserExecutor {
         deltaX: Math.round(Number(event.deltaX) || 0),
         deltaY: -Math.round(Number(event.deltaY) || 0),
       });
-    } else if (kind === 'text') {
-      const text = String(event.text ?? '');
-      if (text) await wc.insertText(text);
-    } else if (kind === 'key') {
-      const key = String(event.key ?? '');
-      const keyCode = REMOTE_KEY_CODES[key] ?? (key.length === 1 ? key : '');
-      if (keyCode) {
-        wc.focus();
-        wc.sendInputEvent({ type: 'keyDown', keyCode });
-        const char = key === 'Enter' ? '\r' : key === 'Tab' ? '\t' : key === 'Space' ? ' ' : key.length === 1 ? key : '';
-        if (char) wc.sendInputEvent({ type: 'char', keyCode: char });
-        wc.sendInputEvent({ type: 'keyUp', keyCode });
-      }
-    } else if (kind === 'navigate') {
-      if (event.action === 'back' && wc.navigationHistory.canGoBack()) wc.navigationHistory.goBack();
-      else if (event.action === 'forward' && wc.navigationHistory.canGoForward()) wc.navigationHistory.goForward();
-      else if (event.action === 'reload') wc.reload();
     }
   }
 

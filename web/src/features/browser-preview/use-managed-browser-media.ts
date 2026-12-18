@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { RemoteFocusInfo } from '@xopcai/browser-control-contract';
 import type { BrowserPreviewClientMessage } from '@xopcai/realtime-protocol';
 
 import { listenGatewayBrowserPreview, sendGatewayBrowserPreview } from '@/features/gateway/gateway-realtime';
@@ -21,6 +22,7 @@ export function useManagedBrowserMedia(conversationId: string, clientId: string,
   const channelRef = useRef<RTCDataChannel | null>(null);
   const [playing, setPlaying] = useState(false);
   const [privacy, setPrivacy] = useState(false);
+  const [remoteFocus, setRemoteFocus] = useState<RemoteFocusInfo | null>(null);
   const [telemetry, setTelemetry] = useState<ManagedBrowserMediaTelemetry>({
     transport: sessionId ? 'connecting' : 'snapshot',
     quality: 'normal',
@@ -29,6 +31,7 @@ export function useManagedBrowserMedia(conversationId: string, clientId: string,
   useEffect(() => {
     setPlaying(false);
     setPrivacy(false);
+    setRemoteFocus(null);
     const video = videoRef.current;
     if (!sessionId || !connected || !video || typeof RTCPeerConnection === 'undefined') {
       setTelemetry({ transport: 'snapshot', quality: 'normal' });
@@ -73,6 +76,7 @@ export function useManagedBrowserMedia(conversationId: string, clientId: string,
       send({ type: 'close', requestId });
       setPlaying(false);
       setPrivacy(false);
+      setRemoteFocus(null);
       setTelemetry({ transport: 'snapshot', quality: 'normal' });
     };
 
@@ -166,8 +170,10 @@ export function useManagedBrowserMedia(conversationId: string, clientId: string,
             channelRef.current = channel;
             channel.onmessage = event => {
               try {
-                const data = JSON.parse(String(event.data)) as { type?: string; active?: boolean };
-                if (!closed && data.type === 'privacy_pause') setPrivacy(Boolean(data.active));
+                const data = JSON.parse(String(event.data)) as { type?: string; active?: boolean; focus?: RemoteFocusInfo };
+                if (closed) return;
+                if (data.type === 'privacy_pause') setPrivacy(Boolean(data.active));
+                else if (data.type === 'focus' && data.focus) setRemoteFocus(data.focus);
               } catch { /* Ignore malformed control frames. */ }
             };
           }
@@ -237,5 +243,5 @@ export function useManagedBrowserMedia(conversationId: string, clientId: string,
       return true;
     } catch { return false; }
   }, []);
-  return { videoRef, playing, privacy, telemetry, sendInput };
+  return { videoRef, playing, privacy, remoteFocus, telemetry, sendInput };
 }

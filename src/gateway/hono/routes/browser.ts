@@ -158,6 +158,7 @@ const managedTakeoverBodySchema = z.strictObject({
   clientId: managedClientIdSchema,
   browserSessionId: z.string().min(1).max(160).optional(),
   assistanceId: z.string().min(1).max(160).optional(),
+  nativeView: z.boolean().optional(),
 });
 const managedEpochBodySchema = z.strictObject({
   clientId: managedClientIdSchema,
@@ -173,6 +174,13 @@ const managedViewportBodySchema = z.strictObject({
   preset: z.enum(['mobile', 'desktop']),
   epoch: z.number().int().positive().optional(),
 });
+const managedModifierSchema = z.enum(['Control', 'Meta', 'Alt', 'Shift']);
+const managedSpecialKeySchema = z.enum([
+  'Enter', 'Backspace', 'Tab', 'Escape', 'Delete', 'Home', 'End',
+  'PageUp', 'PageDown', 'Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
+]);
+const managedShortcutKeySchema = z.string().regex(/^[a-zA-Z0-9]$/);
+
 const managedInteractiveEventSchema = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('pointer'),
@@ -181,6 +189,8 @@ const managedInteractiveEventSchema = z.discriminatedUnion('kind', [
     y: z.number().min(0).max(1),
     button: z.enum(['left', 'right', 'middle']).optional(),
     inputMode: z.enum(['touch', 'mouse']).optional(),
+    clickCount: z.union([z.literal(1), z.literal(2), z.literal(3)]).optional(),
+    modifiers: z.array(managedModifierSchema).max(4).optional(),
   }),
   z.strictObject({
     kind: z.literal('wheel'),
@@ -195,12 +205,30 @@ const managedInteractiveEventSchema = z.discriminatedUnion('kind', [
   }),
   z.strictObject({
     kind: z.literal('key'),
-    key: z.enum(['Enter', 'Backspace', 'Tab', 'Escape', 'Delete', 'Home', 'End', 'PageUp', 'PageDown', 'Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']),
-  }),
+    key: z.union([managedSpecialKeySchema, managedShortcutKeySchema]),
+    modifiers: z.array(managedModifierSchema).max(4).optional(),
+  }).refine(
+    (value) => managedSpecialKeySchema.safeParse(value.key).success || Boolean(value.modifiers && value.modifiers.length > 0),
+    { message: 'Printable keys require a modifier; use text input for plain characters.' },
+  ),
   z.strictObject({
     kind: z.literal('navigate'),
-    action: z.enum(['back', 'forward', 'reload']),
-  }),
+    action: z.enum(['back', 'forward', 'reload', 'goto']),
+    url: z.string().min(1).max(2048).optional(),
+  }).refine(
+    (value) => value.action !== 'goto' || (typeof value.url === 'string' && /^https?:\/\//i.test(value.url.trim())),
+    { message: 'Direct navigation requires an http(s) URL.' },
+  ),
+  z.strictObject({
+    kind: z.literal('tab'),
+    action: z.enum(['activate', 'close', 'create']),
+    tabId: z.string().min(1).max(160).optional(),
+    url: z.string().min(1).max(2048).optional(),
+  }).refine(
+    (value) => (value.action === 'create' || Boolean(value.tabId))
+      && (!value.url || /^https?:\/\//i.test(value.url.trim())),
+    { message: 'Invalid browser tab action.' },
+  ),
 ]);
 const managedInputBodySchema = z.strictObject({
   clientId: managedClientIdSchema,
@@ -391,7 +419,14 @@ export function registerBrowserRoutes(authenticated: Hono, deps: AuthenticatedRo
     const parsed = managedTakeoverBodySchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ ok: false, error: { code: 'BAD_REQUEST', message: 'Invalid takeover request.' } }, 400);
     try {
-      const payload = await service.managedBrowserLive.takeover(c.req.param('conversationId'), managedActor(c, parsed.data.clientId), parsed.data.browserSessionId, parsed.data.assistanceId);
+      const payload = await service.managedBrowserLive.takeover(
+        c.req.param('conversationId'),
+        managedActor(c, parsed.data.clientId),
+        parsed.data.browserSessionId,
+        parsed.data.assistanceId,
+        undefined,
+        parsed.data.nativeView ? { nativeView: true } : undefined,
+      );
       return c.json({ ok: true, payload });
     } catch (error) {
       return managedErrorResponse(c, error);
@@ -491,7 +526,7 @@ export function registerBrowserRoutes(authenticated: Hono, deps: AuthenticatedRo
         actor.actorKey,
         parsed.data.epoch,
         parsed.data.seq,
-        parsed.data.event,
+        parsed.data.event as Parameters<typeof service.managedBrowserLive.input>[4],
       );
       return c.body(null, 204);
     } catch (error) {

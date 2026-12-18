@@ -62,9 +62,9 @@ it('keeps browser actions mutually exclusive and shows a recoverable handback fa
     expect(button(resume)).toBeUndefined();
     preview.data = waiting;
     await render();
-    expect(container.textContent).toMatch(/扫码|QR code/);
+    expect(container.textContent).toMatch(/Sign in to continue|需要你完成登录/);
     await act(async () => button(resume)!.click());
-    expect(button(/停止任务|Stop task/)?.disabled).toBe(true);
+    expect(button(/停止|Stop/)?.disabled).toBe(true);
     await act(async () => fail(new Error('connection lost')));
     expect(container.querySelector('[role="alert"]')?.textContent).toMatch(/未能继续|Could not resume/);
     expect(button(resume)?.disabled).toBe(false);

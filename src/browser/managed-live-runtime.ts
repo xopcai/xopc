@@ -1,4 +1,6 @@
 import type {
+  BrowserInteractiveModifier,
+  ManagedBrowserTabSummary,
   ManagedDataChannelClientMessage,
   ManagedDataChannelServerMessage,
   ManagedViewportPreset,
@@ -39,6 +41,19 @@ const ALLOWED_KEYS = new Set<BrowserInteractiveKey>([
   'PageUp', 'PageDown', 'Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
 ]);
 
+const ALLOWED_MODIFIERS = new Set<BrowserInteractiveModifier>(['Control', 'Meta', 'Alt', 'Shift']);
+
+function validateModifiers(raw: unknown): BrowserInteractiveModifier[] | undefined {
+  if (raw === undefined) return undefined;
+  if (!Array.isArray(raw) || raw.length > 4) return undefined;
+  const out: BrowserInteractiveModifier[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string' || !ALLOWED_MODIFIERS.has(item as BrowserInteractiveModifier)) return undefined;
+    if (!out.includes(item as BrowserInteractiveModifier)) out.push(item as BrowserInteractiveModifier);
+  }
+  return out.length ? out : undefined;
+}
+
 export interface ManagedBrowserActor {
   deviceId?: string;
   actorKey: string;
@@ -62,6 +77,7 @@ export interface ManagedBrowserLiveSnapshot {
   driver?: BrowserActivityDriver;
   browserSessionId?: string;
   browserTabId?: string;
+  tabs?: ManagedBrowserTabSummary[];
   assistanceId?: string;
   assistanceStatus?: 'open' | 'queued' | 'resuming';
   assistanceCategory?: BrowserAssistanceCategory;
@@ -181,14 +197,27 @@ function validateDataChannelEvent(raw: unknown): BrowserInteractiveInput | undef
     const y = candidate.y;
     const button = candidate.button;
     const inputMode = candidate.inputMode;
+    const clickCount = candidate.clickCount;
+    const modifiers = candidate.modifiers !== undefined ? validateModifiers(candidate.modifiers) : undefined;
     if (
       (phase !== 'down' && phase !== 'move' && phase !== 'up' && phase !== 'cancel' && phase !== 'click')
       || typeof x !== 'number' || !Number.isFinite(x) || x < 0 || x > 1
       || typeof y !== 'number' || !Number.isFinite(y) || y < 0 || y > 1
       || (button !== undefined && button !== 'left' && button !== 'right' && button !== 'middle')
       || (inputMode !== undefined && inputMode !== 'touch' && inputMode !== 'mouse')
+      || (clickCount !== undefined && clickCount !== 1 && clickCount !== 2 && clickCount !== 3)
+      || (candidate.modifiers !== undefined && !modifiers)
     ) return undefined;
-    return { kind: 'pointer', phase, x, y, ...(button ? { button } : {}), ...(inputMode ? { inputMode } : {}) };
+    return {
+      kind: 'pointer',
+      phase,
+      x,
+      y,
+      ...(button ? { button } : {}),
+      ...(inputMode ? { inputMode } : {}),
+      ...(clickCount ? { clickCount } : {}),
+      ...(modifiers ? { modifiers } : {}),
+    };
   }
   if (candidate.kind === 'wheel') {
     const { x, y, deltaX, deltaY } = candidate;
@@ -205,12 +234,34 @@ function validateDataChannelEvent(raw: unknown): BrowserInteractiveInput | undef
     return { kind: 'text', text: candidate.text };
   }
   if (candidate.kind === 'key') {
-    if (typeof candidate.key !== 'string' || !ALLOWED_KEYS.has(candidate.key as BrowserInteractiveKey)) return undefined;
-    return { kind: 'key', key: candidate.key as BrowserInteractiveKey };
+    const key = candidate.key;
+    const modifiers = candidate.modifiers !== undefined ? validateModifiers(candidate.modifiers) : undefined;
+    if (typeof key !== 'string' || (candidate.modifiers !== undefined && !modifiers)) return undefined;
+    const isSpecial = ALLOWED_KEYS.has(key as BrowserInteractiveKey);
+    const isModifiedShortcut = Boolean(modifiers && modifiers.length > 0 && /^[a-zA-Z0-9]$/.test(key));
+    if (!isSpecial && !isModifiedShortcut) return undefined;
+    return { kind: 'key', key, ...(modifiers ? { modifiers } : {}) };
   }
   if (candidate.kind === 'navigate') {
-    if (candidate.action !== 'back' && candidate.action !== 'forward' && candidate.action !== 'reload') return undefined;
-    return { kind: 'navigate', action: candidate.action };
+    if (candidate.action === 'back' || candidate.action === 'forward' || candidate.action === 'reload') {
+      return { kind: 'navigate', action: candidate.action };
+    }
+    if (candidate.action === 'goto' && typeof candidate.url === 'string') {
+      const trimmed = candidate.url.trim();
+      if (trimmed.length >= 1 && trimmed.length <= 2048 && /^https?:\/\//i.test(trimmed)) {
+        return { kind: 'navigate', action: 'goto', url: trimmed };
+      }
+    }
+    return undefined;
+  }
+  if (candidate.kind === 'tab') {
+    const action = candidate.action;
+    if (action !== 'activate' && action !== 'close' && action !== 'create') return undefined;
+    const tabId = typeof candidate.tabId === 'string' && candidate.tabId.trim() ? candidate.tabId.trim() : undefined;
+    const rawUrl = typeof candidate.url === 'string' && candidate.url.trim() ? candidate.url.trim() : undefined;
+    if ((action === 'activate' || action === 'close') && !tabId) return undefined;
+    if (rawUrl && (rawUrl.length > 2048 || !/^https?:\/\//i.test(rawUrl))) return undefined;
+    return { kind: 'tab', action, ...(tabId ? { tabId } : {}), ...(rawUrl ? { url: rawUrl } : {}) };
   }
   return undefined;
 }
@@ -411,6 +462,7 @@ export class ManagedBrowserLiveRuntime {
       ...(entry.driver ? { driver: entry.driver } : {}),
       browserSessionId: entry.browserSessionId,
       browserTabId: entry.handle.getActiveTabId?.(),
+      ...(!privacyPaused && entry.handle.getTabs ? { tabs: entry.handle.getTabs() } : {}),
       assistanceId: openWait?.id,
       assistanceStatus: openWait?.status as ManagedBrowserLiveSnapshot['assistanceStatus'],
       ...(openWait?.checkpoint.category ? { assistanceCategory: openWait.checkpoint.category } : {}),
@@ -551,6 +603,7 @@ export class ManagedBrowserLiveRuntime {
   async takeover(
     conversationId: string, actor: ManagedBrowserActor, browserSessionId?: string, assistanceId?: string,
     stillViewing?: () => boolean,
+    options?: { nativeView?: boolean },
   ): Promise<ManagedBrowserLiveSnapshot> {
     const entry = this.requireLiveEntry(conversationId);
     this.checkTarget(entry, browserSessionId, assistanceId);
@@ -617,9 +670,11 @@ export class ManagedBrowserLiveRuntime {
         this.emitStatusChanged(conversationId);
       }
     }
-    void this.ensureScreencast(entry).catch((err) => {
-      log.warn({ err, conversationId }, 'Failed to start managed browser screencast during takeover');
-    });
+    if (!options?.nativeView || entry.webrtcViewers.size > 0 || entry.frameWaiters.size > 0) {
+      void this.ensureScreencast(entry).catch((err) => {
+        log.warn({ err, conversationId }, 'Failed to start managed browser screencast during takeover');
+      });
+    }
     const snapshot = this.status(conversationId, actor.actorKey)!;
     this.emitStatusChanged(conversationId);
     return snapshot;
@@ -860,7 +915,12 @@ export class ManagedBrowserLiveRuntime {
       return;
     }
 
-    return this.queueInput(entry, actorKey, epoch, () => entry.handle.dispatchInput(event));
+    return this.queueInput(entry, actorKey, epoch, async () => {
+      await entry.handle.dispatchInput(event);
+      if (event.kind === 'navigate' || event.kind === 'tab') {
+        this.emitStatusChanged(conversationId);
+      }
+    });
   }
 
   private queueInput<T>(entry: ManagedLiveEntry, actorKey: string, epoch: number, apply: () => Promise<T>): Promise<T> {

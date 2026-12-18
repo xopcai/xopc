@@ -118,6 +118,9 @@ interface PageState {
   approvedNavigationOrigin?: string;
   approvedFormPost?: { url: string; body: string; dispatched: boolean; signal?: AbortSignal };
   navigationGuardAttached?: boolean;
+  lastTitle?: string;
+  noClosedShadowMarker?: string;
+  webMcpCache?: { documentMarker: string; tools: BrowserWebMcpTool[] };
 }
 
 function invalidatePageRefs(state: PageState): void {
@@ -127,6 +130,8 @@ function invalidatePageRefs(state: PageState): void {
   state.lastNodes = [];
   state.documentMarker = '';
   state.revision = 0;
+  state.noClosedShadowMarker = undefined;
+  state.webMcpCache = undefined;
 }
 
 interface SessionState {
@@ -861,6 +866,16 @@ export class PlaywrightDriver implements BrowserDriver {
       sessionId,
       getViewport,
       getActiveTabId: () => this.sessions.get(sessionId)?.activeTabId,
+      getTabs: () => {
+        const session = this.sessions.get(sessionId);
+        if (!session) return [];
+        return [...session.tabs.entries()].map(([id, tabState]) => ({
+          id,
+          url: tabState.page.url() || 'about:blank',
+          title: tabState.lastTitle || 'Browser',
+          active: id === session.activeTabId,
+        }));
+      },
       getUrl: () => {
         const session = this.sessions.get(sessionId);
         return session?.tabs.get(session.activeTabId)?.page.url() ?? '';
@@ -1050,16 +1065,17 @@ export class PlaywrightDriver implements BrowserDriver {
               }
             }
           }
+          const clickCount = input.clickCount ?? 1;
           if (input.phase === 'click') {
-            await page.mouse.click(px, py, { button });
+            await page.mouse.click(px, py, { button, clickCount });
           } else if (input.phase === 'down') {
             await page.mouse.move(px, py);
-            await page.mouse.down({ button });
+            await page.mouse.down({ button, clickCount });
           } else if (input.phase === 'move') {
             await page.mouse.move(px, py);
           } else if (input.phase === 'up') {
             await page.mouse.move(px, py);
-            await page.mouse.up({ button });
+            await page.mouse.up({ button, clickCount });
           } else if (input.phase === 'cancel') {
             await page.mouse.up({ button }).catch(() => {});
           }
@@ -1075,11 +1091,33 @@ export class PlaywrightDriver implements BrowserDriver {
             await page.keyboard.insertText(input.text);
           }
         } else if (input.kind === 'key') {
-          await page.keyboard.press(input.key);
+          const mods = input.modifiers ?? [];
+          if (mods.length > 0) {
+            const normalized = mods.map((m) => (m === 'Meta' || m === 'Control' ? 'ControlOrMeta' : m));
+            const unique = [...new Set(normalized)];
+            await page.keyboard.press(`${unique.join('+')}+${input.key}`);
+          } else {
+            await page.keyboard.press(input.key);
+          }
         } else if (input.kind === 'navigate') {
           if (input.action === 'back') await page.goBack({ waitUntil: 'domcontentloaded', timeout: 8000 }).catch(() => {});
           else if (input.action === 'forward') await page.goForward({ waitUntil: 'domcontentloaded', timeout: 8000 }).catch(() => {});
           else if (input.action === 'reload') await page.reload({ waitUntil: 'domcontentloaded', timeout: 8000 }).catch(() => {});
+          else if (input.action === 'goto' && input.url) {
+            const blocked = this.options.validateNavigationUrl?.(input.url);
+            if (!blocked) {
+              await page.goto(input.url, { waitUntil: 'domcontentloaded', timeout: 15000 }).catch(() => {});
+            }
+          }
+        } else if (input.kind === 'tab') {
+          if (input.action === 'create') {
+            if (input.url && this.options.validateNavigationUrl?.(input.url)) return;
+            await this.tabs(sessionId, { action: 'tabs', operation: 'create', ...(input.url ? { url: input.url } : {}) }).catch(() => {});
+          } else if (input.action === 'activate' && input.tabId) {
+            await this.tabs(sessionId, { action: 'tabs', operation: 'activate', tabId: input.tabId }).catch(() => {});
+          } else if (input.action === 'close' && input.tabId) {
+            await this.tabs(sessionId, { action: 'tabs', operation: 'close', tabId: input.tabId }).catch(() => {});
+          }
         }
       },
       fillCredentials: async (origin: string, credentials: { username: string; password: string }) => {
@@ -1348,6 +1386,8 @@ export class PlaywrightDriver implements BrowserDriver {
       state.consoleErrors = [];
       state.failedRequests = [];
       state.dialogs = [];
+      state.noClosedShadowMarker = undefined;
+      state.webMcpCache = undefined;
     }
 
     const observed = await this.evaluateWithNavRetry(
@@ -1369,6 +1409,7 @@ export class PlaywrightDriver implements BrowserDriver {
     state.cdpTargets.clear();
     const maxAdditionalNodes = Math.max(0, this.options.maxNodes - nodes.length);
     if (session && maxAdditionalNodes > 0) {
+      const skipClosedShadowScan = state.noClosedShadowMarker === state.documentMarker && nodes.length > 0;
       const pierced = await observePiercedCdpNodes({
         context: session.context,
         page: state.page,
@@ -1376,8 +1417,12 @@ export class PlaywrightDriver implements BrowserDriver {
         frameCdpCache: state.cdpFrameSessions,
         maxAdditionalNodes,
         validateNavigationUrl: this.options.validateNavigationUrl,
-      }).catch(() => ({ nodes: [], targets: new Map<string, CdpPiercedTarget>(), mainCdp: undefined }));
+        skipClosedShadowScan,
+      }).catch(() => ({ nodes: [], targets: new Map<string, CdpPiercedTarget>(), mainCdp: undefined, confirmedNoClosedShadow: false }));
       state.cdpMainSession = pierced.mainCdp;
+      if (pierced.confirmedNoClosedShadow) {
+        state.noClosedShadowMarker = state.documentMarker;
+      }
       if (pierced.nodes.length > 0) {
         nodes.push(...pierced.nodes);
         for (const [ref, target] of pierced.targets) {
@@ -1395,18 +1440,26 @@ export class PlaywrightDriver implements BrowserDriver {
     const hasReadableContent = interactiveCount > 0 || state.cdpTargets.size > 0 || (textExcerpt?.length ?? 0) >= 24;
     const visual = await this.captureVisual(state.page, visualMode ?? 'auto', hasReadableContent ? 1 : 0, nodes);
     const hasDiagnostics = state.consoleErrors.length > 0 || state.failedRequests.length > 0;
-    const webMcpTools = await this.evaluateWithNavRetry(state.page, WEBMCP_DISCOVER_SCRIPT, signal)
-      .catch(() => [] as BrowserWebMcpTool[]);
+    let webMcpTools: BrowserWebMcpTool[];
+    if (state.webMcpCache?.documentMarker === state.documentMarker) {
+      webMcpTools = state.webMcpCache.tools;
+    } else {
+      webMcpTools = (await this.evaluateWithNavRetry(state.page, WEBMCP_DISCOVER_SCRIPT, signal)
+        .catch(() => [])) as BrowserWebMcpTool[];
+      state.webMcpCache = { documentMarker: state.documentMarker, tools: Array.isArray(webMcpTools) ? webMcpTools : [] };
+    }
     const visualHint = (textExcerpt?.length ?? 0) < 320
       ? await this.detectSparseVisualHint(state.page, signal)
       : undefined;
+    const title = await state.page.title().catch(() => '');
+    state.lastTitle = title;
     return {
       sessionId,
       tabId: state.id,
       revision: state.revision,
       documentId: state.documentId,
       url: redactBrowserUrl(state.page.url()),
-      title: await state.page.title().catch(() => ''),
+      title,
       focused,
       ...(viewport ? { viewport } : {}),
       ...(session && session.tabs.size > 1 ? { tabCount: session.tabs.size } : {}),

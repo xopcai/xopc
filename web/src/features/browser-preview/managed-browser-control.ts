@@ -2,12 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import useSWR, { useSWRConfig } from 'swr';
 import useSWRSubscription from 'swr/subscription';
 import { create } from 'zustand';
+import type { ManagedBrowserTabSummary, RemoteFocusInfo } from '@xopcai/browser-control-contract';
 import type { BrowserActivityDriver } from '@xopcai/gateway-contract';
 
 import { useEmbeddedBrowserStore } from '@/features/browser/browser-store';
 import { subscribeRealtimeTopic } from '@/features/gateway/gateway-realtime';
 import { apiFetch, fetchJson } from '@/lib/fetch';
 import { apiUrl } from '@/lib/url';
+import { useGatewayRealtimeStore } from '@/stores/gateway-realtime-store';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useRightWorkspaceStore } from '@/stores/right-workspace-store';
 
@@ -21,6 +23,7 @@ export interface BrowserPreviewStatus {
   driver?: BrowserActivityDriver;
   browserSessionId?: string;
   browserTabId?: string;
+  tabs?: ManagedBrowserTabSummary[];
   previewTargetId?: string;
   assistanceId?: string;
   assistanceStatus?: 'open' | 'queued' | 'resuming';
@@ -51,6 +54,7 @@ export interface ManagedBrowserStatus extends BrowserPreviewStatus {
   ownControl: boolean;
   controlEpoch: number;
   privacyPaused: boolean;
+  focus?: RemoteFocusInfo;
 }
 
 export function assistanceTitle(category: BrowserAssistanceCategory | undefined, zh: boolean) {
@@ -124,12 +128,17 @@ function subscribeToPreview(conversationId: string, refresh: () => void) {
 
 export function useBrowserPreviewStatus(conversationId?: string | null, interval = 4000) {
   const identity = useGatewayStore(state => state.conversationId);
+  const realtimeConnected = useGatewayRealtimeStore(state => state.connectionState === 'connected');
   const key = conversationId ? [`/api/browser/preview/${encodeURIComponent(conversationId)}`, identity] as const : null;
   const { mutate } = useSWRConfig();
+  // When Gateway realtime WS is connected and pushing `browser.live.updated`, relax fallback polling to 10s.
+  const effectiveInterval = interval > 0
+    ? (realtimeConnected ? Math.max(interval, 10_000) : interval)
+    : 0;
   const result = useSWR(
     key,
     ([path]) => fetchJson<BrowserPreviewStatus>(apiUrl(path)),
-    { refreshInterval: preview => isPreviewActive(preview) ? interval : 0, shouldRetryOnError: false },
+    { refreshInterval: preview => isPreviewActive(preview) ? effectiveInterval : 0, shouldRetryOnError: false },
   );
   // Share one realtime listener across the header, activity card and preview panel.
   useSWRSubscription(interval ? key : null, () =>
@@ -162,8 +171,16 @@ export function openBrowserActivity(conversationId: string, preview: BrowserPrev
   else workspace.openBrowserPreview(conversationId, preview.mode);
 }
 
-export function useManagedBrowserControl(conversationId: string, workspaceTabId: string, enabled = true, expectedSession?: string) {
+export function useManagedBrowserControl(
+  conversationId: string,
+  workspaceTabId: string,
+  enabled = true,
+  expectedSession?: string,
+  options?: { nativeView?: boolean },
+) {
   const clientId = useMemo(() => crypto.randomUUID(), []);
+  const realtimeConnected = useGatewayRealtimeStore(state => state.connectionState === 'connected');
+  const nativeView = options?.nativeView === true;
   const [status, setStatus] = useState<ManagedBrowserStatus | null>(null);
   const [resolved, setResolved] = useState(false);
   const statusRef = useRef<ManagedBrowserStatus | null>(null);
@@ -236,11 +253,13 @@ export function useManagedBrowserControl(conversationId: string, workspaceTabId:
   }, [conversationId, enabled, refresh, release]);
 
   const pollStatus = enabled && isPreviewActive(status);
+  const transitioning = Boolean(status?.takeoverPending || status?.assistanceStatus === 'queued' || status?.assistanceStatus === 'resuming');
+  const statusPollMs = realtimeConnected && !transitioning ? 8000 : 1500;
   useEffect(() => {
     if (!pollStatus) return;
-    const timer = window.setInterval(() => { void refresh(); }, 1500);
+    const timer = window.setInterval(() => { void refresh(); }, statusPollMs);
     return () => window.clearInterval(timer);
-  }, [pollStatus, refresh]);
+  }, [pollStatus, refresh, statusPollMs]);
 
   useEffect(() => {
     if (!enabled || !status?.ownControl) return;
@@ -272,6 +291,7 @@ export function useManagedBrowserControl(conversationId: string, workspaceTabId:
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           clientId, browserSessionId, assistanceId: requested?.assistanceId ?? current?.assistanceId,
+          ...(action === 'takeover' && nativeView ? { nativeView: true } : {}),
           ...(action === 'handback' && current?.ownControl ? { epoch: current.controlEpoch } : {}),
         }),
       });
@@ -285,7 +305,7 @@ export function useManagedBrowserControl(conversationId: string, workspaceTabId:
       inFlight.current = false;
       setBusy(false);
     }
-  }, [applyStatus, clientId, expectedSession, path, refresh, release]);
+  }, [applyStatus, clientId, expectedSession, nativeView, path, refresh, release]);
 
   const stopTask = useCallback(async () => {
     const current = statusRef.current;

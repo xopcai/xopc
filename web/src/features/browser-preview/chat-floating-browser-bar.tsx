@@ -257,6 +257,7 @@ export function ChatFloatingBrowserBar({
                 <BrowserStopButton
                   key={target.browserSessionId}
                   zh={zh}
+                  compact
                   disabled={stopping}
                   stopping={stopping}
                   onStop={() => void runStop()}

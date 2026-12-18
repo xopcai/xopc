@@ -106,7 +106,16 @@ export function useBrowserLayout(
     const mutations = new MutationObserver((records) => {
       if (isRelevantMutation(records, node)) schedule();
     });
-    mutations.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'hidden', 'aria-hidden', 'data-state'] });
+    // Observe direct children of document.body for Radix portals/dialogs without scanning every chat token mutation.
+    mutations.observe(document.body, { childList: true });
+    if (workspace) {
+      mutations.observe(workspace, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['class', 'style', 'hidden', 'aria-hidden', 'data-state'],
+      });
+    }
     const focus = () => { previous = ''; schedule(); };
     window.addEventListener('focus', focus);
     window.addEventListener('resize', schedule);
