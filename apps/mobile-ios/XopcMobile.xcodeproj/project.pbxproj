@@ -310,6 +310,7 @@
 		DE3A206BD29870D8AAFED29F /* SpaceCreatorSheet+Form.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2CCA19FF7DE463D6D9FC90A2 /* SpaceCreatorSheet+Form.swift */; };
 		DE9D7C22D2B90D9285768181 /* TaskDetailResult.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64DAA203FF82BA3AFDEE7B90 /* TaskDetailResult.swift */; };
 		DF0C9AD8363A65CB867D125F /* ProjectDetailSections.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0AB909EC884F58382FC451DF /* ProjectDetailSections.swift */; };
+		DF339FA592DF3D0C71C7F1D9 /* ChatA2uiPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF5B96A8B7205C2C48C6BF55 /* ChatA2uiPanel.swift */; };
 		DF78DCC6F1D9FBC363A4E81E /* TaskEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74B5BF8D4118453BB4A02656 /* TaskEditorView.swift */; };
 		DF9F0C469B316D137D0FC6E0 /* AssistantActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18E0EF82A86C1136F64C5FB4 /* AssistantActivity.swift */; };
 		DFCD7746D70C907AE1712BE4 /* ComposerDraftStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A164510E62DE74FB8A22F552 /* ComposerDraftStore.swift */; };
@@ -676,6 +677,7 @@
 		ADF506A4793672A00D0798A7 /* TransientComposerFeedback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransientComposerFeedback.swift; sourceTree = "<group>"; };
 		AE4CE38B075CBA09D8C5B8D4 /* XopcMobilePush.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = XopcMobilePush.entitlements; sourceTree = "<group>"; };
 		AEB920FED2A16F7355F4EA76 /* AssistantAudioAutoplay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssistantAudioAutoplay.swift; sourceTree = "<group>"; };
+		AF5B96A8B7205C2C48C6BF55 /* ChatA2uiPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatA2uiPanel.swift; sourceTree = "<group>"; };
 		B03B537ACAD48F8A319C83D9 /* BottomTabLayoutEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BottomTabLayoutEditor.swift; sourceTree = "<group>"; };
 		B17F2D565ED6C449313330A5 /* XopcLinkTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = XopcLinkTransport.swift; sourceTree = "<group>"; };
 		B1BAC3B4F53556FD5305510A /* XopcMobileApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = XopcMobileApp.swift; sourceTree = "<group>"; };
@@ -836,6 +838,7 @@
 				E9C4B5F30CF6DFD4AA19B2AC /* AssistantView+Sending.swift */,
 				94322E03B82FA6461F5B4AB6 /* AttachmentPickerModifier.swift */,
 				00C897ADD980B1BE67B5C8D2 /* ChartMarkdownView.swift */,
+				AF5B96A8B7205C2C48C6BF55 /* ChatA2uiPanel.swift */,
 				C758AF7E274851B8EC276221 /* ChatAttachmentPreview.swift */,
 				5E9B8C5338F09EF594A1C8A7 /* ChatConnectionNotice.swift */,
 				7DAE2EF32C0B889A0171BA7E /* ChatContinuousReadButton.swift */,
@@ -1590,6 +1593,7 @@
 				ACF5F723B5279A4BD198D9AA /* CapabilitiesView.swift in Sources */,
 				2D25D1677E287B5BFCF6D8E2 /* CapabilityLogo.swift in Sources */,
 				B658A434395174633E571E78 /* ChartMarkdownView.swift in Sources */,
+				DF339FA592DF3D0C71C7F1D9 /* ChatA2uiPanel.swift in Sources */,
 				9C70CA382715DB04BD0EDA36 /* ChatAttachmentPreview.swift in Sources */,
 				6E4E41C0E06D8832BCE034CD /* ChatConnectionNotice.swift in Sources */,
 				9D1685A6FE870A090A16DDB4 /* ChatContinuousReadButton.swift in Sources */,
