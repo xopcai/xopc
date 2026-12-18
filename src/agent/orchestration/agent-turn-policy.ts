@@ -1,5 +1,6 @@
 import type {
   AfterToolCallContext,
+  AfterToolCallResult,
   AgentTurnContext,
   BeforeToolCallContext,
   BeforeToolCallResult,
@@ -7,18 +8,33 @@ import type {
 import type { JsonObject } from '@earendil-works/pi-ai';
 import { dataOperationCalls } from '../data-acquisition/schema.js';
 
+export interface AfterToolCallPolicyResult extends AfterToolCallResult {
+  /** Optional host-injected guidance appended to the tool result before the next model request. */
+  appendText?: string;
+}
+
+export interface ToolLoopSignal {
+  toolName: string;
+  streak: number;
+  alternating: boolean;
+}
+
 export interface AgentTurnPolicy {
   reset(): void;
   beforeToolCall(
     context: BeforeToolCallContext,
     signal?: AbortSignal,
   ): Promise<BeforeToolCallResult | undefined>;
-  afterToolCall(context: AfterToolCallContext): Promise<undefined>;
+  afterToolCall(context: AfterToolCallContext): Promise<AfterToolCallPolicyResult | undefined>;
   shouldStopAfterTurn(context: AgentTurnContext): boolean;
   /** One bounded continuation requested by a policy, e.g. a budget handoff. */
   takeContinuationMessage?(): string | undefined;
   /** Recheck limits at dispatch, including requests made by recovery paths. */
   beforeModelRequest?(signal?: AbortSignal): string | undefined;
+  /** Optional host-synthesized reply when the turn succeeded with empty assistant text. */
+  resolveFallbackAssistantText?(): string | undefined;
+  /** Notify policies when repeated no-progress tool loops are detected. */
+  onToolLoopDetected?(signal: ToolLoopSignal): void;
   stopReason?(): 'completed' | 'limit';
 }
 
@@ -136,10 +152,14 @@ export function composeAgentTurnPolicies(...policies: ReadonlyArray<AgentTurnPol
       return undefined;
     },
     async afterToolCall(context) {
+      const appended: string[] = [];
       for (const policy of active) {
-        await policy.afterToolCall(context);
+        const result = await policy.afterToolCall(context);
+        if (result && typeof result === 'object' && result.appendText?.trim()) {
+          appended.push(result.appendText.trim());
+        }
       }
-      return undefined;
+      return appended.length > 0 ? { appendText: appended.join('\n\n') } : undefined;
     },
     shouldStopAfterTurn(context) {
       let stopped = false;
@@ -159,6 +179,18 @@ export function composeAgentTurnPolicies(...policies: ReadonlyArray<AgentTurnPol
         if (message) return message;
       }
       return undefined;
+    },
+    resolveFallbackAssistantText() {
+      for (const policy of active) {
+        const text = policy.resolveFallbackAssistantText?.();
+        if (text?.trim()) return text;
+      }
+      return undefined;
+    },
+    onToolLoopDetected(signal) {
+      for (const policy of active) {
+        policy.onToolLoopDetected?.(signal);
+      }
     },
     stopReason() {
       if (stoppedByLimit) return 'limit';

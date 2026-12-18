@@ -321,11 +321,28 @@ export function createDelegateTool(deps: DelegateToolDeps): AgentTool {
                 deps.setBrowserOverlayStatus?.(parentConversationId, { phase: 'idle' }, browserTarget),
               ).catch(() => {});
             }
-            return { content: [{ type: 'text' as const, text: `Delegation failed: ${String(error)}${environmentId ? `; work retained in ${workspace} (${environmentId})` : ''}` }], details: {
+            const executionSnapshot = child?.getExecutionSnapshot?.();
+            const hasUnanswered = Boolean(
+              executionSnapshot
+              && (executionSnapshot.writtenFiles.length > 0 || executionSnapshot.completedSideEffects.length > 0),
+            );
+            const unansweredText = hasUnanswered && executionSnapshot
+              ? [
+                  executionSnapshot.writtenFiles.length > 0
+                    ? `; written files: ${executionSnapshot.writtenFiles.join(', ')}`
+                    : '',
+                  executionSnapshot.completedSideEffects.length > 0
+                    ? `; completed side effects: ${executionSnapshot.completedSideEffects.map((item) => item.summary).join(', ')}`
+                    : '',
+                ].join('')
+              : '';
+            return { content: [{ type: 'text' as const, text: `Delegation failed: ${String(error)}${environmentId ? `; work retained in ${workspace} (${environmentId})` : ''}${unansweredText}` }], details: {
               status, stopReason, mode,
               grantedTools: tools, rejectedTools: access.rejected,
               ...(research ? { resumeId: research.id, checkpoint: research.checkpoint } : {}),
-              ...(environmentId ? { environmentId, workspace } : {}) } };
+              ...(environmentId ? { environmentId, workspace } : {}),
+              ...(hasUnanswered && executionSnapshot ? { unansweredSnapshot: { stopReason, ...executionSnapshot } } : {}),
+            } };
           } finally { childSignal.removeEventListener('abort', abort); }
         } while (research && attempt < attemptLimit && !childSignal.aborted && result.status === 'partial'
           && ['tool_calls', 'total_tokens', 'model_turns', 'timeout', 'deadline_exceeded'].includes(result.stopReason)
@@ -400,6 +417,9 @@ export function createDelegateTool(deps: DelegateToolDeps): AgentTool {
           } : {}),
           ...(research ? { resumeId: research.id, checkpoint: research.checkpoint, attempts: attempt, totalAttempts: research.attempts, attemptBudgets } : {}),
           ...(result.verification ? { childVerification: result.verification } : {}),
+          ...(result.status !== 'success' && result.executionSnapshot
+            ? { unansweredSnapshot: { stopReason: result.stopReason, ...result.executionSnapshot } }
+            : {}),
           ...(environmentId ? { environmentId, workspace, patchTruncated: (patch?.length ?? 0) > 30_000 } : {}),
         } };
       });

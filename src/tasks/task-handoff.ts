@@ -30,7 +30,12 @@ import { TaskRepository } from './task-repository.js';
 import { readTaskResult, resolveTaskHandoffResult, resolveTaskResultReference, assertTaskResultDelegateAccess, type TaskResultInput } from './result-reader/result-reader.js';
 import { getSessionInputById } from '../storage/sqlite/session-input-repository.js';
 import { readCurrentTranscriptId } from '../storage/sqlite/session-instance-repository.js';
+import {
+  listToolJournalForRun,
+  type ToolExecutionJournalEntry,
+} from '../storage/sqlite/tool-execution-journal-repository.js';
 import { getSqliteDatabase } from '../storage/sqlite/transaction.js';
+import { getEmbeddedExecutionRunId } from '../agent/embedded/execution-context.js';
 import { TaskContextRepository } from './task-context-repository.js';
 
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
@@ -41,11 +46,25 @@ interface ConversationExcerpt {
   contentHash: string;
 }
 
+export type ForegroundActionDisposition =
+  | 'reusable_fact'
+  | 'unverified_lead'
+  | 'in_flight_do_not_duplicate';
+
+export interface ForegroundActionRecord {
+  toolName: string;
+  disposition: ForegroundActionDisposition;
+  summary: string;
+  sourceRefs?: string[];
+  recordedAtMs: number;
+}
+
 interface TaskHandoffContent {
   version: 1;
   inputId?: string;
   originalRequest?: string;
   conversationExcerpts?: ConversationExcerpt[];
+  foregroundActions?: ForegroundActionRecord[];
   interpretation: string;
   baseline: { contractVersion: number; assignmentEpoch: number; instructionSequence: number };
   sources: Array<{ kind: string; sourceId: string; version: string; title: string; text: string;
@@ -53,6 +72,158 @@ interface TaskHandoffContent {
   requestedSources?: TurnContextRef[];
   attachments: unknown[];
   completeness: { originalInput: 'captured' | 'unavailable'; omitted: string[]; unresolvedReferences: string[] };
+}
+
+const FOREGROUND_SKIP_TOOLS = new Set([
+  'delegate_task',
+  'xopc_use',
+  'tool_search',
+  'tool_manual',
+  'request_secret',
+  'session_recall',
+  'session_search',
+  'device_use',
+]);
+const FOREGROUND_UNVERIFIED_LEAD_TOOLS = new Set([
+  'web_search',
+  'web_fetch',
+  'web_extract',
+  'fetch_text',
+]);
+const BROWSER_READ_ONLY_ACTIONS = new Set([
+  'observe',
+  'read',
+  'screenshot',
+  'navigate',
+  'scroll',
+  'wait',
+  'inspect',
+  'extract',
+  'status',
+  'list_tabs',
+  'get_url',
+]);
+const SENSITIVE_FILE_PATH_RE = /(?:^|[/\\])(?:\.env(?:\.[^/\\]+)?|id_rsa(?:\.pub)?|id_ed25519(?:\.pub)?|.*\.(?:pem|key|p12|pfx|keystore)|.*(?:secret|credential|password|token)[^/\\]*)$/i;
+const SECRET_VALUE_RE = /\b(?:authorization\s*[:=]\s*(?:Bearer|Basic|Token)\s+[^\s"',;}{]+|Bearer\s+[A-Za-z0-9._~+/=-]{8,}|sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9_]{12,}|(?:api[_-]?key|token|password|passwd|secret|authorization)\s*[:=]\s*["']?[^\s"',;}{]{6,})/gi;
+const FOREGROUND_REUSABLE_FACT_TOOLS = new Set([
+  'read_file',
+  'list_dir',
+  'list_directory',
+  'find',
+  'grep',
+  'repository_search',
+  'memory_get',
+  'memory_search',
+  'user_context_get',
+  'user_context_search',
+  'knowledge_get',
+  'knowledge_search',
+  'read_task_result',
+  'session_status',
+]);
+
+function redactForegroundText(text: string): string {
+  return text.replace(SECRET_VALUE_RE, '[REDACTED]');
+}
+
+function isSensitiveFileRef(refs: readonly string[]): boolean {
+  return refs.some((ref) => SENSITIVE_FILE_PATH_RE.test(ref));
+}
+
+function extractForegroundSourceRefs(args: unknown): string[] {
+  if (!args || typeof args !== 'object' || Array.isArray(args)) return [];
+  const record = args as Record<string, unknown>;
+  const refs: string[] = [];
+  for (const key of ['path', 'filePath', 'file_path', 'url', 'uri', 'target', 'query', 'resultId']) {
+    const val = record[key];
+    if (typeof val === 'string' && val.trim()) {
+      refs.push(redactForegroundText(val.trim()).slice(0, 200));
+    }
+  }
+  return [...new Set(refs)].slice(0, 4);
+}
+
+function summarizeForegroundAction(entry: ToolExecutionJournalEntry, sourceRefs: readonly string[]): string {
+  const refPart = sourceRefs.length > 0 ? ` (${sourceRefs.join(', ')})` : '';
+  const base = `${entry.toolName}${refPart}`;
+  if (isSensitiveFileRef(sourceRefs)) {
+    return `${base} [sensitive file contents omitted]`.slice(0, 400);
+  }
+  let resultPreview = '';
+  if (entry.result !== undefined) {
+    if (typeof entry.result === 'string') {
+      resultPreview = entry.result;
+    } else if (Array.isArray(entry.result)) {
+      resultPreview = entry.result
+        .map((block) => (block && typeof block === 'object' && 'text' in block && typeof block.text === 'string' ? block.text : ''))
+        .filter(Boolean)
+        .join(' ');
+    } else {
+      try {
+        resultPreview = JSON.stringify(entry.result);
+      } catch {
+        resultPreview = '';
+      }
+    }
+  }
+  const cleanPreview = redactForegroundText(resultPreview.replace(/\s+/gu, ' ').trim());
+  if (!cleanPreview) return base.slice(0, 400);
+  const full = `${base}: ${cleanPreview}`;
+  return full.length <= 400 ? full : `${full.slice(0, 399)}…`;
+}
+
+/**
+ * Classifies a completed foreground tool journal entry into a semantic handoff disposition
+ * so background executors know what to reuse, what to independently verify, and what not to duplicate.
+ */
+export function classifyForegroundAction(
+  entry: ToolExecutionJournalEntry,
+): ForegroundActionRecord | undefined {
+  if (entry.status !== 'completed') return undefined;
+  if (FOREGROUND_SKIP_TOOLS.has(entry.toolName) || entry.toolName.startsWith('device__')) return undefined;
+
+  let disposition: ForegroundActionDisposition;
+  if (entry.toolName === 'browser_use') {
+    const action = entry.args && typeof entry.args === 'object' && !Array.isArray(entry.args)
+      && typeof (entry.args as Record<string, unknown>).action === 'string'
+      ? String((entry.args as Record<string, unknown>).action).trim().toLowerCase()
+      : '';
+    disposition = action && BROWSER_READ_ONLY_ACTIONS.has(action)
+      ? 'unverified_lead'
+      : 'in_flight_do_not_duplicate';
+  } else if (entry.sideEffectLevel === 'reconcilable' || entry.sideEffectLevel === 'irreversible') {
+    disposition = 'in_flight_do_not_duplicate';
+  } else if (FOREGROUND_UNVERIFIED_LEAD_TOOLS.has(entry.toolName)) {
+    disposition = 'unverified_lead';
+  } else if (FOREGROUND_REUSABLE_FACT_TOOLS.has(entry.toolName)) {
+    disposition = 'reusable_fact';
+  } else {
+    disposition = 'unverified_lead';
+  }
+
+  const sourceRefs = extractForegroundSourceRefs(entry.args);
+  return {
+    toolName: entry.toolName,
+    disposition,
+    summary: summarizeForegroundAction(entry, sourceRefs),
+    ...(sourceRefs.length > 0 ? { sourceRefs } : {}),
+    recordedAtMs: entry.updatedAtMs,
+  };
+}
+
+export function collectForegroundActionsForRun(
+  runId: string,
+  conversationId: string,
+  maxActions = 12,
+): ForegroundActionRecord[] {
+  const entries = listToolJournalForRun(runId)
+    .filter((entry) => entry.conversationId === conversationId);
+  const classified: ForegroundActionRecord[] = [];
+  for (const entry of entries) {
+    const record = classifyForegroundAction(entry);
+    if (record) classified.push(record);
+  }
+  return classified.slice(-maxActions);
 }
 
 export type TaskHandoff = TaskHandoffContent & (
@@ -219,9 +390,19 @@ export function captureTaskHandoff(taskId: string, conversationId: string, inter
     .filter((excerpt): excerpt is ConversationExcerpt => Boolean(excerpt && typeof excerpt.entryId === 'string'
       && Number.isSafeInteger(excerpt.start) && excerpt.start! >= 0 && Number.isSafeInteger(excerpt.length)
       && excerpt.length! > 0 && excerpt.length! <= 800 && /^[a-f0-9]{64}$/.test(excerpt.contentHash ?? '')));
+  let foregroundActions: ForegroundActionRecord[] = [];
+  const activeRunId = getEmbeddedExecutionRunId();
+  if (activeRunId) {
+    try {
+      foregroundActions = collectForegroundActionsForRun(activeRunId, conversationId);
+    } catch {
+      foregroundActions = [];
+    }
+  }
   const handoff: TaskHandoff = { version: 1, conversationId, transcriptId: origin.origin_transcript_id,
     inputId: input?.id, originalRequest: input?.content, interpretation, sources, requestedSources,
     ...(conversationExcerpts.length ? { conversationExcerpts } : {}),
+    ...(foregroundActions.length ? { foregroundActions } : {}),
     baseline: handoffBaseline(taskId), attachments: input?.attachments ?? [],
     completeness: { originalInput: input ? 'captured' : 'unavailable', omitted,
       unresolvedReferences: [...(input?.contextRefs ?? []).filter(ref => !sources.some(source => source.kind === ref.kind && source.sourceId === ref.sourceId))

@@ -3,10 +3,37 @@
  * (`src/assistant/prompts.ts`) and background task reply composition
  * (`src/assistant/reply-composer.ts`).
  */
+const PERSONAL_CONCISE_DEFAULT_RULE =
+  'Concise conversational default: lead with the answer in 1–3 plain-prose sentences (~40–150 Chinese chars / 30–80 English words); skip headings, **bold**: bullet templates, forced 1/2/3 lists, and filler openers/closers.';
+
+const PERSONAL_LONG_CONTENT_BASE_RULE =
+  'Long content: honor explicit requests for full inline detail, code, or exact text. Otherwise keep chat concise and rely on background specialists or attached report deliverables for long structured output.';
+
+const PERSONAL_LONG_CONTENT_WITH_PUBLISH_RULE =
+  'Long content: honor explicit requests for full inline detail, code, or exact text. Otherwise delegate research/analysis/long reports to a background specialist (auto-packaged as HTML cards); if you already produced >400 chars of structured output this turn, write a self-contained HTML file via `write_file` + `publish_artifacts` and keep chat to 1–2 sentences.';
+
+const PERSONAL_STATUS_HONESTY_RULE =
+  'Status & honesty: own user-facing work in first person; match verbs to verified receipts (submission ≠ running, worker report ≠ independent verification, completion ≠ delivery). Keep internal recoveries quiet (NO_REPLY when unsolicited with no user impact), disclose failures/gaps plainly, cite source links beside claims, and never invent retries.';
+
+/**
+ * Unified Personal Agent reply style rules gated on actually mounted tools so
+ * tool-less (`ReplyComposer`) or restricted sessions never receive instructions
+ * referencing unavailable tools.
+ */
+export function buildPersonalReplyStyleRules(toolNames: readonly string[] = []): string[] {
+  const tools = new Set(toolNames.map((name) => name.trim().toLowerCase()));
+  const canPublishHtml = tools.has('write_file') && tools.has('publish_artifacts');
+  return [
+    PERSONAL_CONCISE_DEFAULT_RULE,
+    canPublishHtml ? PERSONAL_LONG_CONTENT_WITH_PUBLISH_RULE : PERSONAL_LONG_CONTENT_BASE_RULE,
+    PERSONAL_STATUS_HONESTY_RULE,
+  ];
+}
+
 export const PERSONAL_REPLY_STYLE_RULES = [
-  'Concise conversational default: lead with the answer in 1–3 plain-prose sentences (~40–150 Chinese chars / 30–80 English words); skip headings, **bold**: bullet templates, forced 1/2/3 lists, and filler openers/closers.',
-  'Long content: honor explicit requests for full inline detail, code, or exact text. Otherwise delegate research/analysis/long reports to a background specialist (auto-packaged as HTML cards); if you already produced >400 chars of structured output this turn, write a self-contained HTML file via `write_file` + `publish_artifacts` and keep chat to 1–2 sentences.',
-  'Status & honesty: own user-facing work in first person; match verbs to verified receipts (submission ≠ running, worker report ≠ independent verification, completion ≠ delivery). Keep internal recoveries quiet (NO_REPLY when unsolicited with no user impact), disclose failures/gaps plainly, cite source links beside claims, and never invent retries.',
+  PERSONAL_CONCISE_DEFAULT_RULE,
+  PERSONAL_LONG_CONTENT_BASE_RULE,
+  PERSONAL_STATUS_HONESTY_RULE,
 ] as const;
 
 export const PERSONAL_CHAT_STYLE_EXAMPLES = [

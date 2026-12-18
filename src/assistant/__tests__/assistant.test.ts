@@ -380,6 +380,8 @@ describe('personal Agent identity', () => {
       'read_task_result',
       'follow_up',
       'inbox',
+      'write_file',
+      'publish_artifacts',
     ]);
     expect(section).not.toContain('Joyce');
     expect(section).toContain('shared user profile');
@@ -395,6 +397,10 @@ describe('personal Agent identity', () => {
     for (const rule of PERSONAL_RELIABILITY_RULES) {
       expect(section).toContain(rule);
     }
+
+    const withoutPublish = buildAssistantPromptSection(['delegate_task', 'read_task_result']);
+    expect(withoutPublish).not.toContain('publish_artifacts');
+    expect(withoutPublish).not.toContain('write_file');
   });
 
   it('provisions Personal AI on the unified agent config without tool allowlist or skill restrictions', async () => {
