@@ -1,5 +1,6 @@
 import type { ChatSchedule, ChatScheduleRun } from '@xopcai/gateway-contract';
 import {
+  AlertCircle,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -29,6 +30,13 @@ import {
   triggerChatScheduleNow,
   updateChatSchedule,
 } from './chat-schedule-api';
+import {
+  dismissTerminalSchedules,
+  isTerminalScheduleDismissed,
+  readDismissedTerminalSchedules,
+  subscribeDismissedTerminalSchedules,
+  type DismissedTerminalScheduleMap,
+} from './chat-schedule-dock-dismissals';
 import { SchedulePromptText } from './schedule-skill-prompt-input';
 
 function isTerminalStatus(status: ChatSchedule['status']): boolean {
@@ -59,8 +67,12 @@ export function ChatScheduleDock({
 }) {
   const zh = language === 'zh';
   const [busyKey, setBusyKey] = useState<string | null>(null);
-  const [dismissedById, setDismissedById] = useState<Record<string, number>>({});
+  const [dismissedById, setDismissedById] = useState<DismissedTerminalScheduleMap>(
+    () => readDismissedTerminalSchedules(),
+  );
   const [expanded, setExpanded] = useState(false);
+
+  useEffect(() => subscribeDismissedTerminalSchedules(setDismissedById), []);
 
   const visibleDrafts = useMemo(
     () => drafts.filter((item) => item.status === 'draft'),
@@ -70,7 +82,7 @@ export function ChatScheduleDock({
     () => schedules.filter((item) => (
       item.status !== 'draft'
       && item.status !== 'cancelled'
-      && !(isTerminalStatus(item.status) && dismissedById[item.id] === item.updatedAtMs)
+      && !(isTerminalStatus(item.status) && isTerminalScheduleDismissed(item, dismissedById))
     )),
     [dismissedById, schedules],
   );
@@ -211,7 +223,13 @@ export function ChatScheduleDock({
   };
 
   const dismissTerminal = (schedule: ChatSchedule) => {
-    setDismissedById((prev) => ({ ...prev, [schedule.id]: schedule.updatedAtMs }));
+    setDismissedById(dismissTerminalSchedules([schedule], dismissedById));
+  };
+
+  const dismissAllTerminal = (items: ChatSchedule[]) => {
+    const terminals = items.filter((item) => isTerminalStatus(item.status));
+    if (terminals.length === 0) return;
+    setDismissedById(dismissTerminalSchedules(terminals, dismissedById));
   };
 
   // Single-item rendering preserves the direct one-line experience with zero extra chrome.
@@ -322,7 +340,9 @@ export function ChatScheduleDock({
             {isActive ? (
               <span className="inline-flex size-2 shrink-0 rounded-full bg-emerald-500" aria-hidden />
             ) : isTerminal ? (
-              <CheckCircle2 className="size-3.5 shrink-0 text-emerald-500" aria-hidden />
+              schedule.status === 'failed'
+                ? <AlertCircle className="size-3.5 shrink-0 text-danger" aria-hidden />
+                : <CheckCircle2 className="size-3.5 shrink-0 text-emerald-500" aria-hidden />
             ) : isWatch ? (
               <Eye className="size-3.5 shrink-0 text-fg-muted" aria-hidden />
             ) : (
@@ -387,7 +407,9 @@ export function ChatScheduleDock({
                   <span className="font-medium text-fg">
                     {schedule.status === 'expired'
                       ? (zh ? '定时跟进已过期' : 'Watch expired')
-                      : (zh ? '定时跟进已自动停止' : 'Watch stopped')}
+                      : schedule.status === 'failed'
+                        ? (zh ? '定时跟进已失败' : 'Watch failed')
+                        : (zh ? '定时跟进已自动停止' : 'Watch stopped')}
                   </span>
                   {schedule.stoppedReason ? (
                     <>
@@ -474,6 +496,12 @@ export function ChatScheduleDock({
     return best === null || item.nextRunAtMs < best ? item.nextRunAtMs : best;
   }, null);
   const onlyDrafts = activeSchedules.length === 0 && visibleSchedules.length === 0;
+  const allTerminal =
+    activeSchedules.length === 0
+    && visibleDrafts.length === 0
+    && pausedSchedules.length === 0
+    && visibleSchedules.length > 0;
+  const allFailed = allTerminal && visibleSchedules.every((item) => item.status === 'failed');
   const allActiveDirect = activeSchedules.length > 0 && activeSchedules.every((item) => item.mode === 'direct');
 
   const summaryHeading = activeSchedules.length > 0
@@ -482,7 +510,9 @@ export function ChatScheduleDock({
       ? (zh ? '待开启跟进' : 'Pending watches')
       : pausedSchedules.length > 0
         ? (zh ? '跟进已暂停' : 'Watches paused')
-        : (zh ? '定时跟进已结束' : 'Watches ended');
+        : allFailed
+          ? (zh ? '定时跟进已失败' : 'Watches failed')
+          : (zh ? '定时跟进已结束' : 'Watches ended');
 
   const summaryParts: string[] = [];
   if (activeSchedules.length > 0) {
@@ -538,6 +568,8 @@ export function ChatScheduleDock({
               <Eye className="size-3.5 shrink-0 text-accent-fg" aria-hidden />
             ) : pausedSchedules.length > 0 ? (
               <Eye className="size-3.5 shrink-0 text-fg-muted" aria-hidden />
+            ) : allFailed ? (
+              <AlertCircle className="size-3.5 shrink-0 text-danger" aria-hidden />
             ) : (
               <CheckCircle2 className="size-3.5 shrink-0 text-emerald-500" aria-hidden />
             )}
@@ -585,6 +617,17 @@ export function ChatScheduleDock({
             >
               <Settings2 className="size-3.5" aria-hidden />
             </button>
+            {allTerminal ? (
+              <button
+                type="button"
+                onClick={() => dismissAllTerminal(visibleSchedules)}
+                title={zh ? '收起全部已结束提示' : 'Dismiss all ended'}
+                aria-label={zh ? '收起全部已结束提示' : 'Dismiss all ended'}
+                className="inline-flex size-6 items-center justify-center rounded-md text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg"
+              >
+                <X className="size-3.5" aria-hidden />
+              </button>
+            ) : null}
           </div>
         </div>
 
@@ -653,7 +696,9 @@ export function ChatScheduleDock({
                     {isActive ? (
                       <span className="inline-flex size-1.5 shrink-0 rounded-full bg-emerald-500" aria-hidden />
                     ) : isTerminal ? (
-                      <CheckCircle2 className="size-3 shrink-0 text-emerald-500" aria-hidden />
+                      schedule.status === 'failed'
+                        ? <AlertCircle className="size-3 shrink-0 text-danger" aria-hidden />
+                        : <CheckCircle2 className="size-3 shrink-0 text-emerald-500" aria-hidden />
                     ) : isWatch ? (
                       <Eye className="size-3 shrink-0 text-fg-muted" aria-hidden />
                     ) : (
@@ -683,7 +728,11 @@ export function ChatScheduleDock({
                         <>
                           <span className="mx-1.5 text-fg-subtle">·</span>
                           <span className="text-fg-subtle">
-                            {schedule.status === 'expired' ? (zh ? '已过期' : 'Expired') : (zh ? '已停止' : 'Stopped')}
+                            {schedule.status === 'expired'
+                              ? (zh ? '已过期' : 'Expired')
+                              : schedule.status === 'failed'
+                                ? (zh ? '已失败' : 'Failed')
+                                : (zh ? '已停止' : 'Stopped')}
                           </span>
                         </>
                       ) : null}
