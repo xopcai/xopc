@@ -1083,16 +1083,6 @@ export class LiveStatusProjector {
         ? { phase: 'searching', text: '正在检索工作区记录', ambientText: '正在查找相关记录' }
         : { phase: 'searching', text: 'Searching workspace records', ambientText: 'Looking through records' };
     }
-    if (id === 'workbook_read') {
-      return zh
-        ? { phase: 'reading', text: '正在查阅表格数据', ambientText: '正在查看表格内容' }
-        : { phase: 'reading', text: 'Reading spreadsheet data', ambientText: 'Checking the spreadsheet' };
-    }
-    if (id === 'workbook_edit') {
-      return zh
-        ? { phase: 'editing', text: '正在更新表格数据', ambientText: '正在整理表格内容' }
-        : { phase: 'editing', text: 'Updating spreadsheet data', ambientText: 'Updating the spreadsheet' };
-    }
     if (id === 'review_workspace' || id === 'language_diagnostics') {
       return zh
         ? { phase: 'verifying', text: '正在审查代码与类型检查', ambientText: '正在检查代码质量' }

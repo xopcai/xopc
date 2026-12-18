@@ -67,9 +67,9 @@ describe('task schedule dialog', () => {
     expect(document.querySelector('[data-location]')?.textContent).toBe('/tasks/task-1');
     expect(document.querySelector('[role="status"]')?.textContent).toBe('执行时间已设置');
     const link = document.querySelector<HTMLAnchorElement>('a')!;
-    expect(link.getAttribute('href')).toBe('/automations?automation=automation%2F1');
+    expect(link.getAttribute('href')).toBe('/tasks/automations?automation=automation%2F1');
     act(() => link.click());
-    expect(document.querySelector('[data-location]')?.textContent).toBe('/automations?automation=automation%2F1');
+    expect(document.querySelector('[data-location]')?.textContent).toBe('/tasks/automations?automation=automation%2F1');
   });
 
   it('validates future time and retains entered values after a failed create', async () => {

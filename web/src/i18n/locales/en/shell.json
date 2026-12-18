@@ -15,7 +15,7 @@
     "sessions": "Chat history",
     "usage": "Usage & cost",
     "localApps": "Apps",
-    "profile": "You",
+    "profile": "Memory & profile",
     "skills": "Skills",
     "connectors": "Connections",
     "channels": "Channels",
@@ -39,7 +39,6 @@
     "settingsKeyboardShortcuts": "Keyboard shortcuts",
     "settingsAssistant": "Ada",
     "settingsSystem": "Local permissions",
-    "settingsDesktopPet": "Desktop pet",
     "settingsDesktopApp": "Application data",
     "settingsImports": "Import",
     "tracing": "Runtime tracing"
@@ -52,15 +51,11 @@
       "space": "Library",
       "capabilities": "Capabilities",
       "apps": "Apps",
-      "me": "Me"
+      "me": "Memory"
     },
     "sections": {
-      "work-calendar": "Calendar",
       "work-tasks": "Tasks",
-      "work-projects": "Projects",
-      "work-automations": "Automations",
-      "space-files": "Files",
-      "space-notes": "Notes",
+      "space-library": "Library",
       "capabilities-agents": "Agents",
       "capabilities-skills": "Skills",
       "capabilities-connectors": "Connections",
@@ -68,7 +63,7 @@
       "capabilities-channels": "Channels",
       "capabilities-extensions": "Plugins",
       "apps-library": "Apps",
-      "me-overview": "Me"
+      "me-overview": "Memory"
     },
     "pinToSidebar": "Pin to sidebar",
     "moveToMore": "Move to More",
@@ -418,7 +413,7 @@
       "manageCron": "Manage automations",
       "manageCronSubtitle": "View and edit automations",
       "createLocalApp": "Create app",
-      "createLocalAppSubtitle": "Describe an idea and start building with Coder",
+      "createLocalAppSubtitle": "Describe an idea and start building with Ada",
       "manageSkills": "Manage skills",
       "manageSkillsSubtitle": "View, enable, or disable skills",
       "reloadSkills": "Reload skills",

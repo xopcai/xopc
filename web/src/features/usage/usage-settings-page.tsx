@@ -139,8 +139,6 @@ export function UsageSettingsPage() {
     'usage.reason.taskJudging': t.reasons.taskJudging,
     'usage.reason.voiceSummary': t.reasons.voiceSummary,
     'usage.reason.voiceSelection': t.reasons.voiceSelection,
-    'usage.reason.workDiscovery': t.reasons.workDiscovery,
-    'usage.reason.workInvestigation': t.reasons.workInvestigation,
     'usage.reason.discussionAnalysis': t.reasons.discussionAnalysis,
     'usage.reason.textAssist': t.reasons.textAssist,
     'usage.reason.userModelInterpretation': t.reasons.userModelInterpretation,

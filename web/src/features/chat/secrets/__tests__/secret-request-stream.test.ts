@@ -43,7 +43,7 @@ describe('secret_request stream dispatch and callback wiring', () => {
     sessionStorage.clear();
   });
 
-  it('dispatches secret_request events from run:<runId> stripping petFeedback and wiring onSecretRequest', async () => {
+  it('dispatches secret_request events from run:<runId> and wires onSecretRequest', async () => {
     const convId = 'conv-stream-1';
     useChatSessionStore.getState().initSessionSnapshot(convId, {
       ...defaultSessionMeta(),
@@ -103,14 +103,7 @@ describe('secret_request stream dispatch and callback wiring', () => {
         runId: 'run-stream-1',
         conversationId: convId,
         timestamp: 1000,
-        payload: {
-          ...secretPayload,
-          petFeedback: {
-            version: 2,
-            taskState: 'waiting',
-            sensitivity: 'private',
-          },
-        },
+        payload: secretPayload,
       },
     });
 

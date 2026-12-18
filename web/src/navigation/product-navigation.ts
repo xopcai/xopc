@@ -1,7 +1,16 @@
 export type ProductDomainId = 'work' | 'space' | 'capabilities' | 'apps' | 'me';
 
 export type ProductSectionId =
-  'work-calendar' | 'work-tasks' | 'work-projects' | 'work-automations' | 'space-files' | 'space-notes' | 'capabilities-agents' | 'capabilities-skills' | 'capabilities-connectors' | 'capabilities-devices' | 'capabilities-channels' | 'capabilities-extensions' | 'apps-library' | 'me-overview';
+  | 'work-tasks'
+  | 'space-library'
+  | 'capabilities-agents'
+  | 'capabilities-skills'
+  | 'capabilities-connectors'
+  | 'capabilities-devices'
+  | 'capabilities-channels'
+  | 'capabilities-extensions'
+  | 'apps-library'
+  | 'me-overview';
 
 export type ProductSectionDefinition = {
   id: ProductSectionId;
@@ -19,7 +28,7 @@ export type FlatNavGroupId = 'work' | 'space' | 'capabilities' | 'apps';
 export type FlatNavSectionId = ProductSectionId;
 
 export type FlatNavEntry = {
-  id: `nav:${FlatNavSectionId}`;
+  id: `nav:${FlatNavSectionId}` | 'nav:capabilities';
   sectionId: FlatNavSectionId;
   group: FlatNavGroupId;
   path: string;
@@ -27,14 +36,10 @@ export type FlatNavEntry = {
 
 const workSections = [
   { id: 'work-tasks', domain: 'work', path: '/tasks' },
-  { id: 'work-projects', domain: 'work', path: '/projects' },
-  { id: 'work-calendar', domain: 'work', path: '/calendar' },
-  { id: 'work-automations', domain: 'work', path: '/automations' },
 ] as const satisfies readonly ProductSectionDefinition[];
 
 const spaceSections = [
-  { id: 'space-files', domain: 'space', path: '/space' },
-  { id: 'space-notes', domain: 'space', path: '/notes' },
+  { id: 'space-library', domain: 'space', path: '/notes' },
 ] as const satisfies readonly ProductSectionDefinition[];
 
 export const CAPABILITY_SECTIONS = ['extensions', 'skills', 'connectors', 'devices', 'agents', 'channels'] as const;
@@ -60,7 +65,7 @@ const meSections = [
 
 export const PRODUCT_DOMAINS = [
   { id: 'work', path: '/tasks', sections: workSections },
-  { id: 'space', path: spaceSections[0].path, sections: spaceSections },
+  { id: 'space', path: '/notes', sections: spaceSections },
   { id: 'capabilities', path: capabilityPath(CAPABILITY_SECTIONS[0]), sections: capabilitySections },
   { id: 'apps', path: '/apps', sections: appSections },
   { id: 'me', path: '/user-model', sections: meSections },
@@ -73,12 +78,14 @@ function isPath(pathname: string, root: string): boolean {
 export function productDomainAtPath(pathname: string): ProductDomainId | null {
   if (
     isPath(pathname, '/chat') ||
-    workSections.some(({ path }) => isPath(pathname, path))
+    isPath(pathname, '/tasks') ||
+    isPath(pathname, '/automations') ||
+    isPath(pathname, '/calendar')
   ) {
     return 'work';
   }
 
-  if (spaceSections.some(({ path }) => isPath(pathname, path))) return 'space';
+  if (isPath(pathname, '/notes') || isPath(pathname, '/space')) return 'space';
   if (isPath(pathname, '/capabilities')) {
     return 'capabilities';
   }
@@ -92,14 +99,15 @@ export function productDomainAtPath(pathname: string): ProductDomainId | null {
 }
 
 export function productSectionAtLocation(pathname: string, _search = ''): ProductSectionId | null {
-  if (isPath(pathname, '/calendar')) return 'work-calendar';
-  if (isPath(pathname, '/tasks')) return 'work-tasks';
-  if (isPath(pathname, '/projects')) return 'work-projects';
-  if (isPath(pathname, '/automations')) return 'work-automations';
-
-  const spaceSection = spaceSections.find(({ path }) => isPath(pathname, path));
-  if (spaceSection) return spaceSection.id;
-  if (isPath(pathname, '/apps') || isPath(pathname, '/spaces') || isPath(pathname, '/local-apps') || isPath(pathname, '/open')) return 'apps-library';
+  if (isPath(pathname, '/tasks') || isPath(pathname, '/automations') || isPath(pathname, '/calendar')) {
+    return 'work-tasks';
+  }
+  if (isPath(pathname, '/notes') || isPath(pathname, '/space')) {
+    return 'space-library';
+  }
+  if (isPath(pathname, '/apps') || isPath(pathname, '/spaces') || isPath(pathname, '/local-apps') || isPath(pathname, '/open')) {
+    return 'apps-library';
+  }
   if (isPath(pathname, '/user-model')) return 'me-overview';
   if (isPath(pathname, '/capabilities')) {
     const section = pathname.split('/')[2];
@@ -114,27 +122,17 @@ export function productSectionAtLocation(pathname: string, _search = ''): Produc
 export const FLAT_NAV_GROUPS: readonly FlatNavGroupId[] = ['work', 'space', 'capabilities', 'apps'] as const;
 
 export const FLAT_SIDEBAR_NAV_ENTRIES: readonly FlatNavEntry[] = [
-  // Default visible items ordered by daily frequency
+  // Four clean top-level destinations ordered by daily frequency
   { id: 'nav:work-tasks', sectionId: 'work-tasks', group: 'work', path: '/tasks' },
-  { id: 'nav:space-notes', sectionId: 'space-notes', group: 'space', path: '/notes' },
-  { id: 'nav:space-files', sectionId: 'space-files', group: 'space', path: '/space' },
-  { id: 'nav:work-projects', sectionId: 'work-projects', group: 'work', path: '/projects' },
-  // Default overflow items (grouped cleanly in "More")
-  { id: 'nav:work-calendar', sectionId: 'work-calendar', group: 'work', path: '/calendar' },
-  { id: 'nav:work-automations', sectionId: 'work-automations', group: 'work', path: '/automations' },
-  { id: 'nav:capabilities-extensions', sectionId: 'capabilities-extensions', group: 'capabilities', path: '/capabilities/extensions' },
-  { id: 'nav:capabilities-skills', sectionId: 'capabilities-skills', group: 'capabilities', path: '/capabilities/skills' },
-  { id: 'nav:capabilities-connectors', sectionId: 'capabilities-connectors', group: 'capabilities', path: '/capabilities/connectors' },
-  { id: 'nav:capabilities-agents', sectionId: 'capabilities-agents', group: 'capabilities', path: '/capabilities/agents' },
-  { id: 'nav:capabilities-devices', sectionId: 'capabilities-devices', group: 'capabilities', path: '/capabilities/devices' },
-  { id: 'nav:capabilities-channels', sectionId: 'capabilities-channels', group: 'capabilities', path: '/capabilities/channels' },
+  { id: 'nav:space-library', sectionId: 'space-library', group: 'space', path: '/notes' },
   { id: 'nav:apps-library', sectionId: 'apps-library', group: 'apps', path: '/apps' },
+  { id: 'nav:capabilities', sectionId: 'capabilities-extensions', group: 'capabilities', path: '/capabilities/extensions' },
 ] as const;
 
 export const MOBILE_PRIMARY_SECTIONS: readonly ProductSectionId[] = [
   'work-tasks',
-  'space-notes',
-  'space-files',
+  'space-library',
+  'apps-library',
   'me-overview',
 ] as const;
 
@@ -151,7 +149,10 @@ export function productDomainDefinition(id: ProductDomainId): ProductDomainDefin
 }
 
 export function showsProductSectionHeader(pathname: string): boolean {
-  if (isPath(pathname, '/chat') || pathname.startsWith('/tasks/')) return false;
+  const isTaskDetail = pathname.startsWith('/tasks/')
+    && pathname !== '/tasks/automations'
+    && pathname !== '/tasks/calendar';
+  if (isPath(pathname, '/chat') || isTaskDetail) return false;
   const domain = productDomainAtPath(pathname);
   return domain === 'work' || domain === 'space' || domain === 'capabilities';
 }

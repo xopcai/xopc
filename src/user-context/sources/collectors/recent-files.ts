@@ -1,11 +1,41 @@
 import { createHash } from 'node:crypto';
 import { readFile, readdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, dirname, extname, join, relative } from 'node:path';
+import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
 
 import { extractDocumentText } from '../../../document-understanding/extract.js';
-import { resolvePersonalWorkRoots } from '../../../work-discovery/candidate-discovery.js';
 import type { LocalSourcePreview, UnderstandingSourceItem } from '../types.js';
+
+const PERSONAL_WORK_ROOT_NAMES = ['Desktop', 'Documents', 'Downloads'];
+
+function resolveXdgPath(value: string, homeDirectory: string): string | null {
+  const unquoted = value.trim().replace(/^"|"$/g, '');
+  const expanded = unquoted.replace(/^\$HOME(?=\/|$)|^\$\{HOME\}(?=\/|$)/, homeDirectory);
+  return isAbsolute(expanded) ? resolve(expanded) : null;
+}
+
+async function resolvePersonalWorkRoots(
+  homeDirectory: string,
+  platform: NodeJS.Platform,
+  environment: NodeJS.ProcessEnv,
+): Promise<string[]> {
+  const roots = PERSONAL_WORK_ROOT_NAMES.map((name) => join(homeDirectory, name));
+  if (platform === 'win32') {
+    for (const oneDrive of [environment.OneDrive, environment.OneDriveConsumer, environment.OneDriveCommercial]) {
+      if (!oneDrive) continue;
+      roots.push(...PERSONAL_WORK_ROOT_NAMES.map((name) => join(oneDrive, name)));
+    }
+  }
+  if (platform === 'linux') {
+    const config = await readFile(join(homeDirectory, '.config', 'user-dirs.dirs'), 'utf8').catch(() => '');
+    for (const line of config.split('\n')) {
+      const match = /^XDG_(?:DESKTOP|DOCUMENTS|DOWNLOAD)_DIR=(.+)$/.exec(line.trim());
+      const path = match?.[1] ? resolveXdgPath(match[1], homeDirectory) : null;
+      if (path) roots.push(path);
+    }
+  }
+  return [...new Set(roots)];
+}
 
 const SOURCE_ID = 'local-recent-files';
 const MAX_ITEMS = 60;

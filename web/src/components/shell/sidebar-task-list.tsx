@@ -140,7 +140,6 @@ function SidebarTaskListContent({
   const [createProjectWorkspace, setCreateProjectWorkspace] = useState('');
   const [createProjectError, setCreateProjectError] = useState<string | null>(null);
   const [creatingProject, setCreatingProject] = useState(false);
-  const [autoUnderstand, setAutoUnderstand] = useState(false);
 
   const [view, setView] = useState<SessionView>(readSessionView);
   const [sortMode, setSortMode] = useState<SidebarSortMode>(readSidebarSortMode);
@@ -473,15 +472,12 @@ function SidebarTaskListContent({
   const runProjectArchive = useCallback(async (project: Project) => {
     try {
       await archiveProject(project.id, project.version);
-      if (pathname === `/projects/${encodeURIComponent(project.id)}`) {
-        navigate('/projects');
-      }
       refreshSidebar();
       window.dispatchEvent(new CustomEvent('project-updated', { detail: { id: project.id } }));
     } catch {
       // Preserve the current sidebar state when the action fails.
     }
-  }, [navigate, pathname, refreshSidebar]);
+  }, [refreshSidebar]);
 
   const toggleProjectPin = useCallback(async (project: Project) => {
     try {
@@ -501,9 +497,6 @@ function SidebarTaskListContent({
     const projectId = project.id;
     try {
       await deleteProject(projectId, project.version);
-      if (pathname === `/projects/${encodeURIComponent(projectId)}`) {
-        navigate('/projects');
-      }
       refreshSidebar();
       window.dispatchEvent(new CustomEvent('project-updated', { detail: { id: projectId } }));
     } catch {
@@ -566,11 +559,9 @@ function SidebarTaskListContent({
       const project = await createProject({
         name,
         ...(workspaceRoot ? { workspaceRoot } : {}),
-        autoUnderstand: Boolean(workspaceRoot) && autoUnderstand,
       });
       setCreateProjectName('');
       setCreateProjectWorkspace('');
-      setAutoUnderstand(false);
       setCreateProjectOpen(false);
       refreshSidebar();
       window.dispatchEvent(new CustomEvent('project-updated', { detail: { id: project.id } }));
@@ -579,7 +570,7 @@ function SidebarTaskListContent({
     } finally {
       setCreatingProject(false);
     }
-  }, [createProjectName, createProjectWorkspace, creatingProject, refreshSidebar, autoUnderstand]);
+  }, [createProjectName, createProjectWorkspace, creatingProject, refreshSidebar]);
 
   const recentLoadError = recentError ? (
     <div role="alert" className="space-y-2 p-2 text-xs text-fg-muted">
@@ -956,14 +947,12 @@ function SidebarTaskListContent({
             createProjectName={createProjectName}
             createProjectWorkspace={createProjectWorkspace}
             createProjectError={createProjectError}
-            autoUnderstand={autoUnderstand}
             onCreateProjectOpenChange={(open) => {
               if (creatingProject) return;
               setCreateProjectOpen(open);
               if (!open) setCreateProjectError(null);
             }}
             onCreateProjectNameChange={setCreateProjectName}
-            onAutoUnderstandChange={setAutoUnderstand}
             onSubmitCreateProject={(event) => void submitCreateProject(event)}
             workspacePicker={workspacePicker}
             renameTarget={renameTarget}

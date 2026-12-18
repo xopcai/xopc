@@ -8,11 +8,6 @@ import type { NotificationTarget } from '@xopcai/gateway-contract';
 import type {
   BrowserBounds,
   BrowserSiteLoginRequest,
-  DesktopPetContentSize,
-  DesktopPetCreateRequest,
-  DesktopPetDragPoint,
-  DesktopPetPrefs,
-  DesktopPetState,
   ElectronAPI,
   ElectronCloseActivePayload,
   ElectronMenuGroupModel,
@@ -27,7 +22,6 @@ import type {
   ElectronUiLanguage,
   ElectronUpdateStatus,
   EmbeddedBrowserEvent,
-  PetSessionUpdate,
   PrivacyPaneKind,
   PermissionGuideTarget,
   StartupProgressDetail,
@@ -307,15 +301,6 @@ const electronApi = {
       return () => ipcRenderer.removeListener('terminal:error', handler);
     },
   },
-  understandingSources: {
-    catalog: () => ipcRenderer.invoke('understanding-sources:catalog'),
-    preview: (options?: { customNoteDirectories?: string[] }) =>
-      ipcRenderer.invoke('understanding-sources:preview', options),
-    collect: (
-      sourceIds: string[],
-      options?: { excludeIds?: string[]; customNoteDirectories?: string[] },
-    ) => ipcRenderer.invoke('understanding-sources:collect', sourceIds, options),
-  },
   startup: {
     onProgress: (callback: (detail: StartupProgressDetail) => void) => {
       const handler = (_: unknown, detail: StartupProgressDetail) => callback(detail);
@@ -547,49 +532,6 @@ const electronApi = {
   spacePopout: {
     open: (input: { extensionId: string; title?: string; alwaysOnTop?: boolean }) =>
       ipcRenderer.invoke('window:open-space-popout', input) as Promise<{ ok: true } | { ok: false; error: string }>,
-  },
-  pet: {
-    onPointerChanged: (callback: (point: { x: number; y: number }) => void) => {
-      const handler = (_: unknown, point: { x: number; y: number }) => callback(point);
-      ipcRenderer.on('desktop-pet:pointer', handler);
-      return () => ipcRenderer.removeListener('desktop-pet:pointer', handler);
-    },
-    getState: () => ipcRenderer.invoke('desktop-pet:get-state') as Promise<DesktopPetState>,
-    setPrefs: (patch: Partial<DesktopPetPrefs>) =>
-      ipcRenderer.invoke('desktop-pet:set-prefs', patch) as Promise<DesktopPetState>,
-    show: () => ipcRenderer.invoke('desktop-pet:show') as Promise<void>,
-    hide: () => ipcRenderer.invoke('desktop-pet:hide') as Promise<void>,
-    toggle: () => ipcRenderer.invoke('desktop-pet:toggle') as Promise<void>,
-    resetPosition: () =>
-      ipcRenderer.invoke('desktop-pet:reset-position') as Promise<DesktopPetState>,
-    openMainWindow: (path?: string) =>
-      ipcRenderer.invoke('desktop-pet:open-main-window', path) as Promise<void>,
-    setClickThrough: (enabled: boolean) =>
-      ipcRenderer.invoke('desktop-pet:set-click-through', enabled) as Promise<void>,
-    sendEvent: (event: PetSessionUpdate) =>
-      ipcRenderer.invoke('desktop-pet:send-event', event) as Promise<void>,
-    acknowledgeEvent: (conversationId: string, runId: string) =>
-      ipcRenderer.invoke('desktop-pet:ack-event', conversationId, runId) as Promise<void>,
-    openCustomPetsDir: () => ipcRenderer.invoke('desktop-pet:open-custom-dir'),
-    createFromPrompt: (request: DesktopPetCreateRequest) =>
-      ipcRenderer.invoke('desktop-pet:create-from-prompt', request),
-    startDrag: (point: DesktopPetDragPoint) =>
-      ipcRenderer.invoke('desktop-pet:drag-start', point) as Promise<void>,
-    drag: (point: DesktopPetDragPoint) =>
-      ipcRenderer.invoke('desktop-pet:drag-move', point) as Promise<void>,
-    endDrag: () => ipcRenderer.invoke('desktop-pet:drag-end') as Promise<void>,
-    setContentSize: (size: DesktopPetContentSize) =>
-      ipcRenderer.invoke('desktop-pet:set-content-size', size) as Promise<void>,
-    onStateChanged: (callback: (state: DesktopPetState) => void) => {
-      const handler = (_: unknown, state: DesktopPetState) => callback(state);
-      ipcRenderer.on('desktop-pet:state-changed', handler);
-      return () => ipcRenderer.removeListener('desktop-pet:state-changed', handler);
-    },
-    onEvent: (callback: (event: PetSessionUpdate) => void) => {
-      const handler = (_: unknown, event: PetSessionUpdate) => callback(event);
-      ipcRenderer.on('desktop-pet:event', handler);
-      return () => ipcRenderer.removeListener('desktop-pet:event', handler);
-    },
   },
   system: {
     getBehavior: () => ipcRenderer.invoke('system-settings:get-behavior'),

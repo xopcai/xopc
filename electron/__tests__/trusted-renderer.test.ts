@@ -130,7 +130,7 @@ describe('isTrustedElectronRendererUrl', () => {
   it('restricts to the pinned desktop origin and root entry paths once configured', () => {
     setTrustedDesktopOrigin('http://127.0.0.1:41234');
     expect(isTrustedElectronRendererUrl('http://127.0.0.1:41234/?gateway=1#/chat')).toBe(true);
-    expect(isTrustedElectronRendererUrl('http://127.0.0.1:41234/index.html#/desktop-pet')).toBe(true);
+    expect(isTrustedElectronRendererUrl('http://127.0.0.1:41234/index.html#/tasks')).toBe(true);
     expect(isTrustedElectronRendererUrl('http://127.0.0.1:41234/api/preview/html')).toBe(false);
     expect(isTrustedElectronRendererUrl('http://127.0.0.1:18790/#/chat')).toBe(false);
   });
@@ -161,7 +161,7 @@ describe('assertTrustedRenderer & assertMainRenderer', () => {
   it('enforces mainWindow top-level frame in assertMainRenderer', () => {
     setTrustedDesktopOrigin('http://127.0.0.1:41234');
     const main = createMockWindow('http://127.0.0.1:41234/?gateway=1#/chat');
-    const helper = createMockWindow('http://127.0.0.1:41234/?gateway=1#/desktop-pet');
+    const helper = createMockWindow('http://127.0.0.1:41234/?gateway=1#/tasks');
 
     const validMainEvent = createInvokeEvent({
       contentsUrl: 'http://127.0.0.1:41234/?gateway=1#/chat',
@@ -172,7 +172,7 @@ describe('assertTrustedRenderer & assertMainRenderer', () => {
     expect(() => assertMainRenderer(validMainEvent, main.win)).not.toThrow();
 
     const helperEvent = createInvokeEvent({
-      contentsUrl: 'http://127.0.0.1:41234/?gateway=1#/desktop-pet',
+      contentsUrl: 'http://127.0.0.1:41234/?gateway=1#/tasks',
       sender: helper.webContents,
       mainFrame: helper.mainFrame,
       senderFrame: helper.mainFrame,
@@ -182,11 +182,10 @@ describe('assertTrustedRenderer & assertMainRenderer', () => {
 });
 
 describe('assertGatewayCredentialRenderer', () => {
-  it('allows mainWindow and desktop-pet helper window on expected origin while blocking unowned views and mismatched origins', () => {
+  it('allows mainWindow on expected origin while blocking unowned views and mismatched origins', () => {
     const origin = 'http://127.0.0.1:41234';
     setTrustedDesktopOrigin(origin);
     const main = createMockWindow(`${origin}/?gateway=1#/chat`);
-    const pet = createMockWindow(`${origin}/?gateway=1#/desktop-pet`);
     const browserGuest = createMockWindow(`${origin}/`);
 
     const mainEvent = createInvokeEvent({
@@ -194,12 +193,6 @@ describe('assertGatewayCredentialRenderer', () => {
       sender: main.webContents,
       mainFrame: main.mainFrame,
       senderFrame: main.mainFrame,
-    });
-    const petEvent = createInvokeEvent({
-      contentsUrl: `${origin}/?gateway=1#/desktop-pet`,
-      sender: pet.webContents,
-      mainFrame: pet.mainFrame,
-      senderFrame: pet.mainFrame,
     });
     const guestEvent = createInvokeEvent({
       contentsUrl: `${origin}/`,
@@ -211,15 +204,6 @@ describe('assertGatewayCredentialRenderer', () => {
     expect(() =>
       assertGatewayCredentialRenderer(mainEvent, {
         mainWindow: main.win,
-        petWindow: pet.win,
-        expectedOrigins: [origin],
-      }),
-    ).not.toThrow();
-
-    expect(() =>
-      assertGatewayCredentialRenderer(petEvent, {
-        mainWindow: main.win,
-        petWindow: pet.win,
         expectedOrigins: [origin],
       }),
     ).not.toThrow();
@@ -227,7 +211,6 @@ describe('assertGatewayCredentialRenderer', () => {
     expect(() =>
       assertGatewayCredentialRenderer(guestEvent, {
         mainWindow: main.win,
-        petWindow: pet.win,
         expectedOrigins: [origin],
       }),
     ).toThrow('Gateway credential denied for non-application window');
@@ -235,7 +218,6 @@ describe('assertGatewayCredentialRenderer', () => {
     expect(() =>
       assertGatewayCredentialRenderer(mainEvent, {
         mainWindow: main.win,
-        petWindow: pet.win,
         expectedOrigins: ['http://127.0.0.1:59999'],
       }),
     ).toThrow('Gateway credential denied for unexpected renderer origin');

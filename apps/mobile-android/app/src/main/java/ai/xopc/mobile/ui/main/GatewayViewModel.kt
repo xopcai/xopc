@@ -4683,13 +4683,6 @@ class GatewayViewModel internal constructor(application: Application, private va
   internal suspend fun downloadMessageMedia(conversationId: String, media: ConversationMedia, destination: java.io.File) =
     withContext(Dispatchers.IO) { conversations.downloadMessageMedia(conversationId, media, destination) }
 
-  suspend fun inspectProjectComparison(action: String): String {
-    val gatewayId = checkNotNull(session.currentProfile()?.gatewayId)
-    return withContext(Dispatchers.IO) {
-      session.request("/api/project-comparison/action", "POST", action, expectedGatewayId = gatewayId)
-    }
-  }
-
   internal suspend fun requestA2uiSurface(path: String, method: String, body: String): String {
     val gatewayId = checkNotNull(session.currentProfile()?.gatewayId)
     return withContext(Dispatchers.IO) {

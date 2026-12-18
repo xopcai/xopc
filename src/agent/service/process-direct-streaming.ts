@@ -5,7 +5,7 @@ import { resolveAgentMainConversationId } from '../../routing/agent-session-key.
 import { resolveDefaultAgentId } from '../agent-scope.js';
 import type { AgentMessage } from '@earendil-works/pi-agent-core';
 import type { TurnOrigin } from '@xopcai/endpoint-tools-protocol';
-import { parseAsyncHandleCompletionMessage, parseUserTurnDocument, renderUserTurnDocument, stripRuntimeUserMessageEnvelope } from '@xopcai/gateway-contract';
+import { parseAsyncHandleCompletionMessage, parseUserTurnDocument, renderUserTurnDocument } from '@xopcai/gateway-contract';
 
 import { stripEnvelopeTimestampPrefix } from '../../channels/envelope-timestamp.js';
 import { isAsyncMediaChatChannel } from '../../media/async-chat-session.js';
@@ -19,7 +19,6 @@ import { getBrowserResumeInput } from '../../browser/assistance.js';
 import { getConnectionResumeInput } from '../../storage/sqlite/connection-wait-repository.js';
 import { getClarificationResumeInput } from '../../storage/sqlite/clarification-wait-repository.js';
 import { listTaskUpdateTriggers } from '../../storage/sqlite/session-input-repository.js';
-import { withWorkbookTurn } from '../../space/workbook-turn.js';
 import type { Config } from '../../config/schema.js';
 import type { InboundAttachmentInput, MediaRef } from '../../channels/attachments/inbound-persist.js';
 import { readAgentMessageContent } from '../memory/agent-message-access.js';
@@ -478,9 +477,6 @@ async function* runProcessDirectStreamingInner(
             refId => sourceContexts.find(context => context.refId === refId)?.title ?? null,
           )
         : mergedUserText;
-      const workbookIntent = userTurnDocument
-        ? userTurnDocument.parts.map(part => part.type === 'text' ? part.text : ' ').join('')
-        : stripRuntimeUserMessageEnvelope(authoredText);
 
       if (
         !prepared?.length
@@ -636,9 +632,7 @@ async function* runProcessDirectStreamingInner(
               },
             ),
         );
-        const result = channel === 'webchat' && input.runId && !isInternalResume && !isTaskUpdate && !isAsyncHandleWakeup
-          ? await withWorkbookTurn({ conversationId, runId: input.runId, text: workbookIntent, sources: turnSourceContexts, signal }, runTurn)
-          : await runTurn();
+        const result = await runTurn();
 
         if (result.lastAssistantText) {
           deps.onTurnComplete?.(conversationId, result.lastAssistantText);

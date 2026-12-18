@@ -232,16 +232,6 @@ CREATE TABLE local_app_releases (
   FOREIGN KEY (app_id) REFERENCES local_apps(app_id) ON DELETE CASCADE
 );
 
-CREATE TABLE work_discovery_onboarding (
-  singleton_id INTEGER PRIMARY KEY CHECK (singleton_id = 1),
-  status TEXT NOT NULL CHECK (status IN ('not_started', 'in_progress', 'completed', 'dismissed')),
-  active_run_id TEXT,
-  completed_at INTEGER,
-  dismissed_at INTEGER,
-  updated_at INTEGER NOT NULL,
-  first_chat_completed_at INTEGER
-);
-
 CREATE TABLE local_app_acceptance_runs (
   run_id TEXT PRIMARY KEY,
   app_id TEXT NOT NULL,
@@ -253,31 +243,6 @@ CREATE TABLE local_app_acceptance_runs (
   FOREIGN KEY (app_id) REFERENCES local_apps(app_id) ON DELETE CASCADE
 );
 
-CREATE TABLE "work_discovery_runs" (
-  id TEXT PRIMARY KEY,
-  idempotency_key TEXT NOT NULL UNIQUE,
-  source TEXT NOT NULL CHECK (source IN ('onboarding_selected_directory', 'manual_selected_directory')),
-  status TEXT NOT NULL CHECK (status IN ('queued', 'probing', 'analyzing', 'completed', 'failed', 'canceled')),
-  stage TEXT CHECK (stage IS NULL OR stage IN ('folder_structure', 'recent_progress', 'next_steps')),
-  root_path TEXT NOT NULL,
-  project_id TEXT NOT NULL,
-  "conversation_id" TEXT NOT NULL,
-  agent_id TEXT NOT NULL,
-  model_ref TEXT NOT NULL,
-  scan_policy_version INTEGER NOT NULL,
-  snapshot_summary_json TEXT,
-  result_json TEXT,
-  error_code TEXT,
-  error_message TEXT,
-  created_at INTEGER NOT NULL,
-  started_at INTEGER,
-  completed_at INTEGER,
-  canceled_at INTEGER, mode TEXT NOT NULL DEFAULT 'interactive'
-  CHECK (mode IN ('interactive', 'background')), attempts INTEGER NOT NULL DEFAULT 0,
-  FOREIGN KEY (project_id) REFERENCES projects(project_id) ON DELETE CASCADE,
-  FOREIGN KEY ("conversation_id") REFERENCES sessions("conversation_id") ON DELETE CASCADE
-);
-
 CREATE TABLE extension_ui_grants (
   extension_id TEXT NOT NULL,
   app_id TEXT,
@@ -287,33 +252,6 @@ CREATE TABLE extension_ui_grants (
   revoked_at INTEGER,
   PRIMARY KEY (extension_id, manifest_digest),
   FOREIGN KEY (app_id) REFERENCES local_apps(app_id) ON DELETE CASCADE
-);
-
-CREATE TABLE work_discovery_feedback (
-  run_id TEXT PRIMARY KEY,
-  recognition_decision TEXT NOT NULL CHECK (
-    recognition_decision IN ('confirmed', 'corrected', 'different_goal', 'dismissed')
-  ),
-  corrected_intent TEXT,
-  created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL,
-  FOREIGN KEY (run_id) REFERENCES work_discovery_runs(id) ON DELETE CASCADE
-);
-
-CREATE TABLE work_understanding_investigations (
-  investigation_id TEXT PRIMARY KEY,
-  discovery_run_id TEXT NOT NULL UNIQUE,
-  status TEXT NOT NULL CHECK (status IN (
-    'planning', 'investigating', 'synthesizing', 'completed', 'failed', 'canceled'
-  )),
-  plan_json TEXT NOT NULL DEFAULT '{}',
-  budget_json TEXT NOT NULL,
-  tool_call_count INTEGER NOT NULL DEFAULT 0,
-  content_chars_read INTEGER NOT NULL DEFAULT 0,
-  error_message TEXT,
-  started_at INTEGER NOT NULL,
-  completed_at INTEGER,
-  FOREIGN KEY (discovery_run_id) REFERENCES work_discovery_runs(id) ON DELETE CASCADE
 );
 
 CREATE TABLE interaction_states (
@@ -859,25 +797,6 @@ CREATE TABLE understanding_source_runs (
   started_at INTEGER NOT NULL,
   completed_at INTEGER, connector_learning_job_id TEXT,
   FOREIGN KEY (grant_id) REFERENCES understanding_source_grants(grant_id) ON DELETE CASCADE
-);
-
-CREATE TABLE "work_understanding_evidence" (
-  evidence_id TEXT PRIMARY KEY,
-  investigation_id TEXT NOT NULL,
-  source_grant_id TEXT,
-  project_id TEXT,
-  source_type TEXT NOT NULL CHECK (source_type IN (
-    'file', 'git', 'project_metadata', 'understanding_source', 'session', 'user_statement'
-  )),
-  source_ref TEXT NOT NULL,
-  observation TEXT NOT NULL,
-  content_hash TEXT,
-  observed_at INTEGER,
-  collected_at INTEGER NOT NULL,
-  sensitivity TEXT NOT NULL DEFAULT 'normal' CHECK (sensitivity IN ('normal', 'restricted')),
-  FOREIGN KEY (investigation_id) REFERENCES work_understanding_investigations(investigation_id) ON DELETE CASCADE,
-  FOREIGN KEY (source_grant_id) REFERENCES understanding_source_grants(grant_id) ON DELETE SET NULL,
-  FOREIGN KEY (project_id) REFERENCES projects(project_id) ON DELETE SET NULL
 );
 
 CREATE TABLE task_conversation_state (
@@ -2859,17 +2778,8 @@ CREATE INDEX idx_local_app_acceptance_runs_app_created
 CREATE INDEX idx_local_app_acceptance_runs_source
   ON local_app_acceptance_runs(app_id, source_hash, created_at DESC);
 
-CREATE INDEX idx_work_discovery_runs_status_created
-  ON work_discovery_runs(status, created_at DESC);
-
-CREATE INDEX idx_work_discovery_runs_project
-  ON work_discovery_runs(project_id, created_at DESC);
-
 CREATE INDEX idx_extension_ui_grants_app_granted
   ON extension_ui_grants(app_id, granted_at DESC);
-
-CREATE INDEX idx_work_discovery_feedback_updated
-  ON work_discovery_feedback(updated_at DESC);
 
 CREATE INDEX idx_connector_learning_jobs_due
   ON connector_learning_jobs(status, next_run_at, created_at);
@@ -2976,12 +2886,6 @@ CREATE INDEX idx_understanding_source_runs_grant
 
 CREATE INDEX idx_understanding_source_runs_status
   ON understanding_source_runs(status, started_at ASC);
-
-CREATE INDEX idx_work_understanding_evidence_investigation
-  ON work_understanding_evidence(investigation_id, collected_at ASC);
-
-CREATE INDEX idx_work_understanding_evidence_source
-  ON work_understanding_evidence(source_grant_id, source_type, collected_at DESC);
 
 CREATE INDEX idx_tasks_project_phase_rank
   ON tasks(project_id, phase, board_rank, created_at);
@@ -3248,9 +3152,6 @@ CREATE INDEX idx_task_runs_context_snapshot
 CREATE INDEX idx_task_run_feedback_run
   ON task_run_feedback(run_id);
 
-CREATE INDEX idx_work_discovery_runs_conversation
-  ON work_discovery_runs(conversation_id);
-
 CREATE INDEX idx_connector_learning_jobs_connection
   ON connector_learning_jobs(connection_id);
 
@@ -3484,7 +3385,6 @@ CREATE TRIGGER task_result_documents_delete AFTER DELETE ON task_result_document
   DELETE FROM task_result_search WHERE document_id = old.document_id;
 END;
 
-INSERT INTO work_discovery_onboarding VALUES (1,'not_started',NULL,NULL,NULL,0,NULL);
 INSERT INTO connector_runtime_identity VALUES (1,lower(hex(randomblob(16))));
 
 CREATE TABLE browser_setup_runs (
@@ -4265,25 +4165,6 @@ CREATE TABLE local_app_decision_packs (
 
 CREATE INDEX idx_local_app_decision_packs_ext
   ON local_app_decision_packs(extension_id, status, created_at_ms DESC);
-
-CREATE TABLE local_app_shares (
-  id TEXT PRIMARY KEY,
-  app_id TEXT NOT NULL REFERENCES local_apps(app_id) ON DELETE CASCADE,
-  extension_id TEXT NOT NULL,
-  token_hash TEXT NOT NULL UNIQUE,
-  mode TEXT NOT NULL CHECK (mode IN ('readonly_live', 'scoped_contribute')),
-  title TEXT NOT NULL,
-  allowed_collections_json TEXT NOT NULL DEFAULT '[]',
-  field_redactions_json TEXT NOT NULL DEFAULT '{}',
-  contribute_mode TEXT NOT NULL DEFAULT 'pending' CHECK (contribute_mode IN ('pending', 'direct')),
-  expires_at_ms INTEGER,
-  revoked_at_ms INTEGER,
-  created_at_ms INTEGER NOT NULL,
-  updated_at_ms INTEGER NOT NULL
-);
-
-CREATE INDEX idx_local_app_shares_app
-  ON local_app_shares(app_id, revoked_at_ms);
 
 CREATE TABLE restart_sentinels (
   conversation_id TEXT PRIMARY KEY,

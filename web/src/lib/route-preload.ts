@@ -1,10 +1,7 @@
-export const loadSessionsPage = () => import('@/pages/sessions-page');
 export const loadUsagePage = () => import('@/pages/usage-page');
 export const loadAutomationsPage = () => import('@/pages/automations-page');
 export const loadCalendarPage = () => import('@/pages/calendar-page');
 export const loadTaskDetailPage = () => import('@/pages/task-detail-page');
-export const loadProjectsPage = () => import('@/pages/projects-page');
-export const loadProjectDetailPage = () => import('@/pages/project-detail-page');
 export const loadSpacePage = () => import('@/features/space/space-page');
 export const loadNotesPage = () => import('@/pages/notes-page');
 export const loadCapabilitiesPage = () => import('@/features/capabilities/capabilities-page');
@@ -18,14 +15,11 @@ export const loadSharePreviewPage = () => import('@/pages/share-preview-page');
 export const loadLocalAppsPage = () => import('@/pages/local-apps-page');
 export const loadLocalAppWorkbenchPage = () => import('@/pages/local-app-workbench-page');
 export const loadProductOpenPage = () => import('@/pages/product-open-page');
-export const loadDeepUnderstandingOnboarding = () => import('@/features/onboarding/deep-understanding-onboarding');
-export const loadWorkDiscoveryOverlay = () => import('@/features/work-discovery/work-discovery-overlay');
 export const loadSetupStatusPanel = () => import('@/features/settings/setup-checklist/setup-status-panel');
 export const loadAppearanceSettingsPanel = () => import('@/features/settings/appearance-settings');
 export const loadKeyboardShortcutsSettingsPanel = () => import('@/features/settings/keyboard-shortcuts-settings');
 export const loadAssistantSettingsPanel = () => import('@/features/settings/assistant-settings-panel');
 export const loadSystemSettingsPanel = () => import('@/features/settings/system-settings-panel');
-export const loadDesktopPetSettingsPanel = () => import('@/features/desktop-pet/desktop-pet-settings');
 export const loadAppManagementSettingsPanel = () => import('@/features/settings/app-management-settings-panel');
 export const loadCapabilitiesSettingsPanel = () => import('@/features/settings/models-hub/capabilities-settings-panel');
 export const loadGatewaySettingsPanel = () => import('@/features/settings/gateway-settings');
@@ -70,7 +64,6 @@ function preloadSettingsSection(path: string) {
   if (section === 'keyboard-shortcuts') return preload(loadKeyboardShortcutsSettingsPanel);
   if (section === 'assistant') return preload(loadAssistantSettingsPanel);
   if (section === 'system') return preload(loadSystemSettingsPanel);
-  if (section === 'desktop-pet') return preload(loadDesktopPetSettingsPanel);
   if (section === 'desktop-app') return preload(loadAppManagementSettingsPanel);
   if (section.startsWith('capabilities/')) return preload(loadCapabilitiesSettingsPanel);
   if (section === 'gateway') return preload(loadGatewaySettingsPanel);
@@ -91,11 +84,9 @@ export function preloadRouteForPath(to: string) {
 
   if (path === '/capabilities' || path.startsWith('/capabilities/')) return preload(loadCapabilitiesPage);
   if (path === '/user-model') return preload(loadUserModelPage);
-  if (path === '/automations') return preload(loadAutomationsPage);
-  if (path === '/calendar' || path.startsWith('/calendar/')) return preload(loadCalendarPage);
+  if (path === '/automations' || path === '/tasks/automations') return preload(loadAutomationsPage);
+  if (path === '/calendar' || path.startsWith('/calendar/') || path === '/tasks/calendar') return preload(loadCalendarPage);
   if (path.startsWith('/tasks/')) return preloadTaskDetailPage();
-  if (path === '/projects') return preload(loadProjectsPage);
-  if (path.startsWith('/projects/')) return preload(loadProjectDetailPage);
   if (path === '/space') return preload(loadSpacePage);
   if (path === '/notes') return preload(loadNotesPage);
   if (path.startsWith('/notes/')) return preload(loadNotesPage);
@@ -104,10 +95,8 @@ export function preloadRouteForPath(to: string) {
   if (path === '/apps' || path === '/local-apps' || path === '/spaces') return preload(loadLocalAppsPage);
   if (path.startsWith('/apps/') || path.startsWith('/local-apps/') || path.startsWith('/spaces/')) return preload(loadLocalAppWorkbenchPage);
   if (path === '/open') return preload(loadProductOpenPage);
-  if (path === '/onboarding/workspace') return preload(loadDeepUnderstandingOnboarding);
   if (path.startsWith('/share/')) return preload(loadSharePreviewPage);
 
-  if (path === '/settings/sessions') return preload(loadSessionsPage);
   if (path === '/settings/usage') return preload(loadUsagePage);
   if (path === '/settings/logs') return preload(loadLogsPage);
   if (path.startsWith('/settings/ext/')) return preload(loadExtensionSettingsPage);

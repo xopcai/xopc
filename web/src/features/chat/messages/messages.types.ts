@@ -117,7 +117,7 @@ export type Attachment = MessageAttachment;
 
 export interface MessageContextRef {
   refId?: string;
-  kind: 'result' | 'note' | 'task' | 'file' | 'session' | 'browser_tab' | 'workbook' | 'mcp_resource';
+  kind: 'result' | 'note' | 'task' | 'file' | 'session' | 'browser_tab' | 'mcp_resource';
   sourceId: string;
   version: string;
   title: string;

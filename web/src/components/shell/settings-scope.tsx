@@ -7,7 +7,7 @@ export function SettingsScope({ tab }: { tab?: Tab }) {
   const zh = useLocaleStore(state => state.language) === 'zh';
   if (!tab || tab === 'settingsOverview' || tab === 'settingsGateway') return null;
   const local = tab === 'settingsSystem';
-  const client = ['settingsKeyboardShortcuts', 'settingsDesktopPet'].includes(tab);
+  const client = tab === 'settingsKeyboardShortcuts';
   const mixed = ['settingsAppearance', 'settingsDesktopApp'].includes(tab);
   if (!local && !client && !mixed) return null;
   const Icon = local ? ShieldCheck : Monitor;

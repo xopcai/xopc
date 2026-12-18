@@ -13,7 +13,6 @@ import { SpaceFeedStore } from '../feed-store.js';
 import { SpacesLayoutStore } from '../layout-store.js';
 import { SpaceRecipeStore } from '../recipe-store.js';
 import { SpaceRecordsStore } from '../records-store.js';
-import { SpaceShareService } from '../share-service.js';
 import type { LocalApp } from '../types.js';
 
 function seedApp(tempDir: string, id: string, extensionId: string, name: string): LocalApp {
@@ -199,71 +198,5 @@ describe('Living Spaces M3: sanitized blueprint Remix and lightweight shares', (
     expect(impFeeds[0]?.autoAccept).toBe(false);
     const impRecipes = recipes.listByApp(imported.appId, imported.extensionId).recipes;
     expect(impRecipes[0]?.enabled).toBe(false);
-  });
-
-  it('enforces field redactions on readonly shares, stages guest contributions in pending inbox, and honors revocation', () => {
-    const records = new SpaceRecordsStore();
-    const app = seedApp(tempDir, 'app-share', 'local-share-1', '家庭出行清单');
-    records.upsert(app.extensionId, 'itinerary', { data: { title: '预订酒店', amount: 4200, done: true } }, 'user');
-    records.upsert(app.extensionId, 'private_notes', { data: { body: '私人密码备忘' } }, 'user');
-
-    const shares = new SpaceShareService({
-      records,
-      getAppById: (id) => (id === app.id ? app : null),
-    });
-
-    // 1. Readonly live share with 'amount' field redacted and 'private_notes' excluded.
-    const readonlyShare = shares.createShare(app, {
-      mode: 'readonly_live',
-      allowedCollections: ['itinerary'],
-      fieldRedactions: { itinerary: ['amount'] },
-      contributeMode: 'pending',
-    });
-    const publicView = shares.readPublicShare(readonlyShare.token);
-    expect(publicView.collections).toHaveLength(1);
-    expect(publicView.collections[0]?.name).toBe('itinerary');
-    expect(publicView.collections[0]?.records[0]?.data.title).toBe('预订酒店');
-    expect(publicView.collections[0]?.records[0]?.data.amount).toBeUndefined();
-
-    // Readonly link rejects guest writes.
-    expect(() =>
-      shares.submitGuestContribution(readonlyShare.token, {
-        collection: 'itinerary',
-        guestName: 'Alice',
-        data: { title: '带充电宝' },
-      }),
-    ).toThrow(/read-only/i);
-
-    // 2. Scoped contribute share stages guest submission into pending inbox with guestName attribution.
-    const contribShare = shares.createShare(app, {
-      mode: 'scoped_contribute',
-      allowedCollections: ['itinerary'],
-      fieldRedactions: {},
-      contributeMode: 'pending',
-    });
-
-    // Unallowed collection is blocked.
-    expect(() =>
-      shares.submitGuestContribution(contribShare.token, {
-        collection: 'private_notes',
-        guestName: 'Bob',
-        data: { body: 'sneaky' },
-      }),
-    ).toThrow(/not open/i);
-
-    const submitted = shares.submitGuestContribution(contribShare.token, {
-      collection: 'itinerary',
-      guestName: '伴侣小王',
-      data: { title: '记得带转换插头', done: false },
-    });
-    expect(submitted.reviewState).toBe('pending');
-    expect(records.countPendingInbox(app.extensionId, 'itinerary')).toBe(1);
-    const pendingRow = records.list(app.extensionId, 'itinerary', { reviewState: 'pending' }).records[0]!;
-    expect(pendingRow.sourceOrigin?.sourceKind).toBe('guest_share');
-    expect(pendingRow.sourceOrigin?.guestName).toBe('伴侣小王');
-
-    // 3. Revoking share immediately invalidates token access.
-    expect(shares.revokeShare(app.id, readonlyShare.share.id).revoked).toBe(true);
-    expect(() => shares.readPublicShare(readonlyShare.token)).toThrow(/revoked/i);
   });
 });

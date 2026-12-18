@@ -173,14 +173,12 @@ describe('gateway scopes', () => {
     expect(requiredGatewayScope('PATCH', '/api/config')).toBe('gateway.admin');
   });
 
-  it('allows phones to inspect and correct understanding without running refresh jobs', () => {
+  it('allows phones to inspect and correct understanding', () => {
     expect(requiredGatewayScope('GET', '/api/user-model/mobile-summary')).toBe('workspace.read');
     expect(requiredGatewayScope('GET', '/api/user-model/assertions?view=mobile')).toBe('workspace.read');
     expect(requiredGatewayScope('PATCH', '/api/user-model/assertions/a')).toBe('workspace.write');
     expect(requiredGatewayScope('PATCH', '/api/user-model/settings')).toBe('workspace.write');
     expect(requiredGatewayScope('DELETE', '/api/user-model/assertions/a')).toBe('workspace.write');
-    expect(requiredGatewayScope('POST', '/api/user-model/refresh')).toBe('gateway.admin');
-    expect(requiredGatewayScope('GET', '/api/user-model/refresh/status')).toBe('gateway.admin');
     expect(hasGatewayScope(DEFAULT_MOBILE_SCOPES, 'workspace.read')).toBe(true);
     expect(hasGatewayScope(DEFAULT_MOBILE_SCOPES, 'workspace.write')).toBe(true);
   });

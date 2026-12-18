@@ -61,5 +61,7 @@ describe('CapabilitiesPage header', () => {
     ));
 
     expect(container.querySelector('header h1')?.textContent).toBe(title);
+    expect(container.querySelectorAll('header nav a')).toHaveLength(6);
+    expect(container.querySelector('header nav a[aria-current="page"]')?.getAttribute('href')).toBe(`/capabilities/${section}`);
   });
 });

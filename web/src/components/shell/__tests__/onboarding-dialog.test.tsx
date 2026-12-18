@@ -12,7 +12,6 @@ const mocks = vi.hoisted(() => ({
   refreshCloud: vi.fn(),
   refreshModels: vi.fn(),
   dismissSetup: vi.fn(),
-  dismissWorkDiscovery: vi.fn(async () => {}),
 }));
 
 vi.mock('@/lib/electron-env', () => ({ isElectron: () => mocks.desktop }));
@@ -25,10 +24,6 @@ vi.mock('@/features/onboarding/use-needs-model-setup', () => ({
     refresh: mocks.refreshModels,
     dismissPermanently: mocks.dismissSetup,
   }),
-}));
-
-vi.mock('@/features/work-discovery/api', () => ({
-  dismissWorkDiscoveryOnboarding: mocks.dismissWorkDiscovery,
 }));
 
 vi.mock('@/features/onboarding/onboarding-card', () => ({
@@ -125,11 +120,9 @@ describe('OnboardingDialog', () => {
     await act(async () => { dismiss(); });
     expect(document.querySelector('[data-testid="model-setup-stage"]')).not.toBeNull();
     expect(mocks.dismissSetup).not.toHaveBeenCalled();
-    expect(mocks.dismissWorkDiscovery).not.toHaveBeenCalled();
     await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="end-setup-save"]')!.click());
     await act(async () => { dismiss(); });
     expect(mocks.dismissSetup).toHaveBeenCalledOnce();
-    expect(mocks.dismissWorkDiscovery).toHaveBeenCalledOnce();
     expect(document.querySelector('[role="dialog"]')).toBeNull();
   });
 

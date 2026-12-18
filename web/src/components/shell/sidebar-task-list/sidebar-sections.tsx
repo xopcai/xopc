@@ -4,7 +4,6 @@ import {
   ChevronDown,
   ChevronRight,
   Clock,
-  ExternalLink,
   Eye,
   Folder,
   FolderOpen,
@@ -16,7 +15,6 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useContext, useMemo, useState, type ReactNode } from 'react';
-import { Link } from 'react-router-dom';
 
 import { sidebarSectionLabelClass } from '@/components/shell/sidebar-create-section-header';
 import { showComposerNotification } from '@/features/chat/composer/composer-notifications';
@@ -24,7 +22,6 @@ import { useChatSchedulePresenceStore } from '@/features/chat/schedules/chat-sch
 import { useChatRunPresenceStore } from '@/features/chat/session/chat-run-presence-store';
 import { isSessionSliceLive, useChatSessionStore } from '@/features/chat/session/chat-session-store';
 import type { Project } from '@/features/projects/api';
-import { ProjectUnderstandingAction } from '@/features/projects/project-understanding';
 import type { SessionMetadata } from '@/features/sessions/session.types';
 import type { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
@@ -50,7 +47,6 @@ function SidebarProjectMenu({
   project,
   menuOpen,
   onMenuOpenChange,
-  onNavigate,
   onPinToggle,
   onRequestRename,
   onArchive,
@@ -60,7 +56,6 @@ function SidebarProjectMenu({
   project: Project;
   menuOpen: boolean;
   onMenuOpenChange: (open: boolean) => void;
-  onNavigate?: () => void;
   onPinToggle: (project: Project) => void;
   onRequestRename: (project: Project) => void;
   onArchive: (project: Project) => void;
@@ -112,23 +107,6 @@ function SidebarProjectMenu({
           collisionPadding={12}
           onCloseAutoFocus={(e) => e.preventDefault()}
         >
-          <Link
-            to={`/projects/${encodeURIComponent(project.id)}`}
-            className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-sm font-medium leading-snug text-fg transition-colors hover:bg-surface-hover"
-            onClick={() => {
-              onMenuOpenChange(false);
-              onNavigate?.();
-            }}
-          >
-            <ExternalLink className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
-            {sb.projectOpen}
-          </Link>
-          <ProjectUnderstandingAction
-            hasProjectFolder={Boolean(project.workspaceRoot?.trim())}
-            projectId={project.id}
-            onStarted={() => onMenuOpenChange(false)}
-            className="flex w-full rounded-md px-2 py-1.5 text-left text-sm font-medium text-fg hover:bg-surface-hover disabled:opacity-50"
-          />
           <button
             type="button"
             className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-sm font-medium leading-snug text-fg transition-colors hover:bg-surface-hover"
@@ -421,7 +399,6 @@ export function SidebarProjectSection({
               project={group.project}
               menuOpen={menuOpen}
               onMenuOpenChange={setMenuOpen}
-              onNavigate={onNavigate}
               onPinToggle={onToggleProjectPin}
               onRequestRename={onRequestProjectRename}
               onArchive={onArchiveProject}

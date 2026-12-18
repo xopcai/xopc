@@ -75,8 +75,6 @@ export type ElectronMenuMessages = {
     newChat: string;
     quickCapture: string;
     screenshot: string;
-    showDesktopPet: string;
-    hideDesktopPet: string;
     settings: string;
     developerTools: string;
     quit: string;
@@ -165,8 +163,6 @@ const messages: Record<ElectronUiLanguage, ElectronMenuMessages> = {
       newChat: 'New Chat',
       quickCapture: 'Quick Capture',
       screenshot: 'Screenshot',
-      showDesktopPet: 'Show Pet',
-      hideDesktopPet: 'Hide Pet',
       settings: 'Settings…',
       developerTools: 'Developer Tools',
       quit: 'Quit xopc',
@@ -253,8 +249,6 @@ const messages: Record<ElectronUiLanguage, ElectronMenuMessages> = {
       newChat: '新建对话',
       quickCapture: '快速记录',
       screenshot: '截图',
-      showDesktopPet: '显示宠物',
-      hideDesktopPet: '隐藏宠物',
       settings: '设置…',
       developerTools: '开发者工具',
       quit: '退出 xopc',

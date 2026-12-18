@@ -204,7 +204,7 @@ describe('ExecutionDevicePicker', () => {
     expect(container.textContent).toContain('执行设备');
     expect(container.textContent).toContain('自动（按对话选择）');
     expect(container.textContent).toContain('配对手机或其他设备');
-    expect(container.querySelector('a[href="/settings/devices"]')?.textContent).toContain('管理设备');
+    expect(container.querySelector('a[href="/capabilities/devices"]')?.textContent).toContain('管理设备');
 
     const trigger = container.querySelector<HTMLButtonElement>('[aria-label="选择执行设备"]')!;
     await act(async () => { trigger.click(); });

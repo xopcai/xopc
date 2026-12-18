@@ -108,7 +108,6 @@ async function resolveVoiceModelProxyUrl(): Promise<string | undefined> {
 
 export interface DesktopGatewayCoordinatorDeps {
   getMainWindow: () => BrowserWindow | null;
-  getPetWindow: () => BrowserWindow | null;
   assertMainRenderer: (event: IpcMainInvokeEvent) => void;
   loadMainWindowUrl: (win: BrowserWindow, href: string) => Promise<void>;
   embeddedBrowser?: EmbeddedBrowserService;
@@ -447,7 +446,6 @@ export function createDesktopGatewayCoordinator(deps: DesktopGatewayCoordinatorD
       }
       assertGatewayCredentialRenderer(event, {
         mainWindow: deps.getMainWindow(),
-        petWindow: deps.getPetWindow(),
         expectedOrigins: [desktopTransport?.origin, devRendererOrigin],
       });
       return desktopTransport?.credential ?? getGatewayCredential();

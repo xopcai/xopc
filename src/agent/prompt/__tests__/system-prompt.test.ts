@@ -537,7 +537,6 @@ describe('conversation communication preferences', () => {
       'skills_list', 'skill_view', 'skill_manage', 'skills_marketplace_search', 'skill_install',
       'todo', 'clarify', 'request_secret',
       'text_to_speech', 'image', 'image_generation', 'image_generate', 'video_draft', 'music_generation',
-      'workbook_read', 'workbook_edit',
     ];
     const fullExecutorTools = fullPersonalTools.filter(
       tool => !['delegate_task', 'read_task_result', 'follow_up', 'inbox'].includes(tool),

@@ -38,10 +38,10 @@ export function compactRunEvent(message: RealtimeDelivery): RealtimeDelivery | n
           ...(event.payload.liveStatus ? { liveStatus: event.payload.liveStatus } : {}) };
         break;
       }
-      if (!event.payload.petFeedback.publicSummary && !event.payload.liveStatus) return null;
+      if (!event.payload.publicSummary && !event.payload.liveStatus) return null;
       payload = {
         ...(event.payload.stage ? { stage: event.payload.stage } : {}),
-        ...(event.payload.petFeedback.publicSummary ? { message: conciseProgress(event.payload.petFeedback.publicSummary) } : {}),
+        ...(event.payload.publicSummary ? { message: conciseProgress(event.payload.publicSummary) } : {}),
         ...(event.payload.liveStatus ? { liveStatus: event.payload.liveStatus } : {}),
       };
       break;

@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { ChatStreamMapper } from '../mapper.js';
-import { createPetFeedback } from '../pet-feedback.js';
 
 function mapper() {
   return new ChatStreamMapper({ runId: 'run-1', conversationId: 'sk', channel: 'webchat' });
@@ -84,17 +83,6 @@ describe('ChatStreamMapper', () => {
       expect.objectContaining({ type: 'session_config_updated', payload: {} }),
     ]);
   });
-  it('publishes only summaries that a producer explicitly marks for the pet', () => {
-    expect(createPetFeedback('success', { publicSummary: '  Tests passed  ' })).toMatchObject({
-      sensitivity: 'public',
-      publicSummary: 'Tests passed',
-    });
-    expect(createPetFeedback('error')).toMatchObject({
-      sensitivity: 'private',
-      reassurance: 'details_available',
-    });
-  });
-
   it('maps run lifecycle with gateway-owned terminal event', () => {
     const m = mapper();
     expect(m.map({ type: 'agent_start', runId: 'run-1' })[0]).toMatchObject({
@@ -108,13 +96,6 @@ describe('ChatStreamMapper', () => {
       type: 'run_end',
       payload: {
         status: 'success',
-        petFeedback: {
-          version: 2,
-          taskState: 'success',
-          sensitivity: 'private',
-          reassurance: 'completed',
-          nextAction: { type: 'open_session' },
-        },
       },
     });
   });
@@ -272,7 +253,7 @@ describe('ChatStreamMapper', () => {
     expect(JSON.stringify(event)).not.toContain('private directory listing');
   });
 
-  it('adds ambient-safe feedback to progress without inferring from its private message', () => {
+  it('preserves explicit progress publicSummary without inferring from private message', () => {
     const m = mapper();
     const [progress] = m.map({
       type: 'progress',
@@ -286,36 +267,37 @@ describe('ChatStreamMapper', () => {
       type: 'progress',
       payload: {
         message: 'Testing /private/customer-repo',
-        petFeedback: {
-          version: 2,
-          taskState: 'working',
-          sensitivity: 'private',
-          reassurance: 'making_progress',
-          progress: { completed: 5, total: 5 },
-        },
+        completed: 8,
+        total: 5,
       },
     });
-    expect(progress.payload.petFeedback).not.toHaveProperty('publicSummary');
+    expect(progress.payload).not.toHaveProperty('publicSummary');
+
+    const [explicit] = m.map({
+      type: 'progress',
+      stage: 'testing',
+      message: 'Testing',
+      publicSummary: '  Tests passed  ',
+    });
+    expect(explicit).toMatchObject({
+      type: 'progress',
+      payload: {
+        publicSummary: 'Tests passed',
+      },
+    });
   });
 
-  it('never copies raw errors into ambient pet feedback', () => {
+  it('maps gateway errors with code and message', () => {
     const m = mapper();
     const [error] = m.error('Authorization: Bearer private-token');
 
     expect(error).toMatchObject({
       type: 'error',
       payload: {
+        code: 'AGENT_RUN_ERROR',
         message: 'Authorization: Bearer private-token',
-        petFeedback: {
-          version: 2,
-          taskState: 'error',
-          sensitivity: 'private',
-          reassurance: 'details_available',
-          nextAction: { type: 'review_error' },
-        },
       },
     });
-    expect(error.payload.petFeedback).not.toHaveProperty('publicSummary');
   });
 
   it('maps assistant text deltas', () => {

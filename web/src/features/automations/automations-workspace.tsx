@@ -77,13 +77,14 @@ export type { AutomationsWorkspaceProps } from './automation-workspace.types';
 export function AutomationsWorkspace({
   projectId,
   embedded = false,
+  headerMain,
   title,
   subtitle,
 }: AutomationsWorkspaceProps) {
   const language = useLocaleStore((s) => s.language);
   const messageBundle = messages(language);
   const labels = messageBundle.automations;
-  const pageTitle = messageBundle.productNavigation.sections['work-automations'];
+  const pageTitle = labels.title;
   const cronLabels = messageBundle.cron;
   const setPageHeader = usePageHeaderStore((s) => s.setPageHeader);
   const clearPageHeader = usePageHeaderStore((s) => s.clearPageHeader);
@@ -799,11 +800,11 @@ export function AutomationsWorkspace({
     if (embedded) return;
     setPageHeader({
       startExtra: null,
-      main: <h1 className="truncate text-base font-semibold tracking-tight text-fg">{pageTitle}</h1>,
+      main: headerMain ?? <h1 className="truncate text-base font-semibold tracking-tight text-fg">{pageTitle}</h1>,
       end: headerEnd,
     });
     return () => clearPageHeader();
-  }, [clearPageHeader, embedded, headerEnd, pageTitle, setPageHeader]);
+  }, [clearPageHeader, embedded, headerEnd, headerMain, pageTitle, setPageHeader]);
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">

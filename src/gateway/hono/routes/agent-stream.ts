@@ -91,9 +91,6 @@ export function registerAgentStreamRoutes(authenticated: Hono, deps: Authenticat
         return c.json({ ok: false, error: { code: 'BAD_REQUEST', message: `${driver.label} Project sessions currently accept text messages only.` } }, 400);
       }
     }
-    if (contextRefs?.some(ref => ref.kind === 'workbook') && !hasGatewayScope(principal.scopes, 'workspace.read')) {
-      return c.json({ ok: false, error: { code: 'FORBIDDEN', message: 'Workbook context requires workspace access' } }, 403);
-    }
     if (typeof body.content === 'string') {
       const document = parseUserTurnDocument(body.content);
       const refIds = new Set((contextRefs ?? []).flatMap(ref => ref.refId ? [ref.refId] : []));

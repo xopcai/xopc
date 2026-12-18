@@ -10,10 +10,10 @@ import {
 describe('settings navigation information architecture', () => {
   it('groups destinations by user intent without duplicates or a catch-all system group', () => {
     expect(SETTINGS_SHELL_NAV_GROUPS.map(group => [group.id, group.tabs])).toEqual([
-      ['general', ['settingsOverview', 'settingsAppearance', 'settingsKeyboardShortcuts', 'settingsSystem', 'settingsUpdates', 'settingsDesktopPet']],
+      ['general', ['settingsOverview', 'settingsAppearance', 'settingsKeyboardShortcuts', 'settingsSystem', 'settingsUpdates']],
       ['capabilities', ['settingsAssistant', 'settingsModels', 'settingsSearch', 'settingsAgentDefaults']],
       ['connection', ['settingsGateway', 'settingsDevices', 'settingsAgentBrowser', 'settingsTunnel', 'settingsMcpServer']],
-      ['data', ['settingsImports', 'sessions', 'usage', 'settingsShares', 'settingsDesktopApp']],
+      ['data', ['settingsImports', 'usage', 'settingsShares', 'settingsDesktopApp']],
       ['diagnostics', ['settingsRuntimes', 'tracing', 'logs']],
     ]);
     const tabs = SETTINGS_SHELL_NAV_GROUPS.flatMap(group => group.tabs);
@@ -30,7 +30,6 @@ describe('settings navigation information architecture', () => {
     expect(zh.nav.settingsMcpServer).toBe(zh.settingsSections['mcp-server']);
     expect(zh.nav.settingsUpdates).toBe(zh.settingsSections.updates);
     expect(zh.nav.settingsSystem).toBe(zh.settingsSections.system);
-    expect(zh.nav.settingsDesktopPet).toBe(zh.settingsSections['desktop-pet']);
     expect(messages('en').settingsNavGroups.connection).toBe('Connections & devices');
   });
 

@@ -9,14 +9,8 @@ const showDeveloperTrayItems =
 
 export type TrayTunnelStatus = 'connected' | 'disconnected' | 'connecting' | 'error';
 
-export type TrayDesktopPetState = {
-  enabled: boolean;
-  visible: boolean;
-};
-
 export type TrayMenuState = {
   tunnelStatus: TrayTunnelStatus;
-  desktopPet: TrayDesktopPetState;
   toggleWindowAccelerator?: string;
   screenshotAccelerator?: string;
 };
@@ -26,7 +20,6 @@ let currentActions: TrayActions | null = null;
 let currentMessages: ElectronMenuMessages | null = null;
 let currentState: TrayMenuState = {
   tunnelStatus: 'disconnected',
-  desktopPet: { enabled: false, visible: false },
 };
 
 export type TrayActions = {
@@ -36,7 +29,6 @@ export type TrayActions = {
   navigate: (hashPath: string) => void;
   quickCapture?: () => void;
   screenshot?: () => void;
-  toggleDesktopPet?: () => void;
   /** Main-process DevTools (works when the page is blank). */
   openDevTools: () => void;
   quit: () => void;
@@ -62,8 +54,6 @@ export function buildTrayMenuTemplate(
   options?: { showDeveloperItems?: boolean },
 ): MenuItemConstructorOptions[] {
   const includeDeveloperItems = options?.showDeveloperItems ?? showDeveloperTrayItems;
-  const showDesktopPetToggle =
-    Boolean(actions.toggleDesktopPet) && (state.desktopPet.enabled || state.desktopPet.visible);
 
   return [
     {
@@ -101,16 +91,6 @@ export function buildTrayMenuTemplate(
         ]
       : []),
     { type: 'separator' },
-    ...(showDesktopPetToggle
-      ? [
-          {
-            label: state.desktopPet.visible ? t.tray.hideDesktopPet : t.tray.showDesktopPet,
-            click: () => {
-              actions.toggleDesktopPet?.();
-            },
-          },
-        ]
-      : []),
     {
       label: tunnelStatusLabel(t, state.tunnelStatus),
       click: () => {
@@ -152,17 +132,6 @@ function buildContextMenu(actions: TrayActions, t: ElectronMenuMessages): Menu {
 export function updateTrayTunnelStatus(status: TrayTunnelStatus): void {
   if (status === currentState.tunnelStatus) return;
   currentState = { ...currentState, tunnelStatus: status };
-  refreshTrayMenu();
-}
-
-export function updateTrayDesktopPetState(desktopPet: TrayDesktopPetState): void {
-  if (
-    desktopPet.enabled === currentState.desktopPet.enabled
-    && desktopPet.visible === currentState.desktopPet.visible
-  ) {
-    return;
-  }
-  currentState = { ...currentState, desktopPet };
   refreshTrayMenu();
 }
 
@@ -256,7 +225,6 @@ export function destroyTray(): void {
   currentMessages = null;
   currentState = {
     tunnelStatus: 'disconnected',
-    desktopPet: { enabled: false, visible: false },
   };
 }
 

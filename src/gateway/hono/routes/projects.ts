@@ -149,7 +149,7 @@ export function registerProjectsRoutes(authenticated: Hono, deps: AuthenticatedR
   let dispatcher: Promise<CapabilityDispatcher> | undefined;
   const getCapabilities = () => dispatcher ??= import('../../../capabilities/runtime/product.js')
     .then(({ createProductDispatcher }) => createProductDispatcher(undefined, {
-      getProjects: () => service.projects, getConfig: () => service.currentConfig, getWorkDiscovery: () => service.workDiscovery,
+      getProjects: () => service.projects, getConfig: () => service.currentConfig,
     }));
   const invokeWrite = async (c: Context, operation: string, input: unknown) => {
     const caller = capabilityHttpContext(c);

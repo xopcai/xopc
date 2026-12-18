@@ -40,8 +40,6 @@ export const queryKeys = {
   projects: {
     all: () => 'projects' as const,
     detail: (projectId: string) => ['project', projectId] as const,
-    understanding: (gateway: string, conversationId: string, projectId?: string | null) =>
-      ['project-understanding', gateway, conversationId, projectId ?? null] as const,
     environmentOptions: (baseUrl: string, token: string | undefined, projectId: string) =>
       ['project-environment-options', baseUrl, token ?? '', projectId] as const,
     composerList: (baseUrl: string, token: string | undefined, search: string) =>

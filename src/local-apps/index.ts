@@ -44,10 +44,6 @@ export {
   type SpaceBlueprintLocalAppAdapter,
   type SpaceBlueprintServiceDeps,
 } from './blueprint-service.js';
-export {
-  SpaceShareService,
-  type SpaceShareServiceDeps,
-} from './share-service.js';
 export { buildLocalAppBundleManifest } from './bundle-archive.js';
 export {
   encodeLocalAppAcceptanceConfig,

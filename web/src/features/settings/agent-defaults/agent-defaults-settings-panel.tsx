@@ -1,4 +1,4 @@
-import { Gauge, Puzzle, ShieldCheck } from 'lucide-react';
+import { Gauge, History, Puzzle, ShieldCheck } from 'lucide-react';
 import { useCallback, useState } from 'react';
 import useSWR from 'swr';
 import { useSearchParams } from 'react-router-dom';
@@ -10,6 +10,8 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { AgentDefaultsRuntimePanel } from '@/features/settings/agent-defaults/agent-defaults-runtime-panel';
 import { AgentDefaultsSkillsPanel } from '@/features/settings/agent-defaults/agent-defaults-skills-panel';
 import { AgentDefaultsToolsPanel } from '@/features/settings/agent-defaults/agent-defaults-tools-panel';
+import { ContextCompactionConfigSection } from '@/features/settings/context-compaction-config-section';
+import { SessionConfigSection } from '@/features/settings/session-config-section';
 import { SettingsPageFrame, SettingsPageHeader, SettingsTabPanel } from '@/features/settings/settings-page-layout';
 import { fetchGlobalDefaults, updateGlobalDefaults } from '@/features/settings/global-defaults-api';
 import type { AgentDefaults, BuiltinToolSummary } from '@/features/settings/types/agent-gateway';
@@ -18,7 +20,7 @@ import { useAutosave } from '@/lib/use-autosave';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
 
-type DefaultsPanel = 'skills' | 'tools' | 'runtime';
+type DefaultsPanel = 'skills' | 'tools' | 'runtime' | 'session';
 
 function DefaultsSkeleton() {
   return (
@@ -42,7 +44,10 @@ function AgentDefaultsEditor({
 }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedPanel = searchParams.get('panel');
-  const activePanel: DefaultsPanel = requestedPanel === 'skills' || requestedPanel === 'tools' || requestedPanel === 'runtime' ? requestedPanel : 'skills';
+  const activePanel: DefaultsPanel =
+    requestedPanel === 'skills' || requestedPanel === 'tools' || requestedPanel === 'runtime' || requestedPanel === 'session'
+      ? requestedPanel
+      : 'skills';
   const setActivePanel = (panel: DefaultsPanel) => {
     const next = new URLSearchParams(searchParams);
     next.set('panel', panel);
@@ -56,6 +61,7 @@ function AgentDefaultsEditor({
     { id: 'skills', label: zh ? '技能' : 'Skills', icon: Puzzle },
     { id: 'tools', label: zh ? '工具' : 'Tools', icon: ShieldCheck },
     { id: 'runtime', label: zh ? '运行' : 'Runtime', icon: Gauge },
+    { id: 'session', label: zh ? '会话与压缩' : 'Sessions', icon: History },
   ];
 
   const save = useCallback(async (snapshot: AgentDefaults) => {
@@ -113,6 +119,12 @@ function AgentDefaultsEditor({
         {activePanel === 'skills' ? <AgentDefaultsSkillsPanel draft={draft} setDraft={setDraft} zh={zh} /> : null}
         {activePanel === 'tools' ? <AgentDefaultsToolsPanel draft={draft} setDraft={setDraft} builtinTools={builtinTools} zh={zh} /> : null}
         {activePanel === 'runtime' ? <AgentDefaultsRuntimePanel draft={draft} setDraft={setDraft} zh={zh} /> : null}
+        {activePanel === 'session' ? (
+          <div className="space-y-4">
+            <ContextCompactionConfigSection hasToken />
+            <SessionConfigSection hasToken />
+          </div>
+        ) : null}
       </SettingsTabPanel>
     </SettingsPageFrame>
   );

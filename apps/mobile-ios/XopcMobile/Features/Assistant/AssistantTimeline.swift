@@ -110,12 +110,10 @@ extension AssistantState {
                 else { return nil }
                 return presentation.chatScheduleProposal
             }
-            let comparisons = (message.deliveries ?? []).compactMap(\.projectComparison)
             let surfaces = (message.deliveries ?? []).compactMap { $0.presentation?.a2uiSurface }
-            var seenComparisons = Set<String>()
             var seenSurfaces = Set<String>()
             guard !text.isEmpty || !attachments.isEmpty || !references.isEmpty || !receipts.isEmpty || !productResults.isEmpty
-                || !scheduleProposals.isEmpty || !comparisons.isEmpty || !surfaces.isEmpty || !resultLinks.isEmpty || !unavailableOutputs.isEmpty
+                || !scheduleProposals.isEmpty || !surfaces.isEmpty || !resultLinks.isEmpty || !unavailableOutputs.isEmpty
                 || message.generatedMediaIds?.isEmpty == false,
                 message.role == "user" || message.role == "assistant"
             else {
@@ -149,7 +147,6 @@ extension AssistantState {
                 taskReceipts: receipts,
                 productResults: productResults,
                 scheduleProposals: scheduleProposals,
-                projectComparisons: comparisons.filter { seenComparisons.insert($0.id).inserted },
                 a2uiSurfaces: surfaces.filter { seenSurfaces.insert($0.id).inserted },
                 generatedMediaIds: message.generatedMediaIds ?? [],
                 agentReaction: message.role == "user" ? message.agentReaction : nil,

@@ -1,11 +1,11 @@
 import * as Popover from '@radix-ui/react-popover';
-import { ArrowDownToLine, ArrowLeft, Archive, Ellipsis, FileText, Inbox, Maximize2, Minimize2, Music2, PanelRight, Plus, Presentation, Search, Share2, Sheet, Star, Trash2, Upload, X } from 'lucide-react';
-import { lazy, Suspense, useCallback, useDeferredValue, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent } from 'react';
+import { ArrowDownToLine, ArrowLeft, Archive, Ellipsis, FileText, Inbox, Maximize2, Minimize2, Music2, Presentation, Search, Share2, Sheet, Star, Trash2, X } from 'lucide-react';
+import { useDeferredValue, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { Link, useBlocker, useLocation, useNavigate, useNavigationType, useOutletContext, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useNavigationType, useOutletContext, useSearchParams } from 'react-router-dom';
 import useSWR from 'swr';
 import useSWRInfinite from 'swr/infinite';
-import { SPACE_WORKBOOK_MIME, type SpaceDetail, type SpaceItem, type SpaceList, type SpaceOrigin, type SpaceVersionLink } from '@xopcai/gateway-contract';
+import type { SpaceDetail, SpaceItem, SpaceList, SpaceOrigin } from '@xopcai/gateway-contract';
 
 import { PageTabs } from '@/components/ui/page-tabs';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -21,15 +21,10 @@ import { fetchJson } from '@/lib/fetch';
 import { useLocaleStore } from '@/stores/locale-store';
 import { usePageHeaderStore } from '@/stores/page-header-store';
 
-import { createSpaceWorkbook, getSpaceDetail, getSpaceList, spaceContent, spaceContentUrl, spaceItemPath, spacePath } from './space-api';
+import { getSpaceDetail, getSpaceList, spaceContent, spaceContentUrl, spaceItemPath, spacePath } from './space-api';
+import { LibrarySectionSwitcher } from './library-section-switcher';
 import { SpacePreview } from './space-preview';
 import { SpaceAudioButton, SpaceFileIcon, SpaceThumbnail } from './space-row-media';
-import { readWorkbookFile, supportedWorkbookFile } from './space-workbook-import';
-import type { WorkbookEditorControls } from './space-workbook';
-import { WorkbookChatPanel } from './workbook-chat-panel';
-import { WorkbookReview } from './workbook-review';
-
-const SpaceWorkbook = lazy(() => import('./space-workbook'));
 
 const iconByKind = { document: FileText, pdf: FileText, spreadsheet: Sheet, presentation: Presentation, audio: Music2, archive: Archive };
 const iconButton = 'inline-flex size-9 shrink-0 items-center justify-center rounded-lg text-fg-muted hover:bg-surface-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50';
@@ -114,7 +109,7 @@ function SpacePreviewDivider({ zh, width, onResize }: { zh: boolean; width: numb
 function sourceHref(source: SpaceOrigin | undefined, versionId?: string): string | null {
   if (!source?.available) return null;
   if (source.kind === 'task' && source.taskId) return `/tasks/${encodeURIComponent(source.taskId)}`;
-  if (source.kind === 'automation' && source.automationRunId) return `/automations?view=execution&run=${encodeURIComponent(source.automationRunId)}`;
+  if (source.kind === 'automation' && source.automationRunId) return `/tasks/automations?view=execution&run=${encodeURIComponent(source.automationRunId)}`;
   const chatPath = `/chat/${encodeURIComponent(source.conversationId)}`;
   const media = source.versionId === versionId ? source.mediaGeneration : undefined;
   return media ? `${chatPath}?${new URLSearchParams({ media: mediaTimelineId(media.kind, media.jobId) })}` : chatPath;
@@ -226,32 +221,20 @@ export function SpacePage() {
   const setPageHeader = usePageHeaderStore(state => state.setPageHeader);
   const clearPageHeader = usePageHeaderStore(state => state.clearPageHeader);
   const navigate = useNavigate();
-  const routeLocation = useLocation();
   const [params, setParams] = useSearchParams();
   const previewHost = useOutletContext<HTMLDivElement | null>();
   const selectedVersion = params.get('version');
-  const targetSheet = params.get('sheet') ?? undefined;
-  const targetRange = params.get('range') ?? undefined;
-  const proposalId = params.get('proposal') ?? undefined;
-  const undoVersion = params.get('undo') ?? undefined;
   const [previewWidth, setPreviewWidth] = useState(readPreviewWidth);
   const [previewExpanded, setPreviewExpanded] = useState(false);
   const [editing, setEditing] = useState(false);
   const [confirmPurge, setConfirmPurge] = useState(false);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState('');
-  const [workbookSave, setWorkbookSave] = useState<{ itemId: string; seed: string; locationKey: string; versions: string[] }>();
-  const [workbookChat, setWorkbookChat] = useState<{ itemId: string; open: boolean }>();
-  const [newWorkbookVersion, setNewWorkbookVersion] = useState<{ itemId: string; versionId: string }>();
   const [undo, setUndo] = useState<{ id: string; revision: number }>();
   const rows = useRef(new Map<string, HTMLButtonElement>());
   const previewHeading = useRef<HTMLHeadingElement>(null);
-  const titleButton = useRef<HTMLButtonElement>(null);
-  const chatToggle = useRef<HTMLButtonElement>(null);
-  const workbookControls = useRef<WorkbookEditorControls>(null);
   const listSection = useRef<HTMLElement>(null);
   const listScroll = useRef<HTMLDivElement>(null);
-  const fileInput = useRef<HTMLInputElement>(null);
   const view = getSpaceView(params);
   const q = (params.get('q') ?? '').slice(0, 160);
   const query = useDeferredValue(q);
@@ -261,31 +244,7 @@ export function SpacePage() {
     if (activeItemId.current === selected) return;
     activeItemId.current = selected;
     if (!selected) setPreviewExpanded(false);
-    setWorkbookSave(undefined);
-    setWorkbookChat(undefined);
-    setNewWorkbookVersion(undefined);
   }, [selected]);
-  const navigation = useBlocker(({ currentLocation, nextLocation }) => {
-    if (!workbookControls.current?.hasChanges()) return false;
-    if (currentLocation.pathname !== nextLocation.pathname) return true;
-    const current = new URLSearchParams(currentLocation.search);
-    const next = new URLSearchParams(nextLocation.search);
-    if (current.get('item') !== next.get('item')) return true;
-    if (!next.has('version') && isLatestWorkbook) return false;
-    return current.get('version') !== next.get('version');
-  });
-  useEffect(() => {
-    if (navigation.state !== 'blocked') return;
-    let active = true;
-    void (async () => {
-      const controls = workbookControls.current;
-      const saved = await controls?.flushSave();
-      if (!active) return;
-      if (!controls || saved) navigation.proceed();
-      else navigation.reset();
-    })();
-    return () => { active = false; };
-  }, [navigation]);
   const kind = params.get('kind');
   const scope = params.get('taskId') ? 'taskId' : params.get('projectId') ? 'projectId' : undefined;
   function onViewChange() {
@@ -298,7 +257,7 @@ export function SpacePage() {
   useLayoutEffect(() => {
     setPageHeader({
       startExtra: null,
-      main: <h1 className="truncate text-base font-semibold tracking-tight text-fg">{zh ? '资料' : 'Files'}</h1>,
+      main: <LibrarySectionSwitcher active="files" />,
       end: <SpaceHeaderFilters zh={zh} />,
       className: '@max-[40rem]/space-list:h-auto @max-[40rem]/space-list:min-h-14 @max-[40rem]/space-list:gap-y-2 @max-[40rem]/space-list:py-2 @max-[40rem]/space-list:[&>:last-child]:col-span-full',
     });
@@ -317,72 +276,18 @@ export function SpacePage() {
     return `${spacePath}?${queryParams}`;
   }, getSpaceList, { refreshInterval: 4_000 });
   const detail = useSWR(selected ? spaceItemPath(selected) : null, getSpaceDetail, {
-    refreshInterval: detail => detail?.currentVersion.mimeType === SPACE_WORKBOOK_MIME ? 0 : 4_000,
+    refreshInterval: 4_000,
     revalidateOnFocus: false,
   });
   const items = list.data?.flatMap(page => page.items) ?? [];
   const item = detail.data;
-  const exactVersion = Boolean(selectedVersion && (targetSheet || proposalId || undoVersion));
-  const ownSave = item && workbookSave?.itemId === item.id && workbookSave.versions.includes(item.currentVersion.id)
-    ? workbookSave : undefined;
-  const version = ownSave?.locationKey === routeLocation.key ? item?.currentVersion
-    : item?.versions.find(entry => entry.id === selectedVersion) ?? (exactVersion ? undefined : item?.currentVersion);
-  const workbook = version?.mimeType === SPACE_WORKBOOK_MIME;
-  const expandedPreview = Boolean(selected) && !workbook && previewExpanded;
-  const isLatestWorkbook = workbook && version.id === item?.currentVersion.id;
-  const workbookSeed = isLatestWorkbook && ownSave ? ownSave.seed : version?.id;
-  useEffect(() => {
-    if (navigation.state !== 'unblocked' || !selectedVersion || selectedVersion === version?.id
-      || ownSave?.locationKey !== routeLocation.key) return;
-    const next = new URLSearchParams(params);
-    next.delete('version');
-    setParams(next, { replace: true });
-  }, [routeLocation.key, navigation.state, ownSave, params, selectedVersion, setParams, version?.id]);
+  const version = item?.versions.find(entry => entry.id === selectedVersion) ?? item?.currentVersion;
+  const expandedPreview = Boolean(selected) && previewExpanded;
   const hit = version?.id === item?.currentVersion.id ? items.find(row => row.id === selected)?.hit : undefined;
   const versionOrigins = item?.origins.filter(row => row.versionId === version?.id && row.available);
   const origin = versionOrigins?.find(row => row.mediaGeneration) ?? versionOrigins?.[0]
     ?? item?.origins.find(row => row.available) ?? item?.origin;
   const source = sourceHref(origin, version?.id);
-  const workbookProjectId = origin?.projectId ?? item?.origins.find(entry => entry.projectId)?.projectId;
-  const chatOpened = workbookChat?.itemId === item?.id && Boolean(workbookChat?.open);
-  const newerVersionPending = newWorkbookVersion?.itemId === item?.id
-    && newWorkbookVersion?.versionId !== item?.currentVersion.id;
-  const missingVersion = Boolean(item && selectedVersion && !item.versions.some(entry => entry.id === selectedVersion));
-  const mutateDetail = detail.mutate;
-
-  const prepareWorkbookChat = useCallback(() => workbookControls.current?.prepareChatContext() ?? Promise.resolve(null), []);
-  const readWorkbookSelection = useCallback(async () => workbookControls.current?.readSelection(), []);
-
-  const applyWorkbookDetail = useCallback((fresh: SpaceDetail, savedVersionId?: string) => {
-    if (activeItemId.current !== fresh.id) return;
-    return mutateDetail(current => {
-      if (!current || current.revision > fresh.revision) return current;
-      if (current.currentVersion.id !== fresh.currentVersion.id && fresh.currentVersion.id !== savedVersionId
-        && workbookControls.current?.hasChanges()) {
-        setNewWorkbookVersion({ itemId: fresh.id, versionId: fresh.currentVersion.id });
-        return { ...current, title: fresh.title, favorite: fresh.favorite, revision: fresh.revision };
-      }
-      setNewWorkbookVersion(undefined);
-      return fresh;
-    }, { revalidate: false });
-  }, [mutateDetail]);
-
-  const refreshWorkbook = useCallback(async () => {
-    if (!selected) return;
-    await applyWorkbookDetail(await getSpaceDetail(spaceItemPath(selected)));
-    void list.mutate();
-  }, [applyWorkbookDetail, list.mutate, selected]);
-
-  const refreshAfterChat = useCallback(() => { void refreshWorkbook().catch(() => {}); }, [refreshWorkbook]);
-
-  useEffect(() => {
-    if (missingVersion) void refreshWorkbook().catch(() => {});
-  }, [missingVersion, refreshWorkbook, selectedVersion]);
-
-  function closeWorkbookChat() {
-    setWorkbookChat(current => current && { ...current, open: false });
-    requestAnimationFrame(() => chatToggle.current?.focus({ preventScroll: true }));
-  }
 
   function setQueryValues(values: Record<string, string | null>) {
     setParams(current => {
@@ -399,7 +304,7 @@ export function SpacePage() {
     setEditing(false);
     setConfirmPurge(false);
     setActionError('');
-    setQueryValues({ item: id, version: null, sheet: null, range: null, proposal: null, undo: null });
+    setQueryValues({ item: id, version: null });
   }
 
   function close() {
@@ -417,7 +322,6 @@ export function SpacePage() {
     if (!selected) return;
     const escape = (event: globalThis.KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return;
-      if (event.target instanceof Element && event.target.closest('[data-space-workbook], [data-workbook-chat]')) return;
       if (editing || confirmPurge) {
         setEditing(false);
         setConfirmPurge(false);
@@ -453,23 +357,16 @@ export function SpacePage() {
     try { await action(); }
     catch {
       setActionError(zh ? '操作未完成，请重试' : 'Could not complete the action. Try again.');
-      if (workbook) void refreshWorkbook().catch(() => {});
-      else void detail.mutate();
+      void detail.mutate();
     } finally { setBusy(false); }
   }
 
-  function mutateItem(action: 'patch' | 'trash' | 'restore' | 'purge', target: { id: string; revision: number }, patch?: { title?: string; favorite?: boolean }, onSaved?: () => void) {
+  function mutateItem(action: 'patch' | 'trash' | 'restore' | 'purge', target: { id: string; revision: number }, patch?: { title?: string; favorite?: boolean }) {
     return run(async () => {
       const path = spaceItemPath(target.id);
       const suffix = action === 'restore' || action === 'purge' ? `/${action}` : '';
-      let revision = target.revision;
-      const controls = workbookControls.current;
-      if (controls && isLatestWorkbook && selected === target.id && (action === 'patch' || action === 'trash')) {
-        const savedVersionId = await controls.flushSave();
-        if (!savedVersionId) return;
-        if (savedVersionId !== version.id) revision = (await getSpaceDetail(path)).revision;
-      }
-      const updated = await fetchJson<SpaceDetail>(apiUrl(path + suffix), {
+      const revision = target.revision;
+      await fetchJson<SpaceDetail>(apiUrl(path + suffix), {
         method: action === 'patch' ? 'PATCH' : action === 'trash' ? 'DELETE' : 'POST',
         body: JSON.stringify({ revision, ...patch }),
       });
@@ -478,10 +375,7 @@ export function SpacePage() {
       if (action === 'patch') {
         if (activeItemId.current === target.id) {
           setEditing(false);
-          if (workbook) {
-            await applyWorkbookDetail(updated);
-            onSaved?.();
-          } else await detail.mutate();
+          await detail.mutate();
         }
       } else if (selected === target.id) {
         select(null);
@@ -493,17 +387,11 @@ export function SpacePage() {
   async function download() {
     if (!item || !version) return;
     await run(async () => {
-      const controls = workbookControls.current;
-      const versionId = isLatestWorkbook && controls ? await controls.flushSave() : version.id;
-      if (!versionId) return;
-      const content = await spaceContent(item.id, versionId);
-      const fileName = workbook ? `${item.title.replace(/[\\/\x00-\x1f]/g, '_')}.xlsx` : version.fileName;
-      const blob = workbook ? new Blob([await import('./space-workbook-format').then(format =>
-        content.text().then(body => format.writeWorkbook(JSON.parse(body))))], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }) : content;
-      const url = URL.createObjectURL(blob);
+      const content = await spaceContent(item.id, version.id);
+      const url = URL.createObjectURL(content);
       const anchor = document.createElement('a');
       anchor.href = url;
-      anchor.download = fileName;
+      anchor.download = version.fileName;
       anchor.click();
       setTimeout(() => URL.revokeObjectURL(url), 1_000);
     });
@@ -521,75 +409,23 @@ export function SpacePage() {
     });
   }
 
-  function openWorkbook(id: string) {
-    setEditing(false);
-    setQueryValues({ item: id, version: null, sheet: null, range: null, proposal: null, undo: null, view: null, q: null, kind: null, projectId: null, taskId: null });
-    void list.mutate();
-  }
-
-  function newWorkbook() {
-    void run(async () => {
-      const title = zh ? '未命名工作簿' : 'Untitled workbook';
-      const { blankWorkbook } = await import('./space-workbook-format');
-      const { id } = await createSpaceWorkbook(crypto.randomUUID(), title, blankWorkbook(title, zh ? '工作表 1' : 'Sheet 1'));
-      openWorkbook(id);
-    });
-  }
-
-  function importWorkbookFile(fileName: string, load: () => Promise<Blob>, source?: SpaceVersionLink) {
-    void run(async () => {
-      try {
-        const snapshot = await readWorkbookFile(await load(), fileName);
-        const title = snapshot.name || (zh ? '导入的工作簿' : 'Imported workbook');
-        const { id } = await createSpaceWorkbook(crypto.randomUUID(), title, snapshot, source);
-        openWorkbook(id);
-      } catch (cause) {
-        const kind = cause instanceof Error ? cause.message : '';
-        setActionError(kind === 'limits' || (cause as { status?: number })?.status === 413
-          ? (zh ? '表格过大。可先拆分数据，再分别导入。' : 'This workbook is too large. Split the data into smaller files and try again.')
-          : kind === 'array-formula' || kind === 'linked-formula'
-            ? (zh ? '这份表格包含暂不支持转换的公式，可以继续预览原文件。' : 'This workbook contains formulas that cannot be converted. You can still preview the original.')
-            : (zh ? '无法导入表格，请检查文件后重试。' : 'Could not import this workbook. Check the file and try again.'));
-      }
-    });
-  }
-
   function rename(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!item) return;
     const name = String(new FormData(event.currentTarget).get('title') ?? '').trim();
     if (!name) return;
-    if (name === item.title) cancelRename();
+    if (name === item.title) setEditing(false);
     else void mutateItem('patch', item, { title: name });
-  }
-
-  function restoreTitleFocus() {
-    requestAnimationFrame(() => {
-      if (document.activeElement === document.body) titleButton.current?.focus({ preventScroll: true });
-    });
-  }
-
-  function cancelRename(restoreFocus = true) {
-    setEditing(false);
-    if (workbook && restoreFocus) restoreTitleFocus();
-  }
-
-  function finishWorkbookRename(value: string, restoreFocus: boolean) {
-    if (!item || busy) return;
-    const name = value.trim();
-    if (!name || name === item.title) cancelRename(restoreFocus);
-    else void mutateItem('patch', item, { title: name }, restoreFocus ? restoreTitleFocus : undefined);
   }
 
   const dateFormat = new Intl.DateTimeFormat(zh ? 'zh-CN' : 'en', { month: 'short', day: 'numeric' });
   const formatDate = (time: number) => dateFormat.format(time);
   const versionPicker = item && version && item.versions.length > 1 ? <Select value={version.id}
-    aria-label={zh ? (workbook ? '工作簿版本' : '资料版本') : (workbook ? 'Workbook version' : 'File version')}
-    className={workbook ? 'max-w-32 shrink-0' : undefined} triggerClassName={workbook ? 'h-8 px-2 text-xs' : undefined}
+    aria-label={zh ? '资料版本' : 'File version'}
     onChange={event => {
       const id = event.target.value;
       if (id === version.id) return;
-      setQueryValues({ version: id === item.currentVersion.id ? null : id, sheet: null, range: null, proposal: null, undo: null });
+      setQueryValues({ version: id === item.currentVersion.id ? null : id });
     }}>
     {item.versions.map((entry, index) => <SelectOption key={entry.id} value={entry.id}>
       {entry.id === item.currentVersion.id ? (zh ? '最新版' : 'Latest') : formatDate(entry.createdAt)} · v{item.versions.length - index}
@@ -610,21 +446,6 @@ export function SpacePage() {
       <div className="workbench-content-width @container/list flex min-h-0 flex-1 flex-col pt-3 sm:pt-4">
         <div className="mb-3 flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2">
           <SpaceViewTabs zh={zh} onViewChange={onViewChange} />
-          {view === 'all' && !scope && (!kind || kind === 'spreadsheet') ? <div className="ms-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
-            <input ref={fileInput} type="file" className="hidden" accept=".xlsx,.csv,.tsv" onChange={event => {
-              const file = event.currentTarget.files?.[0];
-              event.currentTarget.value = '';
-              if (file) importWorkbookFile(file.name, async () => file);
-            }} />
-            <button type="button" disabled={busy} onClick={() => fileInput.current?.click()}
-              title={zh ? '导入 XLSX、CSV 或 TSV 的数据、公式与基础布局' : 'Import data, formulas and basic layout from XLSX, CSV or TSV'}
-              className={cn(toolbarButton, 'text-fg-muted hover:bg-surface-hover hover:text-fg')}>
-              <Upload className="hidden size-4 @min-[21rem]/list:block" aria-hidden />{zh ? '导入表格' : 'Import workbook'}
-            </button>
-            <button type="button" disabled={busy} onClick={newWorkbook} className={cn(primaryButton, toolbarButton)}>
-              <Plus className="hidden size-4 @min-[21rem]/list:block" aria-hidden />{zh ? '新建表格' : 'New workbook'}
-            </button>
-          </div> : null}
           {scope ? <button type="button" onClick={() => setQueryValues({ [scope]: null })}
             className={cn(toolbarButton, 'ms-auto bg-surface-inset text-fg-muted hover:bg-surface-hover hover:text-fg')}>
             {scope === 'projectId' ? (zh ? '当前项目' : 'Project') : (zh ? '当前任务' : 'Task')}<X className="size-3.5" aria-hidden />
@@ -649,7 +470,7 @@ export function SpacePage() {
                 {items.map((row, index) => {
                   const Icon = iconByKind[row.kind as keyof typeof iconByKind];
                   const version = row.currentVersion;
-                  const extension = version.mimeType === SPACE_WORKBOOK_MIME ? 'XLSX' : /\.([a-z\d]{1,12})$/i.exec(version.fileName)?.[1]?.toUpperCase();
+                  const extension = /\.([a-z\d]{1,12})$/i.exec(version.fileName)?.[1]?.toUpperCase();
                   const mediaSrc = spaceContentUrl(row.id, version.id);
                   const playable = row.kind === 'audio' && view !== 'trash';
                   const rowSource = row.origin ? sourceLabel(row) : null;
@@ -688,147 +509,85 @@ export function SpacePage() {
         </section>
       </div>
       {selected && previewHost ? createPortal(
-        <section id="space-file-preview" aria-label={workbook ? (zh ? '工作簿编辑器' : 'Workbook editor') : (zh ? '资料预览' : 'File preview')}
+        <section id="space-file-preview" aria-label={zh ? '资料预览' : 'File preview'}
           style={{ '--space-preview-width': `${previewWidth}%` } as CSSProperties}
-          data-space-workbook-surface={workbook ? '' : undefined}
           data-space-preview-expanded={expandedPreview ? '' : undefined}
-          className={cn('file-preview-surface absolute inset-0 z-40 flex min-h-0 min-w-0', !workbook && !expandedPreview && '@min-[58rem]/space:relative @min-[58rem]/space:inset-auto @min-[58rem]/space:w-[var(--space-preview-width)] @min-[58rem]/space:shrink-0 @min-[58rem]/space:border-s @min-[58rem]/space:border-edge-subtle')}>
-          {!workbook && !expandedPreview ? <SpacePreviewDivider zh={zh} width={previewWidth} onResize={setPreviewWidth} /> : null}
+          className={cn('file-preview-surface absolute inset-0 z-40 flex min-h-0 min-w-0', !expandedPreview && '@min-[58rem]/space:relative @min-[58rem]/space:inset-auto @min-[58rem]/space:w-[var(--space-preview-width)] @min-[58rem]/space:shrink-0 @min-[58rem]/space:border-s @min-[58rem]/space:border-edge-subtle')}>
+          {!expandedPreview ? <SpacePreviewDivider zh={zh} width={previewWidth} onResize={setPreviewWidth} /> : null}
           <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-          <header className="flex min-h-14 shrink-0 items-center gap-1 border-b border-edge-subtle px-3 py-2">
-            <button type="button" className={cn(iconButton, !workbook && '@min-[58rem]/space:hidden')} onClick={close} aria-label={zh ? '返回资料库' : 'Back to library'}><ArrowLeft className="size-4" /></button>
-            {workbook && editing && item ?
-              <input key={item.id} defaultValue={item.title} maxLength={240} autoFocus readOnly={busy}
-                onFocus={event => event.currentTarget.select()}
-                onBlur={event => finishWorkbookRename(event.currentTarget.value, false)}
-                onKeyDown={event => {
-                  if (event.key !== 'Enter' && event.key !== 'Escape') return;
-                  event.stopPropagation();
-                  if (busy || event.nativeEvent.isComposing || event.keyCode === 229) return;
-                  event.preventDefault();
-                  if (event.key === 'Enter') finishWorkbookRename(event.currentTarget.value, true);
-                  else cancelRename();
-                }}
-                aria-label={zh ? '工作簿名称' : 'Workbook name'}
-                className="h-9 min-w-0 flex-1 rounded-lg border border-edge bg-surface-inset px-2 text-sm font-semibold text-fg outline-none focus:border-accent" />
-              : <h2 ref={previewHeading} tabIndex={-1} className="min-w-0 flex-1 text-sm leading-5 font-semibold wrap-anywhere text-fg">
-                {workbook && item && !item.trashedAt ? <button type="button" ref={titleButton}
-                  title={zh ? '重命名工作簿' : 'Rename workbook'} disabled={busy}
-                  className="block min-h-9 max-w-full truncate rounded-lg px-2 text-start hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-accent"
-                  onClick={() => setEditing(true)}>{item.title}</button> : item?.title ?? (zh ? '预览' : 'Preview')}
-              </h2>}
-            {workbook ? versionPicker : null}
-            {item && !item.trashedAt ? <>
-              {workbook ? <button type="button" ref={chatToggle}
-                className={cn(iconButton, 'w-auto gap-1.5 px-2', chatOpened && 'bg-accent-soft text-accent-fg')}
-                aria-expanded={chatOpened} aria-controls={workbookChat?.itemId === item.id ? 'workbook-chat' : undefined}
-                aria-label={zh ? '工作簿对话' : 'Workbook chat'}
-                onClick={() => chatOpened ? closeWorkbookChat() : setWorkbookChat({ itemId: item.id, open: true })}>
-                <PanelRight className="size-4" aria-hidden /><span className="hidden whitespace-nowrap @min-[34rem]/space:inline">{zh ? '工作簿对话' : 'Workbook chat'}</span>
-              </button> : null}
-              <button type="button" className={cn(iconButton, item.favorite && 'text-accent-fg')} aria-pressed={item.favorite}
-                aria-label={zh ? '收藏' : 'Favorite'} disabled={busy} onClick={() => void mutateItem('patch', item, { favorite: !item.favorite })}><Star className={cn('size-4', item.favorite && 'fill-current')} /></button>
-              {version && /^(?:audio|video)\//i.test(version.mimeType) ? (
-                <button type="button" className={iconButton} disabled={busy} aria-label={zh ? '分享链接' : 'Share link'}
-                  onClick={() => share.createShareLink({ spaceVersion: { itemId: item.id, versionId: version.id }, fileName: version.fileName })}>
-                  <Share2 className="size-4" />
-                </button>
-              ) : null}
-              <button type="button" className={iconButton} disabled={busy}
-                aria-label={workbook ? (zh ? '下载此版本为 Excel' : 'Download this version as Excel') : (zh ? '下载' : 'Download')}
-                onClick={() => void download()}><ArrowDownToLine className="size-4" /></button>
-              <Popover.Root>
-                <Popover.Trigger className={iconButton} aria-label={zh ? '更多操作' : 'More actions'}><Ellipsis className="size-4" /></Popover.Trigger>
-                <Popover.Portal><Popover.Content align="end" sideOffset={5} className="z-50 min-w-36 rounded-xl border border-edge bg-surface-overlay p-1 shadow-popover"
-                  onCloseAutoFocus={event => { if (workbook && editing) event.preventDefault(); }}>
-                  <Popover.Close className={menuButton} onClick={() => setEditing(true)}>{zh ? '重命名' : 'Rename'}</Popover.Close>
-                  <Popover.Close className={cn(menuButton, 'text-red-600 dark:text-red-400')} disabled={busy} onClick={() => void mutateItem('trash', item)}>{zh ? '移到回收站' : 'Move to Trash'}</Popover.Close>
-                </Popover.Content></Popover.Portal>
-              </Popover.Root>
-            </> : null}
-            {!workbook ? <button type="button" className={cn(iconButton, 'hidden @min-[58rem]/space:inline-flex', expandedPreview && 'bg-accent-soft text-accent-fg')}
-              aria-pressed={expandedPreview}
-              title={expandedPreview ? (zh ? '退出展开预览' : 'Exit expanded preview') : (zh ? '展开预览' : 'Expand preview')}
-              aria-label={expandedPreview ? (zh ? '退出展开预览' : 'Exit expanded preview') : (zh ? '展开预览' : 'Expand preview')}
-              onClick={() => setPreviewExpanded(value => !value)}>
-              {expandedPreview ? <Minimize2 className="size-4" aria-hidden /> : <Maximize2 className="size-4" aria-hidden />}
-            </button> : null}
-            {!workbook ? <button type="button" className={cn(iconButton, 'hidden @min-[58rem]/space:inline-flex')} onClick={close} aria-label={zh ? '关闭预览' : 'Close preview'}><X className="size-4" /></button> : null}
-          </header>
-          {!workbook && editing && item ? <form className="flex shrink-0 flex-wrap items-center gap-2 px-3 py-2" onSubmit={rename}>
-            <input name="title" defaultValue={item.title} required maxLength={240} autoFocus aria-label={zh ? '资料名称' : 'Result name'}
-              className="min-w-24 flex-1 rounded-lg border border-edge bg-surface-panel px-2 py-2 text-sm" />
-            <button className={primaryButton} disabled={busy}>{zh ? '保存' : 'Save'}</button>
-            <button type="button" className="rounded-lg p-2 text-sm hover:bg-surface-hover" onClick={() => setEditing(false)}>{zh ? '取消' : 'Cancel'}</button>
-          </form> : null}
-          {detail.isLoading ? <Skeleton className="m-3 min-h-0 flex-1 rounded-xl" /> : null}
-          {detail.error ? <p className="px-3 py-5 text-sm text-fg-muted">{zh ? '资料暂不可用' : 'Result unavailable'}</p> : null}
-          {item && exactVersion && !version ? <p role="status" className="px-3 py-5 text-sm text-fg-muted">
-            {zh ? '引用的工作簿版本已不可用。' : 'The referenced workbook version is unavailable.'}
-            <button type="button" className="ms-2 text-accent-fg" onClick={() => setQueryValues({ version: null, sheet: null, range: null, proposal: null, undo: null })}>
-              {zh ? '打开最新版本' : 'Open latest version'}
-            </button></p> : null}
-          {item && version ? <>
-            {workbook && (proposalId || undoVersion) && !item.trashedAt ? <WorkbookReview key={`${proposalId ?? ''}:${undoVersion ?? ''}`}
-              id={item.id} versionId={version.id} proposalId={proposalId} undo={undoVersion} zh={zh}
-              onClose={() => setQueryValues({ proposal: null, undo: null })} onComplete={() => {
-                void detail.mutate();
-                void list.mutate();
-                setQueryValues({ version: null, proposal: null, undo: null });
-              }} /> : null}
-            {workbook ? <Suspense fallback={<Skeleton className="m-3 min-h-0 flex-1 rounded-xl" />}>
-              <SpaceWorkbook key={`${isLatestWorkbook ? 'latest' : 'history'}:${workbookSeed}`} id={item.id} versionId={version.id} title={item.title} zh={zh}
-                editable={!item.trashedAt && isLatestWorkbook}
-                controls={workbookControls} targetSheet={targetSheet} targetRange={targetRange}
-                newerVersionPending={newerVersionPending}
-                onCopy={openWorkbook}
-                onSaved={savedVersionId => {
-                  setWorkbookSave(current => ({
-                    itemId: item.id, seed: workbookSeed!, locationKey: routeLocation.key,
-                    versions: [...new Set([...(current?.seed && current.seed === workbookSeed ? current.versions : [version.id]), savedVersionId])],
-                  }));
-                  void getSpaceDetail(spaceItemPath(item.id)).then(fresh => applyWorkbookDetail(fresh, savedVersionId)).catch(() => {});
-                  void list.mutate();
-                }} />
-            </Suspense> : <SpacePreview key={version.id} itemId={item.id} version={version} hit={hit} download={download} />}
-            {!workbook || hit || source || item.trashedAt || version.indexStatus === 'pending' ? <div className="max-h-[45%] shrink-0 space-y-2 overflow-y-auto border-t border-edge-subtle px-3 py-2">
-              {hit ? <p className="line-clamp-2 text-xs text-fg-muted"><MarkedText text={hit.text} query={query.trim()} /></p> : null}
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-fg-muted">
-                <span>{origin ? sourceLabel(item) : null}</span>
-                {version.indexStatus === 'pending' ? <span>{zh ? '正在索引' : 'Indexing'}</span> : null}
-                {!workbook ? versionPicker : null}
-              </div>
-              <footer className="flex flex-wrap items-center justify-between gap-2">
-                {item.trashedAt ? <>
-                  <button type="button" className={primaryButton} disabled={busy} onClick={() => void mutateItem('restore', item)}>{zh ? '恢复' : 'Restore'}</button>
-                  <button type="button" className="rounded-lg px-2 py-2 text-sm text-red-600 hover:bg-surface-hover dark:text-red-400" onClick={() => setConfirmPurge(true)}>
-                    {zh ? '永久删除' : 'Delete permanently'}
+            <header className="flex min-h-14 shrink-0 items-center gap-1 border-b border-edge-subtle px-3 py-2">
+              <button type="button" className={cn(iconButton, '@min-[58rem]/space:hidden')} onClick={close} aria-label={zh ? '返回资料库' : 'Back to library'}><ArrowLeft className="size-4" /></button>
+              <h2 ref={previewHeading} tabIndex={-1} className="min-w-0 flex-1 text-sm leading-5 font-semibold wrap-anywhere text-fg">
+                {item?.title ?? (zh ? '预览' : 'Preview')}
+              </h2>
+              {item && !item.trashedAt ? <>
+                <button type="button" className={cn(iconButton, item.favorite && 'text-accent-fg')} aria-pressed={item.favorite}
+                  aria-label={zh ? '收藏' : 'Favorite'} disabled={busy} onClick={() => void mutateItem('patch', item, { favorite: !item.favorite })}><Star className={cn('size-4', item.favorite && 'fill-current')} /></button>
+                {version && /^(?:audio|video)\//i.test(version.mimeType) ? (
+                  <button type="button" className={iconButton} disabled={busy} aria-label={zh ? '分享链接' : 'Share link'}
+                    onClick={() => share.createShareLink({ spaceVersion: { itemId: item.id, versionId: version.id }, fileName: version.fileName })}>
+                    <Share2 className="size-4" />
                   </button>
-                </> : <>
-                  {source ? <Link className="rounded-lg px-2 py-2 text-sm text-fg-muted hover:bg-surface-hover" to={source}>{zh ? '查看来源' : 'Open source'}</Link> : <span />}
-                  {!workbook && supportedWorkbookFile(version.fileName) ? <button type="button" className={cn(menuButton, 'w-auto border border-edge')} disabled={busy}
-                    title={zh ? '导入数据、公式与基础布局，保留原文件' : 'Import data, formulas and basic layout as a separate workbook'}
-                    onClick={() => importWorkbookFile(version.fileName, () => spaceContent(item.id, version.id), { id: item.id, versionId: version.id })}>
-                    {zh ? '创建可编辑副本' : 'Make an editable copy'}
-                  </button> : null}
-                  {!workbook ? <button type="button" className={primaryButton} disabled={busy || version.sizeBytes > MAX_WEBCHAT_ATTACHMENT_FILE_BYTES} title={version.sizeBytes > MAX_WEBCHAT_ATTACHMENT_FILE_BYTES ? (zh ? '超过对话附件大小上限' : 'Exceeds the chat attachment size limit') : undefined} onClick={reuse}>{zh ? '在对话中使用' : 'Use in chat'}</button> : null}
-                </>}
-              </footer>
-              {confirmPurge ? <div role="alert" className="rounded-xl border border-edge bg-surface-panel p-3 text-sm">
-                <p>{zh ? `永久删除「${item.title}」？` : `Delete “${item.title}” permanently?`}</p>
-                <div className="mt-2 flex justify-end gap-2">
-                  <button type="button" className={menuButton} onClick={() => setConfirmPurge(false)}>{zh ? '取消' : 'Cancel'}</button>
-                  <button type="button" className={cn(menuButton, 'text-red-600 dark:text-red-400')} disabled={busy} onClick={() => void mutateItem('purge', item)}>{zh ? '删除' : 'Delete'}</button>
+                ) : null}
+                <button type="button" className={iconButton} disabled={busy}
+                  aria-label={zh ? '下载' : 'Download'}
+                  onClick={() => void download()}><ArrowDownToLine className="size-4" /></button>
+                <Popover.Root>
+                  <Popover.Trigger className={iconButton} aria-label={zh ? '更多操作' : 'More actions'}><Ellipsis className="size-4" /></Popover.Trigger>
+                  <Popover.Portal><Popover.Content align="end" sideOffset={5} className="z-50 min-w-36 rounded-xl border border-edge bg-surface-overlay p-1 shadow-popover">
+                    <Popover.Close className={menuButton} onClick={() => setEditing(true)}>{zh ? '重命名' : 'Rename'}</Popover.Close>
+                    <Popover.Close className={cn(menuButton, 'text-red-600 dark:text-red-400')} disabled={busy} onClick={() => void mutateItem('trash', item)}>{zh ? '移到回收站' : 'Move to Trash'}</Popover.Close>
+                  </Popover.Content></Popover.Portal>
+                </Popover.Root>
+              </> : null}
+              <button type="button" className={cn(iconButton, 'hidden @min-[58rem]/space:inline-flex', expandedPreview && 'bg-accent-soft text-accent-fg')}
+                aria-pressed={expandedPreview}
+                title={expandedPreview ? (zh ? '退出展开预览' : 'Exit expanded preview') : (zh ? '展开预览' : 'Expand preview')}
+                aria-label={expandedPreview ? (zh ? '退出展开预览' : 'Exit expanded preview') : (zh ? '展开预览' : 'Expand preview')}
+                onClick={() => setPreviewExpanded(value => !value)}>
+                {expandedPreview ? <Minimize2 className="size-4" aria-hidden /> : <Maximize2 className="size-4" aria-hidden />}
+              </button>
+              <button type="button" className={cn(iconButton, 'hidden @min-[58rem]/space:inline-flex')} onClick={close} aria-label={zh ? '关闭预览' : 'Close preview'}><X className="size-4" /></button>
+            </header>
+            {editing && item ? <form className="flex shrink-0 flex-wrap items-center gap-2 px-3 py-2" onSubmit={rename}>
+              <input name="title" defaultValue={item.title} required maxLength={240} autoFocus aria-label={zh ? '资料名称' : 'Result name'}
+                className="min-w-24 flex-1 rounded-lg border border-edge bg-surface-panel px-2 py-2 text-sm" />
+              <button className={primaryButton} disabled={busy}>{zh ? '保存' : 'Save'}</button>
+              <button type="button" className="rounded-lg p-2 text-sm hover:bg-surface-hover" onClick={() => setEditing(false)}>{zh ? '取消' : 'Cancel'}</button>
+            </form> : null}
+            {detail.isLoading ? <Skeleton className="m-3 min-h-0 flex-1 rounded-xl" /> : null}
+            {detail.error ? <p className="px-3 py-5 text-sm text-fg-muted">{zh ? '资料暂不可用' : 'Result unavailable'}</p> : null}
+            {item && version ? <>
+              <SpacePreview key={version.id} itemId={item.id} version={version} hit={hit} download={download} />
+              <div className="max-h-[45%] shrink-0 space-y-2 overflow-y-auto border-t border-edge-subtle px-3 py-2">
+                {hit ? <p className="line-clamp-2 text-xs text-fg-muted"><MarkedText text={hit.text} query={query.trim()} /></p> : null}
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-fg-muted">
+                  <span>{origin ? sourceLabel(item) : null}</span>
+                  {version.indexStatus === 'pending' ? <span>{zh ? '正在索引' : 'Indexing'}</span> : null}
+                  {versionPicker}
                 </div>
-              </div> : null}
-            </div> : null}
-          </> : null}
-          {status}
+                <footer className="flex flex-wrap items-center justify-between gap-2">
+                  {item.trashedAt ? <>
+                    <button type="button" className={primaryButton} disabled={busy} onClick={() => void mutateItem('restore', item)}>{zh ? '恢复' : 'Restore'}</button>
+                    <button type="button" className="rounded-lg px-2 py-2 text-sm text-red-600 hover:bg-surface-hover dark:text-red-400" onClick={() => setConfirmPurge(true)}>
+                      {zh ? '永久删除' : 'Delete permanently'}
+                    </button>
+                  </> : <>
+                    {source ? <Link className="rounded-lg px-2 py-2 text-sm text-fg-muted hover:bg-surface-hover" to={source}>{zh ? '查看来源' : 'Open source'}</Link> : <span />}
+                    <button type="button" className={primaryButton} disabled={busy || version.sizeBytes > MAX_WEBCHAT_ATTACHMENT_FILE_BYTES} title={version.sizeBytes > MAX_WEBCHAT_ATTACHMENT_FILE_BYTES ? (zh ? '超过对话附件大小上限' : 'Exceeds the chat attachment size limit') : undefined} onClick={reuse}>{zh ? '在对话中使用' : 'Use in chat'}</button>
+                  </>}
+                </footer>
+                {confirmPurge ? <div role="alert" className="rounded-xl border border-edge bg-surface-panel p-3 text-sm">
+                  <p>{zh ? `永久删除「${item.title}」？` : `Delete “${item.title}” permanently?`}</p>
+                  <div className="mt-2 flex justify-end gap-2">
+                    <button type="button" className={menuButton} onClick={() => setConfirmPurge(false)}>{zh ? '取消' : 'Cancel'}</button>
+                    <button type="button" className={cn(menuButton, 'text-red-600 dark:text-red-400')} disabled={busy} onClick={() => void mutateItem('purge', item)}>{zh ? '删除' : 'Delete'}</button>
+                  </div>
+                </div> : null}
+              </div>
+            </> : null}
+            {status}
           </div>
-          {workbook && item && !item.trashedAt && workbookChat?.itemId === item.id ? <WorkbookChatPanel key={item.id} id={item.id}
-            open={chatOpened} zh={zh} originId={origin?.available ? origin.conversationId : undefined}
-            projectId={workbookProjectId} onClose={closeWorkbookChat}
-            readSelection={readWorkbookSelection} prepareSendContext={prepareWorkbookChat} onRunSettled={refreshAfterChat} /> : null}
         </section>, previewHost) : null}
       {!(selected && previewHost) ? status : null}
       <ShareLinkDialog open={share.dialogOpen} onOpenChange={share.handleOpenChange} result={share.result}

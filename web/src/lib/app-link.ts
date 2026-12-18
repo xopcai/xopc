@@ -111,7 +111,7 @@ export type AppLinkLabels = {
 };
 
 export function withAppLinkLabel(intent: AppLinkIntent, label: string): AppLinkIntent {
-  if (intent.kind === 'internal-route' && /^\/automations\?/.test(intent.route) && /^(?:查看(?:运行情况|执行情况|运行结果|执行结果)|View (?:run|execution|progress|results?)|Track run)$/i.test(label)) {
+  if (intent.kind === 'internal-route' && /^\/(?:tasks\/)?automations\?/.test(intent.route) && /^(?:查看(?:运行情况|执行情况|运行结果|执行结果)|View (?:run|execution|progress|results?)|Track run)$/i.test(label)) {
     const target = new URL(intent.route, 'https://xopc.local');
     target.searchParams.set('view', 'run');
     return { kind: 'internal-route', route: `${target.pathname}${target.search}` };

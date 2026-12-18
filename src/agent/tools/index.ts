@@ -146,7 +146,6 @@ export {
   type MarketplaceSkillInstallToolResult,
 } from './skill-install-tool.js';
 export { createToolManualTool } from './tool-manual-tool.js';
-export { createDesktopPetTool, type DesktopPetCreateDetails } from './desktop-pet-tool.js';
 export { createManagedJobTool } from './managed-job-tool.js';
 export { createWaitAsyncTool, type CreateWaitAsyncToolOptions, type WaitAsyncInput } from './wait-async-tool.js';
 

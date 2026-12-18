@@ -34,7 +34,7 @@ export type ToolExecutionLabels = {
   waitingApproval: string;
   waitingInput: string;
   builtins: Record<
-    'automation' | 'browser' | 'clarification' | 'codeExecution' | 'connectedAppLookup' | 'toolSearch' | 'connection' | 'desktopPet' | 'delegation' | 'diagnostics' | 'imageGeneration' | 'imageInspection' | 'job' | 'manual' | 'mediaRead' | 'mediaSend' | 'memoryMaintenance' | 'memoryRead' | 'memoryUpdate' | 'message' | 'musicGeneration' | 'publish' | 'planning' | 'review' | 'sessionRecall' | 'sessionSearch' | 'sessionStatus' | 'share' | 'skillInstall' | 'skillManage' | 'skillSearch' | 'skillView' | 'speech' | 'structuredOutput' | 'todo' | 'videoDraft' | 'webExtract' | 'workspaceRecordsRead',
+    'automation' | 'browser' | 'clarification' | 'codeExecution' | 'connectedAppLookup' | 'toolSearch' | 'connection' | 'delegation' | 'diagnostics' | 'imageGeneration' | 'imageInspection' | 'job' | 'manual' | 'mediaRead' | 'mediaSend' | 'memoryMaintenance' | 'memoryRead' | 'memoryUpdate' | 'message' | 'musicGeneration' | 'publish' | 'planning' | 'review' | 'sessionRecall' | 'sessionSearch' | 'sessionStatus' | 'share' | 'skillInstall' | 'skillManage' | 'skillSearch' | 'skillView' | 'speech' | 'structuredOutput' | 'todo' | 'videoDraft' | 'webExtract' | 'workspaceRecordsRead',
     ToolExecutionLabel
   >;
   actions: Record<
@@ -114,7 +114,6 @@ const BUILTIN_SEMANTICS: Readonly<Record<string, keyof ToolExecutionLabels['buil
   clarify: 'clarification',
   codemode: 'codeExecution',
   tool_search: 'toolSearch',
-  create_desktop_pet: 'desktopPet',
   create_share: 'share',
   delegate_task: 'delegation',
   image_generate: 'imageGeneration',

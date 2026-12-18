@@ -5,7 +5,6 @@ import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useState } fro
 import { matchPath, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { VoiceCallProvider } from '@/features/voice/realtime/voice-call-provider';
 
-import { APP_CHROME_BAR_CLASS, APP_CHROME_DRAG_CLASS } from '@/components/shell/app-chrome';
 import { GatewayConnectLanding } from '@/components/shell/gateway-connect-landing';
 import { PrimaryAppHeader } from '@/components/shell/primary-app-header';
 import { SidebarColumn } from '@/components/shell/sidebar-column';
@@ -45,11 +44,6 @@ import { ActionFeedbackToast } from '@/components/shell/action-feedback-toast';
 import { DesktopHabitToast } from '@/features/onboarding/desktop-habit-toast';
 import { NavDragHost } from '@/features/navigation/nav-drag-overlay';
 import { TopBannerStack } from '@/components/shell/top-banner-stack';
-import { UnderstandingActivityCoordinator } from '@/features/work-discovery/understanding-activity-coordinator';
-import {
-  closeWorkDiscoveryOverlaySearch,
-  isWorkDiscoveryOverlaySearch,
-} from '@/features/work-discovery/work-discovery-navigation';
 import { subscribeAppEvent } from '@/lib/app-events';
 import {
   APP_CLOSE_ACTIVE_EVENT,
@@ -59,18 +53,13 @@ import {
 } from '@/lib/close-active-shortcut';
 import { isChatPreviewPath } from '@/lib/chat-preview-origin';
 import { cn } from '@/lib/cn';
-import { isElectronDarwin } from '@/lib/electron-window-chrome';
-import { loadWorkDiscoveryOverlay } from '@/lib/route-preload';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useRightWorkspaceStore } from '@/stores/right-workspace-store';
 import { useLocaleStore } from '@/stores/locale-store';
 import { useSettingsNavigationOrigin } from '@/features/settings/use-settings-navigation-origin';
 
-const WORKBENCH_CANVAS_PATHS = new Set(['/projects', '/tasks', '/space', '/apps', '/local-apps', '/automations']);
+const WORKBENCH_CANVAS_PATHS = new Set(['/tasks', '/tasks/automations', '/space', '/apps', '/local-apps', '/automations']);
 
-const WorkDiscoveryOverlay = lazy(() =>
-  loadWorkDiscoveryOverlay().then((module) => ({ default: module.WorkDiscoveryOverlay })),
-);
 const ProductPreviewModal = lazy(() =>
   import('@/features/chat/product-preview/product-preview-modal').then((m) => ({ default: m.ProductPreviewModal })),
 );
@@ -135,7 +124,6 @@ function AppShellContent() {
   const navigate = useNavigate();
   const [spacePreviewHost, setSpacePreviewHost] = useState<HTMLDivElement | null>(null);
   const isSettingsRoute = pathname.startsWith('/settings');
-  const isWorkDiscoveryRoute = pathname === '/onboarding/workspace';
   const isCompactPopout =
     pathname.startsWith('/extensions/') && new URLSearchParams(search).get('chrome') === 'compact';
   const language = useLocaleStore((s) => s.language);
@@ -144,11 +132,13 @@ function AppShellContent() {
   const [workspaceDockedWidth, setWorkspaceDockedWidth] = useState(0);
   const parentConversationId = useChatRouteConversationId(pathname);
   const { profile: personalProfile } = useAssistantProfile(pathname === '/assistant');
-  const showWorkDiscoveryOverlay = pathname === '/user-model' && isWorkDiscoveryOverlaySearch(search);
-  const taskModalId = pathname.startsWith('/tasks/')
+  const isAutomationsPath = pathname === '/tasks/automations' || pathname === '/automations';
+  const isTasksSubView = isAutomationsPath || pathname === '/tasks/calendar';
+  const taskModalId = pathname.startsWith('/tasks/') && !isTasksSubView
     ? null
     : new URLSearchParams(search).get(TASK_DETAIL_MODAL_PARAM);
-  const taskDetailId = matchPath('/tasks/:taskId', pathname)?.params.taskId;
+  const rawTaskDetailId = matchPath('/tasks/:taskId', pathname)?.params.taskId;
+  const taskDetailId = rawTaskDetailId && rawTaskDetailId !== 'automations' && rawTaskDetailId !== 'calendar' ? rawTaskDetailId : undefined;
   const { data: workspaceTask } = useTaskDetailQuery(taskModalId ?? taskDetailId ?? '', {
     keepPreviousData: false,
     revalidateOnMount: false,
@@ -174,43 +164,20 @@ function AppShellContent() {
     : null;
   const noteModalBackgroundPath = closeNotePreviewModalHref(pathname, search);
   const taskModalBackgroundPath = closeTaskDetailModalHref(pathname, search);
-  const [workDiscoveryOverlayMounted, setWorkDiscoveryOverlayMounted] = useState(showWorkDiscoveryOverlay);
 
   useEffect(() => {
     return installActiveRegionTracker();
   }, []);
 
-  useEffect(() => {
-    if (showWorkDiscoveryOverlay) setWorkDiscoveryOverlayMounted(true);
-  }, [showWorkDiscoveryOverlay]);
-
-  const closeWorkDiscoveryOverlay = useCallback(() => {
-    navigate(
-      { pathname, search: closeWorkDiscoveryOverlaySearch(search) },
-      { replace: true },
-    );
-  }, [navigate, pathname, search]);
-  const finishWorkDiscoveryOverlayExit = useCallback(() => {
-    setWorkDiscoveryOverlayMounted(false);
-    if (showWorkDiscoveryOverlay) closeWorkDiscoveryOverlay();
-    window.requestAnimationFrame(() => {
-      document.querySelector<HTMLElement>('[data-work-discovery-trigger]')?.focus({ preventScroll: true });
-    });
-  }, [closeWorkDiscoveryOverlay, showWorkDiscoveryOverlay]);
   const closeTaskDetailModal = useCallback(() => {
     navigate(taskModalBackgroundPath, { replace: true });
   }, [navigate, taskModalBackgroundPath]);
 
   useEffect(() => {
-    if (!showWorkDiscoveryOverlay && !taskModalId && !noteModalId && !productPreviewTarget) return;
+    if (!taskModalId && !noteModalId && !productPreviewTarget) return;
     const onCloseActive = (event: Event) => {
       if (event.defaultPrevented) return;
       const detail = (event as CustomEvent<CloseActiveRequestDetail>).detail;
-      if (showWorkDiscoveryOverlay) {
-        event.preventDefault();
-        closeWorkDiscoveryOverlay();
-        return;
-      }
       if (taskModalId) {
         const panelEl = document.getElementById('app-workspace-panel');
         if (
@@ -241,13 +208,11 @@ function AppShellContent() {
     return () => window.removeEventListener(APP_CLOSE_ACTIVE_EVENT, onCloseActive);
   }, [
     closeTaskDetailModal,
-    closeWorkDiscoveryOverlay,
     navigate,
     noteModalBackgroundPath,
     noteModalId,
     productPreviewBackgroundPath,
     productPreviewTarget,
-    showWorkDiscoveryOverlay,
     taskModalId,
   ]);
 
@@ -278,30 +243,6 @@ function AppShellContent() {
   const routeUsesInternalScroll = routeKey === 'chat' || routeKey === 'notes' || routeKey === 'space' || routeKey === 'assistant' || routeKey === 'automations' || routeKey === 'calendar' || routeKey === 'tasks' || routeKey === 'user-model' || routeKey === 'debug';
   const reservePageScrollGutters = !isSettingsRoute && (!routeUsesInternalScroll || usesWorkbenchCanvas);
 
-  if (isWorkDiscoveryRoute) {
-    return (
-      <div className="flex h-full min-h-0 w-full flex-1 flex-col overflow-hidden bg-surface-base">
-        <EndpointToolBridge />
-        <GatewayRealtimeBridge />
-        <UnderstandingActivityCoordinator />
-        <ProductNotificationCoordinator />
-        <ElectronMenuListener />
-        <ExternalIntakeHost />
-        <WindowsTitlebar />
-        {isElectronDarwin() ? (
-          <div
-            data-app-top-chrome=""
-            className={cn('w-full', APP_CHROME_BAR_CLASS, APP_CHROME_DRAG_CLASS)}
-            aria-hidden="true"
-          />
-        ) : null}
-        <main id="app-main-content" className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-          <Outlet />
-        </main>
-      </div>
-    );
-  }
-
   return (
     <div className="flex h-full min-h-0 w-full flex-1 flex-col overflow-hidden bg-surface-base">
       <EndpointToolBridge />
@@ -312,7 +253,6 @@ function AppShellContent() {
         {language === 'zh' ? '跳到主要内容' : 'Skip to main content'}
       </a>
       <GatewayRealtimeBridge />
-      <UnderstandingActivityCoordinator />
       <ProductNotificationCoordinator />
       <ElectronMenuListener />
       <ExternalIntakeHost />
@@ -352,14 +292,6 @@ function AppShellContent() {
           </Suspense>
         </WorkspaceOwnerContext.Provider>
       ) : null}
-      {workDiscoveryOverlayMounted ? (
-        <Suspense fallback={null}>
-          <WorkDiscoveryOverlay
-            requestedOpen={showWorkDiscoveryOverlay}
-            onExited={finishWorkDiscoveryOverlayExit}
-          />
-        </Suspense>
-      ) : null}
       <WorkspaceOwnerContext.Provider value={pageWorkspaceScope}>
       <div className="app-chrome-shell flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         <WindowsTitlebar />
@@ -376,7 +308,7 @@ function AppShellContent() {
           <div className="app-main-surface relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-surface-panel text-fg">
             <div className={cn('relative flex min-h-0 min-w-0 flex-1 flex-row overflow-hidden', routeKey === 'space' && '@container/space')}>
               <div className={cn('flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden', usesWorkbenchCanvas && 'bg-surface-base', routeKey === 'assistant' && '@container/assistant-chat',
-                routeKey === 'space' && '@container/space-list [&:has(+[data-space-preview-host]>[data-space-workbook-surface])]:invisible [&:has(+[data-space-preview-host]>[data-space-preview-expanded])]:invisible @max-[58rem]/space:[&:has(+[data-space-preview-host]>*)]:invisible')} inert={assistantDetailsOverlay} data-app-chat-shell={routeKey === 'chat' || routeKey === 'assistant' ? '' : undefined}>
+                routeKey === 'space' && '@container/space-list [&:has(+[data-space-preview-host]>[data-space-preview-expanded])]:invisible @max-[58rem]/space:[&:has(+[data-space-preview-host]>*)]:invisible')} inert={assistantDetailsOverlay} data-app-chat-shell={routeKey === 'chat' || routeKey === 'assistant' ? '' : undefined}>
                 {!isSettingsRoute && !isCompactPopout ? <PrimaryAppHeader /> : null}
                 <main id="app-main-content" className="flex min-h-0 flex-1 flex-col overflow-hidden">
                   {(
@@ -404,7 +336,7 @@ function AppShellContent() {
               <RightWorkspace scope={workspaceScope}
                 onDockedWidthChange={setWorkspaceDockedWidth}
                 enabled={taskModalId || taskDetailId ? Boolean(taskConversationId)
-                  : !isSettingsRoute && (pathname.startsWith('/chat') || pathname === '/assistant' || (pathname === '/automations' && Boolean(workspaceOverride)))}
+                  : !isSettingsRoute && (pathname.startsWith('/chat') || pathname === '/assistant' || (isAutomationsPath && Boolean(workspaceOverride)))}
                 elevated={Boolean(taskModalId)} />
             </div>
           </div>

@@ -17,12 +17,12 @@ import { getActiveUnderstandingConsent } from '../user-context/sources/consent-r
 import { getUnderstandingSourceRun } from '../user-context/sources/repository.js';
 import type { UnderstandingConsentReceipt, UnderstandingSourceItem } from '../user-context/sources/types.js';
 import { allowsRemoteSourceProcessing } from '../user-context/sources/processing-policy.js';
-import { analyzeUnderstandingSources } from '../work-discovery/analyzer.js';
-import type {
-  CalibrationQuestion,
-  WorkDiscoveryProfileCandidate,
-  WritingStyleCandidate,
-} from '../work-discovery/types.js';
+import {
+  analyzeUnderstandingSources,
+  type CalibrationQuestion,
+  type WorkDiscoveryProfileCandidate,
+  type WritingStyleCandidate,
+} from '../user-context/sources/understanding-analyzer.js';
 import { createLogger } from '../utils/logger.js';
 import { recordConnectedSourceObservations } from './connected-source-observations.js';
 import { buildConnectorSignalSummary } from './signal-summary.js';

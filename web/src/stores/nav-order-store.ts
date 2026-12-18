@@ -28,7 +28,9 @@ function parseIdArray(raw: string | null | undefined): string[] | null {
 function readOrder(): string[] {
   try {
     const v2 = parseIdArray(globalThis.localStorage?.getItem(NAV_ORDER_STORAGE_KEY));
-    if (v2 !== null) return v2;
+    if (v2 !== null) {
+      return [...new Set(v2.map((id) => (id.startsWith('nav:capabilities-') ? 'nav:capabilities' : id)))];
+    }
     // Only migrate extension pages the user explicitly promoted into the top visible slots.
     const legacy = parseIdArray(globalThis.localStorage?.getItem(LEGACY_NAV_ORDER_STORAGE_KEY));
     if (legacy) {

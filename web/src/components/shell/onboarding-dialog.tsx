@@ -3,7 +3,6 @@ import { lazy, Suspense, useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 
 import { deriveOnboardingExperienceState } from '@/features/onboarding/onboarding-experience-state';
-import { dismissWorkDiscoveryOnboarding } from '@/features/work-discovery/api';
 import { useNeedsModelSetup } from '@/features/onboarding/use-needs-model-setup';
 import { useCloudOnboarding } from '@/features/onboarding/cloud-onboarding';
 import { messages } from '@/i18n/messages';
@@ -47,8 +46,6 @@ export function OnboardingDialog() {
     modelGuideDismissed: modelSetup.guideDismissed,
     cloudOnboardingReady: cloudOnboarding.ready,
     cloudOnboardingPending: cloudOnboarding.pending,
-    workDiscovery: null,
-    firstChatCompleted: false,
     closed: experienceClosed,
   });
 
@@ -70,7 +67,6 @@ export function OnboardingDialog() {
     if (setupPending) return;
     closeExperience();
     modelSetup.dismissPermanently();
-    void dismissWorkDiscoveryOnboarding().catch(() => {});
   };
 
   const dismissCloud = async () => {

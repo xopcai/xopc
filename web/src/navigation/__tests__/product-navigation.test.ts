@@ -17,20 +17,12 @@ describe('product navigation', () => {
     ]);
   });
 
-  it('places Calendar after Projects in Work', () => {
+  it('consolidates Work under Tasks and Library under Notes/Files', () => {
     const work = PRODUCT_DOMAINS.find((domain) => domain.id === 'work');
-    expect(work?.sections.map((section) => section.path)).toEqual([
-      '/tasks',
-      '/projects',
-      '/calendar',
-      '/automations',
-    ]);
-  });
-
-  it('opens Library on Files and puts Notes second', () => {
+    expect(work?.sections.map((section) => section.path)).toEqual(['/tasks']);
     const space = PRODUCT_DOMAINS.find((domain) => domain.id === 'space');
-    expect(space?.path).toBe('/space');
-    expect(space?.sections.map((section) => section.path)).toEqual(['/space', '/notes']);
+    expect(space?.path).toBe('/notes');
+    expect(space?.sections.map((section) => section.path)).toEqual(['/notes']);
   });
 
   it('puts extensions first and uses it as the default capability destination', () => {
@@ -51,9 +43,10 @@ describe('product navigation', () => {
     ['/', null],
     ['/work', null],
     ['/calendar', 'work'],
+    ['/tasks/calendar', 'work'],
     ['/chat/abc', 'work'],
     ['/tasks/task-1', 'work'],
-    ['/projects/project-1/notes/note-1', 'work'],
+    ['/tasks/automations', 'work'],
     ['/space', 'space'],
     ['/notes', 'space'],
     ['/notes/note-1', 'space'],
@@ -74,18 +67,18 @@ describe('product navigation', () => {
     expect(productDomainAtPath(pathname)).toBe(domain);
   });
 
-  it('treats activity as an internal view of Automations', () => {
-    expect(productSectionAtLocation('/automations', '?view=activity')).toBe('work-automations');
-    expect(productSectionAtLocation('/automations', '?view=activity&status=running')).toBe('work-automations');
-    expect(productSectionAtLocation('/automations', '?status=running')).toBe('work-automations');
+  it('maps Automations and Calendar routes under Tasks', () => {
+    expect(productSectionAtLocation('/tasks/automations', '?view=activity')).toBe('work-tasks');
+    expect(productSectionAtLocation('/automations', '?view=activity&status=running')).toBe('work-tasks');
+    expect(productSectionAtLocation('/tasks/calendar')).toBe('work-tasks');
+    expect(productSectionAtLocation('/calendar')).toBe('work-tasks');
   });
 
-  it('keeps detail routes associated with their parent section', () => {
+  it('keeps detail routes associated with their unified parent section', () => {
     expect(productSectionAtLocation('/work')).toBeNull();
     expect(productSectionAtLocation('/tasks')).toBe('work-tasks');
-    expect(productSectionAtLocation('/projects/project-1/settings')).toBe('work-projects');
-    expect(productSectionAtLocation('/notes/note-1')).toBe('space-notes');
-    expect(productSectionAtLocation('/space', '?view=favorites')).toBe('space-files');
+    expect(productSectionAtLocation('/notes/note-1')).toBe('space-library');
+    expect(productSectionAtLocation('/space', '?view=favorites')).toBe('space-library');
     expect(productSectionAtLocation('/extensions/example/settings')).toBeNull();
     expect(productSectionAtLocation('/capabilities/extensions')).toBe('capabilities-extensions');
   });

@@ -3967,7 +3967,7 @@ private fun MainMobilePushHandler(
             val tid = target.getString("taskId")
             navState.openPushTarget(PushNavTarget.TaskChat(tid))
           }
-          "chat", "work_discovery", "browser_takeover" -> {
+          "chat", "browser_takeover" -> {
             val cid = target.getString("conversationId")
             if (target.isBrowserTakeoverTarget()) refreshBrowserPreview(cid)
             if (cid == assistantConversationId) {

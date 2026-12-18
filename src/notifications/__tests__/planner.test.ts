@@ -120,34 +120,6 @@ describe('notificationPlanFromGatewayEvent', () => {
     });
   });
 
-
-  it('maps work discovery completion and failure to review notifications', () => {
-    expect(notificationPlanFromGatewayEvent('work-discovery.completed', {
-      runId: 'run-understanding',
-      conversationId: 'agent:main:webchat:one',
-      status: 'completed',
-    })).toMatchObject({
-      dedupeKey: 'work_discovery.completed:run-understanding',
-      notification: {
-        type: 'work_discovery.completed',
-        target: {
-          kind: 'work_discovery',
-          runId: 'run-understanding',
-          conversationId: 'agent:main:webchat:one',
-        },
-        priority: 'normal',
-      },
-    });
-    expect(notificationPlanFromGatewayEvent('work-discovery.failed', {
-      runId: 'run-understanding',
-      conversationId: 'agent:main:webchat:one',
-      status: 'failed',
-    })).toMatchObject({
-      dedupeKey: 'work_discovery.failed:run-understanding',
-      notification: { type: 'work_discovery.failed', priority: 'high' },
-    });
-  });
-
   it('notifies once per delivered Personal reply and routes back to Personal AI', () => {
     const payload = { conversationId: 'personal-chat', deliveryId: 'reply:delivery-1',
       text: '**Finished** the requested work.', displayName: 'Joyce' };

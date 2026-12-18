@@ -3,7 +3,6 @@ import type { StoredLanguage } from '@/lib/storage';
 import type { EnMessageBundle } from './locales/en-bundle';
 
 export type Tab =
-  | 'sessions'
   | 'usage'
   | 'logs'
   | 'tracing'
@@ -24,7 +23,6 @@ export type Tab =
   | 'settingsKeyboardShortcuts'
   | 'settingsAssistant'
   | 'settingsSystem'
-  | 'settingsDesktopPet'
   | 'settingsDesktopApp';
 
 export type SettingsSectionId =
@@ -45,7 +43,6 @@ export type SettingsSectionId =
   | 'keyboard-shortcuts'
   | 'assistant'
   | 'system'
-  | 'desktop-pet'
   | 'desktop-app';
 
 export type MessageBundle = EnMessageBundle;

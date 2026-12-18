@@ -131,8 +131,7 @@ export interface XopcA2uiSurface {
   messages: XopcA2uiPacket[];
   update?: XopcA2uiUpdate;
 }
-export interface XopcProjectComparison { surfaceId: string; messages: Object[]; }
-export interface XopcProductDelivery { version: number; operation: string; primary?: XopcProductReference; related?: XopcProductReference[]; presentation?: XopcProductPresentation; projectComparison?: XopcProjectComparison; searchResult?: boolean; }
+export interface XopcProductDelivery { version: number; operation: string; primary?: XopcProductReference; related?: XopcProductReference[]; presentation?: XopcProductPresentation; searchResult?: boolean; }
 export interface XopcHistoryMedia { id: string; name: string; type: string; mimeType: string; size: number; uri: string; fileId?: string; workspaceRelativePath?: string; data?: string; extractedText?: string; duration?: number; }
 export interface XopcHistorySource { kind: string; sourceId: string; version: string; title?: string; }
 export interface XopcMessageMetadata { hiddenFromClient?: boolean; clientMessageId?: string; sourceContexts?: XopcHistorySource[]; turnOutcome?: XopcTurnOutcome; review?: XopcContentBlock; }

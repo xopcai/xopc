@@ -11,7 +11,6 @@ import { ConfigSchema } from '../../config/schema.js';
 import { ExecutionEnvironmentStore } from '../../execution-environments/store.js';
 import { closeXopcDatabase, ensureSessionRecord, getSessionMetadata, openXopcDatabase, resetXopcDatabaseSingletonForTest } from '../../storage/sqlite/index.js';
 import { getSqliteDatabase } from '../../storage/sqlite/transaction.js';
-import type { WorkDiscoveryService } from '../../work-discovery/service.js';
 import { ProjectService } from '../project-service.js';
 import * as workspace from '../workspace-project.js';
 
@@ -32,8 +31,8 @@ describe('project create and edit capabilities', () => {
     resetXopcDatabaseSingletonForTest();
     rmSync(directory, { recursive: true, force: true });
   });
-  function dispatcher(understanding?: WorkDiscoveryService) {
-    return createProductDispatcher(undefined, { getProjects: () => projects, getConfig: () => ConfigSchema.parse({}), getWorkDiscovery: () => understanding });
+  function dispatcher() {
+    return createProductDispatcher(undefined, { getProjects: () => projects, getConfig: () => ConfigSchema.parse({}) });
   }
 
   it('creates a workspace and project once and replays the original result across surfaces', async () => {
@@ -129,16 +128,6 @@ describe('project create and edit capabilities', () => {
     expect(await runtime.call(operation, input, context, options)).toMatchObject({ project: { id: project.id, version: 1 } });
     expect(existsSync(root)).toBe(true);
     expect(projects.list().total).toBe(1);
-  });
-
-  it('queues automatic understanding once, not on receipt replay', async () => {
-    const startProjectUnderstanding = vi.fn();
-    const runtime = dispatcher({ startProjectUnderstanding } as unknown as WorkDiscoveryService);
-    const operation = 'xopc.projects.create';
-    const options = { ...runtime.describe(operation, context), idempotencyKey: 'understand' };
-    const first = await runtime.call(operation, { name: 'Understand', autoUnderstand: true }, context, options);
-    expect(await runtime.call(operation, { name: 'Understand', autoUnderstand: true }, context, options)).toEqual(first);
-    expect(startProjectUnderstanding).toHaveBeenCalledTimes(1);
   });
 
   it('rejects stale edits and preserves a later edit when replaying an old receipt', async () => {

@@ -130,8 +130,7 @@ function AgentRunErrorCard({
   const feedback = useContext(RunFeedbackContext);
   const effectiveConversationId = conversationId ?? feedback.conversationId ?? null;
   const effectiveProjectId = payload.projectId ?? projectId ?? feedback.projectId ?? null;
-  const effectiveProjectSettingsLink = payload.deepLink
-    ?? (effectiveProjectId ? `/projects/${encodeURIComponent(effectiveProjectId)}/settings` : undefined);
+  const effectiveProjectSettingsLink = payload.deepLink;
   const [copyStatus, setCopyStatus] = useState('');
   const [recoveringEnv, setRecoveringEnv] = useState(false);
   const [envRecoveryFeedback, setEnvRecoveryFeedback] = useState<{ ok: boolean; text: string } | null>(null);

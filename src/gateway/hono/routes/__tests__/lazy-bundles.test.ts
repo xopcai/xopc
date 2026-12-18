@@ -229,8 +229,6 @@ describe('lazy route bundles', () => {
       '/api/local-apps/app-1/decision-packs/dpack-1/review',
       '/api/local-apps/app-1/memory-slices',
       '/api/local-apps/app-1/blueprint/export',
-      '/api/local-apps/app-1/shares',
-      '/api/local-apps/app-1/shares/sh-1',
       '/api/local-apps/app-1/mobile-refine',
       '/api/local-apps/app-1/blueprint/confirm',
       '/api/local-apps/app-1/mobile-publish',
@@ -728,15 +726,6 @@ describe('lazy route bundles', () => {
     expect(findAuthenticatedLazyRouteBundle('/api/memory-maintenance/runs')?.id).toBe('user-model');
   });
 
-  it('routes manual understanding updates ahead of general user-model routes', () => {
-    for (const path of ['/api/user-model/refresh', '/api/user-model/refresh/batch-1', '/api/user-model/refresh/sources/run-1/collection']) {
-      expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('user-model-refresh');
-    }
-    for (const path of ['/api/user-model/assertions', '/api/user-model/mobile-summary', '/api/user-model/refresh-other']) {
-      expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('user-model');
-    }
-  });
-
   it('maps memory editing and deletion without intercepting neighboring paths', () => {
     for (const path of [
       '/api/user-model/export',
@@ -789,11 +778,10 @@ describe('lazy route bundles', () => {
     }
     for (const path of ['/api/imports-other', '/api/import', '/api/migrations']) expect(findAuthenticatedLazyRouteBundle(path)?.id).not.toBe('imports');
   });
-  it('maps project understanding without swallowing other project resources', () => {
-    expect(findAuthenticatedLazyRouteBundle('/api/projects/example/understanding')?.id).toBe('project-understanding');
-    for (const path of ['/api/projects/example', '/api/projects/example/sessions', '/api/projects/example/understanding-other']) {
-      expect(findAuthenticatedLazyRouteBundle(path)?.id).not.toBe('project-understanding');
-    }
+  it('does not route retired project understanding or space share endpoints', () => {
+    expect(findAuthenticatedLazyRouteBundle('/api/projects/example/understanding')).toBeUndefined();
+    expect(findAuthenticatedLazyRouteBundle('/api/local-apps/app-1/shares')).toBeUndefined();
+    expect(findAuthenticatedLazyRouteBundle('/api/local-apps/app-1/shares/sh-1')).toBeUndefined();
   });
   it('maps note recordings under notes and does not load retired discussion routes', () => {
     for (const path of [
@@ -1025,11 +1013,6 @@ it('keeps purpose-authenticated stop receipts outside owner/device-token lazy ro
   expect(findAuthenticatedLazyRouteBundle('/api/desktop-host/execution')?.id).toBe('desktop-host');
 });
 
-it('routes only the project comparison action to its bundle', () => {
-  expect(findAuthenticatedLazyRouteBundle('/api/project-comparison/action')?.id).toBe('project-comparison');
-  expect(findAuthenticatedLazyRouteBundle('/api/project-comparison/actions')).toBeUndefined();
-});
-
 it('routes UI surfaces and MCP Apps endpoints to their dedicated bundles without overlapping MCP management routes', () => {
   expect(findAuthenticatedLazyRouteBundle('/api/ui-surfaces/surface_1')?.id).toBe('ui-surfaces');
   expect(findAuthenticatedLazyRouteBundle('/api/ui-surfaces/surface_1/actions')?.id).toBe('ui-surfaces');
@@ -1045,14 +1028,13 @@ it('routes UI surfaces and MCP Apps endpoints to their dedicated bundles without
 
 it('matches the authenticated Space routes without taking neighboring paths', () => {
   for (const path of ['/api/spaces/items', '/api/spaces/items/item', '/api/spaces/items/item/restore',
-    '/api/spaces/items/item/purge', '/api/spaces/items/budget-demo', '/api/spaces/items/workbooks', '/api/spaces/items/item/workbook', '/api/spaces/items/item/workbook-actions',
+    '/api/spaces/items/item/purge',
     '/api/spaces/items/item/versions', '/api/spaces/items/item/versions/version/content', '/api/spaces/artifacts/media', '/api/spaces/deliveries/result']) {
     expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('space');
   }
   expect(findAuthenticatedLazyRouteBundle('/api/spaces/items/item/versions/version')?.id).not.toBe('space');
-  expect(findAuthenticatedLazyRouteBundle('/api/spaces/items/item/workbook-actions/other')?.id).not.toBe('space');
-  expect(findAuthenticatedLazyRouteBundle('/api/spaces/items/item/workbook/content')?.id).not.toBe('space');
-  expect(findAuthenticatedLazyRouteBundle('/api/spaces/workbooks')?.id).not.toBe('space');
+  expect(findAuthenticatedLazyRouteBundle('/api/spaces/items/item/workbook')?.id).not.toBe('space');
+  expect(findAuthenticatedLazyRouteBundle('/api/spaces/items/item/workbook-actions')?.id).not.toBe('space');
   expect(findAuthenticatedLazyRouteBundle('/api/notes')?.id).toBe('notes');
 });
 

@@ -138,8 +138,8 @@ export function useChatComposerSend({
       showComposerNotification(
         'error',
         language === 'zh'
-          ? '工作簿暂不可用，请检查左侧的编辑或保存状态后重试。'
-          : 'Check the workbook’s edit or save status and try again.',
+          ? '上下文暂不可用，请重试。'
+          : 'Context is unavailable. Try again.',
       );
       return null;
     }

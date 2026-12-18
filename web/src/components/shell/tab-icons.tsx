@@ -4,7 +4,6 @@ import {
   ChartNoAxesColumn,
   FileText,
   Download,
-  History,
   Network,
   PanelsTopLeft,
   MonitorSmartphone,
@@ -16,7 +15,6 @@ import {
   Package,
   TerminalSquare,
   Palette,
-  PawPrint,
   Share2,
   Shield,
   Search,
@@ -27,7 +25,6 @@ import type { Tab } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
 
 const TAB_ICONS: Record<Exclude<Tab, 'settingsAssistant'>, LucideIcon> = {
-  sessions: History,
   usage: ChartNoAxesColumn,
   tracing: Activity,
   logs: FileText,
@@ -38,7 +35,6 @@ const TAB_ICONS: Record<Exclude<Tab, 'settingsAssistant'>, LucideIcon> = {
   settingsAppearance: Palette,
   settingsKeyboardShortcuts: Keyboard,
   settingsSystem: Shield,
-  settingsDesktopPet: PawPrint,
   settingsDesktopApp: Package,
   settingsAgentBrowser: PanelsTopLeft,
   settingsAgentDefaults: Layers,

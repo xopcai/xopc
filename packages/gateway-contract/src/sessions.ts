@@ -55,7 +55,7 @@ export interface SessionContextItem {
 
 /** Current associations and the latest explicit references, not a record of what a model has read. */
 export interface SessionContextSource {
-  kind: 'result' | 'note' | 'task' | 'file' | 'session' | 'browser_tab' | 'workbook' | 'mcp_resource' | 'attachment' | 'browser_page' | 'app_context';
+  kind: 'result' | 'note' | 'task' | 'file' | 'session' | 'browser_tab' | 'mcp_resource' | 'attachment' | 'browser_page' | 'app_context';
   id: string;
   title?: string;
   unavailable?: boolean;

@@ -163,40 +163,6 @@ function automationPlan(payload: unknown): NotificationPlan | null {
   };
 }
 
-function workDiscoveryPlan(
-  eventType: 'work-discovery.completed' | 'work-discovery.failed',
-  payload: unknown,
-): NotificationPlan | null {
-  if (!payload || typeof payload !== 'object') return null;
-  const event = payload as { runId?: unknown; conversationId?: unknown; status?: unknown };
-  const completed = eventType === 'work-discovery.completed';
-  if (
-    typeof event.runId !== 'string'
-    || !event.runId
-    || typeof event.conversationId !== 'string'
-    || !event.conversationId
-    || event.status !== (completed ? 'completed' : 'failed')
-  ) return null;
-  const type: ProductNotificationType = completed
-    ? 'work_discovery.completed'
-    : 'work_discovery.failed';
-  return {
-    dedupeKey: `${type}:${event.runId}`,
-    notification: {
-      type,
-      target: { kind: 'work_discovery', runId: event.runId, conversationId: event.conversationId },
-      priority: completed ? 'normal' : 'high',
-      title: completed
-        ? { en: 'Understanding updated', zh: '用户理解已更新' }
-        : { en: 'Understanding needs attention', zh: '用户理解需要处理' },
-      body: completed
-        ? { en: 'See what xopc learned. You can edit or delete it anytime.', zh: '理解已自动整理，可随时查看、修改或删除。' }
-        : { en: 'Open user understanding to review or retry.', zh: '打开用户理解，查看详情或重试。' },
-      payload: { runId: event.runId },
-    },
-  };
-}
-
 function chatSchedulePlan(payload: unknown): NotificationPlan | null {
   if (!payload || typeof payload !== 'object') return null;
   const event = payload as Partial<ChatScheduleUpdatedEvent>;
@@ -319,8 +285,5 @@ export function notificationPlanFromGatewayEvent(type: string, payload: unknown)
   if (type === 'session.schedule.updated') return chatSchedulePlan(payload);
   if (type === 'task.attention_required.v2' || type === 'task.phase_changed.v2') return taskPlan(payload);
   if (type === 'automation.run.completed') return automationPlan(payload);
-  if (type === 'work-discovery.completed' || type === 'work-discovery.failed') {
-    return workDiscoveryPlan(type, payload);
-  }
   return null;
 }

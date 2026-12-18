@@ -266,71 +266,6 @@ export const SpaceBlueprintImportResponseSchema = z.strictObject({
   openRoute: z.string().min(1),
 });
 
-export const SpaceShareModeSchema = z.enum(['readonly_live', 'scoped_contribute']);
-
-export const SpaceShareCreateRequestSchema = z.strictObject({
-  mode: SpaceShareModeSchema,
-  title: z.string().trim().min(1).max(80).optional(),
-  allowedCollections: z.array(SpaceCollectionNameSchema).min(1).max(10),
-  fieldRedactions: z.record(SpaceCollectionNameSchema, z.array(z.string().min(1).max(64)).max(20)).default({}),
-  contributeMode: z.enum(['pending', 'direct']).default('pending'),
-  expiresInHours: z.number().int().min(1).max(24 * 90).optional(),
-});
-
-export const SpaceShareRecordSchema = z.strictObject({
-  id: z.string().min(1),
-  appId: z.string().min(1),
-  extensionId: z.string().min(1),
-  mode: SpaceShareModeSchema,
-  title: z.string().min(1),
-  allowedCollections: z.array(SpaceCollectionNameSchema),
-  fieldRedactions: z.record(SpaceCollectionNameSchema, z.array(z.string())),
-  contributeMode: z.enum(['pending', 'direct']),
-  expiresAtMs: z.number().int().nonnegative().nullable().optional(),
-  revokedAtMs: z.number().int().nonnegative().nullable().optional(),
-  createdAtMs: z.number().int().nonnegative(),
-  updatedAtMs: z.number().int().nonnegative(),
-});
-
-export const SpaceShareCreateResponseSchema = z.strictObject({
-  share: SpaceShareRecordSchema,
-  token: z.string().min(16),
-  publicApiPath: z.string().startsWith('/api/public/space-shares/'),
-});
-
-export const SpaceShareListResponseSchema = z.strictObject({
-  appId: z.string().min(1),
-  shares: z.array(SpaceShareRecordSchema),
-});
-
-export const SpacePublicShareViewResponseSchema = z.strictObject({
-  shareId: z.string().min(1),
-  title: z.string().min(1),
-  mode: SpaceShareModeSchema,
-  contributeMode: z.enum(['pending', 'direct']),
-  collections: z.array(z.strictObject({
-    name: SpaceCollectionNameSchema,
-    records: z.array(z.strictObject({
-      recordId: z.string().min(1),
-      data: z.record(z.string(), z.json()),
-      updatedAtMs: z.number().int().nonnegative(),
-    })),
-  })),
-  expiresAtMs: z.number().int().nonnegative().nullable().optional(),
-});
-
-export const SpacePublicShareContributeRequestSchema = z.strictObject({
-  collection: SpaceCollectionNameSchema,
-  guestName: z.string().trim().min(1).max(60),
-  data: z.record(z.string(), z.json()),
-});
-
-export const SpacePublicShareContributeResponseSchema = z.strictObject({
-  recordId: z.string().min(1),
-  collection: SpaceCollectionNameSchema,
-  reviewState: z.enum(['accepted', 'pending']),
-});
-
 export const SpacePromoteBrowserTabSchema = z.strictObject({
   url: z.string().url().max(2000),
   title: z.string().trim().min(1).max(300),
@@ -341,7 +276,6 @@ export const SpacePromoteRequestSchema = z.strictObject({
   sourceKind: z.enum([
     'browser_tabs',
     'ui_surface',
-    'workbook',
     'conversation',
   ]),
   title: z.string().trim().min(1).max(60).optional(),
@@ -358,10 +292,6 @@ export const SpacePromoteRequestSchema = z.strictObject({
       title: z.string().trim().min(1).max(120).optional(),
       dataModel: z.record(z.string(), z.json()).optional(),
       fallbackMarkdown: z.string().max(8000).optional(),
-    }),
-    z.strictObject({
-      kind: z.literal('workbook'),
-      spaceItemId: z.string().min(1),
     }),
     z.strictObject({
       kind: z.literal('conversation'),
@@ -435,14 +365,6 @@ export type SpaceBlueprintUiFile = z.infer<typeof SpaceBlueprintUiFileSchema>;
 export type SpaceBlueprintExport = z.infer<typeof SpaceBlueprintExportSchema>;
 export type SpaceBlueprintImportRequest = z.infer<typeof SpaceBlueprintImportRequestSchema>;
 export type SpaceBlueprintImportResponse = z.infer<typeof SpaceBlueprintImportResponseSchema>;
-export type SpaceShareMode = z.infer<typeof SpaceShareModeSchema>;
-export type SpaceShareCreateRequest = z.infer<typeof SpaceShareCreateRequestSchema>;
-export type SpaceShareRecord = z.infer<typeof SpaceShareRecordSchema>;
-export type SpaceShareCreateResponse = z.infer<typeof SpaceShareCreateResponseSchema>;
-export type SpaceShareListResponse = z.infer<typeof SpaceShareListResponseSchema>;
-export type SpacePublicShareViewResponse = z.infer<typeof SpacePublicShareViewResponseSchema>;
-export type SpacePublicShareContributeRequest = z.infer<typeof SpacePublicShareContributeRequestSchema>;
-export type SpacePublicShareContributeResponse = z.infer<typeof SpacePublicShareContributeResponseSchema>;
 export type SpacePromoteRequest = z.infer<typeof SpacePromoteRequestSchema>;
 export type SpacePromoteResponse = z.infer<typeof SpacePromoteResponseSchema>;
 export type SpaceCaptureRequest = z.infer<typeof SpaceCaptureRequestSchema>;

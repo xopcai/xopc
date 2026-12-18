@@ -13,11 +13,6 @@ export const NotificationTargetSchema = z.discriminatedUnion('kind', [
     automationId: z.string().min(1),
     runId: z.string().min(1),
   }),
-  z.object({
-    kind: z.literal('work_discovery'),
-    runId: z.string().min(1),
-    conversationId: z.string().min(1),
-  }),
 ]);
 
 export type NotificationTarget = z.infer<typeof NotificationTargetSchema>;
@@ -33,8 +28,6 @@ export const ProductNotificationTypeSchema = z.enum([
   'task.completed',
   'automation.completed',
   'automation.failed',
-  'work_discovery.completed',
-  'work_discovery.failed',
 ]);
 
 export const NotificationLocalizedTextSchema = z.object({
@@ -84,10 +77,6 @@ export function notificationTargetRoute(
       return surface === 'mobile'
         ? `/automation/runs/${encodeURIComponent(target.runId)}`
         : `/automations?automation=${encodeURIComponent(target.automationId)}&run=${encodeURIComponent(target.runId)}`;
-    case 'work_discovery':
-      return surface === 'web'
-        ? `/user-model?workDiscovery=review&run=${encodeURIComponent(target.runId)}`
-        : `/chat/${encodeURIComponent(target.conversationId)}`;
   }
 }
 

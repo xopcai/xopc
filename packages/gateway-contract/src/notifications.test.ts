@@ -29,11 +29,6 @@ describe('notification targets', () => {
       web: '/automations?automation=auto%20one&run=run%2Fone',
       mobile: '/automation/runs/run%2Fone',
     },
-    {
-      target: { kind: 'work_discovery', runId: 'run/one', conversationId: 'agent:main' },
-      web: '/user-model?workDiscovery=review&run=run%2Fone',
-      mobile: '/chat/agent%3Amain',
-    },
   ];
 
   it.each(cases)('derives safe routes for $target.kind', ({ target, web, mobile }) => {

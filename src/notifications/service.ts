@@ -31,7 +31,6 @@ const STANDARD_PREFERENCES: Partial<Record<ProductNotificationType, keyof Notifi
   'task.needs_input': 'taskNeedsInput', 'task.blocked': 'taskBlocked',
   'task.failed': 'taskFailed', 'task.completed': 'taskCompleted',
   'automation.completed': 'automationCompleted', 'automation.failed': 'automationFailed',
-  'work_discovery.completed': true, 'work_discovery.failed': true,
 };
 
 function preferenceAllows(type: ProductNotificationType, preferences: NotificationPreferences): boolean {

@@ -10,7 +10,6 @@ export function createGatewayProductDispatcher(deps: Pick<AuthenticatedRouteDeps
   return createProductDispatcher(() => deps.service.notesServiceInstance, {
     getConfig: () => deps.service.currentConfig, getProjects: () => deps.service.projects,
     getAutomations: () => deps.service.automationServiceInstance,
-    getWorkDiscovery: () => deps.service.workDiscovery,
     getLocalApps: () => deps.service.localApps,
     wake: runId => runId ? deps.service.dispatchTaskRuns() : deps.service.dispatchTaskEvents(),
     abortConversation: async conversationId => {

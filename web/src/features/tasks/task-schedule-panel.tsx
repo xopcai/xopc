@@ -50,7 +50,7 @@ export function TaskSchedulePanel({ schedules, language, onEdit, onUpdated }: {
         <div className="flex flex-wrap items-center gap-2">
           {canEdit ? <Button variant="secondary" disabled={pendingId !== null} onClick={() => onEdit(automation)}>{zh ? '修改时间' : 'Edit schedule'}</Button> : null}
           {automation.enabled && canCancel ? <Button variant="ghost" disabled={pendingId !== null} onClick={() => void cancel(automation)}>{pendingId === automation.id ? (zh ? '正在取消…' : 'Cancelling…') : (zh ? '取消定时执行' : 'Cancel schedule')}</Button> : null}
-          <Button asChild variant="ghost"><Link to={`/automations?automation=${encodeURIComponent(automation.id)}`}>{zh ? '查看自动化' : 'View automation'}</Link></Button>
+          <Button asChild variant="ghost"><Link to={`/tasks/automations?automation=${encodeURIComponent(automation.id)}`}>{zh ? '查看自动化' : 'View automation'}</Link></Button>
         </div>
       </article>;
     })}</div>

@@ -524,7 +524,7 @@ export function ProductAutomationFeedback({
                   {busyAction === `${run.id}:pause` ? labels.feedback.working : labels.feedback.pause}
                 </Button>
                 <Button asChild variant="ghost" className="h-7 rounded-md px-2 text-xs">
-                  <Link to={`/automations?run=${encodeURIComponent(run.id)}`}>
+                  <Link to={`/tasks/automations?run=${encodeURIComponent(run.id)}`}>
                     <ExternalLink className="size-3.5" aria-hidden />
                     {labels.feedback.open}
                   </Link>

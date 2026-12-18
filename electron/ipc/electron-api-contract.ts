@@ -619,228 +619,6 @@ export interface ElectronSpacePopoutAPI {
   }): Promise<{ ok: true } | { ok: false; error: string }>;
 }
 
-export type DesktopPetAction =
-  | 'idle'
-  | 'sleep'
-  | 'wake'
-  | 'greet'
-  | 'prepare'
-  | 'research'
-  | 'read'
-  | 'create'
-  | 'execute'
-  | 'wait'
-  | 'success'
-  | 'concern'
-  | 'pet'
-  | 'pickedUp'
-  | 'released';
-
-export type DesktopPetBehaviorMode = 'focus' | 'companion' | 'playful';
-
-export type DesktopPetActivityPhase =
-  | 'preparing'
-  | 'planning'
-  | 'researching'
-  | 'reading'
-  | 'editing'
-  | 'running'
-  | 'browsing'
-  | 'compacting'
-  | 'waiting';
-
-export type DesktopPetActivity = {
-  phase?: DesktopPetActivityPhase;
-  detail?: string;
-  completed?: number;
-  total?: number;
-};
-
-export type DesktopPetAnchor = {
-  x: number;
-  y: number;
-};
-
-export type DesktopPetContentSize = {
-  width: number;
-  height: number;
-};
-
-export type DesktopPetDragPoint = {
-  screenX: number;
-  screenY: number;
-};
-
-export type DesktopPetAnimation = {
-  imageDataUrl: string;
-  frameWidth: number;
-  frameHeight: number;
-  frameCount: number;
-  fps: number;
-  loop: boolean;
-  offsetX: number;
-  offsetY: number;
-  sheetWidth?: number;
-  sheetHeight?: number;
-};
-
-export type DesktopPetPersonaTone = 'calm' | 'warm' | 'playful' | 'focused';
-
-export type DesktopPetPersona = {
-  tone: DesktopPetPersonaTone;
-  warmth: number;
-  energy: number;
-  humor: number;
-  phrases?: {
-    greeting?: string[];
-    success?: string[];
-    waiting?: string[];
-    error?: string[];
-  };
-};
-
-type DesktopPetBase = {
-  id: string;
-  name: string;
-  description: string;
-  i18nKey?: string;
-  sourcePrompt?: string;
-  builtin: boolean;
-  canvasWidth: number;
-  canvasHeight: number;
-  thumbnailDataUrl: string;
-  persona?: DesktopPetPersona;
-};
-
-export type DesktopPetDefinition = DesktopPetBase &
-  (
-    | { renderer: 'loopi' }
-    | { renderer: 'spritesheet'; animations: Record<DesktopPetAction, DesktopPetAnimation> }
-  );
-
-export type DesktopPetIssue = {
-  dir: string;
-  reason: string;
-  details?: string[];
-};
-
-export type DesktopPetCreateRequest = {
-  name?: string;
-  prompt: string;
-  description?: string;
-  overwrite?: boolean;
-};
-
-export type DesktopPetCreateResult = {
-  id: string;
-  name: string;
-  dir: string;
-  manifestPath: string;
-  sourcePrompt?: string;
-};
-
-export type DesktopPetPrefs = {
-  enabled: boolean;
-  showOnStartup: boolean;
-  selectedPetId: string;
-  alwaysOnTop: boolean;
-  bubbleEnabled: boolean;
-  clickThroughWhenIdle: boolean;
-  muted: boolean;
-  behaviorMode: DesktopPetBehaviorMode;
-  proactiveTipsEnabled: boolean;
-  interactionEnabled: boolean;
-  reducedMotion: boolean;
-  remindersPausedUntil?: number;
-  sizePercent: number;
-  collapsed: boolean;
-  anchor?: DesktopPetAnchor;
-};
-
-export type PetSessionState = 'running' | 'waiting' | 'success' | 'error';
-
-export type PetFeedback = {
-  version: 2;
-  taskState: 'working' | 'waiting' | 'success' | 'error';
-  publicSummary?: string;
-  reassurance?:
-    | 'making_progress'
-    | 'waiting_safely'
-    | 'completed'
-    | 'work_preserved'
-    | 'details_available';
-  nextAction?: {
-    type: 'open_session' | 'confirm' | 'review_error';
-    label: 'open_session' | 'confirm' | 'review_error';
-  };
-  sensitivity: 'public' | 'private';
-  progress?: { completed: number; total: number };
-};
-
-export type PetSessionUpdate = {
-  conversationId: string;
-  runId: string;
-  sessionLabel: string;
-  sequence: number;
-  timestamp: number;
-  state: PetSessionState;
-  phase: DesktopPetActivityPhase;
-  action: string;
-  animation?: DesktopPetAction;
-  priority?: 'low' | 'normal' | 'high';
-  detail?: string;
-  progress?: { completed: number; total: number };
-  outputTail?: string;
-  outputLines?: string[];
-  publicSummary?: string;
-  feedback?: PetFeedback;
-};
-
-export type DesktopPetRelationshipMoment = 'first_meeting' | 'new_day' | 'returning';
-
-export type DesktopPetRelationship = {
-  firstMetAt: number;
-  lastSeenAt: number;
-  completedTaskCount: number;
-  unlockedReactions: string[];
-  recentCompletedRunIds: string[];
-};
-
-export type DesktopPetState = {
-  prefs: DesktopPetPrefs;
-  relationship: DesktopPetRelationship;
-  relationshipMoment?: DesktopPetRelationshipMoment;
-  pets: DesktopPetDefinition[];
-  visible: boolean;
-  customPetsDir: string;
-  petIssues: DesktopPetIssue[];
-  activities: PetSessionUpdate[];
-};
-
-export interface ElectronDesktopPetAPI {
-  onPointerChanged(callback: (point: { x: number; y: number }) => void): () => void;
-  getState(): Promise<DesktopPetState>;
-  setPrefs(patch: Partial<DesktopPetPrefs>): Promise<DesktopPetState>;
-  show(): Promise<void>;
-  hide(): Promise<void>;
-  toggle(): Promise<void>;
-  resetPosition(): Promise<DesktopPetState>;
-  openMainWindow(path?: string): Promise<void>;
-  setClickThrough(enabled: boolean): Promise<void>;
-  sendEvent(event: PetSessionUpdate): Promise<void>;
-  acknowledgeEvent(conversationId: string, runId: string): Promise<void>;
-  openCustomPetsDir(): Promise<{ ok: true } | { ok: false; error: string }>;
-  createFromPrompt(
-    request: DesktopPetCreateRequest,
-  ): Promise<{ ok: true; result: DesktopPetCreateResult } | { ok: false; error: string }>;
-  startDrag(point: DesktopPetDragPoint): Promise<void>;
-  drag(point: DesktopPetDragPoint): Promise<void>;
-  endDrag(): Promise<void>;
-  setContentSize(size: DesktopPetContentSize): Promise<void>;
-  onStateChanged(callback: (state: DesktopPetState) => void): () => void;
-  onEvent(callback: (event: PetSessionUpdate) => void): () => void;
-}
-
 export interface ElectronSystemSettingsAPI {
   getBehavior(): Promise<SystemSettingsBehavior>;
   setBehavior(patch: {
@@ -950,20 +728,6 @@ export interface ElectronUnderstandingSourceCollectionResult {
   error?: string;
 }
 
-export interface ElectronUnderstandingSourceCollectOptions {
-  excludeIds?: string[];
-  customNoteDirectories?: string[];
-}
-
-export interface ElectronUnderstandingSourcesAPI {
-  catalog(): Promise<ElectronUnderstandingSourceDefinition[]>;
-  preview?(options?: { customNoteDirectories?: string[] }): Promise<ElectronLocalSourcePreview[]>;
-  collect(
-    sourceIds: string[],
-    options?: ElectronUnderstandingSourceCollectOptions,
-  ): Promise<ElectronUnderstandingSourceCollectionResult[]>;
-}
-
 export interface ElectronScreenshotHistoryItem {
   id: string;
   createdAt: number;
@@ -1012,7 +776,6 @@ export interface ElectronAPI {
   search: ElectronSearchAPI;
   agent: ElectronAgentAPI;
   terminal?: ElectronTerminalAPI;
-  understandingSources?: ElectronUnderstandingSourcesAPI;
   startup?: ElectronStartupAPI;
   gateway?: ElectronGatewayShellAPI;
   updater?: ElectronUpdaterAPI;
@@ -1026,7 +789,6 @@ export interface ElectronAPI {
   cron?: ElectronCronDisplayWakeAPI;
   fullscreen?: ElectronFullscreenAPI;
   spacePopout?: ElectronSpacePopoutAPI;
-  pet?: ElectronDesktopPetAPI;
   system?: ElectronSystemSettingsAPI;
 }
 
@@ -1044,7 +806,5 @@ export type ElectronPreloadAPI = {
         ? Required<ElectronGatewayShellAPI>
         : K extends 'startup'
           ? Required<ElectronStartupAPI>
-          : K extends 'understandingSources'
-            ? Required<ElectronUnderstandingSourcesAPI>
-            : NonNullable<ElectronAPI[K]>;
+          : NonNullable<ElectronAPI[K]>;
 };

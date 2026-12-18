@@ -38,7 +38,6 @@ describe('bundled capability packs', () => {
       'doc-coauthoring',
       'docx',
       'find-skills',
-      'hatch-pet',
       'pdf',
       'pptx',
       'xlsx',

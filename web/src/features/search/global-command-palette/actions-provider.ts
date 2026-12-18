@@ -34,7 +34,7 @@ export function buildAutomationActionHits(
       keywords: ['automation', 'schedule', 'trigger', 'action', 'timer'],
       run: () => {
         closePalette();
-        navigate('/automations?action=create');
+        navigate('/tasks/automations?action=create');
       },
     },
     {
@@ -46,7 +46,7 @@ export function buildAutomationActionHits(
       keywords: ['automation', 'schedule', 'tasks', 'runs'],
       run: () => {
         closePalette();
-        navigate('/automations');
+        navigate('/tasks/automations');
       },
     },
     {

@@ -22,8 +22,11 @@ import {
   reconcileAssertion,
 } from '../user-model/index.js';
 import { createLogger } from '../utils/logger.js';
-import { analyzeUnderstandingSources } from '../work-discovery/analyzer.js';
-import type { CalibrationQuestion, WorkDiscoveryProfileCandidate } from '../work-discovery/types.js';
+import {
+  analyzeUnderstandingSources,
+  type CalibrationQuestion,
+  type WorkDiscoveryProfileCandidate,
+} from '../user-context/sources/understanding-analyzer.js';
 import {
   connectedItemsForUnderstanding,
   containsSensitivePii,

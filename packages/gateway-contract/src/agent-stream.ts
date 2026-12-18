@@ -10,18 +10,6 @@ import type { AgentStreamClientEffectPayload, AgentStreamUiSurfacePayload } from
 export type ChatStreamStatus = 'success' | 'error' | 'cancelled' | 'suspended';
 export type AgentStreamRunStatus = ChatStreamStatus;
 
-export type PetFeedbackTaskState = 'working' | 'waiting' | 'success' | 'error';
-export type PetFeedbackSensitivity = 'public' | 'private';
-export type PetFeedbackReassurance =
-  | 'making_progress'
-  | 'waiting_safely'
-  | 'completed'
-  | 'work_preserved'
-  | 'details_available';
-export type PetFeedbackActionType = 'open_session' | 'confirm' | 'review_error';
-export type PetFeedbackActionLabel = PetFeedbackActionType;
-export type PetFeedbackProgress = { completed: number; total: number };
-
 export type LiveExecutionPhase =
   | 'understanding'
   | 'thinking'
@@ -53,24 +41,13 @@ export interface LiveExecutionStatus {
   locale: 'zh' | 'en';
 }
 
-export type PetFeedback = {
-  version: 2;
-  taskState: PetFeedbackTaskState;
-  /** Present only when the producer explicitly marks a short summary as ambient-safe. */
-  publicSummary?: string;
-  reassurance?: PetFeedbackReassurance;
-  nextAction?: { type: PetFeedbackActionType; label: PetFeedbackActionLabel };
-  sensitivity: PetFeedbackSensitivity;
-  progress?: PetFeedbackProgress;
-};
-
 export interface AgentStreamProgressState {
   stage: string;
   message: string;
   detail?: string;
   toolName?: string;
   timestamp: number;
-  petFeedback?: PetFeedback;
+  publicSummary?: string;
 }
 
 /** Optional nested-call identity and authoritative execution timing. */
@@ -178,12 +155,9 @@ export type AgentStreamClarifyRequestPayload = ClarificationPresentation & {
   version: number;
   createdAt: number;
   expiresAt?: number;
-  petFeedback?: PetFeedback;
 };
 
-export type AgentStreamSecretRequestPayload = SecretRequestView & {
-  petFeedback?: PetFeedback;
-};
+export type AgentStreamSecretRequestPayload = SecretRequestView;
 
 export type AgentStreamRunEndPayload = {
   runId: string;
@@ -367,7 +341,7 @@ export type ProgressEvent = ChatStreamEnvelope<'progress', {
   toolName?: string;
   completed?: number;
   total?: number;
-  petFeedback: PetFeedback;
+  publicSummary?: string;
   liveStatus?: LiveExecutionStatus;
 }>;
 export type CompactionEvent = ChatStreamEnvelope<'compaction', {
@@ -392,25 +366,19 @@ export type ClarifyRequestEvent = ChatStreamEnvelope<
     version: number;
     createdAt: number;
     expiresAt?: number;
-    petFeedback: PetFeedback;
   }
 >;
-export type SecretRequestEvent = ChatStreamEnvelope<
-  'secret_request',
-  SecretRequestView & { petFeedback: PetFeedback }
->;
+export type SecretRequestEvent = ChatStreamEnvelope<'secret_request', SecretRequestView>;
 export type UiSurfaceEvent = ChatStreamEnvelope<'ui_surface', AgentStreamUiSurfacePayload>;
 export type ClientEffectEvent = ChatStreamEnvelope<'client_effect', AgentStreamClientEffectPayload>;
 export type RunEndEvent = ChatStreamEnvelope<'run_end', {
   status: ChatStreamStatus;
   summary?: string;
-  petFeedback: PetFeedback;
 }>;
 export type StreamErrorEvent = ChatStreamEnvelope<'error', {
   code: string;
   message: string;
   recoverable?: boolean;
-  petFeedback: PetFeedback;
 }>;
 
 export type ChatStreamEvent =

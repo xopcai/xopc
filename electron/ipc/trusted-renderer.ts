@@ -63,12 +63,6 @@ export function createMainRendererGuard(
 /**
  * Authorize `gateway:get-credential`.
  *
- * Why not `assertMainRenderer` alone:
- * Both `mainWindow` and the desktop-pet helper window (`petWindow`, loaded at
- * `<origin>/.../index.html#/desktop-pet` with `preload/index.cjs`) mount the
- * shared React SPA bundle, whose gateway store / session bootstrap may read
- * the transport credential.
- *
  * Why `assertTrustedRenderer` alone is insufficient:
  * Before or without `desktopOrigin` (such as unpackaged dev runs), generic
  * loopback checks do not verify that `event.sender` is an application-owned
@@ -79,7 +73,6 @@ export function assertGatewayCredentialRenderer(
   event: IpcMainEvent | IpcMainInvokeEvent,
   options: {
     mainWindow: BrowserWindow | null | undefined;
-    petWindow?: BrowserWindow | null | undefined;
     expectedOrigins?: ReadonlyArray<string | undefined>;
   },
 ): void {
@@ -93,13 +86,8 @@ export function assertGatewayCredentialRenderer(
     && !options.mainWindow!.isDestroyed?.()
     && event.sender === options.mainWindow!.webContents
     && event.senderFrame === options.mainWindow!.webContents.mainFrame;
-  const isPet =
-    Boolean(options.petWindow)
-    && !options.petWindow!.isDestroyed?.()
-    && event.sender === options.petWindow!.webContents
-    && event.senderFrame === options.petWindow!.webContents.mainFrame;
 
-  if (!isMain && !isPet) {
+  if (!isMain) {
     throw new Error('Gateway credential denied for non-application window');
   }
 

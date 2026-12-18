@@ -11,7 +11,6 @@ import type { EndpointToolRuntime } from '../../endpoint-tools/index.js';
 import type { FileSpaceService } from '../../files/file-service.js';
 import { buildNoteAgentContext, type NotesService } from '../../notes/index.js';
 import type { SessionIndex } from '../../session/index.js';
-import { workbookReferenceContext } from '../../space/workbook-turn.js';
 import { getBrowserTabBindingById } from '../../storage/sqlite/browser-tab-binding-repository.js';
 import { TaskRepository } from '../../tasks/index.js';
 import type { GatewayAgentRunner } from './agent-runner.js';
@@ -29,7 +28,6 @@ type ResolveTurnContextFn = NonNullable<ConstructorParameters<typeof GatewayAgen
 
 export function createGatewayTurnContextResolver(deps: GatewayTurnContextResolverDeps): ResolveTurnContextFn {
   return async (ref, conversationId) => {
-    if (ref.kind === 'workbook') return workbookReferenceContext(ref.sourceId, ref.expectedVersion);
     if (ref.kind === 'result') return buildResultAgentContext(conversationId, ref.sourceId, ref.expectedVersion);
     if (ref.kind === 'task') return buildTaskAgentContext(new TaskRepository().get(ref.sourceId), ref.expectedVersion);
     if (ref.kind === 'user_assertion') {

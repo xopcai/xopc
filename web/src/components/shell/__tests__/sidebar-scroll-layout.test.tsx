@@ -69,8 +69,8 @@ describe('sidebar scroll layout', () => {
     expect(menu?.querySelector('a[href="/work"]')).toBeNull();
     expect(menu?.querySelector('a[href="/tasks"]')).not.toBeNull();
     expect(menu?.querySelector('a[href="/notes"]')).not.toBeNull();
-    expect(menu?.querySelector('a[href="/space"]')).not.toBeNull();
-    expect(menu?.querySelector('a[href="/projects"]')).not.toBeNull();
+    expect(menu?.querySelector('a[href="/apps"]')).not.toBeNull();
+    expect(menu?.querySelector('a[href="/capabilities/extensions"]')).not.toBeNull();
     expect(newChat?.className).toContain('leading-6');
     expect(newChat?.className).toContain('text-fg-muted');
     expect(newChat?.className).toContain('md:py-1.5');
@@ -87,6 +87,23 @@ describe('sidebar scroll layout', () => {
   });
 
   it('allows expanding the visible shortcut area up to MAX_VISIBLE_NAV_ITEMS with the keyboard', () => {
+    for (let i = 0; i < 5; i += 1) {
+      extensions.items.push({
+        id: `extra-extension-${i}`,
+        name: `Extra app ${i}`,
+        source: 'local',
+        active: true,
+        activationEligible: true,
+        hasUi: true,
+        ui: {
+          contributions: {
+            pages: [
+              { id: 'main', title: `Extra dashboard ${i}`, path: '/main', entrypoint: 'main.js', showInNav: true, navIcon: 'sparkles' },
+            ],
+          },
+        },
+      });
+    }
     container = document.createElement('div');
     document.body.append(container);
     const root = createRoot(container);
@@ -97,10 +114,10 @@ describe('sidebar scroll layout', () => {
     });
 
     const separator = container.querySelector<HTMLElement>('[role="separator"]')!;
-    expect(container.querySelector('nav[aria-label="Main"] a[href="/automations"]')).toBeNull();
+    expect(container.querySelector('nav[aria-label="Main"] a[href="/extensions/extra-extension-0/main"]')).toBeNull();
     act(() => separator.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true })));
 
     expect(separator.getAttribute('aria-valuenow')).toBe(String(MAX_VISIBLE_NAV_ITEMS));
-    expect(container.querySelector('nav[aria-label="Main"] a[href="/automations"]')).not.toBeNull();
+    expect(container.querySelector('nav[aria-label="Main"] a[href="/extensions/extra-extension-0/main"]')).not.toBeNull();
   });
 });

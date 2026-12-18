@@ -52,7 +52,6 @@ function defaultProductDispatcher(deps: Pick<AuthenticatedRouteDeps, 'service'>)
       getConfig: () => service?.currentConfig,
       getProjects: () => service?.projects,
       getAutomations: () => service?.automationServiceInstance,
-      getWorkDiscovery: () => service?.workDiscovery,
       getLocalApps: () => service?.localApps,
       wake: runId => (runId ? service?.dispatchTaskRuns?.() : service?.dispatchTaskEvents?.()),
       abortConversation: async conversationId => {

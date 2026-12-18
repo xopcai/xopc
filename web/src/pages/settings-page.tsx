@@ -5,7 +5,6 @@ import { messages } from '@/i18n/messages';
 import {
   loadAppManagementSettingsPanel,
   loadAppearanceSettingsPanel,
-  loadDesktopPetSettingsPanel,
   loadGatewaySettingsPanel,
   loadMcpServerSettingsPage,
   loadUpdatesSettingsPanel,
@@ -29,7 +28,6 @@ const SECTIONS: SettingsSectionId[] = [
   'assistant',
   'system',
   'updates',
-  'desktop-pet',
   'desktop-app',
   'agent-defaults',
   'gateway',
@@ -49,7 +47,6 @@ const KeyboardShortcutsSettingsPanel = lazy(() =>
 );
 const AssistantSettingsPanel = lazy(() => loadAssistantSettingsPanel().then(m => ({ default: m.AssistantSettingsPanel })));
 const SystemSettingsPanel = lazy(() => loadSystemSettingsPanel().then((m) => ({ default: m.SystemSettingsPanel })));
-const DesktopPetSettings = lazy(() => loadDesktopPetSettingsPanel().then((m) => ({ default: m.DesktopPetSettings })));
 const AppManagementSettingsPanel = lazy(() =>
   loadAppManagementSettingsPanel().then((m) => ({ default: m.AppManagementSettingsPanel })),
 );
@@ -123,10 +120,6 @@ export function SettingsPage() {
 
   if (id === 'system') {
     return renderLazySection(SystemSettingsPanel);
-  }
-
-  if (id === 'desktop-pet') {
-    return renderLazySection(DesktopPetSettings);
   }
 
   if (id === 'desktop-app') {

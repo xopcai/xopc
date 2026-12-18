@@ -420,8 +420,8 @@ export async function inspectSelfConfig(
             keepRecentTokens: compaction?.keepRecentTokens ?? 20_000,
             qualityGuard: compaction?.qualityGuard ?? true,
           },
-          settingsSection: 'sessions',
-          settingsPath: '/settings/sessions',
+          settingsSection: 'agent-defaults',
+          settingsPath: '/settings/agent-defaults?panel=session',
         };
       }
 

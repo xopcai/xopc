@@ -1,8 +1,9 @@
 import { pluginDetailPath } from './capability-links';
-import { lazy, Suspense, useCallback, useLayoutEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useLayoutEffect, useMemo, useState } from 'react';
 import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 
 import { Skeleton } from '@/components/ui/skeleton';
+import { CapabilitiesSectionSwitcher } from '@/features/capabilities/capabilities-section-switcher';
 import {
   CapabilityHeaderActions,
   type CapabilityHeaderActionChange,
@@ -65,16 +66,18 @@ export function CapabilitiesPage() {
     setHeaderContribution({ section, value });
   }, [section]);
 
+  const headerMain = useMemo(() => <CapabilitiesSectionSwitcher active={section} />, [section]);
+
   useLayoutEffect(() => {
     setPageHeader({
       startExtra: null,
-      main: <h1 className="truncate text-base font-semibold tracking-tight text-fg">{sectionTitle}</h1>,
+      main: headerMain,
       end: section === 'devices'
         ? hasToken ? <Suspense fallback={null}><ConnectDeviceButton zh={language === 'zh'} /></Suspense> : null
         : <CapabilityHeaderActions contribution={currentContribution} />,
     });
     return () => clearPageHeader();
-  }, [clearPageHeader, currentContribution, hasToken, language, section, sectionTitle, setPageHeader]);
+  }, [clearPageHeader, currentContribution, hasToken, headerMain, language, section, setPageHeader]);
 
   if (section === 'extensions' && detailId) return <Navigate replace to={pluginDetailPath(detailId, searchParams.get('from') === 'connections' ? 'connections' : searchParams.get('from') === 'skills' ? 'skills' : 'installed', searchParams.get('connect') === '1', searchParams.get('returnTo') ?? undefined)} />;
   if (!parsedSection) return <Navigate to={capabilityPath(CAPABILITY_SECTIONS[0])} replace />;

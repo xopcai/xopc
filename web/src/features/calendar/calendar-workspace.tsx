@@ -13,7 +13,7 @@ import {
   Search,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import useSWR from 'swr';
 
@@ -78,7 +78,7 @@ function isTypingTarget(target: EventTarget | null): boolean {
   return target.isContentEditable;
 }
 
-export function CalendarWorkspace() {
+export function CalendarWorkspace({ headerMain }: { headerMain?: ReactNode } = {}) {
   const language = useLocaleStore((s) => s.language);
   const copy = useMemo(() => calendarCopy(language), [language]);
   const setPageHeader = usePageHeaderStore((s) => s.setPageHeader);
@@ -362,53 +362,133 @@ export function CalendarWorkspace() {
 
   const selectedOccurrenceId = inspector?.mode === 'edit' ? inspector.occurrence.occurrenceId : null;
 
-  useLayoutEffect(() => {
-    setPageHeader({
-      startExtra: (
-        <div className="flex items-center gap-1.5 sm:gap-2">
+  const calendarControlsLeft = (
+    <div className="flex items-center gap-1.5 sm:gap-2">
+      <button
+        type="button"
+        onClick={() => setSidebarOpen((open) => !open)}
+        title={copy.toggleSidebar}
+        aria-label={copy.toggleSidebar}
+        className="hidden rounded-md p-1.5 text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg md:inline-flex"
+      >
+        {sidebarOpen ? (
+          <PanelLeftClose className="size-4" aria-hidden />
+        ) : (
+          <PanelLeftOpen className="size-4" aria-hidden />
+        )}
+      </button>
+
+      <Button
+        type="button"
+        variant="secondary"
+        className="h-8 px-2.5 text-xs"
+        onClick={() => setAnchorDate(startOfLocalDay(new Date()))}
+      >
+        {copy.today}
+      </Button>
+
+      <div className="flex items-center">
+        <button
+          type="button"
+          onClick={() => setAnchorDate((prev) => shiftAnchorDate(prev, view, -1))}
+          aria-label="Previous"
+          className="rounded-md p-1.5 text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg"
+        >
+          <ChevronLeft className="size-4" aria-hidden />
+        </button>
+        <button
+          type="button"
+          onClick={() => setAnchorDate((prev) => shiftAnchorDate(prev, view, 1))}
+          aria-label="Next"
+          className="rounded-md p-1.5 text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg"
+        >
+          <ChevronRight className="size-4" aria-hidden />
+        </button>
+      </div>
+    </div>
+  );
+
+  const calendarControlsRight = (
+    <div className="flex items-center gap-2">
+      {/* Lightweight Search */}
+      <div className="relative hidden lg:block">
+        <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-fg-subtle" aria-hidden />
+        <input
+          type="text"
+          value={searchText}
+          onChange={(e) => setSearchText(e.target.value)}
+          placeholder={copy.searchPlaceholder}
+          aria-label={copy.searchPlaceholder}
+          className="h-8 w-44 rounded-lg border border-edge bg-surface-grouped pl-8 pr-7 text-xs text-fg placeholder:text-fg-subtle focus:border-accent focus:bg-surface-panel focus:outline-none xl:w-56"
+        />
+        {searchText ? (
           <button
             type="button"
-            onClick={() => setSidebarOpen((open) => !open)}
-            title={copy.toggleSidebar}
-            aria-label={copy.toggleSidebar}
-            className="hidden rounded-md p-1.5 text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg md:inline-flex"
+            onClick={() => setSearchText('')}
+            aria-label="Clear search"
+            className="absolute top-1/2 right-2 -translate-y-1/2 text-fg-subtle hover:text-fg"
           >
-            {sidebarOpen ? (
-              <PanelLeftClose className="size-4" aria-hidden />
-            ) : (
-              <PanelLeftOpen className="size-4" aria-hidden />
-            )}
+            <X className="size-3.5" aria-hidden />
           </button>
+        ) : null}
+      </div>
 
-          <Button
+      {/* Segmented View Switcher */}
+      <div
+        role="tablist"
+        aria-label="Calendar view"
+        className="flex items-center rounded-lg bg-surface-grouped p-0.5"
+      >
+        {VIEW_MODES.map((mode) => (
+          <button
+            key={mode}
             type="button"
-            variant="secondary"
-            className="h-8 px-2.5 text-xs"
-            onClick={() => setAnchorDate(startOfLocalDay(new Date()))}
+            role="tab"
+            aria-selected={view === mode}
+            onClick={() => setView(mode)}
+            className={cn(
+              'rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
+              view === mode
+                ? 'bg-surface-panel text-fg shadow-xs'
+                : 'text-fg-muted hover:text-fg',
+            )}
           >
-            {copy.today}
-          </Button>
+            {copy.views[mode]}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
 
-          <div className="flex items-center">
-            <button
-              type="button"
-              onClick={() => setAnchorDate((prev) => shiftAnchorDate(prev, view, -1))}
-              aria-label="Previous"
-              className="rounded-md p-1.5 text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg"
-            >
-              <ChevronLeft className="size-4" aria-hidden />
-            </button>
-            <button
-              type="button"
-              onClick={() => setAnchorDate((prev) => shiftAnchorDate(prev, view, 1))}
-              aria-label="Next"
-              className="rounded-md p-1.5 text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg"
-            >
-              <ChevronRight className="size-4" aria-hidden />
-            </button>
-          </div>
-        </div>
-      ),
+  const newEventButton = useMemo(
+    () => (
+      <Button
+        type="button"
+        variant="primary"
+        className="h-8 px-3 text-xs"
+        aria-label={copy.newEvent}
+        onClick={() => openNewEvent()}
+      >
+        <Plus className="size-3.5" aria-hidden />
+        <span className="hidden sm:inline">{copy.newEvent}</span>
+      </Button>
+    ),
+    [copy.newEvent, openNewEvent],
+  );
+
+  useLayoutEffect(() => {
+    if (!headerMain) return;
+    setPageHeader({
+      startExtra: null,
+      main: headerMain,
+      end: newEventButton,
+    });
+  }, [headerMain, newEventButton, setPageHeader]);
+
+  useLayoutEffect(() => {
+    if (headerMain) return;
+    setPageHeader({
+      startExtra: calendarControlsLeft,
       main: (
         <h1 className="min-w-0 truncate text-sm font-semibold tracking-tight text-fg sm:text-base">
           {headerTitle}
@@ -416,75 +496,29 @@ export function CalendarWorkspace() {
       ),
       end: (
         <div className="flex items-center gap-2">
-          {/* Lightweight Search */}
-          <div className="relative hidden lg:block">
-            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-fg-subtle" aria-hidden />
-            <input
-              type="text"
-              value={searchText}
-              onChange={(e) => setSearchText(e.target.value)}
-              placeholder={copy.searchPlaceholder}
-              aria-label={copy.searchPlaceholder}
-              className="h-8 w-44 rounded-lg border border-edge bg-surface-grouped pl-8 pr-7 text-xs text-fg placeholder:text-fg-subtle focus:border-accent focus:bg-surface-panel focus:outline-none xl:w-56"
-            />
-            {searchText ? (
-              <button
-                type="button"
-                onClick={() => setSearchText('')}
-                aria-label="Clear search"
-                className="absolute top-1/2 right-2 -translate-y-1/2 text-fg-subtle hover:text-fg"
-              >
-                <X className="size-3.5" aria-hidden />
-              </button>
-            ) : null}
-          </div>
-
-          {/* Segmented View Switcher */}
-          <div
-            role="tablist"
-            aria-label="Calendar view"
-            className="flex items-center rounded-lg bg-surface-grouped p-0.5"
-          >
-            {VIEW_MODES.map((mode) => (
-              <button
-                key={mode}
-                type="button"
-                role="tab"
-                aria-selected={view === mode}
-                onClick={() => setView(mode)}
-                className={cn(
-                  'rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
-                  view === mode
-                    ? 'bg-surface-panel text-fg shadow-xs'
-                    : 'text-fg-muted hover:text-fg',
-                )}
-              >
-                {copy.views[mode]}
-              </button>
-            ))}
-          </div>
-
-          {/* Single Primary Accent Action */}
-          <Button
-            type="button"
-            variant="primary"
-            className="h-8 px-3 text-xs"
-            aria-label={copy.newEvent}
-            onClick={() => openNewEvent()}
-          >
-            <Plus className="size-3.5" aria-hidden />
-            <span className="hidden sm:inline">{copy.newEvent}</span>
-          </Button>
+          {calendarControlsRight}
+          {newEventButton}
         </div>
       ),
       className: 'border-b border-edge-subtle',
     });
-  }, [copy, headerTitle, openNewEvent, searchText, setPageHeader, sidebarOpen, view]);
+  }, [copy, headerMain, headerTitle, newEventButton, openNewEvent, searchText, setPageHeader, sidebarOpen, view]);
 
   useLayoutEffect(() => () => clearPageHeader(), [clearPageHeader]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-surface-base">
+      {headerMain ? (
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-edge-subtle bg-surface-base px-3 py-2 sm:px-4">
+          <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+            {calendarControlsLeft}
+            <h1 className="min-w-0 truncate text-sm font-semibold tracking-tight text-fg sm:text-base">
+              {headerTitle}
+            </h1>
+          </div>
+          {calendarControlsRight}
+        </div>
+      ) : null}
       {/* Main 3-Pane Workspace */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {/* Left Collapsible Mini Month + Source/Category Rail */}

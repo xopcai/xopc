@@ -35,11 +35,6 @@ export type ActivityEventType =
   | 'task.attention_required.v2'
   | 'automation.run_started'
   | 'automation.run_completed'
-  | 'work_discovery.started'
-  | 'work_discovery.completed'
-  | 'work_discovery.failed'
-  | 'work_discovery.canceled'
-  | 'work_discovery.suggestion_selected'
   | (string & {});
 
 export interface ActivityPrincipal {

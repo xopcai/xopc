@@ -397,7 +397,7 @@ function LastImportSummary({
             </Link>
           )}
           {result.projects > 0 && (
-            <Link to="/projects" className="inline-flex items-center gap-0.5 text-accent hover:underline">
+            <Link to="/tasks" className="inline-flex items-center gap-0.5 text-accent hover:underline">
               {t.openProjects}
               <ArrowUpRight aria-hidden="true" className="h-3 w-3" />
             </Link>

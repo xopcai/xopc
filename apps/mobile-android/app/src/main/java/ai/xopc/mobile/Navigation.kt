@@ -18,7 +18,6 @@ import ai.xopc.mobile.ui.main.ApprovalPolicyActions
 import ai.xopc.mobile.ui.main.MainScreen
 import ai.xopc.mobile.ui.main.MessageMediaStreaming
 import ai.xopc.mobile.ui.main.GatewayViewModel
-import ai.xopc.mobile.ui.main.LocalProjectComparisonAction
 import ai.xopc.mobile.ui.main.LocalChatA2uiRequest
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -54,7 +53,6 @@ fun MainNavigation(appearanceMode: String, onAppearanceModeChange: (String) -> U
             onBackground = gateway::onBackground,
           )
           CompositionLocalProvider(
-            LocalProjectComparisonAction provides gateway::inspectProjectComparison,
             LocalChatA2uiRequest provides gateway::requestA2uiSurface,
           ) {
           MainScreen(browserPreviewAccess = gateway.browserPreview,

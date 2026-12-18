@@ -25,8 +25,6 @@ const SCENARIOS: Readonly<Record<string, Scenario>> = {
   'task.judge_result': { category: 'task_judging', reasonKey: 'usage.reason.taskJudging', trigger: 'agent' },
   'voice.summarize_for_tts': { category: 'voice_summary', reasonKey: 'usage.reason.voiceSummary', trigger: 'user' },
   'voice.select': { category: 'voice_summary', reasonKey: 'usage.reason.voiceSelection', trigger: 'user' },
-  'work_discovery.analyze': { category: 'work_discovery', reasonKey: 'usage.reason.workDiscovery', trigger: 'user' },
-  'work_discovery.investigate': { category: 'work_discovery', reasonKey: 'usage.reason.workInvestigation', trigger: 'user' },
   'discussion.analyze': { category: 'discussion_analysis', reasonKey: 'usage.reason.discussionAnalysis', trigger: 'user' },
   'text_assist.generate': { category: 'other', reasonKey: 'usage.reason.textAssist', trigger: 'user' },
   'user_model.interpret': { category: 'other', reasonKey: 'usage.reason.userModelInterpretation', trigger: 'system' },

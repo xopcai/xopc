@@ -58,7 +58,7 @@ function ChatLink({ node, href = '', children, className, ...props }: ComponentP
   const fragment = href.startsWith('#') && !href.startsWith('#/');
   const text = node ? textIn(node).trim() : typeof children === 'string' ? children.trim() : '';
   let intent = withAppLinkLabel(resolveAppLink(href), text);
-  if (intent.kind === 'internal-route' && intent.route.startsWith('/automations?')) {
+  if (intent.kind === 'internal-route' && (intent.route.startsWith('/automations?') || intent.route.startsWith('/tasks/automations?'))) {
     const url = new URL(intent.route, 'https://xopc.local');
     const runId = runBindings.get(url.searchParams.get('automation') ?? '');
     if (url.searchParams.get('view') === 'run' && !url.searchParams.has('run') && runId) {

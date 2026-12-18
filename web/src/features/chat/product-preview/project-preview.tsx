@@ -13,7 +13,6 @@ import { taskCopy } from '@/features/tasks/task-copy';
 import { taskDetailModalHref } from '@/features/tasks/task-detail-route';
 import { taskTextForDisplay } from '@/features/tasks/task-result-presentation';
 import { messages } from '@/i18n/messages';
-import { withReturnTo } from '@/lib/navigation-return';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
 
@@ -50,15 +49,6 @@ export function ProjectPreview({
     { shouldRetryOnError: false },
   );
   const origin = `${location.pathname}${location.search}`;
-  const projectPath = `/projects/${encodeURIComponent(target.id)}`;
-  const projectHref = (tab: string) => {
-    const params = new URLSearchParams();
-    if (target.ownerAgentId) params.set('agentId', target.ownerAgentId);
-    return withReturnTo(
-      `${projectPath}/${tab}${params.size ? `?${params}` : ''}`,
-      origin,
-    );
-  };
   const taskHref = (id: string) => taskDetailModalHref(origin, id);
   const tasks = view?.tasks ?? [];
   const counts = { moving: 0, ready: 0, waiting: 0, needsUser: 0, done: 0 };
@@ -111,7 +101,7 @@ export function ProjectPreview({
       summary: update.summary,
       at: update.createdAt,
       title: zh ? '项目进展' : 'Project update',
-      href: projectHref('progress'),
+      href: undefined as string | undefined,
     })),
     ...(view?.recentResults ?? []).map(({ taskId, taskTitle, receipt }) => ({
       id: `receipt:${receipt.runId}`,
@@ -286,7 +276,7 @@ export function ProjectPreview({
               <h3 className="text-sm font-semibold text-fg">
                 {zh ? '当前任务' : 'Current tasks'}
               </h3>
-              <Link to={projectHref('tasks')} className={linkClass}>
+              <Link to="/tasks" className={linkClass}>
                 {zh ? '查看全部' : 'View all'}
               </Link>
             </div>
@@ -327,9 +317,6 @@ export function ProjectPreview({
           <h3 className="text-sm font-semibold text-fg">
             {zh ? '最近进展' : 'Recent progress'}
           </h3>
-          <Link to={projectHref('progress')} className={linkClass}>
-            {zh ? '查看记录' : 'View history'}
-          </Link>
         </div>
         {recent.length ? (
           <ul className="divide-y divide-edge-subtle">
@@ -340,9 +327,11 @@ export function ProjectPreview({
                     {item.title}
                     {dateLabel(item.at) ? ` · ${dateLabel(item.at)}` : ''}
                   </p>
-                  <Link to={item.href} className={linkClass}>
-                    {zh ? '查看来源' : 'View source'}
-                  </Link>
+                  {item.href ? (
+                    <Link to={item.href} className={linkClass}>
+                      {zh ? '查看来源' : 'View source'}
+                    </Link>
+                  ) : null}
                 </div>
                 <div className="line-clamp-3 break-words text-sm text-fg">
                   <MarkdownView content={item.summary} mermaidActions={false} />

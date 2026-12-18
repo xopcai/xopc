@@ -54,7 +54,6 @@ import {
   buildTrayMenuTemplate,
   createTray,
   destroyTray,
-  updateTrayDesktopPetState,
   updateTrayShortcuts,
   updateTrayTunnelStatus,
   type TrayActions,
@@ -66,7 +65,6 @@ function createActions(): TrayActions {
     navigate: vi.fn(),
     quickCapture: vi.fn(),
     screenshot: vi.fn(),
-    toggleDesktopPet: vi.fn(),
     openDevTools: vi.fn(),
     quit: vi.fn(),
   };
@@ -87,7 +85,6 @@ describe('buildTrayMenuTemplate', () => {
       t,
       {
         tunnelStatus: 'disconnected',
-        desktopPet: { enabled: false, visible: false },
         toggleWindowAccelerator: 'Command+Shift+Space',
         screenshotAccelerator: 'Command+Control+A',
       },
@@ -127,35 +124,6 @@ describe('buildTrayMenuTemplate', () => {
     quickCaptureItem?.click?.(undefined as never, undefined, undefined as never);
     expect(actions.quickCapture).toHaveBeenCalledTimes(1);
   });
-
-  it('shows dynamic desktop pet toggle only when enabled or visible', () => {
-    const t = getElectronMenuMessages('zh');
-    const actions = createActions();
-
-    const hiddenPet = buildTrayMenuTemplate(
-      actions,
-      t,
-      {
-        tunnelStatus: 'disconnected',
-        desktopPet: { enabled: true, visible: false },
-      },
-      { showDeveloperItems: false },
-    );
-    expect(hiddenPet.some((entry) => entry.label === '显示宠物')).toBe(true);
-    expect(hiddenPet.some((entry) => entry.label === '隐藏宠物')).toBe(false);
-
-    const visiblePet = buildTrayMenuTemplate(
-      actions,
-      t,
-      {
-        tunnelStatus: 'disconnected',
-        desktopPet: { enabled: true, visible: true },
-      },
-      { showDeveloperItems: false },
-    );
-    expect(visiblePet.some((entry) => entry.label === '隐藏宠物')).toBe(true);
-    expect(visiblePet.some((entry) => entry.label === '显示宠物')).toBe(false);
-  });
 });
 
 describe('tray dynamic refresh & platform click behavior', () => {
@@ -164,14 +132,11 @@ describe('tray dynamic refresh & platform click behavior', () => {
     createTray('/tmp', actions, getElectronMenuMessages('en'));
     expect(trayState.setContextMenu).toHaveBeenCalledTimes(1);
 
-    updateTrayDesktopPetState({ enabled: true, visible: true });
+    updateTrayTunnelStatus('connected');
     expect(trayState.setContextMenu).toHaveBeenCalledTimes(2);
 
-    updateTrayTunnelStatus('connected');
-    expect(trayState.setContextMenu).toHaveBeenCalledTimes(3);
-
     updateTrayShortcuts({ screenshotAccelerator: 'Control+Alt+S' });
-    expect(trayState.setContextMenu).toHaveBeenCalledTimes(4);
+    expect(trayState.setContextMenu).toHaveBeenCalledTimes(3);
   });
 
   it('restores the window on single left-click on Windows only', () => {

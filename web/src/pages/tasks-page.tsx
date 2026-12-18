@@ -14,6 +14,7 @@ import { fetchProjects } from '@/features/projects/api';
 import { createTask, listTasks, type TaskListItem } from '@/features/tasks/home-api';
 import { taskCopy } from '@/features/tasks/task-copy';
 import { taskDetailModalHref } from '@/features/tasks/task-detail-route';
+import { TasksSectionSwitcher } from '@/features/tasks/tasks-section-switcher';
 import {
   formatTaskPresentationStatus,
   formatTaskStage,
@@ -237,11 +238,11 @@ export function TasksPage() {
   useLayoutEffect(() => {
     setPageHeader({
       startExtra: null,
-      main: <h1 className="truncate text-base font-semibold tracking-tight text-fg">{zh ? '全部任务' : 'Tasks'}</h1>,
+      main: <TasksSectionSwitcher active="tasks" />,
       end: headerEnd,
     });
     return () => clearPageHeader();
-  }, [clearPageHeader, headerEnd, setPageHeader, zh]);
+  }, [clearPageHeader, headerEnd, setPageHeader]);
 
   return (
     <div className="workbench-content-width flex min-h-0 flex-1 flex-col pt-3 lg:pt-4">

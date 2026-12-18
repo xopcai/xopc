@@ -82,7 +82,7 @@ it('registers its title and create action in the primary page header instead of 
     expect(headerState.main).not.toBeNull();
     expect(headerState.end).not.toBeNull();
 
-    await act(async () => headerRoot.render(<>{headerState.main}{headerState.end}</>));
+    await act(async () => headerRoot.render(<MemoryRouter>{headerState.main}{headerState.end}</MemoryRouter>));
     expect(headerContainer.querySelector('h1')?.textContent).toBe('Tasks');
     expect(headerContainer.textContent).toContain('New task');
   } finally {

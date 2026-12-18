@@ -155,7 +155,7 @@ describe('AgentToolsFactory', () => {
     expect(names).not.toContain('exec_command');
     expect(names).not.toContain('data_batch');
     expect(names).toHaveLength(2);
-    expect(factory.createCapabilityTools(['desktop-pet-authoring'], { toolAllowlist })).toEqual([]);
+    expect(factory.createCapabilityTools(['extension-authoring'], { toolAllowlist })).toEqual([]);
   });
   it('does not expose Personal tools to ordinary or unidentified conversations despite an explicit allowlist', () => {
     const factory = new AgentToolsFactory({ workspace: '/tmp', bus: {} as MessageBus,
@@ -312,9 +312,7 @@ describe('AgentToolsFactory', () => {
     });
 
     expect(factory.createCoreTools().map((tool) => tool.name)).not.toContain('create_desktop_pet');
-    expect(factory.createCapabilityTools(['desktop-pet-authoring']).map((tool) => tool.name)).toEqual([
-      'create_desktop_pet',
-    ]);
+    expect(factory.createCapabilityTools(['missing-capability'])).toEqual([]);
   });
 
   it('registers marketplace discovery without requiring a CLI or local skill manager', () => {
@@ -372,11 +370,10 @@ describe('AgentToolsFactory', () => {
   });
 
   it('resolves declared capability tool names from the registry', () => {
-    expect(getAgentCapabilityToolNames(['desktop-pet-authoring'])).toEqual(['create_desktop_pet']);
+    expect(getAgentCapabilityToolNames(['automation-authoring'])).toEqual(['automation']);
     expect(getAgentCapabilityToolNames(['missing-capability'])).toEqual([]);
     expect(listAgentCapabilities().map((capability) => capability.id)).toEqual(
       expect.arrayContaining([
-        'desktop-pet-authoring',
         'automation-authoring',
         'extension-authoring',
         'skill-authoring',
@@ -388,8 +385,8 @@ describe('AgentToolsFactory', () => {
   });
 
   it('creates capability session state with the declared ttl', () => {
-    expect(createAgentCapabilitySessionState('desktop-pet-authoring', 'skill', 1234)).toMatchObject({
-      id: 'desktop-pet-authoring',
+    expect(createAgentCapabilitySessionState('automation-authoring', 'skill', 1234)).toMatchObject({
+      id: 'automation-authoring',
       source: 'skill',
       activatedAt: 1234,
       ttl: 'until-complete',
@@ -406,11 +403,9 @@ describe('AgentToolsFactory', () => {
   it('reports capability tool availability separately from declarations', () => {
     const catalog = resolveAgentCapabilityCatalog({
       registeredToolNames: ['read_file', 'write_file', 'web_search'],
-      lazyToolNames: ['create_desktop_pet'],
+      lazyToolNames: [],
       deniedToolNames: ['write_file'],
     });
-    const pet = catalog.find((capability) => capability.id === 'desktop-pet-authoring');
-    expect(pet?.availableTools).toEqual(['create_desktop_pet']);
 
     const extension = catalog.find((capability) => capability.id === 'extension-authoring');
     expect(extension?.availableTools).toEqual(['read_file']);

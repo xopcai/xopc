@@ -44,8 +44,19 @@ function upgradeConfig(raw: unknown): unknown {
     }
   }
 
-  const experimental = renameField(current.experimental, 'personalAgentMessageReactions', 'assistantMessageReactions');
-  if (experimental) current = { ...current, experimental };
+  const { experimental } = current;
+  if (isRecord(experimental)) {
+    let nextExperimental: Record<string, unknown> = experimental;
+    const renamed = renameField(nextExperimental, 'personalAgentMessageReactions', 'assistantMessageReactions');
+    if (renamed) nextExperimental = renamed;
+    if (Object.hasOwn(nextExperimental, 'workDiscoveryOnboarding')) {
+      nextExperimental = { ...nextExperimental };
+      delete nextExperimental.workDiscoveryOnboarding;
+    }
+    if (nextExperimental !== experimental) {
+      current = { ...current, experimental: nextExperimental };
+    }
+  }
 
   const { userContext } = current;
   if (isRecord(userContext)) {

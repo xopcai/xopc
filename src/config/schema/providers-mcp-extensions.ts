@@ -188,8 +188,6 @@ export type ConnectorsConfig = z.infer<typeof ConnectorsConfigSchema>;
 
 export const ExperimentalConfigSchema = z
   .object({
-    /** First-run activation that analyzes one explicitly selected local folder. */
-    workDiscoveryOnboarding: z.boolean().default(true),
     /** Legacy default until the user saves the Personal Agent message reaction preference. */
     assistantMessageReactions: z.boolean().optional(),
   })

@@ -903,7 +903,7 @@ export class SelfConfigService {
         const parsed = CompactionPatchSchema.safeParse(rawPatch);
         if (!parsed.success) return { ok: false, tier, error: parsed.error.issues[0]?.message ?? 'Invalid compaction patch' };
         title = 'Context compaction settings';
-        settingsSection = 'sessions';
+        settingsSection = 'agent-defaults';
         const prevComp = current.userContext.contextPlanning.compaction;
         const nextComp = { ...prevComp };
         for (const key of ['enabled', 'triggerThreshold', 'recentTurnsPreserve', 'keepRecentTokens', 'qualityGuard'] as const) {

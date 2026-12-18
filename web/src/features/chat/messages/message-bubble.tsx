@@ -1,4 +1,4 @@
-import { renderUserTurnDocument, spaceWorkbookRoute } from '@xopcai/gateway-contract';
+import { renderUserTurnDocument } from '@xopcai/gateway-contract';
 import { ChevronDown, ChevronUp, Clock } from 'lucide-react';
 import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -83,17 +83,14 @@ function MessageBubbleContextAttachments({
       sessionLabel={chatLabels.atMention.chats}
       browserTabLabel={chatLabels.atMention.browserTabs}
       mcpResourceLabel={chatLabels.atMention.mcpResources}
-      workbookLabel={language === 'zh' ? '工作簿' : 'Workbook'}
       taskLabel={language === 'zh' ? '任务' : 'Task'}
       truncatedLabel={chatLabels.commandPalette.contextTruncated}
       showMoreLabel={chatLabels.contextReferencesMore}
       showLessLabel={chatLabels.contextReferencesLess}
       onOpen={(ref) =>
-        ref.kind === 'workbook'
-          ? navigate(spaceWorkbookRoute(ref.sourceId, ref.version))
-          : ref.kind === 'task'
-            ? navigate(`/tasks/${encodeURIComponent(ref.sourceId)}`)
-            : navigate(noteDetailHref(returnTo, ref.sourceId))
+        ref.kind === 'task'
+          ? navigate(`/tasks/${encodeURIComponent(ref.sourceId)}`)
+          : navigate(noteDetailHref(returnTo, ref.sourceId))
       }
     />
   );
