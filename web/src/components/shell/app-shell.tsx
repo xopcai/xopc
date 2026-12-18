@@ -58,7 +58,7 @@ import { useRightWorkspaceStore } from '@/stores/right-workspace-store';
 import { useLocaleStore } from '@/stores/locale-store';
 import { useSettingsNavigationOrigin } from '@/features/settings/use-settings-navigation-origin';
 
-const WORKBENCH_CANVAS_PATHS = new Set(['/tasks', '/tasks/automations', '/space', '/apps', '/local-apps', '/automations']);
+const WORKBENCH_CANVAS_PATHS = new Set(['/projects', '/tasks', '/tasks/automations', '/space', '/apps', '/local-apps', '/automations']);
 
 const ProductPreviewModal = lazy(() =>
   import('@/features/chat/product-preview/product-preview-modal').then((m) => ({ default: m.ProductPreviewModal })),
@@ -240,7 +240,7 @@ function AppShellContent() {
   const routeKey = pathname.split('/')[1] || 'root';
   const usesWorkbenchCanvas = routeKey === 'capabilities' || WORKBENCH_CANVAS_PATHS.has(pathname.replace(/\/+$/, '') || '/');
   /** Routes that scroll inside the page (not on this shell wrapper). */
-  const routeUsesInternalScroll = routeKey === 'chat' || routeKey === 'notes' || routeKey === 'space' || routeKey === 'assistant' || routeKey === 'automations' || routeKey === 'calendar' || routeKey === 'tasks' || routeKey === 'user-model' || routeKey === 'debug';
+  const routeUsesInternalScroll = routeKey === 'chat' || routeKey === 'notes' || routeKey === 'space' || routeKey === 'assistant' || routeKey === 'automations' || routeKey === 'calendar' || routeKey === 'tasks' || routeKey === 'user-model' || routeKey === 'debug' || pathname.startsWith('/projects/');
   const reservePageScrollGutters = !isSettingsRoute && (!routeUsesInternalScroll || usesWorkbenchCanvas);
 
   return (

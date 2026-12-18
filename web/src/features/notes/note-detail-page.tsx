@@ -12,7 +12,7 @@ export function NoteDetailPage() {
   const returnPath = useMemo(() => safeInternalReturnPath(
     searchParams.get("returnTo"),
     "/notes",
-    ["/chat", "/assistant", "/space", "/notes", "/tasks"],
+    ["/chat", "/assistant", "/projects", "/space", "/notes", "/tasks"],
   ), [searchParams]);
 
   const handleBack = useCallback(() => {

@@ -103,7 +103,7 @@ describe('chat product previews', () => {
     expect(attention.textContent).not.toContain('Duplicate reminder');
     expect(attention.textContent).not.toContain('Old failure');
     expect(attention.querySelector('a')?.getAttribute('href')).toBe('/chat/c1?view=full&task=approval');
-    expect(container.querySelector('a[href="/tasks"]')).not.toBeNull();
+    expect(container.querySelector('a[href*="/projects/p1/tasks"]')).not.toBeNull();
   });
 
   it('merges recent updates and results in time order and removes repeated summaries', async () => {
@@ -184,10 +184,11 @@ describe('chat product previews', () => {
     await render('/projects/p1');
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('Unable to load');
   });
-  it('omits the full page link for retired project pages and closes on Escape', async () => {
+  it('provides a full page link and closes on Escape', async () => {
     const onClose = await render('/projects/p1?agentId=coder', true);
     const dialog = document.querySelector('[role="dialog"]')!;
-    expect(dialog.textContent).not.toContain('Open full page');
+    const href = dialog.querySelector('a')?.getAttribute('href');
+    expect(href).toBe('/projects/p1?agentId=coder&returnTo=%2Fchat%2Fc1%3Fview%3Dfull');
     act(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
     expect(onClose).toHaveBeenCalledOnce();
   });

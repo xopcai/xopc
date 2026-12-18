@@ -76,7 +76,7 @@ function ReadOnlyProductPreviewModal({ target, backgroundPath, onClose }: { targ
         <header className="flex shrink-0 items-center gap-3 border-b border-edge bg-surface-panel px-5 py-3.5">
           <Dialog.Title className="min-w-0 flex-1 truncate font-medium text-fg">{title}</Dialog.Title>
           <Dialog.Description className="sr-only">{zh ? '查看关联内容，或打开独立页面。' : 'Preview related content or open its full page.'}</Dialog.Description>
-          {target.view !== 'run' && target.kind !== 'project' && <Link to={withReturnTo(target.href, backgroundPath)} className="flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-1.5 text-sm text-accent hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-accent"><ExternalLink className="size-4" aria-hidden />{zh ? '打开独立页面' : 'Open full page'}</Link>}
+          {target.view !== 'run' && <Link to={withReturnTo(target.href, backgroundPath)} className="flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-1.5 text-sm text-accent hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-accent"><ExternalLink className="size-4" aria-hidden />{zh ? '打开独立页面' : 'Open full page'}</Link>}
           <Dialog.Close title={zh ? '关闭预览' : 'Close preview'} aria-label={zh ? '关闭预览' : 'Close preview'} className="flex size-8 shrink-0 items-center justify-center rounded-lg text-fg-muted hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-accent"><X className="size-4" aria-hidden /></Dialog.Close>
         </header>
         <div className={`min-h-0 flex-1 overflow-y-auto overscroll-contain p-5 ${target.kind === 'project' ? 'sm:p-6' : 'sm:p-8'}`}>

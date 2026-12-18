@@ -47,14 +47,14 @@
     "primaryAria": "产品导航",
     "sectionsAria": "页面分区",
     "domains": {
-      "work": "工作",
+      "work": "事项",
       "space": "资料库",
       "capabilities": "能力",
       "apps": "应用",
       "me": "记忆"
     },
     "sections": {
-      "work-tasks": "任务",
+      "work-tasks": "事项",
       "space-library": "资料",
       "capabilities-agents": "智能体",
       "capabilities-skills": "技能",

@@ -213,6 +213,8 @@ describe('flat product primary navigation', () => {
     ['/tasks/calendar', '/tasks'],
     ['/calendar', '/tasks'],
     ['/automations?view=activity', '/tasks'],
+    ['/projects', '/tasks'],
+    ['/projects/example/settings', '/tasks'],
     ['/notes/note-1', '/notes'],
     ['/space', '/notes'],
     ['/apps/demo', '/apps'],
@@ -252,7 +254,7 @@ describe('flat product primary navigation', () => {
     const { visibleLinks } = mockSidebarGeometry();
     const extensions = visibleLinks[3]; // /capabilities/extensions at index 3 (top: 214)
 
-    // Drag Extensions (index 3) up above Tasks (index 0, top: 100).
+    // Drag Capabilities (index 3) up above Work (index 0, top: 100).
     dispatchPointer(extensions, 'pointerdown', { clientX: 60, clientY: 230 });
     dispatchPointer(window, 'pointermove', { clientX: 60, clientY: 110 });
     // Live drop pocket and floating overlay should render during drag.
@@ -503,7 +505,7 @@ describe('flat product primary navigation', () => {
     expect(container.querySelector('a[href="/notes"]')).toBeNull();
     expect(useNavOrderStore.getState().visibleAppCount).toBe(DEFAULT_VISIBLE_NAV_ITEMS - 1);
 
-    // Right-click Tasks → Reset navigation
+    // Right-click Work → Reset navigation
     const tasks = container.querySelector<HTMLAnchorElement>('a[href="/tasks"]')!;
     act(() => {
       tasks.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 80, clientY: 120 }));

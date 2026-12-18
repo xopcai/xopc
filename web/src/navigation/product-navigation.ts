@@ -79,6 +79,7 @@ export function productDomainAtPath(pathname: string): ProductDomainId | null {
   if (
     isPath(pathname, '/chat') ||
     isPath(pathname, '/tasks') ||
+    isPath(pathname, '/projects') ||
     isPath(pathname, '/automations') ||
     isPath(pathname, '/calendar')
   ) {
@@ -99,7 +100,12 @@ export function productDomainAtPath(pathname: string): ProductDomainId | null {
 }
 
 export function productSectionAtLocation(pathname: string, _search = ''): ProductSectionId | null {
-  if (isPath(pathname, '/tasks') || isPath(pathname, '/automations') || isPath(pathname, '/calendar')) {
+  if (
+    isPath(pathname, '/tasks') ||
+    isPath(pathname, '/projects') ||
+    isPath(pathname, '/automations') ||
+    isPath(pathname, '/calendar')
+  ) {
     return 'work-tasks';
   }
   if (isPath(pathname, '/notes') || isPath(pathname, '/space')) {
@@ -152,7 +158,8 @@ export function showsProductSectionHeader(pathname: string): boolean {
   const isTaskDetail = pathname.startsWith('/tasks/')
     && pathname !== '/tasks/automations'
     && pathname !== '/tasks/calendar';
-  if (isPath(pathname, '/chat') || isTaskDetail) return false;
+  const isProjectDetail = pathname.startsWith('/projects/');
+  if (isPath(pathname, '/chat') || isTaskDetail || isProjectDetail) return false;
   const domain = productDomainAtPath(pathname);
   return domain === 'work' || domain === 'space' || domain === 'capabilities';
 }

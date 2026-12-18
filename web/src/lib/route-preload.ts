@@ -2,6 +2,8 @@ export const loadUsagePage = () => import('@/pages/usage-page');
 export const loadAutomationsPage = () => import('@/pages/automations-page');
 export const loadCalendarPage = () => import('@/pages/calendar-page');
 export const loadTaskDetailPage = () => import('@/pages/task-detail-page');
+export const loadProjectsPage = () => import('@/pages/projects-page');
+export const loadProjectDetailPage = () => import('@/pages/project-detail-page');
 export const loadSpacePage = () => import('@/features/space/space-page');
 export const loadNotesPage = () => import('@/pages/notes-page');
 export const loadCapabilitiesPage = () => import('@/features/capabilities/capabilities-page');
@@ -87,6 +89,8 @@ export function preloadRouteForPath(to: string) {
   if (path === '/automations' || path === '/tasks/automations') return preload(loadAutomationsPage);
   if (path === '/calendar' || path.startsWith('/calendar/') || path === '/tasks/calendar') return preload(loadCalendarPage);
   if (path.startsWith('/tasks/')) return preloadTaskDetailPage();
+  if (path === '/projects') return preload(loadProjectsPage);
+  if (path.startsWith('/projects/')) return preload(loadProjectDetailPage);
   if (path === '/space') return preload(loadSpacePage);
   if (path === '/notes') return preload(loadNotesPage);
   if (path.startsWith('/notes/')) return preload(loadNotesPage);

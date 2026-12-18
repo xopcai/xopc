@@ -474,10 +474,14 @@ function SidebarTaskListContent({
       await archiveProject(project.id, project.version);
       refreshSidebar();
       window.dispatchEvent(new CustomEvent('project-updated', { detail: { id: project.id } }));
+      const projectBasePath = `/projects/${encodeURIComponent(project.id)}`;
+      if (pathname === projectBasePath || pathname.startsWith(`${projectBasePath}/`)) {
+        navigate('/projects');
+      }
     } catch {
       // Preserve the current sidebar state when the action fails.
     }
-  }, [refreshSidebar]);
+  }, [navigate, pathname, refreshSidebar]);
 
   const toggleProjectPin = useCallback(async (project: Project) => {
     try {
@@ -499,6 +503,10 @@ function SidebarTaskListContent({
       await deleteProject(projectId, project.version);
       refreshSidebar();
       window.dispatchEvent(new CustomEvent('project-updated', { detail: { id: projectId } }));
+      const projectBasePath = `/projects/${encodeURIComponent(projectId)}`;
+      if (pathname === projectBasePath || pathname.startsWith(`${projectBasePath}/`)) {
+        navigate('/projects');
+      }
     } catch {
       // Preserve the current sidebar state when the action fails.
     }

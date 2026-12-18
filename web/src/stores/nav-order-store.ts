@@ -29,7 +29,15 @@ function readOrder(): string[] {
   try {
     const v2 = parseIdArray(globalThis.localStorage?.getItem(NAV_ORDER_STORAGE_KEY));
     if (v2 !== null) {
-      return [...new Set(v2.map((id) => (id.startsWith('nav:capabilities-') ? 'nav:capabilities' : id)))];
+      return [
+        ...new Set(
+          v2.map((id) => {
+            if (id.startsWith('nav:capabilities-')) return 'nav:capabilities';
+            if (id === 'nav:work-projects') return 'nav:work-tasks';
+            return id;
+          }),
+        ),
+      ];
     }
     // Only migrate extension pages the user explicitly promoted into the top visible slots.
     const legacy = parseIdArray(globalThis.localStorage?.getItem(LEGACY_NAV_ORDER_STORAGE_KEY));
