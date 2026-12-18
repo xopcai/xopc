@@ -6,6 +6,7 @@ import { TaskPhaseHistory } from '@/features/tasks/task-phase-history';
 import { TaskSchedulePanel } from '@/features/tasks/task-schedule-panel';
 import { TaskScheduleDialog } from '@/features/tasks/task-schedule-dialog';
 import { TaskCurrentAction } from '@/features/tasks/task-current-action';
+import { TaskExternalActions } from '@/features/tasks/task-external-actions';
 import { TaskHeaderTitle } from '@/features/tasks/task-header-title';
 import { findTaskScroller } from '@/features/tasks/task-section-scroll';
 import type { TaskChangedEvent, TaskCommand, TaskCriterionReview, TaskPatchRequest, TaskPhase, TaskPriority } from '@xopcai/gateway-contract';
@@ -44,7 +45,6 @@ import { useRightWorkspaceStore } from '@/stores/right-workspace-store';
 import { formatMediumDateTime } from '@/lib/date-formatters';
 import { cn } from '@/lib/cn';
 import { safeInternalReturnPath, withReturnTo } from '@/lib/navigation-return';
-import { WORK_PATH } from '@/navigation/product-navigation';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
 import { usePageHeaderStore } from '@/stores/page-header-store';
@@ -306,8 +306,8 @@ export function TaskDetailView({ taskId, presentation, backgroundPath, onDeleted
     .join('\u0000') ?? '';
   const returnPath = useMemo(() => safeInternalReturnPath(
     searchParams.get('returnTo'),
-    WORK_PATH,
-    [WORK_PATH, '/projects', '/chat', '/notes', '/tasks'],
+    '/tasks',
+    ['/tasks', '/projects', '/chat', '/notes', '/assistant'],
   ), [searchParams]);
   const taskHref = useCallback((relatedTaskId: string) => presentation === 'modal' && backgroundPath
     ? taskDetailModalHref(backgroundPath, relatedTaskId)
@@ -1244,6 +1244,7 @@ export function TaskDetailView({ taskId, presentation, backgroundPath, onDeleted
           {showCurrentAction ? (
             <TaskCurrentAction ref={currentActionRef} detail={detail} executorName={activeExecutorName} language={language} showDiscussAction={false} onUpdated={(updated) => { void mutateDetail(updated, { revalidate: false }); }} />
           ) : null}
+          <TaskExternalActions key={taskId} taskId={taskId} language={language} />
 
           {hasDeliveryContent ? (
             <section data-task-section="results" ref={resultsRef} tabIndex={-1} aria-labelledby="task-results-heading" className="scroll-mt-24 space-y-3">

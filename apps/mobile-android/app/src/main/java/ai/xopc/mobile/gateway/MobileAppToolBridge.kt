@@ -124,7 +124,7 @@ internal object MobileAppToolBridge {
           val state = runOnMainBlocking {
             hooks?.readUIState() ?: MobileAppUIStateSnapshot(
               activeTab = "ada",
-              visibleTabs = listOf("ada", "conversations", "workbench", "notes", "library"),
+              visibleTabs = listOf("ada", "conversations", "notes", "library"),
               appearance = AppearancePreference.read(context),
               colorPreset = AppearancePreference.readScheme(context),
               language = Locale.getDefault().toLanguageTag(),
@@ -146,7 +146,7 @@ internal object MobileAppToolBridge {
           }
           val tab = args.optString("tab").takeIf { args.has("tab") && it.isNotEmpty() }
           val spaceId = args.optString("spaceId").takeIf { args.has("spaceId") && it.isNotEmpty() }
-          if (target == "tab" && (tab == null || tab !in setOf("ada", "conversations", "workbench", "notes", "library"))) {
+          if (target == "tab" && (tab == null || tab !in setOf("ada", "conversations", "notes", "library"))) {
             fail("INVALID_ARGUMENTS")
             return
           }

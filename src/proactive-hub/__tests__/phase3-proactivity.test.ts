@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import type { AutomationEvent } from '../../automations/domain/types.js';
-import { buildMobileChatStarters } from '../../home-intelligence/chat-starters.js';
+import { buildMobileChatStarters } from '../../gateway/chat-starters.js';
 import { closeXopcDatabase, openXopcDatabase, resetXopcDatabaseSingletonForTest } from '../../storage/sqlite/index.js';
 import {
   listActiveConsumedAttentionKeys,
@@ -77,7 +77,7 @@ describe('Phase 3 Proactivity: Graduated Autonomy, Cross-Surface Sync, Endpoint 
   it('suppresses cross-surface consumed & active snoozed items in mobile starters while expiring past snoozes', () => {
     recordAttentionConsumption(OWNER, {
       itemKey: 'opportunity:opp-done',
-      surface: 'workbench',
+      surface: 'ada_chat',
       action: 'done',
     }, NOW);
     recordAttentionConsumption(OWNER, {

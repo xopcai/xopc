@@ -77,13 +77,12 @@ class SpacesRuntimeTest {
       defaultTimeZone = tz,
     )
 
-    assertEquals(5, resolved.visibleBottomTabs.size)
+    assertEquals(4, resolved.visibleBottomTabs.size)
     assertEquals(MobileTab.Ada, resolved.visibleBottomTabs.first())
     assertEquals(
       listOf(
         MobileTab.Ada,
         MobileTab.Conversations,
-        MobileTab.Workbench,
         MobileTab.PinnedSpace("morning-brief"),
         MobileTab.PinnedSpace("work-focus"),
       ),
@@ -296,6 +295,25 @@ class SpacesRuntimeTest {
     assertTrue(settingsSheet.contains("固定到底部导航栏"))
     assertTrue(settingsSheet.contains("编辑底部导航"))
     assertTrue(settingsSheet.contains("管理全部应用"))
+  }
+
+  @Test
+  fun legacyWorkbenchOrderBackfillsVacatedShortcutSlots() {
+    val layout = SpacesLayout(
+      desktopPins = listOf("local-water"),
+      mobilePins = emptyList(),
+      replacedMobileTabs = listOf(ReplaceableMobileTab.Conversations, ReplaceableMobileTab.Notes, ReplaceableMobileTab.Library),
+      mobileTabOrder = listOf("workbench", "more"),
+      schedules = emptyMap(),
+      updatedAtMs = 42L,
+    )
+    val resolved = SpaceScheduleResolver.resolveMobileTabLayout(
+      layout = layout,
+      installedExtensionIds = setOf("local-water"),
+      preferFourCoreTabs = true,
+    )
+    assertEquals(listOf(ReplaceableMobileTab.Conversations, ReplaceableMobileTab.Notes), resolved.relocatedCoreTabs)
+    assertEquals(listOf(MobileTab.Library, MobileTab.Ada, MobileTab.More), resolved.visibleBottomTabs)
   }
 
   private fun sha256Hex(bytes: ByteArray): String =

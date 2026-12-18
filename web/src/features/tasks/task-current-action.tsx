@@ -6,7 +6,6 @@ import { Link, useNavigate } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { ChatMarkdownRenderer } from '@/features/chat/rendering/markdown/chat-markdown-renderer';
 import {
-  acknowledgeWorkbenchFollowUpApi,
   formatOneShotFollowUpStatus,
   OneShotFollowUpDialog,
   stopOneShotFollowUpApi,
@@ -33,7 +32,6 @@ export function TaskCurrentAction({ detail, executorName, language, onUpdated, r
   const [followUpDialogId, setFollowUpDialogId] = useState<string | null>(null);
   const [followUpBusy, setFollowUpBusy] = useState(false);
   const [followUpNotice, setFollowUpNotice] = useState<string | null>(null);
-  const [ackBusy, setAckBusy] = useState(false);
 
   const pausedWait = detail.waits.find((wait) => wait.kind === 'paused');
   const actionableWaits = detail.allowedCommands.includes('resolve_wait') && !pausedWait
@@ -61,11 +59,6 @@ export function TaskCurrentAction({ detail, executorName, language, onUpdated, r
           ?? (zh ? '任务尚未开始，可开始执行或设置执行时间。' : 'Start the task or set an execution time.')), language);
 
   const primaryFollowUp = detail.oneShotFollowUps?.[0];
-  const unreadWorkbenchAlert = primaryFollowUp?.destination === 'workbench'
-    && primaryFollowUp.outreach?.state === 'published'
-    && primaryFollowUp.outreach.acknowledgedAt === null
-    ? primaryFollowUp.outreach
-    : null;
 
   async function refreshTaskDetail() {
     try {
@@ -92,17 +85,6 @@ export function TaskCurrentAction({ detail, executorName, language, onUpdated, r
       await refreshTaskDetail();
     } finally {
       setFollowUpBusy(false);
-    }
-  }
-
-  async function handleAcknowledgeWorkbenchAlert() {
-    if (!unreadWorkbenchAlert || ackBusy) return;
-    setAckBusy(true);
-    try {
-      await acknowledgeWorkbenchFollowUpApi(unreadWorkbenchAlert.outreachId);
-      await refreshTaskDetail();
-    } finally {
-      setAckBusy(false);
     }
   }
 
@@ -163,33 +145,6 @@ export function TaskCurrentAction({ detail, executorName, language, onUpdated, r
         </Button>
       )}
     </div>
-
-    {unreadWorkbenchAlert && (
-      <div
-        role="status"
-        data-workbench-followup-unread
-        className="mt-3 flex flex-wrap items-start justify-between gap-3 rounded-lg border border-accent/35 bg-accent-soft/45 px-3.5 py-3 text-sm"
-      >
-        <div className="min-w-0 flex-1 space-y-1">
-          <p className="flex items-center gap-1.5 text-xs font-semibold text-accent-fg">
-            <Bell className="size-3.5 shrink-0" aria-hidden />
-            {zh ? '约定提醒已到达' : 'Scheduled follow-up reminder'}
-          </p>
-          <p className="text-xs leading-5 text-fg">
-            {unreadWorkbenchAlert.text || (zh ? '到约定检查时刻，该待决项仍需你处理。' : 'This pending item still requires your decision.')}
-          </p>
-        </div>
-        <Button
-          type="button"
-          variant="secondary"
-          className="min-h-8 shrink-0 px-2.5 text-xs"
-          disabled={ackBusy}
-          onClick={() => void handleAcknowledgeWorkbenchAlert()}
-        >
-          {ackBusy ? (zh ? '确认中' : 'Confirming') : (zh ? '知道了' : 'Acknowledge')}
-        </Button>
-      </div>
-    )}
 
     {primaryFollowUp && (
       <div

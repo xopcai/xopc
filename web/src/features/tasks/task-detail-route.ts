@@ -1,5 +1,4 @@
 export const TASK_DETAIL_MODAL_PARAM = 'task';
-export const WORK_TASK_REVIEW_PARAM = 'reviewTask';
 
 export function taskChatHref(taskId: string): string {
   return `/chat/task/${encodeURIComponent(taskId)}`;

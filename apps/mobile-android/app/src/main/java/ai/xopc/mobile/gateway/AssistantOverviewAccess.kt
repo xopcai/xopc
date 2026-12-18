@@ -14,19 +14,39 @@ internal data class AssistantWork(
       "allocating", "queued", "running", "verifying", "waiting", "in_progress",
     ))
 }
-internal data class AssistantWorkPage(val current: List<AssistantWork>, val history: List<AssistantWork>, val total: Int)
+internal data class AssistantWorkPage(val current: List<AssistantWork>, val history: List<AssistantWork>, val total: Int,
+  val inboxPendingCount: Int = 0)
 internal data class AssistantDelivery(
   val id: String, val title: String, val taskTitle: String?, val conversationId: String?,
   val target: ConversationTarget?, val media: ConversationMedia?, val musicJob: String?,
 )
 internal data class AssistantDeliveryPage(val items: List<AssistantDelivery>, val nextOffset: Int?)
+internal data class AssistantPendingItem(val id: String, val title: String, val summary: String,
+  val draft: String?, val proposal: String?, val requiresApproval: Boolean)
 
 class AssistantOverviewAccess internal constructor(private val gateway: GatewaySession, private val automations: AutomationRepository) {
   private val proactivity = ProactivityRepository(gateway)
+  internal val taskExternalActions = TaskExternalActionsAccess(gateway)
+
+  internal fun pending(gatewayId: String): List<AssistantPendingItem> = gateway.withActiveGateway(gatewayId) {
+    payload("/api/proactive/inbox?limit=100").getJSONArray("items").objects().map { row ->
+      val draft = row.optJSONObject("preparedPayload")?.text("preparedDraft")
+      val proposal = row.optJSONObject("proposedAction")
+      AssistantPendingItem(row.getString("id"), row.getString("title"), row.getString("summary"), draft,
+        proposal?.text("label"), draft != null || (proposal != null && proposal.optString("kind") != "acknowledge"))
+    }
+  }
+
+  internal fun resolvePending(gatewayId: String, id: String, action: String): Unit = gateway.withActiveGateway(gatewayId) {
+    val segment = URLEncoder.encode(id, "UTF-8").replace("+", "%20")
+    val body = JSONObject().put("action", action).put("idempotencyKey", "ada-inbox:$action:$id").toString()
+    gateway.request("/api/proactive/inbox/$segment/act", "POST", body)
+  }
 
   internal fun work(offset: Int, limit: Int = 10): AssistantWorkPage {
     val data = payload("/api/assistant/activity?view=work&limit=$limit&offset=$offset")
-    return AssistantWorkPage(tasks(data.getJSONArray("current")), tasks(data.getJSONArray("items")), data.getInt("total"))
+    return AssistantWorkPage(tasks(data.getJSONArray("current")), tasks(data.getJSONArray("items")), data.getInt("total"),
+      data.optInt("inboxPendingCount"))
   }
 
   internal fun deliveries(offset: Int, assistantConversationId: String): AssistantDeliveryPage {

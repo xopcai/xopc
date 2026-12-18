@@ -36,7 +36,6 @@ import type {
   SpaceShareCreateRequest,
   SpaceShareCreateResponse,
   SpaceShareListResponse,
-  SpacesGlancesResponse,
   SpacesLayout,
   SpacesLayoutPatch,
   StoreAppCatalogItem,
@@ -327,10 +326,6 @@ export async function captureToSpace(input: SpaceCaptureRequest): Promise<SpaceC
     method: 'POST',
     body: JSON.stringify(input),
   });
-}
-
-export async function getSpaceGlances(): Promise<SpacesGlancesResponse> {
-  return fetchJson<SpacesGlancesResponse>(apiUrl('/api/spaces/glances'));
 }
 
 export async function listSpaceRecipes(appId: string): Promise<SpaceRecipeListResponse> {

@@ -135,7 +135,7 @@ export const useNavOrderStore = create<NavOrderStoreState>((set, get) => ({
 
     // Retain unavailable extensions so temporarily disabling one preserves its preference.
     const currentSet = new Set(nextOrdered);
-    const preservedHidden = state.order.filter((id) => !currentSet.has(id) && id !== itemId);
+    const preservedHidden = state.order.filter((id) => id.startsWith('ext:') && !currentSet.has(id) && id !== itemId);
     const nextOrder = [...nextOrdered, ...preservedHidden];
 
     set({ order: nextOrder, visibleAppCount: nextVisible });
@@ -168,7 +168,7 @@ export const useNavOrderStore = create<NavOrderStoreState>((set, get) => ({
     nextOrdered.splice(targetIndex, 0, itemId);
 
     const currentSet = new Set(nextOrdered);
-    const preservedHidden = state.order.filter((id) => !currentSet.has(id) && id !== itemId);
+    const preservedHidden = state.order.filter((id) => id.startsWith('ext:') && !currentSet.has(id) && id !== itemId);
     const nextOrder = [...nextOrdered, ...preservedHidden];
 
     set({ order: nextOrder, visibleAppCount: nextVisible });

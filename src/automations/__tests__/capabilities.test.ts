@@ -104,8 +104,8 @@ describe('automation state capability', () => {
       id: 'managed-refresh',
       name: 'Managed refresh',
       trigger: { kind: 'schedule', schedule: { kind: 'interval', everyMs: 30_000 } },
-      action: { kind: 'system', capability: 'home.advisor.refresh' },
-      management: { owner: 'home-intelligence', editable: ['enabled', 'trigger'], runnable: true, deletable: false },
+      action: { kind: 'system', capability: 'proactivity.tick' },
+      management: { owner: 'proactivity', editable: ['enabled', 'trigger'], runnable: true, deletable: false },
     });
     const dispatcher = createProductDispatcher(undefined, { getAutomations: () => service });
     const call = (operation: string, input: unknown, key: string) => dispatcher.call(operation, input, caller,
@@ -124,7 +124,7 @@ describe('automation state capability', () => {
 
     await expect(call('xopc.automations.create', {
       name: 'Forged system action', trigger: { kind: 'manual' },
-      action: { kind: 'system', capability: 'home.advisor.refresh' },
+      action: { kind: 'system', capability: 'proactivity.tick' },
     }, 'forged-system')).rejects.toMatchObject({ code: 'INVALID_INPUT' });
   });
   it('shares draft receipts across surfaces without repeating model calls or creating automations', async () => {

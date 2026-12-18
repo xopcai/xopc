@@ -18,7 +18,6 @@ import { SpaceRecipeStore } from '../../../../local-apps/recipe-store.js';
 import { SpaceRecordsStore } from '../../../../local-apps/records-store.js';
 import type { LocalAppService } from '../../../../local-apps/service.js';
 import { SpaceShareService } from '../../../../local-apps/share-service.js';
-import { evaluateSpaceGlances } from '../../../../local-apps/surfacing-evaluator.js';
 import type { LocalApp } from '../../../../local-apps/types.js';
 import { closeXopcDatabase, openXopcDatabase } from '../../../../storage/sqlite/connection.js';
 import { getSqliteDatabase } from '../../../../storage/sqlite/index.js';
@@ -282,7 +281,7 @@ describe('local-app-spaces mobile creation routes (authenticated running Gateway
     }
   });
 
-  it('routes Living Spaces M1 endpoints (promote, capture, inbox review, feeds, glances) through authenticated lazy bundles', async () => {
+  it('routes Living Spaces M1 endpoints (promote, capture, inbox review, feeds) through authenticated lazy bundles', async () => {
     openXopcDatabase({ path: ':memory:' });
     const auth = { mode: 'token' as const, token: 'living-spaces-m1-token' };
     const tempDir = mkdtempSync(join(tmpdir(), 'xopc-living-http-'));
@@ -392,7 +391,6 @@ describe('local-app-spaces mobile creation routes (authenticated running Gateway
         blueprints,
         shares,
         promotion,
-        getGlances: () => evaluateSpaceGlances({ apps, layoutStore: layout, recordsStore: records }),
       },
     } as unknown as GatewayService;
 
@@ -409,7 +407,7 @@ describe('local-app-spaces mobile creation routes (authenticated running Gateway
 
     try {
       // Unauthenticated request rejected
-      expect((await fetch(`${base}/api/spaces/glances`)).status).toBe(401);
+      expect((await fetch(`${base}/api/spaces/layout`)).status).toBe(401);
 
       // 1. POST /api/local-apps/promote (browser tabs -> seeded Space)
       const promoRes = await fetch(`${base}/api/local-apps/promote`, {
@@ -460,14 +458,7 @@ describe('local-app-spaces mobile creation routes (authenticated running Gateway
       expect(pendingBody.records).toHaveLength(1);
       expect(pendingBody.pendingInboxCount).toBe(1);
 
-      // 4. GET /api/spaces/glances
-      const glancesRes = await fetch(`${base}/api/spaces/glances`, { headers });
-      expect(glancesRes.status).toBe(200);
-      const glancesBody = (await glancesRes.json()) as { glances: Array<{ appId: string; pendingInboxCount: number }> };
-      expect(glancesBody.glances[0]?.appId).toBe(promoted.appId);
-      expect(glancesBody.glances[0]?.pendingInboxCount).toBe(1);
-
-      // 5. POST /api/local-apps/:appId/records/:collection/:recordId/review
+      // 4. POST /api/local-apps/:appId/records/:collection/:recordId/review
       const reviewRes = await fetch(
         `${base}/api/local-apps/${promoted.appId}/records/${captured.collection}/${captured.recordId}/review`,
         {

@@ -178,7 +178,7 @@ export function SidebarTaskListDialogs({
                   variant="primary"
                   disabled={creatingProject || !createProjectName.trim()}
                 >
-                  {creatingProject ? projectsText.home.creating : projectsText.create}
+                  {creatingProject ? projectsText.creating : projectsText.create}
                 </Button>
               </div>
             </form>

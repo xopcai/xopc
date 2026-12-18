@@ -129,11 +129,6 @@ export class AutomationActionExecutor {
   private readonly handlers = new Map<AutomationActionKind, AutomationExecutorRegistration>();
 
   constructor() {
-    this.register('routine', { mode: 'never' }, async (input, action) => {
-      if (!this.deps.executeRoutine) return { status: 'failed', error: 'Routine executor is unavailable' };
-      return this.deps.executeRoutine({ action, run: input.run, signal: input.signal, deadlineAtMs: input.deadlineAtMs,
-        onConversation: async id => { await input.hooks.onRunPatch?.({ conversationId: id }); } });
-    });
     this.register('browser_workflow', {
       mode: 'transient_only',
       classify: error => /temporar|timeout|timed out|unavailable|econn|network/i.test(String(error)),

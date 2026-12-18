@@ -9,6 +9,7 @@ import { getAssistant, resolveMessageReactionsEnabled, type AssistantRecord } fr
 import { isAssistantSchedule, assistantScheduleInput } from '../../../assistant/schedules.js';
 import { AutomationScheduleSchema } from '../../../automations/domain/validation.js';
 import { getAutomation } from '../../../automations/storage/index.js';
+import { countPendingProactiveItems } from '../../../proactive-hub/repository.js';
 import { runSqliteWriteTransaction } from '../../../storage/sqlite/transaction.js';
 import { listDeliverables } from '../../../tasks/task-deliverables.js';
 import { legacyNaturalModel } from '../../../voice/realtime/omniRoute.js';
@@ -227,7 +228,11 @@ export function registerAssistantRoutes(authenticated: Hono, deps: Authenticated
     if (view === 'work') {
       const conversationId = record?.state === 'ready' ? record.conversationId : null;
       const recent = conversationId ? tasks.listRecentEnded(conversationId, limit, offset) : { items: [], total: 0 };
-      return c.json({ ok: true, payload: { ...recent, current: conversationId && offset === 0 ? tasks.listCurrent(conversationId) : [] } });
+      return c.json({ ok: true, payload: {
+        ...recent,
+        current: conversationId && offset === 0 ? tasks.listCurrent(conversationId) : [],
+        inboxPendingCount: conversationId && offset === 0 ? countPendingProactiveItems(ownerId) : 0,
+      } });
     }
     if (!record || record.state !== 'ready') return c.json({ ok: true, payload: { items: [], total: 0 } });
     return c.json({ ok: true, payload: tasks.list(record.conversationId, limit, { offset, order: 'recent' }) });

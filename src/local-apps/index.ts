@@ -48,7 +48,6 @@ export {
   SpaceShareService,
   type SpaceShareServiceDeps,
 } from './share-service.js';
-export { evaluateSpaceGlances } from './surfacing-evaluator.js';
 export { buildLocalAppBundleManifest } from './bundle-archive.js';
 export {
   encodeLocalAppAcceptanceConfig,

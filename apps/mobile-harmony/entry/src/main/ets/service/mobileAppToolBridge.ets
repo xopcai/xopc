@@ -78,7 +78,7 @@ const WRITE_TOOLS: string[] = [
 ];
 
 const VALID_OPEN_TARGETS: string[] = ['tab', 'space', 'spaces_hub', 'bottom_tab_editor', 'settings', 'search'];
-const VALID_TABS: string[] = ['ada', 'conversations', 'workbench', 'notes', 'library'];
+const VALID_TABS: string[] = ['ada', 'conversations', 'notes', 'library'];
 const VALID_APPEARANCES: string[] = ['system', 'light', 'dark'];
 const VALID_PRESETS: string[] = ['default', 'porcelain', 'emerald', 'clay'];
 

@@ -1,3 +1,4 @@
+import { generateKeyPairSync } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -10,6 +11,8 @@ import { AgentCatalogRepository } from '../../agent-catalog/repository.js';
 import { createFollowUpTool } from '../../agent/tools/follow-up-tool.js';
 import { ConfigSchema } from '../../config/schema.js';
 import { createHonoApp } from '../../gateway/hono/app.js';
+import { signedDeviceHeaders } from '../../gateway/security/__tests__/signed-device-headers.js';
+import { DEFAULT_BROWSER_EXTENSION_SCOPES, DEFAULT_MOBILE_SCOPES } from '../../gateway/security/gateway-scopes.js';
 import type { GatewayService } from '../../gateway/service.js';
 import {
   enqueueDue,
@@ -23,11 +26,13 @@ import { assistantAgentId, assistantConversationId } from '../../assistant/repos
 import { setSessionConfig } from '../../storage/sqlite/config-repository.js';
 import { closeXopcDatabase, openXopcDatabase, resetXopcDatabaseSingletonForTest } from '../../storage/sqlite/connection.js';
 import { createConversation } from '../../storage/sqlite/conversation-repository.js';
+import { createDevice, issueDeviceTokenPair } from '../../storage/sqlite/device-access-repository.js';
 import { DurableState } from '../../storage/sqlite/durable-state.js';
 import { getSqliteDatabase } from '../../storage/sqlite/transaction.js';
 import { appendTranscriptEntry } from '../../storage/sqlite/transcript-repository.js';
 import { TaskRepository } from '../../tasks/task-repository.js';
 import { collectAttentionLiveContext, collectSignalReadOnlyContext } from '../context-probe.js';
+import { AUTONOMY_STREAKS_NAMESPACE, listAutonomyPromotions, type AutonomyStreakRecord } from '../graduated-autonomy.js';
 import {
   saveProactiveItem,
 } from '../repository.js';
@@ -62,6 +67,118 @@ describe('Proactive upgrades: live context probes, watch delegation, action clos
     catalog.create({ id: assistantAgentId(ownerId), profile: { name: 'Ada' } }, { ready: true });
     createConversation({ agentId: assistantAgentId(ownerId), sourceChannel: 'webchat', customData: { assistant: true } }, '', conversationId);
     setSessionConfig(conversationId, { fixedModel: true }, dir);
+  });
+
+  it('resolves Ada inbox items through authenticated HTTP without treating acknowledgements as autonomy approvals', async () => {
+    const token = 'ada-pending-journey-token';
+    const executeApprovedAction = vi.fn(() => ({
+      kind: 'approve_draft' as const, taskId: 'synthetic-approved-task', summary: 'Draft accepted', executedAt: Date.now(),
+    }));
+    const hub = new ProactiveHubService({ ownerId, getConfig: () => config, isConversationAvailable: () => true, executeApprovedAction });
+    const app = createHonoApp({ service: {
+      currentConfig: config,
+      getResolvedAuth: () => ({ mode: 'token', token }), getAuthToken: () => token,
+      isGatewayReady: () => true, emit: vi.fn(), proactiveHubInstance: hub,
+    } as unknown as GatewayService });
+    const save = (id: string, draft = false) => saveProactiveItem({
+      id, ownerId, agentId: assistantAgentId(ownerId), coalesceKey: id, idempotencyKey: id, sourceEventIds: [],
+      tier: 'tier_a_inbox', category: draft ? 'prepared_draft' : 'info', state: 'ready', validUntil: Date.now() + 60_000,
+      title: draft ? 'Review the fixture draft' : 'Review the fixture summary', summary: 'Synthetic Ada item',
+      provenance: { source: 'fixture', eventType: 'fixture', trust: 'system', coalescedCount: 1, reason: 'Test', evidenceRefs: [],
+        score: { actionability: 1, urgency: 0, novelty: 1, preparedness: 0, disruptionPenalty: 0, netScore: 2 } },
+      ...(draft ? { preparedPayload: { verifiedFacts: [], evidenceRefs: [], preparedDraft: 'Synthetic draft' } } : {}),
+    });
+    const handled = [save('notice-one'), save('notice-two'), save('notice-three')];
+    const prepared = save('prepared-one', true);
+    const digest = save('digest-one');
+    const server = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 });
+    try {
+      if (!server.listening) await once(server, 'listening');
+      const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+      const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+      const inbox = `${base}/api/proactive/inbox`;
+      const work = `${base}/api/assistant/activity?view=work`;
+      const act = (id: string, action: string) => fetch(`${inbox}/${id}/act`, {
+        method: 'POST', headers, body: JSON.stringify({ action, idempotencyKey: `ada-inbox:${action}:${id}` }),
+      });
+      expect((await fetch(inbox)).status).toBe(401);
+      expect(await (await fetch(work, { headers })).json()).toMatchObject({ payload: { inboxPendingCount: 5 } });
+      for (const item of handled) expect((await act(item.id, 'approve')).status).toBe(200);
+      expect(executeApprovedAction).not.toHaveBeenCalled();
+      expect(listAutonomyPromotions(ownerId)).toEqual([]);
+      expect((await act(digest.id, 'move_to_digest')).status).toBe(200);
+      const approved = await act(prepared.id, 'approve');
+      expect(await approved.json()).toMatchObject({ payload: { state: 'acted', humanResolution: {
+        executedAction: { taskId: 'synthetic-approved-task' },
+      } } });
+      expect((await act(prepared.id, 'approve')).status).toBe(200);
+      expect(executeApprovedAction).toHaveBeenCalledTimes(1);
+      expect(new DurableState<AutonomyStreakRecord>(AUTONOMY_STREAKS_NAMESPACE, ownerId).entries().map(([, streak]) => streak.consecutiveApprovals)).toEqual([1]);
+      expect(await (await fetch(inbox, { headers })).json()).toMatchObject({ payload: { items: [] } });
+      expect(await (await fetch(work, { headers })).json()).toMatchObject({ payload: { inboxPendingCount: 0 } });
+
+      // Paired mobile device (without gateway.admin) can read and resolve proactive inbox items; browser extensions cannot.
+      const mobileItem = save('mobile-item-one');
+      const mobileKeys = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+      const mobileDevice = createDevice({
+        displayName: 'Paired iPhone',
+        platform: 'ios',
+        publicKeyJwk: mobileKeys.publicKey.export({ format: 'jwk' }),
+        scopes: [...DEFAULT_MOBILE_SCOPES],
+      });
+      const mobileToken = issueDeviceTokenPair(mobileDevice.id).accessToken;
+
+      const extKeys = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+      const extDevice = createDevice({
+        displayName: 'Chrome Extension',
+        platform: 'chrome',
+        extensionId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        publicKeyJwk: extKeys.publicKey.export({ format: 'jwk' }),
+        scopes: [...DEFAULT_BROWSER_EXTENSION_SCOPES],
+      });
+      const extToken = issueDeviceTokenPair(extDevice.id).accessToken;
+
+      const mobileInboxRes = await fetch(inbox, {
+        headers: signedDeviceHeaders(mobileKeys.privateKey, mobileToken, '/api/proactive/inbox', 'GET'),
+      });
+      expect(mobileInboxRes.status).toBe(200);
+      expect(await mobileInboxRes.json()).toMatchObject({
+        ok: true,
+        payload: { items: [expect.objectContaining({ id: mobileItem.id })] },
+      });
+
+      const extInboxRes = await fetch(inbox, {
+        headers: signedDeviceHeaders(extKeys.privateKey, extToken, '/api/proactive/inbox', 'GET'),
+      });
+      expect(extInboxRes.status).toBe(403);
+
+      const actPath = `/api/proactive/inbox/${mobileItem.id}/act`;
+      const actBody = JSON.stringify({ action: 'move_to_digest', idempotencyKey: 'mobile-act-1' });
+      const extActRes = await fetch(`${base}${actPath}`, {
+        method: 'POST',
+        headers: signedDeviceHeaders(extKeys.privateKey, extToken, actPath, 'POST', actBody, {
+          'Content-Type': 'application/json',
+        }),
+        body: actBody,
+      });
+      expect(extActRes.status).toBe(403);
+
+      const mobileActRes = await fetch(`${base}${actPath}`, {
+        method: 'POST',
+        headers: signedDeviceHeaders(mobileKeys.privateKey, mobileToken, actPath, 'POST', actBody, {
+          'Content-Type': 'application/json',
+        }),
+        body: actBody,
+      });
+      expect(mobileActRes.status).toBe(200);
+      expect(await mobileActRes.json()).toMatchObject({
+        ok: true,
+        payload: { id: mobileItem.id, state: 'buffered_digest' },
+      });
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
   });
 
   afterEach(() => {

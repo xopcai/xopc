@@ -211,14 +211,14 @@ describe('AutomationService', () => {
     const automation = await service.create({
       name: 'Refresh suggestions',
       trigger: { kind: 'manual' },
-      action: { kind: 'system', capability: 'home.advisor.refresh' },
-      management: { owner: 'home-intelligence', editable: ['enabled', 'trigger'], runnable: true, deletable: false },
+      action: { kind: 'system', capability: 'proactivity.tick' },
+      management: { owner: 'proactivity', editable: ['enabled', 'trigger'], runnable: true, deletable: false },
     });
     const queued = await service.runNow(automation.id);
     const finished = await waitFor(() => service.getRun(queued.id), run => run?.status === 'succeeded');
     expect(finished).toMatchObject({ status: 'succeeded', summary: 'refresh queued' });
     expect(executeSystemAction).toHaveBeenCalledWith({
-      capability: 'home.advisor.refresh', automationId: automation.id, runId: queued.id,
+      capability: 'proactivity.tick', automationId: automation.id, runId: queued.id,
     });
   });
 

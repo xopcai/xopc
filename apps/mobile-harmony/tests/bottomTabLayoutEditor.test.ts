@@ -28,16 +28,16 @@ describe('HarmonyOS bottom tab layout editor', () => {
   it('previews edits to the current four-tab dock without mutating the saved layout', () => {
     const saved = createEmptySpacesLayout();
     const visible = (layout: typeof saved) => resolveMobileTabLayout(layout, installed, [], 0, true).visibleBottomTabs;
-    const draft = editModernBottomTabs(saved, visible(saved), 'notes', 3, 'insert')!;
+    const draft = editModernBottomTabs(saved, visible(saved), 'library', 3, 'insert')!;
 
-    expect(visible(saved)).toEqual(['conversations', 'ada', 'workbench', 'more']);
-    expect(visible(draft)).toEqual(['conversations', 'ada', 'workbench', 'notes', 'more']);
+    expect(visible(saved)).toEqual(['conversations', 'ada', 'notes', 'more']);
+    expect(visible(draft)).toEqual(['conversations', 'ada', 'notes', 'library', 'more']);
     expect(editModernBottomTabs(draft, visible(draft), 'more', -1, 'remove')).toBeNull();
 
     const pinned = editModernBottomTabs(draft, visible(draft), pinnedSpaceTabId('brief'), 2, 'replace')!;
     const removed = editModernBottomTabs(pinned, visible(pinned), pinnedSpaceTabId('brief'), -1, 'remove')!;
-    expect(visible(pinned)).toEqual(['conversations', 'ada', pinnedSpaceTabId('brief'), 'notes', 'more']);
-    expect(visible(removed)).toEqual(['conversations', 'ada', 'notes', 'more']);
+    expect(visible(pinned)).toEqual(['conversations', 'ada', pinnedSpaceTabId('brief'), 'library', 'more']);
+    expect(visible(removed)).toEqual(['conversations', 'ada', 'library', 'more']);
     expect(removed.mobilePins).toEqual([]);
   });
 
@@ -55,41 +55,40 @@ describe('HarmonyOS bottom tab layout editor', () => {
   it('defaults the phone shell to four tabs and honors smaller saved layouts', () => {
     const defaults = createEmptySpacesLayout();
     expect(resolveMobileTabLayout(defaults, [], [], 0, true).visibleBottomTabs)
-      .toEqual(['conversations', 'ada', 'workbench', 'more']);
+      .toEqual(['conversations', 'ada', 'notes', 'more']);
+    expect(resolveMobileTabLayout({ ...defaults, replacedMobileTabs: ['library'] }, [], [], 0, true)
+      .visibleBottomTabs).toEqual(['ada', 'conversations', 'notes']);
     expect(resolveMobileTabLayout({ ...defaults, replacedMobileTabs: ['notes', 'library'] }, [], [], 0, true)
-      .visibleBottomTabs).toEqual(['ada', 'conversations', 'workbench']);
-    expect(resolveMobileTabLayout({ ...defaults, replacedMobileTabs: ['notes', 'library', 'workbench'] }, [], [], 0, true)
       .visibleBottomTabs).toEqual(['ada', 'conversations']);
   });
 
-  it('replaces the More shortcut in place and can put Progress back', () => {
+  it('replaces the More shortcut in place and can put Notes back', () => {
     const layout = createEmptySpacesLayout();
     const visible = resolveMobileTabLayout(layout, [], [], 0, true).visibleBottomTabs;
-    expect(shortcutReplacementTargets(visible, 'notes')).toEqual(['workbench']);
-    expect(replaceShortcut(layout, visible, 'notes', 'conversations')).toBeNull();
-    const updated = replaceShortcut(layout, visible, 'notes', 'workbench')!;
-    expect(updated.mobileTabOrder).toEqual(['conversations', 'notes', 'more']);
+    expect(shortcutReplacementTargets(visible, 'library')).toEqual(['notes']);
+    expect(replaceShortcut(layout, visible, 'library', 'conversations')).toBeNull();
+    const updated = replaceShortcut(layout, visible, 'library', 'notes')!;
+    expect(updated.mobileTabOrder).toEqual(['conversations', 'library', 'more']);
     const pinned = resolveMobileTabLayout(updated, [], [], 0, true).visibleBottomTabs;
-    expect(pinned).toEqual(['conversations', 'ada', 'notes', 'more']);
-    expect(shortcutReplacementTargets(pinned, 'notes')).toEqual([]);
-    expect(resolveMobileTabLayout(replaceShortcut(updated, pinned, 'workbench', 'notes')!, [], [], 0, true)
+    expect(pinned).toEqual(['conversations', 'ada', 'library', 'more']);
+    expect(shortcutReplacementTargets(pinned, 'library')).toEqual([]);
+    expect(resolveMobileTabLayout(replaceShortcut(updated, pinned, 'notes', 'library')!, [], [], 0, true)
       .visibleBottomTabs).toEqual(visible);
   });
 
   it('pins replacing a specific native tab and relocates only that tab', () => {
-    const updated = pinSpaceToLayout(createEmptySpacesLayout(), 'brief', undefined, 'workbench');
+    const updated = pinSpaceToLayout(createEmptySpacesLayout(), 'brief', undefined, 'notes');
     expect(updated.mobilePins.map((p) => p.extensionId)).toEqual(['brief']);
-    expect(updated.replacedMobileTabs).toEqual(['workbench']);
+    expect(updated.replacedMobileTabs).toEqual(['notes']);
 
     const resolved = resolveMobileTabLayout(updated, installed);
     expect(resolved.visibleBottomTabs).toEqual([
       'ada',
       'conversations',
-      'notes',
       'library',
       pinnedSpaceTabId('brief'),
     ]);
-    expect(resolved.relocatedCoreTabs).toEqual(['workbench']);
+    expect(resolved.relocatedCoreTabs).toEqual(['notes']);
   });
 
   it('evaluates drops on Ada, full native slots, pinned replacement, and pinned swap', () => {
@@ -97,7 +96,7 @@ describe('HarmonyOS bottom tab layout editor', () => {
     const twoPins = pinSpaceToLayout(onePin, 'bills', undefined, 'notes');
 
     expect(evaluateBottomTabDrop(twoPins, 'habits', 'ada', installed).kind).toBe('locked-ada');
-    expect(evaluateBottomTabDrop(twoPins, 'habits', 'workbench', installed).kind).toBe('slots-full');
+    expect(evaluateBottomTabDrop(twoPins, 'habits', 'conversations', installed).kind).toBe('slots-full');
     expect(evaluateBottomTabDrop(twoPins, 'habits', pinnedSpaceTabId('brief'), installed)).toEqual({
       kind: 'replace-pinned',
       slot: 0,
@@ -117,9 +116,9 @@ describe('HarmonyOS bottom tab layout editor', () => {
     const onePin = pinSpaceToLayout(createEmptySpacesLayout(), 'brief', undefined, 'library');
     const twoPins = pinSpaceToLayout(onePin, 'bills', undefined, 'notes');
 
-    const swappedNative = restoreRelocatedNativeTabInLayout(twoPins, 'library', 'workbench');
+    const swappedNative = restoreRelocatedNativeTabInLayout(twoPins, 'library', 'conversations');
     expect(swappedNative.mobilePins.map((p) => p.extensionId)).toEqual(['brief', 'bills']);
-    expect(swappedNative.replacedMobileTabs).toEqual(['workbench', 'notes']);
+    expect(swappedNative.replacedMobileTabs).toEqual(['conversations', 'notes']);
 
     const restored = restoreRelocatedNativeTabInLayout(twoPins, 'library');
     expect(restored.mobilePins.map((p) => p.extensionId)).toEqual(['brief']);
@@ -151,7 +150,6 @@ describe('HarmonyOS bottom tab layout editor', () => {
       'ada',
       'notes',
       'conversations',
-      'workbench',
       'library',
     ]);
 
@@ -160,25 +158,23 @@ describe('HarmonyOS bottom tab layout editor', () => {
     expect(reorderVisibleTabInLayout(movedNotesFirst, 'library', 0, installed)).toEqual(movedNotesFirst);
 
     // Dragging back to default order collapses mobileTabOrder cleanly
-    const restoredOrder = reorderVisibleTabInLayout(movedNotesFirst, 'notes', 3, installed);
+    const restoredOrder = reorderVisibleTabInLayout(movedNotesFirst, 'notes', 2, installed);
     expect(restoredOrder.mobileTabOrder).toEqual([]);
     expect(hasBottomTabCustomization(restoredOrder)).toBe(false);
   });
 
   it('supports 2-5 variable tabs: drag-out shrinks, drag-in adds when <5, replaces when full at 5', () => {
-    // 5 -> 4 -> 3 -> 2 by dragging native tabs out (no forced replacement)
-    const fourTabs = removeVisibleTabFromBottomBar(createEmptySpacesLayout(), 'library', installed);
-    expect(fourTabs).not.toBeNull();
-    expect(resolveMobileTabLayout(fourTabs!, installed).visibleBottomTabs).toEqual([
+    // 4 -> 3 -> 2 by dragging native tabs out (no forced replacement)
+    const threeTabs = removeVisibleTabFromBottomBar(createEmptySpacesLayout(), 'library', installed);
+    expect(threeTabs).not.toBeNull();
+    expect(resolveMobileTabLayout(threeTabs!, installed).visibleBottomTabs).toEqual([
       'ada',
       'conversations',
-      'workbench',
       'notes',
     ]);
-    expect(resolveMobileTabLayout(fourTabs!, installed).relocatedCoreTabs).toEqual(['library']);
+    expect(resolveMobileTabLayout(threeTabs!, installed).relocatedCoreTabs).toEqual(['library']);
 
-    const threeTabs = removeVisibleTabFromBottomBar(fourTabs!, 'notes', installed);
-    const twoTabs = removeVisibleTabFromBottomBar(threeTabs!, 'workbench', installed);
+    const twoTabs = removeVisibleTabFromBottomBar(threeTabs!, 'notes', installed);
     expect(resolveMobileTabLayout(twoTabs!, installed).visibleBottomTabs).toEqual(['ada', 'conversations']);
     // Cannot shrink below 2 tabs
     expect(removeVisibleTabFromBottomBar(twoTabs!, 'conversations', installed)).toBeNull();
@@ -192,13 +188,13 @@ describe('HarmonyOS bottom tab layout editor', () => {
       'conversations',
     ]);
 
-    const addedNative = insertRelocatedNativeTabIntoBottomBar(addedSpace!, 'workbench', 3, installed);
+    const addedNative = insertRelocatedNativeTabIntoBottomBar(addedSpace!, 'notes', 3, installed);
     expect(addedNative).not.toBeNull();
     expect(resolveMobileTabLayout(addedNative!, installed).visibleBottomTabs).toEqual([
       'ada',
       pinnedSpaceTabId('brief'),
       'conversations',
-      'workbench',
+      'notes',
     ]);
 
     // Dragging a second app onto a slot when at 4/5 also ADDS instead of replacing (4 -> 5)
@@ -209,27 +205,27 @@ describe('HarmonyOS bottom tab layout editor', () => {
       pinnedSpaceTabId('brief'),
       pinnedSpaceTabId('bills'),
       'conversations',
-      'workbench',
+      'notes',
     ]);
     expect(fiveTabs!.mobilePins.map((p) => p.extensionId)).toEqual(['brief', 'bills']);
 
     // Now FULL at 5/5: dragging relocated native tab onto pinned 'brief' REPLACES it in place
     const replacedAtFull = dropRelocatedNativeTabIntoBottomBar(
       fiveTabs!,
-      'notes',
+      'library',
       pinnedSpaceTabId('brief'),
       installed,
     );
     expect(replacedAtFull).not.toBeNull();
     expect(resolveMobileTabLayout(replacedAtFull!, installed).visibleBottomTabs).toEqual([
       'ada',
-      'notes',
+      'library',
       pinnedSpaceTabId('bills'),
       'conversations',
-      'workbench',
+      'notes',
     ]);
 
-    // Dragging pinned 'bills' out shrinks 5 -> 4 (does not force-restore 'library')
+    // Dragging pinned 'bills' out shrinks 5 -> 4
     const shrunkAfterUnpin = removeVisibleTabFromBottomBar(
       replacedAtFull!,
       pinnedSpaceTabId('bills'),
@@ -238,12 +234,12 @@ describe('HarmonyOS bottom tab layout editor', () => {
     expect(shrunkAfterUnpin).not.toBeNull();
     expect(resolveMobileTabLayout(shrunkAfterUnpin!, installed).visibleBottomTabs).toEqual([
       'ada',
-      'notes',
+      'library',
       'conversations',
-      'workbench',
+      'notes',
     ]);
     expect(shrunkAfterUnpin!.mobilePins).toEqual([]);
-    expect(resolveMobileTabLayout(shrunkAfterUnpin!, installed).relocatedCoreTabs).toEqual(['library']);
+    expect(resolveMobileTabLayout(shrunkAfterUnpin!, installed).relocatedCoreTabs).toEqual([]);
   });
 
   it('normalizes whitespace and fallbacks for bottom tab display labels', () => {

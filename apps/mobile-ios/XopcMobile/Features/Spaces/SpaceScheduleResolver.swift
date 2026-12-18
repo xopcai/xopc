@@ -65,7 +65,7 @@ enum SpaceScheduleResolver {
         if preferFourCoreTabs, !hasModernOrder, layout.replacedMobileTabs.isEmpty, resolvedPinIDs.isEmpty {
             return ResolvedMobileTabLayout(
                 visibleBottomTabs: MobileTab.primaryTabs,
-                relocatedCoreTabs: [.notes, .library],
+                relocatedCoreTabs: [.library],
                 activeScheduledSpaceIDs: scheduledSet
             )
         }
@@ -101,10 +101,10 @@ enum SpaceScheduleResolver {
     }
 
     private static func relocatedCoreTabs(_ existing: [ReplaceableMobileTab], pinCount: Int) -> [ReplaceableMobileTab] {
-        let fallbackReplacementOrder: [ReplaceableMobileTab] = [.library, .notes, .workbench, .conversations]
+        let fallbackReplacementOrder: [ReplaceableMobileTab] = [.library, .notes, .conversations]
         var replaced: [ReplaceableMobileTab] = []
-        let minReplaced = pinCount
-        let maxReplaced = min(4, 3 + pinCount)
+        let minReplaced = max(0, MobileTab.coreTabs.count + pinCount - BottomTabLayoutEditor.maxBottomTabs)
+        let maxReplaced = min(3, 2 + pinCount)
         for tab in existing where replaced.count < maxReplaced {
             if !replaced.contains(tab) {
                 replaced.append(tab)
@@ -129,6 +129,11 @@ enum SpaceScheduleResolver {
                 tab = ReplaceableMobileTab(rawValue: token)?.mobileTab
             }
             if let tab, allowedTabs.contains(tab), !shortcuts.contains(tab) {
+                shortcuts.append(tab)
+            }
+        }
+        for tab in allowedTabs where shortcuts.count < 3 {
+            if !shortcuts.contains(tab) {
                 shortcuts.append(tab)
             }
         }

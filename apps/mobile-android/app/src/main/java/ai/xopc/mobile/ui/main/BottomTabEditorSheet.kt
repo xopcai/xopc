@@ -144,7 +144,6 @@ internal fun BottomTabEditorSheet(
 
   fun nativeLabel(tab: ReplaceableMobileTab): String = when (tab) {
     ReplaceableMobileTab.Conversations -> "对话"
-    ReplaceableMobileTab.Workbench -> "工作台"
     ReplaceableMobileTab.Notes -> "笔记"
     ReplaceableMobileTab.Library -> "资料库"
   }
@@ -152,7 +151,6 @@ internal fun BottomTabEditorSheet(
   fun tabLabel(tab: MobileTab): String = when (tab) {
     MobileTab.Ada -> adaLabel
     MobileTab.Conversations -> "对话"
-    MobileTab.Workbench -> "工作台"
     MobileTab.Notes -> "笔记"
     MobileTab.Library -> "资料库"
     MobileTab.More -> "更多"
@@ -1290,7 +1288,6 @@ private fun EditorSlotIcon(
       active = selected,
     )
     MobileTab.Conversations -> Icon(painterResource(R.drawable.tab_conversations), null, Modifier.size(18.dp), tint = tint)
-    MobileTab.Workbench -> Icon(painterResource(R.drawable.tab_progress), null, Modifier.size(18.dp), tint = tint)
     MobileTab.Notes -> Icon(painterResource(R.drawable.tab_notes), null, Modifier.size(18.dp), tint = tint)
     MobileTab.Library -> Icon(painterResource(R.drawable.action_folder), null, Modifier.size(18.dp), tint = tint)
     MobileTab.More -> Icon(painterResource(R.drawable.action_capabilities), null, Modifier.size(18.dp), tint = tint)
@@ -1311,7 +1308,6 @@ private fun EditorSlotIcon(
 private fun NativeTabIcon(tab: ReplaceableMobileTab, tint: Color) {
   val res = when (tab) {
     ReplaceableMobileTab.Conversations -> R.drawable.tab_conversations
-    ReplaceableMobileTab.Workbench -> R.drawable.tab_progress
     ReplaceableMobileTab.Notes -> R.drawable.tab_notes
     ReplaceableMobileTab.Library -> R.drawable.action_folder
   }

@@ -9,7 +9,7 @@ import {
 } from '../storage/sqlite/ai-usage-repository.js';
 import { findSessionInputByRunId } from '../storage/sqlite/session-input-repository.js';
 import { createLogger } from '../utils/logger.js';
-import { getOvernightTemplate } from './overnight-templates.js';
+import { getOvernightTemplateBudget } from './overnight-templates.js';
 import { resolveTaskLocale } from './task-language.js';
 import { recordTaskLiveBudget, type TaskLiveBudgetSnapshot } from './task-live-activity.js';
 import { TaskRepository } from './task-repository.js';
@@ -345,7 +345,7 @@ export function resolveTaskBudgetPolicyForSession(
   if (!task || !delegationPolicy) return undefined;
 
   const isOvernight = delegationPolicy.executionMode === 'overnight';
-  const templateBudget = getOvernightTemplate(delegationPolicy.templateId)?.defaultBudget;
+  const templateBudget = getOvernightTemplateBudget(delegationPolicy.templateId);
   const limits: TaskBudgetSpec | undefined = delegationPolicy.budget
     ? { ...(isOvernight ? templateBudget : undefined), ...delegationPolicy.budget }
     : isOvernight

@@ -8,7 +8,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 
 /**
- * Top-level mobile tabs (5 core fixed slots + reserved dynamic pinned-space slot).
+ * Top-level mobile tabs (4 core fixed slots + reserved dynamic pinned-space slot).
  */
 internal sealed interface MobileTab {
   val key: String
@@ -19,10 +19,6 @@ internal sealed interface MobileTab {
 
   data object Conversations : MobileTab {
     override val key: String = "conversations"
-  }
-
-  data object Workbench : MobileTab {
-    override val key: String = "workbench"
   }
 
   data object Notes : MobileTab {
@@ -42,8 +38,8 @@ internal sealed interface MobileTab {
   }
 
   companion object {
-    val primaryTabs: List<MobileTab> = listOf(Conversations, Ada, Workbench, More)
-    val coreTabs: List<MobileTab> = listOf(Ada, Conversations, Workbench, Notes, Library)
+    val primaryTabs: List<MobileTab> = listOf(Conversations, Ada, Notes, More)
+    val coreTabs: List<MobileTab> = listOf(Ada, Conversations, Notes, Library)
   }
 }
 
@@ -165,6 +161,10 @@ internal sealed interface MobileRoute {
 
   data object NotesBrowse : MobileRoute {
     override val routeKey: String = "notesBrowse"
+  }
+
+  data object TasksBrowse : MobileRoute {
+    override val routeKey: String = "tasksBrowse"
   }
 
   data object ProjectsBrowse : MobileRoute {
@@ -542,21 +542,21 @@ internal data class MobileNavSnapshot(
       sidebarOpen = false,
     )
     is PushNavTarget.TaskDetail -> copy(
-      selectedTab = MobileTab.Workbench,
-      stacks = stacks + (MobileTab.Workbench to listOf(MobileRoute.TaskDetail(target.taskId))),
+      selectedTab = MobileTab.More,
+      stacks = stacks + (MobileTab.More to listOf(MobileRoute.TaskDetail(target.taskId))),
       sidebarOpen = false,
     )
     is PushNavTarget.TaskChat -> copy(
-      selectedTab = MobileTab.Workbench,
-      stacks = stacks + (MobileTab.Workbench to listOf(
+      selectedTab = MobileTab.More,
+      stacks = stacks + (MobileTab.More to listOf(
         MobileRoute.TaskDetail(target.taskId),
         MobileRoute.TaskChat(taskId = target.taskId, conversationId = target.conversationId),
       )),
       sidebarOpen = false,
     )
     is PushNavTarget.AutomationRun -> copy(
-      selectedTab = MobileTab.Workbench,
-      stacks = stacks + (MobileTab.Workbench to listOf(
+      selectedTab = MobileTab.More,
+      stacks = stacks + (MobileTab.More to listOf(
         MobileRoute.Automations,
         MobileRoute.AutomationRun(target.runId),
       )),
@@ -651,7 +651,6 @@ internal data class MobileNavSnapshot(
     fun defaultStacks(): Map<MobileTab, List<MobileRoute>> = mapOf(
       MobileTab.Ada to emptyList(),
       MobileTab.Conversations to emptyList(),
-      MobileTab.Workbench to emptyList(),
       MobileTab.Notes to emptyList(),
       MobileTab.Library to emptyList(),
       MobileTab.More to emptyList(),

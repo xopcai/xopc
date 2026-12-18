@@ -76,14 +76,6 @@ export function registerLocalAppSpacesRoutes(app: Hono, deps: AuthenticatedRoute
     }
   });
 
-  app.get('/api/spaces/glances', (c) => {
-    try {
-      return c.json(deps.service.localApps.getGlances());
-    } catch (error) {
-      return capabilityHttpError(c, error);
-    }
-  });
-
   app.post('/api/local-apps/promote', async (c) => {
     try {
       const raw = await c.req.json().catch(() => null);

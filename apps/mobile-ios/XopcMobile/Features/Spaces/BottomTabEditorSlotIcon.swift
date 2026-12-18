@@ -14,8 +14,6 @@ struct BottomTabEditorSlotIcon: View {
             AssistantAvatar(configuration: configuration, agent: assistant, size: 19, active: selected, working: false)
         case .conversations:
             Image(systemName: selected ? "bubble.left.and.bubble.right.fill" : "bubble.left.and.bubble.right").font(.caption.weight(.semibold))
-        case .workbench:
-            Image(systemName: selected ? "square.grid.2x2.fill" : "square.grid.2x2").font(.caption.weight(.semibold))
         case .notes:
             Image(systemName: "note.text").font(.caption.weight(.semibold))
         case .library:

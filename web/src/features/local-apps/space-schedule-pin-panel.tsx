@@ -13,7 +13,6 @@ const WEEKDAY_LABELS_EN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 const TAB_LABELS: Record<ReplaceableMobileTab, { zh: string; en: string }> = {
   conversations: { zh: '对话', en: 'Chats' },
-  workbench: { zh: '工作台', en: 'Work' },
   notes: { zh: '笔记', en: 'Notes' },
   library: { zh: '资料库', en: 'Library' },
 };
@@ -168,7 +167,7 @@ export function SpaceSchedulePinPanel({
                 value={tab}
                 onChange={(event) => onChangeReplacedTab(index, event.target.value as ReplaceableMobileTab)}
               >
-                {(['library', 'notes', 'workbench', 'conversations'] as ReplaceableMobileTab[]).map((candidate) => (
+                {(['library', 'notes', 'conversations'] as ReplaceableMobileTab[]).map((candidate) => (
                   <SelectOption key={candidate} value={candidate}>
                     {zh ? TAB_LABELS[candidate].zh : TAB_LABELS[candidate].en}
                   </SelectOption>

@@ -4,7 +4,7 @@ import { TaskPhaseSchema, TaskWaitSchema } from './task-lifecycle.js';
 import { TaskDetailResponseSchema, TaskListResponseSchema, TaskPrioritySchema, TaskRunReceiptSchema } from './tasks.js';
 import { TaskRunSchema, TaskRunEventSchema } from './task-runs.js';
 import { AutomationSchema, AutomationRunSchema, AutomationRunEventSchema, AutomationMetricsSchema } from './automations.js';
-import { TaskValueMetricsSchema } from './home.js';
+import { TaskValueMetricsSchema } from './tasks.js';
 import {
   LocalAppDetailSchema,
   LocalAppRecordSchema,

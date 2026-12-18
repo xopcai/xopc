@@ -208,3 +208,63 @@ describe('existing configuration after assistant realtime voice removal', () => 
     expect(writeTextAtomicSync).not.toHaveBeenCalled();
   });
 });
+
+describe('existing configuration after Workbench removal', () => {
+  it('loads and removes retired userContext.homeIntelligence without changing other userContext values', () => {
+    const path = configFile({
+      ...settings,
+      userContext: {
+        homeIntelligence: { enabled: true, refreshOnContextChange: false },
+        contextPlanning: { maxKnowledge: 6 },
+      },
+    });
+
+    const config = loadConfig(path);
+    expect(config.userContext.contextPlanning.maxKnowledge).toBe(6);
+    expect(config.userContext).not.toHaveProperty('homeIntelligence');
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({
+      ...settings,
+      userContext: { contextPlanning: { maxKnowledge: 6 } },
+    });
+    loadConfig(path);
+    expect(writeTextAtomicSync).toHaveBeenCalledTimes(1);
+  });
+
+  it('upgrades userContext containing only homeIntelligence or combined with personalIdle rename', () => {
+    const onlyHome = configFile({
+      ...settings,
+      userContext: { homeIntelligence: null },
+    });
+    expect(loadConfig(onlyHome).userContext).not.toHaveProperty('homeIntelligence');
+    expect(JSON.parse(readFileSync(onlyHome, 'utf8'))).toEqual({
+      ...settings,
+      userContext: {},
+    });
+
+    const combined = configFile({
+      ...settings,
+      userContext: {
+        homeIntelligence: { enabled: true },
+        contextPlanning: { compaction: { personalIdle: { enabled: false, idleMs: 45_000 } } },
+      },
+    });
+    const loaded = loadConfig(combined);
+    expect(loaded.userContext).not.toHaveProperty('homeIntelligence');
+    expect(loaded.userContext.contextPlanning.compaction.assistantIdle).toMatchObject({
+      enabled: false,
+      idleMs: 45_000,
+    });
+  });
+
+  it('keeps strict validation for unknown userContext keys alongside retired homeIntelligence', () => {
+    expect(ConfigSchema.safeParse({ ...settings, userContext: { homeIntelligence: { enabled: true } } }).success).toBe(false);
+    const path = configFile({
+      ...settings,
+      userContext: { homeIntelligence: { enabled: true }, unknownUserContextKey: true },
+    });
+    const original = readFileSync(path, 'utf8');
+    expect(() => readConfigFileSnapshot(path)).toThrow();
+    expect(readFileSync(path, 'utf8')).toBe(original);
+    expect(writeTextAtomicSync).not.toHaveBeenCalled();
+  });
+});

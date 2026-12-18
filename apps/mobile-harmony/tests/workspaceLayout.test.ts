@@ -15,8 +15,6 @@ describe('workspace list loading layout', () => {
     );
     expect(workspace).not.toContain("if (this.section === 'tasks') {\n        Row({ space: 8 })");
     expect(home).toContain('XopcDockSearchBar({');
-    expect(home).toContain('dockSearchQuery: this.selectedIndex === 1 ? this.dockSearchQuery');
-    expect(workspace).toContain("@Monitor('dockSearchQuery')");
   });
 
   it('keeps file search above navigable rows without adding a loading row', () => {

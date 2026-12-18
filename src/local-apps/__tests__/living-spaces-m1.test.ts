@@ -13,7 +13,6 @@ import { SpaceFeedStore } from '../feed-store.js';
 import { SpacesLayoutStore } from '../layout-store.js';
 import { SpacePromotionService } from '../promotion-service.js';
 import { SpaceRecordsStore } from '../records-store.js';
-import { evaluateSpaceGlances } from '../surfacing-evaluator.js';
 import type { LocalApp } from '../types.js';
 
 function seedLocalAppRow(app: { id: string; extensionId: string; projectId: string; name: string; workspaceRoot: string }): LocalApp {
@@ -47,7 +46,7 @@ function seedLocalAppRow(app: { id: string; extensionId: string; projectId: stri
   };
 }
 
-describe('Living Spaces M1: inbox records, feeds, promotion, and surfacing glances', () => {
+describe('Living Spaces M1: inbox records, feeds, and promotion', () => {
   let tempDir: string;
   let workspaceRoot: string;
 
@@ -229,7 +228,7 @@ describe('Living Spaces M1: inbox records, feeds, promotion, and surfacing glanc
     expect(pending.records[0]?.sourceOrigin?.url).toBe('https://example.com/flights/tyo');
   });
 
-  it('promotes browser tabs into a seeded Space, supports deduplicated quick capture, and evaluates glances', async () => {
+  it('promotes browser tabs into a seeded Space and supports deduplicated quick capture', async () => {
     const records = new SpaceRecordsStore();
     const layout = new SpacesLayoutStore();
     const feeds = new SpaceFeedStore();
@@ -298,16 +297,5 @@ describe('Living Spaces M1: inbox records, feeds, promotion, and surfacing glanc
       reviewState: 'pending',
     });
     expect(capturedDup.deduplicated).toBe(true);
-
-    const glances = evaluateSpaceGlances({
-      apps: createdApps,
-      layoutStore: layout,
-      recordsStore: records,
-    });
-    expect(glances.glances).toHaveLength(1);
-    expect(glances.glances[0]?.pendingInboxCount).toBe(1);
-    expect(glances.glances[0]?.reasonBadge).toBe('1 条待确认');
-    expect(glances.glances[0]?.previewItems).toHaveLength(2);
-    expect(glances.recommendedMobileDynamicAppId).toBe(promoted.appId);
   });
 });

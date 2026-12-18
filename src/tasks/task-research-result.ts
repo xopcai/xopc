@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 
-import { TaskFollowUpHintSchema, TaskResearchResultSchema, TurnOutcomeDeliverableSchema, type TaskResearchResult } from '@xopcai/gateway-contract';
+import { TaskResearchResultSchema, TurnOutcomeDeliverableSchema, type TaskResearchResult } from '@xopcai/gateway-contract';
 import { z } from 'zod';
 
 import { extractProfileAgentId } from '../config/agent-profile.js';
@@ -33,7 +33,6 @@ const log = createLogger('TaskResearchResult');
 const RESEARCH_REVIEW_TIMEOUT_MS = 75_000;
 const text = z.string().trim().min(1);
 export const TaskResearchSubmissionSchema = z.object({
-  followUp: TaskFollowUpHintSchema.optional(),
   finalText: text.max(16_000).optional(),
   finalArtifactIds: z.array(text).max(50).refine(ids => new Set(ids).size === ids.length, 'Duplicate final artifact IDs').optional(),
   replacementArtifactIds: z.array(text).min(1).max(50)
@@ -74,7 +73,7 @@ function replaceFinalArtifacts(
 function comparableReviewInput(result: TaskResearchResult) {
   return JSON.stringify({
     sources: result.sources, claims: result.claims.map(({ id, statement, kind, sourceIds }) => ({ id, statement, kind, sourceIds })),
-    finalText: result.finalText, taskResultHash: result.taskResultHash, followUp: result.followUp,
+    finalText: result.finalText, taskResultHash: result.taskResultHash,
   });
 }
 
@@ -89,7 +88,6 @@ export function mergeResearchSubmission(input: TaskResearchSubmission, previous?
   for (const source of input.sources) sources.set(source.id, source);
   const refs = new Set([...claims.values()].flatMap(claim => claim.sourceIds));
   return TaskResearchSubmissionSchema.parse({ ...input, finalText: input.finalText ?? previous.finalText,
-    followUp: input.followUp ?? previous.followUp,
     claims: [...claims.values()], sources: [...sources.values()].filter(source => refs.has(source.id)) });
 }
 const ReviewSchema = z.object({
@@ -318,7 +316,6 @@ export async function submitTaskResearchResult(conversationId: string, toolCallI
   const link = new TaskConversationRepository().resolveActiveExecutionSession(conversationId);
   const run = link && new TaskRunRepository().getActiveRoot(link.taskId);
   if (!link || !run || run.conversationId !== conversationId || !['running', 'verifying'].includes(run.status)) throw new Error('No active Task execution');
-  if (getSqliteDatabase().prepare('SELECT 1 FROM home_followup_steps WHERE task_id=?').get(link.taskId) && !submitted.followUp) throw new Error('A continuing goal needs followUp: next_step with nextStep/reason, waiting with waitingFor, or review_goal with reason. This never completes the parent goal.');
   const previous = currentTaskResearchResult(run.id);
   const input = mergeResearchSubmission({ ...submitted, mode: submitted.mode ?? (previous ? 'amend' : 'replace') }, previous);
   const task = new TaskRepository().require(link.taskId);
@@ -328,7 +325,6 @@ export async function submitTaskResearchResult(conversationId: string, toolCallI
   if (input.finalText && (!finalText || finalText === 'NO_REPLY')) throw new Error('Submit the actual final chat text.');
   const { rows, tools } = taskResearchEvidence(conversationId);
   let result = TaskResearchResultSchema.parse({ version: 1, contractVersion: task.latestContractVersion,
-    ...(input.followUp ? {followUp:input.followUp} : {}),
     ...(finalText ? { finalText } : {}),
     instructionSequence: taskInstructionSequence(task.id), sources: bindResearchSources(input, tools),
     claims: input.claims.map(claim => ({ ...claim, support: 'unreviewed' })),
@@ -424,7 +420,7 @@ export async function submitTaskResearchResult(conversationId: string, toolCallI
     && input.claims.length === 0
     && (isLightweightDefaultContract(task.contract) || criteria.length === 0);
   if (useHostFastVerification) {
-    const hasDeliverable = Boolean(finalText || (result.finalArtifactIds?.length ?? 0) > 0 || result.followUp);
+    const hasDeliverable = Boolean(finalText || (result.finalArtifactIds?.length ?? 0) > 0);
     const note = hasDeliverable
       ? 'Verified by host deliverable and provenance inspection.'
       : 'No final text or published deliverable was supplied.';

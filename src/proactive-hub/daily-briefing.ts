@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 
-import type { CalendarOccurrence, HomeAdvisor } from '@xopcai/gateway-contract';
+import type { CalendarOccurrence } from '@xopcai/gateway-contract';
 
 import { CalendarService } from '../calendar/index.js';
 import { summarizeAiUsageForTask } from '../storage/sqlite/ai-usage-repository.js';
@@ -102,7 +102,6 @@ export interface GenerateDailyBriefingInput {
   locale: 'zh' | 'en';
   timezone?: string;
   now?: number;
-  advisor?: HomeAdvisor;
   calendarOccurrences?: readonly CalendarOccurrence[];
   proactiveItems?: readonly ProactiveItem[];
   bufferedDigestItems?: readonly ProactiveItem[];
@@ -419,23 +418,6 @@ export function generateDailyBriefing(input: GenerateDailyBriefingInput): DailyB
         meta: sig.provenance.source,
         ...(sig.provenance.matchedProjectId ? { projectId: sig.provenance.matchedProjectId } : {}),
       })),
-    });
-  }
-
-  if (input.advisor?.state === 'ready' && input.advisor.primary.expiresAt > now) {
-    const primary = input.advisor.primary;
-    sections.push({
-      kind: 'recommended',
-      heading: zh
-        ? (input.window === 'morning' ? '今日最值得推进' : '明天可提前准备')
-        : (input.window === 'morning' ? 'Top move today' : 'Worth prepping next'),
-      items: [{
-        id: `opp:${primary.id}`,
-        title: trimTo(primary.title, 160),
-        detail: trimTo(primary.outcome || primary.rationale, 360),
-        meta: primary.ctaLabel || (zh ? '高优先建议' : 'Top recommendation'),
-        ...(primary.projectId ? { projectId: primary.projectId, href: `/projects/${encodeURIComponent(primary.projectId)}` } : {}),
-      }],
     });
   }
 

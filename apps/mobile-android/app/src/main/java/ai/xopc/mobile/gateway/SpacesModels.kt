@@ -6,13 +6,11 @@ import java.util.TimeZone
 
 enum class ReplaceableMobileTab(val wireKey: String) {
   Conversations("conversations"),
-  Workbench("workbench"),
   Notes("notes"),
   Library("library");
 
   internal fun toMobileTab(): MobileTab = when (this) {
     Conversations -> MobileTab.Conversations
-    Workbench -> MobileTab.Workbench
     Notes -> MobileTab.Notes
     Library -> MobileTab.Library
   }
@@ -253,7 +251,6 @@ object SpaceScheduleResolver {
   private val fallbackReplacementOrder = listOf(
     ReplaceableMobileTab.Library,
     ReplaceableMobileTab.Notes,
-    ReplaceableMobileTab.Workbench,
     ReplaceableMobileTab.Conversations,
   )
 
@@ -320,17 +317,18 @@ object SpaceScheduleResolver {
     }
 
     val hasModernOrder = "more" in layout.mobileTabOrder
-    // Legacy native order alone still represented the old five-tab dock.
+    // Legacy native order alone still represented the old dock.
     if (preferFourCoreTabs && !hasModernOrder && layout.replacedMobileTabs.isEmpty() && resolvedPinIds.isEmpty()) {
       return ResolvedMobileTabLayout(
         visibleBottomTabs = MobileTab.primaryTabs,
-        relocatedCoreTabs = listOf(ReplaceableMobileTab.Notes, ReplaceableMobileTab.Library),
+        relocatedCoreTabs = listOf(ReplaceableMobileTab.Library),
         activeScheduledSpaceIds = scheduledSet,
       )
     }
     val replaced = mutableListOf<ReplaceableMobileTab>()
-    val minReplaced = resolvedPinIds.size
-    val maxReplaced = minOf(4, 3 + resolvedPinIds.size)
+    val replaceableCount = ReplaceableMobileTab.entries.size
+    val minReplaced = maxOf(0, replaceableCount + resolvedPinIds.size - 4)
+    val maxReplaced = minOf(replaceableCount, (replaceableCount - 1) + resolvedPinIds.size)
     for (tab in layout.replacedMobileTabs) {
       if (replaced.size >= maxReplaced) break
       if (tab !in replaced) replaced += tab
@@ -358,6 +356,10 @@ object SpaceScheduleResolver {
           ReplaceableMobileTab.fromWireKey(token)?.toMobileTab()
         }
       }.filter { it in defaultNonAda }.distinct().take(3).toMutableList()
+      for (tab in defaultNonAda) {
+        if (shortcuts.size >= 3) break
+        if (tab !in shortcuts) shortcuts.add(tab)
+      }
       shortcuts.add(minOf(1, shortcuts.size), MobileTab.Ada)
       shortcuts.add(MobileTab.More)
       return ResolvedMobileTabLayout(shortcuts, replaced, scheduledSet)

@@ -103,12 +103,4 @@ class ProgressTaskManagementTest {
     assertEquals("HTTP_409", failure?.message)
     assertEquals(listOf("POST"), methods)
   }
-
-  @Test fun reviewActionsRetainOnlyValidTaskTargets() {
-    val action = ProgressHomeAction("task_review", "Review", taskId = "task-1")
-    assertEquals("task-1", action.reviewTaskId)
-    assertNull(action.copy(taskId = null).reviewTaskId)
-    assertNull(action.copy(taskId = "../task").reviewTaskId)
-    assertNull(action.copy(type = "retry_run").reviewTaskId)
-  }
 }

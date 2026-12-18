@@ -5,8 +5,7 @@ import { XOPC_PAGE_PADDING_X } from '../common/designTokens';
 import { xopcSheetOptions } from '../common/dialogActions';
 import { xopcClickEffect, xopcPagerAnimated, xopcPagerDuration } from '../common/motionTokens';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
-import { XopcHomeDelivery, XopcHomeItem, XopcMobileRoute } from '../model/home';
-import { mobileRoute } from '../common/homeProtocol';
+import { XopcMobileRoute } from '../model/home';
 import { XopcNoteIndexEntry } from '../model/note';
 import { XopcWorkspaceItem } from '../model/workspace';
 import { XopcSessionItem } from '../model/chat';
@@ -28,16 +27,8 @@ import { XopcAutomationIdeas } from './AutomationIdeas';
 export struct XopcProjectSpaceView {
   @Local colors: XopcThemeColors = appThemeColors;
   @Param projectId: string = '';
-  @Param attention: XopcHomeItem[] = [];
-  @Computed get projectAttention(): XopcHomeItem[] {
-    return this.attention.filter((item: XopcHomeItem): boolean => item.projectId === this.projectId);
-  }
-  @Param deliveries: XopcHomeDelivery[] = [];
   @Computed get continuingTasks(): XopcWorkspaceItem[] {
     return this.model.tasks.filter((item: XopcWorkspaceItem): boolean => item.status !== 'closed').slice(0, 3);
-  }
-  @Computed get projectDeliveries(): XopcHomeDelivery[] {
-    return this.deliveries.filter((item: XopcHomeDelivery): boolean => item.projectId === this.projectId).slice(0, 5);
   }
   @Event onExit: () => void = (): void => {};
   @Event onNavigate: (route: XopcMobileRoute) => void = (_route: XopcMobileRoute): void => {};
@@ -207,30 +198,6 @@ export struct XopcProjectSpaceView {
       List({ space: 12 }) {
         if (this.model.loading && !this.model.project) {
           ListItem() { XopcListSkeleton() }
-        }
-        if (section === 'overview' && this.projectAttention.length) {
-          ListItem() { XopcSectionLabel({ heading: $r('app.string.needs_you') }) }
-          ForEach(this.projectAttention, (item: XopcHomeItem) => {
-            ListItem() {
-              XopcHubRow({ heading: item.title, summary: item.summary, symbol: $r('sys.symbol.bell'), attention: true,
-                navigable: !!item.openAction, onOpen: (): void => {
-                  const route = mobileRoute(item.openAction?.href ?? '');
-                  if (route) this.onNavigate(route);
-                } })
-            }
-          }, (item: XopcHomeItem): string => item.id)
-        }
-        if ((section === 'overview' || section === 'notes') && this.projectDeliveries.length) {
-          ListItem() { Text($r('app.string.library_recent_results')).fontSize(15).fontWeight(FontWeight.Bold).fontColor(this.colors.secondary) }
-          ForEach(this.projectDeliveries, (item: XopcHomeDelivery) => {
-            ListItem() {
-              XopcHubRow({ heading: item.title, summary: item.summary, symbol: $r('sys.symbol.checkmark_circle'),
-                onOpen: (): void => {
-                  const route = mobileRoute(item.href);
-                  if (route) this.onNavigate(route);
-                } })
-            }
-          }, (item: XopcHomeDelivery): string => item.id + ':' + item.summary)
         }
         if (section === 'sessions') {
           if (this.model.sessionsError) {

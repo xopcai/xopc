@@ -25,6 +25,7 @@ vi.mock('@/lib/fetch', () => ({ fetchJson: vi.fn() }));
 describe('AssistantTaskPanel 3-tab and chat-first Following flow', () => {
   let container: HTMLDivElement;
   let root: ReturnType<typeof createRoot>;
+  let hasPendingItem: boolean;
 
   beforeEach(() => {
     (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean })
@@ -32,11 +33,19 @@ describe('AssistantTaskPanel 3-tab and chat-first Following flow', () => {
     container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
+    hasPendingItem = false;
 
     vi.mocked(fetchJson).mockImplementation(async (url) => {
       const target = String(url);
       if (target.includes('/api/assistant/activity')) {
-        return { ok: true, payload: { items: [], total: 0, current: [] } };
+        return { ok: true, payload: { items: [], total: 0, current: [], inboxPendingCount: Number(hasPendingItem) } };
+      }
+      if (target.includes('/api/proactive/inbox?')) {
+        return { ok: true, payload: { items: hasPendingItem ? [{ id: 'pending-1', title: 'Review meeting notes', summary: 'Three follow-up items' }] : [] } };
+      }
+      if (target.includes('/api/proactive/inbox/pending-1/act')) {
+        hasPendingItem = false;
+        return { ok: true };
       }
       if (target.includes('/clarification')) {
         return { ok: true, payload: { clarification: null } };
@@ -236,6 +245,28 @@ describe('AssistantTaskPanel 3-tab and chat-first Following flow', () => {
       expect.stringContaining('/api/proactivity/focus-rules/rule-1'),
       expect.objectContaining({ method: 'PATCH' }),
     );
+  });
+
+  it('shows proactive items under Ada task attention and updates the count after handling one', async () => {
+    hasPendingItem = true;
+    await act(async () => root.render(
+      <SWRConfig value={{ provider: () => new Map() }}>
+        <MemoryRouter initialEntries={['/assistant']}>
+          <AssistantTaskPanel scope="conversation-1" zh={false} />
+        </MemoryRouter>
+      </SWRConfig>,
+    ));
+    const panel = container.querySelector<HTMLElement>('[role="tabpanel"]:not([hidden])')!;
+    expect(panel.textContent).toContain('Needs your attention');
+    expect(panel.textContent).toContain('Review meeting notes');
+    expect(container.querySelector('[aria-label="1 need attention"]')).not.toBeNull();
+    const handled = [...panel.querySelectorAll('button')].find(button => button.textContent === 'Mark handled');
+    await act(async () => handled!.click());
+    expect(fetchJson).toHaveBeenCalledWith(expect.stringContaining('/api/proactive/inbox/pending-1/act'), expect.objectContaining({
+      method: 'POST', body: JSON.stringify({ action: 'approve', idempotencyKey: 'ada-inbox:approve:pending-1' }),
+    }));
+    expect(panel.textContent).not.toContain('Review meeting notes');
+    expect(container.querySelector('[aria-label="1 need attention"]')).toBeNull();
   });
 
   it('resolves caret offsets inside empty quotes for assistant handoff prompts', () => {

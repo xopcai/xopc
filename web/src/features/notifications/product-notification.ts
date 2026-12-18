@@ -17,7 +17,7 @@ export type ProductNotificationPresentation = {
   target: NotificationTarget;
   waitId?: string;
   status: 'success' | 'error' | 'attention';
-  source: 'chat' | 'task' | 'automation' | 'understanding' | 'home';
+  source: 'chat' | 'task' | 'automation' | 'understanding';
 };
 
 export function parseProductNotification(value: unknown): ProductNotification | null {

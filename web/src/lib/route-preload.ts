@@ -1,10 +1,7 @@
-import { WORK_PATH } from '@/navigation/product-navigation';
-
 export const loadSessionsPage = () => import('@/pages/sessions-page');
 export const loadUsagePage = () => import('@/pages/usage-page');
 export const loadAutomationsPage = () => import('@/pages/automations-page');
 export const loadCalendarPage = () => import('@/pages/calendar-page');
-export const loadHomePage = () => import('@/pages/home-page');
 export const loadTaskDetailPage = () => import('@/pages/task-detail-page');
 export const loadProjectsPage = () => import('@/pages/projects-page');
 export const loadProjectDetailPage = () => import('@/pages/project-detail-page');
@@ -96,7 +93,6 @@ export function preloadRouteForPath(to: string) {
   if (path === '/user-model') return preload(loadUserModelPage);
   if (path === '/automations') return preload(loadAutomationsPage);
   if (path === '/calendar' || path.startsWith('/calendar/')) return preload(loadCalendarPage);
-  if (path === WORK_PATH) return preload(loadHomePage);
   if (path.startsWith('/tasks/')) return preloadTaskDetailPage();
   if (path === '/projects') return preload(loadProjectsPage);
   if (path.startsWith('/projects/')) return preload(loadProjectDetailPage);

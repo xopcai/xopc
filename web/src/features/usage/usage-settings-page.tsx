@@ -139,7 +139,6 @@ export function UsageSettingsPage() {
     'usage.reason.taskJudging': t.reasons.taskJudging,
     'usage.reason.voiceSummary': t.reasons.voiceSummary,
     'usage.reason.voiceSelection': t.reasons.voiceSelection,
-    'usage.reason.homeAdvice': t.reasons.homeAdvice,
     'usage.reason.workDiscovery': t.reasons.workDiscovery,
     'usage.reason.workInvestigation': t.reasons.workInvestigation,
     'usage.reason.discussionAnalysis': t.reasons.discussionAnalysis,

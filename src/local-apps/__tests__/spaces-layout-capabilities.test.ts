@@ -92,12 +92,12 @@ describe('local_apps layout capabilities & mobile_app provider catalog', () => {
       command: 'layout_patch',
       args: {
         mobilePins: [{ slot: 0, extensionId: 'ext-brief', mode: 'fixed' }],
-        replacedMobileTabs: ['workbench'],
+        replacedMobileTabs: ['notes'],
       },
     });
     const patchedJson = JSON.parse((patched.content[0] as { text: string }).text);
     expect(patchedJson.layout.mobilePins).toEqual([{ slot: 0, extensionId: 'ext-brief', mode: 'fixed' }]);
-    expect(patchedJson.layout.replacedMobileTabs).toEqual(['workbench']);
+    expect(patchedJson.layout.replacedMobileTabs).toEqual(['notes']);
     expect(emitted).toHaveLength(1);
     expect(emitted[0].event).toBe('spaces.layout.updated');
 

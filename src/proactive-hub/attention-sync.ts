@@ -5,7 +5,7 @@ import { DurableState } from '../storage/sqlite/durable-state.js';
 export const ATTENTION_SYNC_NAMESPACE = 'proactive.consumed-items';
 const RETENTION_MS = 14 * 86_400_000;
 
-export const AttentionSyncSurfaceSchema = z.enum(['mobile_starter', 'workbench', 'ada_chat', 'push', 'system']);
+export const AttentionSyncSurfaceSchema = z.enum(['mobile_starter', 'ada_chat', 'push', 'system']);
 export type AttentionSyncSurface = z.infer<typeof AttentionSyncSurfaceSchema>;
 
 export const AttentionSyncActionSchema = z.enum(['consumed', 'done', 'snoozed', 'muted']);
@@ -33,8 +33,8 @@ function storeFor(ownerId: string): DurableState<AttentionConsumptionReceipt> {
 }
 
 /**
- * Records a cross-surface consumption receipt so an item acted on in PC Workbench,
- * Ada Chat, or Mobile New-Chat Starters is suppressed across all other clients immediately.
+ * Records a cross-surface consumption receipt so an item acted on in
+ * Ada Chat or Mobile New-Chat Starters is suppressed across all other clients immediately.
  */
 export function recordAttentionConsumption(
   ownerId: string,

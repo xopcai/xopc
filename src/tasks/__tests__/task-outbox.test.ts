@@ -70,8 +70,6 @@ describe('TaskOutboxService', () => {
 
     const p1 = service.approveAndExecute({
       id: first.item.id,
-      editedArgs: { to: 'lead@example.com', subject: 'Q1 Brief', body: 'Edited summary.' },
-      decisionNote: 'Updated recipient',
       executor,
     });
     const p2 = service.approveAndExecute({
@@ -83,7 +81,7 @@ describe('TaskOutboxService', () => {
     const [r1, r2] = await Promise.all([p1, p2]);
     expect(r1.ok).toBe(true);
     expect(r1.item?.status).toBe('executed');
-    expect(r1.item?.executionResult).toEqual({ deliveredTo: 'lead@example.com' });
+    expect(r1.item?.executionResult).toEqual({ deliveredTo: 'team@example.com' });
     expect(r2.ok).toBe(false);
     expect(r2.reason).toBe('conflict');
     expect(executor).toHaveBeenCalledTimes(1);
@@ -94,7 +92,7 @@ describe('TaskOutboxService', () => {
     expect(audit.some((entry) => entry.body.includes('[Outbox approved & executed]'))).toBe(true);
   });
 
-  it('supports retry after execution failure and batch discard', async () => {
+  it('lets users discard actions without replaying a failed execution', async () => {
     const task = new TaskRepository().create({
       title: 'Overnight outreach',
       objective: 'Draft updates',
@@ -122,7 +120,7 @@ describe('TaskOutboxService', () => {
       rationale: 'Sync doc',
     }).item;
 
-    // First attempt fails -> can be retried
+    // The external write can have failed after delivery.
     const failed = await service.approveAndExecute({
       id: item1.id,
       executor: async () => { throw new Error('SMTP timeout'); },
@@ -135,23 +133,16 @@ describe('TaskOutboxService', () => {
       id: item1.id,
       executor: async () => ({ sent: true }),
     });
-    expect(retried.ok).toBe(true);
-    expect(retried.item?.status).toBe('executed');
+    expect(retried.reason).toBe('conflict');
 
-    const batch = await service.batchDecide({
-      ids: [item2.id],
-      decision: 'discard',
-      decisionNote: 'No longer needed',
-    });
-    expect(batch).toHaveLength(1);
-    expect(batch[0]?.ok).toBe(true);
-    expect(batch[0]?.item?.status).toBe('discarded');
+    const discarded = service.discard({ id: item2.id, decisionNote: 'No longer needed' });
+    expect(discarded.item?.status).toBe('discarded');
   });
 
-  it('blocks toolRef tampering during edited approval and reconciles crash-orphaned executing items', async () => {
+  it('reconciles crash-orphaned executing items', async () => {
     const task = new TaskRepository().create({
       title: 'Outbox hardening',
-      objective: 'Verify edit lock and stale recovery',
+      objective: 'Verify stale recovery',
     });
     const service = new TaskOutboxService();
     const staged = service.stage({
@@ -164,15 +155,6 @@ describe('TaskOutboxService', () => {
       draftPreview: 'v1',
       rationale: 'Sync doc',
     }).item;
-
-    const tampered = await service.approveAndExecute({
-      id: staged.id,
-      editedArgs: { toolRef: 'github.repo.delete', docId: 'p1' },
-      executor: async () => ({ ok: true }),
-    });
-    expect(tampered.ok).toBe(false);
-    expect(tampered.reason).toBe('invalid_edit');
-    expect(service.get(staged.id)?.status).toBe('pending');
 
     // Simulate a crash while executing (claim without completing)
     const { TaskOutboxRepository } = await import('../task-outbox-repository.js');

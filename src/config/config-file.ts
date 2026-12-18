@@ -48,14 +48,24 @@ function upgradeConfig(raw: unknown): unknown {
   if (experimental) current = { ...current, experimental };
 
   const { userContext } = current;
-  if (isRecord(userContext) && isRecord(userContext.contextPlanning)) {
-    const { contextPlanning } = userContext;
-    const compaction = renameField(contextPlanning.compaction, 'personalIdle', 'assistantIdle');
-    if (compaction) {
-      current = {
-        ...current,
-        userContext: { ...userContext, contextPlanning: { ...contextPlanning, compaction } },
-      };
+  if (isRecord(userContext)) {
+    let nextUserContext: Record<string, unknown> = userContext;
+    if (Object.hasOwn(nextUserContext, 'homeIntelligence')) {
+      nextUserContext = { ...nextUserContext };
+      delete nextUserContext.homeIntelligence;
+    }
+    if (isRecord(nextUserContext.contextPlanning)) {
+      const { contextPlanning } = nextUserContext;
+      const compaction = renameField(contextPlanning.compaction, 'personalIdle', 'assistantIdle');
+      if (compaction) {
+        nextUserContext = {
+          ...nextUserContext,
+          contextPlanning: { ...contextPlanning, compaction },
+        };
+      }
+    }
+    if (nextUserContext !== userContext) {
+      current = { ...current, userContext: nextUserContext };
     }
   }
 

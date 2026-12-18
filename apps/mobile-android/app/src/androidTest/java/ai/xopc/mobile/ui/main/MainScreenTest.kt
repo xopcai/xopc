@@ -42,14 +42,9 @@ import ai.xopc.mobile.gateway.ContextDirectoryPage
 import ai.xopc.mobile.gateway.ContextDirectory
 import ai.xopc.mobile.gateway.TaskWelcomeInfo
 import ai.xopc.mobile.gateway.ProjectWelcomeInfo
-import ai.xopc.mobile.gateway.ProgressAction
-import ai.xopc.mobile.gateway.ProgressHomeAction
-import ai.xopc.mobile.gateway.ProgressItem
 import ai.xopc.mobile.gateway.ProgressTask
 import ai.xopc.mobile.gateway.ProgressProject
 import ai.xopc.mobile.gateway.AutomationSummary
-import ai.xopc.mobile.gateway.AutomationMetrics
-import ai.xopc.mobile.gateway.AutomationMetricsNext
 import ai.xopc.mobile.gateway.NoteSummary
 import ai.xopc.mobile.gateway.NoteDetail
 import ai.xopc.mobile.gateway.ConversationContextRef
@@ -439,9 +434,7 @@ class MainScreenTest {
   @Test fun secondaryDestinationsHaveNoComposer() {
     val profile = GatewayProfile("gateway", "Test", "key", "device", emptyList(), "")
     val selectedTab = mutableStateOf(HomeTab.Conversations)
-    val progress = ProgressUiState(gatewayId = "gateway", background = (0 until 5).map { index ->
-      ProgressItem("work-$index", "Work $index", "In progress", null, null, null)
-    })
+    val progress = ProgressUiState(gatewayId = "gateway")
     composeTestRule.setContent {
       XopcTheme {
         MainContent(selectedTab = selectedTab.value, onSelectTab = { selectedTab.value = it },
@@ -451,7 +444,7 @@ class MainScreenTest {
 
     listOf(
       HomeTab.Conversations to "chat-header-sidebar",
-      HomeTab.Progress to "progress-header",
+      HomeTab.Tasks to "progress-header",
       HomeTab.Notes to "notes-list",
       HomeTab.Me to "settings-screen",
     ).forEach { (tab, contentTag) ->
@@ -916,38 +909,6 @@ class MainScreenTest {
     } finally {
       store.removeGateway(gatewayId)
     }
-  }
-
-  @Test fun sidebarBadgeTracksCurrentGatewayAttention() {
-    val profile = GatewayProfile("gateway", "Test", "key", "device", emptyList(), "")
-    val item = ProgressItem("attention-1", "Decision", "Choose", null, null, null)
-    var homeRefreshes = 0
-    var taskRefreshes = 0
-    val connection = mutableStateOf(ConnectionUiState(profile = profile,
-      progress = ProgressUiState(gatewayId = "gateway", needsUser = listOf(item))))
-    composeTestRule.setContent {
-      MainContent(selectedTab = HomeTab.Assistant, onSelectTab = {}, connection = connection.value,
-        onRefreshProgressHome = { homeRefreshes++ }, onRefreshProgressTasks = { taskRefreshes++ })
-    }
-    composeTestRule.runOnIdle { assert(homeRefreshes == 1 && taskRefreshes == 0) }
-    fun assertBadge(count: Int) {
-      val label = composeTestRule.activity.getString(R.string.progress_attention_count, count)
-      composeTestRule.onNode(hasTestTag("floating-tab-workbench") and
-        androidx.compose.ui.test.hasContentDescription(label, substring = true)).assertIsDisplayed()
-      composeTestRule.onNodeWithTag("floating-tab-workbench-badge", useUnmergedTree = true).assertIsDisplayed()
-    }
-    assertBadge(1)
-    composeTestRule.runOnIdle {
-      connection.value = connection.value.copy(progress = ProgressUiState(gatewayId = "gateway",
-        needsUser = List(100) { index -> item.copy(id = "attention-$index") }))
-    }
-    assertBadge(100)
-    composeTestRule.runOnIdle {
-      connection.value = connection.value.copy(progress = ProgressUiState(gatewayId = "other",
-        needsUser = listOf(item)))
-    }
-    composeTestRule.onNodeWithTag("floating-tab-workbench-badge", useUnmergedTree = true)
-      .assertDoesNotExist()
   }
 
   @Test fun unpairedConnectionKeepsSettingsReachableWithoutTabs() {
@@ -1497,24 +1458,16 @@ class MainScreenTest {
     composeTestRule.onNodeWithTag("more-notes").assertIsDisplayed()
   }
 
-  @Test fun workbenchMenuSwitchesPagesAndTaskFiltersStillSwipe() {
+  @Test fun taskFiltersSwipeCleanlyFromTasksBrowse() {
     val profile = GatewayProfile("gateway", "Test", "key", "device", emptyList(), "")
-    val selectedTab = mutableStateOf(HomeTab.Progress)
+    val selectedTab = mutableStateOf(HomeTab.Tasks)
     composeTestRule.setContent {
       MainContent(selectedTab = selectedTab.value, onSelectTab = { selectedTab.value = it },
         connection = ConnectionUiState(profile = profile,
           progress = ProgressUiState(gatewayId = "gateway")))
     }
     composeTestRule.onNodeWithTag("secondary-bottom-surface").assertDoesNotExist()
-    composeTestRule.onNodeWithTag("work-page-menu").performClick()
-    composeTestRule.onNodeWithTag("work-page-progress").assertIsSelected()
-    composeTestRule.onNodeWithTag("work-page-tasks").performClick()
-    composeTestRule.onNodeWithTag("secondary-bottom-surface").assertDoesNotExist()
     composeTestRule.onNodeWithTag("main-tab-dock").assertDoesNotExist()
-    composeTestRule.onNodeWithTag("work-page-menu").performClick()
-    composeTestRule.onNodeWithTag("work-page-tasks").assertIsSelected()
-    composeTestRule.onNodeWithTag("work-page-automations").assertDoesNotExist()
-    composeTestRule.onNodeWithTag("work-page-tasks").performClick()
     val openTasks = composeTestRule.onNodeWithTag("progress-filter-open")
     openTasks.performClick()
     openTasks.assertIsSelected()
@@ -1523,15 +1476,6 @@ class MainScreenTest {
     composeTestRule.onNodeWithTag("progress-filter-attention").assertIsDisplayed().assertIsSelected()
     taskFilters.performTouchInput { swipeRight() }
     openTasks.assertIsDisplayed().assertIsSelected()
-    composeTestRule.onNodeWithTag("work-page-menu").performClick()
-    composeTestRule.onNodeWithTag("work-page-projects").performClick()
-    composeTestRule.waitUntil(5_000) { composeTestRule.onNodeWithTag("project-create").isDisplayed() }
-    composeTestRule.onNodeWithTag("dock-search-open")
-      .assertTextContains(composeTestRule.activity.getString(R.string.progress_search_projects))
-    composeTestRule.onNodeWithTag("work-page-menu").performClick()
-    composeTestRule.onNodeWithTag("work-page-projects").assertIsSelected()
-    composeTestRule.onNodeWithTag("work-page-progress").performClick()
-    composeTestRule.waitUntil(5_000) { composeTestRule.onNodeWithTag("progress-overview-list").isDisplayed() }
   }
 
   @Test fun automationEditKeepsDraftAndRequiresDiscardConfirmation() {
@@ -1544,7 +1488,7 @@ class MainScreenTest {
     var saved = ""
     composeTestRule.setContent {
       ProgressScreen(state = state.value, insets = androidx.compose.foundation.layout.PaddingValues(),
-        onRefreshHome = {}, onRefreshTasks = {}, onLoadMore = {}, onOpenTask = {},
+        onRefreshTasks = {}, onLoadMore = {}, onOpenTask = {},
         onSearchChange = {}, onSubmitSearch = {}, onTaskCommand = {}, onStartTask = {},
         onCreateTaskWithChat = {}, onLoadProjects = {}, onOpenProject = {},
         onCreateTask = {}, onOpenTaskChat = {}, onSaveTask = { _, _, _ -> },
@@ -1569,103 +1513,6 @@ class MainScreenTest {
     composeTestRule.onNodeWithTag("automation-edit-save").performScrollTo().performClick()
     assert(saved == "Morning brief updated")
     composeTestRule.onNodeWithTag("automation-edit").assertExists()
-  }
-
-  @Test fun progressOverviewOpensKnownChatAndRoutesTaskSelectionToChat() {
-    val task = ProgressTask("task-1", "Release checklist", "Verify build", "review", null, 10, null, null)
-    val attention = ProgressItem("wait-1", "Review release", "Needs approval", "Needs you", null,
-      ProgressAction("Open chat", "/chat/chat-1"))
-    var openedChat: String? = null
-    var openedTask: String? = null
-    val progress = ProgressUiState(needsUser = listOf(attention), tasks = listOf(task), taskTotal = 1)
-    composeTestRule.setContent {
-      ProgressScreen(progress, androidx.compose.foundation.layout.PaddingValues(), {}, {}, {}, {}, {}, {},
-        {}, {}, {}, {}, {}, {}, { openedTask = it }, { _, _, _ -> }, { openedChat = it })
-    }
-    composeTestRule.onNodeWithText("Review release").performClick()
-    assert(openedChat == "chat-1")
-    composeTestRule.onNodeWithTag("work-page-menu").performClick()
-    composeTestRule.onNodeWithTag("work-page-tasks").performClick()
-    composeTestRule.onNodeWithTag("progress-task-task-1").performClick()
-    assert(openedTask == "task-1")
-    composeTestRule.onNodeWithTag("progress-task-task-1").assertIsDisplayed()
-  }
-
-  @Test fun progressOverviewShowsAndOpensTheUpcomingAutomation() {
-    val state = mutableStateOf(ProgressUiState(automationMetrics = AutomationMetrics(3, 2, 0, 0,
-      AutomationMetricsNext("auto-next", "Morning brief", 2_000L))))
-    val automation = AutomationSummary("auto-next", "Morning brief", "Summarizes the day", true,
-      "manual", "", "", null, null, null, null, null)
-    var openedAutomation: String? = null
-    composeTestRule.setContent {
-      ProgressScreen(state.value, androidx.compose.foundation.layout.PaddingValues(),
-        onRefreshHome = {}, onRefreshTasks = {}, onLoadMore = {}, onOpenTask = {},
-        onSearchChange = {}, onSubmitSearch = {}, onTaskCommand = {}, onStartTask = {},
-        onCreateTaskWithChat = {}, onLoadProjects = {}, onOpenProject = {},
-        onCreateTask = {}, onOpenTaskChat = {}, onSaveTask = { _, _, _ -> },
-        onOpenChat = {}, onOpenAutomation = { id ->
-          openedAutomation = id
-          state.value = state.value.copy(automations = AutomationUiState(selectedId = id, detail = automation))
-        })
-    }
-    composeTestRule.onNodeWithText(composeTestRule.activity.getString(R.string.progress_upcoming))
-      .performScrollTo().assertExists()
-    composeTestRule.onNodeWithTag("progress-upcoming-auto-next").performScrollTo().performClick()
-    assert(openedAutomation == "auto-next")
-    composeTestRule.onAllNodesWithText("Morning brief").assertCountEquals(1)
-    composeTestRule.onNodeWithText("Summarizes the day").assertExists()
-  }
-
-  @Test fun progressOpensTaskConversationOutsideLoadedPage() {
-    val item = ProgressItem("wait-2", "Review unretrieved task", "Needs approval", null, null,
-      ProgressAction("Open task", "/tasks/task-2"))
-    var requested = ""
-    composeTestRule.setContent {
-      ProgressScreen(ProgressUiState(needsUser = listOf(item)),
-        androidx.compose.foundation.layout.PaddingValues(), {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
-        {}, { requested = it }, { _, _, _ -> }, {})
-    }
-    composeTestRule.onNodeWithTag("progress-item-wait-2").performClick()
-    assertEquals("task-2", requested)
-    composeTestRule.onNodeWithTag("progress-task-detail").assertDoesNotExist()
-  }
-
-  @Test fun progressRejectsExternalRouteAndDisablesUnsupportedActions() {
-    assert(progressDestination("https://example.com") == null)
-    assert(progressDestination("//example.com/tasks/1") == null)
-    val item = ProgressItem("unsafe", "Unsafe destination", "External", null, null,
-      ProgressAction("Open", "https://example.com"))
-    composeTestRule.setContent {
-      ProgressScreen(ProgressUiState(needsUser = listOf(item)),
-        androidx.compose.foundation.layout.PaddingValues(), {}, {}, {}, {}, {}, {}, {}, {}, {},
-        {}, {}, {}, {}, { _, _, _ -> }, {})
-    }
-    composeTestRule.onNodeWithTag("progress-item-unsafe").assertIsNotEnabled()
-  }
-
-  @Test fun progressHomeDecisionShowsReviewAndRequiresConfirmation() {
-    val approve = ProgressHomeAction("connector_decision", "Approve", "approval-1", "approve")
-    val item = ProgressItem("approval", "Connector permission", "Review request", null, null, null,
-      "Full permission scope", approve)
-    val progress = mutableStateOf(ProgressUiState(needsUser = listOf(item)))
-    var requested: ProgressHomeAction? = null
-    composeTestRule.setContent {
-      ProgressScreen(state = progress.value, insets = androidx.compose.foundation.layout.PaddingValues(),
-        onRefreshHome = {}, onRefreshTasks = {}, onLoadMore = {}, onOpenTask = {},
-        onSearchChange = {}, onSubmitSearch = {}, onTaskCommand = {}, onStartTask = {},
-        onCreateTaskWithChat = {}, onLoadProjects = {}, onOpenProject = {},
-        onCreateTask = {}, onOpenTaskChat = {},
-        onSaveTask = { _, _, _ -> }, onHomeAction = { requested = it }, onOpenChat = {})
-    }
-    composeTestRule.onNodeWithTag("progress-review-approval").performClick()
-    composeTestRule.onNodeWithTag("progress-review-detail-approval", useUnmergedTree = true).assertExists()
-    composeTestRule.onNodeWithTag("progress-home-primary-approval").performClick()
-    assert(requested == null)
-    composeTestRule.onNodeWithTag("progress-home-action-confirm").performClick()
-    assert(requested == approve)
-    progress.value = progress.value.copy(homeActionBusy = true, homeActionError = true)
-    composeTestRule.onNodeWithTag("progress-home-primary-approval").assertIsNotEnabled()
-    composeTestRule.onNodeWithTag("progress-home-action-error").assertExists()
   }
 
   @Test fun progressTaskSearchAndFiltersKeepTheirSeparateState() {
@@ -1695,11 +1542,9 @@ class MainScreenTest {
           connection = connection.copy(progress = connection.progress.copy(taskSearch = submitted.trim()))
         })
     }
-    composeTestRule.onNodeWithTag("floating-tab-workbench").performClick()
-    composeTestRule.onNodeWithTag("work-page-menu").performClick()
-    composeTestRule.onNodeWithTag("work-page-tasks").performClick()
+    composeTestRule.onNodeWithTag("floating-tab-more").performClick()
+    composeTestRule.onNodeWithTag("more-tasks").performClick()
     composeTestRule.onNodeWithTag("progress-workflows").assertDoesNotExist()
-    composeTestRule.onNodeWithTag("dock-search-input").assertDoesNotExist()
     composeTestRule.onNodeWithTag("progress-filter-open").performClick()
     composeTestRule.onNodeWithTag("progress-task-task-open").assertExists()
     composeTestRule.onNodeWithTag("progress-task-task-closed").assertDoesNotExist()
@@ -1709,51 +1554,27 @@ class MainScreenTest {
     composeTestRule.onNodeWithTag("progress-task-task-closed").performClick()
     composeTestRule.onNodeWithTag("task-chat-close").assertIsDisplayed()
     composeTestRule.runOnIdle { assertEquals(taskConversation, connection.selectedConversationId) }
-    composeTestRule.onNodeWithTag("work-page-pager").assertDoesNotExist()
     Espresso.closeSoftKeyboard()
     Espresso.pressBack()
     composeTestRule.onNodeWithTag("progress-task-task-open").assertDoesNotExist()
     composeTestRule.onNodeWithTag("progress-task-task-closed").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("dock-search-open").assertIsDisplayed().performClick()
-    composeTestRule.onNodeWithTag("dock-search-input").performTextInput("release")
+    composeTestRule.onNodeWithTag("progress-open-search").assertIsDisplayed().performClick()
+    composeTestRule.onNodeWithTag("progress-task-search").performTextInput("release")
     composeTestRule.waitUntil(5_000) { submitted == "release" }
     composeTestRule.onNodeWithTag("progress-task-refresh").assertDoesNotExist()
-    composeTestRule.onNodeWithTag("dock-search-close").performClick()
-    composeTestRule.onNodeWithTag("dock-search-input").assertDoesNotExist()
-    composeTestRule.onNodeWithTag("dock-search-open").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("progress-open-search-close").performClick()
+    composeTestRule.onNodeWithTag("progress-task-search").assertDoesNotExist()
     composeTestRule.onNodeWithTag("progress-filter-closed").assertIsSelected()
     composeTestRule.waitUntil(5_000) { connection.progress.taskSearchText.isEmpty() && submitted.isEmpty() }
-  }
-
-  @Test fun workbenchBackKeepsOverviewAndTasksInSync() {
-    composeTestRule.setContent {
-      ProgressScreen(ProgressUiState(), androidx.compose.foundation.layout.PaddingValues(),
-        onRefreshHome = {}, onRefreshTasks = {}, onLoadMore = {}, onOpenTask = {},
-        onSearchChange = {}, onSubmitSearch = {}, onTaskCommand = {}, onStartTask = {},
-        onCreateTaskWithChat = {}, onLoadProjects = {}, onOpenProject = {}, onCreateTask = {},
-        onOpenTaskChat = {}, onSaveTask = { _, _, _ -> }, onOpenChat = {}, initialPage = "tasks")
-    }
-
-    composeTestRule.onNodeWithTag("progress-open-search").assertIsDisplayed()
-    Espresso.pressBack()
-    composeTestRule.onNodeWithTag("progress-overview-list").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("progress-open-search").assertDoesNotExist()
-    composeTestRule.onNodeWithTag("work-page-menu").performClick()
-    composeTestRule.onNodeWithTag("work-page-progress").assertIsSelected()
-    composeTestRule.onNodeWithTag("work-page-tasks").performClick()
-    composeTestRule.onNodeWithTag("progress-open-search").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("progress-create-task-chat").assertIsDisplayed()
   }
 
   @Test fun progressNewTaskOpensCreationChatWithoutSubmitting() {
     val state = mutableStateOf(ProgressUiState())
     var prepared = 0
     composeTestRule.setContent {
-      ProgressScreen(state.value, androidx.compose.foundation.layout.PaddingValues(), {}, {}, {}, {},
-        {}, {}, {}, {}, { prepared++ }, {}, {}, {}, {}, { _, _, _ -> }, {})
+      ProgressScreen(state.value, androidx.compose.foundation.layout.PaddingValues(), {}, {}, {},
+        {}, {}, {}, {}, { prepared++ }, {}, {}, {}, {}, { _, _, _ -> }, {}, initialPage = "tasks")
     }
-    composeTestRule.onNodeWithTag("work-page-menu").performClick()
-    composeTestRule.onNodeWithTag("work-page-tasks").performClick()
     composeTestRule.onNodeWithTag("progress-create-task-chat").assertIsEnabled().performClick()
     assert(prepared == 1)
     state.value = state.value.copy(creatingTaskChat = true)
@@ -1768,7 +1589,7 @@ class MainScreenTest {
     var submittedProject: String? = null
     composeTestRule.setContent {
       ProgressScreen(state.value, androidx.compose.foundation.layout.PaddingValues(),
-        onRefreshHome = {}, onRefreshTasks = {}, onLoadMore = {}, onOpenTask = { openedTask = it },
+        onRefreshTasks = {}, onLoadMore = {}, onOpenTask = { openedTask = it },
         onSearchChange = {}, onSubmitSearch = {}, onTaskCommand = {}, onStartTask = {},
         onCreateTaskWithChat = {}, onLoadProjects = {}, onOpenProject = {},
         onCreateTask = { draft ->
@@ -1794,17 +1615,15 @@ class MainScreenTest {
     var savedTitle = ""
     var savedProject = ""
     composeTestRule.setContent {
-      ProgressScreen(state.value, androidx.compose.foundation.layout.PaddingValues(), {}, {}, {}, {},
+      ProgressScreen(state.value, androidx.compose.foundation.layout.PaddingValues(), {}, {}, {},
         {}, {}, {}, {}, {}, { loadedProjects++ }, { id ->
           state.value = state.value.copy(projectId = id, project = project)
         }, { draft ->
           savedTitle = draft.title
           savedProject = draft.projectId
           state.value = state.value.copy(createSavedRevision = 1)
-        }, {}, { _, _, _ -> }, {})
+        }, {}, { _, _, _ -> }, {}, initialPage = "projects")
     }
-    composeTestRule.onNodeWithTag("work-page-menu").performClick()
-    composeTestRule.onNodeWithTag("work-page-projects").performClick()
     assert(loadedProjects == 1)
     composeTestRule.onNodeWithTag("progress-project-project-1").performClick()
     composeTestRule.onNodeWithTag("progress-project-tabs").performClick()
@@ -1836,13 +1655,11 @@ class MainScreenTest {
     var openedNote = ""
     var openedAutomation = ""
     composeTestRule.setContent {
-      ProgressScreen(state.value, androidx.compose.foundation.layout.PaddingValues(), {}, {}, {}, {},
+      ProgressScreen(state.value, androidx.compose.foundation.layout.PaddingValues(), {}, {}, {},
         {}, {}, {}, {}, {}, {}, { id -> state.value = state.value.copy(projectId = id, project = project) },
         {}, {}, { _, _, _ -> }, {}, onOpenNote = { openedNote = it },
-        onOpenAutomation = { openedAutomation = it })
+        onOpenAutomation = { openedAutomation = it }, initialPage = "projects")
     }
-    composeTestRule.onNodeWithTag("work-page-menu").performClick()
-    composeTestRule.onNodeWithTag("work-page-projects").performClick()
     composeTestRule.onNodeWithTag("progress-project-project-1").performClick()
     composeTestRule.onNodeWithTag("progress-project-tabs").performClick()
     composeTestRule.onNodeWithTag("progress-project-tab-notes").performClick()
@@ -1872,8 +1689,6 @@ class MainScreenTest {
         },
         onCreateProjectConversation = { createdFor = it; "new-project-chat" })
     }
-    composeTestRule.onNodeWithTag("work-page-menu").performClick()
-    composeTestRule.onNodeWithTag("work-page-projects").performClick()
     composeTestRule.onNodeWithTag("progress-project-project-1").performClick()
     composeTestRule.onNodeWithTag("progress-project-tabs").performClick()
     composeTestRule.onNodeWithTag("progress-project-tab-sessions").performClick()
@@ -1909,7 +1724,7 @@ class MainScreenTest {
     val state = mutableStateOf(ProgressUiState(tasks = listOf(task), taskTotal = 1))
     var command = ""
     composeTestRule.setContent {
-      ProgressScreen(state.value, androidx.compose.foundation.layout.PaddingValues(), {}, {}, {}, { id ->
+      ProgressScreen(state.value, androidx.compose.foundation.layout.PaddingValues(), {}, {}, { id ->
         state.value = state.value.copy(detailTaskId = id, detailTask = task)
       }, {}, {}, { command = it }, {}, {}, {}, {}, {},
         {}, { _, _, _ -> }, {}, initialPage = "detail", initialItemId = task.id)
@@ -1928,7 +1743,7 @@ class MainScreenTest {
       agents = listOf(ai.xopc.mobile.gateway.ConversationAgent("research", "Research", ""))))
     var startedWith = ""
     composeTestRule.setContent {
-      ProgressScreen(state.value, androidx.compose.foundation.layout.PaddingValues(), {}, {}, {}, { id ->
+      ProgressScreen(state.value, androidx.compose.foundation.layout.PaddingValues(), {}, {}, { id ->
         state.value = state.value.copy(detailTaskId = id, detailTask = task)
       }, {}, {}, {}, { startedWith = it }, {}, {}, {}, {},
         {}, { _, _, _ -> }, {}, initialPage = "detail", initialItemId = task.id)
@@ -1951,31 +1766,12 @@ class MainScreenTest {
     var opened = ""
     composeTestRule.setContent {
       ProgressScreen(ProgressUiState(tasks = listOf(task), taskTotal = 1),
-        androidx.compose.foundation.layout.PaddingValues(), {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
-        {}, { opened = it }, { _, _, _ -> }, {})
+        androidx.compose.foundation.layout.PaddingValues(), {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
+        {}, { opened = it }, { _, _, _ -> }, {}, initialPage = "tasks")
     }
-    composeTestRule.onNodeWithTag("work-page-menu").performClick()
-    composeTestRule.onNodeWithTag("work-page-tasks").performClick()
     composeTestRule.onNodeWithTag("progress-task-task-chat").performClick()
     composeTestRule.onNodeWithTag("progress-task-detail").assertDoesNotExist()
     assertEquals(task.id, opened)
-  }
-
-  @Test fun progressTaskReviewOpensConversationWithoutWriting() {
-    val action = ProgressHomeAction("task_review", "Review result", taskId = "task-review")
-    val item = ProgressItem("review", "Review", "Ready for acceptance", null, null, null, primaryAction = action)
-    var opened = ""
-    var mutated = false
-    composeTestRule.setContent {
-      ProgressScreen(ProgressUiState(needsUser = listOf(item)),
-        androidx.compose.foundation.layout.PaddingValues(), {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
-        {}, { opened = it }, { _, _, _ -> }, {}, onHomeAction = { mutated = true })
-    }
-    composeTestRule.onNodeWithTag("progress-home-primary-review").performClick()
-    composeTestRule.onNodeWithTag("progress-task-detail").assertDoesNotExist()
-    composeTestRule.onNodeWithTag("progress-home-action-confirm").assertDoesNotExist()
-    assertEquals("task-review", opened)
-    assertEquals(false, mutated)
   }
 
   @Test fun progressTaskStatusAllowsCompletionWithoutChangingAcceptance() {
@@ -1985,7 +1781,7 @@ class MainScreenTest {
     var command = ""
     var started = false
     composeTestRule.setContent {
-      ProgressScreen(state.value, androidx.compose.foundation.layout.PaddingValues(), {}, {}, {}, { id ->
+      ProgressScreen(state.value, androidx.compose.foundation.layout.PaddingValues(), {}, {}, { id ->
         state.value = state.value.copy(detailTaskId = id, detailTask = task)
       }, {}, {}, { command = it }, { started = true }, {}, {}, {}, {}, {}, { _, _, _ -> }, {}, initialPage = "detail", initialItemId = task.id)
     }
@@ -2008,7 +1804,7 @@ class MainScreenTest {
       projects = listOf(ai.xopc.mobile.gateway.ProgressProject("project", "Project", "", "active", ""))))
     var saved: ai.xopc.mobile.gateway.ProgressTaskEdit? = null
     composeTestRule.setContent {
-      ProgressScreen(state.value, androidx.compose.foundation.layout.PaddingValues(), {}, {}, {}, { id ->
+      ProgressScreen(state.value, androidx.compose.foundation.layout.PaddingValues(), {}, {}, { id ->
         state.value = state.value.copy(detailTaskId = id, detailTask = task)
       }, {}, {}, {}, {}, {}, {}, {}, {}, {}, { _, version, edit ->
         assertEquals(3, version); saved = edit
@@ -2033,7 +1829,7 @@ class MainScreenTest {
     var savedTitle = ""
     var savedVersion = 0
     composeTestRule.setContent {
-      ProgressScreen(state.value, androidx.compose.foundation.layout.PaddingValues(), {}, {}, {}, { id ->
+      ProgressScreen(state.value, androidx.compose.foundation.layout.PaddingValues(), {}, {}, { id ->
         state.value = state.value.copy(detailTaskId = id, detailTask = task)
       }, {}, {}, {}, {}, {}, {}, {}, {}, {}, { _, version, edit ->
         val title = edit.title
@@ -2062,7 +1858,7 @@ class MainScreenTest {
     val state = mutableStateOf(ProgressUiState(tasks = listOf(task), taskTotal = 1))
     var opens = 0
     composeTestRule.setContent {
-      ProgressScreen(state.value, androidx.compose.foundation.layout.PaddingValues(), {}, {}, {}, { id ->
+      ProgressScreen(state.value, androidx.compose.foundation.layout.PaddingValues(), {}, {}, { id ->
         opens++
         state.value = state.value.copy(detailTaskId = id, detailTask = task)
       }, {}, {}, {}, {}, {}, {}, {}, {}, {}, { _, _, _ -> }, {}, initialPage = "detail", initialItemId = task.id)
@@ -2077,7 +1873,7 @@ class MainScreenTest {
     assert(opens == 2)
   }
 
-  @Test fun sidebarOpensWorkbenchAndIndependentAutomations() {
+  @Test fun moreOpensProjectsTasksAndAutomations() {
     val profile = GatewayProfile("gateway", "Test", "key", "device", emptyList(), "")
     var projectReads = 0
     var automationReads = 0
@@ -2085,19 +1881,12 @@ class MainScreenTest {
       MainScreen(connection = ConnectionUiState(profile = profile),
         onLoadProgressProjects = { projectReads++ }, onLoadAutomations = { automationReads++ })
     }
-    composeTestRule.onNodeWithTag("floating-tab-workbench").performClick()
-    composeTestRule.onNodeWithTag("work-page-menu").performClick()
-    composeTestRule.onNodeWithTag("work-page-progress").assertIsSelected()
-    composeTestRule.onNodeWithTag("work-page-projects").performClick()
-    composeTestRule.onNodeWithTag("dock-search-input").assertDoesNotExist()
-    composeTestRule.onNodeWithTag("dock-search-open").performClick()
-    composeTestRule.onNodeWithTag("dock-search-input").assertIsFocused()
-    composeTestRule.onNodeWithTag("dock-search-close").performClick()
-    composeTestRule.runOnIdle { assertEquals(1, projectReads) }
     composeTestRule.onNodeWithTag("floating-tab-more").performClick()
+    composeTestRule.onNodeWithTag("more-projects").performClick()
+    composeTestRule.runOnIdle { assertEquals(1, projectReads) }
+    Espresso.pressBack()
     composeTestRule.onNodeWithTag("more-list").performScrollToNode(hasTestTag("more-automations"))
     composeTestRule.onNodeWithTag("more-automations").performClick()
-    composeTestRule.onNodeWithTag("work-page-menu").assertDoesNotExist()
     composeTestRule.onNodeWithTag("automation-search").assertDoesNotExist()
     composeTestRule.onNodeWithTag("automation-open-search").performClick()
     composeTestRule.onNodeWithTag("automation-search").assertIsFocused()
@@ -2764,11 +2553,6 @@ class MainScreenTest {
     composeTestRule.onNodeWithTag("more-list").performScrollToNode(hasTestTag("more-pin-hint"))
     val hint = composeTestRule.onNodeWithTag("more-pin-hint").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
     assertTrue(hint.bottom <= idleBounds.top)
-    composeTestRule.onNodeWithTag("floating-tab-workbench").performClick()
-    open.assertIsDisplayed().assertTextContains(composeTestRule.activity.getString(R.string.dock_search_progress))
-    composeTestRule.onNodeWithTag("work-page-menu").performClick()
-    composeTestRule.onNodeWithTag("work-page-tasks").performClick()
-    open.assertTextContains(composeTestRule.activity.getString(R.string.progress_search))
   }
 
   @Test fun moreCardSwipeOpensSidebarWithoutOpeningTheCard() {
@@ -3329,8 +3113,7 @@ class MainScreenTest {
           MainContent(navState = nav,
             connection = ConnectionUiState(profile = profile, selectedConversationId = selectedId.value,
               me = MeUiState(gatewayId = "gateway", agent = agent), messages = messages, chatError = true,
-              progress = ProgressUiState(gatewayId = "gateway",
-                needsUser = listOf(ProgressItem("waiting", "Review", "", "Waiting", null, null)))))
+              progress = ProgressUiState(gatewayId = "gateway")))
         }
       }
     }
@@ -4149,7 +3932,7 @@ class MainScreenTest {
     assertEquals(composer.right, dock.right, 1f)
     saveAcceptanceScreenshot("p0-conversation-compact.png")
     val tabs = mapOf("conversations" to R.string.tab_conversations, "ada" to R.string.p0_tab_assistant,
-      "workbench" to R.string.tab_progress, "more" to R.string.tab_more)
+      "notes" to R.string.tab_notes, "more" to R.string.tab_more)
     for ((tab, labelId) in tabs) {
       val tag = "floating-tab-$tab"
       val label = composeTestRule.activity.getString(labelId)
@@ -4178,25 +3961,9 @@ class MainScreenTest {
     }
     composeTestRule.onNodeWithTag("assistant-model").assertDoesNotExist()
     Espresso.closeSoftKeyboard()
-    composeTestRule.onNodeWithTag("floating-tab-workbench").performClick()
-    composeTestRule.runOnIdle { assertEquals(MobileTab.Workbench, nav.selectedTab) }
-    composeTestRule.onNodeWithTag("floating-tab-workbench").assertIsSelected()
-    assertDockAligned("dock-search-open")
-    saveAcceptanceScreenshot("p0-progress-tab.png")
-    composeTestRule.onNodeWithTag("floating-tab-more").performClick()
-    composeTestRule.onNodeWithTag("floating-tab-more").assertIsSelected()
-    composeTestRule.onNodeWithTag("more-spaces").assertIsDisplayed()
-    assertDockAligned("dock-search-open")
-    saveAcceptanceScreenshot("p0-more-tab.png")
-    composeTestRule.onNodeWithTag("more-list").performScrollToNode(hasTestTag("more-notes"))
-    composeTestRule.onNodeWithTag("more-notes").performTouchInput { longClick(durationMillis = 360) }
-    val replaceProgress = composeTestRule.onNodeWithTag("more-pin-replace-workbench").assertIsDisplayed()
-    saveAcceptanceScreenshot("more-pin-menu.png")
-    replaceProgress.performClick()
-    composeTestRule.onNodeWithTag("floating-tab-notes").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("floating-tab-workbench").assertDoesNotExist()
-    composeTestRule.onNodeWithTag("floating-tab-more").assertIsSelected()
     composeTestRule.onNodeWithTag("floating-tab-notes").performClick()
+    composeTestRule.runOnIdle { assertEquals(MobileTab.Notes, nav.selectedTab) }
+    composeTestRule.onNodeWithTag("floating-tab-notes").assertIsSelected()
     val notesSearch = composeTestRule.onNodeWithTag("notes-open-search").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
     val notesActions = composeTestRule.onNodeWithTag("notes-capture-actions").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
     assertEquals(composer.height, notesSearch.height, 1f)
@@ -4205,6 +3972,19 @@ class MainScreenTest {
     assertEquals(composer.bottom, notesActions.bottom, 1f)
     assertEquals(with(composeTestRule.density) { 8.dp.toPx() }, notesActions.left - notesSearch.right, 2f)
     assertEquals(composer.center.x, (notesSearch.left + notesActions.right) / 2f, 2f)
+    composeTestRule.onNodeWithTag("floating-tab-more").performClick()
+    composeTestRule.onNodeWithTag("floating-tab-more").assertIsSelected()
+    composeTestRule.onNodeWithTag("more-spaces").assertIsDisplayed()
+    assertDockAligned("dock-search-open")
+    saveAcceptanceScreenshot("p0-more-tab.png")
+    composeTestRule.onNodeWithTag("more-list").performScrollToNode(hasTestTag("more-library"))
+    composeTestRule.onNodeWithTag("more-library").performTouchInput { longClick(durationMillis = 360) }
+    val replaceNotes = composeTestRule.onNodeWithTag("more-pin-replace-notes").assertIsDisplayed()
+    saveAcceptanceScreenshot("more-pin-menu.png")
+    replaceNotes.performClick()
+    composeTestRule.onNodeWithTag("floating-tab-library").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("floating-tab-notes").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("floating-tab-more").assertIsSelected()
     composeTestRule.onNodeWithTag("floating-tab-conversations").performClick()
     composeTestRule.onNodeWithTag("chat-header-sidebar").performClick()
     composeTestRule.onNodeWithTag("chat-sidebar-more").performClick()
@@ -4246,7 +4026,6 @@ class MainScreenTest {
           assistantAppearance = "loopi",
           assistantUnread = 0,
           assistantActive = false,
-          workbenchAttention = 0,
           tabs = tabs.value,
           modifier = Modifier.testTag("floating-tab-host"),
         )
@@ -4321,7 +4100,6 @@ class MainScreenTest {
           assistantAppearance = "loopi",
           assistantUnread = 0,
           assistantActive = false,
-          workbenchAttention = 0,
           tabs = MobileTab.primaryTabs,
         )
       }

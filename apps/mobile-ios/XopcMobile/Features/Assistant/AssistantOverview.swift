@@ -5,7 +5,6 @@ struct AssistantOverview: View {
     let configuration: GatewayConfiguration
     let agent: AssistantRecord
     let conversation: ConversationSelection
-    let attention: Int
     let allowsConversationSharing: Bool
     let onEdit: (AssistantRecord) -> Void
     let onModelSaved: (ConversationSelection) -> Void
@@ -22,6 +21,8 @@ struct AssistantOverview: View {
     @State private var collapse: CGFloat = 0
     @State private var libraryOpened = false
     @State private var store = AssistantOverviewStore()
+    @State private var pendingApproval: AssistantPendingItem?
+    @State private var confirmingPending = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -34,6 +35,12 @@ struct AssistantOverview: View {
         .background(mobileTheme.canvas)
         .toolbar(.hidden, for: .navigationBar)
         .task { await store.refreshAll(configuration: configuration) }
+        .alert("ada_pending_approve", isPresented: $confirmingPending, presenting: pendingApproval) { item in
+            Button("取消", role: .cancel) {}
+            Button("ada_pending_approve") { resolvePending(item, action: "approve") }
+        } message: { item in
+            Text([item.title, item.proposedAction?.label, item.preparedPayload?.preparedDraft].compactMap { $0 }.joined(separator: "\n\n"))
+        }
         .onChange(of: tab) {
             if tab == .library {
                 libraryOpened = true
@@ -82,7 +89,9 @@ struct AssistantOverview: View {
         .refreshable {
             switch page {
             case .tasks:
-                await store.loadWork(reset: true, configuration: configuration)
+                async let work: Void = store.loadWork(reset: true, configuration: configuration)
+                async let pending: Void = store.refreshPending(configuration: configuration)
+                _ = await (work, pending)
             case .following:
                 await store.refreshFollowing(configuration: configuration)
             case .library:
@@ -103,7 +112,7 @@ struct AssistantOverview: View {
             .accessibilityLabel("编辑助手")
             .accessibilityIdentifier("assistant-overview-avatar")
             Text(agent.displayName).font(.title2.weight(.semibold)).lineLimit(1)
-            let taskAttentionCount = store.taskAttentionCount(fallback: attention)
+            let taskAttentionCount = store.taskAttentionCount(fallback: 0)
             if taskAttentionCount > 0 {
                 Label { Text("有 \(taskAttentionCount) 项待你处理") } icon: {
                     Circle().fill(mobileTheme.onAttention).frame(width: 6, height: 6)
@@ -176,15 +185,20 @@ struct AssistantOverview: View {
         }
         let attentionItems = store.current.filter(\.requiresAttention)
         let active = store.current.filter { !$0.requiresAttention }
-        if !attentionItems.isEmpty {
+        if !attentionItems.isEmpty || !store.pendingItems.isEmpty || store.pendingError != nil {
             heading("待你处理")
             ForEach(attentionItems) { taskRow($0) }
+            ForEach(store.pendingItems) { pendingRow($0) }
+            if let error = store.pendingError {
+                Text(error).font(.caption).foregroundStyle(.red)
+                Button("重试") { Task { await store.refreshPending(configuration: configuration) } }.disabled(store.pendingBusy)
+            }
         }
         if !active.isEmpty {
             heading("当前任务")
             ForEach(active) { taskRow($0) }
         }
-        if store.workLoaded, store.current.isEmpty, store.history.isEmpty {
+        if store.workLoaded, store.pendingLoaded, store.pendingItems.isEmpty, store.current.isEmpty, store.history.isEmpty {
             tasksEmptyState
         }
         if !store.history.isEmpty {
@@ -201,6 +215,33 @@ struct AssistantOverview: View {
             Button("加载更多") { Task { await store.loadWork(reset: false, configuration: configuration) } }
                 .disabled(store.workLoading)
         }
+    }
+
+    private func pendingRow(_ item: AssistantPendingItem) -> some View {
+        MobileCard(background: mobileTheme.grouped, padding: MobileDesignTokens.cardPaddingCompact) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(item.title).font(.subheadline.weight(.semibold))
+                Text(item.summary).font(.caption).foregroundStyle(.secondary)
+                if let draft = item.preparedPayload?.preparedDraft, !draft.isEmpty {
+                    DisclosureGroup("review_prepared_draft") { Text(draft).textSelection(.enabled) }
+                }
+                HStack {
+                    let label: LocalizedStringKey = item.requiresApproval ? "ada_pending_approve" : "ada_pending_handled"
+                    Button(label) {
+                        if item.requiresApproval {
+                            pendingApproval = item
+                            confirmingPending = true
+                        } else { resolvePending(item, action: "approve") }
+                    }.accessibilityIdentifier("assistant-pending-approve-\(item.id)")
+                    Button("ada_pending_digest") { resolvePending(item, action: "move_to_digest") }
+                        .accessibilityIdentifier("assistant-pending-digest-\(item.id)")
+                }.buttonStyle(.bordered).disabled(store.pendingBusy || store.pendingError != nil)
+            }.frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func resolvePending(_ item: AssistantPendingItem, action: String) {
+        Task { await store.resolvePending(item, action: action, configuration: configuration) }
     }
 
     private func handoffToChat(_ draft: String) {

@@ -11,8 +11,8 @@ enum AssistantChatActivityPresentation {
         current.filter(\.isWorking)
     }
 
-    static func attentionCount(from current: [AssistantOverviewWork], pendingAttention: Int) -> Int {
-        max(pendingAttention, current.filter(\.requiresAttention).count)
+    static func attentionCount(from current: [AssistantOverviewWork]) -> Int {
+        current.filter(\.requiresAttention).count
     }
 
     static func resolvedSlideID(currentID: String, items: [AssistantOverviewWork]) -> String {
@@ -173,12 +173,12 @@ struct AssistantChatActivityBar: View {
     let conversationID: String
     let displayName: String
     let isActive: Bool
-    let pendingAttention: Int
     let refreshToken: Int
     let onOpenAttention: () -> Void
     let onOpenTask: (String) -> Void
 
     @State private var currentWork: [AssistantOverviewWork] = []
+    @State private var inboxPendingCount = 0
     @State private var visibleTaskID = ""
 
     private var working: [AssistantOverviewWork] {
@@ -186,7 +186,7 @@ struct AssistantChatActivityBar: View {
     }
 
     private var attentionCount: Int {
-        AssistantChatActivityPresentation.attentionCount(from: currentWork, pendingAttention: pendingAttention)
+        AssistantChatActivityPresentation.attentionCount(from: currentWork) + inboxPendingCount
     }
 
     private var isLive: Bool {
@@ -311,6 +311,7 @@ struct AssistantChatActivityBar: View {
             let page = try await GatewayClient(configuration: configuration).assistantOverviewWork(offset: 0, limit: 1)
             guard !Task.isCancelled else { return }
             currentWork = page.current
+            inboxPendingCount = page.inboxPendingCount ?? 0
             visibleTaskID = AssistantChatActivityPresentation.resolvedSlideID(currentID: visibleTaskID, items: working)
         } catch {
             // Keep the last snapshot until the next refresh tick.

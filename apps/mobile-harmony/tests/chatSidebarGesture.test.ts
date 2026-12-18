@@ -51,9 +51,8 @@ describe('chat sidebar swipe', () => {
     expect(isSidebarGestureSuppressed(false, 1180, 1180)).toBe(false);
   });
 
-  it('guards Workbench, Library, Notes, and Sessions rows against parallel sidebar swipe clicks', () => {
+  it('guards Library, Notes, and Sessions rows against parallel sidebar swipe clicks', () => {
     const components = readFileSync(new URL('../entry/src/main/ets/view/MobileComponents.ets', import.meta.url), 'utf8');
-    const hubs = readFileSync(new URL('../entry/src/main/ets/view/HomeHubs.ets', import.meta.url), 'utf8');
     const sessions = readFileSync(new URL('../entry/src/main/ets/view/SessionsView.ets', import.meta.url), 'utf8');
     const notes = readFileSync(new URL('../entry/src/main/ets/view/NotesTabView.ets', import.meta.url), 'utf8');
     const library = readFileSync(new URL('../entry/src/main/ets/view/SpaceLibraryView.ets', import.meta.url), 'utf8');
@@ -61,8 +60,6 @@ describe('chat sidebar swipe', () => {
     const home = readFileSync(new URL('../entry/src/main/ets/view/HomeView.ets', import.meta.url), 'utf8');
 
     expect(components).toContain('.onClick((): void => { if (this.navigable) this.onOpen(); }, CHAT_MESSAGE_TAP_SLOP_VP)');
-    expect(hubs).toContain('.onClick((): void => { if (item.openAction) this.runAction(item.openAction); }, CHAT_MESSAGE_TAP_SLOP_VP)');
-    expect(hubs).toContain('}, CHAT_MESSAGE_TAP_SLOP_VP)');
     expect(sessions).toContain('if (this.entry.task) this.onOpenTask(this.entry.task.taskId);\n        }, SEGMENTED_PAGE_TAP_SLOP_VP)');
     expect(sessions).toContain('.onClick((): void => { if (this.entry.session) this.onOpen(this.entry.session); }, SEGMENTED_PAGE_TAP_SLOP_VP)');
     expect(sessions).toContain('onOpen: (): void => { this.chooseGroup(group); }');

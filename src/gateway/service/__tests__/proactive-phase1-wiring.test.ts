@@ -3,23 +3,23 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ConfigSchema } from '../../../config/schema.js';
 import { notificationPlanFromGatewayEvent } from '../../../notifications/planner.js';
 import * as userProfile from '../../../user-model/profile.js';
-import { resolveHomeIntelligenceLocale } from '../proactive-automation-coordinator.js';
+import { resolveProactiveLocale } from '../proactive-automation-coordinator.js';
 
 describe('Phase 1 proactivity wiring', () => {
   afterEach(() => {
     vi.restoreAllMocks();
   });
 
-  it('resolves HomeIntelligence locale dynamically from user profile and responseLanguage preference', () => {
+  it('resolves proactive locale dynamically from user profile and responseLanguage preference', () => {
     vi.spyOn(userProfile, 'getUserProfileSnapshot').mockReturnValue({ locale: 'zh-CN' });
-    expect(resolveHomeIntelligenceLocale(ConfigSchema.parse({}))).toBe('zh');
+    expect(resolveProactiveLocale(ConfigSchema.parse({}))).toBe('zh');
 
     vi.spyOn(userProfile, 'getUserProfileSnapshot').mockReturnValue({});
-    expect(resolveHomeIntelligenceLocale(ConfigSchema.parse({
+    expect(resolveProactiveLocale(ConfigSchema.parse({
       userContext: { preferences: { responseLanguage: 'zh-CN' } },
     }))).toBe('zh');
 
-    expect(resolveHomeIntelligenceLocale(ConfigSchema.parse({
+    expect(resolveProactiveLocale(ConfigSchema.parse({
       userContext: { preferences: { responseLanguage: 'en' } },
     }))).toBe('en');
   });

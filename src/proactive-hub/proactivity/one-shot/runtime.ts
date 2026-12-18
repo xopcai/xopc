@@ -317,26 +317,24 @@ export function publishOneShotOutreach(
         return { kind: 'deferred' as const };
       }
 
-      if (current.destination === 'assistant') {
-        const activeTranscriptId = readCurrentTranscriptId(txDb, current.conversation_id);
-        if (activeTranscriptId !== current.origin_transcript_id) {
-          clearOneShotOutreachWithState(txDb, current.id, 'stale');
-          settleOneShotThread(txDb, thread.id, {
-            status: 'expired',
-            terminalReason: 'conversation_reset',
-            now,
-            outreachMode: 'none',
-            wakeupAction: { kind: 'none' },
-          });
-          return {
-            kind: 'settled' as const,
-            change: { followUpId: thread.id, taskId: thread.task_id, conversationId: thread.conversation_id, terminalReason: 'conversation_reset' as const },
-          };
-        }
-        const convState = assistantConversationState(current.conversation_id);
-        if (!convState.idle || !deps.isConversationAvailable(current.conversation_id)) {
-          return { kind: 'deferred' as const };
-        }
+      const activeTranscriptId = readCurrentTranscriptId(txDb, current.conversation_id);
+      if (activeTranscriptId !== current.origin_transcript_id) {
+        clearOneShotOutreachWithState(txDb, current.id, 'stale');
+        settleOneShotThread(txDb, thread.id, {
+          status: 'expired',
+          terminalReason: 'conversation_reset',
+          now,
+          outreachMode: 'none',
+          wakeupAction: { kind: 'none' },
+        });
+        return {
+          kind: 'settled' as const,
+          change: { followUpId: thread.id, taskId: thread.task_id, conversationId: thread.conversation_id, terminalReason: 'conversation_reset' as const },
+        };
+      }
+      const convState = assistantConversationState(current.conversation_id);
+      if (!convState.idle || !deps.isConversationAvailable(current.conversation_id)) {
+        return { kind: 'deferred' as const };
       }
 
       deps.onBeforePublishDestination?.({
@@ -351,35 +349,32 @@ export function publishOneShotOutreach(
       const provenance = JSON.parse(current.provenance_json) as {
         display: { outreachId: string; reasonKind: 'follow_up'; authority: 'user_explicit' };
       };
-      let messageEntryId: string | null = null;
-      if (current.destination === 'assistant') {
-        const message = ProactiveMessageSchema.parse({
-          version: 1,
-          outreachId: current.id,
-          threadId: thread.id,
-          conversationId: current.conversation_id,
-          originTranscriptId: current.origin_transcript_id,
-          text: current.text ?? check.task.title,
-          provenance: provenance.display,
-          createdAt: now,
-        });
-        const entry = appendTranscriptEntry(
-          current.conversation_id,
-          {
-            role: 'custom',
-            customType: PROACTIVE_MESSAGE_TYPE,
-            content: message.text,
-            details: message,
-            display: true,
-            timestamp: now,
-          },
-          {
-            transcriptId: current.origin_transcript_id,
-            entryId: `one-shot-outreach:${current.id}`,
-          },
-        );
-        messageEntryId = entry.entry_id;
-      }
+      const message = ProactiveMessageSchema.parse({
+        version: 1,
+        outreachId: current.id,
+        threadId: thread.id,
+        conversationId: current.conversation_id,
+        originTranscriptId: current.origin_transcript_id,
+        text: current.text ?? check.task.title,
+        provenance: provenance.display,
+        createdAt: now,
+      });
+      const entry = appendTranscriptEntry(
+        current.conversation_id,
+        {
+          role: 'custom',
+          customType: PROACTIVE_MESSAGE_TYPE,
+          content: message.text,
+          details: message,
+          display: true,
+          timestamp: now,
+        },
+        {
+          transcriptId: current.origin_transcript_id,
+          entryId: `one-shot-outreach:${current.id}`,
+        },
+      );
+      const messageEntryId = entry.entry_id;
 
       markOneShotOutreachPublished(txDb, current.id, messageEntryId, now);
 
@@ -426,21 +421,19 @@ export function publishOneShotOutreach(
       };
       changes.push(change);
       try {
-        if (txOutcome.destination === 'assistant') {
-          emitSessionTranscriptUpdate({ conversationId: txOutcome.conversationId });
-          deps.notifyPersonalTranscript(
-            txOutcome.conversationId,
-            txOutcome.outreachId,
-            txOutcome.text
-              ? {
-                  text: txOutcome.text,
-                  authority: 'user_explicit',
-                  threadId: txOutcome.followUpId,
-                  subject: txOutcome.subject,
-                }
-              : undefined,
-          );
-        }
+        emitSessionTranscriptUpdate({ conversationId: txOutcome.conversationId });
+        deps.notifyPersonalTranscript(
+          txOutcome.conversationId,
+          txOutcome.outreachId,
+          txOutcome.text
+            ? {
+                text: txOutcome.text,
+                authority: 'user_explicit',
+                threadId: txOutcome.followUpId,
+                subject: txOutcome.subject,
+              }
+            : undefined,
+        );
         deps.onFollowUpUpdated?.(change);
         markOneShotOutreachNotified(txOutcome.outreachId, now);
       } catch (err) {

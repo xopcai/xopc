@@ -48,8 +48,8 @@ function makeEnvelope(overrides: Record<string, unknown> = {}): string {
       scope: { kind: 'global' },
       cards: [
         {
-          id: 'opp-1',
-          source: 'home_opportunity',
+          id: 'proactive-1',
+          source: 'proactive_inbox',
           iconKind: 'code_change',
           title: 'PR #42 waiting for review',
           teaser: 'Two checks passed on mobile-harmony',
@@ -68,29 +68,19 @@ function makeEnvelope(overrides: Record<string, unknown> = {}): string {
           prefillPrompt: 'Please walk me through PR #42 and highlight any risky diffs.',
           contextBinding: { projectId: 'proj-xopc', projectName: 'XOPC', evidenceCount: 1 },
           backgroundAction: {
-            kind: 'start_opportunity',
-            targetId: 'opp-target-1',
+            kind: 'approve_proactive_item',
+            targetId: 'item-target-1',
             expectedRevision: 3,
-            label: 'Start in background',
+            label: 'Approve in background',
           },
           feedbackTarget: {
-            kind: 'home_opportunity',
-            targetId: 'opp-target-1',
+            kind: 'proactive_item',
+            targetId: 'item-target-1',
             expectedRevision: 3,
           },
           expiresAt: 1797095200000,
         },
       ],
-      clarification: {
-        id: 'clar-1',
-        revision: 2,
-        question: 'Focus on release blockers first?',
-        options: [
-          { id: 'yes', label: 'Yes' },
-          { id: 'no', label: 'No' },
-        ],
-        evidenceIds: ['ev-1'],
-      },
       isColdStart: false,
       generatedAt: 1797088000000,
       ...overrides,
@@ -102,11 +92,11 @@ describe('chatStartersProtocol', () => {
   it('builds localized global and project-scoped paths with clamped limits', () => {
     expect(normalizeStarterLocale('zh-CN')).toBe('zh');
     expect(normalizeStarterLocale('en-US')).toBe('en');
-    expect(buildChatStartersPath('zh-CN')).toBe('/api/home/starters?locale=zh&limit=5');
+    expect(buildChatStartersPath('zh-CN')).toBe('/api/chat/starters?locale=zh&limit=5');
     expect(buildChatStartersPath('en-US', 'proj/alpha 1', 3)).toBe(
-      '/api/home/starters?locale=en&projectId=proj%2Falpha%201&limit=3',
+      '/api/chat/starters?locale=en&projectId=proj%2Falpha%201&limit=3',
     );
-    expect(buildChatStartersPath('zh', '', 99)).toBe('/api/home/starters?locale=zh&limit=5');
+    expect(buildChatStartersPath('zh', '', 99)).toBe('/api/chat/starters?locale=zh&limit=5');
   });
 
   it('parses the gateway response envelope strictly and caps/deduplicates cards', () => {
@@ -115,11 +105,10 @@ describe('chatStartersProtocol', () => {
     expect(parsed.scope).toEqual({ kind: 'global' });
     expect(parsed.isColdStart).toBe(false);
     expect(parsed.cards).toHaveLength(1);
-    expect(parsed.cards[0].id).toBe('opp-1');
+    expect(parsed.cards[0].id).toBe('proactive-1');
     expect(parsed.cards[0].citations[0].href).toBe('/projects/proj-xopc');
-    expect(parsed.cards[0].backgroundAction?.kind).toBe('start_opportunity');
+    expect(parsed.cards[0].backgroundAction?.kind).toBe('approve_proactive_item');
     expect(parsed.cards[0].feedbackTarget?.expectedRevision).toBe(3);
-    expect(parsed.clarification?.options).toHaveLength(2);
 
     const manyCards = Array.from({ length: 7 }, (_, i) => ({
       id: i === 1 ? 'card-0' : `card-${i}`,
@@ -145,7 +134,7 @@ describe('chatStartersProtocol', () => {
     const cards: XopcStarterCard[] = [
       {
         id: 'expired',
-        source: 'home_opportunity',
+        source: 'pulse_digest',
         iconKind: 'risk',
         title: 'Expired',
         teaser: 'Old',
@@ -286,20 +275,20 @@ describe('XopcChatStartersService', () => {
 
     const loaded = await service.load('zh-CN', 'proj-xopc');
     expect(mocks.request).toHaveBeenCalledWith(
-      '/api/home/starters?locale=zh&projectId=proj-xopc&limit=5',
+      '/api/chat/starters?locale=zh&projectId=proj-xopc&limit=5',
       'GET',
     );
     expect(loaded.cards).toHaveLength(1);
     expect(service.cached('zh-CN', 'proj-xopc', now)?.cards).toHaveLength(1);
 
-    // Home opportunity discussed action (routes to /action with mode='discuss', then syncs attention)
+    // Proactive inbox discussed action (snoozes proactive item, then syncs attention)
     mocks.request.mockResolvedValueOnce('{"ok":true}');
     mocks.request.mockResolvedValueOnce('{"ok":true}');
     await service.submitFeedback(loaded.cards[0], 'discussed', 'zh-CN', 'proj-xopc');
     expect(mocks.request).toHaveBeenCalledWith(
-      '/api/home/opportunities/opp-target-1/action',
+      '/api/proactive/inbox/item-target-1/act',
       'POST',
-      expect.stringContaining('"mode":"discuss"'),
+      expect.stringContaining('"action":"snooze"'),
       expect.any(String),
     );
     expect(mocks.request).toHaveBeenLastCalledWith(

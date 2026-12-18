@@ -63,8 +63,8 @@ private val ASSISTANT_WORK_TOUCH_HEIGHT = 44.dp
 internal fun assistantChatWorkingItems(current: List<AssistantWork>): List<AssistantWork> =
   current.filter(AssistantWork::isWorking)
 
-internal fun assistantChatAttentionCount(current: List<AssistantWork>, pendingAttention: Int): Int =
-  maxOf(pendingAttention, current.count(AssistantWork::needsAttention))
+internal fun assistantChatAttentionCount(current: List<AssistantWork>): Int =
+  current.count(AssistantWork::needsAttention)
 
 internal fun assistantChatNextSlideIndex(currentIndex: Int, count: Int): Int =
   if (count <= 1) 0 else (currentIndex + 1) % count
@@ -75,7 +75,6 @@ internal fun AssistantChatActivityBar(
   conversationId: String,
   displayName: String,
   active: Boolean,
-  pendingAttention: Int,
   refreshKey: Any?,
   onOpenAttention: () -> Unit,
   onOpenTask: (String) -> Unit,
@@ -83,6 +82,7 @@ internal fun AssistantChatActivityBar(
 ) {
   val motionAllowed = rememberMotionAllowed()
   var currentWork by remember(access, conversationId) { mutableStateOf<List<AssistantWork>>(emptyList()) }
+  var inboxPendingCount by remember(access, conversationId) { mutableStateOf(0) }
 
   LaunchedEffect(access, conversationId, active, refreshKey) {
     if (access == null || !active || conversationId.isBlank()) return@LaunchedEffect
@@ -90,6 +90,7 @@ internal fun AssistantChatActivityBar(
       try {
         val page = runInterruptible(Dispatchers.IO) { access.work(offset = 0, limit = 1) }
         currentWork = page.current
+        inboxPendingCount = page.inboxPendingCount
       } catch (e: CancellationException) {
         throw e
       } catch (_: Exception) {
@@ -100,7 +101,7 @@ internal fun AssistantChatActivityBar(
   }
 
   val working = remember(currentWork) { assistantChatWorkingItems(currentWork) }
-  val attention = remember(currentWork, pendingAttention) { assistantChatAttentionCount(currentWork, pendingAttention) }
+  val attention = remember(currentWork, inboxPendingCount) { assistantChatAttentionCount(currentWork) + inboxPendingCount }
   val attentionColors = LocalAttentionColors.current
 
   if (working.isNotEmpty()) {

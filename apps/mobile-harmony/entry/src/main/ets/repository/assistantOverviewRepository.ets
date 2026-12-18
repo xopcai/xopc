@@ -5,7 +5,6 @@ import {
   parseFocusRulesPage,
   parseProactiveFollowingSnapshot,
   XopcAssistantDeliveriesPage,
-  XopcAssistantWorkItem,
   XopcAssistantWorkPage,
   XopcAutonomyPromotion,
   XopcAutonomyPromotionsPage,
@@ -23,6 +22,18 @@ interface XopcAssistantClarificationSnapshot { clarification?: XopcClarification
 interface XopcAttentionPatchBody { revision: number; status: string; }
 interface XopcScheduleEnabledPatchBody { enabled: boolean; expectedRevision: number; }
 interface XopcFocusRuleEnabledPatchBody { enabled: boolean; expectedRevision: number; }
+
+export interface XopcAssistantPendingItem {
+  id: string;
+  title: string;
+  summary: string;
+  preparedPayload?: XopcPendingPreparation;
+  proposedAction?: XopcPendingProposal;
+}
+interface XopcPendingPreparation { preparedDraft?: string; }
+interface XopcPendingProposal { kind: string; label: string; }
+interface XopcPendingPage { items: XopcAssistantPendingItem[]; }
+interface XopcPendingDecision { action: string; idempotencyKey: string; }
 
 export class XopcAssistantOverviewRepository {
   private async read<T>(path: string): Promise<T> {
@@ -46,8 +57,15 @@ export class XopcAssistantOverviewRepository {
     return page;
   }
 
-  async currentWork(): Promise<XopcAssistantWorkItem[]> {
-    return (await this.work(0, 1)).current;
+  async pending(): Promise<XopcAssistantPendingItem[]> {
+    const page = await this.read<XopcPendingPage>('/api/proactive/inbox?limit=100');
+    if (!Array.isArray(page.items)) throw new Error('INVALID_ASSISTANT_PENDING');
+    return page.items;
+  }
+
+  async resolvePending(id: string, action: string): Promise<void> {
+    const body: XopcPendingDecision = { action, idempotencyKey: 'ada-inbox:' + action + ':' + id };
+    await gatewaySession.request('/api/proactive/inbox/' + encodeURIComponent(id) + '/act', 'POST', JSON.stringify(body));
   }
 
   async deliveries(offset: number): Promise<XopcAssistantDeliveriesPage> {

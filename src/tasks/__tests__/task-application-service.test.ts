@@ -22,7 +22,6 @@ import { TaskReadModelProjector } from '../task-read-model-projector.js';
 import { TaskRunCoordinator } from '../task-run-coordinator.js';
 import { buildTaskRunMessage } from '../task-run-dispatcher.js';
 import { getTaskExecutionBrief } from '../task-context-assembler.js';
-import { decisionFromTask } from '../home-query-service.js';
 import { TaskSignalService } from '../task-signal-service.js';
 import { TaskOriginRepository } from '../task-origin-repository.js';
 import { TaskCollaborationRepository } from '../task-collaboration-repository.js';
@@ -513,7 +512,6 @@ describe('TaskApplicationService', () => {
       command: { type: 'add_wait', wait: { kind: 'paused', reason: 'Later', condition: {} } } });
     const model = new TaskReadModelProjector().get(task.id)!;
     expect(model.attention).toEqual([]);
-    expect(decisionFromTask(model)).toBeNull();
     expect(getTaskExecutionBrief(task.id)).toBeUndefined();
     expect(model.allowedCommands).not.toContain('request_review');
     const currentRun = runs.require(run.id);

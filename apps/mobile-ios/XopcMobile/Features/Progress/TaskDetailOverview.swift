@@ -1,5 +1,98 @@
 import SwiftUI
 
+private struct TaskExternalActionsSection: View {
+    let configuration: GatewayConfiguration
+    let taskID: String
+    @State private var items: [TaskExternalAction]?
+    @State private var error: String?
+    @State private var selection: TaskExternalAction?
+    @State private var approves = false
+    @State private var confirming = false
+    @State private var busy = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if error != nil || items?.isEmpty == false {
+                Text("external_actions_title").font(.headline)
+            }
+            if let error {
+                Text(error).font(.caption).foregroundStyle(.red)
+                Button("重试") { Task { await refresh() } }.disabled(busy)
+            }
+            ForEach(items ?? []) { item in
+                VStack(alignment: .leading, spacing: 7) {
+                    Text(item.targetSummary).font(.subheadline.weight(.medium))
+                    Text(statusLabel(item.status)).font(.caption).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("external-action-status-\(item.id)")
+                    if !item.draftPreview.isEmpty {
+                        DisclosureGroup("review_prepared_draft") { Text(item.draftPreview).textSelection(.enabled) }
+                    }
+                    if let message = item.errorMessage { Text(message).foregroundStyle(.red).font(.caption) }
+                    HStack {
+                        if item.status == "pending" {
+                            Button("external_action_approve") { select(item, approve: true) }.buttonStyle(.borderedProminent)
+                                .accessibilityIdentifier("external-action-approve-\(item.id)")
+                        }
+                        if item.status == "pending" || item.status == "failed" {
+                            Button("external_action_discard", role: .destructive) { select(item, approve: false) }.buttonStyle(.bordered)
+                                .accessibilityIdentifier("external-action-discard-\(item.id)")
+                        }
+                    }.disabled(busy || error != nil)
+                }.padding(.vertical, 4)
+            }
+        }
+        .task(id: taskID) { await refresh() }
+        .alert(approves ? Text("external_action_approve") : Text("external_action_discard"),
+               isPresented: $confirming, presenting: selection) { item in
+            Button("取消", role: .cancel) {}
+            let label: LocalizedStringKey = approves ? "external_action_approve" : "external_action_discard"
+            Button(label, role: approves ? nil : .destructive) {
+                let decision = approves
+                Task { await decide(item, approve: decision) }
+            }
+        } message: { item in Text(item.targetSummary) }
+    }
+
+    private func statusLabel(_ status: String) -> LocalizedStringKey {
+        switch status {
+        case "pending": "external_action_status_pending"
+        case "approved": "external_action_status_approved"
+        case "executing": "external_action_status_executing"
+        case "executed": "external_action_status_executed"
+        case "failed": "external_action_status_failed"
+        case "discarded": "external_action_status_discarded"
+        default: LocalizedStringKey(status)
+        }
+    }
+
+    private func select(_ item: TaskExternalAction, approve: Bool) {
+        selection = item
+        approves = approve
+        confirming = true
+    }
+
+    private func refresh() async {
+        do {
+            items = try await GatewayClient(configuration: configuration).taskExternalActions(taskID: taskID)
+            error = nil
+        } catch is CancellationError {} catch { self.error = error.localizedDescription }
+    }
+
+    private func decide(_ item: TaskExternalAction, approve: Bool) async {
+        guard !busy else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            try await GatewayClient(configuration: configuration).decideTaskExternalAction(taskID: taskID, actionID: item.id, approve: approve)
+            await refresh()
+        } catch {
+            let message = error.localizedDescription
+            await refresh()
+            self.error = message
+        }
+    }
+}
+
 struct TaskDetailOverview: View {
     @Environment(\.mobileTheme) private var mobileTheme
     let configuration: GatewayConfiguration
@@ -52,6 +145,8 @@ struct TaskDetailOverview: View {
                         }
                     }
                 }
+
+                TaskExternalActionsSection(configuration: configuration, taskID: detail.task.id).id(detail.task.id)
 
                 if !result.isEmpty {
                     TaskDetailResult(configuration: configuration, conversationID: conversationID, result: result)

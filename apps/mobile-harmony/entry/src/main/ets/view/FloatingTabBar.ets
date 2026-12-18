@@ -33,7 +33,6 @@ export struct XopcFloatingTabBar {
   @Param assistantUnread: number = 0;
   @Param assistantActive: boolean = false;
   @Param conversationsUnread: number = 0;
-  @Param pendingAttention: number = 0;
   @Param recordingAvailable: boolean = false;
   @Param recordingActive: boolean = false;
   @Param visibleTabs: XopcMobileTab[] = PRIMARY_MOBILE_TABS;
@@ -118,7 +117,6 @@ export struct XopcFloatingTabBar {
   private badgeCountForTab(tab: XopcMobileTab): number {
     if (tab === 'ada') return this.assistantUnread;
     if (tab === 'conversations') return this.conversationsUnread;
-    if (tab === 'workbench') return this.pendingAttention;
     return 0;
   }
 
@@ -433,7 +431,7 @@ export struct XopcFloatingTabBar {
     Stack() {
       this.tabPillBackground(tab)
       Stack({ alignContent: Alignment.TopEnd }) {
-        if (tab === 'conversations' || tab === 'workbench' || tab === 'more') {
+        if (tab === 'conversations' || tab === 'more') {
           Image(icon)
             .width(22).height(22)
             .fillColor(this.selectedTab === tab ? this.colors.accent : this.colors.secondary)
@@ -563,8 +561,6 @@ export struct XopcFloatingTabBar {
               this.adaTab()
             } else if (tab === 'conversations') {
               this.conversationsTab()
-            } else if (tab === 'workbench') {
-              this.iconTab('workbench', $r('app.string.progress'), $r('app.media.chat_dock_progress'), true)
             } else if (tab === 'notes') {
               this.iconTab('notes', $r('app.string.notes'), $r('sys.symbol.doc_text'), false)
             } else if (tab === 'more') {

@@ -96,11 +96,10 @@ final class ParityAcceptanceUITests: XCTestCase {
     }
 
     private func verifyDockSearch(_ composerFrame: CGRect) {
-        let progressTab = app.buttons["bottom-tab-workbench"]
-        progressTab.tap()
-        XCTAssertTrue(progressTab.isSelected)
-        assertDockSearchAligned(with: composerFrame)
-        capture("p0-progress-tab")
+        let notesTab = app.buttons["bottom-tab-notes"]
+        notesTab.tap()
+        XCTAssertTrue(notesTab.isSelected)
+        capture("p0-notes-tab")
         app.buttons["bottom-tab-more"].tap()
         XCTAssertTrue(app.buttons["more-spaces"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["bottom-tab-more"].isSelected)
@@ -116,14 +115,14 @@ final class ParityAcceptanceUITests: XCTestCase {
     }
 
     private func verifyDefaultBottomTabs() {
-        for (id, title) in [("conversations", "对话"), ("ada", "Ada"), ("workbench", "进展"), ("more", "更多")] {
+        for (id, title) in [("conversations", "对话"), ("ada", "Ada"), ("notes", "笔记"), ("more", "更多")] {
             let tab = app.buttons["bottom-tab-\(id)"]
             XCTAssertTrue(tab.exists)
             XCTAssertTrue(tab.isHittable)
             XCTAssertEqual(tab.label, title)
             XCTAssertGreaterThanOrEqual(tab.frame.height, 44)
         }
-        assertFullWidthBottomTabs(["conversations", "ada", "workbench", "more"])
+        assertFullWidthBottomTabs(["conversations", "ada", "notes", "more"])
     }
 
     private func verifyConversationModelPicker() {
@@ -197,7 +196,7 @@ final class ParityAcceptanceUITests: XCTestCase {
             app.terminate()
             app.launchEnvironment["XOPC_E2E_GATEWAY_URL"] = base + "/bottom-tabs-\(count)"
             app.launch()
-            let expected = Array(["ada", "conversations", "workbench"].prefix(count))
+            let expected = Array(["ada", "conversations", "notes"].prefix(count))
             let navigation = app.descendants(matching: .any)["mobile-floating-tab-bar"].firstMatch
             let loaded = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
                 navigation.exists && navigation.buttons.count == count
@@ -608,9 +607,9 @@ final class ParityAcceptanceUITests: XCTestCase {
     }
 
     func testHomeDestinationsAccessibilityAudit() throws {
-        for page in ["对话", "进展", "资料", "设置"] {
+        for page in ["对话", "任务", "资料", "设置"] {
             openTab(page)
-            let header = ["对话": "sessions-mode-menu", "进展": "work-page-menu", "资料": "space-scope-menu"][page]
+            let header = ["对话": "sessions-mode-menu", "资料": "space-scope-menu"][page]
             let title = header.map { app.buttons[$0] } ?? app.navigationBars[page]
             XCTAssertTrue(title.waitForExistence(timeout: 8), "Missing page: \(page)")
             try app.performAccessibilityAudit(for: [
@@ -624,11 +623,10 @@ final class ParityAcceptanceUITests: XCTestCase {
         capture("home-destinations-accessibility-audit")
     }
 
-    func testProgressDestinationsAccessibilityAudit() throws {
-        openTab("进展")
+    func testTasksAndProjectsAccessibilityAudit() throws {
         for (page, destination) in [("tasks", "任务"), ("projects", "项目")] {
-            app.selectPageOption("work-page-\(page)", from: "work-page-menu")
-            XCTAssertEqual(app.buttons["work-page-menu"].label, destination)
+            app.openHomeDestination(page)
+            XCTAssertTrue(app.navigationBars[destination].waitForExistence(timeout: 8))
             try app.performAccessibilityAudit(for: [
                 .elementDetection,
                 .hitRegion,
@@ -637,7 +635,7 @@ final class ParityAcceptanceUITests: XCTestCase {
                 .trait
             ])
         }
-        capture("progress-destinations-accessibility-audit")
+        capture("tasks-projects-accessibility-audit")
     }
 
     func testConversationDetailAccessibilityAudit() throws {
@@ -683,8 +681,7 @@ final class ParityAcceptanceUITests: XCTestCase {
     }
 
     func testTaskDetailAccessibilityAudit() throws {
-        openTab("进展")
-        app.selectPageOption("work-page-tasks", from: "work-page-menu")
+        app.openHomeDestination("tasks")
         let task = app.buttons.matching(NSPredicate(format: "identifier MATCHES %@", "task-[0-9a-fA-F-]{36}")).firstMatch
         XCTAssertTrue(task.waitForExistence(timeout: 10))
         app.tapVisibleRow(task)
@@ -1162,10 +1159,8 @@ final class ParityAcceptanceUITests: XCTestCase {
         XCTAssertTrue(app.textFields["Task Description"].exists)
     }
 
-    func testProgressJourneys() {
-        openTab("进展")
-        capture("15-progress-home")
-        app.selectPageOption("work-page-tasks", from: "work-page-menu")
+    func testTasksAndProjectsJourneys() {
+        app.openHomeDestination("tasks")
         XCTAssertTrue(app.buttons["tasks-filter-all"].waitForExistence(timeout: 8))
         capture("16-tasks-list")
         checkTaskFilters()
@@ -1216,7 +1211,6 @@ final class ParityAcceptanceUITests: XCTestCase {
             XCTAssertTrue(app.buttons["assistant-actions-toggle"].waitForExistence(timeout: 8))
             capture("21-project-new-conversation")
             relaunch()
-            openTab("进展")
         }
     }
 
@@ -1686,7 +1680,7 @@ final class ParityAcceptanceUITests: XCTestCase {
     }
 
     private func openTab(_ label: String) {
-        let destination = ["助手": "assistant", "对话": "conversations", "进展": "progress", "笔记": "notes", "资料": "library",
+        let destination = ["助手": "assistant", "对话": "conversations", "任务": "tasks", "笔记": "notes", "资料": "library",
                            "设置": "profile"][label] ?? label
         app.openHomeDestination(destination)
     }
@@ -2036,6 +2030,93 @@ final class GatewayPairingE2EUITests: XCTestCase {
 }
 
 @MainActor
+final class MobileTaskActionsUITests: XCTestCase {
+    func testTaskExternalActionsAndAdaPendingJourney() async throws {
+        continueAfterFailure = false
+        let fixtureBase = ProcessInfo.processInfo.environment["XOPC_PARITY_FIXTURE_URL"] ?? "http://127.0.0.1:18791"
+        let journey = fixtureBase + "/approval-journey/" + UUID().uuidString
+        let app = XCUIApplication()
+        app.launchArguments += ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launchEnvironment["XOPC_UI_TEST_LANGUAGE"] = "chinese"
+        app.launchEnvironment["XOPC_E2E_GATEWAY_TOKEN"] = "synthetic-layout-fixture"
+        app.launchEnvironment["XOPC_E2E_GATEWAY_URL"] = journey
+        app.launchEnvironment["XOPC_UI_TEST_RESET_NAVIGATION"] = "1"
+        app.launch()
+
+        app.openHomeDestination("tasks")
+        app.tapVisibleRow(app.buttons["task-task-header"])
+        let details = app.buttons["task-chat-details-tip"]
+        XCTAssertTrue(details.waitForExistence(timeout: 10))
+        details.tap()
+        let approve = app.buttons["external-action-approve-approve-sample"]
+        XCTAssertTrue(approve.waitForExistence(timeout: 8))
+        capture(app, name: "task-external-actions-pending")
+        approve.tap()
+        let cancel = app.alerts.buttons["取消"]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 5))
+        cancel.tap()
+        let executed = app.staticTexts["external-action-status-approve-sample"]
+        XCTAssertEqual(executed.label, "待审批")
+        approve.tap()
+        let confirmApprove = app.alerts.buttons["批准并执行"]
+        XCTAssertTrue(confirmApprove.waitForExistence(timeout: 5))
+        confirmApprove.tap()
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "已执行"), object: executed)], timeout: 8), .completed)
+
+        let discard = app.buttons["external-action-discard-discard-sample"]
+        XCTAssertTrue(discard.waitForExistence(timeout: 5))
+        discard.tap()
+        let confirmDiscard = app.alerts.buttons["丢弃"]
+        XCTAssertTrue(confirmDiscard.waitForExistence(timeout: 5))
+        confirmDiscard.tap()
+        let discarded = app.staticTexts["external-action-status-discard-sample"]
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "已丢弃"), object: discarded)], timeout: 8), .completed)
+        capture(app, name: "task-external-actions-resolved")
+
+        app.terminate()
+        app.launch()
+        app.openHomeDestination("assistant")
+        app.buttons["chat-header-assistant"].tap()
+        let pendingApproval = app.buttons["assistant-pending-approve-pending-review"]
+        XCTAssertTrue(pendingApproval.waitForExistence(timeout: 8))
+        capture(app, name: "ada-pending-items")
+        pendingApproval.tap()
+        let confirmPending = app.alerts.buttons["采纳"]
+        XCTAssertTrue(confirmPending.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.alerts.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "验收用的主动草稿")).firstMatch.exists)
+        confirmPending.tap()
+        XCTAssertTrue(pendingApproval.waitForNonExistence(timeout: 8))
+        let handled = app.buttons["assistant-pending-approve-pending-handled"]
+        XCTAssertTrue(handled.waitForExistence(timeout: 5))
+        handled.tap()
+        XCTAssertTrue(handled.waitForNonExistence(timeout: 8))
+        let digest = app.buttons["assistant-pending-digest-pending-digest"]
+        XCTAssertTrue(digest.waitForExistence(timeout: 5))
+        digest.tap()
+        XCTAssertTrue(digest.waitForNonExistence(timeout: 8))
+        capture(app, name: "ada-pending-items-resolved")
+
+        let url = try XCTUnwrap(URL(string: journey + "/fixture/approval-state"))
+        let (data, _) = try await URLSession.shared.data(from: url)
+        let state = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(state["decisions"] as? [[String: String]], [
+            ["id": "approve-sample", "decision": "approve"], ["id": "discard-sample", "decision": "discard"],
+        ])
+        XCTAssertEqual(state["executed"] as? [String], ["approve-sample"])
+        XCTAssertEqual(state["resolved"] as? [String: String], [
+            "pending-review": "approve", "pending-handled": "approve", "pending-digest": "move_to_digest",
+        ])
+    }
+
+    private func capture(_ app: XCUIApplication, name: String) {
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+}
+
+@MainActor
 // swiftlint:disable:next type_body_length
 final class MobileLayoutParityUITests: XCTestCase {
     private var app: XCUIApplication!
@@ -2060,12 +2141,11 @@ final class MobileLayoutParityUITests: XCTestCase {
         app.terminate()
         app.launchEnvironment["XOPC_E2E_GATEWAY_URL"] = fixtureBase + "/workspace-parity"
         app.launch()
-        tab("progress")
-        app.selectPageOption("work-page-tasks", from: "work-page-menu")
+        tab("tasks")
         XCTAssertTrue(app.buttons["task-task-header"].waitForExistence(timeout: 8))
-        let search = app.textFields["dock-search-input"]
+        let search = app.textFields["tasks-search"]
         XCTAssertFalse(search.exists)
-        let openSearch = app.buttons["dock-search-open"]
+        let openSearch = app.buttons["tasks-open-search"]
         XCTAssertTrue(openSearch.waitForExistence(timeout: 5))
         openSearch.tap()
         XCTAssertTrue(search.waitForExistence(timeout: 5))
@@ -2073,7 +2153,7 @@ final class MobileLayoutParityUITests: XCTestCase {
         search.typeText("80")
         XCTAssertTrue(app.buttons["task-task-history-80"].waitForExistence(timeout: 8))
         XCTAssertFalse(app.buttons["task-task-header"].exists)
-        app.buttons["dock-search-close"].tap()
+        app.buttons["tasks-open-search-close"].tap()
         let create = app.buttons["tasks-create"]
         XCTAssertTrue(create.waitForExistence(timeout: 5))
         create.tap()
@@ -2083,7 +2163,7 @@ final class MobileLayoutParityUITests: XCTestCase {
         title.typeText("模拟器新增任务")
         app.navigationBars["新建任务"].buttons["保存"].tap()
         XCTAssertTrue(app.staticTexts["模拟器新增任务"].firstMatch.waitForExistence(timeout: 10))
-        capture("task-created-from-workbench")
+        capture("task-created-from-tasks")
     }
 
     func testProjectRemainsUsableWhenNotesFail() {
@@ -3284,28 +3364,28 @@ final class MobileLayoutParityUITests: XCTestCase {
         XCTAssertEqual(workshop.frame.midX < projects.frame.midX, initiallyFirst)
     }
 
-    func testMorePinsNotesInPlaceAndPersistsAcrossRelaunch() {
+    func testMorePinsLibraryInPlaceAndPersistsAcrossRelaunch() {
         app.terminate()
         app.launchEnvironment["XOPC_E2E_GATEWAY_URL"] = fixtureBase + "/more-shortcuts/" + UUID().uuidString
         app.launch()
         let more = app.buttons["bottom-tab-more"]
         XCTAssertTrue(more.waitForExistence(timeout: 8))
         more.tap()
-        let notes = app.buttons["more-notes"]
-        XCTAssertTrue(notes.waitForExistence(timeout: 5))
-        notes.press(forDuration: 0.36)
-        let replace = app.buttons["more-pin-replace-workbench"]
+        let library = app.buttons["more-library"]
+        XCTAssertTrue(library.waitForExistence(timeout: 5))
+        library.press(forDuration: 0.36)
+        let replace = app.buttons["more-pin-replace-notes"]
         XCTAssertTrue(replace.waitForExistence(timeout: 5))
         replace.tap()
-        let pinnedNotes = app.buttons["bottom-tab-notes"]
-        XCTAssertTrue(pinnedNotes.waitForExistence(timeout: 5))
+        let pinnedLibrary = app.buttons["bottom-tab-library"]
+        XCTAssertTrue(pinnedLibrary.waitForExistence(timeout: 5))
         XCTAssertTrue(more.isSelected)
-        XCTAssertFalse(app.buttons["bottom-tab-workbench"].exists)
+        XCTAssertFalse(app.buttons["bottom-tab-notes"].exists)
         XCTAssertTrue(app.buttons["bottom-tab-conversations"].exists && app.buttons["bottom-tab-ada"].exists)
 
         app.terminate()
         app.launch()
-        XCTAssertTrue(pinnedNotes.waitForExistence(timeout: 8))
+        XCTAssertTrue(pinnedLibrary.waitForExistence(timeout: 8))
         more.tap()
         let edit = app.buttons["more-edit-tabs"]
         for _ in 0 ..< 4 where !edit.isHittable {
@@ -3964,28 +4044,13 @@ final class MobileLayoutParityUITests: XCTestCase {
         app.navigationBars.buttons["BackButton"].firstMatch.tap()
         XCTAssertTrue(file.waitForExistence(timeout: 5))
         XCTAssertFalse(app.staticTexts["布局检查笔记"].exists)
-
-        let result = app.descendants(matching: .any)["delivery-task:fixture-delivery"].firstMatch
-        tab("progress")
-        XCTAssertTrue(result.waitForExistence(timeout: 10))
-        app.tapVisibleRow(result)
-        XCTAssertTrue(app.staticTexts["任务顶部栏检查"].waitForExistence(timeout: 10))
-        app.navigationBars.buttons["BackButton"].firstMatch.tap()
-
-        app.selectPageOption("work-page-projects", from: "work-page-menu")
-        let project = app.staticTexts["资料测试项目"]
-        XCTAssertTrue(project.waitForExistence(timeout: 5))
-        app.tapVisibleRow(project)
-        XCTAssertTrue(result.waitForExistence(timeout: 10))
-        app.tapVisibleRow(result)
-        XCTAssertTrue(app.staticTexts["任务顶部栏检查"].waitForExistence(timeout: 10))
     }
 
-    func testProgressTaskReviewAllowsManualCompletionWithUnverifiedCriteria() {
-        tab("progress")
-        let review = app.buttons["查看结果并验收"]
-        XCTAssertTrue(review.waitForExistence(timeout: 10))
-        app.tapVisibleRow(review)
+    func testTaskReviewAllowsManualCompletionWithUnverifiedCriteria() {
+        tab("tasks")
+        let task = app.buttons["task-task-header"]
+        XCTAssertTrue(task.waitForExistence(timeout: 10))
+        app.tapVisibleRow(task)
         XCTAssertTrue(app.buttons["task-chat-details-tip"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["确认"].exists)
         app.buttons["task-chat-details-tip"].tap()
@@ -4004,10 +4069,7 @@ final class MobileLayoutParityUITests: XCTestCase {
     }
 
     func testTaskConversationKeepsHeaderSettingsAccessible() {
-        tab("progress")
-        let task = app.buttons["查看任务"]
-        XCTAssertTrue(task.waitForExistence(timeout: 10))
-        app.tapVisibleRow(task)
+        tab("tasks")
         let tasks = app.buttons["task-task-header"]
         XCTAssertTrue(tasks.waitForExistence(timeout: 10))
         app.tapVisibleRow(tasks)
@@ -4391,8 +4453,7 @@ final class MobileLayoutParityUITests: XCTestCase {
         all.tap()
         XCTAssertTrue(all.isSelected)
 
-        tab("progress")
-        app.selectPageOption("work-page-projects", from: "work-page-menu")
+        tab("projects")
         let project = app.descendants(matching: .any)["project-fixture-project"].firstMatch
         XCTAssertTrue(project.waitForExistence(timeout: 6))
         project.tap()
@@ -4459,23 +4520,8 @@ final class MobileLayoutParityUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["已撤销的笔记链接"].exists)
     }
 
-    func testProgressLibraryAndSettingsLayout() {
-        tab("progress")
-        XCTAssertTrue(app.navigationBars["进展"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.staticTexts["工作进展"].exists)
-        XCTAssertFalse(app.staticTexts["查看助理的工作、需要你的决定和最新交付。"].exists)
-        XCTAssertTrue(app.staticTexts["需要验收"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.staticTexts["进行中的工作"].exists)
-        XCTAssertTrue(app.staticTexts["明日计划"].exists)
-        XCTAssertFalse(app.staticTexts["不应重复显示的计划"].exists)
-        XCTAssertLessThan(app.staticTexts["需要你处理"].frame.minY, app.staticTexts["正在进行"].frame.minY)
-        XCTAssertLessThan(app.staticTexts["正在进行"].frame.minY, app.staticTexts["接下来"].frame.minY)
-        capture("progress-sections")
-        let library = app.buttons["progress-open-library"]
-        if !library.isHittable {
-            app.swipeUp()
-        }
-        app.tapVisibleRow(library)
+    func testLibraryAndSettingsLayout() {
+        tab("library")
         XCTAssertTrue(app.buttons["space-file-type"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["space-item-55555555-5555-4555-8555-555555555555"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.staticTexts["布局检查笔记"].exists)
@@ -4528,57 +4574,6 @@ final class MobileLayoutParityUITests: XCTestCase {
         XCTAssertTrue(detailMenu.waitForExistence(timeout: 5))
         detailMenu.tap()
         XCTAssertTrue(app.buttons["automation-menu-delete"].waitForExistence(timeout: 5))
-    }
-
-    func testWorkbenchMenuAndSwipesStayInSync() {
-        tab("progress")
-        let menu = app.buttons["work-page-menu"]
-        let pager = app.descendants(matching: .any)["work-page-pager"].firstMatch
-        XCTAssertTrue(menu.waitForExistence(timeout: 5))
-        menu.tap()
-        XCTAssertTrue(app.buttons["work-page-progress"].isSelected)
-        XCTAssertFalse(app.buttons["work-page-automations"].exists)
-        app.buttons["work-page-progress"].tap()
-        pager.swipeLeft()
-        let openTasks = app.buttons["tasks-filter-open"]
-        XCTAssertTrue(openTasks.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["tasks-filter-all"].isSelected)
-        let center = CGVector(dx: 0.5, dy: 0.5)
-        let start = app.buttons["tasks-filter-closed"].coordinate(withNormalizedOffset: center)
-        let end = app.buttons["tasks-filter-all"].coordinate(withNormalizedOffset: center)
-        start.press(forDuration: 0.05, thenDragTo: end)
-        XCTAssertTrue(openTasks.wait(for: \.isSelected, toEqual: true, timeout: 3))
-        app.buttons["tasks-filter-closed"].tap()
-        XCTAssertTrue(app.buttons["tasks-filter-closed"].isSelected)
-        XCTAssertTrue(app.buttons["dock-search-open"].waitForExistence(timeout: 5))
-        XCTAssertEqual(app.buttons["dock-search-open"].label, "搜索任务")
-        XCTAssertFalse(app.textFields["tasks-search"].exists)
-        XCTAssertFalse(app.buttons["projects-open-search"].exists)
-        openTasks.tap()
-        app.selectPageOption("work-page-projects", from: "work-page-menu")
-        XCTAssertTrue(app.buttons["dock-search-open"].waitForExistence(timeout: 5))
-        XCTAssertEqual(app.buttons["dock-search-open"].label, "搜索项目")
-        XCTAssertFalse(app.buttons["tasks-open-search"].exists)
-        app.selectPageOption("work-page-tasks", from: "work-page-menu")
-        XCTAssertTrue(openTasks.waitForExistence(timeout: 5))
-        XCTAssertTrue(openTasks.isSelected)
-        XCTAssertTrue(app.buttons["dock-search-open"].waitForExistence(timeout: 5))
-        XCTAssertEqual(app.buttons["dock-search-open"].label, "搜索任务")
-        XCTAssertFalse(app.buttons["projects-open-search"].exists)
-        app.buttons["bottom-tab-workbench"].tap()
-        XCTAssertTrue(app.buttons["dock-search-open"].wait(for: \.label, toEqual: "搜索进展", timeout: 5))
-        pager.swipeRight()
-        let closeSidebar = app.buttons["chat-sidebar-close"]
-        XCTAssertTrue(closeSidebar.waitForExistence(timeout: 5))
-        XCTAssertFalse(app.buttons["chat-sidebar-projects"].exists)
-        closeSidebar.tap()
-        XCTAssertTrue(menu.waitForExistence(timeout: 5))
-        menu.tap()
-        XCTAssertTrue(app.buttons["work-page-progress"].isSelected)
-        app.buttons["work-page-progress"].tap()
-        tab("automations")
-        XCTAssertTrue(app.buttons["automation-filter-all"].waitForExistence(timeout: 5))
-        XCTAssertFalse(menu.exists)
     }
 }
 
@@ -4736,8 +4731,6 @@ extension XCUIApplication {
             return
         }
         let tabMap = [
-            "progress": "bottom-tab-workbench",
-            "projects": "bottom-tab-workbench",
             "notes": "bottom-tab-notes",
             "library": "bottom-tab-library"
         ]
@@ -4749,9 +4742,6 @@ extension XCUIApplication {
             let tab = buttons[tabID]
             if tab.waitForExistence(timeout: 5), tab.isHittable {
                 tab.tap()
-                if destination == "projects" {
-                    selectPageOption("work-page-projects", from: "work-page-menu")
-                }
                 return
             }
         }

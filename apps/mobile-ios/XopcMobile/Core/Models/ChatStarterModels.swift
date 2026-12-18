@@ -4,7 +4,6 @@ struct MobileChatStartersResponse: Codable, Equatable, Sendable {
     let greeting: MobileChatStarterGreeting
     let scope: MobileChatStarterScope
     let cards: [MobileChatStarterCard]
-    let clarification: MobileChatStarterClarification?
     let isColdStart: Bool
     let generatedAt: Int64
 }
@@ -55,19 +54,6 @@ struct MobileChatStarterFeedbackTarget: Codable, Equatable, Sendable {
     let kind: String
     let targetId: String
     let expectedRevision: Int?
-}
-
-struct MobileChatStarterClarificationOption: Codable, Equatable, Identifiable, Sendable {
-    let id: String
-    let label: String
-}
-
-struct MobileChatStarterClarification: Codable, Equatable, Identifiable, Sendable {
-    let id: String
-    let revision: Int
-    let question: String
-    let options: [MobileChatStarterClarificationOption]
-    let evidenceIds: [String]?
 }
 
 struct MobileChatStarterCard: Codable, Equatable, Identifiable, Sendable {

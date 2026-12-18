@@ -23,17 +23,16 @@ struct BottomTabEditorRequest: Identifiable, Equatable, Sendable {
 }
 
 enum BottomTabLayoutEditor {
-    static let defaultReplacementOrder: [ReplaceableMobileTab] = [.library, .notes, .workbench, .conversations]
+    static let defaultReplacementOrder: [ReplaceableMobileTab] = [.library, .notes, .conversations]
     static let minBottomTabs = 2
     static let maxBottomTabs = 5
     static let maxPinnedSpaces = 2
-    private static let defaultNonAdaCoreOrder: [String] = ["conversations", "workbench", "notes", "library"]
+    private static let defaultNonAdaCoreOrder: [String] = ["conversations", "notes", "library"]
 
     static func wireToken(for tab: MobileTab) -> String {
         switch tab {
         case .ada: "ada"
         case .conversations: "conversations"
-        case .workbench: "workbench"
         case .notes: "notes"
         case .library: "library"
         case .more: "more"
@@ -87,7 +86,6 @@ enum BottomTabLayoutEditor {
     static func replaceableTab(for tab: MobileTab) -> ReplaceableMobileTab? {
         switch tab {
         case .conversations: .conversations
-        case .workbench: .workbench
         case .notes: .notes
         case .library: .library
         case .ada, .more, .pinnedSpace: nil
@@ -301,7 +299,6 @@ extension BottomTabLayoutEditor {
     static func nativeLabel(_ tab: ReplaceableMobileTab, isZh: Bool) -> String {
         switch tab {
         case .conversations: isZh ? "对话" : "Chats"
-        case .workbench: isZh ? "工作台" : "Work"
         case .notes: isZh ? "笔记" : "Notes"
         case .library: isZh ? "资料库" : "Library"
         }
@@ -310,7 +307,6 @@ extension BottomTabLayoutEditor {
     static func nativeSymbol(_ tab: ReplaceableMobileTab) -> String {
         switch tab {
         case .conversations: "bubble.left.and.bubble.right"
-        case .workbench: "square.grid.2x2"
         case .notes: "note.text"
         case .library: "doc.on.doc"
         }

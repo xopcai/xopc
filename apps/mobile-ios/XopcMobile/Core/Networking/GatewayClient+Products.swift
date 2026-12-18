@@ -64,43 +64,33 @@ struct MemoryPatchRequest: Encodable {
     }
 }
 
+struct TaskExternalAction: Decodable, Identifiable {
+    let id: String
+    let targetSummary: String
+    let draftPreview: String
+    let status: String
+    let errorMessage: String?
+}
+
+private struct TaskExternalActionsResponse: Decodable { let items: [TaskExternalAction] }
+
+extension GatewayClient {
+    func taskExternalActions(taskID: String) async throws -> [TaskExternalAction] {
+        let result: TaskExternalActionsResponse = try await request(path: "/api/tasks/\(pathSegment(taskID))/external-actions")
+        return result.items
+    }
+
+    func decideTaskExternalAction(taskID: String, actionID: String, approve: Bool) async throws {
+        let path = try "/api/tasks/\(pathSegment(taskID))/external-actions/\(pathSegment(actionID))/decision"
+        let _: IgnoredResponse = try await request(path: path, method: "POST",
+                                                   body: encoder.encode(["decision": approve ? "approve" : "discard"]))
+    }
+}
+
 private struct UserMutationResult: Decodable {}
 private struct ShareExtension: Encodable { let extendTtlMs: Int64 }
 
 extension GatewayClient {
-    func fetchHome(locale: String) async throws -> HomeSnapshot {
-        try await request(path: "/api/home", queryItems: [URLQueryItem(name: "locale", value: locale)])
-    }
-
-    func performHomeAction(_ action: HomeAction) async throws {
-        if action.type == "retry_task", let taskId = action.taskId, !taskId.isEmpty, let runId = action.runId, !runId.isEmpty {
-            let body = try encoder.encode(TaskRetryMutation(
-                idempotencyKey: UUID().uuidString.lowercased(),
-                expectedRunId: runId
-            ))
-            let result: TaskRetryResponse = try await request(
-                path: "/api/tasks/\(taskId)/retry", method: "POST", body: body
-            )
-            guard ["queued", "running", "waiting", "verifying", "succeeded", "waiting_connection"].contains(result.status) else {
-                throw GatewayClientError.server("重试任务未成功")
-            }
-            return
-        }
-        guard let command = action.command else {
-            throw GatewayClientError.server("不支持的进展操作")
-        }
-        let path: String
-        switch action.type {
-        case "connector_decision": path = "/api/home/decisions/respond"
-        case "retry_run": path = "/api/home/attention/retry"
-        case "acknowledge_run": path = "/api/home/attention/acknowledge"
-        default: throw GatewayClientError.server("不支持的进展操作")
-        }
-        let body = try encoder.encode(command)
-        let result: HomeActionResult = try await request(path: path, method: "POST", body: body)
-        guard result.ok else { throw GatewayClientError.server("进展操作未完成") }
-    }
-
     func fetchNotes(search: String = "", status: String = "", projectID: String? = nil,
                     offset: Int = 0) async throws -> NotePage
     {
@@ -372,10 +362,6 @@ extension GatewayClient {
         let query = projectID.map { [URLQueryItem(name: "projectId", value: $0)] } ?? []
         let response: AutomationPage = try await request(path: "/api/automations", queryItems: query)
         return response.automations
-    }
-
-    func fetchAutomationMetrics() async throws -> AutomationMetrics {
-        try await request(path: "/api/automations/metrics")
     }
 
     func fetchAutomation(id: String) async throws -> AutomationRecord {
@@ -850,10 +836,6 @@ extension GatewayClient {
     }
 }
 
-private struct HomeActionResult: Decodable {
-    let ok: Bool
-}
-
 private extension Data {
     mutating func append(_ string: String) {
         append(Data(string.utf8))
@@ -991,15 +973,6 @@ struct TaskCommandMutation: Encodable {
         let kind: String
         let agentId: String
     }
-}
-
-private struct TaskRetryMutation: Encodable {
-    let idempotencyKey: String
-    let expectedRunId: String
-}
-
-private struct TaskRetryResponse: Decodable {
-    let status: String
 }
 
 private struct TaskRunCancelMutation: Encodable {

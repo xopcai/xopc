@@ -8,17 +8,17 @@ final class BottomTabLayoutEditorTests: XCTestCase {
         let updated = BottomTabLayoutEditor.pinSpace(
             layout: .empty,
             extensionID: "brief",
-            displacedNativeTab: .workbench
+            displacedNativeTab: .notes
         )
         XCTAssertEqual(updated.mobilePins.map(\.extensionId), ["brief"])
-        XCTAssertEqual(updated.replacedMobileTabs, [.workbench])
+        XCTAssertEqual(updated.replacedMobileTabs, [.notes])
 
         let resolved = SpaceScheduleResolver.resolveMobileTabLayout(
             layout: updated,
             installedExtensionIDs: installed
         )
-        XCTAssertEqual(resolved.visibleBottomTabs, [.ada, .conversations, .notes, .library, .pinnedSpace("brief")])
-        XCTAssertEqual(resolved.relocatedCoreTabs, [.workbench])
+        XCTAssertEqual(resolved.visibleBottomTabs, [.ada, .conversations, .library, .pinnedSpace("brief")])
+        XCTAssertEqual(resolved.relocatedCoreTabs, [.notes])
     }
 
     func testDropEvaluationProtectsAdaHandlesFullSlotsAndReplacesPinned() {
@@ -33,7 +33,7 @@ final class BottomTabLayoutEditorTests: XCTestCase {
             .lockedAda
         )
         XCTAssertEqual(
-            BottomTabLayoutEditor.evaluateDrop(layout: twoPins, draggedExtensionID: "habits", hoveredTab: .workbench, installedExtensionIDs: installed),
+            BottomTabLayoutEditor.evaluateDrop(layout: twoPins, draggedExtensionID: "habits", hoveredTab: .conversations, installedExtensionIDs: installed),
             .slotsFull
         )
         XCTAssertEqual(
@@ -70,14 +70,14 @@ final class BottomTabLayoutEditorTests: XCTestCase {
             displacedNativeTab: .notes
         )
 
-        // Swap relocated .library back in by moving .workbench to sidebar (keeps both pinned spaces)
+        // Swap relocated .library back in by moving .conversations to sidebar (keeps both pinned spaces)
         let swappedNative = BottomTabLayoutEditor.restoreRelocatedNativeTab(
             layout: twoPins,
             nativeTab: .library,
-            replaceVisibleNativeTab: .workbench
+            replaceVisibleNativeTab: .conversations
         )
         XCTAssertEqual(swappedNative.mobilePins.map(\.extensionId), ["brief", "bills"])
-        XCTAssertEqual(swappedNative.replacedMobileTabs, [.workbench, .notes])
+        XCTAssertEqual(swappedNative.replacedMobileTabs, [.conversations, .notes])
 
         // Restore without selecting another native tab -> unpins last space and restores .library
         let restored = BottomTabLayoutEditor.restoreRelocatedNativeTab(
@@ -118,20 +118,19 @@ final class BottomTabLayoutEditorTests: XCTestCase {
         XCTAssertTrue(BottomTabLayoutEditor.hasCustomization(reorderedNative))
         XCTAssertEqual(
             SpaceScheduleResolver.resolveMobileTabLayout(layout: reorderedNative, installedExtensionIDs: installed).visibleBottomTabs,
-            [.ada, .notes, .conversations, .workbench, .library]
+            [.ada, .notes, .conversations, .library]
         )
     }
 
     func testDragInAddsAndDragOutShrinksWithinBounds() throws {
-        // Drag out shrinks 5 -> 4 -> 3 -> 2 and refuses < 2
-        let four = BottomTabLayoutEditor.removeVisibleTabFromBottomBar(layout: .empty, draggedTab: .library, installedExtensionIDs: installed)
-        XCTAssertNotNil(four)
+        // Drag out shrinks 4 -> 3 -> 2 and refuses < 2
+        let three = BottomTabLayoutEditor.removeVisibleTabFromBottomBar(layout: .empty, draggedTab: .library, installedExtensionIDs: installed)
+        XCTAssertNotNil(three)
         XCTAssertEqual(
-            try SpaceScheduleResolver.resolveMobileTabLayout(layout: XCTUnwrap(four), installedExtensionIDs: installed).visibleBottomTabs,
-            [.ada, .conversations, .workbench, .notes]
+            try SpaceScheduleResolver.resolveMobileTabLayout(layout: XCTUnwrap(three), installedExtensionIDs: installed).visibleBottomTabs,
+            [.ada, .conversations, .notes]
         )
-        let three = try XCTUnwrap(try BottomTabLayoutEditor.removeVisibleTabFromBottomBar(layout: XCTUnwrap(four), draggedTab: .notes, installedExtensionIDs: installed))
-        let two = try XCTUnwrap(BottomTabLayoutEditor.removeVisibleTabFromBottomBar(layout: three, draggedTab: .workbench, installedExtensionIDs: installed))
+        let two = try XCTUnwrap(BottomTabLayoutEditor.removeVisibleTabFromBottomBar(layout: XCTUnwrap(three), draggedTab: .notes, installedExtensionIDs: installed))
         XCTAssertEqual(
             SpaceScheduleResolver.resolveMobileTabLayout(layout: two, installedExtensionIDs: installed).visibleBottomTabs,
             [.ada, .conversations]
@@ -151,7 +150,7 @@ final class BottomTabLayoutEditorTests: XCTestCase {
         )
         let fourWithNative = try XCTUnwrap(BottomTabLayoutEditor.insertRelocatedNativeTabIntoBottomBar(
             layout: threeWithApp,
-            nativeTab: .workbench,
+            nativeTab: .notes,
             insertIndex: 3,
             installedExtensionIDs: installed
         ))
@@ -163,7 +162,7 @@ final class BottomTabLayoutEditorTests: XCTestCase {
         ))
         XCTAssertEqual(
             SpaceScheduleResolver.resolveMobileTabLayout(layout: fiveWithSecondApp, installedExtensionIDs: installed).visibleBottomTabs,
-            [.ada, .pinnedSpace("brief"), .pinnedSpace("bills"), .conversations, .workbench]
+            [.ada, .pinnedSpace("brief"), .pinnedSpace("bills"), .conversations, .notes]
         )
 
         try assertFullBarReplacement(fiveWithSecondApp)
@@ -172,13 +171,13 @@ final class BottomTabLayoutEditorTests: XCTestCase {
     private func assertFullBarReplacement(_ fiveWithSecondApp: SpacesLayout) throws {
         let replacedAtFull = try XCTUnwrap(BottomTabLayoutEditor.dropRelocatedNativeTabIntoBottomBar(
             layout: fiveWithSecondApp,
-            nativeTab: .notes,
+            nativeTab: .library,
             targetTab: .pinnedSpace("brief"),
             installedExtensionIDs: installed
         ))
         XCTAssertEqual(
             SpaceScheduleResolver.resolveMobileTabLayout(layout: replacedAtFull, installedExtensionIDs: installed).visibleBottomTabs,
-            [.ada, .notes, .pinnedSpace("bills"), .conversations, .workbench]
+            [.ada, .library, .pinnedSpace("bills"), .conversations, .notes]
         )
 
         // Dragging pinned app out shrinks 5 -> 4
@@ -189,7 +188,7 @@ final class BottomTabLayoutEditorTests: XCTestCase {
         ))
         XCTAssertEqual(
             SpaceScheduleResolver.resolveMobileTabLayout(layout: shrunk, installedExtensionIDs: installed).visibleBottomTabs,
-            [.ada, .notes, .conversations, .workbench]
+            [.ada, .library, .conversations, .notes]
         )
         XCTAssertTrue(shrunk.mobilePins.isEmpty)
     }

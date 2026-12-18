@@ -19,11 +19,24 @@ describe('gateway scopes', () => {
     expect(requiredGatewayScope('POST', jobs)).toBe('gateway.admin');
     expect(requiredGatewayScope('GET', '/api/music-generation/settings')).toBe('gateway.admin');
   });
-  it('requires automation permission for routine adoption and lifecycle controls', () => {
-    expect(requiredGatewayScope('GET', '/api/home/routines')).toBe('automations.read');
-    expect(requiredGatewayScope('POST', '/api/home/routines/adopt')).toBe('automations.write');
-    expect(requiredGatewayScope('POST', '/api/home/routines/routine/command')).toBe('automations.write');
-    expect(requiredGatewayScope('POST', '/api/home/observation/command')).toBe('tasks.write');
+  it('allows paired phones to read chat starters and welcome readiness', () => {
+    expect(requiredGatewayScope('GET', '/api/chat/welcome-readiness')).toBe('sessions.read');
+    expect(requiredGatewayScope('GET', '/api/chat/starters')).toBe('sessions.read');
+    expect(hasGatewayScope(DEFAULT_MOBILE_SCOPES, 'sessions.read')).toBe(true);
+    expect(requiredGatewayScope('POST', '/api/chat/starters')).toBe('gateway.admin');
+    expect(requiredGatewayScope('GET', '/api/home')).toBe('gateway.admin');
+  });
+  it('allows paired phones to read and resolve proactive inbox items without granting browser extension access', () => {
+    expect(requiredGatewayScope('GET', '/api/proactive/inbox')).toBe('tasks.read');
+    expect(requiredGatewayScope('POST', '/api/proactive/inbox/item-1/act')).toBe('tasks.write');
+    expect(hasGatewayScope(DEFAULT_MOBILE_SCOPES, 'tasks.read')).toBe(true);
+    expect(hasGatewayScope(DEFAULT_MOBILE_SCOPES, 'tasks.write')).toBe(true);
+    expect(hasGatewayScope(DEFAULT_BROWSER_EXTENSION_SCOPES, 'tasks.read')).toBe(false);
+    expect(hasGatewayScope(DEFAULT_BROWSER_EXTENSION_SCOPES, 'tasks.write')).toBe(false);
+    expect(requiredGatewayScope('POST', '/api/proactive/inbox')).toBe('gateway.admin');
+    expect(requiredGatewayScope('GET', '/api/proactive/inbox/item-1/act')).toBe('gateway.admin');
+    expect(requiredGatewayScope('POST', '/api/proactive/inbox/item-1/act/extra')).toBe('gateway.admin');
+    expect(requiredGatewayScope('GET', '/api/proactive/signals/endpoint')).toBe('gateway.admin');
   });
   it('requires voice configuration permission without granting general administration', () => {
     expect(requiredGatewayScope('PUT', '/api/voice/selection')).toBe('voice.configure');

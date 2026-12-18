@@ -18,7 +18,7 @@ import {
   xopcMoreIcon,
 } from '../common/designTokens';
 import { xopcSheetOptions } from '../common/dialogActions';
-import { mobileRoute } from '../common/homeProtocol';
+import { mobileRoute } from '../common/mobileRoute';
 import {
   XOPC_MOTION_EXIT_MS,
   XOPC_MOTION_MICRO_MS,

@@ -1,6 +1,6 @@
 import { XopcCoreMobileTab, XopcMobileTab } from './mobileTabNavigation';
 
-export type XopcReplaceableMobileTab = 'conversations' | 'workbench' | 'notes' | 'library';
+export type XopcReplaceableMobileTab = 'conversations' | 'notes' | 'library';
 
 export interface XopcSpaceVisibilitySchedule {
   id: string;
@@ -203,7 +203,7 @@ export function createEmptySpacesLayout(): XopcSpacesLayout {
 }
 
 export function isReplaceableMobileTab(raw: string): boolean {
-  return raw === 'conversations' || raw === 'workbench' || raw === 'notes' || raw === 'library';
+  return raw === 'conversations' || raw === 'notes' || raw === 'library';
 }
 
 export function toCoreMobileTab(tab: XopcReplaceableMobileTab): XopcCoreMobileTab {

@@ -8,7 +8,6 @@ export const NotificationTargetSchema = z.discriminatedUnion('kind', [
     browserWaitId: z.string().min(1).max(160).optional(),
   }),
   z.object({ kind: z.literal('task'), taskId: z.string().min(1) }),
-  z.object({ kind: z.literal('home') }),
   z.object({
     kind: z.literal('automation_run'),
     automationId: z.string().min(1),
@@ -36,7 +35,6 @@ export const ProductNotificationTypeSchema = z.enum([
   'automation.failed',
   'work_discovery.completed',
   'work_discovery.failed',
-  'home.opportunity',
 ]);
 
 export const NotificationLocalizedTextSchema = z.object({
@@ -82,8 +80,6 @@ export function notificationTargetRoute(
     }
     case 'task':
       return `/tasks/${encodeURIComponent(target.taskId)}`;
-    case 'home':
-      return '/';
     case 'automation_run':
       return surface === 'mobile'
         ? `/automation/runs/${encodeURIComponent(target.runId)}`

@@ -49,19 +49,6 @@ data class ChatStarterFeedbackTarget(
   val expectedRevision: Int? = null,
 )
 
-data class ChatStarterClarificationOption(
-  val id: String,
-  val label: String,
-)
-
-data class ChatStarterClarification(
-  val id: String,
-  val revision: Int,
-  val question: String,
-  val options: List<ChatStarterClarificationOption> = emptyList(),
-  val evidenceIds: List<String> = emptyList(),
-)
-
 data class ChatStarterCard(
   val id: String,
   val source: String,
@@ -82,7 +69,6 @@ data class ChatStartersResponse(
   val greeting: ChatStarterGreeting = ChatStarterGreeting(),
   val scope: ChatStarterScope = ChatStarterScope(),
   val cards: List<ChatStarterCard> = emptyList(),
-  val clarification: ChatStarterClarification? = null,
   val isColdStart: Boolean = false,
   val generatedAt: Long = 0L,
 )
@@ -123,7 +109,7 @@ internal fun buildStartersRequestPath(
   val normalizedLocale = normalizeStarterLocale(locale)
   val boundedLimit = limit.coerceIn(1, MAX_STARTER_CARDS)
   val cleanProjectId = projectId?.trim()?.takeIf { it.isNotEmpty() && it.matches(STARTER_PROJECT_ID) }
-  val builder = StringBuilder("/api/home/starters?locale=")
+  val builder = StringBuilder("/api/chat/starters?locale=")
     .append(URLEncoder.encode(normalizedLocale, "UTF-8"))
   if (cleanProjectId != null) {
     builder.append("&projectId=").append(URLEncoder.encode(cleanProjectId, "UTF-8"))
@@ -217,7 +203,7 @@ internal fun parseChatStartersResponse(rawJson: String): ChatStartersResponse {
       add(
         ChatStarterCard(
           id = id,
-          source = item.optCleanString("source") ?: "home_opportunity",
+          source = item.optCleanString("source") ?: "proactive_item",
           iconKind = item.optCleanString("iconKind") ?: "research",
           title = title,
           teaser = item.optCleanString("teaser").orEmpty(),
@@ -234,42 +220,10 @@ internal fun parseChatStartersResponse(rawJson: String): ChatStartersResponse {
     }
   }
 
-  val clarObj = payload.optJSONObject("clarification")
-  val clarification = clarObj?.let { clar ->
-    val id = clar.optCleanString("id")
-    val question = clar.optCleanString("question")
-    if (id != null && question != null) {
-      val optsArr = clar.optJSONArray("options") ?: JSONArray()
-      val options = buildList {
-        for (i in 0 until optsArr.length()) {
-          val o = optsArr.optJSONObject(i) ?: continue
-          val oid = o.optCleanString("id") ?: continue
-          val label = o.optCleanString("label") ?: continue
-          add(ChatStarterClarificationOption(oid, label))
-        }
-      }
-      val evArr = clar.optJSONArray("evidenceIds") ?: JSONArray()
-      val evidenceIds = buildList {
-        for (i in 0 until evArr.length()) {
-          val eid = evArr.optString(i).trim()
-          if (eid.isNotEmpty()) add(eid)
-        }
-      }
-      ChatStarterClarification(
-        id = id,
-        revision = clar.optInt("revision", 0),
-        question = question,
-        options = options,
-        evidenceIds = evidenceIds,
-      )
-    } else null
-  }
-
   return ChatStartersResponse(
     greeting = greeting,
     scope = scope,
     cards = cards,
-    clarification = clarification,
     isColdStart = payload.optBoolean("isColdStart", false),
     generatedAt = payload.optLong("generatedAt", 0L),
   )
@@ -341,41 +295,6 @@ internal fun buildStarterFeedbackRequest(
 ): StarterHttpRequest? {
   val encodedId = encodePathSegment(target.targetId)
   return when (target.kind) {
-    "home_opportunity" -> {
-      if (action == StarterFeedbackAction.DISCUSSED) {
-        val body = JSONObject()
-          .put("mode", "discuss")
-          .put("idempotencyKey", idempotencyKey)
-        if (target.expectedRevision != null) {
-          body.put("expectedRevision", target.expectedRevision)
-        }
-        return StarterHttpRequest(
-          path = "/api/home/opportunities/$encodedId/action",
-          method = "POST",
-          body = body.toString(),
-        )
-      }
-      val kindValue = when (action) {
-        StarterFeedbackAction.ALREADY_DONE -> "already_done"
-        StarterFeedbackAction.SNOOZED -> "snoozed"
-        StarterFeedbackAction.LESS_LIKE_THIS -> "less_like_this"
-        StarterFeedbackAction.DISCUSSED -> error("unreachable")
-      }
-      val body = JSONObject()
-        .put("idempotencyKey", idempotencyKey)
-        .put("kind", kindValue)
-      if (target.expectedRevision != null) {
-        body.put("expectedRevision", target.expectedRevision)
-      }
-      if (action == StarterFeedbackAction.SNOOZED) {
-        body.put("snoozedUntil", nowMs + DEFAULT_SNOOZE_MS)
-      }
-      StarterHttpRequest(
-        path = "/api/home/opportunities/$encodedId/feedback",
-        method = "POST",
-        body = body.toString(),
-      )
-    }
     "proactive_item" -> {
       val body = JSONObject().put("idempotencyKey", idempotencyKey)
       when (action) {
@@ -422,19 +341,6 @@ internal fun buildStarterBackgroundActionRequest(
 ): StarterHttpRequest? {
   val encodedId = encodePathSegment(action.targetId)
   return when (action.kind) {
-    "start_opportunity" -> {
-      val body = JSONObject()
-        .put("mode", "start")
-        .put("idempotencyKey", idempotencyKey)
-      if (action.expectedRevision != null) {
-        body.put("expectedRevision", action.expectedRevision)
-      }
-      StarterHttpRequest(
-        path = "/api/home/opportunities/$encodedId/action",
-        method = "POST",
-        body = body.toString(),
-      )
-    }
     "approve_proactive_item" -> {
       val body = JSONObject()
         .put("action", "approve")

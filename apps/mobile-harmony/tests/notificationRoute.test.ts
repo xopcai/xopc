@@ -8,7 +8,7 @@ describe('notification navigation trust boundary', () => {
     expect(notificationRoute(JSON.stringify({ ...route, target: { kind: 'browser_takeover', conversationId: 'conversation-1' } }), 'gateway'))
       .toMatchObject({ target: { kind: 'browser_takeover', conversationId: 'conversation-1' } });
     expect(notificationRoute(JSON.stringify(route), 'other')).toBeUndefined();
-    expect(notificationRoute(JSON.stringify({ ...route, target: { kind: 'home' } }), 'gateway')).toMatchObject({ target: { kind: 'home' } });
+    expect(notificationRoute(JSON.stringify({ ...route, target: { kind: 'home' } }), 'gateway')).toBeUndefined();
     expect(notificationRoute(JSON.stringify({ ...route, target: { kind: 'task', taskId: '../delete' } }), 'gateway')).toBeUndefined();
     expect(notificationRoute(JSON.stringify({ ...route, target: { kind: 'url', url: 'https://external.example' } }), 'gateway')).toBeUndefined();
   });

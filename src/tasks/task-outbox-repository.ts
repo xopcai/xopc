@@ -150,26 +150,6 @@ export class TaskOutboxRepository {
     return row ? fromRow(row) : undefined;
   }
 
-  list(query: { taskId?: string; status?: TaskOutboxStatus; limit?: number } = {}): TaskOutboxItem[] {
-    const clauses: string[] = [];
-    const params: Array<string | number> = [];
-    if (query.taskId) {
-      clauses.push('task_id = ?');
-      params.push(query.taskId);
-    }
-    if (query.status) {
-      clauses.push('status = ?');
-      params.push(query.status);
-    }
-    const where = clauses.length > 0 ? ` WHERE ${clauses.join(' AND ')}` : '';
-    const limit = Math.max(1, Math.min(200, Math.floor(query.limit ?? 50)));
-    params.push(limit);
-    const rows = getSqliteDatabase().prepare(
-      `SELECT * FROM task_outbox_items${where} ORDER BY created_at DESC, id DESC LIMIT ?`,
-    ).all(...params) as OutboxRow[];
-    return rows.map(fromRow);
-  }
-
   countPending(taskId?: string): number {
     const row = taskId
       ? getSqliteDatabase().prepare(
@@ -181,13 +161,28 @@ export class TaskOutboxRepository {
     return Number(row?.total ?? 0);
   }
 
+  listForReview(taskId: string): TaskOutboxItem[] {
+    const rows = getSqliteDatabase().prepare(`
+      SELECT * FROM task_outbox_items
+      WHERE task_id = ? AND tool_name <> 'github_review_reply'
+        AND (status IN ('pending', 'executing', 'failed') OR id IN (
+          SELECT id FROM task_outbox_items
+          WHERE task_id = ? AND tool_name <> 'github_review_reply'
+            AND status IN ('executed', 'discarded')
+          ORDER BY decided_at DESC, id DESC LIMIT 10
+        ))
+      ORDER BY CASE status WHEN 'pending' THEN 0 WHEN 'executing' THEN 1 WHEN 'failed' THEN 2 ELSE 3 END,
+        created_at DESC, id DESC
+    `).all(taskId, taskId) as OutboxRow[];
+    return rows.map(fromRow);
+  }
+
   /**
-   * Atomically claims a pending or previously failed outbox item for execution so
+   * Atomically claims a pending outbox item for execution so
    * concurrent approvals can never double-send an external action.
    */
   claimForExecution(input: {
     id: string;
-    editedArgs?: Record<string, unknown>;
     decisionNote?: string;
     now?: number;
   }): TaskOutboxItem | undefined {
@@ -195,18 +190,15 @@ export class TaskOutboxRepository {
     return runSqliteWriteTransaction((db) => {
       const current = db.prepare('SELECT * FROM task_outbox_items WHERE id = ?')
         .get(input.id) as OutboxRow | undefined;
-      if (!current || current.tool_name === 'github_review_reply' || (current.status !== 'pending' && current.status !== 'failed')) {
+      if (!current || current.tool_name === 'github_review_reply' || current.status !== 'pending') {
         return undefined;
       }
-      const nextEdited = input.editedArgs !== undefined
-        ? JSON.stringify(input.editedArgs)
-        : current.edited_args_json;
       const nextNote = input.decisionNote !== undefined
         ? input.decisionNote.trim().slice(0, 1_000) || null
         : current.decision_note;
       const result = db.prepare(`UPDATE task_outbox_items
-        SET status = 'executing', edited_args_json = ?, decision_note = ?, error_message = NULL, decided_at = ?
-        WHERE id = ? AND status IN ('pending', 'failed')`).run(nextEdited, nextNote, now, input.id);
+        SET status = 'executing', decision_note = ?, error_message = NULL, decided_at = ?
+        WHERE id = ? AND status = 'pending'`).run(nextNote, now, input.id);
       if (result.changes === 0) return undefined;
       return fromRow(db.prepare('SELECT * FROM task_outbox_items WHERE id = ?').get(input.id) as OutboxRow);
     });
@@ -237,7 +229,7 @@ export class TaskOutboxRepository {
     return runSqliteWriteTransaction((db) => {
       const result = db.prepare(`UPDATE task_outbox_items
         SET status = 'discarded', decision_note = ?, decided_at = ?
-        WHERE id = ? AND status IN ('pending', 'failed')`).run(
+        WHERE id = ? AND tool_name <> 'github_review_reply' AND status IN ('pending', 'failed')`).run(
         decisionNote?.trim().slice(0, 1_000) || null,
         now,
         id,

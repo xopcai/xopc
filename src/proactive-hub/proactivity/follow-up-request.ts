@@ -1,8 +1,7 @@
 import { DateTime } from 'luxon';
-import type { OneShotDestination } from '@xopcai/gateway-contract';
 
 const QUOTED_EXAMPLE_RE = /(?:比如|例如|譬如|举例|示例|引用|像.*说|for example|e\.g\.|such as)[^。！？!?\n;]*?(?:「[^」]*」|『[^』]*』|“[^”]*”|"[^"]*"|'[^']*')/giu;
-const NEGATION_RE = /(?:不要|不用|不需要|别|无需|不能|无法|先别|并非|不是).*(?:提醒|跟进|关注|检查|主动|联系|告诉|通知|盯|放工作台)|(?:don't|do not|no need|never|cannot|can't).*(?:remind|follow|watch|check|contact|notify|tell|alert)/iu;
+const NEGATION_RE = /(?:不要|不用|不需要|别|无需|不能|无法|先别|并非|不是).*(?:提醒|跟进|关注|检查|主动|联系|告诉|通知|盯)|(?:don't|do not|no need|never|cannot|can't).*(?:remind|follow|watch|check|contact|notify|tell|alert)/iu;
 const HYPOTHETICAL_RE = /(?:如果|假如|假设|要是)\s*(?:我|用户|有人).*(?:要求|说|让你|叫你)|(?:if|suppose|assuming|what if)\s+(?:i|the user|someone)\b.*\b(?:ask|asked|request|say|said|tell)\b/iu;
 
 function actionableClauses(text: string): string[] {
@@ -16,14 +15,14 @@ function actionableClauses(text: string): string[] {
 /** Recognize user requests, excluding negated, quoted-example, and hypothetical follow-ups. */
 export function isExplicitFollowUp(text: string): boolean {
   return actionableClauses(text).some(clause =>
-    /提醒我|跟进|帮我.*关注|继续关注|(?:主动|到时候|届时).*(?:告诉我|联系我|通知我)|(?:如果|要是|若).*(?:告诉|通知|提醒|放工作台|在工作台)|(?:还|仍|没|未).*(?:需要|待|缺|定|处理|确认|审批).*(?:告诉|通知|提醒|说一声|放工作台)|(?:明天|后天|下周|稍后|晚点|之后).*(?:再|继续).*(?:检查|看看|讨论)|remind me|follow[ -]up|keep (?:an eye|watch)|(?:check (?:again|back)|(?:contact|tell|notify|message) me).*(?:tomorrow|later|next|if|still)/iu.test(clause),
+    /提醒我|跟进|帮我.*关注|继续关注|(?:主动|到时候|届时).*(?:告诉我|联系我|通知我)|(?:如果|要是|若).*(?:告诉|通知|提醒)|(?:还|仍|没|未).*(?:需要|待|缺|定|处理|确认|审批).*(?:告诉|通知|提醒|说一声)|(?:明天|后天|下周|稍后|晚点|之后).*(?:再|继续).*(?:检查|看看|讨论)|remind me|follow[ -]up|keep (?:an eye|watch)|(?:check (?:again|back)|(?:contact|tell|notify|message) me).*(?:tomorrow|later|next|if|still)/iu.test(clause),
   );
 }
 
 /** Recognize an explicit one-shot conditional delegation on a verifiable pending item. */
 export function isExplicitOneShotFollowUp(text: string): boolean {
   return actionableClauses(text).some(clause =>
-    /(?:如果|要是|若|倘若).*(?:告诉|通知|提醒|说一声|叫我|知会|放工作台|在工作台)|(?:还|仍|没|未).*(?:需要|待|缺|定|确认|处理|审批|补|齐).*(?:告诉|通知|提醒|说一声|叫我|放工作台|在工作台)|(?:放工作台|在工作台).*(?:提醒|提示|通知)|(?:\b(?:if|unless)\b.*\b(?:remind|tell|notify|message|let me know|alert)\b|\b(?:remind me|let me know|notify me|alert me)\b.*\b(?:if|still)\b)/iu.test(clause),
+    /(?:如果|要是|若|倘若).*(?:告诉|通知|提醒|说一声|叫我|知会)|(?:还|仍|没|未).*(?:需要|待|缺|定|确认|处理|审批|补|齐).*(?:告诉|通知|提醒|说一声|叫我)|(?:\b(?:if|unless)\b.*\b(?:remind|tell|notify|message|let me know|alert)\b|\b(?:remind me|let me know|notify me|alert me)\b.*\b(?:if|still)\b)/iu.test(clause),
   );
 }
 
@@ -38,18 +37,6 @@ export function isExplicitStopFollowUp(text: string): boolean {
       if (/(?:先别|不要|别|不是)\s*(?:停止|结束|取消)/iu.test(clause)) return false;
       return /停止.*(?:跟进|关注|提醒)?|结束.*(?:跟进|关注|提醒)|取消.*(?:提醒|跟进)|(?:这件|这个|那件|它)?\s*(?:不用|不需要|别再?)\s*(?:盯|关注|跟进|提醒|看)了?|stop(?:\s+following|\s+this\s+follow[- ]?up|\s+reminding)?|don't\s+(?:remind|follow)|no\s+need\s+to\s+(?:follow|remind|watch)/iu.test(clause);
     });
-}
-
-export function parseOneShotDestination(text: string): OneShotDestination | undefined {
-  for (const clause of actionableClauses(text)) {
-    if (/放(?:在|到)?工作台|在工作台(?:里|上)?(?:提醒|提示|通知|标出|点亮)?|工作台(?:提醒|未读|提示)|只(?:提醒|点亮|放)工作台|\b(?:in|to|on)\s+(?:the\s+)?workbench\b|\bworkbench\s+(?:only|alert|reminder)\b/iu.test(clause)) {
-      return 'workbench';
-    }
-    if (/在这里(?:告诉|提醒|通知)|在对话里(?:告诉|提醒)|发消息(?:告诉|提醒)|告诉我(?:一声)?|\b(?:in\s+this\s+chat|message\s+me|tell\s+me\s+here)\b/iu.test(clause)) {
-      return 'assistant';
-    }
-  }
-  return undefined;
 }
 
 const WEEKDAY_MAP: Record<string, number> = {

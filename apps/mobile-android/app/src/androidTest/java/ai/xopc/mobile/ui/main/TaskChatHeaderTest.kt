@@ -2,8 +2,6 @@ package ai.xopc.mobile.ui.main
 
 import ai.xopc.mobile.R
 import ai.xopc.mobile.gateway.GatewayProfile
-import ai.xopc.mobile.gateway.ProgressAction
-import ai.xopc.mobile.gateway.ProgressItem
 import ai.xopc.mobile.gateway.ProgressTask
 import ai.xopc.mobile.theme.XopcTheme
 import androidx.activity.ComponentActivity
@@ -26,9 +24,7 @@ class TaskChatHeaderTest {
     val conversationId = "11111111-2222-4333-8444-555555555555"
     val state = mutableStateOf(ConnectionUiState(
       profile = GatewayProfile("gateway", "Test", "key", "device", emptyList(), ""),
-      progress = ProgressUiState(gatewayId = "gateway", needsUser = listOf(
-        ProgressItem("header-task", task.title, "Ready", null, null,
-          ProgressAction("Open task", "/tasks/header-task"))))))
+      progress = ProgressUiState(gatewayId = "gateway", tasks = listOf(task), taskTotal = 1)))
     var openedTask = ""
     compose.setContent {
       XopcTheme {
@@ -44,8 +40,9 @@ class TaskChatHeaderTest {
           })
       }
     }
-    compose.onNodeWithTag("floating-tab-workbench").performClick()
-    compose.onNodeWithTag("progress-item-header-task").performScrollTo().performClick()
+    compose.onNodeWithTag("floating-tab-more").performClick()
+    compose.onNodeWithTag("more-tasks").performClick()
+    compose.onNodeWithTag("progress-task-header-task").performScrollTo().performClick()
     compose.runOnIdle { assertEquals(task.id, openedTask) }
     compose.onNodeWithTag("task-chat-header").assertIsDisplayed()
     compose.onNodeWithTag("assistant-composer-shell").assertIsDisplayed()

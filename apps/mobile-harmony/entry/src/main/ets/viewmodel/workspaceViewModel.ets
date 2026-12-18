@@ -1,5 +1,5 @@
 import { XopcSection, XopcWorkspaceItem, XopcAutomationRun } from '../model/workspace';
-import { XopcWorkspaceRepository } from '../repository/workspaceRepository';
+import { XopcTaskExternalAction, XopcWorkspaceRepository } from '../repository/workspaceRepository';
 
 @ObservedV2
 export class XopcWorkspaceViewModel {
@@ -19,6 +19,9 @@ export class XopcWorkspaceViewModel {
   @Trace priority: string = 'normal';
   @Trace dueAt?: number;
   @Trace openingId: string = '';
+  @Trace externalActions: XopcTaskExternalAction[] = [];
+  @Trace externalActionsLoading: boolean = false;
+  @Trace externalActionsError: string = '';
   private section: XopcSection = 'tasks';
   private repository: XopcWorkspaceRepository = new XopcWorkspaceRepository();
   private generation: number = 0;
@@ -59,11 +62,13 @@ export class XopcWorkspaceViewModel {
     this.listing = false;
     const generation = ++this.generation; this.busy = true; this.error = ''; this.openingId = id;
     this.selected = undefined; this.editing = false; this.runs = [];
+    this.externalActions = []; this.externalActionsError = ''; this.externalActionsLoading = false;
     try {
       const item = await this.repository.detail(this.section, id);
       const runs = this.section === 'automations' ? await this.repository.runs(id) : [];
       if (generation !== this.generation) return;
       this.selected = item; this.editing = false; this.runs = runs; this.copyFields(item);
+      if (this.section === 'tasks') void this.loadExternalActions();
     } catch (error) { if (generation === this.generation) this.error = (error as Error).message; }
     finally { if (generation === this.generation) { this.busy = false; this.openingId = ''; } }
   }
@@ -96,8 +101,36 @@ export class XopcWorkspaceViewModel {
       const runs = this.section === 'automations' ? await this.repository.runs(selected.id) : [];
       if (generation !== this.generation) return;
       this.selected = item; this.runs = runs; this.copyFields(item);
+      if (this.section === 'tasks') void this.loadExternalActions();
     } catch (error) { if (generation === this.generation) this.error = (error as Error).message; }
     finally { if (generation === this.generation) this.busy = false; }
+  }
+
+  async loadExternalActions(): Promise<void> {
+    const id = this.selected?.id;
+    if (this.section !== 'tasks' || !id || this.externalActionsLoading) return;
+    const generation = this.generation;
+    this.externalActionsLoading = true;
+    try {
+      const items = await this.repository.externalActions(id);
+      if (generation !== this.generation) return;
+      this.externalActions = items;
+      this.externalActionsError = '';
+    } catch (error) { if (generation === this.generation) this.externalActionsError = (error as Error).message; }
+    finally { if (generation === this.generation) this.externalActionsLoading = false; }
+  }
+
+  async decideExternalAction(taskId: string, actionId: string, approve: boolean): Promise<void> {
+    if (taskId !== this.selected?.id || this.externalActionsLoading) return;
+    const generation = this.generation;
+    this.externalActionsLoading = true;
+    try {
+      await this.repository.decideExternalAction(taskId, actionId, approve);
+    } catch (error) {
+      if (generation === this.generation) this.externalActionsError = (error as Error).message;
+      return;
+    } finally { if (generation === this.generation) this.externalActionsLoading = false; }
+    if (generation === this.generation) await this.loadExternalActions();
   }
   private idempotency(signature: string): string {
     if (signature !== this.mutationSignature || !this.mutationId) {

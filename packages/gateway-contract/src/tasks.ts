@@ -660,6 +660,33 @@ export function verifiedTaskCheckIds(receipt: Pick<TaskRunReceipt, 'verification
   return verifiedCheckKeys(receipt, check => check.checkId);
 }
 
+export const TaskValueMetricsSchema = z.object({
+  northStar: z.object({
+    weeklyTrustedProgress: z.number(),
+    weeklyActiveUsers: z.number(),
+    trustedProgressPerWeeklyActiveUser: z.number(),
+  }),
+  tasks: z.object({
+    total: z.number(),
+    achieved: z.number(),
+    partial: z.number(),
+    notAchieved: z.number(),
+    userCorrected: z.number(),
+    achievementRate: z.number(),
+    correctionRate: z.number(),
+    trusted: z.number(),
+    trustedRate: z.number(),
+    firstPassAccepted: z.number().optional(),
+    firstPassAcceptanceRate: z.number().optional(),
+    avgReviewLatencyMs: z.number().nullable().optional(),
+    totalCostMicrousd: z.number().optional(),
+    avgCostMicrousdPerDelivery: z.number().nullable().optional(),
+    totalTokens: z.number().optional(),
+    unknownCostDeliveries: z.number().optional(),
+  }),
+});
+export type TaskValueMetrics = z.infer<typeof TaskValueMetricsSchema>;
+
 function verifiedCheckKeys(receipt: Pick<TaskRunReceipt, 'verification' | 'evidence'> | undefined,
   key: (check: TaskRunReceipt['verification']['checks'][number]) => string | undefined): Set<string> {
   const evidence = new Map<string, boolean>();

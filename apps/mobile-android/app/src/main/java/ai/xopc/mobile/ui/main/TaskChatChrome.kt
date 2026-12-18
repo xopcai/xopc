@@ -125,6 +125,7 @@ internal fun TaskChatChrome(taskId: String, title: String, state: ProgressUiStat
   onLoadProjects: () -> Unit, onSearch: () -> Unit, onOptions: () -> Unit,
   detailsOpen: Boolean, onDismissDetails: () -> Unit, modifier: Modifier = Modifier,
   returnTab: HomeTab = HomeTab.Conversations,
+  externalActions: @Composable () -> Unit = {},
   readAloudAction: @Composable () -> Unit = {}) {
   var menuOpen by remember(taskId) { mutableStateOf(false) }
   var editOpen by rememberSaveable(taskId) { mutableStateOf(false) }
@@ -159,7 +160,7 @@ internal fun TaskChatChrome(taskId: String, title: String, state: ProgressUiStat
           IconButton(onClick = onClose, modifier = Modifier.size(44.dp).testTag("task-chat-close")) {
             Icon(painterResource(R.drawable.action_close), stringResource(when (returnTab) {
               HomeTab.Assistant -> R.string.task_chat_return_conversation
-              HomeTab.Progress, HomeTab.Projects, HomeTab.Automations, HomeTab.Notes, HomeTab.Library -> R.string.task_chat_return_task
+              HomeTab.Tasks, HomeTab.Projects, HomeTab.Automations, HomeTab.Notes, HomeTab.Library -> R.string.task_chat_return_task
               else -> R.string.task_chat_return_history
             }))
           }
@@ -228,7 +229,8 @@ internal fun TaskChatChrome(taskId: String, title: String, state: ProgressUiStat
         } else if (task == null) {
           BrandLoadingPanel()
         }
-        if (task != null) TaskOverviewBody(task = task, busy = busy, onCommand = onCommand, projects = state.projects, onOpenStatus = { statusOpen = true })
+        if (task != null) TaskOverviewBody(task = task, busy = busy, onCommand = onCommand, projects = state.projects,
+          onOpenStatus = { statusOpen = true }, externalActions = externalActions)
       }
       if (task != null) {
         TaskActionDock(

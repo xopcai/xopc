@@ -19,6 +19,16 @@ interface XopcAutomationConfigurationScope { projectId?: string; assistantLocale
 interface XopcWorkspaceTaskRetryBody { expectedRunId: string; idempotencyKey: string; }
 interface XopcWorkspaceTaskRetryResult { status: string; }
 
+export interface XopcTaskExternalAction {
+  id: string;
+  targetSummary: string;
+  draftPreview: string;
+  status: string;
+  errorMessage?: string;
+}
+interface XopcExternalActionList { items: XopcTaskExternalAction[]; }
+interface XopcExternalActionDecision { decision: string; }
+
 const workspaceLists: XopcListSnapshots<XopcWorkspacePage> = new XopcListSnapshots<XopcWorkspacePage>();
 
 export class XopcWorkspaceRepository {
@@ -56,6 +66,19 @@ export class XopcWorkspaceRepository {
     if (section === 'projects') return projectItem((JSON.parse(raw) as XopcProjectResult).project);
     if (section === 'automations') return automationItem((JSON.parse(raw) as XopcAutomationResult).automation);
     throw new Error('INVALID_WORKSPACE_SECTION');
+  }
+
+  async externalActions(taskId: string): Promise<XopcTaskExternalAction[]> {
+    const raw = await gatewaySession.request('/api/tasks/' + encodeURIComponent(taskId) + '/external-actions');
+    const result = JSON.parse(raw) as XopcExternalActionList;
+    if (!Array.isArray(result.items)) throw new Error('INVALID_EXTERNAL_ACTIONS');
+    return result.items;
+  }
+
+  async decideExternalAction(taskId: string, id: string, approve: boolean): Promise<void> {
+    const body: XopcExternalActionDecision = { decision: approve ? 'approve' : 'discard' };
+    await gatewaySession.request('/api/tasks/' + encodeURIComponent(taskId) + '/external-actions/' +
+      encodeURIComponent(id) + '/decision', 'POST', JSON.stringify(body));
   }
 
   async openAutomationConfiguration(projectId: string = '', assistantLocale: string = ''): Promise<string> {

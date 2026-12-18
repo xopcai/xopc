@@ -1,5 +1,6 @@
 import { LengthMetrics } from '@kit.ArkUI';
-import { xopcToast } from '../common/dialogActions';
+import { xopcConfirmDialog, xopcToast } from '../common/dialogActions';
+import { XopcAssistantPendingItem } from '../repository/assistantOverviewRepository';
 import { xopcPagerAnimated, xopcPagerDuration } from '../common/motionTokens';
 import { SEGMENTED_PAGE_TAP_SLOP_VP, XopcPagerProgress, XopcSegmentedTabs } from './SegmentedTabs';
 import { artifactMedia, chatProductCapability } from '../common/chatRichContent';
@@ -108,6 +109,7 @@ export struct XopcAssistantOverview {
   refresh(): void {
     if (!this.activePage || !this.record?.conversationId) return;
     void this.model.work();
+    void this.model.loadPending();
     void this.model.loadPrompt(this.record.conversationId);
     void this.model.loadFollowing();
     void this.model.loadPromotions();
@@ -453,6 +455,16 @@ export struct XopcAssistantOverview {
         ForEach($$.items, (item: XopcAssistantWorkItem) => {
           this.workRow(item, $$.attention ?? false)
         }, (item: XopcAssistantWorkItem): string => item.id)
+        if ($$.attention) {
+          if (this.model.pendingLoading && !this.model.pendingLoaded) { XopcListSkeleton() }
+          if (this.model.pendingError) {
+            Button($r('app.string.ada_pending_retry')).enabled(!this.model.pendingLoading)
+              .onClick((): void => { void this.model.loadPending(); })
+          }
+          ForEach(this.model.pendingItems, (item: XopcAssistantPendingItem) => {
+            this.pendingRow(item)
+          }, (item: XopcAssistantPendingItem): string => item.id)
+        }
       }.width('100%').backgroundColor(this.colors.panel).borderRadius(this.colors.corner(20)).clip(true)
     }.width('100%').alignItems(HorizontalAlign.Start)
   }
@@ -471,7 +483,7 @@ export struct XopcAssistantOverview {
           .onClick((): void => { this.draftInChat(assistantNewTaskPrompt(this.language())); }, SEGMENTED_PAGE_TAP_SLOP_VP)
       }.width('100%').alignItems(VerticalAlign.Center)
       if (this.model.workLoading && !this.model.workLoaded) { XopcListSkeleton() }
-      if (this.model.attentionCount > 0) {
+      if (this.model.attentionCount > 0 || this.model.pendingLoading || this.model.pendingError) {
         this.workGroup({ label: $r('app.string.assistant_overview_attention'), items: this.model.attention, attention: true })
       }
       if (this.model.active.length) {
@@ -500,6 +512,35 @@ export struct XopcAssistantOverview {
       }
     }.id('assistant-overview-task-list').width('100%').alignItems(HorizontalAlign.Start)
       .padding({ top: 4, bottom: 24 })
+  }
+
+  private requiresPendingApproval(item: XopcAssistantPendingItem): boolean {
+    return Boolean(item.preparedPayload?.preparedDraft || (item.proposedAction && item.proposedAction.kind !== 'acknowledge'));
+  }
+
+  private async approvePending(item: XopcAssistantPendingItem): Promise<void> {
+    if (this.requiresPendingApproval(item)) {
+      const message = item.title + '\n\n' + (item.proposedAction?.label ?? '') + '\n\n' + (item.preparedPayload?.preparedDraft ?? '');
+      const confirmed = await xopcConfirmDialog(this.getUIContext(), {
+        title: $r('app.string.ada_pending_approve'), message, confirmLabel: $r('app.string.ada_pending_approve'),
+      });
+      if (!confirmed || !this.activePage) return;
+    }
+    await this.model.resolvePending(item.id, 'approve');
+  }
+
+  @Builder pendingRow(item: XopcAssistantPendingItem) {
+    Column({ space: 8 }) {
+      Text(item.title).fontSize(14).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
+      Text(item.summary).fontSize(13).fontColor(this.colors.secondary)
+      Row({ space: 8 }) {
+        Button(this.requiresPendingApproval(item) ? $r('app.string.ada_pending_approve') : $r('app.string.ada_pending_handled'))
+          .enabled(!this.model.pendingLoading && !this.model.pendingError)
+          .onClick((): void => { void this.approvePending(item); })
+        Button($r('app.string.ada_pending_digest')).enabled(!this.model.pendingLoading && !this.model.pendingError)
+          .onClick((): void => { void this.model.resolvePending(item.id, 'move_to_digest'); })
+      }
+    }.width('100%').alignItems(HorizontalAlign.Start).padding(12)
   }
 
   @Builder promotionCard(item: XopcAutonomyPromotion) {

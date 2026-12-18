@@ -2,11 +2,9 @@ import type {
   OneShotDestination,
   OneShotDisplayState,
   OneShotFollowUpDto,
-  OneShotWorkbenchAlert,
   TaskWait,
 } from '@xopcai/gateway-contract';
 
-import { runSqliteWriteTransaction } from '../../../storage/sqlite/transaction.js';
 import { TaskRepository } from '../../../tasks/task-repository.js';
 import { TaskRunRepository } from '../../../tasks/task-run-repository.js';
 import { resolveAssistantOwnerId } from '../../../assistant/repository.js';
@@ -20,10 +18,7 @@ import {
   findLatestOutreachForThread,
   findOneShotThreadByIdAndOwner,
   findProjectNameById,
-  findWorkbenchOutreachForAck,
   listTaskOneShotThreadIds,
-  listUnreadWorkbenchOutreachRows,
-  markWorkbenchOutreachAcknowledged,
 } from '../one-shot-repository.js';
 import { getProactivitySettings } from '../settings.js';
 
@@ -202,37 +197,4 @@ export function listTaskOneShotFollowUps(
   return listTaskOneShotThreadIds(ownerId, taskId)
     .map((id) => getOneShotFollowUpDto(id, ownerId, opts))
     .filter((item): item is OneShotFollowUpDto => Boolean(item));
-}
-
-export function listUnreadWorkbenchFollowUps(ownerId = resolveAssistantOwnerId()): OneShotWorkbenchAlert[] {
-  const rows = listUnreadWorkbenchOutreachRows(ownerId);
-  const tasks = new TaskRepository();
-  return rows.flatMap((row) => {
-    const task = tasks.get(row.task_id);
-    if (!task) return [];
-    return [{
-      followUpId: row.follow_up_id,
-      outreachId: row.outreach_id,
-      taskId: row.task_id,
-      waitId: row.wait_id,
-      title: task.title || row.subject,
-      text: row.text ?? row.subject,
-      publishedAt: row.published_at,
-    }];
-  });
-}
-
-export function acknowledgeWorkbenchFollowUp(
-  ownerId: string,
-  outreachId: string,
-  now = Date.now(),
-): { ok: true; followUpId: string; taskId: string } | null {
-  return runSqliteWriteTransaction((db) => {
-    const row = findWorkbenchOutreachForAck(outreachId, ownerId, db);
-    if (!row) return null;
-    if (row.acknowledged_at === null) {
-      markWorkbenchOutreachAcknowledged(outreachId, now, db);
-    }
-    return { ok: true, followUpId: row.follow_up_id, taskId: row.task_id };
-  });
 }

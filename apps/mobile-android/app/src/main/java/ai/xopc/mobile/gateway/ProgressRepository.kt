@@ -3,23 +3,6 @@ package ai.xopc.mobile.gateway
 import org.json.JSONObject
 import java.net.URLEncoder
 
-data class ProgressAction(val label: String, val href: String)
-data class ProgressHomeAction(val type: String, val label: String, val approvalId: String? = null,
-  val decision: String? = null, val subjectKind: String? = null, val runId: String? = null,
-  val taskId: String? = null) {
-  val reviewTaskId: String? get() = taskId?.takeIf {
-    type == "task_review" && it.matches(Regex("[A-Za-z0-9_-]{1,128}"))
-  }
-}
-data class ProgressItem(val id: String, val title: String, val summary: String,
-  val statusLabel: String?, val recommendation: String?, val openAction: ProgressAction?,
-  val reviewDetail: String? = null, val primaryAction: ProgressHomeAction? = null,
-  val secondaryActions: List<ProgressHomeAction> = emptyList(), val kind: String = "",
-  val projectId: String? = null)
-data class ProgressDelivery(val id: String, val kind: String, val subjectId: String, val title: String, val summary: String,
-  val projectId: String? = null)
-data class ProgressHome(val needsUser: List<ProgressItem>, val background: List<ProgressItem>,
-  val deliveries: List<ProgressDelivery> = emptyList())
 data class ProgressTask(val id: String, val title: String, val body: String, val phase: String,
   val resolution: String?, val updatedAt: Long, val closedAt: Long?, val projectId: String?,
   val priority: String? = null, val version: Int = 0,
@@ -75,45 +58,8 @@ sealed interface ProjectMutation {
 data class ProgressProjectSession(val id: String, val title: String, val messageCount: Int,
   val isLocalDraft: Boolean = false)
 
-/** Read-only Progress data from the same authenticated Gateway session as Assistant. */
+/** Tasks and projects repository backed by the authenticated Gateway session. */
 class ProgressRepository(private val gateway: GatewaySession) {
-  fun home(language: String): ProgressHome {
-    require(language.matches(LOCALE_ID)) { "INVALID_HOME_LOCALE" }
-    return parseHome(gateway.request("/api/home?locale=${URLEncoder.encode(language, "UTF-8")}"))
-  }
-
-  fun act(action: ProgressHomeAction) {
-    val body = JSONObject()
-    val path = when (action.type) {
-      "connector_decision" -> {
-        require(action.approvalId?.matches(Regex("[A-Za-z0-9_-]{1,200}")) == true &&
-          action.decision in setOf("approve", "deny")) { "INVALID_HOME_ACTION" }
-        body.put("kind", "connector_approval").put("approvalId", action.approvalId)
-          .put("decision", action.decision)
-        "/api/home/decisions/respond"
-      }
-      "retry_run", "acknowledge_run" -> {
-        require(action.subjectKind in setOf("automation_run") &&
-          action.runId?.matches(Regex("[A-Za-z0-9_-]{1,200}")) == true) { "INVALID_HOME_ACTION" }
-        body.put("kind", action.subjectKind).put("runId", action.runId)
-        if (action.type == "retry_run") "/api/home/attention/retry"
-        else "/api/home/attention/acknowledge"
-      }
-      "retry_task" -> {
-        val taskId = action.taskId
-        val runId = action.runId
-        require(taskId?.matches(Regex("[A-Za-z0-9_-]{1,128}")) == true &&
-          runId?.matches(Regex("[A-Za-z0-9_-]{1,200}")) == true) { "INVALID_HOME_ACTION" }
-        body.put("expectedRunId", runId).put("idempotencyKey", java.util.UUID.randomUUID().toString())
-        "/api/tasks/${URLEncoder.encode(taskId, "UTF-8")}/retry"
-      }
-      else -> throw IllegalArgumentException("INVALID_HOME_ACTION")
-    }
-    require(JSONObject(gateway.request(path, "POST", body.toString())).getBoolean("ok")) {
-      "HOME_ACTION_NOT_CONFIRMED"
-    }
-  }
-
   fun tasks(limit: Int = 50, offset: Int = 0, search: String = ""): ProgressTaskPage {
     require(limit in 1..200 && offset >= 0 && search.length <= 4096) { "INVALID_TASK_PAGE" }
     val query = if (search.isBlank()) "" else "&search=${URLEncoder.encode(search, "UTF-8")}"
@@ -281,7 +227,6 @@ class ProgressRepository(private val gateway: GatewaySession) {
 
   companion object {
     private val ENTITY_ID = Regex("[A-Za-z0-9_-]{1,128}")
-    private val LOCALE_ID = Regex("[A-Za-z]{2,8}(?:[-_][A-Za-z0-9]{2,8})*")
     /** A command acknowledgement is partial; replace detail state only with the subsequent full read. */
     internal fun commandAndReloadTask(taskId: String, expectedVersion: Int, body: String,
       request: (String, String, String) -> String): ProgressTask {
@@ -347,79 +292,6 @@ class ProgressRepository(private val gateway: GatewaySession) {
         row.optString("defaultAgentId").takeIf { !row.isNull("defaultAgentId") && it.isNotBlank() },
         row.optString("workspaceRoot").takeIf { !row.isNull("workspaceRoot") && it.isNotBlank() }, mode,
         row.optInt("version"), row.optLong("pinnedAt").takeIf { it > 0 })
-    }
-
-    fun parseHome(raw: String): ProgressHome {
-      val root = JSONObject(raw)
-      val decisions = root.optJSONArray("decisions")
-      fun homeAction(row: JSONObject?): ProgressHomeAction? {
-        if (row == null) return null
-        val type = row.optString("type")
-        val action = ProgressHomeAction(type, row.optString("label").take(80),
-          row.optString("approvalId").takeIf(String::isNotBlank),
-          row.optString("decision").takeIf(String::isNotBlank),
-          row.optString("subjectKind").takeIf(String::isNotBlank),
-          row.optString("runId").takeIf(String::isNotBlank),
-          row.optString("taskId").takeIf(String::isNotBlank))
-        return when (type) {
-          "task_review" -> action.takeIf { it.reviewTaskId != null && it.label.isNotBlank() }
-          "connector_decision" -> action.takeIf { it.approvalId?.matches(Regex("[A-Za-z0-9_-]{1,200}")) == true &&
-            it.decision in setOf("approve", "deny") && it.label.isNotBlank() }
-          "retry_run", "acknowledge_run" -> action.takeIf {
-            it.subjectKind in setOf("automation_run") &&
-              it.runId?.matches(Regex("[A-Za-z0-9_-]{1,200}")) == true && it.label.isNotBlank() }
-          "retry_task" -> action.takeIf {
-            it.taskId?.matches(Regex("[A-Za-z0-9_-]{1,128}")) == true &&
-              it.runId?.matches(Regex("[A-Za-z0-9_-]{1,200}")) == true && it.label.isNotBlank() }
-          else -> null
-        }
-      }
-      fun items(key: String): List<ProgressItem> {
-        val rows = root.getJSONArray(key)
-        require(rows.length() <= 100) { "INVALID_PROGRESS_HOME" }
-        return (0 until rows.length()).map { index ->
-          val row = rows.getJSONObject(index)
-          val id = row.getString("id")
-          val title = row.getString("title")
-          val summary = row.getString("summary")
-          require(id.isNotBlank() && title.isNotBlank()) { "INVALID_PROGRESS_HOME" }
-          val action = row.optJSONObject("openAction")?.let { candidate ->
-            if (candidate.optString("type") == "open") {
-              val href = candidate.getString("href")
-              ProgressAction(candidate.getString("label").take(80), href)
-            } else null
-          }
-          val primary = homeAction(row.optJSONObject("primaryAction"))
-          val secondaryRows = row.optJSONArray("secondaryActions")
-          val secondary = if (secondaryRows == null) emptyList() else (0 until minOf(secondaryRows.length(), 10))
-            .mapNotNull { homeAction(secondaryRows.optJSONObject(it)) }
-          val approvalId = (listOfNotNull(primary) + secondary).firstOrNull {
-            it.type == "connector_decision" }?.approvalId
-          val reviewDetail = if (approvalId == null || decisions == null) null else
-            (0 until decisions.length()).mapNotNull { decisions.optJSONObject(it) }.firstOrNull {
-              it.optJSONObject("response")?.optString("approvalId") == approvalId
-            }?.optString("detail")?.takeIf(String::isNotBlank)?.take(4000)
-          ProgressItem(id, title.take(160), summary.take(500),
-            row.optString("statusLabel").takeIf(String::isNotBlank)?.take(80),
-            row.optString("recommendation").takeIf(String::isNotBlank)?.take(500), action,
-            reviewDetail, primary, secondary, row.optString("kind").take(80),
-            row.optString("projectId").takeIf(String::isNotBlank))
-        }
-      }
-      val deliveryRows = root.optJSONArray("recentDeliveries")
-      val deliveries = if (deliveryRows == null) emptyList() else (0 until minOf(deliveryRows.length(), 100))
-        .mapNotNull { index ->
-          val row = deliveryRows.optJSONObject(index) ?: return@mapNotNull null
-          val id = row.optString("id")
-          val kind = row.optString("kind")
-          val subjectId = row.optString("subjectId")
-          val title = row.optString("title")
-          if (id.isBlank() || kind !in setOf("task", "automation") || title.isBlank() ||
-            !subjectId.matches(Regex("[A-Za-z0-9_-]{1,128}"))) return@mapNotNull null
-          ProgressDelivery(id, kind, subjectId, title.take(160), row.optString("summary").take(500),
-            row.optString("projectId").takeIf(String::isNotBlank))
-        }
-      return ProgressHome(items("needsUser"), items("background"), deliveries)
     }
 
     fun parseTasks(raw: String): ProgressTaskPage {

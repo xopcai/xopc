@@ -20,11 +20,10 @@ struct MobileTabNavigationTests {
         #expect(state.selectedTab == .conversations)
         #expect(state.tabPaths.isEmpty)
         #expect(state.activeSessionConversation?.isDraft == true)
-        #expect(state.visibleBottomTabs == [.conversations, .ada, .workbench, .more])
-        #expect(MobileTab.coreTabs == [.ada, .conversations, .workbench, .notes, .library])
+        #expect(state.visibleBottomTabs == [.conversations, .ada, .notes, .more])
+        #expect(MobileTab.coreTabs == [.ada, .conversations, .notes, .library])
         #expect(MobileTab.ada.accessibilityID == "bottom-tab-ada")
         #expect(MobileTab.conversations.accessibilityID == "bottom-tab-conversations")
-        #expect(MobileTab.workbench.accessibilityID == "bottom-tab-workbench")
         #expect(MobileTab.notes.accessibilityID == "bottom-tab-notes")
         #expect(MobileTab.library.accessibilityID == "bottom-tab-library")
         #expect(MobileTab.pinnedSpace("space-1").accessibilityID == "bottom-tab-space-space-1")
@@ -33,29 +32,29 @@ struct MobileTabNavigationTests {
     @Test func restoredLegacyOrderUsesFourTabDefault() {
         let state = makeAppState()
         var layout = SpacesLayout.empty
-        layout.mobileTabOrder = ["conversations", "notes", "workbench", "library"]
+        layout.mobileTabOrder = ["conversations", "notes", "library"]
 
         state.spacesLayout = layout
 
-        #expect(state.visibleBottomTabs == [.conversations, .ada, .workbench, .more])
-        #expect(state.relocatedCoreTabs == [.notes, .library])
+        #expect(state.visibleBottomTabs == [.conversations, .ada, .notes, .more])
+        #expect(state.relocatedCoreTabs == [.library])
     }
 
     @Test func quickPinReplacesTheShortcutAndKeepsTheFourTabDock() throws {
         let state = makeAppState()
         let tabs = state.visibleBottomTabs
-        #expect(BottomTabLayoutEditor.shortcutReplacementTargets(visibleTabs: tabs, incoming: .notes) == [.workbench])
+        #expect(BottomTabLayoutEditor.shortcutReplacementTargets(visibleTabs: tabs, incoming: .library) == [.notes])
         #expect(BottomTabLayoutEditor.replaceShortcut(
-            in: .empty, visibleTabs: tabs, incoming: .notes, target: .conversations
+            in: .empty, visibleTabs: tabs, incoming: .library, target: .conversations
         ) == nil)
         state.spacesLayout = try #require(BottomTabLayoutEditor.replaceShortcut(
-            in: .empty, visibleTabs: tabs, incoming: .notes, target: .workbench
+            in: .empty, visibleTabs: tabs, incoming: .library, target: .notes
         ))
-        #expect(state.spacesLayout.mobileTabOrder == ["conversations", "notes", "more"])
+        #expect(state.spacesLayout.mobileTabOrder == ["conversations", "library", "more"])
         let pinned = state.visibleBottomTabs
-        #expect(pinned == [.conversations, .ada, .notes, .more])
+        #expect(pinned == [.conversations, .ada, .library, .more])
         state.spacesLayout = try #require(BottomTabLayoutEditor.replaceShortcut(
-            in: state.spacesLayout, visibleTabs: pinned, incoming: .workbench, target: .notes
+            in: state.spacesLayout, visibleTabs: pinned, incoming: .notes, target: .library
         ))
         #expect(state.visibleBottomTabs == tabs)
     }
@@ -78,15 +77,15 @@ struct MobileTabNavigationTests {
         #expect(state.selectedTab == .conversations)
         #expect(state.path(for: .conversations) == [.taskChat("task-child-1")])
 
-        state.switchTab(.workbench)
-        state.push(.projectDetail("proj-1"), in: .workbench)
-        #expect(state.selectedTab == .workbench)
-        #expect(state.path(for: .workbench) == [.projectDetail("proj-1")])
+        state.switchTab(.more)
+        state.push(.projectDetail("proj-1"), in: .more)
+        #expect(state.selectedTab == .more)
+        #expect(state.path(for: .more) == [.projectDetail("proj-1")])
         #expect(state.path(for: .conversations) == [.taskChat("task-child-1")])
 
         state.switchTab(.notes)
         state.push(.noteDetail("note-1"), in: .notes)
-        #expect(state.path(for: .workbench) == [.projectDetail("proj-1")])
+        #expect(state.path(for: .more) == [.projectDetail("proj-1")])
         #expect(state.path(for: .notes) == [.noteDetail("note-1")])
 
         state.switchTab(.conversations)
@@ -101,7 +100,7 @@ struct MobileTabNavigationTests {
         // Active tab re-tap at root bumps retap revision for scroll-to-top / section reset.
         state.switchTab(.conversations)
         #expect(state.retapRevision(for: .conversations) == 1)
-        #expect(state.retapRevision(for: .workbench) == 0)
+        #expect(state.retapRevision(for: .more) == 0)
         #expect(state.retapRevision(for: .notes) == 0)
     }
 
@@ -111,14 +110,14 @@ struct MobileTabNavigationTests {
         state.syncAssistant(ada)
         #expect(state.assistantConversation?.id == "ada-conv-1")
 
-        // Start in workbench with a deep route; opening an ordinary chat switches to Conversations tab without disturbing Ada or workbench.
-        state.switchTab(.workbench)
-        state.push(.projectDetail("proj-9"), in: .workbench)
+        // Start in more with a deep route; opening an ordinary chat switches to Conversations tab without disturbing Ada or more.
+        state.switchTab(.more)
+        state.push(.projectDetail("proj-9"), in: .more)
 
         let chatA = ConversationSelection.existing(id: "chat-a", title: "Chat A", agentId: "main")
         state.openOrdinaryConversation(chatA)
         #expect(state.selectedTab == .conversations)
-        #expect(state.path(for: .workbench) == [.projectDetail("proj-9")])
+        #expect(state.path(for: .more) == [.projectDetail("proj-9")])
         #expect(state.path(for: .ada).isEmpty)
         #expect(state.path(for: .conversations).isEmpty)
         #expect(state.activeSessionConversation?.id == "chat-a")
@@ -266,7 +265,7 @@ struct MobileTabNavigationTests {
         #expect(state.assistantConversation?.id == "ada-conv-1")
     }
 
-    @Test func conversationsChildTaskPushPopAndWorkbenchLoopPrevention() {
+    @Test func conversationsChildTaskPushPopAndTaskLoopPrevention() {
         let state = makeAppState()
 
         // Child task row in ConversationsView pushes onto .conversations stack and pops cleanly back to root.
@@ -277,21 +276,21 @@ struct MobileTabNavigationTests {
         state.pop(in: .conversations)
         #expect(state.path(for: .conversations).isEmpty)
 
-        state.switchTab(.workbench)
+        state.switchTab(.more)
         state.openTaskChat(taskID: "task-42")
         state.openTaskDetail(taskID: "task-42")
-        #expect(state.path(for: .workbench) == [.taskChat("task-42"), .taskDetail("task-42")])
+        #expect(state.path(for: .more) == [.taskChat("task-42"), .taskDetail("task-42")])
 
         // Tapping "Continue Task" from TaskDetail pops back to existing TaskChat instead of duplicating.
         state.openTaskChat(taskID: "task-42")
-        #expect(state.path(for: .workbench) == [.taskChat("task-42")])
+        #expect(state.path(for: .more) == [.taskChat("task-42")])
 
         // Same loop prevention in reverse: TaskDetail -> TaskChat -> TaskDetail pops back to TaskDetail.
-        state.popToRoot(in: .workbench)
+        state.popToRoot(in: .more)
         state.openTaskDetail(taskID: "task-99")
         state.openTaskChat(taskID: "task-99")
         state.openTaskDetail(taskID: "task-99")
-        #expect(state.path(for: .workbench) == [.taskDetail("task-99")])
+        #expect(state.path(for: .more) == [.taskDetail("task-99")])
     }
 }
 
@@ -302,24 +301,24 @@ extension MobileTabNavigationTests {
         state.syncAssistant(ada)
 
         state.openPushTarget(MobilePushTarget(kind: "task", taskId: "task-7"), assistantConversationID: ada.conversationId)
-        #expect(state.selectedTab == .workbench)
-        #expect(state.path(for: .workbench) == [.taskDetail("task-7")])
+        #expect(state.selectedTab == .more)
+        #expect(state.path(for: .more) == [.taskDetail("task-7")])
 
         state.openPushTarget(
             MobilePushTarget(kind: "task", taskId: "task-8", conversationId: "task-conversation-8"),
             assistantConversationID: ada.conversationId
         )
-        #expect(state.path(for: .workbench) == [.taskDetail("task-8"), .taskChat("task-8")])
+        #expect(state.path(for: .more) == [.taskDetail("task-8"), .taskChat("task-8")])
         state.pop()
         #expect(state.activeStack == [.taskDetail("task-8")])
 
         state.openPushTarget(MobilePushTarget(kind: "task_chat", taskId: "task-9"), assistantConversationID: ada.conversationId)
         #expect(state.activeStack == [.taskDetail("task-9"), .taskChat("task-9")])
 
-        // Automation run synthesizes [automations, libraryAutomationRun] on workbench.
+        // Automation run synthesizes [automations, libraryAutomationRun] on more.
         state.openPushTarget(MobilePushTarget(kind: "automation_run", runId: "run-9"), assistantConversationID: ada.conversationId)
-        #expect(state.selectedTab == .workbench)
-        #expect(state.path(for: .workbench) == [.automations, .libraryAutomationRun("run-9")])
+        #expect(state.selectedTab == .more)
+        #expect(state.path(for: .more) == [.automations, .libraryAutomationRun("run-9")])
 
         // Ordinary chat push synthesizes [sessionChat] on conversations tab.
         state.openPushTarget(MobilePushTarget(kind: "chat", conversationId: "chat-push-1"), assistantConversationID: ada.conversationId)
@@ -339,8 +338,8 @@ extension MobileTabNavigationTests {
         let state = makeAppState()
         try state.syncAssistant(makeAssistantRecord(conversationID: "ada-conv-1"))
         state.openConversation(id: "chat-1", title: "One", agentId: "main")
-        state.switchTab(.workbench)
-        state.push(.projectDetail("proj-1"), in: .workbench)
+        state.switchTab(.more)
+        state.push(.projectDetail("proj-1"), in: .more)
         state.switchTab(.notes)
         state.push(.noteDetail("note-1"), in: .notes)
         state.switchTab(.library)
@@ -382,7 +381,7 @@ extension MobileTabNavigationTests {
         #expect(!composer.contains(".regularMaterial"))
         #expect(tabBar.contains("accessibilityReduceMotion"))
         #expect(tabBar.contains("ChatDockConversations"))
-        #expect(tabBar.contains("ChatDockProgress"))
+        #expect(tabBar.contains("ChatDockMore"))
         #expect(tabBar.contains(".accessibilityLabel(Text(verbatim: title))"))
         #expect(sidebar.contains("LazyVStack"))
         #expect(sidebar.contains(".onAppear(perform: onLoadMore)"))
@@ -407,7 +406,7 @@ extension MobileTabNavigationTests {
         #expect(reduced.position(at: 11) == 0)
     }
 
-    @Test func workbenchSwipeRequiresLeftwardIntentAndEnoughTravel() {
+    @Test func horizontalLeftSwipeRequiresLeftwardIntentAndEnoughTravel() {
         func begins(_ horizontal: CGFloat, _ vertical: CGFloat, canScrollRight: Bool = false) -> Bool {
             HorizontalSwipeDecision.shouldBegin(
                 offset: CGPoint(x: horizontal, y: vertical), leftOnly: true, rightOnly: false,

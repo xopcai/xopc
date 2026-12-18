@@ -2,7 +2,6 @@ package ai.xopc.mobile.ui.main
 
 import ai.xopc.mobile.theme.themedCorners
 import ai.xopc.mobile.R
-import ai.xopc.mobile.gateway.ProgressDelivery
 import ai.xopc.mobile.gateway.NoteDetail
 import ai.xopc.mobile.gateway.NoteDraft
 import ai.xopc.mobile.gateway.NoteMetadataPatch

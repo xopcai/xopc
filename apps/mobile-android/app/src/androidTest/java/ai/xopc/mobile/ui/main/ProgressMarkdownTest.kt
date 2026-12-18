@@ -27,7 +27,7 @@ class ProgressMarkdownTest {
       "active", null, 1000L, null, null)
     val state = mutableStateOf(ProgressUiState(gatewayId = "markdown-test", tasks = listOf(task)))
     composeTestRule.setContent {
-      ProgressScreen(state.value, PaddingValues(), {}, {}, {}, { id ->
+      ProgressScreen(state.value, PaddingValues(), {}, {}, { id ->
         state.value = state.value.copy(detailTaskId = id, detailTask = task)
       }, {}, {}, {}, {}, {}, {}, {}, {}, {}, { _, _, _ -> }, {},
         initialPage = "detail", initialItemId = task.id)
@@ -48,7 +48,7 @@ class ProgressMarkdownTest {
     composeTestRule.setContent {
       CompositionLocalProvider(LocalContext provides context, LocalConfiguration provides configuration) {
         XopcTheme {
-          ProgressScreen(state.value, PaddingValues(), {}, {}, {}, { id ->
+          ProgressScreen(state.value, PaddingValues(), {}, {}, { id ->
             state.value = state.value.copy(detailTaskId = id, detailTask = task)
           }, {}, {}, {}, {}, {}, {}, {}, {}, {}, { _, _, _ -> }, {},
             initialPage = "detail", initialItemId = task.id)

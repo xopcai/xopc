@@ -33,7 +33,7 @@ describe('welcome-ideas', () => {
     localStorage.clear();
   });
 
-  it('extracts authoritative readiness from /api/home/welcome-readiness payload', () => {
+  it('extracts authoritative readiness from /api/chat/welcome-readiness payload', () => {
     const readiness = extractWelcomeReadinessResponse({
       ok: true,
       payload: {

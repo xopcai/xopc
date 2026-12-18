@@ -145,18 +145,18 @@ describe('flat product primary navigation', () => {
     expect(container.querySelector('a[aria-current="page"]')?.getAttribute('href')).toBe('/assistant');
   });
 
-  it('flattens top-level navigation with Workbench first and renders remaining items in a flat 3-column More grid', () => {
-    renderAt('/work', <SidebarNavItems />);
+  it('flattens top-level navigation with Tasks first and renders remaining items in a flat 3-column More grid', () => {
+    renderAt('/tasks', <SidebarNavItems />);
 
     const visibleLinks = [...container.querySelectorAll('a')];
     expect(visibleLinks.map((link) => link.getAttribute('href'))).toEqual([
       '/assistant',
-      '/work',
       '/tasks',
       '/notes',
       '/space',
+      '/projects',
     ]);
-    expect(container.querySelector('a[href="/work"]')?.getAttribute('aria-current')).toBe('page');
+    expect(container.querySelector('a[href="/tasks"]')?.getAttribute('aria-current')).toBe('page');
     expect(container.querySelector('button[aria-label="More navigation items"]')).not.toBeNull();
 
     openMore();
@@ -165,7 +165,6 @@ describe('flat product primary navigation', () => {
     expect(grid?.className).toContain('grid-cols-3');
     const popoverLinks = [...document.body.querySelectorAll('[data-nav-popover-list] a')];
     expect(popoverLinks.map((link) => link.getAttribute('href'))).toEqual([
-      '/projects',
       '/calendar',
       '/automations',
       '/capabilities/extensions',
@@ -185,12 +184,11 @@ describe('flat product primary navigation', () => {
   });
 
   it.each([
-    ['/work', '/work', false],
     ['/tasks', '/tasks', false],
     ['/tasks/task-123', '/tasks', false],
     ['/notes/note-1', '/notes', false],
     ['/space', '/space', false],
-    ['/projects/example', '/projects', true],
+    ['/projects/example', '/projects', false],
     ['/calendar', '/calendar', true],
     ['/automations?view=activity', '/automations', true],
     ['/capabilities/extensions', '/capabilities/extensions', true],
@@ -228,17 +226,17 @@ describe('flat product primary navigation', () => {
   it('allows shrinking visible shortcut area to one item', () => {
     renderAt('/', <SidebarNavItems visibleLimit={1} />);
 
-    expect([...container.querySelectorAll('a')].map((link) => link.getAttribute('href'))).toEqual(['/assistant', '/work']);
+    expect([...container.querySelectorAll('a')].map((link) => link.getAttribute('href'))).toEqual(['/assistant', '/tasks']);
     expect(container.querySelector('button[aria-label="More navigation items"]')).not.toBeNull();
   });
 
   it('reorders visible sidebar items smoothly via pointer drag and persists across remount', () => {
-    renderAt('/space', <SidebarNavItems />);
+    renderAt('/projects', <SidebarNavItems />);
     const { visibleLinks } = mockSidebarGeometry();
-    const files = visibleLinks[3]; // /space at index 3 (top: 214)
+    const projects = visibleLinks[3]; // /projects at index 3 (top: 214)
 
-    // Drag Files (index 3) up above Workbench (index 0, top: 100).
-    dispatchPointer(files, 'pointerdown', { clientX: 60, clientY: 230 });
+    // Drag Projects (index 3) up above Tasks (index 0, top: 100).
+    dispatchPointer(projects, 'pointerdown', { clientX: 60, clientY: 230 });
     dispatchPointer(window, 'pointermove', { clientX: 60, clientY: 110 });
     // Live drop pocket and floating overlay should render during drag.
     expect(container.querySelector('[data-nav-drop-pocket]')).not.toBeNull();
@@ -247,18 +245,18 @@ describe('flat product primary navigation', () => {
 
     expect([...container.querySelectorAll('a')].map((link) => link.getAttribute('href'))).toEqual([
       '/assistant',
-      '/space',
-      '/work',
+      '/projects',
       '/tasks',
       '/notes',
+      '/space',
     ]);
     const saved = JSON.parse(localStorage.getItem(NAV_ORDER_STORAGE_KEY)!);
-    expect(saved.slice(0, 2)).toEqual(['nav:space-files', 'nav:work-overview']);
+    expect(saved.slice(0, 2)).toEqual(['nav:work-projects', 'nav:work-tasks']);
 
     act(unmount);
     container.remove();
-    renderAt('/space', <SidebarNavItems collapsed />);
-    expect(container.querySelector('a[href="/space"]')?.nextElementSibling?.getAttribute('href')).toBe('/work');
+    renderAt('/projects', <SidebarNavItems collapsed />);
+    expect(container.querySelector('a[href="/projects"]')?.nextElementSibling?.getAttribute('href')).toBe('/tasks');
   });
 
   it('promotes an item out of More into visible sidebar (auto-expanding visible count) and demotes back to More', () => {
@@ -280,10 +278,10 @@ describe('flat product primary navigation', () => {
     expect([...container.querySelectorAll('a')].map((link) => link.getAttribute('href'))).toEqual([
       '/assistant',
       '/capabilities/skills',
-      '/work',
       '/tasks',
       '/notes',
       '/space',
+      '/projects',
     ]);
 
     // Now drag Skills back onto More trigger to demote & auto-contract back to 4.
@@ -306,18 +304,18 @@ describe('flat product primary navigation', () => {
     openMore();
     mockSidebarGeometry();
     const { tiles } = mockOverflowGridGeometry();
-    const projectsTile = tiles[0]; // /projects at (row 0, col 0)
-    const skillsTile = tiles[4]; // /capabilities/skills at (row 1, col 1)
-    const projectsRect = projectsTile.getBoundingClientRect();
-    const skillsRect = skillsTile.getBoundingClientRect();
+    const calendarTile = tiles[0]; // /calendar at (row 0, col 0)
+    const connectorsTile = tiles[4]; // /capabilities/connectors at (row 1, col 1)
+    const calendarRect = calendarTile.getBoundingClientRect();
+    const connectorsRect = connectorsTile.getBoundingClientRect();
 
-    dispatchPointer(projectsTile, 'pointerdown', {
-      clientX: projectsRect.left + 40,
-      clientY: projectsRect.top + 35,
+    dispatchPointer(calendarTile, 'pointerdown', {
+      clientX: calendarRect.left + 40,
+      clientY: calendarRect.top + 35,
     });
     dispatchPointer(window, 'pointermove', {
-      clientX: skillsRect.left + 44,
-      clientY: skillsRect.top + 37,
+      clientX: connectorsRect.left + 44,
+      clientY: connectorsRect.top + 37,
     });
 
     // Live 2D drop pocket and tile-shaped floating overlay render during drag.
@@ -325,19 +323,19 @@ describe('flat product primary navigation', () => {
     expect(document.body.querySelector('[data-nav-drag-overlay]')?.getAttribute('data-nav-drag-visual')).toBe('tile');
 
     dispatchPointer(window, 'pointerup', {
-      clientX: skillsRect.left + 44,
-      clientY: skillsRect.top + 37,
+      clientX: connectorsRect.left + 44,
+      clientY: connectorsRect.top + 37,
     });
 
     // Popover stays open after in-grid reorder, and order updates immediately.
     const reorderedHrefs = [...document.body.querySelectorAll('[data-nav-popover-grid] a')]
       .map((link) => link.getAttribute('href'));
     expect(reorderedHrefs.slice(0, 5)).toEqual([
-      '/calendar',
       '/automations',
       '/capabilities/extensions',
       '/capabilities/skills',
-      '/projects',
+      '/capabilities/connectors',
+      '/calendar',
     ]);
 
     // Persists across remount.
@@ -348,11 +346,11 @@ describe('flat product primary navigation', () => {
     const persistedHrefs = [...document.body.querySelectorAll('[data-nav-popover-grid] a')]
       .map((link) => link.getAttribute('href'));
     expect(persistedHrefs.slice(0, 5)).toEqual([
-      '/calendar',
       '/automations',
       '/capabilities/extensions',
       '/capabilities/skills',
-      '/projects',
+      '/capabilities/connectors',
+      '/calendar',
     ]);
   });
 
@@ -361,31 +359,46 @@ describe('flat product primary navigation', () => {
     openMore();
     const { visibleLinks } = mockSidebarGeometry();
     const { tiles } = mockOverflowGridGeometry();
-    const tasksVisible = visibleLinks[1]; // /tasks
-    const calendarTile = tiles[1]; // overflow slot 1
-    const calendarRect = calendarTile.getBoundingClientRect();
+    const tasksVisible = visibleLinks[0]; // /tasks
+    const automationsTile = tiles[1]; // overflow slot 1
+    const automationsRect = automationsTile.getBoundingClientRect();
 
     dispatchPointer(tasksVisible, 'pointerdown', { clientX: 60, clientY: 155 });
     dispatchPointer(window, 'pointermove', {
-      clientX: calendarRect.left + 44,
-      clientY: calendarRect.top + 37,
+      clientX: automationsRect.left + 44,
+      clientY: automationsRect.top + 37,
     });
     expect(document.body.querySelector('[data-nav-grid-drop-pocket]')).not.toBeNull();
     expect(document.body.querySelector('[data-nav-drag-overlay]')?.getAttribute('data-nav-drag-visual')).toBe('tile');
 
     dispatchPointer(window, 'pointerup', {
-      clientX: calendarRect.left + 44,
-      clientY: calendarRect.top + 37,
+      clientX: automationsRect.left + 44,
+      clientY: automationsRect.top + 37,
     });
 
     expect(useNavOrderStore.getState().visibleAppCount).toBe(DEFAULT_VISIBLE_NAV_ITEMS - 1);
     openMore();
     const overflowHrefs = [...document.body.querySelectorAll('[data-nav-popover-grid] a')]
       .map((link) => link.getAttribute('href'));
-    expect(overflowHrefs.slice(0, 3)).toEqual(['/projects', '/tasks', '/calendar']);
+    expect(overflowHrefs.slice(0, 3)).toEqual(['/calendar', '/tasks', '/automations']);
   });
 
   it('shows search only when More exceeds 12 items, filters tiles, and disables drag while searching', () => {
+    extensionState.items.push({
+      id: 'extra-extension',
+      name: 'Extra app',
+      source: 'local',
+      active: true,
+      activationEligible: true,
+      hasUi: true,
+      ui: {
+        contributions: {
+          pages: [
+            { id: 'main', title: 'Extra dashboard', path: '/main', entrypoint: 'main.js', showInNav: true, navIcon: 'sparkles' },
+          ],
+        },
+      },
+    });
     renderAt('/', <SidebarNavItems visibleLimit={1} />);
     openMore();
 
@@ -433,50 +446,50 @@ describe('flat product primary navigation', () => {
   it('supports Alt+Arrow keyboard reordering inside the More 3-column grid', () => {
     renderAt('/', <SidebarNavItems />);
     openMore();
-    const projectsTile = document.body.querySelector<HTMLAnchorElement>('[data-nav-popover-grid] a[href="/projects"]')!;
+    const calendarTile = document.body.querySelector<HTMLAnchorElement>('[data-nav-popover-grid] a[href="/calendar"]')!;
 
     act(() => {
-      projectsTile.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', altKey: true, bubbles: true }));
+      calendarTile.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', altKey: true, bubbles: true }));
     });
     expect(
       [...document.body.querySelectorAll('[data-nav-popover-grid] a')].slice(0, 2).map((l) => l.getAttribute('href')),
-    ).toEqual(['/calendar', '/projects']);
+    ).toEqual(['/automations', '/calendar']);
 
-    const movedProjects = document.body.querySelector<HTMLAnchorElement>('[data-nav-popover-grid] a[href="/projects"]')!;
+    const movedCalendar = document.body.querySelector<HTMLAnchorElement>('[data-nav-popover-grid] a[href="/calendar"]')!;
     act(() => {
-      movedProjects.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', altKey: true, bubbles: true }));
+      movedCalendar.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', altKey: true, bubbles: true }));
     });
     expect(
       [...document.body.querySelectorAll('[data-nav-popover-grid] a')].slice(0, 5).map((l) => l.getAttribute('href')),
-    ).toEqual(['/calendar', '/automations', '/capabilities/extensions', '/capabilities/skills', '/projects']);
+    ).toEqual(['/automations', '/capabilities/extensions', '/capabilities/skills', '/capabilities/connectors', '/calendar']);
   });
 
   it('supports keyboard reordering (Alt+ArrowUp/Down) and right-click context menu actions', () => {
     renderAt('/', <SidebarNavItems />);
-    const tasks = container.querySelector<HTMLAnchorElement>('a[href="/tasks"]')!;
+    const notes = container.querySelector<HTMLAnchorElement>('a[href="/notes"]')!;
 
     act(() => {
-      tasks.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', altKey: true, bubbles: true }));
+      notes.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', altKey: true, bubbles: true }));
     });
     expect([...container.querySelectorAll('a')].map((link) => link.getAttribute('href')).slice(1, 3)).toEqual([
+      '/notes',
       '/tasks',
-      '/work',
     ]);
 
-    // Right-click Tasks → Move to More
+    // Right-click Notes → Move to More
     act(() => {
-      tasks.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 80, clientY: 120 }));
+      notes.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 80, clientY: 120 }));
     });
     const menuItems = [...document.body.querySelectorAll<HTMLButtonElement>('[data-nav-context-menu] [role="menuitem"]')];
     const moveToMore = menuItems.find((btn) => btn.textContent?.includes('Move to More'))!;
     act(() => moveToMore.click());
-    expect(container.querySelector('a[href="/tasks"]')).toBeNull();
+    expect(container.querySelector('a[href="/notes"]')).toBeNull();
     expect(useNavOrderStore.getState().visibleAppCount).toBe(DEFAULT_VISIBLE_NAV_ITEMS - 1);
 
-    // Right-click Workbench → Reset navigation
-    const work = container.querySelector<HTMLAnchorElement>('a[href="/work"]')!;
+    // Right-click Tasks → Reset navigation
+    const tasks = container.querySelector<HTMLAnchorElement>('a[href="/tasks"]')!;
     act(() => {
-      work.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 80, clientY: 120 }));
+      tasks.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 80, clientY: 120 }));
     });
     const resetBtn = [...document.body.querySelectorAll<HTMLButtonElement>('[data-nav-context-menu] [role="menuitem"]')]
       .find((btn) => btn.textContent?.includes('Reset navigation'))!;
@@ -484,10 +497,10 @@ describe('flat product primary navigation', () => {
     expect(useNavOrderStore.getState().visibleAppCount).toBe(DEFAULT_VISIBLE_NAV_ITEMS);
     expect([...container.querySelectorAll('a')].map((link) => link.getAttribute('href'))).toEqual([
       '/assistant',
-      '/work',
       '/tasks',
       '/notes',
       '/space',
+      '/projects',
     ]);
   });
 
@@ -535,7 +548,7 @@ describe('flat product primary navigation', () => {
     expect(extensionLink?.getAttribute('title')).toContain('My app');
     expect(extensionLink?.querySelector('[data-nav-custom-badge]')).not.toBeNull();
     // Built-in entries stay bare monochrome icons without the custom app badge.
-    const builtinLink = document.body.querySelector<HTMLAnchorElement>('[data-nav-popover-grid] a[href="/projects"]');
+    const builtinLink = document.body.querySelector<HTMLAnchorElement>('[data-nav-popover-grid] a[href="/calendar"]');
     expect(builtinLink?.getAttribute('data-nav-custom-app')).toBeNull();
     expect(builtinLink?.querySelector('[data-nav-custom-badge]')).toBeNull();
     expect(document.body.textContent).not.toContain('Hidden page');
@@ -594,12 +607,11 @@ describe('flat product primary navigation', () => {
     expect(document.documentElement.dataset.navMoreOpen).toBeUndefined();
   });
 
-  it('renders the five flat primary destinations in MobilePrimaryNav', () => {
+  it('renders the flat primary destinations in MobilePrimaryNav', () => {
     renderAt('/notes/note-1', <MobilePrimaryNav />);
 
     const links = [...container.querySelectorAll('a')];
     expect(links.map((link) => link.getAttribute('href'))).toEqual([
-      '/work',
       '/tasks',
       '/notes',
       '/space',

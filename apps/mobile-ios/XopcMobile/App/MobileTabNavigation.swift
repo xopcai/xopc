@@ -4,21 +4,19 @@ import SwiftUI
 enum MobileTab: Hashable, Sendable {
     case ada
     case conversations
-    case workbench
     case notes
     case library
     case more
     case pinnedSpace(String)
 
-    static let coreTabs: [MobileTab] = [.ada, .conversations, .workbench, .notes, .library]
+    static let coreTabs: [MobileTab] = [.ada, .conversations, .notes, .library]
 
-    static let primaryTabs: [MobileTab] = [.conversations, .ada, .workbench, .more]
+    static let primaryTabs: [MobileTab] = [.conversations, .ada, .notes, .more]
 
     var accessibilityID: String {
         switch self {
         case .ada: "bottom-tab-ada"
         case .conversations: "bottom-tab-conversations"
-        case .workbench: "bottom-tab-workbench"
         case .notes: "bottom-tab-notes"
         case .library: "bottom-tab-library"
         case .more: "bottom-tab-more"
@@ -38,7 +36,7 @@ struct SessionChatRoute: Hashable, Sendable {
 enum HomeDestination: Hashable, Sendable {
     case sessionChat(SessionChatRoute)
     case conversations, conversationSearch, moreBrowse
-    case progress, projects, automations, notes, library, shareCenter, settings, files
+    case tasks, projects, automations, notes, library, shareCenter, settings, files
     case capabilities(initialCategory: String? = nil)
     case aboutYou, userGoals
     case settingsSection(MobileSettingsSection)
@@ -253,9 +251,6 @@ extension AppState {
 
     func openSidebarDestination(_ destination: HomeDestination) {
         switch destination {
-        case .progress:
-            selectedTab = .workbench
-            popToRoot(in: .workbench)
         case .notes:
             selectedTab = .notes
             popToRoot(in: .notes)
@@ -298,14 +293,14 @@ extension AppState {
         switch target.kind {
         case "task", "task_chat":
             if let id = target.taskId, MobilePushClick.validID(id) {
-                selectedTab = .workbench
+                selectedTab = .more
                 let opensChat = target.kind == "task_chat" || target.conversationId.map(MobilePushClick.validID) == true
-                setPath(opensChat ? [.taskDetail(id), .taskChat(id)] : [.taskDetail(id)], for: .workbench)
+                setPath(opensChat ? [.taskDetail(id), .taskChat(id)] : [.taskDetail(id)], for: .more)
             }
         case "automation_run":
             if let id = target.runId, MobilePushClick.validID(id) {
-                selectedTab = .workbench
-                setPath([.automations, .libraryAutomationRun(id)], for: .workbench)
+                selectedTab = .more
+                setPath([.automations, .libraryAutomationRun(id)], for: .more)
             }
         case "chat", "work_discovery", "browser_takeover":
             if let id = target.conversationId, MobilePushClick.validID(id) {

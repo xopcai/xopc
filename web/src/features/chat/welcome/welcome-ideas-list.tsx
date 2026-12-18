@@ -65,7 +65,6 @@ export interface WelcomeIdeasListProps {
   language: StoredLanguage;
   disabled?: boolean;
   className?: string;
-  testAttr?: 'chat' | 'home';
   onSelect: (item: WelcomeIdeaItem) => void;
   onDismiss: (item: WelcomeIdeaItem) => void;
 }
@@ -75,7 +74,6 @@ export const WelcomeIdeasList = memo(function WelcomeIdeasList({
   language,
   disabled = false,
   className,
-  testAttr,
   onSelect,
   onDismiss,
 }: WelcomeIdeasListProps) {
@@ -89,7 +87,6 @@ export const WelcomeIdeasList = memo(function WelcomeIdeasList({
       role="region"
       aria-label={regionLabel}
       data-welcome-ideas=""
-      data-home-starter-capsules={testAttr === 'home' ? '' : undefined}
       className={cn('flex w-full flex-col gap-0.5 text-left', className)}
     >
       {items.map((item) => {

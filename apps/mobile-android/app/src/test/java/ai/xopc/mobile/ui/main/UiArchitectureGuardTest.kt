@@ -190,7 +190,6 @@ class UiArchitectureGuardTest {
     assertTrue("SpaceLibraryScreen must disable horizontal swipe switching on root tab and enable it on top-tab subpage",
       spaceLibrary.contains("userScrollEnabled = !isLibraryRoot"))
     val progress = File(uiMainDir(), "ProgressScreen.kt").readText()
-    assertTrue("ProgressScreen workbench pager must disable horizontal swipe switching", progress.contains("userScrollEnabled = false"))
     assertTrue("ProgressScreen projects must support horizontal swipe tab switching", progress.contains("progress-projects-pager"))
     assertTrue("ProgressScreen tasks must support horizontal swipe tab switching", progress.contains("progress-tasks-pager"))
     val automations = File(uiMainDir(), "AutomationScreens.kt").readText()
@@ -303,7 +302,7 @@ class UiArchitectureGuardTest {
     val kotlinFiles = srcRoot.walkTopDown()
       .filter { it.isFile && it.extension == "kt" && it.name != "UiArchitectureGuardTest.kt" }
       .toList()
-    val retiredEndpoints = listOf("/api/" + "discussions", "/api/" + "discussion-capture")
+    val retiredEndpoints = listOf("/api/" + "discussions", "/api/" + "discussion-capture", "/api/" + "home")
     val apiOffenders = kotlinFiles
       .filter { file ->
         val text = file.readText()

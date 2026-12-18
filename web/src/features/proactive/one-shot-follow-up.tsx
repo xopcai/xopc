@@ -46,17 +46,6 @@ export async function stopOneShotFollowUpApi(
   return StopOneShotFollowUpResponseSchema.parse(response.payload);
 }
 
-export async function acknowledgeWorkbenchFollowUpApi(outreachId: string): Promise<void> {
-  await fetchJson(apiUrl('/api/home/attention/acknowledge'), {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      kind: 'one_shot_follow_up',
-      outreachId,
-    }),
-  });
-}
-
 export function formatOneShotFollowUpStatus(
   dto: Pick<OneShotFollowUpDto, 'displayState' | 'terminalReason'> | undefined,
   zh: boolean,
@@ -264,9 +253,7 @@ export function OneShotFollowUpDialog({
                   <div>
                     <p className="text-fg-muted">{zh ? '提醒位置' : 'Destination'}</p>
                     <p className="mt-0.5 font-medium text-fg">
-                      {detail.destination === 'workbench'
-                        ? (zh ? '工作台原事项' : 'Workbench task')
-                        : (zh ? 'Personal 对话' : 'Personal chat')}
+                      {zh ? 'Personal 对话' : 'Personal chat'}
                     </p>
                   </div>
                   <div>

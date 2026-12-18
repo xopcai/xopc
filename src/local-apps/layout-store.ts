@@ -12,7 +12,7 @@ import {
 import { getSqliteDatabase, runSqliteWriteTransaction } from '../storage/sqlite/index.js';
 
 const DEFAULT_SCOPE = 'default';
-const DEFAULT_REPLACEMENT_ORDER: ReplaceableMobileTab[] = ['library', 'notes', 'workbench', 'conversations'];
+const DEFAULT_REPLACEMENT_ORDER: ReplaceableMobileTab[] = ['library', 'notes', 'conversations'];
 
 type PresentationRow = {
   extension_id: string;
@@ -20,7 +20,6 @@ type PresentationRow = {
   mobile_pin_slot: number | null;
   mobile_pin_mode: string;
   schedule_json: string;
-  widget_projection_json: string | null;
   updated_at_ms: number;
 };
 
@@ -82,7 +81,7 @@ function parseReplacedTabs(raw: string): ReplaceableMobileTab[] {
       const checked = ReplaceableMobileTabSchema.safeParse(item);
       if (checked.success && !unique.includes(checked.data)) unique.push(checked.data);
     }
-    return unique.slice(0, 4);
+    return unique.slice(0, 3);
   } catch {
     return [];
   }
@@ -93,7 +92,7 @@ export class SpacesLayoutStore {
     const db = getSqliteDatabase();
     const rows = db.prepare(`
       SELECT extension_id, desktop_pin_order, mobile_pin_slot, mobile_pin_mode,
-             schedule_json, widget_projection_json, updated_at_ms
+             schedule_json, updated_at_ms
       FROM local_app_presentation
     `).all() as PresentationRow[];
 
@@ -125,7 +124,18 @@ export class SpacesLayoutStore {
       if (parsed.length > 0) schedules[row.extension_id] = parsed;
     }
 
-    const replacedMobileTabs = settings ? parseReplacedTabs(settings.replaced_mobile_tabs_json) : [];
+    const rawReplacedMobileTabs = settings ? parseReplacedTabs(settings.replaced_mobile_tabs_json) : [];
+    const replacedMobileTabs = [...rawReplacedMobileTabs];
+    const minReplacedCount = mobilePins.length;
+    const maxReplacedCount = Math.min(3, 2 + mobilePins.length);
+    if (replacedMobileTabs.length < minReplacedCount) {
+      for (const candidate of DEFAULT_REPLACEMENT_ORDER) {
+        if (replacedMobileTabs.length >= minReplacedCount) break;
+        if (!replacedMobileTabs.includes(candidate)) replacedMobileTabs.push(candidate);
+      }
+    } else if (replacedMobileTabs.length > maxReplacedCount) {
+      replacedMobileTabs.splice(maxReplacedCount);
+    }
     const mobileTabOrder = settings ? parseMobileTabOrder(settings.mobile_tab_order_json) : [];
     const dynamicSlotIndex =
       settings?.dynamic_slot_index === 0 || settings?.dynamic_slot_index === 1
@@ -171,13 +181,13 @@ export class SpacesLayoutStore {
 
     let nextReplacedTabs =
       patch.replacedMobileTabs !== undefined
-        ? [...new Set(patch.replacedMobileTabs)].slice(0, 4)
+        ? [...new Set(patch.replacedMobileTabs)].slice(0, 3)
         : [...current.replacedMobileTabs];
 
-    // Keep total visible bottom tabs within [2..5]:
-    // visible = 1 (Ada) + (4 - replaced) + pins => pins <= replaced <= min(4, 3 + pins).
+    // Keep total visible bottom tabs within [2..4]:
+    // visible = 1 (Ada) + (3 - replaced) + pins => pins <= replaced <= min(3, 2 + pins).
     const minReplacedCount = nextMobilePins.length;
-    const maxReplacedCount = Math.min(4, 3 + nextMobilePins.length);
+    const maxReplacedCount = Math.min(3, 2 + nextMobilePins.length);
     if (nextReplacedTabs.length < minReplacedCount) {
       for (const candidate of DEFAULT_REPLACEMENT_ORDER) {
         if (nextReplacedTabs.length >= minReplacedCount) break;

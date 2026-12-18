@@ -19,10 +19,9 @@ struct ChatStarterDeckTests {
         #expect(payload.cards[0].citations.count == 1)
         #expect(payload.cards[0].citations[0].href == "/projects/proj-xopc")
         #expect(payload.cards[0].contextBinding?.evidenceCount == 1)
-        #expect(payload.cards[0].backgroundAction?.kind == "start_opportunity")
+        #expect(payload.cards[0].backgroundAction?.kind == "approve_proactive_item")
         #expect(payload.cards[1].citations.isEmpty)
         #expect(payload.cards[1].localDismissKey == "idea-connect")
-        #expect(payload.clarification?.options.first?.label == "先看 PR")
         #expect(!payload.isColdStart)
     }
 
@@ -143,7 +142,7 @@ struct ChatStarterDeckTests {
         let card1 = makeCard(
             id: "c1",
             contextBinding: .init(projectId: "p1", projectName: "XOPC", evidenceCount: 2),
-            feedbackTarget: .init(kind: "home_opportunity", targetId: "opp-1", expectedRevision: 1)
+            feedbackTarget: .init(kind: "proactive_item", targetId: "item-1", expectedRevision: 1)
         )
         let card2 = makeCard(
             id: "c2",
@@ -153,7 +152,6 @@ struct ChatStarterDeckTests {
             greeting: .init(callName: "Michael", timezone: "Asia/Shanghai"),
             scope: .init(kind: "global", projectId: nil, projectName: nil),
             cards: [card1, card2],
-            clarification: nil,
             isColdStart: false,
             generatedAt: 1_700_000_000_000
         )
@@ -198,7 +196,7 @@ struct ChatStarterDeckTests {
     ) -> MobileChatStarterCard {
         MobileChatStarterCard(
             id: id,
-            source: "home_opportunity",
+            source: "proactive_inbox",
             iconKind: "project",
             title: "Title \(id)",
             teaser: "Teaser \(id)",
@@ -224,7 +222,7 @@ private extension ChatStarterDeckTests {
         "cards": [
           {
             "id": "card-1",
-            "source": "home_opportunity",
+            "source": "proactive_inbox",
             "iconKind": "code_change",
             "title": "PR #42 尚未合并",
             "teaser": "有 2 条评审意见待处理",
@@ -243,14 +241,14 @@ private extension ChatStarterDeckTests {
             "prefillPrompt": "帮我梳理 PR #42 的两条评审意见并给出修改建议。",
             "contextBinding": { "projectId": "proj-xopc", "projectName": "XOPC", "evidenceCount": 1 },
             "backgroundAction": {
-              "kind": "start_opportunity",
-              "targetId": "opp-42",
+              "kind": "approve_proactive_item",
+              "targetId": "item-42",
               "expectedRevision": 3,
               "label": "后台开始处理"
             },
             "feedbackTarget": {
-              "kind": "home_opportunity",
-              "targetId": "opp-42",
+              "kind": "proactive_item",
+              "targetId": "item-42",
               "expectedRevision": 3
             },
             "expiresAt": 1797095200000
@@ -267,13 +265,6 @@ private extension ChatStarterDeckTests {
             "feedbackTarget": { "kind": "readiness_idea", "targetId": "idea-connect" }
           }
         ],
-        "clarification": {
-          "id": "clar-1",
-          "revision": 1,
-          "question": "优先处理哪项？",
-          "options": [{ "id": "opt-1", "label": "先看 PR" }],
-          "evidenceIds": ["ev-1"]
-        },
         "isColdStart": false,
         "generatedAt": 1797088000000
       }

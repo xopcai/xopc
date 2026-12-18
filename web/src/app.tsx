@@ -11,12 +11,11 @@ import { ChatRouteLayout } from '@/features/chat/chat-route-layout';
 import { CHAT_SESSION_ROUTE_PATH } from '@/features/chat/chat-session-route';
 import { DesktopPetEventBridge } from '@/features/desktop-pet/desktop-pet-event-bridge';
 import { ExtensionProvider } from '@/features/extensions/extension-provider';
-import { TASK_DETAIL_MODAL_PARAM, WORK_TASK_REVIEW_PARAM } from '@/features/tasks/task-detail-route';
+import { TASK_DETAIL_MODAL_PARAM } from '@/features/tasks/task-detail-route';
 import {
   loadAgentBrowserSettingsPage,
   loadAutomationsPage,
   loadCalendarPage,
-  loadHomePage,
   loadTaskDetailPage,
   loadProjectDetailPage,
   loadProjectsPage,
@@ -36,7 +35,6 @@ import {
   loadCapabilitiesSettingsPanel,
   loadDeepUnderstandingOnboarding,
 } from '@/lib/route-preload';
-import { WORK_PATH } from '@/navigation/product-navigation';
 import { SwrProvider } from '@/providers/swr-provider';
 import { syncFontScaleAfterHydration, useFontScaleStore } from '@/stores/font-scale-store';
 import { syncElectronLocaleAfterHydration, useLocaleStore } from '@/stores/locale-store';
@@ -50,7 +48,6 @@ const AutomationsPage = lazy(() => loadAutomationsPage().then((m) => ({ default:
 const CalendarPage = lazy(() => loadCalendarPage().then((m) => ({ default: m.CalendarPage })));
 const SetupInteractionPage = lazy(() => import('@/features/settings/setup-interaction-page').then(m => ({ default: m.SetupInteractionPage })));
 const McpConversationSetupPage = lazy(() => import('@/features/connectors/mcp/mcp-conversation-setup-page').then(m => ({ default: m.McpConversationSetupPage })));
-const HomePage = lazy(() => loadHomePage().then((m) => ({ default: m.HomePage })));
 const TasksPage = lazy(() => import('@/pages/tasks-page').then((m) => ({ default: m.TasksPage })));
 const TaskDetailPage = lazy(() => loadTaskDetailPage().then((m) => ({ default: m.TaskDetailPage })));
 const ProjectsPage = lazy(() => loadProjectsPage().then((m) => ({ default: m.ProjectsPage })));
@@ -159,9 +156,7 @@ function LegacyAppsRedirect() {
 function HomeRedirect() {
   const { search, hash, state } = useLocation();
   const params = new URLSearchParams(search);
-  const pathname = params.has(TASK_DETAIL_MODAL_PARAM) || params.has(WORK_TASK_REVIEW_PARAM)
-    ? WORK_PATH
-    : '/assistant';
+  const pathname = params.has(TASK_DETAIL_MODAL_PARAM) ? '/tasks' : '/assistant';
   return <Navigate to={{ pathname, search, hash }} state={state} replace />;
 }
 
@@ -170,7 +165,7 @@ function NotFoundRoute() {
   return (
     <div className="flex flex-1 flex-col items-center justify-center gap-4 p-8 text-fg">
       <h1 className="text-xl font-semibold">{zh ? '页面不存在' : 'Page not found'}</h1>
-      <Link to={WORK_PATH} className="text-accent-fg hover:underline">{zh ? '返回工作台' : 'Back to work'}</Link>
+      <Link to="/assistant" className="text-accent-fg hover:underline">{zh ? '返回首页' : 'Back to home'}</Link>
     </div>
   );
 }
@@ -221,14 +216,6 @@ const router = createHashRouter([
       {
         path: 'assistant',
         element: <Suspense fallback={<SecondaryRouteFallback />}><AssistantPage /></Suspense>,
-      },
-      {
-        path: WORK_PATH,
-        element: (
-          <Suspense fallback={<SecondaryRouteFallback />}>
-            <HomePage />
-          </Suspense>
-        ),
       },
       {
         path: 'open',

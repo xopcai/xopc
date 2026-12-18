@@ -677,3 +677,106 @@ it('upgrades v322 to v323 normalizing legacy browser-assistance inputs to browse
     });
   } finally { db.close(); }
 });
+
+it('upgrades v323 to v324 removing workbench tables, routines, home notifications, and workbench layout tabs while preserving user data', () => {
+  const db = historicalDatabase(323, ':memory:', true);
+  try {
+    db.exec(`
+      INSERT INTO home_advice_generations(
+        generation_id, owner_id, workspace_id, idempotency_key, status, requested_at
+      ) VALUES ('gen-1', 'local-owner', 'default', 'idem-1', 'succeeded', 10);
+      INSERT INTO home_observation_sessions(id, owner_id, workspace_id, status, revision, start_at)
+        VALUES ('obs-1', 'local-owner', 'default', 'active', 1, 10);
+      INSERT INTO home_followups(
+        id, owner_id, workspace_id, root_task_id, root_contract_hash, topic_ids_json, goal, criteria_json,
+        locale, agent_id, status, revision, next_step, remaining_steps, created_at, updated_at
+      ) VALUES (
+        'fup-1', 'local-owner', 'default', 'task-1', 'hash-1', '[]', 'Check status', '[]',
+        'zh', 'main', 'working', 1, 'Verify', 2, 10, 20
+      );
+      INSERT INTO home_attention_acknowledgements(subject_kind, subject_id, acknowledged_at)
+        VALUES ('automation_run', 'run-1', 10);
+      INSERT INTO automations(automation_id, name, enabled, trigger_json, action_json, delivery_json, created_at_ms, updated_at_ms)
+        VALUES
+          ('system-home-advisor-refresh', 'Home refresh', 1, '{"kind":"schedule","schedule":{"kind":"interval","everyMs":60000}}', '{"kind":"system","capability":"home.advisor.refresh"}', '{"notificationPolicy":"none"}', 1, 2),
+          ('routine-auto-1', 'Observed routine', 1, '{"kind":"schedule","schedule":{"kind":"interval","everyMs":60000}}', '{"kind":"routine","routineId":"r-1","methodVersion":1}', '{"notificationPolicy":"attention"}', 1, 2);
+      INSERT INTO automation_runs(run_id, automation_id, automation_name, status, trigger_snapshot_json, action_snapshot_json, manual, created_at_ms)
+        VALUES
+          ('run-home-1', 'system-home-advisor-refresh', 'Home refresh', 'succeeded', '{}', '{"kind":"system","capability":"home.advisor.refresh"}', 0, 2),
+          ('run-routine-1', 'routine-auto-1', 'Observed routine', 'succeeded', '{}', '{"kind":"routine","routineId":"r-1","methodVersion":1}', 0, 2);
+      INSERT INTO automation_events(event_id, event_type, source, occurred_at_ms, ingested_at_ms, correlation_id, root_event_id, trust, payload_json)
+        VALUES ('evt-routine-1', 'task.changed.v2', 'tasks', 1, 2, 'evt-routine-1', 'evt-routine-1', 'system', '{}');
+      INSERT INTO automation_event_deliveries(event_id, automation_id, status, run_id, next_attempt_at_ms, created_at_ms, updated_at_ms)
+        VALUES ('evt-routine-1', 'routine-auto-1', 'pending', 'run-routine-1', 10, 1, 2);
+      INSERT INTO automation_run_requests(run_id, automation_json)
+        VALUES ('orphan-routine-req', '{"id":"routine-orphan","action":{"kind":"routine","routineId":"r-2"}}');
+      INSERT INTO notification_events(event_id, dedupe_key, event_type, target_json, priority, title_en, title_zh, created_at)
+        VALUES
+          ('notif-home-1', 'home.opportunity:1', 'home.opportunity', '{"kind":"home"}', 'high', 'Opportunity', '建议', 10),
+          ('notif-malformed-1', 'chat.completed:malformed', 'chat.completed', 'not-json', 'normal', 'Keep', '保留', 10),
+          ('notif-chat-1', 'chat.completed:1', 'chat.completed', '{"kind":"chat","conversationId":"conversation-1"}', 'normal', 'Done', '完成', 10);
+      INSERT INTO proactive_attention_threads(id, owner_id, agent_id, conversation_id, subject, summary, kind, status, authority, expires_at, last_meaningful_at, created_at, updated_at, destination)
+        VALUES ('thread-wb-1', 'local-owner', 'main', 'conversation-1', 'Watch PR', 'Watch PR', 'outcome', 'active', 'user_explicit', 99999, 10, 1, 2, 'workbench');
+      INSERT INTO proactive_wakeups(id, thread_id, dedupe_key, trigger_kind, thread_revision, not_before, expires_at, created_at)
+        VALUES ('wakeup-wb-1', 'thread-wb-1', 'dedupe-wb-1', 'timer', 1, 10, 99999, 1);
+      INSERT INTO proactive_outreach(id, wakeup_id, thread_id, conversation_id, origin_transcript_id, thread_revision, context_revision, policy_revision, decision, reason, state, provenance_json, valid_until, created_at, destination)
+        VALUES ('outreach-wb-1', 'wakeup-wb-1', 'thread-wb-1', 'conversation-1', 'transcript-1', 1, 1, 1, 'send', 'due', 'ready', '{}', 99999, 1, 'workbench');
+      INSERT INTO local_app_presentation(extension_id, desktop_pin_order, mobile_pin_slot, mobile_pin_mode, schedule_json, widget_projection_json, updated_at_ms)
+        VALUES
+          ('ext-widget-only', NULL, NULL, 'fixed', '[]', '{"collection":"items","titleField":"title"}', 999),
+          ('ext-pinned', 0, NULL, 'fixed', '[]', '{"collection":"items","titleField":"title"}', 50);
+      INSERT INTO space_layout_settings(scope, replaced_mobile_tabs_json, mobile_tab_order_json, updated_at_ms)
+        VALUES ('default', '["workbench","notes"]', '["conversations","workbench","ada","notes","more"]', 10);
+      INSERT INTO durable_state(namespace, scope, key, payload)
+        VALUES
+          ('home.prepared-drafts', 'local-owner', 'draft-1', '{"draft":true}'),
+          ('proactive.consumed-items', 'local-owner', 'opp-1', '{"itemKey":"opp-1","surface":"workbench","action":"done","at":10}'),
+          ('proactivity', 'local-owner', 'settings', '{"revision":1}');
+    `);
+
+    ensureXopcDatabaseSchema(db);
+    expectPreserved(db);
+
+    for (const table of [
+      'home_advice_generations',
+      'home_opportunity_projections',
+      'home_opportunity_feedback',
+      'home_attention_acknowledgements',
+      'home_observation_sessions',
+      'home_observation_topics',
+      'observation_routines',
+      'observation_methods',
+      'home_followups',
+      'home_followup_steps',
+    ]) {
+      expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(table), table).toBeUndefined();
+    }
+
+    expect(db.prepare("SELECT automation_id FROM automations WHERE automation_id IN ('system-home-advisor-refresh', 'routine-auto-1')").all()).toEqual([]);
+    expect(db.prepare("SELECT run_id FROM automation_runs WHERE run_id IN ('run-home-1', 'run-routine-1')").all()).toEqual([]);
+    expect(db.prepare("SELECT automation_id FROM automation_event_deliveries WHERE automation_id = 'routine-auto-1'").all()).toEqual([]);
+    expect(db.prepare("SELECT run_id FROM automation_run_requests WHERE run_id = 'orphan-routine-req'").all()).toEqual([]);
+    expect(db.prepare("SELECT event_id FROM notification_events WHERE event_id = 'notif-home-1'").get()).toBeUndefined();
+    expect(db.prepare("SELECT event_id FROM notification_events WHERE event_id = 'notif-malformed-1'").get()).toEqual({ event_id: 'notif-malformed-1' });
+    expect(db.prepare("SELECT event_id FROM notification_events WHERE event_id = 'notif-chat-1'").get()).toEqual({ event_id: 'notif-chat-1' });
+    expect(db.prepare("SELECT destination, status, terminal_reason FROM proactive_attention_threads WHERE id = 'thread-wb-1'").get()).toEqual({
+      destination: null, status: 'completed', terminal_reason: 'stopped',
+    });
+    expect(db.prepare("SELECT state FROM proactive_outreach WHERE id = 'outreach-wb-1'").get()).toEqual({ state: 'cancelled' });
+    expect(db.prepare("SELECT status FROM proactive_wakeups WHERE id = 'wakeup-wb-1'").get()).toEqual({ status: 'cancelled' });
+    expect(db.prepare("SELECT extension_id FROM local_app_presentation WHERE extension_id = 'ext-widget-only'").get()).toBeUndefined();
+    expect(db.prepare("SELECT extension_id, widget_projection_json FROM local_app_presentation WHERE extension_id = 'ext-pinned'").get()).toEqual({
+      extension_id: 'ext-pinned',
+      widget_projection_json: null,
+    });
+    const layout = db.prepare("SELECT replaced_mobile_tabs_json, mobile_tab_order_json FROM space_layout_settings WHERE scope = 'default'").get() as {
+      replaced_mobile_tabs_json: string;
+      mobile_tab_order_json: string;
+    };
+    expect(JSON.parse(layout.replaced_mobile_tabs_json)).toEqual(['notes']);
+    expect(JSON.parse(layout.mobile_tab_order_json)).toEqual(['conversations', 'ada', 'notes', 'more']);
+    expect(db.prepare("SELECT key FROM durable_state WHERE namespace = 'home.prepared-drafts'").all()).toEqual([]);
+    expect(db.prepare("SELECT payload FROM durable_state WHERE namespace = 'proactive.consumed-items' AND key = 'opp-1'").get()).toBeUndefined();
+    expect(db.prepare("SELECT key FROM durable_state WHERE namespace = 'proactivity'").all()).toEqual([{ key: 'settings' }]);
+  } finally { db.close(); }
+});

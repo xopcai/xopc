@@ -15,8 +15,7 @@ class AssistantChatActivityTest {
 
     val working = assistantChatWorkingItems(all)
     assertEquals(listOf("t-run", "t-queue"), working.map { it.id })
-    assertEquals(1, assistantChatAttentionCount(all, pendingAttention = 0))
-    assertEquals(3, assistantChatAttentionCount(all, pendingAttention = 3))
+    assertEquals(1, assistantChatAttentionCount(all))
     assertEquals(1, assistantChatNextSlideIndex(0, working.size))
     assertEquals(0, assistantChatNextSlideIndex(1, working.size))
     assertEquals(0, assistantChatNextSlideIndex(0, 1))

@@ -162,7 +162,7 @@ export function LocalAppPreviewFrame({ appId, sourceHash, mode, resourceScopes, 
           <div aria-hidden className="pointer-events-none absolute bottom-4 left-1/2 flex h-11 w-[340px] max-w-[calc(100%-32px)] -translate-x-1/2 items-center justify-around rounded-full border border-edge bg-surface-panel/95 px-3 text-[10px] font-medium text-fg-muted shadow-surface">
             <span>Ada</span>
             <span>{language === 'zh' ? '对话' : 'Chat'}</span>
-            <span>{language === 'zh' ? '工作台' : 'Work'}</span>
+            <span>{language === 'zh' ? '笔记' : 'Notes'}</span>
             <span className="rounded-full bg-accent-soft px-2 py-0.5 text-accent-fg">{language === 'zh' ? '当前应用' : 'App'}</span>
           </div>
         </div>

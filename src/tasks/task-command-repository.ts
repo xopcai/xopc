@@ -186,13 +186,4 @@ export class TaskCommandRepository {
       'INSERT INTO task_signoffs (signoff_id, result_id, signed_by_json, signed_at) VALUES (?, ?, ?, ?)',
     ).run(randomUUID(), input.resultId, JSON.stringify(input.actor), input.signedAt ?? Date.now());
   }
-
-  isContinuingGoalRootTask(
-    taskId: string,
-    db: DatabaseSync = getSqliteDatabase(),
-  ): boolean {
-    return Boolean(
-      db.prepare('SELECT 1 FROM home_followups WHERE root_task_id = ?').get(taskId),
-    );
-  }
 }

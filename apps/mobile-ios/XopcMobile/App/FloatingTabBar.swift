@@ -21,7 +21,6 @@ struct FloatingTabBar: View {
     let assistantWorking: Bool
     var conversationsUnread: Int = 0
     var conversationsWorking: Bool = false
-    let pendingAttention: Int
     var bottomPadding: CGFloat = 0
     let onSelect: (MobileTab) -> Void
     var onLongPressTab: ((MobileTab) -> Void)?
@@ -284,8 +283,6 @@ private extension FloatingTabBar {
             .accessibilityHidden(true)
         case .conversations:
             assetIcon("ChatDockConversations")
-        case .workbench:
-            assetIcon("ChatDockProgress")
         case .notes:
             Image(systemName: "note.text")
                 .font(.subheadline.weight(selected ? .semibold : .medium))
@@ -319,10 +316,6 @@ private extension FloatingTabBar {
         case .conversations:
             if conversationsUnread > 0 {
                 countBadge(conversationsUnread, fill: mobileTheme.action, foreground: mobileTheme.onAction)
-            }
-        case .workbench:
-            if pendingAttention > 0 {
-                countBadge(pendingAttention, fill: mobileTheme.onAttention, foreground: mobileTheme.panel)
             }
         case .notes, .library, .more, .pinnedSpace:
             EmptyView()
@@ -375,8 +368,6 @@ private extension FloatingTabBar {
             "Ada"
         case .conversations:
             isZh ? "对话" : "Chats"
-        case .workbench:
-            isZh ? "进展" : "Progress"
         case .notes:
             isZh ? "笔记" : "Notes"
         case .library:
@@ -394,11 +385,6 @@ private extension FloatingTabBar {
             return unreadAccessibilityValue(assistantUnread, working: assistantWorking, workingLabel: "正在回答")
         case .conversations:
             return unreadAccessibilityValue(conversationsUnread, working: conversationsWorking, workingLabel: "有对话正在回答")
-        case .workbench:
-            if pendingAttention > 0 {
-                return Text("有 \(pendingAttention) 项待你处理")
-            }
-            return Text("")
         case .notes, .library, .more, .pinnedSpace:
             return Text("")
         }

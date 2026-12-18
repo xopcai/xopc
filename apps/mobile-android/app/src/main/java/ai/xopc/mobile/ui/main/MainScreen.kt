@@ -58,7 +58,6 @@ import ai.xopc.mobile.gateway.CameraTakePictureContract
 import ai.xopc.mobile.gateway.ChatAttachment
 import ai.xopc.mobile.gateway.TaskWelcomeInfo
 import ai.xopc.mobile.gateway.ProjectWelcomeInfo
-import ai.xopc.mobile.gateway.ProgressHomeAction
 import ai.xopc.mobile.gateway.NoteMetadataPatch
 import ai.xopc.mobile.gateway.NoteAiPreview
 import ai.xopc.mobile.gateway.VoiceCallConnection
@@ -269,7 +268,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 
-internal enum class HomeTab { Assistant, Conversations, Progress, Projects, Automations, Notes, Library, Capabilities, Me }
+internal enum class HomeTab { Assistant, Conversations, Tasks, Projects, Automations, Notes, Library, Capabilities, Me }
 
 private data class MainRenderTarget(
   val stateKey: String,
@@ -280,11 +279,17 @@ private data class MainRenderTarget(
 private fun HomeTab.toNavSnapshot(): MobileNavSnapshot = when (this) {
   HomeTab.Assistant -> MobileNavSnapshot(selectedTab = MobileTab.Ada)
   HomeTab.Conversations -> MobileNavSnapshot(selectedTab = MobileTab.Conversations)
-  HomeTab.Progress -> MobileNavSnapshot(selectedTab = MobileTab.Workbench)
-  HomeTab.Projects -> MobileNavSnapshot(selectedTab = MobileTab.Workbench)
+  HomeTab.Tasks -> MobileNavSnapshot(
+    selectedTab = MobileTab.More,
+    stacks = MobileNavSnapshot.defaultStacks() + (MobileTab.More to listOf(MobileRoute.TasksBrowse)),
+  )
+  HomeTab.Projects -> MobileNavSnapshot(
+    selectedTab = MobileTab.More,
+    stacks = MobileNavSnapshot.defaultStacks() + (MobileTab.More to listOf(MobileRoute.ProjectsBrowse)),
+  )
   HomeTab.Automations -> MobileNavSnapshot(
-    selectedTab = MobileTab.Workbench,
-    stacks = MobileNavSnapshot.defaultStacks() + (MobileTab.Workbench to listOf(MobileRoute.Automations)),
+    selectedTab = MobileTab.More,
+    stacks = MobileNavSnapshot.defaultStacks() + (MobileTab.More to listOf(MobileRoute.Automations)),
   )
   HomeTab.Notes -> MobileNavSnapshot(selectedTab = MobileTab.Notes)
   HomeTab.Library -> MobileNavSnapshot(selectedTab = MobileTab.Library)
@@ -557,9 +562,6 @@ internal fun MainScreen(
   onTriggerChatScheduleNow: suspend (String, String) -> ChatScheduleTriggerResult = { _, _ -> error("UNAVAILABLE") },
   onRefreshConnectionWait: () -> Unit = {},
   onConnectionWaitAction: suspend (ai.xopc.mobile.gateway.ConnectionWaitSnapshot, String, String?, String?) -> String? = { _, _, _, _ -> null },
-  onRefreshProgress: () -> Unit = {},
-  onRefreshProgressHome: () -> Unit = {},
-  onProgressHomeAction: (ProgressHomeAction) -> Unit = {},
   onLoadAutomations: () -> Unit = {},
   onOpenAutomation: (String) -> Unit = {},
   onOpenAutomationRun: (String) -> Unit = {},
@@ -958,9 +960,8 @@ internal fun MainScreen(
     onTriggerChatScheduleNow = onTriggerChatScheduleNow,
     onRefreshConnectionWait = onRefreshConnectionWait,
     onConnectionWaitAction = onConnectionWaitAction,
-    onRefreshProgress = onRefreshProgress, onLoadMoreProgressTasks = onLoadMoreProgressTasks,
-    onRefreshProgressHome = onRefreshProgressHome, onRefreshProgressTasks = onRefreshProgressTasks,
-    onProgressHomeAction = onProgressHomeAction,
+    onLoadMoreProgressTasks = onLoadMoreProgressTasks,
+    onRefreshProgressTasks = onRefreshProgressTasks,
     onLoadAutomations = onLoadAutomations,
     onOpenAutomation = onOpenAutomation,
     onOpenAutomationRun = onOpenAutomationRun,
@@ -1185,9 +1186,6 @@ internal fun MainContent(
   onTriggerChatScheduleNow: suspend (String, String) -> ChatScheduleTriggerResult = { _, _ -> error("UNAVAILABLE") },
   onRefreshConnectionWait: () -> Unit = {},
   onConnectionWaitAction: suspend (ai.xopc.mobile.gateway.ConnectionWaitSnapshot, String, String?, String?) -> String? = { _, _, _, _ -> null },
-  onRefreshProgress: () -> Unit = {},
-  onRefreshProgressHome: () -> Unit = {},
-  onProgressHomeAction: (ProgressHomeAction) -> Unit = {},
   onLoadAutomations: () -> Unit = {},
   onOpenAutomation: (String) -> Unit = {},
   onOpenAutomationRun: (String) -> Unit = {},
@@ -1345,10 +1343,23 @@ internal fun MainContent(
       when (selectedTab) {
         HomeTab.Assistant -> navState.openPushTarget(PushNavTarget.AdaHome)
         HomeTab.Conversations -> navState.selectTab(MobileTab.Conversations)
-        HomeTab.Progress, HomeTab.Projects -> navState.selectTab(MobileTab.Workbench)
+        HomeTab.Tasks -> {
+          navState.selectTab(MobileTab.More)
+          if (navState.stackFor(MobileTab.More).lastOrNull() != MobileRoute.TasksBrowse) {
+            navState.push(MobileRoute.TasksBrowse, MobileTab.More)
+          }
+        }
+        HomeTab.Projects -> {
+          navState.selectTab(MobileTab.More)
+          if (navState.stackFor(MobileTab.More).lastOrNull() != MobileRoute.ProjectsBrowse) {
+            navState.push(MobileRoute.ProjectsBrowse, MobileTab.More)
+          }
+        }
         HomeTab.Automations -> {
-          navState.selectTab(MobileTab.Workbench)
-          navState.push(MobileRoute.Automations, MobileTab.Workbench)
+          navState.selectTab(MobileTab.More)
+          if (navState.stackFor(MobileTab.More).lastOrNull() != MobileRoute.Automations) {
+            navState.push(MobileRoute.Automations, MobileTab.More)
+          }
         }
         HomeTab.Notes -> navState.selectTab(MobileTab.Notes)
         HomeTab.Library -> navState.selectTab(MobileTab.Library)
@@ -1596,7 +1607,6 @@ internal fun MainContent(
     fun wireTab(tab: MobileTab): String = when (tab) {
       MobileTab.Ada -> "ada"
       MobileTab.Conversations -> "conversations"
-      MobileTab.Workbench -> "workbench"
       MobileTab.Notes -> "notes"
       MobileTab.Library -> "library"
       MobileTab.More -> "more"
@@ -1647,7 +1657,6 @@ internal fun MainContent(
             val nextTab = when (tab) {
               "ada" -> MobileTab.Ada
               "conversations" -> MobileTab.Conversations
-              "workbench" -> MobileTab.Workbench
               "notes" -> MobileTab.Notes
               "library" -> MobileTab.Library
               "more" -> MobileTab.More
@@ -1921,14 +1930,6 @@ internal fun MainContent(
     onRoutePopped(removed)
   }
 
-  LaunchedEffect(gatewayId) {
-    if (isPaired) {
-      while (true) {
-        onRefreshProgressHome()
-        delay(30_000)
-      }
-    }
-  }
   LaunchedEffect(activeTab, topRoute, gatewayId, isPaired) {
     if (!isPaired) return@LaunchedEffect
     if (activeTab == MobileTab.Ada && topRoute == null) onLoadAssistant()
@@ -1936,6 +1937,8 @@ internal fun MainContent(
       onLoadNotes(connection.notes.search, connection.notes.status)
     }
     when (topRoute) {
+      MobileRoute.TasksBrowse -> onRefreshProgressTasks()
+      MobileRoute.ProjectsBrowse -> onLoadProgressProjects()
       is MobileRoute.Automations -> onLoadAutomations()
       is MobileRoute.Settings -> {
         if (topRoute.section == "gateways") onOpenGatewayProfiles()
@@ -2191,9 +2194,6 @@ internal fun MainContent(
     onReloadAgents()
     onReloadModels()
   }
-  val workbenchAttention = connection.progress.needsUser.size.takeIf {
-    connection.progress.gatewayId == gatewayId
-  } ?: 0
   val adaRunning = (connection.selectedConversationId == assistantConversationId &&
     (connection.activeRunId != null || connection.sending)) ||
     (connection.assistantChatSnapshot?.activeRunId != null)
@@ -2308,7 +2308,6 @@ internal fun MainContent(
       assistantActive = adaRunning || connection.adaActiveRun,
       conversationsUnread = connection.conversationUnreadTotal,
       conversationsActive = connection.conversationsActiveRunCount > 0,
-      workbenchAttention = workbenchAttention,
       tabs = resolvedSpaceLayout.visibleBottomTabs,
       spaces = spaces,
       swipeClearController = unreadSwipeController,
@@ -2707,7 +2706,7 @@ internal fun MainContent(
                 onOpenMessageTarget = { msgTarget ->
                   when (msgTarget.kind) {
                     "note" -> { onOpenNote(msgTarget.id); navState.push(MobileRoute.NoteDetail(msgTarget.id)) }
-                    "progress" -> navState.selectTab(MobileTab.Workbench)
+                    "tasks" -> navState.push(MobileRoute.TasksBrowse)
                     "task" -> openTaskConversation(msgTarget.id)
                     "task-detail" -> { onOpenProgressTask(msgTarget.id); navState.openTaskDetail(msgTarget.id) }
                     "project" -> { onOpenProgressProject(msgTarget.id); navState.push(MobileRoute.ProjectDetail(msgTarget.id)) }
@@ -2804,9 +2803,9 @@ internal fun MainContent(
                     val returnTabHint = when (target.tab) {
                       MobileTab.Ada -> HomeTab.Assistant
                       MobileTab.Conversations -> HomeTab.Conversations
-                      MobileTab.Workbench -> HomeTab.Progress
                       MobileTab.Notes -> HomeTab.Notes
-                      MobileTab.Library, MobileTab.More, is MobileTab.PinnedSpace -> HomeTab.Library
+                      MobileTab.More -> HomeTab.Tasks
+                      MobileTab.Library, is MobileTab.PinnedSpace -> HomeTab.Library
                     }
                     TaskChatChrome(
                       taskId = tid,
@@ -2823,6 +2822,9 @@ internal fun MainContent(
                       detailsOpen = taskDetailsOpen,
                       onDismissDetails = { taskDetailsOpen = false },
                       returnTab = returnTabHint,
+                      externalActions = { gatewayId?.let { id ->
+                        assistantOverviewAccess?.taskExternalActions?.let { TaskExternalActions(it, id, tid) }
+                      } },
                       readAloudAction = readAloudAction,
                     )
                   }
@@ -2851,73 +2853,6 @@ internal fun MainContent(
                   }
                 }
               }
-              MobileTab.Workbench -> ProgressScreen(
-                state = connection.progress.takeIf { it.gatewayId == gatewayId }
-                  ?: ProgressUiState(gatewayId = gatewayId, loading = true),
-                insets = tabRootInsets,
-                onRefreshHome = onRefreshProgressHome,
-                onRefreshTasks = onRefreshProgressTasks,
-                onLoadMore = onLoadMoreProgressTasks,
-                onOpenTask = onOpenProgressTask,
-                onSearchChange = onProgressTaskSearchChange,
-                onSubmitSearch = onSubmitProgressTaskSearch,
-                onTaskCommand = onProgressTaskCommand,
-                onStartTask = onStartProgressTask,
-                onCreateTaskWithChat = onCreateTaskWithChat,
-                onLoadProjects = onLoadProgressProjects,
-                onOpenProject = onOpenProgressProject,
-                onCreateTask = onCreateProgressTask,
-                onOpenTaskChat = ::openTaskConversation,
-                onSaveTask = onSaveProgressTask,
-                onHomeAction = onProgressHomeAction,
-                onLoadAutomations = onLoadAutomations,
-                onOpenAutomation = onOpenAutomation,
-                onOpenAutomationRun = onOpenAutomationRun,
-                onAutomationAction = onAutomationAction,
-                onArrangeAutomation = { id, prompt -> arrangeAutomation(id, false, prompt) },
-                onWriteProject = onWriteProgressProject,
-                onCreateProjectNote = { projectId ->
-                  onCreateProjectNote(projectId)
-                  navState.push(MobileRoute.NoteEditor(projectId = projectId))
-                },
-                onUpdateAutomation = onUpdateAutomation,
-                onDeleteAutomation = onDeleteAutomation,
-                onAutomationRunAction = onAutomationRunAction,
-                onOpenChat = ::openConversationRoute,
-                onOpenProjectChat = { session ->
-                  connection.progress.projectId?.let { openProjectChat(session.id, it) }
-                },
-                onOpenNote = { id -> onOpenNote(id); navState.push(MobileRoute.NoteDetail(id)) },
-                onCreateProjectChat = { projectId ->
-                  if (!openingProjectChat && !connection.creatingConversation && connection.progress.project?.id == projectId) {
-                    openingProjectChat = true
-                    val sourceConversation = conversationId
-                    voiceScope.launch {
-                      fun sourceActive() = latestGateway == gatewayId &&
-                        latestConversation == sourceConversation && latestProject == projectId
-                      try {
-                        val id = onCreateProjectConversation(projectId)
-                        if (sourceActive()) openProjectChat(id, projectId)
-                      } catch (error: kotlinx.coroutines.CancellationException) {
-                        throw error
-                      } catch (_: Exception) {
-                        if (sourceActive()) xopcShowToast(voiceContext, R.string.project_save_error)
-                      } finally { openingProjectChat = false }
-                    }
-                  }
-                },
-                chatBusy = connection.creatingConversation || openingProjectChat,
-                initialPage = "overview",
-                dockSearchQuery = dockSearch.query,
-                onDockSearchTitle = dockSearch::setWorkbenchTitle,
-                onExit = null,
-                onOpenLibrary = { navState.selectTab(MobileTab.Library) },
-                onOpenSidebar = openSidebar,
-                bottomChromeInset = tabBottomChromeInset,
-                scrollToTopRevision = navState.scrollToTopRevision(MobileTab.Workbench),
-                onNavigateRoute = { nextRoute -> navState.push(nextRoute) },
-                sidebarGesture = sidebarGesture,
-              )
               MobileTab.Notes -> NotesScreen(
                 state = connection.notes.takeIf { it.gatewayId == gatewayId }
                   ?: NotesUiState(gatewayId = gatewayId),
@@ -2971,8 +2906,6 @@ internal fun MainContent(
                 onEditTabs = { tabEditorRequest = BottomTabEditorRequest() },
                 visibleTabs = resolvedSpaceLayout.visibleBottomTabs,
                 onReplaceShortcut = ::replaceMoreShortcut,
-                onOpenProgress = { navState.selectTab(MobileTab.Workbench) }
-                  .takeIf { MobileTab.Workbench !in resolvedSpaceLayout.visibleBottomTabs },
                 onOpen = { navState.push(it) },
               )
               MobileTab.Library -> MainLibraryTabHost(
@@ -3016,8 +2949,6 @@ internal fun MainContent(
                 onEditTabs = { tabEditorRequest = BottomTabEditorRequest() },
                 visibleTabs = resolvedSpaceLayout.visibleBottomTabs,
                 onReplaceShortcut = ::replaceMoreShortcut,
-                onOpenProgress = { navState.selectTab(MobileTab.Workbench) }
-                  .takeIf { MobileTab.Workbench !in resolvedSpaceLayout.visibleBottomTabs },
                 onOpen = { navState.push(it) },
               )
               is MobileRoute.SessionChat -> {
@@ -3054,6 +2985,7 @@ internal fun MainContent(
                   Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
                     AssistantOverview(
                       access = assistantOverviewAccess,
+                      gatewayId = gatewayId,
                       agent = overviewAgent,
                       avatar = connection.me.agentAvatar,
                       clarification = connection.clarification?.question,
@@ -3167,16 +3099,18 @@ internal fun MainContent(
                 onLoadProjects = onLoadProgressProjects,
               )
               is MobileRoute.TaskDetail, is MobileRoute.TaskEditor, is MobileRoute.ProjectDetail,
-              MobileRoute.ProjectsBrowse, MobileRoute.Automations, is MobileRoute.AutomationDetail, is MobileRoute.AutomationRun -> {
+              MobileRoute.TasksBrowse, MobileRoute.ProjectsBrowse, MobileRoute.Automations,
+              is MobileRoute.AutomationDetail, is MobileRoute.AutomationRun -> {
                 val initialPage = when (route) {
                   is MobileRoute.TaskDetail -> "detail"
                   is MobileRoute.TaskEditor -> "create"
                   is MobileRoute.ProjectDetail -> "project"
+                  MobileRoute.TasksBrowse -> "tasks"
                   MobileRoute.ProjectsBrowse -> "projects"
                   MobileRoute.Automations -> "automations"
                   is MobileRoute.AutomationDetail -> "automation"
                   is MobileRoute.AutomationRun -> "automation-run"
-                  else -> "overview"
+                  else -> "tasks"
                 }
                 val initialItemId = when (route) {
                   is MobileRoute.TaskDetail -> route.taskId
@@ -3190,7 +3124,6 @@ internal fun MainContent(
                   state = connection.progress.takeIf { it.gatewayId == gatewayId }
                     ?: ProgressUiState(gatewayId = gatewayId, loading = true),
                   insets = rootInsets,
-                  onRefreshHome = onRefreshProgressHome,
                   onRefreshTasks = onRefreshProgressTasks,
                   onLoadMore = onLoadMoreProgressTasks,
                   onOpenTask = onOpenProgressTask,
@@ -3204,7 +3137,6 @@ internal fun MainContent(
                   onCreateTask = onCreateProgressTask,
                   onOpenTaskChat = ::openTaskConversation,
                   onSaveTask = onSaveProgressTask,
-                  onHomeAction = onProgressHomeAction,
                   onLoadAutomations = onLoadAutomations,
                   onOpenAutomation = onOpenAutomation,
                   onOpenAutomationRun = onOpenAutomationRun,
@@ -3246,7 +3178,7 @@ internal fun MainContent(
                   initialItemId = initialItemId,
                   onExit = ::popCurrentRoute,
                   onCloseDelivery = ::popCurrentRoute,
-                  onOpenLibrary = { navState.selectTab(MobileTab.Library) },
+                  externalActions = assistantOverviewAccess?.taskExternalActions,
                 )
               }
               is MobileRoute.NoteDetail, is MobileRoute.NoteEditor,
@@ -4055,10 +3987,6 @@ private fun MainMobilePushHandler(
             val nid = target.getString("noteId")
             navState.openPushTarget(PushNavTarget.NoteDetail(nid))
             onOpenNote(nid)
-          }
-          "home" -> {
-            navState.openPushTarget(PushNavTarget.AdaHome)
-            onOpenAssistant()
           }
         }
         inbox.forget(context, route)
@@ -6001,9 +5929,8 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
             conversationId = assistant.conversationId,
             displayName = assistant.displayName,
             active = !messageSearchOpen && !connection.chatError,
-            pendingAttention = connection.progress.needsUser.size,
-            refreshKey = Triple(connection.activeRunId, connection.messages.size, connection.progress.needsUser.size),
-            onOpenAttention = { onOpenMessageTarget(ConversationTarget("progress", "", "")) },
+            refreshKey = Pair(connection.activeRunId, connection.messages.size),
+            onOpenAttention = { onOpenMessageTarget(ConversationTarget("tasks", "", "")) },
             onOpenTask = onOpenAssistantTask,
           )
         }
@@ -8197,6 +8124,7 @@ private fun PairingScreen(
 private enum class MoreEntry(val id: String, val label: Int, val profile: Boolean = false) {
   Workshop("more-spaces", R.string.more_app_workshop),
   Projects("more-projects", R.string.progress_projects),
+  Tasks("more-tasks", R.string.progress_tasks),
   Automations("more-automations", R.string.progress_automations),
   Notes("more-notes", R.string.tab_notes),
   Library("more-library", R.string.library_title),
@@ -8206,7 +8134,6 @@ private enum class MoreEntry(val id: String, val label: Int, val profile: Boolea
   Devices("more-capability-devices", R.string.capability_devices),
   Agents("more-capability-agents", R.string.capability_agents),
   Channels("more-capability-channels", R.string.capability_channels),
-  Progress("more-progress", R.string.tab_progress),
   About("more-about-you", R.string.about_you_title, true),
   Goals("more-goals", R.string.me_goals, true),
   Share("more-share-center", R.string.sidebar_share_center, true),
@@ -8216,7 +8143,6 @@ private enum class MoreEntry(val id: String, val label: Int, val profile: Boolea
     get() = when (this) {
       Notes -> ReplaceableMobileTab.Notes
       Library -> ReplaceableMobileTab.Library
-      Progress -> ReplaceableMobileTab.Workbench
       else -> null
     }
 }
@@ -8241,7 +8167,6 @@ private fun MobileMoreScreen(
   dockSearchQuery: String = "",
   onReorderingChange: (Boolean) -> Unit = {},
   onEditTabs: () -> Unit,
-  onOpenProgress: (() -> Unit)?,
   visibleTabs: List<MobileTab>,
   onReplaceShortcut: (ReplaceableMobileTab, ReplaceableMobileTab) -> Unit,
   onOpen: (MobileRoute) -> Unit,
@@ -8254,7 +8179,7 @@ private fun MobileMoreScreen(
   val order = draftOrder ?: savedOrder
   val keyword = dockSearchQuery.trim()
   val matchingEntries = order.filter { stringResource(it.label).contains(keyword, ignoreCase = true) }
-  val functionEntries = matchingEntries.filter { !it.profile && (it != MoreEntry.Progress || onOpenProgress != null) }
+  val functionEntries = matchingEntries.filter { !it.profile }
   val profileEntries = matchingEntries.filter { it.profile }
   LaunchedEffect(editing) { onReorderingChange(editing) }
   val frames = remember { mutableMapOf<MoreEntry, Rect>() }
@@ -8299,6 +8224,7 @@ private fun MobileMoreScreen(
     val (icon, route) = when (entry) {
       MoreEntry.Workshop -> R.drawable.more_workshop to MobileRoute.SpacesHub
       MoreEntry.Projects -> R.drawable.more_projects to MobileRoute.ProjectsBrowse
+      MoreEntry.Tasks -> R.drawable.action_check_circle to MobileRoute.TasksBrowse
       MoreEntry.Automations -> R.drawable.more_automations to MobileRoute.Automations
       MoreEntry.Notes -> R.drawable.more_notes to MobileRoute.NotesBrowse
       MoreEntry.Library -> R.drawable.more_library to MobileRoute.LibraryBrowse
@@ -8308,7 +8234,6 @@ private fun MobileMoreScreen(
       MoreEntry.Devices -> R.drawable.more_devices to MobileRoute.Capabilities("devices")
       MoreEntry.Agents -> R.drawable.more_agents to MobileRoute.Capabilities("agents")
       MoreEntry.Channels -> R.drawable.more_channels to MobileRoute.Capabilities("channels")
-      MoreEntry.Progress -> R.drawable.chat_dock_progress to null
       MoreEntry.About -> R.drawable.more_profile to MobileRoute.AboutYou()
       MoreEntry.Goals -> R.drawable.more_goals to MobileRoute.UserGoals
       MoreEntry.Share -> R.drawable.more_share to MobileRoute.ShareCenter
@@ -8328,7 +8253,7 @@ private fun MobileMoreScreen(
     val earlier = stringResource(R.string.more_move_earlier)
     val later = stringResource(R.string.more_move_later)
     val dragModifier = if (editing) Modifier
-      .pointerInput(entry, onOpenProgress != null) {
+      .pointerInput(entry) {
         detectDragGestures(
           onDragStart = { local ->
             val frame = frames[entry]
@@ -8389,7 +8314,6 @@ private fun MobileMoreScreen(
         onReorder = { draftOrder = savedOrder },
         onClick = {
           when (entry) {
-            MoreEntry.Progress -> onOpenProgress?.invoke()
             MoreEntry.EditTabs -> onEditTabs()
             else -> if (route != null) onOpen(route)
           }
@@ -8535,7 +8459,6 @@ private fun MoreCard(
         }
         pinTargets.forEach { target ->
           val (title, icon) = when (target) {
-            ReplaceableMobileTab.Workbench -> R.string.tab_progress to R.drawable.chat_dock_progress
             ReplaceableMobileTab.Notes -> R.string.tab_notes to R.drawable.more_notes
             ReplaceableMobileTab.Library -> R.string.library_title to R.drawable.more_library
             ReplaceableMobileTab.Conversations -> R.string.tab_conversations to R.drawable.chat_dock_conversations

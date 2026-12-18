@@ -24,7 +24,6 @@ import { Skeleton } from '@/components/ui/skeleton';
 import type { ChatAgentOption } from '@/features/chat/agent-selection/chat-agents-api';
 import type { Project } from '@/features/projects/api';
 import { agentListDisplayName } from '@/features/settings/agents/agent-display-names';
-import { RoutineAutomationDetails } from '@/features/tasks/routine-panel';
 import { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
 import type { StoredLanguage } from '@/lib/storage';
@@ -363,7 +362,6 @@ export function AutomationDetails({
       </header>
 
       <div className="grid gap-5 p-5">
-        {automation.action.kind === 'routine' ? <RoutineAutomationDetails routineId={automation.action.routineId} language={language} /> : null}
         {automation.action.kind === 'agent' ? (
           <section aria-label={language === 'zh' ? '要做的事' : 'What this task does'}>
             <h3 className="mb-2 text-sm font-semibold text-fg">{language === 'zh' ? '要做的事' : 'What this task does'}</h3>

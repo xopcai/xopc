@@ -51,6 +51,7 @@ import { runWithEmbeddedExecutionSession } from './embedded/execution-context.js
 import { queueEmbeddedSteer } from './embedded/runs.js';
 import { resolveAgentTurnTimeoutMs } from './orchestration/run-agent-turn-with-timeout.js';
 import { formatChannelAmbientToolStatus } from './messaging/public-tool-status.js';
+import { toolResultFailed } from './coding/run-verification.js';
 
 import {
   MessageRouter,
@@ -1233,7 +1234,13 @@ export class AgentService {
       if (!tool) {
         throw new Error(`Approved outbox tool is not available in session: ${toolName}`);
       }
-      return await tool.execute(toolCallId, args, undefined, undefined);
+      const result = await tool.execute(toolCallId, args, undefined, undefined);
+      const details = result.details as { ok?: boolean; result?: { ok?: boolean } } | undefined;
+      if (toolResultFailed(result, 'isError' in result && result.isError === true)
+        || details?.ok === false || details?.result?.ok === false) {
+        throw new Error(`Tool ${toolName} reported that the approved action failed`);
+      }
+      return result;
     });
   }
 

@@ -19,7 +19,6 @@ import {
   listPulseDigests,
   patchProactiveSubscription,
   recordAttentionConsumption,
-  recordProactiveApprovalForAutonomy,
   recordProactiveRejectionForAutonomy,
 } from '../../../proactive-hub/index.js';
 import { getProactivitySettings } from '../../../proactive-hub/proactivity/settings.js';
@@ -71,27 +70,12 @@ export function registerProactiveRoutes(authenticated: Hono, deps: Authenticated
           : 'done';
       const receipt = recordAttentionConsumption(ownerId, {
         itemKey: `proactive:${item.id}`,
-        surface: 'workbench',
+        surface: 'ada_chat',
         action: syncAction,
         ...(input.data.action === 'snooze' ? { untilMs: input.data.untilMs } : {}),
       });
       deps.service.emit?.('proactive.attention.synced', receipt);
-      if (input.data.action === 'approve' || input.data.action === 'edit_and_approve') {
-        const actionParams = item.proposedAction?.parameters;
-        const inferredRisk: 'analysis' | 'external_read' | 'file_write' | 'external_write' =
-          actionParams?.externalWrite === true
-            ? 'external_write'
-            : actionParams?.fileWrite === true
-              ? 'file_write'
-              : 'analysis';
-        recordProactiveApprovalForAutonomy({
-          ownerId,
-          kind: item.category,
-          projectId: item.provenance.matchedProjectId,
-          title: item.title,
-          risk: inferredRisk,
-        });
-      } else if (input.data.action === 'mute_rule') {
+      if (input.data.action === 'mute_rule') {
         recordProactiveRejectionForAutonomy({
           ownerId,
           kind: item.category,
@@ -152,15 +136,11 @@ export function registerProactiveRoutes(authenticated: Hono, deps: Authenticated
       // Fall back to UTC hour if settings.timezone is an invalid IANA string.
     }
     const window = body.data.window ?? (localHour < 14 ? 'morning' : 'evening');
-    const advisor = (() => {
-      try { return deps.service.homeIntelligence?.getAdvisor?.(locale); } catch { return undefined; }
-    })();
     const briefing = generateDailyBriefing({
       ownerId,
       window,
       locale,
       timezone: settings.timezone,
-      advisor,
     });
     return c.json({ ok: true, payload: { briefing } });
   });

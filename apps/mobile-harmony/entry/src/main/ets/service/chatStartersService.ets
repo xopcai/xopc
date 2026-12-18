@@ -26,20 +26,6 @@ interface PersistedStarterSnapshot {
   response: XopcChatStartersResponse;
 }
 
-interface OpportunityFeedbackBody {
-  idempotencyKey: string;
-  expectedRevision: number;
-  kind: 'already_done' | 'snoozed' | 'less_like_this';
-  reasonCode?: string;
-  snoozedUntil?: number;
-}
-
-interface OpportunityActionBody {
-  mode: 'start' | 'discuss';
-  expectedRevision: number;
-  idempotencyKey: string;
-}
-
 interface AttentionSyncBody {
   itemKey: string;
   surface: string;
@@ -143,7 +129,6 @@ export class XopcChatStartersService {
       isColdStart: response.isColdStart,
       generatedAt: response.generatedAt,
     };
-    if (response.clarification) copy.clarification = response.clarification;
     return copy;
   }
 
@@ -209,7 +194,6 @@ export class XopcChatStartersService {
       isColdStart: cached.isColdStart,
       generatedAt: cached.generatedAt,
     };
-    if (cached.clarification) next.clarification = cached.clarification;
     const nowMs = Date.now();
     this.snapshots.write(scope, path, next, nowMs);
     this.writePersistedSnapshot(scope, path, next, nowMs);
@@ -272,40 +256,6 @@ export class XopcChatStartersService {
     const idempotencyKey = makeIdempotencyKey();
     const encodedId = encodeURIComponent(target.targetId);
 
-    if (target.kind === 'home_opportunity') {
-      const expectedRevision = target.expectedRevision ?? 1;
-      if (action === 'discussed') {
-        const discussBody: OpportunityActionBody = {
-          mode: 'discuss',
-          expectedRevision,
-          idempotencyKey,
-        };
-        await gatewaySession.request(
-          '/api/home/opportunities/' + encodedId + '/action',
-          'POST',
-          JSON.stringify(discussBody),
-          idempotencyKey,
-        );
-      } else {
-        const body: OpportunityFeedbackBody = {
-          idempotencyKey,
-          expectedRevision,
-          kind: action,
-        };
-        if (action === 'snoozed') {
-          body.snoozedUntil = Date.now() + SNOOZE_DURATION_MS;
-        }
-        await gatewaySession.request(
-          '/api/home/opportunities/' + encodedId + '/feedback',
-          'POST',
-          JSON.stringify(body),
-          idempotencyKey,
-        );
-      }
-      await this.syncAttentionConsumption(card.id, action);
-      return;
-    }
-
     if (target.kind === 'proactive_item') {
       if (action === 'less_like_this') {
         const muteBody: ProactiveMuteBody = {
@@ -364,22 +314,6 @@ export class XopcChatStartersService {
     if (!action) return;
     const idempotencyKey = makeIdempotencyKey();
     const encodedId = encodeURIComponent(action.targetId);
-
-    if (action.kind === 'start_opportunity') {
-      const body: OpportunityActionBody = {
-        mode: 'start',
-        expectedRevision: action.expectedRevision ?? 1,
-        idempotencyKey,
-      };
-      await gatewaySession.request(
-        '/api/home/opportunities/' + encodedId + '/action',
-        'POST',
-        JSON.stringify(body),
-        idempotencyKey,
-      );
-      this.removeCardFromCache(card.id, language, projectId);
-      return;
-    }
 
     if (action.kind === 'approve_proactive_item') {
       const body: ProactiveApproveBody = {

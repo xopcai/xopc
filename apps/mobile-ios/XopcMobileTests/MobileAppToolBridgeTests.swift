@@ -27,8 +27,8 @@ final class MobileAppToolBridgeTests: XCTestCase {
         MobileAppToolBridge.shared.register(.init(
             readUIState: {
                 MobileAppUIStateSnapshot(
-                    activeTab: "workbench",
-                    visibleTabs: ["ada", "conversations", "workbench", "notes", "library"],
+                    activeTab: "notes",
+                    visibleTabs: ["ada", "conversations", "notes", "library"],
                     appearance: appearance,
                     colorPreset: colorPreset,
                     language: "zh-Hans"
@@ -53,7 +53,7 @@ final class MobileAppToolBridgeTests: XCTestCase {
             toolName: "provider_mobile_app.get_ui_state",
             arguments: [:]
         )
-        XCTAssertEqual(state["activeTab"] as? String, "workbench")
+        XCTAssertEqual(state["activeTab"] as? String, "notes")
 
         let opened = try await MobileAppToolBridge.shared.execute(
             toolName: "provider_mobile_app.open_ui",

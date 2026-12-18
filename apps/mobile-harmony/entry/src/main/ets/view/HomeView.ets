@@ -12,8 +12,6 @@ import {
   XOPC_MOTION_EXIT_MS,
   XOPC_MOTION_MICRO_MS,
   XOPC_MOTION_STANDARD_MS,
-  xopcPagerAnimated,
-  xopcPagerDuration,
   xopcStandardCurve,
   xopcWithMotion,
 } from '../common/motionTokens';
@@ -85,7 +83,6 @@ import { gatewaySession } from '../service/gatewaySession';
 import { XopcFilesView } from './FilesView';
 import { XopcSettingsView } from './SettingsView';
 import { XopcModelSettingsView } from './ModelSettingsView';
-import { WORK_PAGE_OPTIONS, XopcProgressView } from './HomeHubs';
 import { XopcAutomationRunView } from './AutomationRunView';
 import { XopcShareCenterView } from './ShareCenterView';
 import { XopcAboutYouView } from './AboutYouView';
@@ -116,7 +113,6 @@ import { pushNotifications } from '../service/pushNotifications';
 import { notificationNavigation } from '../service/notificationNavigation';
 import { isBrowserTakeoverNotification, XopcNotificationRoute } from '../common/notificationRoute';
 import { layoutState, XopcLayoutState } from '../service/layoutState';
-import { XopcProgressViewModel } from '../viewmodel/homeViewModel';
 import { accessibility } from '@kit.AccessibilityKit';
 import { chatDraftIntake } from '../service/chatDraftIntake';
 import { resolveAssistantPromptCaretOffset } from '../model/assistantOverview';
@@ -128,7 +124,6 @@ import {
   XopcDockSearchBar,
   XopcErrorState,
   XopcPageHeader,
-  XopcPageTitleOption,
 } from './MobileComponents';
 import { common } from '@kit.AbilityKit';
 import { noteRecordingCapture, XopcNoteRecordingCapture } from '../service/noteRecordingCapture';
@@ -172,6 +167,7 @@ interface XopcMoreCardFrame {
 const MORE_CARDS: XopcMoreCard[] = [
   new XopcMoreCard($r('app.string.more_app_workshop'), $r('app.media.more_workshop'), 'blue', 'spaces-hub', 'more-spaces'),
   new XopcMoreCard($r('app.string.projects'), $r('app.media.more_projects'), 'amber', 'projects', 'more-projects'),
+  new XopcMoreCard($r('app.string.tasks'), $r('app.media.chat_dock_progress'), 'blue', 'tasks', 'more-tasks'),
   new XopcMoreCard($r('app.string.automations'), $r('app.media.more_automations'), 'purple', 'automations', 'more-automations'),
   new XopcMoreCard($r('app.string.notes'), $r('app.media.more_notes'), 'mint', 'notes-list', 'more-notes'),
   new XopcMoreCard($r('app.string.library_title'), $r('app.media.more_library'), 'neutral', 'library', 'more-library'),
@@ -181,7 +177,6 @@ const MORE_CARDS: XopcMoreCard[] = [
   new XopcMoreCard($r('app.string.device_connection_devices'), $r('app.media.more_devices'), 'neutral', 'capabilities', 'more-capability-devices', false, 'devices'),
   new XopcMoreCard($r('app.string.capability_agents'), $r('app.media.more_agents'), 'purple', 'capabilities', 'more-capability-agents', false, 'agents'),
   new XopcMoreCard($r('app.string.capability_channels'), $r('app.media.more_channels'), 'mint', 'capabilities', 'more-capability-channels', false, 'channels'),
-  new XopcMoreCard($r('app.string.progress'), $r('app.media.chat_dock_progress'), 'blue', 'progress', 'more-progress'),
   new XopcMoreCard($r('app.string.about_you'), $r('app.media.more_profile'), 'blue', 'about-you', 'more-about-you', true),
   new XopcMoreCard($r('app.string.sidebar_goals'), $r('app.media.more_goals'), 'amber', 'user-goals', 'more-goals', true),
   new XopcMoreCard($r('app.string.sidebar_share_center'), $r('app.media.more_share'), 'mint', 'sharing', 'more-share-center', true),
@@ -208,7 +203,6 @@ export struct XopcHomeView {
   private tabNav: XopcMobileTabNavState = new XopcMobileTabNavState();
   private adaStack: NavPathStack = new NavPathStack();
   private conversationsStack: NavPathStack = new NavPathStack();
-  private workbenchStack: NavPathStack = new NavPathStack();
   private notesStack: NavPathStack = new NavPathStack();
   private libraryStack: NavPathStack = new NavPathStack();
   private moreStack: NavPathStack = new NavPathStack();
@@ -216,14 +210,12 @@ export struct XopcHomeView {
   @Local selectedTab: XopcMobileTab = 'conversations';
   @Local adaDepth: number = 0;
   @Local conversationsDepth: number = 0;
-  @Local workbenchDepth: number = 0;
   @Local notesDepth: number = 0;
   @Local libraryDepth: number = 0;
   @Local moreDepth: number = 0;
   @Local pinnedSpaceDepth: number = 0;
   @Local adaTopRoute: string = '';
   @Local conversationsTopRoute: string = '';
-  @Local workbenchTopRoute: string = '';
   @Local notesTopRoute: string = '';
   @Local libraryTopRoute: string = '';
   @Local moreTopRoute: string = '';
@@ -233,8 +225,6 @@ export struct XopcHomeView {
   @Local dockSearchQuery: string = '';
   @Local notesSearchOpen: boolean = false;
   @Local dockHeight: number = 0;
-  @Local dockWorkbenchPage: number = 0;
-  @Local workbenchFilterCanSwipeRight: boolean = false;
   @Local moreMenuCardKey: string = '';
   private moreMenuAction?: () => void;
   @Local moreEditing: boolean = false;
@@ -268,7 +258,6 @@ export struct XopcHomeView {
   private nextStackEntryId: number = 0;
   @Local adaScrollRevision: number = 0;
   @Local conversationsScrollRevision: number = 0;
-  @Local workbenchResetRevision: number = 0;
   @Local notesScrollRevision: number = 0;
   @Local libraryScrollRevision: number = 0;
 
@@ -293,8 +282,6 @@ export struct XopcHomeView {
   @Local music: XopcGeneratedMusicPlayback = generatedMusicPlayback;
   @Local call: XopcVoiceCall = voiceCall;
   @Local layout: XopcLayoutState = layoutState;
-  @Local attention: XopcProgressViewModel = new XopcProgressViewModel();
-  @Computed get pendingAttention(): number { return this.attention.pendingCount; }
   @Local assistant: XopcAssistantViewModel = new XopcAssistantViewModel();
   @Local unreadSwipeState: XopcUnreadSwipeState = new XopcUnreadSwipeState();
   @Local assistantReadTarget: XopcAssistantReadTarget | undefined = undefined;
@@ -316,7 +303,6 @@ export struct XopcHomeView {
 
   @Computed get activeStackDepth(): number {
     if (this.selectedTab === 'conversations') return this.conversationsDepth;
-    if (this.selectedTab === 'workbench') return this.workbenchDepth;
     if (this.selectedTab === 'notes') return this.notesDepth;
     if (this.selectedTab === 'library') return this.libraryDepth;
     if (this.selectedTab === 'more') return this.moreDepth;
@@ -326,7 +312,6 @@ export struct XopcHomeView {
 
   @Computed get detailRoute(): string {
     if (this.selectedTab === 'conversations') return this.conversationsTopRoute;
-    if (this.selectedTab === 'workbench') return this.workbenchTopRoute;
     if (this.selectedTab === 'notes') return this.notesTopRoute;
     if (this.selectedTab === 'library') return this.libraryTopRoute;
     if (this.selectedTab === 'more') return this.moreTopRoute;
@@ -411,7 +396,7 @@ export struct XopcHomeView {
   @Computed get showGlobalMusicMiniPlayer(): boolean {
     if (!this.music.track) return false;
     if (this.activeStackDepth === 0) {
-      return this.selectedTab === 'workbench' || this.selectedTab === 'library' || this.selectedTab === 'more';
+      return this.selectedTab === 'library' || this.selectedTab === 'more';
     }
     return this.detailRoute !== 'library' && this.detailRoute !== 'notes-list'
       && this.detailRoute !== 'session-chat' && this.detailRoute !== 'project-chat'
@@ -424,7 +409,6 @@ export struct XopcHomeView {
 
   private stackFor(tab: XopcMobileTab): NavPathStack {
     if (tab === 'conversations') return this.conversationsStack;
-    if (tab === 'workbench') return this.workbenchStack;
     if (tab === 'notes') return this.notesStack;
     if (tab === 'library') return this.libraryStack;
     if (tab === 'more') return this.moreStack;
@@ -460,9 +444,6 @@ export struct XopcHomeView {
     } else if (tab === 'conversations') {
       this.conversationsDepth = depth;
       this.conversationsTopRoute = depth > 0 ? topName : '';
-    } else if (tab === 'workbench') {
-      this.workbenchDepth = depth;
-      this.workbenchTopRoute = depth > 0 ? topName : '';
     } else if (tab === 'notes') {
       this.notesDepth = depth;
       this.notesTopRoute = depth > 0 ? topName : '';
@@ -474,7 +455,7 @@ export struct XopcHomeView {
       this.libraryTopRoute = depth > 0 ? topName : '';
     }
     if (this.adaTopRoute !== 'session-chat' && this.conversationsTopRoute !== 'session-chat'
-      && this.workbenchTopRoute !== 'session-chat' && this.notesTopRoute !== 'session-chat'
+      && this.notesTopRoute !== 'session-chat'
       && this.libraryTopRoute !== 'session-chat' && this.moreTopRoute !== 'session-chat') {
       this.sessionChatId = '';
     }
@@ -661,7 +642,6 @@ export struct XopcHomeView {
     layoutState.handleBackPress = (): boolean => this.handleBackPress();
     this.attachStackInterception('ada', this.adaStack);
     this.attachStackInterception('conversations', this.conversationsStack);
-    this.attachStackInterception('workbench', this.workbenchStack);
     this.attachStackInterception('notes', this.notesStack);
     this.attachStackInterception('library', this.libraryStack);
     this.attachStackInterception('more', this.moreStack);
@@ -706,7 +686,7 @@ export struct XopcHomeView {
           }
           return true;
         }
-        if (target === 'tab' && ['ada', 'conversations', 'workbench', 'notes', 'library', 'more'].includes(tab)) {
+        if (target === 'tab' && ['ada', 'conversations', 'notes', 'library', 'more'].includes(tab)) {
           this.selectTab(tab as XopcMobileTab);
           return true;
         }
@@ -740,7 +720,6 @@ export struct XopcHomeView {
     };
     if (this.openSettingsOnMount) this.navigate({ page: 'settings', itemId: '' });
     notificationNavigation.consume();
-    void this.attention.refresh();
     this.refreshAssistantUnread();
     this.stopSessionUnreadListener = realtimeClient.addSessionListener((event: XopcEvent): void => {
       if (this.disposed) return;
@@ -763,7 +742,6 @@ export struct XopcHomeView {
     void this.refreshSpaces();
     this.attentionTimer = setInterval((): void => {
       if (!this.layout.foreground) return;
-      void this.attention.refresh();
       if (realtimeClient.currentState() !== 'connected') {
         this.refreshAssistantUnread();
       }
@@ -784,7 +762,6 @@ export struct XopcHomeView {
     layoutState.bottomChromeInset = 0;
     notificationNavigation.onTarget = undefined;
     clearInterval(this.attentionTimer);
-    this.attention.dispose();
     this.sidebarSessions.dispose();
     this.sidebarDisplay.dispose();
     try { accessibility.offAnimationReduceStateChange(this.onMotionChange); } catch (_) {}
@@ -837,7 +814,6 @@ export struct XopcHomeView {
     this.resetForGatewaySwitch();
     void this.loadSidebarRecents();
     void this.ensureOrdinaryRoot();
-    void this.attention.refresh();
     this.refreshAssistantUnread();
     void this.restoreInitialChat();
     void this.refreshSpaces();
@@ -849,7 +825,6 @@ export struct XopcHomeView {
     this.tabNav.resetForGatewaySwitch();
     this.adaStack.clear(false);
     this.conversationsStack.clear(false);
-    this.workbenchStack.clear(false);
     this.notesStack.clear(false);
     this.libraryStack.clear(false);
     this.moreStack.clear(false);
@@ -874,13 +849,11 @@ export struct XopcHomeView {
     this.notesSearchOpen = false;
     this.adaDepth = 0;
     this.conversationsDepth = 0;
-    this.workbenchDepth = 0;
     this.notesDepth = 0;
     this.libraryDepth = 0;
     this.moreDepth = 0;
     this.adaTopRoute = '';
     this.conversationsTopRoute = '';
-    this.workbenchTopRoute = '';
     this.notesTopRoute = '';
     this.libraryTopRoute = '';
     this.moreTopRoute = '';
@@ -910,11 +883,6 @@ export struct XopcHomeView {
   private dockSearchLabel(): Resource {
     if (this.selectedTab === 'notes') return $r('app.string.search_notes');
     if (this.selectedTab === 'library') return $r('app.string.dock_search_files');
-    if (this.selectedTab === 'workbench') {
-      if (this.dockWorkbenchPage === 1) return $r('app.string.search_tasks');
-      if (this.dockWorkbenchPage === 2) return $r('app.string.sessions_search_projects');
-      return $r('app.string.dock_search_progress');
-    }
     if (isPinnedSpaceTab(this.selectedTab)) return $r('app.string.dock_search_page');
     return $r('app.string.dock_search_features');
   }
@@ -985,11 +953,8 @@ export struct XopcHomeView {
     if (result === 'scroll-to-top') {
       if (tab === 'ada') this.adaScrollRevision++;
       else if (tab === 'conversations') this.conversationsScrollRevision++;
-      else if (tab === 'workbench') this.workbenchResetRevision++;
       else if (tab === 'notes') this.notesScrollRevision++;
       else if (tab === 'library') this.libraryScrollRevision++;
-    } else if (tab === 'workbench') {
-      void this.attention.refresh();
     }
   }
 
@@ -1034,10 +999,6 @@ export struct XopcHomeView {
     this.closeSidebar();
     if (route.page === 'sessions' && !route.itemId) {
       this.openSidebarRoute(route);
-      return;
-    }
-    if (route.page === 'workbench' || route.page === 'progress') {
-      this.selectTab('workbench');
       return;
     }
     if (route.page === 'notes-list' && !route.itemId) {
@@ -1213,11 +1174,6 @@ export struct XopcHomeView {
     }
   }
 
-  @Monitor('layout.foreground')
-  refreshOnReturn(): void {
-    if (this.layout.foreground) void this.attention.refresh();
-  }
-
   @Monitor('layout.foreground', 'sidebarMounted', 'selectedTab', 'adaDepth', 'fullScreenOverlayActive', 'adaChatReady')
   refreshAssistantUnread(): void {
     if (this.disposed || !this.layout.foreground) return;
@@ -1239,7 +1195,6 @@ export struct XopcHomeView {
       this.sidebarProgress = 1;
       this.sidebarMounted = true;
     }
-    void this.attention.refresh();
     void this.loadSidebarDisplay();
   }
 
@@ -1742,8 +1697,7 @@ export struct XopcHomeView {
           this.navigate({ page: 'chat', itemId: id, prompt });
         } })
     } else if (page === 'project-detail' || (page === 'projects' && !!(param as XopcMobileRoute).itemId)) {
-      XopcProjectSpaceView({ projectId: (param as XopcMobileRoute).itemId, deliveries: this.attention.deliveries,
-        attention: this.attention.needsUser,
+      XopcProjectSpaceView({ projectId: (param as XopcMobileRoute).itemId,
         onExit: (): void => { this.popActiveStack(); },
         onNavigate: (route: XopcMobileRoute): void => { this.navigate(route); } })
     } else if (page === 'automation-configuration-chat') {
@@ -1848,9 +1802,6 @@ export struct XopcHomeView {
     }
     const startX = finger.globalX - event.offsetX;
     if (!canStartChatSidebarPan(startX, this.recordingViewportWidth, event.offsetX, event.offsetY)) {
-      return GestureJudgeResult.REJECT;
-    }
-    if (this.selectedTab === 'workbench' && this.workbenchFilterCanSwipeRight) {
       return GestureJudgeResult.REJECT;
     }
     for (const recognizer of recognizers) {
@@ -1988,28 +1939,6 @@ export struct XopcHomeView {
   }
 
   @Builder
-  workbenchTabStack() {
-    Navigation(this.workbenchStack) {
-      XopcWorkbenchView({
-        progress: this.attention,
-        activePage: this.selectedTab === 'workbench' && this.workbenchDepth === 0 && this.layout.foreground,
-        bottomChromeInset: this.tabContentBottomInset,
-        resetRevision: this.workbenchResetRevision,
-        dockSearchQuery: this.selectedTab === 'workbench' ? this.dockSearchQuery : '',
-        onDockSearchPage: (page: number): void => { this.dockWorkbenchPage = page; },
-        onFilterSwipeRightChanged: (canSwipeRight: boolean): void => { this.workbenchFilterCanSwipeRight = canSwipeRight; },
-        onOpenSidebar: (): void => { this.openSidebar(); },
-        onNavigate: (route: XopcMobileRoute): void => { if (!this.isRootTabClickSuppressed()) this.navigate(route); },
-      })
-    }.hideTitleBar(true).mode(NavigationMode.Stack).navDestination(this.destination)
-      .width('100%').height('100%').backgroundColor(this.colors.surface)
-      .visibility(this.selectedTab === 'workbench' ? Visibility.Visible : Visibility.Hidden)
-      .zIndex(this.selectedTab === 'workbench' ? 2 : 0)
-      .hitTestBehavior(this.selectedTab === 'workbench' ? HitTestMode.Default : HitTestMode.None)
-      .accessibilityLevel(this.selectedTab === 'workbench' && !this.sidebarOpen ? 'auto' : 'no-hide-descendants')
-  }
-
-  @Builder
   notesTabStack() {
     Navigation(this.notesStack) {
       XopcNotesTabView({
@@ -2058,7 +1987,7 @@ export struct XopcHomeView {
     const result: XopcMoreCard[] = [];
     for (const id of order) {
       const card = MORE_CARDS.find((candidate: XopcMoreCard): boolean => candidate.id === id);
-      if (card && card.profile === profile && (card.page !== 'progress' || !this.visibleBottomTabs.includes('workbench'))) {
+      if (card && card.profile === profile) {
         result.push(card);
       }
     }
@@ -2215,7 +2144,6 @@ export struct XopcHomeView {
   private moreShortcutForPage(page: string): XopcReplaceableMobileTab | undefined {
     if (page === 'notes-list') return 'notes';
     if (page === 'library') return 'library';
-    if (page === 'progress') return 'workbench';
     return undefined;
   }
 
@@ -2225,14 +2153,12 @@ export struct XopcHomeView {
   }
 
   private moreShortcutLabel(target: XopcReplaceableMobileTab): Resource {
-    if (target === 'workbench') return $r('app.string.progress');
     if (target === 'notes') return $r('app.string.notes');
     if (target === 'library') return $r('app.string.library_title');
     return $r('app.string.conversations');
   }
 
   private moreShortcutIcon(target: XopcReplaceableMobileTab): Resource {
-    if (target === 'workbench') return $r('app.media.chat_dock_progress');
     if (target === 'notes') return $r('app.media.more_notes');
     if (target === 'library') return $r('app.media.more_library');
     return $r('app.media.chat_dock_conversations');
@@ -2348,7 +2274,6 @@ export struct XopcHomeView {
         .onClick((): void => {
           if (this.isRootTabClickSuppressed()) return;
           if (card.page === 'edit-tabs') this.openBottomTabEditor();
-          else if (card.page === 'progress') this.selectTab('workbench');
           else this.openSidebarRoute({ page: card.page, itemId: card.itemId });
         }, CHAT_MESSAGE_TAP_SLOP_VP)
         .gesture(LongPressGesture({ duration: 300, repeat: false }).onAction((): void => {
@@ -2453,7 +2378,6 @@ export struct XopcHomeView {
         Stack({ alignContent: Alignment.TopStart }) {
           this.adaTabStack()
           this.conversationsTabStack()
-          this.workbenchTabStack()
           this.notesTabStack()
           this.libraryTabStack()
           this.moreTabStack()
@@ -2503,7 +2427,6 @@ export struct XopcHomeView {
                 assistantUnread: this.assistant.unreadSnapshot?.unreadCount ?? 0,
                 assistantActive: this.assistant.assistantActiveRun,
                 conversationsUnread: this.assistant.conversationsTotalUnread,
-                pendingAttention: this.pendingAttention,
                 recordingAvailable: this.recordingAvailable,
                 recordingActive: this.capture.phase === 'recording',
                 visibleTabs: this.visibleBottomTabs,
@@ -2657,124 +2580,5 @@ export struct XopcHomeView {
       .onAreaChange((_previous: Area, current: Area): void => {
         this.recordingViewportWidth = Number(current.width);
       })
-  }
-}
-
-@ComponentV2
-struct XopcWorkbenchView {
-  @Param progress: XopcProgressViewModel = new XopcProgressViewModel();
-  @Param activePage: boolean = false;
-  @Param bottomChromeInset: number = 0;
-  @Param resetRevision: number = 0;
-  @Event onOpenSidebar: () => void = (): void => {};
-  @Event onNavigate: (route: XopcMobileRoute) => void = (_route: XopcMobileRoute): void => {};
-  @Local colors: XopcThemeColors = appThemeColors;
-  @Local layout: XopcLayoutState = layoutState;
-  @Local selectedIndex: number = 0;
-  @Param dockSearchQuery: string = '';
-  @Event onDockSearchPage: (page: number) => void = (_page: number): void => {};
-  @Event onFilterSwipeRightChanged: (canSwipeRight: boolean) => void = (_canSwipeRight: boolean): void => {};
-  @Local refreshRevision: number = 0;
-  @Local progressScrollTopRevision: number = 0;
-  private tasksFilterCanSwipeRight: boolean = false;
-  private projectsFilterCanSwipeRight: boolean = false;
-  private pager: SwiperController = new SwiperController();
-  private shown: boolean = false;
-
-  private reportFilterSwipeRight(): void {
-    const active = this.selectedIndex === 1 ? this.tasksFilterCanSwipeRight
-      : this.selectedIndex === 2 ? this.projectsFilterCanSwipeRight : false;
-    this.onFilterSwipeRightChanged(active);
-  }
-
-  @Monitor('activePage')
-  onActiveChange(): void {
-    if (this.activePage) {
-      if (this.shown) {
-        this.refreshRevision++;
-        void this.progress.refresh();
-      }
-      this.shown = true;
-    }
-  }
-
-  @Monitor('resetRevision')
-  onResetRequest(): void {
-    if (this.resetRevision <= 0) return;
-    if (this.selectedIndex !== 0) {
-      this.selectPage('progress');
-    }
-    this.progressScrollTopRevision++;
-  }
-
-  private selectPage(page: string): void {
-    const index = WORK_PAGE_OPTIONS.findIndex((option: XopcPageTitleOption): boolean => option.key === page);
-    if (index < 0 || index === this.selectedIndex) return;
-    this.pager.changeIndex(index, xopcPagerAnimated(this.layout.reduceMotion, index - this.selectedIndex));
-  }
-
-  build() {
-    Stack({ alignContent: Alignment.Top }) {
-      Swiper(this.pager) {
-        XopcProgressView({
-          activePage: this.activePage,
-          model: this.progress,
-          dockSearchQuery: this.selectedIndex === 0 ? this.dockSearchQuery : '',
-          bottomChromeInset: this.bottomChromeInset,
-          scrollTopRevision: this.progressScrollTopRevision,
-          onSelectWorkPage: (page: string): void => { this.selectPage(page); },
-          onNavigate: this.onNavigate,
-        })
-        XopcWorkspaceView({
-          section: 'tasks',
-          heading: $r('app.string.tasks'),
-          embeddedInWorkbench: true,
-          workbenchRefresh: this.refreshRevision,
-          dockSearchQuery: this.selectedIndex === 1 ? this.dockSearchQuery : '',
-          bottomChromeInset: this.bottomChromeInset,
-          onFilterSwipeRightChanged: (canSwipeRight: boolean): void => {
-            this.tasksFilterCanSwipeRight = canSwipeRight;
-            this.reportFilterSwipeRight();
-          },
-          onNavigate: this.onNavigate,
-        })
-        XopcWorkspaceView({
-          section: 'projects',
-          heading: $r('app.string.projects'),
-          embeddedInWorkbench: true,
-          workbenchRefresh: this.refreshRevision,
-          dockSearchQuery: this.selectedIndex === 2 ? this.dockSearchQuery : '',
-          bottomChromeInset: this.bottomChromeInset,
-          onFilterSwipeRightChanged: (canSwipeRight: boolean): void => {
-            this.projectsFilterCanSwipeRight = canSwipeRight;
-            this.reportFilterSwipeRight();
-          },
-          onNavigate: this.onNavigate,
-        })
-      }.id('work-page-pager').index(this.selectedIndex).loop(false).indicator(false).cachedCount(2)
-        .duration(xopcPagerDuration(this.layout.reduceMotion)).disableSwipe(true)
-        .width('100%').height('100%').clip(true)
-        .onChange((index: number): void => {
-          this.selectedIndex = index;
-          this.onDockSearchPage(index);
-          this.reportFilterSwipeRight();
-        })
-      XopcPageHeader({
-        heading: WORK_PAGE_OPTIONS[this.selectedIndex].label,
-        titleOptions: WORK_PAGE_OPTIONS,
-        selectedTitle: WORK_PAGE_OPTIONS[this.selectedIndex].key,
-        titleMenuId: 'work-page-menu',
-        onSelectTitle: (page: string): void => { this.selectPage(page); },
-        backVisible: false,
-        drawerVisible: true,
-        drawerId: 'workbench-header-sidebar',
-        onOpenDrawer: (): void => { this.onOpenSidebar(); },
-        actionLabel: this.selectedIndex === 0 ? '' : this.selectedIndex === 1 ? $r('app.string.new_task') : $r('app.string.new_project'),
-        actionIcon: $r('sys.symbol.plus'),
-        onAction: (): void => {
-          this.onNavigate({ page: this.selectedIndex === 1 ? 'task-create' : 'project-create', itemId: '' });
-        },
-      }).id('workbench-header')
-    }.width('100%').height('100%').backgroundColor(this.colors.surface)
   }
 }

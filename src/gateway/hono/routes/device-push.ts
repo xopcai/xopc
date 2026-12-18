@@ -31,7 +31,7 @@ function parsePreferences(value: unknown): Partial<NotificationPreferences> | nu
   const result: Partial<NotificationPreferences> = {};
   for (const key of [
     'chatNeedsInput', 'chatCompleted', 'chatFailed', 'taskNeedsInput', 'taskBlocked', 'taskFailed',
-    'taskCompleted', 'automationCompleted', 'automationFailed', 'homeOpportunity',
+    'taskCompleted', 'automationCompleted', 'automationFailed',
   ] as const) {
     if (source[key] === undefined) continue;
     if (typeof source[key] !== 'boolean') return null;

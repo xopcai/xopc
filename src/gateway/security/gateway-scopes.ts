@@ -72,6 +72,8 @@ export function requiredGatewayScope(method: string, path: string): GatewayScope
   if (/^\/api\/setup\/(?:models|web_search|voice|channels)$/.test(path)) return 'gateway.admin';
   if (path === '/api/user-context/environment' || path.startsWith('/api/user-context/environment/')) return 'device.self';
   if (path === '/api/assistant/activity') return 'tasks.read';
+  if (method === 'GET' && path === '/api/proactive/inbox') return 'tasks.read';
+  if (method === 'POST' && /^\/api\/proactive\/inbox\/[^/]+\/act$/.test(path)) return 'tasks.write';
   if (path === '/api/assistant/schedules' || path.startsWith('/api/assistant/schedules/')) {
     return methodScope(method, 'automations.read', 'automations.write');
   }
@@ -117,12 +119,6 @@ export function requiredGatewayScope(method: string, path: string): GatewayScope
   }
   if (path.startsWith('/api/tasks')) return methodScope(method, 'tasks.read', 'tasks.write');
   if (path === '/api/task-runs' || path.startsWith('/api/task-runs/')) return methodScope(method, 'tasks.read', 'tasks.write');
-  if (path === '/api/home/routines' || path.startsWith('/api/home/routines/')) {
-    return methodScope(method, 'automations.read', 'automations.write');
-  }
-  if (path.startsWith('/api/home') || path.startsWith('/api/inbox')) {
-    return methodScope(method, 'tasks.read', 'tasks.write');
-  }
   if (method === 'POST' && path === '/api/automations/simulate') return 'automations.read';
   if (method === 'POST' && /^\/api\/notes\/[^/]+\/ai\/edit$/.test(path)) return 'workspace.read';
   if (path.startsWith('/api/automations') || path.startsWith('/api/automation-runs')) {
@@ -141,6 +137,7 @@ export function requiredGatewayScope(method: string, path: string): GatewayScope
   if (method === 'GET' && path === '/api/capabilities/mobile-catalog') return 'agents.read';
   if (method === 'GET' && /^\/api\/capabilities\/mobile-actions\/(?:skills|(?:agent|plugin)\/[^/]+)$/.test(path)) return 'agents.read';
   if (method === 'POST' && /^\/api\/capabilities\/mobile-actions\/(?:skills|mcp(?:\/[^/]+)?|(?:agent|plugin)\/[^/]+)$/.test(path)) return 'sessions.write';
+  if (method === 'GET' && (path === '/api/chat/welcome-readiness' || path === '/api/chat/starters')) return 'sessions.read';
   if (method === 'GET' && path === '/api/chat/skills') return 'agents.read';
   if (path.startsWith('/api/commands') || path.startsWith('/api/skills')) {
     return methodScope(method, 'agents.read', 'gateway.admin');

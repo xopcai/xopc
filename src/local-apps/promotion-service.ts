@@ -204,16 +204,11 @@ function derivePromotionSeed(request: SpacePromoteRequest): ExtractedPromotionSe
     };
   }
 
-  const fallbackName =
-    request.payload.kind === 'home_suggestion'
-      ? cleanTitle(request.title ?? request.payload.idea, '主动推荐空间')
-      : cleanTitle(request.title, '专属常驻空间');
+  const fallbackName = cleanTitle(request.title, '专属常驻空间');
   const summaryText =
     request.payload.kind === 'conversation'
       ? (request.payload.summary ?? '')
-      : request.payload.kind === 'home_suggestion'
-        ? request.payload.idea
-        : '';
+      : '';
 
   const collection: SpaceCollection = {
     name: 'items',

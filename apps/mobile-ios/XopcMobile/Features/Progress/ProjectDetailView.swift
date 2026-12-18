@@ -11,8 +11,6 @@ struct ProjectDetailView: View {
     @Environment(\.locale) private var locale
     @State private var project: ProjectRecord?
     @State private var sessions: [ConversationSummary] = []
-    @State private var attention: [HomeItem] = []
-    @State private var deliveries: [HomeDelivery] = []
     @State private var tasks: [TaskListItem] = []
     @State private var notes: [NoteSummary] = []
     @State private var automations: [AutomationRecord] = []
@@ -137,26 +135,6 @@ struct ProjectDetailView: View {
             }
             if section == .overview {
                 projectOverviewSection(project)
-            }
-            if section == .overview, !attention.isEmpty {
-                Section("需要你处理") {
-                    ForEach(attention) { item in
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(item.title).mobileTextStyle(.rowTitle).lineLimit(2)
-                            if !item.summary.isEmpty {
-                                Text(item.summary).mobileTextStyle(.caption).foregroundStyle(.secondary).lineLimit(2)
-                            }
-                        }
-                    }
-                }
-            }
-            if section == .overview || section == .notes, !deliveries.isEmpty {
-                Section("近期成果") {
-                    ForEach(deliveries.prefix(5)) { item in
-                        HomeDeliveryLink(item: item, configuration: configuration,
-                                         onOpenConversation: onOpenConversation)
-                    }
-                }
             }
             if section == .overview || section == .conversations {
                 projectSessions(project)
@@ -396,7 +374,6 @@ struct ProjectDetailView: View {
     @MainActor private func loadProjectSections(revision: Int) async {
         let client = GatewayClient(configuration: configuration)
         let id = projectID
-        let language = locale.identifier
         await withTaskGroup(of: ProjectLoadResult.self) { group in
             group.addTask {
                 do { return try await .project(client.fetchProject(id: id)) }
@@ -417,10 +394,6 @@ struct ProjectDetailView: View {
             group.addTask {
                 do { return try await .automations(client.fetchAutomations(projectID: id)) }
                 catch { return .failed(error.localizedDescription) }
-            }
-            group.addTask {
-                let home = try? await client.fetchHome(locale: language)
-                return .homeSnapshot(attention: home?.needsUser, deliveries: home?.recentDeliveries)
             }
             group.addTask {
                 let agents = await (try? client.fetchAgents().agents) ?? []
@@ -450,21 +423,10 @@ struct ProjectDetailView: View {
         case let .tasks(rows): tasks = rows
         case let .notes(rows): notes = rows
         case let .automations(rows): automations = rows
-        case let .homeSnapshot(needsUser, rows):
-            applyHomeSnapshot(needsUser, rows)
         case let .externalAgents(agents):
             externalAgents = agents
         case let .failed(message):
             error = error ?? message
-        }
-    }
-
-    private func applyHomeSnapshot(_ needsUser: [HomeItem]?, _ rows: [HomeDelivery]?) {
-        if let needsUser {
-            attention = needsUser.filter { $0.projectId == projectID }
-        }
-        if let rows {
-            deliveries = rows.filter { $0.projectId == projectID && $0.destination != nil }
         }
     }
 
@@ -485,7 +447,6 @@ struct ProjectDetailView: View {
         case tasks([TaskListItem])
         case notes([NoteSummary])
         case automations([AutomationRecord])
-        case homeSnapshot(attention: [HomeItem]?, deliveries: [HomeDelivery]?)
         case externalAgents([AgentSummary])
         case failed(String)
     }

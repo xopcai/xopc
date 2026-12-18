@@ -14,7 +14,7 @@ import {
   XopcProactiveRecurring,
 } from '../model/assistantOverview';
 import { XopcAutomation } from '../model/workspace';
-import { XopcAssistantOverviewRepository } from '../repository/assistantOverviewRepository';
+import { XopcAssistantOverviewRepository, XopcAssistantPendingItem } from '../repository/assistantOverviewRepository';
 
 function ended(item: XopcAssistantWorkItem): boolean {
   return item.phase === 'closed' || item.operationalState === 'failed' || item.operationalState === 'cancelled';
@@ -37,6 +37,10 @@ export class XopcAssistantOverviewViewModel {
   @Trace workLoading: boolean = false;
   @Trace workLoaded: boolean = false;
   @Trace workError: string = '';
+  @Trace pendingItems: XopcAssistantPendingItem[] = [];
+  @Trace pendingLoading: boolean = false;
+  @Trace pendingLoaded: boolean = false;
+  @Trace pendingError: string = '';
   @Trace schedules: XopcAutomation[] = [];
   @Trace schedulesLoading: boolean = false;
   @Trace schedulesLoaded: boolean = false;
@@ -76,7 +80,7 @@ export class XopcAssistantOverviewViewModel {
     return prompt?.status === 'open' && (prompt.expiresAt === undefined || prompt.expiresAt > Date.now()) &&
       assistantPromptNeedsAttention(prompt.id, this.attention) ? prompt : undefined;
   }
-  @Computed get attentionCount(): number { return this.attention.length + (this.prompt ? 1 : 0); }
+  @Computed get attentionCount(): number { return this.attention.length + this.pendingItems.length + (this.prompt ? 1 : 0); }
   @Computed get runningCount(): number {
     return this.active.filter((item: XopcAssistantWorkItem): boolean =>
       item.operationalState === 'running' || item.operationalState === 'verifying').length;
@@ -100,7 +104,7 @@ export class XopcAssistantOverviewViewModel {
     return groups;
   }
   @Computed get tasksEmpty(): boolean {
-    return this.workLoaded && !this.workLoading && !this.workError
+    return this.workLoaded && !this.workLoading && !this.workError && this.pendingLoaded && !this.pendingError
       && this.attentionCount === 0 && this.active.length === 0 && this.groups.length === 0;
   }
   @Computed get matters(): XopcProactiveMatter[] { return this.following?.matters ?? []; }
@@ -139,6 +143,34 @@ export class XopcAssistantOverviewViewModel {
   }
 
   dispose(): void { this.generation++; }
+
+  async loadPending(): Promise<void> {
+    if (this.pendingLoading) return;
+    const generation = this.generation;
+    this.pendingLoading = true;
+    try {
+      const items = await this.repository.pending();
+      if (generation !== this.generation) return;
+      this.pendingItems = items;
+      this.pendingLoaded = true;
+      this.pendingError = '';
+    } catch (error) { if (generation === this.generation) this.pendingError = (error as Error).message; }
+    finally { this.pendingLoading = false; }
+  }
+
+  async resolvePending(id: string, action: string): Promise<void> {
+    if (this.pendingLoading) return;
+    const generation = this.generation;
+    this.pendingLoading = true;
+    try {
+      await this.repository.resolvePending(id, action);
+      if (generation === this.generation) this.pendingItems = this.pendingItems.filter(item => item.id !== id);
+    } catch (error) {
+      if (generation === this.generation) this.pendingError = (error as Error).message;
+      return;
+    } finally { this.pendingLoading = false; }
+    if (generation === this.generation) await this.loadPending();
+  }
 
   async work(more: boolean = false): Promise<void> {
     if (this.workLoading || (more && !this.moreWork)) return;

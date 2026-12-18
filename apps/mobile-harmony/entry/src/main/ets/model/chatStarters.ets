@@ -2,7 +2,6 @@ export type XopcStarterSource =
   | 'project_context'
   | 'proactive_inbox'
   | 'follow_up_matter'
-  | 'home_opportunity'
   | 'pulse_digest'
   | 'welcome_readiness';
 
@@ -46,7 +45,7 @@ export interface XopcStarterContextBinding {
   evidenceCount: number;
 }
 
-export type XopcStarterBackgroundActionKind = 'start_opportunity' | 'approve_proactive_item';
+export type XopcStarterBackgroundActionKind = 'approve_proactive_item';
 
 export interface XopcStarterBackgroundAction {
   kind: XopcStarterBackgroundActionKind;
@@ -56,7 +55,6 @@ export interface XopcStarterBackgroundAction {
 }
 
 export type XopcStarterFeedbackKind =
-  | 'home_opportunity'
   | 'proactive_item'
   | 'follow_up_matter'
   | 'readiness_idea';
@@ -96,24 +94,10 @@ export interface XopcStarterScope {
   projectName?: string;
 }
 
-export interface XopcStarterClarificationOption {
-  id: string;
-  label: string;
-}
-
-export interface XopcStarterClarification {
-  id: string;
-  revision: number;
-  question: string;
-  options: XopcStarterClarificationOption[];
-  evidenceIds?: string[];
-}
-
 export interface XopcChatStartersResponse {
   greeting: XopcStarterGreeting;
   scope: XopcStarterScope;
   cards: XopcStarterCard[];
-  clarification?: XopcStarterClarification;
   isColdStart: boolean;
   generatedAt: number;
 }

@@ -27,20 +27,13 @@ struct GatewayModelsTests {
         #expect(preferred.duration == 2)
     }
 
-    @Test func decodesSidebarChildrenAndScheduledHomeItems() throws {
+    @Test func decodesSidebarChildren() throws {
         let page = try JSONDecoder().decode(ConversationPage.self, from: Data(#"""
         {"items":[],"total":0,"hasMore":false,"childrenByConversationId":{"parent":{
           "total":1,"activeCount":1,"items":[{"taskId":"task","title":"Research","phase":"active",
           "runStatus":"running","activeConversationId":"child"}]}}}
         """#.utf8))
         #expect(page.childrenByConversationId?["parent"]?.items.first?.activeConversationId == "child")
-        let home = try JSONDecoder().decode(HomeSnapshot.self, from: Data(#"""
-        {"needsUser":[],"backgroundCount":2,"background":[
-          {"id":"scheduled","kind":"scheduled","title":"Later","summary":"Tomorrow"},
-          {"id":"running","kind":"task","title":"Running","summary":"Working"}]}
-        """#.utf8))
-        #expect(home.background.filter { $0.kind != "scheduled" }.count == 1)
-        #expect(home.background.filter { $0.kind == "scheduled" }.first?.id == "scheduled")
     }
 
     @Test @MainActor func backgroundImageOutcomeBecomesAnInlineAttachment() throws {

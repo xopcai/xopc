@@ -17,6 +17,7 @@ export interface XopcAssistantWorkItem {
 
 export interface XopcAssistantWorkPage {
   current: XopcAssistantWorkItem[];
+  inboxPendingCount?: number;
   items: XopcAssistantWorkItem[];
   total: number;
 }
