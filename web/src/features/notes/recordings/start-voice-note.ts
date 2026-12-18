@@ -5,6 +5,7 @@ import { useNoteRecorderStore } from './note-recorder-store';
 
 export interface StartVoiceNoteOptions {
   projectId?: string;
+  basePath?: string;
   mode?: NoteAudioCaptureMode;
   /**
    * When true, starts recording immediately in the global floating card without
@@ -47,7 +48,8 @@ export async function createNoteAndStartRecording(
 
     if (!options.floating) {
       // Navigate immediately so the docked recorder bar mounts without flashing the floating card.
-      navigate(`/notes/${encodeURIComponent(note.id)}`);
+      const base = (options.basePath || '/notes').replace(/\/+$/, '');
+      navigate(`${base}/${encodeURIComponent(note.id)}`);
     }
 
     const started = await store.start({

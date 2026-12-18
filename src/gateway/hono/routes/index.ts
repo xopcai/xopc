@@ -8,6 +8,7 @@ import { registerExecutionEnvironmentRoutes } from './execution-environments.js'
 import { registerSideChatRoutes } from './side-chats.js';
 import { registerStatusRoutes } from './status.js';
 import { registerProjectsRoutes } from './projects.js';
+import { registerProjectSkillRoutes } from './project-skills.js';
 import { registerSearchRoutes } from './search.js';
 import { registerDevicePushRoutes } from './device-push.js';
 import { registerNotificationRoutes } from './notifications.js';
@@ -40,6 +41,7 @@ export function registerCoreAuthenticatedRoutes(
   registerSideChatRoutes(authenticated, deps);
   registerActivityRoutes(authenticated, deps);
   registerProjectsRoutes(authenticated, deps);
+  registerProjectSkillRoutes(authenticated, deps);
   registerLocalAppsRoutes(authenticated, deps);
   registerChatPreviewRoutes(authenticated, deps);
   registerContextSourceRoutes(authenticated, deps);

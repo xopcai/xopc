@@ -16,6 +16,8 @@ import {
   loadAutomationsPage,
   loadCalendarPage,
   loadTaskDetailPage,
+  loadProjectDetailPage,
+  loadProjectsPage,
   loadExtensionPage,
   loadExtensionSettingsPage,
   loadLogsPage,
@@ -44,6 +46,8 @@ const SetupInteractionPage = lazy(() => import('@/features/settings/setup-intera
 const McpConversationSetupPage = lazy(() => import('@/features/connectors/mcp/mcp-conversation-setup-page').then(m => ({ default: m.McpConversationSetupPage })));
 const TasksPage = lazy(() => import('@/pages/tasks-page').then((m) => ({ default: m.TasksPage })));
 const TaskDetailPage = lazy(() => loadTaskDetailPage().then((m) => ({ default: m.TaskDetailPage })));
+const ProjectsPage = lazy(() => loadProjectsPage().then((m) => ({ default: m.ProjectsPage })));
+const ProjectDetailPage = lazy(() => loadProjectDetailPage().then((m) => ({ default: m.ProjectDetailPage })));
 const SpacePage = lazy(() => loadSpacePage().then((m) => ({ default: m.SpacePage })));
 const NotesPage = lazy(() => loadNotesPage().then((m) => ({ default: m.NotesPage })));
 const ImportsPage = lazy(() => import('@/features/imports/imports-page').then(m => ({ default: m.ImportsPage })));
@@ -264,12 +268,22 @@ const router = createHashRouter([
         ),
       },
       {
-        path: 'projects/*',
-        element: <Navigate to="/tasks" replace />,
+        path: 'projects',
+        element: (
+          <Suspense fallback={<SecondaryRouteFallback />}>
+            <ProjectsPage />
+          </Suspense>
+        ),
       },
       {
-        path: 'projects',
-        element: <Navigate to="/tasks" replace />,
+        // Keep a single route instance across project tabs and notes so switching tabs or
+        // opening a note never unmounts ProjectDetailPage or drops pending actions.
+        path: 'projects/:projectId/*',
+        element: (
+          <Suspense fallback={<SecondaryRouteFallback />}>
+            <ProjectDetailPage />
+          </Suspense>
+        ),
       },
       {
         path: 'space',

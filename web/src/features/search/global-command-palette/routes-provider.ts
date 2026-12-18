@@ -194,7 +194,14 @@ export function buildRouteSeeds(language: StoredLanguage): RouteHitSeed[] {
       title: language === 'zh' ? '任务' : 'Tasks',
       subtitle: language === 'zh' ? '查看、筛选和管理全部任务' : 'Browse, filter, and manage all tasks',
       path: '/tasks',
-      keywords: ['task', 'tasks', 'todo', 'work', '任务', '待办', '验收'],
+      keywords: ['task', 'tasks', 'todo', 'work', '事项', '任务', '待办', '验收'],
+    },
+    {
+      id: 'route:projects',
+      title: language === 'zh' ? '项目' : 'Projects',
+      subtitle: language === 'zh' ? '查看、创建和管理所有项目及其任务、文件与设置' : 'Browse, create, and manage projects, tasks, files, and settings',
+      path: '/projects',
+      keywords: ['project', 'projects', 'workspace', 'repo', 'work', '事项', '项目', '工作区'],
     },
     {
       id: 'route:automations',

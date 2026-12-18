@@ -4,6 +4,7 @@ import {
   ChevronDown,
   ChevronRight,
   Clock,
+  ExternalLink,
   Eye,
   Folder,
   FolderOpen,
@@ -15,6 +16,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useContext, useMemo, useState, type ReactNode } from 'react';
+import { Link } from 'react-router-dom';
 
 import { sidebarSectionLabelClass } from '@/components/shell/sidebar-create-section-header';
 import { showComposerNotification } from '@/features/chat/composer/composer-notifications';
@@ -47,6 +49,7 @@ function SidebarProjectMenu({
   project,
   menuOpen,
   onMenuOpenChange,
+  onNavigate,
   onPinToggle,
   onRequestRename,
   onArchive,
@@ -56,6 +59,7 @@ function SidebarProjectMenu({
   project: Project;
   menuOpen: boolean;
   onMenuOpenChange: (open: boolean) => void;
+  onNavigate?: () => void;
   onPinToggle: (project: Project) => void;
   onRequestRename: (project: Project) => void;
   onArchive: (project: Project) => void;
@@ -107,6 +111,17 @@ function SidebarProjectMenu({
           collisionPadding={12}
           onCloseAutoFocus={(e) => e.preventDefault()}
         >
+          <Link
+            to={`/projects/${encodeURIComponent(project.id)}`}
+            className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-sm font-medium leading-snug text-fg transition-colors hover:bg-surface-hover"
+            onClick={() => {
+              onMenuOpenChange(false);
+              onNavigate?.();
+            }}
+          >
+            <ExternalLink className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
+            {sb.projectOpen}
+          </Link>
           <button
             type="button"
             className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-sm font-medium leading-snug text-fg transition-colors hover:bg-surface-hover"
@@ -399,6 +414,7 @@ export function SidebarProjectSection({
               project={group.project}
               menuOpen={menuOpen}
               onMenuOpenChange={setMenuOpen}
+              onNavigate={onNavigate}
               onPinToggle={onToggleProjectPin}
               onRequestRename={onRequestProjectRename}
               onArchive={onArchiveProject}

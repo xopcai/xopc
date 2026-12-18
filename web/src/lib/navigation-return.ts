@@ -24,7 +24,7 @@ export function withReturnTo(path: string, returnTo?: string | null): string {
   return `${base}${separator}returnTo=${encodeURIComponent(target)}${hash}`;
 }
 
-const RETURN_AWARE_DETAIL_PREFIXES = ['/notes/', '/tasks/'] as const;
+const RETURN_AWARE_DETAIL_PREFIXES = ['/notes/', '/tasks/', '/projects/'] as const;
 const NON_DETAIL_TASK_ROUTES = new Set(['/tasks/automations', '/tasks/calendar']);
 
 /** Adds an origin only to detail routes whose pages know how to consume it. */

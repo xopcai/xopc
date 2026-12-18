@@ -103,6 +103,7 @@ export type NoteDetailPanelProps = {
   showBackButton?: boolean;
   backButtonClassName?: string;
   leadingHeaderAction?: ReactNode;
+  managePageHeader?: boolean;
   clearHeaderOnCleanup?: boolean;
   onOpenSearch?: () => void;
   autoFocus?: boolean;
@@ -119,6 +120,7 @@ export function NoteDetailPanel({
   showBackButton = true,
   backButtonClassName,
   leadingHeaderAction,
+  managePageHeader = true,
   clearHeaderOnCleanup = true,
   onOpenSearch,
   autoFocus = false,
@@ -140,6 +142,7 @@ export function NoteDetailPanel({
         showBackButton={showBackButton}
         backButtonClassName={backButtonClassName}
         leadingHeaderAction={leadingHeaderAction}
+        managePageHeader={managePageHeader}
         clearHeaderOnCleanup={clearHeaderOnCleanup}
         onOpenSearch={onOpenSearch}
         autoFocus={autoFocus}
@@ -159,6 +162,7 @@ function NoteDetailPanelInner({
   showBackButton = true,
   backButtonClassName,
   leadingHeaderAction,
+  managePageHeader = true,
   clearHeaderOnCleanup = true,
   onOpenSearch,
   autoFocus = false,
@@ -1026,6 +1030,7 @@ function NoteDetailPanelInner({
   );
 
   useLayoutEffect(() => {
+    if (!managePageHeader) return;
     setPageHeader({
       startExtra: headerStart,
       main: note ? headerMain : null,
@@ -1034,7 +1039,7 @@ function NoteDetailPanelInner({
     return () => {
       if (clearHeaderOnCleanup) clearPageHeader();
     };
-  }, [clearHeaderOnCleanup, clearPageHeader, headerEnd, headerMain, headerStart, note, setPageHeader]);
+  }, [clearHeaderOnCleanup, clearPageHeader, headerEnd, headerMain, headerStart, managePageHeader, note, setPageHeader]);
 
   const handleHistorySelect = useCallback(
     (entry: NoteSnapshotEntry) => {
