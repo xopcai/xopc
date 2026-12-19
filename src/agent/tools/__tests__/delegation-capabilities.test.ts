@@ -7,7 +7,10 @@ vi.mock('../../../execution-environments/session-environment-service.js', () => 
 vi.mock('../../../execution-environments/local-worktree-manager.js', () => ({ LocalWorktreeManager: class {
   async provisionManagedWorktree() { return { id: 'child-environment', rootPath: '/tmp/isolated-child' }; }
 } }));
-vi.mock('../../../execution-environments/git.js', () => ({ runGit: async () => '' }));
+vi.mock('../../../execution-environments/git.js', () => ({
+  inspectGitRepository: async () => ({ dirty: false }),
+  runGit: async () => '',
+}));
 vi.mock('../../child-agent-factory.js', () => ({ createDelegateChildHandle: (options: any) => {
   child.options = options;
   return { abort() {}, run: async () => ({ summary: 'Research complete', status: 'success', toolIterations: 1,
