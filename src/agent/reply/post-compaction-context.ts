@@ -1,10 +1,10 @@
-import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 import type { Config } from '../../config/schema.js';
 import { resolveEffectiveAgentProfileForSession } from '../../config/agent-profile.js';
 import { SessionEnvironmentService } from '../../execution-environments/session-environment-service.js';
+import { readProcessStdoutSync } from '../../process/run-process.js';
 import { resolveAgentProfileDir } from '../agent-scope.js';
 import { listWorkspaceCheckpointsSync } from '../coding/workspace-checkpoint.js';
 import { prepareSafeToolEnv } from '../sandbox/sanitize-env-vars.js';
@@ -157,11 +157,12 @@ export function buildCodingPostCompactionSnapshot(
   const maxFiles = Math.max(1, options.maxModifiedFiles ?? 25);
   let modifiedFiles: string[] = [];
   try {
-    const out = execFileSync('git', ['-c', 'core.fsmonitor=false', 'status', '--short', '--untracked-files=normal'], {
+    const out = readProcessStdoutSync({
+      program: 'git',
+      args: ['-c', 'core.fsmonitor=false', 'status', '--short', '--untracked-files=normal'],
       cwd: options.workspace,
       env: prepareSafeToolEnv(process.env),
-      timeout: 3_000,
-      encoding: 'utf8',
+      timeoutMs: 3_000,
     });
     modifiedFiles = out.split(/\r?\n/).map(l => l.trimEnd()).filter(Boolean);
   } catch {

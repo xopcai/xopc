@@ -1,9 +1,8 @@
-import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { readFile, realpath } from 'node:fs/promises';
 import { extname, isAbsolute, relative, resolve, sep } from 'node:path';
-import { promisify } from 'node:util';
 
+import { runProcess } from '../../process/run-process.js';
 import { isProjectWorkspaceTrusted, type ProjectTrustStore } from '../../project-trust/trust-store.js';
 import { createLogger } from '../../utils/logger.js';
 import { evaluateExecPolicy } from '../sandbox/exec-policy.js';
@@ -14,7 +13,6 @@ export interface RepoHooksTrustOptions {
   isWorkspaceTrusted?: (path: string) => boolean | null | undefined;
 }
 
-const execFileAsync = promisify(execFile);
 const log = createLogger('Coding:RepoHooks');
 
 export interface RepoCodingHookSpec {
@@ -116,35 +114,32 @@ async function runSingleHook(workspace: string, spec: RepoCodingHookSpec): Promi
   const shell = process.platform === 'win32' ? 'cmd.exe' : '/bin/sh';
   const shellArgs = process.platform === 'win32' ? ['/d', '/s', '/c', spec.command] : ['-c', spec.command];
   try {
-    const { stdout, stderr } = await execFileAsync(shell, shellArgs, {
+    const result = await runProcess({
+      program: shell,
+      args: shellArgs,
       cwd: policy.effectiveCwd ?? workspace,
       env: policy.sanitizedEnv ?? prepareSafeToolEnv(process.env),
-      timeout: spec.timeoutMs ?? DEFAULT_HOOK_TIMEOUT_MS,
-      maxBuffer: 512 * 1024,
+      timeoutMs: spec.timeoutMs ?? DEFAULT_HOOK_TIMEOUT_MS,
+      maxOutputBytes: 512 * 1024,
+      terminationPolicy: 'tree',
     });
-    const combined = [stdout, stderr].filter(Boolean).join('\n').trim().slice(0, MAX_HOOK_OUTPUT_CHARS);
+    const exitCode = result.timedOut || result.outputTruncated ? 1 : result.exitCode ?? 1;
+    const combined = [result.stdout, result.stderr].filter(Boolean).join('\n').trim().slice(0, MAX_HOOK_OUTPUT_CHARS);
     return {
       name: spec.name,
       command: spec.command,
-      ok: true,
-      exitCode: 0,
+      ok: exitCode === 0,
+      exitCode,
       output: combined,
       durationMs: Date.now() - startedAt,
     };
   } catch (error) {
-    const err = error as { code?: number | string; stdout?: string; stderr?: string; message?: string };
-    const exitCode = typeof err.code === 'number' ? err.code : 1;
-    const combined = [err.stdout, err.stderr, !err.stdout && !err.stderr ? err.message : '']
-      .filter(Boolean)
-      .join('\n')
-      .trim()
-      .slice(0, MAX_HOOK_OUTPUT_CHARS);
     return {
       name: spec.name,
       command: spec.command,
       ok: false,
-      exitCode,
-      output: combined,
+      exitCode: 1,
+      output: (error instanceof Error ? error.message : String(error)).trim().slice(0, MAX_HOOK_OUTPUT_CHARS),
       durationMs: Date.now() - startedAt,
     };
   }
