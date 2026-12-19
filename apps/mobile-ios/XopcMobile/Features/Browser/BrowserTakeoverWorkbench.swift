@@ -171,15 +171,10 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
                         guard vaultLease == lease else { throw CancellationError() }
                         return try await GatewayClient(configuration: configuration).browserVaultFill(lease, login: id, otp: otp)
                     },
-                    save: { label, username, password, totpSecret, policy in
+                    save: { draft in
                         guard vaultLease == lease else { throw CancellationError() }
                         let saved = try await GatewayClient(configuration: configuration).browserVaultSaveDuringTakeover(
-                            lease,
-                            label: label,
-                            username: username,
-                            password: password,
-                            totpSecret: totpSecret,
-                            policy: policy
+                            lease, draft: draft
                         )
                         preloadedVaultLogins.insert(saved, at: 0)
                         return saved
@@ -238,16 +233,26 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
     // MARK: - Muse Top Action Header, Multi-Tab Strip & Address Bar
 
     private var museHeaderTitle: String {
-        if isTakeover { return String(localized: "已接管浏览器") }
-        if status?.resolvedStatus == .needsUser { return String(localized: "需要操作") }
-        if status?.resolvedStatus == .ended { return String(localized: "已结束") }
+        if isTakeover {
+            return String(localized: "已接管浏览器")
+        }
+        if status?.resolvedStatus == .needsUser {
+            return String(localized: "需要操作")
+        }
+        if status?.resolvedStatus == .ended {
+            return String(localized: "已结束")
+        }
         return String(localized: "运行中")
     }
 
     private var museHeaderSubtitle: String {
         let domain = displayTitle
-        if isTakeover { return String(localized: "你正在控制 · \(domain)") }
-        if status?.resolvedStatus == .needsUser { return String(localized: "等待你的操作 · \(domain)") }
+        if isTakeover {
+            return String(localized: "你正在控制 · \(domain)")
+        }
+        if status?.resolvedStatus == .needsUser {
+            return String(localized: "等待你的操作 · \(domain)")
+        }
         return domain
     }
 
@@ -541,7 +546,7 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
                     }
                 }
             } label: {
-                Image(systemName: "ellipsis")
+                Image(systemName: "ellipsis.circle")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.white)
                     .frame(width: 34, height: 34)
@@ -947,7 +952,7 @@ struct BrowserVaultSheet: View {
     let lease: BrowserVaultLease
     let load: () async throws -> [BrowserVaultLogin]
     let fill: (String, Bool) async throws -> BrowserVaultResult
-    let save: (String?, String, String, String?, BrowserVaultPolicy) async throws -> BrowserVaultLogin
+    let save: (BrowserVaultLoginDraft) async throws -> BrowserVaultLogin
     let onSuccess: (LocalizedStringKey?, Date?) -> Void
 
     @State private var entries: [BrowserVaultLogin]?
@@ -1100,21 +1105,28 @@ struct BrowserVaultSheet: View {
             do {
                 let result = try await fill(entry.id, otp)
                 guard !Task.isCancelled else { return }
-                if otp {
-                    guard result.filled == true else { error = "browser_vault_missing_code"; return }
-                    onSuccess(nil, start.addingTimeInterval(Double(result.remainingSeconds ?? 0)))
-                } else if result.filledPassword == true {
-                    onSuccess(result.filledUsername == true ? "browser_vault_filled" : "browser_vault_password", nil)
-                } else if result.filledUsername == true {
-                    onSuccess("browser_vault_user", nil)
-                } else {
-                    error = "browser_vault_missing"
-                }
+                applyFillResult(result, otp: otp, startedAt: start)
             } catch {
                 if !Task.isCancelled {
                     self.error = "browser_vault_error"
                 }
             }
+        }
+    }
+
+    private func applyFillResult(_ result: BrowserVaultResult, otp: Bool, startedAt: Date) {
+        if otp {
+            guard result.filled == true else {
+                error = "browser_vault_missing_code"
+                return
+            }
+            onSuccess(nil, startedAt.addingTimeInterval(Double(result.remainingSeconds ?? 0)))
+        } else if result.filledPassword == true {
+            onSuccess(result.filledUsername == true ? "browser_vault_filled" : "browser_vault_password", nil)
+        } else if result.filledUsername == true {
+            onSuccess("browser_vault_user", nil)
+        } else {
+            error = "browser_vault_missing"
         }
     }
 
@@ -1133,7 +1145,13 @@ struct BrowserVaultSheet: View {
             let auth = await BiometricAuth.authenticate(reason: String(localized: "验证身份以保存 \(lease.origin) 的登录凭据"))
             guard auth == .authenticated else { return }
             do {
-                let created = try await save(label.isEmpty ? nil : label, username, password, totp.isEmpty ? nil : totp, savePolicy)
+                let created = try await save(BrowserVaultLoginDraft(
+                    label: label.isEmpty ? nil : label,
+                    username: username,
+                    password: password,
+                    totpSecret: totp.isEmpty ? nil : totp,
+                    policy: savePolicy
+                ))
                 guard !Task.isCancelled else { return }
                 saveLabel = ""
                 saveUsername = ""

@@ -412,12 +412,8 @@ enum BrowserInteractiveEvent: Encodable, Equatable, Sendable {
             try container.encode(phase, forKey: .phase)
             try container.encode(min(1, max(0, pointX)), forKey: .x)
             try container.encode(min(1, max(0, pointY)), forKey: .y)
-            if let button {
-                try container.encode(button, forKey: .button)
-            }
-            if let inputMode {
-                try container.encode(inputMode, forKey: .inputMode)
-            }
+            try container.encodeIfPresent(button, forKey: .button)
+            try container.encodeIfPresent(inputMode, forKey: .inputMode)
             if let clickCount, clickCount > 1 {
                 try container.encode(min(3, clickCount), forKey: .clickCount)
             }

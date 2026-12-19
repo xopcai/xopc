@@ -130,6 +130,7 @@
 		556F77443BA8346C7D6243B4 /* GatewayClient+Conversation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A21ADCB00C6EC5E7859AE32 /* GatewayClient+Conversation.swift */; };
 		55B7DD1306B5B77297E1CE34 /* ProfileView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5A904020C27A972B2AB0E31 /* ProfileView.swift */; };
 		563D184BE1FDDD5AB6BD0055 /* XopcLinkFFI.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 918DA07BC29FD7CB4CFAE200 /* XopcLinkFFI.xcframework */; };
+		5662582290D16EEF3AF7B7B1 /* GatewayClient+BrowserVault.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0AB5A8B8B85DE12F4F852E4 /* GatewayClient+BrowserVault.swift */; };
 		56A88A5A30A85A778ED0FF1F /* SecretRequestCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 334B54F700E476B9690DCD54 /* SecretRequestCard.swift */; };
 		5822D695F90E6C3187380139 /* AssistantActionPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F182FC3B26A99EE1F41200A /* AssistantActionPanel.swift */; };
 		58DA37822237B2DFEB83E9D9 /* SpaceDragDropDock.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8DED7D3D08FA7B9422E1EDB8 /* SpaceDragDropDock.swift */; };
@@ -701,6 +702,7 @@
 		BEA8CB4D8C0DB90A3B30F28C /* ClarificationWizard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClarificationWizard.swift; sourceTree = "<group>"; };
 		BF850B10E84D55A7EE362E63 /* ChatSidebarHelpers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatSidebarHelpers.swift; sourceTree = "<group>"; };
 		BFDC8251C462464E37C0DF81 /* ConnectionPolicies.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionPolicies.swift; sourceTree = "<group>"; };
+		C0AB5A8B8B85DE12F4F852E4 /* GatewayClient+BrowserVault.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "GatewayClient+BrowserVault.swift"; sourceTree = "<group>"; };
 		C19D820DC93B620A00E40B11 /* AppState+Spaces.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppState+Spaces.swift"; sourceTree = "<group>"; };
 		C1C2E2D33B81F4E2E94A29FA /* MathMarkdownTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MathMarkdownTests.swift; sourceTree = "<group>"; };
 		C51D60DE900F36685B391F3C /* AppState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppState.swift; sourceTree = "<group>"; };
@@ -1000,6 +1002,7 @@
 				90227F2F1C9C630E0A6B7AD9 /* DeviceRunSubscriptions.swift */,
 				2F84248ED419B36DD8608455 /* DeviceToolCatalog.swift */,
 				6C6E75BB052D95075AC66B64 /* GatewayClient.swift */,
+				C0AB5A8B8B85DE12F4F852E4 /* GatewayClient+BrowserVault.swift */,
 				D924D2133FCEBCC9BFACC93A /* GatewayClient+ChatSchedule.swift */,
 				9BD0713B9FBAAAECF9595154 /* GatewayClient+ChatStarters.swift */,
 				7636CD1ED5D767EF95BA7686 /* GatewayClient+ComposerPalette.swift */,
@@ -1685,6 +1688,7 @@
 				2632753B8167A5E5D4DA6125 /* FileTransferViews.swift in Sources */,
 				0314242628382AB63367715D /* FilesView.swift in Sources */,
 				000ED7125A747FA0081087F1 /* FloatingTabBar.swift in Sources */,
+				5662582290D16EEF3AF7B7B1 /* GatewayClient+BrowserVault.swift in Sources */,
 				EEB37AF60354F76DABEE99D4 /* GatewayClient+ChatSchedule.swift in Sources */,
 				B7BE16C0E377D6F5F9EE29C7 /* GatewayClient+ChatStarters.swift in Sources */,
 				DD5702CC828B354471A6D4A9 /* GatewayClient+ComposerPalette.swift in Sources */,

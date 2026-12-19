@@ -207,10 +207,6 @@ struct ChatBrowserActivityCard: View {
                         .frame(maxWidth: .infinity)
                         .frame(height: status.resolvedPreset == .mobile ? 210 : 172, alignment: .top)
                         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
-                        )
                 }
                 .buttonStyle(.plain)
                 .disabled(isBusy)
