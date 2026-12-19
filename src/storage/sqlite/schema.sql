@@ -2513,6 +2513,9 @@ CREATE TABLE next_turn_suggestions (
   candidates_json TEXT,
   context_policy_revision TEXT,
   updated_at INTEGER NOT NULL DEFAULT 0,
+  timezone TEXT,
+  schedule_json TEXT,
+  replan_count INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (conversation_id, locale)
 );
 
@@ -2527,6 +2530,8 @@ CREATE TABLE next_turn_suggestion_feedback (
   locale TEXT NOT NULL DEFAULT 'zh',
   intent TEXT,
   style_tag TEXT,
+  phase_index INTEGER,
+  phase_reason TEXT,
   PRIMARY KEY (suggestion_id, impression_id, event)
 );
 
@@ -2564,7 +2569,9 @@ CREATE TABLE next_turn_suggestion_outcomes (
   actual_next_hash TEXT NOT NULL,
   created_at INTEGER NOT NULL,
   delete_after INTEGER NOT NULL,
-  synthesized_at INTEGER
+  synthesized_at INTEGER,
+  phase_index INTEGER,
+  phase_reason TEXT
 );
 
 CREATE TABLE task_allocations (

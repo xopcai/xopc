@@ -906,3 +906,35 @@ it('upgrades v326 to v327 retiring built-in specialist agents and repointing ref
     expect(db.prepare("SELECT agent_id FROM sessions WHERE conversation_id = 'conversation-1'").get()).toEqual({ agent_id: 'main' });
   } finally { db.close(); }
 });
+
+it('upgrades v327 to v328 adding temporal schedule columns to next-turn suggestion tables', () => {
+  const db = historicalDatabase(327, ':memory:', true);
+  try {
+    db.exec(`
+      INSERT INTO next_turn_suggestions (
+        conversation_id, locale, suggestion_id, snapshot_key, state, payload_json, expires_at
+      ) VALUES (
+        'conversation-1', 'zh', 'sugg-legacy-1', 'snap-1', 'ready', '{"prompt":"继续"}', 9999999
+      );
+    `);
+
+    ensureXopcDatabaseSchema(db);
+    expectPreserved(db);
+
+    const row = db.prepare(
+      'SELECT suggestion_id, timezone, schedule_json, replan_count FROM next_turn_suggestions WHERE suggestion_id = ?',
+    ).get('sugg-legacy-1');
+    expect(row).toEqual({
+      suggestion_id: 'sugg-legacy-1',
+      timezone: null,
+      schedule_json: null,
+      replan_count: 0,
+    });
+
+    const fbCols = (db.prepare('PRAGMA table_info(next_turn_suggestion_feedback)').all() as Array<{ name: string }>).map(c => c.name);
+    expect(fbCols).toEqual(expect.arrayContaining(['phase_index', 'phase_reason']));
+
+    const outcomeCols = (db.prepare('PRAGMA table_info(next_turn_suggestion_outcomes)').all() as Array<{ name: string }>).map(c => c.name);
+    expect(outcomeCols).toEqual(expect.arrayContaining(['phase_index', 'phase_reason']));
+  } finally { db.close(); }
+});

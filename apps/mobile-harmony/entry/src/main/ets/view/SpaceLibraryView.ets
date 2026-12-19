@@ -27,6 +27,7 @@ import {
   XopcListSkeleton,
   XopcPageHeader,
   XopcPageSearchField,
+  XopcPageTitleOption,
   XopcPaginationFooter,
   XopcUndoBar,
 } from './MobileComponents';
@@ -340,17 +341,23 @@ export struct XopcSpaceLibraryView {
     return [extension, this.originLabel(item.origin)].filter((part: string): boolean => !!part).join(' · ');
   }
 
-  private typeOptions(): SelectOption[] {
+  private typeMenuOptions(): XopcPageTitleOption[] {
     return [
-      { value: this.t('全部类型', 'All types') }, { value: this.t('文档', 'Documents') },
-      { value: this.t('表格', 'Spreadsheets') }, { value: this.t('演示', 'Slides') },
-      { value: this.t('图片', 'Images') }, { value: this.t('音频', 'Audio') }, { value: this.t('视频', 'Video') },
-      { value: this.t('压缩包', 'Archives') }, { value: this.t('文件', 'Files') }
+      { key: '', label: this.t('全部类型', 'All types'), id: 'space-file-type-all' },
+      { key: 'document', label: this.t('文档', 'Documents'), id: 'space-file-type-document' },
+      { key: 'spreadsheet', label: this.t('表格', 'Spreadsheets'), id: 'space-file-type-spreadsheet' },
+      { key: 'presentation', label: this.t('演示', 'Slides'), id: 'space-file-type-presentation' },
+      { key: 'image', label: this.t('图片', 'Images'), id: 'space-file-type-image' },
+      { key: 'audio', label: this.t('音频', 'Audio'), id: 'space-file-type-audio' },
+      { key: 'video', label: this.t('视频', 'Video'), id: 'space-file-type-video' },
+      { key: 'archive', label: this.t('压缩包', 'Archives'), id: 'space-file-type-archive' },
+      { key: 'file', label: this.t('文件', 'Files'), id: 'space-file-type-file' },
     ];
   }
 
-  private typeIndex(): number {
-    return Math.max(0, ['', 'document', 'spreadsheet', 'presentation', 'image', 'audio', 'video', 'archive', 'file'].indexOf(this.kind));
+  private activeTypeLabel(): string {
+    const match = this.typeMenuOptions().find((option: XopcPageTitleOption): boolean => option.key === this.kind);
+    return typeof match?.label === 'string' ? match.label : this.t('全部类型', 'All types');
   }
 
   private versionLabel(item: XopcLibraryItem, version: XopcLibraryVersion): string {
@@ -440,7 +447,21 @@ export struct XopcSpaceLibraryView {
       titleOptions: this.rootTab ? [{ key: 'all', label: this.t('全部资料', 'All files'), id: 'space-tab-all' },
         { key: 'favorites', label: this.t('收藏', 'Favorites'), id: 'space-tab-favorites' },
         { key: 'trash', label: this.t('回收站', 'Trash'), id: 'space-tab-trash' }] : [],
-      onSelectTitle: (scope: string): void => { this.selectScope(scope); } }).id('space-library-header')
+      onSelectTitle: (scope: string): void => { this.selectScope(scope); },
+      actionId: 'space-file-type',
+      actionIcon: $r('sys.symbol.slider_horizontal_2'),
+      actionLabel: this.kind
+        ? this.t('文件类型：' + this.activeTypeLabel(), 'File type: ' + this.activeTypeLabel())
+        : this.t('筛选文件类型', 'Filter by file type'),
+      actionTone: this.kind ? 'accent' : 'default',
+      actionMenuOptions: this.typeMenuOptions(),
+      selectedActionMenu: this.kind,
+      onSelectActionMenu: (nextKind: string): void => {
+        if (this.kind === nextKind) return;
+        this.kind = nextKind;
+        appSettings.rememberPageSelection('library-kind', this.kind);
+        this.setFilters();
+      } }).id('space-library-header')
     if (!this.rootTab && this.searchOpen) {
       Column() {
         XopcPageSearchField({ searchId: 'space-search', text: this.query, placeholder: this.t('搜索资料', 'Search files'),
@@ -448,40 +469,29 @@ export struct XopcSpaceLibraryView {
           onSubmit: (): void => { this.getUIContext().getFocusController().clearFocus(); } })
       }.width('100%').padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X, bottom: 8 })
     }
-    Row({ space: 8 }) {
-      if (!this.rootTab) {
-        Column() {
-          XopcSegmentedTabs({
-            options: [
-              { key: 'all', label: $r('app.string.filter_all'), testId: 'space-tab-all' },
-              { key: 'favorites', label: this.t('收藏', 'Favorites'), testId: 'space-tab-favorites' },
-              { key: 'trash', label: this.t('回收站', 'Trash'), testId: 'space-tab-trash' },
-            ],
-            segmentMin: 40, selectedKey: this.scope, pagerProgress: this.pagerProgress, swipeToSelect: true,
-            onSelect: (key: string): void => { this.selectScope(key); },
-          })
-        }.layoutWeight(1)
-      } else if (this.dockSearchQuery === undefined) {
-        TextInput({ text: this.query, placeholder: this.t('搜索资料', 'Search files') }).id('space-search')
-          .layoutWeight(1).height(44).maxLength(160).backgroundColor(this.colors.panel).fontColor(this.colors.foreground)
-          .borderRadius(22).onChange((value: string): void => { this.query = value; this.setFilters(); })
-      } else {
-        Blank().layoutWeight(1)
-      }
-      Select(this.typeOptions()).id('space-file-type').selected(this.typeIndex()).value(this.typeOptions()[this.typeIndex()].value)
-        .height(44).constraintSize({ maxWidth: '42%' })
-        .fontColor(this.kind ? this.colors.accent : this.colors.foreground)
-        .backgroundColor(this.kind ? this.colors.accentSoft : this.colors.panel).borderRadius(22)
-        .optionFontColor(this.colors.foreground).optionBgColor(this.colors.panel)
-        .selectedOptionFontColor(this.colors.accent).selectedOptionBgColor(this.colors.accentSoft)
-        .onSelect((index: number): void => {
-          this.kind = LIBRARY_KINDS[index] ?? '';
-          appSettings.rememberPageSelection('library-kind', this.kind);
-          this.setFilters();
+    if (!this.rootTab) {
+      Column() {
+        XopcSegmentedTabs({
+          options: [
+            { key: 'all', label: $r('app.string.filter_all'), testId: 'space-tab-all' },
+            { key: 'favorites', label: this.t('收藏', 'Favorites'), testId: 'space-tab-favorites' },
+            { key: 'trash', label: this.t('回收站', 'Trash'), testId: 'space-tab-trash' },
+          ],
+          segmentMin: 40, selectedKey: this.scope, pagerProgress: this.pagerProgress, swipeToSelect: true,
+          onSelect: (key: string): void => { this.selectScope(key); },
         })
-    }.width('100%').constraintSize({ minHeight: 52 })
-      .padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X, bottom: 8 })
-      .hitTestBehavior(HitTestMode.Default)
+      }.width('100%').constraintSize({ minHeight: 52 })
+        .padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X, bottom: 8 })
+        .hitTestBehavior(HitTestMode.Default)
+    } else if (this.dockSearchQuery === undefined) {
+      Column() {
+        TextInput({ text: this.query, placeholder: this.t('搜索资料', 'Search files') }).id('space-search')
+          .width('100%').height(44).maxLength(160).backgroundColor(this.colors.panel).fontColor(this.colors.foreground)
+          .borderRadius(22).onChange((value: string): void => { this.query = value; this.setFilters(); })
+      }.width('100%').constraintSize({ minHeight: 52 })
+        .padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X, bottom: 8 })
+        .hitTestBehavior(HitTestMode.Default)
+    }
   }
 
   @Builder
@@ -660,7 +670,7 @@ export struct XopcSpaceLibraryView {
           }
         }
       }.id('space-list-' + page.scope).height('100%').width('100%').padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X })
-        .contentStartOffset(this.rootTab ? XOPC_PAGE_HEADER_HEIGHT_VP + 52 : 0)
+        .contentStartOffset(this.rootTab ? XOPC_PAGE_HEADER_HEIGHT_VP + (this.dockSearchQuery === undefined ? 52 : 0) : 0)
         .contentEndOffset(this.bottomChromeInset + 24).cachedCount(5)
     }.layoutWeight(1).width('100%').pullToRefresh(!page.loading && !this.busy).onRefreshing((): void => { void this.load(); })
   }

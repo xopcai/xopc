@@ -632,7 +632,7 @@ private fun MessageResultCapsule(
 }
 
 @Composable
-internal fun MessageMediaPreview(request: MessagePreviewRequest,
+internal fun ColumnScope.MessageMediaPreview(request: MessagePreviewRequest,
   load: suspend (String, ConversationMedia) -> ByteArray, streaming: MessageMediaStreaming?, onClose: () -> Unit) {
   if (mediaPreviewKind(request.media) == "image") {
     MessageImageGallery(request, load, onClose)
@@ -670,24 +670,36 @@ internal fun MessageMediaPreview(request: MessagePreviewRequest,
       }
     })
   }
-  Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp)
-    .testTag("message-media-preview"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+  Column(modifier = Modifier.fillMaxWidth().weight(1f)
+    .testTag("message-media-preview")) {
     if (result == null) {
-      BrandLoadingPanel(modifier = Modifier.testTag("message-media-preview-loading"))
+      BrandLoadingPanel(
+        modifier = Modifier.fillMaxSize()
+          .padding(horizontal = XopcDesignTokens.PagePaddingX, vertical = 12.dp)
+          .testTag("message-media-preview-loading"),
+      )
     } else if (playbackFailed || preview == null) {
-      Text(stringResource(R.string.message_preview_unavailable), color = MaterialTheme.colorScheme.error,
-        modifier = Modifier.testTag("message-media-preview-error"))
-      if (audio || video) TextButton(onClick = { retry++ }) { Text(stringResource(R.string.music_retry)) }
+      Column(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = XopcDesignTokens.PagePaddingX, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        Text(stringResource(R.string.message_preview_unavailable), color = MaterialTheme.colorScheme.error,
+          modifier = Modifier.testTag("message-media-preview-error"))
+        if (audio || video) TextButton(onClick = { retry++ }) { Text(stringResource(R.string.music_retry)) }
+      }
     } else if (video || audio) {
       if (source != null) {
         if (video) PreviewVideo(source, Modifier.fillMaxWidth().weight(1f), onError = { playbackFailed = true })
-        else AudioMessagePreview(source, onError = { playbackFailed = true })
+        else Box(Modifier.fillMaxWidth().padding(horizontal = XopcDesignTokens.PagePaddingX, vertical = 12.dp)) {
+          AudioMessagePreview(source, onError = { playbackFailed = true })
+        }
       } else if (payload != null) {
         MessageLocalMediaPreview(payload, activeMedia, video, Modifier.fillMaxWidth().weight(1f),
           onError = { playbackFailed = true })
       }
     } else if (payload == null) {
-      Text(stringResource(R.string.message_preview_unavailable), color = MaterialTheme.colorScheme.error)
+      Text(stringResource(R.string.message_preview_unavailable), color = MaterialTheme.colorScheme.error,
+        modifier = Modifier.padding(horizontal = XopcDesignTokens.PagePaddingX, vertical = 12.dp))
     } else if (previewFileKind(activeMedia.name, activeMedia.mimeType) == PreviewFileKind.SVG) {
       FilePreviewContent(activeMedia.name, activeMedia.mimeType, payload,
         modifier = Modifier.fillMaxWidth().weight(1f))
@@ -695,7 +707,9 @@ internal fun MessageMediaPreview(request: MessagePreviewRequest,
       FilePreviewContent(activeMedia.name, activeMedia.mimeType, payload,
         modifier = Modifier.fillMaxWidth().weight(1f))
     } else {
-      BinaryMessagePreview(payload, activeMedia)
+      Box(Modifier.fillMaxWidth().padding(horizontal = XopcDesignTokens.PagePaddingX, vertical = 12.dp)) {
+        BinaryMessagePreview(payload, activeMedia)
+      }
     }
 
   }
@@ -709,7 +723,7 @@ internal data class MessageMediaStreaming(
 private data class MessagePreviewContent(val source: Uri? = null, val bytes: ByteArray? = null)
 
 @Composable
-private fun MessageImageGallery(request: MessagePreviewRequest,
+private fun ColumnScope.MessageImageGallery(request: MessagePreviewRequest,
   load: suspend (String, ConversationMedia) -> ByteArray, onClose: () -> Unit) {
   val gallery = request.imageGallery.takeIf { it.isNotEmpty() } ?: listOf(request.media)
   val pager = rememberPagerState(initialPage = gallery.indexOfFirst { it.id == request.media.id }.coerceAtLeast(0),
@@ -725,8 +739,8 @@ private fun MessageImageGallery(request: MessagePreviewRequest,
       export(selectedImage.name) { it.write(load(request.conversationId, selectedImage)) }
     })
   }
-  Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp)
-    .testTag("message-media-preview"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+  Column(Modifier.fillMaxWidth().weight(1f)
+    .testTag("message-media-preview")) {
     HorizontalPager(pager, modifier = Modifier.fillMaxWidth().weight(1f).testTag("message-image-pager"),
       beyondViewportPageCount = 1, userScrollEnabled = !zoomed,
       key = { index -> "${gallery[index].id.ifBlank { gallery[index].uri }}#$index" }) { page ->
@@ -746,8 +760,11 @@ private fun MessageImageGallery(request: MessagePreviewRequest,
         else Text(stringResource(R.string.message_preview_unavailable), modifier = Modifier.testTag("message-media-preview-error"))
       }
     }
-    if (gallery.size > 1) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-      verticalAlignment = Alignment.CenterVertically) {
+    if (gallery.size > 1) Row(
+      Modifier.fillMaxWidth().padding(horizontal = XopcDesignTokens.PagePaddingX, vertical = 12.dp),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
       OutlinedButton(onClick = { scope.launch { pager.animateScrollToPage(pager.currentPage - 1) } },
         enabled = pager.currentPage > 0, modifier = Modifier.testTag("message-image-previous")) {
         Text(stringResource(R.string.message_previous_image))
@@ -822,9 +839,11 @@ private fun MessageLocalMediaPreview(bytes: ByteArray, media: ConversationMedia,
   val file = path
   if (file != null) {
     if (video) PreviewVideo(file, modifier, onError = onError)
-    else AudioMessagePreview(Uri.fromFile(file), onError)
+    else Box(Modifier.fillMaxWidth().padding(horizontal = XopcDesignTokens.PagePaddingX, vertical = 12.dp)) {
+      AudioMessagePreview(Uri.fromFile(file), onError)
+    }
   }
-  else BrandLoadingPanel()
+  else BrandLoadingPanel(modifier = modifier)
 }
 
 @Composable

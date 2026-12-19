@@ -98,10 +98,13 @@ describe('next turn suggestion authenticated HTTP boundary', () => {
         .toEqual([{ run_id: 'finished-run' }]);
       expect(JSON.stringify(requestBody)).toContain('先给方案，不要实现');
       expect(requestBody?.tools).toBeUndefined();
-      expect(Number(requestBody?.max_tokens ?? requestBody?.max_completion_tokens)).toBe(320);
+      expect(Number(requestBody?.max_tokens ?? requestBody?.max_completion_tokens)).toBe(520);
+      expect(JSON.stringify(requestBody)).toContain('timeContext');
       expect(getLoadedLazyRouteBundleIdsForTests().authenticated).toContain('next-turn-suggestions');
       expect((await fetch(base + `/api/sessions/${conversationId}/next-turn-suggestion-other`, { headers })).status).toBe(404);
       expect((await fetch(base + path.replace('locale=zh', 'locale=bad'), { headers })).status).toBe(400);
+      expect((await fetch(base + path + '&tz=Mars/Olympus', { headers })).status).toBe(400);
+      expect((await fetch(base + path + '&tz=Asia%2FShanghai', { headers })).status).toBe(200);
       const body = { suggestionId: ready!.suggestion!.id, impressionId: randomUUID(), event: 'accepted' };
       expect((await fetch(base + `/api/sessions/${conversationId}/next-turn-suggestion-feedback`, {
         method: 'POST', headers, body: JSON.stringify(body),

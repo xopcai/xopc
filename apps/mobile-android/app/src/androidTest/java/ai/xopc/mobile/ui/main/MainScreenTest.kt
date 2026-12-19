@@ -4449,6 +4449,42 @@ class MainScreenTest {
   }
 
   @Test
+  fun coldStartRestoringShowsBrandSplashWithoutFlashingPairingOrPlaceholder() {
+    val profile = GatewayProfile("gateway", "Test", "key", "device", emptyList(), "")
+    val draftId = "11111111-2222-3333-4444-555555555555"
+    val state = mutableStateOf(ConnectionUiState(restoring = true))
+    var draftCreates = 0
+    composeTestRule.setContent {
+      MainContent(
+        connection = state.value,
+        onCreateOrdinaryDraft = {
+          draftCreates++
+          draftId
+        },
+      )
+    }
+    composeTestRule.onNodeWithTag("startup-splash").assertExists()
+    composeTestRule.onNodeWithTag("pairing-title").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("pairing-scan").assertDoesNotExist()
+
+    composeTestRule.runOnIdle {
+      state.value = ConnectionUiState(
+        profile = profile,
+        restoring = false,
+        selectedConversationId = draftId,
+        localChatDraft = true,
+        historyLoading = false,
+        draftModelReady = true,
+      )
+    }
+    composeTestRule.onNodeWithTag("startup-splash").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("pairing-title").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("assistant-history-skeleton").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("assistant-input").assertExists()
+    assertEquals(0, draftCreates)
+  }
+
+  @Test
   fun modelPickerShowsSelectedModelAndRoutesChoice() {
     var selected = ""
     val id = "11111111-2222-3333-4444-555555555555"

@@ -16,6 +16,7 @@ import { resolveUserContextSessionAccess } from '../../user-context/access-polic
 import { inferInteractionState, type RelationshipRepairStatus, type SupportNeed } from '../../user-context/interaction-state.js';
 import { canUseAssertion, getAssertionSlot, listUserAssertions } from '../../user-model/index.js';
 import { getVideoDraft } from '../../video-generation/drafts.js';
+import { resolveTimeZone, type PreviousPhaseSummary } from './schedule.js';
 
 type MediaJob = { id: string; state: Parameters<typeof mediaGenerationPhase>[0] };
 type SuggestionMedia = {
@@ -49,6 +50,8 @@ export type SuggestionSnapshot = {
   inputRevision: number;
   transcriptCursor: number;
   agentId: string;
+  timezone: string;
+  lastTurnAtMs: number;
   messages: Array<{ role: 'user' | 'assistant'; text: string }>;
   media: SuggestionMedia[];
   interactionState: {
@@ -59,6 +62,8 @@ export type SuggestionSnapshot = {
   userTendencies: SuggestionTendencyHint[];
   recentShownPrompts: RecentShownPrompt[];
   contextPolicyRevision: string;
+  replanEpoch?: number;
+  previousPhases?: PreviousPhaseSummary[];
 };
 
 const TENDENCY_KINDS = new Set(['preference', 'value', 'routine', 'derived_insight']);
@@ -169,6 +174,7 @@ export function readSuggestionSnapshot(
   conversationId: string,
   onSkip?: (reason: string) => void,
   config?: Config,
+  timeZone?: string,
 ): SuggestionSnapshot | null {
   const skip = (reason: string) => { onSkip?.(reason); return null; };
   const metadata = getSessionMetadata(conversationId);
@@ -180,9 +186,9 @@ export function readSuggestionSnapshot(
   if (state.activeRunId || state.inputs.some(input => ['queued', 'running', 'injecting'].includes(input.status))
     || (state.preparation && state.preparation.state !== 'ready')) return skip('busy');
   if (db.prepare(`SELECT 1 FROM session_inputs WHERE conversation_id = ? AND status IN ('queued','running','injecting') LIMIT 1`).get(conversationId)) return skip('queued');
-  const last = db.prepare(`SELECT run_id, status, expected_transcript_id, origin_json FROM session_inputs
+  const last = db.prepare(`SELECT run_id, status, expected_transcript_id, origin_json, updated_at_ms FROM session_inputs
     WHERE conversation_id = ? AND run_id IS NOT NULL ORDER BY updated_at_ms DESC, rowid DESC LIMIT 1`)
-    .get(conversationId) as { run_id: string; status: string; expected_transcript_id: string | null; origin_json: string } | undefined;
+    .get(conversationId) as { run_id: string; status: string; expected_transcript_id: string | null; origin_json: string; updated_at_ms: number } | undefined;
   if (!last || last.status !== 'completed' || (last.expected_transcript_id && last.expected_transcript_id !== transcriptId)) return skip('not_completed');
   const origin = JSON.parse(last.origin_json) as { type: string; channel?: string };
   if (origin.type !== 'endpoint' && !(origin.type === 'channel' && origin.channel === 'webchat')) return skip('origin');
@@ -257,6 +263,8 @@ export function readSuggestionSnapshot(
     inputRevision: state.revision,
     transcriptCursor,
     agentId: metadata.agentId,
+    timezone: resolveTimeZone(timeZone),
+    lastTurnAtMs: Number.isFinite(last.updated_at_ms) && last.updated_at_ms > 0 ? last.updated_at_ms : Date.now(),
     messages,
     media: readSuggestionMedia(conversationId, transcriptId),
     interactionState,
@@ -267,5 +275,6 @@ export function readSuggestionSnapshot(
 }
 
 export function suggestionSnapshotKey(snapshot: SuggestionSnapshot, locale: string, modelRef: string | undefined): string {
-  return createHash('sha256').update(JSON.stringify({ ...snapshot, locale, modelRef, version: 6 })).digest('hex');
+  const { replanEpoch: _replanEpoch, previousPhases: _previousPhases, ...base } = snapshot;
+  return createHash('sha256').update(JSON.stringify({ ...base, locale, modelRef, version: 7 })).digest('hex');
 }

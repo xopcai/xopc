@@ -353,4 +353,25 @@ class BrowserPreviewUnitTest {
     assertEquals("仅手动", vaultPolicyLabel("manual_only"))
     assertEquals("自动填", vaultPolicyLabel("auto"))
   }
+
+  @Test
+  fun computeFocusedViewportPanYKeepsZoomedInputVisible() {
+    val box = IntSize(400, 800)
+    // Unzoomed stays untouched
+    val bottomFocus = RemoteFocusInfo(
+      editable = true,
+      inputType = "password",
+      autocomplete = "current-password",
+      rect = NormalizedRect(0.1, 0.85, 0.8, 0.06),
+    )
+    assertEquals(0f, computeFocusedViewportPanY(box, 400, 800, 1f, 0f, bottomFocus), 1e-4f)
+
+    // At 2x zoom with panY=0, y=0.88 maps to (704 - 400)*2 + 400 = 1008 (below box bottom 800);
+    // pan should shift upward (negative) within clamped [-400, 400] bounds.
+    val shifted = computeFocusedViewportPanY(box, 400, 800, 2f, 0f, bottomFocus)
+    assertTrue("Expected negative panY to reveal bottom input, got $shifted", shifted < -200f && shifted >= -400f)
+
+    // Non-editable focus does not shift pan
+    assertEquals(15f, computeFocusedViewportPanY(box, 400, 800, 2f, 15f, bottomFocus.copy(editable = false)), 1e-4f)
+  }
 }

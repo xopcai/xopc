@@ -6,14 +6,30 @@ import type { Config } from '../../config/schema.js';
 import { resolveEffectiveModelIntents, resolveModelSelector } from '../../config/agent-model-intents.js';
 import { onMediaGenerationChanged } from '../../media/generation-changes.js';
 import { getSessionConfig } from '../../storage/sqlite/config-repository.js';
-import { readNextTurnSuggestion, saveNextTurnSuggestion, SUGGESTION_DISPLAY_MS } from '../../storage/sqlite/next-turn-suggestion-repository.js';
+import {
+  readNextTurnSuggestionWithSchedule,
+  saveNextTurnSuggestion,
+  SUGGESTION_DISPLAY_MS,
+} from '../../storage/sqlite/next-turn-suggestion-repository.js';
 import { getCurrentTranscriptId } from '../../storage/sqlite/session-repository.js';
 import { createLogger } from '../../utils/logger.js';
 import { onUserContextChange } from '../../user-context/changes.js';
-import { generateNextTurnCandidates, isClosingTurn, SuggestionFailure } from './generator.js';
+import { generateNextTurnPlan, isClosingTurn, SuggestionFailure } from './generator.js';
 import { recordSuggestionOutcomeFromFollowUp } from './outcomes-repository.js';
 import { readAgentSuggestionPriors } from './priors-repository.js';
-import { rankSuggestionCandidates, type SuggestionCandidate } from './ranker.js';
+import {
+  isCandidateDisallowedByConstraints,
+  rankSuggestionCandidates,
+  type SuggestionCandidate,
+} from './ranker.js';
+import {
+  compileSuggestionSchedule,
+  DEFAULT_CURRENT_DURATION_MS,
+  getDefaultTimeZone,
+  resolveTimeZone,
+  summarizeSchedulePhasesForPrompt,
+  type GeneratedSuggestionPlan,
+} from './schedule.js';
 import { readSuggestionSnapshot, suggestionSnapshotKey, type SuggestionSnapshot } from './snapshot.js';
 
 const log = createLogger('NextTurnSuggestion');
@@ -24,16 +40,25 @@ const PREDICTION_TIMEOUT_MS = 6500;
 const RETRY_DELAY_MS = 1200;
 type Locale = 'zh' | 'en';
 type Trigger = 'live' | 'catch_up';
+type SuggestionGeneratorResult = string | null | SuggestionCandidate[] | GeneratedSuggestionPlan;
 type SuggestionGeneratorFn = (
   snapshot: SuggestionSnapshot,
   locale: Locale,
   modelRef: string,
   signal: AbortSignal,
   generationTrigger?: Trigger,
-) => Promise<string | null | SuggestionCandidate[]>;
+) => Promise<SuggestionGeneratorResult>;
 type Job = {
-  id: string; key: string; locale: Locale; trigger: Trigger; snapshot: SuggestionSnapshot;
-  modelRef: string; controller: AbortController; attempt: number;
+  id: string;
+  baseKey: string;
+  jobKey: string;
+  replanEpoch: number;
+  locale: Locale;
+  trigger: Trigger;
+  snapshot: SuggestionSnapshot;
+  modelRef: string;
+  controller: AbortController;
+  attempt: number;
 };
 
 function remember<T>(map: Map<string, T>, key: string, value: T) {
@@ -44,14 +69,28 @@ function remember<T>(map: Map<string, T>, key: string, value: T) {
 
 function report(job: Job, outcome: string, fields: Record<string, unknown> = {}) {
   const { conversationId, sourceRunId } = job.snapshot;
-  log.info({ conversationId, sourceRunId, generationTrigger: job.trigger, locale: job.locale,
-    modelRef: job.modelRef, attempt: job.attempt, outcome, ...fields }, 'Next turn prediction ' + outcome);
+  log.info({
+    conversationId,
+    sourceRunId,
+    generationTrigger: job.trigger,
+    locale: job.locale,
+    timezone: job.snapshot.timezone,
+    replanEpoch: job.replanEpoch,
+    modelRef: job.modelRef,
+    attempt: job.attempt,
+    outcome,
+    ...fields,
+  }, 'Next turn prediction ' + outcome);
+}
+
+function isGeneratedSuggestionPlan(value: SuggestionGeneratorResult): value is GeneratedSuggestionPlan {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value) && 'currentCandidates' in value);
 }
 
 export class NextTurnSuggestionService {
   private readonly running = new Map<string, Job>();
   private readonly waiting = new Map<string, Job>();
-  private readonly viewers = new Map<string, { locale: Locale; at: number }>();
+  private readonly viewers = new Map<string, { locale: Locale; timeZone: string; at: number }>();
   private readonly failures = new Map<string, { retryAt: number; attempt: number; trigger: Trigger }>();
   private readonly unsubscribeUserContext: () => void;
   private readonly unsubscribeMedia: () => void;
@@ -100,13 +139,16 @@ export class NextTurnSuggestionService {
     if (this.disposed) return;
     const viewer = this.viewers.get(conversationId);
     const recent = Date.now() - RECENT_MS;
-    const locale = viewer && viewer.at >= recent ? viewer.locale : undefined;
+    const activeViewer = viewer && viewer.at >= recent ? viewer : undefined;
+    const locale = activeViewer?.locale;
+    // Reuse the last known timezone for this conversation even if the viewer was idle >15m.
+    const timeZone = viewer?.timeZone ?? getDefaultTimeZone();
     log.info({ conversationId, sourceRunId, generationTrigger: 'live', outcome: 'turn_completed' }, 'Chat turn completed');
     if (!locale && inputCreatedAt < recent) {
       log.info({ conversationId, sourceRunId, generationTrigger: 'live', outcome: 'inactive' }, 'Next turn prediction skipped for inactive chat');
       return;
     }
-    this.request(conversationId, locale, sourceRunId);
+    this.request(conversationId, locale, sourceRunId, timeZone);
   }
 
   dispose(): void {
@@ -120,10 +162,12 @@ export class NextTurnSuggestionService {
     this.failures.clear();
   }
 
-  get(conversationId: string, locale: Locale): NextTurnSuggestionResponse {
+  get(conversationId: string, locale: Locale, timeZone?: string): NextTurnSuggestionResponse {
     if (this.disposed) return { status: 'none' };
-    remember(this.viewers, conversationId, { locale, at: Date.now() });
-    return this.request(conversationId, locale);
+    // Legacy clients omitting `tz` inherit the conversation's remembered timezone instead of clobbering cache.
+    const resolvedTz = timeZone ? resolveTimeZone(timeZone) : (this.viewers.get(conversationId)?.timeZone ?? getDefaultTimeZone());
+    remember(this.viewers, conversationId, { locale, timeZone: resolvedTz, at: Date.now() });
+    return this.request(conversationId, locale, undefined, resolvedTz);
   }
 
   private models(snapshot: SuggestionSnapshot): string[] {
@@ -139,7 +183,12 @@ export class NextTurnSuggestionService {
       ?? resolveModelSelector(config, snapshot.agentId, 'fast')];
   }
 
-  private request(conversationId: string, requestedLocale?: Locale, expectedRun?: string): NextTurnSuggestionResponse {
+  private request(
+    conversationId: string,
+    requestedLocale?: Locale,
+    expectedRun?: string,
+    requestedTimeZone?: string,
+  ): NextTurnSuggestionResponse {
     let sourceRunId = expectedRun;
     const generationTrigger = expectedRun ? 'live' : 'catch_up';
     const skip = (reason: string) => {
@@ -150,7 +199,8 @@ export class NextTurnSuggestionService {
     try {
       if (this.deps.isAcceptingInput(conversationId)) return skip('submitting');
       let reason = 'unavailable';
-      const snapshot = readSuggestionSnapshot(conversationId, value => { reason = value; }, this.deps.getConfig());
+      const timeZone = resolveTimeZone(requestedTimeZone);
+      const snapshot = readSuggestionSnapshot(conversationId, value => { reason = value; }, this.deps.getConfig(), timeZone);
       if (!snapshot) return skip(reason);
       if (expectedRun && snapshot.sourceRunId !== expectedRun) return skip('superseded');
       sourceRunId = snapshot.sourceRunId;
@@ -158,25 +208,58 @@ export class NextTurnSuggestionService {
       const locale = requestedLocale ?? (/\p{Script=Han}/u.test(snapshot.messages.at(-2)!.text) ? 'zh' : 'en');
       const models = this.models(snapshot);
       if (!models.length) return skip('no_model');
-      const key = suggestionSnapshotKey(snapshot, locale, JSON.stringify(models));
+      const baseKey = suggestionSnapshotKey(snapshot, locale, JSON.stringify(models));
+      const now = Date.now();
+      const lookup = readNextTurnSuggestionWithSchedule(conversationId, locale, baseKey, now);
+      if (lookup.kind === 'resolved') {
+        log.debug({
+          conversationId,
+          sourceRunId,
+          generationTrigger,
+          outcome: 'cache_hit',
+          state: lookup.response.status,
+          phaseIndex: lookup.response.suggestion?.phaseIndex,
+        }, 'Next turn cache hit');
+        return lookup.response;
+      }
+
+      let replanEpoch = 0;
+      let effectiveSnapshot = snapshot;
+      if (lookup.kind === 'replan_needed') {
+        if (expectedRun) return { status: 'none' };
+        replanEpoch = lookup.replanCount + 1;
+        effectiveSnapshot = {
+          ...snapshot,
+          replanEpoch,
+          previousPhases: summarizeSchedulePhasesForPrompt(lookup.previousSchedule, snapshot.timezone),
+        };
+      }
+
+      const jobKey = replanEpoch > 0 ? `${baseKey}:replan:${replanEpoch}` : baseKey;
       const id = `${conversationId}:${locale}`;
       const previous = this.running.get(id) ?? this.waiting.get(id);
-      if (previous?.key === key) return { status: 'pending' };
+      if (previous?.jobKey === jobKey) return { status: 'pending' };
       if (previous) {
         this.cancel(id);
         this.drain();
       }
-      const cached = readNextTurnSuggestion(conversationId, locale, key);
-      if (cached) {
-        log.debug({ conversationId, sourceRunId, generationTrigger, outcome: 'cache_hit', state: cached.status }, 'Next turn cache hit');
-        return cached;
-      }
+
       // A second attempt requires a fresh composer read. Never retry an unattended live turn.
-      const failed = this.failures.get(key);
+      const failed = this.failures.get(jobKey);
       if (failed && failed.attempt >= 2) return skip('retry_exhausted');
-      if (failed && (expectedRun || Date.now() < failed.retryAt)) return { status: 'pending' };
-      const job: Job = { id, key, locale, snapshot, trigger: failed?.trigger ?? generationTrigger,
-        modelRef: models[failed ? 1 : 0] ?? models[0], controller: new AbortController(), attempt: failed ? 2 : 1 };
+      if (failed && (expectedRun || now < failed.retryAt)) return { status: 'pending' };
+      const job: Job = {
+        id,
+        baseKey,
+        jobKey,
+        replanEpoch,
+        locale,
+        snapshot: effectiveSnapshot,
+        trigger: failed?.trigger ?? generationTrigger,
+        modelRef: models[failed ? 1 : 0] ?? models[0],
+        controller: new AbortController(),
+        attempt: failed ? 2 : 1,
+      };
       if (this.running.size < MAX_RUNNING) this.start(job);
       else if (this.waiting.size < MAX_WAITING) {
         this.waiting.set(id, job);
@@ -201,8 +284,13 @@ export class NextTurnSuggestionService {
 
   private current(job: Job) {
     if (this.disposed || this.deps.isAcceptingInput(job.snapshot.conversationId)) return false;
-    const latest = readSuggestionSnapshot(job.snapshot.conversationId, undefined, this.deps.getConfig());
-    return latest && suggestionSnapshotKey(latest, job.locale, JSON.stringify(this.models(latest))) === job.key;
+    const latest = readSuggestionSnapshot(
+      job.snapshot.conversationId,
+      undefined,
+      this.deps.getConfig(),
+      job.snapshot.timezone,
+    );
+    return latest && suggestionSnapshotKey(latest, job.locale, JSON.stringify(this.models(latest))) === job.baseKey;
   }
 
   private drain() {
@@ -236,65 +324,101 @@ export class NextTurnSuggestionService {
     });
     report(job, 'generation_started');
     try {
-      let generated: string | null | SuggestionCandidate[];
+      let generated: SuggestionGeneratorResult;
       try {
-        const generator: SuggestionGeneratorFn = this.deps.generate ?? generateNextTurnCandidates;
+        const generator: SuggestionGeneratorFn = this.deps.generate ?? generateNextTurnPlan;
         generated = await Promise.race([cancelled, generator(
           snapshot, locale, modelRef, controller.signal, job.trigger)]);
       } catch (error) {
         if (this.running.get(job.id) !== job) return;
         const reason = controller.signal.aborted ? 'timeout' : error instanceof SuggestionFailure ? error.reason
           : /credential|api key|oauth/i.test(String(error)) ? 'credentials' : 'model_error';
-        remember(this.failures, job.key, { attempt: job.attempt, retryAt: Date.now() + RETRY_DELAY_MS, trigger: job.trigger });
+        remember(this.failures, job.jobKey, { attempt: job.attempt, retryAt: Date.now() + RETRY_DELAY_MS, trigger: job.trigger });
         report(job, reason, { durationMs: Date.now() - started });
         this.deps.emit(snapshot.conversationId);
         return;
       }
       if (this.running.get(job.id) !== job) return;
       if (!this.current(job)) return report(job, 'superseded');
-      this.failures.delete(job.key);
+      this.failures.delete(job.jobKey);
 
-      let selectedPrompt: string | null = null;
-      let selectedIntent: SuggestionCandidate['intent'] | undefined;
-      let selectedKind: SuggestionCandidate['kind'] | undefined;
-      let selectedStyle: SuggestionCandidate['style'] | undefined;
-      let candidatesJson: string | undefined;
-
-      if (Array.isArray(generated)) {
-        const priors = readAgentSuggestionPriors(snapshot.agentId, locale);
-        const decision = rankSuggestionCandidates({
-          candidates: generated,
-          snapshot,
-          priors,
-          snapshotKey: job.key,
-        });
-        candidatesJson = JSON.stringify({
-          ranked: decision.ranked,
-          filtered: decision.filtered,
-        });
-        if (decision.selected) {
-          selectedPrompt = decision.selected.prompt;
-          selectedIntent = decision.selected.intent;
-          selectedKind = decision.selected.kind;
-          selectedStyle = decision.selected.style;
-        }
+      const now = Date.now();
+      let plan: GeneratedSuggestionPlan;
+      if (isGeneratedSuggestionPlan(generated)) {
+        plan = generated;
+      } else if (Array.isArray(generated)) {
+        plan = {
+          currentCandidates: generated,
+          futurePhases: [],
+          afterSchedule: 'expire',
+          legacyNoSchedule: true,
+        };
       } else if (typeof generated === 'string' && generated.trim()) {
-        selectedPrompt = generated;
-        selectedIntent = 'deepen';
-        selectedKind = 'question';
-        selectedStyle = 'direct';
+        plan = {
+          currentCandidates: [{
+            prompt: generated.trim(),
+            intent: 'deepen',
+            kind: 'question',
+            style: 'direct',
+          }],
+          futurePhases: [],
+          afterSchedule: 'expire',
+          legacyNoSchedule: true,
+        };
+      } else {
+        plan = {
+          currentCandidates: [],
+          futurePhases: [],
+          afterSchedule: 'expire',
+          legacyNoSchedule: true,
+        };
       }
 
-      const suggestionId = randomUUID();
-      const expiresAt = Date.now() + SUGGESTION_DISPLAY_MS;
+      let selectedCurrent: SuggestionCandidate | null = null;
+      let candidatesJson: string | undefined;
+
+      if (plan.currentCandidates.length > 0) {
+        if (typeof generated === 'string') {
+          selectedCurrent = plan.currentCandidates[0]!;
+        } else {
+          const priors = readAgentSuggestionPriors(snapshot.agentId, locale);
+          const decision = rankSuggestionCandidates({
+            candidates: plan.currentCandidates,
+            snapshot,
+            priors,
+            snapshotKey: job.jobKey,
+          });
+          candidatesJson = JSON.stringify({
+            ranked: decision.ranked,
+            filtered: decision.filtered,
+          });
+          selectedCurrent = decision.selected;
+        }
+      }
+
+      const schedule = compileSuggestionSchedule({
+        now,
+        timeZone: snapshot.timezone,
+        selectedCurrent,
+        currentValidUntil: plan.currentValidUntil,
+        futurePhases: plan.futurePhases,
+        afterSchedule: plan.afterSchedule,
+        defaultCurrentDurationMs: plan.legacyNoSchedule ? SUGGESTION_DISPLAY_MS : DEFAULT_CURRENT_DURATION_MS,
+        isFutureCandidateAllowed: candidate => isCandidateDisallowedByConstraints(candidate, snapshot) === null,
+      });
+
+      const primaryPhase = schedule.phases[0] ?? null;
+      const suggestionId = primaryPhase?.suggestionId ?? randomUUID();
+      const expiresAt = primaryPhase?.endAt ?? (now + SUGGESTION_DISPLAY_MS);
+
       saveNextTurnSuggestion(
         snapshot.conversationId,
         locale,
-        job.key,
+        job.baseKey,
         suggestionId,
         expiresAt,
-        selectedPrompt ? {
-          id: suggestionId,
+        primaryPhase ? {
+          id: primaryPhase.suggestionId,
           conversationId: snapshot.conversationId,
           transcriptId: snapshot.transcriptId,
           sourceRunId: snapshot.sourceRunId,
@@ -302,24 +426,31 @@ export class NextTurnSuggestionService {
           transcriptCursor: snapshot.transcriptCursor,
           agentId: snapshot.agentId,
           locale,
-          prompt: selectedPrompt,
-          expiresAt,
-          ...(selectedIntent ? { intent: selectedIntent } : {}),
-          ...(selectedKind ? { kind: selectedKind } : {}),
+          prompt: primaryPhase.prompt,
+          expiresAt: primaryPhase.endAt,
+          intent: primaryPhase.intent,
+          kind: primaryPhase.kind,
+          phaseIndex: primaryPhase.phaseIndex,
+          phaseReason: primaryPhase.phaseReason,
         } : null,
         {
           agentId: snapshot.agentId,
-          intent: selectedIntent,
-          kind: selectedKind,
-          style: selectedStyle,
+          intent: primaryPhase?.intent,
+          kind: primaryPhase?.kind,
+          style: primaryPhase?.style,
           candidatesJson,
           contextPolicyRevision: snapshot.contextPolicyRevision,
+          timezone: snapshot.timezone,
+          scheduleJson: JSON.stringify(schedule),
+          replanCount: job.replanEpoch,
         },
       );
-      report(job, selectedPrompt ? 'generated' : 'abstained', {
+      report(job, primaryPhase ? 'generated' : 'abstained', {
         suggestionId,
-        intent: selectedIntent,
-        style: selectedStyle,
+        intent: primaryPhase?.intent,
+        style: primaryPhase?.style,
+        phaseCount: schedule.phases.length,
+        afterSchedule: schedule.afterSchedule,
         tendencyCount: snapshot.userTendencies.length,
         durationMs: Date.now() - started,
       });

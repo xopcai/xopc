@@ -387,20 +387,141 @@ describe('next turn suggestions', () => {
     expect(getSqliteDatabase().prepare('SELECT * FROM next_turn_suggestions').all()).toHaveLength(0);
   });
 
-  it('separates locale caches and renews expired display leases without new inference', async () => {
-    completed();
-    service.get(conversationId, 'zh');
-    await vi.waitFor(() => expect(service.get(conversationId, 'zh').status).toBe('ready'));
-    expect(service.get(conversationId, 'en').status).toBe('pending');
-    await vi.waitFor(() => expect(service.get(conversationId, 'en').status).toBe('ready'));
-    expect(generate).toHaveBeenCalledTimes(2);
-    const first = service.get(conversationId, 'zh').suggestion!;
+  it('separates locale and timezone caches, switches dynamic phases with zero extra inference, and bounds lazy replan', async () => {
     vi.useFakeTimers();
-    vi.setSystemTime(first.expiresAt + 1);
-    const renewed = service.get(conversationId, 'zh').suggestion!;
-    expect(renewed.id).toBe(first.id);
-    expect(renewed.expiresAt).toBeGreaterThan(Date.now());
+    const baseTime = Date.parse('2026-12-19T13:30:00+08:00');
+    vi.setSystemTime(baseTime);
+    completed();
+
+    const planGenerator = vi.fn().mockResolvedValue({
+      currentCandidates: [
+        { prompt: '再模拟两个客户可能会问的尖锐问题', intent: 'challenge', kind: 'action', style: 'direct' },
+      ],
+      currentValidUntil: { atLocal: '2026-12-19T14:55' },
+      futurePhases: [
+        {
+          start: { atLocal: '2026-12-19T16:00' },
+          end: { atLocal: '2026-12-19T22:00' },
+          reason: 'post_meeting_recap',
+          prompt: '帮我整理刚才会议的纪要和待办',
+          intent: 'plan',
+          kind: 'action',
+          style: 'direct',
+        },
+      ],
+      afterSchedule: 'replan',
+    });
+    service.dispose();
+    service = new NextTurnSuggestionService({
+      getConfig: () => ConfigSchema.parse({}),
+      emit,
+      isAcceptingInput: () => false,
+      generate: planGenerator,
+      resolveModel: () => 'test/fast',
+      timeoutMs: 30,
+    });
+
+    expect(service.get(conversationId, 'zh', 'Asia/Shanghai').status).toBe('pending');
+    await vi.advanceTimersByTimeAsync(0);
+    const phase0 = service.get(conversationId, 'zh', 'Asia/Shanghai');
+    expect(phase0.status).toBe('ready');
+    expect(phase0.suggestion?.prompt).toBe('再模拟两个客户可能会问的尖锐问题');
+    expect(phase0.suggestion?.phaseIndex).toBe(0);
+    expect(phase0.suggestion?.expiresAt).toBe(Date.parse('2026-12-19T14:55:00+08:00'));
+
+    // Separate locale cache
+    expect(service.get(conversationId, 'en', 'Asia/Shanghai').status).toBe('pending');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(planGenerator).toHaveBeenCalledTimes(2);
+
+    // Move into quiet gap (15:15): returns none + nextRefreshAt without any new LLM call
+    vi.setSystemTime(Date.parse('2026-12-19T15:15:00+08:00'));
+    expect(service.get(conversationId, 'zh', 'Asia/Shanghai')).toEqual({
+      status: 'none',
+      nextRefreshAt: Date.parse('2026-12-19T16:00:00+08:00'),
+    });
+    expect(planGenerator).toHaveBeenCalledTimes(2);
+
+    // Move into Phase 1 (16:30): surfaces Phase 1 with zero extra LLM call and unique suggestionId
+    vi.setSystemTime(Date.parse('2026-12-19T16:30:00+08:00'));
+    const phase1 = service.get(conversationId, 'zh', 'Asia/Shanghai');
+    expect(phase1.status).toBe('ready');
+    expect(phase1.suggestion?.prompt).toBe('帮我整理刚才会议的纪要和待办');
+    expect(phase1.suggestion?.phaseIndex).toBe(1);
+    expect(phase1.suggestion?.phaseReason).toBe('post_meeting_recap');
+    expect(phase1.suggestion?.id).not.toBe(phase0.suggestion?.id);
+    expect(planGenerator).toHaveBeenCalledTimes(2);
+
+    // Feedback on Phase 1 is accepted and records phase metadata
+    expect(recordNextTurnSuggestionFeedback(conversationId, {
+      suggestionId: phase1.suggestion!.id,
+      impressionId: randomUUID(),
+      event: 'shown',
+    })).toBe(true);
+    const fbRow = getSqliteDatabase().prepare(
+      'SELECT phase_index, phase_reason FROM next_turn_suggestion_feedback WHERE suggestion_id = ?',
+    ).get(phase1.suggestion!.id) as { phase_index: number; phase_reason: string };
+    expect(fbRow).toEqual({ phase_index: 1, phase_reason: 'post_meeting_recap' });
+
+    // Move past end of schedule (22:30): triggers bounded lazy replan #1 with previousPhases context
+    vi.setSystemTime(Date.parse('2026-12-19T22:30:00+08:00'));
+    planGenerator.mockResolvedValueOnce({
+      currentCandidates: [
+        { prompt: '回顾一下今天的客户会议结论', intent: 'deepen', kind: 'action', style: 'direct' },
+      ],
+      currentValidUntil: { afterMinutes: 60 },
+      futurePhases: [],
+      afterSchedule: 'replan',
+    });
+    expect(service.get(conversationId, 'zh', 'Asia/Shanghai').status).toBe('pending');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(planGenerator).toHaveBeenCalledTimes(3);
+    expect(planGenerator.mock.calls[2][0].replanEpoch).toBe(1);
+    expect(planGenerator.mock.calls[2][0].previousPhases).toHaveLength(2);
+    expect(service.get(conversationId, 'zh', 'Asia/Shanghai').suggestion?.prompt).toBe('回顾一下今天的客户会议结论');
+
+    // Replan #2 after 65m
+    vi.setSystemTime(Date.parse('2026-12-19T23:35:00+08:00'));
+    planGenerator.mockResolvedValueOnce({
+      currentCandidates: [
+        { prompt: '整理明天的跟进计划', intent: 'plan', kind: 'action', style: 'direct' },
+      ],
+      currentValidUntil: { afterMinutes: 60 },
+      futurePhases: [],
+      afterSchedule: 'replan',
+    });
+    expect(service.get(conversationId, 'zh', 'Asia/Shanghai').status).toBe('pending');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(planGenerator).toHaveBeenCalledTimes(4);
+    expect(planGenerator.mock.calls[3][0].replanEpoch).toBe(2);
+
+    // Past replan #2: capped at MAX_REPLAN_COUNT (2), returns none without further inference
+    vi.setSystemTime(Date.parse('2026-12-20T01:00:00+08:00'));
+    expect(service.get(conversationId, 'zh', 'Asia/Shanghai')).toEqual({ status: 'none' });
+    expect(planGenerator).toHaveBeenCalledTimes(4);
+  });
+
+  it('inherits remembered timezone when a client omits tz or after >15m idle before a new live turn', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(Date.parse('2026-12-19T13:00:00Z'));
+    completed();
+
+    expect(service.get(conversationId, 'zh', 'America/New_York').status).toBe('pending');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(generate).toHaveBeenCalledTimes(1);
+    expect(generate.mock.calls[0][0].timezone).toBe('America/New_York');
+
+    // Legacy client omitting `tz` hits the America/New_York cache instead of thrashing back to gateway default tz.
+    expect(service.get(conversationId, 'zh').status).toBe('ready');
+    expect(generate).toHaveBeenCalledTimes(1);
+
+    // 25 minutes later, user sends a new turn: live prediction still keeps America/New_York.
+    vi.advanceTimersByTime(25 * 60_000);
+    const nextRun = completed();
+    service.completed(conversationId, nextRun, Date.now());
+    await vi.advanceTimersByTimeAsync(0);
     expect(generate).toHaveBeenCalledTimes(2);
+    expect(generate.mock.calls[1][0].timezone).toBe('America/New_York');
   });
 
   it('does not send tool output, thinking or audit rows to the predictor', () => {

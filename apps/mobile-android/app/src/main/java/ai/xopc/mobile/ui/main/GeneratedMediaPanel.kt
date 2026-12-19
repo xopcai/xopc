@@ -297,7 +297,7 @@ internal fun GeneratedVideoSheet(
       item,
       conversationId,
       access,
-      Modifier.weight(1f).fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+      Modifier.weight(1f).fillMaxWidth(),
     )
   }
 }
@@ -485,7 +485,11 @@ internal fun PreviewVideo(
       }
 
       Surface(
-        modifier = Modifier.widthIn(max = 480.dp).fillMaxWidth().testTag("video-player-controls"),
+        modifier = Modifier
+          .widthIn(max = 480.dp)
+          .fillMaxWidth()
+          .padding(horizontal = XopcDesignTokens.PagePaddingX, vertical = 12.dp)
+          .testTag("video-player-controls"),
         shape = themedCorners(18),
         color = chat.card,
       ) {

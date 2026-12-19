@@ -490,8 +490,6 @@ internal fun ChatPreviewPanel(preview: ChatPreviewSurface) {
         modifier = Modifier
           .fillMaxWidth()
           .weight(1f)
-          .padding(horizontal = XopcDesignTokens.PagePaddingX, vertical = 8.dp)
-          .clip(themedCorners(GeneratedDesignTokens.RadiusMd))
           .background(colors.surfaceContainerLow),
       ) {
         SandboxedChatPreviewWebView(

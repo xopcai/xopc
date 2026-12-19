@@ -433,6 +433,32 @@ class MobileTabNavigationTest {
   }
 
   @Test
+  fun gatewaySwitchWithStartupDraftClearsOtherStacksAndPinnedSpaces() {
+    val dirty = MobileNavSnapshot(pinnedSpaceIds = setOf("space-alpha"))
+      .selectTab(MobileTab.More)
+      .push(MobileRoute.ProjectDetail("p1"))
+      .selectTab(MobileTab.Library)
+      .push(MobileRoute.SpaceDetail("space-beta"))
+      .setSidebarOpen(true)
+
+    val switched = dirty.resetForGatewaySwitch(
+      initialConversationId = "draft-2",
+      initialAgentId = "researcher",
+    )
+    assertEquals(MobileTab.Conversations, switched.selectedTab)
+    assertFalse(switched.sidebarOpen)
+    assertTrue(switched.pinnedSpaceIds.isEmpty())
+    assertTrue(switched.isAtRoot)
+    assertEquals(
+      listOf(MobileRoute.SessionChat(conversationId = "draft-2", agentId = "researcher")),
+      switched.stackFor(MobileTab.Conversations),
+    )
+    for (tab in MobileTab.coreTabs.filter { it != MobileTab.Conversations }) {
+      assertTrue("Stack for ${tab.key} must be empty after gateway switch", switched.stackFor(tab).isEmpty())
+    }
+  }
+
+  @Test
   fun pinnedSpaceArbitrationRoutesToTabWhenPinnedElseLibraryStack() {
     val unpinned = MobileNavSnapshot().openSpace("space-alpha")
     assertEquals(MobileTab.Library, unpinned.selectedTab)

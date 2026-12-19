@@ -836,7 +836,16 @@ internal fun MainScreen(
     if (connection.profile == null) wasUnpaired = true
     else if (wasUnpaired) {
       if (navState.topRoute !is MobileRoute.Settings) {
-        navState.resetForGatewaySwitch()
+        val cid = connection.selectedConversationId
+        val assistantId = connection.me.agent?.conversationId
+        if (cid != null && cid != assistantId && connection.localChatDraft) {
+          navState.resetForGatewaySwitch(
+            initialConversationId = cid,
+            initialAgentId = connection.selectedAgentId.ifBlank { connection.defaultAgentId },
+          )
+        } else {
+          navState.resetForGatewaySwitch()
+        }
       }
       wasUnpaired = false
     }
@@ -1319,7 +1328,17 @@ internal fun MainContent(
   val gatewayScope = connection.profile?.let { it.gatewayId to it.deviceId }
   val isPaired = gatewayId != null
   val activeTab = navState.selectedTab
-  val topRoute = navState.topRoute
+  val rawTopRoute = navState.topRoute
+  val assistantConversationId = connection.me.agent?.conversationId
+  val preboundStartupDraftRoute = if (activeTab == MobileTab.Conversations && rawTopRoute == null &&
+    connection.selectedConversationId != null && connection.selectedConversationId != assistantConversationId &&
+    connection.localChatDraft) {
+    MobileRoute.SessionChat(
+      conversationId = connection.selectedConversationId,
+      agentId = connection.selectedAgentId.ifBlank { connection.defaultAgentId },
+    )
+  } else null
+  val topRoute = rawTopRoute ?: preboundStartupDraftRoute
   val sideChats = LocalSideChatController.current
   val sideChatState = sideChats?.state?.collectAsState()?.value ?: SideChatUiState()
   val chatStarters = LocalChatStartersController.current
@@ -1338,7 +1357,6 @@ internal fun MainContent(
     else -> true
   }
   val conversationId = activeChatConnection.selectedConversationId.takeIf { chatRouteReady }
-  val assistantConversationId = connection.me.agent?.conversationId
 
   // Bridge external legacy HomeTab updates (used in instrumentation tests).
   var lastExternalTab by remember { mutableStateOf(selectedTab) }
@@ -1781,9 +1799,12 @@ internal fun MainContent(
     }
   }
 
+  var ordinaryDraftFailed by remember(gatewayScope) { mutableStateOf(false) }
+
   fun openNewOrdinaryDraft(fromRoot: Boolean = false, inheritCurrent: Boolean = false) {
     if (!isPaired || openingOrdinaryDraft || connection.creatingConversation) return
     openingOrdinaryDraft = true
+    ordinaryDraftFailed = false
     val sourceTab = navState.selectedTab
     val sourceStack = navState.activeStack
     fun sourceIsCurrent() = latestGatewayScope == gatewayScope &&
@@ -1807,7 +1828,10 @@ internal fun MainContent(
       } catch (error: CancellationException) {
         throw error
       } catch (_: Exception) {
-        if (sourceIsCurrent() && !fromRoot) xopcShowToast(voiceContext, R.string.chat_create_error)
+        if (sourceIsCurrent()) {
+          ordinaryDraftFailed = true
+          if (!fromRoot) xopcShowToast(voiceContext, R.string.chat_create_error)
+        }
       } finally {
         openingOrdinaryDraft = false
       }
@@ -1832,8 +1856,17 @@ internal fun MainContent(
     }
   }
 
-  LaunchedEffect(activeTab, topRoute, gatewayScope) {
-    if (isPaired && activeTab == MobileTab.Conversations && topRoute == null) openNewOrdinaryDraft(fromRoot = true)
+  LaunchedEffect(activeTab, rawTopRoute, gatewayScope, preboundStartupDraftRoute?.conversationId) {
+    if (isPaired && activeTab == MobileTab.Conversations && rawTopRoute == null) {
+      if (preboundStartupDraftRoute != null) {
+        navState.openOrdinaryChat(
+          conversationId = preboundStartupDraftRoute.conversationId,
+          agentId = preboundStartupDraftRoute.agentId,
+        )
+      } else {
+        openNewOrdinaryDraft(fromRoot = true)
+      }
+    }
   }
   LaunchedEffect(sidebar.open, gatewayScope) {
     if (isPaired && sidebar.open) {
@@ -1888,15 +1921,36 @@ internal fun MainContent(
   var previousGatewayId by remember { mutableStateOf(gatewayId) }
   LaunchedEffect(gatewayId, connection.gatewayChange) {
     if (connection.gatewayChange == GatewayChange.Switch && previousGatewayId != gatewayId) {
-      navState.resetForGatewaySwitch()
+      val cid = connection.selectedConversationId
+      if (cid != null && cid != assistantConversationId && connection.localChatDraft) {
+        navState.resetForGatewaySwitch(
+          initialConversationId = cid,
+          initialAgentId = connection.selectedAgentId.ifBlank { connection.defaultAgentId },
+        )
+      } else {
+        navState.resetForGatewaySwitch()
+      }
       sidebar.open = false
     } else if (topRoute is MobileRoute.Settings && topRoute.section == "add" &&
       connection.gatewayChange == GatewayChange.Pair) {
       navState.pop()
-    } else if (previousGatewayId != gatewayId &&
+    } else if (previousGatewayId != null && previousGatewayId != gatewayId &&
       !(topRoute is MobileRoute.Settings && (topRoute.section == "gateways" || topRoute.section == "add"))) {
-      navState.resetForGatewaySwitch()
+      val cid = connection.selectedConversationId
+      if (cid != null && cid != assistantConversationId && connection.localChatDraft) {
+        navState.resetForGatewaySwitch(
+          initialConversationId = cid,
+          initialAgentId = connection.selectedAgentId.ifBlank { connection.defaultAgentId },
+        )
+      } else {
+        navState.resetForGatewaySwitch()
+      }
       sidebar.open = false
+    } else if (previousGatewayId == null && gatewayId != null && preboundStartupDraftRoute != null) {
+      navState.openOrdinaryChat(
+        conversationId = preboundStartupDraftRoute.conversationId,
+        agentId = preboundStartupDraftRoute.agentId,
+      )
     }
     previousGatewayId = gatewayId
   }
@@ -2632,14 +2686,32 @@ internal fun MainContent(
     val allowUnpairedRoute = topRoute is MobileRoute.Settings || topRoute is MobileRoute.AboutYou ||
       topRoute is MobileRoute.UserGoals || topRoute is MobileRoute.ShareCenter
     if (!isPaired && !allowUnpairedRoute) {
-      PairingScreen(stringResource(R.string.pairing_title), connection, onPair, onCancelPairing,
-        onScanPairing, pairingScanning, pairingScanError, insets,
-        onSettings = { navState.push(MobileRoute.Settings()) })
-    } else {
-      val renderKey = if (topRoute == null) {
-        "${gatewayId}:root:${activeTab.key}"
+      if (connection.restoring && connection.confirmationCode == null) {
+        Box(
+          modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .testTag("startup-splash"),
+          contentAlignment = Alignment.Center,
+        ) {
+          Image(
+            painter = painterResource(R.drawable.brand_mark),
+            contentDescription = null,
+            modifier = Modifier.size(72.dp),
+          )
+        }
       } else {
-        "${gatewayId}:${activeTab.key}:${topRoute.routeKey}"
+        PairingScreen(stringResource(R.string.pairing_title), connection, onPair, onCancelPairing,
+          onScanPairing, pairingScanning, pairingScanError, insets,
+          onSettings = { navState.push(MobileRoute.Settings()) })
+      }
+    } else {
+      val isConversationsRootChat = activeTab == MobileTab.Conversations &&
+        (rawTopRoute == null || (navState.isAtRoot && topRoute is MobileRoute.SessionChat))
+      val renderKey = when {
+        isConversationsRootChat -> "${gatewayId}:root:conversations"
+        topRoute == null -> "${gatewayId}:root:${activeTab.key}"
+        else -> "${gatewayId}:${activeTab.key}:${topRoute.routeKey}"
       }
       val pageMotionAllowed = rememberMotionAllowed()
       AnimatedContent(
@@ -2852,7 +2924,7 @@ internal fun MainContent(
                   })
                 if (openingOrdinaryDraft || connection.creatingConversation) {
                   BrandLoadingPanel()
-                } else {
+                } else if (ordinaryDraftFailed) {
                   Button(onClick = { openNewOrdinaryDraft() }, modifier = Modifier.padding(horizontal = 16.dp)) {
                     Text(stringResource(R.string.assistant_action_new_chat))
                   }
@@ -4200,12 +4272,13 @@ private fun DraftAttachmentStrip(items: List<ChatAttachment>, scopeKey: String?,
         value = true to runCatching { onPreviewImage(previewItem) }.getOrNull()
       }
       PreviewHeader(previewItem.name, onClose = { previewId = null })
-      Box(modifier = Modifier.weight(1f).fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+      Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
         if (loaded.second != null) Image(loaded.second!!.asImageBitmap(),
           contentDescription = previewItem.name, modifier = Modifier.fillMaxSize()
             .testTag("$tagPrefix-attachment-preview-image"), contentScale = ContentScale.Fit)
         else if (!loaded.first) BrandLoadingIndicator(modifier = Modifier.fillMaxWidth())
         else Text(stringResource(R.string.assistant_attachment_preview_unavailable),
+          modifier = Modifier.padding(horizontal = XopcDesignTokens.PagePaddingX),
           color = MaterialTheme.colorScheme.onSurfaceVariant)
       }
     }
@@ -4217,12 +4290,13 @@ private fun DraftAttachmentStrip(items: List<ChatAttachment>, scopeKey: String?,
         value = true to runCatching { onPreviewFile(previewFile) }.getOrNull()
       }
       PreviewHeader(previewFile.name, onClose = { previewId = null })
-      Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+      Box(Modifier.weight(1f).fillMaxWidth(),
         contentAlignment = Alignment.Center) {
         if (!loaded.first) BrandLoadingIndicator()
         else if (loaded.second != null) FilePreviewContent(previewFile.name, previewFile.mimeType, loaded.second!!,
           modifier = Modifier.fillMaxSize())
-        else Text(stringResource(R.string.message_preview_unavailable))
+        else Text(stringResource(R.string.message_preview_unavailable),
+          modifier = Modifier.padding(horizontal = XopcDesignTokens.PagePaddingX))
       }
     }
   }
@@ -5168,13 +5242,19 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
       } ?: true
     } == true
   var stickyMusicHeightPx by remember { mutableIntStateOf(0) }
+  var stickyBrowserHeightPx by remember { mutableIntStateOf(0) }
   val showStickyBrowser = showLiveBrowserActivity &&
     chatContentBounds?.let { viewport ->
       browserCardBounds?.let { card ->
         card.height <= 0 || card.bottom <= viewport.top + topClearancePx + 8f || card.top >= viewport.bottom - bottomClearancePx - 8f
       } ?: true
     } == true
-  val timelineHeaderClearance = headerClearance + if (showStickyMusic) with(density) { stickyMusicHeightPx.toDp() } + 4.dp else 0.dp
+  LaunchedEffect(showStickyBrowser) {
+    if (!showStickyBrowser) stickyBrowserHeightPx = 0
+  }
+  val stickyTopExtra = (if (showStickyMusic) with(density) { stickyMusicHeightPx.toDp() } + 4.dp else 0.dp) +
+    (if (showStickyBrowser) with(density) { stickyBrowserHeightPx.toDp() } + 4.dp else 0.dp)
+  val timelineHeaderClearance = headerClearance + stickyTopExtra
   val chatStarters = LocalChatStartersController.current
   val starterState = chatStarters?.state?.collectAsState()?.value ?: ChatStartersUiState()
   val starterGatewayId = connection.profile?.gatewayId?.takeIf(String::isNotBlank)
@@ -5230,7 +5310,7 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
       else Text(stringResource(R.string.assistant_choose_conversation), style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant)
     } else {
-      if (statusIssue != null) Row(modifier = Modifier.fillMaxWidth().padding(top = headerClearance),
+      if (statusIssue != null) Row(modifier = Modifier.fillMaxWidth().padding(top = timelineHeaderClearance),
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(stringResource(statusIssue), modifier = Modifier.weight(1f),
           style = MaterialTheme.typography.bodySmall,
@@ -5241,10 +5321,10 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
       }
       if (reader.state.error.isNotEmpty()) ComposerFeedback(
         stringResource(R.string.assistant_speech_error), reader::dismissError,
-        Modifier.padding(top = if (statusIssue == null) headerClearance else 0.dp)
+        Modifier.padding(top = if (statusIssue == null) timelineHeaderClearance else 0.dp)
           .testTag("assistant-read-aloud-error"), scopeKey = reader)
       val topBannerActive = statusIssue != null || reader.state.error.isNotEmpty()
-      val contentTopClearance = if (topBannerActive) 0.dp else headerClearance
+      val contentTopClearance = if (topBannerActive) 0.dp else timelineHeaderClearance
       if (connection.historyLoading && displayMessages.isEmpty()) {
         Box(modifier = Modifier.weight(1f).padding(top = contentTopClearance)) { AssistantHistorySkeleton() }
       } else if (!connection.historyLoading && displayMessages.isEmpty() && generatedCards.isEmpty() &&
@@ -5398,9 +5478,7 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
           label = "chat-timeline-reveal",
         )
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-          val effectiveTimelineHeaderClearance = if (topBannerActive) {
-            if (showStickyMusic) with(density) { stickyMusicHeightPx.toDp() } + 4.dp else 0.dp
-          } else timelineHeaderClearance
+          val effectiveTimelineHeaderClearance = if (topBannerActive) 0.dp else timelineHeaderClearance
           LazyColumn(modifier = Modifier.fillMaxSize().graphicsLayer { alpha = timelineAlpha }.testTag("assistant-message-list")
             .nestedScroll(messageScrollDirection),
             state = messageListState,
@@ -5840,7 +5918,8 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
         onStopTask = browserStopTaskAction,
         modifier = Modifier
           .align(Alignment.TopCenter)
-          .padding(top = stickyBrowserTop, start = 12.dp, end = 12.dp),
+          .padding(top = stickyBrowserTop, start = 12.dp, end = 12.dp)
+          .onSizeChanged { stickyBrowserHeightPx = it.height },
         onHandback = browserHandbackAction,
       )
       }
@@ -5869,6 +5948,15 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
               modifier = Modifier.background(headerFill, themedCorners(16))
                 .padding(horizontal = 12.dp, vertical = 8.dp),
               style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+          }
+          val scopedBrowserStatus = LocalBrowserPreviewStatus.current
+          LocalBrowserPreviewOpen.current?.let { openPreview ->
+            BrowserPreviewHeaderButton(
+              onClick = openPreview,
+              needsUser = scopedBrowserStatus?.status == "needs_user",
+              pillColor = headerFill,
+              modifier = Modifier.size(44.dp),
+            )
           }
           ChatContinuousReadButton(
             state = reader.state,
@@ -6053,15 +6141,27 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
       }
     }
   if (taskHeader) taskChrome({ onMessageSearchOpenChange(true) }, { optionsOpen = true }, {
-    ChatContinuousReadButton(
-      state = reader.state,
-      enabled = canToggleContinuousRead,
-      searchOpen = messageSearchOpen,
-      pillColor = floatingPillSurfaceColor(MaterialTheme.colorScheme),
-      onToggleContinuous = toggleContinuousRead,
-      onTogglePlayback = reader::toggle,
-      onStopPlayback = { reader.stop() },
-    )
+    val taskBrowserStatus = LocalBrowserPreviewStatus.current
+    val taskPillColor = floatingPillSurfaceColor(MaterialTheme.colorScheme)
+    Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
+      LocalBrowserPreviewOpen.current?.let { openPreview ->
+        BrowserPreviewHeaderButton(
+          onClick = openPreview,
+          needsUser = taskBrowserStatus?.status == "needs_user",
+          pillColor = taskPillColor,
+          modifier = Modifier.size(44.dp),
+        )
+      }
+      ChatContinuousReadButton(
+        state = reader.state,
+        enabled = canToggleContinuousRead,
+        searchOpen = messageSearchOpen,
+        pillColor = taskPillColor,
+        onToggleContinuous = toggleContinuousRead,
+        onTogglePlayback = reader::toggle,
+        onStopPlayback = { reader.stop() },
+      )
+    }
   })
   if (showConnectionWait && connection.clarification == null && connection.activeSecretRequest == null) Box(modifier = Modifier.align(Alignment.BottomCenter)
     .padding(start = 16.dp, end = 16.dp, bottom = bottomChromeHeight + 8.dp)) {
@@ -7912,15 +8012,22 @@ private fun SessionFilesDetails(panel: ContextPanelUiState,
     }
   }
   Column(modifier = Modifier.fillMaxWidth().fillMaxHeight(0.9f)
-    .padding(horizontal = 20.dp, vertical = 8.dp),
+    .padding(vertical = 8.dp),
     verticalArrangement = Arrangement.spacedBy(12.dp)) {
-    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = XopcDesignTokens.SheetPaddingX),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
       Text(stringResource(R.string.assistant_session_files),
         style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
         modifier = Modifier.weight(1f))
       TextButton(onClick = onClose) { Text("×") }
     }
     if (selected == null) {
+      Column(
+        modifier = Modifier.fillMaxWidth().weight(1f).padding(horizontal = XopcDesignTokens.SheetPaddingX),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
       OutlinedTextField(query, onValueChange = { query = it.take(4096) },
         modifier = Modifier.fillMaxWidth().testTag("session-files-search"),
         label = { Text(stringResource(R.string.assistant_reference_search)) },
@@ -7954,13 +8061,22 @@ private fun SessionFilesDetails(panel: ContextPanelUiState,
           }
         }
       }
+      }
     } else {
       val file = selected!!
-      Text(file.name, style = MaterialTheme.typography.titleMedium)
-      Text(file.relativePath, style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant)
+      Column(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = XopcDesignTokens.SheetPaddingX),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+      ) {
+        Text(file.name, style = MaterialTheme.typography.titleMedium)
+        Text(file.relativePath, style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant)
+      }
       if (content == null) BrandLoadingPanel(modifier = Modifier.testTag("session-file-loading"))
-      else if (content!!.isEmpty()) Text(stringResource(R.string.notes_file_preview_unavailable))
+      else if (content!!.isEmpty()) Text(
+        stringResource(R.string.notes_file_preview_unavailable),
+        modifier = Modifier.padding(horizontal = XopcDesignTokens.SheetPaddingX),
+      )
       else if (isBitmapPreview(file.name, file.mimeType)) {
         val bytes = content!!
         val decoded by produceState<Pair<Boolean, Bitmap?>>(false to null, bytes) {
@@ -7971,7 +8087,10 @@ private fun SessionFilesDetails(panel: ContextPanelUiState,
         else if (bitmap != null) Image(bitmap.asImageBitmap(), file.name,
           modifier = Modifier.fillMaxWidth().weight(1f).testTag("session-file-image"),
           contentScale = ContentScale.Fit)
-        else Text(stringResource(R.string.notes_file_preview_unavailable))
+        else Text(
+          stringResource(R.string.notes_file_preview_unavailable),
+          modifier = Modifier.padding(horizontal = XopcDesignTokens.SheetPaddingX),
+        )
       } else FilePreviewContent(file.name, file.mimeType, content!!,
         modifier = Modifier.fillMaxWidth().weight(1f).testTag("session-file-preview"))
     }

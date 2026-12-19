@@ -629,13 +629,30 @@ internal data class MobileNavSnapshot(
   /**
    * Atomically clears all tab stacks, closes sidebar, and resets to Ada root on gateway switch/removal.
    */
-  fun resetForGatewaySwitch(): MobileNavSnapshot = MobileNavSnapshot(
-    selectedTab = MobileTab.Conversations,
-    stacks = defaultStacks(),
-    sidebarOpen = false,
-    pinnedSpaceIds = emptySet(),
-    rootScrollToTopRevision = emptyMap(),
-  )
+  fun resetForGatewaySwitch(
+    initialConversationId: String? = null,
+    initialAgentId: String = "main",
+  ): MobileNavSnapshot {
+    val initialStacks = if (initialConversationId != null) {
+      defaultStacks() + (
+        MobileTab.Conversations to listOf(
+          MobileRoute.SessionChat(
+            conversationId = initialConversationId,
+            agentId = initialAgentId,
+          ),
+        )
+      )
+    } else {
+      defaultStacks()
+    }
+    return MobileNavSnapshot(
+      selectedTab = MobileTab.Conversations,
+      stacks = initialStacks,
+      sidebarOpen = false,
+      pinnedSpaceIds = emptySet(),
+      rootScrollToTopRevision = emptyMap(),
+    )
+  }
 
   fun setPinnedSpaceIds(ids: Set<String>): MobileNavSnapshot {
     if (ids == pinnedSpaceIds) return this
@@ -784,8 +801,11 @@ internal class MobileTabNavState(initial: MobileNavSnapshot = MobileNavSnapshot(
     sidebarOpenOverride: Boolean = sidebarOpen,
   ): Boolean = snapshot.canHandleBack(isPaired, hasTransientUi, sidebarOpenOverride)
 
-  fun resetForGatewaySwitch() {
-    snapshot = snapshot.resetForGatewaySwitch()
+  fun resetForGatewaySwitch(
+    initialConversationId: String? = null,
+    initialAgentId: String = "main",
+  ) {
+    snapshot = snapshot.resetForGatewaySwitch(initialConversationId, initialAgentId)
   }
 
   fun replaceTop(route: MobileRoute, tab: MobileTab = selectedTab) {

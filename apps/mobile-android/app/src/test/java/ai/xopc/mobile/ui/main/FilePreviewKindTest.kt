@@ -25,8 +25,19 @@ class FilePreviewKindTest {
   @Test fun safePreviewHtmlKeepsCspBeforeUntrustedMarkupAndBlocksSvgScripts() {
     val bypassed = safePreviewHtml("<script>window.x=1</script><head></head><body>ok</body>", enableScripts = true)
     assertTrue(bypassed.indexOf("Content-Security-Policy") < bypassed.indexOf("<script>"))
-    val svg = safePreviewHtml("<svg><script>alert(1)</script></svg>", enableScripts = false)
+    val svg = safePreviewHtml("<svg><script>alert(1)</script></svg>", enableScripts = false, isSvg = true)
     assertTrue(svg.contains("script-src 'none'"))
+    assertTrue(svg.contains("svg{width:100%;max-width:100%;height:auto;max-height:100%;display:block}"))
+  }
+
+  @Test fun safePreviewHtmlNormalizesConflictingViewportMetaTags() {
+    val desktopHtml = "<!doctype html><html><head>" +
+      "<meta name=\"viewport\" content=\"width=1024, initial-scale=0.5\">" +
+      "<title>Desktop</title></head><body><p>Report</p></body></html>"
+    val normalized = safePreviewHtml(desktopHtml, enableScripts = true)
+    assertFalse(normalized.contains("width=1024"))
+    assertEquals(1, Regex("<meta\\b[^>]*name=\"viewport\"", RegexOption.IGNORE_CASE).findAll(normalized).count())
+    assertTrue(normalized.contains("<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"))
   }
 
   @Test fun prepareHtmlPreviewDocumentIsolatesOriginsAndPreservesLargeDocuments() {

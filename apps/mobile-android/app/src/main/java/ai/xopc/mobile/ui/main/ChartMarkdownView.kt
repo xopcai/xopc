@@ -102,8 +102,10 @@ internal fun ChartMarkdownView(source: String, closed: Boolean, modifier: Modifi
   DisposableEffect(id) { onDispose { ChartWebBudget.release(id) } }
   val active = id in ChartWebBudget.active
   @Composable fun content(fullscreen: Boolean) {
-    Column(Modifier.fillMaxWidth().padding(8.dp)) {
-      Row {
+    val contentPad = if (fullscreen) 0.dp else 8.dp
+    val innerHorizontalPad = if (fullscreen) 8.dp else 0.dp
+    Column(Modifier.fillMaxWidth().padding(contentPad)) {
+      Row(Modifier.padding(horizontal = innerHorizontalPad)) {
         TextButton(onClick = {
           if (onCopy != null) onCopy(source) else context.getSystemService(ClipboardManager::class.java)
             ?.setPrimaryClip(ClipData.newPlainText("Chart JSON", source))
@@ -117,13 +119,13 @@ internal fun ChartMarkdownView(source: String, closed: Boolean, modifier: Modifi
         }) { Text(stringResource(R.string.chart_share_image)) }
         TextButton(onClick = { showSource = !showSource }) { Text(stringResource(R.string.chart_source)) }
       }
-      if (!closed) Text(stringResource(R.string.chart_waiting))
-      else if (!allowed) Text(stringResource(R.string.chart_too_large))
+      if (!closed) Text(stringResource(R.string.chart_waiting), Modifier.padding(horizontal = innerHorizontalPad))
+      else if (!allowed) Text(stringResource(R.string.chart_too_large), Modifier.padding(horizontal = innerHorizontalPad))
       else if (active) ChartWebContent(source, id, fullscreen, handle, height, onHeight = { height = it }, onRendered = { success ->
         rendered = success; error = !success
-      }) else Text(stringResource(R.string.chart_deferred), Modifier.height(height.dp))
-      if (error) Text(stringResource(R.string.chart_invalid))
-      if (showSource) Text(source.take(4096), style = MaterialTheme.typography.bodySmall)
+      }) else Text(stringResource(R.string.chart_deferred), Modifier.height(height.dp).padding(horizontal = innerHorizontalPad))
+      if (error) Text(stringResource(R.string.chart_invalid), Modifier.padding(horizontal = innerHorizontalPad))
+      if (showSource) Text(source.take(4096), Modifier.padding(horizontal = innerHorizontalPad), style = MaterialTheme.typography.bodySmall)
     }
   }
   Card(
@@ -145,8 +147,7 @@ internal fun ChartMarkdownView(source: String, closed: Boolean, modifier: Modifi
       Modifier
         .fillMaxWidth()
         .weight(1f)
-        .verticalScroll(rememberScrollState())
-        .padding(horizontal = 12.dp, vertical = 8.dp),
+        .verticalScroll(rememberScrollState()),
     ) {
       content(true)
     }

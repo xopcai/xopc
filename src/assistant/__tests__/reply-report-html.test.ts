@@ -47,6 +47,8 @@ describe('reply-report-html', () => {
     expect(rendered.html).toContain('target="_blank" rel="noopener noreferrer"');
     expect(rendered.html).toContain('@media (prefers-color-scheme: dark)');
     expect(rendered.html).toContain('@media print');
+    expect(rendered.html).toContain('.page { padding: 0 0 28px; }');
+    expect(rendered.html).toContain('.sheet { border: 0; border-radius: 0; padding: 16px 14px; }');
     // Leading duplicate H1 is stripped so the title is not rendered twice.
     expect(rendered.html.match(/<h1\b/g)).toHaveLength(1);
     expect(rendered.sectionCount).toBe(3);

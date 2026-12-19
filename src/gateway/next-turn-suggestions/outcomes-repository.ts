@@ -37,6 +37,8 @@ export type StoredSuggestionOutcome = {
   createdAt: number;
   deleteAfter: number;
   synthesizedAt: number | null;
+  phaseIndex?: number | null;
+  phaseReason?: string | null;
 };
 
 const OUTCOME_TTL_MS = 14 * 86_400_000;
@@ -85,9 +87,11 @@ export function recordSuggestionOutcomeFromFollowUp(input: {
     return null;
   }
 
-  const latest = readLatestReadySuggestionForConversation(input.conversationId);
+  const latest = readLatestReadySuggestionForConversation(input.conversationId, now);
   if (!latest) return null;
-  if (latest.updatedAt > 0 && now - latest.updatedAt > FOLLOW_UP_WINDOW_MS) return null;
+  const phaseActive = latest.servedAt <= now && now < latest.expiresAt;
+  const sinceEnd = latest.expiresAt > 0 ? now - latest.expiresAt : now - latest.updatedAt;
+  if (!phaseActive && sinceEnd > FOLLOW_UP_WINDOW_MS) return null;
 
   const db = getSqliteDatabase();
   const alreadyRecorded = db.prepare(`SELECT 1 FROM next_turn_suggestion_outcomes
@@ -162,8 +166,8 @@ export function recordSuggestionOutcomeFromFollowUp(input: {
       outcome_id, conversation_id, agent_id, locale, suggestion_id, source_run_id,
       suggested_prompt, suggested_intent, suggested_style, candidates_summary_json,
       feedback_state, actual_next_preview, actual_next_char_len, actual_next_hash,
-      created_at, delete_after, synthesized_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`).run(
+      created_at, delete_after, synthesized_at, phase_index, phase_reason
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`).run(
       outcomeId,
       input.conversationId,
       latest.agentId,
@@ -180,6 +184,8 @@ export function recordSuggestionOutcomeFromFollowUp(input: {
       actualNextHash,
       now,
       deleteAfter,
+      latest.phaseIndex,
+      latest.phaseReason,
     );
   });
 
@@ -188,6 +194,8 @@ export function recordSuggestionOutcomeFromFollowUp(input: {
     agentId: latest.agentId,
     suggestionId: latest.suggestionId,
     feedbackState,
+    phaseIndex: latest.phaseIndex,
+    phaseReason: latest.phaseReason,
     actualNextCharLen: trimmed.length,
   }, 'Recorded next turn suggestion outcome');
 
@@ -209,6 +217,8 @@ export function recordSuggestionOutcomeFromFollowUp(input: {
     createdAt: now,
     deleteAfter,
     synthesizedAt: null,
+    phaseIndex: latest.phaseIndex,
+    phaseReason: latest.phaseReason,
   };
 }
 
@@ -230,6 +240,8 @@ type OutcomeRow = {
   created_at: number;
   delete_after: number;
   synthesized_at: number | null;
+  phase_index: number | null;
+  phase_reason: string | null;
 };
 
 function fromRow(row: OutcomeRow): StoredSuggestionOutcome {
@@ -251,6 +263,8 @@ function fromRow(row: OutcomeRow): StoredSuggestionOutcome {
     createdAt: row.created_at,
     deleteAfter: row.delete_after,
     synthesizedAt: row.synthesized_at,
+    phaseIndex: row.phase_index,
+    phaseReason: row.phase_reason,
   };
 }
 
