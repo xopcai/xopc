@@ -2889,13 +2889,11 @@ html.dark .ag-dock {
 
 .ag-approval-rect {
   position: absolute;
-  left: 0;
-  top: 0;
   border-radius: 8px;
   border: 2px solid var(--color-warning-solid);
   background: color-mix(in srgb, var(--color-warning-solid) 14%, transparent);
   box-shadow: 0 0 18px color-mix(in srgb, var(--color-warning-solid) 32%, transparent);
-  animation: gentle-pulse 1.8s ease-in-out infinite;
+  animation: ag-glow-breathe 1.8s ease-in-out infinite;
 }
 
 .ag-approval-pill {

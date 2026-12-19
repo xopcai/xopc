@@ -180,6 +180,7 @@ function createDemo(
       || phase === 'ag_acting'
       || phase === 'ag_waiting'
       || scenario.id === '23'
+      || scenario.id === '24'
       || terminalPhases.includes(phase)
       || phase === 'resuming',
     delivered,
@@ -1976,6 +1977,7 @@ function AnchoredApprovalPill({
   question,
   impact,
   targetRect,
+  viewportHeight,
   onApprove,
   onDeny,
 }: {
@@ -1984,6 +1986,7 @@ function AnchoredApprovalPill({
   question: string;
   impact?: string;
   targetRect?: TargetRect | null;
+  viewportHeight?: number;
   onApprove: () => void;
   onDeny: () => void;
 }) {
@@ -1994,6 +1997,11 @@ function AnchoredApprovalPill({
     const timer = window.setTimeout(() => setArmed(true), 350);
     return () => window.clearTimeout(timer);
   }, [operation, destination]);
+
+  // Anchor card cleanly ABOVE targetRect when target sits in the lower viewport so the target button stays 100% visible.
+  const pillStyle = targetRect && viewportHeight && targetRect.top > 180
+    ? { bottom: `${Math.max(14, viewportHeight - targetRect.top + 10)}px` }
+    : undefined;
 
   return (
     <div
@@ -2006,13 +2014,14 @@ function AnchoredApprovalPill({
           className="ag-approval-rect"
           aria-hidden="true"
           style={{
-            transform: `translate3d(${targetRect.left}px, ${targetRect.top}px, 0)`,
+            left: `${targetRect.left}px`,
+            top: `${targetRect.top}px`,
             width: `${targetRect.width}px`,
             height: `${targetRect.height}px`,
           }}
         />
       ) : null}
-      <div className="ag-approval-pill" role="dialog" aria-label="浏览器操作审批">
+      <div className="ag-approval-pill" style={pillStyle} role="dialog" aria-label="浏览器操作审批">
         <div className="ag-approval-head">
           <ShieldAlert size={14} className="ag-approval-ic" aria-hidden="true" />
           <strong>{operation}</strong>
@@ -2058,7 +2067,7 @@ function BrowserPane({
   const { phase } = demo;
   const viewportRef = useRef<HTMLDivElement>(null);
   const isChrome = scenario.source === 'Chrome' || demo.sourceOverride === 'Chrome';
-  const isMotionShowcase = scenario.id === '23';
+  const isMotionShowcase = scenario.id === '23' || scenario.id === '24';
   const sourceLabel = isChrome ? `电脑 Chrome · ${siteName}` : siteName;
   const managed = activePhases.includes(phase);
   const showAddress = !privacy && phase !== 'setup' && phase !== 'vault_manage' && phase !== 'mobile_bg' && phase !== 'profile_manage';
@@ -2069,6 +2078,7 @@ function BrowserPane({
   // Antigravity overlay & motion showcase state
   const [motionPaused, setMotionPaused] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
+  const [viewportTick, setViewportTick] = useState(0);
   const [escArmed, setEscArmed] = useState(false);
   const lastEscAtRef = useRef(0);
   const escTimerRef = useRef<number | undefined>(undefined);
@@ -2133,6 +2143,14 @@ function BrowserPane({
     return { rect, cursor };
   }, []);
 
+  useEffect(() => {
+    const root = viewportRef.current;
+    if (!root || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => setViewportTick(t => t + 1));
+    ro.observe(root);
+    return () => ro.disconnect();
+  }, [fullscreen, isMobileView, phase]);
+
   // Reset showcase state whenever scenario or phase changes
   useEffect(() => {
     setMotionPaused(false);
@@ -2143,6 +2161,8 @@ function BrowserPane({
     if (isMotionShowcase) {
       if (phase === 'ag_acting') {
         setShowcase({ filterText: '', typing: false, checked: [false, false], exported: false, pressedTarget: null });
+      } else if (phase === 'approval') {
+        setShowcase({ filterText: '2026', typing: false, checked: [true, true], exported: false, pressedTarget: null });
       } else if (phase === 'ag_waiting' || phase === 'human') {
         setShowcase({ filterText: '2026', typing: false, checked: [true, false], exported: false, pressedTarget: null });
       } else {
@@ -2249,6 +2269,17 @@ function BrowserPane({
     };
   }, [isMotionShowcase, phase, motionStep, isMobileView, measureTarget]);
 
+  // Keep target box & cursor aligned when viewport resizes (e.g. toggling fullscreen) without replaying click animations.
+  useLayoutEffect(() => {
+    if (!isMotionShowcase || phase !== 'ag_acting') return;
+    const current = showcaseTargets[motionStep % 4];
+    const m = measureTarget(current.key);
+    if (m) {
+      setTargetRect(m.rect);
+      setCursorPos(m.cursor);
+    }
+  }, [fullscreen, isMotionShowcase, measureTarget, motionStep, phase, viewportTick]);
+
   // Standard running / resuming scenarios: measure active DriveFiles row synced with `frame`
   useEffect(() => {
     if (isMotionShowcase || overlayMode !== 'acting') return;
@@ -2277,13 +2308,14 @@ function BrowserPane({
     return () => {
       timers.forEach(t => window.clearTimeout(t));
     };
-  }, [isMotionShowcase, overlayMode, frame, isMobileView, phase, measureTarget]);
+  }, [isMotionShowcase, overlayMode, frame, isMobileView, phase, measureTarget, fullscreen, viewportTick]);
 
-  // Clear target box when not acting (except Scenario 23 approval, which anchors onto the real Export button)
+  // Clear target box when not acting (except approval on motion showcase, which anchors onto the real Export button)
   useEffect(() => {
-    if (isMotionShowcase && phase === 'approval') {
+    if (phase === 'approval') {
+      const targetKey = isMotionShowcase ? 'export' : 'row-2';
       const sync = () => {
-        const m = measureTarget('export');
+        const m = measureTarget(targetKey);
         if (m) setTargetRect(m.rect);
       };
       sync();
@@ -2299,7 +2331,7 @@ function BrowserPane({
     if (overlayMode === 'off' || overlayMode === 'waiting') {
       setRipple(null);
     }
-  }, [isMotionShowcase, measureTarget, overlayMode, phase]);
+  }, [isMotionShowcase, measureTarget, overlayMode, phase, fullscreen, viewportTick]);
 
   const activeTargetMeta = isMotionShowcase
     ? showcaseTargets[motionStep % 4]
@@ -2639,6 +2671,7 @@ function BrowserPane({
                   ? '2026年Q4财务对账单.pdf (1.4 MB)'
                   : 'months: 2026-11, 2026-12\nformat: csv'}
                 targetRect={targetRect}
+                viewportHeight={viewportRef.current?.clientHeight}
                 onApprove={() => (phase === 'upload_confirm' ? actions.approveUpload(true) : actions.approve(true))}
                 onDeny={() => (phase === 'upload_confirm' ? actions.approveUpload(false) : actions.approve(false))}
               />
