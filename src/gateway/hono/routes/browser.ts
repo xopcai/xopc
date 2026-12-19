@@ -1,5 +1,4 @@
 /** Browser Control status and driver diagnostics. */
-import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { bodyLimit } from 'hono/body-limit';
 import { getConnInfo } from '@hono/node-server/conninfo';
@@ -20,6 +19,7 @@ import type { AuthenticatedRouteDeps } from './deps.js';
 import { getGatewayPrincipal } from '../../security/gateway-principal.js';
 import { hasGatewayScope } from '../../security/gateway-scopes.js';
 import { browserAssistance, BrowserAssistanceError } from '../../../browser/assistance.js';
+import { runProcess } from '../../../process/run-process.js';
 import { getDevice } from '../../../storage/sqlite/device-access-repository.js';
 import {
   deleteBrowserTabBinding,
@@ -448,7 +448,7 @@ export function registerBrowserRoutes(authenticated: Hono, deps: AuthenticatedRo
         }, 409);
       }
       if (process.platform === 'darwin') {
-        execFile('open', ['-a', 'Google Chrome'], () => {});
+        void runProcess({ program: 'open', args: ['-a', 'Google Chrome'], timeoutMs: 5_000, maxOutputBytes: 8_192 });
       }
       return c.json({ ok: true, focused: true });
     } catch (error) {
