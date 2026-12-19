@@ -1,14 +1,11 @@
-import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { cp, mkdtemp, readdir, realpath, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve, sep } from 'node:path';
-import { promisify } from 'node:util';
 
+import { runProcessChecked } from '../../process/run-process.js';
 import { prepareSafeToolEnv } from '../sandbox/sanitize-env-vars.js';
-
-const execFileAsync = promisify(execFile);
 
 export interface WorkspaceCheckpointRecord {
   id: string;
@@ -44,13 +41,17 @@ async function runGitWithEnv(
   args: string[],
   extraEnv: Record<string, string> = {},
 ): Promise<string> {
-  const { stdout } = await execFileAsync('git', ['-c', 'core.fsmonitor=false', ...args], {
+  const result = await runProcessChecked({
+    program: 'git',
+    args: ['-c', 'core.fsmonitor=false', ...args],
     cwd,
     env: { ...prepareSafeToolEnv(process.env), ...extraEnv },
-    timeout: GIT_TIMEOUT_MS,
-    maxBuffer: 16 * 1024 * 1024,
+    timeoutMs: GIT_TIMEOUT_MS,
+    maxOutputBytes: 16 * 1024 * 1024,
+    terminationPolicy: 'tree',
   });
-  return stdout;
+  if (result.outputTruncated) throw new Error('Git checkpoint output exceeded 16 MiB');
+  return result.stdout;
 }
 
 async function detectGitRoot(workspace: string): Promise<string | undefined> {

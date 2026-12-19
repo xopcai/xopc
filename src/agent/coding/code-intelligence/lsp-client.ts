@@ -1,8 +1,9 @@
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { accessSync, constants, existsSync, readFileSync } from 'node:fs';
 import { delimiter, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import { spawnStdioProcess } from '../../../process/run-process.js';
 import { prepareSafeToolEnv } from '../../sandbox/sanitize-env-vars.js';
 import { resolvePositionInText } from './outline-fallback.js';
 import type {
@@ -117,10 +118,11 @@ class StdioLspSession {
     args: readonly string[],
     private readonly onClose: () => void,
   ) {
-    this.proc = spawn(executable, [...args], {
+    this.proc = spawnStdioProcess({
+      program: executable,
+      args,
       cwd: workspace,
       env: prepareSafeToolEnv(process.env),
-      stdio: ['pipe', 'pipe', 'pipe'],
     });
     this.proc.unref();
     this.proc.stdout.on('data', (chunk: Buffer) => this.handleData(chunk));

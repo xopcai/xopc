@@ -110,8 +110,10 @@ export async function runProcessChecked(spec: ProcessSpec): Promise<ProcessResul
 }
 
 /** Read stdout for a bounded probe used during synchronous executable discovery. */
-export function readProcessStdoutSync(spec: Pick<ProcessSpec, 'program' | 'args' | 'timeoutMs'>): string {
+export function readProcessStdoutSync(spec: Pick<ProcessSpec, 'program' | 'args' | 'cwd' | 'env' | 'timeoutMs'>): string {
   return execFileSync(spec.program, [...(spec.args ?? [])], {
+    cwd: spec.cwd,
+    env: spec.env,
     encoding: 'utf8',
     timeout: spec.timeoutMs ?? undefined,
     maxBuffer: DEFAULT_MAX_OUTPUT_BYTES,

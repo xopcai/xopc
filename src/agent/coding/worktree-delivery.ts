@@ -1,18 +1,16 @@
-import { execFile } from 'node:child_process';
 import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { promisify } from 'node:util';
 
 import { LocalWorktreeManager } from '../../execution-environments/local-worktree-manager.js';
 import { ExecutionEnvironmentStore } from '../../execution-environments/store.js';
 import { inspectGitRepository } from '../../execution-environments/git.js';
 import type { ExecutionEnvironment } from '../../execution-environments/types.js';
+import { runProcessChecked } from '../../process/run-process.js';
 import { prepareSafeToolEnv } from '../sandbox/sanitize-env-vars.js';
 import { analyzeDiffTestIntegrity, type TestIntegrityReport } from './test-integrity.js';
 import { createWorkspaceCheckpoint, type WorkspaceCheckpointRecord } from './workspace-checkpoint.js';
 
-const execFileAsync = promisify(execFile);
 const GIT_TIMEOUT_MS = 30_000;
 
 export interface WorktreeDeliveryInspectResult {
@@ -48,13 +46,17 @@ export interface WorktreeDeliveryOptions {
 }
 
 async function runGitEnv(cwd: string, args: string[], extraEnv: Record<string, string> = {}): Promise<string> {
-  const { stdout } = await execFileAsync('git', ['-c', 'core.fsmonitor=false', ...args], {
+  const result = await runProcessChecked({
+    program: 'git',
+    args: ['-c', 'core.fsmonitor=false', ...args],
     cwd,
     env: { ...prepareSafeToolEnv(process.env), ...extraEnv },
-    timeout: GIT_TIMEOUT_MS,
-    maxBuffer: 16 * 1024 * 1024,
+    timeoutMs: GIT_TIMEOUT_MS,
+    maxOutputBytes: 16 * 1024 * 1024,
+    terminationPolicy: 'tree',
   });
-  return stdout;
+  if (result.outputTruncated) throw new Error('Git delivery output exceeded 16 MiB');
+  return result.stdout;
 }
 
 async function canonical(path: string): Promise<string> {
