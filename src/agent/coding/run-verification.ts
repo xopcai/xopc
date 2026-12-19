@@ -2,6 +2,8 @@ import type { AfterToolCallContext, AgentToolResult } from '@earendil-works/pi-a
 
 import { extname, resolve } from 'node:path';
 
+import { analyzeDiffTestIntegrity, type TestIntegrityFinding } from './test-integrity.js';
+import { runPreFinishRepoHooks } from './repo-hooks.js';
 import { classifyVerificationCommand } from './verification-command.js';
 import { readWorkspaceRevision } from './workspace-revision.js';
 
@@ -15,7 +17,7 @@ export interface CodingVerificationEvidence {
   logPath?: string;
 }
 
-const READ_ONLY_TOOLS = new Set(['read_file', 'grep', 'find', 'list_dir', 'list_directory', 'update_plan', 'session_status']);
+const READ_ONLY_TOOLS = new Set(['read_file', 'grep', 'find', 'list_dir', 'list_directory', 'code_intelligence', 'update_plan', 'session_status']);
 
 function record(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' ? value as Record<string, unknown> : {};
@@ -33,6 +35,7 @@ type VerificationOptions = {
   workspace?: string;
   trackWorkspace?: boolean;
   deferWorkspaceSnapshot?: boolean;
+  isWorkspaceTrusted?: (path: string) => boolean | null | undefined;
 };
 
 type VerificationSummary = {
@@ -65,6 +68,7 @@ export class RunVerification {
   private readonly successfulCommands = new Map<string, string>();
   private readonly editedProse = new Set<string>();
   private readonly inspectedProse = new Map<string, string>();
+  private testIntegrityWarnings: TestIntegrityFinding[] = [];
 
   constructor(private readonly snapshot: () => Promise<string | undefined>, private readonly options: VerificationOptions = {}) {
     this.snapshotStarted = options.deferWorkspaceSnapshot !== true;
@@ -133,19 +137,52 @@ export class RunVerification {
     const revision = signal?.aborted || READ_ONLY_TOOLS.has(toolCall.name) ? this.revision : await this.snapshot();
     const details = record(result.details);
     const isError = toolResultFailed(result, context.isError);
-    const mutation = toolCall.name === 'apply_patch' || toolCall.name === 'write_file';
+    const mutation = toolCall.name === 'apply_patch'
+      || toolCall.name === 'write_file'
+      || (toolCall.name === 'worktree_delivery' && record(args).action === 'apply' && details.applied === true)
+      || (toolCall.name === 'workspace_checkpoint' && record(args).action === 'restore');
     this.observeRevision(revision, mutation && !isError);
     if (mutation && !isError) this.proseOnly &&= editsOnlyProse(toolCall.name, record(args));
     if (mutation && !isError) this.changed = true;
     if (mutation && !isError && this.proseOnly) {
       for (const path of mutationPaths(toolCall.name, record(args))) this.editedProse.add(resolve(this.options.workspace ?? '.', path));
     }
+    const mergeIntegrityFindings = (incoming: readonly TestIntegrityFinding[]) => {
+      const seen = new Set(this.testIntegrityWarnings.map(w => `${w.kind}:${w.file}`));
+      for (const item of incoming) {
+        const key = `${item.kind}:${item.file}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          this.testIntegrityWarnings.push(item);
+        }
+      }
+    };
+    if (toolCall.name === 'apply_patch' && !isError && typeof details.diff === 'string') {
+      const report = analyzeDiffTestIntegrity(details.diff);
+      if (report.suspicious) {
+        mergeIntegrityFindings(report.findings);
+      }
+    }
+    if (toolCall.name === 'worktree_delivery' && !isError && record(args).action === 'apply' && details.applied === true) {
+      const report = details.testIntegrity as { suspicious?: boolean; findings?: TestIntegrityFinding[] } | undefined;
+      if (report?.suspicious && Array.isArray(report.findings)) {
+        mergeIntegrityFindings(report.findings);
+      }
+    }
+    if (toolCall.name === 'review_workspace' && !isError) {
+      const report = details.testIntegrity as { suspicious?: boolean; findings?: TestIntegrityFinding[] } | undefined;
+      this.testIntegrityWarnings = report?.suspicious && Array.isArray(report.findings) ? report.findings : [];
+    }
     if (toolCall.name === 'read_file' && !isError && revision && revision === before && details.truncated === false && details.offset === 1 && typeof record(args).path === 'string') {
       this.inspectedProse.set(resolve(this.options.workspace ?? '.', record(args).path as string), revision);
     }
     const command = toolCall.name === 'exec_command' || toolCall.name === 'managed_job' || toolCall.name === 'language_diagnostics' || toolCall.name === 'review_workspace'
       ? String(details.command ?? record(args).cmd ?? '') : '';
-    const kind = toolCall.name === 'review_workspace' && details.complete === true ? 'diff-review' : toolCall.name === 'language_diagnostics' && details.diagnosticEngine === 'typescript' ? 'check' : classifyVerificationCommand(command);
+    const kind = toolCall.name === 'review_workspace' && details.complete === true
+      ? 'diff-review'
+      : toolCall.name === 'language_diagnostics' && (details.diagnosticEngine === 'typescript' || details.diagnosticEngine === 'lsp')
+        ? 'check'
+        : classifyVerificationCommand(command);
     let verification: CodingVerificationEvidence | undefined;
     if (kind && details.status !== 'running') {
       const observedBefore = typeof details.startRevision === 'string' ? details.startRevision : before;
@@ -169,9 +206,13 @@ export class RunVerification {
     }
     const verificationHint = this.options.required !== false && !kind && toolCall.name === 'exec_command' && pending.includes('check')
       ? 'This command did not record a check; repeating it will not supply missing evidence. Use the existing test runner as a standalone command. If the task has no tests and needs executable assertions, write one test file and run node --test path/to/file.test.mjs (never combine --test with --eval/-e); do not create another competing script. Finish requested files first; use cwd instead of cd, chains, or pipes.' : '';
+    const integrityNotice = this.testIntegrityWarnings.length > 0 && (toolCall.name === 'apply_patch' || toolCall.name === 'review_workspace')
+      ? `Test integrity alert: ${this.testIntegrityWarnings.map(w => w.detail).join('; ')}. Do not weaken or skip assertions to force green checks; justify any intentional test contract change or run delegate_subagent(mode="review").`
+      : '';
     const receipt = this.options.required !== false && this.changed && (mutation || command) ? [
       `Verification pending for current files: ${pending.length ? pending.map(item => item === 'diff-review' ? this.hasTool('review_workspace') ? 'review_workspace' : 'content inspection' : 'standalone assertion test').join(', ') : 'none'}.`,
       verificationHint,
+      integrityNotice,
       verification?.kind === 'check' && verification.status === 'failed' ? 'Resolve the failing assertion against current requirements and source facts before rerunning. Fix the discrepancy, not the expected value blindly; inspect the environment only for an actual runtime error.' : '',
       repeatedSuccess ? 'This exact command already succeeded on the same workspace revision. Reuse its result; rerun only for a concrete freshness requirement or changed inputs.' : '',
     ].filter(Boolean).join(' ') : '';
@@ -243,16 +284,24 @@ export class RunVerification {
     const checked = !this.pendingEvidence().includes('check');
     const reviewed = current.some((item) => item.kind === 'diff-review' && item.status === 'passed');
     const failed = current.filter((item) => item.kind === 'check' && item.status === 'failed');
+    const failedHooks = this.options.workspace
+      ? (await runPreFinishRepoHooks(this.options.workspace, { isWorkspaceTrusted: this.options.isWorkspaceTrusted })).filter(h => !h.ok)
+      : [];
     // Missing capabilities remain unverified; another model turn cannot supply them.
-    if (!this.pendingEvidence().some(kind => kind === 'check'
+    const needsBasicEvidence = this.pendingEvidence().some(kind => kind === 'check'
       ? this.hasTool('exec_command') || this.hasTool('language_diagnostics')
-      : this.hasTool('review_workspace'))) return '';
-    if (checked && reviewed && failed.length === 0) return '';
+      : this.hasTool('review_workspace'));
+    if (!needsBasicEvidence && failedHooks.length === 0) return '';
+    if (checked && reviewed && failed.length === 0 && failedHooks.length === 0) return '';
     return [
       'Workspace changes still need verification against the current files.',
-      ...(!reviewed ? [this.hasTool('review_workspace') ? 'Inspect tracked and untracked changes using `review_workspace`.' : 'Inspect final content with available read tools; report any verification that cannot be completed.'] : []),
-      ...(!checked ? [this.hasTool('exec_command') ? 'Run the smallest meaningful check as a direct command using exec_command.' : 'A behavior check is still missing; use available verification tools or report why it is unavailable.'] : []),
+      ...(!reviewed && this.hasTool('review_workspace') ? ['Inspect tracked and untracked changes using `review_workspace`.'] : []),
+      ...(!checked && needsBasicEvidence ? [this.hasTool('exec_command') ? 'Run the smallest meaningful check as a direct command using exec_command.' : 'A behavior check is still missing; use available verification tools or report why it is unavailable.'] : []),
       ...failed.map((item) => `Resolve or explicitly report the failed check: ${item.command}`),
+      ...failedHooks.map((hook) => `Resolve failed repo preFinish hook "${hook.name}" (${hook.command}): ${(hook.blockedReason ?? hook.output) || `exit ${hook.exitCode}`}`),
+      ...(this.testIntegrityWarnings.length > 0
+        ? [`Address test-integrity warnings (${this.testIntegrityWarnings.map(w => w.detail).join('; ')}) and verify with independent diff review before claiming completion.`]
+        : []),
       'If a check is unavailable or unrelated to the requested change, report what remains unverified and why. Do not claim verified completion.',
     ].join('\n');
   }

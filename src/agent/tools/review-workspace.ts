@@ -8,6 +8,7 @@ import type { AgentTool } from '@earendil-works/pi-agent-core';
 import { checkedFilePath, readWorkspaceFile } from '../sandbox/fileAccess.js';
 import { evaluateFilePolicy } from '../sandbox/exec-policy.js';
 import { prepareSafeToolEnv } from '../sandbox/sanitize-env-vars.js';
+import { analyzeDiffTestIntegrity } from '../coding/test-integrity.js';
 import { readWorkspaceRevision } from '../coding/workspace-revision.js';
 
 const exec = promisify(execFile);
@@ -69,8 +70,23 @@ export function createReviewWorkspaceTool(workspace: string): AgentTool {
       }
       complete &&= text.length <= 200_000;
       const endRevision = await readWorkspaceRevision(cwd);
-      return { content: [{ type: 'text', text: `Workspace changes against HEAD (including pre-existing changes):\n${text.slice(0, 200_000) || '(clean)'}${complete ? '' : '\n[Incomplete view]'}` }],
-        details: { status: 'success', command: 'review_workspace', complete, exitCode: 0, startRevision, endRevision } };
+      const testIntegrity = analyzeDiffTestIntegrity(diff);
+      const integrityBlock = testIntegrity.suspicious ? `\n\n${testIntegrity.summary}` : '';
+      return {
+        content: [{
+          type: 'text',
+          text: `Workspace changes against HEAD (including pre-existing changes):\n${text.slice(0, 200_000) || '(clean)'}${complete ? '' : '\n[Incomplete view]'}${integrityBlock}`,
+        }],
+        details: {
+          status: 'success',
+          command: 'review_workspace',
+          complete,
+          exitCode: 0,
+          startRevision,
+          endRevision,
+          ...(testIntegrity.suspicious ? { testIntegrity } : {}),
+        },
+      };
     },
   } as AgentTool;
 }

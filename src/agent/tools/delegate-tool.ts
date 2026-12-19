@@ -14,7 +14,7 @@ import { EXTERNAL_TOOL_NAMES } from '../external-tools/index.js';
 import { readWorkspaceRevision } from '../coding/workspace-revision.js';
 import { LocalWorktreeManager } from '../../execution-environments/local-worktree-manager.js';
 import { SessionEnvironmentService } from '../../execution-environments/session-environment-service.js';
-import { runGit } from '../../execution-environments/git.js';
+import { inspectGitRepository, runGit } from '../../execution-environments/git.js';
 import { DELEGATION_CAPABILITIES, DELEGATION_TOOL_CAPABILITIES, resolveDelegationTools, protectDelegatedTool, type DelegationMode } from './delegation-policy.js';
 import { formatBrowserHostFacts, type BrowserHostFacts } from '../../browser/host-facts.js';
 import type { BrowserRuntimeProfile } from '../../browser/runtime/browser-profile.js';
@@ -50,6 +50,7 @@ export const DELEGATE_BLOCKED_TOOLS = new Set([
   'managed_job',
   'wait_async',
   'research_checkpoint',
+  'worktree_delivery',
 ]);
 
 const keyedMutexTails = new Map<string, Promise<void>>();
@@ -149,7 +150,7 @@ export function delegateToolNames(mode: DelegationMode, requested?: string[]): s
 export function createDelegateTool(deps: DelegateToolDeps): AgentTool {
   return {
     name: DELEGATE_SUBAGENT_TOOL_ID, label: 'Delegate to a sub-agent', parameters: DelegateTaskSchema,
-    description: 'Delegate a bounded task with a fresh context; supply relevant facts and constraints in context. Default research inherits the parent\'s local, web, knowledge, skill and approved external read tools. read/inspect/review are local read-only. browser runs an isolated browser subagent with browser_use only (no shell or workspace access), fast/browser model routing, and host-verified origin/block facts. toolset and capabilities only narrow parent access; custom requires explicit capabilities. implement requires a project and clean Git workspace and returns changes in a separate worktree for review. Multiple independent subagents can run in parallel (browser sessions and shared resumeIds serialize automatically). Set background:true to start asynchronously and return a running handleId immediately, then continue other work or use wait_async. Foreground calls also yield to background on user steer. No nested delegation, external writes, installation or background jobs. budgetTier selects light, standard (default), or deep; token budgets sum all model requests, not context size. Research saves structured findings and source evidence durably for the current conversation. Use resumeId to continue unfinished work; maxAttempts bounds automatic budget continuation (default 2). Reports stop reason, budget usage, partial handoff and rejected tools.',
+    description: 'Delegate a bounded task with a fresh context; supply relevant facts and constraints in context. Default research inherits the parent\'s local, web, knowledge, skill and approved external read tools. read/inspect/review are local read-only. browser runs an isolated browser subagent with browser_use only (no shell or workspace access), fast/browser model routing, and host-verified origin/block facts. toolset and capabilities only narrow parent access; custom requires explicit capabilities. implement requires a project Git workspace and returns changes in a separate worktree (branched from HEAD even when the parent checkout is dirty) for review and integration via worktree_delivery. Multiple independent subagents can run in parallel (browser sessions and shared resumeIds serialize automatically). Set background:true to start asynchronously and return a running handleId immediately, then continue other work or use wait_async. Foreground calls also yield to background on user steer. No nested delegation, external writes, installation or background jobs. budgetTier selects light, standard (default), or deep; token budgets sum all model requests, not context size. Research saves structured findings and source evidence durably for the current conversation. Use resumeId to continue unfinished work; maxAttempts bounds automatic budget continuation (default 2). Reports stop reason, budget usage, partial handoff and rejected tools.',
     supportsParallel: true, mutatesWorkspace: false, mutationScope: 'none', idempotent: false, timeoutMs: DELEGATION_BUDGETS.deep.timeoutMs * 3 + 30_000,
     async execute(_id: string, input: Static<typeof DelegateTaskSchema>, signal?: AbortSignal) {
       signal?.throwIfAborted();
@@ -171,13 +172,20 @@ export function createDelegateTool(deps: DelegateToolDeps): AgentTool {
       if (mode === 'browser' && input.resumeId && !resumedBrowser) {
         throw new Error('Browser subagent session not found or expired in this conversation');
       }
-      let workspace = deps.workspace, environmentId: string | undefined;
+      let workspace = deps.workspace, environmentId: string | undefined, dirtyBase = false, baseSha: string | undefined;
       if (mode === 'implement') {
         if (!parentConversationId) throw new Error('Implementation delegation requires a project session');
         const parent = new SessionEnvironmentService().get(parentConversationId);
         if (!parent?.projectId) throw new Error('Attach this session to a project before implementation delegation');
-        const environment = await new LocalWorktreeManager().provisionManagedWorktree({ projectId: parent.projectId, repositoryPath: workspace });
-        workspace = environment.rootPath; environmentId = environment.id;
+        dirtyBase = (await inspectGitRepository(workspace).catch(() => undefined))?.dirty ?? false;
+        const environment = await new LocalWorktreeManager().provisionManagedWorktree({
+          projectId: parent.projectId,
+          repositoryPath: workspace,
+          allowDirtyBase: true,
+        });
+        workspace = environment.rootPath;
+        environmentId = environment.id;
+        baseSha = environment.baseSha;
       }
       const revision = mode === 'review' ? await readWorkspaceRevision(workspace) : undefined;
       const authorizeToolCall = scope?.authorizeToolCall ?? deps.createParentPolicy?.().beforeToolCall;
@@ -272,7 +280,7 @@ export function createDelegateTool(deps: DelegateToolDeps): AgentTool {
               authorizeToolCall,
               buildChildTools: opts => {
                 const local = mode === 'implement' ? new Map(deps.buildChildTools(opts).map(tool => [tool.name, tool])) : undefined;
-                const rebound = new Set(['data_batch', 'read_file', 'grep', 'find', 'list_dir', 'review_workspace', 'write_file', 'apply_patch', 'exec_command', 'language_diagnostics']);
+                const rebound = new Set(['data_batch', 'read_file', 'grep', 'find', 'list_dir', 'review_workspace', 'code_intelligence', 'workspace_checkpoint', 'write_file', 'apply_patch', 'exec_command', 'language_diagnostics']);
                 return parentTools.flatMap(tool => {
                   const candidate = local && rebound.has(tool.name) ? local.get(tool.name) : tool;
                   if (!candidate) return [];
@@ -399,7 +407,9 @@ export function createDelegateTool(deps: DelegateToolDeps): AgentTool {
           `Budget (${result.budget.tier}): ${JSON.stringify({ stopReason: result.stopReason, usage: result.budget.usage, limits: result.budget.limits, handoffRequested: result.handoff.requested })}`,
           stale ? 'Workspace changed or could not be fingerprinted; review findings require revalidation.' : '',
           access.rejected.length ? `Rejected tools: ${JSON.stringify(access.rejected)}` : '',
-          environmentId ? `Changes retained in ${workspace} (environment ${environmentId}). Review and integrate from this workspace, then verify the parent workspace again.` : '',
+          environmentId
+            ? `Changes retained in ${workspace} (environment ${environmentId}).${dirtyBase ? ` Note: worktree branched from HEAD (${baseSha?.slice(0, 12) ?? 'HEAD'}); uncommitted edits in the parent checkout were not copied.` : ''} Use worktree_delivery(action="inspect"|"apply"|"discard", environmentId="${environmentId}") to review, integrate, or clean up, then verify the parent workspace.`
+            : '',
           patch ? `Patch preview:\n${patch.slice(0, 30_000)}` : '',
         ].filter(Boolean).join('\n\n') }], details: {
           status: stale && result.status === 'success' ? 'partial' : result.status, mode, summary: result.summary,

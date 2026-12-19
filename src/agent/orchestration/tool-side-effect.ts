@@ -20,6 +20,7 @@ export const PURE_READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   'tool_manual',
   'tool_search',
   'review_workspace',
+  'code_intelligence',
   'language_diagnostics',
   'session_status',
   'session_search',
@@ -55,6 +56,8 @@ export const RECONCILABLE_TOOLS: ReadonlySet<string> = new Set([
   'edit_file',
   'patch_file',
   'apply_patch',
+  'workspace_checkpoint',
+  'worktree_delivery',
   'publish_artifacts',
   'publish_task_result',
 ]);

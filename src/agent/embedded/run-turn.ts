@@ -854,6 +854,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
       required: params.verifyChanges === true, toolNames: tools.map(tool => tool.name),
       trackWorkspace,
       deferWorkspaceSnapshot: (trackWorkspace || params.verifyChanges === true) && !restoreBaseline,
+      isWorkspaceTrusted: params.isWorkspaceTrusted,
     });
     if (restoreBaseline) {
       verification.restore(checkpoint.data, recoveryTurn && lastSummary >= lastStart);

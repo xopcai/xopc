@@ -18,7 +18,7 @@ export const EAGER_CORE_TOOLS: ReadonlySet<string> = new Set([
 ]);
 
 const AGENT_EAGER_TOOLS: Readonly<Record<string, ReadonlySet<string>>> = {
-  coder: new Set(['language_diagnostics']),
+  coder: new Set(['language_diagnostics', 'code_intelligence', 'workspace_checkpoint', 'worktree_delivery']),
 };
 
 export function isEagerCoreTool(name: string, agentId?: string): boolean {

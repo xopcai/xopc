@@ -34,6 +34,8 @@ export interface ProvisionManagedWorktreeInput {
   baseRef?: string;
   environmentId?: string;
   branchRef?: string;
+  /** When true, allow branching a fresh worktree from baseRef even if the primary checkout has uncommitted changes. */
+  allowDirtyBase?: boolean;
 }
 
 export interface LocalWorktreeInspection {
@@ -125,7 +127,7 @@ export class LocalWorktreeManager {
 
   async provisionManagedWorktree(input: ProvisionManagedWorktreeInput): Promise<ExecutionEnvironment> {
     const repository = await inspectGitRepository(input.repositoryPath);
-    if (repository.dirty) {
+    if (repository.dirty && !input.allowDirtyBase) {
       throw new ExecutionEnvironmentConflictError(
         `Repository has uncommitted changes: ${repository.repositoryRoot}`,
       );
@@ -180,7 +182,7 @@ export class LocalWorktreeManager {
         expectedVersion: provisioning.version,
         toStatus: 'ready',
         reason: 'managed worktree provisioned',
-        metadata: { baseSha },
+        metadata: { baseSha, ...(repository.dirty ? { dirtyBase: true } : {}) },
       });
       log.info({ environmentId: ready.id, projectId: ready.projectId, path: ready.rootPath }, 'Managed worktree ready');
       return ready;
@@ -263,7 +265,7 @@ export class LocalWorktreeManager {
     });
   }
 
-  async remove(environmentId: string, options?: { releaseConversationId: string }): Promise<ExecutionEnvironment> {
+  async remove(environmentId: string, options?: { releaseConversationId?: string; force?: boolean }): Promise<ExecutionEnvironment> {
     const environment = this.store.getRequired(environmentId);
     if (environment.status === 'deleted') return environment;
     if (environment.kind === 'local_checkout') {
@@ -313,7 +315,7 @@ export class LocalWorktreeManager {
           throw new ExecutionEnvironmentConflictError('Refusing to delete a directory no longer registered as this worktree');
         }
         if (registered) {
-          if (registered.headSha && registered.headSha !== environment.baseSha) {
+          if (!options?.force && registered.headSha && registered.headSha !== environment.baseSha) {
             const refs = await runGit(environment.repositoryRoot!, [
               'for-each-ref', `--contains=${registered.headSha}`, '--format=%(refname)', 'refs/heads', 'refs/remotes',
             ]);
@@ -323,7 +325,7 @@ export class LocalWorktreeManager {
           }
           if (registered.locked) await runGit(environment.repositoryRoot!, ['worktree', 'unlock', environment.rootPath]);
           try {
-            await runGit(environment.repositoryRoot!, ['worktree', 'remove', environment.rootPath]);
+            await runGit(environment.repositoryRoot!, ['worktree', 'remove', ...(options?.force ? ['--force'] : []), environment.rootPath]);
           } catch (error) {
             if (registered.locked) await runGit(environment.repositoryRoot!, ['worktree', 'lock', environment.rootPath]).catch(() => '');
             throw error;

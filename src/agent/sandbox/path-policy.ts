@@ -257,12 +257,14 @@ export function validateWritePath(
     ? rawPath
     : resolve(workspaceRoot, rawPath);
 
-  // Config file protection
+  // Config & Git hook/config write protection (blocks host-side Git hook execution escape)
   const configProtectedPatterns = [
     /\/\.xopc\/xopc\.json$/,
     /\/\.env$/,
     /\/\.env\.local$/,
     /\/\.env\.production$/,
+    /\/\.git\/hooks(?:\/|$)/,
+    /\/\.git\/config$/,
   ];
 
   const normalized = normalizePosixPath(resolvedPath);
@@ -272,5 +274,13 @@ export function validateWritePath(
     }
   }
 
-  return validatePath(resolvedPath, options);
+  const base = validatePath(resolvedPath, options);
+  if (base.allowed && base.canonicalPath) {
+    for (const pattern of configProtectedPatterns) {
+      if (pattern.test(base.canonicalPath)) {
+        return { allowed: false, reason: `Cannot write (via symlink) to protected config file: ${base.canonicalPath}` };
+      }
+    }
+  }
+  return base;
 }

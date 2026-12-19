@@ -46,6 +46,12 @@ describe('AgentToolsFactory', () => {
     }
     const coderTools = factory.createAllTools({ agentId: 'coder' });
     expect(getXopcToolMetadata(coderTools.find(tool => tool.name === 'language_diagnostics')!)?.exposure).not.toBe('deferred');
+    expect(getXopcToolMetadata(coderTools.find(tool => tool.name === 'code_intelligence')!)?.exposure).not.toBe('deferred');
+    expect(getXopcToolMetadata(coderTools.find(tool => tool.name === 'workspace_checkpoint')!)?.exposure).not.toBe('deferred');
+    expect(getXopcToolMetadata(coderTools.find(tool => tool.name === 'worktree_delivery')!)?.exposure).not.toBe('deferred');
+    expect(getXopcToolMetadata(tools.find(tool => tool.name === 'code_intelligence')!)?.exposure).toBe('deferred');
+    expect(getXopcToolMetadata(tools.find(tool => tool.name === 'workspace_checkpoint')!)?.exposure).toBe('deferred');
+    expect(getXopcToolMetadata(tools.find(tool => tool.name === 'worktree_delivery')!)?.exposure).toBe('deferred');
     const all = tools.reduce((sum, tool) => sum + JSON.stringify(tool.parameters).length, 0);
     const eager = tools.filter(tool => getXopcToolMetadata(tool)?.exposure !== 'deferred')
       .reduce((sum, tool) => sum + JSON.stringify(tool.parameters).length, 0);
