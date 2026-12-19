@@ -447,33 +447,9 @@
         "name": "通用智能体",
         "description": "解答常见问题，协助处理日常事务。"
       },
-      "conductor": {
-        "name": "指挥家",
-        "description": "协调多个智能体，并向你汇报进展。"
-      },
-      "taskRouter": {
-        "name": "任务调度员",
-        "description": "为委派的任务选择合适的智能体。"
-      },
       "coding": {
         "name": "编程智能体",
         "description": "编写、调试、重构和测试软件。"
-      },
-      "writing": {
-        "name": "写作智能体",
-        "description": "根据受众需求起草、编辑和润色内容。"
-      },
-      "research": {
-        "name": "研究智能体",
-        "description": "研究主题、比较来源并综合结论。"
-      },
-      "data": {
-        "name": "数据分析师",
-        "description": "清洗和分析数据，生成可视化并交付报告。"
-      },
-      "creative": {
-        "name": "创意智能体",
-        "description": "探索视觉方向、提示词、设计评审和创意方案。"
       }
     },
     "editorNavAria": "智能体编辑器分区",

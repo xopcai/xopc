@@ -26,7 +26,8 @@ const log = createLogger('TaskAllocation');
 export const TASK_ALLOCATOR_ACTOR_ID = 'task-allocator';
 
 const CAPABILITY_PREFERRED_DOMAINS: Partial<Record<ExecutionCapability, readonly string[]>> = {
-  execute_code: ['code', 'engineering', 'data'],
+  execute_code: ['software', 'code', 'engineering', 'data'],
+  web_research: ['research'],
   generate_image: ['creative', 'design', 'visual'],
 };
 

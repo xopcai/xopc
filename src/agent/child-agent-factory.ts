@@ -364,7 +364,12 @@ export function createDelegateChildHandle(options: DelegateChildHandleOptions): 
           }),
           model: options.model, modelRef: `${options.model.provider}/${options.model.id}`,
           tools, transcriptRuntime: runtime, turnPolicy: policy, abortSignal: controller.signal,
-          timeoutMs: options.researchCheckpoint ? Math.max(1, budget.researchRemainingMs()) : budget.snapshot().limits.timeoutMs, thinkingLevel: 'medium',
+          timeoutMs: options.researchCheckpoint ? Math.max(1, budget.researchRemainingMs()) : budget.snapshot().limits.timeoutMs,
+          thinkingLevel: options.mode === 'browser' || options.mode === 'read' || options.mode === 'inspect'
+            ? 'low'
+            : options.mode === 'research' && options.budgetTier === 'deep'
+              ? 'high'
+              : 'medium',
           verifyChanges: options.verifyChanges,
           timeoutExtensionMs: options.researchCheckpoint ? () => budget.snapshot().handoffRequestStarted ? budget.remainingMs() : 0 : undefined,
           systemPrompt: buildSubagentSystemPrompt({ goal: options.goal, context: options.context,
@@ -387,9 +392,9 @@ export function createDelegateChildHandle(options: DelegateChildHandleOptions): 
               }
             }
             if (event.type === 'message_end' && event.message.role === 'assistant') {
+              const cloud = getCloudUsageReport(event.message);
+              const usage = event.message.usage;
               if (modelStartedAt !== undefined) {
-                const cloud = getCloudUsageReport(event.message);
-                const usage = event.message.usage;
                 progress?.onModelTiming?.({
                   durationMs: performance.now() - modelStartedAt, firstDeltaMs,
                   ...(usage && {
@@ -401,8 +406,15 @@ export function createDelegateChildHandle(options: DelegateChildHandleOptions): 
                 });
                 modelStartedAt = undefined;
               }
-              const usage = event.message.usage;
-              budget.addTokens(usage?.totalTokens ?? ((usage?.input ?? 0) + (usage?.output ?? 0)));
+              if (usage) {
+                budget.addTokens({
+                  input: usage.input,
+                  output: usage.output,
+                  cacheRead: cloud?.cacheRead ?? usage.cacheRead,
+                  cacheWrite: cloud?.cacheWrite ?? usage.cacheWrite,
+                  totalTokens: usage.totalTokens,
+                });
+              }
               if (budget.snapshot().handoffRequested && event.message.stopReason === 'stop'
                 && event.message.content.some(item => item.type === 'text' && item.text.trim())
                 && !event.message.content.some(item => item.type === 'toolCall')) handoffCompleted = true;

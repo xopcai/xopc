@@ -35,6 +35,10 @@ export class DeepSeekProvider implements SearchProvider {
       throw searchHttpError(response, response.status === 402 ? 'DeepSeek search account balance is insufficient' : `DeepSeek search failed (${response.status})`);
     }
     return deepseekSearchResults(await readDeepseekResponse(response)).slice(0, count)
-      .map(({ publishedAt: _date, ...result }) => ({ ...result, source: this.name }));
+      .map(({ publishedAt, ...result }) => ({
+        ...result,
+        source: this.name,
+        ...(publishedAt ? { publishedAt } : {}),
+      }));
   }
 }

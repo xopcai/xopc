@@ -178,7 +178,7 @@ export async function collectRecentFileItems(
     if (remaining > 0 && candidate.size <= MAX_CONTENT_FILE_BYTES) {
       const buffer = await readFile(candidate.path).catch(() => null);
       if (buffer) {
-        const extracted = extractDocumentText({ buffer, fileName: candidate.item.title });
+        const extracted = await extractDocumentText({ buffer, fileName: candidate.item.title });
         if (extracted.ok) text = extracted.text.slice(0, Math.min(MAX_ITEM_TEXT_CHARS, remaining)).trim();
       }
     }

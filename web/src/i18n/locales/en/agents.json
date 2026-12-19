@@ -447,33 +447,9 @@
         "name": "General agent",
         "description": "Answers general questions and helps with everyday work."
       },
-      "conductor": {
-        "name": "Conductor",
-        "description": "Coordinates agents and keeps you updated on progress."
-      },
-      "taskRouter": {
-        "name": "Task Router",
-        "description": "Selects one suitable agent for a delegated task."
-      },
       "coding": {
         "name": "Coding agent",
         "description": "Build, debug, refactor, and test software."
-      },
-      "writing": {
-        "name": "Writing agent",
-        "description": "Draft, edit, and refine content for its audience."
-      },
-      "research": {
-        "name": "Research agent",
-        "description": "Research topics, compare sources, and synthesize findings."
-      },
-      "data": {
-        "name": "Data Analyst",
-        "description": "Clean and analyze data, create visualizations, and report results."
-      },
-      "creative": {
-        "name": "Creative agent",
-        "description": "Explore visual direction, prompts, critique, and creative options."
       }
     },
     "editorNavAria": "Agent editor sections",

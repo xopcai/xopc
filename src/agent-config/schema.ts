@@ -6,6 +6,9 @@ export const DEFAULT_AGENT_MODEL_REF = 'xopc-cloud/auto';
 export const DEFAULT_CORE_SKILLS = [
   'chat-charts',
   'configure-xopc',
+  'creative-direction',
+  'data-analysis',
+  'deep-research',
   'define-task',
   'doc-coauthoring',
   'find-skills',

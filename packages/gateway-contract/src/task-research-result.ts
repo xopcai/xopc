@@ -14,7 +14,7 @@ export const TaskResearchClaimSchema = z.object({
 });
 export const TaskResearchCheckSchema = z.object({
   criterionIndex: z.number().int().nonnegative(), criterion: z.string().min(1),
-  status: z.enum(['passed', 'failed', 'unverified']), claimIds: z.array(id).max(40),
+  status: z.enum(['passed', 'failed', 'unverified']), claimIds: z.array(id).max(80),
   note: z.string().min(1).max(1000),
   method: z.literal('tool_verified').optional(),
 });
@@ -22,16 +22,16 @@ export const TaskResearchResultSchema = z.object({
   version: z.literal(1), contractVersion: z.number().int().positive(),
   instructionSequence: z.number().int().nonnegative(),
   taskResultHash: z.string().regex(/^[a-f0-9]{64}$/).optional(),
-  sources: z.array(TaskResearchSourceSchema).max(40), claims: z.array(TaskResearchClaimSchema).max(40),
+  sources: z.array(TaskResearchSourceSchema).max(80), claims: z.array(TaskResearchClaimSchema).max(80),
   checks: z.array(TaskResearchCheckSchema).max(40),
   review: z.enum(['model_reviewed', 'host_verified', 'unavailable']),
-  finalText: z.string().min(1).max(16_000).optional(),
+  finalText: z.string().min(1).max(32_000).optional(),
   finalArtifactIds: z.array(z.string().min(1)).max(50).optional(),
   inspectedArtifactIds: z.array(z.string().min(1)).max(50).optional(),
   reviewedArtifactHashes: z.array(z.object({ artifactId: z.string().min(1), sha256: z.string().regex(/^[a-f0-9]{64}$/) })).max(50).optional(),
   reviewScopeSha256: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   instructionChecks: z.array(z.object({ sequence: z.number().int().positive(), instruction: z.string().min(1),
-    status: z.enum(['passed', 'failed', 'unverified']), claimIds: z.array(id).max(40), note: z.string().min(1).max(1000),
+    status: z.enum(['passed', 'failed', 'unverified']), claimIds: z.array(id).max(80), note: z.string().min(1).max(1000),
   })).max(40).optional(),
 }).superRefine((value, context) => {
   const unique = (ids: (string | number)[], label: string) => {

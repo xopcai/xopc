@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
 import { createAgentTurnPolicy } from '../agent-turn-policy.js';
-import { createDelegationBudgetPolicy, resolveDelegationBudget } from '../delegation-budget.js';
+import {
+  computeEffectiveDelegationTokens,
+  createDelegationBudgetPolicy,
+  resolveDelegationBudget,
+} from '../delegation-budget.js';
 
 const call = { toolCall: { id: 'read', name: 'read_file', arguments: {} }, args: {} } as any;
 const turn = { toolResults: [{}] } as any;
@@ -9,8 +13,8 @@ const turn = { toolResults: [{}] } as any;
 describe('delegation budgets', () => {
   it('preserves standard defaults and lets call overrides retain tier token/time limits', () => {
     expect(resolveDelegationBudget().limits).toMatchObject({ maxToolCalls: 30, maxTotalTokens: 100000, timeoutMs: 300000 });
-    expect(resolveDelegationBudget('deep', 40).limits).toMatchObject({ maxToolCalls: 40, maxTotalTokens: 200000, timeoutMs: 600000 });
-    expect(resolveDelegationBudget('light', 100, 500000).limits).toMatchObject({ maxToolCalls: 60, timeoutMs: 120000 });
+    expect(resolveDelegationBudget('deep', 40).limits).toMatchObject({ maxToolCalls: 40, maxTotalTokens: 350000, timeoutMs: 900000 });
+    expect(resolveDelegationBudget('light', 100, 500000).limits).toMatchObject({ maxToolCalls: 80, timeoutMs: 120000 });
   });
 
   it('warns browser tasks once while there is still room to act and verify', async () => {
@@ -192,4 +196,46 @@ it('preserves the no-progress reason through the normal handoff path', () => {
   budget.policy.shouldStopAfterTurn(turn);
   expect(budget.policy.takeContinuationMessage?.()).toContain('no new evidence');
   expect(budget.snapshot().handoffReason).toBe('no_progress');
+});
+
+it('discounts prompt cacheRead tokens so cached multi-turn research does not exhaust light budgets prematurely', async () => {
+  expect(computeEffectiveDelegationTokens({
+    input: 2_000,
+    output: 1_000,
+    cacheRead: 20_000,
+    totalTokens: 23_000,
+  })).toEqual({ effective: 5_000, raw: 23_000, cacheRead: 20_000 });
+
+  // Also handles providers where `input` already includes `cacheRead` and `totalTokens = input + output`.
+  expect(computeEffectiveDelegationTokens({
+    input: 22_000,
+    output: 1_000,
+    cacheRead: 20_000,
+    totalTokens: 23_000,
+  })).toEqual({ effective: 5_000, raw: 23_000, cacheRead: 20_000 });
+
+  // Cache writes still count at 1.0x.
+  expect(computeEffectiveDelegationTokens({
+    input: 1_000,
+    cacheWrite: 15_000,
+    cacheRead: 0,
+    output: 500,
+    totalTokens: 16_500,
+  })).toEqual({ effective: 16_500, raw: 16_500, cacheRead: 0 });
+
+  const budget = createDelegationBudgetPolicy(resolveDelegationBudget('light'), {});
+  // 5 turns of 23k raw tokens each (= 115k raw > 50k limit), but only 5k effective per turn (= 25k < 40k handoff).
+  for (let i = 0; i < 5; i++) {
+    budget.addTokens({ input: 2_000, output: 1_000, cacheRead: 20_000, totalTokens: 23_000 });
+    expect(budget.policy.shouldStopAfterTurn(turn)).toBe(false);
+  }
+  expect(budget.snapshot()).toMatchObject({
+    handoffRequested: false,
+    usage: { totalTokens: 25_000, rawTotalTokens: 115_000, cacheReadTokens: 100_000 },
+  });
+
+  // Still stops runaway cache-only loops once discounted cacheRead reaches the hard cap.
+  budget.addTokens({ input: 0, output: 0, cacheRead: 300_000, totalTokens: 300_000 });
+  expect(await budget.policy.beforeToolCall(call)).toMatchObject({ block: true, terminate: true });
+  expect(budget.snapshot().stopReason).toBe('total_tokens');
 });
