@@ -42,6 +42,7 @@ export type ActivityStatus =
   | 'waiting'
   | 'awaiting-input'
   | 'streaming'
+  | 'reviewing'
   | 'running'
   | 'compacting'
   | 'stalled'

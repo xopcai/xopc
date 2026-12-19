@@ -7,6 +7,8 @@ import {
   formatA2uiReceiptSummary,
   formatA2uiSubmissionTime,
   normalizeA2uiDisplayMode,
+  parseA2uiLockedError,
+  parseA2uiSubmissionReceipt,
   themedChatA2uiPacket,
   XopcA2uiStatusBadgeKind,
 } from '../common/chatA2ui';
@@ -17,6 +19,7 @@ import { appThemeColors, XopcThemeColors, xopcThemePreview } from '../common/the
 import { XopcA2uiPacket, XopcA2uiSurface, XopcUiSurfaceSubmissionReceipt } from '../model/chat';
 import { XopcMobileRoute } from '../model/home';
 import { gatewaySession } from '../service/gatewaySession';
+import { XopcHttpError } from '../service/transport';
 import { XopcMarkdownView } from './MarkdownView';
 import { XopcSheetHeader } from './MobileComponents';
 
@@ -41,7 +44,7 @@ interface A2uiActionReply {
   status: string;
   closeReason?: string | null;
   lastSubmission?: XopcUiSurfaceSubmissionReceipt | null;
-  messages: XopcA2uiPacket[];
+  messages?: XopcA2uiPacket[];
 }
 
 const EMPTY_A2UI_SURFACE: XopcA2uiSurface = {
@@ -126,11 +129,28 @@ export struct A2uiSurfacePanel {
     }
     if (this.surface.title && !this.title) this.title = this.surface.title;
     if (this.surface.fallbackMarkdown && !this.fallbackMarkdown) this.fallbackMarkdown = this.surface.fallbackMarkdown;
+    const nextDisplayMode = normalizeA2uiDisplayMode(this.surface.preferredDisplayMode);
+    if (nextDisplayMode !== 'inline' && this.preferredDisplayMode === 'inline') {
+      this.preferredDisplayMode = nextDisplayMode;
+    }
     const update = this.surface.update;
-    if (!update || update.revision <= this.revision) return;
+    if (!update) {
+      if (this.surface.status && this.surface.status !== 'active' && this.status === 'active') {
+        this.status = this.surface.status;
+        if (this.surface.closeReason !== undefined) this.closeReason = this.surface.closeReason ?? null;
+        if (this.surface.lastSubmission !== undefined) {
+          this.lastSubmission = parseA2uiSubmissionReceipt(this.surface.lastSubmission);
+        }
+        if (this.status === 'closed') this.disposeRenderer();
+      }
+      return;
+    }
+    if (update.revision <= this.revision) return;
     if (update.title) this.title = update.title;
     if (update.closeReason !== undefined) this.closeReason = update.closeReason ?? null;
-    if (update.lastSubmission !== undefined) this.lastSubmission = update.lastSubmission ?? null;
+    if (update.lastSubmission !== undefined) {
+      this.lastSubmission = parseA2uiSubmissionReceipt(update.lastSubmission);
+    }
     const status = update.status ?? (update.operation === 'close' ? 'closed' : this.status);
     if (update.operation === 'open' && update.messagesV09?.length) {
       this.renderSnapshot(update.messagesV09, update.revision, status);
@@ -191,8 +211,15 @@ export struct A2uiSurfacePanel {
 
   private applyUpdate(messages: XopcA2uiPacket[], revision: number, status: string): boolean {
     if (revision <= this.revision) return true;
-    if (!this.controller || this.revision === 0 || revision !== this.revision + 1 ||
+    if (this.revision === 0 || revision !== this.revision + 1 ||
       !chatA2uiPacketsMatch(messages, this.surface.surfaceId)) return false;
+    if (status === 'closed') {
+      this.revision = revision;
+      this.status = 'closed';
+      this.disposeRenderer();
+      return true;
+    }
+    if (!this.controller) return false;
     this.revision = revision;
     this.status = status;
     for (const packet of messages) this.controller.handleMessage(JSON.stringify(packet));
@@ -208,18 +235,22 @@ export struct A2uiSurfacePanel {
     try {
       const response = JSON.parse(await gatewaySession.request(this.path + '?version=v0.9')) as A2uiSnapshotReply;
       const saved = response.surface;
-      if (this.lifetime !== lifetime || saved.surfaceId !== this.surface.surfaceId ||
+      if (!saved || this.lifetime !== lifetime || saved.surfaceId !== this.surface.surfaceId ||
         saved.conversationId !== this.conversationId || saved.revision < this.revision) return;
       if (saved.title) this.title = saved.title.trim();
       if (saved.preferredDisplayMode) this.preferredDisplayMode = normalizeA2uiDisplayMode(saved.preferredDisplayMode);
       if (saved.fallbackMarkdown) this.fallbackMarkdown = saved.fallbackMarkdown;
       if (saved.closeReason !== undefined) this.closeReason = saved.closeReason ?? null;
-      if (saved.lastSubmission !== undefined) this.lastSubmission = saved.lastSubmission ?? null;
-      this.renderSnapshot(saved.messagesV09, saved.revision, saved.status);
+      if (saved.lastSubmission !== undefined) {
+        this.lastSubmission = parseA2uiSubmissionReceipt(saved.lastSubmission);
+      }
+      this.renderSnapshot(saved.messagesV09 ?? [], saved.revision, saved.status);
       const update = this.surface.update;
-      if (update) {
+      if (update && update.revision > this.revision) {
         if (update.closeReason !== undefined) this.closeReason = update.closeReason ?? null;
-        if (update.lastSubmission !== undefined) this.lastSubmission = update.lastSubmission ?? null;
+        if (update.lastSubmission !== undefined) {
+          this.lastSubmission = parseA2uiSubmissionReceipt(update.lastSubmission);
+        }
         this.applyUpdate(update.messagesV09 ?? [], update.revision, update.status ?? this.status);
       }
     } catch (_) {
@@ -236,14 +267,40 @@ export struct A2uiSurfacePanel {
     this.actionFailed = false;
     try {
       const envelope = JSON.parse(raw) as A2uiActionEnvelope;
-      if (envelope.version !== 'v0.9' || envelope.action.surfaceId !== this.surface.surfaceId) return;
+      if (envelope.version !== 'v0.9' || !envelope.action || envelope.action.surfaceId !== this.surface.surfaceId) return;
       const result = JSON.parse(await gatewaySession.request(this.path + '/actions', 'POST', raw)) as A2uiActionReply;
       if (this.lifetime !== lifetime || result.surfaceId !== this.surface.surfaceId) return;
-      if (result.closeReason !== undefined) this.closeReason = result.closeReason ?? null;
-      if (result.lastSubmission !== undefined) this.lastSubmission = result.lastSubmission ?? null;
-      if (!this.applyUpdate(result.messages, result.revision, result.status)) await this.hydrate();
-    } catch (_) {
-      if (this.lifetime === lifetime) this.actionFailed = true;
+      if (result.revision >= this.revision) {
+        if (result.closeReason !== undefined) this.closeReason = result.closeReason ?? null;
+        if (result.lastSubmission !== undefined) {
+          this.lastSubmission = parseA2uiSubmissionReceipt(result.lastSubmission);
+        }
+      }
+      if (!this.applyUpdate(result.messages ?? [], result.revision, result.status)) {
+        if (result.revision >= this.revision && result.status) {
+          this.status = result.status;
+          if (this.status === 'closed') this.disposeRenderer();
+        }
+        await this.hydrate();
+      }
+    } catch (err) {
+      if (this.lifetime !== lifetime) return;
+      const httpErr = err instanceof XopcHttpError ? err : undefined;
+      if (httpErr?.status === 409) {
+        const locked = parseA2uiLockedError(httpErr.body, this.surface.surfaceId);
+        if (locked) {
+          if (locked.revision === undefined || locked.revision >= this.revision) {
+            if (locked.status) this.status = locked.status;
+            if (locked.closeReason !== undefined) this.closeReason = locked.closeReason;
+            if (locked.lastSubmission !== undefined) this.lastSubmission = locked.lastSubmission;
+            if (this.status === 'closed') this.disposeRenderer();
+          }
+          this.actionFailed = false;
+          void this.hydrate();
+          return;
+        }
+      }
+      this.actionFailed = true;
     } finally {
       if (this.lifetime === lifetime) this.pending = false;
     }
@@ -267,9 +324,7 @@ export struct A2uiSurfacePanel {
   }
 
   private receiptSummaryResource(): ResourceStr {
-    const fallback = this.getUIContext().getHostContext()?.resourceManager
-      .getStringSync($r('app.string.chat_a2ui_status_submitted').id) ?? '';
-    const summary = formatA2uiReceiptSummary(this.lastSubmission, fallback);
+    const summary = formatA2uiReceiptSummary(this.lastSubmission, '');
     return summary.length > 0 ? summary : $r('app.string.chat_a2ui_status_submitted');
   }
 
@@ -349,7 +404,24 @@ export struct A2uiSurfacePanel {
     }
     .width('100%')
     .enabled(this.status === 'active' && !this.pending)
-    .opacity(this.status === 'submitted' ? 0.72 : 1)
+    .hitTestBehavior(this.status === 'active' && !this.pending ? HitTestMode.Default : HitTestMode.None)
+    .opacity(this.status !== 'active' ? 0.72 : 1)
+  }
+
+  @Builder
+  private fallbackBody() {
+    Column() {
+      XopcMarkdownView({
+        content: this.fallbackMarkdown,
+        conversationId: this.conversationId,
+        compactReading: true,
+        onNavigate: this.onNavigate,
+      })
+    }
+    .width('100%')
+    .enabled(this.status === 'active')
+    .hitTestBehavior(this.status === 'active' ? HitTestMode.Default : HitTestMode.None)
+    .opacity(this.status !== 'active' ? 0.72 : 1)
   }
 
   @Builder
@@ -370,12 +442,7 @@ export struct A2uiSurfacePanel {
           if (this.hasLiveRenderer()) {
             this.liveRendererBody('sheet')
           } else if (this.fallbackMarkdown) {
-            XopcMarkdownView({
-              content: this.fallbackMarkdown,
-              conversationId: this.conversationId,
-              compactReading: true,
-              onNavigate: this.onNavigate,
-            })
+            this.fallbackBody()
           }
           this.receiptBar()
           if (this.actionFailed) {
@@ -462,12 +529,7 @@ export struct A2uiSurfacePanel {
       } else if (this.hasLiveRenderer()) {
         this.liveRendererBody('inline')
       } else if (this.fallbackMarkdown) {
-        XopcMarkdownView({
-          content: this.fallbackMarkdown,
-          conversationId: this.conversationId,
-          compactReading: true,
-          onNavigate: this.onNavigate,
-        })
+        this.fallbackBody()
       }
 
       this.receiptBar()

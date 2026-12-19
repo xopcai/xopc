@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { RemoteFocusInfo } from '@xopcai/browser-control-contract';
+import type { ManagedBrowserOverlayTelemetry, RemoteFocusInfo } from '@xopcai/browser-control-contract';
 import type { BrowserPreviewClientMessage } from '@xopcai/realtime-protocol';
 
 import { listenGatewayBrowserPreview, sendGatewayBrowserPreview } from '@/features/gateway/gateway-realtime';
@@ -23,6 +23,7 @@ export function useManagedBrowserMedia(conversationId: string, clientId: string,
   const [playing, setPlaying] = useState(false);
   const [privacy, setPrivacy] = useState(false);
   const [remoteFocus, setRemoteFocus] = useState<RemoteFocusInfo | null>(null);
+  const [overlay, setOverlay] = useState<ManagedBrowserOverlayTelemetry | null>(null);
   const [reconnectSeq, setReconnectSeq] = useState(0);
   const [telemetry, setTelemetry] = useState<ManagedBrowserMediaTelemetry>({
     transport: sessionId ? 'connecting' : 'snapshot',
@@ -34,6 +35,7 @@ export function useManagedBrowserMedia(conversationId: string, clientId: string,
     setPlaying(false);
     setPrivacy(false);
     setRemoteFocus(null);
+    setOverlay(null);
     const video = videoRef.current;
     if (!sessionId || !connected || !video || typeof RTCPeerConnection === 'undefined') {
       setTelemetry({ transport: 'snapshot', quality: 'normal' });
@@ -79,6 +81,7 @@ export function useManagedBrowserMedia(conversationId: string, clientId: string,
       setPlaying(false);
       setPrivacy(false);
       setRemoteFocus(null);
+      setOverlay(null);
       setTelemetry({ transport: 'snapshot', quality: 'normal' });
     };
 
@@ -172,10 +175,18 @@ export function useManagedBrowserMedia(conversationId: string, clientId: string,
             channelRef.current = channel;
             channel.onmessage = event => {
               try {
-                const data = JSON.parse(String(event.data)) as { type?: string; active?: boolean; focus?: RemoteFocusInfo };
+                const data = JSON.parse(String(event.data)) as {
+                  type?: string;
+                  active?: boolean;
+                  focus?: RemoteFocusInfo;
+                  overlay?: ManagedBrowserOverlayTelemetry;
+                };
                 if (closed) return;
                 if (data.type === 'privacy_pause') setPrivacy(Boolean(data.active));
                 else if (data.type === 'focus' && data.focus) setRemoteFocus(data.focus);
+                else if (data.type === 'overlay' && data.overlay) {
+                  setOverlay(data.overlay);
+                }
               } catch { /* Ignore malformed control frames. */ }
             };
           }
@@ -245,5 +256,5 @@ export function useManagedBrowserMedia(conversationId: string, clientId: string,
       return true;
     } catch { return false; }
   }, []);
-  return { videoRef, playing, privacy, remoteFocus, telemetry, sendInput, retryVideo };
+  return { videoRef, playing, privacy, remoteFocus, overlay, telemetry, sendInput, retryVideo };
 }

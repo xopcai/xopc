@@ -1610,6 +1610,7 @@
     {"name":"chat_mcp_app_load_failed","value":"Interactive view is unavailable right now."},
     {"name":"chat_mcp_app_opened_in_sheet","value":"Tool view is open in expanded view."},
     {"name":"chat_mcp_app_approval_title","value":"Action approval needed"},
-    {"name":"chat_mcp_app_approval_message","value":"“%s” (%s) requires your permission before running this action. Review permissions in Settings to allow it."}
+    {"name":"chat_mcp_app_approval_message","value":"“%s” (%s) requires your permission before running this action. Review permissions in Settings to allow it."},
+    {"name":"chat_mcp_app_open_settings","value":"Open Settings"}
   ]
 }

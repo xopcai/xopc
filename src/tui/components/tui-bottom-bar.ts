@@ -13,7 +13,9 @@ import { countPendingChatInputs } from '../tui-chat-input-state.js';
 const BUSY_ACTIVITY = new Set([
   'sending',
   'waiting',
+  'awaiting-input',
   'streaming',
+  'reviewing',
   'running',
   'compacting',
   'stalled',
@@ -91,6 +93,10 @@ export class TuiBottomBar implements Component {
   constructor(
     private readonly getState: () => TuiState,
     private readonly getThinkingDefault: () => string | undefined,
+    private readonly getExtras?: () => {
+      pendingAttachmentCount?: number;
+      editorMode?: 'chat' | 'shell';
+    },
   ) {}
 
   setExtensionLines(lines: string[]): void {
@@ -118,20 +124,36 @@ export class TuiBottomBar implements Component {
     }
 
     const state = this.getState();
+    const extras = this.getExtras?.();
     const policy = state.sessionInfo.interactionPolicy;
-    const policyLabel = policy?.mode === 'plan' ? 'Plan · read only' : policy?.access === 'read-only' ? 'Read only' : policy?.sandbox === 'workspace-write' ? `Workspace sandbox · network ${policy.network ? 'on' : 'off'}` : '';
+    const policyParts: string[] = [];
+    if (policy?.mode === 'plan') {
+      policyParts.push('Plan · read only');
+    } else if (policy?.access === 'read-only') {
+      policyParts.push('Read only');
+    } else if (policy?.sandbox === 'workspace-write') {
+      policyParts.push(`Workspace sandbox · network ${policy.network ? 'on' : 'off'}`);
+    }
+    if (policy?.approvalTier) {
+      policyParts.push(`approval:${policy.approvalTier}`);
+    }
     const cwdRaw = state.sessionInfo.effectiveWorkspacePath;
     const cwdWithBranch = cwdRaw
       ? (() => {
           const cwd = shortenPath(cwdRaw);
-          if (policyLabel) return `${cwd} · ${policyLabel}`;
           const branch = getGitBranchCached(cwdRaw);
           return branch ? `${cwd} (${branch})` : cwd;
         })()
       : 'workspace loading';
     const sessionLine = state.sessionInfo.displayName ?? `session ${state.currentConversationId}`;
+    const topParts = [
+      cwdWithBranch,
+      ...policyParts,
+      ...(state.sessionInfo.agentId ? [`agent:${state.sessionInfo.agentId}`] : []),
+      sessionLine,
+    ];
     const pwdLine = truncateToWidth(
-      theme.dim(`${cwdWithBranch} · ${sessionLine}`),
+      theme.dim(topParts.join(' · ')),
       width,
       theme.dim('…'),
     );
@@ -154,6 +176,13 @@ export class TuiBottomBar implements Component {
     if (ctxLabel) {
       leftParts.push(ctxLabel);
     }
+    if (extras?.editorMode === 'shell') {
+      leftParts.push('SHELL');
+    }
+    const attachmentCount = extras?.pendingAttachmentCount ?? 0;
+    if (attachmentCount > 0) {
+      leftParts.push(`${attachmentCount} image${attachmentCount === 1 ? '' : 's'}`);
+    }
     if (state.isCompacting) {
       leftParts.push('compact…');
     } else if (state.compactionQueue.length > 0) {
@@ -167,9 +196,8 @@ export class TuiBottomBar implements Component {
 
     const modelId = state.sessionInfo.model ?? 'unknown';
     const prov = state.sessionInfo.modelProvider;
-    const thinkingHint = state.showThinking
-      ? `thinking:${this.getThinkingDefault() ?? 'on'}`
-      : 'thinking:off';
+    const thinkingLevel = state.sessionInfo.thinkingLevel?.trim() || this.getThinkingDefault()?.trim() || 'off';
+    const thinkingHint = `thinking:${thinkingLevel}`;
     let rightSide = prov ? `(${prov}) ${modelId}` : modelId;
     rightSide = `${rightSide} • ${thinkingHint}`;
 

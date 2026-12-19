@@ -22,9 +22,9 @@
     <string name="chat_mcp_app_load_failed">Could not load interactive view.</string>
     <string name="chat_mcp_app_retry">Retry</string>
     <string name="chat_mcp_app_approval_title">Approval required</string>
-    <string name="chat_mcp_app_approval_message">“%1$s” needs your confirmation before running this action.</string>
-    <string name="chat_mcp_app_approval_destructive_message">“%1$s” wants to make a change that may not be reversible. Please confirm before continuing.</string>
-    <string name="chat_mcp_app_approval_retry">Retry</string>
+    <string name="chat_mcp_app_approval_message">“%1$s” requires your permission before running this action. Review its permissions to continue.</string>
+    <string name="chat_mcp_app_approval_destructive_message">“%1$s” tried to make a change that may not be reversible and was blocked until you review its permissions.</string>
+    <string name="chat_mcp_app_approval_ok">Got it</string>
     <string name="brand_loading">Loading…</string>
     <string name="app_name">xopc</string>
     <string name="app_name_beta">xopc Beta</string>

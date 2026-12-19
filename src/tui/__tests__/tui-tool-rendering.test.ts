@@ -69,6 +69,21 @@ describe('tui tool renderers', () => {
     expect(chatLog.getLastAssistantText()).toBe('');
   });
 
+  it('preserves last assistant text and active streaming cells on clearView', () => {
+    const chatLog = new ChatLog();
+    chatLog.addUser('old turn');
+    chatLog.finalizeAssistant(assistantMessage([{ type: 'text', text: 'remember me' }]), 'r1');
+
+    chatLog.clearView();
+    expect(chatLog.getLastAssistantText()).toBe('remember me');
+    expect(stripAnsi(chatLog.render(100).join('\n'))).not.toContain('old turn');
+
+    chatLog.startAssistant(assistantMessage([{ type: 'text', text: 'in flight' }]), 'r2');
+    chatLog.clearView();
+    expect(chatLog.getLastAssistantText()).toBe('in flight');
+    expect(stripAnsi(chatLog.render(100).join('\n'))).toContain('in flight');
+  });
+
   it('moves streaming cells from active to committed state', () => {
     const chatLog = new ChatLog();
     chatLog.startAssistant(assistantMessage([{ type: 'text', text: 'draft' }]), 'run-life');
@@ -404,7 +419,7 @@ describe('tui tool renderers', () => {
 
     const collapsed = stripAnsi(component.render(120).join('\n'));
     expect(collapsed).toContain('Called apply_patch');
-    expect(collapsed).toContain('preview');
+    expect(collapsed).toContain('preview · 1 file (+2 -0)');
     expect(collapsed).not.toContain('SessionInspector');
 
     component.setExpanded(true);

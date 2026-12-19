@@ -1886,8 +1886,7 @@
 "rich_ui_app_default_title" = "Interactive panel";
 "rich_ui_app_unavailable" = "Interactive view is temporarily unavailable.";
 "rich_ui_retry" = "Retry";
-"rich_ui_approval_title" = "Confirm action";
-"rich_ui_approval_cancel" = "Cancel";
-"rich_ui_approval_confirm" = "Confirm";
-"rich_ui_approval_message_standard" = "This panel wants to run \"%@\". Please confirm to continue.";
-"rich_ui_approval_message_destructive" = "This panel wants to run \"%@\", which may modify or remove data. Please confirm before continuing.";
+"rich_ui_approval_title" = "Approval required";
+"rich_ui_approval_ok" = "Got it";
+"rich_ui_approval_message_standard" = "This panel requested \"%@\", which requires permission approval before it can run.";
+"rich_ui_approval_message_destructive" = "This panel requested \"%@\", which may modify or remove data and requires permission approval before it can run.";

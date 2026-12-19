@@ -51,6 +51,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -65,6 +66,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.UUID
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
@@ -117,18 +119,21 @@ internal fun ChatA2uiCard(tag: String, content: @Composable () -> Unit) {
 @Composable
 internal fun ChatA2uiPanel(surface: ChatA2uiSurface) {
   val request by rememberUpdatedState(LocalChatA2uiRequest.current)
+  val latestSurface by rememberUpdatedState(surface)
   val path = remember(surface.id) { "/api/ui-surfaces/${encodeRichUiPathSegment(surface.id)}" }
   var snapshot by remember(surface.id) { mutableStateOf<ChatA2uiSurface?>(null) }
-  var actionRevision by remember(surface.id) { mutableIntStateOf(0) }
+  var refreshToken by remember(surface.id) { mutableIntStateOf(0) }
+  var actionSubmitting by remember(surface.id) { mutableStateOf(false) }
   var actionFailed by remember(surface.id) { mutableStateOf(false) }
   var sheetOpen by remember(surface.id) { mutableStateOf(false) }
 
-  LaunchedEffect(path, surface.revision, actionRevision) {
+  LaunchedEffect(path, surface.revision, refreshToken) {
     try {
       val saved = JSONObject(request("$path?version=v0.9", "GET", "")).getJSONObject("surface")
       check(saved.getString("surfaceId") == surface.id && saved.has("messagesV09"))
       val parsed = ChatA2uiSurface.fromSnapshot(saved) ?: return@LaunchedEffect
-      if (parsed.revision >= maxOf(surface.revision, actionRevision)) {
+      val floorRevision = maxOf(latestSurface.revision, snapshot?.revision ?: 0)
+      if (parsed.revision >= floorRevision) {
         snapshot = snapshot?.merge(parsed) ?: parsed
       }
     } catch (error: CancellationException) {
@@ -143,7 +148,7 @@ internal fun ChatA2uiPanel(surface: ChatA2uiSurface) {
   }
   val status = effective.status
   val packets = effective.messages
-  val active by rememberUpdatedState(status == null || status == "active")
+  val active = status == null || status == "active"
 
   val context = LocalContext.current.applicationContext
   val processor = remember(surface.id, packets, context) {
@@ -173,36 +178,51 @@ internal fun ChatA2uiPanel(surface: ChatA2uiSurface) {
         when (event) {
           is A2uiClientErrorMessage -> renderFailed = true
           is A2uiClientEventMessage -> {
-            if (!active || event.surfaceId != surface.id) return@collect
+            val currentStatus = snapshot?.status ?: latestSurface.status
+            val currentlyActive = currentStatus == null || currentStatus == "active"
+            if (!currentlyActive || actionSubmitting || event.surfaceId != surface.id) return@collect
+            actionSubmitting = true
             actionFailed = false
-            try {
-              val body = JSONObject().put("version", "v0.9").put("action",
-                JSONObject().put("name", event.type).put("surfaceId", event.surfaceId)
-                  .put("sourceComponentId", event.componentId).put("timestamp", Instant.now().toString())
-                  .put("context", JSONObject(event.context)))
-              val response = JSONObject(request("$path/actions", "POST", body.toString()))
-              check(response.getString("surfaceId") == surface.id)
-              val nextRev = response.optInt("revision", actionRevision + 1)
-              ChatA2uiSurface.fromSnapshot(response)?.let { parsed ->
-                snapshot = snapshot?.merge(parsed) ?: parsed
-              }
-              actionRevision = maxOf(actionRevision + 1, nextRev)
-            } catch (error: CancellationException) {
-              throw error
-            } catch (error: GatewayHttpException) {
-              if (error.status == 409) {
-                val locked = error.body?.let { raw ->
-                  runCatching { ChatA2uiSurface.fromSnapshot(JSONObject(raw)) }.getOrNull()
+            launch {
+              try {
+                val body = JSONObject()
+                  .put("version", "v0.9")
+                  .put("clientActionId", UUID.randomUUID().toString())
+                  .put(
+                    "action",
+                    JSONObject()
+                      .put("name", event.type)
+                      .put("surfaceId", event.surfaceId)
+                      .put("sourceComponentId", event.componentId)
+                      .put("timestamp", Instant.now().toString())
+                      .put("context", JSONObject(event.context)),
+                  )
+                val response = JSONObject(request("$path/actions", "POST", body.toString()))
+                check(response.getString("surfaceId") == surface.id)
+                ChatA2uiSurface.fromSnapshot(response)?.let { parsed ->
+                  snapshot = snapshot?.merge(parsed) ?: parsed
                 }
-                if (locked != null) {
-                  snapshot = snapshot?.merge(locked) ?: locked
+                refreshToken += 1
+              } catch (error: CancellationException) {
+                throw error
+              } catch (error: GatewayHttpException) {
+                if (error.status == 409) {
+                  actionFailed = false
+                  val locked = error.body?.let { raw ->
+                    runCatching { ChatA2uiSurface.fromSnapshot(JSONObject(raw)) }.getOrNull()
+                  }
+                  if (locked != null) {
+                    snapshot = snapshot?.merge(locked) ?: locked
+                  }
+                  refreshToken += 1
+                } else {
+                  actionFailed = true
                 }
-                actionRevision += 1
-              } else {
+              } catch (_: Exception) {
                 actionFailed = true
+              } finally {
+                actionSubmitting = false
               }
-            } catch (_: Exception) {
-              actionFailed = true
             }
           }
         }
@@ -252,6 +272,7 @@ internal fun ChatA2uiPanel(surface: ChatA2uiSurface) {
     } else {
       ChatA2uiSurfaceBody(
         active = active,
+        submitting = actionSubmitting,
         fallback = fallback,
         surfaceContent = model?.let { m -> { A2uiSurface(surfaceModel = m) } },
       )
@@ -265,7 +286,7 @@ internal fun ChatA2uiPanel(surface: ChatA2uiSurface) {
       )
     }
 
-    if (actionFailed) {
+    if (actionFailed && active) {
       Text(
         text = stringResource(R.string.chat_a2ui_action_failed),
         style = MaterialTheme.typography.bodySmall,
@@ -302,6 +323,7 @@ internal fun ChatA2uiPanel(surface: ChatA2uiSurface) {
         MaterialTheme(colorScheme = colors.copy(primary = chat.action, onPrimary = chat.onAction)) {
           ChatA2uiSurfaceBody(
             active = active,
+            submitting = actionSubmitting,
             fallback = fallback,
             surfaceContent = model?.let { m -> { A2uiSurface(surfaceModel = m) } },
           )
@@ -313,7 +335,7 @@ internal fun ChatA2uiPanel(surface: ChatA2uiSurface) {
             receipt = effective.lastSubmission,
           )
         }
-        if (actionFailed) {
+        if (actionFailed && active) {
           Text(
             text = stringResource(R.string.chat_a2ui_action_failed),
             style = MaterialTheme.typography.bodySmall,
@@ -405,14 +427,23 @@ private fun ChatA2uiStatusPill(status: String?, closeReason: String?) {
 @Composable
 private fun ChatA2uiSurfaceBody(
   active: Boolean,
+  submitting: Boolean,
   fallback: String,
   surfaceContent: (@Composable () -> Unit)?,
 ) {
+  val interactive = active && !submitting
   Box(modifier = Modifier.fillMaxWidth()) {
     Box(
       modifier = Modifier
         .fillMaxWidth()
-        .alpha(if (active) 1f else 0.72f),
+        .alpha(
+          when {
+            !active -> 0.72f
+            submitting -> 0.85f
+            else -> 1f
+          },
+        )
+        .focusProperties { canFocus = interactive },
     ) {
       if (surfaceContent != null) {
         surfaceContent()
@@ -420,8 +451,8 @@ private fun ChatA2uiSurfaceBody(
         MarkdownContent(fallback, selectable = false)
       }
     }
-    if (!active) {
-      // Intercepts taps and focus on locked interactive controls without blocking vertical timeline scroll.
+    if (!interactive) {
+      // Intercepts taps and focus on locked/in-flight controls without blocking vertical timeline scroll.
       Box(
         modifier = Modifier
           .matchParentSize()

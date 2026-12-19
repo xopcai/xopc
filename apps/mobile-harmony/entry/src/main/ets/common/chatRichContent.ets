@@ -169,9 +169,11 @@ function deliveryRecord(raw?: Object): XopcProductDelivery | undefined {
 function displayDeliveries(delivery: XopcProductDelivery): XopcProductDelivery[] {
   if (validScheduleProposalPresentation(delivery.presentation)) return [delivery];
   if (isRichUiPresentationKind(delivery.presentation?.kind)) return [];
+  if (delivery.primary?.kind === 'chat_preview') return [];
   if (delivery.presentation?.kind !== 'table') return delivery.primary ? [delivery] : [];
   const rows: XopcProductDelivery[] = [];
   for (const reference of delivery.presentation.items || []) {
+    if (reference.kind === 'chat_preview') continue;
     const row: XopcProductDelivery = { version: delivery.version, operation: delivery.operation, primary: reference };
     if (delivery.presentation.query) row.searchResult = true;
     rows.push(row);

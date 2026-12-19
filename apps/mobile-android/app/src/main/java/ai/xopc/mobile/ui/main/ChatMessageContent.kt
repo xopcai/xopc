@@ -2,6 +2,9 @@ package ai.xopc.mobile.ui.main
 
 import ai.xopc.mobile.theme.themedCorners
 import ai.xopc.mobile.R
+import ai.xopc.mobile.gateway.ChatA2uiSurface
+import ai.xopc.mobile.gateway.ChatMcpAppSurface
+import ai.xopc.mobile.gateway.ChatPreviewSurface
 import ai.xopc.mobile.gateway.ChatScheduleState
 import ai.xopc.mobile.gateway.ConversationArtifact
 import ai.xopc.mobile.gateway.ConversationMedia
@@ -280,8 +283,16 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
         if (mediaPreviewKind(item) == "image") onOpenPreview(item, messageImages)
         else if (item.uri.startsWith("https://")) onOpenLink(item.uri) else onOpenPreview(item, gallery)
       }
+      val visibleTargets = remember(message.targets, message.a2uiSurfaces, message.chatPreviews, message.mcpAppSurfaces) {
+        filterVisibleMessageTargets(
+          targets = message.targets,
+          a2uiSurfaces = message.a2uiSurfaces,
+          chatPreviews = message.chatPreviews,
+          mcpAppSurfaces = message.mcpAppSurfaces,
+        )
+      }
       if (!isUser && (message.outcome?.artifacts?.isNotEmpty() == true ||
-        message.targets.isNotEmpty() || message.scheduleProposals.isNotEmpty() ||
+        visibleTargets.isNotEmpty() || message.scheduleProposals.isNotEmpty() ||
         message.outcome?.status == "failed")) Column(
         modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
         horizontalAlignment = Alignment.Start, verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -289,13 +300,6 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
           message.outcome?.summary, loadMedia, { item, gallery ->
             onOpenPreview(item, if (mediaPreviewKind(item) == "image") messageImages else gallery)
           }, onOpenLink)
-        val visibleTargets = remember(message.targets, message.chatPreviews) {
-          if (message.chatPreviews.isEmpty()) message.targets
-          else {
-            val previewIds = message.chatPreviews.mapTo(hashSetOf()) { it.id }
-            message.targets.filterNot { it.kind == "chat_preview" && it.id in previewIds }
-          }
-        }
         MessageTargets(visibleTargets, onOpenTarget)
         message.scheduleProposals.forEach { proposal ->
           ChatScheduleProposalCard(
@@ -533,6 +537,26 @@ private fun MessageOutcome(items: List<ConversationArtifact>, status: String?, s
         else item.shareUrl?.let(onOpenLink)
       },
     )
+  }
+}
+
+internal fun filterVisibleMessageTargets(
+  targets: List<ConversationTarget>,
+  a2uiSurfaces: List<ChatA2uiSurface>,
+  chatPreviews: List<ChatPreviewSurface>,
+  mcpAppSurfaces: List<ChatMcpAppSurface>,
+): List<ConversationTarget> {
+  if (targets.isEmpty()) return targets
+  val previewIds = chatPreviews.mapTo(hashSetOf()) { it.id }
+  val a2uiIds = a2uiSurfaces.mapTo(hashSetOf()) { it.id }
+  val mcpAppIds = mcpAppSurfaces.mapTo(hashSetOf()) { it.surfaceId }
+  return targets.filterNot { target ->
+    when (target.kind) {
+      "chat_preview" -> target.id in previewIds
+      "mcp_app" -> target.id in mcpAppIds
+      "a2ui_surface" -> target.id in a2uiIds
+      else -> false
+    }
   }
 }
 

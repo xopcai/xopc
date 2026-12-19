@@ -389,7 +389,7 @@ internal fun retainUnsavedLiveMessages(
 ): List<ConversationMessage> {
   if (liveMessages.isEmpty()) return emptyList()
   val savedSurfaceIds = savedMessages.flatMap { it.a2uiSurfaces }.mapTo(hashSetOf()) { it.id }
-  val savedPreviewIds = savedMessages.flatMap { it.chatPreviews }.mapTo(hashSetOf()) { it.id }
+  val savedPreviewKeys = savedMessages.flatMap { it.chatPreviews }.mapTo(hashSetOf()) { it.id to it.sourceHash }
   val savedMcpAppIds = savedMessages.flatMap { it.mcpAppSurfaces }.mapTo(hashSetOf()) { it.surfaceId }
   val combinedTextByTurn = liveMessages
     .asSequence()
@@ -401,7 +401,7 @@ internal fun retainUnsavedLiveMessages(
     val hasRichSurface = live.a2uiSurfaces.isNotEmpty() || live.chatPreviews.isNotEmpty() || live.mcpAppSurfaces.isNotEmpty()
     val allRichSurfacesSaved = hasRichSurface &&
       live.a2uiSurfaces.all { it.id in savedSurfaceIds } &&
-      live.chatPreviews.all { it.id in savedPreviewIds } &&
+      live.chatPreviews.all { (it.id to it.sourceHash) in savedPreviewKeys } &&
       live.mcpAppSurfaces.all { it.surfaceId in savedMcpAppIds }
     savedMessages.any { live.id in it.sourceIds } ||
       allRichSurfacesSaved ||
@@ -433,7 +433,7 @@ internal class ChatPresentationHistory(history: List<ConversationMessage>) {
 
   private val prefixKeys = prefix.mapTo(hashSetOf()) { it.renderId }
   private val savedPrefixSurfaceIds = prefix.flatMap { it.a2uiSurfaces }.mapTo(hashSetOf()) { it.id }
-  private val savedPrefixPreviewIds = prefix.flatMap { it.chatPreviews }.mapTo(hashSetOf()) { it.id }
+  private val savedPrefixPreviewKeys = prefix.flatMap { it.chatPreviews }.mapTo(hashSetOf()) { it.id to it.sourceHash }
   private val savedPrefixMcpAppIds = prefix.flatMap { it.mcpAppSurfaces }.mapTo(hashSetOf()) { it.surfaceId }
   private val savedPrefixTurnTexts = prefix.asSequence()
     .filter { it.role == "assistant" && !it.turnId.isNullOrBlank() && it.text.isNotBlank() }
@@ -445,7 +445,7 @@ internal class ChatPresentationHistory(history: List<ConversationMessage>) {
     val hasRichSurface = part.a2uiSurfaces.isNotEmpty() || part.chatPreviews.isNotEmpty() || part.mcpAppSurfaces.isNotEmpty()
     val allRichSurfacesSaved = hasRichSurface &&
       part.a2uiSurfaces.all { it.id in savedPrefixSurfaceIds } &&
-      part.chatPreviews.all { it.id in savedPrefixPreviewIds } &&
+      part.chatPreviews.all { (it.id to it.sourceHash) in savedPrefixPreviewKeys } &&
       part.mcpAppSurfaces.all { it.surfaceId in savedPrefixMcpAppIds }
     return (allRichSurfacesSaved && part.text.isBlank()) ||
       (part.answerConfirmed && part.role == "assistant" && !part.turnId.isNullOrBlank() &&

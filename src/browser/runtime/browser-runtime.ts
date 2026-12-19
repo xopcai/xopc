@@ -19,6 +19,11 @@ import { resolveBrowserRuntimeProfile, type BrowserRuntimeProfile } from './brow
 import { checkPostRedirectUrl, assertBrowserUrlAllowed, containsApiKeyPattern, evaluateDomainPolicy } from '../url-policy.js';
 import { BrowserUploadStaging, isPathWithinAllowedRoots, isSensitiveUploadPath } from '../upload-staging.js';
 import type { BrowserDriver, BrowserOverlayStatus, BrowserPrimitiveInput, ManagedBrowserLiveHandle } from '../drivers/browser-driver.js';
+import {
+  classifyGroundedPointRisk,
+  evaluateCheckedClick,
+  type RefusedVisualClickSpot,
+} from '../drivers/point-guard.js';
 import { classifyBrowserRisk, classifyVisualTargetRisk } from '../policy/browser-policy.js';
 import { BrowserScriptRepl } from '../repl/browser-script-repl.js';
 import { verifyBrowserExpectation } from '../verification/expectation.js';
@@ -74,6 +79,7 @@ interface RuntimeSession {
   taskKey: string;
   observation?: BrowserObservation;
   boundTarget?: BrowserTarget;
+  lastRefusedVisualClick?: RefusedVisualClickSpot;
   lastUsedAt: number;
   closing?: Promise<void>;
 }
@@ -561,7 +567,13 @@ export class BrowserRuntime {
     const webMcpTool = input.action === 'webmcp_call'
       ? session.observation?.webMcpTools?.find((t) => t.name === input.toolName)
       : undefined;
-    const risk = classifyBrowserRisk(input, target, webMcpTool);
+    let risk = classifyBrowserRisk(input, target, webMcpTool);
+    let pointHref: string | undefined;
+    if (input.action === 'click_at' && typeof driver.inspectPoint === 'function') {
+      const pointInfo = await driver.inspectPoint(session.id, input.x, input.y, undefined, signal).catch(() => undefined);
+      risk = classifyGroundedPointRisk(risk, pointInfo);
+      pointHref = pointInfo?.href;
+    }
     if (input.action === 'upload') {
       const invalidPath = this.invalidUploadPath(session.taskKey, input.paths);
       if (invalidPath) return failure('INVALID_INPUT', invalidPath);
@@ -608,10 +620,11 @@ export class BrowserRuntime {
       }
       return failure('INVALID_INPUT', `Browser action is denied by policy (${risk}).`);
     }
-    if (input.action === 'click' && target?.href) {
-      const blocked = this.validateUrl(target.href, session.taskKey);
+    const linkHref = input.action === 'click' ? target?.href : pointHref;
+    if (linkHref) {
+      const blocked = this.validateUrl(linkHref, session.taskKey);
       if (blocked) return failure(blocked.code, blocked.reason);
-      const crossDomainPolicy = this.crossDomainPolicy(session.observation?.url, target.href);
+      const crossDomainPolicy = this.crossDomainPolicy(session.observation?.url, linkHref);
       if (crossDomainPolicy === 'deny') return failure('BLOCKED_URL', 'Cross-domain navigation is denied by policy.');
       if (crossDomainPolicy === 'ask') {
         return failure('POLICY_REQUIRES_USER', 'Cross-domain navigation requires user confirmation. Call request_user so the user can confirm switching sites.');
@@ -756,19 +769,91 @@ export class BrowserRuntime {
       return failure('TARGET_NOT_FOUND', grounded.reason || `Visual grounder could not locate "${targetDesc}".`, obs);
     }
 
+    // Grounded risk check + Checked Click against the real DOM element at (x, y).
+    const pointInfo = await driver.inspectPoint?.(session.id, grounded.x, grounded.y, targetDesc, signal).catch(() => undefined);
+    const effectiveRisk = classifyGroundedPointRisk(risk, pointInfo);
+    const groundedPolicy = this.evaluateActionPolicy({ action: 'click_at', x: grounded.x, y: grounded.y }, effectiveRisk);
+    const actualDesc = pointInfo?.name ? `${pointInfo.role ?? pointInfo.tag ?? 'control'} "${pointInfo.name}"` : targetDesc;
+    if (groundedPolicy === 'ask') {
+      return failure(
+        'POLICY_REQUIRES_USER',
+        `Visual click landed on a protected control (${effectiveRisk}): ${actualDesc}. Call request_user so the user can review and complete this step manually.`,
+        obs,
+      );
+    }
+    if (groundedPolicy === 'deny') {
+      return failure('INVALID_INPUT', `Visual click target is denied by policy (${effectiveRisk}): ${actualDesc}.`, obs);
+    }
+    if (pointInfo?.href) {
+      const blocked = this.validateUrl(pointInfo.href, taskKey);
+      if (blocked) return failure(blocked.code, blocked.reason, obs);
+      const crossDomain = this.crossDomainPolicy(obs.url, pointInfo.href);
+      if (crossDomain === 'deny') return failure('BLOCKED_URL', 'Cross-domain navigation is denied by policy.', obs);
+      if (crossDomain === 'ask') {
+        return failure('POLICY_REQUIRES_USER', 'Cross-domain navigation requires user confirmation. Call request_user so the user can confirm switching sites.', obs);
+      }
+    }
+    const checkedClick = evaluateCheckedClick({
+      targetDescription: targetDesc,
+      inspection: pointInfo,
+      x: grounded.x,
+      y: grounded.y,
+      risk: effectiveRisk,
+      documentId: obs.documentId,
+      lastRefusedSpot: session.lastRefusedVisualClick,
+    });
+    if (checkedClick.decision === 'refuse_mismatch') {
+      session.lastRefusedVisualClick = {
+        x: grounded.x,
+        y: grounded.y,
+        actualLabel: checkedClick.actualLabel,
+        documentId: obs.documentId,
+        at: Date.now(),
+      };
+      return failure('EXPECTATION_FAILED', checkedClick.message, obs);
+    }
+    session.lastRefusedVisualClick = undefined;
+
+    let finalRisk = effectiveRisk;
+    if (checkedClick.snapped && (checkedClick.x !== grounded.x || checkedClick.y !== grounded.y)) {
+      const snappedInfo = await driver.inspectPoint?.(session.id, checkedClick.x, checkedClick.y, targetDesc, signal).catch(() => undefined);
+      finalRisk = classifyGroundedPointRisk(effectiveRisk, snappedInfo);
+      const snappedPolicy = this.evaluateActionPolicy({ action: 'click_at', x: checkedClick.x, y: checkedClick.y }, finalRisk);
+      if (snappedPolicy === 'ask') {
+        const snappedDesc = snappedInfo?.name ? `${snappedInfo.role ?? snappedInfo.tag ?? 'control'} "${snappedInfo.name}"` : targetDesc;
+        return failure(
+          'POLICY_REQUIRES_USER',
+          `Visual click landed on a protected control (${finalRisk}): ${snappedDesc}. Call request_user so the user can review and complete this step manually.`,
+          obs,
+        );
+      }
+      if (snappedPolicy === 'deny') {
+        return failure('INVALID_INPUT', `Visual click target is denied by policy (${finalRisk}): ${targetDesc}.`, obs);
+      }
+      if (snappedInfo?.href) {
+        const blocked = this.validateUrl(snappedInfo.href, taskKey);
+        if (blocked) return failure(blocked.code, blocked.reason, obs);
+        const crossDomain = this.crossDomainPolicy(obs.url, snappedInfo.href);
+        if (crossDomain === 'deny') return failure('BLOCKED_URL', 'Cross-domain navigation is denied by policy.', obs);
+        if (crossDomain === 'ask') {
+          return failure('POLICY_REQUIRES_USER', 'Cross-domain navigation requires user confirmation. Call request_user so the user can confirm switching sites.', obs);
+        }
+      }
+    }
+
     const clickInput: BrowserPrimitiveInput = {
       action: 'click_at',
       sessionId: session.id,
-      x: grounded.x,
-      y: grounded.y,
+      x: checkedClick.x,
+      y: checkedClick.y,
       ...(params.expect ? { expect: params.expect } : {}),
     };
     const guard = currentBrowserWriteGuard() ?? (session.writes ??= new BrowserWriteGuard());
-    const raw = await guard.run(clickInput, obs, undefined, risk,
+    const raw = await guard.run(clickInput, obs, undefined, finalRisk,
       onMutation => driver.perform(obs.sessionId, clickInput, signal, onMutation),
       () => driver.observe(obs.sessionId, { action: 'observe', sessionId: obs.sessionId, visual: 'never' }, signal),
     ).catch((err) => failureFromError(err, signal));
-    const checked = this.constrainResult(withRisk(this.validateRedirect(obs.url, raw, taskKey), risk));
+    const checked = this.constrainResult(withRisk(this.validateRedirect(obs.url, raw, taskKey), finalRisk));
     this.hostFacts.recordAction(taskKey, {
       sessionId: session.id,
       driverKind: driver.kind,
@@ -780,7 +865,9 @@ export class BrowserRuntime {
       checked.receipt.outputs = {
         ...(checked.receipt.outputs ?? {}),
         visualTarget: targetDesc,
-        groundedCoords: `${grounded.x},${grounded.y}`,
+        groundedCoords: `${checkedClick.x},${checkedClick.y}`,
+        ...(checkedClick.actualLabel ? { actualTarget: checkedClick.actualLabel } : {}),
+        ...(checkedClick.snapped ? { snappedToCenter: 'true' } : {}),
         ...(grounded.modelUsed ? { grounderModel: grounded.modelUsed } : {}),
       };
     } else if (checked.error.observation) {

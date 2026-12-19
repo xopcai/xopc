@@ -8,6 +8,7 @@ import { createAssistantMessageFromText } from './components/assistant-message.j
 import { markRunEvent, markRunIdleAfterCompletion } from './tui-run-state.js';
 import type { TuiEventSource, TuiState } from './tui-types.js';
 
+const MAX_SEEN_STREAM_EVENT_KEYS = 4096;
 const seenStreamEventKeys = new Set<string>();
 const assistantByRun = new Map<string, AgentMessage>();
 
@@ -63,6 +64,15 @@ function shouldSkipSeenStreamEvent(
   if (!key) return false;
   if (seenStreamEventKeys.has(key)) return true;
   seenStreamEventKeys.add(key);
+  if (seenStreamEventKeys.size > MAX_SEEN_STREAM_EVENT_KEYS) {
+    const excess = seenStreamEventKeys.size - MAX_SEEN_STREAM_EVENT_KEYS;
+    let removed = 0;
+    for (const oldKey of seenStreamEventKeys) {
+      seenStreamEventKeys.delete(oldKey);
+      removed += 1;
+      if (removed >= excess) break;
+    }
+  }
   return false;
 }
 
@@ -391,7 +401,7 @@ export function dispatchAgentEvent(
       const message = typeof p.message === 'string' ? p.message : stage;
       state.progressMessage = message || null;
       markRunEvent(state, 'progress', runId, event, source);
-      setActivityStatus(message ? `progress: ${message}` : 'running');
+      setActivityStatus('running');
       tui.requestRender();
       break;
     }

@@ -146,10 +146,8 @@ export function formatUserMessageForkOpenedHint(keybindings: KeybindingsManager)
   return `Fork from message (${nav} · type to filter · ${confirm} fork · ${cancel} close)`;
 }
 
-export function defaultTranscriptForkKey(currentConversationId: string, entryId: string): string {
-  const suffix = randomUUID().slice(0, 8);
-  const cleanEntry = entryId.replace(/[^a-z0-9_.-]+/gi, '-');
-  return `${currentConversationId}:fork:${cleanEntry}-${suffix}`;
+export function defaultTranscriptForkKey(_currentConversationId?: string, _entryId?: string): string {
+  return randomUUID();
 }
 
 function formatLabelTimestamp(timestamp: string, now = new Date()): string {

@@ -147,4 +147,36 @@ describe('TuiBottomBar', () => {
     expect(lines[1]).not.toContain('sync ready');
     expect(lines[2]).toBe('sync ready lint ok');
   });
+
+  it('renders live thinkingLevel, policy approval tier, agent, attachments, and SHELL mode', () => {
+    const state = createInitialState('11111111-2222-4333-8444-555555555555');
+    state.connectionStatus = 'connected';
+    state.showThinking = false;
+    state.sessionInfo = {
+      agentId: 'coder',
+      model: 'claude-sonnet-4',
+      modelProvider: 'anthropic',
+      thinkingLevel: 'high',
+      effectiveWorkspacePath: '/opt/project',
+      interactionPolicy: {
+        mode: 'plan',
+        access: 'read-only',
+        approvalTier: 'ask',
+      },
+    };
+    const bar = new TuiBottomBar(
+      () => state,
+      () => 'low',
+      () => ({ pendingAttachmentCount: 2, editorMode: 'shell' }),
+    );
+
+    const rendered = bar.render(160).map((line) => line.replace(/\x1b\[[0-9;]*m/g, ''));
+    expect(rendered[0]).toContain('/opt/project');
+    expect(rendered[0]).toContain('Plan · read only');
+    expect(rendered[0]).toContain('approval:ask');
+    expect(rendered[0]).toContain('agent:coder');
+    expect(rendered[1]).toContain('SHELL');
+    expect(rendered[1]).toContain('2 images');
+    expect(rendered[1]).toContain('thinking:high');
+  });
 });

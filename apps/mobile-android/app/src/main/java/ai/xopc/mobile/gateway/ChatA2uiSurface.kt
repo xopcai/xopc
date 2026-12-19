@@ -47,13 +47,7 @@ data class ChatA2uiSurface(
     val resolvedStatus = latest.status ?: older.status
     return latest.copy(
       fallback = latest.fallback.ifBlank { older.fallback },
-      messages = if (next.messages.isEmpty()) {
-        messages
-      } else if (next.revision == 0 && messages.isNotEmpty()) {
-        messages
-      } else {
-        next.messages
-      },
+      messages = latest.messages.ifEmpty { older.messages },
       status = resolvedStatus,
       title = latest.title?.takeIf(String::isNotBlank) ?: older.title?.takeIf(String::isNotBlank),
       preferredDisplayMode = latest.preferredDisplayMode ?: older.preferredDisplayMode,
@@ -64,6 +58,8 @@ data class ChatA2uiSurface(
 
   companion object {
     internal val validId = Regex("[a-zA-Z0-9._:-]{1,128}")
+    internal fun isValidId(value: String): Boolean =
+      validId.matches(value) && value != "." && value != ".."
     private val validDisplayModes = setOf("inline", "sidepane", "modal")
     private val validStatuses = setOf("active", "submitted", "closed")
     private val validCloseReasons = setOf("superseded", "agent_closed")
@@ -72,7 +68,7 @@ data class ChatA2uiSurface(
       (0 until (rows?.length() ?: 0)).mapNotNull { index ->
         val presentation = rows?.optJSONObject(index)?.optJSONObject("presentation") ?: return@mapNotNull null
         if (presentation.optString("kind") != "a2ui_surface") return@mapNotNull null
-        val id = presentation.optNonNullString("surfaceId")?.takeIf(validId::matches) ?: return@mapNotNull null
+        val id = presentation.optNonNullString("surfaceId")?.takeIf(::isValidId) ?: return@mapNotNull null
         ChatA2uiSurface(
           id = id,
           fallback = presentation.optNonNullString("fallbackMarkdown").orEmpty(),
@@ -87,7 +83,7 @@ data class ChatA2uiSurface(
 
     internal fun stream(payload: JSONObject): ChatA2uiSurface? {
       if (payload.optString("kind") != "a2ui_surface") return null
-      val id = payload.optNonNullString("surfaceId")?.takeIf(validId::matches) ?: return null
+      val id = payload.optNonNullString("surfaceId")?.takeIf(::isValidId) ?: return null
       val revision = payload.optInt("revision").takeIf { it > 0 } ?: return null
       val operation = payload.optString("operation")
       val status = if (operation == "close") {
@@ -110,12 +106,12 @@ data class ChatA2uiSurface(
     /**
      * Parses a surface state snapshot from:
      * - `GET /api/ui-surfaces/:id?version=v0.9` (`surface` object)
-     * - `POST /api/ui-surfaces/:id/actions` (200 response or 409 lock payload)
+     * - `POST /api/ui-surfaces/:id/actions` (200 response or 409 `surfaceSnapshot` lock payload)
      * - `ui_surface.updated` realtime events
      */
     internal fun fromSnapshot(json: JSONObject): ChatA2uiSurface? {
-      val source = json.optJSONObject("surface") ?: json
-      val id = source.optNonNullString("surfaceId")?.takeIf(validId::matches) ?: return null
+      val source = json.optJSONObject("surface") ?: json.optJSONObject("surfaceSnapshot") ?: json
+      val id = source.optNonNullString("surfaceId")?.takeIf(::isValidId) ?: return null
       val revision = source.optInt("revision", 0).coerceAtLeast(0)
       val status = source.optNonNullString("status")?.takeIf(validStatuses::contains)
       return ChatA2uiSurface(
@@ -137,7 +133,7 @@ data class ChatA2uiSurface(
 }
 
 internal fun JSONObject.optNonNullString(key: String): String? =
-  if (isNull(key)) null else optString(key).trim().takeIf(String::isNotEmpty)
+  (opt(key) as? String)?.trim()?.takeIf(String::isNotEmpty)
 
 internal fun mergeChatA2uiSurfaces(previous: List<ChatA2uiSurface>, incoming: List<ChatA2uiSurface>): List<ChatA2uiSurface> =
   (previous + incoming).groupBy { it.id }.values.map { list -> list.reduce(ChatA2uiSurface::merge) }

@@ -29,6 +29,43 @@ struct ChatMcpAppPanel: View {
     }
 
     var body: some View {
+        observedCard
+            .sheet(isPresented: $isExpandedSheetPresented, onDismiss: {
+                bridge?.setDisplayMode(expanded: false)
+            }) {
+                expandedSheet
+            }
+            .alert(
+                AppLocalization.string("rich_ui_approval_title", locale: locale),
+                isPresented: approvalAlertPresented
+            ) {
+                Button(AppLocalization.string("rich_ui_approval_ok", locale: locale), role: .cancel) {
+                    bridge?.pendingApprovalNotice = nil
+                }
+            } message: {
+                if let notice = bridge?.pendingApprovalNotice {
+                    Text(verbatim: approvalMessage(for: notice))
+                }
+            }
+    }
+
+    private var observedCard: some View {
+        cardContainer
+            .task(id: surface.id) { await loadBridge() }
+            .onChange(of: colorScheme) { _, nextScheme in
+                bridge?.updateEnvironment(isDark: nextScheme == .dark, localeCode: localeCode)
+            }
+            .onChange(of: localeCode) { _, nextLocale in
+                bridge?.updateEnvironment(isDark: colorScheme == .dark, localeCode: nextLocale)
+            }
+            .onChange(of: bridge?.requestedExpandedSheet ?? false) { _, requested in
+                if requested != isExpandedSheetPresented {
+                    isExpandedSheetPresented = requested
+                }
+            }
+    }
+
+    private var cardContainer: some View {
         VStack(alignment: .leading, spacing: 10) {
             headerRow
             panelContent(expanded: false)
@@ -38,46 +75,29 @@ struct ChatMcpAppPanel: View {
         .background(theme.card, in: .rect(cornerRadius: theme.corner(MobileDesignTokens.radiusLg)))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("chat-mcp-app-\(surface.id)")
-        .task(id: surface.id) {
-            let activeBridge = bridge ?? ChatMcpAppBridge(surface: surface, configuration: configuration)
+    }
+
+    private func loadBridge() async {
+        let activeBridge: ChatMcpAppBridge
+        if let existing = bridge, existing.surface.id == surface.id, existing.configuration == configuration {
+            activeBridge = existing
+        } else {
+            activeBridge = ChatMcpAppBridge(surface: surface, configuration: configuration)
             bridge = activeBridge
-            activeBridge.updateEnvironment(isDark: colorScheme == .dark, localeCode: localeCode)
-            await activeBridge.load()
         }
-        .onChange(of: colorScheme) { _, nextScheme in
-            bridge?.updateEnvironment(isDark: nextScheme == .dark, localeCode: localeCode)
-        }
-        .onChange(of: bridge?.requestedExpandedSheet ?? false) { _, requested in
-            if requested != isExpandedSheetPresented {
-                isExpandedSheetPresented = requested
-            }
-        }
-        .sheet(isPresented: $isExpandedSheetPresented, onDismiss: {
-            bridge?.requestedExpandedSheet = false
-        }) {
-            expandedSheet
-        }
-        .alert(
-            AppLocalization.string("rich_ui_approval_title", locale: locale),
-            isPresented: Binding(
-                get: { bridge?.pendingApproval != nil },
-                set: { presented in
-                    if !presented {
-                        bridge?.resolveApproval(approved: false)
-                    }
+        activeBridge.updateEnvironment(isDark: colorScheme == .dark, localeCode: localeCode)
+        await activeBridge.load()
+    }
+
+    private var approvalAlertPresented: Binding<Bool> {
+        Binding(
+            get: { bridge?.pendingApprovalNotice != nil },
+            set: { presented in
+                if !presented {
+                    bridge?.pendingApprovalNotice = nil
                 }
-            ),
-            presenting: bridge?.pendingApproval
-        ) { _ in
-            Button(AppLocalization.string("rich_ui_approval_cancel", locale: locale), role: .cancel) {
-                bridge?.resolveApproval(approved: false)
             }
-            Button(AppLocalization.string("rich_ui_approval_confirm", locale: locale)) {
-                bridge?.resolveApproval(approved: true)
-            }
-        } message: { prompt in
-            Text(verbatim: approvalMessage(for: prompt))
-        }
+        )
     }
 
     private var headerRow: some View {
@@ -88,6 +108,7 @@ struct ChatMcpAppPanel: View {
                 .lineLimit(2)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Button {
+                bridge?.setDisplayMode(expanded: true)
                 isExpandedSheetPresented = true
             } label: {
                 HStack(spacing: 4) {
@@ -173,12 +194,12 @@ struct ChatMcpAppPanel: View {
         .presentationBackground(theme.panel)
     }
 
-    private func approvalMessage(for prompt: ChatMcpAppApprovalPrompt) -> String {
-        let formatKey = prompt.destructiveHint
+    private func approvalMessage(for notice: ChatMcpAppApprovalNotice) -> String {
+        let formatKey = notice.destructiveHint
             ? "rich_ui_approval_message_destructive"
             : "rich_ui_approval_message_standard"
         let format = AppLocalization.string(formatKey, locale: locale)
-        return String(format: format, locale: locale, prompt.toolName)
+        return String(format: format, locale: locale, notice.toolName)
     }
 }
 
@@ -209,18 +230,19 @@ private struct ChatMcpAppWebView: UIViewRepresentable {
 
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = context.coordinator
+        webView.uiDelegate = context.coordinator
         webView.isOpaque = false
         webView.backgroundColor = .clear
         webView.scrollView.backgroundColor = .clear
         webView.scrollView.isScrollEnabled = isInteractiveScrollingEnabled
-        bridge.webView = webView
+        bridge.attachWebView(webView)
         context.coordinator.lastHTML = html
         webView.loadHTMLString(html, baseURL: nil)
         return webView
     }
 
     func updateUIView(_ webView: WKWebView, context: Context) {
-        bridge.webView = webView
+        bridge.attachWebView(webView)
         webView.scrollView.isScrollEnabled = isInteractiveScrollingEnabled
         if context.coordinator.lastHTML != html {
             context.coordinator.lastHTML = html
@@ -230,15 +252,15 @@ private struct ChatMcpAppWebView: UIViewRepresentable {
 
     static func dismantleUIView(_ webView: WKWebView, coordinator: Coordinator) {
         webView.configuration.userContentController.removeScriptMessageHandler(forName: ChatMcpAppBridgeLogic.handlerName)
+        webView.configuration.userContentController.removeAllUserScripts()
         webView.navigationDelegate = nil
+        webView.uiDelegate = nil
         webView.stopLoading()
-        if coordinator.bridge.webView === webView {
-            coordinator.bridge.webView = nil
-        }
+        coordinator.bridge.detachWebView(webView)
     }
 
     @MainActor
-    final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
         let bridge: ChatMcpAppBridge
         var lastHTML = ""
 
@@ -247,7 +269,7 @@ private struct ChatMcpAppWebView: UIViewRepresentable {
         }
 
         func userContentController(_: WKUserContentController, didReceive message: WKScriptMessage) {
-            bridge.handleScriptMessage(message.body)
+            bridge.handleScriptMessage(message.body, from: message.webView)
         }
 
         func webView(
@@ -255,15 +277,21 @@ private struct ChatMcpAppWebView: UIViewRepresentable {
             decidePolicyFor navigationAction: WKNavigationAction,
             decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void
         ) {
-            guard let url = navigationAction.request.url else {
-                decisionHandler(.allow)
-                return
-            }
-            if url.scheme == "about", navigationAction.navigationType == .other {
-                decisionHandler(.allow)
-                return
-            }
-            decisionHandler(.cancel)
+            let allowed = RichUiWebViewPolicy.shouldAllowNavigation(
+                url: navigationAction.request.url,
+                navigationType: navigationAction.navigationType,
+                isMainFrame: navigationAction.targetFrame?.isMainFrame == true
+            )
+            decisionHandler(allowed ? .allow : .cancel)
+        }
+
+        func webView(
+            _: WKWebView,
+            createWebViewWith _: WKWebViewConfiguration,
+            for _: WKNavigationAction,
+            windowFeatures _: WKWindowFeatures
+        ) -> WKWebView? {
+            nil
         }
 
         func webView(_: WKWebView, didFailProvisionalNavigation _: WKNavigation!, withError _: Error) {

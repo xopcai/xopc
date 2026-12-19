@@ -21,10 +21,10 @@
     <string name="chat_mcp_app_expand">展开</string>
     <string name="chat_mcp_app_load_failed">暂时无法加载交互视图。</string>
     <string name="chat_mcp_app_retry">重试</string>
-    <string name="chat_mcp_app_approval_title">需要确认</string>
-    <string name="chat_mcp_app_approval_message">“%1$s”需要你的确认才能继续执行该操作。</string>
-    <string name="chat_mcp_app_approval_destructive_message">“%1$s”即将执行可能无法撤销的更改，请确认后再继续。</string>
-    <string name="chat_mcp_app_approval_retry">重试</string>
+    <string name="chat_mcp_app_approval_title">需要权限审批</string>
+    <string name="chat_mcp_app_approval_message">“%1$s”需要你的权限批准才能执行该操作，请先在权限设置中审核。</string>
+    <string name="chat_mcp_app_approval_destructive_message">“%1$s”尝试执行可能无法撤销的更改，已被拦截，需先审核其权限后才能继续。</string>
+    <string name="chat_mcp_app_approval_ok">知道了</string>
     <string name="brand_loading">加载中…</string>
     <string name="app_name">xopc</string>
     <string name="p0_tab_assistant">Ada</string>

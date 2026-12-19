@@ -3,6 +3,7 @@ import { util } from '@kit.ArkTS';
 import {
   buildChatPreviewDocumentHtml,
   clampChatPreviewHeight,
+  isInitialDataHtmlUrl,
   isSandboxedWebUrlAllowed,
 } from '../common/chatRichUi';
 import { xopcSheetOptions, xopcToast } from '../common/dialogActions';
@@ -70,13 +71,17 @@ struct ChatPreviewWebCanvas {
   private controller: webview.WebviewController = new webview.WebviewController();
   private controllerReady: boolean = false;
   private allowInitialLoad: boolean = false;
-  private loadedKey: string = '';
+  private hasLoadedDoc: boolean = false;
+  private loadedDark: boolean = false;
+  private loadedMarkup: string = '';
+  private loadedStyles: string = '';
+  private loadedScript: string = '';
   private proxy: ChatPreviewJsProxy = new ChatPreviewJsProxy((raw: string): void => {
     this.handleBridgeMessage(raw);
   });
 
   private handleBridgeMessage(raw: string): void {
-    if (!raw || raw.length > 16384) return;
+    if (!this.controllerReady || !raw || raw.length > 16384) return;
     try {
       const msg = JSON.parse(raw) as ChatPreviewBridgeMessage;
       if (msg.type === 'resize' && typeof msg.height === 'number' && Number.isFinite(msg.height)) {
@@ -85,23 +90,32 @@ struct ChatPreviewWebCanvas {
     } catch (_) {}
   }
 
-  private renderKey(): string {
-    return (this.colors.light ? 'light' : 'dark') + ':' + this.markup.length + ':' + this.styles.length + ':' + this.script.length;
+  private isCurrentDocLoaded(): boolean {
+    return this.hasLoadedDoc
+      && this.loadedDark === !this.colors.light
+      && this.loadedMarkup === this.markup
+      && this.loadedStyles === this.styles
+      && this.loadedScript === this.script;
   }
 
   private loadDocument(force: boolean = false): void {
     if (!this.controllerReady) return;
-    const key = this.renderKey();
-    if (!force && this.loadedKey === key) return;
+    if (!force && this.isCurrentDocLoaded()) return;
     try {
-      const html = buildChatPreviewDocumentHtml(this.markup, this.styles, this.script, !this.colors.light);
+      const dark = !this.colors.light;
+      const html = buildChatPreviewDocumentHtml(this.markup, this.styles, this.script, dark);
       const bytes = new util.TextEncoder().encodeInto(html);
       const encoded = new util.Base64Helper().encodeToStringSync(bytes);
       this.allowInitialLoad = true;
-      this.loadedKey = key;
+      this.hasLoadedDoc = true;
+      this.loadedDark = dark;
+      this.loadedMarkup = this.markup;
+      this.loadedStyles = this.styles;
+      this.loadedScript = this.script;
       this.controller.loadData(encoded, 'text/html', 'base64');
     } catch (_) {
       this.allowInitialLoad = false;
+      this.hasLoadedDoc = false;
       this.onRenderError();
     }
   }
@@ -114,6 +128,7 @@ struct ChatPreviewWebCanvas {
   aboutToDisappear(): void {
     this.controllerReady = false;
     this.allowInitialLoad = false;
+    this.hasLoadedDoc = false;
   }
 
   build() {
@@ -123,7 +138,11 @@ struct ChatPreviewWebCanvas {
       .backgroundColor(this.colors.panel)
       .javaScriptAccess(true)
       .domStorageAccess(false)
+      .databaseAccess(false)
       .fileAccess(false)
+      .geolocationAccess(false)
+      .multiWindowAccess(false)
+      .onlineImageAccess(false)
       .mixedMode(MixedMode.None)
       .horizontalScrollBarAccess(false)
       .verticalScrollBarAccess(this.fillContainer)
@@ -148,11 +167,18 @@ struct ChatPreviewWebCanvas {
       .onLoadIntercept((event: OnLoadInterceptEvent): boolean => {
         const url = event.data.getRequestUrl();
         if (event.data.isMainFrame()) {
-          return !isSandboxedWebUrlAllowed(url, this.allowInitialLoad);
+          const allowed = isSandboxedWebUrlAllowed(url, this.allowInitialLoad);
+          if (allowed && isInitialDataHtmlUrl(url)) {
+            this.allowInitialLoad = false;
+          }
+          return !allowed;
         }
         return !isSandboxedWebUrlAllowed(url, false);
       })
       .onRenderExited((): void => {
+        this.controllerReady = false;
+        this.allowInitialLoad = false;
+        this.hasLoadedDoc = false;
         this.onRenderError();
       })
   }
@@ -174,6 +200,7 @@ export struct ChatPreviewPanel {
   @Local private promoteFailed: boolean = false;
   private mountedKey: string = '';
   private lifetime: number = 0;
+  private loadSeq: number = 0;
 
   aboutToAppear(): void {
     this.mountPreview();
@@ -181,6 +208,7 @@ export struct ChatPreviewPanel {
 
   aboutToDisappear(): void {
     this.lifetime++;
+    this.loadSeq++;
     this.sheetOpen = false;
   }
 
@@ -194,8 +222,10 @@ export struct ChatPreviewPanel {
 
   private mountPreview(): void {
     this.lifetime++;
+    this.loadSeq++;
     this.mountedKey = this.preview.id + ':' + this.preview.sourceHash;
     this.frameHeight = clampChatPreviewHeight(this.preview.preferredHeight);
+    this.sheetOpen = false;
     this.loading = true;
     this.loadFailed = false;
     this.markup = '';
@@ -214,13 +244,14 @@ export struct ChatPreviewPanel {
       return;
     }
     const lifetime = this.lifetime;
+    const seq = ++this.loadSeq;
     this.loading = true;
     this.loadFailed = false;
     const path = '/api/chat-previews/' + encodeURIComponent(this.preview.id)
       + '/revisions/' + encodeURIComponent(this.preview.sourceHash);
     try {
       const reply = JSON.parse(await gatewaySession.request(path)) as ChatPreviewRevisionReply;
-      if (this.lifetime !== lifetime) return;
+      if (this.lifetime !== lifetime || this.loadSeq !== seq) return;
       const rev = reply.revision;
       if (!rev || typeof rev.markup !== 'string') {
         this.loadFailed = true;
@@ -231,9 +262,9 @@ export struct ChatPreviewPanel {
       this.script = typeof rev.script === 'string' ? rev.script : '';
       this.loadFailed = false;
     } catch (_) {
-      if (this.lifetime === lifetime) this.loadFailed = true;
+      if (this.lifetime === lifetime && this.loadSeq === seq) this.loadFailed = true;
     } finally {
-      if (this.lifetime === lifetime) this.loading = false;
+      if (this.lifetime === lifetime && this.loadSeq === seq) this.loading = false;
     }
   }
 

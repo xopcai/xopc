@@ -19,5 +19,10 @@ describe('keybindings file', () => {
     expect(XOPC_TUI_KEYBINDINGS['app.response.copy'].defaultKeys).toBe('ctrl+o');
     expect(XOPC_TUI_KEYBINDINGS['app.view.clear'].defaultKeys).toBe('ctrl+l');
     expect(XOPC_TUI_KEYBINDINGS['app.history.search'].defaultKeys).toBe('ctrl+r');
+    expect(XOPC_TUI_KEYBINDINGS['app.tools.expand'].defaultKeys).toBe('alt+o');
+    expect(XOPC_TUI_KEYBINDINGS['app.model.select'].defaultKeys).toBe('alt+m');
+    expect(XOPC_TUI_KEYBINDINGS['app.model.cycleForward'].defaultKeys).toBe('ctrl+p');
+    expect(XOPC_TUI_KEYBINDINGS['app.model.cycleBackward'].defaultKeys).toBe('alt+p');
+    expect(XOPC_TUI_KEYBINDINGS['app.thinking.cycle'].defaultKeys).toBe('alt+t');
   });
 });

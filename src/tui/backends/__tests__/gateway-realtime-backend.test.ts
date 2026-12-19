@@ -103,4 +103,23 @@ describe('GatewayRealtimeBackend', () => {
       },
     });
   });
+
+  it('delegates active run replay gaps to onGap without emitting a synchronous error event', () => {
+    const backend = new GatewayRealtimeBackend({ url: 'http://127.0.0.1:19777' });
+    const events: unknown[] = [];
+    const gaps: Array<{ expected: number; received: number }> = [];
+    backend.onEvent = (evt) => events.push(evt);
+    backend.onGap = (gap) => gaps.push(gap);
+
+    const internals = backend as unknown as {
+      activeRunId: string | null;
+      handleRealtimeGap(gap: { topic: string; requestedSeq: number; earliestSeq: number }): void;
+    };
+    internals.activeRunId = 'run-gap';
+    internals.handleRealtimeGap({ topic: 'run:run-gap', requestedSeq: 5, earliestSeq: 9 });
+
+    expect(gaps).toEqual([{ expected: 6, received: 9 }]);
+    expect(internals.activeRunId).toBeNull();
+    expect(events).toEqual([]);
+  });
 });

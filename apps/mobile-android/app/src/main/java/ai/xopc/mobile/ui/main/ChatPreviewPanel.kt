@@ -10,8 +10,14 @@ import ai.xopc.mobile.theme.themedCorners
 import android.annotation.SuppressLint
 import android.os.Handler
 import android.os.Looper
+import android.os.Message
+import android.webkit.GeolocationPermissions
 import android.webkit.JavascriptInterface
+import android.webkit.JsPromptResult
+import android.webkit.JsResult
+import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
@@ -66,21 +72,81 @@ private val CLOSING_SCRIPT_TAG = Regex("</script", RegexOption.IGNORE_CASE)
 private val CSS_VAR_NAME = Regex("^--[a-zA-Z0-9-]+$")
 private val CSS_UNSAFE_CHARS = Regex("[{}<>\"\\\\;]")
 
+internal fun isAllowedSandboxedWebViewUrl(rawUrl: String?): Boolean {
+  val trimmed = rawUrl?.trim()?.lowercase() ?: return false
+  return trimmed == "about:blank" ||
+    trimmed == "about:srcdoc" ||
+    trimmed.startsWith("data:") ||
+    trimmed.startsWith("blob:")
+}
+
+internal fun createBlockedWebResourceResponse(): WebResourceResponse =
+  WebResourceResponse(
+    "text/plain",
+    "utf-8",
+    403,
+    "Blocked",
+    emptyMap(),
+    ByteArrayInputStream(ByteArray(0)),
+  )
+
+internal fun createSandboxedWebChromeClient(): WebChromeClient = object : WebChromeClient() {
+  override fun onCreateWindow(
+    view: WebView?,
+    isDialog: Boolean,
+    isUserGesture: Boolean,
+    resultMsg: Message?,
+  ): Boolean = false
+
+  override fun onPermissionRequest(request: PermissionRequest?) {
+    request?.deny()
+  }
+
+  override fun onGeolocationPermissionsShowPrompt(
+    origin: String?,
+    callback: GeolocationPermissions.Callback?,
+  ) {
+    callback?.invoke(origin, false, false)
+  }
+
+  override fun onJsAlert(view: WebView?, url: String?, message: String?, result: JsResult?): Boolean {
+    result?.cancel()
+    return true
+  }
+
+  override fun onJsConfirm(view: WebView?, url: String?, message: String?, result: JsResult?): Boolean {
+    result?.cancel()
+    return true
+  }
+
+  override fun onJsPrompt(
+    view: WebView?,
+    url: String?,
+    message: String?,
+    defaultValue: String?,
+    result: JsPromptResult?,
+  ): Boolean {
+    result?.cancel()
+    return true
+  }
+}
+
 internal fun buildChatPreviewHtml(
   revision: ChatPreviewRevision,
   darkTheme: Boolean,
   themeVariables: Map<String, String>,
 ): String {
   val mode = if (darkTheme) "dark" else "light"
-  val fallbackBg = themeVariables["--color-surface-panel"] ?: if (darkTheme) "#1B1F26" else "#FFFFFF"
-  val fallbackFg = themeVariables["--color-fg"] ?: if (darkTheme) "#F4F6F8" else "#111827"
   val safeVars = themeVariables.entries.mapNotNull { (key, rawValue) ->
     if (!CSS_VAR_NAME.matches(key)) return@mapNotNull null
     val cleaned = rawValue.replace(CSS_UNSAFE_CHARS, "").trim()
-    if (cleaned.isEmpty()) null else "$key:$cleaned"
+    if (cleaned.isEmpty()) null else key to cleaned
   }
+  val safeVarMap = safeVars.toMap()
+  val fallbackBg = safeVarMap["--color-surface-panel"] ?: if (darkTheme) "#1B1F26" else "#FFFFFF"
+  val fallbackFg = safeVarMap["--color-fg"] ?: if (darkTheme) "#F4F6F8" else "#111827"
   val rootVars = if (safeVars.isNotEmpty()) {
-    ":root{color-scheme:$mode;${safeVars.joinToString(";")}}"
+    ":root{color-scheme:$mode;${safeVars.joinToString(";") { (k, v) -> "$k:$v" }}}"
   } else {
     ":root{color-scheme:$mode}"
   }
@@ -152,7 +218,17 @@ internal fun ChatPreviewPanel(preview: ChatPreviewSurface) {
   val statusColors = LocalStatusColors.current
   val darkTheme = colors.background.luminance() < 0.5f
 
-  val themeVars = remember(colors, chatColors) {
+  val latestPreview by rememberUpdatedState(preview)
+  val themeVars = remember(
+    chatColors.card,
+    colors.background,
+    colors.surfaceContainer,
+    colors.onSurface,
+    colors.onSurfaceVariant,
+    colors.outlineVariant,
+    chatColors.action,
+    chatColors.onAction,
+  ) {
     mapOf(
       "--color-surface-panel" to colorToCssHex(chatColors.card),
       "--color-surface-base" to colorToCssHex(colors.background),
@@ -201,20 +277,29 @@ internal fun ChatPreviewPanel(preview: ChatPreviewSurface) {
 
   val onPromote: () -> Unit = {
     if (!promoting && !promoted) {
+      val expectedId = preview.id
+      val expectedHash = preview.sourceHash
       promoting = true
       promoteFailed = false
       scope.launch {
         try {
-          val path = "/api/chat-previews/${encodeRichUiPathSegment(preview.id)}/promote"
-          val body = JSONObject().put("sourceHash", preview.sourceHash).toString()
-          request(path, "POST", body)
-          promoted = true
+          val path = "/api/chat-previews/${encodeRichUiPathSegment(expectedId)}/promote"
+          val body = JSONObject().put("sourceHash", expectedHash).toString()
+          val raw = request(path, "POST", body)
+          check(JSONObject(raw).optJSONObject("app") != null)
+          if (latestPreview.id == expectedId && latestPreview.sourceHash == expectedHash) {
+            promoted = true
+          }
         } catch (error: CancellationException) {
           throw error
         } catch (_: Exception) {
-          promoteFailed = true
+          if (latestPreview.id == expectedId && latestPreview.sourceHash == expectedHash) {
+            promoteFailed = true
+          }
         } finally {
-          promoting = false
+          if (latestPreview.id == expectedId && latestPreview.sourceHash == expectedHash) {
+            promoting = false
+          }
         }
       }
     }
@@ -441,7 +526,11 @@ private fun SandboxedChatPreviewWebView(
     onDispose {
       webViewRef[0]?.let { view ->
         view.removeJavascriptInterface(CHAT_PREVIEW_HEIGHT_BRIDGE)
+        view.webChromeClient = null
+        view.webViewClient = WebViewClient()
         view.stopLoading()
+        view.loadUrl("about:blank")
+        view.clearHistory()
         view.destroy()
       }
       webViewRef[0] = null
@@ -459,26 +548,18 @@ private fun SandboxedChatPreviewWebView(
         settings.cacheMode = WebSettings.LOAD_NO_CACHE
         settings.javaScriptCanOpenWindowsAutomatically = false
         settings.setSupportMultipleWindows(false)
+        settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         setBackgroundColor(android.graphics.Color.TRANSPARENT)
         addJavascriptInterface(bridge, CHAT_PREVIEW_HEIGHT_BRIDGE)
+        webChromeClient = createSandboxedWebChromeClient()
         webViewClient = object : WebViewClient() {
           override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean = true
 
           override fun shouldInterceptRequest(
             view: WebView?,
             request: WebResourceRequest?,
-          ): WebResourceResponse? {
-            val scheme = request?.url?.scheme?.lowercase()
-            if (scheme == "about" || scheme == "data" || scheme == "blob") return null
-            return WebResourceResponse(
-              "text/plain",
-              "utf-8",
-              403,
-              "Blocked",
-              emptyMap(),
-              ByteArrayInputStream(ByteArray(0)),
-            )
-          }
+          ): WebResourceResponse? =
+            if (isAllowedSandboxedWebViewUrl(request?.url?.toString())) null else createBlockedWebResourceResponse()
 
           override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
             latestOnCrash()

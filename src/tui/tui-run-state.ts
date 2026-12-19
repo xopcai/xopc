@@ -1,6 +1,6 @@
 import type { ActivityStatus, TuiEventSource, TuiRunPhase, TuiState } from './tui-types.js';
 
-const STALE_WATCH_ACTIVITY = new Set<ActivityStatus>(['sending', 'waiting', 'streaming', 'running']);
+const STALE_WATCH_ACTIVITY = new Set<ActivityStatus>(['sending', 'waiting', 'streaming', 'reviewing', 'running']);
 
 export function markRunEvent(
   state: TuiState,

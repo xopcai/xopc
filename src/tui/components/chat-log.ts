@@ -110,6 +110,29 @@ export class ChatLog extends Container {
     this.committedCells.clear();
   }
 
+  /** Clear rendered transcript view without breaking `/copy` or in-flight streaming cells. */
+  clearView(): void {
+    const activeTools = new Map<string, ToolExecutionComponent>();
+    for (const [id, comp] of this.toolById) {
+      if (this.activeCells.has(comp)) activeTools.set(id, comp);
+    }
+    const activeAssistants = new Map(this.activeAssistantByRun);
+    const preservedLastAssistantText = this.lastAssistantText;
+
+    this.clearAll();
+    this.lastAssistantText = preservedLastAssistantText;
+
+    for (const [id, comp] of activeTools) {
+      this.toolById.set(id, comp);
+      this.append(comp, undefined, 'active');
+    }
+    for (const [runId, comp] of activeAssistants) {
+      this.activeAssistantByRun.set(runId, comp);
+      this.assistantMessages.push(comp);
+      this.append(comp, undefined, 'active');
+    }
+  }
+
   private createAssistantMessage(message?: AgentMessage): AssistantMessageComponent {
     const component = new AssistantMessageComponent(message, {
       hideThinkingBlock: !this.showThinking,

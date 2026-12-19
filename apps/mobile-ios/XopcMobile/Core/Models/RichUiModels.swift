@@ -75,28 +75,39 @@ struct ChatA2uiSurface: Decodable, Equatable, Identifiable, Sendable {
     }
 
     static func isValidSurfaceID(_ value: String) -> Bool {
-        value.range(of: #"^[a-zA-Z0-9._:-]{1,128}$"#, options: .regularExpression) != nil
+        value != "." && value != ".."
+            && value.range(of: #"^[a-zA-Z0-9._:-]{1,128}$"#, options: .regularExpression) != nil
     }
 
     func merging(_ incoming: Self) -> Self {
         let incomingIsNewerOrEqual = (incoming.revision ?? 0) >= (revision ?? 0)
         var result = incomingIsNewerOrEqual ? incoming : self
+        result.revision = [revision, incoming.revision].compactMap(\.self).max()
         result.title = incomingIsNewerOrEqual ? (incoming.title ?? title) : (title ?? incoming.title)
         result.preferredDisplayMode = incomingIsNewerOrEqual
             ? (incoming.preferredDisplayMode ?? preferredDisplayMode)
             : (preferredDisplayMode ?? incoming.preferredDisplayMode)
-        result.fallbackMarkdown = incoming.fallbackMarkdown ?? fallbackMarkdown
-        if incoming.messagesV1 == nil || (incoming.revision == nil && messagesV1 != nil) {
-            result.messagesV1 = messagesV1
+        result.fallbackMarkdown = incomingIsNewerOrEqual
+            ? (incoming.fallbackMarkdown ?? fallbackMarkdown)
+            : (fallbackMarkdown ?? incoming.fallbackMarkdown)
+        if incomingIsNewerOrEqual {
+            if incoming.messagesV1 == nil || (incoming.revision == nil && messagesV1 != nil) {
+                result.messagesV1 = messagesV1
+            } else {
+                result.messagesV1 = incoming.messagesV1
+            }
+            if incoming.messagesV09 == nil || (incoming.revision == nil && messagesV09 != nil) {
+                result.messagesV09 = messagesV09
+            } else {
+                result.messagesV09 = incoming.messagesV09
+            }
         } else {
-            result.messagesV1 = incoming.messagesV1
+            result.messagesV1 = messagesV1 ?? incoming.messagesV1
+            result.messagesV09 = messagesV09 ?? incoming.messagesV09
         }
-        if incoming.messagesV09 == nil || (incoming.revision == nil && messagesV09 != nil) {
-            result.messagesV09 = messagesV09
-        } else {
-            result.messagesV09 = incoming.messagesV09
-        }
-        result.status = result.status ?? status ?? incoming.status
+        result.status = incomingIsNewerOrEqual
+            ? (incoming.status ?? status)
+            : (status ?? incoming.status)
         if result.status == "active" {
             result.closeReason = nil
         } else {
@@ -138,6 +149,12 @@ struct ChatA2uiActionResponse: Decodable, Equatable, Sendable {
     let lastSubmission: ChatA2uiSubmissionReceipt?
 }
 
+struct ChatA2uiActionErrorPayload: Decodable, Equatable, Sendable {
+    let ok: Bool?
+    let code: String?
+    let error: String?
+}
+
 struct ChatPreviewSurface: Decodable, Equatable, Identifiable, Sendable {
     let id: String
     let title: String
@@ -149,8 +166,7 @@ struct ChatPreviewSurface: Decodable, Equatable, Identifiable, Sendable {
     }
 
     var hasValidIdentifiers: Bool {
-        !id.isEmpty && !sourceHash.isEmpty
-            && id.range(of: #"^[a-zA-Z0-9._:-]{1,128}$"#, options: .regularExpression) != nil
+        ChatA2uiSurface.isValidSurfaceID(id)
             && sourceHash.range(of: #"^[a-fA-F0-9]{16,128}$"#, options: .regularExpression) != nil
     }
 
@@ -343,4 +359,90 @@ struct ChatMcpAppErrorPayload: Decodable, Equatable, Sendable {
     let serverName: String?
     let toolName: String?
     let destructiveHint: Bool?
+}
+
+enum ChatA2uiFormatting {
+    static func formatReceiptTime(_ timestampMs: Int64, timeZone: TimeZone = .current) -> String {
+        guard timestampMs > 0 else { return "" }
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = timeZone
+        formatter.dateFormat = "HH:mm"
+        return formatter.string(from: Date(timeIntervalSince1970: Double(timestampMs) / 1000.0))
+    }
+
+    static func statusBadgeKey(status: String, closeReason: String?) -> String? {
+        if status == "submitted" {
+            return "rich_ui_status_submitted"
+        }
+        if status == "closed" && closeReason == "superseded" {
+            return "rich_ui_status_superseded"
+        }
+        if status == "closed" {
+            return "rich_ui_status_closed"
+        }
+        return nil
+    }
+
+    static func shouldCollapseInline(displayMode: String?, status: String) -> Bool {
+        status == "active" && (displayMode == "sidepane" || displayMode == "modal")
+    }
+
+    static func isInteractive(status: String) -> Bool {
+        status == "active"
+    }
+
+    static func surfaceContentOpacity(status: String) -> Double {
+        isInteractive(status: status) ? 1.0 : 0.62
+    }
+}
+
+struct ChatMcpAppApprovalNotice: Equatable, Identifiable, Sendable {
+    let id = UUID()
+    let toolName: String
+    let serverName: String
+    let destructiveHint: Bool
+    let errorMessage: String
+}
+
+enum ChatMcpAppRpcID: Equatable, Sendable {
+    case string(String)
+    case integer(Int64)
+    case number(Double)
+
+    var jsonValue: Any {
+        switch self {
+        case let .string(value): value
+        case let .integer(value): value
+        case let .number(value): value
+        }
+    }
+
+    static func parse(_ raw: Any) -> Self? {
+        if let string = raw as? String {
+            return .string(string)
+        }
+        guard let number = raw as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+        let doubleValue = number.doubleValue
+        guard doubleValue.isFinite else { return nil }
+        if floor(doubleValue) == doubleValue,
+           doubleValue >= Double(Int64.min), doubleValue <= Double(Int64.max)
+        {
+            return .integer(number.int64Value)
+        }
+        return .number(doubleValue)
+    }
+}
+
+struct ChatMcpAppIncomingRPC {
+    let id: ChatMcpAppRpcID?
+    let method: String
+    let params: [String: Any]
+}
+
+enum ChatMcpAppToolCallHTTPOutcome: Equatable, Sendable {
+    case success(resultJSON: Data)
+    case approvalRequired(serverName: String, toolName: String, destructiveHint: Bool, message: String)
+    case failure(code: String?, message: String)
 }

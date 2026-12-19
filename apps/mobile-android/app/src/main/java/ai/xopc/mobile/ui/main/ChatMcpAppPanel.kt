@@ -15,6 +15,7 @@ import android.os.Looper
 import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -29,6 +30,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -36,6 +38,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -55,6 +58,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import java.net.URI
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -63,24 +68,121 @@ import org.json.JSONObject
 
 private const val MCP_APP_JS_BRIDGE = "__XOPC_MCP_BRIDGE__"
 private const val MCP_APP_PROTOCOL_VERSION = "2026-01-26"
-private const val MCP_APP_ERR_APPROVAL_REQUIRED = -32001
-private const val MCP_APP_ERR_INVALID_PARAMS = -32602
-private const val MCP_APP_ERR_METHOD_NOT_FOUND = -32601
-private const val MCP_APP_ERR_INTERNAL = -32603
+internal const val MCP_APP_ERR_APPROVAL_REQUIRED = -32001
+internal const val MCP_APP_ERR_INVALID_PARAMS = -32602
+internal const val MCP_APP_ERR_METHOD_NOT_FOUND = -32601
+internal const val MCP_APP_ERR_INTERNAL = -32603
+private const val MCP_APP_MAX_CONTEXT_TEXT_CHARS = 4_000
+private const val MCP_APP_MAX_TOOL_NAME_CHARS = 256
+private val MCP_CSS_VAR_NAME = Regex("^--[a-zA-Z0-9-]+$")
+private val MCP_CSS_UNSAFE_CHARS = Regex("[{}<>\"\\\\;]")
 
-private data class HydratedMcpAppMeta(
-  val toolInput: JSONObject? = null,
-  val toolResult: JSONObject? = null,
+internal data class HydratedMcpAppMeta(
+  val toolInputJson: String? = null,
+  val toolResultJson: String? = null,
 )
 
-private data class PendingMcpAppApproval(
-  val rpcId: Any?,
+internal data class McpAppApprovalNotice(
   val toolName: String,
   val serverName: String,
-  val arguments: JSONObject,
   val destructive: Boolean,
   val reason: String,
 )
+
+internal data class ParsedMcpAppRpcId(
+  val valid: Boolean,
+  val value: Any?,
+)
+
+internal fun parseMcpAppJsonRpcId(msg: JSONObject): ParsedMcpAppRpcId {
+  if (!msg.has("id") || msg.isNull("id")) {
+    return ParsedMcpAppRpcId(valid = true, value = null)
+  }
+  val raw = msg.opt("id")
+  return when (raw) {
+    is String -> ParsedMcpAppRpcId(valid = true, value = raw)
+    is Number -> {
+      val asDouble = raw.toDouble()
+      if (asDouble.isFinite()) ParsedMcpAppRpcId(valid = true, value = raw)
+      else ParsedMcpAppRpcId(valid = false, value = null)
+    }
+    else -> ParsedMcpAppRpcId(valid = false, value = null)
+  }
+}
+
+internal fun buildMcpAppToolCallBody(toolName: String, arguments: JSONObject): String =
+  JSONObject()
+    .put("name", toolName.trim())
+    .put("arguments", arguments)
+    .toString()
+
+internal fun buildMcpAppContextBody(
+  kind: String,
+  textOrSummary: String,
+  widgetState: JSONObject?,
+): String {
+  val trimmed = textOrSummary.trim().take(MCP_APP_MAX_CONTEXT_TEXT_CHARS)
+  val payload = JSONObject().put("kind", kind)
+  when (kind) {
+    "update_model_context" -> payload.put("summaryText", trimmed)
+    "follow_up_message" -> payload.put("text", trimmed)
+    else -> error("Unsupported MCP App context kind: $kind")
+  }
+  if (widgetState != null) {
+    payload.put("widgetState", widgetState)
+  }
+  return payload.toString()
+}
+
+internal fun parseMcpAppApprovalError(
+  status: Int,
+  code: String?,
+  detail: String?,
+  body: String?,
+  fallbackToolName: String,
+  fallbackServerName: String,
+): McpAppApprovalNotice? {
+  if (status != 403) return null
+  val bodyJson = body?.let { runCatching { JSONObject(it) }.getOrNull() }
+  val resolvedCode = bodyJson?.optNonNullString("code")
+    ?: bodyJson?.optJSONObject("error")?.optNonNullString("code")
+    ?: code
+  if (resolvedCode != "APPROVAL_REQUIRED") return null
+  val reason = bodyJson?.optNonNullString("error")
+    ?: bodyJson?.optJSONObject("error")?.optNonNullString("message")
+    ?: detail
+    ?: "Approval required"
+  return McpAppApprovalNotice(
+    toolName = bodyJson?.optNonNullString("toolName") ?: fallbackToolName,
+    serverName = bodyJson?.optNonNullString("serverName") ?: fallbackServerName,
+    destructive = bodyJson?.optBoolean("destructiveHint", false) == true,
+    reason = reason,
+  )
+}
+
+internal fun buildMcpAppApprovalJsonRpcError(id: Any, reason: String): JSONObject =
+  JSONObject()
+    .put("jsonrpc", "2.0")
+    .put("id", id)
+    .put(
+      "error",
+      JSONObject()
+        .put("code", MCP_APP_ERR_APPROVAL_REQUIRED)
+        .put("message", "Approval required")
+        .put(
+          "data",
+          JSONObject()
+            .put("code", "APPROVAL_REQUIRED")
+            .put("reason", reason),
+        ),
+    )
+
+internal fun isSafeHttpsExternalUrl(raw: String?): Boolean {
+  val trimmed = raw?.trim() ?: return false
+  if (trimmed.isEmpty()) return false
+  val parsed = runCatching { URI(trimmed) }.getOrNull() ?: return false
+  return parsed.scheme.equals("https", ignoreCase = true) && !parsed.host.isNullOrBlank()
+}
 
 internal fun injectMcpAppBridgeIntoHtml(
   rawHtml: String,
@@ -89,8 +191,8 @@ internal fun injectMcpAppBridgeIntoHtml(
 ): String {
   val mode = if (darkTheme) "dark" else "light"
   val safeVars = themeVariables.entries.mapNotNull { (k, v) ->
-    if (!k.startsWith("--")) return@mapNotNull null
-    val cleaned = v.replace(Regex("[{}<>\"\\\\;]"), "").trim()
+    if (!MCP_CSS_VAR_NAME.matches(k)) return@mapNotNull null
+    val cleaned = v.replace(MCP_CSS_UNSAFE_CHARS, "").trim()
     if (cleaned.isEmpty()) null else "$k:$cleaned"
   }.joinToString(";")
   val styleTag = "<style>:root{color-scheme:$mode;$safeVars}</style>"
@@ -99,6 +201,24 @@ internal fun injectMcpAppBridgeIntoHtml(
     (() => {
       if (window.__XOPC_MCP_SHIM_INSTALLED__) return;
       window.__XOPC_MCP_SHIM_INSTALLED__ = true;
+      const applyHostTheme = (ctx) => {
+        try {
+          if (!ctx || typeof ctx !== 'object') return;
+          const root = document.documentElement;
+          if (!root) return;
+          if (ctx.theme === 'dark' || ctx.theme === 'light') {
+            root.style.colorScheme = ctx.theme;
+          }
+          const vars = ctx.styles && ctx.styles.variables;
+          if (vars && typeof vars === 'object') {
+            for (const [k, v] of Object.entries(vars)) {
+              if (/^--[a-zA-Z0-9-]+$/.test(k) && typeof v === 'string') {
+                root.style.setProperty(k, v);
+              }
+            }
+          }
+        } catch (_) {}
+      };
       const nativePost = window.postMessage.bind(window);
       window.postMessage = function(message, targetOrigin, transfer) {
         if (message && typeof message === 'object' && message.jsonrpc === '2.0' && typeof message.method === 'string') {
@@ -113,7 +233,18 @@ internal fun injectMcpAppBridgeIntoHtml(
       };
       window.__XOPC_MCP_RECEIVE__ = function(payload) {
         try {
-          window.dispatchEvent(new MessageEvent('message', { data: payload, origin: 'null' }));
+          if (payload && payload.method === 'ui/notifications/host-context-changed') {
+            applyHostTheme(payload.params);
+          } else if (payload && payload.result && payload.result.hostContext) {
+            applyHostTheme(payload.result.hostContext);
+          }
+          let ev;
+          try {
+            ev = new MessageEvent('message', { data: payload, origin: 'null', source: window });
+          } catch (_) {
+            ev = new MessageEvent('message', { data: payload, origin: 'null' });
+          }
+          window.dispatchEvent(ev);
         } catch (_) {}
       };
     })();
@@ -148,7 +279,10 @@ private fun extractHydratedMcpMeta(uiMeta: JSONObject?): HydratedMcpAppMeta {
       }
     }
   }
-  return HydratedMcpAppMeta(toolInput = toolInput, toolResult = toolResult)
+  return HydratedMcpAppMeta(
+    toolInputJson = toolInput?.toString(),
+    toolResultJson = toolResult?.toString(),
+  )
 }
 
 private fun extractTextFromMcpContent(raw: Any?): String? = when (raw) {
@@ -170,16 +304,17 @@ private class McpAppNativeBridge(
   private val serverName: String,
   private val scope: CoroutineScope,
   private val request: suspend (String, String, String) -> String,
-  private val getHostContext: () -> JSONObject,
-  private val getHydratedMeta: () -> HydratedMcpAppMeta,
+  initialHostContextJson: String,
   private val onResize: (Int) -> Unit,
   private val onDisplayModeRequest: (String) -> Unit,
   private val onOpenHttpsUrl: (String) -> Unit,
-  private val onApprovalRequired: (PendingMcpAppApproval) -> Unit,
+  private val onApprovalRequired: (McpAppApprovalNotice) -> Unit,
 ) {
   private val mainHandler = Handler(Looper.getMainLooper())
   @Volatile var webView: WebView? = null
   @Volatile var disposed = false
+  @Volatile var hostContextJson: String = initialHostContextJson
+  @Volatile var hydratedMeta: HydratedMcpAppMeta = HydratedMcpAppMeta()
 
   fun sendToolResult(result: JSONObject) {
     sendNotification("ui/notifications/tool-result", result)
@@ -196,16 +331,15 @@ private class McpAppNativeBridge(
     postToPage(JSONObject().put("jsonrpc", "2.0").put("id", id).put("error", err))
   }
 
-  fun executeToolCall(
+  private fun executeToolCall(
     rpcId: Any?,
     toolName: String,
     args: JSONObject,
-    promptOnApproval: Boolean,
   ) {
     scope.launch {
       try {
         val path = "/api/mcp-apps/${encodeRichUiPathSegment(surfaceId)}/tools/call"
-        val body = JSONObject().put("name", toolName).put("arguments", args).toString()
+        val body = buildMcpAppToolCallBody(toolName, args)
         val raw = request(path, "POST", body)
         if (disposed) return@launch
         val json = JSONObject(raw)
@@ -216,36 +350,39 @@ private class McpAppNativeBridge(
           sendError(
             rpcId,
             MCP_APP_ERR_INTERNAL,
-            json.optNonNullString("error") ?: "Tool call failed",
+            json.optNonNullString("error")
+              ?: json.optJSONObject("error")?.optNonNullString("message")
+              ?: "Tool call failed",
           )
         }
       } catch (error: CancellationException) {
         throw error
       } catch (error: GatewayHttpException) {
         if (disposed) return@launch
-        val bodyJson = error.body?.let { runCatching { JSONObject(it) }.getOrNull() }
-        val code = bodyJson?.optNonNullString("code") ?: error.code
-        val errMessage = bodyJson?.optNonNullString("error") ?: error.detail ?: "Tool call failed"
-        if (error.status == 403 && code == "APPROVAL_REQUIRED") {
-          if (promptOnApproval) {
-            val pending = PendingMcpAppApproval(
-              rpcId = rpcId,
-              toolName = bodyJson?.optNonNullString("toolName") ?: toolName,
-              serverName = bodyJson?.optNonNullString("serverName") ?: serverName,
-              arguments = args,
-              destructive = bodyJson?.optBoolean("destructiveHint", false) == true,
-              reason = errMessage,
-            )
-            mainHandler.post { if (!disposed) onApprovalRequired(pending) }
-          } else {
-            sendError(
-              rpcId,
-              MCP_APP_ERR_APPROVAL_REQUIRED,
-              "Approval required",
-              JSONObject().put("code", "APPROVAL_REQUIRED").put("reason", errMessage),
-            )
+        val approval = parseMcpAppApprovalError(
+          status = error.status,
+          code = error.code,
+          detail = error.detail,
+          body = error.body,
+          fallbackToolName = toolName,
+          fallbackServerName = serverName,
+        )
+        if (approval != null) {
+          // Server enforces explicit permission review and rejects extra payload keys (e.g. `approved`).
+          // Return JSON-RPC -32001 cleanly to the app and show a clear host permission notice.
+          if (rpcId != null) {
+            postToPage(buildMcpAppApprovalJsonRpcError(rpcId, approval.reason))
           }
+          mainHandler.post { if (!disposed) onApprovalRequired(approval) }
         } else {
+          val bodyJson = error.body?.let { runCatching { JSONObject(it) }.getOrNull() }
+          val code = bodyJson?.optNonNullString("code")
+            ?: bodyJson?.optJSONObject("error")?.optNonNullString("code")
+            ?: error.code
+          val errMessage = bodyJson?.optNonNullString("error")
+            ?: bodyJson?.optJSONObject("error")?.optNonNullString("message")
+            ?: error.detail
+            ?: "Tool call failed"
           val data = code?.let { JSONObject().put("code", it) }
           sendError(rpcId, MCP_APP_ERR_INTERNAL, errMessage, data)
         }
@@ -262,11 +399,14 @@ private class McpAppNativeBridge(
     val msg = runCatching { JSONObject(rawJson) }.getOrNull() ?: return
     if (msg.optString("jsonrpc") != "2.0") return
     val method = msg.optNonNullString("method") ?: return
-    val id: Any? = if (msg.has("id") && !msg.isNull("id")) msg.opt("id") else null
+    val parsedId = parseMcpAppJsonRpcId(msg)
+    if (!parsedId.valid) return
+    val id = parsedId.value
     val params = msg.optJSONObject("params")
 
     when (method) {
       "ui/initialize" -> {
+        val hostContext = runCatching { JSONObject(hostContextJson) }.getOrElse { JSONObject() }
         val result = JSONObject()
           .put("protocolVersion", MCP_APP_PROTOCOL_VERSION)
           .put("hostInfo", JSONObject().put("name", "xopc").put("version", "1.0.0"))
@@ -278,22 +418,30 @@ private class McpAppNativeBridge(
               .put("updateModelContext", JSONObject().put("text", JSONObject()))
               .put("message", JSONObject().put("text", JSONObject())),
           )
-          .put("hostContext", getHostContext())
+          .put("hostContext", hostContext)
         sendResult(id, result)
-        val meta = getHydratedMeta()
-        meta.toolInput?.let { sendNotification("ui/notifications/tool-input", JSONObject().put("arguments", it)) }
-        meta.toolResult?.let { sendToolResult(it) }
+        val meta = hydratedMeta
+        meta.toolInputJson?.let { rawInput ->
+          runCatching { JSONObject(rawInput) }.getOrNull()?.let { parsed ->
+            sendNotification("ui/notifications/tool-input", JSONObject().put("arguments", parsed))
+          }
+        }
+        meta.toolResultJson?.let { rawResult ->
+          runCatching { JSONObject(rawResult) }.getOrNull()?.let { parsed ->
+            sendToolResult(parsed)
+          }
+        }
       }
 
       "ui/notifications/initialized" -> Unit
 
       "ui/size-changed", "ui/notifications/size-changed" -> {
-        val rawHeight = (params?.opt("height") as? Number)?.toInt()
+        val rawHeight = (params?.opt("height") as? Number)?.toDouble()?.takeIf(Double::isFinite)
         if (rawHeight == null) {
           sendError(id, MCP_APP_ERR_INVALID_PARAMS, "Invalid height")
           return
         }
-        val clamped = rawHeight.coerceIn(ChatMcpAppSurface.MIN_HEIGHT, ChatMcpAppSurface.MAX_HEIGHT)
+        val clamped = rawHeight.roundToInt().coerceIn(ChatMcpAppSurface.MIN_HEIGHT, ChatMcpAppSurface.MAX_HEIGHT)
         mainHandler.post { if (!disposed) onResize(clamped) }
         sendResult(id, JSONObject().put("height", clamped))
       }
@@ -314,33 +462,32 @@ private class McpAppNativeBridge(
       }
 
       "tools/call" -> {
-        val toolName = params?.optNonNullString("name")
+        val toolName = params?.optNonNullString("name")?.takeIf { it.length <= MCP_APP_MAX_TOOL_NAME_CHARS }
         if (toolName == null) {
           sendError(id, MCP_APP_ERR_INVALID_PARAMS, "Missing tool name")
           return
         }
         val args = params.optJSONObject("arguments") ?: JSONObject()
-        executeToolCall(id, toolName, args, promptOnApproval = true)
+        executeToolCall(id, toolName, args)
       }
 
       "ui/update-model-context" -> {
         val widgetState = params?.optJSONObject("widgetState") ?: params?.optJSONObject("structuredContent")
-        val summaryText = params?.optNonNullString("summaryText")
-          ?: params?.optNonNullString("text")
-          ?: extractTextFromMcpContent(params?.opt("content"))
-          ?: widgetState?.toString()?.take(4_000)
-        if (summaryText.isNullOrBlank()) {
+        val summaryText = (
+          params?.optNonNullString("summaryText")
+            ?: params?.optNonNullString("text")
+            ?: extractTextFromMcpContent(params?.opt("content"))
+            ?: widgetState?.toString()
+          )?.trim()?.take(MCP_APP_MAX_CONTEXT_TEXT_CHARS)?.takeIf(String::isNotEmpty)
+        if (summaryText == null) {
           sendError(id, MCP_APP_ERR_INVALID_PARAMS, "Invalid model context payload")
           return
         }
         scope.launch {
           try {
             val path = "/api/mcp-apps/${encodeRichUiPathSegment(surfaceId)}/context"
-            val body = JSONObject()
-              .put("kind", "update_model_context")
-              .put("summaryText", summaryText)
-            if (widgetState != null) body.put("widgetState", widgetState)
-            request(path, "POST", body.toString())
+            val body = buildMcpAppContextBody("update_model_context", summaryText, widgetState)
+            request(path, "POST", body)
             if (!disposed) sendResult(id, JSONObject())
           } catch (error: CancellationException) {
             throw error
@@ -351,8 +498,11 @@ private class McpAppNativeBridge(
       }
 
       "ui/message" -> {
-        val text = params?.optNonNullString("text") ?: extractTextFromMcpContent(params?.opt("content"))
-        if (text.isNullOrBlank()) {
+        val text = (
+          params?.optNonNullString("text")
+            ?: extractTextFromMcpContent(params?.opt("content"))
+          )?.trim()?.take(MCP_APP_MAX_CONTEXT_TEXT_CHARS)?.takeIf(String::isNotEmpty)
+        if (text == null) {
           sendError(id, MCP_APP_ERR_INVALID_PARAMS, "Invalid message payload")
           return
         }
@@ -360,11 +510,8 @@ private class McpAppNativeBridge(
         scope.launch {
           try {
             val path = "/api/mcp-apps/${encodeRichUiPathSegment(surfaceId)}/context"
-            val body = JSONObject()
-              .put("kind", "follow_up_message")
-              .put("text", text)
-            if (widgetState != null) body.put("widgetState", widgetState)
-            request(path, "POST", body.toString())
+            val body = buildMcpAppContextBody("follow_up_message", text, widgetState)
+            request(path, "POST", body)
             if (!disposed) sendResult(id, JSONObject())
           } catch (error: CancellationException) {
             throw error
@@ -376,12 +523,12 @@ private class McpAppNativeBridge(
 
       "ui/open-link" -> {
         val url = params?.optNonNullString("url")
-        val parsed = url?.let { runCatching { Uri.parse(it) }.getOrNull() }
-        if (parsed == null || parsed.scheme?.lowercase() != "https") {
+        if (!isSafeHttpsExternalUrl(url)) {
           sendError(id, MCP_APP_ERR_INVALID_PARAMS, "Only https: URLs are permitted")
           return
         }
-        mainHandler.post { if (!disposed) onOpenHttpsUrl(parsed.toString()) }
+        val safeUrl = url!!.trim()
+        mainHandler.post { if (!disposed) onOpenHttpsUrl(safeUrl) }
         sendResult(id, JSONObject())
       }
 
@@ -400,11 +547,13 @@ private class McpAppNativeBridge(
 
   private fun postToPage(payload: JSONObject) {
     if (disposed) return
-    val json = payload.toString()
+    val quotedJson = JSONObject.quote(payload.toString())
+      .replace("\u2028", "\\u2028")
+      .replace("\u2029", "\\u2029")
     mainHandler.post {
       if (!disposed) {
         webView?.evaluateJavascript(
-          "window.__XOPC_MCP_RECEIVE__ && window.__XOPC_MCP_RECEIVE__($json);",
+          "window.__XOPC_MCP_RECEIVE__ && window.__XOPC_MCP_RECEIVE__(JSON.parse($quotedJson));",
           null,
         )
       }
@@ -421,9 +570,17 @@ internal fun ChatMcpAppPanel(surface: ChatMcpAppSurface) {
   val colors = MaterialTheme.colorScheme
   val chatColors = LocalChatColors.current
   val darkTheme = colors.background.luminance() < 0.5f
-  val locale = LocalConfiguration.current.locales[0].language.ifBlank { "en" }
+  val locales = LocalConfiguration.current.locales
+  val locale = if (!locales.isEmpty) locales[0]?.language?.ifBlank { "en" } ?: "en" else "en"
 
-  val themeVars = remember(colors, chatColors) {
+  val themeVars = remember(
+    chatColors.card,
+    colors.background,
+    colors.onSurface,
+    colors.onSurfaceVariant,
+    colors.outlineVariant,
+    chatColors.action,
+  ) {
     mapOf(
       "--color-background-primary" to colorToCssHex(chatColors.card),
       "--color-background-secondary" to colorToCssHex(colors.background),
@@ -439,11 +596,16 @@ internal fun ChatMcpAppPanel(surface: ChatMcpAppSurface) {
   var loading by remember(surface.surfaceId) { mutableStateOf(true) }
   var loadFailed by remember(surface.surfaceId) { mutableStateOf(false) }
   var retryToken by remember(surface.surfaceId) { mutableIntStateOf(0) }
+  val initialHeight = if (surface.preferredHeight in ChatMcpAppSurface.MIN_HEIGHT..ChatMcpAppSurface.MAX_HEIGHT) {
+    surface.preferredHeight
+  } else {
+    ChatMcpAppSurface.DEFAULT_HEIGHT
+  }
   var frameHeightDp by remember(surface.surfaceId) {
-    mutableIntStateOf(surface.preferredHeight.coerceIn(ChatMcpAppSurface.MIN_HEIGHT, 520))
+    mutableIntStateOf(initialHeight.coerceIn(ChatMcpAppSurface.MIN_HEIGHT, 520))
   }
   var sheetOpen by remember(surface.surfaceId) { mutableStateOf(false) }
-  var pendingApproval by remember(surface.surfaceId) { mutableStateOf<PendingMcpAppApproval?>(null) }
+  var approvalNotice by remember(surface.surfaceId) { mutableStateOf<McpAppApprovalNotice?>(null) }
 
   LaunchedEffect(surface.surfaceId, retryToken) {
     loading = true
@@ -475,23 +637,26 @@ internal fun ChatMcpAppPanel(surface: ChatMcpAppSurface) {
       loadFailed = true
       rawHtml = null
     } finally {
+      metaJob.cancel()
       loading = false
     }
   }
 
-  val preparedHtml = remember(rawHtml, darkTheme, themeVars) {
+  // Key strictly on `rawHtml` so theme/layout/dialog recompositions never reload the live WebView;
+  // theme/locale/displayMode updates flow dynamically via `ui/notifications/host-context-changed`.
+  val preparedHtml = remember(rawHtml) {
     rawHtml?.let { injectMcpAppBridgeIntoHtml(it, darkTheme, themeVars) }
   }
 
-  val latestHostContext by rememberUpdatedState(
+  val hostContext = remember(darkTheme, locale, sheetOpen, themeVars) {
     JSONObject()
       .put("theme", if (darkTheme) "dark" else "light")
       .put("locale", locale)
       .put("displayMode", if (sheetOpen) "modal" else "inline")
       .put("availableDisplayModes", JSONArray(listOf("inline", "modal")))
-      .put("styles", JSONObject().put("variables", JSONObject(themeVars))),
-  )
-  val latestHydratedMeta by rememberUpdatedState(hydratedMeta)
+      .put("styles", JSONObject().put("variables", JSONObject(themeVars)))
+  }
+  val hostContextJson = remember(hostContext) { hostContext.toString() }
 
   val bridge = remember(surface.surfaceId) {
     McpAppNativeBridge(
@@ -499,8 +664,7 @@ internal fun ChatMcpAppPanel(surface: ChatMcpAppSurface) {
       serverName = surface.serverName,
       scope = scope,
       request = { path, method, body -> request(path, method, body) },
-      getHostContext = { latestHostContext },
-      getHydratedMeta = { latestHydratedMeta },
+      initialHostContextJson = hostContextJson,
       onResize = { reported -> frameHeightDp = reported.coerceIn(ChatMcpAppSurface.MIN_HEIGHT, 560) },
       onDisplayModeRequest = { mode -> sheetOpen = mode != "inline" },
       onOpenHttpsUrl = { url ->
@@ -508,8 +672,13 @@ internal fun ChatMcpAppPanel(surface: ChatMcpAppSurface) {
           context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
       },
-      onApprovalRequired = { approval -> pendingApproval = approval },
+      onApprovalRequired = { notice -> approvalNotice = notice },
     )
+  }
+
+  SideEffect {
+    bridge.hostContextJson = hostContextJson
+    bridge.hydratedMeta = hydratedMeta
   }
 
   DisposableEffect(bridge) {
@@ -519,8 +688,8 @@ internal fun ChatMcpAppPanel(surface: ChatMcpAppSurface) {
     }
   }
 
-  LaunchedEffect(bridge, darkTheme, locale, sheetOpen) {
-    bridge.sendHostContextChanged(latestHostContext)
+  LaunchedEffect(bridge, hostContextJson) {
+    bridge.sendHostContextChanged(hostContext)
   }
 
   LaunchedEffect(bridge, surface.mcpAppStateJson) {
@@ -557,7 +726,7 @@ internal fun ChatMcpAppPanel(surface: ChatMcpAppSurface) {
               .padding(horizontal = 7.dp, vertical = 2.dp),
           ) {
             Text(
-              text = "MCP · ${surface.serverName}",
+              text = surface.serverName,
               style = MaterialTheme.typography.labelSmall,
               color = colors.onSurfaceVariant,
               maxLines = 1,
@@ -633,7 +802,7 @@ internal fun ChatMcpAppPanel(surface: ChatMcpAppSurface) {
     ) {
       XopcSheetHeader(
         title = title,
-        subtitle = surface.serverName.takeIf(String::isNotBlank)?.let { "MCP · $it" }.orEmpty(),
+        subtitle = surface.serverName,
         onClose = { sheetOpen = false },
         closeTag = "chat-mcp-app-sheet-close-${surface.surfaceId}",
       )
@@ -658,37 +827,27 @@ internal fun ChatMcpAppPanel(surface: ChatMcpAppSurface) {
     }
   }
 
-  pendingApproval?.let { approval ->
-    val message = if (approval.destructive) {
-      stringResource(R.string.chat_mcp_app_approval_destructive_message, approval.toolName)
+  approvalNotice?.let { notice ->
+    val message = if (notice.destructive) {
+      stringResource(R.string.chat_mcp_app_approval_destructive_message, notice.toolName)
     } else {
-      stringResource(R.string.chat_mcp_app_approval_message, approval.toolName)
+      stringResource(R.string.chat_mcp_app_approval_message, notice.toolName)
     }
-    XopcConfirmDialog(
-      onDismiss = {
-        pendingApproval = null
-        bridge.sendError(
-          approval.rpcId,
-          MCP_APP_ERR_APPROVAL_REQUIRED,
-          "Approval required",
-          JSONObject().put("code", "APPROVAL_REQUIRED").put("reason", approval.reason),
-        )
+    AlertDialog(
+      onDismissRequest = { approvalNotice = null },
+      title = { Text(stringResource(R.string.chat_mcp_app_approval_title)) },
+      text = { Text(message) },
+      confirmButton = {
+        TextButton(
+          onClick = { approvalNotice = null },
+          modifier = Modifier.testTag("chat-mcp-app-approval-ok"),
+        ) {
+          Text(
+            text = stringResource(R.string.chat_mcp_app_approval_ok),
+            color = if (notice.destructive) colors.error else colors.primary,
+          )
+        }
       },
-      onConfirm = {
-        pendingApproval = null
-        bridge.executeToolCall(
-          rpcId = approval.rpcId,
-          toolName = approval.toolName,
-          args = approval.arguments,
-          promptOnApproval = false,
-        )
-      },
-      confirmLabel = stringResource(R.string.chat_mcp_app_approval_retry),
-      title = stringResource(R.string.chat_mcp_app_approval_title),
-      message = message,
-      destructive = approval.destructive,
-      confirmTag = "chat-mcp-app-approval-confirm",
-      cancelTag = "chat-mcp-app-approval-cancel",
     )
   }
 }
@@ -710,7 +869,11 @@ private fun SandboxedMcpAppWebView(
       webViewRef[0]?.let { view ->
         if (bridge.webView === view) bridge.webView = null
         view.removeJavascriptInterface(MCP_APP_JS_BRIDGE)
+        view.webChromeClient = null
+        view.webViewClient = WebViewClient()
         view.stopLoading()
+        view.loadUrl("about:blank")
+        view.clearHistory()
         view.destroy()
       }
       webViewRef[0] = null
@@ -728,10 +891,18 @@ private fun SandboxedMcpAppWebView(
         settings.cacheMode = WebSettings.LOAD_NO_CACHE
         settings.javaScriptCanOpenWindowsAutomatically = false
         settings.setSupportMultipleWindows(false)
+        settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         setBackgroundColor(android.graphics.Color.TRANSPARENT)
         addJavascriptInterface(bridge, MCP_APP_JS_BRIDGE)
+        webChromeClient = createSandboxedWebChromeClient()
         webViewClient = object : WebViewClient() {
           override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean = true
+
+          override fun shouldInterceptRequest(
+            view: WebView?,
+            request: WebResourceRequest?,
+          ): WebResourceResponse? =
+            if (isAllowedSandboxedWebViewUrl(request?.url?.toString())) null else createBlockedWebResourceResponse()
 
           override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
             latestOnCrash()

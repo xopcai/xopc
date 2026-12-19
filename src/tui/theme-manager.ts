@@ -287,6 +287,7 @@ export function getThinkingBorderColor(level: string | undefined): (text: string
       case 'high':
         return 'thinkingHigh' as const;
       case 'xhigh':
+      case 'max':
         return 'thinkingXhigh' as const;
       case 'adaptive':
         return 'thinkingAdaptive' as const;

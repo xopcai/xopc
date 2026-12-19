@@ -1,9 +1,21 @@
 import type { BrowserActionInput, BrowserNode, BrowserRiskLevel, BrowserWebMcpTool } from '@xopcai/browser-control-contract';
 
-const DESTRUCTIVE_PATTERN = /\b(delete|remove|erase|destroy|cancel subscription|close account|terminate|revoke|purge)\b|(?:关闭账户|注销|删除|移除|清空|撤销|解绑)/i;
-const EXTERNAL_EFFECT_PATTERN = /\b(send|submit|publish|post|pay|buy|purchase|checkout|place order|order|transfer|approve|merge|confirm|apply|save|reply)\b|(?:发送|提交|发布|支付|购买|下单|结算|转账|同意|审批|通过|合并|确认|确定|保存|回复)/i;
-const LINK_EXTERNAL_EFFECT_PATTERN = /\b(pay|buy|purchase|checkout|place order|transfer|approve|merge|publish|submit|send|confirm|apply|save|reply)\b|(?:支付|购买|下单|结算|转账|审批|提交|发布|发送|确认|保存|回复)/i;
-const READ_QUERY_BUTTON_PATTERN = /^\s*(?:search|filter|find|query|refresh|reload|sort|搜索|筛选|查找|查询|刷新|排序)\s*$/i;
+export const DESTRUCTIVE_PATTERN = /\b(delete|remove|erase|destroy|cancel subscription|close account|terminate|revoke|purge)\b|(?:关闭账户|注销|删除|移除|清空|撤销|解绑)/i;
+export const EXTERNAL_EFFECT_PATTERN = /\b(send|submit|publish|post|pay|buy|purchase|checkout|place order|order|transfer|approve|merge|confirm|apply|save|reply)\b|(?:发送|提交|发布|支付|购买|下单|结算|转账|同意|审批|通过|合并|确认|确定|保存|回复)/i;
+export const LINK_EXTERNAL_EFFECT_PATTERN = /\b(pay|buy|purchase|checkout|place order|transfer|approve|merge|publish|submit|send|confirm|apply|save|reply)\b|(?:支付|购买|下单|结算|转账|审批|提交|发布|发送|确认|保存|回复)/i;
+export const READ_QUERY_BUTTON_PATTERN = /^\s*(?:search|filter|find|query|refresh|reload|sort|搜索|筛选|查找|查询|刷新|排序)\s*$/i;
+
+const RISK_RANK: Record<BrowserRiskLevel, number> = {
+  read: 0,
+  draft: 1,
+  external_effect: 2,
+  destructive: 3,
+  sensitive: 4,
+};
+
+export function maxBrowserRisk(a: BrowserRiskLevel, b: BrowserRiskLevel): BrowserRiskLevel {
+  return RISK_RANK[a] >= RISK_RANK[b] ? a : b;
+}
 
 export function classifyVisualTargetRisk(targetDescription: string): BrowserRiskLevel {
   if (DESTRUCTIVE_PATTERN.test(targetDescription)) return 'destructive';
