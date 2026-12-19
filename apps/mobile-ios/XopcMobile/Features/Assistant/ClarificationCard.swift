@@ -200,183 +200,10 @@ struct ClarificationCard: View {
                 MobileMotion.perform(MobileMotion.exitDuration, reduceMotion: reduceMotion) { collapsed = false }
             }
         } else if clarification.kind == "approval" {
-            approvalBody(remaining: remaining, expired: expired, disabled: disabled)
+            approvalBody(remaining: remaining, disabled: disabled)
         } else {
             inputBody(remaining: remaining, expired: expired, disabled: disabled)
         }
-    }
-
-    private func approvalBody(remaining: Int?, expired: Bool, disabled: Bool) -> some View {
-        let approval = clarification.approval
-        let command = approval?.commandPreview
-        let removesFiles = command?.removalTargets != nil
-        let rawOp = approval?.operation
-        let isVaultFillApproval = rawOp == "Fill saved login"
-        let isBrowserApproval = isVaultFillApproval
-            || rawOp == "Open website"
-            || rawOp == "Submit form"
-            || rawOp == "Upload files"
-        let title: String = if command != nil {
-            AppLocalization.resolve(removesFiles ? "运行含文件删除的命令" : "运行终端命令")
-        } else if isVaultFillApproval {
-            AppLocalization.resolve("确认使用密码本填入")
-        } else if rawOp == "Open website" {
-            AppLocalization.resolve("确认打开网页")
-        } else if rawOp == "Submit form" {
-            AppLocalization.resolve("确认提交网页表单")
-        } else if rawOp == "Upload files" {
-            AppLocalization.resolve("确认上传文件")
-        } else {
-            rawOp ?? clarification.question
-        }
-        let eyebrow: LocalizedStringKey = isBrowserApproval ? "确认后继续" : "确认操作"
-        let iconName = isVaultFillApproval ? "key.fill" : "exclamationmark.shield"
-        let approveLabel: LocalizedStringKey = isVaultFillApproval
-            ? "允许本次填入"
-            : isBrowserApproval ? "允许这次" : "仅允许本次"
-        let denyLabel: LocalizedStringKey = isVaultFillApproval
-            ? "我自己填"
-            : isBrowserApproval ? "取消" : "拒绝"
-
-        return ClarificationCardShell(palette: palette, cornerRadius: mobileTheme.corner(20)) {
-            VStack(alignment: .leading, spacing: 12) {
-                approvalHeader(
-                    eyebrow: eyebrow,
-                    operation: title,
-                    iconName: iconName,
-                    remaining: remaining,
-                    expired: expired,
-                    caution: removesFiles || approval?.riskTier == "tier3"
-                )
-                if let command {
-                    approvalCommandDetails(command)
-                } else {
-                    if let operation = approval?.operation, !clarification.question.isEmpty,
-                       clarification.question.trimmingCharacters(in: .whitespacesAndNewlines) != operation.trimmingCharacters(in: .whitespacesAndNewlines)
-                    {
-                        Text(clarification.question).font(.footnote).foregroundStyle(palette.secondaryText)
-                    }
-                    if let approval, approval.target != nil || approval.impact != nil || approval.preview != nil {
-                        approvalDetails(approval)
-                    }
-                }
-                if let errorMessage, !errorMessage.isEmpty {
-                    Text(errorMessage).font(.caption).foregroundStyle(palette.danger)
-                }
-                Rectangle().fill(palette.divider).frame(height: 1).accessibilityHidden(true)
-                Text(command != nil && approval?.canApproveForSession == true
-                    ? "会话授权仅适用于相同命令和运行目录。" : "仅本次生效")
-                    .font(.caption).foregroundStyle(palette.secondaryText)
-                if let approval, approval.canApproveForSession {
-                    approvalButton("本会话内允许", decision: "approve_session", disabled: disabled)
-                        .accessibilityIdentifier("clarification-approve-session")
-                }
-                HStack(spacing: 8) {
-                    approvalButton(approveLabel, decision: "approve", disabled: disabled)
-                        .accessibilityIdentifier("clarification-approve")
-                    approvalButton(denyLabel, decision: "deny", disabled: disabled, afterAction: isVaultFillApproval ? onTakeoverBrowser : nil)
-                        .accessibilityIdentifier("clarification-deny")
-                }
-            }.padding(16)
-        }
-    }
-
-    private func approvalButton(
-        _ title: LocalizedStringKey,
-        decision: String,
-        disabled: Bool,
-        afterAction: (() -> Void)? = nil
-    ) -> some View {
-        let primary = decision == "approve"
-        return Button {
-            clarificationHaptic()
-            onRespond("answer", .approval(decision))
-            afterAction?()
-        } label: {
-            Group {
-                if primary, isSubmitting {
-                    ProgressView().tint(palette.onAccent)
-                } else {
-                    Text(title).font(.subheadline.weight(primary ? .semibold : .medium))
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .padding(.horizontal, 8)
-            .foregroundStyle(primary ? palette.onAccent : palette.tonalText)
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .background(primary ? palette.accent.opacity(disabled ? 0.45 : 1) : palette.tonalFill,
-                        in: .rect(cornerRadius: 12))
-        }.buttonStyle(.plain).disabled(disabled)
-    }
-
-    private func approvalHeader(
-        eyebrow: LocalizedStringKey,
-        operation: String,
-        iconName: String,
-        remaining: Int?,
-        expired: Bool,
-        caution: Bool
-    ) -> some View {
-        let urgent = (remaining ?? 999) > 0 && (remaining ?? 999) <= 60
-        let countdown = remaining.map { $0 == 0 ? AppLocalization.resolve("已过期") : String(format: "%d:%02d", $0 / 60, $0 % 60) }
-        return HStack(spacing: 10) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 10).fill(caution ? palette.danger.opacity(0.12) : palette.badgeAmberFill)
-                    .frame(width: 34, height: 34)
-                Image(systemName: iconName).font(.callout.weight(.semibold))
-                    .foregroundStyle(caution ? palette.danger : palette.badgeAmberTint)
-            }.accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(eyebrow).font(.caption.weight(.medium)).foregroundStyle(palette.secondaryText)
-                Text(operation).font(.subheadline.weight(.semibold)).foregroundStyle(palette.primaryText).fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 4)
-            if let countdown {
-                Text(countdown).font(.caption.monospacedDigit().weight(.medium))
-                    .foregroundStyle(expired ? palette.danger : urgent ? palette.badgeAmberTint : palette.secondaryText)
-                    .padding(.horizontal, 9).padding(.vertical, 4)
-                    .background(expired ? palette.danger.opacity(0.12) : urgent ? palette.badgeAmberFill : palette.grouped, in: Capsule())
-            }
-        }
-    }
-
-    private func approvalDetails(_ approval: ClarificationApproval) -> some View {
-        VStack(spacing: 0) {
-            if let target = approval.target, !target.isEmpty {
-                approvalRow(label: "目标", value: target)
-            }
-            if let impact = approval.impact, !impact.isEmpty {
-                if approval.target?.isEmpty == false {
-                    Rectangle().fill(palette.divider).frame(height: 0.5).padding(.leading, 14)
-                }
-                approvalRow(label: "影响", value: impact)
-            }
-            if let preview = approval.preview {
-                if approval.target?.isEmpty == false || approval.impact?.isEmpty == false {
-                    Rectangle().fill(palette.divider).frame(height: 0.5).padding(.leading, 14)
-                }
-                Button { MobileMotion.perform(MobileMotion.microDuration, reduceMotion: reduceMotion) { paramsExpanded.toggle() } } label: {
-                    HStack(spacing: 10) {
-                        Text("参数").font(.caption).foregroundStyle(palette.tertiaryText).frame(width: 40, alignment: .leading)
-                        Text(String(format: AppLocalization.resolve("%lld 项"), approval.argumentsPreview?.count ?? 0)).font(.caption).foregroundStyle(palette.secondaryText)
-                        Spacer()
-                        Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(palette.tertiaryText)
-                            .rotationEffect(.degrees(paramsExpanded ? 90 : 0))
-                    }.padding(.horizontal, 14).padding(.vertical, 10).contentShape(.rect)
-                }.buttonStyle(.plain)
-                if paramsExpanded {
-                    ScrollView { Text(preview).font(.caption2.monospaced()).foregroundStyle(palette.secondaryText).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled) }
-                        .frame(maxHeight: 130).padding(.horizontal, 14).padding(.bottom, 10)
-                }
-            }
-        }.background(palette.grouped, in: .rect(cornerRadius: 14))
-    }
-
-    private func approvalRow(label: LocalizedStringKey, value: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text(label).font(.caption).foregroundStyle(palette.tertiaryText).frame(width: 40, alignment: .leading)
-            Text(value).font(.caption).foregroundStyle(palette.primaryText).frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-        }.padding(.horizontal, 14).padding(.vertical, 10)
     }
 
     private func inputBody(remaining: Int?, expired: Bool, disabled: Bool) -> some View {
@@ -453,6 +280,183 @@ struct ClarificationCard: View {
 }
 
 private extension ClarificationCard {
+    private func approvalBody(remaining: Int?, disabled: Bool) -> some View {
+        let approval = clarification.approval
+        let command = approval?.commandPreview
+        let removesFiles = command?.removalTargets != nil
+        let rawOp = approval?.operation
+        let isVaultFillApproval = rawOp == "Fill saved login"
+        let isBrowserApproval = isVaultFillApproval
+            || rawOp == "Open website"
+            || rawOp == "Submit form"
+            || rawOp == "Upload files"
+        let eyebrow: LocalizedStringKey = isBrowserApproval ? "确认后继续" : "确认操作"
+        let iconName = isVaultFillApproval ? "key.fill" : "exclamationmark.shield"
+        let approveLabel: LocalizedStringKey = isVaultFillApproval
+            ? "允许本次填入"
+            : isBrowserApproval ? "允许这次" : "仅允许本次"
+        let denyLabel: LocalizedStringKey = isVaultFillApproval
+            ? "我自己填"
+            : isBrowserApproval ? "取消" : "拒绝"
+
+        return ClarificationCardShell(palette: palette, cornerRadius: mobileTheme.corner(20)) {
+            VStack(alignment: .leading, spacing: 12) {
+                approvalHeader(
+                    eyebrow: eyebrow,
+                    operation: approvalTitle(operation: rawOp, command: command),
+                    iconName: iconName,
+                    remaining: remaining,
+                    caution: removesFiles || approval?.riskTier == "tier3"
+                )
+                approvalContext(approval)
+                if let errorMessage, !errorMessage.isEmpty {
+                    Text(errorMessage).font(.caption).foregroundStyle(palette.danger)
+                }
+                Rectangle().fill(palette.divider).frame(height: 1).accessibilityHidden(true)
+                Text(command != nil && approval?.canApproveForSession == true
+                    ? "会话授权仅适用于相同命令和运行目录。" : "仅本次生效")
+                    .font(.caption).foregroundStyle(palette.secondaryText)
+                if let approval, approval.canApproveForSession {
+                    approvalButton("本会话内允许", decision: "approve_session", disabled: disabled)
+                        .accessibilityIdentifier("clarification-approve-session")
+                }
+                HStack(spacing: 8) {
+                    approvalButton(approveLabel, decision: "approve", disabled: disabled)
+                        .accessibilityIdentifier("clarification-approve")
+                    approvalButton(denyLabel, decision: "deny", disabled: disabled, afterAction: isVaultFillApproval ? onTakeoverBrowser : nil)
+                        .accessibilityIdentifier("clarification-deny")
+                }
+            }.padding(16)
+        }
+    }
+
+    @ViewBuilder
+    private func approvalContext(_ approval: ClarificationApproval?) -> some View {
+        if let command = approval?.commandPreview {
+            approvalCommandDetails(command)
+        } else {
+            if let operation = approval?.operation, !clarification.question.isEmpty,
+               clarification.question.trimmingCharacters(in: .whitespacesAndNewlines) != operation.trimmingCharacters(in: .whitespacesAndNewlines)
+            {
+                Text(clarification.question).font(.footnote).foregroundStyle(palette.secondaryText)
+            }
+            if let approval, approval.target != nil || approval.impact != nil || approval.preview != nil {
+                approvalDetails(approval)
+            }
+        }
+    }
+
+    private func approvalTitle(operation: String?, command: ClarificationApprovalCommand?) -> String {
+        if let command {
+            return AppLocalization.resolve(command.removalTargets != nil ? "运行含文件删除的命令" : "运行终端命令")
+        }
+        return switch operation {
+        case "Fill saved login": AppLocalization.resolve("确认使用密码本填入")
+        case "Open website": AppLocalization.resolve("确认打开网页")
+        case "Submit form": AppLocalization.resolve("确认提交网页表单")
+        case "Upload files": AppLocalization.resolve("确认上传文件")
+        default: operation ?? clarification.question
+        }
+    }
+
+    private func approvalButton(
+        _ title: LocalizedStringKey,
+        decision: String,
+        disabled: Bool,
+        afterAction: (() -> Void)? = nil
+    ) -> some View {
+        let primary = decision == "approve"
+        return Button {
+            clarificationHaptic()
+            onRespond("answer", .approval(decision))
+            afterAction?()
+        } label: {
+            Group {
+                if primary, isSubmitting {
+                    ProgressView().tint(palette.onAccent)
+                } else {
+                    Text(title).font(.subheadline.weight(primary ? .semibold : .medium))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(.horizontal, 8)
+            .foregroundStyle(primary ? palette.onAccent : palette.tonalText)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .background(primary ? palette.accent.opacity(disabled ? 0.45 : 1) : palette.tonalFill,
+                        in: .rect(cornerRadius: 12))
+        }.buttonStyle(.plain).disabled(disabled)
+    }
+
+    private func approvalHeader(
+        eyebrow: LocalizedStringKey,
+        operation: String,
+        iconName: String,
+        remaining: Int?,
+        caution: Bool
+    ) -> some View {
+        let expired = remaining == 0
+        let urgent = (remaining ?? 999) > 0 && (remaining ?? 999) <= 60
+        let countdown = remaining.map { $0 == 0 ? AppLocalization.resolve("已过期") : String(format: "%d:%02d", $0 / 60, $0 % 60) }
+        return HStack(spacing: 10) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 10).fill(caution ? palette.danger.opacity(0.12) : palette.badgeAmberFill)
+                    .frame(width: 34, height: 34)
+                Image(systemName: iconName).font(.callout.weight(.semibold))
+                    .foregroundStyle(caution ? palette.danger : palette.badgeAmberTint)
+            }.accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(eyebrow).font(.caption.weight(.medium)).foregroundStyle(palette.secondaryText)
+                Text(operation).font(.subheadline.weight(.semibold)).foregroundStyle(palette.primaryText).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 4)
+            if let countdown {
+                Text(countdown).font(.caption.monospacedDigit().weight(.medium))
+                    .foregroundStyle(expired ? palette.danger : urgent ? palette.badgeAmberTint : palette.secondaryText)
+                    .padding(.horizontal, 9).padding(.vertical, 4)
+                    .background(expired ? palette.danger.opacity(0.12) : urgent ? palette.badgeAmberFill : palette.grouped, in: Capsule())
+            }
+        }
+    }
+
+    private func approvalDetails(_ approval: ClarificationApproval) -> some View {
+        VStack(spacing: 0) {
+            if let target = approval.target, !target.isEmpty {
+                approvalRow(label: "目标", value: target)
+            }
+            if let impact = approval.impact, !impact.isEmpty {
+                if approval.target?.isEmpty == false {
+                    Rectangle().fill(palette.divider).frame(height: 0.5).padding(.leading, 14)
+                }
+                approvalRow(label: "影响", value: impact)
+            }
+            if let preview = approval.preview {
+                if approval.target?.isEmpty == false || approval.impact?.isEmpty == false {
+                    Rectangle().fill(palette.divider).frame(height: 0.5).padding(.leading, 14)
+                }
+                Button { MobileMotion.perform(MobileMotion.microDuration, reduceMotion: reduceMotion) { paramsExpanded.toggle() } } label: {
+                    HStack(spacing: 10) {
+                        Text("参数").font(.caption).foregroundStyle(palette.tertiaryText).frame(width: 40, alignment: .leading)
+                        Text(String(format: AppLocalization.resolve("%lld 项"), approval.argumentsPreview?.count ?? 0)).font(.caption).foregroundStyle(palette.secondaryText)
+                        Spacer()
+                        Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(palette.tertiaryText)
+                            .rotationEffect(.degrees(paramsExpanded ? 90 : 0))
+                    }.padding(.horizontal, 14).padding(.vertical, 10).contentShape(.rect)
+                }.buttonStyle(.plain)
+                if paramsExpanded {
+                    ScrollView { Text(preview).font(.caption2.monospaced()).foregroundStyle(palette.secondaryText).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled) }
+                        .frame(maxHeight: 130).padding(.horizontal, 14).padding(.bottom, 10)
+                }
+            }
+        }.background(palette.grouped, in: .rect(cornerRadius: 14))
+    }
+
+    private func approvalRow(label: LocalizedStringKey, value: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(label).font(.caption).foregroundStyle(palette.tertiaryText).frame(width: 40, alignment: .leading)
+            Text(value).font(.caption).foregroundStyle(palette.primaryText).frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+        }.padding(.horizontal, 14).padding(.vertical, 10)
+    }
+
     func approvalCommandDetails(_ command: ClarificationApprovalCommand) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             if let targets = command.removalTargets {

@@ -76,81 +76,6 @@ struct BrowserHiddenTextInput: UIViewRepresentable {
         field.text = ""
     }
 
-    @discardableResult
-    private func applyFocusConfiguration(to field: UITextField, focus: RemoteFocusInfo?) -> Bool {
-        let targetKeyboard = keyboardType(for: focus)
-        let targetSecure = focus?.isPasswordField == true
-        let targetContentType = textContentType(for: focus)
-
-        let targetReturnKey: UIReturnKeyType = switch focus?.inputType {
-        case "search": .search
-        case "url": .go
-        default: .default
-        }
-
-        let disableAuto = targetSecure
-            || focus?.inputType == "email"
-            || focus?.inputType == "url"
-            || focus?.autocomplete == "username"
-            || focus?.autocomplete == "one-time-code"
-        let targetAutocap: UITextAutocapitalizationType = disableAuto ? .none : .sentences
-
-        var changed = false
-        if field.keyboardType != targetKeyboard {
-            field.keyboardType = targetKeyboard
-            changed = true
-        }
-        if field.isSecureTextEntry != targetSecure {
-            field.isSecureTextEntry = targetSecure
-            changed = true
-        }
-        if field.textContentType != targetContentType {
-            field.textContentType = targetContentType
-            changed = true
-        }
-        if field.returnKeyType != targetReturnKey {
-            field.returnKeyType = targetReturnKey
-            changed = true
-        }
-        if field.autocapitalizationType != targetAutocap {
-            field.autocapitalizationType = targetAutocap
-            changed = true
-        }
-        return changed
-    }
-
-    private func keyboardType(for focus: RemoteFocusInfo?) -> UIKeyboardType {
-        switch focus?.inputType {
-        case "email": .emailAddress
-        case "tel": .phonePad
-        case "number": .decimalPad
-        case "url": .URL
-        case "search": .webSearch
-        default:
-            switch focus?.autocomplete {
-            case "one-time-code": .numberPad
-            case "email": .emailAddress
-            case "tel": .phonePad
-            default: .default
-            }
-        }
-    }
-
-    private func textContentType(for focus: RemoteFocusInfo?) -> UITextContentType? {
-        switch (focus?.autocomplete, focus?.inputType) {
-        case ("one-time-code", _): .oneTimeCode
-        case ("username", _): .username
-        case ("current-password", _): .password
-        case ("new-password", _): .newPassword
-        case ("email", _): .emailAddress
-        case ("tel", _): .telephoneNumber
-        case (_, "password"): .password
-        case (_, "email"): .emailAddress
-        case (_, "tel"): .telephoneNumber
-        default: nil
-        }
-    }
-
     @MainActor
     final class Coordinator: NSObject, UITextFieldDelegate {
         var parent: BrowserHiddenTextInput
@@ -302,6 +227,83 @@ struct BrowserHiddenTextInput: UIViewRepresentable {
         func textFieldShouldReturn(_: UITextField) -> Bool {
             parent.onKey("Enter")
             return false
+        }
+    }
+}
+
+private extension BrowserHiddenTextInput {
+    @discardableResult
+    private func applyFocusConfiguration(to field: UITextField, focus: RemoteFocusInfo?) -> Bool {
+        let targetKeyboard = keyboardType(for: focus)
+        let targetSecure = focus?.isPasswordField == true
+        let targetContentType = textContentType(for: focus)
+
+        let targetReturnKey: UIReturnKeyType = switch focus?.inputType {
+        case "search": .search
+        case "url": .go
+        default: .default
+        }
+
+        let disableAuto = targetSecure
+            || focus?.inputType == "email"
+            || focus?.inputType == "url"
+            || focus?.autocomplete == "username"
+            || focus?.autocomplete == "one-time-code"
+        let targetAutocap: UITextAutocapitalizationType = disableAuto ? .none : .sentences
+
+        var changed = false
+        if field.keyboardType != targetKeyboard {
+            field.keyboardType = targetKeyboard
+            changed = true
+        }
+        if field.isSecureTextEntry != targetSecure {
+            field.isSecureTextEntry = targetSecure
+            changed = true
+        }
+        if field.textContentType != targetContentType {
+            field.textContentType = targetContentType
+            changed = true
+        }
+        if field.returnKeyType != targetReturnKey {
+            field.returnKeyType = targetReturnKey
+            changed = true
+        }
+        if field.autocapitalizationType != targetAutocap {
+            field.autocapitalizationType = targetAutocap
+            changed = true
+        }
+        return changed
+    }
+
+    private func keyboardType(for focus: RemoteFocusInfo?) -> UIKeyboardType {
+        switch focus?.inputType {
+        case "email": .emailAddress
+        case "tel": .phonePad
+        case "number": .decimalPad
+        case "url": .URL
+        case "search": .webSearch
+        default:
+            switch focus?.autocomplete {
+            case "one-time-code": .numberPad
+            case "email": .emailAddress
+            case "tel": .phonePad
+            default: .default
+            }
+        }
+    }
+
+    private func textContentType(for focus: RemoteFocusInfo?) -> UITextContentType? {
+        switch (focus?.autocomplete, focus?.inputType) {
+        case ("one-time-code", _): .oneTimeCode
+        case ("username", _): .username
+        case ("current-password", _): .password
+        case ("new-password", _): .newPassword
+        case ("email", _): .emailAddress
+        case ("tel", _): .telephoneNumber
+        case (_, "password"): .password
+        case (_, "email"): .emailAddress
+        case (_, "tel"): .telephoneNumber
+        default: nil
         }
     }
 }

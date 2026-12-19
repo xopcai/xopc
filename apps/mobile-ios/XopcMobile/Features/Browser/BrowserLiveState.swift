@@ -320,11 +320,8 @@ final class BrowserLiveStore {
 
     func closeViewer(releaseRemoteControl: Bool = true, markDismissed: Bool = true) {
         let closingConversation = activeConversationID
-        if markDismissed, let closingConversation {
-            let status = statusesByConversation[closingConversation]
-            if status?.available == true, status?.resolvedStatus != .ended {
-                dismissedAutoOpenKeys.insert(autoOpenKey(for: closingConversation, status: status))
-            }
+        if markDismissed {
+            markViewerDismissed(conversationID: closingConversation)
         }
         let closingRequestID = activeRequestID
         let shouldRelease = releaseRemoteControl && ownsControlLease
@@ -373,6 +370,14 @@ final class BrowserLiveStore {
                     epoch: previousEpoch > 0 ? previousEpoch : nil
                 )
             }
+        }
+    }
+
+    private func markViewerDismissed(conversationID: String?) {
+        guard let conversationID else { return }
+        let status = statusesByConversation[conversationID]
+        if status?.available == true, status?.resolvedStatus != .ended {
+            dismissedAutoOpenKeys.insert(autoOpenKey(for: conversationID, status: status))
         }
     }
 

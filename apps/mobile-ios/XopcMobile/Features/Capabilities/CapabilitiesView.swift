@@ -20,7 +20,7 @@ struct CapabilityCardLabel<Leading: View, Trailing: View>: View {
     @Environment(\.mobileTheme) private var theme
     let title: String
     let description: String?
-    var statusBadge: CapabilityStatusBadge? = nil
+    var statusBadge: CapabilityStatusBadge?
     var hoverEnabled = true
     @ViewBuilder let leading: () -> Leading
     @ViewBuilder let trailing: () -> Trailing

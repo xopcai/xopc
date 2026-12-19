@@ -256,25 +256,29 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
             do {
                 let result = try await GatewayClient(configuration: configuration).browserVaultFill(lease, login: primary.id, otp: isOtp)
                 guard vaultLease == lease else { return }
-                if isOtp {
-                    if result.filled == true {
-                        codeExpiry = start.addingTimeInterval(Double(result.remainingSeconds ?? 30))
-                        vaultErrorMessage = nil
-                    } else {
-                        vaultErrorMessage = String(localized: "browser_vault_missing_code")
-                    }
-                } else if result.filledPassword == true || result.filledUsername == true {
-                    vaultNotice = result.filledPassword == true ? "browser_vault_filled" : "browser_vault_user"
-                    vaultErrorMessage = nil
-                    codeExpiry = nil
-                } else {
-                    vaultErrorMessage = String(localized: "browser_vault_missing")
-                }
+                applyKeyboardVaultFill(result, otp: isOtp, startedAt: start)
             } catch {
                 if !Task.isCancelled {
                     vaultErrorMessage = error.localizedDescription
                 }
             }
+        }
+    }
+
+    private func applyKeyboardVaultFill(_ result: BrowserVaultResult, otp: Bool, startedAt: Date) {
+        if otp {
+            if result.filled == true {
+                codeExpiry = startedAt.addingTimeInterval(Double(result.remainingSeconds ?? 30))
+                vaultErrorMessage = nil
+            } else {
+                vaultErrorMessage = String(localized: "browser_vault_missing_code")
+            }
+        } else if result.filledPassword == true || result.filledUsername == true {
+            vaultNotice = result.filledPassword == true ? "browser_vault_filled" : "browser_vault_user"
+            vaultErrorMessage = nil
+            codeExpiry = nil
+        } else {
+            vaultErrorMessage = String(localized: "browser_vault_missing")
         }
     }
 
@@ -1561,16 +1565,7 @@ private extension BrowserVaultSheet {
                 showingSaveForm = false
                 entries = [created] + (entries ?? [])
                 if fillAfter {
-                    let start = Date()
-                    do {
-                        let result = try await fill(created.id, false)
-                        guard !Task.isCancelled else { return }
-                        applyFillResult(result, otp: false, startedAt: start)
-                    } catch {
-                        if !Task.isCancelled {
-                            customErrorMessage = String(localized: "已保存到密码本，但填入未完成：\(error.localizedDescription)")
-                        }
-                    }
+                    await fillSavedLogin(created.id)
                 } else {
                     noticeMessage = String(localized: "已保存到密码本。")
                 }
@@ -1578,6 +1573,19 @@ private extension BrowserVaultSheet {
                 if !Task.isCancelled {
                     customErrorMessage = error.localizedDescription
                 }
+            }
+        }
+    }
+
+    func fillSavedLogin(_ loginID: String) async {
+        let start = Date()
+        do {
+            let result = try await fill(loginID, false)
+            guard !Task.isCancelled else { return }
+            applyFillResult(result, otp: false, startedAt: start)
+        } catch {
+            if !Task.isCancelled {
+                customErrorMessage = String(localized: "已保存到密码本，但填入未完成：\(error.localizedDescription)")
             }
         }
     }

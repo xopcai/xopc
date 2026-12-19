@@ -7,7 +7,7 @@ import WebKit
 private final class RichUiMockURLProtocol: URLProtocol, @unchecked Sendable {
     nonisolated(unsafe) static var handler: ((URLRequest) throws -> (HTTPURLResponse, Data))?
     private static let lock = NSLock()
-    nonisolated(unsafe) private static var handlersByHost: [String: (URLRequest) throws -> (HTTPURLResponse, Data)] = [:]
+    private nonisolated(unsafe) static var handlersByHost: [String: (URLRequest) throws -> (HTTPURLResponse, Data)] = [:]
 
     static func register(host: String, handler: @escaping (URLRequest) throws -> (HTTPURLResponse, Data)) {
         lock.lock()
@@ -21,7 +21,7 @@ private final class RichUiMockURLProtocol: URLProtocol, @unchecked Sendable {
         lock.unlock()
     }
 
-    override static func canInit(with request: URLRequest) -> Bool {
+    override static func canInit(with _: URLRequest) -> Bool {
         true
     }
 
@@ -58,7 +58,9 @@ private func makeMockSession() -> URLSession {
 }
 
 private func readRequestBody(_ request: URLRequest) -> Data {
-    if let body = request.httpBody { return body }
+    if let body = request.httpBody {
+        return body
+    }
     guard let stream = request.httpBodyStream else { return Data() }
     stream.open()
     defer { stream.close() }
@@ -66,7 +68,11 @@ private func readRequestBody(_ request: URLRequest) -> Data {
     var buffer = [UInt8](repeating: 0, count: 4096)
     while stream.hasBytesAvailable {
         let count = stream.read(&buffer, maxLength: buffer.count)
-        if count > 0 { data.append(buffer, count: count) } else { break }
+        if count > 0 {
+            data.append(buffer, count: count)
+        } else {
+            break
+        }
     }
     return data
 }
@@ -179,7 +185,7 @@ struct RichUiPlaybookTests {
         #expect(lockRenderer.lastSubmission?.summaryText == "已在其他设备提交")
     }
 
-    @Test func a2uiFormattingHandlesStatusBadgesDimmingCollapseAndReceiptTime() {
+    @Test func a2uiFormattingHandlesStatusBadgesDimmingCollapseAndReceiptTime() throws {
         #expect(ChatA2uiFormatting.statusBadgeKey(status: "active", closeReason: nil) == nil)
         #expect(ChatA2uiFormatting.statusBadgeKey(status: "submitted", closeReason: nil) == "rich_ui_status_submitted")
         #expect(ChatA2uiFormatting.statusBadgeKey(status: "closed", closeReason: "superseded") == "rich_ui_status_superseded")
@@ -197,7 +203,7 @@ struct RichUiPlaybookTests {
         #expect(!ChatA2uiFormatting.shouldCollapseInline(displayMode: "inline", status: "active"))
         #expect(!ChatA2uiFormatting.shouldCollapseInline(displayMode: "sidepane", status: "submitted"))
 
-        let utc = TimeZone(secondsFromGMT: 0)!
+        let utc = try #require(TimeZone(secondsFromGMT: 0))
         #expect(ChatA2uiFormatting.formatReceiptTime(1_767_254_700_000, timeZone: utc) == "08:05")
     }
 }

@@ -240,7 +240,9 @@ struct RealtimeVoiceCallView: View {
         .accessibilityLabel(Text(title))
         .accessibilityAddTraits(active && !destructive ? .isSelected : [])
     }
+}
 
+private extension RealtimeVoiceCallView {
     private func clarificationCard(_ clarification: ClarificationRequest) -> some View {
         ClarificationCard(clarification: clarification, isSubmitting: call.respondingToIntervention,
                           errorMessage: call.errorCode, onRespond: { action, submission in

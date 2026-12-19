@@ -148,12 +148,24 @@ private struct BrowserActivityPresentation {
     }
 
     var badgeIconName: String {
-        if isPrivacyPaused { return "eye.slash" }
-        if isStopped { return "stop.fill" }
-        if status.outcome == "completed" { return "checkmark" }
-        if status.outcome == "incomplete" { return "exclamationmark.circle" }
-        if status.isApprovalPending { return "checkmark.shield" }
-        if isHuman { return "hand.raised" }
+        if isPrivacyPaused {
+            return "eye.slash"
+        }
+        if isStopped {
+            return "stop.fill"
+        }
+        if status.outcome == "completed" {
+            return "checkmark"
+        }
+        if status.outcome == "incomplete" {
+            return "exclamationmark.circle"
+        }
+        if status.isApprovalPending {
+            return "checkmark.shield"
+        }
+        if isHuman {
+            return "hand.raised"
+        }
         if isWaiting {
             switch status.assistanceCategory {
             case .login: return "key.fill"
@@ -167,22 +179,38 @@ private struct BrowserActivityPresentation {
     }
 
     var badgeForeground: Color {
-        if isPrivacyPaused || isStopped { return mobileTheme.secondary }
-        if status.outcome == "completed" { return mobileTheme.success }
-        if isWaiting || status.isApprovalPending || status.outcome == "incomplete" { return mobileTheme.onAttention }
+        if isPrivacyPaused || isStopped {
+            return mobileTheme.secondary
+        }
+        if status.outcome == "completed" {
+            return mobileTheme.success
+        }
+        if isWaiting || status.isApprovalPending || status.outcome == "incomplete" {
+            return mobileTheme.onAttention
+        }
         return mobileTheme.action
     }
 
     var badgeBackground: Color {
-        if isPrivacyPaused || isStopped { return Color.primary.opacity(0.08) }
-        if status.outcome == "completed" { return mobileTheme.successSoft }
-        if isWaiting || status.isApprovalPending || status.outcome == "incomplete" { return mobileTheme.onAttention.opacity(0.16) }
+        if isPrivacyPaused || isStopped {
+            return Color.primary.opacity(0.08)
+        }
+        if status.outcome == "completed" {
+            return mobileTheme.successSoft
+        }
+        if isWaiting || status.isApprovalPending || status.outcome == "incomplete" {
+            return mobileTheme.onAttention.opacity(0.16)
+        }
         return mobileTheme.action.opacity(0.14)
     }
 
     var cardBackground: Color {
-        if isPrivacyPaused || isStopped { return mobileTheme.panel }
-        if isWaiting || status.isApprovalPending { return mobileTheme.attention }
+        if isPrivacyPaused || isStopped {
+            return mobileTheme.panel
+        }
+        if isWaiting || status.isApprovalPending {
+            return mobileTheme.attention
+        }
         return mobileTheme.panel
     }
 
@@ -285,10 +313,10 @@ private struct BrowserActivityPresentation {
 
     var managedPrimaryTakeoverLabel: String {
         switch status.assistanceCategory {
-        case .login: return String(localized: "去登录")
-        case .form: return String(localized: "去填写")
-        case .payment: return String(localized: "去核对支付")
-        default: return String(localized: "我来操作")
+        case .login: String(localized: "去登录")
+        case .form: String(localized: "去填写")
+        case .payment: String(localized: "去核对支付")
+        default: String(localized: "我来操作")
         }
     }
 
@@ -297,7 +325,9 @@ private struct BrowserActivityPresentation {
             ? String(localized: "已扫码，继续")
             : String(localized: "已完成，继续")
     }
+}
 
+private extension BrowserActivityPresentation {
     private static let actionLabelMap: [String: LocalizedStringResource] = [
         "Opening page": "正在打开网页",
         "Inspecting page": "正在查看页面",
@@ -316,10 +346,18 @@ private struct BrowserActivityPresentation {
         guard let label = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty else {
             return nil
         }
-        if label.hasPrefix("Opening ") { return "正在打开 \(label.dropFirst(8))" }
-        if label.hasPrefix("Searching ") { return "正在搜索 \(label.dropFirst(10))" }
-        if label.hasPrefix("Running ") { return "正在调用 \(label.dropFirst(8))" }
-        if label.hasPrefix("Pressing ") { return "正在按键 \(label.dropFirst(9))" }
+        if label.hasPrefix("Opening ") {
+            return "正在打开 \(label.dropFirst(8))"
+        }
+        if label.hasPrefix("Searching ") {
+            return "正在搜索 \(label.dropFirst(10))"
+        }
+        if label.hasPrefix("Running ") {
+            return "正在调用 \(label.dropFirst(8))"
+        }
+        if label.hasPrefix("Pressing ") {
+            return "正在按键 \(label.dropFirst(9))"
+        }
         if let mapped = Self.actionLabelMap[label] {
             return AppLocalization.resolve(mapped)
         }
@@ -485,34 +523,14 @@ struct ChatBrowserActivityCard: View {
             .accessibilityIdentifier("browser-banner-stop")
         }
     }
+}
 
+private extension ChatBrowserActivityCard {
     private func inlineThumbnailPreview(_ image: UIImage) -> some View {
         Button(action: presentation.isManagedNeedsUser ? onTakeover : onOpen) {
             VStack(spacing: 0) {
                 if !presentation.site.isEmpty {
-                    HStack(spacing: 6) {
-                        HStack(spacing: 3) {
-                            ForEach(0 ..< 3, id: \.self) { _ in
-                                Circle()
-                                    .fill(mobileTheme.secondary.opacity(0.35))
-                                    .frame(width: 5, height: 5)
-                            }
-                        }
-                        .accessibilityHidden(true)
-                        Text(verbatim: presentation.site)
-                            .font(.caption2.monospaced())
-                            .foregroundStyle(mobileTheme.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                        Spacer(minLength: 4)
-                        Image(systemName: "arrow.up.left.and.arrow.down.right")
-                            .font(.caption2)
-                            .foregroundStyle(mobileTheme.secondary)
-                            .accessibilityHidden(true)
-                    }
-                    .padding(.horizontal, 8)
-                    .frame(height: 22)
-                    .background(mobileTheme.grouped)
+                    thumbnailTitleBar
                 }
 
                 ZStack(alignment: .topTrailing) {
@@ -544,6 +562,32 @@ struct ChatBrowserActivityCard: View {
         .buttonStyle(.plain)
         .disabled(isBusy)
         .accessibilityLabel(String(localized: "查看实时画面"))
+    }
+
+    private var thumbnailTitleBar: some View {
+        HStack(spacing: 6) {
+            HStack(spacing: 3) {
+                ForEach(0 ..< 3, id: \.self) { _ in
+                    Circle()
+                        .fill(mobileTheme.secondary.opacity(0.35))
+                        .frame(width: 5, height: 5)
+                }
+            }
+            .accessibilityHidden(true)
+            Text(verbatim: presentation.site)
+                .font(.caption2.monospaced())
+                .foregroundStyle(mobileTheme.secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: 4)
+            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                .font(.caption2)
+                .foregroundStyle(mobileTheme.secondary)
+                .accessibilityHidden(true)
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 22)
+        .background(mobileTheme.grouped)
     }
 
     @ViewBuilder
