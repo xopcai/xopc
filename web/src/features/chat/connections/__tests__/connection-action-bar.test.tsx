@@ -12,6 +12,7 @@ const mocked = vi.hoisted(() => ({
   fetchPlan: vi.fn(),
 }));
 vi.mock('../use-connection-wait', () => ({ useConnectionWait: () => mocked.state }));
+vi.mock('../mcp-setup-action-bar', () => ({ McpSetupActionBar: () => null }));
 vi.mock('@/stores/locale-store', () => ({ useLocaleStore: (select: (state: { language: string }) => unknown) => select({ language: 'en' }) }));
 vi.mock('@/features/connectors/connectors-api', async importOriginal => ({
   ...await importOriginal<typeof import('@/features/connectors/connectors-api')>(),

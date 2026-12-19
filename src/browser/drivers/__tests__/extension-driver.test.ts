@@ -183,4 +183,83 @@ describe('ExtensionDriver', () => {
     await driver.closeSession('sess-1');
     expect(driver.getLiveHandle('sess-1')).toBeUndefined();
   });
+
+  it('stops screencast and focus polling when an older extension does not support live actions', async () => {
+    vi.useFakeTimers();
+    try {
+      let liveFrameCalls = 0;
+      let liveFocusCalls = 0;
+      const send = vi.fn().mockImplementation(async (input: { action: string }) => {
+        if (input.action === 'navigate') {
+          return {
+            id: 'cmd-nav',
+            connectionId: 'ep-old-ext',
+            result: {
+              ok: true,
+              receipt: { action: 'navigate', risk: 'read', durationMs: 5, verified: true },
+            },
+          };
+        }
+        if (input.action === 'live_frame') {
+          liveFrameCalls += 1;
+          return {
+            id: `cmd-frame-${liveFrameCalls}`,
+            connectionId: 'ep-old-ext',
+            result: {
+              ok: false,
+              error: {
+                code: 'INVALID_INPUT',
+                message: 'Action "live_frame" is not supported by the Chrome extension driver.',
+              },
+            },
+          };
+        }
+        if (input.action === 'live_focus') {
+          liveFocusCalls += 1;
+          return {
+            id: `cmd-focus-${liveFocusCalls}`,
+            connectionId: 'ep-old-ext',
+            result: {
+              ok: false,
+              error: {
+                code: 'INVALID_INPUT',
+                message: 'Action "live_focus" is not supported by the Chrome extension driver.',
+              },
+            },
+          };
+        }
+        return {
+          id: 'cmd-other',
+          connectionId: 'ep-old-ext',
+          result: { ok: true, receipt: { action: input.action, risk: 'read', durationMs: 1, verified: true } },
+        };
+      });
+
+      const provider = {
+        start: vi.fn(),
+        waitForConnection: vi.fn(),
+        send,
+      } as unknown as RealtimeExtensionBrowserProvider;
+      const driver = new ExtensionDriver(provider, 2_000, true, vi.fn());
+
+      await driver.navigate('sess-old', {
+        action: 'navigate',
+        sessionId: 'sess-old',
+        url: 'https://example.com/',
+      });
+
+      const handle = driver.getLiveHandle('sess-old')!;
+      const stopScreencast = await handle.startScreencast(vi.fn());
+      const stopFocus = await handle.startFocusProbe!(vi.fn());
+
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(liveFrameCalls).toBe(1);
+      expect(liveFocusCalls).toBe(1);
+
+      await stopScreencast();
+      await stopFocus();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

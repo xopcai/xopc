@@ -53,3 +53,48 @@ it('starts polling when the first job appears and stops when it completes', () =
     vi.unstubAllGlobals();
   }
 });
+
+it('reserves video preview frame dimensions before metadata loads and caches adaptive ratios across remounts', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const baseJob: VideoGenerationJob = {
+    id: 'video-1', transcriptId: 'transcript', modelRef: SEEDANCE_VIDEO_MODEL_REF,
+    prompt: 'Two geese', summary: 'Geese swimming', duration: 5, ratio: '16:9', resolution: '720P',
+    state: 'completed', imageName: null, error: null, createdAt: 1,
+  };
+  function Harness({ job }: { job: VideoGenerationJob }) {
+    cache.data = {
+      transcriptId: 'transcript', modelRef: SEEDANCE_VIDEO_MODEL_REF, configured: true,
+      defaults: { duration: 5, resolution: '720P' }, jobs: [job],
+    };
+    const { timelineEntries } = useChatVideoGeneration('conversation', 'en', []);
+    return <>{timelineEntries.map(entry => <div key={entry.id}>{entry.content}</div>)}</>;
+  }
+  try {
+    act(() => root.render(<Harness job={baseJob} />));
+    const trigger16x9 = host.querySelector<HTMLButtonElement>('button[aria-label="Preview Geese swimming"]');
+    expect(parseFloat(trigger16x9?.style.aspectRatio ?? '')).toBeCloseTo(16 / 9, 4);
+    expect(trigger16x9?.style.width).toBe('19.556rem');
+
+    act(() => root.render(<Harness job={{ ...baseJob, id: 'video-2', ratio: '9:16' }} />));
+    const trigger9x16 = host.querySelector<HTMLButtonElement>('button[aria-label="Preview Geese swimming"]');
+    expect(parseFloat(trigger9x16?.style.aspectRatio ?? '')).toBeCloseTo(9 / 16, 4);
+    expect(trigger9x16?.style.width).toBe('6.188rem');
+
+    const adaptiveJob: VideoGenerationJob = { ...baseJob, id: 'video-3', ratio: 'adaptive' };
+    act(() => root.render(<Harness job={adaptiveJob} />));
+    const video = host.querySelector('video')!;
+    Object.defineProperties(video, { videoWidth: { value: 720 }, videoHeight: { value: 960 } });
+    act(() => { video.dispatchEvent(new Event('loadedmetadata')); });
+    expect(parseFloat(host.querySelector<HTMLButtonElement>('button[aria-label="Preview Geese swimming"]')?.style.aspectRatio ?? '')).toBeCloseTo(0.75, 4);
+
+    // Simulating a Virtuoso unmount/remount retains the cached aspect ratio before metadata reloads.
+    act(() => root.render(null));
+    act(() => root.render(<Harness job={adaptiveJob} />));
+    expect(parseFloat(host.querySelector<HTMLButtonElement>('button[aria-label="Preview Geese swimming"]')?.style.aspectRatio ?? '')).toBeCloseTo(0.75, 4);
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
