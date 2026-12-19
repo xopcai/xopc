@@ -409,7 +409,7 @@ describe('useChatScrollViewport', () => {
     vi.restoreAllMocks();
   });
 
-  it.each(['nested wheel', 'inverted downward wheel', 'disclosure', 'reading event'])(
+  it.each(['nested wheel', 'natural-scroll upward wheel', 'disclosure', 'reading event'])(
     'resumes following on send at the bottom after a %s pauses it', (trigger) => {
       act(() => root.render(<Harness />));
       const el = container.firstElementChild as HTMLDivElement;
@@ -431,9 +431,9 @@ describe('useChatScrollViewport', () => {
         act(() => el.dispatchEvent(new Event('chat-scroll-reading')));
       } else {
         const wheel = new WheelEvent('wheel', {
-          deltaY: trigger === 'nested wheel' ? -100 : 100, bubbles: true,
+          deltaY: -100, bubbles: true,
         });
-        if (trigger === 'inverted downward wheel') {
+        if (trigger === 'natural-scroll upward wheel') {
           Object.defineProperty(wheel, 'webkitDirectionInvertedFromDevice', { value: true });
         }
         // The outer viewport does not move when the gesture is consumed or hits its boundary.
@@ -873,6 +873,102 @@ describe('useChatScrollViewport', () => {
     act(() => el.dispatchEvent(new Event('scroll', { bubbles: true })));
     act(() => resizeCallback?.([], resizeObserver!));
     expect(el.scrollTop).toBe(120);
+    expect(viewport?.atBottom).toBe(false);
+  });
+
+  it('does not yank back to the tail when scrolling upward within the bottom threshold while virtual rows measure', async () => {
+    act(() => root.render(<Harness />));
+    const el = container.firstElementChild as HTMLDivElement;
+    let height = 2000;
+    let top = 1600;
+    Object.defineProperties(el, {
+      clientHeight: { value: 400 },
+      scrollHeight: { get: () => height },
+      scrollTop: {
+        get: () => top,
+        set: (value: number) => { top = Math.max(0, Math.min(value, height - 400)); },
+      },
+    });
+    const seek = vi.fn();
+    const unregister = registerChatVirtualScroll(el, { end: seek, reveal: () => false });
+    const scroller = document.createElement('div');
+    scroller.dataset.virtuosoScroller = 'true';
+    el.firstElementChild!.append(scroller);
+
+    act(() => observers.get(el.firstElementChild!)?.());
+    expect(top).toBe(1600);
+    seek.mockClear();
+
+    // Step 1: gentle upward wheel within the 96px near-bottom threshold (e.g. macOS trackpad).
+    const wheel = new WheelEvent('wheel', { deltaY: -24, bubbles: true });
+    Object.defineProperty(wheel, 'webkitDirectionInvertedFromDevice', { value: true });
+    act(() => {
+      el.dispatchEvent(wheel);
+      top = 1576;
+      el.dispatchEvent(new Event('scroll', { bubbles: true }));
+    });
+    expect(viewport?.atBottom).toBe(true);
+
+    // Step 2: Virtuoso mounts/measures an older row above and adjusts scroller height + upward compensation.
+    await act(async () => {
+      height = 2140;
+      top = 1716; // +140px compensation keeps distanceFromBottom at 24px
+      scroller.style.height = '2140px';
+      el.dispatchEvent(new Event('scroll', { bubbles: true }));
+      observers.get(el.firstElementChild!)?.();
+      await Promise.resolve();
+    });
+    expect(top).toBe(1716);
+    expect(seek).not.toHaveBeenCalled();
+
+    // Step 3: scrolling further up past 96px on a frame where height also changes stays at the user's position.
+    await act(async () => {
+      height = 2260;
+      top = 1560;
+      scroller.style.height = '2260px';
+      el.dispatchEvent(new Event('scroll', { bubbles: true }));
+      observers.get(el.firstElementChild!)?.();
+      await Promise.resolve();
+    });
+    expect(top).toBe(1560);
+    expect(viewport?.atBottom).toBe(false);
+
+    // Step 4: scrolling back down to the tail resumes auto-following.
+    await act(async () => {
+      top = 1860;
+      el.dispatchEvent(new Event('scroll', { bubbles: true }));
+      height = 2320;
+      scroller.style.height = '2320px';
+      await Promise.resolve();
+    });
+    expect(top).toBe(1920);
+    unregister();
+  });
+
+  it('pauses tail following on upward scroll even when layout height changes without a prior wheel event', () => {
+    act(() => root.render(<Harness />));
+    const el = container.firstElementChild as HTMLDivElement;
+    let height = 1600;
+    let top = 1200;
+    Object.defineProperties(el, {
+      clientHeight: { value: 400 },
+      scrollHeight: { get: () => height },
+      scrollTop: {
+        get: () => top,
+        set: (value: number) => { top = Math.max(0, Math.min(value, height - 400)); },
+      },
+    });
+    act(() => observers.get(el.firstElementChild!)?.());
+    expect(top).toBe(1200);
+
+    // User scrolls up at the same tick a late media element grows scrollHeight.
+    height = 1626;
+    top = 1050;
+    act(() => {
+      el.dispatchEvent(new Event('scroll', { bubbles: true }));
+      observers.get(el.firstElementChild!)?.();
+    });
+    expect(top).toBe(1050);
     expect(viewport?.atBottom).toBe(false);
   });
 

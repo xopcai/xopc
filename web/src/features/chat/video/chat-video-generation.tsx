@@ -205,11 +205,32 @@ function VideoPromptDetails({ video, language, children }: {
   </MediaGenerationDetails>;
 }
 
+const VIDEO_PREVIEW_MAX_HEIGHT_REM = 11;
+const measuredVideoRatios = new Map<string, number>();
+
+function resolveVideoAspectRatio(ratio: VideoGenerationJob['ratio'], url: string): number {
+  if (ratio === '16:9') return 16 / 9;
+  if (ratio === '9:16') return 9 / 16;
+  return measuredVideoRatios.get(url) ?? 16 / 9;
+}
+
+function videoFrameStyle(aspectRatio: number) {
+  const widthRem = Math.round(Math.min(22, VIDEO_PREVIEW_MAX_HEIGHT_REM * aspectRatio) * 1000) / 1000;
+  return {
+    aspectRatio,
+    width: `${widthRem}rem`,
+  };
+}
+
 function VideoJobCard({ job, url, language }: {
   job: VideoGenerationJob; url: string; language: Language;
 }) {
   const m = labels[language];
   const title = job.summary || m.title;
+  const [measuredRatio, setMeasuredRatio] = useState<{ url: string; ratio: number }>();
+  const aspectRatio = job.ratio === 'adaptive' && measuredRatio?.url === url
+    ? measuredRatio.ratio
+    : resolveVideoAspectRatio(job.ratio, url);
   return (
     <MediaGenerationCard className="max-w-[26rem] space-y-2 sm:p-3">
       <div className="flex min-w-0 items-center gap-2 text-sm">
@@ -229,9 +250,27 @@ function VideoJobCard({ job, url, language }: {
         <div>
           <MediaGenerationPreview kind="video" language={language} title={title}
             trigger={<button type="button" aria-label={language === 'zh' ? `预览 ${title}` : `Preview ${title}`}
-              className="group relative inline-grid max-w-[min(100%,22rem)] cursor-pointer place-items-center overflow-hidden rounded-lg bg-black focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
+              style={videoFrameStyle(aspectRatio)}
+              className="group relative grid max-w-[min(100%,22rem)] cursor-pointer place-items-center overflow-hidden rounded-lg bg-black focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
               <video src={url} preload="metadata" muted playsInline aria-hidden
-                className="pointer-events-none block h-auto max-h-44 w-auto max-w-full object-contain" />
+                onLoadedMetadata={(event) => {
+                  const { videoWidth, videoHeight } = event.currentTarget;
+                  if (videoWidth <= 0 || videoHeight <= 0) return;
+                  const nextRatio = videoWidth / videoHeight;
+                  if (measuredVideoRatios.size >= 100 && !measuredVideoRatios.has(url)) {
+                    const oldest = measuredVideoRatios.keys().next().value;
+                    if (oldest !== undefined) measuredVideoRatios.delete(oldest);
+                  }
+                  measuredVideoRatios.set(url, nextRatio);
+                  if (job.ratio === 'adaptive') {
+                    setMeasuredRatio(current => (
+                      current?.url === url && Math.abs(current.ratio - nextRatio) < 0.01
+                        ? current
+                        : { url, ratio: nextRatio }
+                    ));
+                  }
+                }}
+                className="pointer-events-none block size-full object-contain" />
               <span className="absolute inset-0 grid place-items-center">
                 <span className="grid size-11 place-items-center rounded-full bg-black/65 text-white group-hover:bg-black/85">
                   <Play size={18} aria-hidden />

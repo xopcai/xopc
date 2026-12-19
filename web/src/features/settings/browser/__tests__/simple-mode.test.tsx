@@ -18,6 +18,7 @@ const fixture = vi.hoisted(() => ({
 vi.mock('../use-browser-settings-form', () => ({ useAgentDefaultsForm: () => ({ form: fixture.form, update: fixture.update }) }));
 vi.mock('../browser-settings-route-layout', () => ({ AgentDefaultsRouteLayout: ({ children }: { children: ReactNode }) => children }));
 vi.mock('../browser-status-panel', () => ({ BrowserStatusPanel: () => null }));
+vi.mock('../browser-vault-panel', () => ({ BrowserVaultPanel: () => null }));
 
 import { AgentBrowserSettingsPage } from '../browser-settings-page';
 import { useLocaleStore } from '@/stores/locale-store';

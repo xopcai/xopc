@@ -39,6 +39,11 @@ interface ExtensionLiveSessionMeta {
 
 const log = createLogger('ExtensionDriver');
 
+function isUnsupportedLiveActionError(error: { code: string; message: string }): boolean {
+  return error.code === 'INVALID_INPUT'
+    && /\b(?:not supported|unsupported)\b/i.test(error.message);
+}
+
 const DEFAULT_EXTENSION_VIEWPORT: ManagedBrowserViewport = {
   width: 1280,
   height: 720,
@@ -181,12 +186,28 @@ export class ExtensionDriver implements BrowserDriver {
               schedule(100);
               return;
             }
-            if (!result.ok && result.error.message !== lastErrorMessage) {
-              lastErrorMessage = result.error.message;
-              log.warn(
-                { sessionId, phase: 'live_frame', errorCode: result.error.code, errorMessage: result.error.message },
-                `Chrome live_frame failed: ${result.error.message}`,
-              );
+            if (!result.ok) {
+              if (isUnsupportedLiveActionError(result.error)) {
+                stopped = true;
+                if (this.screencastWakeups.get(sessionId) === wake) {
+                  this.screencastWakeups.delete(sessionId);
+                }
+                if (result.error.message !== lastErrorMessage) {
+                  lastErrorMessage = result.error.message;
+                  log.warn(
+                    { sessionId, phase: 'live_frame', errorCode: result.error.code, errorMessage: result.error.message },
+                    `Chrome extension does not support live_frame; stopping screencast polling (reload the xopc Chrome extension): ${result.error.message}`,
+                  );
+                }
+                return;
+              }
+              if (result.error.message !== lastErrorMessage) {
+                lastErrorMessage = result.error.message;
+                log.warn(
+                  { sessionId, phase: 'live_frame', errorCode: result.error.code, errorMessage: result.error.message },
+                  `Chrome live_frame failed: ${result.error.message}`,
+                );
+              }
             }
             schedule(300);
           } catch (err) {
@@ -304,6 +325,10 @@ export class ExtensionDriver implements BrowserDriver {
           try {
             const result = await this.sendLive(sessionId, { action: 'live_focus', sessionId }, 3_000);
             if (stopped) return;
+            if (!result.ok && isUnsupportedLiveActionError(result.error)) {
+              stopped = true;
+              return;
+            }
             const focus = result.ok ? result.receipt.live?.focus : undefined;
             if (focus) {
               const serialized = JSON.stringify(focus);

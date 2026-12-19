@@ -9,6 +9,11 @@ import type { ChatAgentOption } from '@/features/chat/agent-selection/chat-agent
 import { ComposerToolbar } from '@/features/chat/composer/composer-toolbar';
 import { messages } from '@/i18n/messages';
 
+vi.mock('@/features/chat/api/registry-api', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/features/chat/api/registry-api')>(),
+  prefetchAgentRuntimeModels: vi.fn(),
+}));
+
 const AGENTS: ChatAgentOption[] = [
   { id: 'researcher', name: '研究智能体', description: '深度调研与资料整理' },
   { id: 'claude-1', name: 'Claude Architect', description: '系统设计与代码评审', execution: 'claude' },

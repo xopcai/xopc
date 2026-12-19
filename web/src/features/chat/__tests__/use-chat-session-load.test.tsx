@@ -13,6 +13,10 @@ import { openNewChatHandoff } from '@/features/chat/session/new-chat-handoff';
 vi.mock('@/features/chat/session/new-chat-handoff', () => ({
   openNewChatHandoff: vi.fn(async () => 'new-session'),
 }));
+vi.mock('@/features/chat/ui-surface/ui-surface-store', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/features/chat/ui-surface/ui-surface-store')>(),
+  hydrateConversationUiSurfaces: vi.fn(async () => {}),
+}));
 
 const conversationId = 'agent:main:webchat:default:direct:chat_auth_error';
 
