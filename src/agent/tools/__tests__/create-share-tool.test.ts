@@ -8,16 +8,28 @@ const TEST_DIR = join(tmpdir(), `xopc-create-share-tool-${Date.now()}`);
 const TEST_WORKSPACE = join(TEST_DIR, 'workspace');
 const TEST_STATE_DIR = join(TEST_DIR, 'state');
 
+const { mockedGetTunnelStatus, publishHostedStaticSiteMock } = vi.hoisted(() => ({
+  mockedGetTunnelStatus: vi.fn(() => ({ state: 'disconnected', publicUrl: null as string | null })),
+  publishHostedStaticSiteMock: vi.fn(),
+}));
+
 vi.mock('../../../config/paths.js', async () => {
   const actual = await vi.importActual<typeof import('../../../config/paths.js')>('../../../config/paths.js');
   return { ...actual, resolveStateDir: () => TEST_STATE_DIR };
 });
 vi.mock('../../../tunnel/tunnel-state.js', () => ({ loadTunnelState: () => null }));
+vi.mock('../../../tunnel/tunnel-service.js', () => ({
+  getTunnelService: () => ({ getStatus: mockedGetTunnelStatus }),
+}));
+vi.mock('../../../share/hosted-static-site-publish.js', () => ({
+  publishHostedStaticSite: publishHostedStaticSiteMock,
+}));
 vi.mock('../../../share/share-thumbnail.js', () => ({
   scheduleThumbnail: vi.fn(() => 'pending'),
 }));
 
 import { createCreateShareTool, isShareToolAvailable } from '../create-share-tool.js';
+import { HostedShareAuthorizationError } from '../../../share/hosted-session-share.js';
 import { resetShareStoreForTests } from '../../../share/share-store.js';
 import { resetStagedSiteRegistryForTests } from '../../../share/share-auto.js';
 
@@ -34,6 +46,8 @@ const fakeConfig = {
 beforeEach(() => {
   resetShareStoreForTests();
   resetStagedSiteRegistryForTests();
+  mockedGetTunnelStatus.mockReturnValue({ state: 'disconnected', publicUrl: null });
+  publishHostedStaticSiteMock.mockReset();
   mkdirSync(TEST_WORKSPACE, { recursive: true });
   mkdirSync(TEST_STATE_DIR, { recursive: true });
 });
@@ -137,6 +151,63 @@ describe('create_share tool', () => {
     });
     const res = await (tool as any).execute('call-1', { filePath: '.' });
     expect(res.details.error).toBeDefined();
+  });
+
+  it('publishes HTML via hosted static site when FRP tunnel is active (avoiding 404 /site/ on FRP host)', async () => {
+    write('report.html', '<!doctype html><h1>Report</h1>');
+    mockedGetTunnelStatus.mockReturnValue({ state: 'connected', publicUrl: 'https://abc123.frp.xopc.ai' });
+    publishHostedStaticSiteMock.mockResolvedValue({
+      binding: {
+        id: 'hosted-1',
+        shareUrl: 'https://share.xopc.ai/p/report-token/',
+        expiresAt: '2026-12-22T00:00:00.000Z',
+        maxViews: null,
+        title: 'report',
+      },
+      snapshot: { fileCount: 1, totalBytes: 31 },
+    });
+    const tool = createCreateShareTool({
+      workspace: TEST_WORKSPACE,
+      getConfig: () => fakeConfig as any,
+    });
+    const res = await (tool as any).execute('call-1', { filePath: 'report.html' });
+    expect(publishHostedStaticSiteMock).toHaveBeenCalledOnce();
+    expect(res.details.kind).toBe('site');
+    expect(res.details.delivery).toBe('hosted');
+    expect(res.details.shareUrl).toBe('https://share.xopc.ai/p/report-token/');
+  });
+
+  it('falls back to a public file share for a single HTML file in auto mode if hosted share is unauthorized while FRP tunnel is active', async () => {
+    write('report.html', '<!doctype html><h1>Report</h1>');
+    mockedGetTunnelStatus.mockReturnValue({ state: 'connected', publicUrl: 'https://abc123.frp.xopc.ai' });
+    publishHostedStaticSiteMock.mockRejectedValue(new HostedShareAuthorizationError());
+    const tool = createCreateShareTool({
+      workspace: TEST_WORKSPACE,
+      getConfig: () => fakeConfig as any,
+    });
+    const res = await (tool as any).execute('call-1', { filePath: 'report.html' });
+    expect(publishHostedStaticSiteMock).toHaveBeenCalledOnce();
+    expect(res.details.kind).toBe('file');
+    expect(res.details.shareUrl).toMatch(/^https:\/\/abc123\.frp\.xopc\.ai\/s\//);
+    expect(res.details.reachability).toBe('public');
+    expect(res.details.routing.hint).toContain('降级为文件分享');
+  });
+
+  it('surfaces hosted share authorization error instead of falling back for force-site or HTML directories', async () => {
+    write('report.html', '<!doctype html><h1>Report</h1>');
+    write('site/index.html', '<!doctype html><h1>Site</h1>');
+    mockedGetTunnelStatus.mockReturnValue({ state: 'connected', publicUrl: 'https://abc123.frp.xopc.ai' });
+    publishHostedStaticSiteMock.mockRejectedValue(new HostedShareAuthorizationError());
+    const tool = createCreateShareTool({
+      workspace: TEST_WORKSPACE,
+      getConfig: () => fakeConfig as any,
+    });
+
+    const forced = await (tool as any).execute('call-2', { filePath: 'report.html', mode: 'force-site' });
+    expect(forced.details.error).toContain('Hosted Share');
+
+    const dirRes = await (tool as any).execute('call-3', { filePath: 'site' });
+    expect(dirRes.details.error).toContain('Hosted Share');
   });
 });
 

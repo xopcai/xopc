@@ -13,7 +13,7 @@ import { consumeSharePublicLimit } from '../../../../share/share-rate-limit.js';
 import { shareResponseContentType, type DirectoryListing } from '../../../../share/share-store.js';
 import { SHARE_CONFIG_DEFAULTS, type DirectoryShareRecord } from '../../../../share/share-types.js';
 import { createZipStream, planDirectoryFiles } from '../../../../share/share-zip.js';
-import { SHARED_HTML_CSP } from '../../../security/csp.js';
+import { SHARE_LANDING_CSP, SHARED_HTML_CSP } from '../../../security/csp.js';
 import { getClientIpFromHeaders } from '../../../security/loopback.js';
 import type { GatewayService } from '../../../service.js';
 import {
@@ -140,6 +140,7 @@ export async function renderDirectoryLanding(
     }
   }
   const og = buildLandingOg(service, record);
+  c.header('Content-Security-Policy', SHARE_LANDING_CSP);
   return c.html(renderFolderLandingPage(record, listing, urls, { og })) as unknown as Response;
 }
 

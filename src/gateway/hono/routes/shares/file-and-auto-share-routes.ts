@@ -9,7 +9,11 @@ import type { Context, Hono } from 'hono';
 
 import { FileServiceError } from '../../../../files/file-service.js';
 import type { HostedNotePublicationBuilder } from '../../../../share/hosted-note-publication.js';
-import type { HostedPublicationPublisher, HostedShareBindingStore } from '../../../../share/hosted-session-share.js';
+import {
+  HostedShareAuthorizationError,
+  type HostedPublicationPublisher,
+  type HostedShareBindingStore,
+} from '../../../../share/hosted-session-share.js';
 import { publishHostedStaticSite } from '../../../../share/hosted-static-site-publish.js';
 import type { HostedStaticSitePublicationBuilder } from '../../../../share/hosted-static-site-publication.js';
 import type { NoteShareService } from '../../../../share/note-share-service.js';
@@ -225,37 +229,106 @@ export function registerFileAndAutoShareRoutes(
             subdomainLabel: 'reachability-check',
             publicHostSuffix: siteStore.getConfig().publicHostSuffix,
           });
+          let fallBackToFileShare = false;
           if (directUrl.reachability !== 'public') {
-            const { binding } = await publishHostedStaticSite({
-              workspaceRoot,
+            try {
+              const { binding } = await publishHostedStaticSite({
+                workspaceRoot,
+                path: sitePath,
+                title: titleOut,
+                description: body.description,
+                spaFallback: true,
+                ttlMs,
+                maxViews: maxViews ?? null,
+                conversationId: body.conversationId,
+                agentId: body.agentId,
+              }, { builder: hostedSiteBuilder, publisher: hostedPublisher, bindings: hostedBindings });
+              return c.json({
+                ok: true,
+                payload: {
+                  share: {
+                    id: binding.id,
+                    kind: 'site',
+                    delivery: 'hosted',
+                    title: binding.title,
+                    description: makeDescription({ audience: body.audience, expiresAt: binding.expiresAt, override: body.description }),
+                    shareUrl: binding.shareUrl,
+                    lanUrl: null,
+                    reachability: 'public',
+                    reachabilityHint: null,
+                    expiresAt: binding.expiresAt,
+                    maxViews: binding.maxViews,
+                  },
+                  thumbnail: {
+                    url: '',
+                    status: 'unavailable',
+                    width: SHARE_CONFIG_DEFAULTS.thumbnail.viewportWidth,
+                    height: SHARE_CONFIG_DEFAULTS.thumbnail.viewportHeight,
+                  },
+                  routing: { reason: decision.reason, hint: decision.hint },
+                },
+              }, 201);
+            } catch (err) {
+              const canFallbackToPublicFileShare =
+                err instanceof HostedShareAuthorizationError
+                && (body.mode === undefined || body.mode === 'auto')
+                && probe.kind === 'file'
+                && probe.mimeType === 'text/html'
+                && resolveShareUrl('reachability-check', urlCtx).reachability === 'public';
+              if (!canFallbackToPublicFileShare) throw err;
+              fallBackToFileShare = true;
+            }
+          }
+          if (!fallBackToFileShare) {
+            if (probe.kind === 'file') {
+              const staged = await stageSingleHtmlAsSite(workspaceRoot, probe.absolutePath);
+              sitePath = staged.relativePath;
+              stagedDir = staged.stagingDir;
+            }
+            const siteRec = await siteStore.create({
+              kind: 'static',
               path: sitePath,
-              title: titleOut,
-              description: body.description,
-              spaFallback: true,
               ttlMs,
-              maxViews: maxViews ?? null,
+              description: body.description,
+              subdomain: body.subdomain,
+              spaFallback: true,
+              rewriteMode: 'html-css',
               conversationId: body.conversationId,
               agentId: body.agentId,
-            }, { builder: hostedSiteBuilder, publisher: hostedPublisher, bindings: hostedBindings });
+              workspaceRoot,
+              gatewayTokenHash: tokenHash,
+            });
+            if (stagedDir) rememberStagedSite(siteRec.id, stagedDir);
+            const cfg = siteStore.getConfig();
+            const subdomainLabel = siteRec.subdomain ?? siteRec.token;
+            const resolved = resolveSiteShareUrl({
+              ...urlCtx,
+              token: siteRec.token,
+              subdomainLabel,
+              publicHostSuffix: cfg.publicHostSuffix,
+            });
+            if (wantThumbnail) {
+              scheduleThumbnail({ scope: 'site', token: siteRec.token, recordId: siteRec.id }, thumbnailRenderContext(service));
+              siteStore.setThumbnailStatus(siteRec.id, 'pending');
+            }
             return c.json({
               ok: true,
               payload: {
                 share: {
-                  id: binding.id,
+                  id: siteRec.id,
                   kind: 'site',
-                  delivery: 'hosted',
-                  title: binding.title,
-                  description: makeDescription({ audience: body.audience, expiresAt: binding.expiresAt, override: body.description }),
-                  shareUrl: binding.shareUrl,
+                  title: titleOut,
+                  description: makeDescription({ audience: body.audience, expiresAt: siteRec.expiresAt, override: body.description }),
+                  shareUrl: resolved.shareUrl,
                   lanUrl: null,
-                  reachability: 'public',
-                  reachabilityHint: null,
-                  expiresAt: binding.expiresAt,
-                  maxViews: binding.maxViews,
+                  reachability: resolved.reachability,
+                  reachabilityHint: resolved.reachabilityHint,
+                  expiresAt: siteRec.expiresAt,
+                  maxViews: null,
                 },
                 thumbnail: {
-                  url: '',
-                  status: 'unavailable',
+                  url: wantThumbnail ? resolved.thumbnailUrl : '',
+                  status: wantThumbnail ? 'pending' : 'unavailable',
                   width: SHARE_CONFIG_DEFAULTS.thumbnail.viewportWidth,
                   height: SHARE_CONFIG_DEFAULTS.thumbnail.viewportHeight,
                 },
@@ -263,69 +336,21 @@ export function registerFileAndAutoShareRoutes(
               },
             }, 201);
           }
-          if (probe.kind === 'file') {
-            const staged = await stageSingleHtmlAsSite(workspaceRoot, probe.absolutePath);
-            sitePath = staged.relativePath;
-            stagedDir = staged.stagingDir;
-          }
-          const siteRec = await siteStore.create({
-            kind: 'static',
-            path: sitePath,
-            ttlMs,
-            description: body.description,
-            subdomain: body.subdomain,
-            spaFallback: true,
-            rewriteMode: 'html-css',
-            conversationId: body.conversationId,
-            agentId: body.agentId,
-            workspaceRoot,
-            gatewayTokenHash: tokenHash,
-          });
-          if (stagedDir) rememberStagedSite(siteRec.id, stagedDir);
-          const cfg = siteStore.getConfig();
-          const subdomainLabel = siteRec.subdomain ?? siteRec.token;
-          const resolved = resolveSiteShareUrl({
-            ...urlCtx,
-            token: siteRec.token,
-            subdomainLabel,
-            publicHostSuffix: cfg.publicHostSuffix,
-          });
-          if (wantThumbnail) {
-            scheduleThumbnail({ scope: 'site', token: siteRec.token, recordId: siteRec.id }, thumbnailRenderContext(service));
-            siteStore.setThumbnailStatus(siteRec.id, 'pending');
-          }
-          return c.json({
-            ok: true,
-            payload: {
-              share: {
-                id: siteRec.id,
-                kind: 'site',
-                title: titleOut,
-                description: makeDescription({ audience: body.audience, expiresAt: siteRec.expiresAt, override: body.description }),
-                shareUrl: resolved.shareUrl,
-                lanUrl: null,
-                reachability: resolved.reachability,
-                reachabilityHint: resolved.reachabilityHint,
-                expiresAt: siteRec.expiresAt,
-                maxViews: null,
-              },
-              thumbnail: {
-                url: wantThumbnail ? resolved.thumbnailUrl : '',
-                status: wantThumbnail ? 'pending' : 'unavailable',
-                width: SHARE_CONFIG_DEFAULTS.thumbnail.viewportWidth,
-                height: SHARE_CONFIG_DEFAULTS.thumbnail.viewportHeight,
-              },
-              routing: { reason: decision.reason, hint: decision.hint },
-            },
-          }, 201);
         }
 
+        const effectiveDecision = decision.kind === 'site'
+          ? {
+            ...decision,
+            kind: 'file' as const,
+            hint: '未连接云端托管分享，已降级为文件分享链接（点「在线打开」可直接渲染）',
+          }
+          : decision;
         return await createFileShareResponse({
           c,
           service,
           store,
           probe,
-          decision,
+          decision: effectiveDecision,
           ttlMs,
           maxViews,
           title: body.title,

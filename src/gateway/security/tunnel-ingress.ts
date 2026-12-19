@@ -97,7 +97,7 @@ export function isTunnelPublicRoute(method: string, path: string): boolean {
       || /^\/api\/automation-hooks\/[^/]+$/.test(path)
       || [`${MCP_OAUTH_BASE_PATH}/register`, `${MCP_OAUTH_BASE_PATH}/token`, `${MCP_OAUTH_BASE_PATH}/revoke`].includes(path)
       || /^\/api\/device-pairing\/requests\/[^/]+\/(?:status|complete|cancel)$/.test(path)
-      || /^\/s\/[^/]+\/(?:download|view)$/.test(path);
+      || /^\/s\/[^/]+\/(?:download|view|playback)$/.test(path);
   }
   const artifact = /^\/api\/endpoint-artifacts\/presigned\/[^/]+$/.test(path);
   if (method === 'PUT') return artifact;

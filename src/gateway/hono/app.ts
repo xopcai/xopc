@@ -26,7 +26,7 @@ import {
   maxSessionInputRequestBodyBytes,
 } from '../chat-limits.js';
 import { HTML_PREVIEW_PATH } from '../html-preview-shell.js';
-import { buildGatewayConsoleCspHeader } from '../security/csp.js';
+import { buildGatewayConsoleCspHeader, hasOpaqueSandboxCsp } from '../security/csp.js';
 import { checkBrowserOrigin } from '../security/origin-check.js';
 import { isChromeExtensionOrigin } from '../security/origin-check.js';
 import { BROWSER_EXTENSION_ID } from '../../browser/extension-identity.js';
@@ -250,8 +250,22 @@ export function createHonoApp(config: HonoAppConfig): Hono {
     if (!c.res.headers.has('Content-Security-Policy')) {
       c.header('Content-Security-Policy', gatewayConsoleCsp);
     }
-    if (isRemoteIngress(c) && ['/s/', '/api/', '/webhooks/', '/slack/'].some((prefix) => c.req.path.startsWith(prefix))) {
-      c.header('Content-Security-Policy', 'sandbox allow-downloads allow-forms allow-scripts allow-top-navigation-by-user-activation', { append: true });
+    if (isRemoteIngress(c)) {
+      if (c.req.path.startsWith('/s/')) {
+        if (!hasOpaqueSandboxCsp(c.res.headers.get('Content-Security-Policy'))) {
+          c.header(
+            'Content-Security-Policy',
+            'sandbox allow-downloads allow-forms allow-popups allow-popups-to-escape-sandbox allow-scripts allow-top-navigation-by-user-activation',
+            { append: true },
+          );
+        }
+      } else if (['/api/', '/webhooks/', '/slack/'].some((prefix) => c.req.path.startsWith(prefix))) {
+        c.header(
+          'Content-Security-Policy',
+          'sandbox allow-downloads allow-forms allow-scripts allow-top-navigation-by-user-activation',
+          { append: true },
+        );
+      }
     }
   }));
 

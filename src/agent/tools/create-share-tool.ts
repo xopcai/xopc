@@ -22,6 +22,7 @@ import { mergeWithDefaults as resolveSiteShareConfigFromRaw } from '../../share/
 import { getShareStore } from '../../share/share-store.js';
 import { getSiteShareStore } from '../../share/site-share-store.js';
 import { resolveShareUrl, resolveSiteShareUrl } from '../../share/share-url.js';
+import { HostedShareAuthorizationError } from '../../share/hosted-session-share.js';
 import { publishHostedStaticSite } from '../../share/hosted-static-site-publish.js';
 import { resolveReverseProxyPublicUrl } from '../../gateway/public-url.js';
 import {
@@ -187,79 +188,97 @@ export function createCreateShareTool(deps: CreateShareToolDeps): AgentTool {
             subdomainLabel: 'reachability-check',
             publicHostSuffix: siteCfg.publicHostSuffix,
           });
+          let fallBackToFileShare = false;
           if (directUrl.reachability !== 'public') {
-            const { binding } = await publishHostedStaticSite({
-              workspaceRoot: workspace,
+            try {
+              const { binding } = await publishHostedStaticSite({
+                workspaceRoot: workspace,
+                path: sitePath,
+                title: titleOut,
+                description: p.description,
+                spaFallback: true,
+                ttlMs,
+                maxViews: maxViews ?? null,
+                agentId: deps.getAgentId?.(),
+              });
+              return successResult(locale, {
+                kind: 'site',
+                delivery: 'hosted',
+                shareUrl: binding.shareUrl,
+                thumbnailUrl: '',
+                reachability: 'public',
+                reachabilityHint: null,
+                title: binding.title,
+                description: makeDescription({ audience, expiresAt: binding.expiresAt, override: p.description }),
+                expiresAt: binding.expiresAt,
+                maxViews: binding.maxViews,
+                routing: { reason: decision.reason, hint: decision.hint },
+              });
+            } catch (err) {
+              const canFallbackToPublicFileShare =
+                err instanceof HostedShareAuthorizationError
+                && mode === 'auto'
+                && probe.kind === 'file'
+                && probe.mimeType === 'text/html'
+                && resolveShareUrl('reachability-check', urlCtx).reachability === 'public';
+              if (!canFallbackToPublicFileShare) throw err;
+              fallBackToFileShare = true;
+            }
+          }
+          if (!fallBackToFileShare) {
+            if (probe.kind === 'file') {
+              const staged = await stageSingleHtmlAsSite(workspace, probe.absolutePath);
+              sitePath = staged.relativePath;
+              stagedDir = staged.stagingDir;
+            }
+            const siteRec = await siteStore.create({
+              kind: 'static',
               path: sitePath,
-              title: titleOut,
+              ttlMs,
               description: p.description,
               spaFallback: true,
-              ttlMs,
-              maxViews: maxViews ?? null,
-              agentId: deps.getAgentId?.(),
+              rewriteMode: 'html-css',
+              workspaceRoot: workspace,
+              gatewayTokenHash: tokenHash,
             });
+            if (stagedDir) rememberStagedSite(siteRec.id, stagedDir);
+
+            const subdomainLabel = siteRec.subdomain ?? siteRec.token;
+            const resolved = resolveSiteShareUrl({
+              ...urlCtx,
+              token: siteRec.token,
+              subdomainLabel,
+              publicHostSuffix: siteCfg.publicHostSuffix,
+            });
+            scheduleThumbnail(
+              { scope: 'site', token: siteRec.token, recordId: siteRec.id },
+              {
+                config: shareCfg.thumbnail,
+                internalBaseUrl: shareCfg.thumbnail.internalGatewayUrl ?? `http://127.0.0.1:${gatewayPort}`,
+              },
+            );
+            siteStore.setThumbnailStatus(siteRec.id, 'pending');
+
+            const descOut = makeDescription({ audience, expiresAt: siteRec.expiresAt, override: p.description });
+
             return successResult(locale, {
               kind: 'site',
-              delivery: 'hosted',
-              shareUrl: binding.shareUrl,
-              thumbnailUrl: '',
-              reachability: 'public',
-              reachabilityHint: null,
-              title: binding.title,
-              description: makeDescription({ audience, expiresAt: binding.expiresAt, override: p.description }),
-              expiresAt: binding.expiresAt,
-              maxViews: binding.maxViews,
+              shareUrl: resolved.shareUrl,
+              thumbnailUrl: resolved.thumbnailUrl,
+              reachability: resolved.reachability,
+              reachabilityHint: resolved.reachabilityHint,
+              title: titleOut,
+              description: descOut,
+              expiresAt: siteRec.expiresAt,
               routing: { reason: decision.reason, hint: decision.hint },
             });
           }
-          if (probe.kind === 'file') {
-            const staged = await stageSingleHtmlAsSite(workspace, probe.absolutePath);
-            sitePath = staged.relativePath;
-            stagedDir = staged.stagingDir;
-          }
-          const siteRec = await siteStore.create({
-            kind: 'static',
-            path: sitePath,
-            ttlMs,
-            description: p.description,
-            spaFallback: true,
-            rewriteMode: 'html-css',
-            workspaceRoot: workspace,
-            gatewayTokenHash: tokenHash,
-          });
-          if (stagedDir) rememberStagedSite(siteRec.id, stagedDir);
-
-          const subdomainLabel = siteRec.subdomain ?? siteRec.token;
-          const resolved = resolveSiteShareUrl({
-            ...urlCtx,
-            token: siteRec.token,
-            subdomainLabel,
-            publicHostSuffix: siteCfg.publicHostSuffix,
-          });
-          scheduleThumbnail(
-            { scope: 'site', token: siteRec.token, recordId: siteRec.id },
-            {
-              config: shareCfg.thumbnail,
-              internalBaseUrl: shareCfg.thumbnail.internalGatewayUrl ?? `http://127.0.0.1:${gatewayPort}`,
-            },
-          );
-          siteStore.setThumbnailStatus(siteRec.id, 'pending');
-
-          const descOut = makeDescription({ audience, expiresAt: siteRec.expiresAt, override: p.description });
-
-          return successResult(locale, {
-            kind: 'site',
-            shareUrl: resolved.shareUrl,
-            thumbnailUrl: resolved.thumbnailUrl,
-            reachability: resolved.reachability,
-            reachabilityHint: resolved.reachabilityHint,
-            title: titleOut,
-            description: descOut,
-            expiresAt: siteRec.expiresAt,
-            routing: { reason: decision.reason, hint: decision.hint },
-          });
         }
 
+        const effectiveKind = decision.kind === 'site' ? 'file' : decision.kind;
+        const effectiveRoutingHint = decision.kind === 'site'
+          ? '未连接云端托管分享，已降级为文件分享链接（点「在线打开」可直接渲染）'
+          : decision.hint;
         // file or zip — uses ShareStore
         const fileStore = getShareStore(shareCfg);
         const rec = await fileStore.create({
@@ -270,7 +289,7 @@ export function createCreateShareTool(deps: CreateShareToolDeps): AgentTool {
           maxViews: maxViews === undefined ? undefined : maxViews,
           description: p.description,
           kind: probe.kind === 'directory' ? 'directory' : 'file',
-          directoryMode: decision.kind === 'zip' ? 'zip-only' : (probe.kind === 'directory' ? 'browse' : undefined),
+          directoryMode: effectiveKind === 'zip' ? 'zip-only' : (probe.kind === 'directory' ? 'browse' : undefined),
         });
         const resolved = resolveShareUrl(rec.token, urlCtx);
         const thumbnailUrl = `${resolved.shareUrl}/thumbnail`;
@@ -286,7 +305,7 @@ export function createCreateShareTool(deps: CreateShareToolDeps): AgentTool {
         const descOut = makeDescription({ audience, expiresAt: rec.expiresAt, override: p.description });
 
         return successResult(locale, {
-          kind: decision.kind,
+          kind: effectiveKind,
           shareUrl: resolved.shareUrl,
           thumbnailUrl,
           reachability: resolved.reachability,
@@ -295,7 +314,7 @@ export function createCreateShareTool(deps: CreateShareToolDeps): AgentTool {
           description: descOut,
           expiresAt: rec.expiresAt,
           maxViews: rec.maxViews,
-          routing: { reason: decision.reason, hint: decision.hint },
+          routing: { reason: decision.reason, hint: effectiveRoutingHint },
         });
       } catch (err) {
         return errorResult(locale,err instanceof Error ? err.message : String(err));

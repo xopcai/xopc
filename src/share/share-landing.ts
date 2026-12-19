@@ -300,11 +300,13 @@ function renderTreeRow(
 </div>
 </div>`;
   }
+  const fileUrl = urls.file(entry.path);
+  const downloadUrl = `${fileUrl}${fileUrl.includes('?') ? '&' : '?'}dl=1`;
   return `<div class="row">
-<a href="${escapeHtml(urls.file(entry.path))}"><span>📄</span><span>${safeName}</span></a>
+<a href="${escapeHtml(fileUrl)}"><span>📄</span><span>${safeName}</span></a>
 <div class="act">
 <span class="size">${formatFileSize(entry.size)}</span>
-<a href="${escapeHtml(urls.file(entry.path))}?dl=1">下载</a>
+<a href="${escapeHtml(downloadUrl)}">下载</a>
 </div>
 </div>`;
 }
