@@ -21,7 +21,12 @@ import { useRightWorkspaceStore } from '@/stores/right-workspace-store';
 
 import { extractVaultOrigin } from './browser-vault-api';
 import { BrowserAgentRing, MuseBrowserPanelHeader, MuseBrowserTabStrip } from './browser-panel-header';
-import { focusChromeExtensionTab, useManagedBrowserControl } from './managed-browser-control';
+import {
+  focusChromeExtensionTab,
+  resolveBrowserApprovalDecision,
+  useManagedBrowserControl,
+} from './managed-browser-control';
+import { ManagedBrowserOverlay, type StageContentRect } from './managed-browser-overlay';
 import { ManagedBrowserVaultMenu } from './managed-browser-vault-menu';
 import { useManagedBrowserMedia } from './use-managed-browser-media';
 
@@ -129,6 +134,13 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
   const [addressDraft, setAddressDraft] = useState('');
   const [editingAddress, setEditingAddress] = useState(false);
   const [lastClickPoint, setLastClickPoint] = useState<{ x: number; y: number } | null>(null);
+  const [stageBox, setStageBox] = useState<StageContentRect | null>(null);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [escArmed, setEscArmed] = useState(false);
+  const lastEscAtRef = useRef(0);
+  const escTimerRef = useRef<number | undefined>(undefined);
+  const directTakeoverDownRef = useRef<{ clientX: number; clientY: number } | null>(null);
+  const approvalAttemptRef = useRef<{ signature: string; idempotencyKey: string } | null>(null);
 
   const sendInput = useCallback(async (event: Record<string, unknown>) => {
     const current = statusRef.current;
@@ -264,6 +276,155 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
   const vaultOrigin = useMemo(() => extractVaultOrigin(status?.url), [status?.url]);
   const ownControl = Boolean(status?.ownControl);
   const remoteFocus = media.remoteFocus ?? status?.focus ?? null;
+  const activeOverlay = useMemo(() => {
+    const dc = media.overlay;
+    const poll = status?.overlay ?? null;
+    let latest = dc;
+    if (!latest || (poll && poll.seq > latest.seq)) {
+      latest = poll;
+    }
+    return latest && latest.phase !== 'idle' ? latest : null;
+  }, [media.overlay, status?.overlay]);
+  const pendingApproval = !privacyPaused && !ended ? (status?.pendingApproval ?? null) : null;
+  const canDirectTakeover = Boolean(
+    !ownControl
+    && !ended
+    && !privacyPaused
+    && !busy
+    && liveSessionId
+    && status?.available
+    && !status.approvalPending
+    && !status.takeoverPending,
+  );
+
+  const measureStageBox = useCallback(() => {
+    const stage = stageRef.current;
+    const el = showVideo ? media.videoRef.current : imgRef.current;
+    if (!stage || !el) {
+      setStageBox(null);
+      return;
+    }
+    const stageRect = stage.getBoundingClientRect();
+    const box = contentBox(el);
+    if (!box || stageRect.width <= 0 || stageRect.height <= 0) {
+      setStageBox(null);
+      return;
+    }
+    setStageBox({
+      left: box.left - stageRect.left,
+      top: box.top - stageRect.top,
+      width: box.drawW,
+      height: box.drawH,
+      stageWidth: stageRect.width,
+      stageHeight: stageRect.height,
+    });
+  }, [media.videoRef, showVideo]);
+
+  useEffect(() => {
+    measureStageBox();
+    const stage = stageRef.current;
+    const video = media.videoRef.current;
+    const ro = typeof ResizeObserver !== 'undefined' && stage
+      ? new ResizeObserver(() => measureStageBox())
+      : null;
+    if (ro && stage) ro.observe(stage);
+    const onResize = () => measureStageBox();
+    window.addEventListener('resize', onResize);
+    video?.addEventListener('loadedmetadata', onResize);
+    video?.addEventListener('resize', onResize);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', onResize);
+      video?.removeEventListener('loadedmetadata', onResize);
+      video?.removeEventListener('resize', onResize);
+    };
+  }, [frameUrl, isFullscreen, measureStageBox, media.videoRef, showVideo, status?.viewport?.version]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const syncFullscreen = () => {
+      setIsFullscreen(Boolean(stageRef.current && document.fullscreenElement === stageRef.current));
+    };
+    syncFullscreen();
+    document.addEventListener('fullscreenchange', syncFullscreen);
+    return () => document.removeEventListener('fullscreenchange', syncFullscreen);
+  }, []);
+
+  // Esc × 2 emergency stop (within 1000ms, 80ms bounce coalescing, disarmed by any other key).
+  // Active only while the agent owns execution so normal Escape presses during human takeover
+  // continue forwarding to the remote webpage uninterrupted.
+  useEffect(() => {
+    const clearArm = () => {
+      lastEscAtRef.current = 0;
+      setEscArmed(false);
+      if (escTimerRef.current !== undefined) {
+        window.clearTimeout(escTimerRef.current);
+        escTimerRef.current = undefined;
+      }
+    };
+    const armedEligible = Boolean(!ownControl && !ended && !privacyPaused && liveSessionId && status?.available && !busy);
+    if (!armedEligible) {
+      clearArm();
+      return;
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.repeat || event.isComposing) return;
+      const target = event.target as HTMLElement | null;
+      const tag = target?.tagName?.toUpperCase();
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) {
+        if (lastEscAtRef.current) clearArm();
+        return;
+      }
+      if (event.key !== 'Escape') {
+        if (lastEscAtRef.current) clearArm();
+        return;
+      }
+      // Pressing Escape while fullscreen exits browser fullscreen natively; do not arm Esc×2 task stop.
+      if (stageRef.current && document.fullscreenElement === stageRef.current) {
+        if (lastEscAtRef.current) clearArm();
+        return;
+      }
+      const now = Date.now();
+      const elapsed = now - lastEscAtRef.current;
+      if (lastEscAtRef.current > 0 && elapsed < 80) {
+        return;
+      }
+      if (lastEscAtRef.current > 0 && elapsed <= 1000) {
+        event.preventDefault();
+        clearArm();
+        void stopTask();
+        return;
+      }
+      lastEscAtRef.current = now;
+      setEscArmed(true);
+      if (escTimerRef.current !== undefined) window.clearTimeout(escTimerRef.current);
+      escTimerRef.current = window.setTimeout(() => {
+        clearArm();
+      }, 1000);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      clearArm();
+    };
+  }, [busy, ended, liveSessionId, ownControl, privacyPaused, status?.available, stopTask]);
+
+  const handleApprovalDecision = useCallback(async (decision: 'approve' | 'deny') => {
+    const active = statusRef.current?.pendingApproval;
+    if (!active) return;
+    const signature = `${active.requestId}:${active.version}:${decision}`;
+    if (approvalAttemptRef.current?.signature !== signature) {
+      approvalAttemptRef.current = { signature, idempotencyKey: crypto.randomUUID() };
+    }
+    await resolveBrowserApprovalDecision(
+      active.requestId,
+      active.version,
+      decision,
+      approvalAttemptRef.current.idempotencyKey,
+    );
+    approvalAttemptRef.current = null;
+    await refresh();
+  }, [refresh, statusRef]);
 
   useEffect(() => {
     imeComposingRef.current = false;
@@ -398,7 +559,13 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
   };
 
   const handleSurfacePointerDown = (el: HTMLImageElement | HTMLVideoElement | null, event: React.PointerEvent<HTMLElement>) => {
-    if (!ownControl || !el) return;
+    if (!el) return;
+    if (!ownControl) {
+      if (canDirectTakeover && event.button === 0) {
+        directTakeoverDownRef.current = { clientX: event.clientX, clientY: event.clientY };
+      }
+      return;
+    }
     const coords = normalizedCoords(el, event.clientX, event.clientY);
     if (!coords) return;
     setLastClickPoint(coords);
@@ -431,7 +598,19 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
   };
 
   const handleSurfacePointerUp = (el: HTMLImageElement | HTMLVideoElement | null, event: React.PointerEvent<HTMLElement>) => {
-    if (!ownControl || !draggingRef.current || !el) return;
+    if (!el) return;
+    if (!ownControl) {
+      const down = directTakeoverDownRef.current;
+      directTakeoverDownRef.current = null;
+      if (down && canDirectTakeover && event.button === 0) {
+        const moved = Math.hypot(event.clientX - down.clientX, event.clientY - down.clientY);
+        if (moved <= 12) {
+          void changeControl('takeover');
+        }
+      }
+      return;
+    }
+    if (!draggingRef.current) return;
     draggingRef.current = false;
     const coords = normalizedCoords(el, event.clientX, event.clientY) ?? { x: 0.5, y: 0.5 };
     const button = event.button === 2 ? 'right' : event.button === 1 ? 'middle' : 'left';
@@ -700,7 +879,7 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
       <div
         ref={stageRef}
         data-managed-browser-stage
-        className="relative flex min-h-0 flex-1 flex-col items-center justify-center overflow-hidden bg-surface-base outline-none"
+        className="group/stage relative flex min-h-0 flex-1 flex-col items-center justify-center overflow-hidden bg-surface-base outline-none"
       >
         {ownControl ? (
           <input
@@ -770,7 +949,7 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
             if (showVideo) handleSurfaceWheel(media.videoRef.current, event);
           }}
           className={showVideo && !privacyPaused
-            ? `min-h-0 h-full w-full flex-1 select-none object-contain ${ownControl ? 'cursor-default' : ''}`
+            ? `min-h-0 h-full w-full flex-1 select-none object-contain ${ownControl ? 'cursor-default' : canDirectTakeover ? 'cursor-pointer' : ''}`
             : privacyPaused ? 'hidden' : 'pointer-events-none absolute inset-0 h-full w-full opacity-0'}
         />
         {privacyPaused ? (
@@ -798,16 +977,18 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
             onContextMenu={(event) => {
               if (ownControl) event.preventDefault();
             }}
+            onLoad={() => measureStageBox()}
             onPointerDown={(event) => handleSurfacePointerDown(imgRef.current, event)}
             onPointerMove={(event) => handleSurfacePointerMove(imgRef.current, event)}
             onPointerUp={(event) => handleSurfacePointerUp(imgRef.current, event)}
             onPointerCancel={() => {
+              directTakeoverDownRef.current = null;
               if (!ownControl || !draggingRef.current) return;
               draggingRef.current = false;
               void sendInput({ kind: 'pointer', phase: 'cancel', x: 0.5, y: 0.5 });
             }}
             onWheel={(event) => handleSurfaceWheel(imgRef.current, event)}
-            className={`min-h-0 h-full w-full flex-1 select-none object-contain ${ownControl ? 'cursor-default' : ''}`}
+            className={`min-h-0 h-full w-full flex-1 select-none object-contain ${ownControl ? 'cursor-default' : canDirectTakeover ? 'cursor-pointer' : ''}`}
           />
         ) : (
           <div role="status" className="mx-auto flex w-full max-w-md flex-col items-center gap-4 p-5 text-center">
@@ -815,6 +996,25 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
             <p className="text-sm text-fg-muted">{zh ? '正在连接浏览器' : 'Connecting to browser'}</p>
           </div>
         )}
+        {!privacyPaused && !ended ? (
+          <ManagedBrowserOverlay
+            box={stageBox}
+            overlay={activeOverlay}
+            statusPhase={status?.status}
+            ownControl={ownControl}
+            pendingApproval={pendingApproval}
+            zh={zh}
+            escArmed={escArmed}
+            canDirectTakeover={canDirectTakeover}
+            isFullscreen={isFullscreen}
+            busy={busy}
+            onApproveDecision={handleApprovalDecision}
+            onTakeover={() => { void changeControl('takeover'); }}
+            onHandback={() => { void changeControl('handback'); }}
+            onStop={() => { void stopTask(); }}
+            onExitFullscreen={toggleFullscreen}
+          />
+        ) : null}
       </div>
     </section>
   );

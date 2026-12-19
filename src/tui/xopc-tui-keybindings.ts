@@ -123,19 +123,19 @@ export const XOPC_TUI_KEYBINDINGS = {
     description: 'Suspend to shell (SIGTSTP)',
   },
   'app.thinking.cycle': {
-    defaultKeys: [],
+    defaultKeys: 'alt+t',
     description: 'Cycle thinking level',
   },
   'app.model.cycleForward': {
-    defaultKeys: [],
-    description: 'Next model (/switch)',
+    defaultKeys: 'ctrl+p',
+    description: 'Next model (/model)',
   },
   'app.model.cycleBackward': {
-    defaultKeys: [],
-    description: 'Previous model (/switch)',
+    defaultKeys: 'alt+p',
+    description: 'Previous model (/model)',
   },
-  'app.model.select': { defaultKeys: [], description: 'Model picker' },
-  'app.tools.expand': { defaultKeys: [], description: 'Toggle tool output' },
+  'app.model.select': { defaultKeys: 'alt+m', description: 'Model picker' },
+  'app.tools.expand': { defaultKeys: 'alt+o', description: 'Toggle tool output' },
   'app.thinking.toggle': {
     defaultKeys: [],
     description: 'Toggle thinking block display',
@@ -238,7 +238,7 @@ export const XOPC_TUI_KEYBINDINGS = {
   },
   'app.message.followUp': {
     defaultKeys: 'tab',
-    description: 'Queue message while busy (or submit when idle)',
+    description: 'Queue message while busy',
   },
   'app.message.editQueued': {
     defaultKeys: 'up',

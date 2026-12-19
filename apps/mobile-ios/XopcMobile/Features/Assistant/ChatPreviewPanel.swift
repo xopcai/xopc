@@ -2,6 +2,26 @@ import Foundation
 import SwiftUI
 import WebKit
 
+enum RichUiWebViewPolicy {
+    static func shouldAllowNavigation(
+        url: URL?,
+        navigationType: WKNavigationType,
+        isMainFrame: Bool
+    ) -> Bool {
+        guard isMainFrame, navigationType == .other, let url else { return false }
+        return url.absoluteString.lowercased() == "about:blank"
+    }
+
+    static func finitePositiveCGFloat(from raw: Any?) -> CGFloat? {
+        guard let number = raw as? NSNumber,
+              CFGetTypeID(number) != CFBooleanGetTypeID()
+        else { return nil }
+        let value = number.doubleValue
+        guard value.isFinite, value > 0 else { return nil }
+        return CGFloat(value)
+    }
+}
+
 enum ChatPreviewHTMLBuilder {
     static let handlerName = "xopcChatPreview"
 
@@ -41,7 +61,7 @@ enum ChatPreviewHTMLBuilder {
             try { window.webkit?.messageHandlers?.\(handlerName)?.postMessage(payload); } catch (_) {}
           };
           const resize = () => {
-            const h = Math.ceil(document.documentElement.getBoundingClientRect().height || document.body.scrollHeight || 0);
+            const h = Math.ceil(document.documentElement.getBoundingClientRect().height || document.body?.scrollHeight || 0);
             if (h > 0) post({ type: 'resize', height: Math.max(180, Math.min(1600, h)) });
           };
           addEventListener('DOMContentLoaded', () => {
@@ -85,12 +105,14 @@ final class ChatPreviewLoader {
     private(set) var isPromoting = false
     private(set) var promotedApp: ChatPreviewPromotedApp?
     private(set) var promoteError: String?
-    private let preview: ChatPreviewSurface
+    let preview: ChatPreviewSurface
+    let configuration: GatewayConfiguration
     private let gateway: GatewayClient
 
-    init(preview: ChatPreviewSurface, configuration: GatewayConfiguration) {
+    init(preview: ChatPreviewSurface, configuration: GatewayConfiguration, session: URLSession = .shared) {
         self.preview = preview
-        gateway = GatewayClient(configuration: configuration)
+        self.configuration = configuration
+        gateway = GatewayClient(configuration: configuration, session: session)
     }
 
     func load(force: Bool = false) async {
@@ -176,8 +198,14 @@ struct ChatPreviewPanel: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("chat-preview-\(preview.id)")
         .task(id: preview.uniqueKey) {
-            let activeLoader = loader ?? ChatPreviewLoader(preview: preview, configuration: configuration)
-            loader = activeLoader
+            let activeLoader: ChatPreviewLoader
+            if let existing = loader, existing.preview.uniqueKey == preview.uniqueKey, existing.configuration == configuration {
+                activeLoader = existing
+            } else {
+                measuredHeight = nil
+                activeLoader = ChatPreviewLoader(preview: preview, configuration: configuration)
+                loader = activeLoader
+            }
             await activeLoader.load()
         }
         .sheet(isPresented: $isExpandedSheetPresented) {
@@ -373,6 +401,7 @@ private struct ChatPreviewWebView: UIViewRepresentable {
 
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = context.coordinator
+        webView.uiDelegate = context.coordinator
         webView.isOpaque = false
         webView.backgroundColor = .clear
         webView.scrollView.backgroundColor = .clear
@@ -393,12 +422,14 @@ private struct ChatPreviewWebView: UIViewRepresentable {
 
     static func dismantleUIView(_ webView: WKWebView, coordinator _: Coordinator) {
         webView.configuration.userContentController.removeScriptMessageHandler(forName: ChatPreviewHTMLBuilder.handlerName)
+        webView.configuration.userContentController.removeAllUserScripts()
         webView.navigationDelegate = nil
+        webView.uiDelegate = nil
         webView.stopLoading()
     }
 
     @MainActor
-    final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
         var onHeightChange: @MainActor (CGFloat) -> Void
         var lastHTML = ""
 
@@ -410,11 +441,8 @@ private struct ChatPreviewWebView: UIViewRepresentable {
             guard let body = message.body as? [String: Any],
                   let type = body["type"] as? String
             else { return }
-            if type == "resize", let rawHeight = body["height"] as? NSNumber {
-                let value = CGFloat(rawHeight.doubleValue)
-                if value.isFinite, value > 0 {
-                    onHeightChange(value)
-                }
+            if type == "resize", let value = RichUiWebViewPolicy.finitePositiveCGFloat(from: body["height"]) {
+                onHeightChange(value)
             }
         }
 
@@ -423,15 +451,21 @@ private struct ChatPreviewWebView: UIViewRepresentable {
             decidePolicyFor navigationAction: WKNavigationAction,
             decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void
         ) {
-            guard let url = navigationAction.request.url else {
-                decisionHandler(.allow)
-                return
-            }
-            if url.scheme == "about", navigationAction.navigationType == .other {
-                decisionHandler(.allow)
-                return
-            }
-            decisionHandler(.cancel)
+            let allowed = RichUiWebViewPolicy.shouldAllowNavigation(
+                url: navigationAction.request.url,
+                navigationType: navigationAction.navigationType,
+                isMainFrame: navigationAction.targetFrame?.isMainFrame == true
+            )
+            decisionHandler(allowed ? .allow : .cancel)
+        }
+
+        func webView(
+            _: WKWebView,
+            createWebViewWith _: WKWebViewConfiguration,
+            for _: WKNavigationAction,
+            windowFeatures _: WKWindowFeatures
+        ) -> WKWebView? {
+            nil
         }
     }
 }

@@ -19,7 +19,7 @@ function compactKeyLine(keybindings?: KeybindingsManager): string {
   const interrupt = keyLabel(keybindings, 'app.interrupt', 'escape');
   const clear = keyLabel(keybindings, 'app.clear', 'ctrl+c');
   const exit = keyLabel(keybindings, 'app.exit', 'ctrl+d');
-  const tools = keyLabel(keybindings, 'app.tools.expand', 'ctrl+o');
+  const tools = keyLabel(keybindings, 'app.tools.expand', 'alt+o');
   return `${interrupt} interrupt · ${clear}/${exit} clear/exit · / commands · ! bash · ${tools} tools`;
 }
 

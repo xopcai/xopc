@@ -3,10 +3,12 @@ import { common } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
 import {
   buildHostThemeVariables,
+  buildMcpAppDispatchJs,
   buildMcpAppDocumentHtml,
   clampMcpAppHeight,
   extractMcpFollowUpMessageParams,
   extractMcpModelContextParams,
+  isInitialDataHtmlUrl,
   isSafeHttpsUrl,
   isSandboxedWebUrlAllowed,
   MCP_APP_ERROR_APPROVAL_REQUIRED,
@@ -14,6 +16,7 @@ import {
   MCP_APP_JSON_RPC_INVALID_PARAMS,
   MCP_APP_JSON_RPC_METHOD_NOT_FOUND,
   MCP_APPS_PROTOCOL_VERSION,
+  normalizeMcpAppDisplayMode,
   parseMcpAppErrorBody,
   parseMcpAppRpcMessage,
 } from '../common/chatRichUi';
@@ -38,6 +41,7 @@ interface HydratedMcpMeta {
 }
 
 interface HydratedSurfacePayload {
+  conversationId?: string;
   uiMeta?: HydratedMcpMeta | null;
 }
 
@@ -217,13 +221,16 @@ struct ChatMcpAppWebCanvas {
   @Event onMeasuredHeight: (height: number) => void = (_height: number): void => {};
   @Event onRequestDisplayMode: (mode: string) => void = (_mode: string): void => {};
   @Event onFillDraft: (text: string) => void = (_text: string): void => {};
+  @Event onOpenSettings: () => void = (): void => {};
   @Event onRenderError: () => void = (): void => {};
   @Local private colors: XopcThemeColors = appThemeColors;
   private controller: webview.WebviewController = new webview.WebviewController();
   private controllerReady: boolean = false;
   private pageLoaded: boolean = false;
   private allowInitialLoad: boolean = false;
-  private loadedKey: string = '';
+  private hasLoadedDoc: boolean = false;
+  private loadedSurfaceId: string = '';
+  private loadedHtml: string = '';
   private lifetime: number = 0;
   private proxy: McpAppJsProxy = new McpAppJsProxy((raw: string): void => {
     void this.handleIncomingRpc(raw);
@@ -234,26 +241,29 @@ struct ChatMcpAppWebCanvas {
     this.controllerReady = false;
     this.pageLoaded = false;
     this.allowInitialLoad = false;
+    this.hasLoadedDoc = false;
   }
 
-  private renderKey(): string {
-    return this.surfaceId + ':' + this.rawHtml.length;
+  private isCurrentDocLoaded(): boolean {
+    return this.hasLoadedDoc && this.loadedSurfaceId === this.surfaceId && this.loadedHtml === this.rawHtml;
   }
 
   private loadDocument(force: boolean = false): void {
     if (!this.controllerReady || !this.rawHtml) return;
-    const key = this.renderKey();
-    if (!force && this.loadedKey === key) return;
+    if (!force && this.isCurrentDocLoaded()) return;
     try {
       const html = buildMcpAppDocumentHtml(this.rawHtml, !this.colors.light);
       const bytes = new util.TextEncoder().encodeInto(html);
       const encoded = new util.Base64Helper().encodeToStringSync(bytes);
       this.allowInitialLoad = true;
       this.pageLoaded = false;
-      this.loadedKey = key;
+      this.hasLoadedDoc = true;
+      this.loadedSurfaceId = this.surfaceId;
+      this.loadedHtml = this.rawHtml;
       this.controller.loadData(encoded, 'text/html', 'base64');
     } catch (_) {
       this.allowInitialLoad = false;
+      this.hasLoadedDoc = false;
       this.onRenderError();
     }
   }
@@ -276,7 +286,7 @@ struct ChatMcpAppWebCanvas {
 
   private dispatchToWeb(payload: Object): void {
     if (!this.controllerReady) return;
-    const js = 'window.__xopcMcpAppDispatch && window.__xopcMcpAppDispatch(' + JSON.stringify(JSON.stringify(payload)) + ')';
+    const js = buildMcpAppDispatchJs(payload);
     this.controller.runJavaScript(js).catch((): void => {});
   }
 
@@ -298,7 +308,7 @@ struct ChatMcpAppWebCanvas {
   }
 
   private async handleIncomingRpc(raw: string): Promise<void> {
-    if (!raw || raw.length > 512 * 1024) return;
+    if (!this.controllerReady || !raw || raw.length > 512 * 1024) return;
     const msg = parseMcpAppRpcMessage(raw);
     if (!msg) return;
     const lifetime = this.lifetime;
@@ -321,7 +331,7 @@ struct ChatMcpAppWebCanvas {
             theme,
             locale,
             displayMode: this.displayMode,
-            availableDisplayModes: ['inline', 'modal'],
+            availableDisplayModes: ['inline', 'sidepane', 'modal'],
             styles: { variables: buildHostThemeVariables(!this.colors.light) },
           },
         };
@@ -360,10 +370,7 @@ struct ChatMcpAppWebCanvas {
     if (msg.method === 'ui/request-display-mode') {
       const modeParams = msg.params as McpDisplayModeParams | undefined;
       const rawMode = typeof modeParams?.mode === 'string' ? modeParams.mode : '';
-      let normalized = '';
-      if (rawMode === 'inline' || rawMode === 'sidepane' || rawMode === 'modal') normalized = rawMode;
-      else if (rawMode === 'fullscreen') normalized = 'modal';
-      else if (rawMode === 'pip') normalized = 'sidepane';
+      const normalized = normalizeMcpAppDisplayMode(rawMode);
       if (!normalized) {
         if (id !== undefined) this.sendError(id, MCP_APP_JSON_RPC_INVALID_PARAMS, 'Unsupported display mode');
         return;
@@ -406,10 +413,11 @@ struct ChatMcpAppWebCanvas {
         if (httpErr?.status === 403 && parsedErr.code === 'APPROVAL_REQUIRED') {
           const targetTool = parsedErr.toolName || toolName;
           const targetServer = parsedErr.serverName || this.serverName;
-          await xopcConfirmDialog(this.getUIContext(), {
+          const openSettings = await xopcConfirmDialog(this.getUIContext(), {
             title: $r('app.string.chat_mcp_app_approval_title'),
             message: $r('app.string.chat_mcp_app_approval_message', targetTool, targetServer),
-            confirmLabel: $r('app.string.confirm'),
+            cancelLabel: $r('app.string.close'),
+            confirmLabel: $r('app.string.chat_mcp_app_open_settings'),
             destructive: parsedErr.destructiveHint === true,
           });
           if (this.lifetime !== lifetime) return;
@@ -418,6 +426,9 @@ struct ChatMcpAppWebCanvas {
               code: 'APPROVAL_REQUIRED',
               reason: parsedErr.error || 'Tool requires explicit approval',
             });
+          }
+          if (openSettings) {
+            this.onOpenSettings();
           }
           return;
         }
@@ -496,11 +507,14 @@ struct ChatMcpAppWebCanvas {
           message: rawUrl,
           confirmLabel: $r('app.string.open'),
         });
+        if (this.lifetime !== lifetime) return;
         if (confirmed) {
           await (this.getUIContext().getHostContext() as common.UIAbilityContext).openLink(rawUrl, { appLinkingOnly: false });
         }
+        if (this.lifetime !== lifetime) return;
         if (id !== undefined) this.sendResult(id, new Object());
       } catch (_) {
+        if (this.lifetime !== lifetime) return;
         xopcToast(this.getUIContext(), $r('app.string.chat_link_failed'));
         if (id !== undefined) this.sendError(id, MCP_APP_JSON_RPC_INTERNAL_ERROR, 'Unable to open link');
       }
@@ -519,7 +533,10 @@ struct ChatMcpAppWebCanvas {
       .backgroundColor(this.colors.panel)
       .javaScriptAccess(true)
       .domStorageAccess(false)
+      .databaseAccess(false)
       .fileAccess(false)
+      .geolocationAccess(false)
+      .multiWindowAccess(false)
       .mixedMode(MixedMode.None)
       .horizontalScrollBarAccess(false)
       .verticalScrollBarAccess(this.fillContainer)
@@ -545,12 +562,19 @@ struct ChatMcpAppWebCanvas {
       .onLoadIntercept((event: OnLoadInterceptEvent): boolean => {
         const url = event.data.getRequestUrl();
         if (event.data.isMainFrame()) {
-          return !isSandboxedWebUrlAllowed(url, this.allowInitialLoad);
+          const allowed = isSandboxedWebUrlAllowed(url, this.allowInitialLoad);
+          if (allowed && isInitialDataHtmlUrl(url)) {
+            this.allowInitialLoad = false;
+          }
+          return !allowed;
         }
         return !isSandboxedWebUrlAllowed(url, false);
       })
       .onRenderExited((): void => {
+        this.controllerReady = false;
         this.pageLoaded = false;
+        this.allowInitialLoad = false;
+        this.hasLoadedDoc = false;
         this.onRenderError();
       })
   }
@@ -572,6 +596,7 @@ export struct ChatMcpAppPanel {
   @Local private initialToolResult?: Object = undefined;
   private mountedSurfaceId: string = '';
   private lifetime: number = 0;
+  private loadSeq: number = 0;
 
   aboutToAppear(): void {
     this.mountApp();
@@ -579,6 +604,7 @@ export struct ChatMcpAppPanel {
 
   aboutToDisappear(): void {
     this.lifetime++;
+    this.loadSeq++;
     this.sheetOpen = false;
   }
 
@@ -591,6 +617,7 @@ export struct ChatMcpAppPanel {
 
   private mountApp(): void {
     this.lifetime++;
+    this.loadSeq++;
     this.mountedSurfaceId = this.app.surfaceId;
     this.frameHeight = clampMcpAppHeight(this.app.preferredHeight);
     this.loading = true;
@@ -609,23 +636,32 @@ export struct ChatMcpAppPanel {
       return;
     }
     const lifetime = this.lifetime;
+    const seq = ++this.loadSeq;
     this.loading = true;
     this.loadFailed = false;
     const encodedId = encodeURIComponent(this.app.surfaceId);
     const metaPromise = gatewaySession.request('/api/ui-surfaces/' + encodedId)
       .then((raw: string): void => {
-        if (this.lifetime !== lifetime) return;
+        if (this.lifetime !== lifetime || this.loadSeq !== seq) return;
         const parsed = JSON.parse(raw) as HydratedSurfaceReply;
+        if (this.conversationId && parsed.surface?.conversationId && parsed.surface.conversationId !== this.conversationId) {
+          return;
+        }
         const meta = parsed.surface?.uiMeta;
-        if (!meta) return;
-        if (meta.toolInput && typeof meta.toolInput === 'object') this.initialToolInput = meta.toolInput;
-        else if (meta.initialToolInput && typeof meta.initialToolInput === 'object') this.initialToolInput = meta.initialToolInput;
-        if (meta.toolResult && typeof meta.toolResult === 'object') {
+        if (!meta || typeof meta !== 'object' || Array.isArray(meta)) return;
+        if (meta.toolInput && typeof meta.toolInput === 'object' && !Array.isArray(meta.toolInput)) {
+          this.initialToolInput = meta.toolInput;
+        } else if (meta.initialToolInput && typeof meta.initialToolInput === 'object' && !Array.isArray(meta.initialToolInput)) {
+          this.initialToolInput = meta.initialToolInput;
+        }
+        if (meta.toolResult && typeof meta.toolResult === 'object' && !Array.isArray(meta.toolResult)) {
           this.initialToolResult = meta.toolResult;
         } else if (meta.structuredContent !== undefined || meta.widgetState !== undefined) {
           const synthesized: McpSynthesizedToolResult = {};
           if (meta.structuredContent !== undefined) synthesized.structuredContent = meta.structuredContent;
-          if (meta.widgetState !== undefined) synthesized._meta = { widgetState: meta.widgetState };
+          if (meta.widgetState && typeof meta.widgetState === 'object' && !Array.isArray(meta.widgetState)) {
+            synthesized._meta = { widgetState: meta.widgetState };
+          }
           this.initialToolResult = synthesized;
         }
       })
@@ -642,7 +678,7 @@ export struct ChatMcpAppPanel {
         { 'Accept': 'text/html' },
       );
       await metaPromise;
-      if (this.lifetime !== lifetime) return;
+      if (this.lifetime !== lifetime || this.loadSeq !== seq) return;
       if (!html || !html.trim()) {
         this.loadFailed = true;
         return;
@@ -650,9 +686,9 @@ export struct ChatMcpAppPanel {
       this.rawHtml = html;
       this.loadFailed = false;
     } catch (_) {
-      if (this.lifetime === lifetime) this.loadFailed = true;
+      if (this.lifetime === lifetime && this.loadSeq === seq) this.loadFailed = true;
     } finally {
-      if (this.lifetime === lifetime) this.loading = false;
+      if (this.lifetime === lifetime && this.loadSeq === seq) this.loading = false;
     }
   }
 
@@ -662,7 +698,13 @@ export struct ChatMcpAppPanel {
   }
 
   private sourceBadgeText(): string {
-    return 'MCP · ' + (this.app.serverName || 'mcp');
+    const server = this.app.serverName.trim();
+    return server.length > 0 && server.toLowerCase() !== 'mcp' ? server : '';
+  }
+
+  private openSettingsRoute(): void {
+    this.sheetOpen = false;
+    this.onNavigate({ page: 'settings', itemId: '' });
   }
 
   private handleDisplayModeRequest(mode: string): void {
@@ -715,6 +757,7 @@ export struct ChatMcpAppPanel {
             initialToolResult: this.initialToolResult,
             onRequestDisplayMode: (mode: string): void => { this.handleDisplayModeRequest(mode); },
             onFillDraft: this.onFillDraft,
+            onOpenSettings: (): void => { this.openSettingsRoute(); },
             onRenderError: (): void => { this.loadFailed = true; this.sheetOpen = false; },
           })
         }
@@ -739,12 +782,14 @@ export struct ChatMcpAppPanel {
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .width('100%')
-          Text(this.sourceBadgeText())
-            .fontSize(11)
-            .fontColor(this.colors.secondary)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .width('100%')
+          if (this.sourceBadgeText().length > 0) {
+            Text(this.sourceBadgeText())
+              .fontSize(11)
+              .fontColor(this.colors.secondary)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .width('100%')
+          }
         }
         .layoutWeight(1)
         .alignItems(HorizontalAlign.Start)
@@ -826,6 +871,7 @@ export struct ChatMcpAppPanel {
             onMeasuredHeight: (height: number): void => { this.frameHeight = height; },
             onRequestDisplayMode: (mode: string): void => { this.handleDisplayModeRequest(mode); },
             onFillDraft: this.onFillDraft,
+            onOpenSettings: (): void => { this.openSettingsRoute(); },
             onRenderError: (): void => { this.loadFailed = true; },
           })
         }

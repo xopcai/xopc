@@ -5,35 +5,6 @@ import Foundation
 import OrderedJSON
 import SwiftUI
 
-enum ChatA2uiFormatting {
-    static func formatReceiptTime(_ timestampMs: Int64, timeZone: TimeZone = .current) -> String {
-        guard timestampMs > 0 else { return "" }
-        let formatter = DateFormatter()
-        formatter.calendar = Calendar(identifier: .gregorian)
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = timeZone
-        formatter.dateFormat = "HH:mm"
-        return formatter.string(from: Date(timeIntervalSince1970: Double(timestampMs) / 1000.0))
-    }
-
-    static func statusBadgeKey(status: String, closeReason: String?) -> String? {
-        if status == "submitted" {
-            return "rich_ui_status_submitted"
-        }
-        if status == "closed" && closeReason == "superseded" {
-            return "rich_ui_status_superseded"
-        }
-        if status == "closed" {
-            return "rich_ui_status_closed"
-        }
-        return nil
-    }
-
-    static func shouldCollapseInline(displayMode: String?, status: String) -> Bool {
-        status == "active" && (displayMode == "sidepane" || displayMode == "modal")
-    }
-}
-
 private struct ChatA2UIButtonStyle: A2UIButtonStyle {
     @Environment(\.mobileTheme) private var theme
 
@@ -90,19 +61,17 @@ final class ChatA2uiRenderer {
     private(set) var lastSubmission: ChatA2uiSubmissionReceipt?
     private(set) var actionRevision = 0
     private(set) var revision = 0
+    private(set) var isSubmitting = false
     private var packets: [JSONValue] = []
     private var protocolVersion: A2UIProtocolVersion = .v10
-    private var pending = false
     private let gateway: GatewayClient
     let id: String
+    let configuration: GatewayConfiguration
 
-    private var path: String {
-        "/api/ui-surfaces/\(id)"
-    }
-
-    init(id: String, configuration: GatewayConfiguration) {
+    init(id: String, configuration: GatewayConfiguration, session: URLSession = .shared) {
         self.id = id
-        gateway = GatewayClient(configuration: configuration)
+        self.configuration = configuration
+        gateway = GatewayClient(configuration: configuration, session: session)
         let initialCatalog = BasicCatalogImplementation.makeCatalog(version: .v10)
         catalog = initialCatalog
         processor = MessageProcessor(catalog: initialCatalog)
@@ -114,7 +83,11 @@ final class ChatA2uiRenderer {
             preferredDisplayMode: surface.preferredDisplayMode,
             fallbackMarkdown: surface.fallbackMarkdown
         )
-        if (surface.revision ?? 0) >= revision {
+        let incomingRevision = surface.revision ?? 0
+        if incomingRevision >= revision {
+            if let explicitRevision = surface.revision {
+                revision = max(revision, explicitRevision)
+            }
             if let incomingStatus = surface.status {
                 status = incomingStatus
             }
@@ -125,25 +98,15 @@ final class ChatA2uiRenderer {
     }
 
     private func applySurfaceMetadata(title incomingTitle: String?, preferredDisplayMode mode: String?, fallbackMarkdown fallback: String?) {
-        if let trimmed = incomingTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty {
-            title = trimmed
-        }
-        if let mode, !mode.isEmpty {
-            preferredDisplayMode = mode
-        }
-        if let fallback, !fallback.isEmpty {
-            fallbackMarkdown = fallback
-        }
+        if let trimmed = incomingTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty { title = trimmed }
+        if let mode, !mode.isEmpty { preferredDisplayMode = mode }
+        if let fallback, !fallback.isEmpty { fallbackMarkdown = fallback }
     }
 
     private func renderInitialPackets(messagesV1: [JSONValue]?, messagesV09: [JSONValue]?) {
         guard packets.isEmpty else { return }
-        if let messagesV1, !messagesV1.isEmpty {
-            render(messagesV1, version: .v10)
-        }
-        if packets.isEmpty || renderFailed, let messagesV09, !messagesV09.isEmpty {
-            render(messagesV09, version: .v09)
-        }
+        if let messagesV1, !messagesV1.isEmpty { render(messagesV1, version: .v10) }
+        if packets.isEmpty || renderFailed, let messagesV09, !messagesV09.isEmpty { render(messagesV09, version: .v09) }
     }
 
     @discardableResult
@@ -157,18 +120,12 @@ final class ChatA2uiRenderer {
         revision = saved.revision
         status = saved.status
         closeReason = saved.status == "active" ? nil : saved.closeReason
-        if let savedTitle = saved.title?.trimmingCharacters(in: .whitespacesAndNewlines), !savedTitle.isEmpty {
-            title = savedTitle
-        }
-        if let mode = saved.preferredDisplayMode, !mode.isEmpty {
-            preferredDisplayMode = mode
-        }
-        if let fallback = saved.fallbackMarkdown, !fallback.isEmpty {
-            fallbackMarkdown = fallback
-        }
-        if let submission = saved.lastSubmission {
-            lastSubmission = submission
-        }
+        applySurfaceMetadata(
+            title: saved.title,
+            preferredDisplayMode: saved.preferredDisplayMode,
+            fallbackMarkdown: saved.fallbackMarkdown
+        )
+        if let submission = saved.lastSubmission { lastSubmission = submission }
         if let messages = saved.messagesV09 {
             render(messages, version: .v09)
         } else if let spec = saved.spec {
@@ -178,13 +135,13 @@ final class ChatA2uiRenderer {
     }
 
     func applyActionResponse(_ response: ChatA2uiActionResponse) {
-        guard response.surfaceId == id else { return }
+        guard response.surfaceId == id, response.revision >= revision else { return }
         status = response.status
         closeReason = response.status == "active" ? nil : response.closeReason
         if let submission = response.lastSubmission {
             lastSubmission = submission
         }
-        actionRevision = response.revision
+        actionRevision = max(actionRevision, response.revision)
         revision = max(revision, response.revision)
     }
 
@@ -192,14 +149,18 @@ final class ChatA2uiRenderer {
         let requestedRevision = max(surface.revision ?? 0, actionRevision)
         applyInline(surface)
         do {
-            let snapshotPath = protocolVersion == .v09 ? path + "?version=v0.9" : path
-            let response: ChatA2uiSnapshotResponse = try await gateway.request(path: snapshotPath)
+            let encodedID = try gateway.pathSegment(id)
+            let surfacePath = "/api/ui-surfaces/\(encodedID)"
+            let queryItems = protocolVersion == .v09 ? [URLQueryItem(name: "version", value: "v0.9")] : []
+            let response: ChatA2uiSnapshotResponse = try await gateway.request(path: surfacePath, queryItems: queryItems)
             guard !Task.isCancelled else { return }
             let applied = applySnapshot(response.surface, minimumRevision: requestedRevision)
             if applied, renderFailed, response.surface.messagesV09 == nil {
-                let fallbackResponse: ChatA2uiSnapshotResponse = try await gateway.request(path: path + "?version=v0.9")
+                let fallback: ChatA2uiSnapshotResponse = try await gateway.request(
+                    path: surfacePath, queryItems: [URLQueryItem(name: "version", value: "v0.9")]
+                )
                 guard !Task.isCancelled else { return }
-                _ = applySnapshot(fallbackResponse.surface, minimumRevision: revision)
+                _ = applySnapshot(fallback.surface, minimumRevision: revision)
             }
         } catch {
             // The inline delivery is still available when reconciliation fails.
@@ -236,19 +197,61 @@ final class ChatA2uiRenderer {
             renderFailed = true
         }
         guard case let .action(action) = message, action.version == protocolVersion,
-              action.surfaceID == id, status == "active", !pending else { return }
-        pending = true
+              action.surfaceID == id else { return }
+        guard let body = try? JSONEncoder().encode(message) else {
+            actionFailed = true
+            return
+        }
+        await submitEncodedAction(body)
+    }
+
+    func submitEncodedAction(_ body: Data) async {
+        guard status == "active", !isSubmitting else { return }
+        isSubmitting = true
         actionFailed = false
-        defer { pending = false }
+        defer { isSubmitting = false }
         do {
-            let response: ChatA2uiActionResponse = try await gateway.request(
-                path: path + "/actions", method: "POST", body: JSONEncoder().encode(message)
+            let encodedID = try gateway.pathSegment(id)
+            let (statusCode, data) = try await gateway.requestHTTPStatus(
+                path: "/api/ui-surfaces/\(encodedID)/actions",
+                method: "POST",
+                body: body
             )
-            guard response.surfaceId == id else { throw GatewayClientError.invalidResponse }
-            applyActionResponse(response)
+            guard !Task.isCancelled else { return }
+            if (200 ..< 300).contains(statusCode) {
+                let response = try JSONDecoder().decode(ChatA2uiActionResponse.self, from: data)
+                guard response.surfaceId == id else { throw GatewayClientError.invalidResponse }
+                applyActionResponse(response)
+                return
+            }
+            if statusCode == 409,
+               let payload = try? JSONDecoder().decode(ChatA2uiActionErrorPayload.self, from: data),
+               payload.code == "SURFACE_LOCKED"
+            {
+                let reconciled = await reconcileLockedSurface(encodedID: encodedID)
+                if !reconciled || status == "active" {
+                    status = "closed"
+                }
+                return
+            }
+            actionFailed = true
+        } catch is CancellationError {
+            return
         } catch {
+            guard !Task.isCancelled else { return }
             actionFailed = true
         }
+    }
+
+    private func reconcileLockedSurface(encodedID: String) async -> Bool {
+        let queryItems = protocolVersion == .v09 ? [URLQueryItem(name: "version", value: "v0.9")] : []
+        guard let response: ChatA2uiSnapshotResponse = try? await gateway.request(
+            path: "/api/ui-surfaces/\(encodedID)",
+            queryItems: queryItems
+        ) else {
+            return false
+        }
+        return applySnapshot(response.surface, minimumRevision: revision)
     }
 }
 
@@ -270,29 +273,17 @@ struct ChatA2uiPanel: View {
         return candidate.isEmpty ? AppLocalization.string("rich_ui_card_default_title", locale: locale) : candidate
     }
 
-    private var effectiveStatus: String {
-        renderer?.status ?? surface.status ?? "active"
-    }
-
-    private var effectiveCloseReason: String? {
-        renderer?.closeReason ?? surface.closeReason
-    }
-
-    private var effectiveDisplayMode: String? {
-        renderer?.preferredDisplayMode ?? surface.preferredDisplayMode
-    }
-
-    private var effectiveSubmission: ChatA2uiSubmissionReceipt? {
-        renderer?.lastSubmission ?? surface.lastSubmission
+    private var effectiveStatus: String { renderer?.status ?? surface.status ?? "active" }
+    private var effectiveCloseReason: String? { renderer?.closeReason ?? surface.closeReason }
+    private var effectiveDisplayMode: String? { renderer?.preferredDisplayMode ?? surface.preferredDisplayMode }
+    private var effectiveSubmission: ChatA2uiSubmissionReceipt? { renderer?.lastSubmission ?? surface.lastSubmission }
+    private var shouldCollapseInline: Bool {
+        ChatA2uiFormatting.shouldCollapseInline(displayMode: effectiveDisplayMode, status: effectiveStatus)
     }
 
     private var effectiveFallback: String? {
         let text = renderer?.fallbackMarkdown ?? surface.fallbackMarkdown
         return text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? text : nil
-    }
-
-    private var shouldCollapseInline: Bool {
-        ChatA2uiFormatting.shouldCollapseInline(displayMode: effectiveDisplayMode, status: effectiveStatus)
     }
 
     var body: some View {
@@ -321,10 +312,14 @@ struct ChatA2uiPanel: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("chat-a2ui-\(surface.id)")
         .task(id: RequestKey(surface: surface, actionRevision: renderer?.actionRevision ?? 0)) {
-            if renderer == nil {
-                renderer = ChatA2uiRenderer(id: surface.id, configuration: configuration)
+            let activeRenderer: ChatA2uiRenderer
+            if let existing = renderer, existing.id == surface.id, existing.configuration == configuration {
+                activeRenderer = existing
+            } else {
+                activeRenderer = ChatA2uiRenderer(id: surface.id, configuration: configuration)
+                renderer = activeRenderer
             }
-            await renderer?.restore(surface)
+            await activeRenderer.restore(surface)
         }
         .sheet(isPresented: $isExpandedSheetPresented) {
             expandedSheet
@@ -481,14 +476,23 @@ private struct ChatA2uiSurfaceContent: View {
     let renderer: ChatA2uiRenderer
     @ObservedObject var surfaces: SurfaceGroupModel
 
+    private var isInteractive: Bool {
+        ChatA2uiFormatting.isInteractive(status: renderer.status) && !renderer.isSubmitting
+    }
+
     var body: some View {
-        if renderer.status != "closed", !renderer.renderFailed, let model = surfaces.surfacesMap[surfaceID] {
+        let contentOpacity = ChatA2uiFormatting.surfaceContentOpacity(status: renderer.status)
+        if !renderer.renderFailed, let model = surfaces.surfacesMap[surfaceID] {
             A2UISwiftUI.Surface(viewModel: model, catalog: renderer.catalog)
-                .disabled(renderer.status != "active")
+                .disabled(!isInteractive)
+                .allowsHitTesting(isInteractive)
+                .opacity(contentOpacity)
         } else if let fallback = fallbackMarkdown, !fallback.isEmpty {
             Text(verbatim: fallback)
                 .font(.footnote)
                 .foregroundStyle(.secondary)
+                .disabled(!isInteractive)
+                .opacity(contentOpacity)
         }
     }
 }

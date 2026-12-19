@@ -14,6 +14,7 @@ import { formatKeyIds } from '../format-tui-hotkeys.js';
 import {
   isDiffFriendlyTool,
   looksLikeUnifiedDiff,
+  parseUnifiedPatch,
   renderPatchSummary,
   renderUnifiedDiff,
 } from '../tui-tool-diff.js';
@@ -403,7 +404,7 @@ export class ToolExecutionComponent extends Container implements ModeAwareCell {
       } else if (this.renderMode === 'transcript' || this.expanded) {
         this.refreshExpandedOutput(theme.toolOutput(output));
       } else if (useDiff) {
-        text += theme.dim('preview');
+        text += theme.dim(formatCollapsedDiffSummary(output, lineCount, expandKey));
       } else if (getToolSummaryKind(this.toolName) !== 'generic') {
         text += this.collapsedSpecializedSummary(output, expandKey);
       } else {
@@ -454,10 +455,7 @@ export class ToolExecutionComponent extends Container implements ModeAwareCell {
       } else if (this.renderMode === 'transcript' || this.expanded) {
         this.refreshExpandedOutput(theme.toolOutput(output));
       } else if (useDiff) {
-        const suffix = output.split('\n').length > COLLAPSED_RESULT_VISUAL_LINES
-          ? theme.dim(` (${output.split('\n').length} lines; ${expandKey} to expand)`)
-          : '';
-        text += `\n${theme.dim(`preview${suffix}`)}`;
+        text += `\n${theme.dim(formatCollapsedDiffSummary(output, lineCount, expandKey))}`;
       } else if (isReadStyleTool(this.toolName)) {
         this.refreshCollapsedReadSummary(output, expandKey);
       } else if (getToolSummaryKind(this.toolName) !== 'generic') {
@@ -599,6 +597,17 @@ export class ToolExecutionComponent extends Container implements ModeAwareCell {
     );
     this.contentContainer.addChild(this.expandedOutputComponent);
   }
+}
+
+function formatCollapsedDiffSummary(output: string, lineCount: number, expandKey: string): string {
+  const summary = parseUnifiedPatch(output);
+  const stats = summary
+    ? ` · ${summary.files.length} file${summary.files.length === 1 ? '' : 's'} (+${summary.added} -${summary.removed})`
+    : '';
+  const suffix = lineCount > COLLAPSED_RESULT_VISUAL_LINES
+    ? ` (${lineCount} lines; ${expandKey} to expand)`
+    : '';
+  return `preview${stats}${suffix}`;
 }
 
 function formatDetailsPreview(details: unknown): string {

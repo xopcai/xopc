@@ -167,9 +167,45 @@ export type ManagedDataChannelClientMessage =
   | { type: 'viewport'; preset: ManagedViewportPreset; epoch?: number }
   | { type: 'stop_task' };
 
+export interface ManagedBrowserOverlayTelemetry {
+  phase: 'idle' | 'thinking' | 'acting' | 'needs_user';
+  label?: string;
+  /** Normalized [0, 1] viewport pointer coordinates. */
+  x?: number;
+  y?: number;
+  /** Normalized [0, 1] viewport bounding box of the active target element. */
+  targetRect?: {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  };
+  ripple?: boolean;
+  seq: number;
+}
+
+export interface ManagedBrowserPendingApproval {
+  requestId: string;
+  version: number;
+  operation: string;
+  target: string;
+  impact?: string;
+  question: string;
+  riskTier?: string;
+  expiresAt?: number;
+  /** Optional normalized [0, 1] viewport bounding box for target-anchored approval UI. */
+  targetRect?: {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  };
+}
+
 export type ManagedDataChannelServerMessage =
   | { type: 'status'; snapshot: Record<string, unknown> }
   | { type: 'focus'; focus: RemoteFocusInfo }
+  | { type: 'overlay'; overlay: ManagedBrowserOverlayTelemetry }
   | { type: 'privacy_pause'; active: boolean; controlOwner?: string }
   | { type: 'ack'; seq?: number }
   | { type: 'error'; code: string; message: string; seq?: number };

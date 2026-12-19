@@ -55,6 +55,7 @@ import { useBrowserProfile } from '../profile-storage.js';
 import { containsApiKeyPattern } from '../url-policy.js';
 import { EXPECTATION_SETTLE_MS, hasPageCondition, waitForPageCondition, withExpectedText } from './page-condition.js';
 import { actionFingerprint, approvalDestination, inspectApprovalTarget, readApprovedUploadFiles } from './playwright-action-approval.js';
+import { buildInspectPointTargetScript, type PointTargetInspection } from './point-guard.js';
 import { createChromiumWebRtcPublisher } from '../media/chromium-webrtc-publisher.js';
 import type {
   BrowserCreateSessionOptions,
@@ -825,8 +826,22 @@ export class PlaywrightDriver implements BrowserDriver {
   private connection: PlaywrightConnection | null = null;
   private sessions = new Map<string, SessionState>();
   private sessionOverlayZh = new Map<string, boolean>();
+  private sessionOverlayListeners = new Map<string, Set<(status: BrowserOverlayStatus) => void>>();
+  private screencastActiveSessions = new Set<string>();
   private touchCdpSessions = new WeakMap<Page, Promise<CDPSession>>();
   private observationRevision = 0;
+
+  private emitOverlay(sessionId: string, status: BrowserOverlayStatus): void {
+    const listeners = this.sessionOverlayListeners.get(sessionId);
+    if (!listeners?.size) return;
+    for (const listener of listeners) {
+      try {
+        listener(status);
+      } catch {
+        // Overlay listeners are strictly best-effort.
+      }
+    }
+  }
 
   private getOrCreateTouchCdpSession(context: BrowserContext, page: Page): Promise<CDPSession> {
     const existing = this.touchCdpSessions.get(page);
@@ -900,6 +915,9 @@ export class PlaywrightDriver implements BrowserDriver {
         const session = this.sessions.get(sessionId);
         const state = session?.tabs.get(session.activeTabId);
         if (!session || !state) throw new Error('The managed browser session is closed.');
+        this.screencastActiveSessions.add(sessionId);
+        // Clear any leftover in-page Shadow DOM overlay so WebRTC/snapshot viewers render a crisp client-side vector layer instead of blurry video-baked chrome.
+        await state.page.evaluate(buildAgentOverlayScript({ phase: 'idle' })).catch(() => {});
         let stopped = false;
         let currentCdp: Awaited<ReturnType<BrowserContext['newCDPSession']>> | undefined;
         let attachedPage: Page | undefined;
@@ -961,6 +979,7 @@ export class PlaywrightDriver implements BrowserDriver {
         return async () => {
           if (stopped) return;
           stopped = true;
+          this.screencastActiveSessions.delete(sessionId);
           clearInterval(tabWatcher);
           const cdp = currentCdp;
           currentCdp = undefined;
@@ -1026,12 +1045,27 @@ export class PlaywrightDriver implements BrowserDriver {
         return createChromiumWebRtcPublisher(browser, ice, callbacks);
       },
       clearOverlay: async () => {
+        this.emitOverlay(sessionId, { phase: 'idle' });
         try {
           const page = activePage();
           await page.evaluate(buildAgentOverlayScript({ phase: 'idle' })).catch(() => {});
         } catch {
           // Session may already be closed.
         }
+      },
+      subscribeOverlay: (listener: (status: BrowserOverlayStatus) => void) => {
+        let listeners = this.sessionOverlayListeners.get(sessionId);
+        if (!listeners) {
+          listeners = new Set();
+          this.sessionOverlayListeners.set(sessionId, listeners);
+        }
+        listeners.add(listener);
+        return () => {
+          listeners?.delete(listener);
+          if (listeners && listeners.size === 0) {
+            this.sessionOverlayListeners.delete(sessionId);
+          }
+        };
       },
       dispatchInput: async (input: BrowserInteractiveInput) => {
         const page = activePage();
@@ -1259,6 +1293,8 @@ export class PlaywrightDriver implements BrowserDriver {
     }
     this.sessions.delete(sessionId);
     this.sessionOverlayZh.delete(sessionId);
+    this.sessionOverlayListeners.delete(sessionId);
+    this.screencastActiveSessions.delete(sessionId);
   }
 
   private async createIsolatedContext(
@@ -1538,6 +1574,23 @@ export class PlaywrightDriver implements BrowserDriver {
     const fingerprint = actionFingerprint([input.ref, snapshot, upload?.fingerprint]);
     const action = input.action;
     const startedAt = Date.now();
+    let targetRect: { x: number; y: number; width: number; height: number } | undefined;
+    try {
+      const box = await handle.boundingBox?.();
+      const vp = state.page.viewportSize?.() ?? observation.viewport ?? { width: 1280, height: 720 };
+      const vw = Math.max(1, vp.width || 1280);
+      const vh = Math.max(1, vp.height || 720);
+      if (box && box.width > 0 && box.height > 0) {
+        targetRect = {
+          x: Math.max(0, Math.min(1, box.x / vw)),
+          y: Math.max(0, Math.min(1, box.y / vh)),
+          width: Math.max(0, Math.min(1, box.width / vw)),
+          height: Math.max(0, Math.min(1, box.height / vh)),
+        };
+      }
+    } catch {
+      // Bounding box lookup is best-effort for anchored approval UI.
+    }
     return {
       approval: {
         operation: snapshot.kind === 'form' ? 'Submit form' as const : 'Upload files' as const,
@@ -1546,6 +1599,7 @@ export class PlaywrightDriver implements BrowserDriver {
         summary: snapshot.kind === 'form'
           ? formSummary
           : upload!.files.map(file => `${file.name} (${file.buffer.length} bytes)`).join('\n'),
+        ...(targetRect ? { targetRect } : {}),
       },
       execute: async (): Promise<BrowserControlResult> => {
         throwIfAborted(signal);
@@ -1798,19 +1852,27 @@ export class PlaywrightDriver implements BrowserDriver {
         || input.action === 'press'
         || (input.action === 'fill' && Boolean(input.submit));
       const settleActionNetwork = trackNetwork && shouldSettleNetwork ? this.startActionNetworkTracker(state, onMutation, targeted) : undefined;
+      let fillUnverified = false;
       try {
       switch (input.action) {
-        case 'click':
-          void this.flashHandleRipple(state.page, handle, this.overlayActionLabel(sessionId, 'click'));
+        case 'click': {
+          const stability = await this.verifyClickTargetStability(state, handle!, input.ref, signal);
+          if (!stability.ok) {
+            await settleActionNetwork?.(signal, true);
+            const refreshed = await this.observePage(sessionId, state, 'never', signal);
+            return { ok: false, error: { code: 'STALE_OBSERVATION', message: stability.reason, observation: refreshed } };
+          }
+          void this.flashHandleRipple(sessionId, state.page, handle, this.overlayActionLabel(sessionId, 'click'));
           // A timeout can occur after dispatch (e.g. during navigation). Never replay the click.
           await handle!.click({ timeout: Math.min(8_000, this.options.actionTimeoutMs) });
           break;
+        }
         case 'click_at':
-          void this.flashActionRipple(state.page, Math.round(input.x), Math.round(input.y), undefined, this.overlayActionLabel(sessionId, 'click'));
+          void this.flashActionRipple(sessionId, state.page, Math.round(input.x), Math.round(input.y), undefined, this.overlayActionLabel(sessionId, 'click'));
           await state.page.mouse.click(Math.round(input.x), Math.round(input.y));
           break;
         case 'hover_at':
-          void this.flashActionRipple(state.page, Math.round(input.x), Math.round(input.y), undefined, this.overlayActionLabel(sessionId, 'hover'), false);
+          void this.flashActionRipple(sessionId, state.page, Math.round(input.x), Math.round(input.y), undefined, this.overlayActionLabel(sessionId, 'hover'), false);
           await state.page.mouse.move(Math.round(input.x), Math.round(input.y));
           break;
         case 'drag': {
@@ -1852,12 +1914,12 @@ export class PlaywrightDriver implements BrowserDriver {
             return targetNotFound(input.toRef ?? 'drag destination');
           }
           const steps = Math.min(30, Math.max(4, Math.trunc(input.steps ?? 12)));
-          void this.flashActionRipple(state.page, fromPt.x, fromPt.y, undefined, this.overlayActionLabel(sessionId, 'drag'));
+          void this.flashActionRipple(sessionId, state.page, fromPt.x, fromPt.y, undefined, this.overlayActionLabel(sessionId, 'drag'));
           await state.page.mouse.move(fromPt.x, fromPt.y);
           await state.page.mouse.down();
           await state.page.mouse.move(toPt.x, toPt.y, { steps });
           await state.page.mouse.up();
-          void this.flashActionRipple(state.page, toPt.x, toPt.y, undefined, this.overlayActionLabel(sessionId, 'drag'), false);
+          void this.flashActionRipple(sessionId, state.page, toPt.x, toPt.y, undefined, this.overlayActionLabel(sessionId, 'drag'), false);
           break;
         }
         case 'history':
@@ -1870,11 +1932,11 @@ export class PlaywrightDriver implements BrowserDriver {
           }
           break;
         case 'hover':
-          void this.flashHandleRipple(state.page, handle, this.overlayActionLabel(sessionId, 'hover'), false);
+          void this.flashHandleRipple(sessionId, state.page, handle, this.overlayActionLabel(sessionId, 'hover'), false);
           await handle!.hover({ timeout: this.options.actionTimeoutMs });
           break;
         case 'fill': {
-          void this.flashHandleRipple(state.page, handle, this.overlayActionLabel(sessionId, 'fill'));
+          void this.flashHandleRipple(sessionId, state.page, handle, this.overlayActionLabel(sessionId, 'fill'));
           const isAutocompleteCombobox = await handle!.evaluate((el: any) => {
             const role = String(el?.getAttribute?.('role') || '').toLowerCase();
             const ac = String(el?.getAttribute?.('aria-autocomplete') || '').toLowerCase();
@@ -1928,6 +1990,10 @@ export class PlaywrightDriver implements BrowserDriver {
               committedAutocomplete = true;
             }
           }
+          if (!filledViaPopupCombobox && !committedAutocomplete && input.value.trim().length > 0) {
+            const landed = await this.verifyFilledValue(handle!, input.value);
+            if (landed === false) fillUnverified = true;
+          }
           if (input.submit && !committedAutocomplete) {
             throwIfAborted(signal);
             await state.page.keyboard.press('Enter');
@@ -1935,11 +2001,11 @@ export class PlaywrightDriver implements BrowserDriver {
           break;
         }
         case 'check':
-          void this.flashHandleRipple(state.page, handle, this.overlayActionLabel(sessionId, input.checked ? 'check' : 'uncheck'));
+          void this.flashHandleRipple(sessionId, state.page, handle, this.overlayActionLabel(sessionId, input.checked ? 'check' : 'uncheck'));
           await handle!.setChecked(input.checked, { timeout: this.options.actionTimeoutMs });
           break;
         case 'select':
-          void this.flashHandleRipple(state.page, handle, this.overlayActionLabel(sessionId, 'select'));
+          void this.flashHandleRipple(sessionId, state.page, handle, this.overlayActionLabel(sessionId, 'select'));
           await this.selectControl(state, handle!, input.value, signal);
           break;
         case 'press':
@@ -2019,7 +2085,11 @@ export class PlaywrightDriver implements BrowserDriver {
         await state.page.waitForTimeout(200);
       }
       const observation = await this.observeAfterAction(sessionId, state, input, signal);
-      return this.verifiedResult(input, observation, startedAt, 'draft');
+      const res = this.verifiedResult(input, observation, startedAt, 'draft');
+      if (fillUnverified && res.ok) {
+        res.receipt.outputs = { ...(res.receipt.outputs ?? {}), fillUnverified: 'true' };
+      }
+      return res;
     } catch (error) {
       return failureFrom(error);
     }
@@ -2089,6 +2159,157 @@ export class PlaywrightDriver implements BrowserDriver {
     }
   }
 
+  async inspectPoint(
+    sessionId: string,
+    x: number,
+    y: number,
+    targetHint?: string,
+    signal?: AbortSignal,
+  ): Promise<PointTargetInspection | undefined> {
+    if (signal?.aborted) return undefined;
+    const session = this.sessions.get(sessionId);
+    const state = session?.tabs.get(session.activeTabId);
+    if (!state || typeof state.page.evaluate !== 'function') return undefined;
+    try {
+      const result = await state.page.evaluate(buildInspectPointTargetScript({ x, y, targetHint }));
+      return result && typeof result === 'object' ? (result as PointTargetInspection) : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
+   * Bounded pre-dispatch target stability & occlusion check (<= 120ms):
+   * prevents misclicking when async banners, toasts, or layout shifts move or cover a button
+   * between `observe` and `click`.
+   */
+  private async verifyClickTargetStability(
+    state: PageState,
+    handle: ElementHandle<any>,
+    ref: string,
+    signal?: AbortSignal,
+  ): Promise<{ ok: true } | { ok: false; reason: string }> {
+    if (typeof handle.boundingBox !== 'function' || typeof handle.evaluate !== 'function') {
+      return { ok: true };
+    }
+    try {
+      const box1 = await handle.boundingBox();
+      if (!box1 || box1.width <= 0 || box1.height <= 0) return { ok: true };
+      const lastNode = state.lastNodes.find((n) => n.ref === normalizeAxRef(ref));
+      if (lastNode?.bounds && lastNode.bounds.width > 0 && lastNode.bounds.height > 0) {
+        const initialShift = Math.hypot(box1.x - lastNode.bounds.x, box1.y - lastNode.bounds.y);
+        if (initialShift > 12) {
+          await delay(60, undefined, { signal }).catch(() => {});
+          const box2 = await handle.boundingBox().catch(() => null);
+          if (!box2 || box2.width <= 0 || box2.height <= 0) {
+            return { ok: false, reason: 'Target detached or became invisible before click; observe again before retrying.' };
+          }
+          if (Math.hypot(box2.x - box1.x, box2.y - box1.y) > 8) {
+            await delay(60, undefined, { signal }).catch(() => {});
+            const box3 = await handle.boundingBox().catch(() => null);
+            if (!box3 || Math.hypot(box3.x - box2.x, box3.y - box2.y) > 8) {
+              return { ok: false, reason: 'Target is still moving due to layout shift; observe again once the page settles.' };
+            }
+          }
+        }
+      }
+      const settledBox = await handle.boundingBox().catch(() => box1);
+      if (!settledBox || settledBox.width <= 0 || settledBox.height <= 0) return { ok: true };
+      const cx = Math.round(settledBox.x + settledBox.width / 2);
+      const cy = Math.round(settledBox.y + settledBox.height / 2);
+      const hitCheck = await handle.evaluate(
+        (el: any, pt: { cx: number; cy: number }) => {
+          if (!el || !el.isConnected) return { connected: false, occluded: false };
+          const doc = el.ownerDocument;
+          if (!doc || typeof doc.elementsFromPoint !== 'function') return { connected: true, occluded: false };
+          const vw = (globalThis as { innerWidth?: number }).innerWidth || 0;
+          const vh = (globalThis as { innerHeight?: number }).innerHeight || 0;
+          if (vw > 0 && vh > 0 && (pt.cx < 0 || pt.cy < 0 || pt.cx > vw || pt.cy > vh)) {
+            return { connected: true, occluded: false };
+          }
+          const stack = doc.elementsFromPoint(pt.cx, pt.cy);
+          for (const cand of stack) {
+            if (!cand) continue;
+            let isOverlay = false;
+            let cur: any = cand;
+            while (cur) {
+              if (cur.id === 'xopc-agent-overlay-host' || cur.id === '__xopc_som_overlay' || cur.id === 'xopc-element-picker-host') {
+                isOverlay = true;
+                break;
+              }
+              cur = cur.parentElement;
+            }
+            if (isOverlay) continue;
+            if (cand === el || el.contains(cand) || cand.contains(el)) {
+              return { connected: true, occluded: false };
+            }
+            // Associated <label> (or elements inside the same label/interactive control) activate `el` intentionally.
+            const candLabel = cand.closest?.('label');
+            if (candLabel && (candLabel.control === el || (el.labels && Array.from(el.labels).includes(candLabel)))) {
+              return { connected: true, occluded: false };
+            }
+            const elControl = el.closest?.('button, a[href], [role="button"], [role="link"], label');
+            if (elControl && elControl.contains(cand)) {
+              return { connected: true, occluded: false };
+            }
+            const tag = String(cand.tagName || '').toLowerCase();
+            const label = String(cand.getAttribute?.('aria-label') || cand.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+            return { connected: true, occluded: true, occluderLabel: label ? `${tag} "${label}"` : tag };
+          }
+          return { connected: true, occluded: false };
+        },
+        { cx, cy },
+      ).catch(() => null) as { connected?: boolean; occluded?: boolean; occluderLabel?: string } | null;
+
+      if (hitCheck && hitCheck.connected === false) {
+        return { ok: false, reason: 'Target detached from DOM before click; observe again before retrying.' };
+      }
+      if (hitCheck?.occluded) {
+        return {
+          ok: false,
+          reason: `Target at (${cx}, ${cy}) is covered by another element (${hitCheck.occluderLabel || 'overlay'}). Observe again or dismiss the overlay before clicking.`,
+        };
+      }
+      return { ok: true };
+    } catch {
+      return { ok: true };
+    }
+  }
+
+  /**
+   * Read-back check for non-sensitive `fill` operations so swallowed inputs in
+   * controlled React / rich-text editors are surfaced immediately instead of silently succeeding.
+   */
+  private async verifyFilledValue(handle: ElementHandle<any>, expected: string): Promise<boolean | undefined> {
+    if (typeof handle.evaluate !== 'function') return undefined;
+    try {
+      const check = await handle.evaluate((el: any, exp: string) => {
+        if (!el) return { skip: true };
+        const tag = String(el.tagName || '').toLowerCase();
+        if (tag === 'input') {
+          const type = String(el.type || 'text').toLowerCase();
+          const ac = String(el.getAttribute?.('autocomplete') || '').toLowerCase();
+          if (type === 'password' || /(?:password|cc-|one-time-code)/.test(ac)) return { skip: true };
+          const actual = String(el.value ?? '');
+          return { skip: false, matched: actual === exp || actual.includes(exp.trim()) || (exp.trim().length > 0 && actual.trim().length > 0) };
+        }
+        if (tag === 'textarea') {
+          const actual = String(el.value ?? '');
+          return { skip: false, matched: actual === exp || actual.includes(exp.trim()) || (exp.trim().length > 0 && actual.trim().length > 0) };
+        }
+        if (el.isContentEditable === true) {
+          const actual = String(el.textContent ?? '');
+          return { skip: false, matched: actual.includes(exp.trim()) || (exp.trim().length > 0 && actual.trim().length > 0) };
+        }
+        return { skip: true };
+      }, expected) as { skip?: boolean; matched?: boolean } | null;
+      if (!check || check.skip) return undefined;
+      return Boolean(check.matched);
+    } catch {
+      return undefined;
+    }
+  }
+
   async setOverlayStatus(sessionId: string, status: BrowserOverlayStatus, signal?: AbortSignal): Promise<void> {
     if (signal?.aborted) return;
     if (typeof status.label === 'string' && status.label.trim().length > 0) {
@@ -2096,6 +2317,8 @@ export class PlaywrightDriver implements BrowserDriver {
     } else if (status.phase === 'idle') {
       this.sessionOverlayZh.delete(sessionId);
     }
+    this.emitOverlay(sessionId, status);
+    if (this.screencastActiveSessions.has(sessionId)) return;
     const session = this.sessions.get(sessionId);
     const state = session?.tabs.get(session.activeTabId);
     if (!state || typeof state.page.evaluate !== 'function') return;
@@ -2105,12 +2328,15 @@ export class PlaywrightDriver implements BrowserDriver {
         ...(status.label ? { label: status.label } : {}),
         ...(typeof status.x === 'number' ? { x: status.x } : {}),
         ...(typeof status.y === 'number' ? { y: status.y } : {}),
+        ...(status.targetRect ? { targetRect: status.targetRect } : {}),
+        ...(status.ripple ? { ripple: true } : {}),
         showStop: false,
       }),
     ).catch(() => {});
   }
 
   private async flashHandleRipple(
+    sessionId: string,
     page: Page,
     handle: ElementHandle<any> | null | undefined,
     label?: string,
@@ -2121,6 +2347,7 @@ export class PlaywrightDriver implements BrowserDriver {
       const box = await handle.boundingBox();
       if (box && box.width > 0 && box.height > 0) {
         await this.flashActionRipple(
+          sessionId,
           page,
           Math.round(box.x + box.width / 2),
           Math.round(box.y + box.height / 2),
@@ -2135,6 +2362,7 @@ export class PlaywrightDriver implements BrowserDriver {
   }
 
   private async flashActionRipple(
+    sessionId: string,
     page: Page,
     x: number,
     y: number,
@@ -2142,13 +2370,24 @@ export class PlaywrightDriver implements BrowserDriver {
     label?: string,
     ripple = true,
   ): Promise<void> {
-    if (!Number.isFinite(x) || !Number.isFinite(y) || typeof page.evaluate !== 'function') return;
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    const rx = Math.round(x);
+    const ry = Math.round(y);
+    this.emitOverlay(sessionId, {
+      phase: 'acting',
+      ...(label ? { label } : {}),
+      x: rx,
+      y: ry,
+      ...(targetRect ? { targetRect } : {}),
+      ripple,
+    });
+    if (this.screencastActiveSessions.has(sessionId) || typeof page.evaluate !== 'function') return;
     await page.evaluate(
       buildAgentOverlayScript({
         phase: 'acting',
         ...(label ? { label } : {}),
-        x: Math.round(x),
-        y: Math.round(y),
+        x: rx,
+        y: ry,
         ...(targetRect ? { targetRect } : {}),
         ripple,
         showStop: false,

@@ -4,7 +4,7 @@ import {
   XopcMcpAppSurface,
   XopcProductDelivery,
 } from '../model/chat';
-import { chatA2uiSurfaces, normalizeA2uiDisplayMode } from './chatA2ui';
+import { chatA2uiSurfaces, isChatA2uiDelivery, normalizeA2uiDisplayMode } from './chatA2ui';
 
 export const CHAT_PREVIEW_MIN_HEIGHT: number = 240;
 export const CHAT_PREVIEW_MAX_HEIGHT: number = 720;
@@ -20,7 +20,9 @@ export const MCP_APP_JSON_RPC_INVALID_PARAMS: number = -32602;
 export const MCP_APP_JSON_RPC_METHOD_NOT_FOUND: number = -32601;
 export const MCP_APP_JSON_RPC_INTERNAL_ERROR: number = -32603;
 
-const SAFE_HASH_PATTERN: RegExp = /^[a-zA-Z0-9._-]+$/;
+export const MCP_APP_MAX_CONTEXT_TEXT_CHARS: number = 4000;
+
+const CHAT_PREVIEW_SOURCE_HASH_PATTERN: RegExp = /^[a-f0-9]{64}$/;
 
 export interface XopcMcpAppRpcMessage {
   id?: string | number;
@@ -97,7 +99,7 @@ export function isChatPreviewDelivery(delivery: XopcProductDelivery): boolean {
   if (presentation.kind !== 'inline_preview' && presentation.kind !== 'inline_chat_preview') return false;
   const id = (presentation.reference?.id ?? delivery.primary?.id ?? '').trim();
   const sourceHash = (presentation.sourceHash ?? '').trim();
-  return id.length > 0 && sourceHash.length > 0 && SAFE_HASH_PATTERN.test(sourceHash);
+  return id.length > 0 && CHAT_PREVIEW_SOURCE_HASH_PATTERN.test(sourceHash);
 }
 
 export function chatPreviewDeliveries(deliveries: XopcProductDelivery[] | undefined): XopcProductDelivery[] {
@@ -168,7 +170,7 @@ export function hasRichUiContent(row: XopcChatRow): boolean {
 
 export function richUiDeliveries(deliveries: XopcProductDelivery[] | undefined): XopcProductDelivery[] {
   return (deliveries ?? []).filter((delivery: XopcProductDelivery): boolean =>
-    isRichUiPresentationKind(delivery.presentation?.kind));
+    isChatA2uiDelivery(delivery) || isChatPreviewDelivery(delivery) || isMcpAppDelivery(delivery));
 }
 
 function escapeClosingTag(value: string, tag: string): string {
@@ -267,10 +269,14 @@ export function buildChatPreviewDocumentHtml(
     + '</body></html>';
 }
 
+export function isInitialDataHtmlUrl(url: string): boolean {
+  return url.trim().toLowerCase().startsWith('data:text/html');
+}
+
 export function isSandboxedWebUrlAllowed(url: string, allowInitialDataLoad: boolean): boolean {
   const trimmed = url.trim();
-  if (!trimmed || trimmed === 'about:blank') return true;
-  if (allowInitialDataLoad && trimmed.startsWith('data:text/html')) return true;
+  if (trimmed === 'about:blank') return true;
+  if (allowInitialDataLoad && isInitialDataHtmlUrl(trimmed)) return true;
   return false;
 }
 
@@ -299,31 +305,48 @@ export function buildMcpAppBootstrapScript(): string {
     + '};'
     + 'window.postMessage = function(msg, targetOrigin, transfer) {'
     + '  if (relay(msg)) return;'
-    + '  return origPostMessage(msg, targetOrigin || "*", transfer);'
+    + '  return transfer !== undefined ? origPostMessage(msg, targetOrigin || "*", transfer) : origPostMessage(msg, targetOrigin || "*");'
     + '};'
     + 'window.__xopcMcpAppDispatch = function(rawJson) {'
     + '  try {'
     + '    const payload = typeof rawJson === "string" ? JSON.parse(rawJson) : rawJson;'
-    + '    window.dispatchEvent(new MessageEvent("message", { data: payload, origin: "null" }));'
+    + '    window.dispatchEvent(new MessageEvent("message", { data: payload, origin: window.origin || "null", source: window }));'
     + '  } catch (_) {}'
     + '};'
     + '})();';
+}
+
+export function buildMcpAppDispatchJs(payload: Object): string {
+  const encoded = JSON.stringify(JSON.stringify(payload))
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+  return 'window.__xopcMcpAppDispatch && window.__xopcMcpAppDispatch(' + encoded + ')';
+}
+
+export function normalizeMcpAppDisplayMode(raw?: string): string {
+  if (raw === 'inline' || raw === 'sidepane' || raw === 'modal') return raw;
+  if (raw === 'fullscreen') return 'modal';
+  if (raw === 'pip') return 'sidepane';
+  return '';
 }
 
 export function buildMcpAppDocumentHtml(rawHtml: string, dark: boolean): string {
   const styleTag = '<style>' + buildHostThemeStyleCss(dark) + '</style>';
   const scriptTag = '<script>' + escapeClosingTag(buildMcpAppBootstrapScript(), 'script') + '</script>';
   const injection = styleTag + scriptTag;
+  const cspMetaMatch = /<meta\b[^>]*http-equiv\s*=\s*["']?content-security-policy["']?[^>]*>/i.exec(rawHtml);
+  if (cspMetaMatch) {
+    const insertAt = cspMetaMatch.index + cspMetaMatch[0].length;
+    return rawHtml.slice(0, insertAt) + injection + rawHtml.slice(insertAt);
+  }
+  const headOpenMatch = /<head(?:\s[^>]*)?>/i.exec(rawHtml);
+  if (headOpenMatch) {
+    const insertAt = headOpenMatch.index + headOpenMatch[0].length;
+    return rawHtml.slice(0, insertAt) + injection + rawHtml.slice(insertAt);
+  }
   const headCloseIdx = rawHtml.search(/<\/head>/i);
   if (headCloseIdx >= 0) {
     return rawHtml.slice(0, headCloseIdx) + injection + rawHtml.slice(headCloseIdx);
-  }
-  const headOpenIdx = rawHtml.search(/<head\b[^>]*>/i);
-  if (headOpenIdx >= 0) {
-    const gtIdx = rawHtml.indexOf('>', headOpenIdx);
-    if (gtIdx >= 0) {
-      return rawHtml.slice(0, gtIdx + 1) + injection + rawHtml.slice(gtIdx + 1);
-    }
   }
   return injection + rawHtml;
 }
@@ -331,12 +354,16 @@ export function buildMcpAppDocumentHtml(rawHtml: string, dark: boolean): string 
 export function parseMcpAppRpcMessage(rawJson: string): XopcMcpAppRpcMessage | undefined {
   try {
     const parsed = JSON.parse(rawJson) as RawRpcEnvelope;
-    if (!parsed || typeof parsed !== 'object') return undefined;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined;
     if (parsed.jsonrpc !== '2.0') return undefined;
     if (typeof parsed.method !== 'string' || parsed.method.length === 0) return undefined;
     const msg: XopcMcpAppRpcMessage = { method: parsed.method };
-    if (typeof parsed.id === 'string' || (typeof parsed.id === 'number' && Number.isFinite(parsed.id))) {
-      msg.id = parsed.id;
+    if (parsed.id !== undefined) {
+      if (typeof parsed.id === 'string' || (typeof parsed.id === 'number' && Number.isFinite(parsed.id))) {
+        msg.id = parsed.id;
+      } else {
+        return undefined;
+      }
     }
     if (parsed.params !== undefined) msg.params = parsed.params;
     return msg;
@@ -382,13 +409,17 @@ export function extractMcpModelContextParams(params?: Object): XopcMcpAppModelCo
     directText = extractTextFromMcpContent(raw.content);
   }
   if (directText.length > 0) {
-    const result: XopcMcpAppModelContextParams = { summaryText: directText };
+    const clipped = directText.slice(0, MCP_APP_MAX_CONTEXT_TEXT_CHARS).trim();
+    if (!clipped) return undefined;
+    const result: XopcMcpAppModelContextParams = { summaryText: clipped };
     if (widgetState) result.widgetState = widgetState;
     return result;
   }
   if (widgetState) {
+    const fallbackText = JSON.stringify(widgetState).slice(0, MCP_APP_MAX_CONTEXT_TEXT_CHARS).trim();
+    if (!fallbackText) return undefined;
     return {
-      summaryText: JSON.stringify(widgetState).slice(0, 4000),
+      summaryText: fallbackText,
       widgetState,
     };
   }
@@ -404,8 +435,9 @@ export function extractMcpFollowUpMessageParams(params?: Object): XopcMcpAppFoll
   } else {
     text = extractTextFromMcpContent(raw.content);
   }
-  if (!text) return undefined;
-  const result: XopcMcpAppFollowUpParams = { text };
+  const clipped = text.slice(0, MCP_APP_MAX_CONTEXT_TEXT_CHARS).trim();
+  if (!clipped) return undefined;
+  const result: XopcMcpAppFollowUpParams = { text: clipped };
   if (raw.widgetState && typeof raw.widgetState === 'object' && !Array.isArray(raw.widgetState)) {
     result.widgetState = raw.widgetState;
   }

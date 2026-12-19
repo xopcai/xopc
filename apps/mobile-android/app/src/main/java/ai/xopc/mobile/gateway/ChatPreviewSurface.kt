@@ -30,7 +30,7 @@ data class ChatPreviewSurface(
         if (presentation.optString("kind") !in previewKinds) return@mapNotNull null
         val reference = presentation.optJSONObject("reference") ?: delivery.optJSONObject("primary")
         val id = (reference?.optNonNullString("id") ?: presentation.optNonNullString("id"))
-          ?.takeIf(validId::matches) ?: return@mapNotNull null
+          ?.takeIf { validId.matches(it) && it != "." && it != ".." } ?: return@mapNotNull null
         val sourceHash = presentation.optNonNullString("sourceHash")
           ?.takeIf(validHash::matches) ?: return@mapNotNull null
         val title = reference?.optNonNullString("title")

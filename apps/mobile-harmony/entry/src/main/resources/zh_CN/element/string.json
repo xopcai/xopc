@@ -1610,6 +1610,7 @@
     {"name":"chat_mcp_app_load_failed","value":"交互视图暂时不可用，已切换为摘要展示。"},
     {"name":"chat_mcp_app_opened_in_sheet","value":"工具视图已在展开视图中打开。"},
     {"name":"chat_mcp_app_approval_title","value":"需要确认操作"},
-    {"name":"chat_mcp_app_approval_message","value":"「%s」（%s）执行此操作需要你的授权，请前往权限设置确认后再试。"}
+    {"name":"chat_mcp_app_approval_message","value":"「%s」（%s）执行此操作需要你的授权，请前往权限设置确认后再试。"},
+    {"name":"chat_mcp_app_open_settings","value":"前往设置"}
   ]
 }

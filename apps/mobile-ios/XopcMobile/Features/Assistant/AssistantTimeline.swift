@@ -110,12 +110,9 @@ extension AssistantState {
                 else { return nil }
                 return presentation.chatScheduleProposal
             }
-            let surfaces = (message.deliveries ?? []).compactMap { $0.presentation?.a2uiSurface }
-            var seenSurfaces = Set<String>()
-            let chatPreviews = (message.deliveries ?? []).compactMap { $0.presentation?.chatPreview }
-            var seenPreviews = Set<String>()
-            let mcpApps = (message.deliveries ?? []).compactMap { $0.presentation?.mcpAppSurface }
-            var seenMcpApps = Set<String>()
+            let surfaces = mergedA2uiSurfaces(from: message.deliveries)
+            let chatPreviews = latestChatPreviews(from: message.deliveries)
+            let mcpApps = mergedMcpAppSurfaces(from: message.deliveries)
             guard !text.isEmpty || !attachments.isEmpty || !references.isEmpty || !receipts.isEmpty || !productResults.isEmpty
                 || !scheduleProposals.isEmpty || !surfaces.isEmpty || !chatPreviews.isEmpty || !mcpApps.isEmpty
                 || !resultLinks.isEmpty || !unavailableOutputs.isEmpty
@@ -152,9 +149,9 @@ extension AssistantState {
                 taskReceipts: receipts,
                 productResults: productResults,
                 scheduleProposals: scheduleProposals,
-                a2uiSurfaces: surfaces.filter { seenSurfaces.insert($0.id).inserted },
-                chatPreviews: chatPreviews.filter { seenPreviews.insert($0.uniqueKey).inserted },
-                mcpAppSurfaces: mcpApps.filter { seenMcpApps.insert($0.id).inserted },
+                a2uiSurfaces: surfaces,
+                chatPreviews: chatPreviews,
+                mcpAppSurfaces: mcpApps,
                 generatedMediaIds: message.generatedMediaIds ?? [],
                 agentReaction: message.role == "user" ? message.agentReaction : nil,
                 clientMessageID: message.role == "user" ? message.metadata?.clientMessageId : nil,
@@ -200,6 +197,48 @@ extension AssistantState {
             return HistoryTaskReceipt(id: product.id, title: product.title, operation: delivery.operation,
                                       canOpen: product.capabilities?.contains("open") == true)
         }
+    }
+
+    private nonisolated static func mergedA2uiSurfaces(from deliveries: [HistoryProductDelivery]?) -> [ChatA2uiSurface] {
+        var ordered: [ChatA2uiSurface] = []
+        var indexByID: [String: Int] = [:]
+        for surface in (deliveries ?? []).compactMap({ $0.presentation?.a2uiSurface }) {
+            if let existing = indexByID[surface.id] {
+                ordered[existing] = ordered[existing].merging(surface)
+            } else {
+                indexByID[surface.id] = ordered.count
+                ordered.append(surface)
+            }
+        }
+        return ordered
+    }
+
+    private nonisolated static func latestChatPreviews(from deliveries: [HistoryProductDelivery]?) -> [ChatPreviewSurface] {
+        var ordered: [ChatPreviewSurface] = []
+        var indexByID: [String: Int] = [:]
+        for preview in (deliveries ?? []).compactMap({ $0.presentation?.chatPreview }) {
+            if let existing = indexByID[preview.id] {
+                ordered[existing] = preview
+            } else {
+                indexByID[preview.id] = ordered.count
+                ordered.append(preview)
+            }
+        }
+        return ordered
+    }
+
+    private nonisolated static func mergedMcpAppSurfaces(from deliveries: [HistoryProductDelivery]?) -> [ChatMcpAppSurface] {
+        var ordered: [ChatMcpAppSurface] = []
+        var indexByID: [String: Int] = [:]
+        for app in (deliveries ?? []).compactMap({ $0.presentation?.mcpAppSurface }) {
+            if let existing = indexByID[app.id] {
+                ordered[existing] = ordered[existing].merging(app)
+            } else {
+                indexByID[app.id] = ordered.count
+                ordered.append(app)
+            }
+        }
+        return ordered
     }
 
     static func payloadSummary(attachments: [MessageAttachment], references: [ContextReference]) -> String {

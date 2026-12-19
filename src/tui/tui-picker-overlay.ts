@@ -653,7 +653,7 @@ export function openSettingsOverlay(svc: PickerServices): void {
       svc.tui.setFocus(svc.editor);
       svc.tui.requestRender();
     },
-  });
+  }, { keybindings: svc.keybindings });
 
   svc.openOverlay(selector);
   svc.chatLog.addSystem(theme.dim(formatSettingsOpenedHint(svc.keybindings)));

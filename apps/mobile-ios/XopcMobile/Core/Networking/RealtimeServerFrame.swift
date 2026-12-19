@@ -148,6 +148,7 @@ struct RealtimeRunPayload: Decodable {
     let surfaceId: String?
     let title: String?
     let preferredDisplayMode: String?
+    let fallbackMarkdown: String?
     let revision: Int?
     let operation: String?
     let closeReason: String?
@@ -175,8 +176,9 @@ struct RealtimeRunPayload: Decodable {
                 surfaceId: surfaceId,
                 title: title,
                 preferredDisplayMode: preferredDisplayMode,
-                messagesV1: operation == "open" ? messagesV1 : nil,
-                messagesV09: operation == "open" ? messagesV09 : nil,
+                fallbackMarkdown: fallbackMarkdown,
+                messagesV1: operation == "close" ? nil : messagesV1,
+                messagesV09: operation == "close" ? nil : messagesV09,
                 revision: revision,
                 status: operation == "close" ? "closed" : status,
                 closeReason: closeReason,

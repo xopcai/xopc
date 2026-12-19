@@ -64,8 +64,8 @@ flowchart LR
 | --- | --- | --- |
 | 无活动浏览器 | 当前对话没有可用的 live 目标，也没有待处理的用户等待 | 描述要做的网页任务。若要基于一个现有标签执行，先确认页面来源或授权该标签 |
 | 未启用 / 正在应用配置 / 需要处理 / 已就绪 | 设置状态、自动保存与驱动诊断。常见问题有 Chromium 缺失、扩展未连接、CDP 不通、云服务缺少 API key | 打开「安装与连接详情」，按原因处理，待保存后点「测试连接」 |
-| 正在打开 / 读取 / 填写 / 上传 | 运行中 `running`。有安全的动作标签时，聊天卡及工作台显示当前动作与站点 | 打开标签页或查看 Chrome。托管任务可停止。浏览执行期间可留在原聊天继续编辑草稿 |
-| 等待你的安全确认 | `approvalPending`。策略要求对当前受约束的动作作决定 | 处理确认卡。等待时暂停管理面板的接管、直接继续等冲突操作 |
+| 正在打开 / 读取 / 填写 / 上传 | 运行中 `running`。有安全的动作标签时，聊天卡及工作台显示当前动作与站点；托管预览由 WebRTC DataChannel 推送归一化矢量叠层（蓝框、幽灵光标与点击波纹） | 打开标签页或查看 Chrome；托管预览中单击画面（位移 ≤ 12px）可直接接管，1 秒内双击 `Esc` 急停，全屏时通过画面底部悬浮条操作。浏览执行期间可留在原聊天继续编辑草稿 |
+| 等待你的安全确认 | `approvalPending`。策略要求对当前受约束的动作作决定；托管预览同时在目标控件旁弹出锚定审批胶囊（带 350ms 武装防误触与琥珀高亮框） | 在聊天确认卡或画面内锚定审批胶囊点击「允许一次 / 拒绝」。等待时暂停管理面板的接管、单击画面接管、直接继续等冲突操作 |
 | 需要你完成登录 / 安全验证 / 二次验证 / 确认支付 / 确认操作 | `needs_user` 加协助分类。普通聊天的通知指向原对话里的这次等待 | 在正确的浏览器完成指定步骤。托管等待符合条件时可扫码后「已完成，继续」。输入或手动提交时先接管 |
 | 正在交接控制权 | `takeoverPending`。等 Agent 在途动作让出控制 | 等待页面显示自己持有控制后再输入 |
 | 你正在接管 | `human`。托管输入需要有效租约、当前控制代次和对应页面。其他观看端进入隐私暂停 | 输入、滚动、使用工作台导航和标签，完成后「交还给助手」。部分入口使用「完成并交还」 |
@@ -117,17 +117,18 @@ flowchart LR
 
 ### S05 安全确认、拒绝与目标变化
 
-1. 在测试环境启用跨域导航「操作前确认」，从已观察的站点导航到第二测试站点。用普通表单提交和文件上传分别复测。核对确认内容的站点、动作和可展示的影响。
-2. 分别选择同意、拒绝。再在等待期间改表单字段、切换标签或改文档，之后同意旧请求。
+1. 在测试环境启用跨域导航「操作前确认」，从已观察的站点导航到第二测试站点。用普通表单提交和文件上传分别复测。核对聊天确认卡与托管预览内**目标旁锚定审批胶囊**展示的站点、动作、影响摘要及目标高亮框。
+2. 验证锚定审批胶囊弹出前 **350ms 武装期**内按钮禁用（防误双击）；分别选择同意、拒绝。再在等待期间改表单字段、切换标签或改文档，之后同意旧请求。
+3. 针对视觉/坐标点击（`click_visual` / `click_at`），验证落点真实 DOM 风险接地（如模型自称普通按钮但实际落点为删除或敏感输入框时被拦截）与 Checked Click 语义错位首拦机制。
 
-**验收**　待确认时目标站点收到零次导航或写入请求。合法同意只消费一次并执行对应动作。拒绝保留已完成部分。标签、文档、目标或提交内容改变后，重新观察并发起新确认或人工操作。完整审批卡只适用于能绑定动作与目标的分支。对不支持的驱动、目标或动作，按策略提示人工处理；支付仍走站点人工流程。依据 [运行时审批分支](../../src/browser/runtime/browser-runtime.ts)、[审批参数](../../src/agent/tools/browser/tool/navigation-approval.ts)、[Playwright 执行时目标复核](../../src/browser/drivers/playwright-driver.ts)。
+**验收**　待确认时目标站点收到零次导航或写入请求，审批期间禁用单击画面接管。合法同意只消费一次并执行对应动作。拒绝保留已完成部分。标签、文档、目标或提交内容改变后，重新观察并发起新确认或人工操作。视觉点击命中错误控件或真实风险高于声称时不会盲目派发；支付仍走站点人工流程。依据 [运行时审批分支](../../src/browser/runtime/browser-runtime.ts)、[落点校验与风险接地](../../src/browser/drivers/point-guard.ts)、[审批参数](../../src/agent/tools/browser/tool/navigation-approval.ts)、[目标锚定审批叠层](../../web/src/features/browser-preview/managed-browser-overlay.tsx)、[Playwright 执行时目标复核](../../src/browser/drivers/playwright-driver.ts)。
 
 ### S06 主动接管、退出与双端竞态
 
-1. Agent 正在操作时主动接管。另一客户端同时观察并尝试接管。第一客户端分别测试交还、切到后台、断开连接和关闭面板。
+1. Agent 正在操作时分别测试通过顶栏「我来操作」、**单击托管实时画面（位移 ≤ 12px）**及**全屏模式底部悬浮条**主动接管；验证拖拽（> 12px）或审批挂起时不误触发接管。另一客户端同时观察并尝试接管。第一客户端分别测试交还、切到后台、断开连接和关闭面板。
 2. 回到原会话刷新，等待状态收敛。对同一等待并发发送两次交还。准备旧标签目标、旧控制代次和过期输入测试。
 
-**验收**　同一目标只有一个输入持有者，另一端看见隐私暂停。退出或租约过期后能在原页面重新接管；存在协助等待时保留等待，直到明确交还。其他端的旧输入不能落到页面。交还前若仍有输入正在应用，提示核对后重试。依据 [托管真实 Gateway 集成回归](../../src/gateway/hono/routes/__tests__/browser-managed.integration.test.ts)、[控制与 WebRTC 回归](../../src/browser/__tests__/managed-live-runtime.test.ts)。
+**验收**　同一目标只有一个输入持有者，另一端看见隐私暂停且清空矢量叠层。单击接管后直接进入可控态并聚焦远程 IME；全屏查看时仍能通过画面内悬浮条接管、交还、停止或退出全屏。退出或租约过期后能在原页面重新接管；存在协助等待时保留等待，直到明确交还。其他端的旧输入不能落到页面。交还前若仍有输入正在应用，提示核对后重试。依据 [托管真实 Gateway 集成回归](../../src/gateway/hono/routes/__tests__/browser-managed.integration.test.ts)、[P0 预览交互回归](../../web/src/features/browser-preview/__tests__/managed-browser-p0-interactions.test.tsx)、[控制与 WebRTC 回归](../../src/browser/__tests__/managed-live-runtime.test.ts)。
 
 ### S07 Browser Vault 与站点登录态
 
@@ -156,14 +157,14 @@ flowchart LR
 1. 分别测托管和 Chrome，打开实时画面、切同会话其他标签、收起再展开、断开信令、限速、恢复网络。记录首帧、低画质、快照和视频恢复。再测两个观看端、切换站点和关闭源标签。
 2. 托管测试人工接管及 Vault 输入时其他端清屏。Chrome 使用模拟登录和结算页，观察自动开播及站点切换后画面的变化。
 
-**验收**　视频出首帧前显示等待反馈。进入快照后可识别画质分支，恢复视频时避免空白闪动。托管隐私暂停清掉上一帧并抑制输入。Chrome 的当前任务页可自动发布，登录或结算页面依然会播放。测试期间用模拟字段确认这一行为。依据 [Chrome 当前采集](../../packages/browser-ext/src/browser-preview.ts)、[Web 预览恢复回归](../../web/src/features/browser-preview/__tests__/browser-preview-panel.test.tsx)、[托管预览媒体](../../web/src/features/browser-preview/use-managed-browser-media.ts)。
+**验收**　视频出首帧前显示等待反馈。托管预览开启 screencast 时自动抑制页内 Shadow DOM 重复叠层，改为通过 WebRTC DataChannel 驱动客户端 60fps 矢量叠层（清晰光标、目标蓝框、点击波纹，零截屏污染）。进入快照后可识别画质分支，恢复视频时避免空白闪动。托管隐私暂停清掉上一帧、清空叠层并抑制输入。Chrome 的当前任务页可自动发布，登录或结算页面依然会播放。测试期间用模拟字段确认这一行为。依据 [Chrome 当前采集](../../packages/browser-ext/src/browser-preview.ts)、[客户端矢量叠层](../../web/src/features/browser-preview/managed-browser-overlay.tsx)、[Web 预览恢复回归](../../web/src/features/browser-preview/__tests__/browser-preview-panel.test.tsx)、[托管预览媒体](../../web/src/features/browser-preview/use-managed-browser-media.ts)。
 
 ### S11 停止、关闭观看与撤销授权
 
 | 操作 | 复测步骤 | 观察 |
 | --- | --- | --- |
 | 收起 / 关闭托管观看面板 | Agent 运行中关闭面板，然后从原聊天再次打开 | 原任务按自己的状态继续。正在接管时，观看端退出可释放输入租约，回到待操作状态 |
-| 停止浏览器任务 | 分别在运行、人工等待、自己持有控制时停止，在刷新和后续续跑尝试中复测 | 显示「已停止」，活动任务不再继续，之前已交付的回执或文件保留。另一客户端持有控制时，校验服务端拒绝冲突操作 |
+| 停止浏览器任务 | 分别在运行、人工等待、自己持有控制时停止（含顶栏停止、全屏悬浮条停止，以及 Agent 运行态 **1 秒内双击 `Esc` 急停**），在刷新和后续续跑尝试中复测 | 首次按 `Esc` 顶部出现固定宽度提示胶囊（80ms 防抖、按其他键自动解除、人工接管与输入框内不误触发），二次 `Esc` 立即停止。终态显示「已停止」，活动任务不再继续，之前已交付的回执或文件保留。另一客户端持有控制时，校验服务端拒绝冲突操作 |
 | 停止授权 / 关闭目标标签 | 对 Electron 或 Chrome 的指定标签操作，另开一个任务对照 | 原绑定或目标失效，既有结果仍可查看。验证多会话的影响范围 |
 
 用户也可能点聊天流的通用停止按钮。复现时记录按钮位置，分别确认当前回合、浏览器会话、打开页面和已持有的权限。依据 [停止按钮](../../web/src/features/browser-preview/browser-stop-button.tsx)、[托管停止与会话接口](../../src/gateway/hono/routes/browser.ts)。
@@ -180,7 +181,7 @@ flowchart LR
 | 信号 | 用户先做什么 | 验收 |
 | --- | --- | --- |
 | SSO `invalid_request` / `redirect_uri` | 从原站点登录入口重新发起，必要时请站点管理员修复配置 | 卡片保留站点错误与恢复方向。历史摘要和证据排除 OAuth URL 参数与临时凭据 |
-| `STALE_OBSERVATION` / `TARGET_NOT_FOUND` | 让 Agent 在原标签重新观察。若标签已关闭，先确认新目标 | 行为跟随新页面观察，旧目标上的确认或动作需要重新核验 |
+| `STALE_OBSERVATION` / `TARGET_NOT_FOUND` | 让 Agent 在原标签重新观察。若点击前检测到目标发生布局漂移（`≤ 120ms` 稳态校验）或被弹窗遮挡，先处理遮挡再观察；若标签已关闭，先确认新目标 | 行为跟随新页面观察，旧目标上的确认或动作需要重新核验；非敏感输入 `fill` 回读未确认或写入 `unconfirmed` 时不会宣称任务已完成 |
 | `DRIVER_UNAVAILABLE` / `SESSION_NOT_FOUND` | 检查源设备、Chrome 扩展、Gateway 与原标签是否还在。恢复后看同一个任务是否仍可续跑 | 反馈指到失效的连接或页面。必要时提出明确的重新开始选项 |
 | `BLOCKED_URL` / `UNSUPPORTED_PAGE` | 核对地址、站点规则或浏览器限制，改用受支持的入口 | 页面限制有清晰反馈。与一般超时及空白预览可区分 |
 
@@ -200,7 +201,7 @@ flowchart LR
 | 复跑 | 命令 |
 | --- | --- |
 | Web 组件、状态及表单 | `pnpm run test:web web/src/features/browser-preview web/src/features/chat/messages/__tests__/browser-activity-card.test.ts web/src/features/settings/browser/__tests__/simple-mode.test.tsx` |
-| Gateway 托管控制、配置和凭据 | `pnpm exec vitest run src/browser/__tests__/assistance.test.ts src/browser/__tests__/managed-live-runtime.test.ts src/browser/drivers/__tests__/extension-driver.test.ts src/gateway/hono/routes/__tests__/browser-managed.integration.test.ts src/gateway/hono/routes/__tests__/browser-setup.integration.test.ts src/gateway/hono/routes/__tests__/browser-vault.integration.test.ts` |
+| Gateway 托管控制、配置、落点守卫和凭据 | `pnpm exec vitest run src/browser/__tests__/assistance.test.ts src/browser/__tests__/browser-point-guard-and-checked-click.test.ts src/browser/__tests__/managed-live-runtime.test.ts src/browser/drivers/__tests__/extension-driver.test.ts src/gateway/hono/routes/__tests__/browser-managed.integration.test.ts src/gateway/hono/routes/__tests__/browser-setup.integration.test.ts src/gateway/hono/routes/__tests__/browser-vault.integration.test.ts` |
 | Electron 标签和执行器、Web 标签、驱动就绪及扩展预览 | `pnpm exec vitest run electron/browser/__tests__/embedded-browser-control.test.ts electron/browser/__tests__/managed-executor.test.ts web/src/features/browser/__tests__/browser-tab.test.tsx src/browser/__tests__/readiness.test.ts packages/browser-ext/src/browser-preview.test.ts` |
 | HarmonyOS 接管状态与坐标 | `pnpm exec vitest run --config vitest.config.ts --root apps/mobile-harmony tests/browserLiveCoordinate.test.ts` |
 | Web 全链路 | `pnpm run test:web:browser-use:e2e` |
@@ -246,6 +247,8 @@ Web 全链路使用 Playwright 配套的 Chromium。首次运行可用 `pnpm exe
 - 浏览器运行时、扩展驱动和带鉴权的 Gateway 定向测试 6 个文件、27 项通过。覆盖协助续跑、接管隐私、控制租约、配置和 Vault。
 - Electron 标签和执行器、Web 标签、驱动就绪及扩展预览的 5 个测试文件共 42 项通过。HarmonyOS 接管状态与坐标的 10 项单测通过。
 - Chrome 隔离 Profile 的实浏览器脚本通过。验证同 Profile 的多窗口隔离、关标签、暂停及恢复，还有登录页和结算页的 JPEG 与 WebRTC 预览。
+- Web 定向单测新增 [managed-browser-p0-interactions.test.tsx](../../web/src/features/browser-preview/__tests__/managed-browser-p0-interactions.test.tsx)（5 项通过），合计 `web/src/features/browser-preview/__tests__/` 6 个文件 27 项全部通过；覆盖客户端矢量叠层、目标旁 350ms 武装审批胶囊、单击画面直接接管、双击 `Esc` 急停与全屏悬浮控制条。
+- 后端新增 [browser-point-guard-and-checked-click.test.ts](../../src/browser/__tests__/browser-point-guard-and-checked-click.test.ts)（7 项通过），覆盖落点真实 DOM 风险接地、Checked Click 错位首拦与安全吸附、以及 WebRTC DataChannel 归一化叠层推送与接管清空。
 - 移动端真机键盘、手势、生物识别与弱网，本轮依据代码走查和定向单测。生产 Chrome 跨设备交还、真实服务商 CDP 和云浏览器也需要在对应环境复测。
 
 ### 设计走查发现

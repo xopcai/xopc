@@ -710,13 +710,21 @@ function presentResult(
                   ? formatTabs(result.receipt.tabs)
                   : `${result.receipt.action} completed and verified.`;
     const evidence = result.receipt.writeEvidence;
+    const fillUnverified = result.receipt.outputs?.fillUnverified === 'true';
     const hasValues = result.receipt.action === 'observe' && observation?.nodes.some(n =>
       n.value && !n.states.includes('sensitive') && ['textbox', 'spinbutton', 'combobox'].includes(n.role));
-    const text = evidence
-      ? body + '\nWrite attempted (' + evidence + '). Verify the requested outcome from evidence, never by repeating the write.'
-      : hasValues
-        ? body + '\nThis tab has populated inputs. Before submitting, set any retained values that differ from the current request, even for adjacent controls.'
-        : body;
+    const suffixes: string[] = [];
+    if (fillUnverified) {
+      suffixes.push('Warning: Input read-back did not confirm the typed text landed in the control. Verify the field value or click into the editor before continuing.');
+    }
+    if (evidence === 'unconfirmed') {
+      suffixes.push('Write attempted (unconfirmed — no visible page or status change detected). Do NOT report this task as complete until you verify the outcome with a read-only observe/extract/network check; never repeat the write blindly.');
+    } else if (evidence) {
+      suffixes.push(`Write attempted (${evidence}). Verify the requested outcome from evidence, never by repeating the write.`);
+    } else if (hasValues) {
+      suffixes.push('This tab has populated inputs. Before submitting, set any retained values that differ from the current request, even for adjacent controls.');
+    }
+    const text = suffixes.length ? `${body}\n${suffixes.join('\n')}` : body;
     return {
       content: contentWithVisual(requestedExtraction && !extracted
         ? `${text}\nStructured extraction is unavailable on this browser. Use the page observation above.` : text, (extracted || domQuery || network || webMcpResult || scriptResult) ? undefined : observation),

@@ -2,7 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import useSWR, { useSWRConfig } from 'swr';
 import useSWRSubscription from 'swr/subscription';
 import { create } from 'zustand';
-import type { ManagedBrowserTabSummary, RemoteFocusInfo } from '@xopcai/browser-control-contract';
+import type {
+  ManagedBrowserOverlayTelemetry,
+  ManagedBrowserPendingApproval,
+  ManagedBrowserTabSummary,
+  RemoteFocusInfo,
+} from '@xopcai/browser-control-contract';
 import type { BrowserActivityDriver } from '@xopcai/gateway-contract';
 
 import { useEmbeddedBrowserStore } from '@/features/browser/browser-store';
@@ -55,6 +60,8 @@ export interface ManagedBrowserStatus extends BrowserPreviewStatus {
   controlEpoch: number;
   privacyPaused: boolean;
   focus?: RemoteFocusInfo;
+  overlay?: ManagedBrowserOverlayTelemetry;
+  pendingApproval?: ManagedBrowserPendingApproval;
 }
 
 export function assistanceTitle(category: BrowserAssistanceCategory | undefined, zh: boolean) {
@@ -118,6 +125,24 @@ export async function resumeChromeExtensionTask(conversationId: string): Promise
   });
 }
 
+export async function resolveBrowserApprovalDecision(
+  requestId: string,
+  expectedVersion: number,
+  decision: 'approve' | 'deny',
+  idempotencyKey: string,
+): Promise<void> {
+  await fetchJson(apiUrl(`/api/clarifications/${encodeURIComponent(requestId)}/responses`), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      action: 'answer',
+      decision,
+      expectedVersion,
+      idempotencyKey,
+    }),
+  });
+}
+
 type TakeoverRequest = { sessionId: string; assistanceId?: string; workspaceTabId: string };
 const useTakeoverRequests = create<Record<string, TakeoverRequest>>(() => ({}));
 
@@ -127,17 +152,30 @@ function isPreviewActive(preview?: BrowserPreviewStatus | null) {
 
 function subscribeToPreview(conversationId: string, refresh: () => void) {
   const unsubscribe = subscribeRealtimeTopic(`session:${conversationId}`, {
-    onEvent: event => { if (event.event === 'browser.live.updated') refresh(); },
+    onEvent: event => {
+      if (
+        event.event === 'browser.live.updated'
+        || event.event === 'clarification.created'
+        || event.event === 'clarification.updated'
+      ) {
+        refresh();
+      }
+    },
     onGap: refresh,
   });
-  const onAssistance = (event: Event) => {
-    if ((event as CustomEvent<{ conversationId?: string }>).detail?.conversationId === conversationId) refresh();
+  const onScopedEvent = (event: Event) => {
+    const detail = (event as CustomEvent<{ conversationId?: string }>).detail;
+    if (!detail?.conversationId || detail.conversationId === conversationId) refresh();
   };
-  window.addEventListener('browser-assistance-required', onAssistance);
+  window.addEventListener('browser-assistance-required', onScopedEvent);
+  window.addEventListener('clarification-created', onScopedEvent);
+  window.addEventListener('clarification-updated', onScopedEvent);
   window.addEventListener('gateway-realtime-connected', refresh);
   return () => {
     unsubscribe();
-    window.removeEventListener('browser-assistance-required', onAssistance);
+    window.removeEventListener('browser-assistance-required', onScopedEvent);
+    window.removeEventListener('clarification-created', onScopedEvent);
+    window.removeEventListener('clarification-updated', onScopedEvent);
     window.removeEventListener('gateway-realtime-connected', refresh);
   };
 }

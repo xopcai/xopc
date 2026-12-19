@@ -12,7 +12,7 @@ export type TuiHeaderModel = {
 };
 
 const COMPACT_HINTS =
-  'escape interrupt · ctrl+c/ctrl+d clear/exit · / commands · ! bash · ctrl+o tools';
+  'escape interrupt · ctrl+c/ctrl+d clear/exit · / commands · ! bash · alt+o tools';
 const STARTUP_HELP_HINT = 'Press /start to show full startup help and loaded resources.';
 
 /** Collapsible startup header (pi-style hints subset). */

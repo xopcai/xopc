@@ -944,11 +944,13 @@ export class EmbeddedBackend implements TuiBackend {
         workingDirectoryLocked: Boolean(project), interactionPolicy: getSessionInteractionPolicy(conversationId) };
     }
     try {
+      const metadata = getSessionMetadata(conversationId);
       const cfg = await this.agent.sessionInspector.agentConfig(conversationId);
       const parsed = parseModelRef(cfg.model);
       const usage = await this.agent.sessionInspector.contextUsage(conversationId);
       return {
-        agentId: getSessionMetadata(conversationId)?.agentId,
+        agentId: metadata?.agentId,
+        displayName: metadata?.name,
         model: parsed?.model ?? cfg.model,
         modelProvider: parsed?.provider,
         thinkingLevel: cfg.thinkingLevel,
@@ -959,7 +961,8 @@ export class EmbeddedBackend implements TuiBackend {
         contextUsagePercent: usage.usagePercent,
         effectiveWorkspacePath: cfg.effectiveWorkspacePath,
         workingDirectoryLocked: cfg.workingDirectoryLocked,
-        projectId: getSessionMetadata(conversationId)?.projectId,
+        projectId: metadata?.projectId,
+        interactionPolicy: getSessionInteractionPolicy(conversationId),
       };
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : String(err);
@@ -984,8 +987,8 @@ export class EmbeddedBackend implements TuiBackend {
   }
 
   async resetSession(conversationId: string): Promise<void> {
-    if (!this.agent) return;
-    await this.agent.resetSession(conversationId);
+    const agent = await this.ensureAgent();
+    await agent.resetSession(conversationId);
   }
 
   async patchSession(
@@ -1050,9 +1053,9 @@ export class EmbeddedBackend implements TuiBackend {
     conversationId: string,
     options?: { force?: boolean; instructions?: string },
   ): Promise<TuiCompactionResult> {
-    if (!this.agent) return { compacted: false, summary: 'Agent not started' };
     try {
-      const result = await this.agent.sessionInspector.compact(conversationId, {
+      const agent = await this.ensureAgent();
+      const result = await agent.sessionInspector.compact(conversationId, {
         force: options?.force ?? true,
         instructions: options?.instructions,
       });
@@ -1084,10 +1087,8 @@ export class EmbeddedBackend implements TuiBackend {
     targetConversationId: string,
     jsonContent: string,
   ): Promise<{ conversationId: string; rowCount: number }> {
-    if (!this.agent) {
-      throw new Error('Agent not started');
-    }
-    return this.agent.sessionStore.importSessionExport(targetConversationId, jsonContent);
+    const agent = await this.ensureAgent();
+    return agent.sessionStore.importSessionExport(targetConversationId, jsonContent);
   }
 
   async createShare(
@@ -1164,10 +1165,8 @@ export class EmbeddedBackend implements TuiBackend {
     sourceConversationId: string,
     targetConversationId: string,
   ): Promise<{ conversationId: string; rowCount: number }> {
-    if (!this.agent) {
-      throw new Error('Agent not started');
-    }
-    return this.agent.sessionStore.forkSession(sourceConversationId, targetConversationId);
+    const agent = await this.ensureAgent();
+    return agent.sessionStore.forkSession(sourceConversationId, targetConversationId);
   }
 
   async forkSessionAt(
@@ -1175,14 +1174,12 @@ export class EmbeddedBackend implements TuiBackend {
     targetConversationId: string,
     entryId: string,
   ): Promise<{ conversationId: string; rowCount: number }> {
-    if (!this.agent) {
-      throw new Error('Agent not started');
-    }
+    const agent = await this.ensureAgent();
     const throughRow = transcriptTreeEntryIdToRowNumber(entryId);
     if (throughRow == null) {
       throw new Error(`Invalid transcript entry: ${entryId}`);
     }
-    return this.agent.sessionStore.forkSessionRows(sourceConversationId, targetConversationId, { throughRow });
+    return agent.sessionStore.forkSessionRows(sourceConversationId, targetConversationId, { throughRow });
   }
 
   async setTranscriptLabel(
@@ -1190,10 +1187,8 @@ export class EmbeddedBackend implements TuiBackend {
     entryId: string,
     label: string | undefined,
   ): Promise<{ ok: boolean }> {
-    if (!this.agent) {
-      throw new Error('Agent not started');
-    }
-    await this.agent.sessionStore.appendTranscriptLabelEntry(conversationId, { targetId: entryId, label });
+    const agent = await this.ensureAgent();
+    await agent.sessionStore.appendTranscriptLabelEntry(conversationId, { targetId: entryId, label });
     return { ok: true };
   }
 
@@ -1202,10 +1197,8 @@ export class EmbeddedBackend implements TuiBackend {
     customType: string,
     data?: unknown,
   ): Promise<{ ok: boolean }> {
-    if (!this.agent) {
-      throw new Error('Agent not started');
-    }
-    await this.agent.sessionStore.appendTranscriptCustomEntry(conversationId, { customType, data });
+    const agent = await this.ensureAgent();
+    await agent.sessionStore.appendTranscriptCustomEntry(conversationId, { customType, data });
     return { ok: true };
   }
 
@@ -1218,10 +1211,8 @@ export class EmbeddedBackend implements TuiBackend {
       details?: unknown;
     },
   ): Promise<{ ok: boolean }> {
-    if (!this.agent) {
-      throw new Error('Agent not started');
-    }
-    await this.agent.sessionStore.appendTranscriptCustomMessageEntry(conversationId, message);
+    const agent = await this.ensureAgent();
+    await agent.sessionStore.appendTranscriptCustomMessageEntry(conversationId, message);
     evictEmbeddedSessionRunner(conversationId, 'tui_custom_message_appended');
     return { ok: true };
   }
@@ -1238,10 +1229,8 @@ export class EmbeddedBackend implements TuiBackend {
       fullOutputPath?: string;
     },
   ): Promise<{ ok: boolean }> {
-    if (!this.agent) {
-      throw new Error('Agent not started');
-    }
-    await this.agent.sessionStore.appendTranscriptBashExecutionEntry(conversationId, entry);
+    const agent = await this.ensureAgent();
+    await agent.sessionStore.appendTranscriptBashExecutionEntry(conversationId, entry);
     evictEmbeddedSessionRunner(conversationId, 'tui_bash_execution_appended');
     return { ok: true };
   }

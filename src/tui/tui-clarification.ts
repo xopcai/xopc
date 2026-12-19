@@ -27,10 +27,38 @@ export async function collectTuiClarification(
   if (request.kind === 'approval') {
     const approval = request.approval;
     if (!approval) throw new Error('The approval is missing its operation details.');
-    const choice = await dialogs.choose([request.question, approval.operation, approval.target, approval.impact,
-      approval.argumentsPreview ? JSON.stringify(approval.argumentsPreview, null, 2) : undefined].filter(Boolean).join('\n'), ['Deny', 'Approve this operation']);
+    const command = approval.command;
+    const flags = [
+      command?.outsideWorkspace ? 'outside workspace' : undefined,
+      command?.mayAccessNetwork ? 'may access network' : undefined,
+      command?.truncated ? 'command truncated' : undefined,
+    ].filter(Boolean);
+    const details = [
+      request.question,
+      approval.riskTier ? `Risk: ${approval.riskTier}` : undefined,
+      `Operation: ${approval.operation}`,
+      approval.target ? `Target: ${approval.target}` : undefined,
+      command?.text ? `Command: ${command.text}` : undefined,
+      command?.workingDirectory ? `Working directory: ${command.workingDirectory}` : undefined,
+      command?.removalTargets?.length ? `Removal targets: ${command.removalTargets.join(', ')}` : undefined,
+      flags.length ? `Warnings: ${flags.join(' · ')}` : undefined,
+      approval.impact ? `Impact: ${approval.impact}` : undefined,
+      approval.rationale ? `Reason: ${approval.rationale}` : undefined,
+      !command && approval.argumentsPreview ? JSON.stringify(approval.argumentsPreview, null, 2) : undefined,
+    ].filter(Boolean).join('\n');
+    const allowed = new Set(approval.allowedDecisions ?? ['deny', 'approve']);
+    const options: string[] = ['Deny'];
+    const approveOnceLabel = 'Approve this operation';
+    const approveSessionLabel = approval.rememberScope?.label
+      ? `Approve for this session (${approval.rememberScope.label})`
+      : 'Approve for this session';
+    if (allowed.has('approve')) options.push(approveOnceLabel);
+    if (allowed.has('approve_session')) options.push(approveSessionLabel);
+    const choice = await dialogs.choose(details, options);
     if (!choice) return cancel;
-    return { ...base, action: 'answer', decision: choice === 'Approve this operation' ? 'approve' : 'deny' };
+    if (choice === approveOnceLabel) return { ...base, action: 'answer', decision: 'approve' };
+    if (choice === approveSessionLabel) return { ...base, action: 'answer', decision: 'approve_session' };
+    return { ...base, action: 'answer', decision: 'deny' };
   }
   if (request.schemaVersion === 2 && request.questions) {
     const answers = [];

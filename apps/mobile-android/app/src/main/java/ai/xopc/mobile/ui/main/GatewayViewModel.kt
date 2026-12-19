@@ -46,6 +46,7 @@ import ai.xopc.mobile.gateway.CameraCaptureStore
 import ai.xopc.mobile.gateway.LocalConversationDraft
 import ai.xopc.mobile.gateway.ConversationMessage
 import ai.xopc.mobile.gateway.ChatA2uiSurface
+import ai.xopc.mobile.gateway.ChatMcpAppSurface
 import ai.xopc.mobile.gateway.mergeChatA2uiSurfaces
 import ai.xopc.mobile.gateway.mergeChatMcpAppSurfaces
 import ai.xopc.mobile.gateway.mergeChatPreviewSurfaces
@@ -3338,12 +3339,23 @@ class GatewayViewModel internal constructor(application: Application, private va
           if (eventName == "spaces.layout.updated" || eventName.startsWith("local_app.")) {
             mutableState.update { it.copy(spacesSyncRevision = it.spacesSyncRevision + 1) }
           } else if (eventName == "ui_surface.updated") {
-            val updated = data?.let(ChatA2uiSurface::fromSnapshot)
-            if (updated != null) {
+            val updatedA2ui = data?.let(ChatA2uiSurface::fromSnapshot)
+            val updatedMcp = data?.let(ChatMcpAppSurface::fromSnapshot)
+            if (updatedA2ui != null || updatedMcp != null) {
               mutableState.update { state ->
                 fun patchRows(rows: List<ConversationMessage>) = rows.map { row ->
-                  if (row.a2uiSurfaces.none { it.id == updated.id }) row
-                  else row.copy(a2uiSurfaces = mergeChatA2uiSurfaces(row.a2uiSurfaces, listOf(updated)))
+                  val nextA2ui = if (updatedA2ui != null && row.a2uiSurfaces.any { it.id == updatedA2ui.id }) {
+                    mergeChatA2uiSurfaces(row.a2uiSurfaces, listOf(updatedA2ui))
+                  } else {
+                    row.a2uiSurfaces
+                  }
+                  val nextMcp = if (updatedMcp != null && row.mcpAppSurfaces.any { it.surfaceId == updatedMcp.surfaceId }) {
+                    mergeChatMcpAppSurfaces(row.mcpAppSurfaces, listOf(updatedMcp))
+                  } else {
+                    row.mcpAppSurfaces
+                  }
+                  if (nextA2ui === row.a2uiSurfaces && nextMcp === row.mcpAppSurfaces) row
+                  else row.copy(a2uiSurfaces = nextA2ui, mcpAppSurfaces = nextMcp)
                 }
                 state.copy(messages = patchRows(state.messages), liveMessages = patchRows(state.liveMessages))
               }
@@ -5652,7 +5664,7 @@ class GatewayViewModel internal constructor(application: Application, private va
           val usedRenderIds = HashSet<String>(rawMessages.size)
           val nextMessages = ensureUniqueRenderIds(rawMessages.map { original ->
             val surfaces = original.a2uiSurfaces.map { surface -> surface.merge(previousSurfaces[surface.id] ?: surface) }
-            val previews = original.chatPreviews.map { preview -> preview.merge(previousPreviews[preview.id] ?: preview) }
+            val previews = original.chatPreviews.map { preview -> previousPreviews[preview.id]?.merge(preview) ?: preview }
             val mcpApps = original.mcpAppSurfaces.map { app -> app.merge(previousMcpApps[app.surfaceId] ?: app) }
             val message = if (surfaces == original.a2uiSurfaces && previews == original.chatPreviews && mcpApps == original.mcpAppSurfaces) {
               original

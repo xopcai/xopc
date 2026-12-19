@@ -13,7 +13,7 @@ import {
 import type { AgentMessage } from '@earendil-works/pi-agent-core';
 import { Buffer } from 'node:buffer';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -169,6 +169,7 @@ import {
   markRunSending,
   markRunRecovering,
   markRunRecoveryComplete,
+  resetRunStatus,
 } from './tui-run-state.js';
 import { formatActiveRunStatus, formatRunDuration } from './tui-run-status-format.js';
 
@@ -441,10 +442,15 @@ export async function runTui(opts: TuiOptions): Promise<TuiResult> {
     }),
     keybindings,
   );
+  let editorMode: 'chat' | 'shell' = 'chat';
   const statusContainer = new Container();
   const bottomBar = new TuiBottomBar(
     () => state,
     () => opts.thinking,
+    () => ({
+      pendingAttachmentCount: pendingImageAttachments.length,
+      editorMode,
+    }),
   );
   const pendingInputPreview = new PendingInputPreview(() => state.chatInputState, keybindings);
   const chatLog = new ChatLog(keybindings);
@@ -582,7 +588,6 @@ export async function runTui(opts: TuiOptions): Promise<TuiResult> {
   tui.addChild(root);
   tui.setFocus(editor as Component);
 
-  let editorMode: 'chat' | 'shell' = 'chat';
   let isBashMode = false;
   let isBashExcludeContext = false;
 
@@ -686,8 +691,12 @@ export async function runTui(opts: TuiOptions): Promise<TuiResult> {
 
   let activeEditorSelectorClose: (() => void) | null = null;
   let cancelPendingDialog: (() => void) | undefined;
+  let clarificationDeferred = false;
 
-  const closeEditorSelector = () => {
+  const closeEditorSelector = (options?: { deferClarification?: boolean }) => {
+    if (options?.deferClarification && answeringRequest) {
+      clarificationDeferred = true;
+    }
     const cancel = cancelPendingDialog;
     cancelPendingDialog = undefined;
     cancel?.();
@@ -696,7 +705,7 @@ export async function runTui(opts: TuiOptions): Promise<TuiResult> {
   };
 
   const openEditorSelector = (component: Component, focus: Component = component) => {
-    closeEditorSelector();
+    closeEditorSelector({ deferClarification: true });
     editorContainer.clear();
     editorContainer.addChild(component);
     tui.setFocus(focus);
@@ -1003,6 +1012,7 @@ export async function runTui(opts: TuiOptions): Promise<TuiResult> {
     'waiting',
     'awaiting-input',
     'streaming',
+    'reviewing',
     'running',
     'compacting',
     'stalled',
@@ -1251,6 +1261,8 @@ export async function runTui(opts: TuiOptions): Promise<TuiResult> {
   const showStartupCardOnce = () => {
     if (startupCardShown) return;
     startupCardShown = true;
+    // TuiHeader already renders compact startup hints when showStartupHints is enabled.
+    if (tuiSettings.showStartupHints) return;
     chatLog.addSystem(
       formatTuiStartupText({
         state,
@@ -1529,7 +1541,7 @@ export async function runTui(opts: TuiOptions): Promise<TuiResult> {
   const switchCurrentModel = async (modelRef: string) => {
     const trimmed = modelRef.trim();
     if (!trimmed.includes('/')) {
-      chatLog.addSystem('Usage: /switch <provider/model>');
+      chatLog.addSystem('Usage: /model <provider/model>');
       tui.requestRender();
       return;
     }
@@ -1689,22 +1701,27 @@ export async function runTui(opts: TuiOptions): Promise<TuiResult> {
   const openExternalEditor = () => {
     const dir = mkdtempSync(join(tmpdir(), 'xopc-tui-edit-'));
     const filePath = join(dir, 'message.md');
-    writeFileSync(filePath, editor.getText(), 'utf8');
+    writeFileSync(filePath, editor.getExpandedText?.() ?? editor.getText(), 'utf8');
     const editorBin = process.env.EDITOR || process.env.VISUAL || 'vi';
     void (async () => {
-      await withTuiSuspended(tui, async () => {
-        spawnSync(editorBin, [filePath], { stdio: 'inherit' });
-      });
+      stdioFilter.pause();
       try {
-        const next = readFileSync(filePath, 'utf8');
-        editor.setText(next.replace(/\r\n/g, '\n'));
-      } catch {
-        // ignore
-      }
-      try {
-        unlinkSync(filePath);
-      } catch {
-        // ignore
+        await withTuiSuspended(tui, async () => {
+          spawnSync(editorBin, [filePath], { stdio: 'inherit' });
+        });
+        try {
+          const next = readFileSync(filePath, 'utf8');
+          editor.setText(next.replace(/\r\n/g, '\n'));
+        } catch {
+          // ignore
+        }
+      } finally {
+        stdioFilter.resume();
+        try {
+          rmSync(dir, { recursive: true, force: true });
+        } catch {
+          // ignore
+        }
       }
       tui.setFocus(editor);
       tui.requestRender(true);
@@ -1817,8 +1834,10 @@ export async function runTui(opts: TuiOptions): Promise<TuiResult> {
         const errorMessage = error instanceof Error ? error.message : String(error);
         if (attachments.length > 0) {
           pendingImageAttachments.unshift(...attachments);
+          updateFooter();
         }
         chatLog.addSystem(`❌ Failed to send: ${errorMessage}`);
+        resetRunStatus(state);
         setActivityStatus('idle');
         tui.requestRender();
       });
@@ -2053,16 +2072,27 @@ export async function runTui(opts: TuiOptions): Promise<TuiResult> {
       const request = await client.getClarification(conversationId);
       if (!request || conversationId !== state.currentConversationId || answeringRequest === request.id) return;
       answeringRequest = request.id;
+      clarificationDeferred = false;
       state.progressMessage = request.kind === 'approval' ? 'Waiting for approval' : 'Waiting for your answer';
       if (state.activeRunId) setActivityStatus('awaiting-input');
       try {
         const command = await collectTuiClarification(request, dialogs);
         if (conversationId !== state.currentConversationId) return;
+        if (command.action === 'cancel' && clarificationDeferred) {
+          chatLog.addStatus(theme.dim('Pending prompt deferred. Use /answer to reopen it.'));
+          return;
+        }
         await client.submitClarification(conversationId, request.id, command);
         chatLog.addStatus(command.action === 'cancel' ? 'Question cancelled.' : 'Response submitted.');
       } finally {
         if (answeringRequest === request.id) answeringRequest = undefined;
-        if (conversationId === state.currentConversationId) state.progressMessage = null;
+        clarificationDeferred = false;
+        if (conversationId === state.currentConversationId) {
+          state.progressMessage = null;
+          if (state.activeRunId && state.activityStatus === 'awaiting-input') {
+            setActivityStatus('running');
+          }
+        }
       }
     } catch (error) {
       if (conversationId === state.currentConversationId) chatLog.addSystem(`Question response failed: ${error instanceof Error ? error.message : String(error)}. Use /answer to retry.`);
@@ -2426,37 +2456,37 @@ export async function runTui(opts: TuiOptions): Promise<TuiResult> {
     if (!saveEditedQueuedInput(text)) submitBurst(text);
   };
 
-  const handleFollowUp = () => {
+  const handleFollowUp = (): boolean => {
     const text = editor.getText().trim();
-    if (!text && pendingImageAttachments.length === 0) return;
-    if (saveEditedQueuedInput(text)) return;
-    if (isAgentBusy()) {
-      if (pendingImageAttachments.length > 0) {
-        chatLog.addSystem(
-          theme.dim(
-            'Image attachments cannot be queued while the agent is busy. Wait for this reply to finish, then send.',
-          ),
-        );
-        tui.requestRender();
-        return;
-      }
-      const conversationId = state.currentConversationId;
-      void client.submitChatInput({ conversationId, message: text, delivery: 'next' })
-        .then(({ ok, state: inputState }) => {
-          if (!ok) throw new Error('Gateway did not accept the message');
-          recordChatHistory(text, conversationId);
-          if (state.currentConversationId === conversationId && editor.getText().trim() === text) editor.setText('');
-          if (inputState) applyChatInputState(inputState);
-          else void refreshChatInputState(conversationId);
-        })
-        .catch((error: unknown) => {
-          const errorMessage = error instanceof Error ? error.message : String(error);
-          chatLog.addSystem(theme.dim(`Queue failed: ${errorMessage}`));
-          tui.requestRender();
-        });
-      return;
+    if (saveEditedQueuedInput(text)) return true;
+    if (!isAgentBusy()) {
+      return false;
     }
-    submitBurst(text);
+    if (!text && pendingImageAttachments.length === 0) return true;
+    if (pendingImageAttachments.length > 0) {
+      chatLog.addSystem(
+        theme.dim(
+          'Image attachments cannot be queued while the agent is busy. Wait for this reply to finish, then send.',
+        ),
+      );
+      tui.requestRender();
+      return true;
+    }
+    const conversationId = state.currentConversationId;
+    void client.submitChatInput({ conversationId, message: text, delivery: 'next' })
+      .then(({ ok, state: inputState }) => {
+        if (!ok) throw new Error('Gateway did not accept the message');
+        recordChatHistory(text, conversationId);
+        if (state.currentConversationId === conversationId && editor.getText().trim() === text) editor.setText('');
+        if (inputState) applyChatInputState(inputState);
+        else void refreshChatInputState(conversationId);
+      })
+      .catch((error: unknown) => {
+        const errorMessage = error instanceof Error ? error.message : String(error);
+        chatLog.addSystem(theme.dim(`Queue failed: ${errorMessage}`));
+        tui.requestRender();
+      });
+    return true;
   };
 
   const setConversationId = (key: string) => {
@@ -2489,7 +2519,7 @@ export async function runTui(opts: TuiOptions): Promise<TuiResult> {
       state.lastCtrlCAt = decision.nextLastCtrlCAt;
       if (decision.action === 'clear') {
         editor.setText('');
-        setActivityStatus('cleared input; press ctrl+c again to exit');
+        chatLog.addStatus(theme.dim('Cleared input; press Ctrl+C again to exit.'));
         tui.requestRender();
         return;
       }
@@ -2497,7 +2527,7 @@ export async function runTui(opts: TuiOptions): Promise<TuiResult> {
         requestExit();
         return;
       }
-      setActivityStatus('press ctrl+c again to exit');
+      chatLog.addStatus(theme.dim('Press Ctrl+C again to exit.'));
       tui.requestRender();
     } finally {
       ctrlCHandling = false;
@@ -2615,7 +2645,7 @@ export async function runTui(opts: TuiOptions): Promise<TuiResult> {
       .finally(() => tui.requestRender());
   });
   defaultEditor.onAction('app.response.copy', () => { void copyLastAssistant(); });
-  defaultEditor.onAction('app.view.clear', () => { chatLog.clearAll(); tui.requestRender(); });
+  defaultEditor.onAction('app.view.clear', () => { chatLog.clearView(); tui.requestRender(); });
   defaultEditor.onAction('app.history.search', () => {
     const conversationId = state.currentConversationId;
     const entries = [...new Set(composerHistoryTexts)];
@@ -2647,7 +2677,7 @@ export async function runTui(opts: TuiOptions): Promise<TuiResult> {
     tuiSettings = { ...tuiSettings, toolsExpanded: state.toolsExpanded };
     saveTuiSettings(tuiSettings);
     chatLog.setToolsExpanded(state.toolsExpanded);
-    setActivityStatus(state.toolsExpanded ? 'tools expanded' : 'tools collapsed');
+    chatLog.addStatus(theme.dim(state.toolsExpanded ? 'Tools expanded' : 'Tools collapsed'));
     tui.requestRender();
   });
   defaultEditor.onAction('app.thinking.toggle', () => {
@@ -2691,6 +2721,7 @@ export async function runTui(opts: TuiOptions): Promise<TuiResult> {
         size: image.bytes.byteLength,
       });
       scheduleComposerDraftSave();
+      updateFooter();
       chatLog.addStatus(
         theme.dim(`Attached image: ${name} (${pendingImageAttachments.length} pending). Send a message to include it.`),
       );
@@ -2770,6 +2801,10 @@ export async function runTui(opts: TuiOptions): Promise<TuiResult> {
   const onAgentRunEnded = () => {
     state.progressMessage = null;
     void refreshSessionInfoWithBorder().finally(() => {
+      if (!state.isCompacting && !state.activeRunId && state.compactionQueue.length > 0) {
+        const nextQueued = state.compactionQueue.shift();
+        if (nextQueued) sendMessage(nextQueued);
+      }
       updateFooter();
       tui.requestRender();
     });

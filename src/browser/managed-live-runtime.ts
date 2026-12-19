@@ -1,5 +1,7 @@
 import type {
   BrowserInteractiveModifier,
+  ManagedBrowserOverlayTelemetry,
+  ManagedBrowserPendingApproval,
   ManagedBrowserTabSummary,
   ManagedDataChannelClientMessage,
   ManagedDataChannelServerMessage,
@@ -17,12 +19,13 @@ import {
 import { browserPreviewIce } from '../realtime/browser-preview-ice.js';
 import { createLogger } from '../utils/logger.js';
 import { latestBrowserOutcome, saveBrowserOutcome } from './browser-outcome.js';
-import { activeBrowserApproval, cancelBrowserApproval } from './browser-approval.js';
+import { activeBrowserApproval, cancelBrowserApproval, getBrowserApprovalRect } from './browser-approval.js';
 import { browserAssistance, cancelBrowserAssistance, type BrowserAssistanceCheckpoint } from './assistance.js';
 import type { BrowserAssistanceCategory } from './takeover-detection.js';
 import type {
   BrowserInteractiveInput,
   BrowserInteractiveKey,
+  BrowserOverlayStatus,
   ManagedBrowserFrame,
   ManagedBrowserLiveHandle,
   ManagedBrowserViewport,
@@ -72,6 +75,8 @@ export interface ManagedBrowserLiveSnapshot {
   stopped?: boolean;
   takeoverPending?: boolean;
   approvalPending?: boolean;
+  pendingApproval?: ManagedBrowserPendingApproval;
+  overlay?: ManagedBrowserOverlayTelemetry;
   outcome?: 'completed' | 'stopped' | 'incomplete';
   runId?: string;
   driver?: BrowserActivityDriver;
@@ -154,6 +159,9 @@ interface ManagedLiveEntry {
   stopped?: boolean;
   latestFocus?: RemoteFocusInfo;
   focusProbeStop?: () => Promise<void>;
+  overlaySeq: number;
+  latestOverlay?: ManagedBrowserOverlayTelemetry;
+  overlayUnsub?: () => void;
   screencastStop?: () => Promise<void>;
   screencastStarting?: Promise<void>;
   screencastStopping?: Promise<void>;
@@ -304,7 +312,13 @@ export class ManagedBrowserLiveRuntime {
         || existing.actionLabel !== nextLabel
         || Boolean(runId && existing.runId !== runId);
       if (runId) existing.runId = runId;
-      existing.handle = source.handle;
+      if (existing.handle !== source.handle) {
+        existing.overlayUnsub?.();
+        existing.handle = source.handle;
+        existing.overlayUnsub = source.handle.subscribeOverlay?.((overlay) => {
+          this.handleOverlayUpdate(existing, overlay);
+        });
+      }
       existing.url = source.url;
       existing.title = source.title;
       existing.actionLabel = nextLabel;
@@ -322,6 +336,7 @@ export class ManagedBrowserLiveRuntime {
       title: source.title,
       actionLabel: source.actionLabel,
       controlEpoch: 0,
+      overlaySeq: 0,
       screencastGeneration: 0,
       lastFramePollAt: 0,
       frameSeq: 0,
@@ -332,6 +347,9 @@ export class ManagedBrowserLiveRuntime {
       closed: false,
     };
     this.entries.set(conversationId, entry);
+    entry.overlayUnsub = source.handle.subscribeOverlay?.((overlay) => {
+      this.handleOverlayUpdate(entry, overlay);
+    });
     this.emitStatusChanged(conversationId);
   }
 
@@ -377,6 +395,9 @@ export class ManagedBrowserLiveRuntime {
     if (!entry) return;
     entry.closed = true;
     this.entries.delete(conversationId);
+    entry.overlayUnsub?.();
+    entry.overlayUnsub = undefined;
+    entry.latestOverlay = undefined;
     this.stopFocusProbe(entry);
     this.deps.setHumanControlled?.(conversationId, false);
     this.deps.unpinSession(conversationId);
@@ -447,6 +468,21 @@ export class ManagedBrowserLiveRuntime {
       : openWait?.status === 'open'
         ? 'needs_user'
         : 'running';
+    const approvalWait = entry.runId ? activeBrowserApproval(conversationId, entry.runId) : undefined;
+    const approvalTargetRect = approvalWait ? getBrowserApprovalRect(approvalWait.approvalKey) : undefined;
+    const pendingApproval: ManagedBrowserPendingApproval | undefined = !privacyPaused && approvalWait
+      ? {
+          requestId: approvalWait.id,
+          version: approvalWait.version,
+          operation: approvalWait.approval?.operation || 'Browser action',
+          target: approvalWait.approval?.target || '',
+          ...(approvalWait.approval?.impact ? { impact: approvalWait.approval.impact } : {}),
+          question: approvalWait.question,
+          ...(approvalWait.approval?.riskTier ? { riskTier: approvalWait.approval.riskTier } : {}),
+          ...(approvalWait.expiresAt ? { expiresAt: approvalWait.expiresAt } : {}),
+          ...(approvalTargetRect ? { targetRect: approvalTargetRect } : {}),
+        }
+      : undefined;
     return {
       available: !entry.stopped,
       mode: 'managed',
@@ -457,7 +493,9 @@ export class ManagedBrowserLiveRuntime {
       status: entry.stopped ? 'ended' : state,
       stopped: entry.stopped,
       takeoverPending: entry.takeoverPending,
-      approvalPending: Boolean(entry.runId && activeBrowserApproval(conversationId, entry.runId)),
+      approvalPending: Boolean(approvalWait),
+      ...(pendingApproval ? { pendingApproval } : {}),
+      ...(!privacyPaused && !owner && !entry.stopped && entry.latestOverlay ? { overlay: entry.latestOverlay } : {}),
       ...(entry.runId ? { runId: entry.runId } : {}),
       ...(entry.driver ? { driver: entry.driver } : {}),
       browserSessionId: entry.browserSessionId,
@@ -661,6 +699,7 @@ export class ManagedBrowserLiveRuntime {
         lastSeq: 0,
       };
       this.notifyPrivacyPauseToOthers(entry, actor.actorKey, actor.deviceName);
+      this.clearLiveOverlay(entry);
       void entry.handle.clearOverlay?.().catch(() => {});
       this.startFocusProbe(entry);
     } finally {
@@ -872,6 +911,7 @@ export class ManagedBrowserLiveRuntime {
       entry.stopped = true;
       this.recordOutcome(entry, 'stopped');
       entry.controlOwner = undefined;
+      this.clearLiveOverlay(entry);
       this.stopFocusProbe(entry);
       this.deps.setHumanControlled?.(conversationId, true);
       entry.latestFrame = undefined;
@@ -1062,6 +1102,52 @@ export class ManagedBrowserLiveRuntime {
         message: msg,
         ...(message.type === 'input' ? { seq: message.seq } : {}),
       });
+    }
+  }
+
+  private handleOverlayUpdate(entry: ManagedLiveEntry, raw: BrowserOverlayStatus): void {
+    if (entry.closed || entry.stopped || entry.controlOwner) return;
+    const vp = entry.handle.getViewport();
+    const vw = Math.max(1, vp.width || 1280);
+    const vh = Math.max(1, vp.height || 720);
+    const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
+    entry.overlaySeq += 1;
+    const overlay: ManagedBrowserOverlayTelemetry = {
+      phase: raw.phase,
+      ...(raw.label ? { label: raw.label } : {}),
+      ...(typeof raw.x === 'number' && Number.isFinite(raw.x) ? { x: clamp01(raw.x / vw) } : {}),
+      ...(typeof raw.y === 'number' && Number.isFinite(raw.y) ? { y: clamp01(raw.y / vh) } : {}),
+      ...(raw.targetRect && raw.targetRect.width > 0 && raw.targetRect.height > 0
+        ? {
+            targetRect: {
+              x: clamp01(raw.targetRect.x / vw),
+              y: clamp01(raw.targetRect.y / vh),
+              width: clamp01(raw.targetRect.width / vw),
+              height: clamp01(raw.targetRect.height / vh),
+            },
+          }
+        : {}),
+      ...(raw.ripple ? { ripple: true } : {}),
+      seq: entry.overlaySeq,
+    };
+    entry.latestOverlay = raw.phase === 'idle' ? undefined : overlay;
+    for (const viewer of entry.webrtcViewers.values()) {
+      if (viewer.closed) continue;
+      if (!privacyPausedFor(entry, viewer.peer.actor.actorKey, viewer.peer.actor.deviceId)) {
+        viewer.publisher?.sendControl({ type: 'overlay', overlay });
+      }
+    }
+  }
+
+  private clearLiveOverlay(entry: ManagedLiveEntry): void {
+    if (!entry.latestOverlay) return;
+    entry.latestOverlay = undefined;
+    entry.overlaySeq += 1;
+    const idle: ManagedBrowserOverlayTelemetry = { phase: 'idle', seq: entry.overlaySeq };
+    for (const viewer of entry.webrtcViewers.values()) {
+      if (!viewer.closed) {
+        viewer.publisher?.sendControl({ type: 'overlay', overlay: idle });
+      }
     }
   }
 

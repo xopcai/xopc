@@ -1352,27 +1352,35 @@ export class GatewayRealtimeBackend implements TuiBackend {
         else if (state === 'error') this.onDisconnected?.(error ?? 'Realtime connection failed');
       },
       onEvent: (event) => this.handleRealtimeEvent(event),
-      onGap: (gap) => {
-        this.onGap?.({ expected: gap.requestedSeq + 1, received: gap.earliestSeq });
-        if (gap.topic === `run:${this.activeRunId}`) {
-          const runId = this.activeRunId;
-          this.unsubscribeActiveRun();
-          this.onEvent?.({
-            event: 'error',
-            data: {
-              type: 'error',
-              runId,
-              timestamp: Date.now(),
-              payload: { code: 'REALTIME_GAP', message: 'Run replay is no longer available' },
-            },
-            source: 'realtime-run',
-          });
-        }
-      },
+      onGap: (gap) => this.handleRealtimeGap(gap),
     });
     this.realtime.subscribe('gateway');
     this.realtime.subscribe('sessions');
     this.realtime.connect();
+  }
+
+  private handleRealtimeGap(gap: { topic: string; requestedSeq: number; earliestSeq: number }): void {
+    const isActiveRunGap = gap.topic === `run:${this.activeRunId}`;
+    const runId = this.activeRunId;
+    if (isActiveRunGap) {
+      this.unsubscribeActiveRun();
+    }
+    if (this.onGap) {
+      this.onGap({ expected: gap.requestedSeq + 1, received: gap.earliestSeq });
+      return;
+    }
+    if (isActiveRunGap) {
+      this.onEvent?.({
+        event: 'error',
+        data: {
+          type: 'error',
+          runId,
+          timestamp: Date.now(),
+          payload: { code: 'REALTIME_GAP', message: 'Run replay is no longer available' },
+        },
+        source: 'realtime-run',
+      });
+    }
   }
 
   private normalizeRunStreamEvent(event: RealtimeEventPayload): unknown {

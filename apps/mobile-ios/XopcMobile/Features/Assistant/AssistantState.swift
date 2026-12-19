@@ -809,13 +809,13 @@ final class AssistantState {
 
     private func retainedLiveMessages(saved: [TimelineMessage], retainLive: Bool) -> [TimelineMessage] {
         let savedSurfaces = Set(saved.flatMap(\.a2uiSurfaces).map(\.id))
-        let savedPreviews = Set(saved.flatMap(\.chatPreviews).map(\.uniqueKey))
+        let savedPreviewIDs = Set(saved.flatMap(\.chatPreviews).map(\.id))
         let savedMcpApps = Set(saved.flatMap(\.mcpAppSurfaces).map(\.id))
         let savedIDs = Set(saved.flatMap { [$0.id, $0.scrollID] })
         return messages.filter { message in
             guard !savedIDs.contains(message.id), !savedIDs.contains(message.scrollID) else { return false }
             let pendingSurface = message.id.hasPrefix("a2ui:") && message.a2uiSurfaces.contains { !savedSurfaces.contains($0.id) }
-            let pendingPreview = message.id.hasPrefix("preview:") && message.chatPreviews.contains { !savedPreviews.contains($0.uniqueKey) }
+            let pendingPreview = message.id.hasPrefix("preview:") && message.chatPreviews.contains { !savedPreviewIDs.contains($0.id) }
             let pendingMcpApp = message.id.hasPrefix("mcp-app:") && message.mcpAppSurfaces.contains { !savedMcpApps.contains($0.id) }
             return pendingSurface || pendingPreview || pendingMcpApp || streamBuffer.containsLive(message.id) || (retainLive && message.isPending)
         }

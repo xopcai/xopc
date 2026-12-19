@@ -44,4 +44,43 @@ describe('TUI structured clarification', () => {
     await expect(collectTuiClarification({ ...question, expiresAt: 1 }, { choose, input: vi.fn() })).rejects.toThrow('expired');
     expect(choose).not.toHaveBeenCalled();
   });
+
+  it('exposes structured command risk details and approve_session when allowed', async () => {
+    const approval: TuiClarification = {
+      ...question,
+      kind: 'approval',
+      choiceDetails: undefined,
+      approval: {
+        operation: 'Run shell command',
+        riskTier: 'tier3',
+        rationale: 'Removes generated files outside workspace',
+        allowedDecisions: ['deny', 'approve', 'approve_session'],
+        rememberScope: { signature: 'sig-1', label: 'rm commands' },
+        command: {
+          text: 'rm -rf /tmp/build',
+          workingDirectory: '/repo',
+          removalTargets: ['/tmp/build'],
+          outsideWorkspace: true,
+          mayAccessNetwork: true,
+        },
+      },
+    };
+    const choose = vi.fn(async (_title: string, options: string[]) => options[2]);
+    const response = await collectTuiClarification(approval, { choose, input: vi.fn() });
+
+    expect(response).toMatchObject({ action: 'answer', decision: 'approve_session' });
+    const [promptTitle, options] = choose.mock.calls[0]!;
+    expect(promptTitle).toContain('Risk: tier3');
+    expect(promptTitle).toContain('Command: rm -rf /tmp/build');
+    expect(promptTitle).toContain('Working directory: /repo');
+    expect(promptTitle).toContain('Removal targets: /tmp/build');
+    expect(promptTitle).toContain('outside workspace');
+    expect(promptTitle).toContain('may access network');
+    expect(promptTitle).toContain('Reason: Removes generated files outside workspace');
+    expect(options).toEqual([
+      'Deny',
+      'Approve this operation',
+      'Approve for this session (rm commands)',
+    ]);
+  });
 });

@@ -24,6 +24,7 @@ import {
   KeyRound,
   LockKeyhole,
   Maximize2,
+  Minimize2,
   Monitor,
   Moon,
   Pause,
@@ -33,6 +34,7 @@ import {
   RotateCcw,
   ScanFace,
   Search,
+  ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
   Smartphone,
@@ -1968,6 +1970,72 @@ function SiteContent({
   );
 }
 
+function AnchoredApprovalPill({
+  operation,
+  destination,
+  question,
+  impact,
+  targetRect,
+  onApprove,
+  onDeny,
+}: {
+  operation: string;
+  destination: string;
+  question: string;
+  impact?: string;
+  targetRect?: TargetRect | null;
+  onApprove: () => void;
+  onDeny: () => void;
+}) {
+  const [armed, setArmed] = useState(false);
+
+  useEffect(() => {
+    setArmed(false);
+    const timer = window.setTimeout(() => setArmed(true), 350);
+    return () => window.clearTimeout(timer);
+  }, [operation, destination]);
+
+  return (
+    <div
+      className="ag-approval-wrap"
+      onPointerDown={event => event.stopPropagation()}
+      onClick={event => event.stopPropagation()}
+    >
+      {targetRect ? (
+        <div
+          className="ag-approval-rect"
+          aria-hidden="true"
+          style={{
+            transform: `translate3d(${targetRect.left}px, ${targetRect.top}px, 0)`,
+            width: `${targetRect.width}px`,
+            height: `${targetRect.height}px`,
+          }}
+        />
+      ) : null}
+      <div className="ag-approval-pill" role="dialog" aria-label="浏览器操作审批">
+        <div className="ag-approval-head">
+          <ShieldAlert size={14} className="ag-approval-ic" aria-hidden="true" />
+          <strong>{operation}</strong>
+          <span className="ag-approval-host">{destination}</span>
+        </div>
+        <p className="ag-approval-question">{question}</p>
+        {impact ? <pre className="ag-approval-impact">{impact}</pre> : null}
+        <div className="ag-approval-actions">
+          <span className="ag-approval-arm">{armed ? '单次授权 · 核验目标未变更' : '防误触武装中…'}</span>
+          <div className="ag-approval-btns">
+            <button type="button" className="btn btn-soft btn-xs" disabled={!armed} onClick={onDeny}>
+              拒绝
+            </button>
+            <button type="button" className="btn btn-primary btn-xs" disabled={!armed} onClick={onApprove}>
+              允许一次
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function BrowserPane({
   scenario,
   demo,
@@ -2000,6 +2068,11 @@ function BrowserPane({
 
   // Antigravity overlay & motion showcase state
   const [motionPaused, setMotionPaused] = useState(false);
+  const [fullscreen, setFullscreen] = useState(false);
+  const [escArmed, setEscArmed] = useState(false);
+  const lastEscAtRef = useRef(0);
+  const escTimerRef = useRef<number | undefined>(undefined);
+  const directTakeDownRef = useRef<{ x: number; y: number } | null>(null);
   const [motionStep, setMotionStep] = useState(0);
   const [thinkStep, setThinkStep] = useState(0);
   const [showcase, setShowcase] = useState<ShowcaseState>({
@@ -2206,8 +2279,19 @@ function BrowserPane({
     };
   }, [isMotionShowcase, overlayMode, frame, isMobileView, phase, measureTarget]);
 
-  // Clear target box when not acting
+  // Clear target box when not acting (except Scenario 23 approval, which anchors onto the real Export button)
   useEffect(() => {
+    if (isMotionShowcase && phase === 'approval') {
+      const sync = () => {
+        const m = measureTarget('export');
+        if (m) setTargetRect(m.rect);
+      };
+      sync();
+      const timer = window.setTimeout(sync, 60);
+      setClicking(false);
+      setRipple(null);
+      return () => window.clearTimeout(timer);
+    }
     if (overlayMode !== 'acting') {
       setTargetRect(null);
       setClicking(false);
@@ -2215,7 +2299,7 @@ function BrowserPane({
     if (overlayMode === 'off' || overlayMode === 'waiting') {
       setRipple(null);
     }
-  }, [overlayMode]);
+  }, [isMotionShowcase, measureTarget, overlayMode, phase]);
 
   const activeTargetMeta = isMotionShowcase
     ? showcaseTargets[motionStep % 4]
@@ -2251,10 +2335,82 @@ function BrowserPane({
               ? '网络较慢 · 低频截图'
               : phaseLabels[phase];
 
-  const showInPageDock = isMotionShowcase || phase === 'running' || phase === 'resuming';
+  const canDirectTakeover = Boolean(
+    !privacy
+    && !isChrome
+    && !isMobileView
+    && (phase === 'running' || phase === 'ag_thinking' || phase === 'ag_acting' || phase === 'ag_waiting'),
+  );
+
+  useEffect(() => {
+    if (phase === 'stopped' || phase === 'completed' || phase === 'denied' || privacy) {
+      setFullscreen(false);
+    }
+  }, [phase, privacy]);
+
+  useEffect(() => {
+    const clearArm = () => {
+      lastEscAtRef.current = 0;
+      setEscArmed(false);
+      if (escTimerRef.current !== undefined) {
+        window.clearTimeout(escTimerRef.current);
+        escTimerRef.current = undefined;
+      }
+    };
+    const eligible = Boolean(
+      !privacy
+      && !isMobileView
+      && (phase === 'running' || phase === 'resuming' || phase === 'ag_thinking' || phase === 'ag_acting' || phase === 'ag_waiting' || phase === 'waiting'),
+    );
+    if (!eligible) {
+      clearArm();
+      return;
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.repeat || event.isComposing) return;
+      const target = event.target as HTMLElement | null;
+      const tag = target?.tagName?.toUpperCase();
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) {
+        if (lastEscAtRef.current) clearArm();
+        return;
+      }
+      if (event.key !== 'Escape') {
+        if (lastEscAtRef.current) clearArm();
+        return;
+      }
+      if (fullscreen) {
+        event.preventDefault();
+        clearArm();
+        setFullscreen(false);
+        return;
+      }
+      const now = Date.now();
+      const elapsed = now - lastEscAtRef.current;
+      if (lastEscAtRef.current > 0 && elapsed < 80) return;
+      if (lastEscAtRef.current > 0 && elapsed <= 1000) {
+        event.preventDefault();
+        clearArm();
+        actions.stop();
+        return;
+      }
+      lastEscAtRef.current = now;
+      setEscArmed(true);
+      if (escTimerRef.current !== undefined) window.clearTimeout(escTimerRef.current);
+      escTimerRef.current = window.setTimeout(clearArm, 1000);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      clearArm();
+    };
+  }, [actions, fullscreen, isMobileView, phase, privacy]);
+
+  const showInPageDock = (isMotionShowcase || phase === 'running' || phase === 'resuming')
+    && phase !== 'approval'
+    && phase !== 'upload_confirm';
 
   return (
-    <section className="browser-pane" aria-label="网页画面">
+    <section className={`browser-pane${fullscreen ? ' is-fullscreen' : ''}`} aria-label="网页画面">
       <div className="pane-heading browser-heading">
         <div className="browser-status-wrap">
           <div className="browser-status-line">
@@ -2357,6 +2513,17 @@ function BrowserPane({
                 )}
                 {siteHost}{phase === 'login_error' ? '/login/callback' : '/billing'}
               </span>
+              {!isMobileView ? (
+                <button
+                  type="button"
+                  className="address-fullscreen-btn"
+                  aria-label={fullscreen ? '退出全屏' : '全屏查看'}
+                  title={fullscreen ? '退出全屏' : '全屏查看'}
+                  onClick={() => setFullscreen(current => !current)}
+                >
+                  {fullscreen ? <Minimize2 size={13} aria-hidden="true" /> : <Maximize2 size={13} aria-hidden="true" />}
+                </button>
+              ) : null}
               {isMobileView && (phase === 'mobile_slider' || phase === 'human') ? (
                 <div className="mobile-view-tools">
                   <button
@@ -2398,8 +2565,26 @@ function BrowserPane({
             </div>
           ) : null}
 
-          <div className="browser-viewport" ref={viewportRef}>
-            {isMotionShowcase && (phase === 'ag_thinking' || phase === 'ag_acting' || phase === 'ag_waiting' || phase === 'human') ? (
+          <div
+            className={`browser-viewport${canDirectTakeover ? ' can-direct-takeover' : ''}`}
+            ref={viewportRef}
+            onPointerDown={(event) => {
+              if (!canDirectTakeover || event.button !== 0) return;
+              const target = event.target as HTMLElement | null;
+              if (target?.closest('button, a, input, textarea, select, [role="dialog"]')) return;
+              directTakeDownRef.current = { x: event.clientX, y: event.clientY };
+            }}
+            onPointerUp={(event) => {
+              const down = directTakeDownRef.current;
+              directTakeDownRef.current = null;
+              if (!down || !canDirectTakeover || event.button !== 0) return;
+              if (Math.hypot(event.clientX - down.x, event.clientY - down.y) <= 12) {
+                actions.take();
+              }
+            }}
+            onPointerCancel={() => { directTakeDownRef.current = null; }}
+          >
+            {isMotionShowcase && (phase === 'ag_thinking' || phase === 'ag_acting' || phase === 'ag_waiting' || phase === 'approval' || phase === 'human') ? (
               <AntigravityBillingPage
                 phase={phase}
                 compact={isMobileView}
@@ -2435,13 +2620,77 @@ function BrowserPane({
               ripple={ripple}
               clicking={clicking}
               paused={motionPaused}
-              showDock={showInPageDock}
-              showWaitingChip={isMotionShowcase}
+              showDock={showInPageDock && !fullscreen}
+              showWaitingChip={isMotionShowcase && phase !== 'approval'}
               onTogglePause={isMotionShowcase && phase === 'ag_acting' ? () => setMotionPaused(p => !p) : undefined}
               onTake={!isChrome ? actions.take : undefined}
               onStop={actions.stop}
               compact={isMobileView}
             />
+
+            {phase === 'approval' || phase === 'upload_confirm' ? (
+              <AnchoredApprovalPill
+                operation={phase === 'upload_confirm' ? '上传文件' : '提交表单'}
+                destination={`${siteHost}/${phase === 'upload_confirm' ? 'archive/upload' : 'billing/export'}`}
+                question={phase === 'upload_confirm'
+                  ? '允许将《2026年Q4财务对账单.pdf》上传到北辰云盘吗？'
+                  : '允许在北辰云盘提交批量导出请求吗？'}
+                impact={phase === 'upload_confirm'
+                  ? '2026年Q4财务对账单.pdf (1.4 MB)'
+                  : 'months: 2026-11, 2026-12\nformat: csv'}
+                targetRect={targetRect}
+                onApprove={() => (phase === 'upload_confirm' ? actions.approveUpload(true) : actions.approve(true))}
+                onDeny={() => (phase === 'upload_confirm' ? actions.approveUpload(false) : actions.approve(false))}
+              />
+            ) : null}
+
+            {escArmed ? (
+              <div className="ag-esc-pill" role="status">
+                再按一次 Esc 立即停止任务
+              </div>
+            ) : null}
+
+            {canDirectTakeover && !fullscreen && !escArmed && !(isMotionShowcase && phase === 'ag_waiting') ? (
+              <div className="ag-takeover-hint" aria-hidden="true">
+                点击画面直接接管 · 双击 Esc 急停
+              </div>
+            ) : null}
+
+            {fullscreen ? (
+              <div
+                className="ag-fullscreen-dock"
+                onPointerDown={event => event.stopPropagation()}
+                onClick={event => event.stopPropagation()}
+              >
+                <button type="button" className="ag-dock-btn ag-dock-btn-stop" onClick={actions.stop}>
+                  <Square size={9} fill="currentColor" />
+                  <span>停止</span>
+                </button>
+                {phase === 'human' ? (
+                  <button type="button" className="ag-dock-btn ag-dock-btn-primary" onClick={actions.handBack}>
+                    交给助手继续
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="ag-dock-btn"
+                    disabled={phase === 'approval' || phase === 'upload_confirm'}
+                    onClick={actions.take}
+                  >
+                    我来操作
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="ag-dock-btn"
+                  aria-label="退出全屏"
+                  onClick={() => setFullscreen(false)}
+                >
+                  <Minimize2 size={11} />
+                  <span>退出全屏</span>
+                </button>
+              </div>
+            ) : null}
 
             {demo.vaultOpen && showVaultTrigger ? (
               <VaultOverlay

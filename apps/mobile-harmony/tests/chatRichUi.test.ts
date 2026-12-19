@@ -9,9 +9,12 @@ import {
   formatA2uiReceiptSummary,
   formatA2uiSubmissionTime,
   mergeChatA2uiUpdates,
+  parseA2uiLockedError,
+  parseA2uiSubmissionReceipt,
 } from '../entry/src/main/ets/common/chatA2ui.ets';
 import {
   buildChatPreviewDocumentHtml,
+  buildMcpAppDispatchJs,
   buildMcpAppDocumentHtml,
   chatMcpAppSurfaces,
   chatPreviewSurfaces,
@@ -20,10 +23,13 @@ import {
   extractMcpFollowUpMessageParams,
   extractMcpModelContextParams,
   hasRichUiContent,
+  isInitialDataHtmlUrl,
   isSafeHttpsUrl,
   isSandboxedWebUrlAllowed,
+  normalizeMcpAppDisplayMode,
   parseMcpAppErrorBody,
   parseMcpAppRpcMessage,
+  richUiDeliveries,
 } from '../entry/src/main/ets/common/chatRichUi.ets';
 import { chatDeliveries } from '../entry/src/main/ets/common/chatRichContent.ets';
 import type { XopcChatRow } from '../entry/src/main/ets/model/chat.ets';
@@ -139,6 +145,55 @@ describe('A2UI metadata, receipt, and display mode helpers', () => {
     expect(surface.closeReason).toBe('superseded');
     expect(a2uiStatusBadgeKind(surface.status, surface.closeReason)).toBe('superseded');
   });
+
+  it('parses HTTP 409 SURFACE_LOCKED snapshots and preserves status across monotonic merges', () => {
+    const submittedAtMs = 1766150000000;
+    const lockedBody = JSON.stringify({
+      ok: false,
+      code: 'SURFACE_LOCKED',
+      error: 'Surface is already submitted',
+      status: 'submitted',
+      surfaceSnapshot: {
+        surfaceId: 'surf-locked',
+        status: 'submitted',
+        closeReason: null,
+        revision: 3,
+        lastSubmission: {
+          actionId: 'act-9',
+          actionName: 'confirm',
+          sourceComponentId: 'btn-submit',
+          summaryText: 'Booked flight',
+          submittedAtMs,
+        },
+      },
+    });
+    expect(parseA2uiLockedError(lockedBody, 'surf-locked')).toEqual({
+      status: 'submitted',
+      closeReason: null,
+      revision: 3,
+      lastSubmission: {
+        actionId: 'act-9',
+        actionName: 'confirm',
+        sourceComponentId: 'btn-submit',
+        summaryText: 'Booked flight',
+        submittedAtMs,
+      },
+    });
+    expect(parseA2uiLockedError(lockedBody, 'other-surface')).toBeUndefined();
+    expect(parseA2uiLockedError(JSON.stringify({ ok: false, code: 'ACTION_NOT_ALLOWED' }), 'surf-locked')).toBeUndefined();
+    expect(parseA2uiSubmissionReceipt({ actionId: '', actionName: 'x', sourceComponentId: 'b', submittedAtMs })).toBeNull();
+
+    const merged = mergeChatA2uiUpdates(
+      [{ surfaceId: 'surf-m', operation: 'open', revision: 2, status: 'active' }],
+      [
+        { surfaceId: 'surf-m', operation: 'patch_data', revision: 3 },
+        { surfaceId: 'surf-m', operation: 'close', revision: 1, status: 'closed' },
+      ],
+    );
+    expect(merged).toHaveLength(1);
+    expect(merged[0].revision).toBe(3);
+    expect(merged[0].status).toBe('active');
+  });
 });
 
 describe('Chat Preview extraction, HTML sandbox, and non-duplication', () => {
@@ -217,9 +272,13 @@ describe('Chat Preview extraction, HTML sandbox, and non-duplication', () => {
     expect(lightDoc).toContain('--color-surface-panel:#FFFFFF');
   });
 
-  it('blocks external navigation in sandboxed WebView URL filter', () => {
+  it('blocks external navigation in sandboxed WebView URL filter and rejects malformed preview hashes', () => {
     expect(isSandboxedWebUrlAllowed('about:blank', false)).toBe(true);
+    expect(isSandboxedWebUrlAllowed('', true)).toBe(false);
+    expect(isSandboxedWebUrlAllowed('   ', true)).toBe(false);
     expect(isSandboxedWebUrlAllowed('data:text/html;base64,PGgxPkhpPC9oMT4=', true)).toBe(true);
+    expect(isSandboxedWebUrlAllowed('DATA:TEXT/HTML;base64,PGgxPkhpPC9oMT4=', true)).toBe(true);
+    expect(isInitialDataHtmlUrl('DATA:TEXT/HTML;base64,PGgxPkhpPC9oMT4=')).toBe(true);
     expect(isSandboxedWebUrlAllowed('data:text/html;base64,PGgxPkhpPC9oMT4=', false)).toBe(false);
     expect(isSandboxedWebUrlAllowed('https://example.com', true)).toBe(false);
     expect(isSandboxedWebUrlAllowed('http://127.0.0.1:8080/api/health', true)).toBe(false);
@@ -227,6 +286,42 @@ describe('Chat Preview extraction, HTML sandbox, and non-duplication', () => {
     expect(clampChatPreviewHeight(undefined)).toBe(480);
     expect(clampChatPreviewHeight(100)).toBe(240);
     expect(clampChatPreviewHeight(1200)).toBe(720);
+
+    const malformedRow: XopcChatRow = {
+      id: 'row-bad-preview',
+      role: 'assistant',
+      text: '',
+      deliveries: [
+        {
+          version: 2,
+          operation: 'created',
+          primary: { kind: 'chat_preview', id: 'prev-traversal', title: 'Traversal' },
+          presentation: {
+            kind: 'inline_preview',
+            reference: { kind: 'chat_preview', id: 'prev-traversal', title: 'Traversal' },
+            sourceHash: '..',
+          },
+        },
+        {
+          version: 2,
+          operation: 'created',
+          primary: { kind: 'chat_preview', id: 'prev-short', title: 'Short hash' },
+          presentation: {
+            kind: 'inline_preview',
+            reference: { kind: 'chat_preview', id: 'prev-short', title: 'Short hash' },
+            sourceHash: 'abc123',
+          },
+        },
+        {
+          version: 2,
+          operation: 'created',
+          primary: { kind: 'chat_preview', id: 'prev-orphan', title: 'Orphan preview' },
+        },
+      ],
+    };
+    expect(chatPreviewSurfaces(malformedRow)).toEqual([]);
+    expect(richUiDeliveries(malformedRow.deliveries)).toEqual([]);
+    expect(chatDeliveries(malformedRow)).toEqual([]);
   });
 });
 
@@ -294,6 +389,16 @@ describe('MCP App extraction, JSON-RPC bridge parsing, and approval handling', (
       method: 'tools/call',
       params: { name: 'get_issue' },
     });
+    expect(parseMcpAppRpcMessage('{"jsonrpc":"2.0","id":"req-abc","method":"ui/initialize"}')).toEqual({
+      id: 'req-abc',
+      method: 'ui/initialize',
+    });
+    expect(parseMcpAppRpcMessage('{"jsonrpc":"2.0","method":"ui/notifications/initialized"}')).toEqual({
+      method: 'ui/notifications/initialized',
+    });
+    expect(parseMcpAppRpcMessage('{"jsonrpc":"2.0","id":null,"method":"tools/call"}')).toBeUndefined();
+    expect(parseMcpAppRpcMessage('{"jsonrpc":"2.0","id":{},"method":"tools/call"}')).toBeUndefined();
+    expect(parseMcpAppRpcMessage('[]')).toBeUndefined();
     expect(parseMcpAppRpcMessage('{"jsonrpc":"1.0","method":"tools/call"}')).toBeUndefined();
     expect(parseMcpAppRpcMessage('not json')).toBeUndefined();
 
@@ -305,6 +410,21 @@ describe('MCP App extraction, JSON-RPC bridge parsing, and approval handling', (
       widgetState: { quarter: 'Q4' },
     });
 
+    // Strict-object compliance: omit widgetState when null and cap summaryText/text to 4000 chars.
+    const ctxWithoutNull = extractMcpModelContextParams({
+      summaryText: 'x'.repeat(4500),
+      widgetState: null as unknown as Object,
+    });
+    expect(ctxWithoutNull).toEqual({ summaryText: 'x'.repeat(4000) });
+    expect('widgetState' in ctxWithoutNull!).toBe(false);
+
+    const followUpWithoutNull = extractMcpFollowUpMessageParams({
+      text: 'y'.repeat(4500),
+      widgetState: null as unknown as Object,
+    });
+    expect(followUpWithoutNull).toEqual({ text: 'y'.repeat(4000) });
+    expect('widgetState' in followUpWithoutNull!).toBe(false);
+
     expect(extractMcpFollowUpMessageParams({
       text: 'Summarize Q4 revenue',
       widgetState: { quarter: 'Q4' },
@@ -312,6 +432,11 @@ describe('MCP App extraction, JSON-RPC bridge parsing, and approval handling', (
       text: 'Summarize Q4 revenue',
       widgetState: { quarter: 'Q4' },
     });
+
+    expect(normalizeMcpAppDisplayMode('inline')).toBe('inline');
+    expect(normalizeMcpAppDisplayMode('fullscreen')).toBe('modal');
+    expect(normalizeMcpAppDisplayMode('pip')).toBe('sidepane');
+    expect(normalizeMcpAppDisplayMode('unknown')).toBe('');
 
     expect(parseMcpAppErrorBody(JSON.stringify({
       ok: false,
@@ -332,10 +457,21 @@ describe('MCP App extraction, JSON-RPC bridge parsing, and approval handling', (
     expect(isSafeHttpsUrl('http://example.com')).toBe(false);
     expect(isSafeHttpsUrl('javascript:alert(1)')).toBe(false);
 
-    const html = buildMcpAppDocumentHtml('<html><head><title>App</title></head><body>OK</body></html>', true);
+    const rawWithHeadScript = '<html><head><meta http-equiv="Content-Security-Policy" content="default-src \'none\'"><script>window.parent.postMessage({jsonrpc:"2.0",id:1,method:"ui/initialize"},"*")</script></head><body>OK</body></html>';
+    const html = buildMcpAppDocumentHtml(rawWithHeadScript, true);
     expect(html).toContain('XopcMcpAppBridge');
     expect(html).toContain('__xopcMcpAppDispatch');
+    expect(html).toContain('source: window');
     expect(html).toContain('--color-background-primary:#1B1F27');
+    // CSP meta stays first, and bootstrap shim runs before the app's own <head> script.
+    expect(html.indexOf('Content-Security-Policy')).toBeLessThan(html.indexOf('__xopcMcpBridgeInstalled'));
+    expect(html.indexOf('__xopcMcpBridgeInstalled')).toBeLessThan(html.indexOf('ui/initialize'));
+
+    const dispatchJs = buildMcpAppDispatchJs({ jsonrpc: '2.0', id: 'id-1', result: { note: 'line\u2028sep\u2029end' } });
+    expect(dispatchJs).not.toContain('\u2028');
+    expect(dispatchJs).not.toContain('\u2029');
+    expect(dispatchJs).toContain('\\u2028');
+    expect(dispatchJs).toContain('\\u2029');
   });
 });
 
@@ -353,11 +489,16 @@ describe('HarmonyOS Rich UI views & i18n wiring', () => {
     expect(a2ui).toContain('.bindSheet($$this.sheetOpen, this.surfaceSheet');
     expect(a2ui).toContain('a2uiShouldRenderDrawerLauncher(');
     expect(a2ui).toContain('chat-a2ui-receipt-');
-    expect(a2ui).toContain('.opacity(this.status === \'submitted\' ? 0.72 : 1)');
+    expect(a2ui).toContain(".opacity(this.status !== 'active' ? 0.72 : 1)");
+    expect(a2ui).toContain('parseA2uiLockedError(');
+    expect(a2ui).toContain('HitTestMode.None');
 
     expect(preview).toContain('/api/chat-previews/');
     expect(preview).toContain('/promote');
     expect(preview).toContain('.onLoadIntercept(');
+    expect(preview).toContain('.geolocationAccess(false)');
+    expect(preview).toContain('.databaseAccess(false)');
+    expect(preview).toContain('.multiWindowAccess(false)');
     expect(preview).toContain('.bindSheet($$this.sheetOpen, this.previewSheet');
 
     expect(mcpApp).toContain('/api/mcp-apps/');
@@ -366,17 +507,23 @@ describe('HarmonyOS Rich UI views & i18n wiring', () => {
     expect(mcpApp).toContain('/context');
     expect(mcpApp).toContain('xopcConfirmDialog(');
     expect(mcpApp).toContain('XopcMarkdownView(');
+    expect(mcpApp).toContain('.geolocationAccess(false)');
+    expect(mcpApp).toContain('.databaseAccess(false)');
+    expect(mcpApp).toContain('.multiWindowAccess(false)');
+    expect(mcpApp).not.toContain('approved: true');
+    expect(mcpApp).not.toContain("'MCP · '");
   });
 
-  it('contains all Rich UI i18n keys in both base and zh_CN string.json', () => {
+  it('contains all Rich UI i18n keys with zero technical jargon and placeholder parity in base and zh_CN string.json', () => {
     const base = JSON.parse(readFileSync(new URL('../entry/src/main/resources/base/element/string.json', import.meta.url), 'utf8')) as {
       string: Array<{ name: string; value: string }>;
     };
     const zh = JSON.parse(readFileSync(new URL('../entry/src/main/resources/zh_CN/element/string.json', import.meta.url), 'utf8')) as {
       string: Array<{ name: string; value: string }>;
     };
-    const baseKeys = new Set(base.string.map((entry) => entry.name));
-    const zhKeys = new Set(zh.string.map((entry) => entry.name));
+    const baseMap = new Map(base.string.map((entry) => [entry.name, entry.value]));
+    const zhMap = new Map(zh.string.map((entry) => [entry.name, entry.value]));
+    const jargon = /\b(A2UI|MCP|JSON-RPC|ArkWeb|WebView|fallbackMarkdown)\b/i;
     const expectedKeys = [
       'chat_a2ui_default_title',
       'chat_a2ui_status_submitted',
@@ -398,10 +545,18 @@ describe('HarmonyOS Rich UI views & i18n wiring', () => {
       'chat_mcp_app_opened_in_sheet',
       'chat_mcp_app_approval_title',
       'chat_mcp_app_approval_message',
+      'chat_mcp_app_open_settings',
     ];
     for (const key of expectedKeys) {
-      expect(baseKeys.has(key), `missing ${key} in base/element/string.json`).toBe(true);
-      expect(zhKeys.has(key), `missing ${key} in zh_CN/element/string.json`).toBe(true);
+      const baseVal = baseMap.get(key);
+      const zhVal = zhMap.get(key);
+      expect(baseVal, `missing ${key} in base/element/string.json`).toBeDefined();
+      expect(zhVal, `missing ${key} in zh_CN/element/string.json`).toBeDefined();
+      expect(jargon.test(baseVal!), `jargon in base ${key}: ${baseVal}`).toBe(false);
+      expect(jargon.test(zhVal!), `jargon in zh_CN ${key}: ${zhVal}`).toBe(false);
+      const basePlaceholders = (baseVal!.match(/%(\d+\$)?[sd]/g) ?? []).join(',');
+      const zhPlaceholders = (zhVal!.match(/%(\d+\$)?[sd]/g) ?? []).join(',');
+      expect(basePlaceholders, `placeholder mismatch on ${key}`).toBe(zhPlaceholders);
     }
   });
 });

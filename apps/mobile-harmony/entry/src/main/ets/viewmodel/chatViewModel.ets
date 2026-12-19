@@ -1460,12 +1460,14 @@ export class XopcChatViewModel {
           if (!p) return false;
           if (p.kind === 'a2ui_surface' || p.kind === 'mcp_app') {
             return !this.rows.some((row: XopcChatRow): boolean => richUiDeliveries(row.deliveries).some(
-              item => item.presentation?.surfaceId === p.surfaceId));
+              item => item.presentation?.kind === p.kind && item.presentation?.surfaceId === p.surfaceId));
           }
-          const previewId = p.reference?.id ?? delivery.primary?.id;
+          const previewId = (p.reference?.id ?? delivery.primary?.id ?? '').trim();
+          const sourceHash = (p.sourceHash ?? '').trim();
           return !this.rows.some((row: XopcChatRow): boolean => richUiDeliveries(row.deliveries).some(
-            item => (item.presentation?.reference?.id ?? item.primary?.id) === previewId
-              && item.presentation?.sourceHash === p.sourceHash));
+            item => (item.presentation?.kind === 'inline_preview' || item.presentation?.kind === 'inline_chat_preview')
+              && (item.presentation?.reference?.id ?? item.primary?.id ?? '').trim() === previewId
+              && (item.presentation?.sourceHash ?? '').trim() === sourceHash));
         });
         if (deliveries.length) {
           this.liveRow = reduceChatStream(this.liveRow, event.event, { deliveries }, this.runId);

@@ -22,6 +22,7 @@ import type {
 } from '@xopcai/browser-control-contract';
 import type { BrowserPreviewIce, BrowserPreviewQuality, BrowserPreviewSignal } from '@xopcai/realtime-protocol';
 import type { BrowserActionApproval } from '../browser-approval.js';
+import type { PointTargetInspection } from './point-guard.js';
 
 export type BrowserPrimitiveInput = Exclude<
   BrowserActionInput,
@@ -130,6 +131,8 @@ export interface ManagedBrowserLiveHandle {
   ): Promise<ManagedWebRtcPublisherSession | undefined>;
   /** Clears any active in-page agent overlay when a human takes over control. */
   clearOverlay?(): Promise<void>;
+  /** Subscribe to live overlay updates emitted by the driver for client-side vector rendering. */
+  subscribeOverlay?(listener: (status: BrowserOverlayStatus) => void): () => void;
   invalidateRefs(): void;
 }
 
@@ -142,6 +145,8 @@ export interface BrowserOverlayStatus {
   label?: string;
   x?: number;
   y?: number;
+  targetRect?: { x: number; y: number; width: number; height: number } | null;
+  ripple?: boolean;
 }
 
 export interface BrowserDriver {
@@ -151,6 +156,14 @@ export interface BrowserDriver {
   previewEndpoint?(sessionId: string): string | undefined;
   getLiveHandle?(sessionId: string): ManagedBrowserLiveHandle | undefined;
   setOverlayStatus?(sessionId: string, status: BrowserOverlayStatus, signal?: AbortSignal): Promise<void>;
+  /** Inspect the real DOM element at viewport coordinates `(x, y)` before dispatching a coordinate/visual click. */
+  inspectPoint?(
+    sessionId: string,
+    x: number,
+    y: number,
+    targetHint?: string,
+    signal?: AbortSignal,
+  ): Promise<PointTargetInspection | undefined>;
   prepareActionApproval?(sessionId: string, input: BrowserPrimitiveInput, observation: BrowserObservation, signal?: AbortSignal): Promise<{
     approval: BrowserActionApproval;
     execute: () => Promise<BrowserControlResult>;

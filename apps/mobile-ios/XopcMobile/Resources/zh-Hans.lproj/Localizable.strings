@@ -887,8 +887,7 @@
 "rich_ui_app_default_title" = "互动面板";
 "rich_ui_app_unavailable" = "互动视图暂时不可用。";
 "rich_ui_retry" = "重试";
-"rich_ui_approval_title" = "需要你的确认";
-"rich_ui_approval_cancel" = "取消";
-"rich_ui_approval_confirm" = "确认继续";
-"rich_ui_approval_message_standard" = "当前面板请求执行“%@”，请确认是否继续。";
-"rich_ui_approval_message_destructive" = "当前面板请求执行“%@”，此操作可能会修改或删除数据，请确认后再继续。";
+"rich_ui_approval_title" = "需要权限确认";
+"rich_ui_approval_ok" = "知道了";
+"rich_ui_approval_message_standard" = "当前面板请求执行“%@”，该操作需要先完成权限确认后才能继续。";
+"rich_ui_approval_message_destructive" = "当前面板请求执行“%@”，此操作可能会修改或删除数据，需要先完成权限确认后才能继续。";

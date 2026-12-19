@@ -31,20 +31,51 @@ export function createTuiControlCommands(context: TuiControlCommandsContext) {
         if (args && args !== 'on' && args !== 'off') throw new Error('Usage: /plan [on|off]');
         next = { ...current, mode: args === 'on' ? 'plan' : args === 'off' ? 'default' : current.mode === 'plan' ? 'default' : 'plan' };
       } else {
-        const choice = args || await context.choose('Session permissions', ['Read only', 'Workspace sandbox · network off', 'Workspace sandbox · network on', 'Configured agent policy']);
+        const currentTier = current.approvalTier ?? 'auto';
+        const choice = args || await context.choose(
+          `Session permissions (access: ${current.access} · approval: ${currentTier})`,
+          [
+            'Read only',
+            'Workspace sandbox · network off',
+            'Workspace sandbox · network on',
+            'Configured agent policy',
+            'Approval: ask (confirm sensitive actions)',
+            'Approval: auto (auto-approve safe edits)',
+            'Approval: full (no approval prompts)',
+          ],
+        );
         if (!choice || !isCurrent()) return;
-        const sandboxed = choice.startsWith('Workspace sandbox');
-        const access = sandboxed ? 'configured' : choice === 'Read only' || choice === 'read-only' ? 'read-only'
-          : choice === 'Configured agent policy' || choice === 'configured' ? 'configured' : undefined;
-        if (!access) throw new Error('Usage: /permissions [read-only|configured]');
-        next = { ...current, access, sandbox: sandboxed ? 'workspace-write' : 'unrestricted', network: choice.endsWith('network on') };
+        const normalized = choice.trim().toLowerCase();
+        if (normalized === 'ask' || normalized === 'auto' || normalized === 'full' || normalized.startsWith('approval:')) {
+          const tier = normalized.startsWith('approval: ask') || normalized === 'ask'
+            ? 'ask'
+            : normalized.startsWith('approval: auto') || normalized === 'auto'
+              ? 'auto'
+              : normalized.startsWith('approval: full') || normalized === 'full'
+                ? 'full'
+                : undefined;
+          if (!tier) throw new Error('Usage: /permissions [read-only|configured|sandbox|sandbox-net|ask|auto|full]');
+          next = { ...current, approvalTier: tier };
+        } else {
+          const sandboxed = choice.startsWith('Workspace sandbox') || normalized === 'sandbox' || normalized === 'sandbox-net';
+          const access = sandboxed
+            ? 'configured'
+            : choice === 'Read only' || normalized === 'read-only'
+              ? 'read-only'
+              : choice === 'Configured agent policy' || normalized === 'configured'
+                ? 'configured'
+                : undefined;
+          if (!access) throw new Error('Usage: /permissions [read-only|configured|sandbox|sandbox-net|ask|auto|full]');
+          const network = choice.endsWith('network on') || normalized === 'sandbox-net';
+          next = { ...current, access, sandbox: sandboxed ? 'workspace-write' : 'unrestricted', network };
+        }
       }
       if (!isCurrent()) return;
       const policy = await client.setInteractionPolicy(conversationId, next);
       if (!isCurrent()) return;
       state.sessionInfo.interactionPolicy = policy;
       context.refresh();
-      return `Mode: ${policy.mode}. Permissions: ${policy.access}.${policy.mode === 'plan' ? ' Inspection and planning only; switch to Default mode to implement.' : ''}`;
+      return `Mode: ${policy.mode}. Permissions: ${policy.access}. Approval: ${policy.approvalTier ?? 'auto'}.${policy.mode === 'plan' ? ' Inspection and planning only; switch to Default mode to implement.' : ''}`;
     }
     if (name === 'subagents') {
       const control = /^(steer|resume)\s+(\S+)\s+([\s\S]+)$/.exec(args);

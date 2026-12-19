@@ -3,7 +3,13 @@ import { createHash } from 'node:crypto';
 import type { BrowserObservation } from '@xopcai/browser-control-contract';
 
 import { consumeClarificationApproval } from '../../../../storage/sqlite/clarification-wait-repository.js';
-import { BROWSER_ACTION_APPROVAL_PREFIX, BROWSER_NAVIGATION_APPROVAL_PREFIX, type BrowserActionApproval } from '../../../../browser/browser-approval.js';
+import {
+  BROWSER_ACTION_APPROVAL_PREFIX,
+  BROWSER_NAVIGATION_APPROVAL_PREFIX,
+  clearBrowserApprovalRect,
+  rememberBrowserApprovalRect,
+  type BrowserActionApproval,
+} from '../../../../browser/browser-approval.js';
 import { getEmbeddedExecutionRunId, getEmbeddedExecutionSession } from '../../../embedded/execution-context.js';
 import type { GatewayClarifyRequestFn } from '../../clarify-tool.js';
 
@@ -17,7 +23,10 @@ export function createBrowserNavigationApproval(request: GatewayClarifyRequestFn
       'browser.navigate', observation.sessionId, observation.tabId, observation.documentId, observation.url, target.href,
     ])).digest('hex');
     const decision = consumeClarificationApproval(conversationId, approvalKey);
-    if (decision) return decision;
+    if (decision) {
+      clearBrowserApprovalRect(approvalKey);
+      return decision;
+    }
     const response = await request({ conversationId, runId, toolCallId: `${BROWSER_NAVIGATION_APPROVAL_PREFIX}${approvalKey}` }, {
       kind: 'approval',
       question: `Allow this browser task to visit ${target.host}?`,
@@ -41,7 +50,11 @@ export function createBrowserActionApproval(request: GatewayClarifyRequestFn) {
       action.operation, observation.sessionId, observation.tabId, observation.documentId, action.destination, action.fingerprint,
     ])).digest('hex');
     const decision = consumeClarificationApproval(conversationId, approvalKey);
-    if (decision) return decision;
+    if (decision) {
+      clearBrowserApprovalRect(approvalKey);
+      return decision;
+    }
+    rememberBrowserApprovalRect(approvalKey, action.targetRect);
     const response = await request({ conversationId, runId, toolCallId: `${BROWSER_ACTION_APPROVAL_PREFIX}${approvalKey}` }, {
       kind: 'approval', question: `Allow this browser task to ${action.operation.toLowerCase()} on ${new URL(action.destination).host}?`, approvalKey,
       approval: { operation: action.operation, target: action.destination, impact: action.summary, riskTier: 'tier2', allowedDecisions: ['approve', 'deny'] },
