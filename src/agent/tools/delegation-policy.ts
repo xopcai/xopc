@@ -6,14 +6,14 @@ export type DelegationMode = 'inspect' | 'read' | 'research' | 'review' | 'imple
 
 /** Host-owned classifications. New tools fail closed until classified. */
 export const DELEGATION_TOOL_CAPABILITIES: Readonly<Record<string, DelegationCapability>> = {
-  data_batch: 'local_read', read_file: 'local_read', grep: 'local_read', find: 'local_read', list_dir: 'local_read', review_workspace: 'local_read',
+  data_batch: 'local_read', read_file: 'local_read', grep: 'local_read', find: 'local_read', list_dir: 'local_read', review_workspace: 'local_read', code_intelligence: 'local_read',
   read_media: 'local_read', image: 'local_read', tool_manual: 'local_read',
   web_search: 'web_read', web_fetch: 'web_read', web_extract: 'web_read',
   knowledge_search: 'knowledge_read', knowledge_get: 'knowledge_read', session_search: 'knowledge_read',
   session_recall: 'knowledge_read', user_context_search: 'knowledge_read', user_context_get: 'knowledge_read',
   skills_list: 'skills_read', skill_view: 'skills_read', skills_marketplace_search: 'skills_read',
   tool_search: 'external_read', xopc_tool_search: 'external_read', xopc_tool_describe: 'external_read', xopc_tool_execute: 'external_read',
-  write_file: 'local_write', apply_patch: 'local_write', exec_command: 'command', language_diagnostics: 'command',
+  write_file: 'local_write', apply_patch: 'local_write', workspace_checkpoint: 'local_write', exec_command: 'command', language_diagnostics: 'command',
   browser_use: 'browser',
 };
 

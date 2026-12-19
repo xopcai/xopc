@@ -52,7 +52,7 @@ const READ_ONLY_TOOLS = new Set([
   'product_search', 'user_context_search', 'user_context_get',
   'skills_list', 'skill_view', 'tool_manual', 'clarify', 'update_plan',
   'media_read', 'image', 'capability_catalog', 'read_task_result', 'research_checkpoint',
-  'language_diagnostics', 'todo', 'review_workspace',
+  'code_intelligence', 'language_diagnostics', 'todo', 'review_workspace',
 ]);
 
 const EXTERNAL_SEND_TOOLS = new Set(['message', 'send_media']);
@@ -181,6 +181,29 @@ export function classifyToolAction(params: {
     if (['list', 'status', 'wait'].includes(String(record.action))) {
       return { tier: 'tier0_read', summary: 'Inspect a managed job' };
     }
+  }
+
+  if (toolName === 'workspace_checkpoint') {
+    if (record.action === 'list' || record.action === 'diff') {
+      return { tier: 'tier0_read', summary: `Inspect workspace checkpoint (${String(record.action)})` };
+    }
+    return {
+      tier: 'tier1_safe',
+      summary: record.action === 'restore'
+        ? `Restore workspace checkpoint ${typeof record.checkpointId === 'string' ? record.checkpointId : ''}`.trim()
+        : 'Create workspace checkpoint',
+    };
+  }
+  if (toolName === 'worktree_delivery') {
+    if (record.action === 'inspect') {
+      return { tier: 'tier0_read', summary: 'Inspect isolated worktree diff' };
+    }
+    return {
+      tier: 'tier1_safe',
+      summary: record.action === 'discard'
+        ? 'Discard temporary worktree'
+        : 'Apply isolated worktree changes to workspace',
+    };
   }
 
   if (toolName === 'write_file' || toolName === 'edit_file' || toolName === 'apply_patch') {

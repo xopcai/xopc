@@ -5,6 +5,8 @@ import { relative, isAbsolute, sep } from 'node:path';
 
 import { checkedFilePath, readWorkspaceFile, writeWorkspaceFile, deleteWorkspaceFile } from '../sandbox/fileAccess.js';
 import { detectLineEnding, generateDiffString, normalizeToLF, restoreLineEndings } from './edit-diff.js';
+import { collectPostEditFeedback } from './post-edit-diagnostics.js';
+import type { CodeDiagnostic } from '../coding/code-intelligence/index.js';
 
 const ApplyPatchSchema = Type.Object({
   patch: Type.String({
@@ -39,6 +41,7 @@ export interface ApplyPatchDetails {
   diff: string;
   added: number;
   removed: number;
+  postEditDiagnostics?: CodeDiagnostic[];
 }
 
 type ParsedPatch =
@@ -152,6 +155,46 @@ function parsePatch(rawPatch: string): ParsedPatch[] {
   return ops;
 }
 
+function findClosestLinesSnippet(content: string, expectedLines: readonly string[]): string {
+  const fileLines = content.split('\n');
+  const queryLines = expectedLines.map(line => line.trim()).filter(Boolean);
+  if (fileLines.length === 0 || queryLines.length === 0) return '';
+
+  const querySet = new Set(queryLines);
+  const windowSize = Math.max(1, Math.min(expectedLines.length, fileLines.length));
+  let bestScore = 0;
+  let bestStart = -1;
+
+  for (let start = 0; start <= fileLines.length - windowSize; start += 1) {
+    let score = 0;
+    for (let offset = 0; offset < windowSize; offset += 1) {
+      const candidate = fileLines[start + offset]!.trim();
+      if (!candidate) continue;
+      if (candidate === expectedLines[offset]?.trim()) {
+        score += 3;
+      } else if (querySet.has(candidate)) {
+        score += 2;
+      } else if (queryLines.some(q => q.length >= 6 && (candidate.includes(q) || q.includes(candidate)))) {
+        score += 1;
+      }
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      bestStart = start;
+    }
+  }
+
+  if (bestStart < 0 || bestScore === 0) return '';
+  const pad = 2;
+  const from = Math.max(0, bestStart - pad);
+  const to = Math.min(fileLines.length, Math.min(bestStart + windowSize + pad, from + 16));
+  const numbered = fileLines
+    .slice(from, to)
+    .map((line, idx) => `${from + idx + 1}: ${line}`)
+    .join('\n');
+  return `\nClosest current lines in ${from + 1}-${to}:\n${numbered}`;
+}
+
 function applyHunks(original: string, hunks: PatchHunk[], path: string): string {
   let content = normalizeToLF(original);
   for (const hunk of hunks) {
@@ -166,8 +209,9 @@ function applyHunks(original: string, hunks: PatchHunk[], path: string): string 
     const idx = content.indexOf(oldText);
     if (idx === -1) {
       const preview = oldText.split('\n').slice(0, 4).join('\\n');
+      const hint = findClosestLinesSnippet(content, oldLines);
       throw new Error(
-        `Hunk did not match file: ${path}. Re-read the target lines and regenerate the patch with exact current context.${preview ? ` First unmatched context: ${preview}` : ''}`,
+        `Hunk did not match file: ${path}. Re-read the target lines and regenerate the patch with exact current context.${preview ? ` First unmatched context: ${preview}` : ''}${hint}`,
       );
     }
     content = `${content.slice(0, idx)}${newText}${content.slice(idx + oldText.length)}`;
@@ -307,7 +351,21 @@ async function commitPatchPlan(workspace: string, changes: PlannedPatchChange[],
   }
 }
 
-export function createApplyPatchTool(workspace: string, allowOutsideWorkspace = false): AgentTool {
+export interface CreateApplyPatchToolOptions {
+  allowOutsideWorkspace?: boolean;
+  isWorkspaceTrusted?: (path: string) => boolean | null | undefined;
+}
+
+export function createApplyPatchTool(
+  workspace: string,
+  allowOutsideOrOptions: boolean | CreateApplyPatchToolOptions = false,
+): AgentTool {
+  const allowOutsideWorkspace = typeof allowOutsideOrOptions === 'boolean'
+    ? allowOutsideOrOptions
+    : Boolean(allowOutsideOrOptions.allowOutsideWorkspace);
+  const isWorkspaceTrusted = typeof allowOutsideOrOptions === 'boolean'
+    ? undefined
+    : allowOutsideOrOptions.isWorkspaceTrusted;
   return {
     name: 'apply_patch',
     label: 'Apply Patch',
@@ -348,9 +406,28 @@ export function createApplyPatchTool(workspace: string, allowOutsideWorkspace = 
           })
           .join('\n');
 
+        const modifiedForDiagnostics = changes
+          .filter((change) => change.kind !== 'delete')
+          .map((change) => {
+            const target = change.absoluteMoveTo ?? change.absolutePath;
+            return relative(canonicalWorkspace, target);
+          })
+          .filter((relPath) => !isAbsolute(relPath) && relPath !== '..' && !relPath.startsWith(`..${sep}`));
+        const postEdit = await collectPostEditFeedback(canonicalWorkspace, modifiedForDiagnostics, {
+          trust: { isWorkspaceTrusted },
+        });
+
         return {
-          content: [{ type: 'text', text: summary || 'Patch applied.' }],
-          details: { changes, files, summary, diff, added, removed },
+          content: [{ type: 'text', text: `${summary || 'Patch applied.'}${postEdit.text}` }],
+          details: {
+            changes,
+            files,
+            summary,
+            diff,
+            added,
+            removed,
+            ...(postEdit.diagnostics.length > 0 ? { postEditDiagnostics: postEdit.diagnostics } : {}),
+          },
         };
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);

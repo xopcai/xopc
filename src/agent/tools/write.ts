@@ -16,6 +16,7 @@ import {
   resolvePathUnderWorkspace,
 } from './tool-paths.js';
 import { writeWorkspaceFile } from '../sandbox/fileAccess.js';
+import { collectPostEditFeedback } from './post-edit-diagnostics.js';
 
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
 
@@ -30,6 +31,7 @@ export interface CreateWriteFileToolOptions {
   /** When set and the path is a bare profile filename (e.g. SOUL.md), write to this root. */
   profileMarkdownRoot?: string;
   allowOutsideWorkspace?: boolean;
+  isWorkspaceTrusted?: (path: string) => boolean | null | undefined;
 }
 
 export function createWriteFileTool(
@@ -76,6 +78,9 @@ export function createWriteFileTool(
           : resolvePathUnderWorkspace(p.path, workspace);
         writeWorkspaceFile(workspaceRoot, target, p.content, !writesProfileFile && options?.allowOutsideWorkspace);
         let delivery: ProductDeliveryEnvelope | undefined;
+        let postEditText = '';
+        let postEditDiagnosticsCount = 0;
+        let postEditDiagnostics: Awaited<ReturnType<typeof collectPostEditFeedback>>['diagnostics'] | undefined;
         if (!writesProfileFile) {
           const [root, canonicalTarget] = await Promise.all([realpath(workspace).catch(() => null), realpath(target)]);
           const relativePath = root ? relative(root, canonicalTarget) : canonicalTarget;
@@ -91,16 +96,30 @@ export function createWriteFileTool(
                 capabilities: ['preview', 'share'],
               },
             };
+            const feedback = await collectPostEditFeedback(root, [relativePath], {
+              trust: { isWorkspaceTrusted: options?.isWorkspaceTrusted },
+            });
+            if (feedback.diagnostics.length > 0) {
+              postEditText = feedback.text;
+              postEditDiagnosticsCount = feedback.diagnostics.length;
+              postEditDiagnostics = feedback.diagnostics;
+            }
           }
         }
+        const baseText = delivery
+          ? appendProductDeliveryText(`File written: ${target}`, delivery)
+          : `File written: ${target}`;
         return {
           content: [{
             type: 'text',
-            text: delivery
-              ? appendProductDeliveryText(`File written: ${target}`, delivery)
-              : `File written: ${target}`,
+            text: `${baseText}${postEditText}`,
           }],
-          details: { size: contentBytes, path: target, ...(delivery ? { delivery } : {}) },
+          details: {
+            size: contentBytes,
+            path: target,
+            ...(delivery ? { delivery } : {}),
+            ...(postEditDiagnosticsCount > 0 ? { postEditDiagnostics } : {}),
+          },
         };
       } catch (error) {
         return { content: [{ type: 'text', text: `Error: ${error instanceof Error ? error.message : String(error)}` }], details: { status: 'failed' } };

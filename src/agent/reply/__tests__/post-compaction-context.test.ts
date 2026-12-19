@@ -1,6 +1,12 @@
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import { describe, expect, it } from 'vitest';
 
 import {
+  buildCodingPostCompactionSnapshot,
   extractSections,
   readPostCompactionContextFromAgentsMd,
 } from '../post-compaction-context.js';
@@ -61,5 +67,26 @@ describe('post-compaction-context', () => {
     });
     expect(result).toContain('...[truncated]...');
     expect(result).not.toContain('Read SOUL.md manually');
+  });
+
+  it('builds a live coding workspace state anchor with modified files, checkpoints, and failing checks', () => {
+    const repo = mkdtempSync(join(tmpdir(), 'xopc-compact-anchor-'));
+    try {
+      execFileSync('git', ['init'], { cwd: repo });
+      writeFileSync(join(repo, 'feature.ts'), 'export const x = 1;\n');
+      const anchor = buildCodingPostCompactionSnapshot({
+        workspace: repo,
+        checkpointIds: ['cp_12345678'],
+        failedChecks: ['pnpm vitest run src/feature.test.ts'],
+        testIntegrityWarnings: ['Added 1 skipped test in src/feature.test.ts'],
+      });
+      expect(anchor).toContain('[Coding workspace state anchor]');
+      expect(anchor).toContain('feature.ts');
+      expect(anchor).toContain('cp_12345678');
+      expect(anchor).toContain('pnpm vitest run src/feature.test.ts');
+      expect(anchor).toContain('Test integrity alerts');
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
   });
 });

@@ -128,6 +128,9 @@ import { activeBrowserApproval } from '../../browser/browser-approval.js';
 import { createDeviceUseTool } from './device-use-tool.js';
 import { createReviewWorkspaceTool } from './review-workspace.js';
 import { createLanguageDiagnosticsTool } from './language-diagnostics.js';
+import { createCodeIntelligenceTool } from './code-intelligence-tool.js';
+import { createWorkspaceCheckpointTool } from './workspace-checkpoint-tool.js';
+import { createWorktreeDeliveryTool } from './worktree-delivery-tool.js';
 import { createDelegateTool, DELEGATE_SUBAGENT_TOOL_ID } from './delegate-tool.js';
 import { createNoninteractiveToolPolicy } from './noninteractive-tool-policy.js';
 import type { AutomationService } from '../../automations/index.js';
@@ -929,8 +932,12 @@ export class AgentToolsFactory {
     const writeTool = createWriteFileTool(workspace, {
       allowOutsideWorkspace,
       profileMarkdownRoot: options?.profileMarkdownRoot,
+      isWorkspaceTrusted: this.deps.isWorkspaceTrusted,
     });
-    const applyPatchTool = createApplyPatchTool(workspace, allowOutsideWorkspace);
+    const applyPatchTool = createApplyPatchTool(workspace, {
+      allowOutsideWorkspace,
+      isWorkspaceTrusted: this.deps.isWorkspaceTrusted,
+    });
     const listDir = createListDirTool(workspace, allowOutsideWorkspace);
     const grep = createGrepTool(workspace, allowOutsideWorkspace);
     const find = createFindTool(workspace, allowOutsideWorkspace);
@@ -1101,6 +1108,9 @@ export class AgentToolsFactory {
         prepareEnv: this.prepareRuntimeEnv,
       }),
       createReviewWorkspaceTool(workspace),
+      createCodeIntelligenceTool(workspace),
+      createWorkspaceCheckpointTool(workspace),
+      createWorktreeDeliveryTool(workspace, { isWorkspaceTrusted: this.deps.isWorkspaceTrusted }),
       createLanguageDiagnosticsTool(workspace, { getCommandIsolation, getConversationId: () => this.deps.getCurrentContext()?.conversationId, prepareEnv: this.prepareRuntimeEnv }),
       createManagedJobTool(
         workspace,

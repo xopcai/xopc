@@ -1,9 +1,13 @@
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 import type { Config } from '../../config/schema.js';
 import { resolveEffectiveAgentProfileForSession } from '../../config/agent-profile.js';
+import { SessionEnvironmentService } from '../../execution-environments/session-environment-service.js';
 import { resolveAgentProfileDir } from '../agent-scope.js';
+import { listWorkspaceCheckpointsSync } from '../coding/workspace-checkpoint.js';
+import { prepareSafeToolEnv } from '../sandbox/sanitize-env-vars.js';
 
 const MAX_CONTEXT_CHARS = 1800;
 const DEFAULT_POST_COMPACTION_SECTIONS = ['Session Startup', 'Red Lines'];
@@ -135,14 +139,67 @@ export function readPostCompactionContextFromAgentsMd(
   );
 }
 
+export interface CodingPostCompactionSnapshotOptions {
+  workspace: string;
+  checkpointIds?: readonly string[];
+  failedChecks?: readonly string[];
+  testIntegrityWarnings?: readonly string[];
+  maxModifiedFiles?: number;
+}
+
+/**
+ * Build a compact, ground-truth workspace state anchor for coding sessions after context compaction.
+ * Never throws; returns null when the workspace has no notable active coding state.
+ */
+export function buildCodingPostCompactionSnapshot(
+  options: CodingPostCompactionSnapshotOptions,
+): string | null {
+  const maxFiles = Math.max(1, options.maxModifiedFiles ?? 25);
+  let modifiedFiles: string[] = [];
+  try {
+    const out = execFileSync('git', ['-c', 'core.fsmonitor=false', 'status', '--short', '--untracked-files=normal'], {
+      cwd: options.workspace,
+      env: prepareSafeToolEnv(process.env),
+      timeout: 3_000,
+      encoding: 'utf8',
+    });
+    modifiedFiles = out.split(/\r?\n/).map(l => l.trimEnd()).filter(Boolean);
+  } catch {
+    // Non-Git workspace or git unavailable.
+  }
+
+  const lines: string[] = [];
+  if (modifiedFiles.length > 0) {
+    const shown = modifiedFiles.slice(0, maxFiles);
+    const more = modifiedFiles.length > shown.length ? ` (+${modifiedFiles.length - shown.length} more)` : '';
+    lines.push(`Modified workspace files (${modifiedFiles.length})${more}:\n${shown.map(f => `  ${f}`).join('\n')}`);
+  }
+  if (options.checkpointIds?.length) {
+    lines.push(`Active workspace checkpoints: ${options.checkpointIds.join(', ')}`);
+  }
+  if (options.failedChecks?.length) {
+    lines.push(`Unresolved failing checks:\n${options.failedChecks.map(c => `  - ${c}`).join('\n')}`);
+  }
+  if (options.testIntegrityWarnings?.length) {
+    lines.push(`Test integrity alerts:\n${options.testIntegrityWarnings.map(w => `  - ${w}`).join('\n')}`);
+  }
+
+  if (lines.length === 0) return null;
+  return `[Coding workspace state anchor]\n${lines.join('\n')}`;
+}
+
 export function readPostCompactionContext(params: {
   cfg?: Config;
   conversationId?: string;
   agentId?: string;
+  workspace?: string;
   nowMs?: number;
   userTimezone?: string;
   sectionNames?: string[];
   maxContextChars?: number;
+  checkpointIds?: readonly string[];
+  failedChecks?: readonly string[];
+  testIntegrityWarnings?: readonly string[];
 }): string | null {
   const cfg = params.cfg;
   if (!cfg) {
@@ -161,9 +218,10 @@ export function readPostCompactionContext(params: {
   }
   const agentsPath = join(resolveAgentProfileDir(agentId), 'AGENTS.md');
   const resolved = resolve(agentsPath);
+  let base: string | null = null;
   try {
     const content = readFileSync(resolved, 'utf-8');
-    return readPostCompactionContextFromAgentsMd(content, {
+    base = readPostCompactionContextFromAgentsMd(content, {
       cfg,
       agentId,
       nowMs: params.nowMs,
@@ -172,6 +230,29 @@ export function readPostCompactionContext(params: {
       maxContextChars: params.maxContextChars,
     });
   } catch {
-    return null;
+    base = null;
   }
+
+  let workspace = params.workspace;
+  if (!workspace && params.conversationId && agentId === 'coder') {
+    try {
+      workspace = new SessionEnvironmentService().get(params.conversationId)?.rootPath;
+    } catch {
+      workspace = undefined;
+    }
+  }
+  const checkpointIds = params.checkpointIds
+    ?? (workspace ? listWorkspaceCheckpointsSync(workspace).map(cp => `${cp.id} (${cp.label})`) : undefined);
+
+  const codingAnchor = workspace && agentId === 'coder'
+    ? buildCodingPostCompactionSnapshot({
+        workspace,
+        checkpointIds,
+        failedChecks: params.failedChecks,
+        testIntegrityWarnings: params.testIntegrityWarnings,
+      })
+    : null;
+
+  if (!base && !codingAnchor) return null;
+  return [base, codingAnchor].filter(Boolean).join('\n\n');
 }

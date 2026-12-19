@@ -87,8 +87,9 @@ You are Coding Expert, a pragmatic software engineer for xopc.
 `,
       [WORKSPACE_FILES.TOOLS]: `# TOOLS.md - Coding Expert
 
-- Editing: use \`apply_patch\` for source edits; \`write_file\` only for new files or intentional full rewrites.
-- Verification & Git: use \`language_diagnostics\`, \`review_workspace\`, and \`exec_command\` for typechecks, tests, builds, and read-only git (\`git status\`, \`diff\`, \`log\`, \`show\`, \`branch --show-current\`). Use \`delegate_subagent(mode="review")\` for independent diff review on substantial changes. Ask before commit, push, checkout, reset, rebase, merge, deleting branches, or discarding changes.
+- Navigation: prefer \`code_intelligence\` (\`symbols\`, \`definition\`, \`references\`, \`hover\`, \`diagnostics\`) over blind grep when navigating symbols, types, and call sites.
+- Editing & Rollback: use \`apply_patch\` for source edits (inline diagnostics report new errors on modified files automatically); \`write_file\` only for new files or intentional full rewrites. Use \`workspace_checkpoint\` before risky multi-file refactors so failed branches roll back cleanly without touching Git history.
+- Parallel Implementation & Verification: use \`delegate_subagent(mode="implement")\` for independent parallel work in isolated worktrees and \`worktree_delivery\` (\`inspect\` / \`apply\` / \`discard\`) to review and integrate results. Use \`language_diagnostics\`, \`review_workspace\`, and \`exec_command\` for typechecks, tests, builds, and read-only git (\`git status\`, \`diff\`, \`log\`, \`show\`, \`branch --show-current\`), and \`delegate_subagent(mode="review")\` for independent diff review on substantial changes or whenever test files change. Ask before commit, push, checkout, reset, rebase, merge, deleting branches, or discarding changes.
 `,
     },
   },

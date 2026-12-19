@@ -13,6 +13,7 @@ export const FOREGROUND_LOCAL_READ_EXEMPT_TOOLS: ReadonlySet<string> = new Set([
   'grep',
   'repository_search',
   'review_workspace',
+  'code_intelligence',
   'language_diagnostics',
   'memory_search',
   'memory_get',

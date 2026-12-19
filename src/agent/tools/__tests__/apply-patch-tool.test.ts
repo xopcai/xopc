@@ -124,4 +124,52 @@ describe('apply_patch tool', () => {
       await rm(workspace, { recursive: true, force: true });
     }
   });
+
+  it('includes closest numbered lines on hunk mismatch and reports inline TS post-edit diagnostics', async () => {
+    const workspace = await mkdtemp(join(tmpdir(), 'xopc-patch-diag-'));
+    try {
+      await writeFile(join(workspace, 'tsconfig.json'), JSON.stringify({
+        compilerOptions: { target: 'ES2022', module: 'NodeNext', moduleResolution: 'NodeNext', strict: true, noEmit: true },
+        include: ['*.ts'],
+      }));
+      await writeFile(join(workspace, 'calc.ts'), 'export function add(a: number, b: number): number {\n  return a + b;\n}\n', 'utf-8');
+      const tool = createApplyPatchTool(workspace);
+
+      // 1. Mismatch surfaces closest current numbered lines for immediate self-repair.
+      await expect(
+        tool.execute('tc6', {
+          patch: [
+            '*** Begin Patch',
+            '*** Update File: calc.ts',
+            '@@',
+            ' export function add(a: number, b: number): number {',
+            '-  return a + b + 999;',
+            '+  return a - b;',
+            ' }',
+            '*** End Patch',
+          ].join('\n'),
+        }),
+      ).rejects.toThrow(/Closest current lines[\s\S]*2:   return a \+ b;/);
+
+      // 2. Valid patch introducing a type error surfaces inline post-edit diagnostics.
+      const res = await tool.execute('tc7', {
+        patch: [
+          '*** Begin Patch',
+          '*** Update File: calc.ts',
+          '@@',
+          ' export function add(a: number, b: number): number {',
+          '-  return a + b;',
+          '+  return "not-a-number";',
+          ' }',
+          '*** End Patch',
+        ].join('\n'),
+      });
+      const text = (res.content[0] as { text: string }).text;
+      expect(text).toContain('[Post-edit diagnostics (typescript');
+      expect(text).toContain('TS2322');
+      expect((res.details as { postEditDiagnostics?: unknown[] }).postEditDiagnostics?.length).toBeGreaterThan(0);
+    } finally {
+      await rm(workspace, { recursive: true, force: true });
+    }
+  });
 });

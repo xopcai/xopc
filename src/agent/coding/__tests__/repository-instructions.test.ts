@@ -133,3 +133,34 @@ it('never includes instructions linked outside the repository even with temporar
     await rm(outside, { recursive: true, force: true });
   }
 });
+
+it('discovers CLAUDE.md alongside AGENTS.md with AGENTS.md precedence, deduplicates symlinks, and scopes code_intelligence', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'claude-instructions-'));
+  try {
+    await mkdir(join(root, 'pkg-a'), { recursive: true });
+    await mkdir(join(root, 'pkg-b'), { recursive: true });
+    await writeFile(join(root, 'CLAUDE.md'), 'claude root rule');
+    await writeFile(join(root, 'AGENTS.md'), 'agents root rule');
+    await writeFile(join(root, 'pkg-a/CLAUDE.md'), 'pkg-a claude-only rule');
+    await writeFile(join(root, 'pkg-b/AGENTS.md'), 'pkg-b canonical rule');
+    await symlink(join(root, 'pkg-b/AGENTS.md'), join(root, 'pkg-b/CLAUDE.md'));
+
+    const loader = await RepositoryInstructions.open(root, { isWorkspaceTrusted: () => true });
+    const rootOut = await loader.load('.', true);
+    expect(rootOut).toContain('claude root rule');
+    expect(rootOut).toContain('agents root rule');
+    // AGENTS.md is emitted after CLAUDE.md so it takes precedence.
+    expect(rootOut.indexOf('claude root rule')).toBeLessThan(rootOut.indexOf('agents root rule'));
+    loader.acknowledge();
+
+    const pkgAOut = await loader.forTool('code_intelligence', { action: 'symbols', path: 'pkg-a/index.ts' });
+    expect(pkgAOut).toContain('pkg-a claude-only rule');
+    loader.acknowledge();
+
+    const pkgBOut = await loader.forTool('read_file', { path: 'pkg-b/index.ts' });
+    const occurrences = pkgBOut.split('pkg-b canonical rule').length - 1;
+    expect(occurrences).toBe(1);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

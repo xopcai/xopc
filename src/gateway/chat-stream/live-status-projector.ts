@@ -1083,7 +1083,7 @@ export class LiveStatusProjector {
         ? { phase: 'searching', text: '正在检索工作区记录', ambientText: '正在查找相关记录' }
         : { phase: 'searching', text: 'Searching workspace records', ambientText: 'Looking through records' };
     }
-    if (id === 'review_workspace' || id === 'language_diagnostics') {
+    if (id === 'review_workspace' || id === 'language_diagnostics' || id === 'code_intelligence' || id === 'workspace_checkpoint' || id === 'worktree_delivery') {
       return zh
         ? { phase: 'verifying', text: '正在审查代码与类型检查', ambientText: '正在检查代码质量' }
         : { phase: 'verifying', text: 'Reviewing code diagnostics', ambientText: 'Checking code quality' };
