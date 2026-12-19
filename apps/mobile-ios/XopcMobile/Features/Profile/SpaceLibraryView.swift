@@ -382,8 +382,8 @@ private extension SpaceLibraryView {
             )
         }
         .accessibilityLabel(Text(verbatim: kind.isEmpty
-            ? label("筛选文件类型", "Filter by file type")
-            : label("文件类型：\(typeName(kind))", "File type: \(typeName(kind))")))
+                ? label("筛选文件类型", "Filter by file type")
+                : label("文件类型：\(typeName(kind))", "File type: \(typeName(kind))")))
         .accessibilityIdentifier("space-file-type")
     }
 

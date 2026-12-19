@@ -166,7 +166,9 @@ struct LiveExecutionStatusBar: View {
     private func applyTargetLine(_ nextLine: String, immediate: Bool, markServerStatus: Bool) async {
         let trimmed = nextLine.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
-            if markServerStatus { hasShownServerStatus = true }
+            if markServerStatus {
+                hasShownServerStatus = true
+            }
             return
         }
         // Frame 0 already renders targetPrimaryLine when displayedText is empty;
@@ -177,7 +179,9 @@ struct LiveExecutionStatusBar: View {
             return
         }
         guard trimmed != displayedText else {
-            if markServerStatus { hasShownServerStatus = true }
+            if markServerStatus {
+                hasShownServerStatus = true
+            }
             return
         }
         guard await waitForDwellIfNeeded(immediate: immediate), trimmed != displayedText else { return }
