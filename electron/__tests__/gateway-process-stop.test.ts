@@ -15,6 +15,7 @@ vi.mock('electron', () => ({
     getAppPath: () => process.cwd(),
     isPackaged: false,
   },
+  safeStorage: { isEncryptionAvailable: () => false },
 }));
 
 import { registerEmbeddedGatewayRuntime, registerGatewayConnection, spawnGatewayProcess, stopGatewayProcessAndWait } from '../gateway-process.js';
