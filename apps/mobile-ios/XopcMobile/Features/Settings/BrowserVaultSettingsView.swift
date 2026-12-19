@@ -1,11 +1,21 @@
 import SwiftUI
 
+private enum BrowserVaultTab: Hashable {
+    case credentials
+    case audit
+
+    @MainActor static let options = [
+        SegmentOption(id: Self.credentials, title: "已保存凭据", accessibilityID: "browser-vault-credentials"),
+        SegmentOption(id: Self.audit, title: "使用审计", accessibilityID: "browser-vault-audit")
+    ]
+}
+
 struct BrowserVaultSettingsView: View {
     let configuration: GatewayConfiguration
 
     @State private var unlocked = false
     @State private var unlockError: String?
-    @State private var selectedTab = 0
+    @State private var selectedTab = BrowserVaultTab.credentials
     @State private var entries: [BrowserVaultLogin] = []
     @State private var auditEntries: [BrowserVaultAuditEntry] = []
     @State private var keyProtection: BrowserVaultKeyProtection?
@@ -78,11 +88,9 @@ struct BrowserVaultSettingsView: View {
     private var contentList: some View {
         List {
             Section {
-                Picker("视图", selection: $selectedTab) {
-                    Text("已保存凭据").tag(0)
-                    Text("使用审计").tag(1)
+                SegmentedTabs(options: BrowserVaultTab.options, selected: selectedTab, label: "视图") { tab in
+                    selectedTab = tab
                 }
-                .pickerStyle(.segmented)
                 if let keyProtection {
                     Label(keyProtection.detail, systemImage: "checkmark.shield")
                         .font(.caption)
@@ -103,16 +111,16 @@ struct BrowserVaultSettingsView: View {
                 }
             }
 
-            if selectedTab == 0 {
+            if selectedTab == .credentials {
                 if loading {
                     ProgressView()
-                } else if !canManage && errorMessage == nil {
+                } else if !canManage, errorMessage == nil {
                     Section {
                         Text("当前移动设备仅启用了接管期安全填充与即时保存。如需在手机端全局管理凭据库，请在桌面端为该设备授予 vault.manage 权限。")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
-                } else if canManage && filteredEntries.isEmpty {
+                } else if canManage, filteredEntries.isEmpty {
                     Section {
                         Text(entries.isEmpty ? "暂无保存的网站凭据" : "未找到匹配的凭据")
                             .foregroundStyle(.secondary)
@@ -179,26 +187,7 @@ struct BrowserVaultSettingsView: View {
                 } else {
                     Section("最近操作 (\(auditEntries.count))") {
                         ForEach(auditEntries) { item in
-                            VStack(alignment: .leading, spacing: 3) {
-                                HStack {
-                                    Text(verbatim: auditActionLabel(item.action))
-                                        .font(.subheadline.weight(.semibold))
-                                    Spacer()
-                                    Text(Date(timeIntervalSince1970: item.timestamp / 1000.0), style: .relative)
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-                                }
-                                if let origin = item.origin {
-                                    Text(verbatim: origin)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                                if let actor = item.actorLabel {
-                                    Text(verbatim: actor)
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
+                            BrowserVaultAuditRow(item: item)
                         }
                     }
                 }
@@ -246,7 +235,7 @@ struct BrowserVaultSettingsView: View {
             canManage = list.canManage == true
             keyProtection = list.keyProtection
             if canManage {
-                auditEntries = (try? await client.browserVaultAudit(limit: 50)) ?? []
+                auditEntries = await (try? client.browserVaultAudit(limit: 50)) ?? []
             }
         } catch let GatewayClientError.http(statusCode, _) where statusCode == 403 || statusCode == 409 {
             canManage = false
@@ -281,17 +270,44 @@ struct BrowserVaultSettingsView: View {
             errorMessage = error.localizedDescription
         }
     }
+}
+
+private struct BrowserVaultAuditRow: View {
+    let item: BrowserVaultAuditEntry
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack {
+                Text(verbatim: auditActionLabel(item.action))
+                    .font(.subheadline.weight(.semibold))
+                Spacer()
+                Text(Date(timeIntervalSince1970: item.timestamp / 1000.0), style: .relative)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            if let origin = item.origin {
+                Text(verbatim: origin)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if let actor = item.actorLabel {
+                Text(verbatim: actor)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
 
     private func auditActionLabel(_ action: String) -> String {
         switch action {
-        case "fill_password": return "填充账号密码"
-        case "fill_totp": return "填入 2FA 验证码"
-        case "takeover_save": return "接管期保存凭据"
-        case "create": return "新增凭据"
-        case "update": return "更新凭据"
-        case "delete": return "删除凭据"
-        case "import_csv": return "CSV 批量导入"
-        default: return action
+        case "fill_password": "填充账号密码"
+        case "fill_totp": "填入 2FA 验证码"
+        case "takeover_save": "接管期保存凭据"
+        case "create": "新增凭据"
+        case "update": "更新凭据"
+        case "delete": "删除凭据"
+        case "import_csv": "CSV 批量导入"
+        default: action
         }
     }
 }

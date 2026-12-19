@@ -16,9 +16,9 @@ enum BiometricAuth {
         var canEvaluateError: NSError?
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &canEvaluateError) else {
             #if targetEnvironment(simulator)
-            return .authenticated
+                return .authenticated
             #else
-            return .failed(canEvaluateError?.localizedDescription ?? String(localized: "设备未启用面容 ID、触控 ID 或锁屏密码"))
+                return .failed(canEvaluateError?.localizedDescription ?? String(localized: "设备未启用面容 ID、触控 ID 或锁屏密码"))
             #endif
         }
         return await withCheckedContinuation { continuation in
