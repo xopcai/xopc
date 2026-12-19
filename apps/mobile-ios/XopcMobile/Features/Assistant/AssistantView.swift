@@ -1726,7 +1726,7 @@ struct AssistantView<Dock: View>: View {
                     Task { await state.stop(using: GatewayClient(configuration: configuration)) }
                 } : nil
             )
-            .id(state.runProgress.runID ?? "sending")
+            .id("live-execution-agent")
         } else if isAssistantConversation, state.isRunActive, state.errorMessage == nil,
                   state.clarification == nil, state.activePendingSecretRequest == nil,
                   state.runProgress.runningTool != nil || !hasVisibleAssistantReplyAfterLastUser
@@ -1744,7 +1744,7 @@ struct AssistantView<Dock: View>: View {
                     Task { await state.stop(using: GatewayClient(configuration: configuration)) }
                 }
             )
-            .id(state.runID ?? "sending")
+            .id("live-execution-assistant")
         }
     }
 
