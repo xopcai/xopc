@@ -4415,19 +4415,37 @@ class MainScreenTest {
   }
 
   @Test
-  fun restoredPendingInputBlocksNewSendAndOffersExplicitRetry() {
-    var retries = 0
+  fun failedQueuedInputRendersInlineWithoutBlockingDirectSend() {
+    var retriedId: String? = null
     val id = "11111111-2222-3333-4444-555555555555"
+    val messageId = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
     composeTestRule.setContent {
-      MainContent(selectedTab = HomeTab.Assistant, onSelectTab = {},
-        connection = ConnectionUiState(profile = GatewayProfile("gateway", "Test", "key", "device", emptyList(), ""),
-          selectedConversationId = id, draftText = "New draft", pendingInput = PendingInput(id, "Unconfirmed input"),
-          realtimeStatus = "connected"), onRetryPendingInput = { retries++ })
+      MainContent(
+        selectedTab = HomeTab.Assistant,
+        onSelectTab = {},
+        connection = ConnectionUiState(
+          profile = GatewayProfile("gateway", "Test", "key", "device", emptyList(), ""),
+          selectedConversationId = id,
+          draftText = "New draft",
+          draftModelReady = true,
+          queuedInputs = listOf(
+            ai.xopc.mobile.gateway.QueuedChatInput(
+              conversationId = id,
+              transcriptId = "transcript-1",
+              input = PendingInput(messageId, "Failed inline message"),
+              failed = true,
+            ),
+          ),
+          realtimeStatus = "connected",
+        ),
+        onRetryQueuedInput = { retriedId = it },
+      )
     }
-    composeTestRule.onNodeWithText("Unconfirmed input").assertExists()
-    composeTestRule.onNodeWithTag("assistant-send").assertIsNotEnabled()
-    composeTestRule.onNodeWithTag("assistant-retry").assertIsEnabled().performClick()
-    assert(retries == 1)
+    composeTestRule.onNodeWithText("Failed inline message", useUnmergedTree = true).assertExists()
+    composeTestRule.onNodeWithTag("assistant-pending").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("assistant-send").assertIsEnabled()
+    composeTestRule.onNodeWithTag("message-retry-$messageId").assertIsEnabled().performClick()
+    assert(retriedId == messageId)
   }
 
   @Test

@@ -386,6 +386,7 @@ internal fun retainUnsavedLiveMessages(
   liveMessages: List<ConversationMessage>,
   savedMessages: List<ConversationMessage>,
   activeRunId: String?,
+  confirmedIds: Set<String> = emptySet(),
 ): List<ConversationMessage> {
   if (liveMessages.isEmpty()) return emptyList()
   val savedSurfaceIds = savedMessages.flatMap { it.a2uiSurfaces }.mapTo(hashSetOf()) { it.id }
@@ -403,7 +404,12 @@ internal fun retainUnsavedLiveMessages(
       live.a2uiSurfaces.all { it.id in savedSurfaceIds } &&
       live.chatPreviews.all { (it.id to it.sourceHash) in savedPreviewKeys } &&
       live.mcpAppSurfaces.all { it.surfaceId in savedMcpAppIds }
-    savedMessages.any { live.id in it.sourceIds } ||
+    live.id in confirmedIds ||
+      savedMessages.any { live.id in it.sourceIds || live.id == it.renderId } ||
+      (live.role == "user" && live.id.startsWith("steer:") && !live.turnId.isNullOrBlank() && live.text.isNotBlank() &&
+        savedMessages.any { saved ->
+          saved.role == "user" && saved.turnId == live.turnId && saved.text.trim() == live.text.trim()
+        }) ||
       allRichSurfacesSaved ||
       ((live.answerConfirmed || turnFinished) &&
         live.role == "assistant" && !live.turnId.isNullOrBlank() && live.text.isNotBlank() && !hasRichSurface &&
@@ -419,7 +425,7 @@ internal fun chatPresentationMessages(history: List<ConversationMessage>, live: 
 
 /** Build the persisted projection only when history changes, independently of streaming deltas. */
 internal class ChatPresentationHistory(history: List<ConversationMessage>) {
-  private val saved = history.flatMapTo(hashSetOf()) { it.sourceIds }
+  private val saved = history.flatMapTo(hashSetOf()) { it.sourceIds + it.renderId }
   private val prefix: List<ConversationMessage>
   private val last: ConversationMessage?
   init {
