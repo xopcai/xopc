@@ -2,7 +2,9 @@ import { randomUUID } from 'node:crypto';
 import {
   AGENT_OVERLAY_HOST_ID,
   AGENT_OVERLAY_STOP_BINDING,
+  AGENT_OVERLAY_TAKEOVER_BINDING,
   AGENT_PICKER_HOST_ID,
+  buildAgentOverlayDockRectsScript,
   buildAgentOverlayScript,
   buildAgentOverlayVisibilityScript,
   buildQueryDomScript,
@@ -24,6 +26,7 @@ import {
   WEBMCP_DISCOVER_SCRIPT,
   verifyBrowserResult,
   type AgentOverlayState,
+  type AgentOverlayTargetRect,
   type BrowserActionInput,
   type BrowserControlResult,
   type BrowserExtractInput,
@@ -451,7 +454,9 @@ interface BufferedNetworkRecord {
 export class ElectronManagedBrowserExecutor {
   private readonly caches = new Map<string, ManagedObservationCache>();
   private onOverlayStop?: (wc: Electron.WebContents) => void;
+  private onOverlayTakeover?: (wc: Electron.WebContents) => void;
   private readonly lastOverlayLabel = new WeakMap<Electron.WebContents, string>();
+  private readonly overlayDockRects = new WeakMap<Electron.WebContents, { takeover?: AgentOverlayTargetRect; stop?: AgentOverlayTargetRect }>();
   private readonly cdpGuarded = new WeakMap<
     Electron.WebContents,
     { listener: (event: Electron.Event, method: string, params: unknown) => void; onDetach: () => void }
@@ -517,6 +522,7 @@ export class ElectronManagedBrowserExecutor {
     this.inFlightCaptures.delete(wc);
     this.noClosedShadowGeneration.delete(wc);
     this.webMcpCache.delete(wc);
+    this.overlayDockRects.delete(wc);
 
     if (wc.isDestroyed()) return;
     const dbg = wc.debugger;
@@ -564,6 +570,14 @@ export class ElectronManagedBrowserExecutor {
     this.onOverlayStop = handler;
   }
 
+  setOverlayTakeoverHandler(handler: ((wc: Electron.WebContents) => void) | undefined): void {
+    this.onOverlayTakeover = handler;
+  }
+
+  getOverlayDockRects(wc: Electron.WebContents): { takeover?: AgentOverlayTargetRect; stop?: AgentOverlayTargetRect } | undefined {
+    return this.overlayDockRects.get(wc);
+  }
+
   private async runInOverlayWorld<T>(wc: Electron.WebContents, code: string): Promise<T | undefined> {
     if (wc.isDestroyed()) return undefined;
     const dbg = wc.debugger;
@@ -598,6 +612,49 @@ export class ElectronManagedBrowserExecutor {
     if (state.label) this.lastOverlayLabel.set(wc, state.label);
     else if (state.phase === 'idle') this.lastOverlayLabel.delete(wc);
     await this.runInOverlayWorld(wc, buildAgentOverlayScript(state)).catch(() => {});
+    if (state.phase === 'idle' || (!state.showStop && !state.showTakeover)) {
+      this.overlayDockRects.delete(wc);
+      return;
+    }
+    const rects = await this.runInOverlayWorld<{ takeover?: AgentOverlayTargetRect; stop?: AgentOverlayTargetRect } | null>(
+      wc,
+      buildAgentOverlayDockRectsScript(),
+    ).catch(() => null);
+    if (rects && (rects.takeover || rects.stop)) {
+      this.overlayDockRects.set(wc, rects);
+    }
+  }
+
+  private actionOverlayText(
+    wc: Electron.WebContents,
+    kind: 'click' | 'hover' | 'fill' | 'check' | 'uncheck' | 'select' | 'upload' | 'drag',
+    targetName?: string,
+  ): string {
+    const prev = this.lastOverlayLabel.get(wc);
+    const zh = typeof prev === 'string' && /[\u4e00-\u9fff]/.test(prev);
+    const trimmed = targetName?.trim().replace(/\s+/g, ' ').slice(0, 22);
+    if (zh) {
+      switch (kind) {
+        case 'click': return trimmed ? `点击 ${trimmed}` : '正在点击…';
+        case 'hover': return trimmed ? `查看 ${trimmed}` : '正在查看…';
+        case 'fill': return trimmed ? `输入 ${trimmed}` : '正在输入…';
+        case 'check': return trimmed ? `勾选 ${trimmed}` : '正在勾选…';
+        case 'uncheck': return trimmed ? `取消勾选 ${trimmed}` : '取消勾选…';
+        case 'select': return trimmed ? `选择 ${trimmed}` : '正在选择…';
+        case 'upload': return '正在上传文件…';
+        case 'drag': return '正在拖拽…';
+      }
+    }
+    switch (kind) {
+      case 'click': return trimmed ? `Clicking ${trimmed}` : 'Clicking...';
+      case 'hover': return trimmed ? `Viewing ${trimmed}` : 'Viewing...';
+      case 'fill': return trimmed ? `Typing in ${trimmed}` : 'Typing...';
+      case 'check': return trimmed ? `Checking ${trimmed}` : 'Checking...';
+      case 'uncheck': return trimmed ? `Unchecking ${trimmed}` : 'Unchecking...';
+      case 'select': return trimmed ? `Selecting ${trimmed}` : 'Selecting...';
+      case 'upload': return 'Uploading file...';
+      case 'drag': return 'Dragging...';
+    }
   }
 
   async updateFloatingPill(wc: Electron.WebContents, label: string | null): Promise<void> {
@@ -610,12 +667,20 @@ export class ElectronManagedBrowserExecutor {
       phase: 'acting',
       label,
       showStop: true,
+      showTakeover: true,
     });
   }
 
-  private flashActionRipple(wc: Electron.WebContents, x: number, y: number): void {
+  private flashActionRipple(
+    wc: Electron.WebContents,
+    x: number,
+    y: number,
+    targetRect?: AgentOverlayTargetRect,
+    labelOverride?: string,
+    ripple = true,
+  ): void {
     if (wc.isDestroyed() || !wc.getURL() || !Number.isFinite(x) || !Number.isFinite(y)) return;
-    const label = this.lastOverlayLabel.get(wc);
+    const label = labelOverride ?? this.lastOverlayLabel.get(wc);
     void this.runInOverlayWorld(
       wc,
       buildAgentOverlayScript({
@@ -623,8 +688,10 @@ export class ElectronManagedBrowserExecutor {
         ...(label ? { label } : {}),
         x,
         y,
-        ripple: true,
+        ...(targetRect ? { targetRect } : {}),
+        ripple,
         showStop: true,
+        showTakeover: true,
       }),
     ).catch(() => {});
   }
@@ -653,6 +720,10 @@ export class ElectronManagedBrowserExecutor {
           name: AGENT_OVERLAY_STOP_BINDING,
           executionContextName: XOPC_OVERLAY_WORLD_NAME,
         }).catch(() => {});
+        await dbg.sendCommand('Runtime.addBinding', {
+          name: AGENT_OVERLAY_TAKEOVER_BINDING,
+          executionContextName: XOPC_OVERLAY_WORLD_NAME,
+        }).catch(() => {});
         await dbg.sendCommand('Target.setAutoAttach', {
           autoAttach: true,
           waitForDebuggerOnStart: false,
@@ -666,6 +737,8 @@ export class ElectronManagedBrowserExecutor {
             const p = params as { name?: string };
             if (p.name === AGENT_OVERLAY_STOP_BINDING) {
               this.onOverlayStop?.(wc);
+            } else if (p.name === AGENT_OVERLAY_TAKEOVER_BINDING) {
+              this.onOverlayTakeover?.(wc);
             }
             return;
           }
@@ -2138,7 +2211,7 @@ export class ElectronManagedBrowserExecutor {
             return { x, y };
           })()`,
         );
-        this.flashActionRipple(wc, coords.x, coords.y);
+        this.flashActionRipple(wc, coords.x, coords.y, undefined, this.actionOverlayText(wc, 'click'));
         await this.dispatchClickCoords(wc, coords.x, coords.y);
         await settle();
         if (wc.isLoading()) await this.waitForLoad(wc, 8_000, signal);
@@ -2153,6 +2226,7 @@ export class ElectronManagedBrowserExecutor {
       }
 
       if (input.action === 'hover_at') {
+        this.flashActionRipple(wc, Math.round(input.x), Math.round(input.y), undefined, this.actionOverlayText(wc, 'hover'), false);
         const zoom = typeof wc.getZoomFactor === 'function' ? wc.getZoomFactor() : 1;
         wc.sendInputEvent({ type: 'mouseMove', x: Math.round(input.x * zoom), y: Math.round(input.y * zoom) });
         await settle(120);
@@ -2190,7 +2264,9 @@ export class ElectronManagedBrowserExecutor {
           };
         }
         if (!toPt) return fail('TARGET_NOT_FOUND', `Drag destination "${input.toRef ?? ''}" was not found.`);
+        this.flashActionRipple(wc, fromPt.x, fromPt.y, undefined, this.actionOverlayText(wc, 'drag'));
         await this.dispatchDragCoords(wc, fromPt.x, fromPt.y, toPt.x, toPt.y, input.steps);
+        this.flashActionRipple(wc, toPt.x, toPt.y, undefined, this.actionOverlayText(wc, 'drag'), false);
         await settle();
         const observation = await observeResult();
         return {
@@ -2232,11 +2308,12 @@ export class ElectronManagedBrowserExecutor {
       let risk: BrowserRiskLevel = 'draft';
       if (input.action === 'hover' && inspected?.center) {
         risk = 'read';
+        this.flashActionRipple(wc, inspected.center.x, inspected.center.y, inspected.bounds, this.actionOverlayText(wc, 'hover', inspected.name), false);
         const zoom = typeof wc.getZoomFactor === 'function' ? wc.getZoomFactor() : 1;
         wc.sendInputEvent({ type: 'mouseMove', x: Math.round(inspected.center.x * zoom), y: Math.round(inspected.center.y * zoom) });
       } else if (input.action === 'click' && inspected?.center && normalizedRef) {
         this.blockedNavigations.delete(wc);
-        this.flashActionRipple(wc, inspected.center.x, inspected.center.y);
+        this.flashActionRipple(wc, inspected.center.x, inspected.center.y, inspected.bounds, this.actionOverlayText(wc, 'click', inspected.name));
         if (inspected.tagName === 'LABEL' || inspected.kind && ['link', 'button', 'checkbox', 'radio'].includes(inspected.kind)) {
           // Semantic activation does not require the browser view to be presented or focused.
           const activated = await this.runIsolated<EmbeddedDomInspectResult>(
@@ -2247,7 +2324,9 @@ export class ElectronManagedBrowserExecutor {
           await this.dispatchClickCoords(wc, inspected.center.x, inspected.center.y);
         }
       } else if (input.action === 'fill' && normalizedRef) {
-        if (inspected?.center) this.flashActionRipple(wc, inspected.center.x, inspected.center.y);
+        if (inspected?.center) {
+          this.flashActionRipple(wc, inspected.center.x, inspected.center.y, inspected.bounds, this.actionOverlayText(wc, 'fill', inspected.name));
+        }
         const isCombo = inspected?.role === 'combobox';
         if (isCombo && inspected?.center) {
           await this.dispatchClickCoords(wc, inspected.center.x, inspected.center.y);
@@ -2279,7 +2358,7 @@ export class ElectronManagedBrowserExecutor {
           wc.sendInputEvent({ type: 'keyUp', keyCode: 'Return' });
         }
       } else if (input.action === 'check' && inspected?.center && normalizedRef) {
-        this.flashActionRipple(wc, inspected.center.x, inspected.center.y);
+        this.flashActionRipple(wc, inspected.center.x, inspected.center.y, inspected.bounds, this.actionOverlayText(wc, input.checked ? 'check' : 'uncheck', inspected.name));
         const currentlyChecked = inspected.states?.includes('checked') === true;
         if (currentlyChecked !== input.checked) {
           if (inspected.kind === 'checkbox' || inspected.kind === 'radio') {
@@ -2292,7 +2371,9 @@ export class ElectronManagedBrowserExecutor {
           }
         }
       } else if (input.action === 'select' && normalizedRef) {
-        if (inspected?.center) this.flashActionRipple(wc, inspected.center.x, inspected.center.y);
+        if (inspected?.center) {
+          this.flashActionRipple(wc, inspected.center.x, inspected.center.y, inspected.bounds, this.actionOverlayText(wc, 'select', inspected.name));
+        }
         const applied = await this.runIsolated<{ ok: boolean; reason?: string }>(
           wc,
           buildEmbeddedDomScript({ op: 'apply_select', ref: normalizedRef, value: input.value }),
@@ -2344,7 +2425,7 @@ export class ElectronManagedBrowserExecutor {
         }
         if (!uploadedDirectly) {
           if (!inspected?.center) return fail('TARGET_NOT_FOUND', `Upload target "${input.ref}" not found.`);
-          this.flashActionRipple(wc, inspected.center.x, inspected.center.y);
+          this.flashActionRipple(wc, inspected.center.x, inspected.center.y, inspected.bounds, this.actionOverlayText(wc, 'upload', inspected.name));
           const transport = {
             send: <T = unknown>(method: string, params?: Record<string, unknown>) =>
               dbg.sendCommand(method, params ?? {}) as Promise<T>,

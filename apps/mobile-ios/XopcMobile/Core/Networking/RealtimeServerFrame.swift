@@ -32,6 +32,8 @@ struct RealtimeServerFrame: Decodable {
             conversationId: payload.data?.conversationId, sessionUnread: sessionUnread,
             toolCallId: body?.toolCallId, toolActivity: body?.activity, liveStatus: body?.liveStatus, textSurface: body?.textSurface,
             a2uiSurfaces: body?.a2uiSurfaces ?? [],
+            chatPreviews: body?.chatPreviews ?? [],
+            mcpAppSurfaces: body?.mcpAppSurfaces ?? [],
             userMessage: body?.userMessage
         )
     }
@@ -144,8 +146,12 @@ struct RealtimeRunPayload: Decodable {
     let deliveries: [HistoryProductDelivery]?
     let kind: String?
     let surfaceId: String?
+    let title: String?
+    let preferredDisplayMode: String?
     let revision: Int?
     let operation: String?
+    let closeReason: String?
+    let lastSubmission: ChatA2uiSubmissionReceipt?
     let messagesV1: [JSONValue]?
     let messagesV09: [JSONValue]?
 
@@ -166,12 +172,26 @@ struct RealtimeRunPayload: Decodable {
     var a2uiSurfaces: [ChatA2uiSurface] {
         if kind == "a2ui_surface", let surfaceId, let revision, revision > 0 {
             let surface = ChatA2uiSurface(
-                surfaceId: surfaceId, messagesV1: operation == "open" ? messagesV1 : nil,
+                surfaceId: surfaceId,
+                title: title,
+                preferredDisplayMode: preferredDisplayMode,
+                messagesV1: operation == "open" ? messagesV1 : nil,
                 messagesV09: operation == "open" ? messagesV09 : nil,
-                revision: revision, status: operation == "close" ? "closed" : status
+                revision: revision,
+                status: operation == "close" ? "closed" : status,
+                closeReason: closeReason,
+                lastSubmission: lastSubmission
             )
             return surface.hasValidID ? [surface] : []
         }
         return (deliveries ?? []).compactMap { $0.presentation?.a2uiSurface }
+    }
+
+    var chatPreviews: [ChatPreviewSurface] {
+        (deliveries ?? []).compactMap { $0.presentation?.chatPreview }
+    }
+
+    var mcpAppSurfaces: [ChatMcpAppSurface] {
+        (deliveries ?? []).compactMap { $0.presentation?.mcpAppSurface }
     }
 }

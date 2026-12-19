@@ -164,7 +164,8 @@ describe('ui-surfaces HTTP routes', () => {
     const response = await createApp().request(`/api/ui-surfaces/${surfaceId}?version=v0.9`);
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ ok: true, surface: {
-      surfaceId, conversationId: 'conv-1', status: 'active', revision: 2,
+      surfaceId, conversationId: 'conv-1', title: 'Native card', preferredDisplayMode: 'inline',
+      status: 'active', closeReason: null, fallbackMarkdown: 'Native card', lastSubmission: null, revision: 2,
       messagesV09: [
         { version: A2UI_PROTOCOL_V09, createSurface: { surfaceId, catalogId: A2UI_V09_BASIC_CATALOG_ID } },
         { version: A2UI_PROTOCOL_V09, updateComponents: { surfaceId,

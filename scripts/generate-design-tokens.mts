@@ -697,6 +697,7 @@ function renderHarmonyColorJson(): string {
   push('theme_on_accent_ink', THEME_PALETTES.default.dark.accent.on);
   push('theme_scrim_light', SEMANTIC_STATUS.light.scrim.argb);
   push('theme_scrim_dark', SEMANTIC_STATUS.dark.scrim.argb);
+  push('theme_browser_preview_background', '#0B0D10');
   push('theme_warning_fill_light', SEMANTIC_STATUS.light.warning.soft);
   push('theme_warning_foreground_light', SEMANTIC_STATUS.light.warning.fg);
   push('theme_warning_fill_dark', SEMANTIC_STATUS.dark.warning.soft);

@@ -161,9 +161,22 @@ export function BrowserVaultPanel({ zh }: { zh: boolean }) {
   }, [isEditingFinancial, zh]);
 
   const policyBadge = (policy: BrowserVaultPolicy) => {
-    if (policy === 'manual_only') return zh ? '仅人工接管' : 'Manual only';
-    if (policy === 'auto') return zh ? '自动填充' : 'Auto-fill';
-    return zh ? '填充前确认' : 'Ask first';
+    if (policy === 'manual_only') return zh ? '仅手动' : 'Manual';
+    if (policy === 'auto') return zh ? '自动填' : 'Auto';
+    return zh ? '每次询问' : 'Ask';
+  };
+
+  const handleQuickPolicy = async (entry: BrowserVaultEntry, nextPolicy: BrowserVaultPolicy) => {
+    if (entry.policy === nextPolicy || (entry.sensitiveOrigin && nextPolicy === 'auto')) return;
+    setError('');
+    setNotice('');
+    try {
+      const updated = await updateBrowserVaultEntry(entry.id, { policy: nextPolicy });
+      setEntries((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+      setNotice(zh ? `已将「${entry.label}」策略设为「${policyBadge(nextPolicy)}」。` : `Policy for ${entry.label} updated.`);
+    } catch (err) {
+      setError(vaultErrorText(err, zh));
+    }
   };
 
   const filtered = useMemo(() => {
@@ -282,7 +295,7 @@ export function BrowserVaultPanel({ zh }: { zh: boolean }) {
   const inputClass = 'w-full rounded-lg border border-edge bg-surface-panel px-3 py-2 text-sm text-fg placeholder:text-fg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent';
 
   return (
-    <section className="rounded-2xl bg-surface-base p-4 sm:p-5" aria-label={zh ? '凭据保险箱' : 'Credential Vault'}>
+    <section className="rounded-2xl bg-surface-base p-4 sm:p-5" aria-label={zh ? '密码本' : 'Password Book'}>
       <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div className="flex min-w-[min(100%,18rem)] flex-1 items-start gap-2.5">
           <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl bg-accent/10 text-accent" aria-hidden>
@@ -290,7 +303,7 @@ export function BrowserVaultPanel({ zh }: { zh: boolean }) {
           </span>
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-sm font-semibold text-fg">{zh ? '凭据保险箱' : 'Credential Vault'}</h2>
+              <h2 className="text-sm font-semibold text-fg">{zh ? '密码本' : 'Password Book'}</h2>
               {keyProtection ? (
                 <span
                   title={keyProtection.detail}
@@ -529,7 +542,7 @@ export function BrowserVaultPanel({ zh }: { zh: boolean }) {
                 activeTab === 'credentials' ? 'bg-surface-base text-fg shadow-xs' : 'text-fg-muted hover:text-fg'
               }`}
             >
-              {zh ? `站点凭据 (${entries.length})` : `Logins (${entries.length})`}
+              {zh ? `已保存账号 (${entries.length})` : `Saved logins (${entries.length})`}
             </button>
             <button
               type="button"
@@ -541,7 +554,7 @@ export function BrowserVaultPanel({ zh }: { zh: boolean }) {
               }`}
             >
               <History className="size-3" aria-hidden />
-              {zh ? '安全审计' : 'Audit log'}
+              {zh ? '使用记录' : 'History'}
             </button>
           </div>
           {activeTab === 'credentials' && entries.length > 0 ? (
@@ -549,9 +562,9 @@ export function BrowserVaultPanel({ zh }: { zh: boolean }) {
               {(
                 [
                   ['all', zh ? '全部' : 'All'],
-                  ['ask', zh ? '填充前确认' : 'Ask'],
+                  ['ask', zh ? '每次询问' : 'Ask'],
                   ['manual_only', zh ? '仅手动' : 'Manual'],
-                  ['auto', zh ? '自动填充' : 'Auto'],
+                  ['auto', zh ? '自动填' : 'Auto'],
                   ['totp', '2FA'],
                 ] as const
               ).map(([value, label]) => (
@@ -599,7 +612,7 @@ export function BrowserVaultPanel({ zh }: { zh: boolean }) {
                           ? 'bg-emerald-500/10 text-success'
                           : 'bg-rose-500/10 text-danger'
                       }`}>
-                        {item.outcome}
+                        {item.outcome === 'ok' ? (zh ? '已完成' : 'Done') : (zh ? '已拦截' : 'Blocked')}
                       </span>
                       {item.origin ? <span className="truncate text-fg-muted">{item.origin}</span> : null}
                     </div>
@@ -687,6 +700,35 @@ export function BrowserVaultPanel({ zh }: { zh: boolean }) {
                     </>
                   ) : null}
                 </div>
+                {canManage ? (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1.5">
+                    {(['ask', 'manual_only', 'auto'] as const).map((option) => {
+                      const blocked = Boolean(entry.sensitiveOrigin && option === 'auto');
+                      const selected = entry.policy === option;
+                      return (
+                        <button
+                          key={option}
+                          type="button"
+                          disabled={blocked}
+                          title={blocked ? (zh ? '金融网站不支持自动填入' : 'Financial sites do not allow auto-fill') : undefined}
+                          onClick={() => void handleQuickPolicy(entry, option)}
+                          className={`h-6 rounded-md border px-2 text-[11px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
+                            selected
+                              ? 'border-accent/40 bg-accent-soft text-accent-fg'
+                              : 'border-edge bg-surface-base text-fg-muted hover:bg-surface-hover hover:text-fg'
+                          }`}
+                        >
+                          {policyBadge(option)}
+                        </button>
+                      );
+                    })}
+                    {entry.sensitiveOrigin ? (
+                      <span className="text-[11px] text-warning-fg">
+                        {zh ? '金融网站仅支持人工接管时手动填入' : 'Financial sites require manual fill'}
+                      </span>
+                    ) : null}
+                  </div>
+                ) : null}
                 {entry.notes ? <p className="truncate text-[11px] text-fg-subtle">{entry.notes}</p> : null}
               </div>
               {canManage && <div className="flex shrink-0 items-center gap-1">

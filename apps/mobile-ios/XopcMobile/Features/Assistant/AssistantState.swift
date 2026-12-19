@@ -702,24 +702,13 @@ final class AssistantState {
                     saved[index].isPending = true
                 }
             }
-            let previousSurfaces = Dictionary(messages.flatMap(\.a2uiSurfaces).map { ($0.id, $0) }, uniquingKeysWith: { $0.merging($1) })
-            for index in saved.indices where !saved[index].a2uiSurfaces.isEmpty {
-                saved[index].a2uiSurfaces = saved[index].a2uiSurfaces.map {
-                    previousSurfaces[$0.id].map($0.merging) ?? $0
-                }
-            }
-            let savedSurfaces = Set(saved.flatMap(\.a2uiSurfaces).map(\.id))
-            let savedIDs = Set(saved.flatMap { [$0.id, $0.scrollID] })
+            mergeSavedRichUI(into: &saved)
             if let runID {
                 runProgress.begin(runID)
             }
             runProgress.restore(history.session.messages)
             streamBuffer.confirmSavedReplies(saved, visible: messages)
-            let live = messages.filter { message in
-                let pendingSurface = message.id.hasPrefix("a2ui:") && message.a2uiSurfaces.contains { !savedSurfaces.contains($0.id) }
-                return (pendingSurface || streamBuffer.containsLive(message.id) || (retainLive && message.isPending))
-                    && !savedIDs.contains(message.id) && !savedIDs.contains(message.scrollID)
-            }
+            let live = retainedLiveMessages(saved: saved, retainLive: retainLive)
             streamBuffer.confirm(Set(saved.filter { !$0.isPending }.map(\.id)))
             messages = saved + live
             loadedHistorySeq = history.pagination.revision
@@ -752,6 +741,8 @@ final class AssistantState {
             flushStream()
         }
         applyA2uiSurfaces(event.a2uiSurfaces, runID: runID)
+        applyChatPreviews(event.chatPreviews, runID: runID)
+        applyMcpAppSurfaces(event.mcpAppSurfaces, runID: runID)
         if event.isTerminal {
             runProgress.status = event.name == "error" ? "error" : event.status ?? "success"
             streamGap = false
@@ -803,6 +794,33 @@ final class AssistantState {
         }
     }
 
+    private func mergeSavedRichUI(into saved: inout [TimelineMessage]) {
+        let previousSurfaces = Dictionary(messages.flatMap(\.a2uiSurfaces).map { ($0.id, $0) }, uniquingKeysWith: { $0.merging($1) })
+        let previousMcpApps = Dictionary(messages.flatMap(\.mcpAppSurfaces).map { ($0.id, $0) }, uniquingKeysWith: { $0.merging($1) })
+        for index in saved.indices {
+            if !saved[index].a2uiSurfaces.isEmpty {
+                saved[index].a2uiSurfaces = saved[index].a2uiSurfaces.map { previousSurfaces[$0.id].map($0.merging) ?? $0 }
+            }
+            if !saved[index].mcpAppSurfaces.isEmpty {
+                saved[index].mcpAppSurfaces = saved[index].mcpAppSurfaces.map { previousMcpApps[$0.id].map($0.merging) ?? $0 }
+            }
+        }
+    }
+
+    private func retainedLiveMessages(saved: [TimelineMessage], retainLive: Bool) -> [TimelineMessage] {
+        let savedSurfaces = Set(saved.flatMap(\.a2uiSurfaces).map(\.id))
+        let savedPreviews = Set(saved.flatMap(\.chatPreviews).map(\.uniqueKey))
+        let savedMcpApps = Set(saved.flatMap(\.mcpAppSurfaces).map(\.id))
+        let savedIDs = Set(saved.flatMap { [$0.id, $0.scrollID] })
+        return messages.filter { message in
+            guard !savedIDs.contains(message.id), !savedIDs.contains(message.scrollID) else { return false }
+            let pendingSurface = message.id.hasPrefix("a2ui:") && message.a2uiSurfaces.contains { !savedSurfaces.contains($0.id) }
+            let pendingPreview = message.id.hasPrefix("preview:") && message.chatPreviews.contains { !savedPreviews.contains($0.uniqueKey) }
+            let pendingMcpApp = message.id.hasPrefix("mcp-app:") && message.mcpAppSurfaces.contains { !savedMcpApps.contains($0.id) }
+            return pendingSurface || pendingPreview || pendingMcpApp || streamBuffer.containsLive(message.id) || (retainLive && message.isPending)
+        }
+    }
+
     private func applyA2uiSurfaces(_ surfaces: [ChatA2uiSurface], runID: String) {
         for surface in surfaces {
             if let index = messages.firstIndex(where: { $0.a2uiSurfaces.contains { $0.id == surface.id } }) {
@@ -813,6 +831,36 @@ final class AssistantState {
                 messages.append(TimelineMessage(
                     id: "a2ui:\(surface.id)", role: "assistant", text: "", isPending: false,
                     turnId: runID, a2uiSurfaces: [surface]
+                ))
+            }
+        }
+    }
+
+    private func applyChatPreviews(_ previews: [ChatPreviewSurface], runID: String) {
+        for preview in previews {
+            if let index = messages.firstIndex(where: { $0.chatPreviews.contains { $0.id == preview.id } }) {
+                messages[index].chatPreviews = messages[index].chatPreviews.map {
+                    $0.id == preview.id ? preview : $0
+                }
+            } else {
+                messages.append(TimelineMessage(
+                    id: "preview:\(preview.uniqueKey)", role: "assistant", text: "", isPending: false,
+                    turnId: runID, chatPreviews: [preview]
+                ))
+            }
+        }
+    }
+
+    private func applyMcpAppSurfaces(_ apps: [ChatMcpAppSurface], runID: String) {
+        for app in apps {
+            if let index = messages.firstIndex(where: { $0.mcpAppSurfaces.contains { $0.id == app.id } }) {
+                messages[index].mcpAppSurfaces = messages[index].mcpAppSurfaces.map {
+                    $0.id == app.id ? $0.merging(app) : $0
+                }
+            } else {
+                messages.append(TimelineMessage(
+                    id: "mcp-app:\(app.id)", role: "assistant", text: "", isPending: false,
+                    turnId: runID, mcpAppSurfaces: [app]
                 ))
             }
         }

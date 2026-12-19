@@ -32,11 +32,11 @@
   --color-edge-strong: #C4CEDC;
 
   /* Brand accent — Loop Blue */
-  --color-accent: #2F5EF6;
-  --color-accent-hover: #244FE0;
-  --color-accent-active: #1D42C7;
-  --color-accent-soft: #E8F0FF;
-  --color-accent-fg: #224FE0;
+  --color-accent: #3868EA;
+  --color-accent-hover: #2C5CD9;
+  --color-accent-active: #234EC2;
+  --color-accent-soft: #F2F7FF;
+  --color-accent-fg: #2256D4;
   --color-on-accent: #FFFFFF;
   --color-loop-indigo: #5B57FF;
   --color-momentum-cyan: #2ED8FF;
@@ -64,10 +64,10 @@
   --color-danger-fg: #A12632;
   --color-danger-solid: #D63B47;
   --color-danger-soft: #FDECEC;
-  --color-info: #224FE0;
-  --color-info-fg: #224FE0;
-  --color-info-solid: #2F5EF6;
-  --color-info-soft: #E8F0FF;
+  --color-info: #2256D4;
+  --color-info-fg: #2256D4;
+  --color-info-solid: #3868EA;
+  --color-info-soft: #F2F7FF;
 
   /* Scrim */
   --color-scrim: rgb(0 0 0 / 0.38);
@@ -121,11 +121,11 @@ html.dark {
   --color-edge-subtle: #252932;
   --color-edge: #323844;
   --color-edge-strong: #465061;
-  --color-accent: #6F91FF;
-  --color-accent-hover: #86A3FF;
-  --color-accent-active: #5A7EF0;
+  --color-accent: #769AFF;
+  --color-accent-hover: #8CACFF;
+  --color-accent-active: #6088F5;
   --color-accent-soft: #1E2A48;
-  --color-accent-fg: #A8BCFF;
+  --color-accent-fg: #B0C4FF;
   --color-on-accent: #0E1320;
   --color-loop-indigo: #7B78FF;
   --color-momentum-cyan: #64E3FF;
@@ -146,9 +146,9 @@ html.dark {
   --color-danger-fg: #FF8383;
   --color-danger-solid: #FF5D5D;
   --color-danger-soft: #382124;
-  --color-info: #A8BCFF;
-  --color-info-fg: #A8BCFF;
-  --color-info-solid: #6F91FF;
+  --color-info: #B0C4FF;
+  --color-info-fg: #B0C4FF;
+  --color-info-solid: #769AFF;
   --color-info-soft: #1E2A48;
   --color-scrim: rgb(0 0 0 / 0.48);
   --shadow-surface: 0 0 0 1px rgb(255 255 255 / 0.045);

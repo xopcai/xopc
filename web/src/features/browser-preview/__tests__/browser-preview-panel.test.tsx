@@ -52,7 +52,7 @@ it('keeps browser actions mutually exclusive and shows a recoverable handback fa
     assistanceCategory: 'login', runId: 'run', browserSessionId: 'session',
   } satisfies BrowserPreviewStatus;
   const button = (pattern: RegExp) => Array.from(container.querySelectorAll('button')).find(node => pattern.test(node.textContent ?? ''));
-  const resume = /已完成，继续|Done, resume/;
+  const resume = /已扫码，继续|Scanned, resume|已完成，继续|Done, resume/;
   let fail!: (reason: Error) => void;
   preview.resume.mockReturnValueOnce(new Promise((_resolve, reject) => { fail = reject; }));
   vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})));
@@ -62,7 +62,7 @@ it('keeps browser actions mutually exclusive and shows a recoverable handback fa
     expect(button(resume)).toBeUndefined();
     preview.data = waiting;
     await render();
-    expect(container.textContent).toMatch(/Sign in to continue|需要你完成登录/);
+    expect(container.textContent).toMatch(/Sign in to continue|需要你登录/);
     await act(async () => button(resume)!.click());
     expect(button(/停止|Stop/)?.disabled).toBe(true);
     await act(async () => fail(new Error('connection lost')));
@@ -122,7 +122,7 @@ it('follows Chrome navigation and respects a paused preview reported by an older
       </MemoryRouter>,
     ));
     expect(container.textContent).toMatch(/Chrome 预览已暂停|Chrome preview paused/);
-    expect(container.querySelector('button')?.textContent).toMatch(/查看操作指引|View instructions/);
+    expect(container.querySelector('button')?.textContent).toMatch(/查看说明|View details|查看操作指引|View instructions/);
   } finally {
     await act(async () => root.unmount());
     useGatewayRealtimeStore.setState({ connectionState: 'disconnected' });

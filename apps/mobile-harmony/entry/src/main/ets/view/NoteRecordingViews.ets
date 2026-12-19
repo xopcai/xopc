@@ -75,20 +75,26 @@ export struct XopcNoteLiveRecordingBar {
         }
 
         if (this.capture.phase === 'error') {
+          Text($r('app.string.note_recording_saved_local_hint'))
+            .fontSize(12).lineHeight(18).fontColor(this.colors.warningForeground)
+            .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+            .borderRadius(this.colors.corner(10))
+            .backgroundColor(this.colors.warningFill)
+            .width('100%')
           if (this.capture.error) {
             Text(userErrorMessage(this.capture.error, 'save')).fontSize(12).fontColor(this.colors.danger).width('100%')
           }
           Row({ space: 8 }) {
-            Button($r('app.string.note_recording_discard'), { type: ButtonType.Normal })
-              .id('note-recording-discard').layoutWeight(1).height(36).fontSize(13).fontWeight(FontWeight.Medium)
-              .borderRadius(18).backgroundColor(this.colors.input).fontColor(this.colors.secondary)
-              .clickEffect(xopcClickEffect())
-              .onClick((): void => { void this.capture.cancel(); })
             Button($r('app.string.retry'), { type: ButtonType.Normal })
               .id('note-recording-retry').layoutWeight(1).height(36).fontSize(13).fontWeight(FontWeight.Medium)
               .borderRadius(18).backgroundColor(this.colors.accent).fontColor(this.colors.onAccent)
               .clickEffect(xopcClickEffect())
               .onClick((): void => { void this.capture.retryFinish(); })
+            Button($r('app.string.note_recording_discard'), { type: ButtonType.Normal })
+              .id('note-recording-discard').layoutWeight(1).height(36).fontSize(13).fontWeight(FontWeight.Medium)
+              .borderRadius(18).backgroundColor(this.colors.input).fontColor(this.colors.secondary)
+              .clickEffect(xopcClickEffect())
+              .onClick((): void => { void this.capture.cancel(); })
           }.width('100%')
         } else {
           Row({ space: 8 }) {

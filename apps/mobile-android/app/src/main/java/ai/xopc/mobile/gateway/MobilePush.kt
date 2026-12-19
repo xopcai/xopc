@@ -28,12 +28,25 @@ import java.util.concurrent.TimeUnit
 
 internal const val pushRouteExtra = "xopc_route"
 private const val channelId = "xopc_updates"
+internal const val browserTakeoverChannelId = "xopc_browser_takeover"
 private val notificationTargetId = Regex("[A-Za-z0-9_.:-]{1,160}")
 
 internal fun JSONObject.isBrowserTakeoverTarget(): Boolean = when (optString("kind")) {
   "browser_takeover" -> true
   "chat" -> (opt("browserWaitId") as? String)?.matches(notificationTargetId) == true
   else -> false
+}
+
+internal fun isBrowserTakeoverPush(data: Map<String, String>, route: String): Boolean {
+  if (data["kind"] == "browser_takeover" || data["category"] == "browser_takeover") return true
+  if (data["channel"] == browserTakeoverChannelId) return true
+  if (data["browserWaitId"]?.matches(notificationTargetId) == true) return true
+  val decodedRoute = runCatching {
+    if (route.length > 6_000) return@runCatching null
+    JSONObject(String(Base64.decode(route, Base64.URL_SAFE or Base64.NO_WRAP), Charsets.UTF_8))
+  }.getOrNull() ?: return false
+  if (decodedRoute.isBrowserTakeoverTarget()) return true
+  return decodedRoute.optJSONObject("target")?.isBrowserTakeoverTarget() == true
 }
 
 internal data class MobilePushClick(val gatewayId: String, val eventId: String) {
@@ -160,8 +173,22 @@ internal class MobilePushClient(private val context: Context, private val sessio
 
 internal fun createPushChannel(context: Context) {
   val manager = context.getSystemService(NotificationManager::class.java)
-  manager.createNotificationChannel(NotificationChannel(channelId, context.getString(R.string.push_title),
-    NotificationManager.IMPORTANCE_DEFAULT))
+  manager.createNotificationChannel(
+    NotificationChannel(
+      channelId,
+      context.getString(R.string.push_title),
+      NotificationManager.IMPORTANCE_DEFAULT,
+    ),
+  )
+  manager.createNotificationChannel(
+    NotificationChannel(
+      browserTakeoverChannelId,
+      context.getString(R.string.push_browser_takeover_channel_name),
+      NotificationManager.IMPORTANCE_HIGH,
+    ).apply {
+      enableVibration(true)
+    },
+  )
 }
 
 class XopcFirebaseMessagingService : FirebaseMessagingService() {
@@ -172,16 +199,30 @@ class XopcFirebaseMessagingService : FirebaseMessagingService() {
   override fun onMessageReceived(message: RemoteMessage) {
     val route = message.data[pushRouteExtra] ?: return
     val click = MobilePushClick.decode(route) ?: return
-    val alert = message.notification ?: return
+    val title = message.notification?.title?.takeIf(String::isNotBlank)
+      ?: message.data["title"]?.takeIf(String::isNotBlank)
+    val body = message.notification?.body?.takeIf(String::isNotBlank)
+      ?: message.data["body"]?.takeIf(String::isNotBlank)
+    if (title == null && body == null) return
     createPushChannel(this)
     val manager = NotificationManagerCompat.from(this)
     if (!manager.areNotificationsEnabled()) return
+    val isTakeover = isBrowserTakeoverPush(message.data, route)
+    val targetChannel = if (isTakeover) browserTakeoverChannelId else channelId
     val intent = Intent(this, MainActivity::class.java).setAction(Intent.ACTION_MAIN)
       .putExtra(pushRouteExtra, route)
     val id = (click.gatewayId + ":" + click.eventId).hashCode()
     val open = PendingIntent.getActivity(this, id, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-    val notification = NotificationCompat.Builder(this, channelId).setSmallIcon(R.mipmap.ic_launcher)
-      .setContentTitle(alert.title).setContentText(alert.body).setAutoCancel(true).setContentIntent(open).build()
-    try { manager.notify(id, notification) } catch (_: SecurityException) { }
+    val builder = NotificationCompat.Builder(this, targetChannel)
+      .setSmallIcon(R.mipmap.ic_launcher)
+      .setContentTitle(title)
+      .setContentText(body)
+      .setAutoCancel(true)
+      .setContentIntent(open)
+    if (isTakeover) {
+      builder.setPriority(NotificationCompat.PRIORITY_HIGH)
+        .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+    }
+    try { manager.notify(id, builder.build()) } catch (_: SecurityException) { }
   }
 }

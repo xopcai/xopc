@@ -21,14 +21,14 @@ export const GENERATED_CHART_PALETTES: Record<
       "muted": "#475569",
       "border": "#DCE2EC",
       "background": "#FFFFFF",
-      "accent": "#2F5EF6"
+      "accent": "#3868EA"
     },
     "dark": {
       "foreground": "#F4F6F8",
       "muted": "#B8BEC8",
       "border": "#323844",
       "background": "#1B1F26",
-      "accent": "#6F91FF"
+      "accent": "#769AFF"
     }
   },
   "porcelain": {

@@ -45,7 +45,10 @@ import ai.xopc.mobile.gateway.ChatAttachment
 import ai.xopc.mobile.gateway.CameraCaptureStore
 import ai.xopc.mobile.gateway.LocalConversationDraft
 import ai.xopc.mobile.gateway.ConversationMessage
+import ai.xopc.mobile.gateway.ChatA2uiSurface
 import ai.xopc.mobile.gateway.mergeChatA2uiSurfaces
+import ai.xopc.mobile.gateway.mergeChatMcpAppSurfaces
+import ai.xopc.mobile.gateway.mergeChatPreviewSurfaces
 import ai.xopc.mobile.gateway.ConversationMedia
 import ai.xopc.mobile.gateway.ChatOutbox
 import ai.xopc.mobile.gateway.QueuedChatInput
@@ -3334,6 +3337,17 @@ class GatewayViewModel internal constructor(application: Application, private va
         onTopicEventApplied = { topic, eventName, data ->
           if (eventName == "spaces.layout.updated" || eventName.startsWith("local_app.")) {
             mutableState.update { it.copy(spacesSyncRevision = it.spacesSyncRevision + 1) }
+          } else if (eventName == "ui_surface.updated") {
+            val updated = data?.let(ChatA2uiSurface::fromSnapshot)
+            if (updated != null) {
+              mutableState.update { state ->
+                fun patchRows(rows: List<ConversationMessage>) = rows.map { row ->
+                  if (row.a2uiSurfaces.none { it.id == updated.id }) row
+                  else row.copy(a2uiSurfaces = mergeChatA2uiSurfaces(row.a2uiSurfaces, listOf(updated)))
+                }
+                state.copy(messages = patchRows(state.messages), liveMessages = patchRows(state.liveMessages))
+              }
+            }
           } else if (topic == "sessions") {
             handleSessionsTopicEvent(eventName, data)
           }
@@ -3423,6 +3437,32 @@ class GatewayViewModel internal constructor(application: Application, private va
       val added = event.a2uiSurfaces.filter { it.id !in existingIds && (it.messages.isNotEmpty() || it.fallback.isNotEmpty()) }
         .map { ConversationMessage("a2ui:${it.id}", "assistant", "", turnId = event.runId,
           hasNonTextContent = true, a2uiSurfaces = listOf(it)) }
+      state.copy(messages = saved, liveMessages = live + added)
+    }
+    if (event.chatPreviews.isNotEmpty()) mutableState.update { state ->
+      fun applyPreviews(rows: List<ConversationMessage>) = rows.map { row ->
+        val matches = event.chatPreviews.filter { preview -> row.chatPreviews.any { it.id == preview.id } }
+        if (matches.isEmpty()) row else row.copy(chatPreviews = mergeChatPreviewSurfaces(row.chatPreviews, matches))
+      }
+      val saved = applyPreviews(state.messages)
+      val live = applyPreviews(state.liveMessages)
+      val existingIds = (saved + live).flatMap { it.chatPreviews }.mapTo(hashSetOf()) { it.id }
+      val added = event.chatPreviews.filter { it.id !in existingIds }
+        .map { ConversationMessage("preview:${it.id}", "assistant", "", turnId = event.runId,
+          hasNonTextContent = true, chatPreviews = listOf(it)) }
+      state.copy(messages = saved, liveMessages = live + added)
+    }
+    if (event.mcpAppSurfaces.isNotEmpty()) mutableState.update { state ->
+      fun applyMcpApps(rows: List<ConversationMessage>) = rows.map { row ->
+        val matches = event.mcpAppSurfaces.filter { surface -> row.mcpAppSurfaces.any { it.surfaceId == surface.surfaceId } }
+        if (matches.isEmpty()) row else row.copy(mcpAppSurfaces = mergeChatMcpAppSurfaces(row.mcpAppSurfaces, matches))
+      }
+      val saved = applyMcpApps(state.messages)
+      val live = applyMcpApps(state.liveMessages)
+      val existingIds = (saved + live).flatMap { it.mcpAppSurfaces }.mapTo(hashSetOf()) { it.surfaceId }
+      val added = event.mcpAppSurfaces.filter { it.surfaceId !in existingIds && (it.resourceUri.isNotBlank() || it.fallbackMarkdown.isNotBlank()) }
+        .map { ConversationMessage("mcpapp:${it.surfaceId}", "assistant", "", turnId = event.runId,
+          hasNonTextContent = true, mcpAppSurfaces = listOf(it)) }
       state.copy(messages = saved, liveMessages = live + added)
     }
     when (event.type) {
@@ -5607,10 +5647,18 @@ class GatewayViewModel internal constructor(application: Application, private va
               else -> history.messages
             }
           val previousSurfaces = (state.messages + state.liveMessages).flatMap { it.a2uiSurfaces }.associateBy { it.id }
+          val previousPreviews = (state.messages + state.liveMessages).flatMap { it.chatPreviews }.associateBy { it.id }
+          val previousMcpApps = (state.messages + state.liveMessages).flatMap { it.mcpAppSurfaces }.associateBy { it.surfaceId }
           val usedRenderIds = HashSet<String>(rawMessages.size)
           val nextMessages = ensureUniqueRenderIds(rawMessages.map { original ->
             val surfaces = original.a2uiSurfaces.map { surface -> surface.merge(previousSurfaces[surface.id] ?: surface) }
-            val message = if (surfaces == original.a2uiSurfaces) original else original.copy(a2uiSurfaces = surfaces)
+            val previews = original.chatPreviews.map { preview -> preview.merge(previousPreviews[preview.id] ?: preview) }
+            val mcpApps = original.mcpAppSurfaces.map { app -> app.merge(previousMcpApps[app.surfaceId] ?: app) }
+            val message = if (surfaces == original.a2uiSurfaces && previews == original.chatPreviews && mcpApps == original.mcpAppSurfaces) {
+              original
+            } else {
+              original.copy(a2uiSurfaces = surfaces, chatPreviews = previews, mcpAppSurfaces = mcpApps)
+            }
             val retained = state.messages.firstOrNull { old -> old.sourceIds.any { it in message.sourceIds } }
               ?: state.liveMessages.firstOrNull { matchesSavedHistoryReply(it, message) }
             val resolved = if (retained == null || !usedRenderIds.add(retained.renderId)) {

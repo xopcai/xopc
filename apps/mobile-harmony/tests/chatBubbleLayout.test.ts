@@ -45,4 +45,44 @@ describe('assistant message bubble width', () => {
     expect(chatPlainAssistantBubbleText({ ...reply, deliveries, live: true })).toBe('');
     expect(chatPlainAssistantBubbleText({ ...reply, deliveries })).toBe('');
   });
+
+  it('reserves the reading width for chat previews and MCP Apps during and after streaming', () => {
+    const previewDeliveries = [{
+      version: 2,
+      operation: 'created' as const,
+      presentation: {
+        kind: 'inline_chat_preview' as const,
+        reference: { kind: 'chat_preview', id: 'prev_1', title: 'Interactive calculator' },
+        sourceHash: 'a'.repeat(64),
+        preferredHeight: 420,
+      },
+    }];
+    const wirePreviewDeliveries = [{
+      version: 2,
+      operation: 'created' as const,
+      presentation: {
+        kind: 'inline_preview' as const,
+        reference: { kind: 'chat_preview', id: 'prev_2', title: 'Budget simulator' },
+        sourceHash: 'b'.repeat(64),
+        preferredHeight: 480,
+      },
+    }];
+    const mcpDeliveries = [{
+      version: 2,
+      operation: 'opened' as const,
+      presentation: {
+        kind: 'mcp_app' as const,
+        surfaceId: 'mcp_1',
+        serverName: 'github',
+        toolName: 'view_pr',
+        resourceUri: 'ui://github/pr/1',
+        title: 'PR #1',
+      },
+    }];
+    expect(chatPlainAssistantBubbleText({ ...reply, deliveries: previewDeliveries, live: true })).toBe('');
+    expect(chatPlainAssistantBubbleText({ ...reply, deliveries: previewDeliveries })).toBe('');
+    expect(chatPlainAssistantBubbleText({ ...reply, deliveries: wirePreviewDeliveries, live: true })).toBe('');
+    expect(chatPlainAssistantBubbleText({ ...reply, deliveries: mcpDeliveries, live: true })).toBe('');
+    expect(chatPlainAssistantBubbleText({ ...reply, deliveries: mcpDeliveries })).toBe('');
+  });
 });

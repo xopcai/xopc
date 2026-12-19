@@ -159,6 +159,7 @@ struct ClarificationCard: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let clarification: ClarificationRequest; let isSubmitting: Bool; let errorMessage: String?
     let onRespond: (String, ClarificationSubmission?) -> Void
+    var onTakeoverBrowser: (() -> Void)?
     @State private var draft = ""; @State private var selectedID: String?
     @State private var editing = false; @State private var collapsed = false; @State private var paramsExpanded = false
     private var palette: ClarificationPalette {
@@ -209,12 +210,44 @@ struct ClarificationCard: View {
         let approval = clarification.approval
         let command = approval?.commandPreview
         let removesFiles = command?.removalTargets != nil
-        let title = command.map { _ in AppLocalization.resolve(removesFiles ? "运行含文件删除的命令" : "运行终端命令") }
-            ?? approval?.operation ?? clarification.question
+        let rawOp = approval?.operation
+        let isVaultFillApproval = rawOp == "Fill saved login"
+        let isBrowserApproval = isVaultFillApproval
+            || rawOp == "Open website"
+            || rawOp == "Submit form"
+            || rawOp == "Upload files"
+        let title: String = if command != nil {
+            AppLocalization.resolve(removesFiles ? "运行含文件删除的命令" : "运行终端命令")
+        } else if isVaultFillApproval {
+            AppLocalization.resolve("确认使用密码本填入")
+        } else if rawOp == "Open website" {
+            AppLocalization.resolve("确认打开网页")
+        } else if rawOp == "Submit form" {
+            AppLocalization.resolve("确认提交网页表单")
+        } else if rawOp == "Upload files" {
+            AppLocalization.resolve("确认上传文件")
+        } else {
+            rawOp ?? clarification.question
+        }
+        let eyebrow: LocalizedStringKey = isBrowserApproval ? "确认后继续" : "确认操作"
+        let iconName = isVaultFillApproval ? "key.fill" : "exclamationmark.shield"
+        let approveLabel: LocalizedStringKey = isVaultFillApproval
+            ? "允许本次填入"
+            : isBrowserApproval ? "允许这次" : "仅允许本次"
+        let denyLabel: LocalizedStringKey = isVaultFillApproval
+            ? "我自己填"
+            : isBrowserApproval ? "取消" : "拒绝"
+
         return ClarificationCardShell(palette: palette, cornerRadius: mobileTheme.corner(20)) {
             VStack(alignment: .leading, spacing: 12) {
-                approvalHeader(operation: title, remaining: remaining, expired: expired,
-                               caution: removesFiles || approval?.riskTier == "tier3")
+                approvalHeader(
+                    eyebrow: eyebrow,
+                    operation: title,
+                    iconName: iconName,
+                    remaining: remaining,
+                    expired: expired,
+                    caution: removesFiles || approval?.riskTier == "tier3"
+                )
                 if let command {
                     approvalCommandDetails(command)
                 } else {
@@ -239,20 +272,26 @@ struct ClarificationCard: View {
                         .accessibilityIdentifier("clarification-approve-session")
                 }
                 HStack(spacing: 8) {
-                    approvalButton("拒绝", decision: "deny", disabled: disabled)
-                        .accessibilityIdentifier("clarification-deny")
-                    approvalButton("仅允许本次", decision: "approve", disabled: disabled)
+                    approvalButton(approveLabel, decision: "approve", disabled: disabled)
                         .accessibilityIdentifier("clarification-approve")
+                    approvalButton(denyLabel, decision: "deny", disabled: disabled, afterAction: isVaultFillApproval ? onTakeoverBrowser : nil)
+                        .accessibilityIdentifier("clarification-deny")
                 }
             }.padding(16)
         }
     }
 
-    private func approvalButton(_ title: LocalizedStringKey, decision: String, disabled: Bool) -> some View {
+    private func approvalButton(
+        _ title: LocalizedStringKey,
+        decision: String,
+        disabled: Bool,
+        afterAction: (() -> Void)? = nil
+    ) -> some View {
         let primary = decision == "approve"
         return Button {
             clarificationHaptic()
             onRespond("answer", .approval(decision))
+            afterAction?()
         } label: {
             Group {
                 if primary, isSubmitting {
@@ -270,18 +309,25 @@ struct ClarificationCard: View {
         }.buttonStyle(.plain).disabled(disabled)
     }
 
-    private func approvalHeader(operation: String, remaining: Int?, expired: Bool, caution: Bool) -> some View {
+    private func approvalHeader(
+        eyebrow: LocalizedStringKey,
+        operation: String,
+        iconName: String,
+        remaining: Int?,
+        expired: Bool,
+        caution: Bool
+    ) -> some View {
         let urgent = (remaining ?? 999) > 0 && (remaining ?? 999) <= 60
         let countdown = remaining.map { $0 == 0 ? AppLocalization.resolve("已过期") : String(format: "%d:%02d", $0 / 60, $0 % 60) }
         return HStack(spacing: 10) {
             ZStack {
                 RoundedRectangle(cornerRadius: 10).fill(caution ? palette.danger.opacity(0.12) : palette.badgeAmberFill)
                     .frame(width: 34, height: 34)
-                Image(systemName: "exclamationmark.shield").font(.callout.weight(.semibold))
+                Image(systemName: iconName).font(.callout.weight(.semibold))
                     .foregroundStyle(caution ? palette.danger : palette.badgeAmberTint)
             }.accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text("确认操作").font(.caption.weight(.medium)).foregroundStyle(palette.secondaryText)
+                Text(eyebrow).font(.caption.weight(.medium)).foregroundStyle(palette.secondaryText)
                 Text(operation).font(.subheadline.weight(.semibold)).foregroundStyle(palette.primaryText).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 4)

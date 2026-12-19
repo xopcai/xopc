@@ -5,13 +5,12 @@ struct RealtimeVoiceCallView: View {
     let call: RealtimeVoiceCall
 
     @Environment(\.locale) private var locale
-    @Environment(\.colorScheme) private var colorScheme
     @State private var answer = ""
 
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Button("缩小通话", systemImage: "chevron.down") { call.minimize() }
+                Button("收起浮窗", systemImage: "chevron.down") { call.minimize() }
                     .labelStyle(.iconOnly)
                     .frame(width: 44, height: 44)
                     .background(mobileTheme.panel, in: .circle)
@@ -27,9 +26,9 @@ struct RealtimeVoiceCallView: View {
             Spacer(minLength: 24)
             Image(systemName: "waveform")
                 .font(.system(size: 62, weight: .light))
-                .foregroundStyle(.tint)
+                .foregroundStyle(mobileTheme.action)
                 .frame(width: 172, height: 172)
-                .background(Color.blue.opacity(0.08), in: .circle)
+                .background(mobileTheme.accentSoft, in: .circle)
                 .accessibilityHidden(true)
             Text(call.name.isEmpty ? AppLocalization.string("语音通话", locale: locale) : call.name)
                 .font(.title2.bold())
@@ -38,14 +37,26 @@ struct RealtimeVoiceCallView: View {
                 .padding(.top, 20)
             Text(AppLocalization.string(status, locale: locale))
                 .font(.subheadline)
-                .foregroundStyle(call.errorCode == nil ? Color.secondary : Color.red)
+                .foregroundStyle(call.errorCode == nil ? mobileTheme.secondary : mobileTheme.danger)
                 .padding(.top, 8)
                 .accessibilityIdentifier("voice-call-status")
+            if call.phase == .connected, call.muted {
+                Text(AppLocalization.string("麦克风已静音，仍可听见回复", locale: locale))
+                    .font(.caption)
+                    .foregroundStyle(mobileTheme.secondary)
+                    .padding(.top, 4)
+            } else if call.phase == .paused {
+                Text(AppLocalization.string("已聊内容已保留，不会自动开麦，点下方可重新连上", locale: locale))
+                    .font(.caption)
+                    .foregroundStyle(mobileTheme.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.top, 4)
+            }
             if call.phase == .connected, call.networkQuality != "good" {
                 Label(call.networkQuality == "critical" ? "网络较差，正在缓冲" : "网络波动",
                       systemImage: "wifi.exclamationmark")
                     .font(.caption)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(mobileTheme.warningForeground)
                     .padding(.top, 5)
             }
             if call.phase == .connected, call.route != "system" {
@@ -65,7 +76,7 @@ struct RealtimeVoiceCallView: View {
             if let errorCode = call.errorCode {
                 Text(errorMessage(for: errorCode))
                     .font(.caption)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(mobileTheme.danger)
                     .multilineTextAlignment(.center)
                     .padding(.top, 6)
                     .accessibilityIdentifier("voice-call-error")
@@ -98,7 +109,7 @@ struct RealtimeVoiceCallView: View {
                         }
                     }
                 } label: {
-                    Text(call.taskID.isEmpty ? LocalizedStringResource("停止回复") : LocalizedStringResource("取消任务"))
+                    Text(call.taskID.isEmpty ? LocalizedStringResource("插话打断") : LocalizedStringResource("取消任务"))
                 }
                 .buttonStyle(.bordered)
                 .padding(.bottom, 24)
@@ -114,7 +125,7 @@ struct RealtimeVoiceCallView: View {
                 }
                 .disabled(call.phase != .connected)
                 if call.phase == .paused {
-                    control("重试", image: "arrow.clockwise", active: false) {
+                    control("重新连上", image: "arrow.clockwise", active: true) {
                         Task { await call.resume() }
                     }
                 }
@@ -215,12 +226,12 @@ struct RealtimeVoiceCallView: View {
                     .font(.title3)
                     .frame(width: 56, height: 56)
                     .background(
-                        destructive ? Color.red : active ? Color.accentColor : mobileTheme.panel,
+                        destructive ? mobileTheme.danger : active ? mobileTheme.action : mobileTheme.panel,
                         in: .circle
                     )
-                    .foregroundStyle(destructive ? Color.white : active ? (colorScheme == .dark ? Color.black : Color.white) : Color.primary)
+                    .foregroundStyle(destructive ? Color.white : active ? mobileTheme.onAction : mobileTheme.foreground)
                 Text(title).font(.caption.weight(active && !destructive ? .semibold : .regular))
-                    .foregroundStyle(active && !destructive ? Color.accentColor : Color.secondary)
+                    .foregroundStyle(active && !destructive ? mobileTheme.action : mobileTheme.secondary)
             }
             .frame(maxWidth: .infinity)
             .contentShape(.rect)
@@ -239,19 +250,20 @@ struct RealtimeVoiceCallView: View {
 
     private func approvalCard(_ approval: RealtimeVoiceApproval) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("连接器操作需要确认")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            Text(AppLocalization.string("需要你确认继续", locale: locale))
+                .font(.caption.weight(.medium))
+                .foregroundStyle(mobileTheme.secondary)
             Text(approval.actionId)
                 .font(.subheadline.weight(.medium))
-            HStack {
-                Button("拒绝") { Task { await call.respondToApproval(approved: false) } }
+            HStack(spacing: 10) {
+                Button(AppLocalization.string("允许继续", locale: locale)) { Task { await call.respondToApproval(approved: true) } }
+                    .buttonStyle(.borderedProminent)
+                    .tint(mobileTheme.action)
+                    .disabled(call.respondingToIntervention)
+                Button(AppLocalization.string("取消", locale: locale)) { Task { await call.respondToApproval(approved: false) } }
                     .buttonStyle(.bordered)
                     .disabled(call.respondingToIntervention)
-                Spacer()
-                Button("批准") { Task { await call.respondToApproval(approved: true) } }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(call.respondingToIntervention)
+                Spacer(minLength: 0)
             }
         }
         .padding(14)
@@ -260,6 +272,7 @@ struct RealtimeVoiceCallView: View {
 }
 
 struct RealtimeVoiceMiniBar: View {
+    @Environment(\.mobileTheme) private var mobileTheme
     let call: RealtimeVoiceCall
 
     @Environment(\.locale) private var locale
@@ -268,19 +281,20 @@ struct RealtimeVoiceMiniBar: View {
         HStack(spacing: 12) {
             Button { call.expand() } label: {
                 HStack(spacing: 12) {
-                    Image(systemName: "waveform").foregroundStyle(.tint)
+                    Image(systemName: "waveform").foregroundStyle(mobileTheme.action)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(call.name.isEmpty ? AppLocalization.string("语音通话", locale: locale) : call.name)
                             .font(.subheadline.weight(.medium))
                             .lineLimit(1)
                         Text(AppLocalization.string(
-                            call.phase == .paused ? "通话已暂停 · 点击重试"
+                            call.phase == .paused ? "通话已暂停 · 点击重新连上"
                                 : call.phase == .recovering ? "正在重新连接"
-                                : call.phase == .connecting ? "正在连接" : "通话进行中",
+                                : call.phase == .connecting ? "正在连接"
+                                : call.muted ? "已静音 · 仍可听见回复" : "通话进行中",
                             locale: locale
                         ))
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(mobileTheme.secondary)
                     }
                     Spacer()
                 }
@@ -291,7 +305,7 @@ struct RealtimeVoiceMiniBar: View {
                 .labelStyle(.iconOnly)
                 .foregroundStyle(.white)
                 .frame(width: 38, height: 38)
-                .background(.red, in: .circle)
+                .background(mobileTheme.danger, in: .circle)
         }
         .padding(.horizontal, 14)
         .frame(height: 62)

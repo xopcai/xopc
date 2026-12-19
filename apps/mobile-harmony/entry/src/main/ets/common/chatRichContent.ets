@@ -2,6 +2,7 @@ import { XopcArtifact, XopcChatBlock, XopcChatRow, XopcChatTool, XopcContentBloc
   XopcProductDelivery, XopcProductPresentation, XopcProductReference, XopcTurnOutcome, XopcReviewFinding, XopcMessage, XopcAudioCandidate, XopcAudioWire } from '../model/chat';
 import { markdownLink } from './markdown';
 import { mergeChatA2uiUpdates } from './chatA2ui';
+import { isRichUiPresentationKind } from './chatRichUi';
 
 export function chatReview(raw?: XopcContentBlock): XopcContentBlock | undefined {
   if (!raw || raw.type !== 'review') return undefined;
@@ -167,6 +168,7 @@ function deliveryRecord(raw?: Object): XopcProductDelivery | undefined {
 
 function displayDeliveries(delivery: XopcProductDelivery): XopcProductDelivery[] {
   if (validScheduleProposalPresentation(delivery.presentation)) return [delivery];
+  if (isRichUiPresentationKind(delivery.presentation?.kind)) return [];
   if (delivery.presentation?.kind !== 'table') return delivery.primary ? [delivery] : [];
   const rows: XopcProductDelivery[] = [];
   for (const reference of delivery.presentation.items || []) {

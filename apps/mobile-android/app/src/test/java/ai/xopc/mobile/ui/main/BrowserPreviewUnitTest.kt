@@ -4,8 +4,12 @@ import ai.xopc.mobile.gateway.BrowserManagedInputEvents
 import ai.xopc.mobile.gateway.ConversationMessage
 import ai.xopc.mobile.gateway.NormalizedRect
 import ai.xopc.mobile.gateway.RemoteFocusInfo
+import ai.xopc.mobile.gateway.browserTakeoverChannelId
+import ai.xopc.mobile.gateway.isBrowserTakeoverPush
 import ai.xopc.mobile.gateway.isBrowserTakeoverTarget
+import ai.xopc.mobile.gateway.isSensitiveFinancialOrigin
 import ai.xopc.mobile.gateway.parseBrowserPreviewStatus
+import ai.xopc.mobile.gateway.parseBrowserVaultLogin
 import ai.xopc.mobile.gateway.parseRemoteFocusInfo
 import ai.xopc.mobile.gateway.vaultLease
 import androidx.compose.ui.unit.IntSize
@@ -235,5 +239,118 @@ class BrowserPreviewUnitTest {
     assertEquals(390f / 844f, responsivePreviewAspectRatio(390, 844, "mobile"), 1e-4f)
     assertEquals(16f / 9f, responsivePreviewAspectRatio(1280, 720, "desktop"), 1e-4f)
     assertEquals(9f / 19.5f, responsivePreviewAspectRatio(0, 0, "mobile"), 1e-4f)
+  }
+
+  @Test
+  fun parseBrowserPreviewStatusDecodesPlaybookControlAndAssistanceFields() {
+    val parsed = parseBrowserPreviewStatus(
+      JSONObject(
+        """
+        {
+          "available": true,
+          "mode": "extension",
+          "status": "needs_user",
+          "assistanceCategory": "login",
+          "assistanceStatus": "open",
+          "approvalPending": true,
+          "takeoverPending": true,
+          "sourceDevice": "MacBook Pro",
+          "stopped": false,
+          "url": "https://drive.beichen.cn/billing"
+        }
+        """.trimIndent(),
+      ),
+    )
+    assertEquals("login", parsed.assistanceCategory)
+    assertEquals("open", parsed.assistanceStatus)
+    assertTrue(parsed.approvalPending)
+    assertTrue(parsed.takeoverPending)
+    assertEquals("MacBook Pro", parsed.sourceDevice)
+    assertFalse(parsed.stopped)
+  }
+
+  @Test
+  fun parseBrowserVaultLoginParsesPolicyOriginAndFinancialProtection() {
+    val normal = parseBrowserVaultLogin(
+      JSONObject(
+        """
+        {
+          "id": "v1",
+          "label": "财务主账号",
+          "usernameHint": "fin***@beichen.cn",
+          "hasTotp": true,
+          "origin": "https://drive.beichen.cn",
+          "policy": "auto",
+          "sensitiveOrigin": false
+        }
+        """.trimIndent(),
+      ),
+    )
+    assertEquals("https://drive.beichen.cn", normal.origin)
+    assertEquals("auto", normal.policy)
+    assertFalse(normal.sensitiveOrigin)
+
+    val bank = parseBrowserVaultLogin(
+      JSONObject(
+        """
+        {
+          "id": "v2",
+          "label": "企业对公账户",
+          "usernameHint": "tre***@beichen.cn",
+          "hasTotp": true,
+          "origin": "https://ebank.xinghe.cn",
+          "policy": "auto",
+          "sensitiveOrigin": true
+        }
+        """.trimIndent(),
+      ),
+    )
+    assertTrue(bank.sensitiveOrigin)
+    assertEquals("manual_only", bank.policy)
+    assertTrue(isSensitiveFinancialOrigin("https://auth.alipay.com"))
+    assertTrue(isSensitiveFinancialOrigin("https://ebank.xinghe.cn"))
+    assertFalse(isSensitiveFinancialOrigin("https://drive.beichen.cn"))
+  }
+
+  @Test
+  fun playbookBrowserCardHeadingsAndLabelsMatchScenarios() {
+    val running = parseBrowserPreviewStatus(JSONObject("""{"available":true,"mode":"managed","status":"running","url":"https://drive.beichen.cn/billing"}"""))
+    assertEquals("正在处理 drive.beichen.cn", resolveBrowserCardHeading(running, "drive.beichen.cn"))
+
+    val needsLogin = running.copy(status = "needs_user", assistanceCategory = "login")
+    assertEquals("需要你登录 drive.beichen.cn", resolveBrowserCardHeading(needsLogin, "drive.beichen.cn"))
+    assertEquals("去登录", resolveBrowserTakeoverPrimaryLabel(needsLogin))
+
+    val needsForm = running.copy(status = "needs_user", assistanceCategory = "form")
+    assertEquals("需要你补充填写 drive.beichen.cn", resolveBrowserCardHeading(needsForm, "drive.beichen.cn"))
+    assertEquals("去填写", resolveBrowserTakeoverPrimaryLabel(needsForm))
+
+    val chromeLogin = running.copy(mode = "extension", status = "needs_user", assistanceCategory = "login")
+    assertEquals("请在电脑 Chrome 中登录 drive.beichen.cn", resolveBrowserCardHeading(chromeLogin, "drive.beichen.cn"))
+    assertEquals(
+      "任务运行在你电脑的 Chrome 中，在电脑登录后这里会自动同步",
+      resolveBrowserCardSubtitle(chromeLogin, "drive.beichen.cn", ""),
+    )
+
+    val human = running.copy(status = "human")
+    assertEquals("你正在操作 drive.beichen.cn", resolveBrowserCardHeading(human, "drive.beichen.cn"))
+
+    val privacy = running.copy(privacyPaused = true)
+    assertEquals("画面已自动隐藏", resolveBrowserCardHeading(privacy, "drive.beichen.cn"))
+    assertEquals("另一台设备正在操作 drive.beichen.cn", resolveBrowserCardSubtitle(privacy, "drive.beichen.cn", ""))
+
+    assertEquals("已停止任务", resolveBrowserCardHeading(running.copy(outcome = "stopped"), "drive.beichen.cn"))
+    assertEquals("已完成", resolveBrowserCardHeading(running.copy(outcome = "completed"), "drive.beichen.cn"))
+  }
+
+  @Test
+  fun recognizesBrowserTakeoverPushMetadataForHighImportanceChannel() {
+    assertTrue(isBrowserTakeoverPush(mapOf("kind" to "browser_takeover"), ""))
+    assertTrue(isBrowserTakeoverPush(mapOf("channel" to browserTakeoverChannelId), ""))
+    assertTrue(isBrowserTakeoverPush(mapOf("browserWaitId" to "wait-123"), ""))
+    assertFalse(isBrowserTakeoverPush(mapOf("kind" to "chat"), ""))
+    assertEquals("每次询问", vaultPolicyLabel("ask"))
+    assertEquals("仅手动", vaultPolicyLabel("manual_only"))
+    assertEquals("自动填", vaultPolicyLabel("auto"))
   }
 }

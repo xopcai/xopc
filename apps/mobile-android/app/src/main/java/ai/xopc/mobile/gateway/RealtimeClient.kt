@@ -109,6 +109,8 @@ data class RunStreamEvent(
   val liveStatus: LiveExecutionStatus? = null,
   val textSurface: String? = null,
   val a2uiSurfaces: List<ChatA2uiSurface> = emptyList(),
+  val chatPreviews: List<ChatPreviewSurface> = emptyList(),
+  val mcpAppSurfaces: List<ChatMcpAppSurface> = emptyList(),
   val userMessage: RunStreamUserMessage? = null,
 ) {
   companion object {
@@ -172,6 +174,15 @@ data class RunStreamEvent(
         a2uiSurfaces = when (event) {
           "ui_surface" -> listOfNotNull(ChatA2uiSurface.stream(payload))
           "tool_end" -> ChatA2uiSurface.deliveries(payload.optJSONArray("deliveries"))
+          else -> emptyList()
+        },
+        chatPreviews = when (event) {
+          "tool_end" -> ChatPreviewSurface.deliveries(payload.optJSONArray("deliveries"))
+          else -> emptyList()
+        },
+        mcpAppSurfaces = when (event) {
+          "ui_surface" -> listOfNotNull(ChatMcpAppSurface.stream(payload))
+          "tool_end" -> ChatMcpAppSurface.deliveries(payload.optJSONArray("deliveries"))
           else -> emptyList()
         },
         userMessage = if (event == "user_message") parseUserMessage(payload.optJSONObject("message")) else null,
@@ -1281,7 +1292,7 @@ internal class RealtimeClient internal constructor(
                         // Handled directly by onTopicEventApplied without full list invalidation spam.
                       } else if (eventName == "browser.live.updated") {
                         if (dataObj != null) browserLiveUpdates.tryEmit(dataObj)
-                      } else if (eventName == "spaces.layout.updated" || eventName.startsWith("local_app.")) {
+                      } else if (eventName == "spaces.layout.updated" || eventName.startsWith("local_app.") || eventName == "ui_surface.updated") {
                         // Handled directly by onTopicEventApplied without invalidating conversation list.
                       } else {
                         onInvalidation(topic)

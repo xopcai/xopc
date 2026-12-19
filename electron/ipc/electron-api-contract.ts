@@ -108,7 +108,8 @@ export type EmbeddedBrowserEvent =
   | { kind: 'focus-address'; workspaceTabId: string }
   | { kind: 'popup'; url: string; scope: string; sourceTabId: string }
   | { kind: 'open-managed-tab'; workspaceTabId: string; scope: string; title: string; url?: string }
-  | { kind: 'overlay-stop'; sessionId?: string; conversationId: string; workspaceTabId: string; tabId: string };
+  | { kind: 'overlay-stop'; sessionId?: string; conversationId: string; workspaceTabId: string; tabId: string }
+  | { kind: 'overlay-takeover'; sessionId?: string; conversationId: string; workspaceTabId: string; tabId: string };
 
 export type EmbeddedBrowserScreenshotResult =
   | { ok: true; dataBase64: string; mimeType: 'image/png'; width: number; height: number; url: string; title: string; filename: string }

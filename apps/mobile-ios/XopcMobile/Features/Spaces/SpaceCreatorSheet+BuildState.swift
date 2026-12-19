@@ -157,7 +157,7 @@ extension SpaceCreatorSheet {
 
             // 4 product-facing stage steps
             VStack(alignment: .leading, spacing: 12) {
-                stageRow("设计数据结构与页面布局", state: stepState(for: 0, stage: job.stage))
+                stageRow("梳理记录内容与页面布局", state: stepState(for: 0, stage: job.stage))
                 stageRow("绘制手机界面与交互按钮", state: stepState(for: 1, stage: job.stage))
                 stageRow(job.stage == .autoRepair ? "自动微调手机排版与按钮" : "手机屏幕适配与交互自检", state: stepState(for: 2, stage: job.stage))
                 stageRow("准备示例数据并开启", state: stepState(for: 3, stage: job.stage))

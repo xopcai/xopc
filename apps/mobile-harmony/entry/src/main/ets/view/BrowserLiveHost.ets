@@ -299,6 +299,48 @@ export struct XopcBrowserLiveHost {
             .width('100%')
         }
         Row({ space: 10 }) {
+          if (this.live.status?.mode === 'extension' && this.isNeedsUser()) {
+            Button({ type: ButtonType.Normal }) {
+              Text('已在电脑完成，继续')
+                .fontSize(14)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.colors.onAccent)
+            }
+            .id('browser-watch-extension-handback')
+            .layoutWeight(1)
+            .height(44)
+            .borderRadius(this.colors.corner(12))
+            .backgroundColor(this.colors.accent)
+            .enabled(this.live.busyAction === '')
+            .onClick((): void => {
+              if (this.live.conversationId) {
+                void this.live.resumeFromCard(this.live.conversationId, this.live.status);
+              }
+            })
+          } else {
+            Button({ type: ButtonType.Normal }) {
+              Row({ space: 6 }) {
+                SymbolGlyph($r('sys.symbol.mouse')).fontSize(16)
+                  .fontColor([this.colors.onAccent])
+                Text($r('app.string.browser_takeover_action'))
+                  .fontSize(14)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(this.colors.onAccent)
+              }.alignItems(VerticalAlign.Center)
+            }
+            .id('browser-watch-takeover')
+            .layoutWeight(1)
+            .height(44)
+            .borderRadius(this.colors.corner(12))
+            .backgroundColor(this.colors.accent)
+            .enabled(this.live.hasControlFrame && this.live.busyAction === '' && (this.live.status?.interactive ?? true))
+            .onClick((): void => {
+              if (this.live.conversationId) {
+                void this.live.startTakeover(this.live.conversationId);
+              }
+            })
+          }
+
           Button({ type: ButtonType.Normal }) {
             Text($r('app.string.browser_minimize_pip'))
               .fontSize(14)
@@ -311,28 +353,6 @@ export struct XopcBrowserLiveHost {
           .borderRadius(this.colors.corner(12))
           .backgroundColor(this.colors.panel)
           .onClick((): void => { this.live.minimizeToPip(); })
-
-          Button({ type: ButtonType.Normal }) {
-            Row({ space: 6 }) {
-              SymbolGlyph($r('sys.symbol.mouse')).fontSize(16)
-                .fontColor([this.isNeedsUser() ? this.colors.attentionForeground : this.colors.onAccent])
-              Text($r('app.string.browser_takeover_action'))
-                .fontSize(14)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(this.isNeedsUser() ? this.colors.attentionForeground : this.colors.onAccent)
-            }.alignItems(VerticalAlign.Center)
-          }
-          .id('browser-watch-takeover')
-          .layoutWeight(1)
-          .height(44)
-          .borderRadius(this.colors.corner(12))
-          .backgroundColor(this.isNeedsUser() ? this.colors.attentionFill : this.colors.accent)
-          .enabled(this.live.hasControlFrame && this.live.busyAction === '' && (this.live.status?.interactive ?? true))
-          .onClick((): void => {
-            if (this.live.conversationId) {
-              void this.live.startTakeover(this.live.conversationId);
-            }
-          })
         }.width('100%')
       }
       .width('100%')
@@ -342,6 +362,94 @@ export struct XopcBrowserLiveHost {
     .width('100%')
     .height('100%')
     .backgroundColor(Color.Transparent)
+  }
+
+  @Builder
+  backgroundPrivacyShieldOverlay() {
+    Column() {
+      Row() {
+        Blank().layoutWeight(1)
+        Button({ type: ButtonType.Circle }) {
+          SymbolGlyph($r('sys.symbol.xmark')).fontSize(16).fontColor([this.colors.foreground])
+        }
+        .id('browser-bg-shield-close')
+        .width(38).height(38).padding(0).backgroundColor(this.colors.panel)
+        .accessibilityText($r('app.string.browser_close_live'))
+        .onClick((): void => { this.live.dismissBackgroundShield(); })
+      }
+      .width('100%')
+      .padding({ top: this.topInsetVp + 10, left: 16, right: 16 })
+
+      Column({ space: 14 }) {
+        Column() {
+          SymbolGlyph($r('sys.symbol.lock')).fontSize(28).fontColor([this.colors.accent])
+        }
+        .width(60)
+        .height(60)
+        .borderRadius(30)
+        .backgroundColor(this.colors.accentSoft)
+        .justifyContent(FlexAlign.Center)
+        .alignItems(HorizontalAlign.Center)
+
+        Text('应用已切到后台')
+          .fontSize(18)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(this.colors.foreground)
+          .textAlign(TextAlign.Center)
+
+        Text('系统已自动模糊画面、开启防截屏保护并暂停输入控制，防止切换应用时泄露密码。')
+          .fontSize(13)
+          .lineHeight(20)
+          .fontColor(this.colors.secondary)
+          .textAlign(TextAlign.Center)
+          .width('100%')
+          .constraintSize({ maxWidth: 300 })
+
+        Column({ space: 10 }) {
+          Button({ type: ButtonType.Normal }) {
+            Text('回到前台继续操作')
+              .fontSize(15)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.colors.onAccent)
+          }
+          .id('browser-bg-shield-resume')
+          .width('100%')
+          .constraintSize({ maxWidth: 280 })
+          .height(44)
+          .borderRadius(this.colors.corner(12))
+          .backgroundColor(this.colors.accent)
+          .enabled(this.live.busyAction === '')
+          .onClick((): void => { void this.live.resumeFromBackgroundShield(); })
+
+          Button({ type: ButtonType.Normal }) {
+            Text('返回对话')
+              .fontSize(14)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.colors.foreground)
+          }
+          .id('browser-bg-shield-dismiss')
+          .width('100%')
+          .constraintSize({ maxWidth: 280 })
+          .height(42)
+          .borderRadius(this.colors.corner(12))
+          .backgroundColor(this.colors.panel)
+          .onClick((): void => { this.live.dismissBackgroundShield(); })
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Center)
+        .padding({ top: 6 })
+      }
+      .width('100%')
+      .layoutWeight(1)
+      .padding({ left: 24, right: 24, bottom: Math.max(24, this.bottomInsetVp + 24) })
+      .justifyContent(FlexAlign.Center)
+      .alignItems(HorizontalAlign.Center)
+    }
+    .id('browser-background-privacy-shield')
+    .width('100%')
+    .height('100%')
+    .backgroundColor(this.colors.surface)
+    .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
   }
 
   build() {
@@ -367,7 +475,7 @@ export struct XopcBrowserLiveHost {
         Stack({ alignContent: Alignment.Center }) {
           Stack() {
             XopcBrowserLiveWebSurface({ live: this.live })
-            if (this.live.showSnapshotFallback && this.live.snapshotPixelMap) {
+            if (this.live.showSnapshotFallback && this.live.snapshotPixelMap && !this.live.backgroundPrivacyShield) {
               Image(this.live.snapshotPixelMap)
                 .width('100%')
                 .height('100%')
@@ -378,6 +486,7 @@ export struct XopcBrowserLiveHost {
           }
           .width('100%')
           .height('100%')
+          .opacity(this.live.backgroundPrivacyShield ? 0 : 1)
           .scale({
             x: this.live.displayMode === 'takeover' ? this.live.zoomScale : 1,
             y: this.live.displayMode === 'takeover' ? this.live.zoomScale : 1
@@ -405,7 +514,7 @@ export struct XopcBrowserLiveHost {
             .justifyContent(FlexAlign.Center)
             .alignItems(HorizontalAlign.Center)
             .backgroundColor(this.colors.panel)
-          } else if (!this.live.webrtcPlaying && !this.live.snapshotPixelMap) {
+          } else if (!this.live.webrtcPlaying && !this.live.snapshotPixelMap && !this.live.backgroundPrivacyShield) {
             Column({ space: 8 }) {
               if (!this.live.previewUnavailable) {
                 LoadingProgress().width(24).height(24).color(this.colors.secondary)
@@ -434,7 +543,9 @@ export struct XopcBrowserLiveHost {
         .hitTestBehavior(HitTestMode.None)
 
         // 3. Mode-specific interactive chrome & gesture canvas above the persistent surface
-        if (this.live.displayMode === 'mini') {
+        if (this.live.backgroundPrivacyShield) {
+          this.backgroundPrivacyShieldOverlay()
+        } else if (this.live.displayMode === 'mini') {
           this.miniOverlayChrome()
         } else if (this.live.displayMode === 'watch') {
           this.watchOverlayChrome()
@@ -459,7 +570,7 @@ export struct XopcBrowserLiveHost {
       .id('browser-live-host')
       .width('100%')
       .height('100%')
-      .hitTestBehavior(this.live.displayMode === 'mini' ? HitTestMode.None : HitTestMode.Default)
+      .hitTestBehavior(this.live.displayMode === 'mini' && !this.live.backgroundPrivacyShield ? HitTestMode.None : HitTestMode.Default)
       .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
       .zIndex(70)
     }

@@ -1223,9 +1223,45 @@ export struct XopcWorkspaceView {
     if (confirmed) await this.model.decideExternalAction(taskId, action.id, approve);
   }
 
+  private async approveAllExternalActions(taskId: string): Promise<void> {
+    const pending = this.model.externalActions.filter((item: XopcTaskExternalAction) => item.status === 'pending');
+    if (pending.length === 0) return;
+    const confirmed = await xopcConfirmDialog(this.getUIContext(), {
+      title: $r('app.string.external_action_approve_all'),
+      message: pending.map((item: XopcTaskExternalAction) => '• ' + item.targetSummary).join('\n'),
+      confirmLabel: $r('app.string.external_action_approve_all'),
+      destructive: false,
+    });
+    if (confirmed) await this.model.approveAllPendingExternalActions(taskId);
+  }
+
+  private pendingExternalActionCount(): number {
+    return this.model.externalActions.filter((item: XopcTaskExternalAction) => item.status === 'pending').length;
+  }
+
+  private allExternalActionsHandled(): boolean {
+    return this.model.externalActions.length > 0
+      && this.pendingExternalActionCount() === 0
+      && !this.model.externalActions.some((item: XopcTaskExternalAction) => item.status === 'failed');
+  }
+
   @Builder taskExternalActions(taskId: string) {
-    Column({ space: 8 }) {
-      Text($r('app.string.external_actions_title')).fontSize(15).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
+    Column({ space: 10 }) {
+      Row({ space: 8 }) {
+        Column({ space: 2 }) {
+          Text(this.allExternalActionsHandled() ? $r('app.string.external_actions_done_title') : $r('app.string.external_actions_title'))
+            .fontSize(15).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
+          Text($r('app.string.external_actions_subtitle'))
+            .fontSize(12).fontColor(this.colors.secondary)
+        }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+        if (this.pendingExternalActionCount() >= 2) {
+          Button($r('app.string.external_action_approve_all'))
+            .height(30).fontSize(12).fontColor(this.colors.onAccent).backgroundColor(this.colors.accent)
+            .borderRadius(8).padding({ left: 12, right: 12 })
+            .enabled(!this.model.externalActionsLoading && !this.model.externalActionsError)
+            .onClick((): void => { void this.approveAllExternalActions(taskId); })
+        }
+      }.width('100%').alignItems(VerticalAlign.Top)
       if (this.model.externalActionsLoading && this.model.externalActions.length === 0) { XopcListSkeleton() }
       if (this.model.externalActionsError) {
         Text($r('app.string.external_action_error')).fontSize(13).fontColor(this.colors.danger)
@@ -1233,22 +1269,34 @@ export struct XopcWorkspaceView {
           .onClick((): void => { void this.model.loadExternalActions(); })
       }
       ForEach(this.model.externalActions, (action: XopcTaskExternalAction) => {
-        Column({ space: 5 }) {
-          Text(action.targetSummary).fontSize(14).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
-          Text(this.externalActionStatus(action.status)).fontSize(12).fontColor(this.colors.secondary)
-          if (action.draftPreview) { Text(action.draftPreview).fontSize(13).fontColor(this.colors.foreground) }
-          if (action.errorMessage) { Text(action.errorMessage).fontSize(13).fontColor(this.colors.danger) }
+        Column({ space: 6 }) {
           Row({ space: 8 }) {
-            if (action.status === 'pending') {
-              Button($r('app.string.external_action_approve')).enabled(!this.model.externalActionsLoading && !this.model.externalActionsError)
-                .onClick((): void => { void this.decideExternalAction(taskId, action, true); })
-            }
-            if (action.status === 'pending' || action.status === 'failed') {
-              Button($r('app.string.external_action_discard')).enabled(!this.model.externalActionsLoading && !this.model.externalActionsError)
+            Text(action.targetSummary).fontSize(14).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground).layoutWeight(1)
+            Text(this.externalActionStatus(action.status))
+              .fontSize(11).fontColor(this.colors.secondary)
+              .padding({ left: 8, right: 8, top: 2, bottom: 2 })
+              .backgroundColor(this.colors.panel).borderRadius(999)
+          }.width('100%').alignItems(VerticalAlign.Center)
+          if (action.draftPreview) { Text(action.draftPreview).fontSize(13).fontColor(this.colors.secondary) }
+          if (action.errorMessage) { Text(action.errorMessage).fontSize(13).fontColor(this.colors.danger) }
+          if (action.status === 'pending' || action.status === 'failed') {
+            Row({ space: 8 }) {
+              if (action.status === 'pending') {
+                Button($r('app.string.external_action_approve'))
+                  .height(32).fontSize(12).fontColor(this.colors.onAccent).backgroundColor(this.colors.accent)
+                  .borderRadius(8).padding({ left: 14, right: 14 })
+                  .enabled(!this.model.externalActionsLoading && !this.model.externalActionsError)
+                  .onClick((): void => { void this.decideExternalAction(taskId, action, true); })
+              }
+              Button($r('app.string.external_action_discard'))
+                .height(32).fontSize(12).fontColor(this.colors.foreground).backgroundColor(this.colors.panel)
+                .borderRadius(8).padding({ left: 14, right: 14 })
+                .enabled(!this.model.externalActionsLoading && !this.model.externalActionsError)
                 .onClick((): void => { void this.decideExternalAction(taskId, action, false); })
             }
           }
-        }.width('100%').alignItems(HorizontalAlign.Start)
+        }.width('100%').padding(12).alignItems(HorizontalAlign.Start)
+          .backgroundColor(this.colors.input).borderRadius(12)
       }, (action: XopcTaskExternalAction): string => action.id)
     }.width('100%').padding(16).alignItems(HorizontalAlign.Start)
       .backgroundColor(this.colors.panel).borderRadius(this.colors.corner(16))

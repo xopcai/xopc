@@ -146,7 +146,7 @@ export function NoteLiveRecorderBar({
                       ? (zh ? '录音已暂停，点击「继续」恢复录制。' : 'Recording paused. Click Resume to continue.')
                       : streamingAvailable
                         ? (zh ? '正在倾听，说话后文字会实时出现在这里…' : 'Listening… live transcript will appear here…')
-                        : (zh ? '实时转写不可用，录音将继续，结束后会尝试补转。' : 'Live transcription unavailable. Recording continues. We’ll retry after saving.')}
+                        : (zh ? '实时转写暂不可用，录音会继续安全保存，结束后自动整理文字。' : 'Live transcription is temporarily unavailable. Recording continues safely and will transcribe after saving.')}
               </p>
             )}
           </div>

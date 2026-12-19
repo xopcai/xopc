@@ -5,8 +5,8 @@ private enum BrowserVaultTab: Hashable {
     case audit
 
     @MainActor static let options = [
-        SegmentOption(id: Self.credentials, title: "已保存凭据", accessibilityID: "browser-vault-credentials"),
-        SegmentOption(id: Self.audit, title: "使用审计", accessibilityID: "browser-vault-audit")
+        SegmentOption(id: Self.credentials, title: "已保存账号", accessibilityID: "browser-vault-credentials"),
+        SegmentOption(id: Self.audit, title: "使用记录", accessibilityID: "browser-vault-audit")
     ]
 }
 
@@ -44,7 +44,7 @@ struct BrowserVaultSettingsView: View {
                 contentList
             }
         }
-        .navigationTitle("浏览器凭据库")
+        .navigationTitle("密码本")
         .navigationBarTitleDisplayMode(.inline)
         .privacySensitive()
         .task {
@@ -65,9 +65,9 @@ struct BrowserVaultSettingsView: View {
             Image(systemName: "lock.shield.fill")
                 .font(.system(size: 44))
                 .foregroundStyle(.blue)
-            Text("验证身份以管理浏览器凭据库")
+            Text("验证身份以管理密码本")
                 .font(.headline)
-            Text("密码全程加密存储，AI 无法读取任何明文密码或 2FA 密钥。")
+            Text("密码全程加密存储，助手无法读取任何明文密码或 2FA 密钥。")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -116,63 +116,19 @@ struct BrowserVaultSettingsView: View {
                     ProgressView()
                 } else if !canManage, errorMessage == nil {
                     Section {
-                        Text("当前移动设备仅启用了接管期安全填充与即时保存。如需在手机端全局管理凭据库，请在桌面端为该设备授予 vault.manage 权限。")
+                        Text("当前移动设备仅启用了接管期安全填入与即时保存。如需在手机端全局管理密码本，请在桌面端为这台设备开启密码本管理权限。")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
                 } else if canManage, filteredEntries.isEmpty {
                     Section {
-                        Text(entries.isEmpty ? "暂无保存的网站凭据" : "未找到匹配的凭据")
+                        Text(entries.isEmpty ? "暂无保存的网站账号" : "未找到匹配的账号")
                             .foregroundStyle(.secondary)
                     }
                 } else if canManage {
-                    Section("凭据 (\(filteredEntries.count))") {
+                    Section("已保存账号 (\(filteredEntries.count))") {
                         ForEach(filteredEntries) { entry in
-                            VStack(alignment: .leading, spacing: 4) {
-                                HStack {
-                                    Text(verbatim: entry.label).font(.headline)
-                                    Spacer()
-                                    if entry.hasTotp {
-                                        Text("2FA")
-                                            .font(.caption2.weight(.semibold))
-                                            .padding(.horizontal, 6)
-                                            .padding(.vertical, 2)
-                                            .background(Color.blue.opacity(0.14), in: Capsule())
-                                    }
-                                    Menu {
-                                        ForEach(BrowserVaultPolicy.allCases, id: \.self) { nextPolicy in
-                                            if !(entry.sensitiveOrigin == true && nextPolicy == .auto) {
-                                                Button {
-                                                    Task { await updateEntryPolicy(entry, policy: nextPolicy) }
-                                                } label: {
-                                                    if entry.policy == nextPolicy {
-                                                        Label(nextPolicy.displayName, systemImage: "checkmark")
-                                                    } else {
-                                                        Text(nextPolicy.displayName)
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    } label: {
-                                        Text((entry.policy ?? .ask).displayName)
-                                            .font(.caption2)
-                                            .foregroundStyle(.blue)
-                                    }
-                                }
-                                Text(verbatim: entry.origin)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                Text(verbatim: entry.usernameHint)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                            .swipeActions(edge: .trailing) {
-                                Button(role: .destructive) {
-                                    Task { await deleteEntry(entry) }
-                                } label: {
-                                    Label("删除", systemImage: "trash")
-                                }
-                            }
+                            accountRow(entry)
                         }
                     }
                 }
@@ -181,11 +137,11 @@ struct BrowserVaultSettingsView: View {
                     ProgressView()
                 } else if auditEntries.isEmpty {
                     Section {
-                        Text("暂无凭据使用审计记录")
+                        Text("暂无密码本使用记录")
                             .foregroundStyle(.secondary)
                     }
                 } else {
-                    Section("最近操作 (\(auditEntries.count))") {
+                    Section("最近使用记录 (\(auditEntries.count))") {
                         ForEach(auditEntries) { item in
                             BrowserVaultAuditRow(item: item)
                         }
@@ -203,15 +159,79 @@ struct BrowserVaultSettingsView: View {
                     } label: {
                         Image(systemName: "plus")
                     }
-                    .accessibilityLabel("新增凭据")
+                    .accessibilityLabel("保存新账号")
                 }
+            }
+        }
+    }
+
+    private func accountRow(_ entry: BrowserVaultLogin) -> some View {
+        let isFinancial = entry.sensitiveOrigin == true || BrowserVaultSecurity.isSensitiveFinancialOrigin(entry.origin)
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Text(verbatim: entry.label).font(.headline)
+                if isFinancial {
+                    Text("金融保护")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.orange)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.orange.opacity(0.14), in: Capsule())
+                }
+                if entry.hasTotp {
+                    Text("2FA")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.blue)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.blue.opacity(0.14), in: Capsule())
+                }
+                Spacer(minLength: 4)
+                Menu {
+                    ForEach(BrowserVaultPolicy.allCases, id: \.self) { nextPolicy in
+                        if !(isFinancial && nextPolicy == .auto) {
+                            Button {
+                                Task { await updateEntryPolicy(entry, policy: nextPolicy) }
+                            } label: {
+                                if entry.policy == nextPolicy {
+                                    Label(nextPolicy.displayName, systemImage: "checkmark")
+                                } else {
+                                    Text(nextPolicy.displayName)
+                                }
+                            }
+                        }
+                    }
+                } label: {
+                    Text((entry.policy ?? .ask).displayName)
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.blue)
+                }
+            }
+            Text(verbatim: entry.origin)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Text(verbatim: entry.usernameHint)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            if isFinancial {
+                Text("金融网站仅支持人工接管时手动填入")
+                    .font(.caption2)
+                    .foregroundStyle(.orange)
+                    .padding(.top, 2)
+            }
+        }
+        .swipeActions(edge: .trailing) {
+            Button(role: .destructive) {
+                Task { await deleteEntry(entry) }
+            } label: {
+                Label("删除", systemImage: "trash")
             }
         }
     }
 
     private func unlockAndLoad() async {
         unlockError = nil
-        let result = await BiometricAuth.authenticate(reason: String(localized: "解锁浏览器凭据库"))
+        let result = await BiometricAuth.authenticate(reason: String(localized: "解锁密码本"))
         switch result {
         case .authenticated:
             unlocked = true
@@ -240,11 +260,11 @@ struct BrowserVaultSettingsView: View {
         } catch let GatewayClientError.http(statusCode, _) where statusCode == 403 || statusCode == 409 {
             canManage = false
             permissionDenied = true
-            errorMessage = "当前设备暂无全局凭据库管理权限（vault.manage），接管浏览器时仍可使用一键填充与保存。"
+            errorMessage = String(localized: "当前设备暂未开启密码本全局管理权限，接管网页时仍可使用快捷填入与保存。")
         } catch {
             canManage = false
             permissionDenied = false
-            errorMessage = "无法连接网关加载凭据库，请检查网络后重试。"
+            errorMessage = String(localized: "无法连接网关加载密码本，请检查网络后重试。")
         }
     }
 
@@ -275,22 +295,38 @@ struct BrowserVaultSettingsView: View {
 private struct BrowserVaultAuditRow: View {
     let item: BrowserVaultAuditEntry
 
+    private var isSuccessOutcome: Bool {
+        let lower = item.outcome.lowercased()
+        return lower == "ok" || lower == "success"
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            HStack {
+            HStack(spacing: 6) {
                 Text(verbatim: auditActionLabel(item.action))
                     .font(.subheadline.weight(.semibold))
+                Text(verbatim: auditOutcomeLabel(item.outcome))
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(isSuccessOutcome ? Color.secondary : Color.orange)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1)
+                    .background((isSuccessOutcome ? Color.primary : Color.orange).opacity(0.08), in: Capsule())
                 Spacer()
                 Text(Date(timeIntervalSince1970: item.timestamp / 1000.0), style: .relative)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
-            if let origin = item.origin {
+            if let origin = item.origin, !origin.isEmpty {
                 Text(verbatim: origin)
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            if let actor = item.actorLabel {
+            if let detail = item.detail?.trimmingCharacters(in: .whitespacesAndNewlines), !detail.isEmpty {
+                Text(verbatim: detail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if let actor = item.actorLabel, !actor.isEmpty {
                 Text(verbatim: actor)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
@@ -300,14 +336,23 @@ private struct BrowserVaultAuditRow: View {
 
     private func auditActionLabel(_ action: String) -> String {
         switch action {
-        case "fill_password": "填充账号密码"
-        case "fill_totp": "填入 2FA 验证码"
-        case "takeover_save": "接管期保存凭据"
-        case "create": "新增凭据"
-        case "update": "更新凭据"
-        case "delete": "删除凭据"
-        case "import_csv": "CSV 批量导入"
+        case "fill_password": String(localized: "填入账号密码")
+        case "fill_totp": String(localized: "填入 2FA 动态码")
+        case "takeover_save": String(localized: "接管期保存账号")
+        case "create": String(localized: "保存新账号")
+        case "update": String(localized: "更新账号策略")
+        case "delete": String(localized: "删除账号")
+        case "import_csv": String(localized: "CSV 批量导入")
+        case "denied": String(localized: "已拦截填入")
         default: action
+        }
+    }
+
+    private func auditOutcomeLabel(_ outcome: String) -> String {
+        switch outcome.lowercased() {
+        case "ok", "success": String(localized: "已完成")
+        case "denied", "blocked": String(localized: "已拦截")
+        default: String(localized: "未完成")
         }
     }
 }
@@ -325,6 +370,16 @@ private struct BrowserVaultAddEntrySheet: View {
     @State private var saving = false
     @State private var errorMessage: String?
 
+    private var isFinancialOrigin: Bool {
+        BrowserVaultSecurity.isSensitiveFinancialOrigin(origin)
+    }
+
+    private var allowedPolicies: [BrowserVaultPolicy] {
+        isFinancialOrigin
+            ? BrowserVaultPolicy.allCases.filter { $0 != .auto }
+            : BrowserVaultPolicy.allCases
+    }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -333,27 +388,41 @@ private struct BrowserVaultAddEntrySheet: View {
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .keyboardType(.URL)
-                    TextField("名称（可选）", text: $label)
-                    TextField("用户名 / 邮箱", text: $username)
+                        .onChange(of: origin) { _, _ in
+                            if isFinancialOrigin, policy == .auto {
+                                policy = .manualOnly
+                            }
+                        }
+                    TextField("备注名称（选填）", text: $label)
+                    TextField("账号 / 邮箱 / 手机号", text: $username)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                     SecureField("密码", text: $password)
-                    TextField("2FA TOTP 密钥（可选）", text: $totpSecret)
+                    TextField("2FA 密钥（选填）", text: $totpSecret)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                 }
-                Section("自动填充策略") {
+                Section("填充策略") {
                     Picker("策略", selection: $policy) {
-                        ForEach(BrowserVaultPolicy.allCases, id: \.self) { item in
+                        ForEach(allowedPolicies, id: \.self) { item in
                             Text(item.displayName).tag(item)
                         }
+                    }
+                    if isFinancialOrigin {
+                        Label("金融网站仅支持人工接管时手动填入", systemImage: "exclamationmark.shield")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                    } else {
+                        Text(verbatim: policy.explanationHint)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
                 }
                 if let errorMessage {
                     Text(verbatim: errorMessage).foregroundStyle(.red)
                 }
             }
-            .navigationTitle("新增凭据")
+            .navigationTitle("保存新账号")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -382,6 +451,7 @@ private struct BrowserVaultAddEntrySheet: View {
         let trimmedUser = username.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedLabel = label.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedTotp = totpSecret.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectivePolicy: BrowserVaultPolicy = (isFinancialOrigin && policy == .auto) ? .manualOnly : policy
         do {
             try await onCreate(BrowserVaultCreateRequest(
                 origin: trimmedOrigin,
@@ -389,7 +459,7 @@ private struct BrowserVaultAddEntrySheet: View {
                 username: trimmedUser,
                 password: password,
                 totpSecret: trimmedTotp.isEmpty ? nil : trimmedTotp,
-                policy: policy,
+                policy: effectivePolicy,
                 notes: nil
             ))
             dismiss()

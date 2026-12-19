@@ -198,7 +198,7 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
           <span className="block text-xs text-fg-muted">{status}{connected ? ` · ${voice.elapsedLabel}` : ''}</span>
         </button>
         <Button variant="ghost" disabled={!connected} onClick={voice.toggleMute} aria-label={voice.muted ? m.callUnmute : m.callMute}>{voice.muted ? <MicOff className="size-4" /> : <Mic className="size-4" />}</Button>
-        <Button variant="ghost" onClick={end} aria-label={m.callEnd}><PhoneOff className="size-4 text-red-500" /></Button>
+        <Button variant="ghost" onClick={end} aria-label={m.callEnd}><PhoneOff className="size-4 text-danger" /></Button>
       </div>
     </Presence>
     <Dialog.Root open={Boolean(target && expanded)} onOpenChange={(open) => { if (!open) setExpanded(false); }} modal={false}>
@@ -242,7 +242,7 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
               {voice.responsePhase !== 'idle' ? <Button variant="ghost" onClick={voice.interruptResponse}>{m.voiceResponseInterrupt}</Button> : null}
               {voice.activeTaskIds.map((taskId) => <Button key={taskId} variant="secondary" onClick={() => voice.cancelTask(taskId)}>{m.voiceCancelTask}</Button>)}
             </> : <Button variant="primary" onClick={() => { if (target) start(target); }}><Phone className="size-4" />{m.callReconnect}</Button>}
-            <Button variant="secondary" onClick={end}><PhoneOff className="size-4 text-red-500" />{m.callEnd}</Button>
+            <Button variant="secondary" onClick={end}><PhoneOff className="size-4 text-danger" />{m.callEnd}</Button>
           </footer>
         </Dialog.Content>
       </Dialog.Portal>

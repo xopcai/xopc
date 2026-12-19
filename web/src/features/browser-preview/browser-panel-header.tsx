@@ -1,4 +1,4 @@
-import { Check, CheckCircle2, Copy, Globe, Plus, X } from 'lucide-react';
+import { Check, CheckCircle2, Copy, Globe, Plus, Sparkles, X } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import type { ManagedBrowserTabSummary } from '@xopcai/browser-control-contract';
 
@@ -126,25 +126,27 @@ export function MuseBrowserPanelHeader({
           <Button
             type="button"
             variant="secondary"
-            className="h-8 gap-1.5 rounded-lg px-2.5 text-xs font-medium"
+            className="h-7 gap-1.5 rounded-lg px-2.5 text-xs font-medium"
             disabled={disablePrimary}
             onClick={onHandback}
           >
             <CheckCircle2 className="size-3.5" aria-hidden />
-            {zh ? '已完成，继续' : 'Done, resume'}
+            {status?.assistanceCategory === 'login'
+              ? (zh ? '已扫码，继续' : 'Scanned, resume')
+              : (zh ? '已完成，继续' : 'Done, resume')}
           </Button>
         ) : null}
         {!ended && !privacyPaused ? (
           <Button
             type="button"
-            variant="primary"
-            className="h-8 rounded-lg px-3 text-xs font-medium"
+            variant={ownControl ? 'primary' : 'secondary'}
+            className="h-7 rounded-lg px-2.5 text-xs font-medium"
             disabled={disablePrimary}
             onClick={ownControl ? onHandback : onTakeover}
           >
             {ownControl
-              ? (zh ? '交还给助手' : 'Give control back')
-              : (zh ? '接管浏览器' : 'Take control of the browser')}
+              ? (zh ? '交给助手继续' : 'Hand back')
+              : (zh ? '我来操作' : 'Take over')}
           </Button>
         ) : null}
         {onClose ? (
@@ -163,10 +165,27 @@ export function MuseBrowserPanelHeader({
   );
 }
 
+export function BrowserAgentRing({ className }: { className?: string }) {
+  return (
+    <span
+      aria-hidden
+      data-browser-agent-ring
+      className={cn(
+        'relative inline-grid size-4 shrink-0 place-items-center rounded-full bg-accent/12 text-accent',
+        className,
+      )}
+    >
+      <span className="pointer-events-none absolute -inset-[1px] rounded-full border-[1.5px] border-transparent border-r-accent/45 border-t-accent motion-safe:animate-spin" />
+      <Sparkles className="size-[9px]" />
+    </span>
+  );
+}
+
 export function MuseBrowserTabStrip({
   tabs,
   zh,
   ownControl,
+  agentActive = false,
   onSelectTab,
   onCloseTab,
   onNewTab,
@@ -174,6 +193,7 @@ export function MuseBrowserTabStrip({
   tabs: ManagedBrowserTabSummary[];
   zh: boolean;
   ownControl: boolean;
+  agentActive?: boolean;
   onSelectTab: (tabId: string) => void;
   onCloseTab: (tabId: string) => void;
   onNewTab?: () => void;
@@ -207,7 +227,11 @@ export function MuseBrowserTabStrip({
               title={tab.url || label}
               className="flex min-w-0 flex-1 items-center gap-1.5 truncate text-left disabled:cursor-default"
             >
-              <Globe className="size-3.5 shrink-0 opacity-75" aria-hidden />
+              {agentActive && tab.active && !ownControl ? (
+                <BrowserAgentRing className="size-3.5" />
+              ) : (
+                <Globe className="size-3.5 shrink-0 opacity-75" aria-hidden />
+              )}
               <span className="truncate">{label}</span>
             </button>
             {ownControl && tabs.length > 1 ? (

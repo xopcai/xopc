@@ -14,7 +14,14 @@ See [Documentation information architecture](./documentation-information-archite
 
 ## Active designs & playbooks
 
-- [浏览器体验指南（React 交互 Playbook）](./browser-use-react-playbook.html)（源码在 [playbooks/browser-use/](./playbooks/browser-use/)）· [场景与实测记录](./browser-use-interaction-playbook.html) · [移动端 WebRTC 接管基线](./mobile-browser-sota-webrtc-takeover.md)
+- **交互式体验指南（Playbooks）：**
+  - [浏览器体验指南](./browser-use-react-playbook.html)（23 个场景，源码 [playbooks/browser-use/](./playbooks/browser-use/)）· [场景与实测记录](./browser-use-interaction-playbook.html) · [移动端 WebRTC 接管基线](./mobile-browser-sota-webrtc-takeover.md)
+  - [对话与交付卡体验指南](./chat-cards-playbook.html)（10 个场景，源码 [playbooks/chat-cards/](./playbooks/chat-cards/)）
+  - [动态界面与微应用体验指南](./rich-ui-playbook.html)（10 个场景，源码 [playbooks/rich-ui/](./playbooks/rich-ui/)）· [技术与产品设计](./rich-ui-a2ui-mcp-apps.md)
+  - [过夜委托与主动提醒体验指南](./delegation-proactive-playbook.html)（9 个场景，源码 [playbooks/delegation-proactive/](./playbooks/delegation-proactive/)）
+  - [连接与能力体验指南](./connect-capabilities-playbook.html)（9 个场景，源码 [playbooks/connect-capabilities/](./playbooks/connect-capabilities/)）
+  - [语音与会议体验指南](./voice-meeting-playbook.html)（9 个场景，源码 [playbooks/voice-meeting/](./playbooks/voice-meeting/)）
+  - [应用与空间体验指南](./apps-spaces-playbook.html)（9 个场景，源码 [playbooks/apps-spaces/](./playbooks/apps-spaces/)）
 - [事件中心与会话主动订阅技术方案](./technical/event-conversation-pipeline.md) · [已连接账号订阅方案](./technical/event-conversation-connectors.md) · [在会话里订阅和管理事件](./event-triggered-conversations.md) · [交互推演](./event-triggered-conversations.html)
 - [过夜委托与晨间交付：内部狗粮闭环技术方案](./overnight-delegation-dogfood-design-2026-12-15.md) · [演进路线图](./delegation-overnight-delivery-roadmap-2026-12-15.md)
 - [Spaces（自定义空间）：移动端与 WebUI 产品与技术设计方案](./spaces-customizable-mobile-and-web-design.md) · [Living Spaces 扩展平台](./living-spaces-extension-platform-design.md) · [应用商店与官方目录](./apps-store-and-official-catalog.md) · [移动端丝滑应用创作 PRD](./mobile-app-creation-ux-prd.md)

@@ -46,6 +46,12 @@ internal data class BrowserPreviewStatus(
   val runId: String? = null,
   val browserSessionId: String? = null,
   val assistanceId: String? = null,
+  val assistanceCategory: String? = null,
+  val assistanceStatus: String? = null,
+  val approvalPending: Boolean = false,
+  val takeoverPending: Boolean = false,
+  val sourceDevice: String? = null,
+  val stopped: Boolean = false,
   val handoffBrowser: String? = null,
   val reason: String? = null,
   val actionLabel: String? = null,
@@ -105,6 +111,12 @@ internal fun parseBrowserPreviewStatus(json: JSONObject): BrowserPreviewStatus {
     runId = json.optString("runId").takeIf { it.isNotBlank() && it != "null" },
     browserSessionId = json.optString("browserSessionId").takeIf { it.isNotBlank() && it != "null" },
     assistanceId = json.optString("assistanceId").takeIf { it.isNotBlank() && it != "null" },
+    assistanceCategory = json.optString("assistanceCategory").takeIf { it.isNotBlank() && it != "null" },
+    assistanceStatus = json.optString("assistanceStatus").takeIf { it.isNotBlank() && it != "null" },
+    approvalPending = json.optBoolean("approvalPending", false),
+    takeoverPending = json.optBoolean("takeoverPending", false),
+    sourceDevice = json.optString("sourceDevice").takeIf { it.isNotBlank() && it != "null" },
+    stopped = json.optBoolean("stopped", false),
     handoffBrowser = json.optString("handoffBrowser").takeIf { it == "embedded" },
     reason = json.optString("reason").takeIf { it.isNotBlank() && it != "null" },
     actionLabel = json.optString("actionLabel").takeIf { it.isNotBlank() && it != "null" },
@@ -219,8 +231,7 @@ internal class BrowserPreviewAccess(private val gateway: GatewaySession, private
         for (index in 0 until entries.length()) {
           val row = entries.getJSONObject(index)
           if (row.getString("origin") != lease.origin) continue
-          val hint = row.getString("usernameHint")
-          add(BrowserVaultLogin(row.getString("id"), row.getString("label"), hint, row.optBoolean("hasTotp")))
+          add(parseBrowserVaultLogin(row, fallbackOrigin = lease.origin))
         }
       }
     }
@@ -263,14 +274,7 @@ internal class BrowserPreviewAccess(private val gateway: GatewaySession, private
         expectedGatewayId = gatewayId,
       )
       val row = JSONObject(raw).getJSONObject("payload").getJSONObject("entry")
-      BrowserVaultLogin(
-        id = row.getString("id"),
-        label = row.getString("label"),
-        hint = row.getString("usernameHint"),
-        hasTotp = row.optBoolean("hasTotp"),
-        origin = row.optString("origin", lease.origin),
-        policy = row.optString("policy", policy),
-      )
+      parseBrowserVaultLogin(row, fallbackOrigin = lease.origin, fallbackPolicy = policy)
     }
 
   suspend fun vaultListAll(gatewayId: String): BrowserVaultListPayload =
@@ -280,17 +284,7 @@ internal class BrowserPreviewAccess(private val gateway: GatewaySession, private
       val entriesArray = payload.getJSONArray("entries")
       val entries = buildList {
         for (i in 0 until entriesArray.length()) {
-          val row = entriesArray.getJSONObject(i)
-          add(
-            BrowserVaultLogin(
-              id = row.getString("id"),
-              label = row.getString("label"),
-              hint = row.getString("usernameHint"),
-              hasTotp = row.optBoolean("hasTotp"),
-              origin = row.optString("origin"),
-              policy = row.optString("policy", "ask"),
-            ),
-          )
+          add(parseBrowserVaultLogin(entriesArray.getJSONObject(i)))
         }
       }
       val kp = payload.optJSONObject("keyProtection")?.let {
@@ -324,14 +318,20 @@ internal class BrowserPreviewAccess(private val gateway: GatewaySession, private
         }
       val raw = gateway.request("/api/browser/vault", method = "POST", body = body.toString(), expectedGatewayId = gatewayId)
       val row = JSONObject(raw).getJSONObject("payload").getJSONObject("entry")
-      BrowserVaultLogin(
-        id = row.getString("id"),
-        label = row.getString("label"),
-        hint = row.getString("usernameHint"),
-        hasTotp = row.optBoolean("hasTotp"),
-        origin = row.optString("origin", origin),
-        policy = row.optString("policy", policy),
+      parseBrowserVaultLogin(row, fallbackOrigin = origin, fallbackPolicy = policy)
+    }
+
+  suspend fun vaultUpdate(gatewayId: String, id: String, policy: String): BrowserVaultLogin =
+    runInterruptible(Dispatchers.IO) {
+      val body = JSONObject().put("policy", policy)
+      val raw = gateway.request(
+        "/api/browser/vault/${URLEncoder.encode(id, "UTF-8")}",
+        method = "PATCH",
+        body = body.toString(),
+        expectedGatewayId = gatewayId,
       )
+      val row = JSONObject(raw).getJSONObject("payload").getJSONObject("entry")
+      parseBrowserVaultLogin(row, fallbackPolicy = policy)
     }
 
   suspend fun vaultDelete(gatewayId: String, id: String) {
@@ -412,6 +412,17 @@ internal class BrowserPreviewAccess(private val gateway: GatewaySession, private
       )
       JSONObject(raw).optJSONObject("payload")?.let(::parseStatus)
     }
+
+  suspend fun handbackExtension(gatewayId: String, conversationId: String) {
+    runInterruptible(Dispatchers.IO) {
+      gateway.request(
+        "/api/browser/extension/${URLEncoder.encode(conversationId, "UTF-8")}/resume",
+        method = "POST",
+        body = "{}",
+        expectedGatewayId = gatewayId,
+      )
+    }
+  }
 
   private fun managedTargetBody(clientId: String, target: BrowserPreviewStatus?): JSONObject =
     JSONObject().put("clientId", clientId).apply {
@@ -551,7 +562,95 @@ internal data class BrowserVaultLogin(
   val hasTotp: Boolean,
   val origin: String = "",
   val policy: String = "ask",
+  val sensitiveOrigin: Boolean = false,
 )
+
+private val SENSITIVE_FINANCIAL_DOMAINS = setOf(
+  "alipay.com",
+  "paypal.com",
+  "stripe.com",
+  "icbc.com.cn",
+  "cmbchina.com",
+  "ccb.com",
+  "boc.cn",
+  "bankofchina.com",
+  "abchina.com",
+  "bankcomm.com",
+  "psbc.com",
+  "cgbchina.com.cn",
+  "spdb.com.cn",
+  "cebbank.com",
+  "citicbank.com",
+  "pingan.com",
+  "unionpay.com",
+  "95516.com",
+  "chase.com",
+  "bankofamerica.com",
+  "wellsfargo.com",
+  "citi.com",
+  "citibank.com",
+  "capitalone.com",
+  "americanexpress.com",
+  "hsbc.com",
+  "barclays.co.uk",
+  "schwab.com",
+  "fidelity.com",
+  "vanguard.com",
+  "interactivebrokers.com",
+  "futunn.com",
+  "moomoo.com",
+  "eastmoney.com",
+  "coinbase.com",
+  "binance.com",
+  "okx.com",
+  "kraken.com",
+  "wise.com",
+  "revolut.com",
+)
+
+private val SENSITIVE_FINANCIAL_HOST_LABEL = Regex(
+  "(?:^|\\.)(?:bank|ebank|mybank|netbank|onlinebank|pay|payment|cashier|wallet|checkout|billing|broker|trading|crypto)(?:\\.|$)",
+  RegexOption.IGNORE_CASE,
+)
+
+internal fun isSensitiveFinancialOrigin(originOrUrl: String): Boolean {
+  val raw = originOrUrl.trim()
+  if (raw.isEmpty()) return false
+  val candidate = if (raw.contains("://")) raw else "https://$raw"
+  val host = runCatching { java.net.URI(candidate).host }.getOrNull()
+    ?.lowercase()
+    ?.trimEnd('.')
+    ?.takeIf(String::isNotBlank)
+    ?: return false
+  if (SENSITIVE_FINANCIAL_DOMAINS.any { domain -> host == domain || host.endsWith(".$domain") }) {
+    return true
+  }
+  return SENSITIVE_FINANCIAL_HOST_LABEL.containsMatchIn(host)
+}
+
+internal fun parseBrowserVaultLogin(
+  row: JSONObject,
+  fallbackOrigin: String = "",
+  fallbackPolicy: String = "ask",
+): BrowserVaultLogin {
+  val origin = row.optString("origin").takeIf { it.isNotBlank() && it != "null" } ?: fallbackOrigin
+  val sensitive = if (row.has("sensitiveOrigin")) {
+    row.optBoolean("sensitiveOrigin", false)
+  } else {
+    isSensitiveFinancialOrigin(origin)
+  }
+  val rawPolicy = row.optString("policy").takeIf { it.isNotBlank() && it != "null" } ?: fallbackPolicy
+  val policy = if (sensitive && rawPolicy == "auto") "manual_only" else rawPolicy
+  return BrowserVaultLogin(
+    id = row.getString("id"),
+    label = row.getString("label"),
+    hint = row.optString("usernameHint").ifBlank { row.optString("username") },
+    hasTotp = row.optBoolean("hasTotp", false),
+    origin = origin,
+    policy = policy,
+    sensitiveOrigin = sensitive,
+  )
+}
 internal data class BrowserVaultKeyProtection(val backend: String, val detail: String)
 internal data class BrowserVaultListPayload(
   val entries: List<BrowserVaultLogin>,

@@ -22,7 +22,10 @@ export type Phase =
   | 'upload_confirm'
   | 'upload_done'
   | 'profile_manage'
-  | 'schedule_expired';
+  | 'schedule_expired'
+  | 'ag_thinking'
+  | 'ag_acting'
+  | 'ag_waiting';
 
 export type VaultSubView = 'list' | 'add' | 'audit' | 'totp';
 export type VaultPolicy = 'ask' | 'manual_only' | 'auto';
@@ -470,6 +473,22 @@ export const scenarioGroups: { title: string; scenarios: Scenario[] }[] = [
           { phase: 'completed', label: '恢复定时拉取' },
         ],
       },
+      {
+        id: '23',
+        group: '进阶能力',
+        title: '网页内操作动效',
+        phase: 'ag_acting',
+        note: '借鉴 Antigravity 网页协作体验：用蓝光边缘、弹簧光泽光标、目标蓝框高亮与点击波纹实时展示每一步，等你接手时切琥珀光，由你操作时自动淡出零遮挡。',
+        prompt: '帮我筛选北辰云盘 2026 年的 11 月和 12 月账单并批量导出。',
+        highlights: ['思考蓝光呼吸 + 操作目标蓝框高亮', '弹簧光泽光标移动与点击水波纹反馈', '等你接手切琥珀光，你操作时彻底无遮挡'],
+        steps: [
+          { phase: 'ag_thinking', label: '观察与思考' },
+          { phase: 'ag_acting', label: '光标与点击波纹' },
+          { phase: 'ag_waiting', label: '等待接手琥珀光' },
+          { phase: 'human', label: '由你操作无遮挡' },
+        ],
+        initialSurface: 'browser',
+      },
     ],
   },
 ];
@@ -501,6 +520,9 @@ export const phaseLabels: Record<Phase, string> = {
   upload_done: '文件已上传',
   profile_manage: '登录态设置',
   schedule_expired: '定时任务需续登',
+  ag_thinking: '助手正在观察页面',
+  ag_acting: '助手正在操作页面',
+  ag_waiting: '等待你接手',
 };
 
 export const vaultPolicyLabels: Record<VaultPolicy, string> = {

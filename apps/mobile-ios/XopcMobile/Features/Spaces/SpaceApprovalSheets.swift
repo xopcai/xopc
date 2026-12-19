@@ -50,24 +50,24 @@ struct SpaceApprovalSheet: View {
 
             HStack(spacing: 12) {
                 Button {
-                    onDecide(false)
-                } label: {
-                    Text("拒绝")
-                        .font(.subheadline.weight(.semibold))
-                        .frame(maxWidth: .infinity, minHeight: 46)
-                        .foregroundStyle(mobileTheme.foreground)
-                        .background(mobileTheme.card, in: RoundedRectangle(cornerRadius: 12))
-                }
-                .buttonStyle(.plain)
-
-                Button {
                     onDecide(true)
                 } label: {
-                    Text("确认授权")
+                    Text("允许继续")
                         .font(.subheadline.weight(.semibold))
                         .frame(maxWidth: .infinity, minHeight: 46)
                         .foregroundStyle(mobileTheme.onAction)
                         .background(mobileTheme.action, in: RoundedRectangle(cornerRadius: 12))
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    onDecide(false)
+                } label: {
+                    Text("取消")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity, minHeight: 46)
+                        .foregroundStyle(mobileTheme.foreground)
+                        .background(mobileTheme.card, in: RoundedRectangle(cornerRadius: 12))
                 }
                 .buttonStyle(.plain)
             }
@@ -106,10 +106,11 @@ struct SpaceConflictResolutionSheet: View {
                             }
                         }
                         HStack(spacing: 10) {
-                            Button("保留电脑端") { onKeepServer(conflict) }
-                                .buttonStyle(.bordered)
                             Button("采用手机修改") { onKeepClient(conflict) }
                                 .buttonStyle(.borderedProminent)
+                                .tint(mobileTheme.action)
+                            Button("保留电脑端") { onKeepServer(conflict) }
+                                .buttonStyle(.bordered)
                         }
                     }
                     .padding(.vertical, 6)

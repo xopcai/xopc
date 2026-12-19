@@ -661,6 +661,7 @@ export class ManagedBrowserLiveRuntime {
         lastSeq: 0,
       };
       this.notifyPrivacyPauseToOthers(entry, actor.actorKey, actor.deviceName);
+      void entry.handle.clearOverlay?.().catch(() => {});
       this.startFocusProbe(entry);
     } finally {
       entry.takeoverPending = false;

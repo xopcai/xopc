@@ -3,8 +3,8 @@
   "palette": {
     "text": "#f4f6f8",
     "dim": "#b8bec8",
-    "accent": "#6f91ff",
-    "accentSoft": "#a8bcff",
+    "accent": "#769aff",
+    "accentSoft": "#b0c4ff",
     "border": "#323844",
     "userBg": "#2a364b",
     "userText": "#f4f6f8",
@@ -12,14 +12,14 @@
     "toolPendingBg": "#242933",
     "toolSuccessBg": "#1a2f24",
     "toolErrorBg": "#382124",
-    "toolTitle": "#a8bcff",
+    "toolTitle": "#b0c4ff",
     "toolOutput": "#b8bec8",
-    "quote": "#a8bcff",
+    "quote": "#b0c4ff",
     "quoteBorder": "#323844",
     "code": "#f4f6f8",
     "codeBlock": "#1b1f26",
     "codeBorder": "#323844",
-    "link": "#a8bcff",
+    "link": "#b0c4ff",
     "error": "#ff8383",
     "success": "#66d89a",
     "bashMode": "#66d89a",
@@ -27,9 +27,9 @@
     "thinkingOff": "#323844",
     "thinkingMinimal": "#9099a8",
     "thinkingLow": "#5f87af",
-    "thinkingMedium": "#a8bcff",
+    "thinkingMedium": "#b0c4ff",
     "thinkingHigh": "#7b78ff",
     "thinkingXhigh": "#d183e8",
-    "thinkingAdaptive": "#6f91ff"
+    "thinkingAdaptive": "#769aff"
   }
 }

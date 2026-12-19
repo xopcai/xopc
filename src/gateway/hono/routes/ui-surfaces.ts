@@ -225,7 +225,12 @@ export function registerUiSurfaceRoutes(
         surface: {
           surfaceId: surface.surfaceId,
           conversationId: surface.conversationId,
+          title: surface.title,
+          preferredDisplayMode: surface.preferredDisplayMode,
           status: surface.status,
+          closeReason: surface.closeReason,
+          fallbackMarkdown: surface.fallbackMarkdown,
+          lastSubmission: surface.lastSubmission,
           revision: surface.revision,
           messagesV09: messages.success ? projectA2uiDataPatchVersion(messages.data, A2UI_PROTOCOL_V09) : [],
         },

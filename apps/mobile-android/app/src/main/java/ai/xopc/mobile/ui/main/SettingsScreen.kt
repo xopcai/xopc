@@ -200,7 +200,7 @@ internal fun SettingsScreen(profile: GatewayProfile?, appearanceMode: String, co
             SettingsRow(stringResource(R.string.ms_title), "", true, onOpenModelSettings, "settings-models")
           }
           if (profile != null && onOpenBrowserVault != null) {
-            SettingsRow("浏览器凭据库", "", true, onOpenBrowserVault, "settings-browser-vault")
+            SettingsRow("密码本", "", true, onOpenBrowserVault, "settings-browser-vault")
           }
           onOpenNotifications?.let {
             SettingsRow(stringResource(R.string.push_title), "", true, it, "settings-notifications")

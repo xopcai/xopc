@@ -5,6 +5,7 @@ export interface XopcCapabilityItem {
   id: string;
   name: string;
   group: string;
+  status?: string;
   description?: string;
   avatar?: string;
   iconUrl?: string;

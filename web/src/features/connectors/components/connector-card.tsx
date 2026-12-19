@@ -25,7 +25,7 @@ export function ConnectorCard({
     .filter((capability) => !capability.startsWith('runtime.') && !capability.startsWith('auth.'));
   const visibleCapabilities = humanCapabilities.slice(0, 2);
   const hiddenCapabilityCount = Math.max(0, humanCapabilities.length - visibleCapabilities.length);
-  const actionLabel = t.connect;
+  const actionLabel = connector.source === 'store' ? t.actionInstall : t.actionConnect;
   const description = connectorDescription(connector, t);
   const verificationLabel = connector.verificationLevel === 'verified'
     ? t.connectorVerified
@@ -59,11 +59,18 @@ export function ConnectorCard({
                   {connector.displayName}
                 </button>
               ) : <h3 className="truncate text-sm font-semibold text-fg">{connector.displayName}</h3>}
-              {verificationLabel ? (
-                <span className="mt-1 inline-flex rounded-full border border-edge px-1.5 py-0.5 text-[10px] font-medium text-fg-subtle">
-                  {verificationLabel}
-                </span>
-              ) : null}
+              <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                {!installed ? (
+                  <span className="inline-flex rounded-full bg-surface-inset px-2 py-0.5 text-[10.5px] font-medium text-fg-muted">
+                    {connector.source === 'store' ? t.connectionNotInstalled : t.connectionAccountMissing}
+                  </span>
+                ) : null}
+                {verificationLabel ? (
+                  <span className="inline-flex rounded-full border border-edge px-1.5 py-0.5 text-[10px] font-medium text-fg-subtle">
+                    {verificationLabel}
+                  </span>
+                ) : null}
+              </div>
             </div>
           </div>
           <div className="flex shrink-0 items-start gap-2">
@@ -73,9 +80,9 @@ export function ConnectorCard({
               </div>
             ) : null}
             {installed ? (
-              <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/12 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
                 <CheckCircle2 className="size-3" aria-hidden />
-                {t.connectedBadge}
+                {t.connectionReady}
               </span>
             ) : null}
           </div>

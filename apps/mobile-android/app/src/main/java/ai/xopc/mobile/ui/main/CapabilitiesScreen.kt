@@ -124,6 +124,58 @@ internal enum class CapabilityCategory(val key: String, val title: Int, val icon
 
 private val capabilityGroups = listOf("attention", "assistant", "expert", "connected", "installed", "configured", "disabled", "available")
 
+private fun effectiveCapabilityStatus(row: CapabilityItem, category: CapabilityCategory): String? {
+  if (category == CapabilityCategory.Agents) return null
+  if (!row.status.isNullOrBlank()) return row.status
+  return when (row.group) {
+    "connected", "installed" -> "ready"
+    "attention" -> if (category == CapabilityCategory.Connections) "auth_expired" else "account_missing"
+    "configured" -> "account_missing"
+    "disabled" -> "disabled"
+    "available" -> if (category == CapabilityCategory.Plugins) "not_installed" else "account_missing"
+    else -> null
+  }
+}
+
+private fun capabilityActionString(status: String?, category: CapabilityCategory): Int? {
+  if (category != CapabilityCategory.Connections && category != CapabilityCategory.Plugins && category != CapabilityCategory.Channels) {
+    return null
+  }
+  return when (status) {
+    "auth_expired" -> R.string.capability_action_renew
+    "account_missing" -> R.string.capability_action_connect
+    "not_installed" -> R.string.capability_action_install
+    "device_offline" -> R.string.capability_action_inspect
+    else -> null
+  }
+}
+
+@Composable
+private fun CapabilityStatusPill(status: String?) {
+  val colors = MaterialTheme.colorScheme
+  val statusColors = ai.xopc.mobile.theme.LocalStatusColors.current
+  val attentionColors = ai.xopc.mobile.theme.LocalAttentionColors.current
+  val (labelRes, fg, bg) = when (status) {
+    "ready" -> Triple(R.string.capability_state_ready, statusColors.success, statusColors.successSoft)
+    "auth_expired" -> Triple(R.string.capability_state_auth_expired, attentionColors.foreground, attentionColors.fill)
+    "device_offline" -> Triple(R.string.capability_state_offline, attentionColors.foreground, attentionColors.fill)
+    "account_missing" -> Triple(R.string.capability_state_account_missing, colors.onSurfaceVariant, colors.surfaceVariant)
+    "not_installed" -> Triple(R.string.capability_state_not_installed, colors.onSurfaceVariant, colors.surfaceVariant)
+    "disabled" -> Triple(R.string.capability_disabled, colors.onSurfaceVariant, colors.surfaceVariant)
+    else -> return
+  }
+  Text(
+    text = stringResource(labelRes),
+    style = MaterialTheme.typography.labelSmall,
+    color = fg,
+    maxLines = 1,
+    modifier = Modifier
+      .clip(CircleShape)
+      .background(bg)
+      .padding(horizontal = 7.dp, vertical = 2.dp),
+  )
+}
+
 private fun capabilityGroup(group: String) = when (group) {
   "assistant" -> R.string.capability_my_assistants
   "expert" -> R.string.capability_experts
@@ -320,11 +372,15 @@ internal fun CapabilitiesScreen(insets: PaddingValues, me: MeUiState,
               items(rows, key = { it.id }) { row ->
                 val isAgent = category == CapabilityCategory.Agents
                 val canOpenRow = !isAgent || row.group != "disabled"
+                val resolvedStatus = effectiveCapabilityStatus(row, category)
+                val actionRes = capabilityActionString(resolvedStatus, category)
                 CapabilityCard(row.name, row.description, modifier = Modifier.testTag("capability-row-${row.id}"),
                   onClick = if (canOpenRow) ({
                     focus.clearFocus(); keyboard?.hide()
                     if (isAgent) onOpenAgent(row) else detail = row
-                  }) else null, leading = { CapabilityItemIcon(row, category, catalog?.origin, me, agentAvatars) }) {
+                  }) else null,
+                  statusBadge = if (resolvedStatus != null) ({ CapabilityStatusPill(resolvedStatus) }) else null,
+                  leading = { CapabilityItemIcon(row, category, catalog?.origin, me, agentAvatars) }) {
                   if (isAgent) {
                     val settingsLabel = "${stringResource(R.string.settings_title)} · ${row.name}"
                     IconButton(onClick = {
@@ -333,8 +389,11 @@ internal fun CapabilitiesScreen(insets: PaddingValues, me: MeUiState,
                       ActionIcon(R.drawable.action_more_horizontal, color = colors.onSurfaceVariant,
                         contentDescription = settingsLabel, size = 18.dp)
                     }
-                  } else if (category == CapabilityCategory.Connections && (row.group == "available" || row.group == "attention")) {
-                    Text(stringResource(R.string.capability_connect), style = MaterialTheme.typography.labelLarge, color = colors.primary)
+                  } else if (actionRes != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                      Text(stringResource(actionRes), style = MaterialTheme.typography.labelLarge, color = colors.primary)
+                      ActionIcon(R.drawable.action_chevron_right, color = colors.onSurfaceVariant, size = 14.dp)
+                    }
                   } else {
                     ActionIcon(R.drawable.action_chevron_right, color = colors.onSurfaceVariant, size = 14.dp)
                   }
@@ -370,6 +429,7 @@ internal fun CapabilityListSkeleton() {
 @Composable
 internal fun CapabilityCard(
   title: String, description: String, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null,
+  statusBadge: (@Composable () -> Unit)? = null,
   leading: @Composable () -> Unit, trailing: (@Composable () -> Unit)? = null,
 ) {
   val colors = MaterialTheme.colorScheme
@@ -382,7 +442,11 @@ internal fun CapabilityCard(
     horizontalArrangement = Arrangement.spacedBy(14.dp)) {
     leading()
     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-      Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.weight(1f, fill = false))
+        statusBadge?.invoke()
+      }
       if (description.isNotBlank()) Text(description, style = MaterialTheme.typography.bodySmall,
         color = colors.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }

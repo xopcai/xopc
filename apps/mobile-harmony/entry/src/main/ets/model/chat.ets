@@ -80,13 +80,30 @@ export interface XopcArtifact { artifactId: string; sourceFileId?: string; title
 }
 export interface XopcTurnOutcome { version: number; outcomeId: string; runId: string; turnId: string; status: string; summary?: string; deliverables: XopcArtifact[]; }
 export interface XopcProductReference { kind: string; id: string; title: string; summary?: string; status?: string; capabilities?: string[]; projectTitle?: string; }
+export interface XopcUiSurfaceSubmissionReceipt {
+  actionId: string;
+  actionName: string;
+  sourceComponentId: string;
+  summaryText?: string;
+  submittedAtMs: number;
+  triggeredRunId?: string;
+}
 export interface XopcProductPresentation {
   kind: string;
   surfaceId?: string;
   title?: string;
+  preferredDisplayMode?: string;
+  preferredHeight?: number;
   status?: string;
+  closeReason?: string | null;
+  lastSubmission?: XopcUiSurfaceSubmissionReceipt | null;
   messagesV09?: XopcA2uiPacket[];
   fallbackMarkdown?: string;
+  reference?: XopcProductReference;
+  sourceHash?: string;
+  serverName?: string;
+  toolName?: string;
+  resourceUri?: string;
   items?: XopcProductReference[];
   truncated?: boolean;
   query?: string;
@@ -121,15 +138,39 @@ export interface XopcA2uiUpdate {
   surfaceId: string;
   operation: string;
   revision: number;
+  title?: string;
   status?: string;
+  closeReason?: string | null;
+  lastSubmission?: XopcUiSurfaceSubmissionReceipt | null;
   messagesV09?: XopcA2uiPacket[];
 }
 export interface XopcA2uiSurface {
   surfaceId: string;
+  title: string;
+  preferredDisplayMode: string;
   fallbackMarkdown: string;
   status: string;
+  closeReason?: string | null;
+  lastSubmission?: XopcUiSurfaceSubmissionReceipt | null;
   messages: XopcA2uiPacket[];
   update?: XopcA2uiUpdate;
+}
+export interface XopcChatPreviewSurface {
+  id: string;
+  title: string;
+  sourceHash: string;
+  preferredHeight: number;
+}
+export interface XopcMcpAppSurface {
+  surfaceId: string;
+  serverName: string;
+  toolName: string;
+  resourceUri: string;
+  title: string;
+  preferredDisplayMode: string;
+  preferredHeight: number;
+  status: string;
+  fallbackMarkdown: string;
 }
 export interface XopcProductDelivery { version: number; operation: string; primary?: XopcProductReference; related?: XopcProductReference[]; presentation?: XopcProductPresentation; searchResult?: boolean; }
 export interface XopcHistoryMedia { id: string; name: string; type: string; mimeType: string; size: number; uri: string; fileId?: string; workspaceRelativePath?: string; data?: string; extractedText?: string; duration?: number; }
@@ -201,7 +242,8 @@ export interface XopcLiveExecutionStatus {
 export interface XopcStreamUserMessageMetadata { steered?: boolean; clientMessageId?: string; }
 export interface XopcStreamUserMessage { role?: string; turnId?: string; content?: string | XopcContentBlock[]; metadata?: XopcStreamUserMessageMetadata; timestamp?: number; }
 export interface XopcStreamPayload { delta?: string; messageId?: string; message?: string | XopcStreamUserMessage; toolName?: string; status?: string;
-  kind?: string; surfaceId?: string; operation?: string; revision?: number; messagesV09?: XopcA2uiPacket[];
+  kind?: string; surfaceId?: string; operation?: string; revision?: number; title?: string; preferredDisplayMode?: string;
+  closeReason?: string | null; lastSubmission?: XopcUiSurfaceSubmissionReceipt | null; messagesV09?: XopcA2uiPacket[]; mcpAppState?: Object;
   stage?: string; toolCallId?: string; activity?: XopcStreamToolActivity; liveStatus?: XopcLiveExecutionStatus; textSurface?: string;
   offset?: number; deliveries?: XopcProductDelivery[]; generatedMediaId?: string;
   args?: Object; result?: Object; details?: Object; textDelta?: string; presentation?: string;

@@ -9,6 +9,8 @@ struct BrowserHiddenTextInput: UIViewRepresentable {
     let focusInfo: RemoteFocusInfo?
     var vaultQuickFillLabel: String?
     var onVaultQuickFill: (() -> Void)?
+    var vaultMoreLabel: String?
+    var onVaultMore: (() -> Void)?
     let onText: (String) -> Void
     let onKey: (String) -> Void
     let onDismiss: () -> Void
@@ -45,7 +47,7 @@ struct BrowserHiddenTextInput: UIViewRepresentable {
 
     func updateUIView(_ field: BrowserProxyTextField, context: Context) {
         context.coordinator.parent = self
-        context.coordinator.updateAccessoryToolbar(vaultLabel: vaultQuickFillLabel)
+        context.coordinator.updateAccessoryToolbar(vaultLabel: vaultQuickFillLabel, moreLabel: vaultMoreLabel)
         let configChanged = applyFocusConfiguration(to: field, focus: focusInfo)
         if configChanged, field.isFirstResponder {
             field.reloadInputViews()
@@ -155,6 +157,7 @@ struct BrowserHiddenTextInput: UIViewRepresentable {
         private var suppressNextDeleteBackward = false
         private weak var accessoryToolbar: UIToolbar?
         private var renderedVaultLabel: String?
+        private var renderedMoreLabel: String?
 
         init(_ parent: BrowserHiddenTextInput) {
             self.parent = parent
@@ -165,17 +168,19 @@ struct BrowserHiddenTextInput: UIViewRepresentable {
             toolbar.barStyle = .default
             toolbar.sizeToFit()
             accessoryToolbar = toolbar
-            rebuildToolbarItems(toolbar: toolbar, vaultLabel: parent.vaultQuickFillLabel)
+            rebuildToolbarItems(toolbar: toolbar, vaultLabel: parent.vaultQuickFillLabel, moreLabel: parent.vaultMoreLabel)
             return toolbar
         }
 
-        func updateAccessoryToolbar(vaultLabel: String?) {
-            guard vaultLabel != renderedVaultLabel, let toolbar = accessoryToolbar else { return }
-            rebuildToolbarItems(toolbar: toolbar, vaultLabel: vaultLabel)
+        func updateAccessoryToolbar(vaultLabel: String?, moreLabel: String?) {
+            guard vaultLabel != renderedVaultLabel || moreLabel != renderedMoreLabel,
+                  let toolbar = accessoryToolbar else { return }
+            rebuildToolbarItems(toolbar: toolbar, vaultLabel: vaultLabel, moreLabel: moreLabel)
         }
 
-        private func rebuildToolbarItems(toolbar: UIToolbar, vaultLabel: String?) {
+        private func rebuildToolbarItems(toolbar: UIToolbar, vaultLabel: String?, moreLabel: String?) {
             renderedVaultLabel = vaultLabel
+            renderedMoreLabel = moreLabel
             var items: [UIBarButtonItem] = []
 
             if let vaultLabel, !vaultLabel.isEmpty {
@@ -195,6 +200,20 @@ struct BrowserHiddenTextInput: UIViewRepresentable {
                 button.addTarget(self, action: #selector(tapVaultQuickFill), for: .touchUpInside)
                 button.sizeToFit()
                 items.append(UIBarButtonItem(customView: button))
+
+                if let moreLabel, !moreLabel.isEmpty {
+                    let moreBtn = UIButton(type: .system)
+                    var moreConfig = UIButton.Configuration.tinted()
+                    moreConfig.cornerStyle = .capsule
+                    moreConfig.contentInsets = NSDirectionalEdgeInsets(top: 5, leading: 9, bottom: 5, trailing: 9)
+                    var moreTitle = AttributedString(moreLabel)
+                    moreTitle.font = .systemFont(ofSize: 12, weight: .medium)
+                    moreConfig.attributedTitle = moreTitle
+                    moreBtn.configuration = moreConfig
+                    moreBtn.addTarget(self, action: #selector(tapVaultMore), for: .touchUpInside)
+                    moreBtn.sizeToFit()
+                    items.append(UIBarButtonItem(customView: moreBtn))
+                }
             }
 
             let tabItem = UIBarButtonItem(title: "Tab", style: .plain, target: self, action: #selector(tapTab))
@@ -215,6 +234,10 @@ struct BrowserHiddenTextInput: UIViewRepresentable {
 
         @objc private func tapVaultQuickFill() {
             parent.onVaultQuickFill?()
+        }
+
+        @objc private func tapVaultMore() {
+            parent.onVaultMore?()
         }
 
         @objc private func tapTab() {

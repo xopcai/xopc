@@ -1,7 +1,7 @@
 import { xopcConfirmDialog, xopcToast } from '../common/dialogActions';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
 import { common } from '@kit.AbilityKit';
-import { XopcA2uiSurface, XopcArtifact, XopcHistoryMedia, XopcChatRow, XopcProductDelivery, XopcProductReference } from '../model/chat';
+import { XopcA2uiSurface, XopcArtifact, XopcChatPreviewSurface, XopcHistoryMedia, XopcChatRow, XopcMcpAppSurface, XopcProductDelivery, XopcProductReference } from '../model/chat';
 import { XopcMobileRoute } from '../model/home';
 import { artifactMedia, chatDeliveries, chatProductCapability } from '../common/chatRichContent';
 import { parseScheduleProposalFromPresentation } from '../common/chatScheduleHelpers';
@@ -14,7 +14,10 @@ import { XopcChatMediaView } from './ChatMediaView';
 import { appSettings } from '../service/settings';
 import { hiddenResultCount, previewArtifacts, previewDeliveries } from '../common/chatResultPreview';
 import { A2uiSurfacePanel } from './A2uiSurfacePanel';
+import { ChatPreviewPanel } from './ChatPreviewPanel';
+import { ChatMcpAppPanel } from './ChatMcpAppPanel';
 import { chatA2uiSurfaces } from '../common/chatA2ui';
+import { chatMcpAppSurfaces, chatPreviewSurfaces } from '../common/chatRichUi';
 
 @ComponentV2
 export struct XopcChatResultTail {
@@ -34,6 +37,8 @@ export struct XopcChatResultTail {
   @Event onCancelSchedule: (scheduleId: string) => void = (_scheduleId: string): void => {};
   @Computed get deliveries(): XopcProductDelivery[] { return chatDeliveries(this.row); }
   @Computed get surfaces(): XopcA2uiSurface[] { return chatA2uiSurfaces(this.row); }
+  @Computed get previews(): XopcChatPreviewSurface[] { return chatPreviewSurfaces(this.row); }
+  @Computed get mcpApps(): XopcMcpAppSurface[] { return chatMcpAppSurfaces(this.row); }
   @Computed get artifacts(): XopcArtifact[] { return this.row.outcome?.deliverables || []; }
   @Local expanded: boolean = false;
   @Computed get visibleArtifacts(): XopcArtifact[] { return previewArtifacts(this.nonImageArtifacts, this.expanded); }
@@ -127,11 +132,23 @@ export struct XopcChatResultTail {
     }
   }
   build() {
-    if (this.surfaces.length || (!this.row.live && (this.artifacts.length || this.deliveries.length))) {
+    if (this.surfaces.length || this.previews.length || this.mcpApps.length
+      || (!this.row.live && (this.artifacts.length || this.deliveries.length))) {
       Column({ space: 12 }) {
           Repeat<XopcA2uiSurface>(this.surfaces).each((item: RepeatItem<XopcA2uiSurface>) => {
             A2uiSurfacePanel({ surface: item.item, conversationId: this.conversationId, onNavigate: this.onNavigate })
           }).key((surface: XopcA2uiSurface): string => surface.surfaceId)
+          Repeat<XopcChatPreviewSurface>(this.previews).each((item: RepeatItem<XopcChatPreviewSurface>) => {
+            ChatPreviewPanel({ preview: item.item })
+          }).key((preview: XopcChatPreviewSurface): string => preview.id + ':' + preview.sourceHash)
+          Repeat<XopcMcpAppSurface>(this.mcpApps).each((item: RepeatItem<XopcMcpAppSurface>) => {
+            ChatMcpAppPanel({
+              app: item.item,
+              conversationId: this.conversationId,
+              onNavigate: this.onNavigate,
+              onFillDraft: this.onFillDraft,
+            })
+          }).key((app: XopcMcpAppSurface): string => app.surfaceId)
           if (this.imageArtifacts.length) {
             XopcChatImageGrid({ files: this.imageArtifacts.map((artifact: XopcArtifact): XopcHistoryMedia => artifactMedia(artifact)),
               gallery: this.imageGallery, conversationId: this.conversationId })

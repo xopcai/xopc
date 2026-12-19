@@ -85,7 +85,7 @@ describe('BrowserActivityCard streamlined controls and ChatFloatingBrowserBar', 
       expect(container.querySelector('details')).toBeNull();
 
       // Clicking the live viewport directly opens the browser
-      const viewportButton = buttons.find((btn) => /打开标签页|Open tab/.test(btn.getAttribute('aria-label') ?? ''));
+      const viewportButton = buttons.find((btn) => /查看页面|View page|打开标签页|Open tab/.test(btn.getAttribute('aria-label') ?? ''));
       expect(viewportButton).toBeDefined();
       await act(async () => { viewportButton?.click(); });
       expect(preview.openBrowserActivity).toHaveBeenCalledWith('conv-1', preview.data, false);
@@ -211,8 +211,8 @@ describe('BrowserActivityCard streamlined controls and ChatFloatingBrowserBar', 
 
       expect(container.querySelector('button[aria-expanded]')).toBeNull();
       const buttons = Array.from(container.querySelectorAll('button'));
-      expect(buttons.some((btn) => /接管浏览器|Take control/.test(btn.textContent ?? ''))).toBe(true);
-      expect(buttons.some((btn) => /已完成，继续|Done, resume/.test(btn.textContent ?? ''))).toBe(true);
+      expect(buttons.some((btn) => /去登录|Sign in|接管浏览器|Take control/.test(btn.textContent ?? ''))).toBe(true);
+      expect(buttons.some((btn) => /已扫码，继续|Scanned, resume|已完成，继续|Done, resume/.test(btn.textContent ?? ''))).toBe(true);
       expect(buttons.some((btn) => /停止|Stop/.test(btn.textContent ?? ''))).toBe(true);
     } finally {
       await act(async () => root.unmount());

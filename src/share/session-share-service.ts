@@ -7,6 +7,7 @@ import { resolveStateDir } from '../config/paths.js';
 import { resolveMediaReference } from '../media/media-reference.js';
 import type { SessionMetadata } from '../session/types.js';
 import type { CompactionSourceSnapshot } from '../storage/sqlite/index.js';
+import { listUiSurfacesForTranscript } from '../storage/sqlite/ui-surface-repository.js';
 import { createLogger } from '../utils/logger.js';
 import { issueShareAssetTicket, verifyShareAssetTicket } from './share-asset-ticket.js';
 import {
@@ -14,6 +15,7 @@ import {
   type SessionShareAttachmentCandidate,
   type SessionShareMessage,
   type SessionShareToolActivity,
+  type SharedUiSurfaceOverlay,
 } from './session-share-projector.js';
 import type { ShareStore } from './share-store.js';
 import type { SessionShareRecord } from './share-types.js';
@@ -98,9 +100,34 @@ export class SessionShareService {
     private readonly source: SessionShareSource,
   ) {}
 
+  private resolveUiSurfaceOverlay(
+    conversationId: string,
+    transcriptId: string,
+  ): (surfaceId: string) => SharedUiSurfaceOverlay | undefined {
+    try {
+      const surfaces = listUiSurfacesForTranscript(conversationId, transcriptId);
+      if (surfaces.length === 0) return () => undefined;
+      const byId = new Map<string, SharedUiSurfaceOverlay>();
+      for (const surface of surfaces) {
+        byId.set(surface.surfaceId, {
+          title: surface.title,
+          status: surface.status,
+          closeReason: surface.closeReason,
+          fallbackMarkdown: surface.fallbackMarkdown,
+          lastSubmission: surface.lastSubmission,
+        });
+      }
+      return (surfaceId) => byId.get(surfaceId);
+    } catch {
+      return () => undefined;
+    }
+  }
+
   async preview(conversationId: string): Promise<SessionSharePreview> {
     const source = await this.loadSource(conversationId);
-    const projection = projectSessionShare(source.snapshot.entries);
+    const projection = projectSessionShare(source.snapshot.entries, {
+      resolveUiSurface: this.resolveUiSurfaceOverlay(conversationId, source.snapshot.transcriptId),
+    });
     this.validateMessages(projection.messages);
     return {
       transcriptId: source.snapshot.transcriptId,
@@ -118,7 +145,9 @@ export class SessionShareService {
   async create(conversationId: string, input: CreateSessionShareInput): Promise<SessionShareRecord> {
     const source = await this.loadExpectedSource(conversationId, input);
     const id = randomUUID();
-    const projection = projectSessionShare(source.snapshot.entries);
+    const projection = projectSessionShare(source.snapshot.entries, {
+      resolveUiSurface: this.resolveUiSurfaceOverlay(conversationId, source.snapshot.transcriptId),
+    });
     const includeToolActivities = input.includeToolActivities === true;
     const manifestBase = this.buildManifestBase(id, source, projection, {
       includeToolActivities,
@@ -156,7 +185,9 @@ export class SessionShareService {
     const previous = await this.readManifest(record);
     const includeToolActivities = input.includeToolActivities ?? record.includeToolActivities;
     const attachmentIds = input.attachmentIds ?? previous.attachments.map((attachment) => attachment.id);
-    const projection = projectSessionShare(source.snapshot.entries);
+    const projection = projectSessionShare(source.snapshot.entries, {
+      resolveUiSurface: this.resolveUiSurfaceOverlay(conversationId, source.snapshot.transcriptId),
+    });
     const manifestBase = this.buildManifestBase(shareId, source, projection, {
       includeToolActivities,
       selectedAttachmentIds: attachmentIds,

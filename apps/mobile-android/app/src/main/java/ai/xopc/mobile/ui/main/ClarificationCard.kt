@@ -405,10 +405,33 @@ internal fun ClarificationCard(
       ?: (argsPreview?.opt("cwd") as? String)?.takeIf(String::isNotBlank)
     val removal = command?.optJSONArray("removalTargets")
     val targets = removal?.let { entries -> (0 until entries.length()).joinToString("\n") { entries.getString(it) } }
+    val rawOperation = approval?.optString("operation")?.takeIf(String::isNotBlank)
+    val isVaultFillApproval = rawOperation == "Fill saved login"
+    val isBrowserApproval = isVaultFillApproval || rawOperation == "Open website" ||
+      rawOperation == "Submit form" || rawOperation == "Upload files"
+    val approvalHeaderTitle = if (isBrowserApproval) {
+      stringResource(R.string.clarify_browser_confirm_title)
+    } else {
+      stringResource(R.string.clarify_approval_title)
+    }
     val operation = when {
       removal != null -> stringResource(R.string.clarify_remove_files)
       commandText != null -> stringResource(R.string.clarify_run_command)
-      else -> approval?.optString("operation")?.takeIf(String::isNotBlank) ?: request.question
+      isVaultFillApproval -> stringResource(R.string.clarify_browser_vault_fill_title)
+      rawOperation == "Open website" -> stringResource(R.string.clarify_browser_open_site_title)
+      rawOperation == "Submit form" -> stringResource(R.string.clarify_browser_submit_form_title)
+      rawOperation == "Upload files" -> stringResource(R.string.clarify_browser_upload_files_title)
+      else -> rawOperation ?: request.question
+    }
+    val approveButtonLabel = when {
+      isVaultFillApproval -> stringResource(R.string.clarify_browser_vault_approve)
+      isBrowserApproval -> stringResource(R.string.clarify_browser_approve_once)
+      else -> stringResource(R.string.clarify_approve)
+    }
+    val denyButtonLabel = when {
+      isVaultFillApproval -> stringResource(R.string.clarify_browser_vault_deny)
+      isBrowserApproval -> stringResource(R.string.clarify_cancel)
+      else -> stringResource(R.string.clarify_deny)
     }
     val target = approval?.optString("target")?.takeIf(String::isNotBlank)
     val impact = approval?.optString("impact")?.takeIf(String::isNotBlank)
@@ -433,7 +456,7 @@ internal fun ClarificationCard(
             )
           }
           Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(stringResource(R.string.clarify_approval_title), style = MaterialTheme.typography.labelMedium, color = palette.secondaryText)
+            Text(approvalHeaderTitle, style = MaterialTheme.typography.labelMedium, color = palette.secondaryText)
             Text(operation, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = palette.primaryText)
           }
           remainingSeconds?.let { seconds ->
@@ -544,14 +567,6 @@ internal fun ClarificationCard(
 
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
           Button(
-            onClick = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onCommand(ClarificationCommand(decision = "deny")) },
-            enabled = !disabled,
-            modifier = Modifier.weight(1f).heightIn(min = 44.dp),
-            shape = RoundedCornerShape(12.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = palette.tonalFill, contentColor = palette.tonalText),
-            elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp),
-          ) { Text(stringResource(R.string.clarify_deny), fontWeight = FontWeight.Medium) }
-          Button(
             onClick = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onCommand(ClarificationCommand(decision = "approve")) },
             enabled = !disabled,
             modifier = Modifier.weight(1f).heightIn(min = 44.dp),
@@ -560,8 +575,16 @@ internal fun ClarificationCard(
             elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp),
           ) {
             if (submitting) CircularProgressIndicator(Modifier.size(18.dp), color = palette.onAccent, strokeWidth = 2.dp)
-            else Text(stringResource(R.string.clarify_approve), fontWeight = FontWeight.SemiBold)
+            else Text(approveButtonLabel, fontWeight = FontWeight.SemiBold)
           }
+          Button(
+            onClick = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onCommand(ClarificationCommand(decision = "deny")) },
+            enabled = !disabled,
+            modifier = Modifier.weight(1f).heightIn(min = 44.dp),
+            shape = RoundedCornerShape(12.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = palette.tonalFill, contentColor = palette.tonalText),
+            elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp),
+          ) { Text(denyButtonLabel, fontWeight = FontWeight.Medium) }
         }
       }
     }

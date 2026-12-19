@@ -178,11 +178,43 @@ export struct XopcClarificationCard {
     return { text, workingDirectory: typeof args?.cwd === 'string' ? args.cwd : undefined };
   }
 
+  private isVaultFillApproval(): boolean {
+    return this.prompt.approval?.operation === 'Fill saved login';
+  }
+
+  private isBrowserApproval(): boolean {
+    const op = this.prompt.approval?.operation;
+    return op === 'Fill saved login' || op === 'Open website' || op === 'Submit form' || op === 'Upload files';
+  }
+
+  private approvalHeaderSubtitle(): ResourceStr {
+    if (this.isBrowserApproval()) return '确认后继续';
+    return $r('app.string.clarify_approval_title');
+  }
+
   private approvalTitle(): ResourceStr {
     const command = this.approvalCommand();
     if (command?.removalTargets !== undefined) return $r('app.string.clarify_remove_files');
     if (command) return $r('app.string.clarify_run_command');
-    return this.prompt.approval?.operation || this.prompt.question;
+    const op = this.prompt.approval?.operation;
+    if (op === 'Fill saved login') return '确认使用密码本填入';
+    if (op === 'Open website') return '确认打开网页';
+    if (op === 'Submit form') return '确认提交网页表单';
+    if (op === 'Upload files') return '确认上传文件';
+    return op || this.prompt.question;
+  }
+
+  private approveActionLabel(): ResourceStr {
+    if (this.submitting) return $r('app.string.clarify_submitting');
+    if (this.isVaultFillApproval()) return '允许本次填入';
+    if (this.isBrowserApproval()) return '允许这次';
+    return $r('app.string.clarify_approve');
+  }
+
+  private denyActionLabel(): ResourceStr {
+    if (this.isVaultFillApproval()) return '我自己填';
+    if (this.isBrowserApproval()) return '取消';
+    return $r('app.string.clarify_deny');
   }
 
   private approvalCaution(): boolean {
@@ -234,11 +266,13 @@ export struct XopcClarificationCard {
     Column({ space: 12 }) {
       Row({ space: 10 }) {
         Column() {
-          SymbolGlyph($r('sys.symbol.checkmark_shield_fill')).fontSize(16).fontColor([this.approvalCaution() ? p.danger : p.badgeAmberTint])
+          SymbolGlyph(this.isVaultFillApproval() ? $r('sys.symbol.lock') : $r('sys.symbol.checkmark_shield_fill'))
+            .fontSize(16)
+            .fontColor([this.approvalCaution() ? p.danger : p.badgeAmberTint])
         }.width(34).height(34).borderRadius(10).backgroundColor(this.approvalCaution() ? p.dangerSoft : p.badgeAmberFill)
           .justifyContent(FlexAlign.Center).alignItems(HorizontalAlign.Center)
         Column({ space: 2 }) {
-          Text($r('app.string.clarify_approval_title')).fontSize(12).fontColor(p.secondaryText).width('100%')
+          Text(this.approvalHeaderSubtitle()).fontSize(12).fontColor(p.secondaryText).width('100%')
           Text(this.approvalTitle())
             .fontSize(15).fontWeight(FontWeight.Medium).fontColor(p.primaryText).width('100%')
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)
@@ -307,16 +341,16 @@ export struct XopcClarificationCard {
 
       Row({ space: 10 }) {
         Button({ type: ButtonType.Normal }) {
-          Text($r('app.string.clarify_deny')).fontSize(14).fontWeight(FontWeight.Medium).fontColor(p.tonalText)
-        }.layoutWeight(1).constraintSize({ minHeight: 44 }).borderRadius(12).backgroundColor(p.tonalFill).enabled(!this.disabled())
-          .opacity(this.disabled() ? 0.45 : 1)
-          .onClick((): void => { this.send('answer', '', '', 'deny'); })
-        Button({ type: ButtonType.Normal }) {
-          Text(this.submitting ? $r('app.string.clarify_submitting') : $r('app.string.clarify_approve'))
+          Text(this.approveActionLabel())
             .fontSize(14).fontWeight(FontWeight.Medium).fontColor(p.onAccent)
         }.layoutWeight(1).constraintSize({ minHeight: 44 }).borderRadius(12).backgroundColor(p.accent).enabled(!this.disabled())
           .opacity(this.disabled() ? 0.45 : 1)
           .onClick((): void => { this.send('answer', '', '', 'approve'); })
+        Button({ type: ButtonType.Normal }) {
+          Text(this.denyActionLabel()).fontSize(14).fontWeight(FontWeight.Medium).fontColor(p.tonalText)
+        }.layoutWeight(1).constraintSize({ minHeight: 44 }).borderRadius(12).backgroundColor(p.tonalFill).enabled(!this.disabled())
+          .opacity(this.disabled() ? 0.45 : 1)
+          .onClick((): void => { this.send('answer', '', '', 'deny'); })
       }.width('100%')
     }.padding(16).width('100%').backgroundColor(p.surface).borderRadius(this.colors.corner(20))
   }

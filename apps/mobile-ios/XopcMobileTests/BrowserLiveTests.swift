@@ -401,4 +401,49 @@ struct BrowserLiveTests {
             Issue.record("Expected single valid videoSize event")
         }
     }
+
+    @Test func decodesExtendedBrowserPreviewStatusFieldsAndUnknownCategory() throws {
+        let json = """
+        {
+          "available": true,
+          "mode": "managed",
+          "status": "needs_user",
+          "browserSessionId": "sess-9",
+          "assistanceId": "wait-9",
+          "assistanceCategory": "login",
+          "assistanceStatus": "open",
+          "approvalPending": true,
+          "takeoverPending": false,
+          "sourceDevice": "MacBook Pro",
+          "driver": "playwright",
+          "stopped": false,
+          "hasThumbnail": true
+        }
+        """
+        let status = try JSONDecoder().decode(BrowserPreviewStatus.self, from: Data(json.utf8))
+        #expect(status.assistanceCategory == .login)
+        #expect(status.assistanceStatus == "open")
+        #expect(status.approvalPending == true)
+        #expect(status.isApprovalPending)
+        #expect(status.takeoverPending == false)
+        #expect(!status.isTakeoverPending)
+        #expect(status.sourceDevice == "MacBook Pro")
+        #expect(status.driver == "playwright")
+        #expect(status.stopped == false)
+        #expect(!status.isStopped)
+        #expect(status.hasThumbnail == true)
+
+        let futureCategoryJSON = #"{"available":true,"mode":"managed","assistanceCategory":"future_custom_kind"}"#
+        let futureStatus = try JSONDecoder().decode(BrowserPreviewStatus.self, from: Data(futureCategoryJSON.utf8))
+        #expect(futureStatus.assistanceCategory == .other)
+    }
+
+    @Test func detectsSensitiveFinancialOrigins() {
+        #expect(BrowserVaultSecurity.isSensitiveFinancialOrigin("https://auth.alipay.com"))
+        #expect(BrowserVaultSecurity.isSensitiveFinancialOrigin("https://ebank.xinghe.cn"))
+        #expect(BrowserVaultSecurity.isSensitiveFinancialOrigin("https://dashboard.stripe.com"))
+        #expect(BrowserVaultSecurity.isSensitiveFinancialOrigin("https://pay.vendor.example"))
+        #expect(!BrowserVaultSecurity.isSensitiveFinancialOrigin("https://drive.beichen.cn"))
+        #expect(!BrowserVaultSecurity.isSensitiveFinancialOrigin("https://github.com"))
+    }
 }

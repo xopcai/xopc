@@ -135,6 +135,8 @@ internal fun SpaceContainerScreen(
   var refineNotice by remember { mutableStateOf<String?>(null) }
   var pendingApproval by remember { mutableStateOf<Pair<SpacePendingApproval, (Boolean) -> Unit>?>(null) }
   var pendingImagePick by remember { mutableStateOf<((SpacePickedImage?) -> Unit)?>(null) }
+  var seedBannerDismissed by remember(space.id) { mutableStateOf(false) }
+  var seedClearing by remember(space.id) { mutableStateOf(false) }
   var reloadToken by remember { mutableIntStateOf(0) }
   var prepareToken by remember { mutableIntStateOf(0) }
 
@@ -219,7 +221,7 @@ internal fun SpaceContainerScreen(
     }
     val activeReleaseId = space.activeReleaseId
     if (activeReleaseId == null) {
-      loadError = "请先在应用中发布稳定版本后再在手机打开。"
+      loadError = "这个应用还在准备中，完成后即可在手机打开。"
       loading = false
       return@LaunchedEffect
     }
@@ -232,9 +234,9 @@ internal fun SpaceContainerScreen(
         bridge.flushPendingMutations()
         conflicts = recordsStore.conflicts(accountScope, space.extensionId)
       }
-    } catch (error: Throwable) {
+    } catch (_: Throwable) {
       isOffline = true
-      loadError = "电脑离线或应用资源不可用：${error.message.orEmpty()}"
+      loadError = "电脑暂时离线，恢复连接后点击重试即可打开；已缓存的应用支持离线使用。"
     }
     loading = false
   }
@@ -275,12 +277,12 @@ internal fun SpaceContainerScreen(
           )
           when {
             isOffline -> Text(
-              text = if (pendingCount > 0) "离线模式 · 待同步 $pendingCount 项" else "离线缓存",
+              text = if (pendingCount > 0) "离线已保存 · 待同步 $pendingCount 条" else "离线已保存",
               style = MaterialTheme.typography.labelSmall,
               color = scheme.onSurfaceVariant,
             )
             pendingCount > 0 -> Text(
-              text = "正在同步 $pendingCount 项…",
+              text = "正在同步 $pendingCount 条…",
               style = MaterialTheme.typography.labelSmall,
               color = scheme.primary,
             )
@@ -308,11 +310,52 @@ internal fun SpaceContainerScreen(
         }
       }
 
-      if (conflicts.isNotEmpty()) {
+      val seedCount = space.seedRecordCount ?: 0
+      if (!seedBannerDismissed && seedCount > 0) {
         Row(
           modifier = Modifier
             .fillMaxWidth()
-            .background(scheme.primary)
+            .background(scheme.primaryContainer)
+            .padding(horizontal = 14.dp, vertical = 6.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          Text(
+            text = "当前含 $seedCount 条示例记录供你试用",
+            style = MaterialTheme.typography.labelMedium,
+            color = scheme.onSurface,
+            modifier = Modifier.weight(1f),
+          )
+          TextButton(
+            enabled = !seedClearing,
+            onClick = {
+              coroutineScope.launch {
+                seedClearing = true
+                runCatching { spacesAccess.clearSpaceSeedRecords(profile, space.id) }
+                  .onSuccess {
+                    seedBannerDismissed = true
+                    reloadToken += 1
+                    onRefreshSpaces?.invoke()
+                  }
+                seedClearing = false
+              }
+            },
+            modifier = Modifier.testTag("space-clear-seed-inline"),
+          ) {
+            Text(if (seedClearing) "清空中…" else "一键清空")
+          }
+          TextButton(onClick = { seedBannerDismissed = true }) {
+            Text("忽略", color = scheme.onSurfaceVariant)
+          }
+        }
+      }
+
+      if (conflicts.isNotEmpty()) {
+        val attentionColors = ai.xopc.mobile.theme.LocalAttentionColors.current
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .background(attentionColors.fill)
             .clickable { showConflicts = true }
             .padding(horizontal = 14.dp, vertical = 8.dp),
           verticalAlignment = Alignment.CenterVertically,
@@ -320,7 +363,7 @@ internal fun SpaceContainerScreen(
           Text(
             text = "有 ${conflicts.size} 条离线修改与电脑端冲突，点击查看",
             style = MaterialTheme.typography.labelMedium,
-            color = scheme.onPrimary,
+            color = attentionColors.foreground,
             modifier = Modifier.weight(1f),
           )
         }
@@ -405,7 +448,7 @@ internal fun SpaceContainerScreen(
                   try {
                     spacesAccess.submitMobileRefine(profile, space.id, instruction)
                     refineText = ""
-                    refineNotice = "已发送给 Ada 在后台改版，构建通过后可刷新预览。"
+                    refineNotice = "已交给 Ada 在后台微调，完成后会提醒你一键切换。"
                   } catch (error: Throwable) {
                     refineNotice = "提交失败：${error.message.orEmpty()}"
                   }
@@ -472,13 +515,13 @@ internal fun SpaceContainerScreen(
         Button(onClick = {
           pendingApproval = null
           callback(true)
-        }) { Text("确认授权") }
+        }) { Text("允许继续") }
       },
       dismissButton = {
         OutlinedButton(onClick = {
           pendingApproval = null
           callback(false)
-        }) { Text("拒绝") }
+        }) { Text("取消") }
       },
     )
   }

@@ -20,6 +20,23 @@ struct AssistantRecord: Decodable, Equatable, Sendable {
 struct AssistantVoiceCallPreferences: Codable, Equatable, Sendable {
     let openingGreetingEnabled: Bool
     let enginePreference: AssistantCallMode?
+
+    enum CodingKeys: String, CodingKey {
+        case openingGreetingEnabled
+        case enginePreference
+    }
+
+    init(openingGreetingEnabled: Bool = true, enginePreference: AssistantCallMode? = nil) {
+        self.openingGreetingEnabled = openingGreetingEnabled
+        self.enginePreference = enginePreference
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        openingGreetingEnabled = try container.decodeIfPresent(Bool.self, forKey: .openingGreetingEnabled) ?? true
+        enginePreference = try container.decodeIfPresent(String.self, forKey: .enginePreference)
+            .flatMap(AssistantCallMode.init(rawValue:))
+    }
 }
 
 enum AssistantCallMode: String, Codable, CaseIterable, Identifiable, Sendable {

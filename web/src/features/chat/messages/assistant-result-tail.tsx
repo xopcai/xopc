@@ -351,6 +351,7 @@ export function AssistantResultTail({
           reference={presentation.reference}
           sourceHash={presentation.sourceHash}
           preferredHeight={presentation.preferredHeight}
+          conversationId={conversationId ?? undefined}
           language={language}
         />
       ))}

@@ -237,7 +237,7 @@ describe('SideChatConversation composer', () => {
     expect(thread?.dataset.workspaceConversationId).toBe('parent');
   });
 
-  it('promotes completed messages and keeps an explicit link to the saved chat', async () => {
+  it('promotes completed messages from the top-right toolbar and keeps an explicit link to the saved chat', async () => {
     getSideChatMessages.mockResolvedValue([
       { role: 'user', content: [{ type: 'text', text: 'keep this' }] },
       { role: 'assistant', content: [{ type: 'text', text: 'saved answer' }] },
@@ -246,12 +246,20 @@ describe('SideChatConversation composer', () => {
     window.addEventListener('navigate-to-chat', navigate);
     await renderConversation();
 
-    const save = container.querySelector<HTMLButtonElement>('button[aria-label="Save as chat"]');
+    const toolbar = container.querySelector('[data-side-chat-toolbar]');
+    const composer = container.querySelector('[data-side-chat-composer]');
+    const save = toolbar?.querySelector<HTMLButtonElement>('button[aria-label="Save as chat"]') ?? null;
+    expect(toolbar).not.toBeNull();
+    expect(save).not.toBeNull();
+    expect(save?.textContent?.trim()).toBe('');
+    expect(save?.classList.contains('rounded-full')).toBe(true);
+    expect(composer?.querySelector('button[aria-label="Save as chat"]')).toBeNull();
     expect(save?.disabled).toBe(false);
     await act(async () => { save?.click(); });
 
     expect(promoteSideChat).toHaveBeenCalledWith('side-1');
     expect(container.textContent).toContain('Saved as a chat');
+    expect(container.querySelector('[data-side-chat-toolbar]')).toBeNull();
     expect(container.querySelector('[data-side-chat-composer]')).toBeNull();
     await act(async () => {
       [...container.querySelectorAll('button')].find((button) => button.textContent === 'Open chat')?.click();

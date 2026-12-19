@@ -19,25 +19,25 @@ import { McpSetupActionBar } from './mcp-setup-action-bar';
 const AgentPluginDialog = lazy(() => import('@/features/extensions/agent-plugin-dialog').then(module => ({ default: module.AgentPluginDialog })));
 
 const copy = {
-  zh: { waiting: '等待连接', reconnectRequired: '需要重新授权', install: '安装', installing: '正在准备安装', connect: '连接', reconnect: '重新连接', reopen: '重新打开授权页', details: '查看详情', skip: '跳过连接', cancel: '取消这个目标',
-    ready: '已连接', check: '我已完成授权', authorizing: '等待完成授权', authorizingApp: '正在等待 {{app}} 完成授权…', queued: '已连接，等待继续', queuedSkipped: '等待使用现有信息继续',
+  zh: { waiting: '未连账号', reconnectRequired: '授权已过期', install: '一键安装', installing: '正在准备安装', connect: '去连接', reconnect: '去续签', reopen: '重新打开授权页', details: '查看详情', skip: '跳过连接', cancel: '取消这个目标',
+    ready: '已就绪', check: '我已完成授权', authorizing: '等待完成授权', authorizingApp: '正在等待 {{app}} 完成授权…', queued: '已连接，等待继续', queuedSkipped: '等待使用现有信息继续',
     checkingConnection: '正在检查连接', checkingTools: '已连接，正在验证工具', queueHint: '目标已保存，正在等待当前执行结束。',
     safetyNote: '涉及发送、修改或删除前都会先向你确认，随时可断开连接。',
     interruptedInputHint: '有条补充消息在重启时中断。请重新发送要求，或移除上方中断的消息后继续。',
     checkFailed: '连接检查暂时失败，目标已保存', interrupted: '恢复检查曾中断，目标已保存', lastChecked: '最近检查',
     scope: '确认后继续', scopeHint: '这个目标已等待了一段时间。请确认仍要按下方原始要求继续；如需修改时间范围，请先在聊天中说明。未读等条件将以实际执行时为准。',
     account: '选择账号', all: '查看全部连接', close: '关闭', intro: '完成连接后，将自动恢复当前目标。你也可以继续发送消息。',
-    callbackHint: '远程 Gateway 无法接收本地回调时，粘贴浏览器地址栏中的完整回调 URL。', callbackPlaceholder: '完整回调 URL', callbackSubmit: '完成连接',
+    callbackHint: '远程电脑无法接收本地回调时，粘贴浏览器地址栏中的完整回调链接。', callbackPlaceholder: '完整回调链接', callbackSubmit: '完成连接',
     replace: '更换应用', switchInline: '或改用：', confirmReplace: '确认改用', apps: '个应用需要连接', preserved: '目标已保留', retry: '重试检查', toolsUnavailable: '应用工具暂不可用', toolsHint: '账号已连接，当前无法使用任务所需工具。可以重试检查，无需重新授权。' },
-  en: { waiting: 'Waiting for connection', reconnectRequired: 'Reauthorization required', install: 'Install', installing: 'Preparing installation', connect: 'Connect', reconnect: 'Reconnect', reopen: 'Reopen', details: 'Details', skip: 'Skip connection', cancel: 'Cancel this objective',
-    ready: 'Connected', check: 'Check authorization', authorizing: 'Waiting for authorization', authorizingApp: 'Waiting for {{app}} authorization…', queued: 'Connected, waiting to continue', queuedSkipped: 'Waiting to continue with available information',
+  en: { waiting: 'Account not connected', reconnectRequired: 'Authorization expired', install: 'Install', installing: 'Preparing installation', connect: 'Connect', reconnect: 'Renew access', reopen: 'Reopen', details: 'Details', skip: 'Skip connection', cancel: 'Cancel this objective',
+    ready: 'Ready', check: 'Check authorization', authorizing: 'Waiting for authorization', authorizingApp: 'Waiting for {{app}} authorization…', queued: 'Connected, waiting to continue', queuedSkipped: 'Waiting to continue with available information',
     checkingConnection: 'Checking connection', checkingTools: 'Connected, checking tools', queueHint: 'Your objective is saved. Waiting for the current execution to finish.',
     safetyNote: 'Always asks before sending, editing, or deleting anything. Disconnect at any time.',
     interruptedInputHint: 'A message was interrupted during restart. Resend the requirement or remove the interrupted message above before continuing.',
     checkFailed: 'Connection check failed; objective saved', interrupted: 'Recovery check interrupted; objective saved', lastChecked: 'Last checked',
     scope: 'Confirm and continue', scopeHint: 'This objective has been waiting for a while. Confirm the original request below, or send a message to change the time range first. Conditions such as unread status are evaluated at execution time.',
     account: 'Choose an account', all: 'View all connections', close: 'Close', intro: 'The current objective resumes automatically after connecting. You can keep sending messages.',
-    callbackHint: 'If a remote Gateway cannot receive the local callback, paste the complete callback URL from the browser address bar.', callbackPlaceholder: 'Complete callback URL', callbackSubmit: 'Complete connection',
+    callbackHint: 'If a remote computer cannot receive the local callback, paste the complete callback URL from the browser address bar.', callbackPlaceholder: 'Complete callback URL', callbackSubmit: 'Complete connection',
     replace: 'Change app', switchInline: 'Or switch to:', confirmReplace: 'Confirm switch to', apps: 'apps need connecting', preserved: 'Objective preserved', retry: 'Retry check', toolsUnavailable: 'App tools unavailable', toolsHint: 'The account is connected, but the tools needed for this task are unavailable. Retry the check without reconnecting.' },
 };
 const secondary = 'rounded-lg border border-edge px-3 py-1.5 text-sm text-fg hover:bg-surface-hover disabled:opacity-50';
@@ -85,7 +85,7 @@ export function ConnectionActionBar({ conversationId }: { conversationId: string
       if (plan.reviewHash !== need.target.reviewHash
         || plan.definition.id !== need.target.connectorId
         || plan.definition.provenance?.sha256 !== need.target.sha256) {
-        throw new Error(language === 'zh' ? 'Connector 包在审查后发生了变化，请重新发起推荐。' : 'The Connector package changed after review. Request a new recommendation.');
+        throw new Error(language === 'zh' ? '该服务安装包在校验后发生了变化，请重新发起推荐。' : 'This service package changed after review. Request a new recommendation.');
       }
       setInstallDraft(buildInitialDraft(plan.definition, {
         packageName: plan.packageName,

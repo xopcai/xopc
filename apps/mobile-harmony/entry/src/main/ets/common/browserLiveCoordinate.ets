@@ -3,6 +3,9 @@ export type BrowserLiveMode = 'managed' | 'extension';
 export type BrowserLiveStatusKind = 'running' | 'needs_user' | 'human' | 'ended';
 export type BrowserLiveDisplayMode = 'closed' | 'mini' | 'watch' | 'takeover';
 export type BrowserLiveQuality = 'normal' | 'low' | 'snapshot';
+export type BrowserAssistanceCategory = 'login' | 'form' | 'captcha' | 'mfa' | 'payment' | 'confirmation' | 'other';
+export type BrowserAssistanceStatus = 'open' | 'queued' | 'resuming';
+export type BrowserVaultPolicy = 'ask' | 'manual_only' | 'auto';
 
 export type RemoteFocusInputType =
   | 'text'
@@ -59,10 +62,15 @@ export interface BrowserLiveStatus {
   webrtcAvailable: boolean;
   status: BrowserLiveStatusKind;
   outcome?: string;
+  stopped?: boolean;
   runId?: string;
   browserSessionId?: string;
   previewTargetId?: string;
   assistanceId?: string;
+  assistanceStatus?: BrowserAssistanceStatus;
+  assistanceCategory?: BrowserAssistanceCategory;
+  approvalPending?: boolean;
+  takeoverPending?: boolean;
   handoffBrowser?: string;
   reason?: string;
   actionLabel?: string;
@@ -287,6 +295,78 @@ export function snapPipCorner(
   return { x: snappedX, y: snappedY };
 }
 
+const HIGH_RISK_EXACT_OR_SUFFIX_DOMAINS: string[] = [
+  'alipay.com',
+  'paypal.com',
+  'stripe.com',
+  'icbc.com.cn',
+  'cmbchina.com',
+  'ccb.com',
+  'boc.cn',
+  'bankofchina.com',
+  'abchina.com',
+  'bankcomm.com',
+  'psbc.com',
+  'cgbchina.com.cn',
+  'spdb.com.cn',
+  'cebbank.com',
+  'citicbank.com',
+  'pingan.com',
+  'unionpay.com',
+  '95516.com',
+  'chase.com',
+  'bankofamerica.com',
+  'wellsfargo.com',
+  'citi.com',
+  'citibank.com',
+  'capitalone.com',
+  'americanexpress.com',
+  'hsbc.com',
+  'barclays.co.uk',
+  'schwab.com',
+  'fidelity.com',
+  'vanguard.com',
+  'interactivebrokers.com',
+  'futunn.com',
+  'moomoo.com',
+  'eastmoney.com',
+  'coinbase.com',
+  'binance.com',
+  'okx.com',
+  'kraken.com',
+  'wise.com',
+  'revolut.com',
+];
+
+const HIGH_RISK_HOST_LABEL_RE: RegExp = /(?:^|\.)(?:bank|ebank|mybank|netbank|onlinebank|pay|payment|cashier|wallet|checkout|billing|broker|trading|crypto)(?:\.|$)/i;
+
+export function isSensitiveFinancialOrigin(originOrUrl: string): boolean {
+  const domain = extractDisplayDomain(originOrUrl).toLowerCase();
+  if (!domain) return false;
+  const colonIdx = domain.indexOf(':');
+  const host = (colonIdx >= 0 ? domain.slice(0, colonIdx) : domain).replace(/\.+$/, '');
+  if (!host) return false;
+  for (let i = 0; i < HIGH_RISK_EXACT_OR_SUFFIX_DOMAINS.length; i++) {
+    const suffix = HIGH_RISK_EXACT_OR_SUFFIX_DOMAINS[i];
+    if (host === suffix || host.endsWith('.' + suffix)) {
+      return true;
+    }
+  }
+  return HIGH_RISK_HOST_LABEL_RE.test(host);
+}
+
+export function vaultPolicyLabel(policy?: string): string {
+  if (policy === 'auto') return '自动填';
+  if (policy === 'manual_only') return '仅手动';
+  return '每次询问';
+}
+
+export function vaultPolicyHint(policy?: string): string {
+  if (policy === 'auto') return '助手可在此网站自动填入此账号，无需每次打扰。';
+  if (policy === 'manual_only') return '仅在你亲自接管网页时由你点选填入。';
+  return '以后助手填入前会先征求你的同意。';
+}
+
 export function extractDisplayDomain(url: string): string {
   const trimmed = url.trim();
   if (!trimmed) return '';
@@ -391,6 +471,17 @@ export function parseBrowserLiveStatus(raw: Object | undefined | null): BrowserL
       ? statusRaw
       : (available ? 'running' : 'ended');
   const epochRaw = readNumber(rec, 'controlEpoch');
+  const assistanceStatusRaw = readString(rec, 'assistanceStatus');
+  const assistanceStatus: BrowserAssistanceStatus | undefined =
+    assistanceStatusRaw === 'open' || assistanceStatusRaw === 'queued' || assistanceStatusRaw === 'resuming'
+      ? assistanceStatusRaw
+      : undefined;
+  const categoryRaw = readString(rec, 'assistanceCategory');
+  const assistanceCategory: BrowserAssistanceCategory | undefined =
+    categoryRaw === 'login' || categoryRaw === 'form' || categoryRaw === 'captcha' || categoryRaw === 'mfa'
+      || categoryRaw === 'payment' || categoryRaw === 'confirmation' || categoryRaw === 'other'
+      ? categoryRaw
+      : undefined;
   const parsed: BrowserLiveStatus = {
     available,
     mode,
@@ -398,10 +489,15 @@ export function parseBrowserLiveStatus(raw: Object | undefined | null): BrowserL
     webrtcAvailable: readBoolean(rec, 'webrtcAvailable') ?? false,
     status: statusKind,
     outcome: readString(rec, 'outcome'),
+    stopped: readBoolean(rec, 'stopped'),
     runId: readString(rec, 'runId'),
     browserSessionId: readString(rec, 'browserSessionId'),
     previewTargetId: readString(rec, 'previewTargetId'),
     assistanceId: readString(rec, 'assistanceId'),
+    assistanceStatus,
+    assistanceCategory,
+    approvalPending: readBoolean(rec, 'approvalPending'),
+    takeoverPending: readBoolean(rec, 'takeoverPending'),
     handoffBrowser: readString(rec, 'handoffBrowser'),
     reason: readString(rec, 'reason'),
     actionLabel: readString(rec, 'actionLabel'),

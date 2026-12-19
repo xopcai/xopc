@@ -83,11 +83,10 @@ describe('Muse ManagedBrowserSurface UI & direct takeover input', () => {
 
     const header = container.querySelector('[data-muse-browser-header]');
     expect(header).not.toBeNull();
-    expect(header?.textContent).toContain('Action required');
-    expect(header?.textContent).toContain('Waiting for you');
+    expect(header?.textContent).toContain('Action needed');
     expect(header?.textContent).toContain('marriott.com');
     expect(header?.textContent).toContain('Stop');
-    expect(header?.textContent).toContain('Take control of the browser');
+    expect(header?.textContent).toContain('Take over');
 
     const tabStrip = container.querySelector('[data-muse-browser-tabs]');
     expect(tabStrip).not.toBeNull();
@@ -95,7 +94,7 @@ describe('Muse ManagedBrowserSurface UI & direct takeover input', () => {
     expect(tabStrip?.textContent).toContain('kyfw.12306.cn');
 
     // Click primary CTA -> triggers takeover
-    const takeControlBtn = Array.from(header!.querySelectorAll('button')).find((b) => /Take control of the browser/.test(b.textContent ?? ''));
+    const takeControlBtn = Array.from(header!.querySelectorAll('button')).find((b) => /Take over/.test(b.textContent ?? ''));
     expect(takeControlBtn).toBeDefined();
     await act(async () => takeControlBtn!.click());
     expect(control.changeControl).toHaveBeenCalledWith('takeover');
@@ -146,7 +145,7 @@ describe('Muse ManagedBrowserSurface UI & direct takeover input', () => {
 
     const header = container.querySelector('[data-muse-browser-header]');
     expect(header?.textContent).toContain("You're in control");
-    expect(header?.textContent).toContain('Give control back');
+    expect(header?.textContent).toContain('Hand back');
 
     const imeInput = container.querySelector<HTMLInputElement>('input[aria-label="Remote browser keyboard input"]');
     expect(imeInput).not.toBeNull();

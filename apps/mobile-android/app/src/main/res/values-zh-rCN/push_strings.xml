@@ -19,4 +19,5 @@
     <string name="keepalive_channel_name">助手后台连接</string>
     <string name="keepalive_notification_title">xopc 正在后台运行</string>
     <string name="keepalive_notification_text">正在保持助手实时连接与响应</string>
+    <string name="push_browser_takeover_channel_name">浏览器接管提醒</string>
 </resources>

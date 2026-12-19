@@ -13,7 +13,7 @@ import { useGatewayRealtimeStore } from '@/stores/gateway-realtime-store';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useRightWorkspaceStore } from '@/stores/right-workspace-store';
 
-export type BrowserAssistanceCategory = 'login' | 'captcha' | 'mfa' | 'payment' | 'confirmation' | 'other';
+export type BrowserAssistanceCategory = 'login' | 'form' | 'captcha' | 'mfa' | 'payment' | 'confirmation' | 'other';
 
 export interface BrowserPreviewStatus {
   available: boolean;
@@ -58,23 +58,27 @@ export interface ManagedBrowserStatus extends BrowserPreviewStatus {
 }
 
 export function assistanceTitle(category: BrowserAssistanceCategory | undefined, zh: boolean) {
-  return category === 'login' ? (zh ? '需要你完成登录' : 'Sign in to continue')
-    : category === 'captcha' ? (zh ? '需要你完成安全验证' : 'Complete verification to continue')
-      : category === 'mfa' ? (zh ? '需要你完成二次验证' : 'Complete 2FA to continue')
-        : category === 'payment' ? (zh ? '需要你确认支付' : 'Confirm payment to continue')
-          : category === 'confirmation' ? (zh ? '需要你确认操作' : 'Confirm action to continue')
-            : (zh ? '等待你接管浏览器' : 'Take control to continue');
+  return category === 'login' ? (zh ? '需要你登录' : 'Sign in to continue')
+    : category === 'form' ? (zh ? '需要你补充填写' : 'Fill out to continue')
+      : category === 'captcha' ? (zh ? '需要你完成安全验证' : 'Complete verification')
+        : category === 'mfa' ? (zh ? '需要你完成二次验证' : 'Complete 2FA')
+          : category === 'payment' ? (zh ? '需要你确认支付' : 'Confirm payment')
+            : category === 'confirmation' ? (zh ? '需要你确认操作' : 'Confirm action')
+              : (zh ? '需要你操作' : 'Action needed');
 }
 
 export function assistanceHint(category: BrowserAssistanceCategory | undefined, zh: boolean) {
   if (category === 'payment') return zh
-    ? '请在网页上核对收款方和金额。交还控制权只会继续任务。'
-    : 'Review the payee and amount on the site. Handing back only resumes the task.';
+    ? '请在网页上核对收款方和金额，完成后交给助手继续。'
+    : 'Review the payee and amount on the site, then hand back to continue.';
   if (category === 'login') return zh
-    ? '如有二维码，可扫码登录后点「已完成，继续」。需要输入时，请接管浏览器。'
-    : 'If a QR code is shown, scan it and choose “Done, resume”. Take control to type.';
-  return zh ? '需要输入时，请接管浏览器。完成后点「完成并交还」。'
-    : 'Take control to enter details, then choose “Done, hand back”.';
+    ? '登录或扫码完成后会自动继续原任务。'
+    : 'Once signed in, your assistant will resume automatically.';
+  if (category === 'form') return zh
+    ? '填写并提交后会自动继续原任务。'
+    : 'Submit your details to resume automatically.';
+  return zh ? '完成后交给助手即可继续原任务。'
+    : 'Complete this step and hand back to resume.';
 }
 
 export function canResumeWait(status?: BrowserPreviewStatus | null) {
