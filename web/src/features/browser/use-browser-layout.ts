@@ -72,6 +72,7 @@ export function useBrowserLayout(
       const hasLayoutBox = node.getClientRects().length > 0 && rect.width > 0 && rect.height > 0;
       const overlay = hasLayoutBox
         && [...document.querySelectorAll<HTMLElement>(OVERLAY_SELECTOR)].some((el) => {
+          if (el.contains(node)) return false;
           if (el.getClientRects().length === 0) return false;
           const elRect = el.getBoundingClientRect();
           if (!rectsIntersect(elRect, rect)) return false;

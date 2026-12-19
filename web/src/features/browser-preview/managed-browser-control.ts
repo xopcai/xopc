@@ -102,6 +102,18 @@ export async function resumeManagedBrowserTask(conversationId: string, clientId:
   });
 }
 
+export async function focusChromeExtensionTab(conversationId: string): Promise<void> {
+  await fetchJson(apiUrl(`/api/browser/extension/${encodeURIComponent(conversationId)}/focus`), {
+    method: 'POST',
+  });
+}
+
+export async function resumeChromeExtensionTask(conversationId: string): Promise<void> {
+  await fetchJson(apiUrl(`/api/browser/extension/${encodeURIComponent(conversationId)}/resume`), {
+    method: 'POST',
+  });
+}
+
 type TakeoverRequest = { sessionId: string; assistanceId?: string; workspaceTabId: string };
 const useTakeoverRequests = create<Record<string, TakeoverRequest>>(() => ({}));
 
@@ -169,6 +181,9 @@ export function openBrowserActivity(conversationId: string, preview: BrowserPrev
   }
   if (native) workspace.openManagedBrowserTab(workspaceTabId, conversationId, native.title, native.url);
   else workspace.openBrowserPreview(conversationId, preview.mode);
+  if (preview.mode === 'extension' && preview.status === 'needs_user' && preview.handoffBrowser !== 'embedded') {
+    void focusChromeExtensionTab(conversationId).catch(() => {});
+  }
 }
 
 export function useManagedBrowserControl(

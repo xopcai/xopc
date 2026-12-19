@@ -263,6 +263,55 @@ export interface BrowserSetStatusInput extends BrowserInputBase {
   y?: number;
 }
 
+export type BrowserLiveInteractiveEvent =
+  | {
+      kind: 'pointer';
+      phase: 'down' | 'move' | 'up' | 'cancel' | 'click';
+      x: number;
+      y: number;
+      button?: 'left' | 'right' | 'middle';
+      inputMode?: 'touch' | 'mouse';
+      clickCount?: 1 | 2 | 3;
+      modifiers?: import('./managed-live.js').BrowserInteractiveModifier[];
+    }
+  | { kind: 'wheel'; x: number; y: number; deltaX: number; deltaY: number }
+  | { kind: 'text'; text: string }
+  | { kind: 'key'; key: string; modifiers?: import('./managed-live.js').BrowserInteractiveModifier[] }
+  | { kind: 'navigate'; action: 'back' | 'forward' | 'reload' }
+  | { kind: 'navigate'; action: 'goto'; url: string }
+  | { kind: 'tab'; action: 'activate' | 'close' | 'create'; tabId?: string; url?: string };
+
+export interface BrowserLiveFrameInput extends BrowserInputBase {
+  action: 'live_frame';
+  quality?: number;
+}
+
+export interface BrowserLiveInputInput extends BrowserInputBase {
+  action: 'live_input';
+  event: BrowserLiveInteractiveEvent;
+}
+
+export interface BrowserLiveFocusInput extends BrowserInputBase {
+  action: 'live_focus';
+}
+
+export interface BrowserLiveVaultFillInput extends BrowserInputBase {
+  action: 'live_vault_fill';
+  origin: string;
+  script: string;
+  kind: 'credentials' | 'totp';
+}
+
+export interface BrowserLiveViewportInput extends BrowserInputBase {
+  action: 'live_viewport';
+  preset: import('./managed-live.js').ManagedViewportPreset;
+}
+
+export interface BrowserLiveFocusTabInput extends BrowserInputBase {
+  action: 'live_focus_tab';
+  tabId?: number;
+}
+
 export interface BrowserCloseInput extends BrowserInputBase {
   action: 'close';
 }
@@ -292,6 +341,12 @@ export type BrowserActionInput =
   | BrowserNetworkInput
   | BrowserWebMcpCallInput
   | BrowserSetStatusInput
+  | BrowserLiveFrameInput
+  | BrowserLiveInputInput
+  | BrowserLiveFocusInput
+  | BrowserLiveVaultFillInput
+  | BrowserLiveViewportInput
+  | BrowserLiveFocusTabInput
   | BrowserCloseInput;
 
 export interface BrowserNode {
@@ -420,6 +475,22 @@ export interface BrowserScriptResult {
   stateKeys: string[];
 }
 
+export interface BrowserLiveActionResult {
+  frameBase64?: string;
+  width?: number;
+  height?: number;
+  dpr?: number;
+  preset?: import('./managed-live.js').ManagedViewportPreset;
+  url?: string;
+  title?: string;
+  activeTabId?: string;
+  tabs?: BrowserTab[];
+  focus?: import('./managed-live.js').RemoteFocusInfo;
+  filledUsername?: boolean;
+  filledPassword?: boolean;
+  filled?: boolean;
+}
+
 export interface BrowserActionReceipt {
   action: BrowserActionInput['action'];
   risk: BrowserRiskLevel;
@@ -436,6 +507,7 @@ export interface BrowserActionReceipt {
   scriptResult?: BrowserScriptResult;
   screenshotPath?: string;
   tabs?: BrowserTab[];
+  live?: BrowserLiveActionResult;
 }
 
 export interface BrowserControlError {

@@ -1,10 +1,16 @@
-import { Maximize2 } from 'lucide-react';
+import { CheckCircle2, ExternalLink, Globe, Loader2, Maximize2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { BROWSER_PREVIEW_LEASE_MS, BROWSER_PREVIEW_REQUEST_MS, type BrowserPreviewIce, type BrowserPreviewQuality, type BrowserPreviewServerMessage } from '@xopcai/realtime-protocol';
 
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
-import { isChromePreviewPaused, useBrowserPreviewStatus, type BrowserPreviewStatus } from './managed-browser-control';
+import {
+  focusChromeExtensionTab,
+  isChromePreviewPaused,
+  resumeChromeExtensionTask,
+  useBrowserPreviewStatus,
+  type BrowserPreviewStatus,
+} from './managed-browser-control';
 import { ManagedBrowserView } from '@/features/browser-preview/managed-browser-view';
 import { listenGatewayBrowserPreview, sendGatewayBrowserPreview } from '@/features/gateway/gateway-realtime';
 import { apiFetch } from '@/lib/fetch';
@@ -16,22 +22,115 @@ import { useLocaleStore } from '@/stores/locale-store';
 type Status = 'connecting' | 'waiting' | 'ready' | 'snapshot' | 'unavailable' | 'no-response' | 'ended' | 'expired' | 'busy';
 
 export function BrowserPreviewPanel({ conversationId, mode = 'extension' }: { conversationId: string; mode?: 'extension' | 'managed' }) {
-  const { data } = useBrowserPreviewStatus(conversationId);
+  const { data, mutate } = useBrowserPreviewStatus(conversationId);
   if ((data?.mode ?? mode) === 'managed') return <ManagedBrowserView conversationId={conversationId} />;
-  return <ExtensionBrowserActivityPanel conversationId={conversationId} data={data} />;
+  return <ExtensionBrowserActivityPanel conversationId={conversationId} data={data} onRefresh={() => { void mutate(); }} />;
 }
 
-function ExtensionBrowserActivityPanel({ conversationId, data }: { conversationId: string; data?: BrowserPreviewStatus }) {
+function ExtensionBrowserActivityPanel({
+  conversationId,
+  data,
+  onRefresh,
+}: {
+  conversationId: string;
+  data?: BrowserPreviewStatus;
+  onRefresh: () => void;
+}) {
   const zh = useLocaleStore(state => state.language === 'zh');
+  const [focusing, setFocusing] = useState(false);
+  const [resuming, setResuming] = useState(false);
+  const [actionMessage, setActionMessage] = useState<{ tone: 'info' | 'error'; text: string } | null>(null);
+
+  const handleFocusChrome = async () => {
+    if (focusing) return;
+    setFocusing(true);
+    setActionMessage(null);
+    try {
+      await focusChromeExtensionTab(conversationId);
+      setActionMessage({
+        tone: 'info',
+        text: zh ? '已切换到 Chrome 目标标签页，完成后可点下方「交还给 Agent」。' : 'Switched to the Chrome tab. Choose "Done, hand back" when finished.',
+      });
+    } catch (error) {
+      setActionMessage({
+        tone: 'error',
+        text: error instanceof Error && error.message
+          ? error.message
+          : (zh ? '未能自动切换 Chrome，请手动打开 Chrome 中对应标签页。' : 'Could not focus Chrome automatically. Switch to the Chrome tab manually.'),
+      });
+    } finally {
+      setFocusing(false);
+    }
+  };
+
+  const handleResume = async () => {
+    if (resuming) return;
+    setResuming(true);
+    setActionMessage(null);
+    try {
+      await resumeChromeExtensionTask(conversationId);
+      onRefresh();
+    } catch (error) {
+      setActionMessage({
+        tone: 'error',
+        text: error instanceof Error && error.message
+          ? error.message
+          : (zh ? '未能交还控制权，请重试。' : 'Could not hand control back. Please retry.'),
+      });
+    } finally {
+      setResuming(false);
+    }
+  };
+
   if (data?.mode === 'extension' && data.status === 'needs_user') {
     const embedded = data.handoffBrowser === 'embedded';
-    return <section role="status" className="space-y-2 p-4 text-sm">
-      <p className="font-medium">{embedded ? (zh ? '请在源电脑的 xopc 中操作网页' : 'Continue in the xopc browser on the source computer')
-        : (zh ? '请在 Chrome 中操作网页' : 'Continue in Chrome')}</p>
-      <p className="text-fg-muted">{[data.sourceDevice, data.url].filter(Boolean).join(' · ')}</p>
-      <p className="text-fg-muted">{embedded ? (zh ? '在原标签完成操作，然后选择「交还给 Agent」。'
-        : 'Finish in the original tab and choose Return control to Agent.') : (zh ? '在源设备的 xopc 扩展中打开此聊天，完成后选择「交还给 Agent」。'
-        : 'Open this chat in the xopc extension on the source device. When you finish, choose Return control to Agent.')}</p>
+    if (embedded) {
+      return <section role="status" className="space-y-2 p-4 text-sm">
+        <p className="font-medium">{zh ? '请在源电脑的 xopc 中操作网页' : 'Continue in the xopc browser on the source computer'}</p>
+        <p className="text-fg-muted">{[data.sourceDevice, data.url].filter(Boolean).join(' · ')}</p>
+        <p className="text-fg-muted">{zh ? '在原标签完成操作，然后选择「交还给 Agent」。' : 'Finish in the original tab and choose Return control to Agent.'}</p>
+      </section>;
+    }
+    return <section role="status" className="mx-auto flex min-h-0 w-full max-w-md flex-1 flex-col items-center justify-center p-5 text-sm">
+      <div className="w-full space-y-4 rounded-2xl border border-edge bg-surface-overlay p-5">
+        <div className="flex items-start gap-3">
+          <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-400" aria-hidden>
+            <Globe className="size-4" />
+          </span>
+          <div className="min-w-0 flex-1 space-y-1">
+            <p className="font-medium text-fg">{zh ? '请在 Chrome 中操作网页' : 'Continue in Chrome'}</p>
+            <p className="truncate text-xs text-fg-muted">{[data.sourceDevice, data.url].filter(Boolean).join(' · ')}</p>
+            {data.reason ? <p className="pt-1 text-xs leading-relaxed text-fg-muted">{data.reason}</p> : null}
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            variant="primary"
+            disabled={focusing || resuming}
+            onClick={() => { void handleFocusChrome(); }}
+            className="flex-1 gap-1.5"
+          >
+            {focusing ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <ExternalLink className="size-3.5" aria-hidden />}
+            {zh ? '跳转到 Chrome' : 'Jump to Chrome'}
+          </Button>
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={focusing || resuming}
+            onClick={() => { void handleResume(); }}
+            className="flex-1 gap-1.5"
+          >
+            {resuming ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <CheckCircle2 className="size-3.5" aria-hidden />}
+            {zh ? '我已完成，交还给 Agent' : 'Done, hand back'}
+          </Button>
+        </div>
+        {actionMessage ? (
+          <p role={actionMessage.tone === 'error' ? 'alert' : 'status'} className={`text-xs ${actionMessage.tone === 'error' ? 'text-danger' : 'text-fg-muted'}`}>
+            {actionMessage.text}
+          </p>
+        ) : null}
+      </div>
     </section>;
   }
   if (isChromePreviewPaused(data)) {

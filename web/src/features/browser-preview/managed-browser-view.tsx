@@ -1,6 +1,7 @@
 import {
   ArrowLeft,
   ArrowRight,
+  ExternalLink,
   Info,
   Lock,
   Maximize2,
@@ -20,7 +21,7 @@ import { useRightWorkspaceStore } from '@/stores/right-workspace-store';
 
 import { extractVaultOrigin } from './browser-vault-api';
 import { MuseBrowserPanelHeader, MuseBrowserTabStrip } from './browser-panel-header';
-import { useManagedBrowserControl } from './managed-browser-control';
+import { focusChromeExtensionTab, useManagedBrowserControl } from './managed-browser-control';
 import { ManagedBrowserVaultMenu } from './managed-browser-vault-menu';
 import { useManagedBrowserMedia } from './use-managed-browser-media';
 
@@ -627,6 +628,17 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
                 title={isMobileViewport ? (zh ? '切换桌面视口' : 'Switch to desktop viewport') : (zh ? '切换移动视口' : 'Switch to mobile viewport')}
               >
                 {isMobileViewport ? <Monitor className="size-3.5" aria-hidden /> : <Smartphone className="size-3.5" aria-hidden />}
+              </button>
+            ) : null}
+            {status?.driver === 'extension' && !ended ? (
+              <button
+                type="button"
+                onClick={() => { void focusChromeExtensionTab(conversationId).catch(() => {}); }}
+                className="inline-flex size-7 items-center justify-center rounded-md hover:bg-surface-hover hover:text-fg"
+                aria-label={zh ? '跳转到 Chrome' : 'Jump to Chrome'}
+                title={zh ? '跳转到 Chrome' : 'Jump to Chrome'}
+              >
+                <ExternalLink className="size-3.5" aria-hidden />
               </button>
             ) : null}
             {canFullscreen ? (

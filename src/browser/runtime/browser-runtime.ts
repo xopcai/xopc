@@ -179,7 +179,7 @@ export class BrowserRuntime {
 
   getLiveHandle(taskKey: string): ManagedBrowserLiveHandle | undefined {
     const session = this.sessionsByTask.get(taskKey);
-    if (!session || session.closing) return undefined;
+    if (!session || session.closing || session.boundTarget?.kind === 'attached_tab') return undefined;
     return this.driver?.getLiveHandle?.(session.id);
   }
 
@@ -485,6 +485,16 @@ export class BrowserRuntime {
     input: BrowserActionInput,
     signal?: AbortSignal,
   ): Promise<BrowserControlResult> {
+    if (
+      input.action === 'live_frame'
+      || input.action === 'live_input'
+      || input.action === 'live_focus'
+      || input.action === 'live_vault_fill'
+      || input.action === 'live_viewport'
+      || input.action === 'live_focus_tab'
+    ) {
+      return failure('INVALID_INPUT', 'Live browser takeover actions cannot be invoked directly by the agent.');
+    }
     if (input.action === 'close') {
       await this.closeTaskSession(session.taskKey, input.target);
       return { ok: true, receipt: { action: 'close', risk: 'read', durationMs: 0, verified: true } };

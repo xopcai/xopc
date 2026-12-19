@@ -32,6 +32,7 @@ import type {
 } from './protocol';
 import { BROWSER_EXTENSION_PROTOCOL_VERSION } from './protocol';
 import * as cdp from './cdp';
+import { clearLiveTakeoverState, executeLiveTakeoverAction, isLiveTakeoverAction } from './live-takeover';
 import * as sessionManager from './session-manager';
 import {
   addTabToAutomationGroup,
@@ -199,6 +200,35 @@ export async function executeBrowserCommand(command: BrowserWireCommand, signal?
       };
     }
   }
+  if (isLiveTakeoverAction(command.input)) {
+    const liveSessionId = command.input.sessionId;
+    if (!liveSessionId) {
+      return {
+        id: command.id,
+        connectionId: command.connectionId,
+        result: fail('INVALID_INPUT', 'Live browser actions require a session id.'),
+      };
+    }
+    holdAutomationSession(liveSessionId);
+    try {
+      const result = await executeLiveTakeoverAction(liveSessionId, command.input, startedAt);
+      return { id: command.id, connectionId: command.connectionId, result };
+    } catch (error) {
+      return {
+        id: command.id,
+        connectionId: command.connectionId,
+        result: {
+          ok: false,
+          error: {
+            code: signal?.aborted ? 'ABORTED' : /timeout|timed out/i.test(String(error)) ? 'TIMEOUT' : 'DRIVER_UNAVAILABLE',
+            message: error instanceof Error ? error.message : String(error),
+          },
+        },
+      };
+    } finally {
+      releaseAutomationSession(liveSessionId);
+    }
+  }
   const lockKey = command.input.target?.kind === 'attached_tab' ? command.input.target.bindingId : command.input.sessionId!;
   if (activeCommands.has(lockKey)) return { id: command.id, connectionId: command.connectionId, result: fail('INVALID_INPUT', 'This browser page is already executing an action.') };
   activeCommands.add(lockKey);
@@ -248,6 +278,7 @@ async function execute(
       await closeSession(sessionId);
     }
     observations.delete(stateKey);
+    clearLiveTakeoverState(sessionId);
     return success('close', 'read', startedAt);
   }
   if (input.action === 'set_status') {

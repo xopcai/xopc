@@ -1,0 +1,535 @@
+import type {
+  BrowserActionInput,
+  BrowserControlResult,
+  BrowserLiveActionResult,
+  BrowserLiveInteractiveEvent,
+  BrowserTab,
+  RemoteFocusInfo,
+} from '@xopcai/browser-control-contract';
+
+import * as cdp from './cdp';
+import { addTabToAutomationGroup, automationSessions } from './session-manager';
+
+export type BrowserLiveActionInput = Extract<
+  BrowserActionInput,
+  | { action: 'live_frame' }
+  | { action: 'live_input' }
+  | { action: 'live_focus' }
+  | { action: 'live_vault_fill' }
+  | { action: 'live_viewport' }
+  | { action: 'live_focus_tab' }
+>;
+
+export function isLiveTakeoverAction(input: BrowserActionInput): input is BrowserLiveActionInput {
+  return input.action === 'live_frame'
+    || input.action === 'live_input'
+    || input.action === 'live_focus'
+    || input.action === 'live_vault_fill'
+    || input.action === 'live_viewport'
+    || input.action === 'live_focus_tab';
+}
+
+const LIVE_FOCUS_PROBE_SCRIPT = `(() => {
+  const resolveActive = (root) => {
+    let el = root && root.activeElement;
+    while (el && el.shadowRoot && el.shadowRoot.activeElement) {
+      el = el.shadowRoot.activeElement;
+    }
+    return el;
+  };
+  const el = resolveActive(document);
+  if (!el) return { editable: false };
+  const tag = (el.tagName || '').toLowerCase();
+  const isContentEditable = Boolean(el.isContentEditable);
+  const nonTextTypes = new Set(['button', 'submit', 'reset', 'checkbox', 'radio', 'file', 'image', 'range', 'color', 'hidden']);
+  const rawType = tag === 'input' ? String(el.getAttribute('type') || el.type || 'text').toLowerCase() : tag === 'textarea' ? 'textarea' : 'text';
+  const editable = ((tag === 'input' && !nonTextTypes.has(rawType)) || tag === 'textarea' || isContentEditable) && !el.disabled && !el.readOnly;
+  if (!editable) return { editable: false };
+  const rect = el.getBoundingClientRect();
+  const vw = Math.max(1, window.innerWidth || document.documentElement.clientWidth || 1);
+  const vh = Math.max(1, window.innerHeight || document.documentElement.clientHeight || 1);
+  const ac = String(el.getAttribute('autocomplete') || '').toLowerCase();
+  const autocomplete = ac.includes('one-time-code') ? 'one-time-code'
+    : ac.includes('current-password') ? 'current-password'
+    : ac.includes('new-password') ? 'new-password'
+    : ac.includes('username') ? 'username'
+    : ac.includes('email') ? 'email'
+    : ac.includes('tel') ? 'tel'
+    : undefined;
+  const inputType = ['password', 'email', 'tel', 'number', 'search', 'url', 'textarea'].includes(rawType) ? rawType : 'text';
+  return {
+    editable: true,
+    inputType,
+    ...(autocomplete ? { autocomplete } : {}),
+    ...(rect.width > 0 && rect.height > 0 ? {
+      rect: {
+        x: Math.max(0, Math.min(1, rect.left / vw)),
+        y: Math.max(0, Math.min(1, rect.top / vh)),
+        width: Math.max(0, Math.min(1, rect.width / vw)),
+        height: Math.max(0, Math.min(1, rect.height / vh)),
+      },
+    } : {}),
+  };
+})()`;
+
+interface CdpKeySpec {
+  key: string;
+  code: string;
+  windowsVirtualKeyCode: number;
+  text?: string;
+}
+
+const SPECIAL_KEY_MAP: Record<string, CdpKeySpec> = {
+  Enter: { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' },
+  Backspace: { key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 },
+  Tab: { key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 },
+  Escape: { key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 },
+  Delete: { key: 'Delete', code: 'Delete', windowsVirtualKeyCode: 46 },
+  Home: { key: 'Home', code: 'Home', windowsVirtualKeyCode: 36 },
+  End: { key: 'End', code: 'End', windowsVirtualKeyCode: 35 },
+  PageUp: { key: 'PageUp', code: 'PageUp', windowsVirtualKeyCode: 33 },
+  PageDown: { key: 'PageDown', code: 'PageDown', windowsVirtualKeyCode: 34 },
+  Space: { key: ' ', code: 'Space', windowsVirtualKeyCode: 32, text: ' ' },
+  ' ': { key: ' ', code: 'Space', windowsVirtualKeyCode: 32, text: ' ' },
+  ArrowUp: { key: 'ArrowUp', code: 'ArrowUp', windowsVirtualKeyCode: 38 },
+  ArrowDown: { key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40 },
+  ArrowLeft: { key: 'ArrowLeft', code: 'ArrowLeft', windowsVirtualKeyCode: 37 },
+  ArrowRight: { key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 },
+};
+
+const sessionViewportPresets = new Map<string, 'mobile' | 'desktop'>();
+const inFlightFrames = new Set<string>();
+
+export function clearLiveTakeoverState(sessionId: string): void {
+  sessionViewportPresets.delete(sessionId);
+  inFlightFrames.delete(sessionId);
+}
+
+function modifierMask(modifiers?: string[]): number {
+  if (!modifiers?.length) return 0;
+  let mask = 0;
+  for (const mod of modifiers) {
+    if (mod === 'Alt') mask |= 1;
+    else if (mod === 'Control') mask |= 2;
+    else if (mod === 'Meta') mask |= 4;
+    else if (mod === 'Shift') mask |= 8;
+  }
+  return mask;
+}
+
+function resolveKeySpec(key: string): CdpKeySpec {
+  const mapped = SPECIAL_KEY_MAP[key];
+  if (mapped) return mapped;
+  if (key.length === 1) {
+    const upper = key.toUpperCase();
+    const code = /^[A-Z]$/.test(upper)
+      ? `Key${upper}`
+      : /^[0-9]$/.test(key)
+        ? `Digit${key}`
+        : '';
+    return {
+      key,
+      code,
+      windowsVirtualKeyCode: upper.charCodeAt(0),
+      text: key,
+    };
+  }
+  return { key, code: key, windowsVirtualKeyCode: 0 };
+}
+
+async function listSessionTabs(sessionId: string): Promise<BrowserTab[]> {
+  const session = automationSessions.get(sessionId);
+  if (!session) return [];
+  const tabs: BrowserTab[] = [];
+  for (const tabId of [...session.tabIds]) {
+    const tab = await chrome.tabs.get(tabId).catch(() => null);
+    if (!tab) {
+      session.tabIds = session.tabIds.filter((id) => id !== tabId);
+      continue;
+    }
+    tabs.push({
+      id: String(tabId),
+      url: tab.url ?? '',
+      title: tab.title ?? '',
+      active: tabId === session.activeTabId,
+    });
+  }
+  return tabs;
+}
+
+const MAX_LIVE_FRAME_WIDTH = 1120;
+/** Keep base64 JPEG well below the 256 KiB Realtime WebSocket maxPayload limit. */
+const MAX_LIVE_FRAME_BASE64_BYTES = 180 * 1024;
+const HARD_LIVE_FRAME_BASE64_BYTES = 200 * 1024;
+
+async function resolveViewportMetrics(tabId: number): Promise<{
+  width: number;
+  height: number;
+  scrollX: number;
+  scrollY: number;
+  dpr: number;
+}> {
+  try {
+    const metrics = await cdp.sendCommand(tabId, 'Page.getLayoutMetrics', {}) as {
+      cssVisualViewport?: { pageX?: number; pageY?: number; clientWidth?: number; clientHeight?: number };
+      cssLayoutViewport?: { pageX?: number; pageY?: number; clientWidth?: number; clientHeight?: number };
+    };
+    const width = Math.max(1, Math.round(
+      metrics.cssVisualViewport?.clientWidth ?? metrics.cssLayoutViewport?.clientWidth ?? 1280,
+    ));
+    const height = Math.max(1, Math.round(
+      metrics.cssVisualViewport?.clientHeight ?? metrics.cssLayoutViewport?.clientHeight ?? 720,
+    ));
+    const scrollX = Math.max(0, Math.round(
+      metrics.cssVisualViewport?.pageX ?? metrics.cssLayoutViewport?.pageX ?? 0,
+    ));
+    const scrollY = Math.max(0, Math.round(
+      metrics.cssVisualViewport?.pageY ?? metrics.cssLayoutViewport?.pageY ?? 0,
+    ));
+    return { width, height, scrollX, scrollY, dpr: 1 };
+  } catch {
+    return { width: 1280, height: 720, scrollX: 0, scrollY: 0, dpr: 1 };
+  }
+}
+
+function okReceipt(action: BrowserLiveActionInput['action'], startedAt: number, live: BrowserLiveActionResult): BrowserControlResult {
+  return {
+    ok: true,
+    receipt: {
+      action,
+      risk: 'read',
+      durationMs: Date.now() - startedAt,
+      verified: true,
+      ...(live.tabs ? { tabs: live.tabs } : {}),
+      live,
+    },
+  };
+}
+
+function failLive(code: 'INVALID_INPUT' | 'SESSION_NOT_FOUND' | 'DRIVER_UNAVAILABLE' | 'BLOCKED_URL', message: string): BrowserControlResult {
+  return { ok: false, error: { code, message } };
+}
+
+async function dispatchLiveInteractiveEvent(
+  sessionId: string,
+  tabId: number,
+  event: BrowserLiveInteractiveEvent,
+): Promise<number> {
+  if (event.kind === 'pointer') {
+    const { width, height } = await resolveViewportMetrics(tabId);
+    const x = Math.max(0, Math.min(width - 1, Math.round(event.x * width)));
+    const y = Math.max(0, Math.min(height - 1, Math.round(event.y * height)));
+    const button = event.button ?? 'left';
+    const buttons = button === 'right' ? 2 : button === 'middle' ? 4 : 1;
+    const modifiers = modifierMask(event.modifiers);
+    const clickCount = event.clickCount ?? 1;
+
+    if (event.phase === 'click') {
+      await cdp.dispatchInput(tabId, 'dispatchMouseEvent', { type: 'mouseMoved', x, y, modifiers });
+      await cdp.dispatchInput(tabId, 'dispatchMouseEvent', { type: 'mousePressed', x, y, button, buttons, clickCount, modifiers });
+      await cdp.dispatchInput(tabId, 'dispatchMouseEvent', { type: 'mouseReleased', x, y, button, buttons: 0, clickCount, modifiers });
+    } else if (event.phase === 'down') {
+      await cdp.dispatchInput(tabId, 'dispatchMouseEvent', { type: 'mousePressed', x, y, button, buttons, clickCount, modifiers });
+    } else if (event.phase === 'move') {
+      await cdp.dispatchInput(tabId, 'dispatchMouseEvent', { type: 'mouseMoved', x, y, buttons: event.button ? buttons : 0, modifiers });
+    } else {
+      await cdp.dispatchInput(tabId, 'dispatchMouseEvent', { type: 'mouseReleased', x, y, button, buttons: 0, clickCount, modifiers });
+    }
+    return tabId;
+  }
+
+  if (event.kind === 'wheel') {
+    const { width, height } = await resolveViewportMetrics(tabId);
+    const x = Math.max(0, Math.min(width - 1, Math.round(event.x * width)));
+    const y = Math.max(0, Math.min(height - 1, Math.round(event.y * height)));
+    await cdp.dispatchInput(tabId, 'dispatchMouseEvent', {
+      type: 'mouseWheel',
+      x,
+      y,
+      deltaX: Math.max(-2000, Math.min(2000, event.deltaX)),
+      deltaY: Math.max(-2000, Math.min(2000, event.deltaY)),
+    });
+    return tabId;
+  }
+
+  if (event.kind === 'text') {
+    const text = event.text.slice(0, 1024);
+    if (text) {
+      await cdp.dispatchInput(tabId, 'insertText', { text });
+    }
+    return tabId;
+  }
+
+  if (event.kind === 'key') {
+    const modifiers = modifierMask(event.modifiers);
+    const spec = resolveKeySpec(event.key);
+    const hasCommandModifier = (modifiers & (1 | 2 | 4)) !== 0;
+    await cdp.dispatchInput(tabId, 'dispatchKeyEvent', {
+      type: spec.text && !hasCommandModifier ? 'keyDown' : 'rawKeyDown',
+      key: spec.key,
+      ...(spec.code ? { code: spec.code } : {}),
+      windowsVirtualKeyCode: spec.windowsVirtualKeyCode,
+      nativeVirtualKeyCode: spec.windowsVirtualKeyCode,
+      modifiers,
+      ...(spec.text && !hasCommandModifier ? { text: spec.text, unmodifiedText: spec.text } : {}),
+    });
+    await cdp.dispatchInput(tabId, 'dispatchKeyEvent', {
+      type: 'keyUp',
+      key: spec.key,
+      ...(spec.code ? { code: spec.code } : {}),
+      windowsVirtualKeyCode: spec.windowsVirtualKeyCode,
+      nativeVirtualKeyCode: spec.windowsVirtualKeyCode,
+      modifiers,
+    });
+    return tabId;
+  }
+
+  if (event.kind === 'navigate') {
+    if (event.action === 'back') {
+      await chrome.tabs.goBack(tabId).catch(() => {});
+    } else if (event.action === 'forward') {
+      await chrome.tabs.goForward(tabId).catch(() => {});
+    } else if (event.action === 'reload') {
+      await chrome.tabs.reload(tabId).catch(() => {});
+    } else if (event.action === 'goto') {
+      let parsed: URL;
+      try {
+        parsed = new URL(event.url);
+      } catch {
+        throw new Error('Invalid navigation URL.');
+      }
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        throw new Error('Only http and https URLs are supported.');
+      }
+      await chrome.tabs.update(tabId, { url: parsed.toString() });
+    }
+    return tabId;
+  }
+
+  if (event.kind === 'tab') {
+    const session = automationSessions.get(sessionId);
+    if (!session) return tabId;
+    if (event.action === 'activate' && event.tabId) {
+      const targetId = Number(event.tabId);
+      if (Number.isInteger(targetId) && session.tabIds.includes(targetId)) {
+        session.activeTabId = targetId;
+        await chrome.tabs.update(targetId, { active: true }).catch(() => {});
+        return targetId;
+      }
+    } else if (event.action === 'close' && event.tabId) {
+      const targetId = Number(event.tabId);
+      if (Number.isInteger(targetId) && session.tabIds.includes(targetId) && session.tabIds.length > 1) {
+        session.tabIds = session.tabIds.filter((id) => id !== targetId);
+        await chrome.tabs.remove(targetId).catch(() => {});
+        if (session.activeTabId === targetId) {
+          session.activeTabId = session.tabIds[session.tabIds.length - 1] ?? null;
+          if (session.activeTabId !== null) {
+            await chrome.tabs.update(session.activeTabId, { active: true }).catch(() => {});
+          }
+        }
+        return session.activeTabId ?? tabId;
+      }
+    } else if (event.action === 'create') {
+      const targetUrl = event.url && /^https?:\/\//i.test(event.url) ? event.url : 'about:blank';
+      const { tabId: createdId } = await addTabToAutomationGroup(targetUrl, sessionId);
+      return createdId;
+    }
+  }
+  return tabId;
+}
+
+export async function executeLiveTakeoverAction(
+  sessionId: string,
+  input: BrowserLiveActionInput,
+  startedAt: number,
+): Promise<BrowserControlResult> {
+  if (input.action === 'live_focus_tab') {
+    const session = automationSessions.get(sessionId);
+    const targetTabId = session?.activeTabId ?? (typeof input.tabId === 'number' ? input.tabId : undefined);
+    if (typeof targetTabId !== 'number') {
+      return failLive('SESSION_NOT_FOUND', 'No active Chrome tab for this browser session.');
+    }
+    const targetTab = await chrome.tabs.get(targetTabId).catch(() => null);
+    if (!targetTab) {
+      return failLive('SESSION_NOT_FOUND', 'The Chrome session tab is no longer available.');
+    }
+    await chrome.tabs.update(targetTabId, { active: true }).catch(() => {});
+    if (typeof targetTab.windowId === 'number') {
+      await chrome.windows.update(targetTab.windowId, { focused: true }).catch(() => {});
+    }
+    return okReceipt('live_focus_tab', startedAt, {
+      url: targetTab.url ?? '',
+      title: targetTab.title ?? '',
+      activeTabId: String(targetTabId),
+    });
+  }
+
+  if (await cdp.isControlPaused()) {
+    return failLive('DRIVER_UNAVAILABLE', 'BROWSER_CONTROL_REVOKED: Chrome browser control is paused.');
+  }
+  const session = automationSessions.get(sessionId);
+  const tabId = session?.activeTabId ?? undefined;
+  if (!session || typeof tabId !== 'number') {
+    return failLive('SESSION_NOT_FOUND', 'No active Chrome tab for this browser session.');
+  }
+
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  if (!tab) {
+    return failLive('SESSION_NOT_FOUND', 'The Chrome session tab is no longer available.');
+  }
+
+  if (input.action === 'live_frame') {
+    if (inFlightFrames.has(sessionId)) {
+      return okReceipt('live_frame', startedAt, {
+        url: tab.url ?? '',
+        title: tab.title ?? '',
+        activeTabId: String(tabId),
+      });
+    }
+    inFlightFrames.add(sessionId);
+    try {
+      const [metrics, tabs] = await Promise.all([
+        resolveViewportMetrics(tabId),
+        listSessionTabs(sessionId),
+      ]);
+      const baseScale = Math.min(1, MAX_LIVE_FRAME_WIDTH / Math.max(1, metrics.width));
+      const requestedQuality = Math.max(25, Math.min(80, input.quality ?? 55));
+      let frameBase64 = await cdp.captureScreenshot(tabId, {
+        format: 'jpeg',
+        quality: requestedQuality,
+        fromSurface: true,
+        clip: {
+          x: metrics.scrollX,
+          y: metrics.scrollY,
+          width: metrics.width,
+          height: metrics.height,
+          scale: baseScale,
+        },
+      });
+      if (frameBase64.length > MAX_LIVE_FRAME_BASE64_BYTES) {
+        frameBase64 = await cdp.captureScreenshot(tabId, {
+          format: 'jpeg',
+          quality: Math.min(35, requestedQuality),
+          fromSurface: true,
+          clip: {
+            x: metrics.scrollX,
+            y: metrics.scrollY,
+            width: metrics.width,
+            height: metrics.height,
+            scale: Math.max(0.4, baseScale * 0.7),
+          },
+        });
+      }
+      const latestTab = await chrome.tabs.get(tabId).catch(() => tab);
+      const preset = sessionViewportPresets.get(sessionId) ?? (metrics.height > metrics.width ? 'mobile' : 'desktop');
+      return okReceipt('live_frame', startedAt, {
+        ...(frameBase64.length <= HARD_LIVE_FRAME_BASE64_BYTES ? { frameBase64 } : {}),
+        width: metrics.width,
+        height: metrics.height,
+        dpr: metrics.dpr,
+        preset,
+        url: latestTab.url ?? '',
+        title: latestTab.title ?? '',
+        activeTabId: String(tabId),
+        tabs,
+      });
+    } finally {
+      inFlightFrames.delete(sessionId);
+    }
+  }
+
+  if (input.action === 'live_focus') {
+    const raw = await cdp.evaluate(tabId, LIVE_FOCUS_PROBE_SCRIPT).catch(() => ({ editable: false })) as RemoteFocusInfo | undefined;
+    const focus: RemoteFocusInfo = raw && typeof raw.editable === 'boolean' ? raw : { editable: false };
+    return okReceipt('live_focus', startedAt, {
+      focus,
+      url: tab.url ?? '',
+      title: tab.title ?? '',
+      activeTabId: String(tabId),
+    });
+  }
+
+  if (input.action === 'live_input') {
+    const nextTabId = await dispatchLiveInteractiveEvent(sessionId, tabId, input.event);
+    const [latestTab, metrics, tabs] = await Promise.all([
+      chrome.tabs.get(nextTabId).catch(() => tab),
+      resolveViewportMetrics(nextTabId),
+      listSessionTabs(sessionId),
+    ]);
+    return okReceipt('live_input', startedAt, {
+      url: latestTab.url ?? '',
+      title: latestTab.title ?? '',
+      activeTabId: String(nextTabId),
+      width: metrics.width,
+      height: metrics.height,
+      tabs,
+    });
+  }
+
+  if (input.action === 'live_viewport') {
+    if (input.preset === 'mobile') {
+      await cdp.sendCommand(tabId, 'Emulation.setDeviceMetricsOverride', {
+        width: 390,
+        height: 844,
+        deviceScaleFactor: 2,
+        mobile: true,
+      });
+      await cdp.sendCommand(tabId, 'Emulation.setTouchEmulationEnabled', { enabled: true }).catch(() => {});
+      sessionViewportPresets.set(sessionId, 'mobile');
+      return okReceipt('live_viewport', startedAt, {
+        width: 390,
+        height: 844,
+        dpr: 2,
+        preset: 'mobile',
+        url: tab.url ?? '',
+        title: tab.title ?? '',
+        activeTabId: String(tabId),
+      });
+    }
+    await cdp.sendCommand(tabId, 'Emulation.clearDeviceMetricsOverride', {}).catch(() => {});
+    await cdp.sendCommand(tabId, 'Emulation.setTouchEmulationEnabled', { enabled: false }).catch(() => {});
+    sessionViewportPresets.set(sessionId, 'desktop');
+    const metrics = await resolveViewportMetrics(tabId);
+    return okReceipt('live_viewport', startedAt, {
+      width: metrics.width,
+      height: metrics.height,
+      dpr: metrics.dpr,
+      preset: 'desktop',
+      url: tab.url ?? '',
+      title: tab.title ?? '',
+      activeTabId: String(tabId),
+    });
+  }
+
+  if (input.action === 'live_vault_fill') {
+    let currentOrigin = '';
+    try {
+      currentOrigin = tab.url ? new URL(tab.url).origin : '';
+    } catch {
+      currentOrigin = '';
+    }
+    if (!currentOrigin || currentOrigin !== input.origin) {
+      return failLive('BLOCKED_URL', `Refusing cross-origin vault fill: tab is on ${currentOrigin || 'unknown'}, expected ${input.origin}.`);
+    }
+    const evaluated = await cdp.evaluate(tabId, input.script) as {
+      filledUsername?: boolean;
+      filledPassword?: boolean;
+      filled?: boolean;
+    } | undefined;
+    return okReceipt('live_vault_fill', startedAt, {
+      url: tab.url ?? '',
+      title: tab.title ?? '',
+      activeTabId: String(tabId),
+      ...(input.kind === 'credentials'
+        ? {
+            filledUsername: Boolean(evaluated?.filledUsername),
+            filledPassword: Boolean(evaluated?.filledPassword),
+          }
+        : {
+            filled: Boolean(evaluated?.filled),
+          }),
+    });
+  }
+
+  return failLive('INVALID_INPUT', 'Unsupported live browser action.');
+}

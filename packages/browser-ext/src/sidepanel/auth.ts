@@ -451,6 +451,34 @@ function withPairingLock<T>(operation: () => Promise<T>): Promise<T> {
   });
 }
 
+const TERMINAL_PAIRING_ERROR_CODES = new Set([
+  'PAIRING_NOT_FOUND',
+  'PAIRING_EXPIRED',
+  'PAIRING_CANCELLED',
+  'PAIRING_REJECTED',
+  'PAIRING_TOKEN_INVALID',
+  'PAIRING_TOKEN_EXPIRED',
+  'PAIRING_INVALID',
+]);
+
+function isLocalBrowserInvitation(payload: PairingPayload): boolean {
+  return payload.routes.length > 0 && payload.routes.every(route => route.kind === 'local-browser');
+}
+
+function isReplaceablePairingJournal(journal: BrowserPairingJournal): boolean {
+  if (journal.completed) return false;
+  if (journal.payload.expiresAt <= Date.now()) return true;
+  return isLocalBrowserInvitation(journal.payload);
+}
+
+function isTerminalPairingFailure(cause: unknown): boolean {
+  if (cause instanceof GatewayHttpError) {
+    if (TERMINAL_PAIRING_ERROR_CODES.has(cause.code) || TERMINAL_PAIRING_ERROR_CODES.has(cause.message)) return true;
+    return cause.status === 400 || cause.status === 401 || cause.status === 403 || cause.status === 404 || cause.status === 410;
+  }
+  return false;
+}
+
 export async function autoConnectLocalGateway(): Promise<BrowserGatewayProfile | undefined> {
   return withPairingLock(async () => {
     const profile = await readProfile();
@@ -460,8 +488,15 @@ export async function autoConnectLocalGateway(): Promise<BrowserGatewayProfile |
     if (pending) {
       const payload = parseBrowserPairingInvitation(pending.invitation, true);
       // Leave remote pairing and route selection to the side panel.
-      if (pending.nextOrigin || !payload.routes.every(route => route.kind === 'local-browser')) return undefined;
-      return completeGatewayPairing(pending.invitation, () => undefined);
+      if (pending.nextOrigin || !isLocalBrowserInvitation(payload)) return undefined;
+      if (payload.expiresAt > Date.now()) {
+        try {
+          return await completeGatewayPairing(pending.invitation, () => undefined);
+        } catch {
+          // Fall through to fresh local discovery if the cached local invitation is stale.
+        }
+      }
+      await chrome.storage.local.remove(PAIRING_JOURNAL_KEY);
     }
     const local = await discoverLocalGateway();
     if (!local) return undefined;
@@ -485,7 +520,12 @@ async function completeGatewayPairing(
   const stored = await chrome.storage.local.get(PAIRING_JOURNAL_KEY);
   let journal = stored[PAIRING_JOURNAL_KEY] as BrowserPairingJournal | undefined;
   if (journal && journal.payload.pairingToken !== payload.pairingToken) {
-    throw new Error('PAIRING_ALREADY_PENDING');
+    if (isReplaceablePairingJournal(journal)) {
+      await chrome.storage.local.remove(PAIRING_JOURNAL_KEY);
+      journal = undefined;
+    } else {
+      throw new Error('PAIRING_ALREADY_PENDING');
+    }
   }
   if (!journal) {
     if (payload.expiresAt <= Date.now()) throw new Error(t('errorExpiredPairingLink'));
@@ -567,6 +607,9 @@ async function completeGatewayPairing(
       await chrome.storage.local.set({ [PAIRING_JOURNAL_KEY]: journal });
       throw new Error(`PAIRING_ROUTE_PERMISSION_REQUIRED:${nextOrigin}`);
     }
+    if (!journal.completed && (isTerminalPairingFailure(cause) || journal.payload.expiresAt <= Date.now())) {
+      await chrome.storage.local.remove(PAIRING_JOURNAL_KEY);
+    }
     throw cause;
   }
 }
@@ -574,33 +617,40 @@ async function completeGatewayPairing(
 export async function readPendingBrowserPairing(): Promise<PendingBrowserPairing | undefined> {
   const stored = await chrome.storage.local.get(PAIRING_JOURNAL_KEY);
   const journal = stored[PAIRING_JOURNAL_KEY] as BrowserPairingJournal | undefined;
-  return journal ? { invitation: journal.invitation, ...(journal.nextOrigin ? { nextOrigin: journal.nextOrigin } : {}) } : undefined;
+  if (!journal) return undefined;
+  if (!journal.completed && journal.payload && journal.payload.expiresAt <= Date.now()) {
+    await chrome.storage.local.remove(PAIRING_JOURNAL_KEY);
+    return undefined;
+  }
+  return { invitation: journal.invitation, ...(journal.nextOrigin ? { nextOrigin: journal.nextOrigin } : {}) };
 }
 
 export async function cancelPendingBrowserPairing(): Promise<void> {
   const stored = await chrome.storage.local.get(PAIRING_JOURNAL_KEY);
   const journal = stored[PAIRING_JOURNAL_KEY] as BrowserPairingJournal | undefined;
   if (!journal) return;
-  const origins = [...new Set(journal.payload.routes.map(route => new URL(route.url).origin))];
-  const permittedOrigins = (await Promise.all(origins.map(async origin => ({
-    origin,
-    permitted: await hasGatewayOriginPermission(origin),
-  })))).filter(candidate => candidate.permitted).map(candidate => candidate.origin);
   try {
-    await signedPairingRequestAcrossRoutes(
-      await getOrCreateKeyPair(),
-      journal.payload,
-      journal.origin && permittedOrigins.includes(journal.origin)
-        ? [journal.origin, ...permittedOrigins.filter(candidate => candidate !== journal.origin)]
-        : permittedOrigins,
-      journal.requestId,
-      'cancel',
-    );
-  } catch (cause) {
-    if (!(cause instanceof GatewayHttpError) || !['PAIRING_NOT_FOUND', 'PAIRING_EXPIRED', 'PAIRING_CANCELLED']
-      .includes(cause.message)) throw cause;
+    const origins = [...new Set(journal.payload.routes.map(route => new URL(route.url).origin))];
+    const permittedOrigins = (await Promise.all(origins.map(async origin => ({
+      origin,
+      permitted: await hasGatewayOriginPermission(origin),
+    })))).filter(candidate => candidate.permitted).map(candidate => candidate.origin);
+    if (permittedOrigins.length > 0) {
+      await signedPairingRequestAcrossRoutes(
+        await getOrCreateKeyPair(),
+        journal.payload,
+        journal.origin && permittedOrigins.includes(journal.origin)
+          ? [journal.origin, ...permittedOrigins.filter(candidate => candidate !== journal.origin)]
+          : permittedOrigins,
+        journal.requestId,
+        'cancel',
+      );
+    }
+  } catch {
+    // Always allow the user to clear a stuck or unreachable local/dev pairing journal.
+  } finally {
+    await chrome.storage.local.remove(PAIRING_JOURNAL_KEY);
   }
-  await chrome.storage.local.remove(PAIRING_JOURNAL_KEY);
 }
 
 export async function readProfile(): Promise<BrowserGatewayProfile | undefined> {

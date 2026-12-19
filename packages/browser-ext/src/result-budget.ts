@@ -53,6 +53,14 @@ export function fitBrowserControlResultToFrame(
   maxBytes = MAX_BROWSER_CONTROL_RESULT_BYTES,
 ): BrowserControlResult {
   if (utf8Bytes(result) <= maxBytes) return result;
+  if (result.ok && result.receipt.live?.frameBase64) {
+    const { frameBase64: _dropped, ...liveWithoutFrame } = result.receipt.live;
+    const withoutLiveFrame: BrowserControlResult = {
+      ...result,
+      receipt: { ...result.receipt, live: liveWithoutFrame },
+    };
+    if (utf8Bytes(withoutLiveFrame) <= maxBytes) return withoutLiveFrame;
+  }
   const observation = observationOf(result);
   if (!observation) return result;
 

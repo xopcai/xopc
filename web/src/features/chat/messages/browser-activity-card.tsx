@@ -1,4 +1,4 @@
-import { CheckCircle2, CreditCard, Globe, Hand, KeyRound, ShieldCheck } from 'lucide-react';
+import { CheckCircle2, CreditCard, Globe, Hand, KeyRound, Maximize2, ShieldCheck } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { isBrowserToolActivityId, projectBrowserActivityDetails, toolActivityId, type BrowserActivityDriver, type TurnOutcomeDeliverable } from '@xopcai/gateway-contract';
@@ -269,12 +269,41 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
           : needsUser && !resuming ? [assistanceTitle(target?.assistanceCategory, zh), site].filter(Boolean).join(' · ')
             : resuming ? (zh ? '正在继续任务…' : 'Resuming…')
               : chromePreviewPaused ? (zh ? 'Chrome 预览已暂停' : 'Chrome preview paused')
-                : expanded ? [liveNarration || (zh ? '正在操作' : 'Working'), site].filter(Boolean).join(' · ')
+                : expanded ? [liveNarration || (zh ? '正在操作' : 'Working'), site && !(liveNarration ?? '').includes(site) ? site : undefined].filter(Boolean).join(' · ')
                   : [site, source].filter(Boolean).join(' · ') || (zh ? '已完成' : 'Done');
 
-  const openAction = resolveBrowserOpenAction(target, zh);
-  const openWatch = target && conversationId
-    ? () => openBrowserActivity(conversationId, target, needsUser && !blocking && target.mode === 'managed')
+  const openAction = resolveBrowserOpenAction(target ?? (data?.available && data.status !== 'ended' ? data : undefined), zh);
+  const openWatch = !readonly && conversationId
+    ? () => {
+        if (target) {
+          openBrowserActivity(conversationId, target, needsUser && !blocking && target.mode === 'managed');
+          return;
+        }
+        if (data?.available && data.status !== 'ended') {
+          openBrowserActivity(conversationId, data, false);
+          return;
+        }
+        const workspace = useRightWorkspaceStore.getState();
+        const pane = workspace.panes[conversationId];
+        const existingBrowserTab = pane?.tabs.find((tab) => tab.kind === 'browser');
+        if (existingBrowserTab) {
+          workspace.activate(existingBrowserTab.id, conversationId);
+          workspace.setOpen(true, conversationId);
+          return;
+        }
+        const nativeTab = Object.values(useEmbeddedBrowserStore.getState().tabs).find(
+          (tab) => !tab.crashed && tab.managed?.conversationId === conversationId,
+        );
+        if (nativeTab) {
+          workspace.openManagedBrowserTab(nativeTab.workspaceTabId, conversationId, nativeTab.title, nativeTab.url);
+          return;
+        }
+        if (window.electronAPI?.browser) {
+          workspace.openBrowser(undefined, conversationId);
+          return;
+        }
+        workspace.openBrowserPreview(conversationId, 'managed');
+      }
     : undefined;
   const canResumeDirectly = Boolean(canResumeWait(target) && conversationId);
   const canStopTask = Boolean(target && conversationId && target.mode === 'managed' && !stopped && target.status !== 'ended');
@@ -310,39 +339,85 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
     >
       {/* Muse-style compact card header */}
       <div className="flex items-center gap-2.5 px-3.5 py-3">
-        <span
-          className={`flex size-8 shrink-0 items-center justify-center rounded-xl ${
-            needsUser
-              ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
-              : expanded && !stopped
-                ? 'bg-accent/15 text-accent'
-                : 'bg-surface-base text-fg-muted'
-          }`}
-          aria-hidden
-        >
-          {needsUser ? (
-            target?.assistanceCategory === 'login' ? <KeyRound className="size-4" />
-              : target?.assistanceCategory === 'payment' ? <CreditCard className="size-4" />
-                : target?.assistanceCategory === 'captcha' || target?.assistanceCategory === 'mfa' ? <ShieldCheck className="size-4" />
-                  : <Hand className="size-4" />
-          ) : <Globe className="size-4" />}
-        </span>
-        <div className="min-w-0 flex-1" role="status">
-          <p className="truncate text-[13px] font-semibold leading-tight text-fg">{heading}</p>
-          <p className="mt-0.5 flex items-center gap-1.5 truncate text-xs text-fg-muted">
-            {expanded && !stopped ? (
-              <span
-                className={`size-1.5 shrink-0 rounded-full ${
-                  needsUser ? 'motion-safe:animate-pulse bg-amber-500'
-                    : human ? 'bg-accent'
-                      : 'motion-safe:animate-pulse bg-emerald-500'
-                }`}
-                aria-hidden
-              />
-            ) : null}
-            <span className="truncate">{statusLine}</span>
-          </p>
-        </div>
+        {!expanded && openWatch ? (
+          <button
+            type="button"
+            disabled={pending}
+            onClick={openWatch}
+            className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-xl text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-default"
+            aria-label={openAction}
+          >
+            <span
+              className={`flex size-8 shrink-0 items-center justify-center rounded-xl ${
+                needsUser
+                  ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                  : expanded && !stopped
+                    ? 'bg-accent/15 text-accent'
+                    : 'bg-surface-base text-fg-muted'
+              }`}
+              aria-hidden
+            >
+              {needsUser ? (
+                target?.assistanceCategory === 'login' ? <KeyRound className="size-4" />
+                  : target?.assistanceCategory === 'payment' ? <CreditCard className="size-4" />
+                    : target?.assistanceCategory === 'captcha' || target?.assistanceCategory === 'mfa' ? <ShieldCheck className="size-4" />
+                      : <Hand className="size-4" />
+              ) : <Globe className="size-4" />}
+            </span>
+            <div className="min-w-0 flex-1" role="status">
+              <p className="truncate text-[13px] font-semibold leading-tight text-fg">{heading}</p>
+              <p className="mt-0.5 flex items-center gap-1.5 truncate text-xs text-fg-muted">
+                {expanded && !stopped ? (
+                  <span
+                    className={`size-1.5 shrink-0 rounded-full ${
+                      needsUser ? 'motion-safe:animate-pulse bg-amber-500'
+                        : human ? 'bg-accent'
+                          : 'motion-safe:animate-pulse bg-emerald-500'
+                    }`}
+                    aria-hidden
+                  />
+                ) : null}
+                <span className="truncate">{statusLine}</span>
+              </p>
+            </div>
+          </button>
+        ) : (
+          <>
+            <span
+              className={`flex size-8 shrink-0 items-center justify-center rounded-xl ${
+                needsUser
+                  ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                  : expanded && !stopped
+                    ? 'bg-accent/15 text-accent'
+                    : 'bg-surface-base text-fg-muted'
+              }`}
+              aria-hidden
+            >
+              {needsUser ? (
+                target?.assistanceCategory === 'login' ? <KeyRound className="size-4" />
+                  : target?.assistanceCategory === 'payment' ? <CreditCard className="size-4" />
+                    : target?.assistanceCategory === 'captcha' || target?.assistanceCategory === 'mfa' ? <ShieldCheck className="size-4" />
+                      : <Hand className="size-4" />
+              ) : <Globe className="size-4" />}
+            </span>
+            <div className="min-w-0 flex-1" role="status">
+              <p className="truncate text-[13px] font-semibold leading-tight text-fg">{heading}</p>
+              <p className="mt-0.5 flex items-center gap-1.5 truncate text-xs text-fg-muted">
+                {expanded && !stopped ? (
+                  <span
+                    className={`size-1.5 shrink-0 rounded-full ${
+                      needsUser ? 'motion-safe:animate-pulse bg-amber-500'
+                        : human ? 'bg-accent'
+                          : 'motion-safe:animate-pulse bg-emerald-500'
+                    }`}
+                    aria-hidden
+                  />
+                ) : null}
+                <span className="truncate">{statusLine}</span>
+              </p>
+            </div>
+          </>
+        )}
         {expanded && !stopped && canStopTask ? (
           <BrowserStopButton
             key={target?.browserSessionId}
@@ -352,13 +427,23 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
             stopping={stopping}
             onStop={() => void runAction('stop')}
           />
+        ) : !expanded && openWatch ? (
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={pending}
+            onClick={openWatch}
+            className="h-7 shrink-0 rounded-lg px-2.5 text-xs font-medium"
+          >
+            {zh ? '打开' : 'Open'}
+          </Button>
         ) : null}
       </div>
 
       {/* Muse-style inset live viewport preview */}
       {expanded && !stopped && showInlineViewport && canShowThumbnail && conversationId ? (
-        <div className="px-3 pb-2.5">
-          <div className="overflow-hidden rounded-xl border border-edge-subtle bg-surface-inset">
+        <div className={needsUser && !blocking ? 'px-3 pb-2.5' : 'px-3 pb-3'}>
+          <div className="group relative overflow-hidden rounded-xl border border-edge-subtle bg-surface-inset transition-colors hover:border-accent/50">
             {openWatch ? (
               <button
                 type="button"
@@ -368,6 +453,12 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
                 aria-label={openAction}
               >
                 <ManagedBrowserThumbnail key={canShowThumbnail} conversationId={conversationId} sessionId={canShowThumbnail} zh={zh} />
+                <span
+                  aria-hidden
+                  className="pointer-events-none absolute right-2 top-2 flex size-6 items-center justify-center rounded-md bg-black/55 text-white opacity-0 transition-opacity group-hover:opacity-100"
+                >
+                  <Maximize2 className="size-3.5" />
+                </span>
               </button>
             ) : (
               <ManagedBrowserThumbnail key={canShowThumbnail} conversationId={conversationId} sessionId={canShowThumbnail} zh={zh} />
@@ -381,10 +472,10 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
         <p className="px-3.5 pb-2.5 text-xs leading-relaxed text-fg-muted">{target.reason}</p>
       ) : null}
 
-      {/* Muse-style full-width bottom CTA button ("Open tab" / "Take control") */}
-      {expanded && !stopped && (openWatch || (needsUser && !blocking && canResumeDirectly)) ? (
+      {/* Bottom CTA button: shown for user-action takeover or when no inline clickable preview is rendered */}
+      {expanded && !stopped && ((openWatch && (needsUser || !showInlineViewport)) || (needsUser && !blocking && canResumeDirectly)) ? (
         <div className="flex flex-col gap-1.5 px-3 pb-3">
-          {openWatch ? (
+          {openWatch && (needsUser || !showInlineViewport) ? (
             <Button
               type="button"
               variant={needsUser && !blocking ? 'primary' : 'secondary'}

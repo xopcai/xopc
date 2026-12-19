@@ -63,7 +63,9 @@ export function resolveBrowserSourceLabel(driver: BrowserActivityDriver | undefi
 }
 
 export function resolveBrowserSite(target: BrowserPreviewStatus | undefined, fallbackSite?: string): string | undefined {
-  return (target?.url ? URL.parse(target.url)?.hostname : undefined) || fallbackSite;
+  const parsed = target?.url ? URL.parse(target.url) : null;
+  const host = parsed && (parsed.protocol === 'http:' || parsed.protocol === 'https:') ? parsed.hostname : undefined;
+  return host || fallbackSite;
 }
 
 export function resolveLiveBrowserTitle(target: BrowserPreviewStatus, zh: boolean): string {

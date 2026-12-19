@@ -2,6 +2,12 @@ import type {
   BrowserActionInput,
   BrowserControlResult,
   BrowserInteractiveModifier,
+  BrowserLiveFocusInput,
+  BrowserLiveFocusTabInput,
+  BrowserLiveFrameInput,
+  BrowserLiveInputInput,
+  BrowserLiveVaultFillInput,
+  BrowserLiveViewportInput,
   BrowserNavigateInput,
   BrowserObservation,
   BrowserObserveInput,
@@ -19,7 +25,18 @@ import type { BrowserActionApproval } from '../browser-approval.js';
 
 export type BrowserPrimitiveInput = Exclude<
   BrowserActionInput,
-  BrowserNavigateInput | BrowserObserveInput | BrowserTabsInput | { action: 'sequence' } | { action: 'run_script' } | { action: 'close' }
+  | BrowserNavigateInput
+  | BrowserObserveInput
+  | BrowserTabsInput
+  | BrowserLiveFrameInput
+  | BrowserLiveInputInput
+  | BrowserLiveFocusInput
+  | BrowserLiveVaultFillInput
+  | BrowserLiveViewportInput
+  | BrowserLiveFocusTabInput
+  | { action: 'sequence' }
+  | { action: 'run_script' }
+  | { action: 'close' }
 >;
 
 export type BrowserInteractiveKey =

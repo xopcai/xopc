@@ -462,12 +462,14 @@ export class AgentToolsFactory {
 
   private ensureAttachedExtensionRuntime(): BrowserRuntime {
     if (!this.attachedExtensionRuntime) {
-      this.attachedExtensionRuntime = new BrowserRuntime({
+      const runtime: BrowserRuntime = new BrowserRuntime({
         getConfig: () => {
           const config = this.deps.getConfig?.();
           if (!config) throw new Error('Browser configuration is unavailable');
           return { ...config.browser, driver: { kind: 'extension' } };
         },
+        getAppConfig: () => this.deps.getConfig?.(),
+        isSessionPinned: taskKey => Boolean(activeBrowserApproval(taskKey)),
         createDriver: async () => {
           const config = this.deps.getConfig?.();
           if (!config) throw new Error('Browser configuration is unavailable');
@@ -487,9 +489,17 @@ export class AgentToolsFactory {
           const runId = getEmbeddedExecutionSession() === conversationId ? getEmbeddedExecutionRunId() : undefined;
           this.deps.emitBrowserEvent?.('browser.preview.target', { conversationId, runId, source });
         },
+        publishManagedLive: (conversationId, source) => {
+          this.deps.emitBrowserEvent?.('browser.managed.live', {
+            conversationId,
+            source,
+            runtime,
+          });
+        },
         resolveTarget: (conversationId) => this.resolveBrowserEndpointTarget(conversationId),
         attachedMode: id => getBrowserTabBinding(id)?.mode,
       });
+      this.attachedExtensionRuntime = runtime;
     }
     return this.attachedExtensionRuntime;
   }

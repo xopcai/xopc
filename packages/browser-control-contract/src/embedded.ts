@@ -22,7 +22,26 @@ type DistributedOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> 
  * unexpanded sequences (expanded step-by-step by EmbeddedTabBrowserRuntime).
  */
 export type EmbeddedBrowserInput = DistributedOmit<
-  Exclude<BrowserActionInput, { action: 'upload' | 'sequence' | 'tabs' | 'query_dom' | 'run_script' | 'network' | 'webmcp_call' | 'set_status' }>,
+  Exclude<
+    BrowserActionInput,
+    {
+      action:
+        | 'upload'
+        | 'sequence'
+        | 'tabs'
+        | 'query_dom'
+        | 'run_script'
+        | 'network'
+        | 'webmcp_call'
+        | 'set_status'
+        | 'live_frame'
+        | 'live_input'
+        | 'live_focus'
+        | 'live_vault_fill'
+        | 'live_viewport'
+        | 'live_focus_tab';
+    }
+  >,
   'target' | 'sessionId'
 >;
 

@@ -238,7 +238,13 @@ export async function evaluate(tabId: number, expression: string): Promise<unkno
 /** Take a screenshot via CDP. */
 export async function captureScreenshot(
   tabId: number,
-  options?: { format?: 'png' | 'jpeg'; quality?: number; fullPage?: boolean },
+  options?: {
+    format?: 'png' | 'jpeg';
+    quality?: number;
+    fullPage?: boolean;
+    clip?: { x: number; y: number; width: number; height: number; scale?: number };
+    fromSurface?: boolean;
+  },
 ): Promise<string> {
   if (options?.fullPage) {
     const metrics = await sendCommand(tabId, 'Page.getLayoutMetrics', {}) as {
@@ -256,7 +262,9 @@ export async function captureScreenshot(
 
   const result = await sendCommand(tabId, 'Page.captureScreenshot', {
     format: options?.format ?? 'png',
-    quality: options?.quality,
+    ...(options?.quality !== undefined ? { quality: options.quality } : {}),
+    ...(options?.clip ? { clip: options.clip } : {}),
+    ...(options?.fromSurface !== undefined ? { fromSurface: options.fromSurface } : {}),
   }) as { data: string };
 
   if (options?.fullPage) {
