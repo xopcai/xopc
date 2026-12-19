@@ -187,25 +187,7 @@ struct BrowserVaultSettingsView: View {
                         .background(Color.blue.opacity(0.14), in: Capsule())
                 }
                 Spacer(minLength: 4)
-                Menu {
-                    ForEach(BrowserVaultPolicy.allCases, id: \.self) { nextPolicy in
-                        if !(isFinancial && nextPolicy == .auto) {
-                            Button {
-                                Task { await updateEntryPolicy(entry, policy: nextPolicy) }
-                            } label: {
-                                if entry.policy == nextPolicy {
-                                    Label(nextPolicy.displayName, systemImage: "checkmark")
-                                } else {
-                                    Text(nextPolicy.displayName)
-                                }
-                            }
-                        }
-                    }
-                } label: {
-                    Text((entry.policy ?? .ask).displayName)
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(.blue)
-                }
+                policyMenu(for: entry, isFinancial: isFinancial)
             }
             Text(verbatim: entry.origin)
                 .font(.caption)
@@ -229,6 +211,30 @@ struct BrowserVaultSettingsView: View {
         }
     }
 
+    private func policyMenu(for entry: BrowserVaultLogin, isFinancial: Bool) -> some View {
+        Menu {
+            ForEach(BrowserVaultPolicy.allCases, id: \.self) { nextPolicy in
+                if !(isFinancial && nextPolicy == .auto) {
+                    Button {
+                        Task { await updateEntryPolicy(entry, policy: nextPolicy) }
+                    } label: {
+                        if entry.policy == nextPolicy {
+                            Label(nextPolicy.displayName, systemImage: "checkmark")
+                        } else {
+                            Text(nextPolicy.displayName)
+                        }
+                    }
+                }
+            }
+        } label: {
+            Text((entry.policy ?? .ask).displayName)
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(.blue)
+        }
+    }
+}
+
+private extension BrowserVaultSettingsView {
     private func unlockAndLoad() async {
         unlockError = nil
         let result = await BiometricAuth.authenticate(reason: String(localized: "解锁密码本"))

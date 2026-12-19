@@ -116,7 +116,7 @@ final class ChatPreviewLoader {
     }
 
     func load(force: Bool = false) async {
-        if revision != nil && !force {
+        if revision != nil, !force {
             isLoading = false
             return
         }

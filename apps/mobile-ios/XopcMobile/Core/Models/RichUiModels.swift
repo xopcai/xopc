@@ -199,19 +199,19 @@ struct ChatPreviewSurface: Decodable, Equatable, Identifiable, Sendable {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let ref = try container.decodeIfPresent(Reference.self, forKey: .reference)
-        let resolvedID = (try container.decodeIfPresent(String.self, forKey: .id)
+        let resolvedID = try (container.decodeIfPresent(String.self, forKey: .id)
             ?? container.decodeIfPresent(String.self, forKey: .previewId)
             ?? ref?.id ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !resolvedID.isEmpty else {
             throw DecodingError.dataCorruptedError(forKey: .id, in: container, debugDescription: "Missing chat preview id")
         }
-        let resolvedHash = (try container.decodeIfPresent(String.self, forKey: .sourceHash) ?? ref?.revision ?? "")
+        let resolvedHash = try (container.decodeIfPresent(String.self, forKey: .sourceHash) ?? ref?.revision ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !resolvedHash.isEmpty else {
             throw DecodingError.dataCorruptedError(forKey: .sourceHash, in: container, debugDescription: "Missing chat preview sourceHash")
         }
-        let rawTitle = (try container.decodeIfPresent(String.self, forKey: .title) ?? ref?.title ?? "")
+        let rawTitle = try (container.decodeIfPresent(String.self, forKey: .title) ?? ref?.title ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let rawHeight = try container.decodeIfPresent(Int.self, forKey: .preferredHeight) ?? 480
         id = resolvedID
@@ -376,7 +376,7 @@ enum ChatA2uiFormatting {
         if status == "submitted" {
             return "rich_ui_status_submitted"
         }
-        if status == "closed" && closeReason == "superseded" {
+        if status == "closed", closeReason == "superseded" {
             return "rich_ui_status_superseded"
         }
         if status == "closed" {

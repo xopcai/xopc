@@ -401,7 +401,9 @@ struct BrowserLiveTests {
             Issue.record("Expected single valid videoSize event")
         }
     }
+}
 
+struct BrowserPreviewStatusTests {
     @Test func decodesExtendedBrowserPreviewStatusFieldsAndUnknownCategory() throws {
         let json = """
         {
