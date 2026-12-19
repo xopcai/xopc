@@ -188,7 +188,7 @@ function OutcomeReceiptThumbnail({ conversationId, runId, site, zh }: {
   if (!src) return null;
   return (
     <div className="px-2.5 pb-2.5">
-      <div className="overflow-hidden rounded-[10px] border border-edge-subtle bg-surface-inset">
+      <div className="overflow-hidden rounded-lg border border-edge-subtle bg-surface-inset">
         {site ? (
           <div className="flex h-5 items-center gap-1.5 border-b border-edge-subtle bg-surface-panel px-2 text-[10px] text-fg-subtle">
             <span className="inline-flex gap-0.5" aria-hidden>
@@ -284,7 +284,7 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
         className="w-full max-w-[20.5rem] self-start overflow-hidden rounded-2xl border border-edge bg-surface-panel text-sm shadow-surface"
       >
         <div className="flex items-center gap-2.5 px-3 py-3">
-          <span className="flex size-8 shrink-0 items-center justify-center rounded-[10px] bg-accent-soft text-accent-fg" aria-hidden>
+          <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent-fg" aria-hidden>
             {installDone ? <Check className="size-4" /> : <Download className="size-4" />}
           </span>
           <div className="min-w-0 flex-1" role="status">
@@ -361,7 +361,7 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
         className="w-full max-w-[20.5rem] self-start overflow-hidden rounded-2xl border border-edge bg-surface-panel text-sm shadow-surface"
       >
         <div className="flex items-center gap-2.5 px-3 py-3">
-          <span className="flex size-8 shrink-0 items-center justify-center rounded-[10px] bg-surface-grouped text-fg-muted" aria-hidden>
+          <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-surface-grouped text-fg-muted" aria-hidden>
             <EyeOff className="size-4" />
           </span>
           <div className="min-w-0 flex-1" role="status">
@@ -546,7 +546,7 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
     >
       {/* Compact Playbook card header */}
       <div className="flex items-center gap-2.5 px-3 py-3">
-        <span className={`relative flex size-8 shrink-0 items-center justify-center rounded-[10px] ${badgeTone}`} aria-hidden>
+        <span className={`relative flex size-8 shrink-0 items-center justify-center rounded-lg ${badgeTone}`} aria-hidden>
           {badgeIcon}
           {showLiveDot ? (
             <span className="absolute -bottom-0.5 -right-0.5 size-2 rounded-full border-2 border-surface-panel bg-success-solid motion-safe:animate-pulse" />
@@ -607,7 +607,7 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
       {/* Inset low-FPS live viewport preview */}
       {expanded && !stopped && showInlineViewport && canShowThumbnail && conversationId ? (
         <div className="px-2.5 pb-2.5">
-          <div className="group relative overflow-hidden rounded-[10px] border border-edge-subtle bg-surface-inset transition-colors hover:border-accent/50">
+          <div className="group relative overflow-hidden rounded-lg border border-edge-subtle bg-surface-inset transition-colors hover:border-accent/50">
             {openWatch ? (
               <button
                 type="button"

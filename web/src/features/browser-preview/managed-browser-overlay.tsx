@@ -200,7 +200,7 @@ export function ManagedBrowserOverlay({
               width: `${overlay.targetRect.width * 100}%`,
               height: `${overlay.targetRect.height * 100}%`,
             }}
-            className="pointer-events-none absolute rounded-md border-2 border-accent bg-accent/10 shadow-[0_0_16px_rgba(59,130,246,0.28)] transition-all duration-150 ease-out"
+            className="pointer-events-none absolute rounded-md border-2 border-accent bg-accent/10 shadow-[0_0_16px_rgba(59,130,246,0.28)] transition-[left,top,width,height] duration-150 ease-out"
           />
         ) : null}
 
@@ -226,7 +226,7 @@ export function ManagedBrowserOverlay({
               left: `${overlay.x * 100}%`,
               top: `${overlay.y * 100}%`,
             }}
-            className="pointer-events-none absolute transition-all duration-150 ease-out"
+            className="pointer-events-none absolute transition-[left,top] duration-150 ease-out"
           >
             {rippleSeq === overlay.seq ? (
               <span
