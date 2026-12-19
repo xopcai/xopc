@@ -1,6 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { completeSimple } from '@earendil-works/pi-ai/compat';
 
+vi.mock('undici', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('undici')>()),
+  fetch: (...args: Parameters<typeof globalThis.fetch>) => globalThis.fetch(...args),
+}));
+
 import {
   createWebExtractTool,
   stripHtmlBoilerplate,
@@ -85,12 +90,9 @@ describe('createWebExtractTool', () => {
   it('returns early when cleaned body is too short', async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn().mockResolvedValue({
-        ok: true,
-        headers: { get: () => 'text/html' },
-        json: () => Promise.resolve({}),
-        text: () => Promise.resolve('<html><body>short</body></html>'),
-      }),
+      vi.fn().mockResolvedValue(new Response('<html><body>short</body></html>', {
+        headers: { 'content-type': 'text/html' },
+      })),
     );
     const tool = createWebExtractTool({ getConfig: () => configWithGlobalModel() });
     const r = await tool.execute('2', { url: 'https://example.com/tiny' });
@@ -102,11 +104,9 @@ describe('createWebExtractTool', () => {
     const longText = '<p>' + 'word '.repeat(80) + '</p>';
     vi.stubGlobal(
       'fetch',
-      vi.fn().mockResolvedValue({
-        ok: true,
-        headers: { get: () => 'text/html' },
-        text: () => Promise.resolve(htmlBody(longText)),
-      }),
+      vi.fn().mockResolvedValue(new Response(htmlBody(longText), {
+        headers: { 'content-type': 'text/html' },
+      })),
     );
     const tool = createWebExtractTool({ getConfig: () => configWithGlobalModel() });
     await tool.execute('3', {
@@ -124,11 +124,9 @@ describe('createWebExtractTool', () => {
     const longText = '<p>' + 'word '.repeat(80) + '</p>';
     vi.stubGlobal(
       'fetch',
-      vi.fn().mockResolvedValue({
-        ok: true,
-        headers: { get: () => 'text/html' },
-        text: () => Promise.resolve(htmlBody(longText)),
-      }),
+      vi.fn().mockResolvedValue(new Response(htmlBody(longText), {
+        headers: { 'content-type': 'text/html' },
+      })),
     );
     const tool = createWebExtractTool({ getConfig: () => configWithGlobalModel() });
     await tool.execute('4', { url: 'https://example.com/q', maxLength: 99 });
@@ -143,11 +141,9 @@ describe('createWebExtractTool', () => {
     const longText = '<p>' + 'word '.repeat(80) + '</p>';
     vi.stubGlobal(
       'fetch',
-      vi.fn().mockResolvedValue({
-        ok: true,
-        headers: { get: () => 'text/html' },
-        text: () => Promise.resolve(htmlBody(longText)),
-      }),
+      vi.fn().mockResolvedValue(new Response(htmlBody(longText), {
+        headers: { 'content-type': 'text/html' },
+      })),
     );
     const blob = 'Z'.repeat(500);
     vi.mocked(completeSimple).mockResolvedValue({
@@ -167,12 +163,9 @@ describe('createWebExtractTool', () => {
   it('parses JSON responses as formatted text', async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn().mockResolvedValue({
-        ok: true,
-        headers: { get: () => 'application/json' },
-        text: () => Promise.resolve('unused'),
-        json: () => Promise.resolve({ a: 1 }),
-      }),
+      vi.fn().mockResolvedValue(new Response(JSON.stringify({ a: 1 }), {
+        headers: { 'content-type': 'application/json' },
+      })),
     );
     const tool = createWebExtractTool({ getConfig: () => configWithGlobalModel() });
     await tool.execute('6', { url: 'https://example.com/api' });
@@ -180,6 +173,21 @@ describe('createWebExtractTool', () => {
     const call = vi.mocked(completeSimple).mock.calls[0];
     const messages = (call[1] as { messages: Array<{ content: string }> }).messages;
     expect(messages[0]?.content).toContain('"a": 1');
+  });
+
+  it('uses chunked map-reduce extraction for large documents above threshold', async () => {
+    const largePage = `<p>${'data '.repeat(45_000)}</p>`; // ~225k chars > 180k threshold
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(new Response(htmlBody(largePage), {
+        headers: { 'content-type': 'text/html' },
+      })),
+    );
+    const tool = createWebExtractTool({ getConfig: () => configWithGlobalModel() });
+    const r = await tool.execute('7', { url: 'https://example.com/huge-doc' });
+    expect(r.details?.extractedLength).toBeGreaterThan(0);
+    // 3 chunks + 1 synthesis pass = 4 LLM calls
+    expect(vi.mocked(completeSimple).mock.calls.length).toBe(4);
   });
 });
 

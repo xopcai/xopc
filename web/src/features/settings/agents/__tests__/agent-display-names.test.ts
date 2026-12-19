@@ -9,12 +9,7 @@ import { messages } from '@/i18n/messages';
 describe('agent display names', () => {
   it.each([
     { id: 'main', name: 'Smart Assistant', description: 'General-purpose personal assistant.' },
-    { id: 'conductor', name: 'Conductor', description: 'User-facing coordination Agent for task planning, delegation, progress, verification, and reporting to the user.' },
     { id: 'coder', name: 'Coding Expert', description: 'Software engineering agent for repository understanding, implementation, debugging, refactoring, tests, and review.' },
-    { id: 'writer', name: 'Writing Assistant', description: 'Drafting, editing, rewriting, and audience-aware content.' },
-    { id: 'researcher', name: 'Research Assistant', description: 'Deep research, source comparison, and fact synthesis.' },
-    { id: 'data-analyst', name: 'Data Analyst', description: 'Data cleaning, analysis, visualization, and reproducible reports.' },
-    { id: 'creative', name: 'Creative Assistant', description: 'Visual direction, image prompts, design critique, and creative options.' },
   ])('covers the shipped $id name and description in both locales', (agent) => {
     const profile = agent;
     const en = messages('en').agentsSettings;
@@ -35,12 +30,7 @@ describe('agent display names', () => {
     const zh = messages('zh').agentsSettings;
     const agents = [
       ['main', 'General agent', '通用智能体'],
-      ['conductor', 'Conductor', '指挥家'],
       ['coder', 'Coding agent', '编程智能体'],
-      ['writer', 'Writing agent', '写作智能体'],
-      ['researcher', 'Research agent', '研究智能体'],
-      ['data-analyst', 'Data Analyst', '数据分析师'],
-      ['creative', 'Creative agent', '创意智能体'],
     ] as const;
 
     for (const [id, enName, zhName] of agents) {
@@ -50,18 +40,10 @@ describe('agent display names', () => {
   });
 
   it('recognizes legacy seeded names and descriptions', () => {
-    const en = messages('en').agentsSettings;
     const zh = messages('zh').agentsSettings;
 
     expect(agentListDisplayName({ id: 'main', name: 'Main' }, zh)).toBe('通用智能体');
     expect(agentListDisplayName({ id: 'coder', name: 'Coder' }, zh)).toBe('编程智能体');
-    expect(agentListDisplayName({ id: 'conductor', name: 'Conductor' }, zh)).toBe('指挥家');
-    expect(agentListDisplayDescription({ id: 'conductor' }, zh)).toBe(
-      '协调多个智能体，并向你汇报进展。',
-    );
-    expect(agentListDisplayDescription({ id: 'conductor' }, en)).toBe(
-      'Coordinates agents and keeps you updated on progress.',
-    );
     expect(
       agentListDisplayDescription(
         {
@@ -98,8 +80,6 @@ describe('agent display names', () => {
     expect(agentListDisplayDescription({ id: 'coder', description: 'Knows our monorepo.' }, en)).toBe(
       'Knows our monorepo.',
     );
-    expect(agentListDisplayName({ id: 'conductor', name: 'My Coordinator' }, en)).toBe('My Coordinator');
-    expect(agentListDisplayDescription({ id: 'conductor', description: 'My description.' }, en)).toBe('My description.');
     expect(agentListDisplayName({ id: 'ops' }, en)).toBe('ops');
     expect(agentListDisplayDescription({ id: 'ops' }, en)).toBe('');
   });

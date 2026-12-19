@@ -4,15 +4,28 @@ import { Value } from '@sinclair/typebox/value';
 import type { SearchCacheEntry } from '../tools/search/cache.js';
 
 const text = (maxLength: number) => Type.String({ minLength: 1, maxLength });
+export const SourceTierSchema = Type.Union([
+  Type.Literal('primary_official'),
+  Type.Literal('peer_reviewed'),
+  Type.Literal('secondary_reputable'),
+  Type.Literal('community'),
+  Type.Literal('unverified'),
+]);
 export const ResearchFindingSchema = Type.Object({
   id: text(120), subject: text(200), field: text(200),
   status: Type.Union([Type.Literal('confirmed'), Type.Literal('not_disclosed'), Type.Literal('conflicting'), Type.Literal('unverified')]),
   conclusion: text(4000),
-  sources: Type.Array(Type.Object({ url: text(2000), title: text(300), excerpt: Type.Optional(text(1500)) }), { maxItems: 8 }),
+  sources: Type.Array(Type.Object({
+    url: text(2000),
+    title: text(300),
+    excerpt: Type.Optional(text(1500)),
+    sourceTier: Type.Optional(SourceTierSchema),
+    publishedAt: Type.Optional(text(64)),
+  }), { maxItems: 12 }),
 }, { additionalProperties: false });
 export const ResearchCheckpointUpdateSchema = Type.Object({
-  findings: Type.Array(ResearchFindingSchema, { maxItems: 20 }),
-  nextSteps: Type.Array(text(500), { maxItems: 30 }),
+  findings: Type.Array(ResearchFindingSchema, { maxItems: 40 }),
+  nextSteps: Type.Array(text(500), { maxItems: 40 }),
 }, { additionalProperties: false });
 export type ResearchFinding = Static<typeof ResearchFindingSchema> & { checkedAt: number };
 export type ResearchCheckpointUpdate = Static<typeof ResearchCheckpointUpdateSchema>;
@@ -49,10 +62,10 @@ export function mergeResearchCheckpoint(current: ResearchCheckpoint, update: Res
     }
     findings.set(finding.id, { ...finding, checkedAt: now });
   }
-  if (findings.size > 100) throw new Error('Research checkpoint exceeds 100 findings; split the task');
+  if (findings.size > 200) throw new Error('Research checkpoint exceeds 200 findings; split the task');
   const next = { ...current, searches: [...(current.searches ?? [])], findings: [...findings.values()], nextSteps: update.nextSteps };
-  while (next.searches.length && JSON.stringify(next).length > 200_000) next.searches.shift();
-  if (JSON.stringify(next).length > 200_000) throw new Error('Research checkpoint exceeds its size budget; split the task');
+  while (next.searches.length && JSON.stringify(next).length > 400_000) next.searches.shift();
+  if (JSON.stringify(next).length > 400_000) throw new Error('Research checkpoint exceeds its size budget; split the task');
   return next;
 }
 

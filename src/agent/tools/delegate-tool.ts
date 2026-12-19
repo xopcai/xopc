@@ -133,9 +133,9 @@ const DelegateTaskSchema = Type.Object({
   })),
   capabilities: Type.Optional(Type.Array(Type.Union(DELEGATION_CAPABILITIES.map(capability => Type.Literal(capability))), { description: 'Optional capability subset. custom requires explicit capabilities; browser mode grants isolated browser_use only (no shell or workspace access). Writes and commands require implement.' })),
   toolset: Type.Optional(Type.Array(Type.String())),
-  maxIterations: Type.Optional(Type.Integer({ minimum: 1, maximum: 60 })),
+  maxIterations: Type.Optional(Type.Integer({ minimum: 1, maximum: 80 })),
   budgetTier: Type.Optional(Type.Union(Object.keys(DELEGATION_BUDGETS).map(tier => Type.Literal(tier)), {
-    description: 'light: 15 calls/50k cumulative tokens/2 min; standard (default for non-browser): 30/100k/5 min; deep (default for browser): 60/200k/10 min. maxIterations overrides the call limit only. Approaching limits reserves one tool-free handoff. Cloud Credit limits still apply.',
+    description: 'light: 15 calls/50k cumulative tokens/2 min; standard (default for non-browser): 30/100k/5 min; deep (default for browser): 80/350k/15 min. maxIterations overrides the call limit only. Approaching limits reserves one tool-free handoff. Cloud Credit limits still apply.',
   })),
   background: Type.Optional(Type.Boolean({
     description: 'When true, starts the sub-agent asynchronously in the background and returns a running handleId immediately. Use wait_async to wait for completion; you will also be notified automatically when it finishes.',

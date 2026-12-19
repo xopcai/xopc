@@ -210,7 +210,7 @@ async function extractDocumentAttachment(params: {
 }): Promise<string | undefined> {
   const buffer = await readAttachmentBuffer(params.notesService, params.note.id, params.att);
   if (!buffer) return undefined;
-  const result = extractDocumentText({ buffer, fileName: params.att.fileName, mimeType: params.att.mimeType });
+  const result = await extractDocumentText({ buffer, fileName: params.att.fileName, mimeType: params.att.mimeType });
   if (!result.ok) return undefined;
   return truncateText(result.text, MAX_TEXT_ATTACHMENT_CHARS).text;
 }

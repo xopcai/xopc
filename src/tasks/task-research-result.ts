@@ -33,18 +33,18 @@ const log = createLogger('TaskResearchResult');
 const RESEARCH_REVIEW_TIMEOUT_MS = 75_000;
 const text = z.string().trim().min(1);
 export const TaskResearchSubmissionSchema = z.object({
-  finalText: text.max(16_000).optional(),
+  finalText: text.max(32_000).optional(),
   finalArtifactIds: z.array(text).max(50).refine(ids => new Set(ids).size === ids.length, 'Duplicate final artifact IDs').optional(),
   replacementArtifactIds: z.array(text).min(1).max(50)
     .refine(ids => new Set(ids).size === ids.length, 'Duplicate replacement artifact IDs').optional(),
   mode: z.enum(['replace', 'amend']).optional(),
-  retireClaimIds: z.array(text.max(120)).max(40).optional(),
+  retireClaimIds: z.array(text.max(120)).max(80).optional(),
   sources: z.array(z.object({ id: text.max(120), toolCallId: text.optional(), excerpt: text.max(2000).optional(),
     excerptRange: z.object({ start: z.number().int().nonnegative(), end: z.number().int().positive() }).strict().optional(),
     url: z.string().url().optional() }).strict().refine(source => Boolean(source.excerpt) !== Boolean(source.excerptRange)
-      && (!source.excerptRange || Boolean(source.toolCallId)), 'Supply either an exact excerpt or a toolCallId and excerptRange')).max(40).default([]),
+      && (!source.excerptRange || Boolean(source.toolCallId)), 'Supply either an exact excerpt or a toolCallId and excerptRange')).max(80).default([]),
   claims: z.array(z.object({ id: text.max(120), statement: text.max(2000),
-    kind: z.enum(['fact', 'inference', 'recommendation']), sourceIds: z.array(text.max(120)).min(1).max(8) }).strict()).max(40).default([]),
+    kind: z.enum(['fact', 'inference', 'recommendation']), sourceIds: z.array(text.max(120)).min(1).max(8) }).strict()).max(80).default([]),
 }).strict().refine(value => !value.retireClaimIds?.length || value.mode === 'amend', 'Retiring claims requires amend mode')
   .refine(value => !value.replacementArtifactIds || (value.mode === 'amend' && value.finalArtifactIds === undefined),
     'Replacing artifacts requires amend mode without finalArtifactIds');
@@ -91,11 +91,11 @@ export function mergeResearchSubmission(input: TaskResearchSubmission, previous?
     claims: [...claims.values()], sources: [...sources.values()].filter(source => refs.has(source.id)) });
 }
 const ReviewSchema = z.object({
-  claims: z.array(z.object({ id: text, support: z.enum(['supported', 'unsupported', 'uncertain']), note: text.max(1000) })).max(40),
+  claims: z.array(z.object({ id: text, support: z.enum(['supported', 'unsupported', 'uncertain']), note: text.max(1000) })).max(80),
   checks: z.array(z.object({ criterionIndex: z.number().int().nonnegative(), status: z.enum(['passed', 'failed', 'unverified']),
-    claimIds: z.array(text).max(40), note: text.max(1000) })).max(40),
+    claimIds: z.array(text).max(80), note: text.max(1000) })).max(40),
   instructions: z.array(z.object({ sequence: z.number().int().positive(), status: z.enum(['passed', 'failed', 'unverified']),
-    claimIds: z.array(text).max(40), note: text.max(1000) })).max(40).optional(),
+    claimIds: z.array(text).max(80), note: text.max(1000) })).max(40).optional(),
 }).strict();
 export type ResearchReview = z.infer<typeof ReviewSchema>;
 type RetrievalObservation = { tool: string; target: string; outcome: 'read' | 'empty' | 'failed' };
@@ -333,7 +333,7 @@ export async function submitTaskResearchResult(conversationId: string, toolCallI
       .map(entry => ({ sequence: entry.sequence, instruction: entry.body, status: 'unverified', claimIds: [], note: 'Review unavailable.' })),
     review: 'unavailable' });
   if ((result.instructionChecks?.length ?? 0) > 40) throw new Error('Instruction review exceeds 40 applicable directions; explicitly supersede obsolete directions before continuing');
-  if (JSON.stringify(result).length + (task.body?.length ?? 0) > 48_000) throw new Error('Research review exceeds context budget; shorten excerpts without dropping required findings');
+  if (JSON.stringify(result).length + (task.body?.length ?? 0) > 96_000) throw new Error('Research review exceeds context budget; shorten excerpts without dropping required findings');
   const successfulReads = new Set(tools.map(tool => tool.toolCallId));
   const retrieval = new Map<string, RetrievalObservation>();
   for (const row of rows) {
@@ -390,12 +390,12 @@ export async function submitTaskResearchResult(conversationId: string, toolCallI
   const artifacts: Array<{ title: string; content?: string; contentReviewed: boolean }> = [];
   result.inspectedArtifactIds = [...published.values()].map(artifact => artifact.artifactId);
   const inspectedHashes = new Map<string, string>();
-  let contentBudget = 24_000;
+  let contentBudget = 64_000;
   for (const artifact of published.values()) {
     let content: string | undefined;
     if (/\.(html?|md|txt|csv|json|m?js|cjs|ts|py|sh)$/i.test(artifact.title)) {
       try {
-        const { buffer } = await readMediaReference(artifact.uri!, 24_000);
+        const { buffer } = await readMediaReference(artifact.uri!, 64_000);
         if (buffer.length <= contentBudget) {
           content = buffer.toString('utf8');
           contentBudget -= buffer.length;

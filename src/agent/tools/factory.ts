@@ -1113,7 +1113,10 @@ export class AgentToolsFactory {
       createWaitAsyncTool(workspace, currentConversationId),
       createWebSearchTool(() => this.deps.getConfig?.()),
       createWebFetchTool(() => this.deps.getConfig?.()),
-      createWebExtractTool({ getConfig: () => this.deps.getConfig?.() }),
+      createWebExtractTool({
+        getConfig: () => this.deps.getConfig?.(),
+        getPrimaryModel: () => options?.getPrimaryModel?.() ?? this.deps.getPrimaryModel?.(),
+      }),
       // Note: TTS is NOT handled by send_message tool anymore
       // TTS is applied at the ChannelManager dispatch layer
       createMessageTool(bus, deliveryContext, {
@@ -1444,9 +1447,9 @@ export class AgentToolsFactory {
                 getConfig: () => this.deps.getConfig?.(), conversationId: currentConversationId(), agentId: resolvedAgentId,
               })),
               getSubagentModel: (delegationMode) => {
+                const cfg = this.deps.getConfig?.();
                 if (delegationMode === 'browser') {
                   try {
-                    const cfg = this.deps.getConfig?.();
                     const explicitSubagentModel = cfg?.browser?.subagent?.model?.trim();
                     if (explicitSubagentModel && explicitSubagentModel !== 'inherit') {
                       const direct = resolveModel(explicitSubagentModel);
@@ -1457,6 +1460,15 @@ export class AgentToolsFactory {
                     if (resolved) return resolved;
                   } catch (error) {
                     log.debug({ err: error, agentId: resolvedAgentId }, 'Browser subagent model intent resolution fell back to primary model');
+                  }
+                } else if (delegationMode === 'review' || delegationMode === 'implement') {
+                  try {
+                    const role = delegationMode === 'review' ? 'review' : 'coding';
+                    const route = resolveModelRouteForRole(cfg, resolvedAgentId, role);
+                    const resolved = resolveModel(route.primary);
+                    if (resolved) return resolved;
+                  } catch (error) {
+                    log.debug({ err: error, agentId: resolvedAgentId, delegationMode }, 'Subagent model intent resolution fell back to primary model');
                   }
                 }
                 const gp = options?.getPrimaryModel ?? this.deps.getPrimaryModel;
@@ -1568,7 +1580,7 @@ export class AgentToolsFactory {
       .filter(tool => !allowed || allowed.has(tool.name));
     return filterExecutionTools(executionToolPolicy, selected)
       .map(tool => executionToolPolicy.discovery && !(executionToolPolicy.mcpDelegation && (tool.name === 'clarify' || tool.name === 'request_secret'))
-        ? withCoreToolExposure(tool) : tool);
+        ? withCoreToolExposure(tool, resolvedAgentId) : tool);
   }
 
   private executorConfigFor(conversationId?: string): Partial<ToolExecutorConfig> | undefined {

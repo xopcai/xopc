@@ -38,12 +38,14 @@ describe('AgentToolsFactory', () => {
   it('keeps core execution eager and preserves specialized capabilities through native discovery', () => {
     const factory = new AgentToolsFactory({ workspace: '/tmp', bus: {} as MessageBus, getCurrentContext: () => null });
     const tools = factory.createAllTools();
-    for (const name of ['read_file', 'write_file', 'exec_command', 'review_workspace', 'tool_manual', 'web_search', 'web_fetch', 'clarify']) {
+    for (const name of ['read_file', 'write_file', 'exec_command', 'review_workspace', 'tool_manual', 'web_search', 'web_fetch', 'web_extract', 'read_media', 'clarify']) {
       expect(getXopcToolMetadata(tools.find(tool => tool.name === name)!)?.exposure).not.toBe('deferred');
     }
     for (const name of ['browser_use', 'send_message', 'knowledge_write', 'data_batch', 'update_plan', 'session_status']) {
       expect(getXopcToolMetadata(tools.find(tool => tool.name === name)!)?.exposure).toBe('deferred');
     }
+    const coderTools = factory.createAllTools({ agentId: 'coder' });
+    expect(getXopcToolMetadata(coderTools.find(tool => tool.name === 'language_diagnostics')!)?.exposure).not.toBe('deferred');
     const all = tools.reduce((sum, tool) => sum + JSON.stringify(tool.parameters).length, 0);
     const eager = tools.filter(tool => getXopcToolMetadata(tool)?.exposure !== 'deferred')
       .reduce((sum, tool) => sum + JSON.stringify(tool.parameters).length, 0);
@@ -241,14 +243,14 @@ describe('AgentToolsFactory', () => {
     }
   });
 
-  it('provides Conductor with the ordinary Agent tool surface', () => {
+  it('provides Coding Expert with the ordinary Agent tool surface', () => {
     const factory = new AgentToolsFactory({
       workspace: '/tmp', bus: {} as MessageBus, getCurrentContext: () => null,
       dispatchTaskRuns: () => {},
       getSkillManager: () => ({}) as never,
     });
-    const toolAllowlist = STARTER_AGENTS.find((agent) => agent.id === 'conductor')?.toolAllowlist;
-    const names = factory.createCoreTools({ agentId: 'conductor', toolAllowlist,
+    const toolAllowlist = STARTER_AGENTS.find((agent) => agent.id === 'coder')?.toolAllowlist;
+    const names = factory.createCoreTools({ agentId: 'coder', toolAllowlist,
       getSkillManager: () => ({}) as never }).map(tool => tool.name);
     expect(names).toEqual(expect.arrayContaining([
       'xopc_use', 'tool_manual',

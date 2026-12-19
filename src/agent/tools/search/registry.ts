@@ -5,7 +5,9 @@ import { createLogger } from '../../../utils/logger.js';
 import { executeWithTimeout } from '../../lifecycle/timeout-wrapper.js';
 import { classifySearchError, searchFailureInfo, SearchError } from './errors.js';
 import { currentSearchCache, SEARCH_CACHE_TTL_MS, SearchCacheWriteError, type SearchCache } from './cache.js';
-import type { ResolvedWebSearchConfig, SearchProvider, SearchResponse, SearchRequest, SearchBatchResponse, SearchAttempt, SearchExecution } from './types.js';
+import type { ResolvedWebSearchConfig, SearchProvider, SearchResponse, SearchRequest, SearchBatchResponse, SearchAttempt, SearchExecution, SearchOptions } from './types.js';
+import { applyDomainClausesToQuery } from './types.js';
+import { AcademicProvider } from './providers/academic.js';
 import { BraveProvider } from './providers/brave.js';
 import { DeepSeekProvider } from './providers/deepseek.js';
 import { TavilyProvider } from './providers/tavily.js';
@@ -94,16 +96,16 @@ export class SearchProviderRegistry {
     return this.providers.some((p) => p.isAvailable());
   }
 
-  private key(query: string, count: number): string {
-    return createHash('sha256').update(JSON.stringify([this.cachePrefix, query.trim(), count])).digest('hex');
+  private key(query: string, count: number, options?: SearchOptions): string {
+    return createHash('sha256').update(JSON.stringify([this.cachePrefix, query.trim(), count, options ?? null])).digest('hex');
   }
-  private cached(query: string, count: number): SearchResponse | undefined {
-    const cached = this.cache.get(this.key(query, count));
+  private cached(query: string, count: number, options?: SearchOptions): SearchResponse | undefined {
+    const cached = this.cache.get(this.key(query, count, options));
     return cached && Date.now() >= cached.capturedAt && Date.now() - cached.capturedAt < SEARCH_CACHE_TTL_MS
       ? { results: structuredClone(cached.results), provider: cached.provider, cached: true, capturedAt: cached.capturedAt, ...(cached.metadata ? { metadata: structuredClone(cached.metadata) } : {}) } : undefined;
   }
-  private remember(query: string, count: number, response: SearchResponse): void {
-    try { this.cache.set({ key: this.key(query, count), query: query.trim(), count, results: structuredClone(response.results), provider: response.provider, ...(response.metadata ? { metadata: structuredClone(response.metadata) } : {}), capturedAt: response.capturedAt ?? Date.now() }); }
+  private remember(query: string, count: number, response: SearchResponse, options?: SearchOptions): void {
+    try { this.cache.set({ key: this.key(query, count, options), query: query.trim(), count, results: structuredClone(response.results), provider: response.provider, ...(response.metadata ? { metadata: structuredClone(response.metadata) } : {}), capturedAt: response.capturedAt ?? Date.now() }); }
     catch (error) { throw new SearchCacheWriteError(error); }
   }
   private async attempt<T>(name: string, signal: AbortSignal | undefined, execute: (signal: AbortSignal) => Promise<T>): Promise<T> {
@@ -114,7 +116,7 @@ export class SearchProviderRegistry {
     signal?.addEventListener('abort', abort, { once: true });
     try {
       return await executeWithTimeout(() => execute(controller.signal), { toolName: `web_search:${name}`,
-        timeoutMs: name === 'xopc-cloud' ? this.cloudRequestTimeoutMs : this.requestTimeoutMs, signal, onTimeout: error => controller.abort(error) });
+        timeoutMs: name === 'xopc-cloud' ? this.cloudRequestTimeoutMs : name === 'arxiv' ? Math.max(this.requestTimeoutMs, 15_000) : this.requestTimeoutMs, signal, onTimeout: error => controller.abort(error) });
     } catch (error) { throw classifySearchError(error, signal); }
     finally { signal?.removeEventListener('abort', abort); }
   }
@@ -125,24 +127,33 @@ export class SearchProviderRegistry {
     await delay(Math.max(0, waitMs), undefined, { signal });
     return true;
   }
-  async search(query: string, count: number, signal?: AbortSignal, authorize: () => void = () => {}): Promise<SearchResponse> {
+  async search(query: string, count: number, signal?: AbortSignal, authorize: () => void = () => {}, options?: SearchOptions): Promise<SearchResponse> {
     signal?.throwIfAborted(); authorize();
-    const hit = this.cached(query, count);
+    const hit = this.cached(query, count, options);
     if (hit) return hit;
     let lastError: SearchError | undefined;
     const attempts: SearchAttempt[] = [];
-    for (const provider of [...this.providers, ...(this.fallbackProvider ? [this.fallbackProvider] : [])]) {
+    const academicFirst: SearchProvider[] = options?.topic === 'academic' ? [new AcademicProvider()] : [];
+    const nativeOptionsProviders = new Set(['tavily', 'brave', 'xopc-cloud', 'arxiv']);
+    for (const provider of [...academicFirst, ...this.providers, ...(this.fallbackProvider ? [this.fallbackProvider] : [])]) {
       signal?.throwIfAborted(); authorize();
       if (!provider.isAvailable()) continue;
       const cooldown = this.cooldowns.get(provider.name);
       if (cooldown && cooldown.until > Date.now()) { lastError = cooldown.error; continue; }
+      const effectiveQuery = nativeOptionsProviders.has(provider.name)
+        ? query
+        : applyDomainClausesToQuery(query, options);
       for (let attempt = 0; attempt < 2; attempt++) {
         signal?.throwIfAborted(); authorize();
         try {
           const execution = await this.attempt(provider.name, signal, async (requestSignal): Promise<SearchExecution> => provider.searchWithMetadata
-            ? provider.searchWithMetadata(query, count, requestSignal)
-            : { results: await provider.search(query, count, requestSignal) });
+            ? (options ? provider.searchWithMetadata(effectiveQuery, count, requestSignal, options) : provider.searchWithMetadata(effectiveQuery, count, requestSignal))
+            : { results: options ? await provider.search(effectiveQuery, count, requestSignal, options) : await provider.search(effectiveQuery, count, requestSignal) });
           signal?.throwIfAborted(); authorize();
+          if (provider.name === 'arxiv' && execution.results.length === 0) {
+            attempts.push({ provider: provider.name, outcome: 'empty' });
+            break;
+          }
           const metadata = execution.metadata;
           const route = metadata?.attempts?.length ? metadata.attempts
             : provider.name === 'xopc-cloud' && (metadata?.attemptCount ?? 1) > 1 ? []
@@ -150,7 +161,7 @@ export class SearchProviderRegistry {
           const response = { results: execution.results, provider: provider.name, capturedAt: Date.now(), metadata: {
             ...metadata, attemptCount: attempts.length + (metadata?.attemptCount ?? route.length), attempts: [...attempts, ...route].slice(-24),
           } };
-          this.remember(query, count, response);
+          this.remember(query, count, response, options);
           return response;
         } catch (error) {
           if (error instanceof SearchCacheWriteError) throw error;

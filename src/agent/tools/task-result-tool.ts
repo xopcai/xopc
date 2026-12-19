@@ -7,7 +7,7 @@ const id = Type.String({ minLength: 1, maxLength: 120 });
 const schema = Type.Object({
   finalText: Type.Optional(Type.String({
     minLength: 1,
-    maxLength: 16_000,
+    maxLength: 32_000,
     description: 'User-facing chat summary/deliverable. Keep to 1–2 concise sentences (50–100 Chinese chars) stating only the core conclusion and any material limitation when delivering alongside report/document artifacts; expand only for text-only answers or explicit full-text requests.',
   })),
   finalArtifactIds: Type.Optional(Type.Array(Type.String({ minLength: 1 }), {
@@ -17,7 +17,7 @@ const schema = Type.Object({
   })),
   replacementArtifactIds: Type.Optional(Type.Array(Type.String({ minLength: 1 }), { minItems: 1, maxItems: 50, uniqueItems: true })),
   mode: Type.Optional(Type.Union([Type.Literal('replace'), Type.Literal('amend')])),
-  retireClaimIds: Type.Optional(Type.Array(id, { maxItems: 40 })),
+  retireClaimIds: Type.Optional(Type.Array(id, { maxItems: 80 })),
   sources: Type.Optional(Type.Array(Type.Object({
     id,
     toolCallId: Type.Optional(Type.String()),
@@ -30,13 +30,13 @@ const schema = Type.Object({
       { required: ['excerpt'], not: { required: ['excerptRange'] } },
       { required: ['toolCallId', 'excerptRange'], not: { required: ['excerpt'] } },
     ],
-  }), { maxItems: 40 })),
+  }), { maxItems: 80 })),
   claims: Type.Optional(Type.Array(Type.Object({
     id,
     statement: Type.String({ minLength: 1, maxLength: 2000 }),
     kind: Type.Union([Type.Literal('fact'), Type.Literal('inference'), Type.Literal('recommendation')]),
     sourceIds: Type.Array(id, { minItems: 1, maxItems: 8 }),
-  }, { additionalProperties: false }), { maxItems: 40 })),
+  }, { additionalProperties: false }), { maxItems: 80 })),
 }, { additionalProperties: false });
 
 export function createTaskResultTool(getConversationId: () => string | undefined): AgentTool {

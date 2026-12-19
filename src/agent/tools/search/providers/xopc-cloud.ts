@@ -1,7 +1,8 @@
 import { searchHttpError } from '../errors.js';
 import { getModelCatalogStore, type ModelCatalogStore } from '../../../../providers/model-catalog-store.js';
 import { getProviderAuthService, type ProviderAuthService } from '../../../../providers/provider-auth-service.js';
-import type { SearchExecution, SearchProvider, SearchResult } from '../types.js';
+import type { SearchExecution, SearchOptions, SearchProvider, SearchResult } from '../types.js';
+import { applyDomainClausesToQuery } from '../types.js';
 
 interface XopcCloudSearchProviderOptions {
   region: 'cn' | 'global';
@@ -31,11 +32,11 @@ export class XopcCloudSearchProvider implements SearchProvider {
     return Boolean(this.catalogStore.getSource('xopc-cloud')?.search);
   }
 
-  async search(query: string, count: number, signal?: AbortSignal): Promise<SearchResult[]> {
-    return (await this.searchWithMetadata(query, count, signal)).results;
+  async search(query: string, count: number, signal?: AbortSignal, options?: SearchOptions): Promise<SearchResult[]> {
+    return (await this.searchWithMetadata(query, count, signal, options)).results;
   }
 
-  async searchWithMetadata(query: string, count: number, signal?: AbortSignal): Promise<SearchExecution> {
+  async searchWithMetadata(query: string, count: number, signal?: AbortSignal, options?: SearchOptions): Promise<SearchExecution> {
     const source = this.catalogStore.getSource('xopc-cloud');
     if (!source?.search) throw new Error('XOPC Cloud search is not available');
     const requestSignal = signal
@@ -52,9 +53,14 @@ export class XopcCloudSearchProvider implements SearchProvider {
         'content-type': 'application/json',
       },
       body: JSON.stringify({
-        query,
+        query: applyDomainClausesToQuery(query, options),
         count: Math.max(1, Math.min(count, source.search.maxResults)),
         region: this.options.region,
+        ...(options?.timeRange ? { timeRange: options.timeRange } : {}),
+        ...(options?.topic ? { topic: options.topic } : {}),
+        ...(options?.depth ? { depth: options.depth } : {}),
+        ...(options?.includeDomains?.length ? { includeDomains: options.includeDomains } : {}),
+        ...(options?.excludeDomains?.length ? { excludeDomains: options.excludeDomains } : {}),
       }),
       signal: requestSignal,
     });

@@ -72,7 +72,7 @@ export function createXopcUseTool(deps: XopcUseToolDeps, options?: { typed?: boo
     label: 'XOPC Use',
     description:
       'Operate first-class xopc objects (Agents, projects, automations, notes, tasks, TaskRuns, chat previews, local apps, guided setup, and settings jump targets) through one safe entry point. ' +
-      'To delegate immediate work: mode task, command create, args {title, objective, body, createMode:"start", agentId:"researcher"}; omitting createMode creates a backlog task. ' +
+      'To delegate immediate work: mode task, command create, args {title, objective, body, createMode:"start", agentId:"coder"}; omitting createMode creates a backlog task. ' +
       'To start an existing Task: mode task, command command, args {taskId, type:"start", expectedVersion, commandArgs:{executor:{kind:"agent",agentId:"main"}}}. ' +
       'Use task delegated_tasks / collaboration / collaboration_post for delegated coordination. ' +
       'Use project save_context / list_context to record or look up high-value links (GitHub PR/review, Slack threads, docs), key code entry files, or concise decisions so the user can open them quickly from Session Info. ' +

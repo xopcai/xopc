@@ -35,12 +35,18 @@ describe('starter Agent defaults', () => {
     rmSync(stateDir, { recursive: true, force: true });
   });
 
-  it('gives all ordinary starters the shared tool and Skill defaults', () => {
+  it('seeds only core starter agents (main and coder) with shared tool and Skill defaults', () => {
     expect(ensureStarterAgentsInitialized().changed).toBe(true);
     const catalog = new AgentCatalogRepository();
     expect(catalog.getSettings().defaultAgentId).toBe('main');
-    expect(catalog.get('conductor')).toMatchObject({
-      enabled: true, provisioningState: 'ready', profile: { name: 'Conductor' },
+    expect(catalog.snapshot().agents.map(agent => agent.id).sort()).toEqual(['coder', 'main']);
+    expect(catalog.get('coder')).toMatchObject({
+      enabled: true,
+      provisioningState: 'ready',
+      profile: { name: 'Coding Expert' },
+      specialistProfile: {
+        domains: ['software', 'code', 'engineering'],
+      },
     });
     const snapshot = catalog.snapshot();
     for (const agent of snapshot.agents) {
@@ -50,54 +56,35 @@ describe('starter Agent defaults', () => {
       expect(resolveEffectiveAgentConfig({ defaults: snapshot.defaults, agent }).config.skills)
         .toEqual({ mode: 'all-enabled', exclude: [] });
     }
-    expect(catalog.get('task-router')).toBeNull();
-    expect(catalog.get('conductor')?.profile?.instructions).toContain('user-facing coordination Agent');
-    expect(catalog.get('conductor')?.profile?.instructions).not.toContain('report only to main');
-    expect(readFileSync(join(resolveAgentProfileDir('conductor'), 'SOUL.md'), 'utf8'))
-      .toContain('You speak directly with the user');
+    expect(catalog.get('conductor')).toBeNull();
+    expect(catalog.get('researcher')).toBeNull();
+    expect(catalog.get('writer')).toBeNull();
+    expect(catalog.get('data-analyst')).toBeNull();
+    expect(catalog.get('creative')).toBeNull();
+    expect(readFileSync(join(resolveAgentProfileDir('main'), 'SOUL.md'), 'utf8'))
+      .toContain('Smart Assistant');
     expect(ensureStarterAgentsInitialized().changed).toBe(false);
   });
 
-  it('preserves an existing custom conductor profile and instructions', () => {
+  it('preserves existing custom profile files and manual restrictions', () => {
     const catalog = new AgentCatalogRepository();
-    catalog.create({ id: 'conductor', profile: { name: '我的指挥家', instructions: '我的规则' } }, { ready: true });
+    catalog.create({
+      id: 'coder',
+      profile: { name: 'My Coder', instructions: 'Follow strict lint rules.' },
+      toolAllowlist: ['read_file'],
+      tools: { exec_command: { mode: 'deny' } },
+      skills: { mode: 'replace', include: ['project-review'] },
+    }, { ready: true });
     ensureStarterAgentsInitialized();
-    const soulPath = join(resolveAgentProfileDir('conductor'), 'SOUL.md');
-    writeFileSync(soulPath, '自定义档案');
+    const soulPath = join(resolveAgentProfileDir('coder'), 'SOUL.md');
+    writeFileSync(soulPath, 'Custom SOUL');
     ensureStarterAgentsInitialized();
-    expect(catalog.get('conductor')?.profile).toEqual({ name: '我的指挥家', instructions: '我的规则' });
-    expect(catalog.get('conductor')?.toolAllowlist).toBeUndefined();
-    expect(readFileSync(soulPath, 'utf8')).toBe('自定义档案');
-  });
-
-  it('upgrades the shipped Conductor allowlist and unedited tool guidance once', () => {
-    const catalog = new AgentCatalogRepository();
-    catalog.create({ id: 'conductor', toolAllowlist: [
-      'xopc_use', 'tool_manual', 'session_recall', 'session_search',
-      'knowledge_search', 'knowledge_get', 'user_context_search', 'user_context_get',
-      'find', 'grep', 'read_file',
-    ] }, { ready: true });
-    ensureStarterAgentsInitialized();
-    expect(catalog.get('conductor')?.toolAllowlist).toBeUndefined();
-
-    const researcherTools = STARTER_AGENTS.find(agent => agent.id === 'researcher')!.profileFiles['TOOLS.md'];
-    const toolsPath = join(resolveAgentProfileDir('researcher'), 'TOOLS.md');
-    writeFileSync(toolsPath, researcherTools + '- Do not use exec_command, send_message, send_media, automation, or external sends.\n');
-    expect(ensureStarterAgentsInitialized().changed).toBe(false);
-    expect(readFileSync(toolsPath, 'utf8')).toBe(researcherTools);
-
-    const customTools = researcherTools + '\nMy project-specific tool guidance.\n';
-    writeFileSync(toolsPath, customTools);
-    expect(ensureStarterAgentsInitialized().changed).toBe(false);
-    expect(readFileSync(toolsPath, 'utf8')).toBe(customTools);
-  });
-
-  it('preserves manually configured tool and Skill restrictions', () => {
-    const catalog = new AgentCatalogRepository();
-    catalog.create({ id: 'conductor', toolAllowlist: ['read_file'], tools: { exec_command: { mode: 'deny' } },
-      skills: { mode: 'replace', include: ['project-review'] } }, { ready: true });
-    ensureStarterAgentsInitialized();
-    expect(catalog.get('conductor')).toMatchObject({ toolAllowlist: ['read_file'], tools: { exec_command: { mode: 'deny' } },
-      skills: { mode: 'replace', include: ['project-review'] } });
+    expect(catalog.get('coder')).toMatchObject({
+      profile: { name: 'My Coder', instructions: 'Follow strict lint rules.' },
+      toolAllowlist: ['read_file'],
+      tools: { exec_command: { mode: 'deny' } },
+      skills: { mode: 'replace', include: ['project-review'] },
+    });
+    expect(readFileSync(soulPath, 'utf8')).toBe('Custom SOUL');
   });
 });

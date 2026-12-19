@@ -19,6 +19,7 @@ export interface ResolvedModelRoute {
 export type ModelExecutionRole =
   | 'foreground'
   | 'work'
+  | 'coding'
   | 'review'
   | 'background'
   | 'understanding'
@@ -86,6 +87,8 @@ export function resolveModelRouteForRole(
         return models.intents.fast ?? models.chat;
       case 'work':
         return models.chat;
+      case 'coding':
+        return models.intents.coding ?? models.chat;
       case 'review':
         return models.intents.review ?? models.background ?? models.chat;
       case 'background':

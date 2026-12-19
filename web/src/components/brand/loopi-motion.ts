@@ -70,20 +70,13 @@ export function animateLoopi(svg: SVGSVGElement, host: HTMLElement, options: {
     }
     const blinking = !quiet && time - blinkAt < .17 ? Math.sin((time - blinkAt) / .17 * Math.PI) : 0;
     let gaze = hovering ? pointerX * 9 : time < glanceUntil ? glanceX : 0;
-    let detailTransform = '';
     if (!quiet && mood === 'work' && options.role) {
-      const beat = Math.sin(time * 3);
       switch (options.role) {
         case 'coder': gaze = Math.min(1, (time % 2.4) / 1.7) * 18 - 9; break;
-        case 'researcher': gaze = clamp(beat * 16, -10, 10); break;
-        case 'writer': detailTransform = translate(beat * 4, Math.abs(beat) * -5); break;
-        case 'conductor': detailTransform = `rotate(${beat * 14} 250 244)`; break;
-        case 'data-analyst': detailTransform = `translate(0 249) scale(1 ${.86 + .14 * beat}) translate(0 -249)`; break;
-        case 'creative': detailTransform = `rotate(${beat * 4} 194 151)`; break;
         case 'main': gaze = Math.sin(time * 1.8) * 7; break;
       }
     }
-    detail?.setAttribute('transform', detailTransform);
+    detail?.setAttribute('transform', '');
     spring('gx', quiet ? 0 : gaze, dt, 370, 31, snap);
     spring('gy', quiet ? 0 : hovering ? pointerY * 5 : time < glanceUntil ? glanceY : 0, dt, 370, 31, snap);
     spring('cx', values.gx * .68 + x, dt, 145, 20, snap);

@@ -19,9 +19,9 @@ describe('AgentAvatarDisplay', () => {
     vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
     const container = document.createElement('div');
     const root = createRoot(container);
-    const mood = () => container.querySelector<SVGSVGElement>('[data-role="researcher"]')?.dataset.mood;
+    const mood = () => container.querySelector<SVGSVGElement>('[data-role="coder"]')?.dataset.mood;
     try {
-      await act(async () => root.render(<SessionAgentAvatar agentId="researcher" conversationId="current" />));
+      await act(async () => root.render(<SessionAgentAvatar agentId="coder" conversationId="current" />));
       act(() => useChatRunPresenceStore.getState().markRunning('other'));
       expect(mood()).toBe('idle');
       act(() => useChatRunPresenceStore.getState().markRunning('current'));
@@ -33,10 +33,10 @@ describe('AgentAvatarDisplay', () => {
       act(() => vi.advanceTimersByTime(1200));
       expect(mood()).toBe('idle');
 
-      await act(async () => root.render(<AgentAvatarDisplay agentId="researcher" />));
-      expect(container.querySelector('[data-role="researcher"]')).not.toBeNull();
+      await act(async () => root.render(<AgentAvatarDisplay agentId="coder" />));
+      expect(container.querySelector('[data-role="coder"]')).not.toBeNull();
       expect(mood()).toBeUndefined();
-      await act(async () => root.render(<AgentAvatarDisplay agentId="researcher" avatar="https://example.com/image.png" />));
+      await act(async () => root.render(<AgentAvatarDisplay agentId="coder" avatar="https://example.com/image.png" />));
       expect(container.querySelector('img')?.src).toBe('https://example.com/image.png');
       expect(container.querySelector('[data-role]')).toBeNull();
     } finally {

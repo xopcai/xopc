@@ -25,14 +25,6 @@ const BUILT_IN_AGENT_PRESENTATIONS: Readonly<Record<string, BuiltInAgentPresenta
       'Your personal intelligent assistant for answering questions, handling everyday tasks, and chatting with you anytime.',
     ],
   },
-  conductor: {
-    key: 'conductor',
-    defaultNames: ['conductor', 'Conductor'],
-    defaultDescriptions: [
-      'Talks with the user, delegates complex work to specialist Agents, and delivers verified results.',
-      'User-facing coordination Agent for task planning, delegation, progress, verification, and reporting to the user.',
-    ],
-  },
   coder: {
     key: 'coding',
     defaultNames: ['coder', 'Coder', 'Coding Expert'],
@@ -40,26 +32,6 @@ const BUILT_IN_AGENT_PRESENTATIONS: Readonly<Record<string, BuiltInAgentPresenta
       'Software development, debugging, refactoring, and tests.',
       'Software engineering agent for repository understanding, implementation, debugging, refactoring, tests, and review.',
     ],
-  },
-  writer: {
-    key: 'writing',
-    defaultNames: ['writer', 'Writer', 'Writing Assistant'],
-    defaultDescriptions: ['Drafting, editing, rewriting, and audience-aware content.'],
-  },
-  researcher: {
-    key: 'research',
-    defaultNames: ['researcher', 'Researcher', 'Research Assistant'],
-    defaultDescriptions: ['Deep research, source comparison, and fact synthesis.'],
-  },
-  'data-analyst': {
-    key: 'data',
-    defaultNames: ['data-analyst', 'Data Analyst'],
-    defaultDescriptions: ['Data cleaning, analysis, visualization, and reproducible reports.'],
-  },
-  creative: {
-    key: 'creative',
-    defaultNames: ['creative', 'Creative', 'Creative Assistant'],
-    defaultDescriptions: ['Visual direction, image prompts, design critique, and creative options.'],
   },
 };
 

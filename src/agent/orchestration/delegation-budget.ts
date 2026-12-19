@@ -3,8 +3,46 @@ import type { AgentTurnPolicy, AgentTurnPolicyOptions } from './agent-turn-polic
 export const DELEGATION_BUDGETS = {
   light: { maxToolCalls: 15, maxTotalTokens: 50_000, timeoutMs: 120_000 },
   standard: { maxToolCalls: 30, maxTotalTokens: 100_000, timeoutMs: 300_000 },
-  deep: { maxToolCalls: 60, maxTotalTokens: 200_000, timeoutMs: 600_000 },
+  deep: { maxToolCalls: 80, maxTotalTokens: 350_000, timeoutMs: 900_000 },
 } as const;
+
+/** Prompt cache reads typically cost ~10% of uncached tokens; discount them so cached turns do not prematurely exhaust subagent budgets. */
+export const CACHE_READ_BUDGET_WEIGHT = 0.1;
+
+export interface DelegationTokenUsage {
+  input?: number;
+  output?: number;
+  cacheRead?: number;
+  cacheWrite?: number;
+  totalTokens?: number;
+}
+
+/**
+ * Compute cache-adjusted effective budget tokens for a single model turn.
+ * Uncached input, cache writes, and output count at 1.0x; cache reads count at `CACHE_READ_BUDGET_WEIGHT` (0.1x).
+ */
+export function computeEffectiveDelegationTokens(usage: DelegationTokenUsage | undefined): {
+  effective: number;
+  raw: number;
+  cacheRead: number;
+} {
+  if (!usage) return { effective: 0, raw: 0, cacheRead: 0 };
+  const input = Math.max(0, usage.input ?? 0);
+  const output = Math.max(0, usage.output ?? 0);
+  const cacheRead = Math.max(0, usage.cacheRead ?? 0);
+  const cacheWrite = Math.max(0, usage.cacheWrite ?? 0);
+  const raw = typeof usage.totalTokens === 'number' && Number.isFinite(usage.totalTokens)
+    ? Math.max(0, usage.totalTokens)
+    : input + output + cacheRead + cacheWrite;
+  if (cacheRead <= 0) {
+    return { effective: raw, raw, cacheRead: 0 };
+  }
+  const nonCacheRead = typeof usage.totalTokens === 'number' && Number.isFinite(usage.totalTokens) && raw >= cacheRead
+    ? raw - cacheRead
+    : input + cacheWrite + output;
+  const effective = nonCacheRead + Math.ceil(cacheRead * CACHE_READ_BUDGET_WEIGHT);
+  return { effective, raw, cacheRead };
+}
 
 export type DelegationBudgetTier = keyof typeof DELEGATION_BUDGETS;
 export type DelegationStopReason = 'completed' | 'needs_user' | 'tool_calls' | 'total_tokens' | 'model_turns'
@@ -13,9 +51,9 @@ export type DelegationStopReason = 'completed' | 'needs_user' | 'tool_calls' | '
 export function resolveDelegationBudget(tier: DelegationBudgetTier = 'standard', maxIterations?: number, timeoutMs?: number) {
   const preset = DELEGATION_BUDGETS[tier];
   return { tier, limits: {
-    maxToolCalls: Math.min(60, Math.max(1, Math.floor(maxIterations ?? preset.maxToolCalls))),
+    maxToolCalls: Math.min(80, Math.max(1, Math.floor(maxIterations ?? preset.maxToolCalls))),
     maxTotalTokens: preset.maxTotalTokens,
-    maxModelTurns: Math.min(60, Math.max(1, Math.floor(maxIterations ?? preset.maxToolCalls))) + 1,
+    maxModelTurns: Math.min(80, Math.max(1, Math.floor(maxIterations ?? preset.maxToolCalls))) + 1,
     maxToolFailures: 5,
     timeoutMs: Math.min(timeoutMs ?? preset.timeoutMs, preset.timeoutMs),
     handoffReserveMs: Math.floor(Math.min(timeoutMs ?? preset.timeoutMs, preset.timeoutMs) * 0.2),
@@ -27,7 +65,7 @@ export function createDelegationBudgetPolicy(budget: ReturnType<typeof resolveDe
   options: { isComplete?: () => boolean; authorizeToolCall?: AgentTurnPolicyOptions['authorizeToolCall']; finalizeFromEvidence?: boolean },
   now = Date.now) {
   const startedAt = now();
-  const usage = { toolCalls: 0, totalTokens: 0, modelTurns: 0, toolFailures: 0, elapsedMs: 0 };
+  const usage = { toolCalls: 0, totalTokens: 0, rawTotalTokens: 0, cacheReadTokens: 0, modelTurns: 0, toolFailures: 0, elapsedMs: 0 };
   const limits = budget.limits;
   let stopReason: DelegationStopReason | undefined;
   let stopMessage: string | undefined;
@@ -121,7 +159,20 @@ export function createDelegationBudgetPolicy(budget: ReturnType<typeof resolveDe
   return { policy, requestHandoff,
     remainingMs: () => Math.max(0, limits.timeoutMs - (now() - startedAt)),
     researchRemainingMs: () => Math.max(0, limits.timeoutMs - limits.handoffReserveMs - (now() - startedAt)),
-    addTokens(tokens: number) { lastRequestTokens = Math.max(0, tokens); usage.totalTokens += lastRequestTokens; },
+    addTokens(tokens: number | DelegationTokenUsage) {
+      if (typeof tokens === 'number') {
+        const clamped = Math.max(0, tokens);
+        lastRequestTokens = clamped;
+        usage.totalTokens += clamped;
+        usage.rawTotalTokens += clamped;
+        return;
+      }
+      const { effective, raw, cacheRead } = computeEffectiveDelegationTokens(tokens);
+      lastRequestTokens = effective;
+      usage.totalTokens += effective;
+      usage.rawTotalTokens += raw;
+      usage.cacheReadTokens += cacheRead;
+    },
     stop(reason: DelegationStopReason, message?: string) { stopReason = reason; stopMessage = message; },
     snapshot() { return { ...budget, usage: { ...usage, elapsedMs: now() - startedAt },
       stopReason, stopMessage, handoffRequested, handoffRequestStarted, handoffReason }; } };

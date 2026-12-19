@@ -29,7 +29,7 @@ export function packAssistantSnapshot(rows: unknown[], budget: number): string {
   return JSON.stringify({ items: included, omitted: rows.length - included.length });
 }
 
-const STARTER_SPECIALIST_IDS = new Set(['main', 'coder', 'writer', 'researcher', 'data-analyst', 'creative']);
+const STARTER_SPECIALIST_IDS = new Set(['main', 'coder']);
 
 /** Global situational snapshot for Personal Agent: user, project, available specialists, connected apps, active tasks, and results. */
 export class AssistantPromptContext {
@@ -54,8 +54,7 @@ export class AssistantPromptContext {
     const defaults = catalogRepo.getSettings().defaults;
     const specialists = catalogRepo.list({ readyOnly: true })
       .filter(agent => agent.enabled !== false
-        && agent.id !== agentId && !agent.id.startsWith('personal-')
-        && !agent.specialistProfile?.domains?.includes('coordination'))
+        && agent.id !== agentId && !agent.id.startsWith('personal-'))
       .sort((a, b) => Number(STARTER_SPECIALIST_IDS.has(a.id)) - Number(STARTER_SPECIALIST_IDS.has(b.id)) || a.id.localeCompare(b.id))
       .map(agent => {
         const entry = toAgentEntry(agent);

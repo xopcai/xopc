@@ -865,3 +865,44 @@ it('upgrades v325 to v326 dropping work_discovery tables, local_app_shares, and 
     expect(remainingNotifs).toEqual(['notif-chat-1']);
   } finally { db.close(); }
 });
+
+it('upgrades v326 to v327 retiring built-in specialist agents and repointing references to main', () => {
+  const db = historicalDatabase(326, ':memory:', true);
+  try {
+    db.exec(`
+      INSERT OR IGNORE INTO agents (id, enabled, overrides_json, provisioning_state, revision, created_at, updated_at, source_kind)
+      VALUES
+        ('main', 1, '{}', 'ready', 1, 100, 100, 'starter'),
+        ('coder', 1, '{}', 'ready', 1, 100, 100, 'starter'),
+        ('conductor', 1, '{}', 'ready', 1, 100, 100, 'starter'),
+        ('researcher', 1, '{}', 'ready', 1, 100, 100, 'starter'),
+        ('writer', 1, '{}', 'ready', 1, 100, 100, 'authored'),
+        ('data-analyst', 1, '{}', 'ready', 1, 100, 100, 'starter'),
+        ('creative', 1, '{}', 'ready', 1, 100, 100, 'store');
+      INSERT OR REPLACE INTO agent_catalog_settings (singleton_id, default_agent_id, defaults_json, revision, created_at, updated_at)
+      VALUES (1, 'conductor', '{}', 1, 100, 100);
+      INSERT INTO agent_bindings (id, agent_id, position, rule_json, revision, created_at, updated_at)
+      VALUES ('b1', 'researcher', 0, '{}', 1, 100, 100);
+      INSERT INTO agent_surface_defaults (surface, agent_id, revision, updated_at)
+      VALUES ('web', 'writer', 1, 100);
+      UPDATE sessions SET agent_id = 'researcher' WHERE conversation_id = 'conversation-1';
+    `);
+
+    ensureXopcDatabaseSchema(db);
+    expectPreserved(db);
+
+    const remainingAgents = (
+      db.prepare('SELECT id, source_kind FROM agents ORDER BY id').all() as Array<{ id: string; source_kind: string }>
+    );
+    expect(remainingAgents.map((r) => r.id)).toEqual(expect.arrayContaining(['coder', 'creative', 'main']));
+    expect(remainingAgents.map((r) => r.id)).not.toContain('conductor');
+    expect(remainingAgents.map((r) => r.id)).not.toContain('researcher');
+    expect(remainingAgents.map((r) => r.id)).not.toContain('writer');
+    expect(remainingAgents.map((r) => r.id)).not.toContain('data-analyst');
+
+    expect(db.prepare('SELECT default_agent_id FROM agent_catalog_settings WHERE singleton_id = 1').get()).toEqual({ default_agent_id: 'main' });
+    expect(db.prepare("SELECT agent_id FROM agent_bindings WHERE id = 'b1'").get()).toEqual({ agent_id: 'main' });
+    expect(db.prepare("SELECT agent_id FROM agent_surface_defaults WHERE surface = 'web'").get()).toEqual({ agent_id: 'main' });
+    expect(db.prepare("SELECT agent_id FROM sessions WHERE conversation_id = 'conversation-1'").get()).toEqual({ agent_id: 'main' });
+  } finally { db.close(); }
+});
