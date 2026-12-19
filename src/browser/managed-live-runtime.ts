@@ -764,6 +764,24 @@ export class ManagedBrowserLiveRuntime {
     return snapshot;
   }
 
+  /**
+   * Release any active live control lease when handback is initiated externally
+   * (for example from the Chrome extension side panel) so the resumed agent is
+   * not blocked by an orphaned human-control flag.
+   */
+  clearControlForExternalHandback(conversationId: string): void {
+    const entry = this.entries.get(conversationId);
+    if (!entry || entry.closed) return;
+    entry.controlOwner = undefined;
+    entry.vaultOwner = undefined;
+    this.stopFocusProbe(entry);
+    this.deps.setHumanControlled?.(conversationId, false);
+    this.refreshViewerPrivacy(entry);
+    entry.handle.invalidateRefs();
+    this.deps.unpinSession(conversationId);
+    this.emitStatusChanged(conversationId);
+  }
+
   async fillVaultCredentials(
     conversationId: string,
     actorKey: string,

@@ -1,4 +1,6 @@
 /** Browser Control status and driver diagnostics. */
+import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { bodyLimit } from 'hono/body-limit';
 import { getConnInfo } from '@hono/node-server/conninfo';
 import type { Context, Hono } from 'hono';
@@ -371,11 +373,107 @@ export function registerBrowserRoutes(authenticated: Hono, deps: AuthenticatedRo
       return c.json({ error: { message: 'Return to the original site in the same Chrome tab.' } }, 409);
     }
     try {
+      service.managedBrowserLive?.clearControlForExternalHandback(current.wait.conversationId);
       service.resumeBrowserAssistance(current.wait.conversationId, current.wait.id);
       return c.json({ ok: true });
     } catch (error) {
       if (!(error instanceof BrowserAssistanceError)) throw error;
       return c.json({ error: { code: error.code, message: error.message } }, { status: error.status as 409 });
+    }
+  });
+
+  authenticated.post('/api/browser/extension/:conversationId/focus', async (c) => {
+    c.header('Cache-Control', 'no-store');
+    if (!canViewBrowserPreview(c)) {
+      return c.json({ ok: false, error: { code: 'FORBIDDEN', message: 'Browser control is not authorized.' } }, 403);
+    }
+    const conversationId = c.req.param('conversationId');
+    const wait = browserAssistance(conversationId);
+    const previewTarget = service.browserPreviews.currentTarget(conversationId);
+    const managed = service.managedBrowserLive?.status(conversationId);
+
+    let endpointId: string | undefined;
+    let sessionId: string | undefined;
+    let tabId: number | undefined;
+
+    if (wait?.status === 'open' && wait.checkpoint.extensionTab) {
+      endpointId = wait.checkpoint.extensionTab.endpointId;
+      tabId = wait.checkpoint.extensionTab.tabId;
+      sessionId = wait.checkpoint.browserSessionId;
+    } else if (previewTarget) {
+      endpointId = previewTarget.endpointId;
+      tabId = previewTarget.tabId;
+      sessionId = previewTarget.browserSessionId;
+    } else if (managed?.available && managed.driver === 'extension') {
+      sessionId = managed.browserSessionId;
+      const parsedTab = Number(managed.browserTabId);
+      if (Number.isInteger(parsedTab) && parsedTab > 0) tabId = parsedTab;
+      const connectedBrowser = service.endpointTools.registry.list().find((item) =>
+        item.kind === 'browser' && item.tools.some((tool) => tool.descriptor.name === BROWSER_CONTROL_ENDPOINT_TOOL_NAME),
+      );
+      endpointId = connectedBrowser?.endpointId;
+    }
+
+    if (!endpointId || !sessionId) {
+      return c.json({ ok: false, error: { code: 'SESSION_NOT_FOUND', message: 'No active Chrome tab found for this conversation.' } }, 404);
+    }
+
+    const tool = service.endpointTools.registry.getTool(endpointId, BROWSER_CONTROL_ENDPOINT_TOOL_NAME);
+    if (!tool) {
+      return c.json({ ok: false, error: { code: 'DRIVER_UNAVAILABLE', message: 'Chrome extension is offline. Open Chrome to continue.' } }, 409);
+    }
+
+    try {
+      const response = await service.endpointTools.invocations.invoke({
+        endpointId,
+        toolCallId: `browser-focus:${randomUUID()}`,
+        toolName: tool.descriptor.name,
+        arguments: {
+          input: {
+            action: 'live_focus_tab',
+            sessionId,
+            ...(tabId !== undefined ? { tabId } : {}),
+          },
+          timeoutMs: 4_000,
+          visualFallback: false,
+        },
+        descriptorRevision: tool.revision,
+      });
+      const jsonItem = response.content.find((item) => item.type === 'json');
+      const result = jsonItem && 'value' in jsonItem ? (jsonItem.value as { ok?: boolean; error?: { message?: string } }) : undefined;
+      if (result && result.ok === false) {
+        return c.json({
+          ok: false,
+          error: { code: 'SESSION_NOT_FOUND', message: result.error?.message || 'The Chrome tab is no longer open.' },
+        }, 409);
+      }
+      if (process.platform === 'darwin') {
+        execFile('open', ['-a', 'Google Chrome'], () => {});
+      }
+      return c.json({ ok: true, focused: true });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unable to focus Chrome tab.';
+      return c.json({ ok: false, error: { code: 'DRIVER_UNAVAILABLE', message } }, 409);
+    }
+  });
+
+  authenticated.post('/api/browser/extension/:conversationId/resume', async (c) => {
+    c.header('Cache-Control', 'no-store');
+    if (!canViewBrowserPreview(c)) {
+      return c.json({ ok: false, error: { code: 'FORBIDDEN', message: 'Browser handback is not authorized.' } }, 403);
+    }
+    const conversationId = c.req.param('conversationId');
+    const wait = browserAssistance(conversationId);
+    if (!wait || wait.status !== 'open' || !wait.checkpoint.extensionTab) {
+      return c.json({ ok: false, error: { code: 'NOT_FOUND', message: 'No pending Chrome handback for this conversation.' } }, 404);
+    }
+    try {
+      service.managedBrowserLive?.clearControlForExternalHandback(conversationId);
+      service.resumeBrowserAssistance(conversationId, wait.id);
+      return c.json({ ok: true });
+    } catch (error) {
+      if (!(error instanceof BrowserAssistanceError)) throw error;
+      return c.json({ ok: false, error: { code: error.code, message: error.message } }, { status: error.status as 409 });
     }
   });
 

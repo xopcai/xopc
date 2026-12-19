@@ -1,7 +1,6 @@
 import { ArrowUpRight, CreditCard, Globe, Hand, KeyRound, Lock, ShieldCheck } from 'lucide-react';
 import { useEffect, useMemo, useState, type RefObject } from 'react';
 
-import { Button } from '@/components/ui/button';
 import { chatScrollTopInset } from '@/features/chat/scroll/chat-scroll-geometry';
 import { isSessionSliceLive, useChatSessionStore } from '@/features/chat/session/chat-session-store';
 import { cn } from '@/lib/cn';
@@ -188,26 +187,26 @@ export function ChatFloatingBrowserBar({
         containerClassName,
       )}
     >
-      <div className={cn('mx-auto w-full min-w-0', frameClassName)}>
+      <div className={cn('mx-auto flex w-full min-w-0 justify-center', frameClassName)}>
         <div
           data-floating-browser-state={needsUser ? 'needs-user' : 'active'}
           className={cn(
-            'pointer-events-auto w-full max-w-md overflow-hidden rounded-2xl border bg-surface-overlay/95 text-sm shadow-elevated backdrop-blur-md',
-            needsUser ? 'border-amber-500/45' : 'border-edge',
+            'pointer-events-auto w-fit max-w-[17rem] overflow-hidden rounded-xl border bg-surface-overlay/95 text-xs shadow-elevated backdrop-blur-md transition-colors',
+            needsUser ? 'border-amber-500/45 hover:border-amber-500/70' : 'border-edge hover:border-edge-strong',
           )}
         >
-          <div className="flex items-center gap-2 px-3 py-2">
+          <div className="flex items-center gap-1.5 px-2.5 py-1.5">
             <button
               type="button"
               disabled={stopping}
               onClick={openWatch}
               aria-label={openAction}
               title={openAction}
-              className="group/open flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50"
+              className="group/open flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50"
             >
               <span
                 className={cn(
-                  'flex size-7 shrink-0 items-center justify-center rounded-lg',
+                  'flex size-6 shrink-0 items-center justify-center rounded-md',
                   needsUser ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400' : 'bg-surface-base text-fg-muted',
                 )}
                 aria-hidden
@@ -230,30 +229,19 @@ export function ChatFloatingBrowserBar({
                     )}
                     aria-hidden
                   />
-                  <p className="truncate text-[13px] font-medium text-fg">{title}</p>
+                  <p className="truncate text-xs font-medium leading-tight text-fg">{title}</p>
                 </div>
-                <p className="flex items-center gap-1 truncate text-xs text-fg-muted">
+                <p className="mt-0.5 flex items-center gap-1 truncate text-[11px] leading-tight text-fg-muted">
                   {isSecure ? <Lock className="size-2.5 shrink-0 opacity-75" aria-hidden /> : null}
                   <span className="truncate">{[site, source].filter(Boolean).join(' · ')}</span>
                 </p>
               </div>
-              {!needsUser && !blocking ? (
+              {!blocking ? (
                 <ArrowUpRight className="size-3.5 shrink-0 text-fg-muted transition-colors group-hover/open:text-fg" aria-hidden />
               ) : null}
             </button>
-            <div className="flex shrink-0 items-center gap-1">
-              {needsUser && !blocking ? (
-                <Button
-                  type="button"
-                  variant="primary"
-                  disabled={stopping}
-                  onClick={openWatch}
-                  className="h-7 gap-1 px-2.5 text-xs"
-                >
-                  {openAction}
-                </Button>
-              ) : null}
-              {canStopTask ? (
+            {canStopTask ? (
+              <div className="flex shrink-0 items-center">
                 <BrowserStopButton
                   key={target.browserSessionId}
                   zh={zh}
@@ -262,10 +250,10 @@ export function ChatFloatingBrowserBar({
                   stopping={stopping}
                   onStop={() => void runStop()}
                 />
-              ) : null}
-            </div>
+              </div>
+            ) : null}
           </div>
-          {actionError ? <p role="alert" className="border-t border-edge-subtle px-3 py-1.5 text-xs text-danger">{actionError}</p> : null}
+          {actionError ? <p role="alert" className="border-t border-edge-subtle px-2.5 py-1 text-[11px] text-danger">{actionError}</p> : null}
         </div>
       </div>
     </div>

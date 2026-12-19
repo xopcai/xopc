@@ -909,6 +909,8 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
       '/api/browser/managed/conv-1/vault-save',
       '/api/browser/extension/conv-1/assistance',
       '/api/browser/extension/conv-1/handback',
+      '/api/browser/extension/conv-1/focus',
+      '/api/browser/extension/conv-1/resume',
     ],
     // `browser-install` and `browser-setup` above already matched their specialized paths;
     // this catches browser control and live preview availability.

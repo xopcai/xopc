@@ -36,6 +36,12 @@ function resolveRequestClientIp(c: Context, config?: LoggerMiddlewareConfig): st
   });
 }
 
+function isLongPollPath(path: string): boolean {
+  return path === '/api/desktop/power-commands/next'
+    || (/^\/api\/browser\/managed\/[^/]+\/frame$/.test(path))
+    || (/^\/api\/browser\/preview\/[^/]+\/snapshot$/.test(path));
+}
+
 export function logger(config?: LoggerMiddlewareConfig) {
   return createMiddleware(async (c, next) => {
     const start = Date.now();
@@ -51,7 +57,7 @@ export function logger(config?: LoggerMiddlewareConfig) {
     const status = c.res.status;
     const isServerError = status >= 500;
     const isClientError = status >= 400 && status < 500;
-    const isSlow = duration > 1000;
+    const isSlow = duration > 1000 && !(c.req.method === 'GET' && status < 400 && isLongPollPath(c.req.path));
 
     const logData = {
       method: c.req.method,

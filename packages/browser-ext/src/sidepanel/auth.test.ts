@@ -2,7 +2,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { formatBrowserPairingInvitation } from '@xopcai/gateway-contract';
 
-import { autoConnectLocalGateway, gatewayFetch, parseBrowserPairingInvitation, readProfile } from './auth';
+import {
+  autoConnectLocalGateway,
+  cancelPendingBrowserPairing,
+  gatewayFetch,
+  pairGateway,
+  parseBrowserPairingInvitation,
+  readPendingBrowserPairing,
+  readProfile,
+} from './auth';
 
 let deviceKeys: CryptoKeyPair;
 beforeEach(async () => {
@@ -133,6 +141,106 @@ describe('browser pairing recovery', () => {
 
     expect((await readProfile())?.deviceId).toBe('device-1');
     expect(remove).not.toHaveBeenCalled();
+  });
+
+  it('clears an expired pending pairing journal when reading pending state', async () => {
+    const expired = invitation({ expiresAt: Date.now() - 1_000 });
+    const remove = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('chrome', { storage: { local: {
+      get: vi.fn().mockResolvedValue({
+        'xopc.browser.pairing': {
+          invitation: expired,
+          payload: parseBrowserPairingInvitation(expired, true),
+          requestId: 'req-expired',
+        },
+      }),
+      remove,
+    } } });
+
+    expect(await readPendingBrowserPairing()).toBeUndefined();
+    expect(remove).toHaveBeenCalledWith('xopc.browser.pairing');
+  });
+
+  it('always clears a stuck pending pairing journal on cancel even when the old gateway is unreachable', async () => {
+    const stuck = invitation({ routes: [{ id: 'local', kind: 'local-browser', url: 'http://127.0.0.1:18790' }] });
+    const remove = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('chrome', { storage: { local: {
+      get: vi.fn().mockResolvedValue({
+        'xopc.browser.pairing': {
+          invitation: stuck,
+          payload: parseBrowserPairingInvitation(stuck, true),
+          requestId: 'req-stuck',
+        },
+      }),
+      remove,
+    } } });
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));
+
+    await expect(cancelPendingBrowserPairing()).resolves.toBeUndefined();
+    expect(remove).toHaveBeenCalledWith('xopc.browser.pairing');
+  });
+
+  it('replaces a stale local-browser journal on retry instead of throwing PAIRING_ALREADY_PENDING', async () => {
+    const oldLocal = invitation({
+      pairingToken: `xopc_pair_00000000-0000-4000-8000-000000000000_${'1'.repeat(43)}`,
+      routes: [{ id: 'local', kind: 'local-browser', url: 'http://127.0.0.1:18790' }],
+    });
+    const nextLocal = invitation({
+      pairingToken: `xopc_pair_00000000-0000-4000-8000-000000000000_${'2'.repeat(43)}`,
+      routes: [{ id: 'local', kind: 'local-browser', url: 'http://127.0.0.1:18790' }],
+    });
+    const store: Record<string, unknown> = {
+      'xopc.browser.pairing': {
+        invitation: oldLocal,
+        payload: parseBrowserPairingInvitation(oldLocal, true),
+        requestId: 'req-old',
+        idempotencyKey: 'idem-old',
+        initialRefreshToken: 'xopc_rt_old',
+      },
+    };
+    const remove = vi.fn(async (key: string) => { delete store[key]; });
+    const set = vi.fn(async (update: Record<string, unknown>) => Object.assign(store, update));
+    vi.stubGlobal('chrome', {
+      runtime: { id: 'gopbfhaojnnhiheiikblejnpgmfmkmgd' },
+      storage: { local: {
+        get: vi.fn(async (keys: string | string[]) => {
+          const list = Array.isArray(keys) ? keys : [keys];
+          return Object.fromEntries(list.map(k => [k, store[k]]));
+        }),
+        set,
+        remove,
+      } },
+    });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: { code: 'PAIRING_TOKEN_INVALID' } }), { status: 400 })));
+
+    await expect(pairGateway(nextLocal, () => undefined)).rejects.toThrow('PAIRING_TOKEN_INVALID');
+    expect(remove).toHaveBeenCalledWith('xopc.browser.pairing');
+    expect(store['xopc.browser.pairing']).toBeUndefined();
+  });
+
+  it('still rejects replacing an active non-expired remote pairing journal', async () => {
+    const activeRemote = invitation({
+      pairingToken: `xopc_pair_00000000-0000-4000-8000-000000000000_${'3'.repeat(43)}`,
+      routes: [{ id: 'remote', kind: 'custom-https', url: 'https://gateway.example.com' }],
+    });
+    const otherInvite = invitation({
+      pairingToken: `xopc_pair_00000000-0000-4000-8000-000000000000_${'4'.repeat(43)}`,
+      routes: [{ id: 'local', kind: 'local-browser', url: 'http://127.0.0.1:18790' }],
+    });
+    vi.stubGlobal('chrome', {
+      permissions: { contains: vi.fn().mockResolvedValue(true) },
+      storage: { local: {
+        get: vi.fn().mockResolvedValue({
+          'xopc.browser.pairing': {
+            invitation: activeRemote,
+            payload: parseBrowserPairingInvitation(activeRemote, true),
+            requestId: 'req-remote',
+          },
+        }),
+      } },
+    });
+
+    await expect(pairGateway(otherInvite, () => undefined)).rejects.toThrow('PAIRING_ALREADY_PENDING');
   });
 });
 

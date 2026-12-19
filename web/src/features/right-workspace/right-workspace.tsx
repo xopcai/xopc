@@ -113,8 +113,9 @@ export function RightWorkspace({ scope, enabled = true, elevated = false, onDock
   const assistantWorkspace = pathname === '/assistant' && !elevated;
   const personalTasks = assistantWorkspace && active?.kind === 'personal-tasks';
   const hasPersonalTasks = assistantWorkspace && pane.tabs.some(tab => tab.kind === 'personal-tasks');
-  const personalPreview = assistantWorkspace && (active?.kind === 'file' || active?.kind === 'browser');
-  const floatingPersonalTasks = visible && personalPreview && pane.assistantDetailsOpen === true;
+  const personalPreview = assistantWorkspace && (active?.kind === 'file' || active?.kind === 'browser' || active?.kind === 'browser-preview');
+  const assistantBrowserModal = visible && assistantWorkspace && (active?.kind === 'browser' || active?.kind === 'browser-preview');
+  const floatingPersonalTasks = visible && personalPreview && !assistantBrowserModal && pane.assistantDetailsOpen === true;
   const workspaceTabs = personalPreview ? pane.tabs.filter(tab => tab.kind !== 'personal-tasks') : pane.tabs;
   const tabDrag = useWorkspaceTabDrag({
     containerRef: tabListRef,
@@ -191,8 +192,8 @@ export function RightWorkspace({ scope, enabled = true, elevated = false, onDock
     : personalPreview ? (value: number) => store.setPersonalPreviewChatWidth(value === 0 ? 0 : available - value)
       : store.setWidth;
   useLayoutEffect(() => {
-    onDockedWidthChange?.(visible && !single && !workspaceExpanded ? panelWidth : 0);
-  }, [onDockedWidthChange, panelWidth, single, visible, workspaceExpanded]);
+    onDockedWidthChange?.(visible && !single && !workspaceExpanded && !assistantBrowserModal ? panelWidth : 0);
+  }, [assistantBrowserModal, onDockedWidthChange, panelWidth, single, visible, workspaceExpanded]);
   useLayoutEffect(() => {
     if (visible && present && personalTasks) {
       const target = taskDrawer && showWorkspaceTabs ? '[role="tab"][aria-selected="true"]' : '[data-personal-task-close]';
@@ -517,6 +518,7 @@ export function RightWorkspace({ scope, enabled = true, elevated = false, onDock
     : undefined;
 
   return <>{visible && taskDrawer ? <button type="button" tabIndex={-1} aria-hidden className="absolute inset-0 z-[39] bg-scrim" onClick={closeAssistantTasksPanel} /> : null}
+    {assistantBrowserModal ? <button type="button" tabIndex={-1} aria-label={zh ? '关闭浏览器弹窗' : 'Close browser modal'} className="fixed inset-0 z-[59] bg-scrim" onClick={() => store.setOpen(false, scope)} /> : null}
     {floatingPersonalTasks ? <aside id="personal-preview-details" aria-label={zh ? '智能体详情' : 'Agent details'}
       data-personal-preview-details className={cn('personal-floating-details-enter file-preview-surface absolute inset-y-2 left-2 z-[45] flex min-w-0 flex-col overflow-hidden rounded-2xl shadow-popover', (single || workspaceExpanded) && 'w-[min(92%,24rem)]')}
       style={single || workspaceExpanded ? undefined : { right: panelWidth + 8 }}
@@ -525,9 +527,14 @@ export function RightWorkspace({ scope, enabled = true, elevated = false, onDock
         className={cn(buttonClass, 'mr-2 mt-2 self-end transition-[background-color,transform] duration-150 active:scale-90 motion-reduce:active:scale-100')} onClick={() => closeFloatingTasks(true)}><X className="size-5" aria-hidden /></button>
       <div ref={taskOverlay} className="flex min-h-0 flex-1 flex-col" />
     </aside> : null}
-    <aside id="app-workspace-panel" ref={panelRef} aria-label={personalTasks ? (zh ? '派发的任务' : 'Delegated tasks') : (zh ? '文件与侧聊工作区' : 'Files and side chats')}
-      role={taskDrawer ? 'dialog' : undefined} aria-modal={taskDrawer || undefined} data-right-workspace aria-hidden={!visible} inert={!visible}
+    <aside id="app-workspace-panel" ref={panelRef} aria-label={assistantBrowserModal ? (zh ? '浏览器' : 'Browser') : personalTasks ? (zh ? '派发的任务' : 'Delegated tasks') : (zh ? '文件与侧聊工作区' : 'Files and side chats')}
+      role={taskDrawer || assistantBrowserModal ? 'dialog' : undefined} aria-modal={taskDrawer || assistantBrowserModal || undefined} data-right-workspace data-browser-modal={assistantBrowserModal ? 'true' : undefined} aria-hidden={!visible} inert={!visible}
       onKeyDown={event => {
+        if (assistantBrowserModal && event.key === 'Escape' && !event.defaultPrevented) {
+          event.preventDefault();
+          store.setOpen(false, scope);
+          return;
+        }
         if (!taskDrawer || event.key !== 'Tab') return;
         const controls = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled), a[href], [tabindex="0"]'))
           .filter(control => control.tabIndex >= 0 && control.getClientRects().length > 0);
@@ -537,11 +544,17 @@ export function RightWorkspace({ scope, enabled = true, elevated = false, onDock
         else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
       }}
     className={cn('relative min-h-0 shrink-0 flex-col overflow-hidden bg-surface-base', present ? 'flex' : 'hidden',
-      present && (single || workspaceExpanded) && (taskDrawer ? 'absolute inset-y-0 right-0 w-[min(92%,24rem)] shadow-popover' : 'absolute inset-0'),
-      exitingPersonalTasks && !single && !workspaceExpanded && 'absolute inset-y-0 right-0 shadow-popover',
-      elevated ? 'z-[110]' : 'z-40')}
-    style={{ width: single || workspaceExpanded ? undefined : panelWidth }}>
-    {!single && !workspaceExpanded && active ? <div role="separator" aria-orientation="vertical" tabIndex={0}
+      assistantBrowserModal
+        ? (workspaceExpanded
+          ? 'fixed inset-3 z-[60] rounded-2xl border border-edge shadow-popover'
+          : 'fixed left-1/2 top-1/2 z-[60] h-[min(86dvh,54rem)] w-[min(92vw,76rem)] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-edge shadow-popover')
+        : cn(
+          present && (single || workspaceExpanded) && (taskDrawer ? 'absolute inset-y-0 right-0 w-[min(92%,24rem)] shadow-popover' : 'absolute inset-0'),
+          exitingPersonalTasks && !single && !workspaceExpanded && 'absolute inset-y-0 right-0 shadow-popover',
+          elevated ? 'z-[110]' : 'z-40',
+        ))}
+    style={{ width: assistantBrowserModal || single || workspaceExpanded ? undefined : panelWidth }}>
+    {!assistantBrowserModal && !single && !workspaceExpanded && active ? <div role="separator" aria-orientation="vertical" tabIndex={0}
       aria-label={personalTasks ? (zh ? '调整任务栏宽度' : 'Resize task panel') : (zh ? '调整工作区宽度' : 'Resize workspace')}
       aria-valuemin={minPanelWidth} aria-valuemax={maxPanelWidth} aria-valuenow={Math.round(panelWidth)}
       className={cn('absolute left-0 top-0 z-20 h-full cursor-col-resize touch-none focus-visible:bg-accent/30', personalTasks ? 'w-3' : 'w-2 -translate-x-1/2')}
@@ -618,10 +631,10 @@ export function RightWorkspace({ scope, enabled = true, elevated = false, onDock
       {!personalTasks ? <button className={buttonClass} aria-label={zh ? '新建标签' : 'New tab'} title={zh ? '新建标签' : 'New tab'} onClick={() => store.openTools(scope)}><Plus className="size-5" aria-hidden /></button> : null}
 
       {!personalTasks ? <button className={buttonClass} aria-label={expanded ? (zh ? '还原工作区' : 'Restore workspace') : (zh ? '放大工作区' : 'Expand workspace')} onClick={() => setExpanded(!expanded)}>{expanded ? <Minimize2 className="size-4" aria-hidden /> : <Maximize2 className="size-4" aria-hidden />}</button> : null}
-      <button className={cn(buttonClass, personalTasks && 'transition-[background-color,transform] duration-150 active:scale-90 motion-reduce:active:scale-100')} data-personal-task-close={personalTasks || undefined}
-        title={personalTasks ? (zh ? '收起任务' : 'Close tasks') : (zh ? `收起工作区 · ${pane.tabs.length} 个标签` : `Collapse workspace · ${pane.tabs.length} tabs`)}
-        aria-label={personalTasks ? (zh ? '收起任务' : 'Close tasks') : single ? (zh ? '返回聊天' : 'Back to chat') : (zh ? '收起工作区' : 'Collapse workspace')}
-        onClick={personalTasks ? closeAssistantTasksPanel : () => store.setOpen(false, scope)}>{personalTasks ? <X className="size-5" aria-hidden /> : <PanelRight className="size-5" aria-hidden />}</button>
+      <button className={cn(buttonClass, (personalTasks || assistantBrowserModal) && 'transition-[background-color,transform] duration-150 active:scale-90 motion-reduce:active:scale-100')} data-personal-task-close={personalTasks || undefined}
+        title={assistantBrowserModal ? (zh ? '关闭浏览器' : 'Close browser') : personalTasks ? (zh ? '收起任务' : 'Close tasks') : (zh ? `收起工作区 · ${pane.tabs.length} 个标签` : `Collapse workspace · ${pane.tabs.length} tabs`)}
+        aria-label={assistantBrowserModal ? (zh ? '关闭浏览器' : 'Close browser') : personalTasks ? (zh ? '收起任务' : 'Close tasks') : single ? (zh ? '返回聊天' : 'Back to chat') : (zh ? '收起工作区' : 'Collapse workspace')}
+        onClick={personalTasks ? closeAssistantTasksPanel : () => store.setOpen(false, scope)}>{personalTasks || assistantBrowserModal ? <X className="size-5" aria-hidden /> : <PanelRight className="size-5" aria-hidden />}</button>
     </div> : null}
     {notice ? <div role="alert" className="shrink-0 border-b border-edge px-3 py-2 text-sm text-fg-muted">{notice} <button className="text-accent" onClick={() => useSideChatStore.getState().requestCreate(scope)}>{zh ? '重试新建侧聊' : 'Retry new side chat'}</button></div> : null}
     {browserError ? <div role="alert" className="shrink-0 border-b border-edge px-3 py-2 text-sm text-fg-muted">{browserError} <button className="text-accent" onClick={() => setBrowserError('')}>{zh ? '关闭提示' : 'Dismiss'}</button></div> : null}

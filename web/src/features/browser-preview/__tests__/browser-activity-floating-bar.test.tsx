@@ -77,17 +77,17 @@ describe('BrowserActivityCard streamlined controls and ChatFloatingBrowserBar', 
       // No collapse/expand toggle
       expect(container.querySelector('button[aria-expanded]')).toBeNull();
 
-      // Muse card layout: Stop in header, live preview, and single full-width Open tab button (no Browser steps clutter)
+      // Streamlined card layout: Stop in header + clickable live preview (no redundant bottom Open tab button or Browser steps clutter)
       const buttons = Array.from(container.querySelectorAll('button'));
       expect(buttons.some((btn) => /接管浏览器|Take control/.test(btn.textContent ?? ''))).toBe(false);
-      expect(buttons.some((btn) => /打开标签页|Open tab/.test(btn.textContent ?? ''))).toBe(true);
+      expect(buttons.some((btn) => /打开标签页|Open tab/.test(btn.textContent ?? ''))).toBe(false);
       expect(buttons.some((btn) => /停止|Stop/.test(btn.textContent ?? ''))).toBe(true);
       expect(container.querySelector('details')).toBeNull();
 
-      // Clicking the live viewport or Open tab opens the browser
+      // Clicking the live viewport directly opens the browser
       const viewportButton = buttons.find((btn) => /打开标签页|Open tab/.test(btn.getAttribute('aria-label') ?? ''));
       expect(viewportButton).toBeDefined();
-      await act(async () => { viewportButton!.click(); });
+      await act(async () => { viewportButton?.click(); });
       expect(preview.openBrowserActivity).toHaveBeenCalledWith('conv-1', preview.data, false);
     } finally {
       await act(async () => root.unmount());
@@ -216,6 +216,58 @@ describe('BrowserActivityCard streamlined controls and ChatFloatingBrowserBar', 
       expect(buttons.some((btn) => /停止|Stop/.test(btn.textContent ?? ''))).toBe(true);
     } finally {
       await act(async () => root.unmount());
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('omits redundant right-side CTA button on the floating pill during needs_user since the whole pill opens/takes over', async () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})));
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      cb(0);
+      return 1;
+    });
+    vi.stubGlobal('cancelAnimationFrame', () => {});
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    preview.data = {
+      available: true,
+      mode: 'extension',
+      status: 'needs_user',
+      runId: 'run-3',
+      browserSessionId: 'session-3',
+      assistanceId: 'wait-3',
+      assistanceCategory: 'login',
+      url: 'https://kyfw.12306.cn/otn/resources/login.html',
+    };
+
+    function FloatingOnlyHarness() {
+      const scrollRef = useRef<HTMLDivElement>(null);
+      return (
+        <MemoryRouter>
+          <div className="relative">
+            <ChatFloatingBrowserBar conversationId="conv-3" scrollRef={scrollRef} live={false} />
+            <div ref={scrollRef} />
+          </div>
+        </MemoryRouter>
+      );
+    }
+
+    try {
+      await act(async () => root.render(<FloatingOnlyHarness />));
+      const floatingBar = container.querySelector<HTMLElement>('[data-floating-browser-bar]');
+      expect(floatingBar).not.toBeNull();
+      const buttons = Array.from(floatingBar!.querySelectorAll('button'));
+      expect(buttons).toHaveLength(1);
+      expect(floatingBar!.textContent).not.toMatch(/在 Chrome 中继续|Continue in Chrome|接管浏览器|Take control/);
+      await act(async () => { buttons[0]!.click(); });
+      expect(preview.openBrowserActivity).toHaveBeenCalledWith('conv-3', preview.data, false);
+    } finally {
+      await act(async () => root.unmount());
+      container.remove();
       vi.unstubAllGlobals();
     }
   });

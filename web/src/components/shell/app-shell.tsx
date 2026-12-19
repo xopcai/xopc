@@ -153,7 +153,7 @@ function AppShellContent() {
     if (pathname !== '/assistant' || taskModalId) return false;
     const pane = s.panes[workspaceScope];
     const active = pane?.tabs.find(tab => tab.id === pane.activeId);
-    return Boolean(pane?.open && pane.assistantDetailsOpen && (active?.kind === 'file' || active?.kind === 'browser'));
+    return Boolean(pane?.open && pane.assistantDetailsOpen && (active?.kind === 'file' || active?.kind === 'browser' || active?.kind === 'browser-preview'));
   });
   const productPreviewRoute = isChatPreviewPath(pathname)
     ? new URLSearchParams(search).get(PRODUCT_PREVIEW_PARAM) : null;

@@ -526,6 +526,9 @@ describe('lazy route bundles', () => {
     expect(findAuthenticatedLazyRouteBundle('/api/browser/managed/conv-1/stop')?.id).toBe('browser');
     expect(findAuthenticatedLazyRouteBundle('/api/browser/extension/conv-1/assistance')?.id).toBe('browser');
     expect(findAuthenticatedLazyRouteBundle('/api/browser/extension/conv-1/handback')?.id).toBe('browser');
+    expect(findAuthenticatedLazyRouteBundle('/api/browser/extension/conv-1/focus')?.id).toBe('browser');
+    expect(findAuthenticatedLazyRouteBundle('/api/browser/extension/conv-1/resume')?.id).toBe('browser');
+    expect(findAuthenticatedLazyRouteBundle('/api/browser-other/extension/conv-1/focus')).toBeUndefined();
     expect(findAuthenticatedLazyRouteBundle('/api/browser-other/extension/conv-1/handback')).toBeUndefined();
     expect(findAuthenticatedLazyRouteBundle('/api/browser-other/managed/conv-1/viewport')).toBeUndefined();
   });
