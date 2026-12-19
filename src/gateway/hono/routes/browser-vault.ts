@@ -46,22 +46,53 @@ const managedVaultFillSchema = z.strictObject({
   credentialId: z.string().min(1).max(80),
 });
 
-function canAccessBrowserVault(c: Context): boolean {
-  const principal = getGatewayPrincipal(c);
-  if (!hasGatewayScope(principal.scopes, 'sessions.read') || !hasGatewayScope(principal.scopes, 'agents.run')) return false;
-  if (principal.kind === 'owner' || principal.kind === 'trusted-proxy') return true;
-  if (principal.kind !== 'device' || !principal.deviceId) return false;
-  const device = getDevice(principal.deviceId);
+const managedVaultSaveSchema = z.strictObject({
+  clientId: z.string().min(1).max(160),
+  epoch: z.number().int().positive(),
+  label: z.string().max(120).optional(),
+  username: z.string().min(1).max(512),
+  password: z.string().min(1).max(4096),
+  totpSecret: z.string().max(512).optional(),
+  policy: vaultPolicySchema.optional(),
+  notes: z.string().max(500).optional(),
+});
+
+function isActiveMobileDevice(deviceId?: string): boolean {
+  if (!deviceId) return false;
+  const device = getDevice(deviceId);
   const mobileAllowed = device?.platform === 'android'
     || device?.platform === 'ios'
     || device?.platform === 'harmonyos';
   return mobileAllowed && device.revokedAt === undefined;
 }
 
+function describeVaultActor(c: Context): { actorKind: string; actorLabel?: string } {
+  const principal = getGatewayPrincipal(c);
+  if (principal.kind === 'device' && principal.deviceId) {
+    const device = getDevice(principal.deviceId);
+    const label = device ? `${device.displayName} (${device.platform})` : principal.deviceId;
+    return { actorKind: 'mobile_device', actorLabel: label };
+  }
+  return { actorKind: principal.kind, actorLabel: principal.principalId };
+}
+
+function canAccessBrowserVault(c: Context): boolean {
+  const principal = getGatewayPrincipal(c);
+  if (!hasGatewayScope(principal.scopes, 'sessions.read') || !hasGatewayScope(principal.scopes, 'agents.run')) return false;
+  if (principal.kind === 'owner' || principal.kind === 'trusted-proxy') return true;
+  if (principal.kind !== 'device') return false;
+  return isActiveMobileDevice(principal.deviceId);
+}
+
 function canAdministerBrowserVault(c: Context): boolean {
   const principal = getGatewayPrincipal(c);
-  return (principal.kind === 'owner' || principal.kind === 'trusted-proxy')
-    && hasGatewayScope(principal.scopes, 'gateway.admin');
+  if (principal.kind === 'owner' || principal.kind === 'trusted-proxy') {
+    return hasGatewayScope(principal.scopes, 'gateway.admin');
+  }
+  if (principal.kind === 'device' && isActiveMobileDevice(principal.deviceId)) {
+    return hasGatewayScope(principal.scopes, 'vault.manage');
+  }
+  return false;
 }
 
 function vaultErrorResponse(c: Context, error: unknown) {
@@ -111,10 +142,33 @@ export function registerBrowserVaultRoutes(authenticated: Hono, deps: Authentica
         const label = entry.label === `${host} (${entry.usernameHint})` ? host : entry.label;
         return { ...entry, label, username: entry.usernameHint, notes: undefined };
       });
-      return c.json({ ok: true, payload: { entries, canManage: isAdmin } });
+      return c.json({
+        ok: true,
+        payload: {
+          entries,
+          canManage: isAdmin,
+          keyProtection: service.browserVault.getKeyProtection(),
+        },
+      });
     } catch (error) {
       return vaultErrorResponse(c, error);
     }
+  });
+
+  authenticated.get('/api/browser/vault/audit', (c) => {
+    c.header('Cache-Control', 'no-store');
+    if (!canAdministerBrowserVault(c)) {
+      return c.json({ ok: false, error: { code: 'FORBIDDEN', message: 'Viewing vault audit history requires vault management access.' } }, 403);
+    }
+    const rawLimit = Number(c.req.query('limit') ?? '50');
+    const limit = Number.isFinite(rawLimit) ? rawLimit : 50;
+    return c.json({
+      ok: true,
+      payload: {
+        entries: service.browserVault.listAudit(limit),
+        keyProtection: service.browserVault.getKeyProtection(),
+      },
+    });
   });
 
   authenticated.get('/api/browser/vault/providers', async (c) => {
@@ -123,7 +177,7 @@ export function registerBrowserVaultRoutes(authenticated: Hono, deps: Authentica
       return c.json({ ok: false, error: { code: 'FORBIDDEN', message: 'Browser vault access is not authorized.' } }, 403);
     }
     const providers = await detectExternalVaultProviders();
-    return c.json({ ok: true, payload: { providers } });
+    return c.json({ ok: true, payload: { providers, keyProtection: service.browserVault.getKeyProtection() } });
   });
 
   authenticated.post('/api/browser/vault/import-csv', strictRateLimitMiddleware, bodyLimit({ maxSize: 600 * 1024 }), async (c) => {
@@ -139,6 +193,12 @@ export function registerBrowserVaultRoutes(authenticated: Hono, deps: Authentica
       const result = service.browserVault.importFromCsv(parsed.data.csv, {
         defaultPolicy: parsed.data.defaultPolicy,
         onDuplicate: parsed.data.onDuplicate,
+      });
+      service.browserVault.recordAudit({
+        action: 'import_csv',
+        ...describeVaultActor(c),
+        outcome: 'ok',
+        detail: `imported=${result.imported} updated=${result.updated}`,
       });
       log.info(
         { imported: result.imported, updated: result.updated, skipped: result.skipped },
@@ -161,6 +221,14 @@ export function registerBrowserVaultRoutes(authenticated: Hono, deps: Authentica
     }
     try {
       const entry = service.browserVault.create(parsed.data);
+      service.browserVault.recordAudit({
+        action: 'create',
+        origin: entry.origin,
+        credentialId: entry.id,
+        ...describeVaultActor(c),
+        outcome: 'ok',
+        detail: `policy=${entry.policy}`,
+      });
       log.info({ credentialId: entry.id, origin: entry.origin, policy: entry.policy }, 'Browser vault credential saved');
       return c.json({ ok: true, payload: { entry } }, 201);
     } catch (error) {
@@ -179,6 +247,14 @@ export function registerBrowserVaultRoutes(authenticated: Hono, deps: Authentica
     }
     try {
       const entry = service.browserVault.update(c.req.param('id'), parsed.data);
+      service.browserVault.recordAudit({
+        action: 'update',
+        origin: entry.origin,
+        credentialId: entry.id,
+        ...describeVaultActor(c),
+        outcome: 'ok',
+        detail: `policy=${entry.policy}`,
+      });
       log.info({ credentialId: entry.id, origin: entry.origin, policy: entry.policy }, 'Browser vault credential updated');
       return c.json({ ok: true, payload: { entry } });
     } catch (error) {
@@ -192,10 +268,18 @@ export function registerBrowserVaultRoutes(authenticated: Hono, deps: Authentica
       return c.json({ ok: false, error: { code: 'FORBIDDEN', message: 'Managing vault credentials requires owner admin access.' } }, 403);
     }
     const id = c.req.param('id');
+    const existing = service.browserVault.getMeta(id);
     const deleted = service.browserVault.delete(id);
     if (!deleted) {
       return c.json({ ok: false, error: { code: 'VAULT_ENTRY_NOT_FOUND', message: 'Vault credential was not found.' } }, 404);
     }
+    service.browserVault.recordAudit({
+      action: 'delete',
+      origin: existing?.origin,
+      credentialId: id,
+      ...describeVaultActor(c),
+      outcome: 'ok',
+    });
     log.info({ credentialId: id }, 'Browser vault credential deleted');
     return c.json({ ok: true });
   });
@@ -226,6 +310,15 @@ export function registerBrowserVaultRoutes(authenticated: Hono, deps: Authentica
         meta.origin,
         secret,
       );
+      service.browserVault.recordAudit({
+        action: 'fill_password',
+        origin: result.origin,
+        credentialId: meta.id,
+        conversationId,
+        ...describeVaultActor(c),
+        outcome: 'ok',
+        detail: `user=${result.filledUsername ? 'yes' : 'no'} pass=${result.filledPassword ? 'yes' : 'no'}`,
+      });
       log.info(
         { conversationId, credentialId: meta.id, origin: result.origin, filledUsername: result.filledUsername, filledPassword: result.filledPassword },
         'Filled browser vault credential during user takeover',
@@ -240,6 +333,16 @@ export function registerBrowserVaultRoutes(authenticated: Hono, deps: Authentica
         },
       });
     } catch (error) {
+      if (error instanceof BrowserVaultError && error.code === 'VAULT_ORIGIN_MISMATCH') {
+        service.browserVault.recordAudit({
+          action: 'denied',
+          credentialId: parsed.data.credentialId,
+          conversationId,
+          ...describeVaultActor(c),
+          outcome: 'denied',
+          detail: 'fill_password origin_mismatch',
+        });
+      }
       return vaultErrorResponse(c, error);
     }
   });
@@ -270,6 +373,15 @@ export function registerBrowserVaultRoutes(authenticated: Hono, deps: Authentica
         meta.origin,
         code,
       );
+      service.browserVault.recordAudit({
+        action: 'fill_totp',
+        origin: result.origin,
+        credentialId: meta.id,
+        conversationId,
+        ...describeVaultActor(c),
+        outcome: 'ok',
+        detail: `filled=${result.filled ? 'yes' : 'no'}`,
+      });
       log.info(
         { conversationId, credentialId: meta.id, origin: result.origin, filled: result.filled },
         'Filled browser vault TOTP 2FA code during user takeover',
@@ -284,6 +396,77 @@ export function registerBrowserVaultRoutes(authenticated: Hono, deps: Authentica
           period,
         },
       });
+    } catch (error) {
+      if (error instanceof BrowserVaultError && error.code === 'VAULT_ORIGIN_MISMATCH') {
+        service.browserVault.recordAudit({
+          action: 'denied',
+          credentialId: parsed.data.credentialId,
+          conversationId,
+          ...describeVaultActor(c),
+          outcome: 'denied',
+          detail: 'fill_totp origin_mismatch',
+        });
+      }
+      return vaultErrorResponse(c, error);
+    }
+  });
+
+  authenticated.post('/api/browser/managed/:conversationId/vault-save', strictRateLimitMiddleware, bodyLimit({ maxSize: 16 * 1024 }), async (c) => {
+    c.header('Cache-Control', 'no-store');
+    if (!canAccessBrowserVault(c) || !service.managedBrowserLive) {
+      return c.json({ ok: false, error: { code: 'FORBIDDEN', message: 'Saving browser vault credentials is not authorized.' } }, 403);
+    }
+    const parsed = managedVaultSaveSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      return c.json({ ok: false, error: { code: 'BAD_REQUEST', message: 'Invalid takeover vault save payload.' } }, 400);
+    }
+    const conversationId = c.req.param('conversationId');
+    const principal = getGatewayPrincipal(c);
+    const actorKey = `${principal.principalId}:${parsed.data.clientId}`;
+    try {
+      const liveStatus = service.managedBrowserLive.status(conversationId, actorKey);
+      if (!liveStatus?.available || !liveStatus.ownControl || liveStatus.controlEpoch !== parsed.data.epoch) {
+        throw new ManagedBrowserLiveError('BROWSER_CONTROL_LOST', 'Take over the browser before saving credentials for this site.', 409);
+      }
+      const liveOrigin = normalizeVaultOrigin(liveStatus.url);
+      const entry = service.browserVault.create({
+        origin: liveOrigin,
+        label: parsed.data.label,
+        username: parsed.data.username,
+        password: parsed.data.password,
+        totpSecret: parsed.data.totpSecret,
+        policy: parsed.data.policy,
+        notes: parsed.data.notes,
+      });
+      service.browserVault.recordAudit({
+        action: 'takeover_save',
+        origin: entry.origin,
+        credentialId: entry.id,
+        conversationId,
+        ...describeVaultActor(c),
+        outcome: 'ok',
+        detail: `policy=${entry.policy}`,
+      });
+      log.info(
+        { conversationId, credentialId: entry.id, origin: entry.origin, policy: entry.policy },
+        'Saved browser vault credential during user takeover',
+      );
+      const host = new URL(entry.origin).hostname;
+      const safeLabel = entry.label === `${host} (${entry.usernameHint})` ? host : entry.label;
+      return c.json(
+        {
+          ok: true,
+          payload: {
+            entry: {
+              ...entry,
+              label: safeLabel,
+              username: entry.usernameHint,
+              notes: undefined,
+            },
+          },
+        },
+        201,
+      );
     } catch (error) {
       return vaultErrorResponse(c, error);
     }

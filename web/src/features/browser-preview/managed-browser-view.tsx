@@ -488,6 +488,14 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
   }, [ended, frameReconnecting, frameUrl, media.telemetry.fps, media.telemetry.quality, media.telemetry.rttMs, privacyPaused, showVideo, zh]);
 
   const sessionTabs = status?.tabs ?? [];
+  const focusedVaultHint = useMemo(() => {
+    const focus = media.remoteFocus;
+    if (!focus?.editable) return null;
+    if (focus.autocomplete === 'one-time-code') return 'otp' as const;
+    if (focus.inputType === 'password' || focus.autocomplete === 'current-password') return 'password' as const;
+    if (focus.autocomplete === 'username' || focus.autocomplete === 'email' || focus.inputType === 'email') return 'username' as const;
+    return null;
+  }, [media.remoteFocus]);
 
   return (
     <section className="@container/preview flex min-h-0 flex-1 flex-col overflow-hidden bg-surface-base">
@@ -504,6 +512,7 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
               epoch={status.controlEpoch}
               origin={vaultOrigin}
               zh={zh}
+              focusedInputHint={focusedVaultHint}
             />
           ) : null}
           onTakeover={() => { void changeControl('takeover'); }}

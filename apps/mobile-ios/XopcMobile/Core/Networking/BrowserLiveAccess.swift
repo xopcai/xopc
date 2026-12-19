@@ -107,6 +107,21 @@ enum BrowserLiveRunStatus: String, Codable, Equatable, Sendable {
     case ended
 }
 
+struct BrowserTabSummary: Codable, Equatable, Identifiable, Sendable {
+    let id: String
+    let title: String
+    let url: String
+    let active: Bool
+
+    var displayLabel: String {
+        if let parsed = URL(string: url), let host = parsed.host, !host.isEmpty {
+            return host.replacingOccurrences(of: "^www\\.", with: "", options: .regularExpression)
+        }
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "Browser" : trimmed
+    }
+}
+
 struct BrowserPreviewStatus: Codable, Equatable, Sendable {
     let available: Bool
     let mode: BrowserLiveMode?
@@ -130,6 +145,7 @@ struct BrowserPreviewStatus: Codable, Equatable, Sendable {
     let controlEpoch: Int?
     let privacyPaused: Bool?
     let focus: RemoteFocusInfo?
+    let tabs: [BrowserTabSummary]?
 
     init(
         available: Bool,
@@ -153,7 +169,8 @@ struct BrowserPreviewStatus: Codable, Equatable, Sendable {
         controlOwner: String? = nil,
         controlEpoch: Int? = nil,
         privacyPaused: Bool? = nil,
-        focus: RemoteFocusInfo? = nil
+        focus: RemoteFocusInfo? = nil,
+        tabs: [BrowserTabSummary]? = nil
     ) {
         self.available = available
         self.mode = mode
@@ -177,6 +194,7 @@ struct BrowserPreviewStatus: Codable, Equatable, Sendable {
         self.controlEpoch = controlEpoch
         self.privacyPaused = privacyPaused
         self.focus = focus
+        self.tabs = tabs
     }
 
     /// The actor-neutral broadcast for our own takeover can arrive before the HTTP response.
@@ -261,7 +279,8 @@ struct BrowserPreviewStatus: Codable, Equatable, Sendable {
             controlOwner: controlOwner,
             controlEpoch: controlEpoch,
             privacyPaused: privacyPaused,
-            focus: focus
+            focus: focus,
+            tabs: tabs
         )
     }
 }
@@ -356,6 +375,11 @@ enum BrowserInteractiveEvent: Encodable, Equatable, Sendable {
         case reload
     }
 
+    enum TabAction: String, Encodable, Equatable, Sendable {
+        case activate
+        case close
+    }
+
     // Coordinate labels and coding keys mirror the realtime protocol.
     // swiftlint:disable identifier_name
     case pointer(
@@ -363,15 +387,19 @@ enum BrowserInteractiveEvent: Encodable, Equatable, Sendable {
         x: Double,
         y: Double,
         button: PointerButton? = nil,
-        inputMode: PointerInputMode? = nil
+        inputMode: PointerInputMode? = nil,
+        clickCount: Int? = nil,
+        modifiers: [String]? = nil
     )
     case wheel(x: Double, y: Double, deltaX: Double, deltaY: Double)
     case text(String)
-    case key(String)
+    case key(String, modifiers: [String]? = nil)
     case navigate(NavigateAction)
+    case navigateGoto(String)
+    case tab(action: TabAction, tabId: String)
 
     private enum CodingKeys: String, CodingKey {
-        case kind, phase, x, y, button, inputMode, deltaX, deltaY, text, key, action
+        case kind, phase, x, y, button, inputMode, clickCount, modifiers, deltaX, deltaY, text, key, action, url, tabId
     }
 
     // swiftlint:enable identifier_name
@@ -379,7 +407,7 @@ enum BrowserInteractiveEvent: Encodable, Equatable, Sendable {
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         switch self {
-        case let .pointer(phase, pointX, pointY, button, inputMode):
+        case let .pointer(phase, pointX, pointY, button, inputMode, clickCount, modifiers):
             try container.encode("pointer", forKey: .kind)
             try container.encode(phase, forKey: .phase)
             try container.encode(min(1, max(0, pointX)), forKey: .x)
@@ -390,6 +418,12 @@ enum BrowserInteractiveEvent: Encodable, Equatable, Sendable {
             if let inputMode {
                 try container.encode(inputMode, forKey: .inputMode)
             }
+            if let clickCount, clickCount > 1 {
+                try container.encode(min(3, clickCount), forKey: .clickCount)
+            }
+            if let modifiers, !modifiers.isEmpty {
+                try container.encode(modifiers, forKey: .modifiers)
+            }
         case let .wheel(pointX, pointY, deltaX, deltaY):
             try container.encode("wheel", forKey: .kind)
             try container.encode(min(1, max(0, pointX)), forKey: .x)
@@ -399,12 +433,23 @@ enum BrowserInteractiveEvent: Encodable, Equatable, Sendable {
         case let .text(text):
             try container.encode("text", forKey: .kind)
             try container.encode(String(text.prefix(1024)), forKey: .text)
-        case let .key(key):
+        case let .key(key, modifiers):
             try container.encode("key", forKey: .kind)
             try container.encode(key, forKey: .key)
+            if let modifiers, !modifiers.isEmpty {
+                try container.encode(modifiers, forKey: .modifiers)
+            }
         case let .navigate(action):
             try container.encode("navigate", forKey: .kind)
             try container.encode(action, forKey: .action)
+        case let .navigateGoto(url):
+            try container.encode("navigate", forKey: .kind)
+            try container.encode("goto", forKey: .action)
+            try container.encode(String(url.prefix(2048)), forKey: .url)
+        case let .tab(action, tabId):
+            try container.encode("tab", forKey: .kind)
+            try container.encode(action, forKey: .action)
+            try container.encode(tabId, forKey: .tabId)
         }
     }
 }

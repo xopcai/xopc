@@ -1,6 +1,6 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { browserVaultOrigin, isSensitiveFinancialOrigin } from '@xopcai/gateway-contract';
-import { KeyRound, Lock, Pencil, Plus, Search, ShieldAlert, Trash2, Upload, X } from 'lucide-react';
+import { History, KeyRound, Lock, Pencil, Plus, RefreshCw, Search, ShieldAlert, ShieldCheck, Trash2, Upload, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -11,12 +11,16 @@ import { SETTINGS_SHELL_CONTENT_Z, SETTINGS_SHELL_OVERLAY_Z } from '@/lib/settin
 import {
   createBrowserVaultEntry,
   deleteBrowserVaultEntry,
+  fetchBrowserVaultAudit,
   fetchExternalVaultProviders,
   importBrowserVaultCsv,
   listBrowserVaultEntries,
   updateBrowserVaultEntry,
   vaultErrorText,
+  type BrowserVaultAuditAction,
+  type BrowserVaultAuditEntry,
   type BrowserVaultEntry,
+  type BrowserVaultKeyProtection,
   type BrowserVaultPolicy,
   type ExternalVaultProviderStatus,
 } from '@/features/browser-preview/browser-vault-api';
@@ -45,9 +49,44 @@ const EMPTY_FORM: FormState = {
   notes: '',
 };
 
+type VaultFilter = 'all' | BrowserVaultPolicy | 'totp';
+type VaultTab = 'credentials' | 'audit';
+
+function formatVaultTimestamp(timestamp: number, zh: boolean): string {
+  try {
+    return new Intl.DateTimeFormat(zh ? 'zh-CN' : 'en-US', {
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    }).format(new Date(timestamp));
+  } catch {
+    return new Date(timestamp).toISOString();
+  }
+}
+
+function auditActionLabel(action: BrowserVaultAuditAction, zh: boolean): string {
+  switch (action) {
+    case 'create': return zh ? '新增凭据' : 'Created';
+    case 'update': return zh ? '更新凭据' : 'Updated';
+    case 'delete': return zh ? '删除凭据' : 'Deleted';
+    case 'import_csv': return zh ? '导入 CSV' : 'CSV import';
+    case 'fill_password': return zh ? '填入密码' : 'Filled password';
+    case 'fill_totp': return zh ? '填入 2FA' : 'Filled 2FA';
+    case 'takeover_save': return zh ? '接管保存' : 'Saved in takeover';
+    case 'denied': return zh ? '拒绝访问' : 'Denied';
+  }
+}
+
 export function BrowserVaultPanel({ zh }: { zh: boolean }) {
   const [entries, setEntries] = useState<BrowserVaultEntry[]>([]);
   const [canManage, setCanManage] = useState(false);
+  const [keyProtection, setKeyProtection] = useState<BrowserVaultKeyProtection | undefined>();
+  const [activeTab, setActiveTab] = useState<VaultTab>('credentials');
+  const [policyFilter, setPolicyFilter] = useState<VaultFilter>('all');
+  const [auditEntries, setAuditEntries] = useState<BrowserVaultAuditEntry[]>([]);
+  const [auditLoading, setAuditLoading] = useState(false);
+  const [auditError, setAuditError] = useState('');
   const [loadFailed, setLoadFailed] = useState(false);
   const [csvFile, setCsvFile] = useState<File>();
   const [loading, setLoading] = useState(true);
@@ -72,6 +111,7 @@ export function BrowserVaultPanel({ zh }: { zh: boolean }) {
       if (id !== loadId.current) return;
       setEntries(result.entries);
       setCanManage(result.canManage);
+      setKeyProtection(result.keyProtection);
       setLoadFailed(false);
     } catch (err) {
       if (id !== loadId.current) return;
@@ -87,6 +127,26 @@ export function BrowserVaultPanel({ zh }: { zh: boolean }) {
     void load();
     void fetchExternalVaultProviders().then(setProviders).catch(() => {});
   }, [load]);
+
+  const loadAudit = useCallback(async () => {
+    setAuditLoading(true);
+    setAuditError('');
+    try {
+      const result = await fetchBrowserVaultAudit(60);
+      setAuditEntries(result.entries);
+      if (result.keyProtection) setKeyProtection(result.keyProtection);
+    } catch (err) {
+      setAuditError(vaultErrorText(err, zh));
+    } finally {
+      setAuditLoading(false);
+    }
+  }, [zh]);
+
+  useEffect(() => {
+    if (activeTab === 'audit' && canManage) {
+      void loadAudit();
+    }
+  }, [activeTab, canManage, loadAudit]);
 
   const site = browserVaultOrigin(editing?.origin, true);
   const isEditingFinancial = Boolean(editing?.sensitiveOrigin || (site && isSensitiveFinancialOrigin(site)));
@@ -108,13 +168,15 @@ export function BrowserVaultPanel({ zh }: { zh: boolean }) {
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return entries;
-    return entries.filter((entry) =>
-      entry.origin.toLowerCase().includes(q)
-      || entry.label.toLowerCase().includes(q)
-      || entry.username.toLowerCase().includes(q),
-    );
-  }, [entries, query]);
+    return entries.filter((entry) => {
+      if (policyFilter === 'totp' && !entry.hasTotp) return false;
+      if (policyFilter !== 'all' && policyFilter !== 'totp' && entry.policy !== policyFilter) return false;
+      if (!q) return true;
+      return entry.origin.toLowerCase().includes(q)
+        || entry.label.toLowerCase().includes(q)
+        || entry.username.toLowerCase().includes(q);
+    });
+  }, [entries, policyFilter, query]);
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
@@ -227,7 +289,24 @@ export function BrowserVaultPanel({ zh }: { zh: boolean }) {
             <KeyRound className="size-4.5" />
           </span>
           <div>
-            <h2 className="text-sm font-semibold text-fg">{zh ? '凭据保险箱' : 'Credential Vault'}</h2>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-sm font-semibold text-fg">{zh ? '凭据保险箱' : 'Credential Vault'}</h2>
+              {keyProtection ? (
+                <span
+                  title={keyProtection.detail}
+                  className={`inline-flex h-5 items-center gap-1 rounded-full border px-2 text-[10px] font-medium ${
+                    keyProtection.backend === 'os_keychain'
+                      ? 'border-emerald-500/30 bg-emerald-500/10 text-success'
+                      : 'border-edge bg-surface-inset text-fg-muted'
+                  }`}
+                >
+                  <ShieldCheck className="size-3" aria-hidden />
+                  {keyProtection.backend === 'os_keychain'
+                    ? (zh ? '系统钥匙串保护' : 'OS Keychain')
+                    : (zh ? '本地密钥文件' : 'Local key file')}
+                </span>
+              ) : null}
+            </div>
             <p className="mt-1 text-xs leading-5 text-fg-muted">
               {zh
                 ? '密码加密保存在网关设备上。你可以在接管时填入，也可以按网站授权助手。'
@@ -438,6 +517,109 @@ export function BrowserVaultPanel({ zh }: { zh: boolean }) {
         </Dialog.Portal>}
       </Dialog.Root>
 
+      {canManage && !loading && !loadFailed ? (
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-edge-subtle pb-2.5">
+          <div className="inline-flex rounded-lg border border-edge bg-surface-inset p-0.5 text-xs" role="tablist" aria-label={zh ? '保险箱视图' : 'Vault views'}>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'credentials'}
+              onClick={() => setActiveTab('credentials')}
+              className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
+                activeTab === 'credentials' ? 'bg-surface-base text-fg shadow-xs' : 'text-fg-muted hover:text-fg'
+              }`}
+            >
+              {zh ? `站点凭据 (${entries.length})` : `Logins (${entries.length})`}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'audit'}
+              onClick={() => setActiveTab('audit')}
+              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium transition-colors ${
+                activeTab === 'audit' ? 'bg-surface-base text-fg shadow-xs' : 'text-fg-muted hover:text-fg'
+              }`}
+            >
+              <History className="size-3" aria-hidden />
+              {zh ? '安全审计' : 'Audit log'}
+            </button>
+          </div>
+          {activeTab === 'credentials' && entries.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-1">
+              {(
+                [
+                  ['all', zh ? '全部' : 'All'],
+                  ['ask', zh ? '填充前确认' : 'Ask'],
+                  ['manual_only', zh ? '仅手动' : 'Manual'],
+                  ['auto', zh ? '自动填充' : 'Auto'],
+                  ['totp', '2FA'],
+                ] as const
+              ).map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  onClick={() => setPolicyFilter(value)}
+                  className={`h-6 rounded-full border px-2 text-[11px] font-medium transition-colors ${
+                    policyFilter === value
+                      ? 'border-accent bg-accent/10 text-accent'
+                      : 'border-edge-subtle bg-surface-panel text-fg-muted hover:text-fg'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          ) : activeTab === 'audit' ? (
+            <Button type="button" variant="ghost" className="h-7 gap-1 px-2 text-xs" disabled={auditLoading} onClick={() => void loadAudit()}>
+              <RefreshCw className={`size-3 ${auditLoading ? 'animate-spin' : ''}`} aria-hidden />
+              {zh ? '刷新' : 'Refresh'}
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+
+      {activeTab === 'audit' && canManage ? (
+        <div className="space-y-2">
+          {auditError ? <p role="alert" className="text-xs text-danger">{auditError}</p> : null}
+          {auditLoading && auditEntries.length === 0 ? (
+            <SettingsListSkeleton rows={3} />
+          ) : auditEntries.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-edge bg-surface-inset/50 px-4 py-6 text-center text-xs text-fg-muted">
+              {zh ? '暂无保险箱操作审计记录。每次填入密码、动态码或修改凭据都会安全记录在此（不含明文）。' : 'No vault audit events yet. Password fills, 2FA fills, and edits are logged here without secrets.'}
+            </div>
+          ) : (
+            <ul className="divide-y divide-edge-subtle rounded-xl border border-edge-subtle bg-surface-panel">
+              {auditEntries.map((item) => (
+                <li key={item.id} className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-xs">
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-medium text-fg">{auditActionLabel(item.action, zh)}</span>
+                      <span className={`inline-flex h-4.5 items-center rounded-full px-1.5 text-[10px] font-medium ${
+                        item.outcome === 'ok'
+                          ? 'bg-emerald-500/10 text-success'
+                          : 'bg-rose-500/10 text-danger'
+                      }`}>
+                        {item.outcome}
+                      </span>
+                      {item.origin ? <span className="truncate text-fg-muted">{item.origin}</span> : null}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-x-2 text-[11px] text-fg-subtle">
+                      <span>{item.actorLabel ? `${item.actorKind} · ${item.actorLabel}` : item.actorKind}</span>
+                      {item.detail ? <><span>·</span><span>{item.detail}</span></> : null}
+                    </div>
+                  </div>
+                  <span className="shrink-0 tabular-nums text-[11px] text-fg-subtle">
+                    {formatVaultTimestamp(item.timestamp, zh)}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      ) : null}
+
+      {activeTab === 'credentials' ? (
+      <>
       {(entries.length > 3 || query) && !loadFailed ? (
         <div className="relative mb-3">
           <Search className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-fg-subtle" aria-hidden />
@@ -496,6 +678,14 @@ export function BrowserVaultPanel({ zh }: { zh: boolean }) {
                   </span>
                   <span aria-hidden>·</span>
                   <span className="truncate">{entry.usernameHint}</span>
+                  {entry.lastUsedAt ? (
+                    <>
+                      <span aria-hidden>·</span>
+                      <span className="truncate text-fg-subtle">
+                        {zh ? `最近使用 ${formatVaultTimestamp(entry.lastUsedAt, zh)}` : `Used ${formatVaultTimestamp(entry.lastUsedAt, zh)}`}
+                      </span>
+                    </>
+                  ) : null}
                 </div>
                 {entry.notes ? <p className="truncate text-[11px] text-fg-subtle">{entry.notes}</p> : null}
               </div>
@@ -542,6 +732,8 @@ export function BrowserVaultPanel({ zh }: { zh: boolean }) {
           ))}
         </div>
       )}
+      </>
+      ) : null}
 
       {providers.length > 0 ? (
         <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-edge-subtle pt-3 text-[11px] text-fg-muted">

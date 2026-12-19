@@ -11,9 +11,13 @@ import {
   fillManagedBrowserVaultCredential,
   fillManagedBrowserVaultTotp,
   listBrowserVaultEntries,
+  saveManagedBrowserVaultCredential,
   vaultErrorText,
   type BrowserVaultEntry,
+  type BrowserVaultPolicy,
 } from './browser-vault-api';
+
+export type VaultFocusedInputHint = 'password' | 'otp' | 'username' | null;
 
 type VaultProps = {
   conversationId: string;
@@ -21,6 +25,7 @@ type VaultProps = {
   epoch: number;
   origin: string;
   zh: boolean;
+  focusedInputHint?: VaultFocusedInputHint;
 };
 
 export function ManagedBrowserVaultMenu(props: VaultProps) {
@@ -42,12 +47,15 @@ function CodeExpiry({ until, zh }: { until: number; zh: boolean }) {
     : <span className="tabular-nums">{zh ? `已填入动态码，约 ${seconds} 秒后过期。` : `Code filled. Expires in about ${seconds}s.`}</span>;
 }
 
-function VaultMenu({ conversationId, clientId, epoch, origin, zh }: VaultProps) {
+function VaultMenu({ conversationId, clientId, epoch, origin, zh, focusedInputHint = null }: VaultProps) {
   const [open, setOpen] = useState(false);
   const [list, setList] = useState<Awaited<ReturnType<typeof listBrowserVaultEntries>>>();
   const [loadError, setLoadError] = useState('');
   const [revision, setRevision] = useState(0);
   const [adding, setAdding] = useState(false);
+  const [savePolicy, setSavePolicy] = useState<BrowserVaultPolicy>(() => (
+    isSensitiveFinancialOrigin(origin) ? 'manual_only' : 'ask'
+  ));
   const [busy, setBusy] = useState('');
   const [notice, setNotice] = useState<{ error?: boolean; text?: string; until?: number }>();
   const active = useRef(false);
@@ -120,14 +128,32 @@ function VaultMenu({ conversationId, clientId, epoch, origin, zh }: VaultProps) 
     const form = new FormData(event.currentTarget);
     const user = String(form.get('username') ?? '').trim();
     const password = String(form.get('password') ?? '');
+    const totpSecret = String(form.get('totpSecret') ?? '').trim() || undefined;
+    const label = String(form.get('label') ?? '').trim() || undefined;
+    const policy: BrowserVaultPolicy = financial && savePolicy === 'auto' ? 'manual_only' : savePolicy;
     const fillAfter = (event.nativeEvent as SubmitEvent).submitter?.getAttribute('value') === 'fill';
     if (!user || !password) return;
     setBusy('save');
     setNotice(undefined);
     try {
-      const created = await createBrowserVaultEntry({
-        origin, username: user, password, label: String(form.get('label') ?? '').trim() || undefined,
-      });
+      const created = list?.canManage
+        ? await createBrowserVaultEntry({
+            origin,
+            username: user,
+            password,
+            ...(label ? { label } : {}),
+            ...(totpSecret ? { totpSecret } : {}),
+            policy,
+          })
+        : await saveManagedBrowserVaultCredential(conversationId, {
+            clientId,
+            epoch,
+            username: user,
+            password,
+            ...(label ? { label } : {}),
+            ...(totpSecret ? { totpSecret } : {}),
+            policy,
+          });
       if (!active.current) return;
       setAdding(false);
       setList(prev => prev && { ...prev, entries: [created, ...prev.entries] });
@@ -141,7 +167,14 @@ function VaultMenu({ conversationId, clientId, epoch, origin, zh }: VaultProps) 
   }
 
   const count = list?.entries.length ?? 0;
+  const hasTotpMatch = Boolean(list?.entries.some(entry => entry.hasTotp));
+  const focusReady = count > 0 && Boolean(focusedInputHint) && (focusedInputHint !== 'otp' || hasTotpMatch);
   const field = 'h-9 w-full rounded-lg border border-edge bg-surface-panel px-2.5 text-sm text-fg focus-visible:outline-2 focus-visible:outline-accent';
+  const policyChoices: Array<{ value: BrowserVaultPolicy; label: string }> = [
+    { value: 'ask', label: zh ? '每次询问' : 'Ask' },
+    { value: 'manual_only', label: zh ? '仅手动' : 'Manual' },
+    ...(!financial ? [{ value: 'auto' as const, label: zh ? '自动填' : 'Auto' }] : []),
+  ];
   return (
     <Popover.Root open={open} onOpenChange={next => {
       if (busy) return;
@@ -151,9 +184,16 @@ function VaultMenu({ conversationId, clientId, epoch, origin, zh }: VaultProps) 
       if (next) refresh();
     }}>
       <Popover.Trigger asChild>
-        <Button aria-label={title} title={title} variant={count ? 'tonal' : 'secondary'} className="h-8 gap-1.5 px-2 text-xs">
+        <Button
+          aria-label={title}
+          title={focusReady ? (zh ? '检测到登录框，点击一键填入凭据' : 'Login field focused — click to fill from Vault') : title}
+          variant={count ? 'tonal' : 'secondary'}
+          className={`h-8 gap-1.5 px-2 text-xs transition-shadow ${focusReady ? 'ring-2 ring-accent/50' : ''}`}
+        >
           <KeyRound className="size-3.5 @max-[23rem]/preview:hidden" aria-hidden />
-          {zh ? '保险箱' : 'Vault'}
+          {focusReady && focusedInputHint === 'otp'
+            ? (zh ? '填入 2FA' : 'Fill 2FA')
+            : (zh ? '保险箱' : 'Vault')}
           {count > 0 && <span className="text-xs font-semibold tabular-nums text-accent">{count}</span>}
         </Button>
       </Popover.Trigger>
@@ -182,8 +222,37 @@ function VaultMenu({ conversationId, clientId, epoch, origin, zh }: VaultProps) 
                 <label className="grid gap-1">{zh ? '名称（选填）' : 'Label (optional)'}
                   <input name="label" autoComplete="off" maxLength={120} className={field} />
                 </label>
-                <p className="text-fg-muted">{financial ? (zh ? '仅在你接管时手动填入。' : 'Fill manually during takeover only.')
-                  : (zh ? '以后助手填入前会先征求你的同意。' : 'Your assistant will ask before filling this login.')}</p>
+                <label className="grid gap-1">{zh ? '动态码密钥 2FA（选填）' : '2FA key (optional)'}
+                  <input type="password" name="totpSecret" autoComplete="off" placeholder="Base32 / otpauth://" maxLength={512} className={field} />
+                </label>
+                <div className="grid gap-1">
+                  <span>{zh ? '填充策略' : 'Autofill policy'}</span>
+                  <div className="grid grid-cols-3 gap-1" role="radiogroup" aria-label={zh ? '填充策略' : 'Autofill policy'}>
+                    {policyChoices.map(choice => {
+                      const selected = savePolicy === choice.value;
+                      return (
+                        <button
+                          key={choice.value}
+                          type="button"
+                          role="radio"
+                          aria-checked={selected}
+                          onClick={() => setSavePolicy(choice.value)}
+                          className={`h-7 rounded-md border px-2 text-[11px] font-medium transition-colors ${
+                            selected
+                              ? 'border-accent bg-accent/12 text-accent'
+                              : 'border-edge bg-surface-panel text-fg-muted hover:text-fg'
+                          }`}
+                        >
+                          {choice.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                <p className="text-fg-muted">{financial ? (zh ? '金融或支付网站仅支持你接管时手动填入。' : 'Financial sites only support manual fill during takeover.')
+                  : savePolicy === 'auto' ? (zh ? '助手可在此网站自动填入此账号。' : 'Your assistant can fill this login automatically on this site.')
+                    : savePolicy === 'manual_only' ? (zh ? '仅在你接管浏览器时手动填入。' : 'Only you can fill this login during takeover.')
+                      : (zh ? '以后助手填入前会先征求你的同意。' : 'Your assistant will ask before filling this login.')}</p>
                 <div className="flex justify-end gap-2">
                   <Button type="submit" disabled={!!busy} className="h-8 text-xs">{zh ? '仅保存' : 'Save only'}</Button>
                   <Button type="submit" value="fill" variant="primary" disabled={!!busy} className="h-8 text-xs">{busy ? (zh ? '保存中…' : 'Saving…') : (zh ? '保存并填入' : 'Save & fill')}</Button>

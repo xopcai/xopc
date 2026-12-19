@@ -80,6 +80,7 @@ targets:
         INFOPLIST_KEY_NSPhotoLibraryUsageDescription: "授权后，助手可读取可访问的照片，并在你确认后将照片加入相册。"
         INFOPLIST_KEY_NSCameraUsageDescription: "用于拍摄并发送给助手的图片。"
         INFOPLIST_KEY_NSMicrophoneUsageDescription: "用于实时语音、语音助手、语音消息和语音笔记。"
+        INFOPLIST_KEY_NSFaceIDUsageDescription: "用于在浏览器自动填充密码、2FA 验证码或管理凭据库前验证你的身份。"
         INFOPLIST_KEY_UIBackgroundModes: audio
         INFOPLIST_KEY_UILaunchStoryboardName: LaunchScreen
         INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents: true

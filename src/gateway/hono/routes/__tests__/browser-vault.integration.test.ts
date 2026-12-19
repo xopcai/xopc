@@ -261,9 +261,60 @@ it('manages encrypted vault credentials and enforces takeover ownership and exac
       const fill = { clientId, epoch: lease.controlEpoch, credentialId: ghEntry.id };
       expect((await signed(`${prefix}/vault-fill`, fill)).status).toBe(200);
       expect((await signed(`${prefix}/vault-totp`, fill)).status).toBe(200);
+      const savedDuringTakeover = await signed(`${prefix}/vault-save`, {
+        clientId,
+        epoch: lease.controlEpoch,
+        username: `${platform}@example.com`,
+        password: 'TakeoverMobileSecret!42',
+        policy: 'ask',
+      });
+      expect(savedDuringTakeover.status).toBe(201);
+      const savedRaw = await savedDuringTakeover.text();
+      expect(savedRaw).not.toContain('TakeoverMobileSecret!42');
+      const savedEntryId = JSON.parse(savedRaw).payload.entry.id as string;
+      expect(browserVault.delete(savedEntryId)).toBe(true);
       expect((await signed(`${prefix}/handback`, { clientId, epoch: lease.controlEpoch, browserSessionId: 'pw-vault-1' })).status).toBe(200);
       expect((await list()).status).toBe(409);
       expect((await signed(`${prefix}/vault-fill`, fill)).status).toBe(409);
+      expect((await signed(`${prefix}/vault-save`, {
+        clientId,
+        epoch: lease.controlEpoch,
+        username: `${platform}@example.com`,
+        password: 'ShouldNotSaveAfterHandback',
+      })).status).toBe(409);
+    }
+
+    // Mobile device granted `vault.manage` can administer Vault & read audit log
+    {
+      const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+      const adminPhone = createDevice({
+        displayName: 'Owner iPhone',
+        platform: 'ios',
+        publicKeyJwk: publicKey.export({ format: 'jwk' }),
+        scopes: ['sessions.read', 'agents.run', 'vault.manage'],
+      });
+      const { accessToken } = issueDeviceTokenPair(adminPhone.id);
+      const signedAdmin = (path: string, method: 'GET' | 'POST' | 'DELETE' = 'GET', data?: object) => {
+        const body = data ? JSON.stringify(data) : undefined;
+        return request(path, {
+          method,
+          body,
+          headers: signedDeviceHeaders(privateKey, accessToken, path, method, body, data ? { 'Content-Type': 'application/json' } : {}),
+        });
+      };
+      const allRes = await signedAdmin('/api/browser/vault');
+      expect(allRes.status).toBe(200);
+      const allJson = await allRes.json();
+      expect(allJson.payload.canManage).toBe(true);
+      expect(allJson.payload.keyProtection).toMatchObject({ backend: 'file' });
+      const auditRes = await signedAdmin('/api/browser/vault/audit?limit=20');
+      expect(auditRes.status).toBe(200);
+      const auditRaw = await auditRes.text();
+      expect(auditRaw).not.toContain('TakeoverMobileSecret!42');
+      expect(auditRaw).not.toContain('GhSecret');
+      const auditJson = JSON.parse(auditRaw);
+      expect(auditJson.payload.entries.some((e: { action: string }) => e.action === 'takeover_save')).toBe(true);
+      expect(auditJson.payload.entries.some((e: { action: string }) => e.action === 'fill_password')).toBe(true);
     }
 
     const providersRes = await request('/api/browser/vault/providers', { headers });

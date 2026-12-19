@@ -45,6 +45,13 @@ export interface BrowserLiveViewport {
   hasTouch: boolean;
 }
 
+export interface BrowserTabSummary {
+  id: string;
+  title: string;
+  url: string;
+  active: boolean;
+}
+
 export interface BrowserLiveStatus {
   available: boolean;
   mode: BrowserLiveMode;
@@ -68,6 +75,7 @@ export interface BrowserLiveStatus {
   vaultOrigin?: string;
   privacyPaused: boolean;
   focus?: RemoteFocusInfo;
+  tabs?: BrowserTabSummary[];
 }
 
 // A neutral live event can hide the frame before the owner's takeover response arrives.
@@ -406,9 +414,28 @@ export function parseBrowserLiveStatus(raw: Object | undefined | null): BrowserL
     controlOwner: readString(rec, 'controlOwner'),
     controlEpoch: epochRaw !== undefined && epochRaw >= 0 ? Math.floor(epochRaw) : 0,
     privacyPaused: readBoolean(rec, 'privacyPaused') ?? false,
-    focus: parseRemoteFocusInfo(rec['focus'])
+    focus: parseRemoteFocusInfo(rec['focus']),
+    tabs: parseBrowserTabs(rec['tabs'])
   };
   return parsed;
+}
+
+function parseBrowserTabs(raw: Object | undefined | null): BrowserTabSummary[] {
+  if (!Array.isArray(raw)) return [];
+  const tabs: BrowserTabSummary[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const rec = asRecord(raw[i] as Object);
+    if (!rec) continue;
+    const id = readString(rec, 'id');
+    if (!id) continue;
+    tabs.push({
+      id,
+      title: readString(rec, 'title') ?? '',
+      url: readString(rec, 'url') ?? '',
+      active: readBoolean(rec, 'active') ?? false,
+    });
+  }
+  return tabs;
 }
 
 export function parseBrowserLiveUpdatedEvent(raw: Object | undefined | null): BrowserLiveEventUpdate | undefined {

@@ -193,7 +193,7 @@ describe('Muse ManagedBrowserSurface UI & direct takeover input', () => {
     // Clicking inactive tab in Muse tab strip dispatches tab activate
     const secondTab = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-muse-browser-tabs] [role="tab"]'))[1];
     expect(secondTab).toBeDefined();
-    await act(async () => secondTab!.click());
+    await act(async () => secondTab?.click());
     await vi.waitFor(() => expect(sentBodies).toHaveLength(5));
     expect(sentBodies[4]).toEqual({ seq: 5, event: { kind: 'tab', action: 'activate', tabId: 'tab-2' } });
   });

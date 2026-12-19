@@ -1210,11 +1210,13 @@ describe('declarative matcher builders, samplePaths anti-shadowing, and defineGa
   it('routes browser vault and managed vault-fill endpoints through the browser bundle', () => {
     for (const path of [
       '/api/browser/vault',
+      '/api/browser/vault/audit',
       '/api/browser/vault/providers',
       '/api/browser/vault/import-csv',
       '/api/browser/vault/vault_1234',
       '/api/browser/managed/conv-1/vault-fill',
       '/api/browser/managed/conv-1/vault-totp',
+      '/api/browser/managed/conv-1/vault-save',
     ]) {
       expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('browser');
     }

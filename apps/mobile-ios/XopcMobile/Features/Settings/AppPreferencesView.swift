@@ -45,6 +45,12 @@ struct AppSettingsView: View {
                 }
                 .accessibilityIdentifier("settings-models")
                 NavigationLink {
+                    BrowserVaultSettingsView(configuration: configuration)
+                } label: {
+                    Label("浏览器凭据库", systemImage: "key.fill")
+                }
+                .accessibilityIdentifier("settings-browser-vault")
+                NavigationLink {
                     SettingsSectionView(configuration: configuration, section: .notifications)
                 } label: {
                     Label("通知", systemImage: "bell")

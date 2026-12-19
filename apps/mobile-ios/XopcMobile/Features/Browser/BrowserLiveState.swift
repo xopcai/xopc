@@ -1115,9 +1115,11 @@ final class BrowserLiveStore {
                         if let image = UIImage(data: data) {
                             inlineThumbnailsByConversation[conversationID] = image
                         }
-                        try await Task.sleep(for: .milliseconds(180))
+                        let waiting = statusesByConversation[conversationID]?.resolvedStatus == .needsUser
+                        try await Task.sleep(for: .milliseconds(waiting ? 1800 : 500))
                     case .empty:
-                        try await Task.sleep(for: .milliseconds(120))
+                        let waiting = statusesByConversation[conversationID]?.resolvedStatus == .needsUser
+                        try await Task.sleep(for: .milliseconds(waiting ? 1200 : 400))
                     case .privacyPaused:
                         inlineThumbnailsByConversation.removeValue(forKey: conversationID)
                         try await Task.sleep(for: .milliseconds(800))

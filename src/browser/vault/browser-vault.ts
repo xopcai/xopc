@@ -65,6 +65,52 @@ export interface BrowserVaultCsvImportResult {
   };
 }
 
+export type BrowserVaultAuditAction =
+  | 'create'
+  | 'update'
+  | 'delete'
+  | 'import_csv'
+  | 'fill_password'
+  | 'fill_totp'
+  | 'takeover_save'
+  | 'denied';
+
+export interface BrowserVaultAuditEntry {
+  id: string;
+  timestamp: number;
+  action: BrowserVaultAuditAction;
+  origin?: string;
+  credentialId?: string;
+  actorKind: string;
+  actorLabel?: string;
+  conversationId?: string;
+  outcome: 'ok' | 'denied' | 'error';
+  detail?: string;
+}
+
+export interface RecordBrowserVaultAuditInput {
+  action: BrowserVaultAuditAction;
+  origin?: string;
+  credentialId?: string;
+  actorKind: string;
+  actorLabel?: string;
+  conversationId?: string;
+  outcome: 'ok' | 'denied' | 'error';
+  detail?: string;
+}
+
+export interface BrowserVaultKeyProtection {
+  backend: 'os_keychain' | 'file';
+  detail: string;
+}
+
+export interface BrowserVaultKeyBackend {
+  readonly backend: 'os_keychain' | 'file';
+  readonly detail: string;
+  readKey(): Buffer | undefined;
+  writeKey(key: Buffer): void;
+}
+
 interface StoredVaultEntry {
   id: string;
   origin: string;
@@ -88,6 +134,13 @@ interface StoredVaultFile {
   schemaVersion: 1;
   entries: StoredVaultEntry[];
 }
+
+interface StoredVaultAuditFile {
+  schemaVersion: 1;
+  entries: BrowserVaultAuditEntry[];
+}
+
+const MAX_AUDIT_ENTRIES = 500;
 
 export class BrowserVaultError extends Error {
   constructor(readonly code: string, message: string, readonly status = 400) {
@@ -129,6 +182,8 @@ export function maskVaultUsername(username: string): string {
 export interface BrowserVaultServiceOptions {
   /** Override base credentials directory (defaults to `<stateDir>/credentials`). */
   credentialsDir?: string;
+  /** Optional key storage backend (e.g., OS Keychain wrapper in desktop host). */
+  keyBackend?: BrowserVaultKeyBackend;
 }
 
 /**
@@ -139,13 +194,56 @@ export interface BrowserVaultServiceOptions {
 export class BrowserVaultService {
   private readonly credentialsDir: string;
   private readonly keyPath: string;
+  private readonly wrappedKeyPath: string;
   private readonly dataPath: string;
+  private readonly auditPath: string;
+  private readonly keyBackend?: BrowserVaultKeyBackend;
   private cachedKey?: Buffer;
 
   constructor(options?: BrowserVaultServiceOptions) {
     this.credentialsDir = options?.credentialsDir ?? join(resolveStateDir(), 'credentials');
     this.keyPath = join(this.credentialsDir, 'browser-vault.key');
+    this.wrappedKeyPath = join(this.credentialsDir, 'browser-vault.key.enc');
     this.dataPath = join(this.credentialsDir, 'browser-vault.enc.json');
+    this.auditPath = join(this.credentialsDir, 'browser-vault-audit.json');
+    this.keyBackend = options?.keyBackend ?? (!options?.credentialsDir ? consumeElectronKeychainEnvBackend() : undefined);
+  }
+
+  getKeyProtection(): BrowserVaultKeyProtection {
+    if (this.keyBackend) {
+      return { backend: this.keyBackend.backend, detail: this.keyBackend.detail };
+    }
+    return {
+      backend: 'file',
+      detail: 'AES-256-GCM with local 0600 key file',
+    };
+  }
+
+  recordAudit(input: RecordBrowserVaultAuditInput): BrowserVaultAuditEntry {
+    const entry: BrowserVaultAuditEntry = {
+      id: `vaud_${randomUUID().replace(/-/g, '').slice(0, 16)}`,
+      timestamp: Date.now(),
+      action: input.action,
+      ...(input.origin ? { origin: sanitizeVaultText(input.origin).slice(0, 256) } : {}),
+      ...(input.credentialId ? { credentialId: sanitizeVaultText(input.credentialId).slice(0, 80) } : {}),
+      actorKind: sanitizeVaultText(input.actorKind).slice(0, 40) || 'unknown',
+      ...(input.actorLabel ? { actorLabel: sanitizeVaultText(input.actorLabel).slice(0, 80) } : {}),
+      ...(input.conversationId ? { conversationId: sanitizeVaultText(input.conversationId).slice(0, 120) } : {}),
+      outcome: input.outcome,
+      ...(input.detail ? { detail: sanitizeVaultText(input.detail).slice(0, 160) } : {}),
+    };
+    const file = this.readAuditFile();
+    file.entries.unshift(entry);
+    if (file.entries.length > MAX_AUDIT_ENTRIES) {
+      file.entries.length = MAX_AUDIT_ENTRIES;
+    }
+    this.writeAuditFile(file);
+    return entry;
+  }
+
+  listAudit(limit = 50): BrowserVaultAuditEntry[] {
+    const bounded = Math.max(1, Math.min(200, Math.floor(limit)));
+    return this.readAuditFile().entries.slice(0, bounded);
   }
 
   list(originFilter?: string): BrowserVaultEntryMeta[] {
@@ -440,6 +538,20 @@ export class BrowserVaultService {
 
   private ensureKey(): Buffer {
     if (this.cachedKey) return this.cachedKey;
+    if (this.keyBackend) {
+      const stored = this.keyBackend.readKey();
+      if (stored) {
+        if (stored.length !== 32) {
+          throw new BrowserVaultError('VAULT_KEY_CORRUPT', 'Browser vault key is invalid.', 500);
+        }
+        this.cachedKey = stored;
+        return stored;
+      }
+      const key = randomBytes(32);
+      this.keyBackend.writeKey(key);
+      this.cachedKey = key;
+      return key;
+    }
     const readExisting = (): Buffer => {
       const raw = readFileSync(this.keyPath, 'utf8').trim();
       const key = Buffer.from(raw, 'base64');
@@ -450,6 +562,13 @@ export class BrowserVaultService {
       return key;
     };
     if (existsSync(this.keyPath)) return readExisting();
+    if (existsSync(this.wrappedKeyPath) && existsSync(this.dataPath)) {
+      throw new BrowserVaultError(
+        'VAULT_KEY_UNAVAILABLE',
+        'Browser vault master key is stored in OS Keychain. Start xopc Desktop to unlock it.',
+        500,
+      );
+    }
     mkdirSync(this.credentialsDir, { recursive: true, mode: 0o700 });
     const key = randomBytes(32);
     try {
@@ -523,6 +642,44 @@ export class BrowserVaultService {
     mkdirSync(dirname(this.dataPath), { recursive: true, mode: 0o700 });
     writeTextAtomicSync(this.dataPath, JSON.stringify(file, null, 2), { mode: 0o600, ensureDirMode: 0o700 });
   }
+
+  private readAuditFile(): StoredVaultAuditFile {
+    if (!existsSync(this.auditPath)) return { schemaVersion: 1, entries: [] };
+    try {
+      const parsed = JSON.parse(readFileSync(this.auditPath, 'utf8')) as Partial<StoredVaultAuditFile>;
+      if (parsed.schemaVersion !== 1 || !Array.isArray(parsed.entries)) {
+        return { schemaVersion: 1, entries: [] };
+      }
+      return { schemaVersion: 1, entries: parsed.entries };
+    } catch {
+      return { schemaVersion: 1, entries: [] };
+    }
+  }
+
+  private writeAuditFile(file: StoredVaultAuditFile): void {
+    mkdirSync(dirname(this.auditPath), { recursive: true, mode: 0o700 });
+    writeTextAtomicSync(this.auditPath, JSON.stringify(file, null, 2), { mode: 0o600, ensureDirMode: 0o700 });
+  }
+}
+
+let cachedElectronEnvKeyBackend: BrowserVaultKeyBackend | undefined;
+
+function consumeElectronKeychainEnvBackend(): BrowserVaultKeyBackend | undefined {
+  if (cachedElectronEnvKeyBackend) return cachedElectronEnvKeyBackend;
+  const raw = process.env.XOPC_BROWSER_VAULT_MASTER_KEY?.trim();
+  if (!raw) return undefined;
+  delete process.env.XOPC_BROWSER_VAULT_MASTER_KEY;
+  const decoded = Buffer.from(raw, 'base64');
+  if (decoded.length !== 32) return undefined;
+  cachedElectronEnvKeyBackend = {
+    backend: 'os_keychain',
+    detail: 'AES-256-GCM wrapped by OS Keychain (Electron safeStorage)',
+    readKey: () => decoded,
+    writeKey: () => {
+      // Master key is already persisted by Electron safeStorage in browser-vault.key.enc.
+    },
+  };
+  return cachedElectronEnvKeyBackend;
 }
 
 function sanitizeVaultText(value: string): string {

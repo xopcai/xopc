@@ -69,45 +69,39 @@ private struct BrowserActivityPresentation {
 
     var headerTitle: String {
         switch status.outcome {
-        case "stopped": return String(localized: "Browser task stopped")
-        case "completed": return String(localized: "Browser task finished")
-        case "incomplete": return String(localized: "Browser task incomplete")
+        case "stopped": return String(localized: "已停止")
+        case "completed": return String(localized: "已完成")
+        case "incomplete": return String(localized: "未完成")
         default: break
         }
         if waiting {
-            return String(localized: "需要你操作网页")
+            return String(localized: "需要操作")
         }
         if status.resolvedStatus == .human {
-            return String(localized: "人工操作中")
+            return String(localized: "已接管")
         }
-        if status.assistanceId != nil {
-            return String(localized: "正在恢复浏览器操作")
-        }
-        if let label = status.actionLabel?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty {
-            return label
-        }
-        return String(localized: "正在浏览网页")
+        return String(localized: "运行中")
     }
 
     var detailText: String {
         if status.handoffBrowser == "embedded" {
-            return String(localized: "请在源电脑 xopc 内置浏览器的原标签完成操作，再交还给 Agent。")
+            return String(localized: "请在桌面内置浏览器完成操作后交还。")
         }
         if needsSourceDevice {
-            return String(localized: "需要在电脑的 Chrome 中完成，完成后在扩展里选择「交还给 Agent」")
+            return String(localized: "请在电脑 Chrome 中完成并点击交还。")
         }
-        let reason = status.reason?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let domain = status.displayDomain.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !reason.isEmpty, !domain.isEmpty {
-            return "\(domain) · \(reason)"
-        }
-        if !reason.isEmpty {
-            return reason
+        let reason = status.reason?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if waiting, !domain.isEmpty {
+            return String(localized: "等待你的操作 · \(domain)")
         }
         if !domain.isEmpty {
             return domain
         }
-        return waiting ? String(localized: "需要你在浏览器中完成登录或验证操作") : ""
+        if !reason.isEmpty {
+            return reason
+        }
+        return waiting ? String(localized: "等待你在浏览器中完成登录或验证") : ""
     }
 
     var dotColor: Color {
@@ -130,7 +124,6 @@ struct ChatBrowserActivityCard: View {
     let onOpen: () -> Void
     let onTakeover: () -> Void
     let onStop: () -> Void
-    @State private var confirmingStop = false
 
     private var presentation: BrowserActivityPresentation {
         BrowserActivityPresentation(status: status, mobileTheme: mobileTheme)
@@ -142,133 +135,105 @@ struct ChatBrowserActivityCard: View {
 
     private var headerIdentity: some View {
         HStack(spacing: 10) {
-            Image(systemName: presentation.waiting ? "hand.raised" : "globe")
+            Image(systemName: "globe")
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(presentation.waiting ? mobileTheme.onAttention : mobileTheme.secondary)
-                .frame(width: 30, height: 30)
-                .background((presentation.waiting ? mobileTheme.onAttention : mobileTheme.secondary).opacity(0.14), in: Circle())
+                .foregroundStyle(presentation.waiting ? mobileTheme.onAttention : mobileTheme.action)
+                .frame(width: 32, height: 32)
+                .background((presentation.waiting ? mobileTheme.onAttention : mobileTheme.action).opacity(0.14), in: Circle())
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
+                    Text(String(localized: "浏览器"))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(mobileTheme.foreground)
+                        .lineLimit(1)
                     if status.available, status.resolvedStatus != .ended {
                         Circle()
                             .fill(presentation.dotColor)
-                            .frame(width: 7, height: 7)
+                            .frame(width: 6, height: 6)
                             .accessibilityHidden(true)
                     }
                     Text(verbatim: presentation.headerTitle)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(mobileTheme.foreground)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(presentation.waiting ? mobileTheme.onAttention : mobileTheme.secondary)
                         .lineLimit(1)
                 }
                 if !presentation.detailText.isEmpty {
                     Text(verbatim: presentation.detailText)
                         .font(.caption)
                         .foregroundStyle(mobileTheme.secondary)
-                        .lineLimit(2)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
                 }
             }
 
             Spacer(minLength: 0)
-
-            if !hasInlineThumbnail, presentation.canOpen, !presentation.waiting {
-                Image(systemName: "arrow.up.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(mobileTheme.secondary)
-                    .accessibilityHidden(true)
-            }
         }
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                if !hasInlineThumbnail, presentation.canOpen, !presentation.waiting {
-                    Button(action: onOpen) {
-                        headerIdentity
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(isBusy)
-                    .accessibilityLabel(String(localized: "打开浏览器"))
-                } else {
-                    headerIdentity
-                }
+                headerIdentity
 
                 if presentation.canStop {
-                    Button { confirmingStop = true } label: {
+                    Button(action: onStop) {
                         HStack(spacing: 4) {
-                            Image(systemName: "stop.fill")
-                                .font(.system(size: 8, weight: .bold))
+                            Image(systemName: "record.circle")
+                                .font(.caption2.weight(.semibold))
                                 .accessibilityHidden(true)
-                            Text("停止任务")
+                            Text("停止")
                                 .font(.caption.weight(.semibold))
                         }
-                        .foregroundStyle(mobileTheme.onAttention)
+                        .foregroundStyle(mobileTheme.danger)
                         .padding(.horizontal, 10)
                         .frame(minHeight: MobileDesignTokens.buttonHeightSm)
-                        .background(mobileTheme.onAttention.opacity(0.12), in: Capsule())
+                        .background(mobileTheme.danger.opacity(0.12), in: Capsule())
                     }
                     .buttonStyle(.plain)
                     .disabled(isBusy || status.browserSessionId?.isEmpty != false)
-                    .onChange(of: [status.browserSessionId, status.runId, status.assistanceId]) { _, _ in
-                        confirmingStop = false
-                    }
                     .accessibilityIdentifier("browser-banner-stop")
-                    .confirmationDialog("终止浏览器任务？", isPresented: $confirmingStop, titleVisibility: .visible) {
-                        Button("终止任务", role: .destructive, action: onStop)
-                        Button("取消", role: .cancel) {}
-                    }
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
 
             if status.available, status.isManaged, !status.isPrivacyPaused,
                let thumbnail
             {
                 Button(action: presentation.waiting ? onTakeover : onOpen) {
-                    ZStack(alignment: .topTrailing) {
-                        Image(uiImage: thumbnail)
-                            .resizable()
-                            .scaledToFill()
-                            .frame(maxWidth: .infinity)
-                            .frame(height: status.resolvedPreset == .mobile ? 220 : 176, alignment: .top)
-                            .clipped()
-
-                        Image(systemName: "arrow.up.left.and.arrow.down.right")
-                            .font(.caption2.weight(.bold))
-                            .foregroundStyle(.white)
-                            .padding(6)
-                            .background(Color.black.opacity(0.52), in: Circle())
-                            .padding(8)
-                    }
+                    Image(uiImage: thumbnail)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(maxWidth: .infinity)
+                        .frame(height: status.resolvedPreset == .mobile ? 210 : 172, alignment: .top)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+                        )
                 }
                 .buttonStyle(.plain)
                 .disabled(isBusy)
-                .accessibilityLabel("放大查看实时浏览器")
+                .accessibilityLabel("打开浏览器视图")
             }
 
-            if presentation.waiting, presentation.canOpen {
-                HStack(spacing: 8) {
-                    Button(action: onTakeover) {
-                        Text(String(localized: "接管浏览器"))
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(mobileTheme.onAction)
-                            .padding(.horizontal, 14)
-                            .frame(minHeight: MobileDesignTokens.buttonHeightSm)
-                            .background(mobileTheme.action, in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(isBusy)
-                    .accessibilityIdentifier("browser-banner-takeover")
-
-                    Spacer(minLength: 0)
+            if presentation.canOpen {
+                Button(action: presentation.waiting ? onTakeover : onOpen) {
+                    Text(presentation.waiting ? String(localized: "接管浏览器") : String(localized: "打开标签页"))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(presentation.waiting ? mobileTheme.onAction : mobileTheme.foreground)
+                        .frame(maxWidth: .infinity, minHeight: 38)
+                        .background(
+                            presentation.waiting ? mobileTheme.action : Color.primary.opacity(0.08),
+                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        )
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
+                .buttonStyle(.plain)
+                .disabled(isBusy)
+                .accessibilityIdentifier(presentation.waiting ? "browser-banner-takeover" : "browser-banner-open")
             }
         }
+        .padding(12)
         .background(
             presentation.waiting ? mobileTheme.attention : mobileTheme.panel,
             in: RoundedRectangle(cornerRadius: mobileTheme.corner(MobileDesignTokens.radiusMd), style: .continuous)
@@ -287,7 +252,6 @@ struct ChatFloatingBrowserBar: View {
     let onOpen: () -> Void
     let onTakeover: () -> Void
     let onStop: () -> Void
-    @State private var confirmingStop = false
 
     private var presentation: BrowserActivityPresentation {
         BrowserActivityPresentation(status: status, mobileTheme: mobileTheme)
@@ -297,11 +261,11 @@ struct ChatFloatingBrowserBar: View {
         HStack(spacing: 8) {
             Button(action: presentation.waiting ? onTakeover : onOpen) {
                 HStack(spacing: 10) {
-                    Image(systemName: presentation.waiting ? "hand.raised" : "globe")
+                    Image(systemName: "globe")
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(presentation.waiting ? mobileTheme.onAttention : mobileTheme.secondary)
+                        .foregroundStyle(presentation.waiting ? mobileTheme.onAttention : mobileTheme.action)
                         .frame(width: 28, height: 28)
-                        .background((presentation.waiting ? mobileTheme.onAttention : mobileTheme.secondary).opacity(0.14), in: Circle())
+                        .background((presentation.waiting ? mobileTheme.onAttention : mobileTheme.action).opacity(0.14), in: Circle())
                         .accessibilityHidden(true)
 
                     VStack(alignment: .leading, spacing: 1) {
@@ -324,55 +288,44 @@ struct ChatFloatingBrowserBar: View {
                     }
 
                     Spacer(minLength: 0)
-
-                    if presentation.canOpen, !presentation.waiting {
-                        Image(systemName: "arrow.up.right")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(mobileTheme.secondary)
-                            .accessibilityHidden(true)
-                    }
                 }
             }
             .buttonStyle(.plain)
             .disabled(isBusy || !presentation.canOpen)
-            .accessibilityLabel(presentation.waiting ? String(localized: "接管浏览器") : String(localized: "打开浏览器"))
+            .accessibilityLabel(presentation.waiting ? String(localized: "接管浏览器") : String(localized: "打开标签页"))
 
-            if presentation.waiting, presentation.canOpen {
-                Button(action: onTakeover) {
-                    Text(String(localized: "接管浏览器"))
+            if presentation.canOpen {
+                Button(action: presentation.waiting ? onTakeover : onOpen) {
+                    Text(presentation.waiting ? String(localized: "接管") : String(localized: "打开"))
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(mobileTheme.onAction)
+                        .foregroundStyle(presentation.waiting ? mobileTheme.onAction : mobileTheme.foreground)
                         .padding(.horizontal, 10)
                         .frame(minHeight: MobileDesignTokens.buttonHeightSm)
-                        .background(mobileTheme.action, in: Capsule())
+                        .background(
+                            presentation.waiting ? mobileTheme.action : Color.primary.opacity(0.08),
+                            in: Capsule()
+                        )
                 }
                 .buttonStyle(.plain)
                 .disabled(isBusy)
             }
 
             if presentation.canStop {
-                Button { confirmingStop = true } label: {
+                Button(action: onStop) {
                     HStack(spacing: 4) {
-                        Image(systemName: "stop.fill")
-                            .font(.system(size: 8, weight: .bold))
+                        Image(systemName: "record.circle")
+                            .font(.caption2.weight(.semibold))
                             .accessibilityHidden(true)
-                        Text("停止任务")
+                        Text("停止")
                             .font(.caption.weight(.semibold))
                     }
-                    .foregroundStyle(mobileTheme.onAttention)
+                    .foregroundStyle(mobileTheme.danger)
                     .padding(.horizontal, 10)
                     .frame(minHeight: MobileDesignTokens.buttonHeightSm)
-                    .background(mobileTheme.onAttention.opacity(0.12), in: Capsule())
+                    .background(mobileTheme.danger.opacity(0.12), in: Capsule())
                 }
                 .buttonStyle(.plain)
                 .disabled(isBusy || status.browserSessionId?.isEmpty != false)
-                .onChange(of: [status.browserSessionId, status.runId, status.assistanceId]) { _, _ in
-                    confirmingStop = false
-                }
-                .confirmationDialog("终止浏览器任务？", isPresented: $confirmingStop, titleVisibility: .visible) {
-                    Button("终止任务", role: .destructive, action: onStop)
-                    Button("取消", role: .cancel) {}
-                }
             }
         }
         .padding(.horizontal, 12)

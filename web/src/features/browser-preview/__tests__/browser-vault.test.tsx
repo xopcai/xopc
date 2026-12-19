@@ -5,7 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { BrowserVaultPanel } from '@/features/settings/browser/browser-vault-panel';
 
-import { fetchExternalVaultProviders, listBrowserVaultEntries, type BrowserVaultEntry } from '../browser-vault-api';
+import {
+  fetchBrowserVaultAudit,
+  fetchExternalVaultProviders,
+  listBrowserVaultEntries,
+  type BrowserVaultEntry,
+} from '../browser-vault-api';
 import { canResumeWait } from '../managed-browser-control';
 import { ManagedBrowserVaultMenu } from '../managed-browser-vault-menu';
 
@@ -13,6 +18,7 @@ vi.mock('../browser-vault-api', async importOriginal => ({
   ...await importOriginal<typeof import('../browser-vault-api')>(),
   listBrowserVaultEntries: vi.fn(),
   fetchExternalVaultProviders: vi.fn(),
+  fetchBrowserVaultAudit: vi.fn(),
 }));
 
 const entry: BrowserVaultEntry = {
@@ -40,6 +46,7 @@ describe('browser vault surfaces', () => {
     root = createRoot(container);
     list.mockReset().mockResolvedValue({ entries: [entry], canManage: true });
     vi.mocked(fetchExternalVaultProviders).mockResolvedValue([]);
+    vi.mocked(fetchBrowserVaultAudit).mockResolvedValue({ entries: [] });
   });
 
   afterEach(async () => {
@@ -87,5 +94,31 @@ describe('browser vault surfaces', () => {
     expect(canResumeWait({ ...waiting, assistanceStatus: 'queued' })).toBe(false);
     expect(canResumeWait({ ...waiting, takeoverPending: true })).toBe(false);
     expect(canResumeWait({ ...waiting, privacyPaused: true })).toBe(false);
+  });
+
+  it('shows OS Keychain badge, switches to Audit log tab, and highlights OTP focus cue', async () => {
+    list.mockResolvedValue({
+      entries: [{ ...entry, hasTotp: true, lastUsedAt: Date.now() }],
+      canManage: true,
+      keyProtection: { backend: 'os_keychain', detail: 'Electron safeStorage' },
+    });
+    vi.mocked(fetchBrowserVaultAudit).mockResolvedValue({
+      entries: [{
+        id: 'vaud_1',
+        timestamp: Date.now(),
+        action: 'fill_password',
+        origin: 'https://example.test',
+        actorKind: 'owner',
+        outcome: 'ok',
+      }],
+    });
+    await act(async () => root.render(<BrowserVaultPanel zh={false} />));
+    expect(container.textContent).toContain('OS Keychain');
+    await click('Audit log');
+    expect(fetchBrowserVaultAudit).toHaveBeenCalled();
+    expect(container.textContent).toContain('Filled password');
+
+    await act(async () => root.render(<ManagedBrowserVaultMenu {...props} focusedInputHint="otp" />));
+    expect(container.textContent).toContain('Fill 2FA');
   });
 });

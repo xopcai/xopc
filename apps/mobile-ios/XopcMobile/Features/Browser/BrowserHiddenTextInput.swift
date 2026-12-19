@@ -7,6 +7,8 @@ import UIKit
 struct BrowserHiddenTextInput: UIViewRepresentable {
     let isFocused: Bool
     let focusInfo: RemoteFocusInfo?
+    var vaultQuickFillLabel: String?
+    var onVaultQuickFill: (() -> Void)?
     let onText: (String) -> Void
     let onKey: (String) -> Void
     let onDismiss: () -> Void
@@ -43,6 +45,7 @@ struct BrowserHiddenTextInput: UIViewRepresentable {
 
     func updateUIView(_ field: BrowserProxyTextField, context: Context) {
         context.coordinator.parent = self
+        context.coordinator.updateAccessoryToolbar(vaultLabel: vaultQuickFillLabel)
         let configChanged = applyFocusConfiguration(to: field, focus: focusInfo)
         if configChanged, field.isFirstResponder {
             field.reloadInputViews()
@@ -150,6 +153,8 @@ struct BrowserHiddenTextInput: UIViewRepresentable {
     final class Coordinator: NSObject, UITextFieldDelegate {
         var parent: BrowserHiddenTextInput
         private var suppressNextDeleteBackward = false
+        private weak var accessoryToolbar: UIToolbar?
+        private var renderedVaultLabel: String?
 
         init(_ parent: BrowserHiddenTextInput) {
             self.parent = parent
@@ -159,6 +164,38 @@ struct BrowserHiddenTextInput: UIViewRepresentable {
             let toolbar = UIToolbar(frame: CGRect(x: 0, y: 0, width: 320, height: 44))
             toolbar.barStyle = .default
             toolbar.sizeToFit()
+            accessoryToolbar = toolbar
+            rebuildToolbarItems(toolbar: toolbar, vaultLabel: parent.vaultQuickFillLabel)
+            return toolbar
+        }
+
+        func updateAccessoryToolbar(vaultLabel: String?) {
+            guard vaultLabel != renderedVaultLabel, let toolbar = accessoryToolbar else { return }
+            rebuildToolbarItems(toolbar: toolbar, vaultLabel: vaultLabel)
+        }
+
+        private func rebuildToolbarItems(toolbar: UIToolbar, vaultLabel: String?) {
+            renderedVaultLabel = vaultLabel
+            var items: [UIBarButtonItem] = []
+
+            if let vaultLabel, !vaultLabel.isEmpty {
+                let button = UIButton(type: .system)
+                var config = UIButton.Configuration.filled()
+                config.baseBackgroundColor = .systemBlue
+                config.baseForegroundColor = .white
+                config.cornerStyle = .capsule
+                config.contentInsets = NSDirectionalEdgeInsets(top: 5, leading: 10, bottom: 5, trailing: 10)
+                config.image = UIImage(systemName: "key.fill")
+                config.imagePadding = 5
+                config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
+                var titleAttr = AttributedString(vaultLabel)
+                titleAttr.font = .systemFont(ofSize: 12, weight: .semibold)
+                config.attributedTitle = titleAttr
+                button.configuration = config
+                button.addTarget(self, action: #selector(tapVaultQuickFill), for: .touchUpInside)
+                button.sizeToFit()
+                items.append(UIBarButtonItem(customView: button))
+            }
 
             let tabItem = UIBarButtonItem(title: "Tab", style: .plain, target: self, action: #selector(tapTab))
             let backspaceItem = UIBarButtonItem(
@@ -172,8 +209,12 @@ struct BrowserHiddenTextInput: UIViewRepresentable {
             let spacer = UIBarButtonItem(barButtonSystemItem: .flexibleSpace, target: nil, action: nil)
             let dismissItem = UIBarButtonItem(title: "收起", style: .done, target: self, action: #selector(tapDismiss))
 
-            toolbar.items = [tabItem, backspaceItem, enterItem, pasteItem, spacer, dismissItem]
-            return toolbar
+            items.append(contentsOf: [tabItem, backspaceItem, enterItem, pasteItem, spacer, dismissItem])
+            toolbar.items = items
+        }
+
+        @objc private func tapVaultQuickFill() {
+            parent.onVaultQuickFill?()
         }
 
         @objc private func tapTab() {

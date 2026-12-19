@@ -989,7 +989,7 @@ internal fun MainScreen(
     onLoadMessageMedia = onLoadMessageMedia,
     messageMediaStreaming = messageMediaStreaming,
     generatedMediaAccess = generatedMediaAccess,
-    modelSettingsAccess = modelSettingsAccess, spaceLibraryAccess = spaceLibraryAccess, spacesAccess = spacesAccess, cacheManager = cacheManager ?: gatewayVm?.cacheManager, onUseLibraryFile = onUseLibraryFile,
+    modelSettingsAccess = modelSettingsAccess, browserPreviewAccess = browserPreviewAccess, spaceLibraryAccess = spaceLibraryAccess, spacesAccess = spacesAccess, cacheManager = cacheManager ?: gatewayVm?.cacheManager, onUseLibraryFile = onUseLibraryFile,
     onSpeechChunk = onSpeechChunk,
     onTranscribeAudio = onTranscribeAudio,
     onCreateVoiceCall = onCreateVoiceCall, onCancelVoiceCall = onCancelVoiceCall,
@@ -1217,6 +1217,7 @@ internal fun MainContent(
   onRegenerateMessage: (String) -> Boolean = { false },
   generatedMediaAccess: GeneratedMediaAccess? = null,
   modelSettingsAccess: ai.xopc.mobile.gateway.ModelSettingsAccess? = null,
+  browserPreviewAccess: ai.xopc.mobile.gateway.BrowserPreviewAccess? = null,
   spaceLibraryAccess: ai.xopc.mobile.gateway.SpaceLibraryAccess? = null,
   spacesAccess: ai.xopc.mobile.gateway.SpacesAccess? = null,
   cacheManager: ai.xopc.mobile.gateway.MobileCacheManager? = null,
@@ -3359,6 +3360,9 @@ internal fun MainContent(
                   "models" -> if (profile != null && modelSettingsAccess != null) {
                     ModelSettingsScreen(profile, modelSettingsAccess, rootInsets, ::popCurrentRoute)
                   }
+                  "browser-vault" -> if (profile != null && browserPreviewAccess != null) {
+                    BrowserVaultSettingsScreen(profile, browserPreviewAccess, rootInsets, ::popCurrentRoute)
+                  }
                   "gateways" -> GatewayProfilesScreen(
                     connection, insets,
                     onBack = ::popCurrentRoute,
@@ -3393,6 +3397,7 @@ internal fun MainContent(
                     onBack = ::popCurrentRoute,
                     onOpenGateways = { navState.push(MobileRoute.Settings("gateways")) },
                     onOpenModelSettings = modelSettingsAccess?.let { { navState.push(MobileRoute.Settings("models")) } },
+                    onOpenBrowserVault = browserPreviewAccess?.let { { navState.push(MobileRoute.Settings("browser-vault")) } },
                     onOpenAppAbout = { navState.push(MobileRoute.Settings("about")) },
                     onOpenNotifications = if (profile != null && mobilePush != null) {
                       { navState.push(MobileRoute.Settings("notifications")) }
