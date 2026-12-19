@@ -30,12 +30,14 @@ struct LiveExecutionStatusBar: View {
 
     @State private var displayedText = ""
     @State private var displayedToken = 0
+    @State private var lastNonNilRunID: String?
     @State private var lastSwitchAt: Date = .distantPast
     @State private var hasShownServerStatus = false
     @State private var carouselIndex = 0
 
-    private let minDwellSeconds: TimeInterval = 0.65
-    private let carouselIntervalSeconds: TimeInterval = 3.2
+    private let minDwellSeconds: TimeInterval = 0.95
+    private let carouselIntervalSeconds: TimeInterval = 3.8
+    private let transitionDuration: Double = 0.36
 
     private var terminalStatus: String? {
         paused ? "suspended" : progress.terminalStatus
@@ -86,13 +88,13 @@ struct LiveExecutionStatusBar: View {
                     if isStopping {
                         ProgressView()
                             .controlSize(.mini)
-                            .frame(minWidth: 36, minHeight: 28)
+                            .frame(minWidth: 36, minHeight: 26)
                     } else {
                         Text(AppLocalization.string("停止", locale: locale))
                             .font(.caption.weight(.medium))
                             .foregroundStyle(mobileTheme.secondary)
                             .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
+                            .frame(minHeight: 26)
                             .background(mobileTheme.panel, in: Capsule())
                     }
                 }
@@ -103,10 +105,19 @@ struct LiveExecutionStatusBar: View {
             }
         }
         .padding(.vertical, 6)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
         .accessibilityElement(children: isActivelyRunning && onStop != nil ? .contain : .ignore)
         .accessibilityLabel(displayedText.isEmpty ? targetPrimaryLine : displayedText)
         .accessibilityIdentifier(isAssistantConversation ? "assistant-waiting" : "assistant-stages")
+        .onChange(of: progress.runID) { _, nextRunID in
+            guard let nextRunID else { return }
+            if let previous = lastNonNilRunID, previous != nextRunID {
+                hasShownServerStatus = progress.liveStatus != nil
+                lastSwitchAt = .distantPast
+                carouselIndex = 0
+            }
+            lastNonNilRunID = nextRunID
+        }
         .task(id: "\(targetPrimaryLine)|\(terminalStatus ?? "live")|\(progress.liveStatus?.seq ?? -1)") {
             let isServerStatus = progress.liveStatus != nil
             let promoteFromPlaceholder = isServerStatus && !hasShownServerStatus
@@ -154,31 +165,48 @@ struct LiveExecutionStatusBar: View {
     @MainActor
     private func applyTargetLine(_ nextLine: String, immediate: Bool, markServerStatus: Bool) async {
         let trimmed = nextLine.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, trimmed != displayedText else {
-            if markServerStatus {
-                hasShownServerStatus = true
-            }
+        guard !trimmed.isEmpty else {
+            if markServerStatus { hasShownServerStatus = true }
             return
         }
-        if !immediate {
-            let elapsed = Date().timeIntervalSince(lastSwitchAt)
-            if elapsed < minDwellSeconds {
-                let remaining = minDwellSeconds - elapsed
-                try? await Task.sleep(for: .seconds(remaining))
-                guard !Task.isCancelled else { return }
-            }
+        // Frame 0 already renders targetPrimaryLine when displayedText is empty;
+        // seed displayedText silently instead of triggering a duplicate slide-in jump.
+        if displayedText.isEmpty {
+            displayedText = trimmed
+            recordStatusSwitch(markServerStatus: markServerStatus)
+            return
         }
-        guard trimmed != displayedText else { return }
+        guard trimmed != displayedText else {
+            if markServerStatus { hasShownServerStatus = true }
+            return
+        }
+        guard await waitForDwellIfNeeded(immediate: immediate), trimmed != displayedText else { return }
+        recordStatusSwitch(markServerStatus: markServerStatus)
+        let transitionAnimation: Animation? = reduceMotion
+            ? nil
+            : .timingCurve(0.25, 0.1, 0.25, 1.0, duration: transitionDuration)
+        withAnimation(transitionAnimation) {
+            displayedText = trimmed
+            displayedToken += 1
+        }
+    }
+
+    @MainActor
+    private func waitForDwellIfNeeded(immediate: Bool) async -> Bool {
+        guard !immediate else { return true }
+        let elapsed = Date().timeIntervalSince(lastSwitchAt)
+        guard elapsed < minDwellSeconds else { return true }
+        try? await Task.sleep(for: .seconds(minDwellSeconds - elapsed))
+        return !Task.isCancelled
+    }
+
+    @MainActor
+    private func recordStatusSwitch(markServerStatus: Bool) {
         if markServerStatus {
             hasShownServerStatus = true
             lastSwitchAt = Date()
         } else if hasShownServerStatus {
             lastSwitchAt = Date()
-        }
-        let transitionAnimation = MobileMotion.animation(MobileMotion.standardDuration, reduceMotion: reduceMotion)
-        withAnimation(transitionAnimation) {
-            displayedText = trimmed
-            displayedToken += 1
         }
     }
 }
@@ -196,39 +224,73 @@ private struct LiveStatusMarqueeSlot: View {
         ZStack(alignment: .leading) {
             LiveStatusMarqueeLine(
                 text: text,
-                shimmerActive: shimmerActive,
                 marqueeActive: marqueeActive,
                 baseColor: baseColor,
-                highlightColor: highlightColor,
                 reduceMotion: reduceMotion
             )
             .id(token)
             .transition(
                 reduceMotion
-                    ? .opacity
+                    ? .identity
                     : .asymmetric(
-                        insertion: .offset(y: 8).combined(with: .opacity),
-                        removal: .offset(y: -8).combined(with: .opacity)
+                        insertion: .offset(y: 3.5).combined(with: .opacity),
+                        removal: .offset(y: -2.5).combined(with: .opacity)
                     )
             )
         }
-        .frame(maxWidth: .infinity, minHeight: 22, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: 22, maxHeight: 22, alignment: .leading)
         .clipped()
+        .overlay {
+            if shimmerActive, !reduceMotion {
+                LiveStatusShimmerSweep(highlightColor: highlightColor)
+                    .blendMode(.sourceAtop)
+                    .allowsHitTesting(false)
+            }
+        }
+        .compositingGroup()
+    }
+}
+
+private struct LiveStatusShimmerSweep: View {
+    let highlightColor: Color
+    @State private var phase: CGFloat = -0.7
+
+    var body: some View {
+        GeometryReader { proxy in
+            let width = max(proxy.size.width, 80)
+            let band = max(width * 0.42, 56)
+            LinearGradient(
+                stops: [
+                    .init(color: .clear, location: 0),
+                    .init(color: highlightColor.opacity(0.58), location: 0.5),
+                    .init(color: .clear, location: 1)
+                ],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
+            .frame(width: band)
+            .offset(x: phase * width - band * 0.5)
+        }
+        .onAppear {
+            phase = -0.7
+            let shimmerAnimation: Animation = .linear(duration: 2.4).repeatForever(autoreverses: false)
+            withAnimation(shimmerAnimation) {
+                phase = 1.7
+            }
+        }
     }
 }
 
 private struct LiveStatusMarqueeLine: View {
     let text: String
-    let shimmerActive: Bool
     let marqueeActive: Bool
     let baseColor: Color
-    let highlightColor: Color
     let reduceMotion: Bool
 
     @State private var containerWidth: CGFloat = 0
     @State private var textWidth: CGFloat = 0
+    @State private var marqueeArmed = false
     @State private var scrolling = false
-    @State private var shimmerPhase: CGFloat = -0.7
 
     private let gap: CGFloat = 32
 
@@ -242,21 +304,23 @@ private struct LiveStatusMarqueeLine: View {
 
     var body: some View {
         ZStack(alignment: .leading) {
-            if shouldScroll {
+            if marqueeActive, !reduceMotion {
                 HStack(spacing: gap) {
-                    shimmeringText
-                    shimmeringText
-                        .accessibilityHidden(true)
+                    plainLabel
+                    if marqueeArmed {
+                        plainLabel
+                            .accessibilityHidden(true)
+                    }
                 }
                 .fixedSize(horizontal: true, vertical: false)
                 .offset(x: scrolling ? -(textWidth + gap) : 0)
             } else {
-                shimmeringText
+                plainLabel
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: 22, maxHeight: 22, alignment: .leading)
         .background(
             plainLabel
                 .fixedSize(horizontal: true, vertical: false)
@@ -281,12 +345,18 @@ private struct LiveStatusMarqueeLine: View {
         .mask {
             if shouldScroll {
                 LinearGradient(
-                    stops: [
-                        .init(color: .clear, location: 0),
-                        .init(color: .black, location: 0.06),
-                        .init(color: .black, location: 0.92),
-                        .init(color: .clear, location: 1)
-                    ],
+                    stops: scrolling
+                        ? [
+                            .init(color: .clear, location: 0),
+                            .init(color: .black, location: 0.06),
+                            .init(color: .black, location: 0.92),
+                            .init(color: .clear, location: 1)
+                        ]
+                        : [
+                            .init(color: .black, location: 0),
+                            .init(color: .black, location: 0.90),
+                            .init(color: .clear, location: 1)
+                        ],
                     startPoint: .leading,
                     endPoint: .trailing
                 )
@@ -296,48 +366,16 @@ private struct LiveStatusMarqueeLine: View {
         }
         .task(id: "\(text)|\(shouldScroll)|\(textWidth.isFinite ? Int(textWidth) : 0)") {
             scrolling = false
+            marqueeArmed = false
             guard shouldScroll else { return }
-            try? await Task.sleep(for: .milliseconds(1200))
+            try? await Task.sleep(for: .milliseconds(1400))
             guard !Task.isCancelled else { return }
-            let duration = min(20, max(5.5, Double(textWidth + gap) / 36.0))
-            withAnimation(reduceMotion ? nil : .linear(duration: duration).repeatForever(autoreverses: false)) {
+            marqueeArmed = true
+            let duration = min(22, max(6.0, Double(textWidth + gap) / 34.0))
+            let scrollAnimation: Animation? = reduceMotion ? nil : .linear(duration: duration).repeatForever(autoreverses: false)
+            withAnimation(scrollAnimation) {
                 scrolling = true
             }
-        }
-        .task(id: "\(shimmerActive)|\(reduceMotion)") {
-            shimmerPhase = -0.7
-            guard shimmerActive, !reduceMotion else { return }
-            withAnimation(reduceMotion ? nil : .linear(duration: 2.0).repeatForever(autoreverses: false)) {
-                shimmerPhase = 1.7
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var shimmeringText: some View {
-        if shimmerActive, !reduceMotion {
-            plainLabel
-                .overlay {
-                    GeometryReader { proxy in
-                        let width = max(proxy.size.width, 60)
-                        let band = max(width * 0.42, 48)
-                        LinearGradient(
-                            stops: [
-                                .init(color: .clear, location: 0),
-                                .init(color: highlightColor.opacity(0.68), location: 0.5),
-                                .init(color: .clear, location: 1)
-                            ],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                        .frame(width: band)
-                        .offset(x: shimmerPhase * width - band * 0.5)
-                    }
-                    .allowsHitTesting(false)
-                }
-                .mask(plainLabel)
-        } else {
-            plainLabel
         }
     }
 

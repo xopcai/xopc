@@ -9,9 +9,11 @@ import {
 } from '../common/chatLiveActivity';
 import { XopcAssistantAvatar } from './AssistantAvatar';
 
-const LIVE_STATUS_MIN_DWELL_MS: number = 650;
-const LIVE_STATUS_CAROUSEL_MS: number = 3200;
-const LIVE_STATUS_TRANSITION_MS: number = 220;
+const LIVE_STATUS_MIN_DWELL_MS: number = 950;
+const LIVE_STATUS_CAROUSEL_MS: number = 3800;
+const LIVE_STATUS_ENTER_MS: number = 360;
+const LIVE_STATUS_EXIT_MS: number = 250;
+const LIVE_STATUS_PULSE_MS: number = 1400;
 
 function fallbackStatusResource(key: string): Resource {
   switch (key) {
@@ -65,18 +67,15 @@ export struct XopcChatStepsView {
   @Param onStop: () => void = (): void => {};
 
   @Local displayedText: string = '';
-  @Local exitingText: string = '';
-  @Local enterOffsetY: number = 0;
-  @Local enterOpacity: number = 1;
-  @Local exitOffsetY: number = 0;
-  @Local exitOpacity: number = 0;
+  @Local slotParity: number = 0;
+  @Local slot0Text: string = '';
+  @Local slot1Text: string = '';
   @Local shimmerGlow: boolean = false;
 
   private lastSwitchMs: number = 0;
   private hasShownServerStatus: boolean = false;
   private pendingTimer: number = -1;
   private carouselTimer: number = -1;
-  private exitTimer: number = -1;
   private carouselIndex: number = 0;
   private mounted: boolean = false;
 
@@ -92,11 +91,15 @@ export struct XopcChatStepsView {
     return this.staged ? undefined : chatAssistantAmbientStatus(this.row);
   }
 
-  @Computed get fallbackResource(): Resource {
+  @Computed get fallbackKey(): string {
     if (!this.staged) {
-      return fallbackStatusResource(this.ambientStatus?.key || 'agent_live_thinking');
+      return this.ambientStatus?.key || 'agent_live_thinking';
     }
-    return fallbackStatusResource(chatAgentLiveStatusKey(this.row));
+    return chatAgentLiveStatusKey(this.row);
+  }
+
+  @Computed get fallbackResource(): Resource {
+    return fallbackStatusResource(this.fallbackKey);
   }
 
   @Computed get terminalResource(): Resource {
@@ -116,8 +119,11 @@ export struct XopcChatStepsView {
     return chatLiveDisplayLines(this.row, !this.staged, '');
   }
 
-  @Computed get serverSignature(): string {
-    return this.serverLines.join('\u001f');
+  @Computed get statusSignature(): string {
+    if (this.serverLines.length > 0) {
+      return 's:' + this.serverLines.join('\u001f');
+    }
+    return 'f:' + this.fallbackKey;
   }
 
   aboutToAppear(): void {
@@ -132,7 +138,7 @@ export struct XopcChatStepsView {
     this.clearTimers();
   }
 
-  @Monitor('serverSignature', 'stageStatus')
+  @Monitor('statusSignature', 'stageStatus')
   onStatusSourceChange(): void {
     this.syncDisplayedText(false);
     this.syncCarousel();
@@ -147,21 +153,31 @@ export struct XopcChatStepsView {
   private clearTimers(): void {
     if (this.pendingTimer !== -1) { clearTimeout(this.pendingTimer); this.pendingTimer = -1; }
     if (this.carouselTimer !== -1) { clearInterval(this.carouselTimer); this.carouselTimer = -1; }
-    if (this.exitTimer !== -1) { clearTimeout(this.exitTimer); this.exitTimer = -1; }
+  }
+
+  private resolveFallbackText(): string {
+    try {
+      const raw = this.getUIContext().getHostContext()?.resourceManager.getStringSync(this.fallbackResource) ?? '';
+      return raw.trim().replace(/[….]+$/, '').trim();
+    } catch (_) {
+      return '';
+    }
   }
 
   private syncDisplayedText(immediate: boolean): void {
-    const target = this.serverLines[0] || '';
+    const hasServer = this.serverLines.length > 0;
+    const target = hasServer ? this.serverLines[0] : this.resolveFallbackText();
     if (!target) {
       if (this.pendingTimer !== -1) { clearTimeout(this.pendingTimer); this.pendingTimer = -1; }
-      this.displayedText = '';
-      this.exitingText = '';
-      this.hasShownServerStatus = false;
+      if (!hasServer) this.hasShownServerStatus = false;
       return;
     }
-    const promoteFromPlaceholder = !this.hasShownServerStatus;
-    this.hasShownServerStatus = true;
-    this.scheduleTransition(target, immediate || !this.displayedText || promoteFromPlaceholder);
+    const promoteFromPlaceholder = hasServer && !this.hasShownServerStatus;
+    if (hasServer) {
+      this.hasShownServerStatus = true;
+    }
+    const isInitialSeed = immediate && !this.displayedText;
+    this.scheduleTransition(target, immediate || !this.displayedText || promoteFromPlaceholder, isInitialSeed);
   }
 
   private syncCarousel(): void {
@@ -172,11 +188,11 @@ export struct XopcChatStepsView {
       if (!this.mounted || this.serverLines.length <= 1) return;
       this.carouselIndex = (this.carouselIndex + 1) % this.serverLines.length;
       const next = this.serverLines[this.carouselIndex];
-      if (next) this.scheduleTransition(next, false);
+      if (next) this.scheduleTransition(next, false, false);
     }, LIVE_STATUS_CAROUSEL_MS);
   }
 
-  private scheduleTransition(target: string, immediate: boolean): void {
+  private scheduleTransition(target: string, immediate: boolean, initialSeed: boolean): void {
     const trimmed = target.trim();
     if (!trimmed || trimmed === this.displayedText) return;
     if (this.pendingTimer !== -1) { clearTimeout(this.pendingTimer); this.pendingTimer = -1; }
@@ -184,41 +200,46 @@ export struct XopcChatStepsView {
     if (!immediate && this.lastSwitchMs > 0 && elapsed < LIVE_STATUS_MIN_DWELL_MS) {
       this.pendingTimer = setTimeout((): void => {
         this.pendingTimer = -1;
-        if (this.mounted) this.commitTransition(trimmed);
+        if (this.mounted) this.commitTransition(trimmed, false);
       }, LIVE_STATUS_MIN_DWELL_MS - elapsed);
       return;
     }
-    this.commitTransition(trimmed);
+    this.commitTransition(trimmed, initialSeed);
   }
 
-  private commitTransition(nextText: string): void {
+  private commitTransition(nextText: string, initialSeed: boolean): void {
     if (nextText === this.displayedText) return;
     const previous = this.displayedText;
-    this.lastSwitchMs = Date.now();
-    if (!previous || !this.animateDots) {
-      this.exitingText = '';
-      this.displayedText = nextText;
-      this.enterOffsetY = 0;
-      this.enterOpacity = 1;
+    this.displayedText = nextText;
+    if (initialSeed || !previous || !this.animateDots) {
+      if (this.slotParity === 0) {
+        this.slot0Text = nextText;
+      } else {
+        this.slot1Text = nextText;
+      }
+      if (this.hasShownServerStatus) {
+        this.lastSwitchMs = Date.now();
+      }
       return;
     }
-    if (this.exitTimer !== -1) { clearTimeout(this.exitTimer); this.exitTimer = -1; }
-    this.exitingText = previous;
-    this.exitOffsetY = 0;
-    this.exitOpacity = 1;
-    this.displayedText = nextText;
-    this.enterOffsetY = 8;
-    this.enterOpacity = 0;
-    this.getUIContext().animateTo({ duration: LIVE_STATUS_TRANSITION_MS, curve: Curve.EaseOut }, (): void => {
-      this.exitOffsetY = -8;
-      this.exitOpacity = 0;
-      this.enterOffsetY = 0;
-      this.enterOpacity = 1;
-    });
-    this.exitTimer = setTimeout((): void => {
-      this.exitTimer = -1;
-      if (this.mounted) this.exitingText = '';
-    }, LIVE_STATUS_TRANSITION_MS + 20);
+    this.lastSwitchMs = Date.now();
+    if (this.slotParity === 0) {
+      this.slot1Text = nextText;
+      this.slotParity = 1;
+    } else {
+      this.slot0Text = nextText;
+      this.slotParity = 0;
+    }
+  }
+
+  private lineTransition(): TransitionEffect {
+    if (!this.animateDots) return TransitionEffect.IDENTITY;
+    return TransitionEffect.asymmetric(
+      TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: 3.5 }))
+        .animation({ duration: LIVE_STATUS_ENTER_MS, curve: Curve.EaseInOut }),
+      TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: -2.5 }))
+        .animation({ duration: LIVE_STATUS_EXIT_MS, curve: Curve.EaseOut }),
+    );
   }
 
   @Builder
@@ -234,7 +255,7 @@ export struct XopcChatStepsView {
         fromStart: true,
         step: 4,
         loop: -1,
-        delay: 1200,
+        delay: 1400,
         fadeout: true,
         marqueeStartPolicy: MarqueeStartPolicy.DEFAULT,
       })
@@ -264,32 +285,40 @@ export struct XopcChatStepsView {
         )
       } else {
         Stack({ alignContent: Alignment.Start }) {
-          if (this.exitingText) {
+          if (this.slotParity === 0) {
             Stack({ alignContent: Alignment.Start }) {
-              this.statusText(this.exitingText, this.colors.secondary, false)
+              this.statusText(
+                this.slot0Text || this.fallbackResource,
+                this.colors.secondary,
+                this.animateDots,
+              )
             }
-            .translate({ y: this.exitOffsetY })
-            .opacity(this.exitOpacity)
+            .width('100%')
+            .height(22)
+            .transition(this.lineTransition())
+          } else {
+            Stack({ alignContent: Alignment.Start }) {
+              this.statusText(
+                this.slot1Text || this.fallbackResource,
+                this.colors.secondary,
+                this.animateDots,
+              )
+            }
+            .width('100%')
+            .height(22)
+            .transition(this.lineTransition())
           }
-          Stack({ alignContent: Alignment.Start }) {
-            this.statusText(
-              this.displayedText || this.fallbackResource,
-              this.colors.secondary,
-              this.animateDots,
-            )
-          }
-          .translate({ y: this.enterOffsetY })
-          .opacity(this.enterOpacity * (this.animateDots && this.shimmerGlow ? 0.56 : 1.0))
-          .animation({
-            duration: this.animateDots ? 1050 : 0,
-            curve: Curve.EaseInOut,
-            iterations: this.animateDots ? -1 : 1,
-            playMode: PlayMode.Alternate,
-          })
         }
         .layoutWeight(1)
-        .constraintSize({ minHeight: 22 })
+        .height(22)
         .clip(true)
+        .opacity(this.animateDots && this.shimmerGlow ? 0.64 : 1.0)
+        .animation({
+          duration: this.animateDots ? LIVE_STATUS_PULSE_MS : 0,
+          curve: Curve.EaseInOut,
+          iterations: this.animateDots ? -1 : 1,
+          playMode: PlayMode.Alternate,
+        })
         if (this.canStop) {
           Button({ type: ButtonType.Capsule }) {
             if (this.stopping) {
@@ -313,6 +342,7 @@ export struct XopcChatStepsView {
     }
     .id('chat-waiting-' + this.row.id)
     .width('100%')
+    .constraintSize({ minHeight: 28 })
     .padding({ top: 6, bottom: 6 })
     .alignItems(VerticalAlign.Center)
     .accessibilityText(this.accessibilityStatusText)

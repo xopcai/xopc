@@ -4,11 +4,14 @@ import ai.xopc.mobile.R
 import android.graphics.Bitmap
 import android.os.SystemClock
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -20,6 +23,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
@@ -50,8 +55,11 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 
-private const val LIVE_STATUS_MIN_DWELL_MS = 650L
-private const val LIVE_STATUS_CAROUSEL_MS = 3200L
+private const val LIVE_STATUS_MIN_DWELL_MS = 950L
+private const val LIVE_STATUS_CAROUSEL_MS = 3800L
+private const val LIVE_STATUS_ENTER_MS = 360
+private const val LIVE_STATUS_EXIT_MS = 240
+private val LIVE_STATUS_SOFT_EASING = CubicBezierEasing(0.25f, 0.1f, 0.25f, 1.0f)
 
 @Composable
 internal fun LiveExecutionStatusBar(
@@ -89,9 +97,20 @@ internal fun LiveExecutionStatusBar(
   }
   val targetPrimary = candidateLines.firstOrNull().orEmpty().ifBlank { fallbackText.trimEnd('…', '.') }
 
-  var displayedText by remember(progress.runId) { mutableStateOf(targetPrimary) }
-  var lastSwitchMs by remember(progress.runId) { mutableLongStateOf(0L) }
-  var hasShownServerStatus by remember(progress.runId) { mutableStateOf(progress.liveStatus != null) }
+  var displayedText by remember { mutableStateOf(targetPrimary) }
+  var lastNonNullRunId by remember { mutableStateOf(progress.runId) }
+  var lastSwitchMs by remember { mutableLongStateOf(0L) }
+  var hasShownServerStatus by remember { mutableStateOf(progress.liveStatus != null) }
+
+  LaunchedEffect(progress.runId) {
+    val nextRunId = progress.runId ?: return@LaunchedEffect
+    val previousRunId = lastNonNullRunId
+    if (previousRunId != null && previousRunId != nextRunId) {
+      hasShownServerStatus = progress.liveStatus != null
+      lastSwitchMs = 0L
+    }
+    lastNonNullRunId = nextRunId
+  }
 
   LaunchedEffect(targetPrimary, terminalStatus, progress.liveStatus?.seq) {
     val trimmed = targetPrimary.trim()
@@ -122,6 +141,10 @@ internal fun LiveExecutionStatusBar(
     var index = 0
     while (true) {
       delay(LIVE_STATUS_CAROUSEL_MS)
+      val elapsed = System.currentTimeMillis() - lastSwitchMs
+      if (lastSwitchMs > 0L && elapsed < LIVE_STATUS_MIN_DWELL_MS) {
+        delay(LIVE_STATUS_MIN_DWELL_MS - elapsed)
+      }
       index = (index + 1) % candidateLines.size
       val next = candidateLines[index].trim()
       if (next.isNotEmpty() && next != displayedText) {
@@ -138,11 +161,28 @@ internal fun LiveExecutionStatusBar(
   }
   val highlightColor = MaterialTheme.colorScheme.onSurface
 
+  val shimmerFraction: Float? = if (animate) {
+    val transition = rememberInfiniteTransition(label = "live-status-shimmer")
+    val fraction by transition.animateFloat(
+      initialValue = -0.6f,
+      targetValue = 1.6f,
+      animationSpec = infiniteRepeatable(
+        animation = tween(durationMillis = 2400, easing = LinearEasing),
+        repeatMode = RepeatMode.Restart,
+      ),
+      label = "live-status-shimmer-x",
+    )
+    fraction
+  } else {
+    null
+  }
+
   Row(
     horizontalArrangement = Arrangement.spacedBy(10.dp),
     verticalAlignment = Alignment.CenterVertically,
     modifier = modifier
       .fillMaxWidth()
+      .heightIn(min = 28.dp)
       .padding(vertical = 6.dp)
       .semantics(mergeDescendants = true) { contentDescription = displayedText }
       .testTag(if (isAssistantChat) "assistant-waiting" else "assistant-stages"),
@@ -168,22 +208,29 @@ internal fun LiveExecutionStatusBar(
       )
     }
 
-    Box(modifier = Modifier.weight(1f).clipToBounds()) {
+    Box(
+      contentAlignment = Alignment.CenterStart,
+      modifier = Modifier.weight(1f).height(22.dp).clipToBounds(),
+    ) {
       AnimatedContent(
         targetState = displayedText,
+        contentAlignment = Alignment.CenterStart,
         transitionSpec = {
-          if (motionAllowed) {
-            (slideInVertically(animationSpec = tween(220)) { it / 2 } + fadeIn(tween(220))) togetherWith
-              (slideOutVertically(animationSpec = tween(180)) { -it / 2 } + fadeOut(tween(180)))
+          val transform = if (motionAllowed) {
+            (slideInVertically(animationSpec = tween(LIVE_STATUS_ENTER_MS, easing = LIVE_STATUS_SOFT_EASING)) { it / 6 } +
+              fadeIn(tween(LIVE_STATUS_ENTER_MS - 20, delayMillis = 40, easing = LIVE_STATUS_SOFT_EASING))) togetherWith
+              (slideOutVertically(animationSpec = tween(LIVE_STATUS_EXIT_MS, easing = LIVE_STATUS_SOFT_EASING)) { -it / 8 } +
+                fadeOut(tween(LIVE_STATUS_EXIT_MS - 20, easing = LIVE_STATUS_SOFT_EASING)))
           } else {
-            fadeIn(tween(120)) togetherWith fadeOut(tween(120))
+            fadeIn(tween(0)) togetherWith fadeOut(tween(0))
           }
+          transform.using(SizeTransform(clip = false) { _, _ -> snap() })
         },
         label = "live-execution-ticker",
       ) { line ->
         LiveStatusShimmerMarqueeText(
           text = line,
-          shimmerActive = animate,
+          shimmerFraction = shimmerFraction,
           marqueeActive = animate,
           baseColor = baseColor,
           highlightColor = highlightColor,
@@ -215,30 +262,20 @@ internal fun LiveExecutionStatusBar(
 @Composable
 private fun LiveStatusShimmerMarqueeText(
   text: String,
-  shimmerActive: Boolean,
+  shimmerFraction: Float?,
   marqueeActive: Boolean,
   baseColor: Color,
   highlightColor: Color,
 ) {
   var widthPx by remember { mutableStateOf(240f) }
-  val shimmerBrush: Brush? = if (shimmerActive) {
-    val transition = rememberInfiniteTransition(label = "live-status-shimmer")
-    val fraction by transition.animateFloat(
-      initialValue = -0.6f,
-      targetValue = 1.6f,
-      animationSpec = infiniteRepeatable(
-        animation = tween(durationMillis = 2000, easing = LinearEasing),
-        repeatMode = RepeatMode.Restart,
-      ),
-      label = "live-status-shimmer-x",
-    )
+  val shimmerBrush: Brush? = if (shimmerFraction != null) {
     val span = maxOf(widthPx, 120f)
     val band = maxOf(span * 0.42f, 96f)
-    val center = fraction * span
+    val center = shimmerFraction * span
     Brush.linearGradient(
       colors = listOf(
         baseColor,
-        highlightColor.copy(alpha = 0.85f),
+        highlightColor.copy(alpha = 0.68f),
         baseColor,
       ),
       start = Offset(center - band * 0.5f, 0f),
@@ -265,7 +302,7 @@ private fun LiveStatusShimmerMarqueeText(
       .onSizeChanged { widthPx = it.width.toFloat().coerceAtLeast(1f) }
       .then(
         if (marqueeActive) {
-          Modifier.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 1200)
+          Modifier.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 1400)
         } else {
           Modifier
         },
