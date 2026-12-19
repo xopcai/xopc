@@ -12,6 +12,7 @@ import {
   buildAgentOverlayVisibilityScript,
   buildElementPickerScript,
 } from './agent-overlay.js';
+import { buildEmbeddedDomScript } from './observe-script.js';
 
 describe('agent-overlay scripts', () => {
   afterEach(() => {
@@ -44,6 +45,25 @@ describe('agent-overlay scripts', () => {
     expect(shadow?.getElementById('spark')?.querySelector('svg')).not.toBeNull();
     // Trusted Types CSP safety: must never use innerHTML.
     expect(script).not.toContain('innerHTML');
+  });
+
+  it('observes site controls and excludes the app overlay Stop button', () => {
+    (0, eval)(buildAgentOverlayScript({ phase: 'acting' }));
+    const stop = document.getElementById(AGENT_OVERLAY_HOST_ID)!.shadowRoot!.getElementById('stop-btn')!;
+    vi.spyOn(stop, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 32, 32));
+
+    const host = document.createElement('div');
+    const siteButton = document.createElement('button');
+    siteButton.textContent = 'Continue to site';
+    vi.spyOn(siteButton, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 32, 32));
+    host.attachShadow({ mode: 'open' }).append(siteButton);
+    document.body.append(host);
+    try {
+      const observation = (0, eval)(buildEmbeddedDomScript({ op: 'observe' })) as { nodes: Array<{ name: string }> };
+      expect(observation.nodes.map(node => node.name)).toEqual(['Continue to site']);
+    } finally {
+      host.remove();
+    }
   });
 
   it('invokes CDP stop binding and DOM event when Stop button is clicked', () => {

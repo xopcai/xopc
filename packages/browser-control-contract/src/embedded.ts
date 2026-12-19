@@ -586,6 +586,21 @@ export const DESKTOP_MANAGED_BROWSER_DESCRIPTOR = {
             ok: { type: 'boolean' },
             result: { type: 'object', additionalProperties: true },
             vault: { type: 'object', additionalProperties: true },
+            tabs: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  id: { type: 'string' },
+                  url: { type: 'string' },
+                  title: { type: 'string' },
+                  active: { type: 'boolean' },
+                },
+                required: ['id', 'url', 'title', 'active'],
+                additionalProperties: false,
+              },
+            },
+            screencastStarted: { type: 'boolean' },
             frame: { type: 'object', additionalProperties: true },
             viewport: { type: 'object', additionalProperties: true },
             error: { type: 'object', additionalProperties: true },

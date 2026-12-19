@@ -2,6 +2,8 @@
 
 基于 2026-12-19 的 xopc 工作树。供设计走查、QA 回归和问题定位使用。用同一套场景检查用户能否识别正在操作的浏览器、知道谁持有控制权，并在任务结束后拿到可验证的结果。
 
+[打开交互页面](browser-use-interaction-playbook.html)。更新本文后运行 `node scripts/render-browser-use-playbook.mjs` 重新生成页面。
+
 - [浏览器与入口](#浏览器与入口)
 - [状态和操作](#状态和操作)
 - [场景卡](#场景卡)
@@ -203,15 +205,45 @@ flowchart LR
 | Electron 全链路 | `pnpm run test:electron:browser-use:e2e` |
 | Chrome Profile 隔离与媒体 | `pnpm run test:chrome:browser-use:e2e` |
 
-生产构建完成后，Web 脚本可用 `pnpm exec tsx scripts/verify-browser-interaction-e2e.mts --snapshot-only` 验证快照，用 `--verify-video` 验证视频与 DataChannel。Electron 的 `--electron --verify-site-login` 额外覆盖测试站点的凭据保存和填入。命令细节见 [交互夹具](../../scripts/verify-browser-interaction-e2e.mts)。
+Web 全链路使用 Playwright 配套的 Chromium。首次运行可用 `pnpm exec playwright-core install chromium` 安装。生产构建完成后，Web 脚本可用 `pnpm exec tsx scripts/verify-browser-interaction-e2e.mts --snapshot-only` 验证快照，用 `--verify-video` 验证视频与 DataChannel。Electron 的 `--electron --verify-site-login` 额外覆盖测试站点的凭据保存和填入。命令细节见 [交互夹具](../../scripts/verify-browser-interaction-e2e.mts)。
 
 ## 本轮验证与待补场景
 
+### Web 与 Electron 全链路
+
+2026-12-19 在 macOS 上使用实际 Gateway、本地测试站点和脚本化模型，从聊天输入框发起任务。两个客户端都跑通了接管、交还、停止和结果交付。下表的计时来自各一次运行，适用于复测对照。
+
+| 环境 | 预览方式 | 通过检查 | 协助提示就绪 | 交还至首个下载请求 |
+| --- | --- | ---: | ---: | ---: |
+| Web 默认 | JPEG 快照 | 26 | 369 ms | 618 ms |
+| Web 视频验证 | WebRTC + DataChannel 输入 | 27 | 87 ms | 690 ms |
+| Web 强制快照 | JPEG + HTTP 输入 | 27 | 87 ms | 591 ms |
+| Electron | 原生 WebContentsView | 20 | 79 ms | 277 ms |
+
+「协助提示就绪」从测试模型请求人工协助计到聊天接管按钮可用。「交还至首个下载请求」从点击交还计到站点收到第一个 CSV 请求。
+
+| 检查 | 两端实际看到的结果 |
+| --- | --- |
+| 接管 | 聊天按钮进入原会话。另一观看端的画面请求进入隐私暂停，争抢控制被拒绝。Web 使用独立的 390 × 844 浏览器客户端输入中文。Electron 在原生页面验证 Vault 的账号、密码、2FA 填入和中文输入 |
+| 交还 | 旧会话的交还请求被拒绝。有效交还续跑原任务。主动接管、释放再取得租约后，两个并行交还都返回同一等待记录，Agent 只续跑一次 |
+| 停止 | 聊天「停止任务」结束运行。刷新后 Gateway 仍返回 `stopped`，页面活动已结束 |
+| 结果交付 | 两个独立 CSV 在刷新后分别可取回，SHA-256 与测试源文件一致。中断第二份时，结果明确显示一份可用、一份失败 |
+| 站点错误与确认 | 两端都能显示 OAuth 回调地址错误，历史只保留脱敏内容。Web 另验证跨域导航、表单与上传审批，包括拒绝零写入和目标变化后重新确认 |
+
+### 已修复的阻塞
+
+- 回归脚本仍请求已移除的 `PATCH /api/onboarding/work-discovery`，初始化收到 404。已移除这个前置动作，并将设置、聊天活动、接管、键盘和停止的测试入口对齐当前界面。
+- Web 回归改用 Playwright 配套 Chromium，并先关闭测试 Gateway，再回收客户端和测试站点。默认、视频和快照三轮都正常退出。
+- Electron 的端点响应携带 `tabs` 和 `screencastStarted`，旧响应 schema 将这些字段视为非法。已将两项加入严格契约，并测试非法字段类型仍会被拒绝。
+- Electron DOM 观察曾穿透应用浮层，将自己的 Stop 按钮当成站点控件。该控件导致无交互控件的 OAuth 错误页跳过了错误探测。观察器现在排除应用浮层与元素拾取器，真实站点的开放 Shadow DOM 控件仍可观察。
+
+### 其他覆盖和待验证
+
+- 本次修复相关的契约、浮层隔离、Electron 驱动和 Gateway 集成测试共 52 项通过。
 - Web 定向单测 7 个文件、28 项通过。涵盖活动卡与浮条、恢复按钮互斥、快照回退、接管 IME 及设置界面。
 - 浏览器运行时、扩展驱动和带鉴权的 Gateway 定向测试 6 个文件、27 项通过。覆盖协助续跑、接管隐私、控制租约、配置和 Vault。
 - Electron 标签和执行器、Web 标签、驱动就绪及扩展预览的 5 个测试文件共 42 项通过。HarmonyOS 接管状态与坐标的 10 项单测通过。
 - Chrome 隔离 Profile 的实浏览器脚本通过。验证同 Profile 的多窗口隔离、关标签、暂停及恢复，还有登录页和结算页的 JPEG 与 WebRTC 预览。
-- Node、Web 和 Electron 构建通过。Web 全链路的仓库脚本在初始化阶段请求已移除的 `PATCH /api/onboarding/work-discovery`，Gateway 返回 404。临时调整初始化和设置入口后，Web 仍在清除登录态输入框超时，Electron 发出聊天请求后未观测到运行中的浏览器目标。两条全链路本轮均未判为通过。
 - 移动端真机键盘、手势、生物识别与弱网，本轮依据代码走查和定向单测。生产 Chrome 跨设备交还、真实服务商 CDP 和云浏览器也需要在对应环境复测。
 
 ### 设计走查发现
