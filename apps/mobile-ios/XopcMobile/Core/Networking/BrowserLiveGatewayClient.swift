@@ -144,9 +144,24 @@ extension GatewayClient {
             timeout: 12
         )
         guard envelope.ok == true, let payload = envelope.payload else {
-            throw GatewayClientError.server(envelope.error?.message ?? "交还浏览器控制权失败")
+            throw GatewayClientError.server(envelope.error?.message ?? "交给助手继续失败")
         }
         return payload
+    }
+
+    /// Resumes a pending Chrome extension assistance wait from a paired client (such as iOS).
+    /// Gateway exposes `/api/browser/extension/:conversationId/resume` for paired clients,
+    /// whereas `/handback` is restricted to the Chrome extension device principal itself.
+    func handbackExtension(conversationId: String) async throws {
+        let segment = try pathSegment(conversationId)
+        let envelope: ManagedStopEnvelope = try await request(
+            path: "/api/browser/extension/\(segment)/resume",
+            method: "POST",
+            timeout: 12
+        )
+        guard envelope.ok == true else {
+            throw GatewayClientError.server(envelope.error?.message ?? "无法继续电脑 Chrome 任务")
+        }
     }
 
     func setManagedBrowserViewport(

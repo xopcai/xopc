@@ -9,6 +9,7 @@ import {
   BrowserLiveStatus,
   BrowserViewportPreset,
   clampSurfaceTransform,
+  isSensitiveFinancialOrigin,
   parseBrowserLiveStatus,
   parseBrowserLiveUpdatedEvent,
   parseRemoteFocusInfo,
@@ -270,6 +271,19 @@ export interface BrowserVaultLogin {
   usernameHint: string;
   hasTotp: boolean;
   policy?: string;
+  sensitiveOrigin?: boolean;
+}
+
+function normalizeVaultLogin(entry: BrowserVaultLogin): BrowserVaultLogin {
+  return {
+    id: entry.id,
+    origin: entry.origin,
+    label: entry.label,
+    usernameHint: entry.usernameHint,
+    hasTotp: entry.hasTotp === true,
+    policy: entry.policy,
+    sensitiveOrigin: entry.sensitiveOrigin === true || isSensitiveFinancialOrigin(entry.origin),
+  };
 }
 
 export interface BrowserVaultKeyProtection {
@@ -320,6 +334,10 @@ interface VaultCreateBody {
   policy?: string;
 }
 
+interface VaultUpdateBody {
+  policy: string;
+}
+
 interface VaultSaveEntryPayload {
   entry: BrowserVaultLogin;
 }
@@ -334,7 +352,9 @@ export class BrowserLiveAccess {
       + '&clientId=' + encodeURIComponent(clientId) + '&epoch=' + epoch;
     const data = JSON.parse(await gatewaySession.request('/api/browser/vault' + query, 'GET')) as ManagedApiEnvelope;
     if (!data.ok || !data.payload) throw new Error('VAULT_UNAVAILABLE');
-    return (data.payload as BrowserVaultListPayload).entries.filter((login: BrowserVaultLogin): boolean => login.origin === origin);
+    return (data.payload as BrowserVaultListPayload).entries
+      .filter((login: BrowserVaultLogin): boolean => login.origin === origin)
+      .map((login: BrowserVaultLogin): BrowserVaultLogin => normalizeVaultLogin(login));
   }
 
   async vaultFill(conversationId: string, clientId: string, epoch: number, credentialId: string,
@@ -362,13 +382,18 @@ export class BrowserLiveAccess {
     const path = '/api/browser/managed/' + encodeURIComponent(conversationId) + '/vault-save';
     const data = JSON.parse(await gatewaySession.request(path, 'POST', JSON.stringify(body))) as ManagedApiEnvelope;
     if (!data.ok || !data.payload) throw new Error(data.error?.message || 'VAULT_SAVE_FAILED');
-    return (data.payload as VaultSaveEntryPayload).entry;
+    return normalizeVaultLogin((data.payload as VaultSaveEntryPayload).entry);
   }
 
   async vaultListAll(): Promise<BrowserVaultListPayload> {
     const data = JSON.parse(await gatewaySession.request('/api/browser/vault', 'GET')) as ManagedApiEnvelope;
     if (!data.ok || !data.payload) throw new Error(data.error?.message || 'VAULT_UNAVAILABLE');
-    return data.payload as BrowserVaultListPayload;
+    const payload = data.payload as BrowserVaultListPayload;
+    return {
+      entries: (payload.entries ?? []).map((login: BrowserVaultLogin): BrowserVaultLogin => normalizeVaultLogin(login)),
+      canManage: payload.canManage,
+      keyProtection: payload.keyProtection,
+    };
   }
 
   async vaultCreate(
@@ -384,7 +409,16 @@ export class BrowserLiveAccess {
     if (totpSecret && totpSecret.trim().length > 0) body.totpSecret = totpSecret.trim();
     const data = JSON.parse(await gatewaySession.request('/api/browser/vault', 'POST', JSON.stringify(body))) as ManagedApiEnvelope;
     if (!data.ok || !data.payload) throw new Error(data.error?.message || 'VAULT_CREATE_FAILED');
-    return (data.payload as VaultSaveEntryPayload).entry;
+    return normalizeVaultLogin((data.payload as VaultSaveEntryPayload).entry);
+  }
+
+  async vaultUpdate(id: string, policy: string): Promise<BrowserVaultLogin> {
+    const body: VaultUpdateBody = { policy };
+    const data = JSON.parse(
+      await gatewaySession.request('/api/browser/vault/' + encodeURIComponent(id), 'PATCH', JSON.stringify(body))
+    ) as ManagedApiEnvelope;
+    if (!data.ok || !data.payload) throw new Error(data.error?.message || 'VAULT_UPDATE_FAILED');
+    return normalizeVaultLogin((data.payload as VaultSaveEntryPayload).entry);
   }
 
   async vaultDelete(id: string): Promise<void> {
@@ -456,6 +490,19 @@ export class BrowserLiveAccess {
     const parsed = parseEnvelopeStatus(raw);
     if (!parsed) throw new Error('INVALID_BROWSER_STATUS');
     return parsed;
+  }
+
+  async handbackExtension(conversationId: string): Promise<void> {
+    const raw = await gatewaySession.request(
+      '/api/browser/extension/' + encodeURIComponent(conversationId) + '/resume',
+      'POST'
+    );
+    if (raw) {
+      const envelope = JSON.parse(raw) as ManagedApiEnvelope;
+      if (envelope.ok === false) {
+        throw new Error(envelope.error?.message || envelope.error?.code || 'EXTENSION_HANDBACK_FAILED');
+      }
+    }
   }
 
   async setViewportPreset(
@@ -596,8 +643,10 @@ export class XopcBrowserLiveController implements XopcLiveWebBridge {
   @Trace panOffsetX: number = 0;
   @Trace panOffsetY: number = 0;
   @Trace focusPulseRevision: number = 0;
+  @Trace backgroundPrivacyShield: boolean = false;
 
   private pendingTakeover?: BrowserLiveStatus;
+  private backgroundResumeConversationId: string = '';
   private readonly access: BrowserLiveAccess;
   private conversationStatuses: Map<string, BrowserLiveStatus> = new Map<string, BrowserLiveStatus>();
   private webBridgeSender?: (rawJson: string) => void;
@@ -884,7 +933,9 @@ export class XopcBrowserLiveController implements XopcLiveWebBridge {
         this.dragSliderMode = false;
         this.focus = undefined;
         this.resetZoom();
-        this.applyPrivacyMode(false);
+        if (!this.backgroundPrivacyShield) {
+          this.applyPrivacyMode(false);
+        }
         this.displayMode = 'watch';
       }
       this.status = next;
@@ -981,6 +1032,8 @@ export class XopcBrowserLiveController implements XopcLiveWebBridge {
     }
     this.conversationId = conversationId;
     this.displayMode = mode;
+    this.backgroundPrivacyShield = false;
+    this.backgroundResumeConversationId = '';
     this.stopInlineThumbnailLoop(false);
     this.errorMessage = '';
     this.resetZoom();
@@ -1010,6 +1063,8 @@ export class XopcBrowserLiveController implements XopcLiveWebBridge {
     }
     if (this.status?.browserSessionId !== requested.browserSessionId) return;
     this.displayMode = 'takeover';
+    this.backgroundPrivacyShield = false;
+    this.backgroundResumeConversationId = '';
     this.stopInlineThumbnailLoop(true);
     this.busyAction = 'takeover';
     this.errorMessage = '';
@@ -1073,6 +1128,8 @@ export class XopcBrowserLiveController implements XopcLiveWebBridge {
       return;
     }
     this.busyAction = 'release';
+    this.backgroundPrivacyShield = false;
+    this.backgroundResumeConversationId = '';
     this.keyboardOpen = false;
     this.dragSliderMode = false;
     this.focus = undefined;
@@ -1108,9 +1165,54 @@ export class XopcBrowserLiveController implements XopcLiveWebBridge {
       const next = await this.access.handback(convId, this.clientId(), epoch, this.status);
       if (this.conversationId !== convId || this.displayMode === 'closed' || this.busyAction !== 'handback') return;
       this.stopHeartbeatLoop();
+      this.backgroundPrivacyShield = false;
+      this.backgroundResumeConversationId = '';
       this.applyPrivacyMode(false);
       this.updateStatusCache(convId, next);
-      this.displayMode = 'mini';
+      this.teardownMediaTransport();
+      this.displayMode = 'closed';
+      this.conversationId = '';
+      this.status = undefined;
+      this.focus = undefined;
+      this.privacyPaused = false;
+      this.privacyOwner = '';
+      this.syncInlineThumbnail(convId, next);
+    } catch (error) {
+      this.errorMessage = parseApiError(error as Error);
+    } finally {
+      if (this.busyAction === 'handback') this.busyAction = '';
+    }
+  }
+
+  async resumeFromCard(targetConversationId: string, target?: BrowserLiveStatus): Promise<void> {
+    const convId = targetConversationId || this.conversationId;
+    if (!convId || this.busyAction) return;
+    const current = target ?? this.statusFor(convId);
+    this.busyAction = 'handback';
+    this.errorMessage = '';
+    try {
+      if (current?.mode === 'extension') {
+        await this.access.handbackExtension(convId);
+        await this.refreshStatus(convId);
+        return;
+      }
+      const epoch = current?.ownControl ? current.controlEpoch : undefined;
+      const next = await this.access.handback(convId, this.clientId(), epoch, current);
+      this.updateStatusCache(convId, next);
+      if (convId === this.conversationId && this.displayMode !== 'closed') {
+        this.stopHeartbeatLoop();
+        this.backgroundPrivacyShield = false;
+        this.backgroundResumeConversationId = '';
+        this.applyPrivacyMode(false);
+        this.teardownMediaTransport();
+        this.displayMode = 'closed';
+        this.conversationId = '';
+        this.status = undefined;
+        this.focus = undefined;
+        this.privacyPaused = false;
+        this.privacyOwner = '';
+      }
+      this.syncInlineThumbnail(convId, next);
     } catch (error) {
       this.errorMessage = parseApiError(error as Error);
     } finally {
@@ -1204,16 +1306,93 @@ export class XopcBrowserLiveController implements XopcLiveWebBridge {
   onAppBackground(): void {
     this.pendingTakeover = undefined;
     this.stopRunPollLoop();
-    if (this.displayMode === 'takeover' || this.status?.ownControl) {
-      this.applyPrivacyMode(false);
+    this.stopInlineThumbnailLoop(false);
+    this.stopSnapshotLoop();
+    const inTakeover = this.displayMode === 'takeover' || this.status?.ownControl === true;
+    const viewingProtected = inTakeover
+      || (this.displayMode !== 'closed' && (this.privacyModeActive
+        || this.status?.status === 'needs_user'
+        || this.status?.status === 'human'));
+    if (viewingProtected) {
+      // Keep window privacy protection active while backgrounded so OS task-switcher snapshots stay protected.
+      this.applyPrivacyMode(true);
+    }
+    if (inTakeover) {
+      this.backgroundPrivacyShield = true;
+      this.backgroundResumeConversationId = this.conversationId;
       this.keyboardOpen = false;
       this.dragSliderMode = false;
       this.stopHeartbeatLoop();
+      this.releaseSnapshotPixelMap();
+      const privacyMsg: WebBridgePrivacyMessage = { type: 'privacy', active: true };
+      this.postToWebBridge(privacyMsg);
       void this.releaseControlIfOwned();
       if (this.displayMode === 'takeover') {
         this.displayMode = 'watch';
       }
     }
+  }
+
+  onAppForeground(): void {
+    const activeConv = this.conversationId;
+    if (activeConv && this.displayMode !== 'closed') {
+      void this.refreshStatus(activeConv).then((latest: BrowserLiveStatus | undefined): void => {
+        if (!latest || !latest.available || latest.status === 'ended') {
+          this.backgroundPrivacyShield = false;
+          this.backgroundResumeConversationId = '';
+          this.applyPrivacyMode(false);
+          return;
+        }
+        if (this.backgroundPrivacyShield) {
+          // Keep privacy mode enabled until user resumes takeover or leaves protected mode.
+          this.applyPrivacyMode(true);
+          return;
+        }
+        if (this.displayMode !== 'takeover' && !latest.ownControl) {
+          this.applyPrivacyMode(false);
+        }
+        this.ensureStreamStarted(latest);
+      });
+      return;
+    }
+    if (!this.backgroundPrivacyShield) {
+      this.applyPrivacyMode(false);
+    }
+    if (this.observedConversationId && this.observedChatVisible) {
+      void this.refreshStatus(this.observedConversationId);
+    }
+  }
+
+  async resumeFromBackgroundShield(): Promise<void> {
+    const convId = this.conversationId || this.backgroundResumeConversationId;
+    this.backgroundPrivacyShield = false;
+    this.backgroundResumeConversationId = '';
+    if (!convId) {
+      this.applyPrivacyMode(false);
+      return;
+    }
+    const latest = await this.refreshStatus(convId);
+    if (!latest || !latest.available || latest.status === 'ended') {
+      this.applyPrivacyMode(false);
+      if (this.displayMode !== 'closed') {
+        this.closeInternal(false);
+      }
+      return;
+    }
+    const resumeMsg: WebBridgePrivacyMessage = { type: 'privacy', active: false };
+    this.postToWebBridge(resumeMsg);
+    this.ensureStreamStarted(latest);
+    if (latest.mode === 'managed') {
+      await this.startTakeover(convId, latest);
+    } else {
+      this.applyPrivacyMode(false);
+    }
+  }
+
+  dismissBackgroundShield(): void {
+    this.backgroundPrivacyShield = false;
+    this.backgroundResumeConversationId = '';
+    this.close();
   }
 
   resetForGatewaySwitch(): void {
@@ -1442,6 +1621,11 @@ export class XopcBrowserLiveController implements XopcLiveWebBridge {
         runId: incoming.runId ?? this.status.runId,
         browserSessionId: incoming.browserSessionId,
         assistanceId: incoming.assistanceId,
+        assistanceStatus: incoming.assistanceStatus,
+        assistanceCategory: incoming.assistanceCategory,
+        approvalPending: incoming.approvalPending,
+        takeoverPending: incoming.takeoverPending,
+        stopped: incoming.stopped,
         reason: incoming.reason,
         url: this.status.url,
         title: this.status.title,
@@ -1746,6 +1930,8 @@ export class XopcBrowserLiveController implements XopcLiveWebBridge {
     if (releaseControl) {
       void this.releaseControlIfOwned();
     }
+    this.backgroundPrivacyShield = false;
+    this.backgroundResumeConversationId = '';
     this.applyPrivacyMode(false);
     this.teardownMediaTransport();
     this.displayMode = 'closed';

@@ -201,10 +201,52 @@ export struct XopcCapabilitiesView {
     this.detailOpen = true;
   }
 
+  private effectiveStatus(item: XopcCapabilityItem): string {
+    if (this.category === 'agents') return '';
+    if (item.status) return item.status;
+    if (item.group === 'connected' || item.group === 'installed') return 'ready';
+    if (item.group === 'attention') return this.category === 'connections' ? 'auth_expired' : 'account_missing';
+    if (item.group === 'configured') return 'account_missing';
+    if (item.group === 'disabled') return 'disabled';
+    if (item.group === 'available') return this.category === 'plugins' ? 'not_installed' : 'account_missing';
+    return '';
+  }
+
+  private badgeLabel(status: string): ResourceStr {
+    if (status === 'ready') return $r('app.string.capability_state_ready');
+    if (status === 'auth_expired') return $r('app.string.capability_state_auth_expired');
+    if (status === 'device_offline') return $r('app.string.capability_state_offline');
+    if (status === 'account_missing') return $r('app.string.capability_state_account_missing');
+    if (status === 'not_installed') return $r('app.string.capability_state_not_installed');
+    if (status === 'disabled') return $r('app.string.capability_disabled');
+    return '';
+  }
+
+  private badgeTone(status: string): string {
+    if (status === 'ready') return 'ready';
+    if (status === 'auth_expired' || status === 'device_offline') return 'warning';
+    return 'neutral';
+  }
+
+  private actionLabel(item: XopcCapabilityItem): ResourceStr {
+    if (this.category !== 'connections' && this.category !== 'plugins' && this.category !== 'channels') return '';
+    const status = this.effectiveStatus(item);
+    if (status === 'auth_expired') return $r('app.string.capability_action_renew');
+    if (status === 'account_missing') return $r('app.string.capability_action_connect');
+    if (status === 'not_installed') return $r('app.string.capability_action_install');
+    if (status === 'device_offline') return $r('app.string.capability_action_inspect');
+    return '';
+  }
+
   @Builder
   private itemContent(item: XopcCapabilityItem) {
     this.icon(item)
-    XopcCapabilityCardText({ title: item.name, description: item.description ?? '' }).layoutWeight(1)
+    XopcCapabilityCardText({
+      title: item.name,
+      description: item.description ?? '',
+      badgeText: this.badgeLabel(this.effectiveStatus(item)),
+      badgeTone: this.badgeTone(this.effectiveStatus(item)),
+    }).layoutWeight(1)
   }
 
   @Builder
@@ -213,8 +255,11 @@ export struct XopcCapabilitiesView {
       Button({ type: ButtonType.Normal }) {
         Row({ space: CAPABILITY_CARD_GAP }) {
           this.itemContent(item)
-          if (this.category === 'connections' && (item.group === 'available' || item.group === 'attention')) {
-            Text($r('app.string.capability_connect')).fontSize(14).fontColor(this.colors.chat.action)
+          if (this.actionLabel(item)) {
+            Row({ space: 4 }) {
+              Text(this.actionLabel(item)).fontSize(14).fontColor(this.colors.chat.action)
+              SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(14).fontColor([this.colors.tertiary])
+            }
           } else if (this.category !== 'agents') {
             SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(14).fontColor([this.colors.tertiary])
           }

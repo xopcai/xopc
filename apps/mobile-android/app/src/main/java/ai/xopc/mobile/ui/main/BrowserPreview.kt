@@ -109,11 +109,14 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -158,6 +161,7 @@ import org.json.JSONObject
 internal val LocalBrowserPreviewOpen = staticCompositionLocalOf<(() -> Unit)?> { null }
 internal val LocalBrowserPreviewStatus = staticCompositionLocalOf<BrowserPreviewStatus?> { null }
 internal val LocalBrowserPreviewTakeover = staticCompositionLocalOf<(() -> Unit)?> { null }
+internal val LocalBrowserPreviewHandback = staticCompositionLocalOf<(() -> Unit)?> { null }
 internal val LocalBrowserPreviewStopTask = staticCompositionLocalOf<(() -> Unit)?> { null }
 internal val LocalBrowserPreviewRefresh = staticCompositionLocalOf<(String) -> Unit> { {} }
 internal val LocalBrowserInlineThumbnail = staticCompositionLocalOf<Bitmap?> { null }
@@ -182,6 +186,33 @@ private tailrec fun Context.findHostActivity(): Activity? = when (this) {
   is Activity -> this
   is ContextWrapper -> baseContext.findHostActivity()
   else -> null
+}
+
+@Composable
+internal fun SecureWindowEffect(active: Boolean) {
+  val context = LocalContext.current
+  val view = LocalView.current
+  DisposableEffect(active, context, view) {
+    if (!active) return@DisposableEffect onDispose {}
+    val windows = buildList {
+      (view.parent as? DialogWindowProvider)?.window?.let(::add)
+      context.findHostActivity()?.window?.let { hostWindow ->
+        if (none { it === hostWindow }) add(hostWindow)
+      }
+    }
+    val addedTo = windows.filter { window ->
+      val hadSecure = (window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE) != 0
+      if (!hadSecure) {
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+      }
+      !hadSecure
+    }
+    onDispose {
+      addedTo.forEach { window ->
+        window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+      }
+    }
+  }
 }
 
 internal fun extractTrustedHost(rawUrl: String): String {
@@ -315,7 +346,7 @@ internal fun BrowserPreviewHost(
     "$id:${previewStatus?.browserSessionId?.takeIf { it.isNotBlank() } ?: detectedMode}"
   }
 
-  LaunchedEffect(available, previewStatus?.status, sessionAutoKey, selection, chromeNeedsUser) {
+  LaunchedEffect(available, previewStatus?.status, sessionAutoKey, selection) {
     if (conversationId == null) return@LaunchedEffect
     if (!available || previewStatus?.status == "ended") {
       val prefix = "$conversationId:"
@@ -324,12 +355,7 @@ internal fun BrowserPreviewHost(
       }
       return@LaunchedEffect
     }
-    // Chrome-extension handoffs happen on the source computer; there is no remote stream to show.
-    if (chromeNeedsUser) {
-      if (selection?.conversationId == conversationId && selection?.mode == "extension") selection = null
-      return@LaunchedEffect
-    }
-    // Muse-aligned UX: keep the live mini-browser inline inside the chat card rather than covering messages with an auto-popup PiP.
+    // Keep the live mini-browser inline inside the chat card rather than covering messages with an auto-popup PiP.
   }
 
   // Feed the inline chat mini-browser thumbnail while no expanded/PiP viewer is open.
@@ -366,7 +392,7 @@ internal fun BrowserPreviewHost(
     }
   }
 
-  val open: (() -> Unit)? = if (available && !chromeNeedsUser && conversationId != null) {
+  val open: (() -> Unit)? = if (available && conversationId != null) {
     {
       val prefix = "$conversationId:"
       dismissedAutoOpenKeys = dismissedAutoOpenKeys.filterNot { it.startsWith(prefix) }.toSet()
@@ -396,6 +422,42 @@ internal fun BrowserPreviewHost(
     }
   } else null
 
+  val handbackTask: (() -> Unit)? = when {
+    chromeNeedsUser && conversationId != null && access != null && gatewayId != null -> {
+      {
+        scope.launch {
+          try {
+            access.handbackExtension(gatewayId, conversationId)
+            statusRefresh = conversationId to UUID.randomUUID()
+          } catch (cancelled: CancellationException) {
+            throw cancelled
+          } catch (_: Exception) {
+            xopcShowToast(context, R.string.browser_vault_control_error)
+          }
+        }
+      }
+    }
+    takeoverTarget != null &&
+      (takeoverTarget.status == "needs_user" || takeoverTarget.status == "human") &&
+      conversationId != null && access != null && gatewayId != null -> {
+      {
+        scope.launch {
+          try {
+            val epoch = takeoverTarget.takeIf { it.ownControl }?.controlEpoch
+            val next = access.managedHandback(gatewayId, conversationId, hostClientId, epoch, takeoverTarget)
+            if (next != null) previewStatus = next
+            statusRefresh = conversationId to UUID.randomUUID()
+          } catch (cancelled: CancellationException) {
+            throw cancelled
+          } catch (_: Exception) {
+            xopcShowToast(context, R.string.browser_vault_control_error)
+          }
+        }
+      }
+    }
+    else -> null
+  }
+
   val stopTask: (() -> Unit)? = if (takeoverTarget != null && conversationId != null && access != null && gatewayId != null) {
     {
       scope.launch {
@@ -414,6 +476,7 @@ internal fun BrowserPreviewHost(
     LocalBrowserPreviewOpen provides open,
     LocalBrowserPreviewStatus provides previewStatus,
     LocalBrowserPreviewTakeover provides openTakeover,
+    LocalBrowserPreviewHandback provides handbackTask,
     LocalBrowserPreviewStopTask provides stopTask,
     LocalBrowserPreviewRefresh provides { id -> statusRefresh = id to UUID.randomUUID() },
     LocalBrowserInlineThumbnail provides inlineThumbnail,
@@ -511,33 +574,146 @@ internal fun browserActivityMessageId(messages: List<ConversationMessage>, runId
     ?: messages.lastOrNull { it.role == "user" && it.turnId == runId })?.renderId
 }
 
-@Composable
-private fun rememberBrowserActivitySubtitle(status: BrowserPreviewStatus, waiting: Boolean): String {
-  val domain = remember(status.url) { extractTrustedHost(status.url) }
-  val managedSubtitle = remember(domain, status.reason) {
-    listOfNotNull(
-      domain.takeIf(String::isNotBlank),
-      status.reason?.takeIf(String::isNotBlank),
-    ).joinToString(" · ")
+internal fun localizeBrowserActionLabel(raw: String?): String? {
+  val label = raw?.trim().orEmpty()
+  if (label.isEmpty()) return null
+  if (label.startsWith("Opening ")) return "正在打开 ${label.removePrefix("Opening ")}"
+  if (label.startsWith("Searching ")) return "正在搜索 ${label.removePrefix("Searching ")}"
+  if (label.startsWith("Running ")) return "正在调用 ${label.removePrefix("Running ")}"
+  if (label.startsWith("Pressing ")) return "正在按键 ${label.removePrefix("Pressing ")}"
+  return when (label) {
+    "Opening page" -> "正在打开网页"
+    "Inspecting page" -> "正在查看页面"
+    "Reading page" -> "正在读取页面内容"
+    "Reading page data" -> "正在提取页面数据"
+    "Inspecting network" -> "正在查看网络响应"
+    "Working on page" -> "正在操作网页"
+    "Clicking element" -> "正在点击元素"
+    "Hovering element" -> "正在悬停查看"
+    "Filling saved login" -> "正在填入已保存的账号"
+    "Filling field" -> "正在填写表单"
+    "Choosing option" -> "正在选择选项"
+    "Unchecking option" -> "正在取消勾选"
+    "Checking option" -> "正在勾选选项"
+    "Scrolling up" -> "正在向上滚动"
+    "Scrolling down" -> "正在向下滚动"
+    "Waiting for page" -> "正在等待页面加载"
+    "Going back" -> "正在返回上一页"
+    "Going forward" -> "正在前往下一页"
+    "Reloading page" -> "正在刷新页面"
+    "Uploading file" -> "正在上传文件"
+    "Opening new tab" -> "正在打开新标签页"
+    "Switching tab" -> "正在切换标签页"
+    "Managing tabs" -> "正在管理标签页"
+    else -> label
   }
-  val needsSourceDevice = status.mode == "extension" && waiting
+}
+
+internal fun resolveBrowserCardHeading(status: BrowserPreviewStatus, site: String): String {
+  val siteSuffix = if (site.isNotBlank()) " $site" else ""
+  val resuming = status.assistanceStatus == "queued" || status.assistanceStatus == "resuming"
+  if (status.privacyPaused && status.mode == "managed") return "画面已自动隐藏"
+  if (status.outcome == "stopped" || status.stopped) return "已停止任务"
+  if (status.outcome == "completed") return "已完成"
+  if (status.outcome == "incomplete") return "任务未完成"
+  if (status.approvalPending) return "确认后继续"
+  if (status.takeoverPending) return "正在切换控制…"
+  if (status.status == "human") return "你正在操作${if (site.isNotBlank()) " $site" else "网页"}"
+  if (status.status == "needs_user" && !resuming) {
+    if (status.mode == "extension") {
+      return if (status.assistanceCategory == "form") {
+        "请在电脑 Chrome 中填写$siteSuffix"
+      } else {
+        "请在电脑 Chrome 中登录$siteSuffix"
+      }
+    }
+    return when (status.assistanceCategory) {
+      "login" -> "需要你登录$siteSuffix"
+      "form" -> "需要你补充填写$siteSuffix"
+      "payment" -> "到达支付页，请你亲自核对"
+      "captcha" -> "需要完成安全验证$siteSuffix"
+      "mfa" -> "需要完成身份验证$siteSuffix"
+      else -> {
+        val reason = status.reason.orEmpty()
+        if (reason.contains("登录") || reason.contains("login", ignoreCase = true) || reason.contains("sign in", ignoreCase = true)) {
+          "需要你登录$siteSuffix"
+        } else if (reason.contains("填") || reason.contains("form", ignoreCase = true)) {
+          "需要你补充填写$siteSuffix"
+        } else {
+          "需要你操作$siteSuffix"
+        }
+      }
+    }
+  }
+  if (resuming || (status.assistanceId != null && status.status == "running")) return "已交还，正在继续处理"
+  return localizeBrowserActionLabel(status.actionLabel) ?: "正在处理${if (site.isNotBlank()) " $site" else "网页"}"
+}
+
+internal fun resolveBrowserTakeoverPrimaryLabel(status: BrowserPreviewStatus): String = when (status.assistanceCategory) {
+  "login" -> "去登录"
+  "form" -> "去填写"
+  "payment" -> "去核对支付"
+  else -> {
+    val reason = status.reason.orEmpty()
+    when {
+      reason.contains("登录") || reason.contains("login", ignoreCase = true) || reason.contains("sign in", ignoreCase = true) -> "去登录"
+      reason.contains("填") || reason.contains("form", ignoreCase = true) -> "去填写"
+      else -> "我来操作"
+    }
+  }
+}
+
+internal fun resolveBrowserCardSubtitle(
+  status: BrowserPreviewStatus,
+  site: String,
+  embeddedHandoffHint: String,
+): String {
+  val siteSuffix = if (site.isNotBlank()) " $site" else ""
+  val resuming = status.assistanceStatus == "queued" || status.assistanceStatus == "resuming"
   return when {
-    status.handoffBrowser == "embedded" -> stringResource(R.string.browser_preview_embedded_handoff_hint)
-    needsSourceDevice -> stringResource(R.string.browser_preview_chrome_handoff_hint)
-    else -> managedSubtitle
+    status.privacyPaused && status.mode == "managed" ->
+      "${status.controlOwner?.takeIf(String::isNotBlank) ?: "另一台设备"}正在操作$siteSuffix"
+    status.outcome == "stopped" || status.stopped ->
+      site.ifBlank { "已结束本次网页操作" }
+    status.outcome == "completed" ->
+      site.ifBlank { "已完成本次网页任务" }
+    status.approvalPending ->
+      site.ifBlank { "等待你的确认" }
+    status.status == "human" ->
+      "助手已暂停，完成后可交回"
+    status.handoffBrowser == "embedded" ->
+      embeddedHandoffHint
+    status.status == "needs_user" && !resuming && status.mode == "extension" ->
+      "任务运行在你电脑的 Chrome 中，在电脑登录后这里会自动同步"
+    status.status == "needs_user" && !resuming ->
+      status.reason?.takeIf(String::isNotBlank)
+        ?: if (status.assistanceCategory == "form") "提交后会自动继续任务" else "登录完成后会自动继续任务"
+    status.mode == "extension" && site.isNotBlank() ->
+      "电脑上的 Chrome · $site"
+    else -> site
   }
 }
 
 @Composable
-private fun browserActivityTitleText(status: BrowserPreviewStatus, waiting: Boolean): String = when {
-  status.outcome == "stopped" -> stringResource(R.string.browser_preview_stopped)
-  status.outcome == "completed" -> stringResource(R.string.browser_preview_completed)
-  status.outcome == "incomplete" -> stringResource(R.string.browser_preview_incomplete)
-  waiting -> stringResource(R.string.browser_preview_banner_title)
-  status.status == "human" -> stringResource(R.string.browser_preview_manual)
-  status.assistanceId != null -> stringResource(R.string.browser_preview_resuming)
-  !status.actionLabel.isNullOrBlank() -> status.actionLabel
-  else -> stringResource(R.string.browser_preview_running)
+private fun BrowserNeutralStopPill(
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  Surface(
+    onClick = onClick,
+    shape = CircleShape,
+    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+    modifier = modifier,
+  ) {
+    Text(
+      text = "■ 停止",
+      style = MaterialTheme.typography.labelMedium,
+      fontWeight = FontWeight.Medium,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+      modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+      maxLines = 1,
+    )
+  }
 }
 
 @Composable
@@ -547,6 +723,7 @@ internal fun BrowserActivityCard(
   onTakeover: (() -> Unit)?,
   onStopTask: (() -> Unit)?,
   modifier: Modifier = Modifier,
+  onHandback: (() -> Unit)? = null,
   onBoundsChanged: ((Rect?) -> Unit)? = null,
 ) {
   DisposableEffect(onBoundsChanged) {
@@ -555,39 +732,95 @@ internal fun BrowserActivityCard(
   val attention = LocalAttentionColors.current
   val statusColors = LocalStatusColors.current
   val inlineThumbnail = LocalBrowserInlineThumbnail.current
+  val embeddedHint = stringResource(R.string.browser_preview_embedded_handoff_hint)
+  val site = remember(status.url) { extractTrustedHost(status.url) }
   val waiting = status.status == "needs_user"
-  val needsSourceDevice = status.mode == "extension" && waiting
-  val subtitle = rememberBrowserActivitySubtitle(status, waiting)
-  val statusBadgeText = when {
-    status.outcome == "stopped" -> "已停止"
-    status.outcome == "completed" -> "已完成"
-    status.outcome == "incomplete" -> "未完成"
-    waiting -> "需要操作"
-    status.status == "human" -> "已接管"
-    else -> "运行中"
+  val human = status.status == "human"
+  val resuming = status.assistanceStatus == "queued" || status.assistanceStatus == "resuming"
+  val stopped = status.outcome == "stopped" || status.stopped
+  val isChrome = status.mode == "extension"
+  val privacyPaused = status.privacyPaused && status.mode == "managed"
+  val heading = remember(status, site) { resolveBrowserCardHeading(status, site) }
+  val subtitle = remember(status, site, embeddedHint) { resolveBrowserCardSubtitle(status, site, embeddedHint) }
+
+  val cardBoundsModifier = if (onBoundsChanged != null) {
+    Modifier.onGloballyPositioned { coords -> onBoundsChanged(coords.boundsInRoot()) }
+  } else {
+    Modifier
   }
-  val openAction = if (waiting) onTakeover else onOpen
-  val hasThumbnail = status.available && status.mode == "managed" && !status.privacyPaused && inlineThumbnail != null
-  val canOpen = status.available && !needsSourceDevice && !status.privacyPaused && openAction != null
-  val canStop = status.available && status.mode == "managed" && status.status != "ended" && onStopTask != null
+
+  // Dedicated neutral privacy-paused card when another device holds control (Scenario 06).
+  if (privacyPaused) {
+    Surface(
+      shape = themedCorners(16),
+      color = MaterialTheme.colorScheme.surfaceContainerHigh,
+      modifier = modifier
+        .fillMaxWidth()
+        .then(cardBoundsModifier)
+        .testTag("browser-activity-privacy-card"),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth().padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        Box(
+          Modifier
+            .size(32.dp)
+            .background(MaterialTheme.colorScheme.surfaceContainerHighest, CircleShape),
+          contentAlignment = Alignment.Center,
+        ) {
+          Icon(
+            painter = painterResource(R.drawable.action_browser_preview),
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(17.dp),
+          )
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+          Text(
+            text = heading,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+          Text(
+            text = subtitle,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+      }
+    }
+    return
+  }
+
+  val highlightWarning = (waiting && !resuming || status.approvalPending) && !stopped
+  val openAction = if (waiting && !isChrome) onTakeover else onOpen
+  val hasThumbnail = status.available && status.mode == "managed" && !stopped && inlineThumbnail != null
+  val canStop = status.available && status.mode == "managed" && status.status != "ended" && !stopped &&
+    !human && !status.approvalPending && onStopTask != null
+  val canHandbackHuman = human && !stopped && status.mode == "managed" && onHandback != null
+  val showCompactViewLink = status.available && !stopped && !waiting && !human && !status.approvalPending &&
+    !hasThumbnail && onOpen != null
+  val showLiveDot = status.available && !stopped && status.status != "ended" &&
+    !human && !waiting && !status.approvalPending
   val dotColor = when {
-    waiting -> attention.foreground
-    status.status == "human" -> MaterialTheme.colorScheme.primary
+    highlightWarning -> attention.foreground
+    human -> MaterialTheme.colorScheme.primary
     else -> statusColors.success
   }
 
   Surface(
     shape = themedCorners(16),
-    color = if (waiting) attention.fill else MaterialTheme.colorScheme.surfaceContainerHigh,
+    color = if (highlightWarning) attention.fill else MaterialTheme.colorScheme.surfaceContainerHigh,
     modifier = modifier
       .fillMaxWidth()
-      .then(
-        if (onBoundsChanged != null) {
-          Modifier.onGloballyPositioned { coords -> onBoundsChanged(coords.boundsInRoot()) }
-        } else {
-          Modifier
-        },
-      )
+      .then(cardBoundsModifier)
       .testTag(if (waiting) "browser-takeover-banner" else "browser-activity-card"),
   ) {
     Column(
@@ -607,111 +840,229 @@ internal fun BrowserActivityCard(
           Box(
             Modifier
               .size(32.dp)
-              .background(if (waiting) attention.fill else MaterialTheme.colorScheme.primary.copy(alpha = 0.14f), CircleShape),
+              .background(
+                when {
+                  stopped -> MaterialTheme.colorScheme.surfaceContainerHighest
+                  highlightWarning -> attention.fill
+                  status.outcome == "completed" -> statusColors.success.copy(alpha = 0.14f)
+                  else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                },
+                CircleShape,
+              ),
             contentAlignment = Alignment.Center,
           ) {
             Icon(
               painter = painterResource(R.drawable.action_browser_preview),
               contentDescription = null,
-              tint = if (waiting) attention.foreground else MaterialTheme.colorScheme.primary,
+              tint = when {
+                stopped -> MaterialTheme.colorScheme.onSurfaceVariant
+                highlightWarning -> attention.foreground
+                status.outcome == "completed" -> statusColors.success
+                else -> MaterialTheme.colorScheme.primary
+              },
               modifier = Modifier.size(17.dp),
             )
-          }
-          Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-              Text(
-                text = "浏览器",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-              )
-              if (status.available && status.status != "ended") {
-                Box(Modifier.size(6.dp).background(dotColor, CircleShape))
-              }
-              Text(
-                text = statusBadgeText,
-                style = MaterialTheme.typography.labelMedium,
-                color = if (waiting) attention.foreground else MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+            if (showLiveDot) {
+              Box(
+                Modifier
+                  .align(Alignment.BottomEnd)
+                  .size(7.dp)
+                  .background(dotColor, CircleShape),
               )
             }
+          }
+          Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+              text = heading,
+              style = MaterialTheme.typography.titleSmall,
+              fontWeight = FontWeight.SemiBold,
+              color = MaterialTheme.colorScheme.onSurface,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
             if (subtitle.isNotBlank()) {
               Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
               )
             }
           }
         }
-        if (canStop) {
+        if (canHandbackHuman) {
+          Button(
+            onClick = { onHandback?.invoke() },
+            modifier = Modifier.height(32.dp).testTag("browser-activity-handback"),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+          ) {
+            Text("交给助手", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+          }
+        }
+        if (showCompactViewLink) {
           Surface(
-            onClick = { onStopTask?.invoke() },
+            onClick = { onOpen?.invoke() },
             shape = CircleShape,
-            color = MaterialTheme.colorScheme.error.copy(alpha = 0.12f),
-            modifier = Modifier.testTag("browser-takeover-banner-stop"),
+            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+            modifier = Modifier.testTag("browser-activity-open-tab"),
           ) {
             Text(
-              text = "◉ 停止",
+              text = "查看",
               style = MaterialTheme.typography.labelMedium,
-              fontWeight = FontWeight.SemiBold,
-              color = MaterialTheme.colorScheme.error,
+              fontWeight = FontWeight.Medium,
+              color = MaterialTheme.colorScheme.onSurface,
               modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
               maxLines = 1,
             )
           }
         }
+        if (canStop) {
+          BrowserNeutralStopPill(
+            onClick = { onStopTask?.invoke() },
+            modifier = Modifier.testTag("browser-takeover-banner-stop"),
+          )
+        }
       }
+
       if (hasThumbnail) {
         val thumbnailBitmap = inlineThumbnail
-        Box(
+        Column(
           modifier = Modifier
             .fillMaxWidth()
-            .height(if (status.viewportPreset == "mobile") 210.dp else 172.dp)
+            .heightIn(max = 168.dp)
+            .aspectRatio(16f / 10f)
             .clip(themedCorners(10))
             .background(colorResource(R.color.browser_preview_background))
             .clickable(enabled = openAction != null) { openAction?.invoke() },
         ) {
-          Image(
-            bitmap = thumbnailBitmap.asImageBitmap(),
-            contentDescription = stringResource(R.string.browser_preview_open),
-            modifier = Modifier.fillMaxSize(),
-            contentScale = ContentScale.Crop,
-            alignment = Alignment.TopCenter,
-          )
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+              .padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+          ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+              repeat(3) {
+                Box(
+                  Modifier
+                    .size(5.dp)
+                    .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f), CircleShape),
+                )
+              }
+            }
+            Text(
+              text = site.ifBlank { status.url.ifBlank { "网页画面" } },
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.weight(1f),
+            )
+          }
+          Box(Modifier.weight(1f).fillMaxWidth()) {
+            Image(
+              bitmap = thumbnailBitmap.asImageBitmap(),
+              contentDescription = stringResource(R.string.browser_preview_open),
+              modifier = Modifier.fillMaxSize(),
+              contentScale = ContentScale.Crop,
+              alignment = Alignment.TopCenter,
+            )
+            if (status.status == "running" || resuming) {
+              Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                modifier = Modifier.align(Alignment.BottomStart).padding(8.dp),
+              ) {
+                Row(
+                  modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                  Box(Modifier.size(6.dp).background(statusColors.success, CircleShape))
+                  Text(
+                    text = "实时画面",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                  )
+                }
+              }
+            }
+          }
         }
       }
-      if (canOpen) {
-        if (waiting) {
-          Button(
-            onClick = { openAction?.invoke() },
-            modifier = Modifier.fillMaxWidth().height(38.dp).testTag("browser-takeover-banner-action"),
-            shape = themedCorners(10),
+
+      // Unified horizontal Primary-left / Secondary-right action row.
+      if (waiting && !resuming && !status.approvalPending && !status.takeoverPending && !stopped) {
+        if (isChrome) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
           ) {
-            Text(stringResource(R.string.browser_preview_takeover), maxLines = 1)
+            Button(
+              onClick = { onHandback?.invoke() },
+              enabled = onHandback != null,
+              modifier = Modifier.weight(1f).height(38.dp).testTag("browser-takeover-banner-action"),
+              shape = themedCorners(10),
+              contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+            ) {
+              Text("已在电脑完成，继续", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (onOpen != null) {
+              Surface(
+                onClick = { onOpen.invoke() },
+                shape = themedCorners(10),
+                color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                modifier = Modifier.height(38.dp).testTag("browser-activity-watch-chrome"),
+              ) {
+                Box(Modifier.padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
+                  Text(
+                    text = "查看画面",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                  )
+                }
+              }
+            }
           }
-        } else {
-          Surface(
-            onClick = { openAction?.invoke() },
-            shape = themedCorners(10),
-            color = MaterialTheme.colorScheme.surfaceContainerHighest,
-            modifier = Modifier.fillMaxWidth().height(38.dp).testTag("browser-activity-open-tab"),
+        } else if (onTakeover != null) {
+          val primaryLabel = resolveBrowserTakeoverPrimaryLabel(status)
+          val secondaryLabel = if (status.assistanceCategory == "login") "已扫码，继续" else "已完成，继续"
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
           ) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-              Text(
-                text = "打开标签页",
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-              )
+            Button(
+              onClick = { onTakeover.invoke() },
+              modifier = Modifier.weight(1f).height(38.dp).testTag("browser-takeover-banner-action"),
+              shape = themedCorners(10),
+              contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+            ) {
+              Text(primaryLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (onHandback != null) {
+              Surface(
+                onClick = { onHandback.invoke() },
+                shape = themedCorners(10),
+                color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                modifier = Modifier.weight(1f).height(38.dp).testTag("browser-activity-direct-handback"),
+              ) {
+                Box(Modifier.fillMaxSize().padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
+                  Text(
+                    text = secondaryLabel,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                }
+              }
             }
           }
         }
@@ -727,25 +1078,44 @@ internal fun FloatingBrowserActivityBar(
   onTakeover: (() -> Unit)?,
   onStopTask: (() -> Unit)?,
   modifier: Modifier = Modifier,
+  onHandback: (() -> Unit)? = null,
 ) {
   val attention = LocalAttentionColors.current
   val statusColors = LocalStatusColors.current
+  val embeddedHint = stringResource(R.string.browser_preview_embedded_handoff_hint)
+  val site = remember(status.url) { extractTrustedHost(status.url) }
   val waiting = status.status == "needs_user"
-  val needsSourceDevice = status.mode == "extension" && waiting
-  val subtitle = rememberBrowserActivitySubtitle(status, waiting)
-  val titleText = if (waiting) "需要操作" else if (status.status == "human") "已接管" else "浏览器运行中"
-  val openAction = if (waiting) onTakeover else onOpen
-  val canOpen = status.available && !needsSourceDevice && !status.privacyPaused && openAction != null
-  val canStop = status.available && status.mode == "managed" && status.status != "ended" && onStopTask != null
+  val human = status.status == "human"
+  val resuming = status.assistanceStatus == "queued" || status.assistanceStatus == "resuming"
+  val stopped = status.outcome == "stopped" || status.stopped
+  val isChrome = status.mode == "extension"
+  val titleText = remember(status, site) { resolveBrowserCardHeading(status, site) }
+  val subtitle = remember(status, site, embeddedHint) { resolveBrowserCardSubtitle(status, site, embeddedHint) }
+  val highlightWarning = (waiting && !resuming || status.approvalPending) && !stopped
+  val primaryClick: (() -> Unit)? = when {
+    human && status.mode == "managed" -> onHandback
+    waiting && isChrome -> onHandback ?: onOpen
+    waiting -> onTakeover
+    else -> onOpen
+  }
+  val primaryText = when {
+    human -> "交给助手"
+    waiting && isChrome -> "已完成"
+    waiting -> resolveBrowserTakeoverPrimaryLabel(status)
+    else -> "查看"
+  }
+  val canAct = status.available && !status.privacyPaused && !stopped && primaryClick != null
+  val canStop = status.available && status.mode == "managed" && status.status != "ended" && !stopped &&
+    !human && !status.approvalPending && onStopTask != null
   val dotColor = when {
-    waiting -> attention.foreground
-    status.status == "human" -> MaterialTheme.colorScheme.primary
+    highlightWarning -> attention.foreground
+    human -> MaterialTheme.colorScheme.primary
     else -> statusColors.success
   }
 
   Surface(
     shape = themedCorners(16),
-    color = if (waiting) attention.fill else MaterialTheme.colorScheme.surfaceContainerHigh,
+    color = if (highlightWarning) attention.fill else MaterialTheme.colorScheme.surfaceContainerHigh,
     modifier = modifier.fillMaxWidth().testTag("chat-floating-browser-bar"),
   ) {
     Row(
@@ -757,20 +1127,20 @@ internal fun FloatingBrowserActivityBar(
         modifier = Modifier
           .weight(1f)
           .clip(themedCorners(10))
-          .clickable(enabled = canOpen) { openAction?.invoke() },
+          .clickable(enabled = canAct) { primaryClick?.invoke() },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
       ) {
         Box(
           Modifier
             .size(28.dp)
-            .background(if (waiting) attention.fill else MaterialTheme.colorScheme.primary.copy(alpha = 0.14f), CircleShape),
+            .background(if (highlightWarning) attention.fill else MaterialTheme.colorScheme.primary.copy(alpha = 0.14f), CircleShape),
           contentAlignment = Alignment.Center,
         ) {
           Icon(
             painter = painterResource(R.drawable.action_browser_preview),
             contentDescription = null,
-            tint = if (waiting) attention.foreground else MaterialTheme.colorScheme.primary,
+            tint = if (highlightWarning) attention.foreground else MaterialTheme.colorScheme.primary,
             modifier = Modifier.size(16.dp),
           )
         }
@@ -800,30 +1170,17 @@ internal fun FloatingBrowserActivityBar(
           }
         }
       }
-      if (canOpen) {
+      if (canAct) {
         Button(
-          onClick = { openAction?.invoke() },
+          onClick = { primaryClick?.invoke() },
           modifier = Modifier.height(32.dp),
           contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
         ) {
-          Text(if (waiting) "接管" else "打开", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+          Text(primaryText, style = MaterialTheme.typography.labelMedium, maxLines = 1)
         }
       }
       if (canStop) {
-        Surface(
-          onClick = { onStopTask?.invoke() },
-          shape = CircleShape,
-          color = MaterialTheme.colorScheme.error.copy(alpha = 0.12f),
-        ) {
-          Text(
-            text = "◉ 停止",
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.error,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            maxLines = 1,
-          )
-        }
+        BrowserNeutralStopPill(onClick = { onStopTask?.invoke() })
       }
     }
   }
@@ -871,6 +1228,10 @@ private fun AndroidManagedBrowserPreview(
   var pendingTakeover by remember { mutableStateOf(selection.takeoverTarget) }
   var controlInterrupted by remember { mutableStateOf(false) }
   var foreground by remember { mutableStateOf(true) }
+  var backgroundShieldActive by remember { mutableStateOf(false) }
+  var releasedOnBackground by remember { mutableStateOf(false) }
+  var handbackClosing by remember { mutableStateOf(false) }
+  var autoMobileRequestedSession by remember { mutableStateOf<String?>(null) }
   var rtcAccepted by remember { mutableStateOf(false) }
   var rtcPlaying by remember { mutableStateOf(false) }
   var rtcQuality by remember { mutableStateOf("normal") }
@@ -878,6 +1239,8 @@ private fun AndroidManagedBrowserPreview(
   var dcOpen by remember { mutableStateOf(false) }
   var videoWidth by remember { mutableIntStateOf(0) }
   var videoHeight by remember { mutableIntStateOf(0) }
+  val isPhone = LocalConfiguration.current.smallestScreenWidthDp < 600
+  val latestOnClose by rememberUpdatedState(onClose)
 
   // Takeover workbench interactive state
   var viewportBox by remember { mutableStateOf(IntSize.Zero) }
@@ -1054,6 +1417,8 @@ private fun AndroidManagedBrowserPreview(
   fun completeHandback() {
     if (busy) return
     busy = true
+    handbackClosing = true
+    releasedOnBackground = false
     hideKeyboard()
     dragMode = false
     reticlePos = null
@@ -1067,14 +1432,17 @@ private fun AndroidManagedBrowserPreview(
       })) {
       scope.launch {
         delay(2500)
-        if (busy) {
+        if (busy && handbackClosing) {
           try {
             val next = access.managedHandback(gatewayId, selection.conversationId, clientId, epoch, target)
             if (next != null) status = next
-          } catch (_: Exception) {
-            xopcShowToast(context, R.string.browser_vault_control_error)
-          } finally {
+            handbackClosing = false
             busy = false
+            latestOnClose()
+          } catch (_: Exception) {
+            handbackClosing = false
+            busy = false
+            xopcShowToast(context, R.string.browser_vault_control_error)
           }
         }
       }
@@ -1083,24 +1451,32 @@ private fun AndroidManagedBrowserPreview(
     scope.launch {
       try {
         val next = access.managedHandback(gatewayId, selection.conversationId, clientId, epoch, target)
-        status = next
-      } catch (_: Exception) {
-        xopcShowToast(context, R.string.browser_vault_control_error)
-      } finally {
+        if (next != null) status = next
+        handbackClosing = false
         busy = false
+        latestOnClose()
+      } catch (_: Exception) {
+        handbackClosing = false
+        busy = false
+        xopcShowToast(context, R.string.browser_vault_control_error)
       }
     }
   }
 
-  fun toggleViewportPreset() {
+  fun requestViewportPreset(targetPreset: String, showToast: Boolean = true) {
     if (busy) return
-    val targetPreset = if (status?.viewportPreset == "mobile") "desktop" else "mobile"
     busy = true
     zoom = 1f
     panX = 0f
     panY = 0f
     val epoch = status?.controlEpoch
+    val feedbackText = if (targetPreset == "desktop") {
+      "已无刷新切换为桌面视图，状态已保留"
+    } else {
+      "已切换为手机触屏视图"
+    }
     if (sendDc(JSONObject().put("type", "viewport").put("preset", targetPreset))) {
+      if (showToast) xopcShowToast(context, feedbackText)
       scope.launch {
         delay(2500)
         if (busy) {
@@ -1118,12 +1494,18 @@ private fun AndroidManagedBrowserPreview(
     scope.launch {
       try {
         status = access.managedViewport(gatewayId, selection.conversationId, clientId, targetPreset, epoch)
+        if (showToast) xopcShowToast(context, feedbackText)
       } catch (_: Exception) {
         /* Ignore transient viewport switch failures. */
       } finally {
         busy = false
       }
     }
+  }
+
+  fun toggleViewportPreset() {
+    val targetPreset = if (status?.viewportPreset == "mobile") "desktop" else "mobile"
+    requestViewportPreset(targetPreset, showToast = true)
   }
 
   fun performStopTask() {
@@ -1146,18 +1528,18 @@ private fun AndroidManagedBrowserPreview(
     }
   }
 
-  // Enable FLAG_SECURE while in takeover mode; restore cleanly on exit/dispose.
-  DisposableEffect(ownControl, context) {
-    val window = context.findHostActivity()?.window
-    if (!ownControl || window == null) return@DisposableEffect onDispose {}
-    val hadSecure = (window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE) != 0
-    if (!hadSecure) {
-      window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-    }
-    onDispose {
-      if (!hadSecure) {
-        window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-      }
+  // Keep FLAG_SECURE active continuously across takeover, vault, ON_PAUSE/ON_STOP, and background recovery.
+  val keepSecureFlag = ownControl || vaultOpen || backgroundShieldActive || releasedOnBackground || pendingTakeover != null
+  SecureWindowEffect(active = keepSecureFlag)
+
+  // Auto-request mobile viewport preset when opening takeover on a phone if status defaults to desktop.
+  LaunchedEffect(ownControl, isPhone, status?.browserSessionId, status?.viewportPreset) {
+    val sessionId = status?.browserSessionId?.takeIf(String::isNotBlank) ?: return@LaunchedEffect
+    if (ownControl && isPhone && status?.viewportPreset == "desktop" &&
+      autoMobileRequestedSession != sessionId && !busy
+    ) {
+      autoMobileRequestedSession = sessionId
+      requestViewportPreset("mobile", showToast = false)
     }
   }
 
@@ -1217,7 +1599,17 @@ private fun AndroidManagedBrowserPreview(
   }
 
   LifecycleEventEffect(Lifecycle.Event.ON_START) { foreground = true }
+  LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { backgroundShieldActive = false }
+  LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) {
+    if (ownControl || vaultOpen) {
+      backgroundShieldActive = true
+    }
+  }
   LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+    if (ownControl || vaultOpen) {
+      releasedOnBackground = true
+      backgroundShieldActive = true
+    }
     foreground = false
     interruptMedia()
   }
@@ -1468,14 +1860,20 @@ private fun AndroidManagedBrowserPreview(
                           val dcPayload = event.optJSONObject("payload") ?: return
                           when (dcPayload.optString("type")) {
                             "status" -> {
+                              var closedFromHandback = false
                               dcPayload.optJSONObject("snapshot")?.let { snap ->
                                 val parsed = parseBrowserPreviewStatus(snap)
                                 status = parsed
                                 privacyPaused = parsed.privacyPaused
                                 if (parsed.focus != null) remoteFocus = parsed.focus
                                 if (!parsed.available || parsed.status == "ended") ended = true
+                                if (handbackClosing && !parsed.ownControl) {
+                                  handbackClosing = false
+                                  closedFromHandback = true
+                                }
                               }
                               busy = false
+                              if (closedFromHandback) latestOnClose()
                             }
                             "focus" -> {
                               remoteFocus = parseRemoteFocusInfo(dcPayload.optJSONObject("focus"))
@@ -1487,8 +1885,13 @@ private fun AndroidManagedBrowserPreview(
                             }
                             "ack" -> {
                               busy = false
+                              if (handbackClosing) {
+                                handbackClosing = false
+                                latestOnClose()
+                              }
                             }
                             "error" -> {
+                              handbackClosing = false
                               if (busy) xopcShowToast(context, R.string.browser_vault_control_error)
                               if (dcPayload.optString("code") == "BROWSER_CONTROL_LOST") {
                                 status = status?.copy(ownControl = false)
@@ -1537,6 +1940,7 @@ private fun AndroidManagedBrowserPreview(
 
   if (ownControl) {
     var preloadedVaultLogins by remember(vaultLease) { mutableStateOf<List<BrowserVaultLogin>>(emptyList()) }
+    var lastOtpLogin by remember(vaultLease) { mutableStateOf<BrowserVaultLogin?>(null) }
     var editingAddress by remember { mutableStateOf(false) }
     var addressDraft by remember { mutableStateOf("") }
     val addressFocusRequester = remember { FocusRequester() }
@@ -1559,6 +1963,9 @@ private fun AndroidManagedBrowserPreview(
       }
     }
 
+    val isOtpFocus = remoteFocus?.autocomplete == "one-time-code"
+    val hasTotpLogin = preloadedVaultLogins.any { it.hasTotp }
+
     if (vaultOpen && vaultLease != null) {
       key(vaultLease) {
         BrowserVaultSheet(
@@ -1570,6 +1977,9 @@ private fun AndroidManagedBrowserPreview(
             preloadedVaultLogins = listOf(saved) + preloadedVaultLogins
             saved
           },
+          loadAudit = { access.vaultAudit(gatewayId, 20) },
+          preferOtp = isOtpFocus,
+          onOtpFilled = { lastOtpLogin = it },
           onSuccess = { notice, end ->
             expiry = end
             seconds = end?.let { ((it - SystemClock.elapsedRealtime() + 999) / 1000).toInt() } ?: 0
@@ -1592,48 +2002,57 @@ private fun AndroidManagedBrowserPreview(
       "url" -> KeyboardType.Uri
       else -> KeyboardType.Text
     }
-    val quickFillLabel = remember(vaultLease, preloadedVaultLogins, remoteFocus) {
-      if (vaultLease == null || preloadedVaultLogins.isEmpty()) return@remember null
-      val f = remoteFocus ?: return@remember null
-      if (!f.editable) return@remember null
-      if (f.autocomplete == "one-time-code") {
-        return@remember if (preloadedVaultLogins.any { it.hasTotp }) "🔑 填入 2FA" else null
-      }
-      val isCred = f.inputType == "password" || f.inputType == "email" ||
-        f.autocomplete in setOf("username", "current-password", "new-password", "email")
-      if (!isCred) return@remember null
-      if (preloadedVaultLogins.size == 1) "🔑 ${preloadedVaultLogins.first().hint}" else "🔑 凭据库 (${preloadedVaultLogins.size})"
+    val primaryQuickFillLogin = remember(preloadedVaultLogins, isOtpFocus) {
+      if (isOtpFocus) preloadedVaultLogins.firstOrNull { it.hasTotp } else preloadedVaultLogins.firstOrNull()
+    }
+    val quickFillLabel = remember(vaultLease, primaryQuickFillLogin, isOtpFocus) {
+      if (vaultLease == null || primaryQuickFillLogin == null) return@remember null
+      if (isOtpFocus) "快捷填入 2FA 动态码" else "快捷填入 ${primaryQuickFillLogin.hint}"
     }
 
-    fun triggerQuickVaultFill() {
+    fun fillLoginWithBiometric(targetLogin: BrowserVaultLogin, otp: Boolean) {
       val lease = vaultLease ?: return
-      val isOtp = remoteFocus?.autocomplete == "one-time-code"
-      val candidates = if (isOtp) preloadedVaultLogins.filter { it.hasTotp } else preloadedVaultLogins
-      if (candidates.size != 1) {
+      scope.launch {
+        val auth = authenticateBrowserVaultBiometric(
+          context = context,
+          title = if (otp) "验证身份以填入 2FA 动态码" else "验证身份以填入账号密码",
+          subtitle = "${targetLogin.label} · ${extractTrustedHost(lease.origin).ifBlank { lease.origin }}",
+        )
+        if (auth != BiometricGateResult.Authenticated) return@launch
+        val start = SystemClock.elapsedRealtime()
+        runCatching { access.vaultFill(gatewayId, lease, targetLogin.id, otp) }.onSuccess { result ->
+          if (otp && result.code) {
+            lastOtpLogin = targetLogin
+            expiry = start + result.seconds * 1000L
+            seconds = result.seconds
+            vaultNotice = R.string.browser_vault_code
+          } else if (otp) {
+            xopcShowToast(context, R.string.browser_vault_missing_code)
+          } else if (result.password || result.user) {
+            expiry = null
+            vaultNotice = if (result.password) R.string.browser_vault_filled else R.string.browser_vault_user
+          } else {
+            xopcShowToast(context, R.string.browser_vault_missing)
+          }
+        }.onFailure {
+          xopcShowToast(context, R.string.browser_vault_error)
+        }
+      }
+    }
+
+    fun triggerQuickVaultFill(forceOtp: Boolean = false) {
+      val otpMode = forceOtp || isOtpFocus
+      val candidate = if (otpMode) {
+        lastOtpLogin?.takeIf { it.hasTotp } ?: preloadedVaultLogins.firstOrNull { it.hasTotp }
+      } else {
+        preloadedVaultLogins.firstOrNull()
+      }
+      if (candidate == null) {
         hideKeyboard()
         vaultOpen = true
         return
       }
-      val single = candidates.first()
-      scope.launch {
-        val auth = authenticateBrowserVaultBiometric(
-          context = context,
-          title = if (isOtp) "验证身份以填入 2FA 验证码" else "验证身份以填充账号密码",
-          subtitle = "${single.label} · ${lease.origin}",
-        )
-        if (auth != BiometricGateResult.Authenticated) return@launch
-        val start = SystemClock.elapsedRealtime()
-        runCatching { access.vaultFill(gatewayId, lease, single.id, isOtp) }.onSuccess { result ->
-          if (isOtp && result.code) {
-            expiry = start + result.seconds * 1000L
-            seconds = result.seconds
-            vaultNotice = R.string.browser_vault_code
-          } else if (result.password || result.user) {
-            expiry = null
-            vaultNotice = if (result.password) R.string.browser_vault_filled else R.string.browser_vault_user
-          }
-        }
-      }
+      fillLoginWithBiometric(candidate, otpMode)
     }
 
     Surface(
@@ -1644,6 +2063,7 @@ private fun AndroidManagedBrowserPreview(
         .testTag("managed-browser-takeover-workbench"),
       color = MaterialTheme.colorScheme.background,
     ) {
+      Box(Modifier.fillMaxSize()) {
       Column(Modifier.fillMaxSize()) {
         // Hidden seamless native IME host (no blocking modal dialog).
         Box(Modifier.size(1.dp).alpha(0f)) {
@@ -1704,7 +2124,7 @@ private fun AndroidManagedBrowserPreview(
           )
         }
 
-        // Muse Top Action Header: 2-line status + copy URL | direct red Stop | blue Hand back | Close ×
+        // Playbook Takeover Header: 由你操作中 + 已开启防截屏保护 | subtle ■ 停止 | Primary 交给助手 | Close ×
         Row(
           modifier = Modifier
             .fillMaxWidth()
@@ -1730,41 +2150,37 @@ private fun AndroidManagedBrowserPreview(
               },
             verticalArrangement = Arrangement.spacedBy(1.dp),
           ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              Box(Modifier.size(7.dp).background(MaterialTheme.colorScheme.primary, CircleShape))
+              Text(
+                text = "由你操作中",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+              )
+            }
             Text(
-              text = "已接管浏览器",
-              style = MaterialTheme.typography.titleSmall,
-              fontWeight = FontWeight.SemiBold,
-              color = MaterialTheme.colorScheme.onSurface,
-              maxLines = 1,
-            )
-            Text(
-              text = if (copiedUrl) "已复制链接" else "你正在控制 · $trustedUrl",
+              text = if (copiedUrl) "已复制链接" else "已开启防截屏保护 · $trustedUrl",
               style = MaterialTheme.typography.labelSmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
             )
           }
-          Surface(
+          BrowserNeutralStopPill(
             onClick = { if (!busy) performStopTask() },
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.error.copy(alpha = 0.12f),
-          ) {
-            Text(
-              text = "◉ 停止",
-              style = MaterialTheme.typography.labelMedium,
-              fontWeight = FontWeight.SemiBold,
-              color = MaterialTheme.colorScheme.error,
-              modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            )
-          }
+          )
           Button(
             onClick = { completeHandback() },
             enabled = !busy,
             modifier = Modifier.height(34.dp).testTag("managed-browser-handback"),
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
           ) {
-            Text("交还控制权", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+            Text("交给助手", style = MaterialTheme.typography.labelMedium, maxLines = 1)
           }
           IconButton(
             onClick = { releaseControl() },
@@ -1819,7 +2235,7 @@ private fun AndroidManagedBrowserPreview(
           }
         }
 
-        // Address Bar Row: Back, Reload, Editable URL, Vault Badge, Overflow ⋯ Menu
+        // Address Bar Row: Back, Reload, Editable URL, one-tap Viewport / Zoom / Slider, Vault Chip, Overflow ⋯ Menu
         Row(
           modifier = Modifier
             .fillMaxWidth()
@@ -1830,22 +2246,22 @@ private fun AndroidManagedBrowserPreview(
         ) {
           IconButton(
             onClick = { sendManagedEvent(BrowserManagedInputEvents.navigate("back")) },
-            modifier = Modifier.size(34.dp),
+            modifier = Modifier.size(30.dp),
           ) {
             Icon(
               painter = painterResource(R.drawable.action_back),
               contentDescription = stringResource(R.string.browser_preview_back),
-              modifier = Modifier.size(18.dp),
+              modifier = Modifier.size(16.dp),
             )
           }
           IconButton(
             onClick = { sendManagedEvent(BrowserManagedInputEvents.navigate("reload")) },
-            modifier = Modifier.size(34.dp),
+            modifier = Modifier.size(30.dp),
           ) {
             Icon(
               painter = painterResource(R.drawable.action_refresh),
               contentDescription = stringResource(R.string.browser_preview_reload),
-              modifier = Modifier.size(18.dp),
+              modifier = Modifier.size(16.dp),
             )
           }
           Surface(
@@ -1893,65 +2309,141 @@ private fun AndroidManagedBrowserPreview(
               }
             } else {
               Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
               ) {
                 Text(
                   text = trustedUrl,
                   modifier = Modifier.weight(1f),
                   maxLines = 1,
                   overflow = TextOverflow.Ellipsis,
-                  style = MaterialTheme.typography.labelMedium,
+                  style = MaterialTheme.typography.labelSmall,
                   color = MaterialTheme.colorScheme.onSurface,
                 )
-                if (zoom > 1.02f) {
-                  Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    modifier = Modifier.clickable {
-                      zoom = 1f
-                      panX = 0f
-                      panY = 0f
-                    },
-                  ) {
-                    Text(
-                      text = String.format(Locale.US, "%.1fx", zoom),
-                      style = MaterialTheme.typography.labelSmall,
-                      color = MaterialTheme.colorScheme.primary,
-                      modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                    )
-                  }
-                }
               }
             }
           }
-          if (vaultLease != null) {
+          if (!editingAddress) {
+            // One-tap viewport preset toggle (桌面版 / 手机版)
             Surface(
-              onClick = { hideKeyboard(); vaultOpen = true },
+              onClick = { if (!busy) toggleViewportPreset() },
               shape = CircleShape,
-              color = if (preloadedVaultLogins.isNotEmpty()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
-              modifier = Modifier.testTag("browser-vault"),
+              color = if (!isMobilePreset) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+              modifier = Modifier.testTag("browser-viewport-toggle"),
             ) {
               Text(
-                text = if (preloadedVaultLogins.isNotEmpty()) "🔑 ${preloadedVaultLogins.size}" else "🔑",
-                style = MaterialTheme.typography.labelMedium,
-                color = if (preloadedVaultLogins.isNotEmpty()) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                text = if (isMobilePreset) "桌面版" else "手机版",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Medium,
+                color = if (!isMobilePreset) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp),
+                maxLines = 1,
               )
+            }
+            // One-tap 1× / 1.5× quick-zoom toggle
+            val zoomed = zoom > 1.02f
+            Surface(
+              onClick = {
+                if (zoomed) {
+                  zoom = 1f
+                  panX = 0f
+                  panY = 0f
+                  xopcShowToast(context, "已恢复 1× 原始比例")
+                } else {
+                  zoom = 1.5f
+                  panX = 0f
+                  panY = 0f
+                  xopcShowToast(context, "已放大至 1.5×，方便精确点按")
+                }
+              },
+              shape = CircleShape,
+              color = if (zoomed) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+              modifier = Modifier.testTag("browser-zoom-toggle"),
+            ) {
+              Text(
+                text = if (zoomed) String.format(Locale.US, "%.1f×", zoom) else "1×",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Medium,
+                color = if (zoomed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp),
+                maxLines = 1,
+              )
+            }
+            // One-tap 滑块 drag toggle
+            Surface(
+              onClick = {
+                dragMode = !dragMode
+                if (!dragMode) {
+                  reticlePos = null
+                  fingerPos = null
+                  xopcShowToast(context, "已退出滑块拖拽模式")
+                } else {
+                  xopcShowToast(context, "已开启滑块拖拽模式，用上方准星对准滑块")
+                }
+              },
+              shape = CircleShape,
+              color = if (dragMode) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+              modifier = Modifier.testTag("browser-drag-toggle"),
+            ) {
+              Text(
+                text = "滑块",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Medium,
+                color = if (dragMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp),
+                maxLines = 1,
+              )
+            }
+            if (vaultLease != null) {
+              val otpActionActive = isOtpFocus && hasTotpLogin
+              Surface(
+                onClick = {
+                  if (otpActionActive && preloadedVaultLogins.count { it.hasTotp } == 1) {
+                    triggerQuickVaultFill(forceOtp = true)
+                  } else {
+                    hideKeyboard()
+                    vaultOpen = true
+                  }
+                },
+                shape = CircleShape,
+                color = when {
+                  otpActionActive -> MaterialTheme.colorScheme.primary
+                  preloadedVaultLogins.isNotEmpty() -> MaterialTheme.colorScheme.primaryContainer
+                  else -> MaterialTheme.colorScheme.surfaceContainerHigh
+                },
+                modifier = Modifier.testTag("browser-vault"),
+              ) {
+                Text(
+                  text = when {
+                    otpActionActive -> "填入 2FA"
+                    preloadedVaultLogins.isNotEmpty() -> "密码本·${preloadedVaultLogins.size}"
+                    else -> "密码本"
+                  },
+                  style = MaterialTheme.typography.labelSmall,
+                  fontWeight = FontWeight.SemiBold,
+                  color = when {
+                    otpActionActive -> MaterialTheme.colorScheme.onPrimary
+                    preloadedVaultLogins.isNotEmpty() -> MaterialTheme.colorScheme.primary
+                    else -> MaterialTheme.colorScheme.onSurface
+                  },
+                  modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                  maxLines = 1,
+                )
+              }
             }
           }
           Box {
             IconButton(
               onClick = { overflowMenuOpen = true },
-              modifier = Modifier.size(34.dp),
+              modifier = Modifier.size(30.dp),
             ) {
               Text("⋯", style = MaterialTheme.typography.titleMedium)
             }
             DropdownMenu(expanded = overflowMenuOpen, onDismissRequest = { overflowMenuOpen = false }) {
               DropdownMenuItem(
                 text = {
-                  Text(if (isMobilePreset) "切换为桌面视图" else "切换为移动视图")
+                  Text(if (isMobilePreset) "切换为桌面版" else "切换为手机版")
                 },
                 onClick = {
                   overflowMenuOpen = false
@@ -1966,24 +2458,28 @@ private fun AndroidManagedBrowserPreview(
                 },
               )
               DropdownMenuItem(
-                text = { Text(if (dragMode) "关闭滑块拖拽模式" else "开启滑块拖拽模式") },
+                text = { Text(if (dragMode) "退出滑块拖拽模式" else "开启滑块拖拽模式") },
                 onClick = {
                   overflowMenuOpen = false
                   dragMode = !dragMode
                   if (!dragMode) {
                     reticlePos = null
                     fingerPos = null
+                    xopcShowToast(context, "已退出滑块拖拽模式")
+                  } else {
+                    xopcShowToast(context, "已开启滑块拖拽模式，用上方准星对准滑块")
                   }
                 },
               )
               if (zoom > 1.02f) {
                 DropdownMenuItem(
-                  text = { Text("重置缩放") },
+                  text = { Text("恢复 1× 缩放") },
                   onClick = {
                     overflowMenuOpen = false
                     zoom = 1f
                     panX = 0f
                     panY = 0f
+                    xopcShowToast(context, "已恢复 1× 原始比例")
                   },
                 )
               }
@@ -1991,20 +2487,45 @@ private fun AndroidManagedBrowserPreview(
           }
         }
 
-        // Drag slider mode hint strip.
+        // Drag slider mode hint strip with visible exit pill.
         if (dragMode) {
           Surface(
             color = MaterialTheme.colorScheme.primaryContainer,
             modifier = Modifier.fillMaxWidth(),
           ) {
-            Text(
-              text = stringResource(R.string.browser_preview_drag_mode_hint),
-              style = MaterialTheme.typography.labelSmall,
-              color = MaterialTheme.colorScheme.primary,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-              modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-            )
+            Row(
+              modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Text(
+                text = stringResource(R.string.browser_preview_drag_mode_hint),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+              )
+              Surface(
+                onClick = {
+                  dragMode = false
+                  reticlePos = null
+                  fingerPos = null
+                  xopcShowToast(context, "已退出滑块拖拽模式")
+                },
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.testTag("browser-drag-exit"),
+              ) {
+                Text(
+                  text = "退出滑块",
+                  style = MaterialTheme.typography.labelSmall,
+                  fontWeight = FontWeight.SemiBold,
+                  color = MaterialTheme.colorScheme.onPrimary,
+                  modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                )
+              }
+            }
           }
         }
 
@@ -2241,7 +2762,7 @@ private fun AndroidManagedBrowserPreview(
           }
         }
 
-        // Compact IME Accessory Bar with 1-Tap Vault Quick-Fill pill
+        // Compact IME Accessory Bar with 1-Tap Vault Quick-Fill pill + 更多账号
         if (imeVisible || remoteFocus?.editable == true) {
           Row(
             modifier = Modifier
@@ -2257,6 +2778,7 @@ private fun AndroidManagedBrowserPreview(
                 onClick = { triggerQuickVaultFill() },
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.testTag("browser-kbd-quick-fill"),
               ) {
                 Text(
                   text = label,
@@ -2264,6 +2786,23 @@ private fun AndroidManagedBrowserPreview(
                   fontWeight = FontWeight.SemiBold,
                   color = MaterialTheme.colorScheme.onPrimary,
                   modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+              }
+              Surface(
+                onClick = {
+                  hideKeyboard()
+                  vaultOpen = true
+                },
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier.testTag("browser-kbd-more-accounts"),
+              ) {
+                Text(
+                  text = "更多账号",
+                  style = MaterialTheme.typography.labelMedium,
+                  fontWeight = FontWeight.Medium,
+                  color = MaterialTheme.colorScheme.onSurface,
+                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                 )
               }
             }
@@ -2292,18 +2831,178 @@ private fun AndroidManagedBrowserPreview(
           }
         }
 
-        // Compact Vault status notice (no bloated 2-row bottom toolbar)
+        // Compact Vault status notice with one-tap 重新填入 when 2FA expires
         vaultNotice?.let { message ->
+          val otpExpired = expiry != null && seconds == 0
           Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
+            Row(
+              modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Text(
+                text = when {
+                  expiry == null -> stringResource(message)
+                  seconds > 0 -> stringResource(message, seconds)
+                  else -> stringResource(R.string.browser_vault_expired)
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
+              )
+              if (otpExpired && vaultLease != null) {
+                Surface(
+                  onClick = { triggerQuickVaultFill(forceOtp = true) },
+                  shape = CircleShape,
+                  color = MaterialTheme.colorScheme.primary,
+                  modifier = Modifier.testTag("browser-vault-refill-otp"),
+                ) {
+                  Text(
+                    text = "重新填入",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                  )
+                }
+              }
+            }
+          }
+        }
+      }
+
+      // Immediate ON_PAUSE privacy shield overlay to prevent Recent Apps screenshot leaks.
+      if (backgroundShieldActive) {
+        Box(
+          modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .testTag("managed-browser-privacy-shield"),
+          contentAlignment = Alignment.Center,
+        ) {
+          Column(
+            modifier = Modifier.padding(horizontal = 28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
             Text(
-              when {
-                expiry == null -> stringResource(message)
-                seconds > 0 -> stringResource(message, seconds)
-                else -> stringResource(R.string.browser_vault_expired)
-              },
-              style = MaterialTheme.typography.bodySmall,
-              modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+              text = "已开启防截屏保护",
+              style = MaterialTheme.typography.titleMedium,
+              fontWeight = FontWeight.SemiBold,
+              color = MaterialTheme.colorScheme.onSurface,
             )
+            Text(
+              text = "切到后台时自动隐藏网页画面并暂停输入控制",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+        }
+      }
+      }
+    }
+    return
+  }
+
+  // Background-release recovery screen (Scenario 18): one-tap re-takeover on return to foreground.
+  if (releasedOnBackground && !ended) {
+    Surface(
+      modifier = Modifier
+        .fillMaxSize()
+        .windowInsetsPadding(WindowInsets.safeDrawing)
+        .testTag("managed-browser-background-recovery"),
+      color = MaterialTheme.colorScheme.background,
+    ) {
+      Box(Modifier.fillMaxSize()) {
+        // Keep WebView renderer warm behind the privacy recovery overlay for instant re-takeover.
+        mediaRenderer(Modifier.size(1.dp).alpha(0f))
+        Column(Modifier.fillMaxSize()) {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .background(MaterialTheme.colorScheme.surface)
+              .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Text(
+              text = "已进入后台隐私保护",
+              style = MaterialTheme.typography.titleSmall,
+              fontWeight = FontWeight.SemiBold,
+              color = MaterialTheme.colorScheme.onSurface,
+              modifier = Modifier.weight(1f),
+            )
+            IconButton(
+              onClick = {
+                releasedOnBackground = false
+                onClose()
+              },
+              modifier = Modifier.size(32.dp),
+            ) {
+              Text("✕", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+          }
+          Box(
+            modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 28.dp),
+            contentAlignment = Alignment.Center,
+          ) {
+            Column(
+              horizontalAlignment = Alignment.CenterHorizontally,
+              verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+              Box(
+                modifier = Modifier
+                  .size(56.dp)
+                  .background(MaterialTheme.colorScheme.surfaceContainerHighest, CircleShape),
+                contentAlignment = Alignment.Center,
+              ) {
+                Icon(
+                  painter = painterResource(R.drawable.action_browser_preview),
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                  modifier = Modifier.size(26.dp),
+                )
+              }
+              Text(
+                text = "应用已切到后台",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+              )
+              Text(
+                text = "系统已自动模糊画面、开启防截屏保护并暂停输入控制，防止切换应用时泄露密码。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+              Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.padding(top = 4.dp),
+              ) {
+                Button(
+                  onClick = {
+                    releasedOnBackground = false
+                    backgroundShieldActive = false
+                    controlInterrupted = false
+                    val currentStatus = status
+                    if (canTakeover && currentStatus != null) {
+                      startTakeover(currentStatus)
+                    } else {
+                      pendingTakeover = currentStatus
+                    }
+                  },
+                  modifier = Modifier.testTag("managed-browser-resume-foreground"),
+                ) {
+                  Text("回到前台继续操作")
+                }
+                TextButton(
+                  onClick = {
+                    releasedOnBackground = false
+                    onClose()
+                  },
+                ) {
+                  Text("返回对话")
+                }
+              }
+            }
           }
         }
       }

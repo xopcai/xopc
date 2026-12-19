@@ -47,7 +47,7 @@ struct AppSettingsView: View {
                 NavigationLink {
                     BrowserVaultSettingsView(configuration: configuration)
                 } label: {
-                    Label("浏览器凭据库", systemImage: "key.fill")
+                    Label("密码本", systemImage: "key.fill")
                 }
                 .accessibilityIdentifier("settings-browser-vault")
                 NavigationLink {

@@ -20,7 +20,7 @@ import { useLocaleStore } from '@/stores/locale-store';
 import { useRightWorkspaceStore } from '@/stores/right-workspace-store';
 
 import { extractVaultOrigin } from './browser-vault-api';
-import { MuseBrowserPanelHeader, MuseBrowserTabStrip } from './browser-panel-header';
+import { BrowserAgentRing, MuseBrowserPanelHeader, MuseBrowserTabStrip } from './browser-panel-header';
 import { focusChromeExtensionTab, useManagedBrowserControl } from './managed-browser-control';
 import { ManagedBrowserVaultMenu } from './managed-browser-vault-menu';
 import { useManagedBrowserMedia } from './use-managed-browser-media';
@@ -485,8 +485,11 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
     if (frameReconnecting) {
       return { label: zh ? '重连中' : 'Reconnecting', tone: 'warn' as const, title: 'Snapshot stream reconnecting' };
     }
+    if (!showVideo && frameUrl && status?.webrtcAvailable) {
+      return { label: zh ? '低频截图' : 'Snapshot', tone: 'warn' as const, title: zh ? '当前网络较慢，已切换为低频截图' : 'Snapshot preview' };
+    }
     return null;
-  }, [ended, frameReconnecting, frameUrl, media.telemetry.fps, media.telemetry.quality, media.telemetry.rttMs, privacyPaused, showVideo, zh]);
+  }, [ended, frameReconnecting, frameUrl, media.telemetry.fps, media.telemetry.quality, media.telemetry.rttMs, privacyPaused, showVideo, status?.webrtcAvailable, zh]);
 
   const sessionTabs = status?.tabs ?? [];
   const focusedVaultHint = useMemo(() => {
@@ -529,10 +532,33 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
           tabs={sessionTabs}
           zh={zh}
           ownControl={ownControl}
+          agentActive={Boolean(
+            !ended
+            && !privacyPaused
+            && !ownControl
+            && status?.available
+            && status.status === 'running'
+            && !status.approvalPending
+            && !status.takeoverPending,
+          )}
           onSelectTab={(tabId) => { void sendInput({ kind: 'tab', action: 'activate', tabId }); }}
           onCloseTab={(tabId) => { void sendInput({ kind: 'tab', action: 'close', tabId }); }}
           onNewTab={() => { void sendInput({ kind: 'tab', action: 'create' }); }}
         />
+      ) : null}
+
+      {/* Weak-network snapshot fallback notice with manual smooth-video recovery (Scenario 11) */}
+      {!embedded && !ended && !privacyPaused && !showVideo && frameUrl && status?.webrtcAvailable && media.telemetry.transport === 'snapshot' ? (
+        <div role="status" className="flex shrink-0 items-center justify-between gap-2 border-b border-edge-subtle bg-warning-soft px-3.5 py-1.5 text-xs text-warning-fg">
+          <span>{zh ? '当前网络较慢，已切换为低频截图，任务仍在继续' : 'Slow network — showing low-FPS snapshots while the task continues'}</span>
+          <button
+            type="button"
+            onClick={media.retryVideo}
+            className="shrink-0 rounded-md px-2 py-0.5 text-xs font-medium text-warning-fg underline-offset-2 hover:bg-warning-solid/15 hover:underline"
+          >
+            {zh ? '切回流畅画面' : 'Resume smooth video'}
+          </button>
+        </div>
       ) : null}
 
       {/* Row 3: Compact Browser Navigation Chrome */}
@@ -575,7 +601,19 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
             <RotateCw className="size-3.5" aria-hidden />
           </button>
           <div className="flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-full border border-edge-subtle bg-surface-inset px-2.5 focus-within:border-accent">
-            {isSecure ? <Lock className="size-3 shrink-0 text-fg-subtle" aria-hidden /> : <Info className="size-3 shrink-0 text-fg-subtle" aria-hidden />}
+            {!ended
+              && !privacyPaused
+              && !ownControl
+              && status?.available
+              && status.status === 'running'
+              && !status.approvalPending
+              && !status.takeoverPending ? (
+                <BrowserAgentRing />
+              ) : isSecure ? (
+                <Lock className="size-3 shrink-0 text-fg-subtle" aria-hidden />
+              ) : (
+                <Info className="size-3 shrink-0 text-fg-subtle" aria-hidden />
+              )}
             {ownControl ? (
               <input
                 ref={addressInputRef}

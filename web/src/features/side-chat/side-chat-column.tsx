@@ -1,6 +1,7 @@
+import * as Tooltip from '@radix-ui/react-tooltip';
 import type { ClarificationPresentation, ClarificationSubmission } from '@xopcai/gateway-contract';
 import { parseUserTurnDocument, readClarificationPresentation } from '@xopcai/gateway-contract';
-import { ChevronRight, MessageSquarePlus, MessageSquareText, Plus, Save, X } from 'lucide-react';
+import { ChevronRight, Loader2, MessageSquarePlus, MessageSquareText, Plus, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useLocation } from 'react-router-dom';
 import useSWR from 'swr';
@@ -63,6 +64,8 @@ import {
   useSideChatStore,
 } from '@/stores/side-chat-store';
 import { cn } from '@/lib/cn';
+import { interaction } from '@/lib/interaction';
+import { APP_PORTALED_POPOVER_Z } from '@/lib/settings-shell-dialog-layer';
 import { useRightWorkspaceStore } from '@/stores/right-workspace-store';
 import { useWorkspaceTabDrag } from '@/features/right-workspace/use-workspace-tab-drag';
 import { quickCapture } from '@/features/notes/notes-api';
@@ -98,6 +101,25 @@ const SIDE_CHAT_AT_MENTION_KINDS: ReadonlySet<AtMentionItemKind> = new Set(['fil
 const ignoreSideChatSend: ComposerSendHandler = () => undefined;
 const ignoreSideChatContextRef = () => null;
 const noop = () => {};
+
+function PromoteToChatIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.75}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      aria-hidden="true"
+    >
+      <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+      <path d="M12 13.5V6.5" />
+      <path d="m9 9.5 3-3 3 3" />
+    </svg>
+  );
+}
 
 function isSideChatCloseConfirmDisabled(): boolean {
   try {
@@ -1175,9 +1197,64 @@ export function SideChatConversation({
   };
   const draftTooLong = textBytes(draftText) > SIDE_CHAT_DRAFT_BYTES;
   const hasDraft = Boolean(draftText.trim()) || attachments.attachments.length > 0;
+  const saveDisabled = promoting || running || connectionUnavailable || messages.length === 0;
+  const saveTooltip = promoting
+    ? sideChatMessages.savingChat
+    : running
+      ? sideChatMessages.saveBusy
+      : sideChatMessages.saveAsChat;
 
   return (
     <div hidden={!visible} className={cn("relative min-h-0 flex-1 flex-col", visible ? "flex" : "hidden")}>
+      {!ended ? (
+        <div
+          data-side-chat-toolbar=""
+          data-workspace-toolbar=""
+          className="flex h-11 shrink-0 items-center justify-end gap-1 border-b border-edge-subtle/70 bg-surface-base px-3 sm:px-4"
+        >
+          <Tooltip.Provider delayDuration={150}>
+            <Tooltip.Root>
+              <Tooltip.Trigger asChild>
+                <span className="inline-flex">
+                  <button
+                    type="button"
+                    data-side-chat-save=""
+                    aria-label={sideChatMessages.saveAsChat}
+                    aria-busy={promoting || undefined}
+                    disabled={saveDisabled}
+                    onClick={requestSaveAsChat}
+                    className={cn(
+                      'inline-flex size-9 shrink-0 items-center justify-center rounded-full text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-fg-muted',
+                      interaction.focusRingPanel,
+                    )}
+                  >
+                    {promoting ? (
+                      <Loader2 className="size-4 animate-spin" aria-hidden />
+                    ) : (
+                      <PromoteToChatIcon className="size-[18px]" />
+                    )}
+                  </button>
+                </span>
+              </Tooltip.Trigger>
+              <Tooltip.Portal>
+                <Tooltip.Content
+                  side="bottom"
+                  align="end"
+                  sideOffset={8}
+                  collisionPadding={12}
+                  data-side-chat-save-tooltip=""
+                  className={cn(
+                    APP_PORTALED_POPOVER_Z,
+                    'rounded-full border border-edge bg-surface-overlay px-3.5 py-1.5 text-xs font-medium text-fg shadow-popover select-none',
+                  )}
+                >
+                  {saveTooltip}
+                </Tooltip.Content>
+              </Tooltip.Portal>
+            </Tooltip.Root>
+          </Tooltip.Provider>
+        </div>
+      ) : null}
       <div className="relative min-h-0 flex-1">
         <ChatFloatingBrowserBar
           conversationId={sideChatId}
@@ -1443,18 +1520,6 @@ export function SideChatConversation({
               chat={m.chat}
               onPickFiles={() => attachments.fileInputRef.current?.click()}
             />
-            <Button
-              type="button"
-              variant="ghost"
-              className="h-8 shrink-0 px-2 text-xs @max-[30rem]/composer:w-8 @max-[30rem]/composer:px-0 @max-[22rem]/composer:size-7"
-              aria-label={sideChatMessages.saveAsChat}
-              title={running ? sideChatMessages.saveBusy : sideChatMessages.saveAsChat}
-              disabled={promoting || running || connectionUnavailable || messages.length === 0}
-              onClick={requestSaveAsChat}
-            >
-              <Save className="size-3.5 @max-[30rem]/composer:size-4" />
-              <span className="@max-[30rem]/composer:hidden">{promoting ? sideChatMessages.savingChat : sideChatMessages.saveAsChat}</span>
-            </Button>
             <div className="flex min-w-0 flex-1 items-center justify-end gap-1.5 @max-[30rem]/composer:gap-1 @max-[26rem]/composer:[&:has([data-chat-agent-selector-trigger])_[data-composer-effort]]:hidden">
               {view && selectableAgents.length > 1 ? (
                 <ChatAgentSelector

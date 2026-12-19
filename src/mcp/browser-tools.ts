@@ -35,7 +35,7 @@ export interface McpBrowserToolsDeps {
   getWorkflowStore?: () => BrowserWorkflowStore | undefined;
 }
 
-const TakeoverCategorySchema = z.enum(['login', 'captcha', 'mfa', 'payment', 'confirmation', 'other']);
+const TakeoverCategorySchema = z.enum(['login', 'captcha', 'mfa', 'payment', 'confirmation', 'form', 'other']);
 const BrowserActivityDriverSchema = z.enum(['playwright', 'desktop', 'extension', 'cdp', 'remote', 'device']);
 
 const ExpectationSchema = z.strictObject({

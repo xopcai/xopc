@@ -118,6 +118,39 @@ extension GatewayClient {
         return data
     }
 
+    func requestHTTPStatus(
+        path: String,
+        queryItems: [URLQueryItem] = [],
+        method: String = "GET",
+        body: Data? = nil,
+        accept: String = "application/json"
+    ) async throws -> (statusCode: Int, data: Data) {
+        let url = try makeURL(path: path, queryItems: queryItems)
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.httpBody = body
+        request.setValue(accept, forHTTPHeaderField: "Accept")
+        if body != nil {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        request.setValue(Locale.preferredLanguages.first, forHTTPHeaderField: "Accept-Language")
+        if !configuration.token.isEmpty {
+            request.setValue("Bearer \(configuration.token)", forHTTPHeaderField: "Authorization")
+        }
+        let (data, response): (Data, URLResponse)
+        do {
+            (data, response) = try await session.data(for: GatewayPairingService.shared.signedRequest(request))
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw GatewayClientError.transport
+        }
+        guard let httpResponse = response as? HTTPURLResponse else {
+            throw GatewayClientError.invalidResponse
+        }
+        return (httpResponse.statusCode, data)
+    }
+
     var encoder: JSONEncoder {
         JSONEncoder()
     }

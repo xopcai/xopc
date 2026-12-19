@@ -30,11 +30,11 @@ export const SHELL_PALETTES = {
         "strong": "#C4CEDC"
       },
       "accent": {
-        "solid": "#2F5EF6",
-        "hover": "#244FE0",
-        "active": "#1D42C7",
-        "soft": "#E8F0FF",
-        "fg": "#224FE0",
+        "solid": "#3868EA",
+        "hover": "#2C5CD9",
+        "active": "#234EC2",
+        "soft": "#F2F7FF",
+        "fg": "#2256D4",
         "on": "#FFFFFF"
       },
       "chat": {
@@ -75,11 +75,11 @@ export const SHELL_PALETTES = {
         "strong": "#465061"
       },
       "accent": {
-        "solid": "#6F91FF",
-        "hover": "#86A3FF",
-        "active": "#5A7EF0",
+        "solid": "#769AFF",
+        "hover": "#8CACFF",
+        "active": "#6088F5",
         "soft": "#1E2A48",
-        "fg": "#A8BCFF",
+        "fg": "#B0C4FF",
         "on": "#0E1320"
       },
       "chat": {

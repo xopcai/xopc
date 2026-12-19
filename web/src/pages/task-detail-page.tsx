@@ -6,6 +6,7 @@ import { TaskPhaseHistory } from '@/features/tasks/task-phase-history';
 import { TaskSchedulePanel } from '@/features/tasks/task-schedule-panel';
 import { TaskScheduleDialog } from '@/features/tasks/task-schedule-dialog';
 import { TaskCurrentAction } from '@/features/tasks/task-current-action';
+import { TaskDelegationBoundary } from '@/features/tasks/task-delegation-boundary';
 import { TaskExternalActions } from '@/features/tasks/task-external-actions';
 import { TaskHeaderTitle } from '@/features/tasks/task-header-title';
 import { findTaskScroller } from '@/features/tasks/task-section-scroll';
@@ -1245,6 +1246,7 @@ export function TaskDetailView({ taskId, presentation, backgroundPath, onDeleted
             <TaskCurrentAction ref={currentActionRef} detail={detail} executorName={activeExecutorName} language={language} showDiscussAction={false} onUpdated={(updated) => { void mutateDetail(updated, { revalidate: false }); }} />
           ) : null}
           <TaskExternalActions key={taskId} taskId={taskId} language={language} />
+          <TaskDelegationBoundary contract={detail.task.contract} dueAt={detail.task.dueAt} language={language} />
 
           {hasDeliveryContent ? (
             <section data-task-section="results" ref={resultsRef} tabIndex={-1} aria-labelledby="task-results-heading" className="scroll-mt-24 space-y-3">

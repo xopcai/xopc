@@ -180,6 +180,7 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
     val textWidthAllowance = horizontalPadding * 2 + 2.dp
     val contentCount = message.media.size + message.references.size + message.targets.size +
       message.scheduleProposals.size + message.a2uiSurfaces.size +
+      message.chatPreviews.size + message.mcpAppSurfaces.size +
       message.outcome?.artifacts.orEmpty().size
     val hasWideSyntax = remember(isUser, displayText) { !isUser && assistantWideText.containsMatchIn(displayText) }
     val wideAssistant = !isUser && (showPreview || contentCount > 0 || message.outcome?.status == "failed" || hasWideSyntax)
@@ -268,6 +269,12 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
       message.a2uiSurfaces.forEach { surface ->
         androidx.compose.runtime.key(surface.id) { ChatA2uiPanel(surface) }
       }
+      message.chatPreviews.forEach { preview ->
+        androidx.compose.runtime.key(preview.id) { ChatPreviewPanel(preview) }
+      }
+      message.mcpAppSurfaces.forEach { mcpApp ->
+        androidx.compose.runtime.key(mcpApp.surfaceId) { ChatMcpAppPanel(mcpApp) }
+      }
       if (message.media.isNotEmpty()) MessageMedia(message.id, message.media, isUser,
         message.text.isNotBlank(), onMore, loadMedia, loadPlaybackUrl) { item, gallery ->
         if (mediaPreviewKind(item) == "image") onOpenPreview(item, messageImages)
@@ -282,7 +289,14 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
           message.outcome?.summary, loadMedia, { item, gallery ->
             onOpenPreview(item, if (mediaPreviewKind(item) == "image") messageImages else gallery)
           }, onOpenLink)
-        MessageTargets(message.targets, onOpenTarget)
+        val visibleTargets = remember(message.targets, message.chatPreviews) {
+          if (message.chatPreviews.isEmpty()) message.targets
+          else {
+            val previewIds = message.chatPreviews.mapTo(hashSetOf()) { it.id }
+            message.targets.filterNot { it.kind == "chat_preview" && it.id in previewIds }
+          }
+        }
+        MessageTargets(visibleTargets, onOpenTarget)
         message.scheduleProposals.forEach { proposal ->
           ChatScheduleProposalCard(
             proposal = proposal,

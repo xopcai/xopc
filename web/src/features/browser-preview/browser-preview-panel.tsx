@@ -49,7 +49,7 @@ function ExtensionBrowserActivityPanel({
       await focusChromeExtensionTab(conversationId);
       setActionMessage({
         tone: 'info',
-        text: zh ? '已切换到 Chrome 目标标签页，完成后可点下方「交还给 Agent」。' : 'Switched to the Chrome tab. Choose "Done, hand back" when finished.',
+        text: zh ? '已切换到 Chrome 对应网页，完成后点下方「已完成，继续」。' : 'Switched to the Chrome tab. Choose "Done, resume" when finished.',
       });
     } catch (error) {
       setActionMessage({
@@ -88,7 +88,7 @@ function ExtensionBrowserActivityPanel({
       return <section role="status" className="space-y-2 p-4 text-sm">
         <p className="font-medium">{zh ? '请在源电脑的 xopc 中操作网页' : 'Continue in the xopc browser on the source computer'}</p>
         <p className="text-fg-muted">{[data.sourceDevice, data.url].filter(Boolean).join(' · ')}</p>
-        <p className="text-fg-muted">{zh ? '在原标签完成操作，然后选择「交还给 Agent」。' : 'Finish in the original tab and choose Return control to Agent.'}</p>
+        <p className="text-fg-muted">{zh ? '在当前网页完成操作后，选择「交给助手继续」。' : 'Finish in the webpage and choose Hand back to assistant.'}</p>
       </section>;
     }
     return <section role="status" className="mx-auto flex min-h-0 w-full max-w-md flex-1 flex-col items-center justify-center p-5 text-sm">
@@ -112,7 +112,7 @@ function ExtensionBrowserActivityPanel({
             className="flex-1 gap-1.5"
           >
             {focusing ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <ExternalLink className="size-3.5" aria-hidden />}
-            {zh ? '跳转到 Chrome' : 'Jump to Chrome'}
+            {zh ? '前往 Chrome' : 'Open Chrome'}
           </Button>
           <Button
             type="button"
@@ -122,7 +122,7 @@ function ExtensionBrowserActivityPanel({
             className="flex-1 gap-1.5"
           >
             {resuming ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <CheckCircle2 className="size-3.5" aria-hidden />}
-            {zh ? '我已完成，交还给 Agent' : 'Done, hand back'}
+            {zh ? '已完成，继续' : 'Done, resume'}
           </Button>
         </div>
         {actionMessage ? (

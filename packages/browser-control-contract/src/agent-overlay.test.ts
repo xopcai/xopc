@@ -7,7 +7,10 @@ import {
   AGENT_OVERLAY_PICK_EVENT,
   AGENT_OVERLAY_STOP_BINDING,
   AGENT_OVERLAY_STOP_EVENT,
+  AGENT_OVERLAY_TAKEOVER_BINDING,
+  AGENT_OVERLAY_TAKEOVER_EVENT,
   AGENT_PICKER_HOST_ID,
+  buildAgentOverlayDockRectsScript,
   buildAgentOverlayScript,
   buildAgentOverlayVisibilityScript,
   buildElementPickerScript,
@@ -19,6 +22,7 @@ describe('agent-overlay scripts', () => {
     document.getElementById(AGENT_OVERLAY_HOST_ID)?.remove();
     document.getElementById(AGENT_PICKER_HOST_ID)?.remove();
     delete (globalThis as Record<string, unknown>)[AGENT_OVERLAY_STOP_BINDING];
+    delete (globalThis as Record<string, unknown>)[AGENT_OVERLAY_TAKEOVER_BINDING];
     delete (globalThis as Record<string, unknown>)[AGENT_OVERLAY_PICK_BINDING];
   });
 
@@ -39,12 +43,61 @@ describe('agent-overlay scripts', () => {
 
     const shadow = host?.shadowRoot;
     expect(shadow?.getElementById('frame')?.getAttribute('data-phase')).toBe('thinking');
+    expect(shadow?.getElementById('scan-line')?.getAttribute('data-visible')).toBe('1');
     expect(shadow?.getElementById('pill')?.textContent).toBe('Thinking...');
     expect(shadow?.getElementById('stop-text')?.textContent).toBe('Stop');
     expect(shadow?.getElementById('stop-wrap')?.style.display).toBe('block');
     expect(shadow?.getElementById('spark')?.querySelector('svg')).not.toBeNull();
     // Trusted Types CSP safety: must never use innerHTML.
     expect(script).not.toContain('innerHTML');
+  });
+
+  it('highlights target bounding box, emits dual-ring ripple, and flips pill near right edge', () => {
+    const script = buildAgentOverlayScript({
+      phase: 'acting',
+      label: '点击导出账单',
+      x: 700,
+      y: 260,
+      targetRect: { x: 580, y: 240, width: 160, height: 36 },
+      ripple: true,
+      showStop: true,
+      showTakeover: true,
+      takeoverLabel: '我来操作',
+    });
+    expect((0, eval)(script)).toBe(true);
+
+    const shadow = document.getElementById(AGENT_OVERLAY_HOST_ID)!.shadowRoot!;
+    const box = shadow.getElementById('target-box')!;
+    expect(box.getAttribute('data-visible')).toBe('1');
+    expect(box.style.width).toBe('160px');
+    expect(box.style.height).toBe('36px');
+    expect(box.style.transform).toContain('translate3d(580px, 240px, 0)');
+    expect(shadow.getElementById('scan-line')?.getAttribute('data-visible')).toBe('0');
+    expect(shadow.getElementById('cursor')?.getAttribute('data-flip')).toBe('1');
+    expect(shadow.querySelectorAll('.ripple-ring')).toHaveLength(1);
+    expect(shadow.querySelectorAll('.ripple-ring-outer')).toHaveLength(1);
+
+    const bindingSpy = vi.fn();
+    const eventSpy = vi.fn();
+    (globalThis as Record<string, unknown>)[AGENT_OVERLAY_TAKEOVER_BINDING] = bindingSpy;
+    window.addEventListener(AGENT_OVERLAY_TAKEOVER_EVENT, eventSpy, { once: true });
+
+    const takeoverBtn = shadow.getElementById('takeover-btn') as HTMLButtonElement;
+    expect(takeoverBtn.getAttribute('data-visible')).toBe('1');
+    expect(shadow.getElementById('takeover-text')?.textContent).toBe('我来操作');
+    takeoverBtn.click();
+    expect(bindingSpy).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(bindingSpy.mock.calls[0][0] as string)).toMatchObject({ reason: 'user_takeover' });
+    expect(eventSpy).toHaveBeenCalledTimes(1);
+
+    vi.spyOn(takeoverBtn, 'getBoundingClientRect').mockReturnValue(new DOMRect(280, 740, 72, 24));
+    const stopBtn = shadow.getElementById('stop-btn') as HTMLButtonElement;
+    vi.spyOn(stopBtn, 'getBoundingClientRect').mockReturnValue(new DOMRect(358, 740, 56, 24));
+    const dockRects = (0, eval)(buildAgentOverlayDockRectsScript());
+    expect(dockRects).toEqual({
+      takeover: { x: 280, y: 740, width: 72, height: 24 },
+      stop: { x: 358, y: 740, width: 56, height: 24 },
+    });
   });
 
   it('observes site controls and excludes the app overlay Stop button', () => {
@@ -84,10 +137,13 @@ describe('agent-overlay scripts', () => {
     expect(btn?.disabled).toBe(true);
   });
 
-  it('hides cursor in needs_user phase and removes overlay on idle', () => {
+  it('hides cursor, shows amber waiting chip in needs_user phase, and removes overlay on idle', () => {
     (0, eval)(buildAgentOverlayScript({ phase: 'needs_user', label: 'Please sign in' }));
     const host = document.getElementById(AGENT_OVERLAY_HOST_ID);
     expect(host?.shadowRoot?.getElementById('cursor')?.getAttribute('data-hidden')).toBe('1');
+    expect(host?.shadowRoot?.getElementById('target-box')?.getAttribute('data-visible')).toBe('0');
+    expect(host?.shadowRoot?.getElementById('waiting-chip')?.getAttribute('data-visible')).toBe('1');
+    expect(host?.shadowRoot?.getElementById('waiting-text')?.textContent).toBe('Please sign in');
     expect(host?.shadowRoot?.getElementById('stop-wrap')?.style.display).toBe('none');
 
     (0, eval)(buildAgentOverlayScript({ phase: 'idle' }));

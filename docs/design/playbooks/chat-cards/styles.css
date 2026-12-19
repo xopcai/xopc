@@ -1,0 +1,194 @@
+/* Supplemental styles for Chat Cards & Deliverables Playbook */
+.single-chat-stage {
+  display: flex;
+  flex-direction: column;
+  min-height: 490px;
+  background: var(--color-surface-panel);
+}
+
+.chat-thread-wide {
+  width: min(100%, 560px);
+  padding: 24px 20px 28px;
+}
+
+.bcard-std {
+  max-width: 390px;
+}
+
+.phone .bcard-std {
+  max-width: 100%;
+}
+
+.option-stack {
+  display: grid;
+  gap: 6px;
+  padding: 0 11px 11px;
+}
+
+.choice-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--color-edge-subtle);
+  background: var(--color-surface-grouped);
+  text-align: left;
+  transition: border-color 0.14s, background 0.14s;
+}
+.choice-row:hover {
+  background: var(--color-surface-hover);
+}
+.choice-row.is-selected {
+  background: var(--color-accent-soft);
+  border-color: color-mix(in srgb, var(--btn-primary-bg) 45%, transparent);
+}
+
+.choice-radio {
+  width: 15px;
+  height: 15px;
+  margin-top: 2px;
+  border-radius: 50%;
+  border: 1.5px solid var(--color-edge-strong);
+  flex: none;
+  position: relative;
+}
+.choice-row.is-selected .choice-radio {
+  border-color: var(--btn-primary-bg);
+  background: var(--btn-primary-bg);
+  box-shadow: inset 0 0 0 3px var(--color-surface-panel);
+}
+
+.choice-copy {
+  display: grid;
+  gap: 1px;
+}
+.choice-copy strong { font-size: 12.5px; font-weight: 600; color: var(--color-fg); }
+.choice-copy small { font-size: 11.5px; color: var(--color-fg-muted); }
+
+.check-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 11px 10px;
+}
+
+.check-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--color-edge);
+  background: var(--color-surface-grouped);
+  font-size: 12px;
+  color: var(--color-fg-muted);
+  cursor: pointer;
+}
+.check-pill.is-selected {
+  background: var(--color-accent-soft);
+  border-color: color-mix(in srgb, var(--btn-primary-bg) 42%, transparent);
+  color: var(--color-accent-fg);
+  font-weight: 500;
+}
+
+.inline-note-wrap {
+  padding: 0 11px 11px;
+}
+
+.inline-note-input {
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--color-edge);
+  background: var(--color-surface-grouped);
+  color: var(--color-fg);
+  font-size: 12px;
+}
+
+.detail-box {
+  margin: 0 11px 11px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: var(--color-surface-grouped);
+  border: 1px solid var(--color-edge-subtle);
+  display: grid;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.detail-box > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.detail-box span { color: var(--color-fg-subtle); flex: none; }
+.detail-box strong { font-weight: 550; color: var(--color-fg); text-align: right; }
+
+.collapse-row {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  padding: 11px 12px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  color: var(--color-fg);
+}
+.collapse-row:hover { background: var(--color-surface-hover); }
+
+.collapse-chevron {
+  color: var(--color-fg-subtle);
+  transition: transform 0.16s;
+}
+.collapse-chevron.is-open { transform: rotate(180deg); }
+
+.step-trace {
+  border-top: 1px solid var(--color-edge-subtle);
+  padding: 9px 13px 11px;
+  display: grid;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--color-fg-muted);
+}
+.step-trace > div {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.step-trace svg { color: var(--color-success-fg); }
+
+.share-box {
+  margin: 0 11px 11px;
+  padding: 10px 11px;
+  border-radius: 10px;
+  background: var(--color-surface-grouped);
+  border: 1px solid var(--color-edge-subtle);
+  display: grid;
+  gap: 5px;
+}
+
+.share-box-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--color-accent-fg);
+}
+
+.share-url {
+  font: 11.5px var(--font-mono);
+  color: var(--color-fg-muted);
+  word-break: break-all;
+}
+
+.share-revoked {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--color-fg-muted);
+}

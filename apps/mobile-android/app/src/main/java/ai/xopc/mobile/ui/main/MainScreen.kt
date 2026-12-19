@@ -3740,11 +3740,19 @@ private fun VoiceCallOverlay(
       Text(when (voiceCall.phase) {
         "connecting" -> stringResource(R.string.voice_connecting)
         "recovering" -> stringResource(R.string.voice_reconnecting)
-        "connected" -> stringResource(if (voiceCall.speaking) R.string.voice_speaking
+        "connected" -> stringResource(if (voiceCall.requestedMute) R.string.voice_muted_status
+          else if (voiceCall.speaking) R.string.voice_speaking
           else if (voiceCall.activity.isNotBlank() || voiceCall.taskId.isNotBlank()) R.string.voice_working
           else R.string.voice_listening)
         else -> stringResource(R.string.voice_paused)
       }, style = MaterialTheme.typography.titleMedium)
+      if (voiceCall.phase == "paused") {
+        Text(
+          stringResource(R.string.voice_paused_hint),
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
       if (voiceCall.userText.isNotBlank()) Text(voiceCall.userText,
         modifier = Modifier.testTag("voice-user-transcript"))
       if (voiceCall.assistantText.isNotBlank()) MarkdownContent(voiceCall.assistantText,
@@ -3758,15 +3766,15 @@ private fun VoiceCallOverlay(
           style = MaterialTheme.typography.titleSmall)
         Text(approval.actionId)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          OutlinedButton(onClick = { voiceScope.launch { voiceCall.answerApproval(false) } },
-            enabled = !voiceCall.approvalBusy,
-            modifier = Modifier.testTag("voice-approval-deny")) {
-            Text(stringResource(R.string.voice_approval_deny))
-          }
           Button(onClick = { voiceScope.launch { voiceCall.answerApproval(true) } },
             enabled = !voiceCall.approvalBusy,
             modifier = Modifier.testTag("voice-approval-allow")) {
             Text(stringResource(R.string.voice_approval_allow))
+          }
+          OutlinedButton(onClick = { voiceScope.launch { voiceCall.answerApproval(false) } },
+            enabled = !voiceCall.approvalBusy,
+            modifier = Modifier.testTag("voice-approval-deny")) {
+            Text(stringResource(R.string.voice_approval_deny))
           }
         }
       }
@@ -3786,7 +3794,7 @@ private fun VoiceCallOverlay(
       }),
         color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("voice-call-error"))
       if (voiceCall.phase == "paused" && activeVoiceConversationId != null)
-        TextButton(onClick = { voiceScope.launch {
+        Button(onClick = { voiceScope.launch {
           voiceCall.start(requireNotNull(activeVoiceConversationId), voiceCall.mode)
         } }, modifier = Modifier.testTag("voice-retry")) {
           Text(stringResource(R.string.voice_retry))
@@ -3834,7 +3842,8 @@ private fun VoiceCallOverlay(
             "connecting" -> R.string.voice_connecting
             "recovering" -> R.string.voice_reconnecting
             "paused" -> R.string.voice_paused
-            else -> if (voiceCall.speaking) R.string.voice_speaking else R.string.voice_listening
+            else -> if (voiceCall.requestedMute) R.string.voice_muted_status
+              else if (voiceCall.speaking) R.string.voice_speaking else R.string.voice_listening
           }), style = MaterialTheme.typography.bodySmall)
         }
         TextButton(onClick = { voiceScope.launch { voiceCall.stop() } },
@@ -4907,6 +4916,7 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
   val browserStatus = LocalBrowserPreviewStatus.current
   val browserOpenAction = LocalBrowserPreviewOpen.current
   val browserTakeoverAction = LocalBrowserPreviewTakeover.current
+  val browserHandbackAction = LocalBrowserPreviewHandback.current
   val browserStopTaskAction = LocalBrowserPreviewStopTask.current
   val showLiveBrowserActivity = browserStatus?.available == true && browserStatus.status != "ended" &&
     (browserStatus.status != "needs_user" || shouldShowBrowserTakeoverBanner(browserStatus, browserTakeoverAction != null))
@@ -5591,6 +5601,7 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
                 onTakeover = browserTakeoverAction,
                 onStopTask = browserStopTaskAction,
                 modifier = Modifier.padding(top = 8.dp),
+                onHandback = browserHandbackAction,
                 onBoundsChanged = { browserCardBounds = it },
               )
             }
@@ -5624,6 +5635,7 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
             onOpen = browserOpenAction,
             onTakeover = browserTakeoverAction,
             onStopTask = browserStopTaskAction,
+            onHandback = browserHandbackAction,
             onBoundsChanged = { browserCardBounds = it },
           )
         }
@@ -5808,6 +5820,7 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
         modifier = Modifier
           .align(Alignment.TopCenter)
           .padding(top = stickyBrowserTop, start = 12.dp, end = 12.dp),
+        onHandback = browserHandbackAction,
       )
       }
     }

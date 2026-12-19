@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
@@ -10,10 +10,13 @@ import {
   ChevronLeft,
   ChevronRight,
   CircleAlert,
+  Clock,
+  CreditCard,
   Download,
   EyeOff,
   FilePenLine,
   FileSpreadsheet,
+  FileText,
   Folder,
   Globe,
   Hand,
@@ -23,15 +26,21 @@ import {
   Maximize2,
   Monitor,
   Moon,
+  Pause,
+  Play,
   Plus,
   QrCode,
   RotateCcw,
   ScanFace,
+  Search,
   ShieldCheck,
   SlidersHorizontal,
   Smartphone,
+  Sparkles,
   Square,
   Sun,
+  Trash2,
+  Upload,
   WifiOff,
   X,
   ZoomIn,
@@ -69,8 +78,15 @@ const activePhases: Phase[] = [
   'snapshot',
   'vault_ask',
   'mobile_slider',
+  'payment_wait',
+  'floating_bar',
+  'upload_confirm',
+  'schedule_expired',
+  'ag_thinking',
+  'ag_acting',
+  'ag_waiting',
 ];
-const terminalPhases: Phase[] = ['completed', 'partial', 'stopped', 'denied'];
+const terminalPhases: Phase[] = ['completed', 'partial', 'stopped', 'denied', 'upload_done'];
 
 type Viewer = 'owner' | 'other';
 
@@ -101,6 +117,10 @@ type Demo = {
   sliderValue: number;
   sliderPassed: boolean;
   sourceOverride?: 'Chrome';
+  profileMode: 'persist' | 'temporary';
+  siteCleared: boolean;
+  paymentDone: boolean;
+  draftText: string;
   feedback: string;
 };
 
@@ -128,7 +148,13 @@ function createDemo(
         : (scenario.delivered ?? 0);
 
   const defaultSurface: 'chat' | 'browser' = options.surface
-    ?? (phase === 'human' || phase === 'mobile_slider' || phase === 'mobile_bg' || phase === 'vault_manage'
+    ?? (phase === 'human'
+      || phase === 'mobile_slider'
+      || phase === 'mobile_bg'
+      || phase === 'vault_manage'
+      || phase === 'ag_thinking'
+      || phase === 'ag_acting'
+      || phase === 'ag_waiting'
       ? 'browser'
       : phase === 'mobile_push' || phase === 'waiting' || phase === 'completed'
         ? 'chat'
@@ -146,10 +172,16 @@ function createDemo(
       || phase === 'snapshot'
       || phase === 'grant'
       || phase === 'vault_manage'
+      || phase === 'floating_bar'
+      || phase === 'profile_manage'
+      || phase === 'ag_thinking'
+      || phase === 'ag_acting'
+      || phase === 'ag_waiting'
+      || scenario.id === '23'
       || terminalPhases.includes(phase)
       || phase === 'resuming',
     delivered,
-    paneOpen: true,
+    paneOpen: phase !== 'floating_bar',
     surface: defaultSurface,
     viewer,
     vaultOpen: isVaultScenario && phase === 'human' && (vaultView === 'list' || vaultView === 'add'),
@@ -161,6 +193,10 @@ function createDemo(
     sliderValue: 10,
     sliderPassed: false,
     sourceOverride: options.sourceOverride,
+    profileMode: 'persist',
+    siteCleared: false,
+    paymentDone: false,
+    draftText: '顺便把去年同期数据也拉一下，等导出完一起对比',
     feedback: '',
   };
 }
@@ -178,8 +214,12 @@ function stageTone(phase: Phase): 'active' | 'warning' | 'success' | 'danger' | 
     || phase === 'vault_ask'
     || phase === 'mobile_push'
     || phase === 'mobile_slider'
+    || phase === 'payment_wait'
+    || phase === 'upload_confirm'
+    || phase === 'schedule_expired'
+    || phase === 'ag_waiting'
   ) return 'warning';
-  if (phase === 'completed') return 'success';
+  if (phase === 'completed' || phase === 'upload_done') return 'success';
   if (phase === 'login_error') return 'danger';
   if (phase === 'stopped' || phase === 'denied' || phase === 'mobile_bg') return 'neutral';
   return 'active';
@@ -193,6 +233,9 @@ function StatusDot({ phase, muted = false }: { phase: Phase; muted?: boolean }) 
     || phase === 'waiting'
     || phase === 'approval'
     || phase === 'vault_ask'
+    || phase === 'ag_thinking'
+    || phase === 'ag_acting'
+    || phase === 'ag_waiting'
   );
   return <span className={`status-dot${pulse ? ' pulse' : ''}`} data-tone={tone} aria-hidden="true" />;
 }
@@ -239,7 +282,8 @@ function MiniLivePreview({
 }) {
   const { phase, siteReady } = demo;
   const isForm = scenario.id === '03';
-  const isLive = phase === 'running' || phase === 'snapshot' || phase === 'resuming';
+  const isLive = phase === 'running' || phase === 'snapshot' || phase === 'resuming' || phase === 'ag_thinking' || phase === 'ag_acting';
+  const isWaitingGlow = phase === 'waiting' || phase === 'approval' || phase === 'vault_ask' || phase === 'ag_waiting';
   const showLogin = (phase === 'waiting' || phase === 'vault_ask') && !siteReady;
   const isSnapshot = phase === 'snapshot';
 
@@ -250,7 +294,13 @@ function MiniLivePreview({
       ? { left: '46%', top: '66%' }
       : { left: '50%', top: '82%' };
 
-  const badgeText = isSnapshot ? '低频截图' : isLive ? '实时画面' : null;
+  const badgeText = isSnapshot
+    ? '低频截图'
+    : phase === 'ag_waiting'
+      ? '等待接手'
+      : isLive
+        ? '实时画面'
+        : null;
 
   return (
     <div className="bcard-preview-wrap">
@@ -265,7 +315,9 @@ function MiniLivePreview({
           <span className="mini-url">{siteHost}/billing</span>
         </div>
 
-        <div className={`mini-stage${isSnapshot ? ' is-snapshot' : ''}`}>
+        <div
+          className={`mini-stage${isSnapshot ? ' is-snapshot' : ''}${isLive && !isSnapshot ? ' is-ag-live' : ''}${isWaitingGlow ? ' is-ag-waiting' : ''}`}
+        >
           <div className="mini-brand">
             <span className="mini-brand-dot" aria-hidden="true" />
             <span>{siteName}</span>
@@ -299,14 +351,16 @@ function MiniLivePreview({
                   className="mini-cursor"
                   style={{ left: cursorPos.left, top: cursorPos.top }}
                   aria-hidden="true"
-                />
+                >
+                  <i className="mini-cursor-ring" key={frame} />
+                </span>
               ) : null}
             </div>
           )}
         </div>
 
         {badgeText ? (
-          <span className="mini-badge" data-tone={isSnapshot ? 'warning' : 'live'}>
+          <span className="mini-badge" data-tone={isSnapshot || phase === 'ag_waiting' ? 'warning' : 'live'}>
             <i aria-hidden="true" />
             {badgeText}
           </span>
@@ -352,6 +406,11 @@ type Actions = {
   toggleZoom: () => void;
   setSliderValue: (val: number) => void;
   returnFromBackground: () => void;
+  confirmPayment: () => void;
+  approveUpload: (allow: boolean) => void;
+  setProfileMode: (mode: 'persist' | 'temporary') => void;
+  clearSiteLogin: () => void;
+  setDraftText: (text: string) => void;
 };
 
 function BrowserCard({
@@ -489,9 +548,61 @@ function BrowserCard({
     icon = <CircleAlert size={16} aria-hidden="true" />;
     title = '登录跳转未成功';
     subtitle = `${siteName}拒绝了本次第三方登录，可返回原页面重试`;
+  } else if (phase === 'payment_wait') {
+    cardTone = 'warning';
+    badgeTone = 'warning';
+    icon = <CreditCard size={16} aria-hidden="true" />;
+    title = '到达支付页，请你亲自核对';
+    subtitle = `北辰企业版续费 ¥1,280.00 · 助手绝不代付`;
+  } else if (phase === 'floating_bar') {
+    title = `正在导出${siteName}账单`;
+    subtitle = siteMeta;
+  } else if (phase === 'upload_confirm') {
+    cardTone = 'warning';
+    badgeTone = 'warning';
+    icon = <Upload size={16} aria-hidden="true" />;
+    title = '确认上传文件到北辰云盘';
+    subtitle = '2026年Q4财务对账单.pdf · 1.4 MB';
+  } else if (phase === 'upload_done') {
+    icon = <Check size={16} aria-hidden="true" />;
+    badgeTone = 'success';
+    title = '文件已上传到财务归档';
+    subtitle = '2026年Q4财务对账单.pdf · 北辰云盘';
+  } else if (phase === 'profile_manage') {
+    icon = <ShieldCheck size={16} aria-hidden="true" />;
+    badgeTone = 'active';
+    title = '已开启「记住登录态」';
+    subtitle = '每周五定时任务将复用已保存的北辰云盘登录状态';
+  } else if (phase === 'schedule_expired') {
+    cardTone = 'warning';
+    badgeTone = 'warning';
+    icon = <Clock size={16} aria-hidden="true" />;
+    title = '定时拉取暂停：登录已过期';
+    subtitle = '续登一次北辰云盘，之后每周五继续自动执行';
+  } else if (phase === 'ag_thinking') {
+    icon = <Sparkles size={16} aria-hidden="true" />;
+    badgeTone = 'active';
+    title = `正在查看${siteName}账单`;
+    subtitle = '正在识别筛选栏与账单列表';
+  } else if (phase === 'ag_acting') {
+    icon = <Sparkles size={16} aria-hidden="true" />;
+    badgeTone = 'active';
+    title = '正在筛选并导出账单';
+    subtitle = `${siteMeta} · 逐项操作中`;
+  } else if (phase === 'ag_waiting') {
+    cardTone = 'warning';
+    badgeTone = 'warning';
+    icon = <Hand size={16} aria-hidden="true" />;
+    title = '等待你核对筛选条件';
+    subtitle = '助手已暂停，随时可点击接手操作';
   }
 
-  const showLiveDot = phase === 'running' || phase === 'snapshot' || phase === 'resuming';
+  const showLiveDot = phase === 'running'
+    || phase === 'snapshot'
+    || phase === 'resuming'
+    || phase === 'floating_bar'
+    || phase === 'ag_thinking'
+    || phase === 'ag_acting';
   const showPreview = (
     phase === 'running'
     || phase === 'snapshot'
@@ -499,6 +610,9 @@ function BrowserCard({
     || (phase === 'waiting' && !(isChrome && isMobileView))
     || phase === 'approval'
     || phase === 'vault_ask'
+    || phase === 'ag_thinking'
+    || phase === 'ag_acting'
+    || phase === 'ag_waiting'
     || (phase === 'completed' && readOnly)
   );
   const showOpenInline = !paneOpen && !showPreview && ['setup', 'grant', 'completed', 'partial'].includes(phase);
@@ -531,7 +645,7 @@ function BrowserCard({
               查看页面
             </button>
           ) : null}
-          {canStop && phase !== 'human' && phase !== 'approval' && phase !== 'vault_ask' ? (
+          {canStop && phase !== 'human' && phase !== 'approval' && phase !== 'vault_ask' && phase !== 'upload_confirm' ? (
             <button
               type="button"
               className="btn btn-ghost-danger btn-xs"
@@ -632,6 +746,50 @@ function BrowserCard({
         </div>
       ) : null}
 
+      {phase === 'payment_wait' ? (
+        <div className="bcard-actions">
+          <button type="button" className="btn btn-primary" onClick={actions.take}>
+            去核对支付
+          </button>
+          <button type="button" className="btn btn-soft" onClick={actions.stop}>
+            取消续费
+          </button>
+        </div>
+      ) : null}
+
+      {phase === 'upload_confirm' ? (
+        <div className="bcard-actions">
+          <button type="button" className="btn btn-primary" onClick={() => actions.approveUpload(true)}>
+            允许上传
+          </button>
+          <button type="button" className="btn btn-soft" onClick={() => actions.approveUpload(false)}>
+            取消
+          </button>
+        </div>
+      ) : null}
+
+      {phase === 'schedule_expired' ? (
+        <div className="bcard-actions">
+          <button type="button" className="btn btn-primary" onClick={actions.take}>
+            去续登一次
+          </button>
+          <button type="button" className="btn btn-soft" onClick={actions.stop}>
+            本次跳过
+          </button>
+        </div>
+      ) : null}
+
+      {phase === 'ag_waiting' ? (
+        <div className={`bcard-actions${showPreview ? ' bcard-actions-flush' : ''}`}>
+          <button type="button" className="btn btn-primary" onClick={actions.take}>
+            我来操作
+          </button>
+          <button type="button" className="btn btn-soft" onClick={actions.handBack}>
+            继续导出
+          </button>
+        </div>
+      ) : null}
+
       {delivered > 0 ? (
         <div className="bcard-files">
           {sampleFiles.slice(0, delivered).map((file, index) => (
@@ -673,8 +831,10 @@ function Chat({
   let followup: string | null = null;
   if (!privacy) {
     if (phase === 'resuming') followup = '好的，我来继续帮你处理剩下的步骤。';
+    else if (phase === 'completed' && scenario.id === '19') followup = '已核实页面回执：北辰企业版已成功续费 1 年（订单号 #BC-20261219），有效期至 2027-12-19。';
     else if (phase === 'completed' && readOnly) followup = '帮你查好了：11 月账单 ¥348，12 月账单 ¥420，两月合计 ¥768。';
     else if (phase === 'completed' && !readOnly) followup = '两份账单都已经导出好了，可以直接点击卡片里的文件下载。';
+    else if (phase === 'upload_done') followup = '已将《2026年Q4财务对账单.pdf》上传到北辰云盘的「财务归档」目录。';
     else if (phase === 'partial') followup = '11 月账单已保存好；12 月账单在下载时中断了，你可以先取 11 月的文件，需要时我再重试。';
     else if (phase === 'denied') followup = '好的，已经取消这次操作，没有改动页面上的任何内容。';
   }
@@ -689,7 +849,38 @@ function Chat({
         </div>
       </div>
 
-      {phase === 'mobile_push' ? (
+      {phase === 'floating_bar' ? (
+        <div className="floating-chat-stage">
+          <div className="floating-browser-bar">
+            <button type="button" className="floating-bar-main" onClick={actions.show}>
+              <span className="floating-bar-dot" aria-hidden="true" />
+              <span className="floating-bar-copy">
+                <strong>正在导出北辰云盘账单</strong>
+                <small>点击展开实时画面</small>
+              </span>
+              <ArrowUpRight size={14} aria-hidden="true" />
+            </button>
+            <button type="button" className="btn btn-ghost-danger btn-xs" onClick={actions.stop}>
+              <Square size={9} fill="currentColor" aria-hidden="true" />
+              <span>停止</span>
+            </button>
+          </div>
+          <div className="chat-thread floating-history">
+            <div className="history-divider">正在翻看上方历史对话</div>
+            <div className="user-message">上周对账时 10 月账单的差额原因找到了吗？</div>
+            <p className="agent-followup">找到了，是 10 月中旬临时扩容了一台测试服务器产生的 ¥62 费用，已备注在财务表里。</p>
+            <div className="user-message">好的，等 11、12 月账单导出完我们一起核对。</div>
+          </div>
+          <div className="floating-composer">
+            <input
+              value={demo.draftText}
+              onChange={e => actions.setDraftText(e.target.value)}
+              aria-label="继续输入草稿"
+            />
+            <span className="composer-hint">草稿保留中</span>
+          </div>
+        </div>
+      ) : phase === 'mobile_push' ? (
         <div className="push-stage">
           <button type="button" className="push-card" onClick={actions.openFromPush}>
             <span className="push-icon"><Bell size={16} aria-hidden="true" /></span>
@@ -1049,7 +1240,7 @@ function DriveFiles({ activeRow = -1, compact = false }: { activeRow?: number; c
       </div>
       <h3>财务账单</h3>
       <p>按月份查看并下载已生成的账单。</p>
-      <div className={`folder-card${activeRow === 0 ? ' is-highlighted' : ''}`}>
+      <div className={`folder-card${activeRow === 0 ? ' is-highlighted' : ''}`} data-ag-target="row-0">
         <span><Folder size={18} aria-hidden="true" /></span>
         <div>
           <strong>2026 年账单</strong>
@@ -1062,11 +1253,283 @@ function DriveFiles({ activeRow = -1, compact = false }: { activeRow?: number; c
         <span>账期</span>
       </div>
       {sampleFiles.map((file, index) => (
-        <div className={`drive-file${activeRow === index + 1 ? ' is-highlighted' : ''}`} key={file.name}>
+        <div
+          className={`drive-file${activeRow === index + 1 ? ' is-highlighted' : ''}`}
+          data-ag-target={`row-${index + 1}`}
+          key={file.name}
+        >
           <span><FileSpreadsheet size={15} aria-hidden="true" />{file.name}</span>
           <small>{file.date}</small>
         </div>
       ))}
+    </div>
+  );
+}
+
+type OverlayMode = 'off' | 'thinking' | 'acting' | 'waiting';
+type TargetRect = { left: number; top: number; width: number; height: number };
+type ShowcaseTarget = 'search' | 'row-1' | 'row-2' | 'export';
+
+type ShowcaseState = {
+  filterText: string;
+  typing: boolean;
+  checked: [boolean, boolean];
+  exported: boolean;
+  pressedTarget: ShowcaseTarget | null;
+};
+
+function AntigravityBillingPage({
+  phase,
+  compact,
+  showcase,
+  onManualSearch,
+  onManualToggle,
+  onManualExport,
+  onJumpTarget,
+}: {
+  phase: Phase;
+  compact: boolean;
+  showcase: ShowcaseState;
+  onManualSearch: (value: string) => void;
+  onManualToggle: (index: 0 | 1) => void;
+  onManualExport: () => void;
+  onJumpTarget: (target: ShowcaseTarget) => void;
+}) {
+  const isHuman = phase === 'human';
+  const isActing = phase === 'ag_acting';
+  const selectedCount = (showcase.checked[0] ? 1 : 0) + (showcase.checked[1] ? 1 : 0);
+
+  return (
+    <div className="drive">
+      <div className="drive-brand">
+        <span><Folder size={15} aria-hidden="true" /></span>
+        <strong>{siteName}</strong>
+        <small>{isHuman ? '由你直接操作' : '企业财务空间'}</small>
+      </div>
+
+      <div className={`drive-files ag-showcase-files${compact ? ' is-compact' : ''}`}>
+        <div className="folder-path">
+          <Folder size={13} aria-hidden="true" /> 我的文件 <ChevronRight size={12} aria-hidden="true" /> 财务账单
+        </div>
+        <div className="ag-page-head">
+          <div>
+            <h3>财务账单</h3>
+            <p>{isHuman ? '所有动效已自动隐藏，现在可以直接编辑筛选或勾选账单。' : '筛选并勾选需要导出的月度账单。'}</p>
+          </div>
+          {isActing ? (
+            <span className="ag-try-hint">点击任意项可体验光标跳转</span>
+          ) : null}
+        </div>
+
+        <div
+          className={`ag-search-box${showcase.typing ? ' is-typing' : ''}${showcase.pressedTarget === 'search' ? ' is-pressed' : ''}`}
+          data-ag-target="search"
+          onClick={() => { if (isActing) onJumpTarget('search'); }}
+        >
+          <Search size={14} aria-hidden="true" />
+          <input
+            value={showcase.filterText}
+            readOnly={!isHuman}
+            onChange={e => onManualSearch(e.target.value)}
+            placeholder="输入年份或月份筛选，例如 2026"
+            aria-label="筛选账单"
+          />
+          {showcase.typing ? <span className="ag-typing-caret" aria-hidden="true" /> : null}
+        </div>
+
+        <div className="ag-bill-list">
+          {sampleFiles.map((file, idx) => {
+            const index = idx as 0 | 1;
+            const targetKey: ShowcaseTarget = idx === 0 ? 'row-1' : 'row-2';
+            const isChecked = showcase.checked[index];
+            const amount = idx === 0 ? '¥348.00' : '¥420.00';
+            return (
+              <button
+                type="button"
+                key={file.name}
+                data-ag-target={targetKey}
+                className={`ag-bill-row${isChecked ? ' is-checked' : ''}${showcase.pressedTarget === targetKey ? ' is-pressed' : ''}`}
+                onClick={() => {
+                  if (isHuman) onManualToggle(index);
+                  else if (isActing) onJumpTarget(targetKey);
+                }}
+              >
+                <span className={`ag-checkbox${isChecked ? ' is-checked' : ''}`} aria-hidden="true">
+                  {isChecked ? <Check size={11} strokeWidth={2.8} /> : null}
+                </span>
+                <span className="ag-bill-main">
+                  <strong>{file.name}</strong>
+                  <small>{file.date} · {file.size}</small>
+                </span>
+                <span className="ag-bill-amount">{amount}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="ag-bill-foot">
+          <span className="ag-bill-summary">已选 {selectedCount} 份账单</span>
+          <button
+            type="button"
+            data-ag-target="export"
+            className={`btn btn-primary btn-xs ag-export-btn${showcase.exported ? ' is-exported' : ''}${showcase.pressedTarget === 'export' ? ' is-pressed' : ''}`}
+            onClick={() => {
+              if (isHuman) onManualExport();
+              else if (isActing) onJumpTarget('export');
+            }}
+          >
+            {showcase.exported ? (
+              <>
+                <Check size={12} aria-hidden="true" />
+                <span>已发起导出</span>
+              </>
+            ) : (
+              <>
+                <Download size={12} aria-hidden="true" />
+                <span>导出所选 ({selectedCount})</span>
+              </>
+            )}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function AgentPageOverlay({
+  mode,
+  targetRect,
+  targetBadge,
+  cursorPos,
+  flipPillLeft = false,
+  pillText,
+  ripple,
+  clicking,
+  paused,
+  showDock = true,
+  showWaitingChip = true,
+  onTogglePause,
+  onTake,
+  onStop,
+  compact = false,
+}: {
+  mode: OverlayMode;
+  targetRect: TargetRect | null;
+  targetBadge?: string;
+  cursorPos: { x: number; y: number } | null;
+  flipPillLeft?: boolean;
+  pillText: string;
+  ripple: { x: number; y: number; id: number } | null;
+  clicking: boolean;
+  paused?: boolean;
+  showDock?: boolean;
+  showWaitingChip?: boolean;
+  onTogglePause?: () => void;
+  onTake?: () => void;
+  onStop?: () => void;
+  compact?: boolean;
+}) {
+  const showCursor = (mode === 'thinking' || mode === 'acting') && cursorPos !== null;
+  const showTarget = mode === 'acting' && targetRect !== null;
+  const dockLabel = mode === 'thinking'
+    ? '正在观察网页'
+    : mode === 'waiting'
+      ? '等待你接手'
+      : '正在操作网页';
+
+  return (
+    <div className={`ag-overlay-root${compact ? ' is-compact' : ''}`} data-mode={mode}>
+      <div className="ag-frame" data-mode={mode} aria-hidden="true">
+        {mode === 'thinking' ? <div className="ag-scan-line" /> : null}
+      </div>
+
+      {showTarget && targetRect ? (
+        <div
+          className={`ag-target-box${clicking ? ' is-clicking' : ''}`}
+          aria-hidden="true"
+          style={{
+            transform: `translate3d(${targetRect.left}px, ${targetRect.top}px, 0)`,
+            width: `${targetRect.width}px`,
+            height: `${targetRect.height}px`,
+          }}
+        />
+      ) : null}
+
+      {ripple && mode === 'acting' ? (
+        <div
+          key={ripple.id}
+          className="ag-ripple"
+          aria-hidden="true"
+          style={{ left: `${ripple.x}px`, top: `${ripple.y}px` }}
+        >
+          <span className="ag-ripple-ring" />
+          <span className="ag-ripple-ring ag-ripple-ring-outer" />
+        </div>
+      ) : null}
+
+      {mode === 'waiting' && showWaitingChip ? (
+        <div className="ag-waiting-chip" role="status">
+          <span className="ag-waiting-dot" aria-hidden="true" />
+          <span>{pillText || '等待你操作'}</span>
+        </div>
+      ) : null}
+
+      <div
+        className={`ag-cursor-wrap${showCursor ? ' is-visible' : ''}${clicking ? ' is-clicking' : ''}${flipPillLeft ? ' is-flip-left' : ''}`}
+        data-mode={mode}
+        aria-hidden="true"
+        style={cursorPos ? { transform: `translate3d(${cursorPos.x}px, ${cursorPos.y}px, 0)` } : undefined}
+      >
+        <div className="ag-cursor-head">
+          <svg className="ag-pointer-svg" viewBox="0 0 24 24" width="22" height="22">
+            <path
+              d="M4.5 3.5L18.5 11.2L12.4 13.1L9.6 19.2L4.5 3.5Z"
+              fill="currentColor"
+              stroke="white"
+              strokeWidth="1.8"
+              strokeLinejoin="round"
+            />
+          </svg>
+          <span className={`ag-spark-badge${mode === 'thinking' ? ' is-spinning' : ''}`}>
+            <svg viewBox="0 0 16 16" width="11" height="11">
+              <path
+                d="M8 1.2L9.7 6.3L14.8 8L9.7 9.7L8 14.8L6.3 9.7L1.2 8L6.3 6.3L8 1.2Z"
+                fill="currentColor"
+              />
+            </svg>
+          </span>
+        </div>
+        {pillText ? <span className="ag-cursor-pill">{pillText}</span> : null}
+      </div>
+
+      {mode !== 'off' && showDock ? (
+        <div className="ag-dock" data-mode={mode}>
+          <span className="ag-dock-dot" data-mode={mode} />
+          <span className="ag-dock-label">{dockLabel}</span>
+          {onTogglePause ? (
+            <button
+              type="button"
+              className="ag-dock-btn"
+              onClick={onTogglePause}
+              aria-label={paused ? '继续播放动效' : '暂停动效'}
+            >
+              {paused ? <Play size={11} /> : <Pause size={11} />}
+              <span>{paused ? '继续' : '暂停'}</span>
+            </button>
+          ) : null}
+          {onTake ? (
+            <button type="button" className="ag-dock-btn ag-dock-btn-primary" onClick={onTake}>
+              我来操作
+            </button>
+          ) : null}
+          {onStop ? (
+            <button type="button" className="ag-dock-btn ag-dock-btn-stop" onClick={onStop}>
+              <Square size={9} fill="currentColor" />
+              <span>停止</span>
+            </button>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -1093,7 +1556,7 @@ function SiteContent({
   const vaultFocus = scenario.id === '07' || scenario.id === '17';
   const supportsQr = scenario.id === '04' || scenario.id === '15';
   const editable = phase === 'human';
-  const showForm = (phase === 'waiting' || phase === 'human' || phase === 'vault_ask') && !siteReady;
+  const showForm = (phase === 'waiting' || phase === 'human' || phase === 'vault_ask' || phase === 'schedule_expired') && !siteReady;
   const firstAccount = accounts.find(acc => acc.host === siteHost);
 
   useEffect(() => {
@@ -1137,6 +1600,136 @@ function SiteContent({
         <button type="button" className="btn btn-primary" onClick={actions.restartLogin}>
           回到{siteName}重新登录
         </button>
+      </div>
+    );
+  }
+
+  if (phase === 'payment_wait' || (scenario.id === '19' && phase === 'human')) {
+    const canPay = phase === 'human';
+    return (
+      <div className="drive">
+        <div className="drive-brand">
+          <span><CreditCard size={15} aria-hidden="true" /></span>
+          <strong>{siteName} · 订单结算</strong>
+          <small>安全收银台</small>
+        </div>
+        <div className="login-area">
+          <div className="login-form">
+            <div className="login-head">
+              <span className="login-icon payment-icon"><CreditCard size={18} aria-hidden="true" /></span>
+              <div>
+                <h3>确认续费订单</h3>
+                <p>北辰企业版 · 1 年期（2026-12 至 2027-12）</p>
+              </div>
+            </div>
+            <div className="payment-summary">
+              <div><span>收款方</span><strong>北辰云服务有限公司</strong></div>
+              <div><span>应付金额</span><strong className="payment-amount">¥1,280.00</strong></div>
+            </div>
+            {demo.paymentDone ? (
+              <button type="button" className="btn btn-primary btn-full" onClick={actions.handBack}>
+                已支付完成，交给助手核实回执
+              </button>
+            ) : canPay ? (
+              <button type="button" className="btn btn-primary btn-full" onClick={actions.confirmPayment}>
+                本人确认并支付 ¥1,280.00
+              </button>
+            ) : (
+              <button type="button" className="btn btn-soft btn-full" onClick={actions.take}>
+                点击「去核对支付」后由你亲自付款
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (phase === 'upload_confirm' || phase === 'upload_done') {
+    return (
+      <div className="drive">
+        <div className="drive-brand">
+          <span><Folder size={15} aria-hidden="true" /></span>
+          <strong>{siteName}</strong>
+          <small>财务归档目录</small>
+        </div>
+        <div className="login-area">
+          <div className="login-form">
+            <div className="login-head">
+              <span className="login-icon"><Upload size={18} aria-hidden="true" /></span>
+              <div>
+                <h3>{phase === 'upload_done' ? '上传已完成' : '等待上传文件'}</h3>
+                <p>{phase === 'upload_done' ? '文件已安全存入「财务归档」目录。' : '将在你确认后上传本地文件到当前目录。'}</p>
+              </div>
+            </div>
+            <div className="upload-file-box">
+              <FileText size={16} aria-hidden="true" />
+              <div>
+                <strong>2026年Q4财务对账单.pdf</strong>
+                <small>1.4 MB · 目标：drive.beichen.cn</small>
+              </div>
+              {phase === 'upload_done' ? <Check size={15} className="upload-check" /> : null}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (phase === 'profile_manage') {
+    return (
+      <div className="vault-manage">
+        <div className="vault-manage-head">
+          <div>
+            <h3>网页登录态设置</h3>
+            <p>决定内置浏览器是否保留网站登录状态，可随时按单个网站清理。</p>
+          </div>
+        </div>
+        <div className="vault-manage-list">
+          <div className="vault-manage-card">
+            <div className="vault-account-title"><strong>登录态保留方式</strong></div>
+            <div className="vault-manage-policy">
+              <button
+                type="button"
+                className={`policy-chip${demo.profileMode === 'persist' ? ' is-selected' : ''}`}
+                onClick={() => actions.setProfileMode('persist')}
+              >
+                记住登录态（推荐）
+              </button>
+              <button
+                type="button"
+                className={`policy-chip${demo.profileMode === 'temporary' ? ' is-selected' : ''}`}
+                onClick={() => actions.setProfileMode('temporary')}
+              >
+                临时无痕浏览
+              </button>
+            </div>
+            <span className="vault-manage-sub">
+              {demo.profileMode === 'persist'
+                ? '下次查询或定时任务无需重复登录；你随时可单独清除任意网站。'
+                : '每次任务结束后自动清空 Cookie 和登录态，适合一次性敏感查询。'}
+            </span>
+          </div>
+          <div className="vault-manage-card">
+            <div className="vault-manage-top profile-site-row">
+              <div>
+                <div className="vault-account-title"><strong>{siteName}</strong></div>
+                <span className="vault-manage-sub">
+                  {demo.siteCleared ? '已清除此网站的登录数据' : '已登录 · 上次使用 10 分钟前'}
+                </span>
+              </div>
+              <button
+                type="button"
+                className="btn btn-soft btn-xs"
+                disabled={demo.siteCleared}
+                onClick={actions.clearSiteLogin}
+              >
+                <Trash2 size={12} aria-hidden="true" />
+                {demo.siteCleared ? '已清除' : '清除此站登录'}
+              </button>
+            </div>
+          </div>
+        </div>
       </div>
     );
   }
@@ -1395,13 +1988,254 @@ function BrowserPane({
   actions: Actions;
 }) {
   const { phase } = demo;
+  const viewportRef = useRef<HTMLDivElement>(null);
   const isChrome = scenario.source === 'Chrome' || demo.sourceOverride === 'Chrome';
+  const isMotionShowcase = scenario.id === '23';
   const sourceLabel = isChrome ? `电脑 Chrome · ${siteName}` : siteName;
   const managed = activePhases.includes(phase);
-  const showAddress = !privacy && phase !== 'setup' && phase !== 'vault_manage' && phase !== 'mobile_bg';
-  const showVaultTrigger = !privacy && phase === 'human' && !demo.siteReady && scenario.id !== '03';
+  const showAddress = !privacy && phase !== 'setup' && phase !== 'vault_manage' && phase !== 'mobile_bg' && phase !== 'profile_manage';
+  const showVaultTrigger = !privacy && phase === 'human' && !demo.siteReady && scenario.id !== '03' && !isMotionShowcase;
   const siteAccounts = accounts.filter(acc => acc.host === siteHost);
   const firstAccount = siteAccounts[0];
+
+  // Antigravity overlay & motion showcase state
+  const [motionPaused, setMotionPaused] = useState(false);
+  const [motionStep, setMotionStep] = useState(0);
+  const [thinkStep, setThinkStep] = useState(0);
+  const [showcase, setShowcase] = useState<ShowcaseState>({
+    filterText: '2026',
+    typing: false,
+    checked: [false, false],
+    exported: false,
+    pressedTarget: null,
+  });
+  const [targetRect, setTargetRect] = useState<TargetRect | null>(null);
+  const [cursorPos, setCursorPos] = useState<{ x: number; y: number } | null>(null);
+  const [ripple, setRipple] = useState<{ x: number; y: number; id: number } | null>(null);
+  const [clicking, setClicking] = useState(false);
+
+  const overlayMode: OverlayMode = privacy
+    || phase === 'human'
+    || phase === 'setup'
+    || phase === 'vault_manage'
+    || phase === 'profile_manage'
+    || phase === 'mobile_bg'
+    || phase === 'login_error'
+    || phase === 'grant'
+    || terminalPhases.includes(phase)
+    ? 'off'
+    : phase === 'ag_thinking'
+      ? 'thinking'
+      : phase === 'ag_acting' || phase === 'running' || phase === 'resuming'
+        ? 'acting'
+        : phase === 'ag_waiting'
+          || phase === 'waiting'
+          || phase === 'approval'
+          || phase === 'vault_ask'
+          || phase === 'payment_wait'
+          || phase === 'mobile_slider'
+          || phase === 'upload_confirm'
+          || phase === 'schedule_expired'
+          ? 'waiting'
+          : 'off';
+
+  const measureTarget = useCallback((key: string): { rect: TargetRect; cursor: { x: number; y: number } } | null => {
+    const root = viewportRef.current;
+    if (!root) return null;
+    const el = root.querySelector<HTMLElement>(`[data-ag-target="${key}"]`);
+    if (!el) return null;
+    const rootRect = root.getBoundingClientRect();
+    const elRect = el.getBoundingClientRect();
+    if (elRect.width === 0 || elRect.height === 0) return null;
+    const rect: TargetRect = {
+      left: Math.round(elRect.left - rootRect.left),
+      top: Math.round(elRect.top - rootRect.top),
+      width: Math.round(elRect.width),
+      height: Math.round(elRect.height),
+    };
+    const cursor = {
+      x: Math.round(rect.left + Math.min(rect.width * 0.62, rect.width - 18)),
+      y: Math.round(rect.top + rect.height * 0.54),
+    };
+    return { rect, cursor };
+  }, []);
+
+  // Reset showcase state whenever scenario or phase changes
+  useEffect(() => {
+    setMotionPaused(false);
+    setMotionStep(0);
+    setThinkStep(0);
+    setClicking(false);
+    setRipple(null);
+    if (isMotionShowcase) {
+      if (phase === 'ag_acting') {
+        setShowcase({ filterText: '', typing: false, checked: [false, false], exported: false, pressedTarget: null });
+      } else if (phase === 'ag_waiting' || phase === 'human') {
+        setShowcase({ filterText: '2026', typing: false, checked: [true, false], exported: false, pressedTarget: null });
+      } else {
+        setShowcase({ filterText: '2026', typing: false, checked: [false, false], exported: false, pressedTarget: null });
+      }
+    }
+  }, [scenario.id, phase, isMotionShowcase]);
+
+  // Thinking phase gentle observation drift (Scenario 23)
+  useEffect(() => {
+    if (overlayMode !== 'thinking') return;
+    const id = window.setInterval(() => setThinkStep(s => (s + 1) % 3), 1800);
+    return () => window.clearInterval(id);
+  }, [overlayMode]);
+
+  useLayoutEffect(() => {
+    if (overlayMode !== 'thinking') return;
+    setTargetRect(null);
+    const root = viewportRef.current;
+    if (!root) return;
+    const w = root.clientWidth || 420;
+    const h = root.clientHeight || 390;
+    const anchors = [
+      { x: Math.round(w * 0.42), y: Math.round(h * 0.34) },
+      { x: Math.round(w * 0.58), y: Math.round(h * 0.54) },
+      { x: Math.round(w * 0.36), y: Math.round(h * 0.68) },
+    ];
+    setCursorPos(anchors[thinkStep % anchors.length]);
+  }, [overlayMode, thinkStep, isMobileView]);
+
+  // Acting phase choreography for Scenario 23
+  const showcaseTargets: { key: ShowcaseTarget; badge: string; pill: string }[] = [
+    { key: 'search', badge: '输入', pill: '输入筛选条件 2026' },
+    { key: 'row-1', badge: '勾选', pill: '勾选 11 月账单.csv' },
+    { key: 'row-2', badge: '勾选', pill: '勾选 12 月账单.csv' },
+    { key: 'export', badge: '点击', pill: '点击导出所选账单' },
+  ];
+
+  useEffect(() => {
+    if (!isMotionShowcase || phase !== 'ag_acting' || motionPaused) return;
+    const stepMs = motionStep === 0 ? 2250 : motionStep === 3 ? 2350 : 1750;
+    const timer = window.setTimeout(() => {
+      setMotionStep(curr => (curr + 1) % 4);
+    }, stepMs);
+    return () => window.clearTimeout(timer);
+  }, [isMotionShowcase, phase, motionPaused, motionStep]);
+
+  useEffect(() => {
+    if (!isMotionShowcase || phase !== 'ag_acting') return;
+    const current = showcaseTargets[motionStep % 4];
+    const timers: number[] = [];
+
+    // Move cursor + highlight bounding box immediately
+    const syncRect = () => {
+      const m = measureTarget(current.key);
+      if (m) {
+        setTargetRect(m.rect);
+        setCursorPos(m.cursor);
+      }
+      return m;
+    };
+    const initial = syncRect();
+    if (!initial) {
+      timers.push(window.setTimeout(syncRect, 60));
+    }
+
+    // Fire click ripple + page effect after cursor arrives (~520ms)
+    timers.push(window.setTimeout(() => {
+      const latest = syncRect();
+      if (latest) {
+        setRipple({ x: latest.cursor.x, y: latest.cursor.y, id: Date.now() });
+      }
+      setClicking(true);
+      setShowcase(prev => ({ ...prev, pressedTarget: current.key }));
+
+      timers.push(window.setTimeout(() => {
+        setClicking(false);
+        setShowcase(prev => ({ ...prev, pressedTarget: null }));
+      }, 240));
+
+      if (current.key === 'search') {
+        setShowcase({ filterText: '', typing: true, checked: [false, false], exported: false, pressedTarget: 'search' });
+        const chars = '2026';
+        for (let i = 1; i <= chars.length; i += 1) {
+          timers.push(window.setTimeout(() => {
+            setShowcase(prev => ({
+              ...prev,
+              filterText: chars.slice(0, i),
+              typing: i < chars.length,
+            }));
+          }, i * 170));
+        }
+      } else if (current.key === 'row-1') {
+        setShowcase(prev => ({ ...prev, filterText: '2026', typing: false, checked: [true, false], exported: false }));
+      } else if (current.key === 'row-2') {
+        setShowcase(prev => ({ ...prev, filterText: '2026', typing: false, checked: [true, true], exported: false }));
+      } else if (current.key === 'export') {
+        setShowcase(prev => ({ ...prev, filterText: '2026', typing: false, checked: [true, true], exported: true }));
+      }
+    }, 520));
+
+    return () => {
+      timers.forEach(t => window.clearTimeout(t));
+    };
+  }, [isMotionShowcase, phase, motionStep, isMobileView, measureTarget]);
+
+  // Standard running / resuming scenarios: measure active DriveFiles row synced with `frame`
+  useEffect(() => {
+    if (isMotionShowcase || overlayMode !== 'acting') return;
+    const key = `row-${frame % 3}`;
+    const timers: number[] = [];
+    const sync = () => {
+      const m = measureTarget(key);
+      if (m) {
+        setTargetRect(m.rect);
+        setCursorPos(m.cursor);
+      }
+      return m;
+    };
+    const measured = sync();
+    if (!measured) {
+      timers.push(window.setTimeout(sync, 60));
+    }
+    timers.push(window.setTimeout(() => {
+      const latest = sync();
+      if (latest) {
+        setRipple({ x: latest.cursor.x, y: latest.cursor.y, id: Date.now() });
+        setClicking(true);
+        timers.push(window.setTimeout(() => setClicking(false), 240));
+      }
+    }, 480));
+    return () => {
+      timers.forEach(t => window.clearTimeout(t));
+    };
+  }, [isMotionShowcase, overlayMode, frame, isMobileView, phase, measureTarget]);
+
+  // Clear target box when not acting
+  useEffect(() => {
+    if (overlayMode !== 'acting') {
+      setTargetRect(null);
+      setClicking(false);
+    }
+    if (overlayMode === 'off' || overlayMode === 'waiting') {
+      setRipple(null);
+    }
+  }, [overlayMode]);
+
+  const activeTargetMeta = isMotionShowcase
+    ? showcaseTargets[motionStep % 4]
+    : [
+      { key: 'row-0', badge: '查看', pill: '查看 2026 年账单' },
+      { key: 'row-1', badge: '读取', pill: '读取 11 月账单.csv' },
+      { key: 'row-2', badge: '读取', pill: '读取 12 月账单.csv' },
+    ][frame % 3];
+
+  const thinkingPills = ['正在观察页面结构…', '识别筛选栏与账单列表…', '准备筛选 2026 年账单…'];
+  const overlayPillText = overlayMode === 'thinking'
+    ? thinkingPills[thinkStep % thinkingPills.length]
+    : overlayMode === 'waiting'
+      ? (isMotionShowcase ? '等待你核对筛选条件' : '等待你完成操作')
+      : activeTargetMeta.pill;
+
+  const handleJumpTarget = (target: ShowcaseTarget) => {
+    const idx = showcaseTargets.findIndex(item => item.key === target);
+    if (idx >= 0) setMotionStep(idx);
+  };
 
   const headingLabel = privacy
     ? '画面已保护'
@@ -1416,6 +2250,8 @@ function BrowserPane({
             : phase === 'snapshot'
               ? '网络较慢 · 低频截图'
               : phaseLabels[phase];
+
+  const showInPageDock = isMotionShowcase || phase === 'running' || phase === 'resuming';
 
   return (
     <section className="browser-pane" aria-label="网页画面">
@@ -1452,7 +2288,7 @@ function BrowserPane({
             </button>
           ) : null}
 
-          {!privacy && (phase === 'running' || phase === 'waiting') && !isChrome ? (
+          {!privacy && (phase === 'running' || phase === 'waiting' || phase === 'ag_thinking' || phase === 'ag_acting' || phase === 'ag_waiting') && !isChrome ? (
             <button className="btn btn-soft btn-xs" type="button" onClick={actions.take}>
               我来操作
             </button>
@@ -1511,7 +2347,14 @@ function BrowserPane({
               <ArrowLeft size={13} aria-hidden="true" />
               <RotateCcw size={12} aria-hidden="true" />
               <span>
-                <LockKeyhole size={12} aria-hidden="true" />
+                {overlayMode === 'thinking' || overlayMode === 'acting' ? (
+                  <span className="ag-tab-ring" aria-hidden="true">
+                    <span className="ag-tab-ring-spin" />
+                    <Sparkles size={9} />
+                  </span>
+                ) : (
+                  <LockKeyhole size={12} aria-hidden="true" />
+                )}
                 {siteHost}{phase === 'login_error' ? '/login/callback' : '/billing'}
               </span>
               {isMobileView && (phase === 'mobile_slider' || phase === 'human') ? (
@@ -1555,15 +2398,49 @@ function BrowserPane({
             </div>
           ) : null}
 
-          <div className="browser-viewport">
-            <SiteContent
-              key={scenario.id + ':' + phase}
-              scenario={scenario}
-              demo={demo}
-              frame={frame}
-              accounts={accounts}
-              isMobileView={isMobileView}
-              actions={actions}
+          <div className="browser-viewport" ref={viewportRef}>
+            {isMotionShowcase && (phase === 'ag_thinking' || phase === 'ag_acting' || phase === 'ag_waiting' || phase === 'human') ? (
+              <AntigravityBillingPage
+                phase={phase}
+                compact={isMobileView}
+                showcase={showcase}
+                onManualSearch={filterText => setShowcase(prev => ({ ...prev, filterText }))}
+                onManualToggle={index => setShowcase(prev => {
+                  const next: [boolean, boolean] = [...prev.checked] as [boolean, boolean];
+                  next[index] = !next[index];
+                  return { ...prev, checked: next, exported: false };
+                })}
+                onManualExport={() => setShowcase(prev => ({ ...prev, exported: true }))}
+                onJumpTarget={handleJumpTarget}
+              />
+            ) : (
+              <SiteContent
+                key={scenario.id + ':' + phase}
+                scenario={scenario}
+                demo={demo}
+                frame={frame}
+                accounts={accounts}
+                isMobileView={isMobileView}
+                actions={actions}
+              />
+            )}
+
+            <AgentPageOverlay
+              mode={overlayMode}
+              targetRect={targetRect}
+              targetBadge={activeTargetMeta.badge}
+              cursorPos={cursorPos}
+              flipPillLeft={Boolean(cursorPos && viewportRef.current && cursorPos.x > viewportRef.current.clientWidth * 0.52)}
+              pillText={overlayPillText}
+              ripple={ripple}
+              clicking={clicking}
+              paused={motionPaused}
+              showDock={showInPageDock}
+              showWaitingChip={isMotionShowcase}
+              onTogglePause={isMotionShowcase && phase === 'ag_acting' ? () => setMotionPaused(p => !p) : undefined}
+              onTake={!isChrome ? actions.take : undefined}
+              onStop={actions.stop}
+              compact={isMobileView}
             />
 
             {demo.vaultOpen && showVaultTrigger ? (
@@ -1642,7 +2519,13 @@ function App() {
   }, [dark]);
 
   useEffect(() => {
-    if (demo.phase !== 'running' && demo.phase !== 'snapshot' && demo.phase !== 'resuming') return;
+    if (
+      demo.phase !== 'running'
+      && demo.phase !== 'snapshot'
+      && demo.phase !== 'resuming'
+      && demo.phase !== 'ag_thinking'
+      && demo.phase !== 'ag_acting'
+    ) return;
     const intervalMs = demo.phase === 'snapshot' ? 2800 : 1800;
     const id = window.setInterval(() => setFrame(current => (current + 1) % 3), intervalMs);
     return () => window.clearInterval(id);
@@ -1654,6 +2537,9 @@ function App() {
       setDemo(current => {
         if (current.phase !== 'resuming') return current;
         if (!current.siteReady) return withPhase(current, 'waiting', '页面尚未完成登录，请完成后再继续');
+        if (scenario.id === '21') {
+          return { ...withPhase(current, 'upload_done', '文件已上传到北辰云盘财务归档'), surface: 'chat' };
+        }
         const nextPhase: Phase = scenario.result === 'partial' ? 'partial' : 'completed';
         const delivered = scenario.result === 'read' ? 0 : nextPhase === 'partial' ? 1 : 2;
         return {
@@ -1858,13 +2744,41 @@ function App() {
       ...withPhase(current, 'human', '已回到前台，你可以继续完成登录'),
       surface: 'browser',
     })),
+    confirmPayment: () => setDemo(current => ({
+      ...current,
+      paymentDone: true,
+      siteReady: true,
+      feedback: '支付已完成，点击交还让助手核实页面回执',
+    })),
+    approveUpload: allow => setDemo(current => (allow
+      ? { ...withPhase(current, 'resuming', '已确认上传，正在发送文件到北辰云盘'), siteReady: true }
+      : withPhase(current, 'denied', '已取消上传，未发送任何本地文件'))),
+    setProfileMode: mode => setDemo(current => ({
+      ...current,
+      profileMode: mode,
+      feedback: mode === 'persist' ? '已切换为「记住登录态」' : '已切换为「临时无痕浏览」',
+    })),
+    clearSiteLogin: () => setDemo(current => ({
+      ...current,
+      siteCleared: true,
+      feedback: '已清除北辰云盘的登录态，不影响其他网站',
+    })),
+    setDraftText: draftText => setDemo(current => ({ ...current, draftText })),
   };
 
   return (
     <>
       <header className="topbar">
-        <a className="wordmark" href={docsUrl} aria-label="xopc 浏览器体验指南">xopc</a>
-        <div className="topbar-title">浏览器体验指南</div>
+        <a className="wordmark" href={docsUrl} aria-label="xopc 体验指南">xopc</a>
+        <nav className="playbook-nav" aria-label="体验指南切换">
+          <a className="playbook-tab is-active" href="./browser-use-react-playbook.html">浏览器</a>
+          <a className="playbook-tab" href="./chat-cards-playbook.html">对话与交付卡</a>
+          <a className="playbook-tab" href="./rich-ui-playbook.html">动态界面</a>
+          <a className="playbook-tab" href="./delegation-proactive-playbook.html">过夜委托与提醒</a>
+          <a className="playbook-tab" href="./connect-capabilities-playbook.html">连接与能力</a>
+          <a className="playbook-tab" href="./voice-meeting-playbook.html">语音与会议</a>
+          <a className="playbook-tab" href="./apps-spaces-playbook.html">应用与空间</a>
+        </nav>
         <div className="topbar-tools">
           <div className="segmented" role="group" aria-label="预览设备">
             <button type="button" aria-pressed={device === 'desktop'} className="segment" onClick={() => setDevice('desktop')}>

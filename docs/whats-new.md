@@ -1,31 +1,44 @@
 # What's new in xopc
 
-Updated December 11, 2026. This milestone summary highlights major user-facing updates since November 21, through the [core v0.0.561 release](https://github.com/xopcai/xopc/releases/tag/v0.0.561) and [Android / iOS v0.0.197 mobile tags](https://github.com/xopcai/xopc/releases/tag/mobile-android-v0.0.197). HarmonyOS remains in internal testing. Check your installed build and release notes for platform availability. [Mobile downloads](./mobile-app.md) · [Update xopc](./update.md) · [Compare v0.0.487…v0.0.561](https://github.com/xopcai/xopc/compare/v0.0.487...v0.0.561)
+Updated December 19, 2026. This milestone summary highlights major user-facing updates since November 21, through the [core v0.0.590 release](https://github.com/xopcai/xopc/releases/tag/v0.0.590) and [Android / iOS v0.0.225 mobile tags](https://github.com/xopcai/xopc/releases/tag/mobile-android-v0.0.225). HarmonyOS remains in internal testing. Check your installed build and release notes for platform availability. [Mobile downloads](./mobile-app.md) · [Update xopc](./update.md) · [Compare v0.0.561…v0.0.590](https://github.com/xopcai/xopc/compare/v0.0.561...v0.0.590)
 
-## Live browser and human takeover (late Nov – Dec 2026)
+## Living Spaces, overnight delegation, and Event Center (mid-Dec 2026, `v0.0.562` – `v0.0.590`)
+
+- **Living Spaces & Assistant Overview.** Introduced the Living Spaces platform across Gateway, Extension UI SDK, Web console, Chrome extension, Electron, and iOS, alongside an Assistant Overview for tracking active work and deliveries across desktop and mobile. [Personal AI](./personal-ai.md) · [Delegate to Ada](./task-delegation.md)
+- **Overnight delegation, Work hub, and Event Center.** Added overnight delegation budgets, task outbox approvals, Home overnight briefings and delivery packs, cross-platform lid-closed keep-awake and power awareness on desktop, a unified Work hub restoring the Projects module and task external actions, and Event Center connected reviews with conversation subscriptions. [Projects, Tasks & Notes](./projects-tasks-notes.md) · [Review a Task](./task-review.md)
+- **Encrypted browser vault and unified live preview.** Improved browser live preview visibility and takeover UX across surfaces, added active takeover keep-alive and an encrypted credential vault for browser logins, and unified the in-page browser overlay with shared CDP engine parity. [Browser extension](./browser-extension.md)
+- **Richer chat, notes, and media.** Added follow-up steer/queue and double-`Esc` abort, message editing, sticky markdown table columns with a preview dialog, interrupted-session recovery banners with durable restart sentinels, chat schedule busy policies, context-aware `Cmd+W` desktop shortcuts, a redesigned Notes workbench with live voice note recording and transcription, and requested duration support for music generation. [Chat and sessions](./session.md) · [Images and generated media](./image-multimodal.md)
+- **Broader MCP exposure and mobile resilience.** Expanded xopc MCP tools for external agents with calendar tools, knowledge write tools, and A2UI / chat preview / MCP Apps capabilities. Mobile clients gained QR code pairing from local images, Storage Settings and cache management, network handoff recovery with offline chat queueing and resumable file uploads, bottom-tab swipe-up unread clearing, and Android in-app update reminders. [MCP setup and Gateway access](./mcp.md) · [Mobile app](./mobile-app.md)
+- **Removal: Computer Use.** The experimental Computer Use feature was removed across runtime, desktop, web, and mobile (`v0.0.580`).
+
+---
+
+## Earlier milestone: late Nov – Dec 11, 2026 (`v0.0.487` – `v0.0.561`)
+
+### Live browser and human takeover
 
 - **Native built-in browser and unified live takeover.** Desktop now defaults to an Electron native built-in browser (`WebContentsView`) alongside Chrome extension previews. Watch browser work live in chat, review sensitive input prompts, and hand control back and forth between yourself and the Agent with clear takeover cues across desktop, web, iOS, Android, and HarmonyOS (over H.264 WebRTC). [Browser extension](./browser-extension.md)
 - **Next-generation browser engine.** Added delta page observation, visual grounding (`visual_read` / zoom), drag-and-drop and download tracking, Site Playbooks, named browser profiles, stateful sandboxed `run_script` / `query_dom`, and MCP exposure of `browser_use` for external agents.
 - **Cross-platform screenshot capture suite.** Desktop adds a cross-platform screenshot capture tool for quick visual Q&A.
 
-## Embedded P2P connectivity (`xopc Link`) and mobile experience
+### Embedded P2P connectivity (`xopc Link`) and mobile experience
 
 - **Built-in Iroh P2P transport (`xopc Link`).** Gateway, desktop, web, iOS, Android, and HarmonyOS now support embedded peer-to-peer connectivity with Happy Eyeballs route racing, automatic recovery watchdogs, and seamless switching alongside Tailscale and direct LAN routes. [Remote access](./remote-access.md)
 - **Richer mobile clients.** Added unified push notifications for iOS and Android, HTTP Range & `xopc Link` media streaming in chat, bottom-tab and redesigned sidebar session hierarchy, global Notes with draft recovery, conversation pinning, swipe navigation, OAuth callback relay, and a Composer Palette. [Mobile app](./mobile-app.md)
 
-## Rich UI (A2UI v1.0), MCP Apps, and approvals
+### Rich UI (A2UI v1.0), MCP Apps, and approvals
 
 - **Interactive A2UI v1.0 cards.** Agents can emit and update structured interactive cards (`XopcChart`, forms, and action cards) with idempotent action receipts and realtime sync across connected clients.
 - **Sandboxed MCP Apps & Gateway MCP upgrades.** Added SEP-1865 `SandboxedFrameHost` / `AppBridge` support for `_meta.ui` MCP Apps, improved large-scale MCP tool discovery, flexible MCP auth headers, OAuth 2.1, and a dedicated MCP Server settings page. [MCP setup and Gateway access](./mcp.md)
 - **Cross-platform action approvals.** High-impact tool actions can prompt for structured approval across desktop, web, and mobile clients, with automation safety modes mapped directly to session interaction policies.
 
-## Agents, runtimes, workspaces, and channels
+### Agents, runtimes, workspaces, and channels
 
 - **External agent runtimes.** Run external coding/agent runtimes—including **Codex**, **Claude Code**, and **Antigravity**—through an extensible runtime adapter with onboarding, configuration, and MCP bridge support. [Agents](./routing-system.md)
 - **Side Chat, async subagents & faster cancellation.** Open a parallel Side Chat without interrupting the main thread, run background/parallel subagents via the async handle registry (`wait_async`), and cancel active runs much faster across native and external agents. [Chat and sessions](./session.md)
 - **Calendar, Agent Store, Local Apps & WeCom.** Added a unified Calendar workspace with recurrence and agent CRUD, Agent Store browsing, Local Apps catalog and records store, discussion audio recording/voice notes, Google AI Ultra OAuth (`pi` 1.9.0), and **WeCom** channel support alongside upgraded Slack, Telegram, and Weixin integrations. [Channels](./channels/index.md) · [WeCom](./channels/wecom.md)
 
-## Removals and upgrade notes
+### Removals and upgrade notes
 
 - **Phone Use removed.** The experimental Phone Use feature was removed across runtime, Gateway, desktop, web, mobile, and documentation.
 - **Upgrading from November (`v0.0.487` or earlier).** Update both the Gateway/desktop app and any paired mobile clients so `xopc Link`, A2UI cards, and takeover protocols stay aligned. Verify your model call and channel connections after upgrading. [GitHub Releases](https://github.com/xopcai/xopc/releases) · [Upgrade and recovery](./update.md)

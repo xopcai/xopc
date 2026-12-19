@@ -59,12 +59,12 @@ export struct XopcVoiceCallView {
   control($$: XopcVoiceCallControl) {
     Column({ space: 7 }) {
       Button({ type: ButtonType.Circle }) {
-        SymbolGlyph($$.symbol).fontSize(24).fontColor([$$.active ? this.colors.surface : this.colors.foreground])
+        SymbolGlyph($$.symbol).fontSize(24).fontColor([$$.active ? this.colors.onAccent : this.colors.foreground])
       }.id($$.controlId).width(54).height(54).padding(0)
-        .backgroundColor($$.active ? this.colors.foreground : this.colors.input)
+        .backgroundColor($$.active ? this.colors.accent : this.colors.input)
         .enabled($$.available).accessibilityText($$.label).accessibilitySelected($$.active)
         .onClick((): void => { $$.action(); })
-      Text($$.label).fontSize(12).fontColor($$.active ? this.colors.foreground : this.colors.secondary)
+      Text($$.label).fontSize(12).fontColor($$.active ? this.colors.accent : this.colors.secondary)
         .fontWeight($$.active ? FontWeight.Medium : FontWeight.Regular)
     }.width(78)
   }
@@ -79,10 +79,10 @@ export struct XopcVoiceCallView {
         Text($r('app.string.voice_call_approval')).fontSize(13).fontColor(this.colors.attentionForeground).width('100%')
         Text(this.call.approval.actionId).fontSize(15).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground).width('100%')
         Row({ space: 8 }) {
+          Button($r('app.string.voice_call_approve')).layoutWeight(1).height(38).backgroundColor(this.colors.accent).fontColor(this.colors.onAccent)
+            .onClick((): void => { this.call.respondApproval(true); })
           Button($r('app.string.voice_call_deny')).layoutWeight(1).height(38).backgroundColor(this.colors.input).fontColor(this.colors.foreground)
             .onClick((): void => { this.call.respondApproval(false); })
-          Button($r('app.string.voice_call_approve')).layoutWeight(1).height(38).backgroundColor(this.colors.accent)
-            .onClick((): void => { this.call.respondApproval(true); })
         }.width('100%')
       }.width('100%').padding(14).backgroundColor(this.colors.attentionFill).borderRadius(this.colors.corner(18))
     }
@@ -135,6 +135,11 @@ export struct XopcVoiceCallView {
           }.width(180).height(180)
           Text(this.call.name || $r('app.string.voice_call_title')).fontSize(25).fontWeight(FontWeight.Bold).fontColor(this.colors.foreground).margin({ top: 18 })
           Text(this.status()).fontSize(15).fontColor(this.call.phase === 'paused' && this.call.error ? this.colors.danger : this.colors.secondary).margin({ top: 8 })
+          if (this.call.phase === 'connected' && this.call.muted) {
+            Text($r('app.string.voice_call_muted_hint')).fontSize(12).fontColor(this.colors.secondary).margin({ top: 4 })
+          } else if (this.call.phase === 'paused') {
+            Text($r('app.string.voice_call_paused_hint')).fontSize(12).fontColor(this.colors.secondary).textAlign(TextAlign.Center).width('84%').margin({ top: 4 })
+          }
           Text(this.elapsed()).fontSize(13).fontColor(this.colors.tertiary).margin({ top: 5 })
           if (this.call.error) { Text(this.errorMessage()).fontSize(12).fontColor(this.colors.danger).margin({ top: 8 }) }
           if (this.call.clarification || this.call.approval) {

@@ -59,8 +59,8 @@ export function VoiceCallWork({ voice, conversationId, m }: { voice: UseRealtime
     {scopedApprovals.map((approval) => <div key={approval.id} className="space-y-2 rounded-lg border border-edge p-3">
       <p className="font-medium">{m.callApproval}</p><p>{approval.actionId}</p>
       <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all text-xs">{JSON.stringify(approval.argumentsPreview, null, 2)}</pre>
-      <div className="flex gap-2">{(['denied', 'approved'] as const).map((decision) => <Button key={decision} variant="secondary" disabled={pending} onClick={() => void run(async () => { await respondConnectorApproval(approval.id, decision); await approvals.mutate(); })}>{decision === 'approved' ? m.callApprove : m.callDeny}</Button>)}</div>
+      <div className="flex gap-2">{(['approved', 'denied'] as const).map((decision) => <Button key={decision} variant={decision === 'approved' ? 'primary' : 'secondary'} disabled={pending} onClick={() => void run(async () => { await respondConnectorApproval(approval.id, decision); await approvals.mutate(); })}>{decision === 'approved' ? m.callApprove : m.callDeny}</Button>)}</div>
     </div>)}
-    {error && !voice.clarification ? <p role="alert" className="text-xs text-red-600">{error}</p> : null}
+    {error && !voice.clarification ? <p role="alert" className="text-xs text-danger">{error}</p> : null}
   </div>;
 }

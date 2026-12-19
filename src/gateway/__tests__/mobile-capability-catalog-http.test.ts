@@ -300,30 +300,30 @@ it('serves only category metadata to a signed mobile device through the authenti
     const plugins = await signed(path);
     expect(plugins.status).toBe(200);
     expect(await plugins.json()).toEqual({ ok: true, payload: { items: [
-      { id: 'installed-plugin', name: 'Installed Plugin', group: 'installed', iconUrl: 'data:image/png;base64,AAAA' },
-      { id: 'meeting-plugin', name: 'Meeting Plugin', description: 'Manage meetings', group: 'available',
+      { id: 'installed-plugin', name: 'Installed Plugin', group: 'installed', status: 'ready', iconUrl: 'data:image/png;base64,AAAA' },
+      { id: 'meeting-plugin', name: 'Meeting Plugin', description: 'Manage meetings', group: 'available', status: 'not_installed',
         iconUrl: 'https://example.com/meeting.svg' },
     ] } });
     const skills = await signed(path + '?category=skills');
     expect(skills.status).toBe(200);
     expect(await skills.json()).toEqual({ ok: true, payload: { items: [
-      { id: 'meeting-skill', name: 'Meeting Skill', description: 'Summarize meetings', group: 'installed', iconUrl: 'data:image/png;base64,AAAA' },
-      { id: 'retired-skill', name: 'Retired Skill', group: 'disabled' },
-      { id: '阅读清单', name: '阅读清单', group: 'installed' },
+      { id: 'meeting-skill', name: 'Meeting Skill', description: 'Summarize meetings', group: 'installed', status: 'ready', iconUrl: 'data:image/png;base64,AAAA' },
+      { id: 'retired-skill', name: 'Retired Skill', group: 'disabled', status: 'disabled' },
+      { id: '阅读清单', name: '阅读清单', group: 'installed', status: 'ready' },
     ] } });
     const connections = await signed(path + '?category=connections&locale=zh-CN');
     expect(connections.status).toBe(200);
     const connectionBody = await connections.json();
     expect(connectionBody.payload.items).toContainEqual({
-      id: 'sample-service', name: '示例服务', description: 'Example service', group: 'available', iconUrl: 'https://example.com/connector.svg',
+      id: 'sample-service', name: '示例服务', description: 'Example service', group: 'available', status: 'not_installed', iconUrl: 'https://example.com/connector.svg',
     });
-    expect(connectionBody.payload.items).toContainEqual({ id: 'mcp:calendar', targetId: 'calendar', name: 'calendar', group: 'configured' });
-    expect(connectionBody.payload.items).toContainEqual({ id: 'mcp:server:setup', targetId: 'setup', name: 'setup', group: 'disabled' });
+    expect(connectionBody.payload.items).toContainEqual({ id: 'mcp:calendar', targetId: 'calendar', name: 'calendar', group: 'configured', status: 'account_missing' });
+    expect(connectionBody.payload.items).toContainEqual({ id: 'mcp:server:setup', targetId: 'setup', name: 'setup', group: 'disabled', status: 'disabled' });
     expect(JSON.stringify(connectionBody)).not.toMatch(/private-secret|calendar\.example/);
     const tool = createCapabilityCatalogTool(() => ({ config, skills: [] }));
     const result = await tool.execute('inspect', { category: 'connections', id: 'mcp:calendar' });
     expect(result.content).toEqual([{ type: 'text', text: JSON.stringify({
-      items: [{ id: 'mcp:calendar', targetId: 'calendar', name: 'calendar', group: 'configured' }], matches: 1, incomplete: false,
+      items: [{ id: 'mcp:calendar', targetId: 'calendar', name: 'calendar', group: 'configured', status: 'account_missing' }], matches: 1, incomplete: false,
     }) }]);
     const brandedResult = await tool.execute('inspect', { category: 'connections', id: 'sample-service' });
     expect(JSON.stringify(brandedResult.content)).not.toContain('iconUrl');

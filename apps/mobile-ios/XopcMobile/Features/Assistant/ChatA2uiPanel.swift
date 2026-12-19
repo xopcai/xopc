@@ -5,6 +5,35 @@ import Foundation
 import OrderedJSON
 import SwiftUI
 
+enum ChatA2uiFormatting {
+    static func formatReceiptTime(_ timestampMs: Int64, timeZone: TimeZone = .current) -> String {
+        guard timestampMs > 0 else { return "" }
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = timeZone
+        formatter.dateFormat = "HH:mm"
+        return formatter.string(from: Date(timeIntervalSince1970: Double(timestampMs) / 1000.0))
+    }
+
+    static func statusBadgeKey(status: String, closeReason: String?) -> String? {
+        if status == "submitted" {
+            return "rich_ui_status_submitted"
+        }
+        if status == "closed" && closeReason == "superseded" {
+            return "rich_ui_status_superseded"
+        }
+        if status == "closed" {
+            return "rich_ui_status_closed"
+        }
+        return nil
+    }
+
+    static func shouldCollapseInline(displayMode: String?, status: String) -> Bool {
+        status == "active" && (displayMode == "sidepane" || displayMode == "modal")
+    }
+}
+
 private struct ChatA2UIButtonStyle: A2UIButtonStyle {
     @Environment(\.mobileTheme) private var theme
 
@@ -46,41 +75,27 @@ private struct ThemedChatA2UISurface: ViewModifier {
     }
 }
 
-private struct ChatA2uiSnapshot: Decodable {
-    let surfaceId: String
-    let kind: String?
-    let revision: Int
-    let status: String
-    let spec: [JSONValue]?
-    let dataPatches: [JSONValue]?
-    let messagesV09: [JSONValue]?
-}
-
-private struct ChatA2uiSnapshotResponse: Decodable {
-    let surface: ChatA2uiSnapshot
-}
-
-private struct ChatA2uiActionResponse: Decodable {
-    let surfaceId: String
-    let revision: Int
-    let status: String
-}
-
 @MainActor
 @Observable
-private final class ChatA2uiRenderer {
+final class ChatA2uiRenderer {
     private(set) var catalog: Catalog<ComponentImplementation>
     private(set) var processor: MessageProcessor
     private(set) var renderFailed = false
     private(set) var actionFailed = false
+    private(set) var title: String?
+    private(set) var preferredDisplayMode: String?
     private(set) var status = "active"
+    private(set) var closeReason: String?
+    private(set) var fallbackMarkdown: String?
+    private(set) var lastSubmission: ChatA2uiSubmissionReceipt?
     private(set) var actionRevision = 0
-    private var revision = 0
+    private(set) var revision = 0
     private var packets: [JSONValue] = []
     private var protocolVersion: A2UIProtocolVersion = .v10
     private var pending = false
     private let gateway: GatewayClient
-    private let id: String
+    let id: String
+
     private var path: String {
         "/api/ui-surfaces/\(id)"
     }
@@ -93,40 +108,98 @@ private final class ChatA2uiRenderer {
         processor = MessageProcessor(catalog: initialCatalog)
     }
 
+    func applyInline(_ surface: ChatA2uiSurface) {
+        applySurfaceMetadata(
+            title: surface.title,
+            preferredDisplayMode: surface.preferredDisplayMode,
+            fallbackMarkdown: surface.fallbackMarkdown
+        )
+        if (surface.revision ?? 0) >= revision {
+            if let incomingStatus = surface.status {
+                status = incomingStatus
+            }
+            closeReason = status == "active" ? nil : (surface.closeReason ?? closeReason)
+            lastSubmission = surface.lastSubmission ?? lastSubmission
+        }
+        renderInitialPackets(messagesV1: surface.messagesV1, messagesV09: surface.messagesV09)
+    }
+
+    private func applySurfaceMetadata(title incomingTitle: String?, preferredDisplayMode mode: String?, fallbackMarkdown fallback: String?) {
+        if let trimmed = incomingTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty {
+            title = trimmed
+        }
+        if let mode, !mode.isEmpty {
+            preferredDisplayMode = mode
+        }
+        if let fallback, !fallback.isEmpty {
+            fallbackMarkdown = fallback
+        }
+    }
+
+    private func renderInitialPackets(messagesV1: [JSONValue]?, messagesV09: [JSONValue]?) {
+        guard packets.isEmpty else { return }
+        if let messagesV1, !messagesV1.isEmpty {
+            render(messagesV1, version: .v10)
+        }
+        if packets.isEmpty || renderFailed, let messagesV09, !messagesV09.isEmpty {
+            render(messagesV09, version: .v09)
+        }
+    }
+
+    @discardableResult
+    func applySnapshot(_ saved: ChatA2uiSnapshot, minimumRevision: Int = 0) -> Bool {
+        guard saved.surfaceId == id,
+              saved.kind == "a2ui_surface" || saved.messagesV09 != nil,
+              saved.revision >= max(minimumRevision, revision)
+        else {
+            return false
+        }
+        revision = saved.revision
+        status = saved.status
+        closeReason = saved.status == "active" ? nil : saved.closeReason
+        if let savedTitle = saved.title?.trimmingCharacters(in: .whitespacesAndNewlines), !savedTitle.isEmpty {
+            title = savedTitle
+        }
+        if let mode = saved.preferredDisplayMode, !mode.isEmpty {
+            preferredDisplayMode = mode
+        }
+        if let fallback = saved.fallbackMarkdown, !fallback.isEmpty {
+            fallbackMarkdown = fallback
+        }
+        if let submission = saved.lastSubmission {
+            lastSubmission = submission
+        }
+        if let messages = saved.messagesV09 {
+            render(messages, version: .v09)
+        } else if let spec = saved.spec {
+            render(spec + (saved.dataPatches ?? []), version: .v10)
+        }
+        return true
+    }
+
+    func applyActionResponse(_ response: ChatA2uiActionResponse) {
+        guard response.surfaceId == id else { return }
+        status = response.status
+        closeReason = response.status == "active" ? nil : response.closeReason
+        if let submission = response.lastSubmission {
+            lastSubmission = submission
+        }
+        actionRevision = response.revision
+        revision = max(revision, response.revision)
+    }
+
     func restore(_ surface: ChatA2uiSurface) async {
         let requestedRevision = max(surface.revision ?? 0, actionRevision)
-        if let status = surface.status, (surface.revision ?? 0) >= revision {
-            self.status = status
-        }
-        if packets.isEmpty {
-            if let messages = surface.messagesV1, !messages.isEmpty {
-                render(messages, version: .v10)
-            }
-            if packets.isEmpty || renderFailed, let messages = surface.messagesV09, !messages.isEmpty {
-                render(messages, version: .v09)
-            }
-        }
+        applyInline(surface)
         do {
             let snapshotPath = protocolVersion == .v09 ? path + "?version=v0.9" : path
             let response: ChatA2uiSnapshotResponse = try await gateway.request(path: snapshotPath)
-            let saved = response.surface
-            guard !Task.isCancelled, saved.surfaceId == id, saved.kind == "a2ui_surface" || saved.messagesV09 != nil,
-                  saved.revision >= max(requestedRevision, revision) else { return }
-            revision = saved.revision
-            status = saved.status
-            if let messages = saved.messagesV09 {
-                render(messages, version: .v09)
-            } else if let spec = saved.spec {
-                render(spec + (saved.dataPatches ?? []), version: .v10)
-                if renderFailed {
-                    let response: ChatA2uiSnapshotResponse = try await gateway.request(path: path + "?version=v0.9")
-                    let native = response.surface
-                    guard !Task.isCancelled, native.surfaceId == id, native.revision >= revision,
-                          let messages = native.messagesV09 else { return }
-                    revision = native.revision
-                    status = native.status
-                    render(messages, version: .v09)
-                }
+            guard !Task.isCancelled else { return }
+            let applied = applySnapshot(response.surface, minimumRevision: requestedRevision)
+            if applied, renderFailed, response.surface.messagesV09 == nil {
+                let fallbackResponse: ChatA2uiSnapshotResponse = try await gateway.request(path: path + "?version=v0.9")
+                guard !Task.isCancelled else { return }
+                _ = applySnapshot(fallbackResponse.surface, minimumRevision: revision)
             }
         } catch {
             // The inline delivery is still available when reconciliation fails.
@@ -172,8 +245,7 @@ private final class ChatA2uiRenderer {
                 path: path + "/actions", method: "POST", body: JSONEncoder().encode(message)
             )
             guard response.surfaceId == id else { throw GatewayClientError.invalidResponse }
-            status = response.status
-            actionRevision = response.revision
+            applyActionResponse(response)
         } catch {
             actionFailed = true
         }
@@ -186,17 +258,63 @@ struct ChatA2uiPanel: View {
         let actionRevision: Int
     }
 
+    @Environment(\.mobileTheme) private var theme
+    @Environment(\.locale) private var locale
     let surface: ChatA2uiSurface
     let configuration: GatewayConfiguration
     @State private var renderer: ChatA2uiRenderer?
+    @State private var isExpandedSheetPresented = false
+
+    private var effectiveTitle: String {
+        let candidate = (renderer?.title ?? surface.title)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return candidate.isEmpty ? AppLocalization.string("rich_ui_card_default_title", locale: locale) : candidate
+    }
+
+    private var effectiveStatus: String {
+        renderer?.status ?? surface.status ?? "active"
+    }
+
+    private var effectiveCloseReason: String? {
+        renderer?.closeReason ?? surface.closeReason
+    }
+
+    private var effectiveDisplayMode: String? {
+        renderer?.preferredDisplayMode ?? surface.preferredDisplayMode
+    }
+
+    private var effectiveSubmission: ChatA2uiSubmissionReceipt? {
+        renderer?.lastSubmission ?? surface.lastSubmission
+    }
+
+    private var effectiveFallback: String? {
+        let text = renderer?.fallbackMarkdown ?? surface.fallbackMarkdown
+        return text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? text : nil
+    }
+
+    private var shouldCollapseInline: Bool {
+        ChatA2uiFormatting.shouldCollapseInline(displayMode: effectiveDisplayMode, status: effectiveStatus)
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            if let renderer {
-                ChatA2uiSurfaceContent(surface: surface, renderer: renderer, surfaces: renderer.processor.surfaceGroupModel)
-                if renderer.actionFailed {
-                    Text("无法提交卡片操作，请重试。").font(.caption).foregroundStyle(.secondary)
-                }
+        VStack(alignment: .leading, spacing: 10) {
+            headerRow
+            if shouldCollapseInline {
+                compactSummaryBody
+            } else if let renderer {
+                ChatA2uiSurfaceContent(
+                    surfaceID: surface.id,
+                    fallbackMarkdown: effectiveFallback,
+                    renderer: renderer,
+                    surfaces: renderer.processor.surfaceGroupModel
+                )
+            }
+            if effectiveStatus == "submitted" {
+                receiptBar
+            }
+            if renderer?.actionFailed == true {
+                Text(verbatim: AppLocalization.string("rich_ui_action_submit_failed", locale: locale))
+                    .font(.caption)
+                    .foregroundStyle(theme.danger)
             }
         }
         .modifier(ThemedChatA2UISurface())
@@ -208,20 +326,169 @@ struct ChatA2uiPanel: View {
             }
             await renderer?.restore(surface)
         }
+        .sheet(isPresented: $isExpandedSheetPresented) {
+            expandedSheet
+        }
+    }
+
+    private var headerRow: some View {
+        HStack(spacing: 8) {
+            Text(verbatim: effectiveTitle)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(theme.foreground)
+                .lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if let badgeKey = ChatA2uiFormatting.statusBadgeKey(status: effectiveStatus, closeReason: effectiveCloseReason) {
+                statusPill(label: AppLocalization.string(badgeKey, locale: locale))
+            }
+            Button {
+                isExpandedSheetPresented = true
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .font(.caption2.weight(.semibold))
+                    Text(verbatim: AppLocalization.string("rich_ui_expand", locale: locale))
+                        .font(.caption.weight(.medium))
+                }
+                .foregroundStyle(theme.secondary)
+                .padding(.horizontal, 10)
+                .frame(minHeight: 32)
+                .background(theme.input, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("chat-a2ui-expand-\(surface.id)")
+        }
+    }
+
+    private func statusPill(label: String) -> some View {
+        let isSubmitted = effectiveStatus == "submitted"
+        return HStack(spacing: 5) {
+            Circle()
+                .fill(isSubmitted ? theme.success : theme.tertiary)
+                .frame(width: 6, height: 6)
+            Text(verbatim: label)
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(isSubmitted ? theme.success : theme.secondary)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(isSubmitted ? theme.successSoft : theme.grouped, in: Capsule())
+        .accessibilityIdentifier("chat-a2ui-status-\(surface.id)")
+    }
+
+    private var compactSummaryBody: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let fallback = effectiveFallback {
+                Text(verbatim: fallback)
+                    .font(.footnote)
+                    .foregroundStyle(theme.secondary)
+                    .lineLimit(3)
+            }
+            Button {
+                isExpandedSheetPresented = true
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "rectangle.expand.vertical")
+                        .font(.subheadline.weight(.medium))
+                    Text(verbatim: AppLocalization.string("rich_ui_open_card_cta", locale: locale))
+                        .font(.subheadline.weight(.semibold))
+                }
+                .foregroundStyle(theme.onAction)
+                .frame(maxWidth: .infinity, minHeight: MobileDesignTokens.buttonHeightMd)
+                .background(theme.action, in: .rect(cornerRadius: theme.corner(MobileDesignTokens.radiusSm)))
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("chat-a2ui-open-sheet-\(surface.id)")
+        }
+    }
+
+    private var receiptBar: some View {
+        let summary = effectiveSubmission?.summaryText?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let label = (summary?.isEmpty == false ? summary : nil)
+            ?? AppLocalization.string("rich_ui_status_submitted", locale: locale)
+        let timeString = effectiveSubmission.map { ChatA2uiFormatting.formatReceiptTime($0.submittedAtMs) } ?? ""
+        return HStack(spacing: 8) {
+            Image(systemName: "checkmark.circle.fill")
+                .font(.subheadline)
+                .foregroundStyle(theme.success)
+                .accessibilityHidden(true)
+            Text(verbatim: label)
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(theme.foreground)
+                .lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if !timeString.isEmpty {
+                Text(verbatim: timeString)
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(theme.secondary)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(theme.successSoft, in: .rect(cornerRadius: theme.corner(MobileDesignTokens.radiusSm)))
+        .accessibilityIdentifier("chat-a2ui-receipt-\(surface.id)")
+    }
+
+    private var expandedSheet: some View {
+        VStack(spacing: 0) {
+            MobileSheetHeader(
+                title: effectiveTitle,
+                closeID: "chat-a2ui-sheet-close-\(surface.id)",
+                onClose: { isExpandedSheetPresented = false }
+            ) {
+                if let badgeKey = ChatA2uiFormatting.statusBadgeKey(status: effectiveStatus, closeReason: effectiveCloseReason) {
+                    statusPill(label: AppLocalization.string(badgeKey, locale: locale))
+                }
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    if let renderer {
+                        ChatA2uiSurfaceContent(
+                            surfaceID: surface.id,
+                            fallbackMarkdown: effectiveFallback,
+                            renderer: renderer,
+                            surfaces: renderer.processor.surfaceGroupModel
+                        )
+                        .a2uiButtonStyle(ChatA2UIButtonStyle())
+                        .a2uiCardStyle(ChatA2UICardStyle())
+                        .tint(theme.action)
+                    }
+                    if effectiveStatus == "submitted" {
+                        receiptBar
+                    }
+                    if renderer?.actionFailed == true {
+                        Text(verbatim: AppLocalization.string("rich_ui_action_submit_failed", locale: locale))
+                            .font(.caption)
+                            .foregroundStyle(theme.danger)
+                    }
+                }
+                .padding(.horizontal, MobileDesignTokens.sheetPaddingX)
+                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .background(theme.panel)
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+        .presentationCornerRadius(theme.corner(MobileDesignTokens.radiusLg))
+        .presentationBackground(theme.panel)
     }
 }
 
 private struct ChatA2uiSurfaceContent: View {
-    let surface: ChatA2uiSurface
+    let surfaceID: String
+    let fallbackMarkdown: String?
     let renderer: ChatA2uiRenderer
     @ObservedObject var surfaces: SurfaceGroupModel
 
     var body: some View {
-        if renderer.status != "closed", !renderer.renderFailed, let model = surfaces.surfacesMap[surface.id] {
+        if renderer.status != "closed", !renderer.renderFailed, let model = surfaces.surfacesMap[surfaceID] {
             A2UISwiftUI.Surface(viewModel: model, catalog: renderer.catalog)
                 .disabled(renderer.status != "active")
-        } else if let fallback = surface.fallbackMarkdown, !fallback.isEmpty {
-            Text(fallback).foregroundStyle(.secondary)
+        } else if let fallback = fallbackMarkdown, !fallback.isEmpty {
+            Text(verbatim: fallback)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
         }
     }
 }

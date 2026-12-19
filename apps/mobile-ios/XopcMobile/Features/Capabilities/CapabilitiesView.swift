@@ -7,10 +7,20 @@ import UIKit
 private let capabilityQrContext = CIContext()
 private let capabilityExpandedDetent = PresentationDetent.fraction(0.82)
 
+enum CapabilityBadgeTone: Sendable {
+    case ready, warning, neutral
+}
+
+struct CapabilityStatusBadge: Sendable {
+    let key: String
+    let tone: CapabilityBadgeTone
+}
+
 struct CapabilityCardLabel<Leading: View, Trailing: View>: View {
     @Environment(\.mobileTheme) private var theme
     let title: String
     let description: String?
+    var statusBadge: CapabilityStatusBadge? = nil
     var hoverEnabled = true
     @ViewBuilder let leading: () -> Leading
     @ViewBuilder let trailing: () -> Trailing
@@ -19,7 +29,18 @@ struct CapabilityCardLabel<Leading: View, Trailing: View>: View {
         HStack(spacing: 14) {
             leading()
             VStack(alignment: .leading, spacing: 4) {
-                Text(verbatim: title).font(.body.weight(.medium)).lineLimit(1)
+                HStack(spacing: 6) {
+                    Text(verbatim: title).font(.body.weight(.medium)).lineLimit(1)
+                    if let statusBadge {
+                        Text(LocalizedStringKey(statusBadge.key))
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(badgeForeground(statusBadge.tone))
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(badgeBackground(statusBadge.tone), in: .capsule)
+                            .lineLimit(1)
+                    }
+                }
                 if let description, !description.isEmpty {
                     Text(verbatim: description).font(.footnote).foregroundStyle(theme.secondary).lineLimit(2)
                 }
@@ -33,6 +54,22 @@ struct CapabilityCardLabel<Leading: View, Trailing: View>: View {
         .contentShape(.rect)
         .contentShape(.hoverEffect, .rect(cornerRadius: theme.corner(18)))
         .hoverEffect(.highlight, isEnabled: hoverEnabled)
+    }
+
+    private func badgeForeground(_ tone: CapabilityBadgeTone) -> Color {
+        switch tone {
+        case .ready: theme.success
+        case .warning: theme.warningForeground
+        case .neutral: theme.secondary
+        }
+    }
+
+    private func badgeBackground(_ tone: CapabilityBadgeTone) -> Color {
+        switch tone {
+        case .ready: theme.successSoft
+        case .warning: theme.warningFill
+        case .neutral: theme.grouped
+        }
     }
 }
 
@@ -87,6 +124,7 @@ private struct CapabilityCatalogItem: Decodable, Identifiable {
     let name: String
     let description: String?
     let group: String
+    var status: String?
     let avatar: String?
     var targetId: String?
     var version: String?
@@ -372,12 +410,13 @@ struct CapabilitiesView: View {
                 }
             } label: {
                 CapabilityCardLabel(title: item.name, description: item.description,
+                                    statusBadge: statusBadge(for: item),
                                     hoverEnabled: category != .agents || item.group != "disabled")
                 {
                     icon(item)
                 } trailing: {
-                    if category == .connections, item.group == "available" || item.group == "attention" {
-                        Text("capability_connect").font(.subheadline.weight(.medium))
+                    if let actionKey = rowActionKey(for: item) {
+                        Text(LocalizedStringKey(actionKey)).font(.subheadline.weight(.medium))
                             .foregroundStyle(mobileTheme.action).padding(.trailing, 8)
                     }
                     if category != .agents {
@@ -440,6 +479,44 @@ struct CapabilitiesView: View {
     // swiftlint:disable:next identifier_name
     private func localized(_ zh: String, _ en: String) -> String {
         locale.identifier.hasPrefix("zh") ? zh : en
+    }
+
+    private func effectiveStatus(for item: CapabilityCatalogItem) -> String? {
+        guard category != .agents else { return nil }
+        if let status = item.status, !status.isEmpty {
+            return status
+        }
+        switch item.group {
+        case "connected", "installed": return "ready"
+        case "attention": return category == .connections ? "auth_expired" : "account_missing"
+        case "configured": return "account_missing"
+        case "disabled": return "disabled"
+        case "available": return category == .plugins ? "not_installed" : "account_missing"
+        default: return nil
+        }
+    }
+
+    private func statusBadge(for item: CapabilityCatalogItem) -> CapabilityStatusBadge? {
+        switch effectiveStatus(for: item) {
+        case "ready": CapabilityStatusBadge(key: "capability_state_ready", tone: .ready)
+        case "auth_expired": CapabilityStatusBadge(key: "capability_state_auth_expired", tone: .warning)
+        case "device_offline": CapabilityStatusBadge(key: "capability_state_offline", tone: .warning)
+        case "account_missing": CapabilityStatusBadge(key: "capability_state_account_missing", tone: .neutral)
+        case "not_installed": CapabilityStatusBadge(key: "capability_state_not_installed", tone: .neutral)
+        case "disabled": CapabilityStatusBadge(key: "capability_disabled", tone: .neutral)
+        default: nil
+        }
+    }
+
+    private func rowActionKey(for item: CapabilityCatalogItem) -> String? {
+        guard category == .connections || category == .plugins || category == .channels else { return nil }
+        switch effectiveStatus(for: item) {
+        case "auth_expired": return "capability_action_renew"
+        case "account_missing": return "capability_action_connect"
+        case "not_installed": return "capability_action_install"
+        case "device_offline": return "capability_action_inspect"
+        default: return nil
+        }
     }
 
     private func groupTitle(_ group: String) -> LocalizedStringKey {

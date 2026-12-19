@@ -20,6 +20,7 @@ import { reduceChatSnapshotActivity } from '../common/chatLiveActivity';
 import { XopcInputAttachment } from '../model/sessionCommand';
 import { classifyUserError } from '../common/userErrorClassifier';
 import { chatA2uiDeliveries, chatA2uiSurfaces, chatA2uiUpdate, mergeChatA2uiUpdates } from '../common/chatA2ui';
+import { chatMcpAppSurfaces, chatPreviewSurfaces, hasRichUiContent, richUiDeliveries } from '../common/chatRichUi';
 
 const CONNECTION_NOTICE_DELAY_MS = 1500;
 const CONNECTION_RETRY_DELAY_MS = 8000;
@@ -624,7 +625,13 @@ export class XopcChatViewModel {
         const savedSurfaces = saved ? chatA2uiSurfaces(saved) : [];
         const surfacesSaved = !this.liveRow || chatA2uiSurfaces(this.liveRow).every(surface =>
           savedSurfaces.some(item => item.surfaceId === surface.surfaceId));
-        if (saved && hasCompletion && !partial && mediaSaved && surfacesSaved) {
+        const savedPreviews = saved ? chatPreviewSurfaces(saved) : [];
+        const previewsSaved = !this.liveRow || chatPreviewSurfaces(this.liveRow).every(preview =>
+          savedPreviews.some(item => item.id === preview.id && item.sourceHash === preview.sourceHash));
+        const savedMcpApps = saved ? chatMcpAppSurfaces(saved) : [];
+        const mcpAppsSaved = !this.liveRow || chatMcpAppSurfaces(this.liveRow).every(app =>
+          savedMcpApps.some(item => item.surfaceId === app.surfaceId));
+        if (saved && hasCompletion && !partial && mediaSaved && surfacesSaved && previewsSaved && mcpAppsSaved) {
           saved.executionActivity = true;
           this.executionAssistantIds.add(saved.id);
           this.completedActivityRunId = '';
@@ -1005,7 +1012,7 @@ export class XopcChatViewModel {
     let frozenRowId = priorLive.id;
     if (!savedAlready) {
       const hasVisible = !!chatAnswerText(priorLive) || !!priorLive.text.trim()
-        || (priorLive.generatedMediaIds?.length ?? 0) > 0 || chatA2uiSurfaces(priorLive).length > 0;
+        || (priorLive.generatedMediaIds?.length ?? 0) > 0 || hasRichUiContent(priorLive);
       if (hasVisible) {
         priorLive.live = false;
         const mergedTail = chatPresentationRows(this.rows.slice(-1), priorLive, '');
@@ -1219,18 +1226,26 @@ export class XopcChatViewModel {
     const liveAnswer = chatAnswerText(live);
     const liveMedia = live.generatedMediaIds ?? [];
     const liveSurfaces = chatA2uiSurfaces(live);
+    const livePreviews = chatPreviewSurfaces(live);
+    const liveMcpApps = chatMcpAppSurfaces(live);
     return rows.some((row: XopcChatRow): boolean => {
       if (row.role !== 'assistant') return false;
       const sameTurn = (!!live.turnId && (row.turnId === live.turnId || row.outcome?.runId === live.turnId))
         || (row.sourceIds || [row.id]).includes(live.id);
       if (!sameTurn) return false;
       if (liveAnswer && chatAnswerText(row) !== liveAnswer) return false;
-      if (!liveAnswer && !liveMedia.length && !liveSurfaces.length) return false;
+      if (!liveAnswer && !liveMedia.length && !liveSurfaces.length && !livePreviews.length && !liveMcpApps.length) return false;
       const mediaSaved = liveMedia.every((id: string): boolean => row.generatedMediaIds?.includes(id) === true);
       const savedSurfaces = chatA2uiSurfaces(row);
       const surfacesSaved = liveSurfaces.every(surface =>
         savedSurfaces.some(item => item.surfaceId === surface.surfaceId));
-      return mediaSaved && surfacesSaved;
+      const savedPreviews = chatPreviewSurfaces(row);
+      const previewsSaved = livePreviews.every(preview =>
+        savedPreviews.some(item => item.id === preview.id && item.sourceHash === preview.sourceHash));
+      const savedMcpApps = chatMcpAppSurfaces(row);
+      const mcpAppsSaved = liveMcpApps.every(app =>
+        savedMcpApps.some(item => item.surfaceId === app.surfaceId));
+      return mediaSaved && surfacesSaved && previewsSaved && mcpAppsSaved;
     });
   }
 
@@ -1440,9 +1455,18 @@ export class XopcChatViewModel {
         this.liveRow = reduceChatStream(this.liveRow, event.event, payload, this.runId);
       }
       if (event.event === 'tool_end') {
-        const deliveries = chatA2uiDeliveries(payload.deliveries).filter(delivery =>
-          !this.rows.some((row: XopcChatRow): boolean => chatA2uiDeliveries(row.deliveries).some(
-            item => item.presentation?.surfaceId === delivery.presentation?.surfaceId)));
+        const deliveries = richUiDeliveries(payload.deliveries).filter(delivery => {
+          const p = delivery.presentation;
+          if (!p) return false;
+          if (p.kind === 'a2ui_surface' || p.kind === 'mcp_app') {
+            return !this.rows.some((row: XopcChatRow): boolean => richUiDeliveries(row.deliveries).some(
+              item => item.presentation?.surfaceId === p.surfaceId));
+          }
+          const previewId = p.reference?.id ?? delivery.primary?.id;
+          return !this.rows.some((row: XopcChatRow): boolean => richUiDeliveries(row.deliveries).some(
+            item => (item.presentation?.reference?.id ?? item.primary?.id) === previewId
+              && item.presentation?.sourceHash === p.sourceHash));
+        });
         if (deliveries.length) {
           this.liveRow = reduceChatStream(this.liveRow, event.event, { deliveries }, this.runId);
         }

@@ -196,8 +196,8 @@ describe('Sec-CH-UA header sanitization', () => {
   });
 });
 
-describe('readOnly in-page Stop pill hit-test', () => {
-  it('emits overlay-stop when clicking the bottom-center Stop pill while readOnly', async () => {
+describe('readOnly in-page floating dock hit-test', () => {
+  it('emits overlay-takeover and overlay-stop when clicking the bottom-center dock while readOnly', async () => {
     const host = new EmbeddedBrowserHost(win);
     const created = await host.executeManagedCommand({
       version: 1,
@@ -221,9 +221,18 @@ describe('readOnly in-page Stop pill hit-test', () => {
     view.webContents.emit('before-mouse-event', { preventDefault: preventOutside }, { type: 'mouseDown', x: 100, y: 100 });
     expect(preventOutside).toHaveBeenCalledTimes(1);
     expect(win.webContents.send).not.toHaveBeenCalledWith('browser:event', expect.objectContaining({ kind: 'overlay-stop' }));
+    expect(win.webContents.send).not.toHaveBeenCalledWith('browser:event', expect.objectContaining({ kind: 'overlay-takeover' }));
+
+    const preventTakeover = vi.fn();
+    view.webContents.emit('before-mouse-event', { preventDefault: preventTakeover }, { type: 'mouseDown', x: 318, y: 765 });
+    expect(preventTakeover).toHaveBeenCalledTimes(1);
+    expect(win.webContents.send).toHaveBeenCalledWith(
+      'browser:event',
+      expect.objectContaining({ kind: 'overlay-takeover', sessionId: 'sess-stop', conversationId: 'conv-stop' }),
+    );
 
     const preventStop = vi.fn();
-    view.webContents.emit('before-mouse-event', { preventDefault: preventStop }, { type: 'mouseDown', x: 300, y: 765 });
+    view.webContents.emit('before-mouse-event', { preventDefault: preventStop }, { type: 'mouseDown', x: 382, y: 765 });
     expect(preventStop).toHaveBeenCalledTimes(1);
     expect(win.webContents.send).toHaveBeenCalledWith(
       'browser:event',

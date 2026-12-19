@@ -21,11 +21,20 @@ export type MobileCapabilityCategory = typeof mobileCapabilityCategories[number]
 
 type Group = 'installed' | 'available' | 'connected' | 'configured' | 'disabled' | 'attention' | 'assistant' | 'expert';
 
+export type CapabilityHealthStatus =
+  | 'ready'
+  | 'not_installed'
+  | 'account_missing'
+  | 'auth_expired'
+  | 'device_offline'
+  | 'disabled';
+
 export type MobileCapabilityRow = {
   id: string;
   name: string;
   description?: string;
   group: Group;
+  status?: CapabilityHealthStatus;
   avatar?: string;
   iconUrl?: string;
   version?: string;
@@ -70,18 +79,24 @@ async function plugins(source: CapabilityCatalogSource, locale: Locale): Promise
   for (const extension of discovered) {
     if (isBundledChannelExtension(extension.id)) continue;
     const { id, name, description, version } = extension.manifest;
-    installed.set(id, { id, name, description, version, group: 'installed' });
+    installed.set(id, { id, name, description, version, group: 'installed', status: 'ready' });
   }
   for (const plugin of listAgentPluginInventory()) {
     const id = plugin.provenance?.packageName ?? plugin.pluginId;
     const labels = plugin.localizations?.[locale];
+    const group: Group = plugin.installationState === 'preparing' || plugin.authorizationStatus === 'required'
+      || plugin.readiness === 'blocked' || plugin.readiness === 'setup_required' ? 'attention'
+      : plugin.activationEligible === false ? 'disabled' : 'installed';
+    const status: CapabilityHealthStatus = plugin.installationState === 'preparing' ? 'not_installed'
+      : plugin.authorizationStatus === 'required' ? 'auth_expired'
+      : plugin.readiness === 'blocked' || plugin.readiness === 'setup_required' ? 'account_missing'
+      : plugin.activationEligible === false ? 'disabled' : 'ready';
     installed.set(id, {
       id, name: labels?.displayName ?? plugin.name, description: labels?.description ?? plugin.description,
       iconUrl: plugin.branding?.iconUrl,
       version: plugin.version,
-      group: plugin.installationState === 'preparing' || plugin.authorizationStatus === 'required'
-        || plugin.readiness === 'blocked' || plugin.readiness === 'setup_required' ? 'attention'
-        : plugin.activationEligible === false ? 'disabled' : 'installed',
+      group,
+      status,
       ...(id !== plugin.pluginId ? { targetId: plugin.pluginId } : {}),
     });
   }
@@ -96,7 +111,7 @@ async function plugins(source: CapabilityCatalogSource, locale: Locale): Promise
     }
     const labels = entry.localizations?.[locale];
     return [{ id: entry.id, name: labels?.displayName ?? entry.name,
-      description: labels?.description ?? entry.description, version: entry.version, group: 'available', iconUrl: entry.branding?.iconUrl }];
+      description: labels?.description ?? entry.description, version: entry.version, group: 'available', status: 'not_installed', iconUrl: entry.branding?.iconUrl }];
   });
   return { items: [...installed.values(), ...available] };
 }
@@ -111,25 +126,40 @@ async function connections(config: Config, locale: Locale): Promise<CapabilityCa
   for (const instance of instances) {
     const id = instance.connectorId;
     const connected = instance.enabled && (instance.status === 'connected' || instance.connectionStatus === 'connected');
-    const group = connected ? 'connected' : !instance.enabled ? 'disabled'
-      : (instance.connectionStatus === 'unauthorized' || instance.connectionStatus === 'error') || instance.authStatus === 'missing'
-        ? 'attention' : 'configured';
+    const authExpired = instance.authStatus === 'expired'
+      || instance.authStatus === 'unauthorized'
+      || instance.connectionStatus === 'unauthorized'
+      || instance.status === 'unauthorized';
+    const accountMissing = instance.authStatus === 'missing' || instance.status === 'not_configured';
+    const offlineOrError = instance.connectionStatus === 'error'
+      || instance.status === 'failed'
+      || instance.status === 'degraded';
+    const group: Group = connected ? 'connected' : !instance.enabled ? 'disabled'
+      : authExpired || accountMissing || offlineOrError ? 'attention' : 'configured';
+    const status: CapabilityHealthStatus = connected ? 'ready'
+      : !instance.enabled ? 'disabled'
+      : authExpired ? 'auth_expired'
+      : accountMissing ? 'account_missing'
+      : offlineOrError ? 'device_offline'
+      : 'account_missing';
     const priority = ['disabled', 'attention', 'configured', 'connected'];
     if (priority.indexOf(rows.get(id)?.group ?? '') >= priority.indexOf(group)) continue;
     const definition = getConnectorDefinition(id, config);
-    rows.set(id, { id, name: instance.displayName, description: definition?.description, group, iconUrl: definition?.branding?.logoUrl });
+    rows.set(id, { id, name: instance.displayName, description: definition?.description, group, status, iconUrl: definition?.branding?.logoUrl });
   }
   for (const entry of definitions) {
     if (!rows.has(entry.id)) rows.set(entry.id, {
-      id: entry.id, name: entry.displayName, description: entry.description, group: 'available', iconUrl: entry.branding?.logoUrl,
+      id: entry.id, name: entry.displayName, description: entry.description, group: 'available', status: 'account_missing', iconUrl: entry.branding?.logoUrl,
     });
   }
 
   for (const [targetId, server] of Object.entries(config.mcp?.servers ?? {})) {
     if (isManagedConnectorServer(server)) continue;
     const id = targetId === 'setup' ? 'mcp:server:setup' : 'mcp:' + targetId;
+    const isConnected = Boolean(server.url && getMcpConnectionCheck(server));
     rows.set(id, { id, targetId, name: server.displayName ?? targetId,
-      group: server.enabled === false ? 'disabled' : server.url && getMcpConnectionCheck(server) ? 'connected' : 'configured' });
+      group: server.enabled === false ? 'disabled' : isConnected ? 'connected' : 'configured',
+      status: server.enabled === false ? 'disabled' : isConnected ? 'ready' : 'account_missing' });
   }
 
   try {
@@ -143,7 +173,7 @@ async function connections(config: Config, locale: Locale): Promise<CapabilityCa
       const labels = entry.localizations?.[locale];
       rows.set(entry.name, {
         id: entry.name, name: labels?.displayName ?? entry.name, description: labels?.description ?? entry.description,
-        group: 'available', iconUrl: entry.branding?.iconUrl,
+        group: 'available', status: 'not_installed', iconUrl: entry.branding?.iconUrl,
       });
     }
   } catch {
@@ -164,6 +194,7 @@ export async function listCapabilities(source: CapabilityCatalogSource, category
         id: entry.directoryId, name: entry.localizations?.[locale]?.displayName ?? entry.name,
         description: entry.localizations?.[locale]?.description ?? entry.description,
         group: entry.enabled === false ? 'disabled' : 'installed',
+        status: entry.enabled === false ? 'disabled' : 'ready',
         iconUrl: entry.plugin ? pluginIcons.get(entry.plugin.id) : undefined,
       })) };
     }
@@ -205,10 +236,15 @@ export async function listCapabilities(source: CapabilityCatalogSource, category
         const status = getChannelSetupStatus(config, entry.id, entry);
         const running = runningChannels?.has(entry.id) ?? false;
         const { code } = status.issues[0] ?? {};
+        const group: Group = running && status.enabled ? 'connected' : status.enabled
+          ? status.ready ? (runningChannels ? 'attention' : 'configured') : 'attention'
+          : status.ready ? 'disabled' : 'available';
+        const healthStatus: CapabilityHealthStatus = running && status.enabled ? 'ready'
+          : status.enabled ? (status.ready ? (runningChannels ? 'device_offline' : 'ready') : 'account_missing')
+          : status.ready ? 'disabled' : 'account_missing';
         return { id: entry.id, name: entry.label, description: entry.description,
-          group: running && status.enabled ? 'connected' : status.enabled
-            ? status.ready ? (runningChannels ? 'attention' : 'configured') : 'attention'
-            : status.ready ? 'disabled' : 'available',
+          group,
+          status: healthStatus,
           issue: code,
           iconUrl: channelIcons.get(entry.id),
         };

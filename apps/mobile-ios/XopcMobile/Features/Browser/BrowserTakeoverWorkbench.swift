@@ -23,6 +23,7 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
     @State private var tapIndicatorToken = UUID()
     @State private var showingVault = false
     @State private var vaultNotice: LocalizedStringKey?
+    @State private var vaultErrorMessage: String?
     @State private var codeExpiry: Date?
     @State private var preloadedVaultLogins: [BrowserVaultLogin] = []
     @State private var isEditingAddress = false
@@ -59,17 +60,14 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
         let isOtp = focus.autocomplete == "one-time-code"
         if isOtp {
             guard preloadedVaultLogins.contains(where: \.hasTotp) else { return nil }
-            return String(localized: "填入 2FA")
+            return String(localized: "快捷填入 2FA")
         }
         let isCredentialField = focus.isPasswordField
             || focus.inputType == "email"
             || focus.autocomplete == "username"
             || focus.autocomplete == "email"
-        guard isCredentialField else { return nil }
-        if preloadedVaultLogins.count == 1, let first = preloadedVaultLogins.first {
-            return first.usernameHint
-        }
-        return String(localized: "凭据库 (\(preloadedVaultLogins.count))")
+        guard isCredentialField, let first = preloadedVaultLogins.first else { return nil }
+        return String(localized: "快捷填入 \(first.usernameHint)")
     }
 
     private let sliderFingerOffsetY: CGFloat = -48.0
@@ -100,6 +98,9 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
                 if let error = store.errorMessage, !error.isEmpty {
                     errorBanner(error)
                 }
+                if store.isSliderDragMode, isTakeover {
+                    sliderDragModeBar
+                }
                 gestureCanvas
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .clipped()
@@ -110,6 +111,17 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
                             : String(localized: "browser_vault_expired")).monospacedDigit()
                     }
                     .font(.footnote).foregroundStyle(.white).padding(.vertical, 6)
+                } else if let vaultErrorMessage {
+                    HStack(spacing: 6) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.caption)
+                        Text(verbatim: vaultErrorMessage)
+                            .font(.footnote)
+                            .lineLimit(2)
+                    }
+                    .foregroundStyle(mobileTheme.danger)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
                 } else if let vaultNotice {
                     Text(vaultNotice).font(.footnote).foregroundStyle(.white).padding(.vertical, 6)
                 }
@@ -121,6 +133,11 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
                     focusInfo: store.remoteFocus,
                     vaultQuickFillLabel: quickFillVaultLabel,
                     onVaultQuickFill: { handleKeyboardVaultQuickFill() },
+                    vaultMoreLabel: quickFillVaultLabel != nil ? String(localized: "更多账号") : nil,
+                    onVaultMore: {
+                        store.isKeyboardForcedOpen = false
+                        showingVault = true
+                    },
                     onText: { text in
                         store.sendInput(.text(text))
                     },
@@ -138,8 +155,11 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
 
             if store.shouldShowPrivacyShield {
                 privacyShieldOverlay
+            } else if store.backgroundReleasedForPrivacy {
+                backgroundPrivacyRecoveryOverlay
             }
         }
+        .privacySensitive()
         .onChange(of: store.activeViewportPreset) { _, _ in
             resetZoomAndPan()
         }
@@ -147,6 +167,7 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
             showingVault = false
             codeExpiry = nil
             vaultNotice = nil
+            vaultErrorMessage = nil
             preloadedVaultLogins = []
         }
         .task(id: vaultLease) {
@@ -167,6 +188,7 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
                 BrowserVaultSheet(
                     lease: lease,
                     load: { try await GatewayClient(configuration: configuration).browserVaultLogins(lease) },
+                    loadAudit: { try await GatewayClient(configuration: configuration).browserVaultAudit(limit: 20) },
                     fill: { id, otp in
                         guard vaultLease == lease else { throw CancellationError() }
                         return try await GatewayClient(configuration: configuration).browserVaultFill(lease, login: id, otp: otp)
@@ -181,6 +203,7 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
                     },
                     onSuccess: { notice, expiry in
                         guard vaultLease == lease else { return }
+                        vaultErrorMessage = nil
                         vaultNotice = notice
                         codeExpiry = expiry
                         showingVault = false
@@ -206,25 +229,50 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
         guard let lease = vaultLease, let configuration = store.configuration else { return }
         let isOtp = store.remoteFocus?.autocomplete == "one-time-code"
         let candidates = isOtp ? preloadedVaultLogins.filter(\.hasTotp) : preloadedVaultLogins
-        guard candidates.count == 1, let single = candidates.first else {
+        guard let primary = candidates.first else {
             store.isKeyboardForcedOpen = false
             showingVault = true
             return
         }
+        vaultErrorMessage = nil
+        vaultNotice = nil
         Task {
             let auth = await BiometricAuth.authenticate(
                 reason: isOtp
                     ? String(localized: "验证身份以向 \(lease.origin) 填入 2FA 验证码")
-                    : String(localized: "验证身份以向 \(lease.origin) 自动填充账号密码")
+                    : String(localized: "验证身份以向 \(lease.origin) 填入账号密码")
             )
-            guard auth == .authenticated, vaultLease == lease else { return }
+            switch auth {
+            case .authenticated:
+                break
+            case .cancelled:
+                return
+            case let .failed(reason):
+                vaultErrorMessage = reason
+                return
+            }
+            guard vaultLease == lease else { return }
             let start = Date()
-            if let result = try? await GatewayClient(configuration: configuration).browserVaultFill(lease, login: single.id, otp: isOtp) {
-                if isOtp, result.filled == true {
-                    codeExpiry = start.addingTimeInterval(Double(result.remainingSeconds ?? 30))
+            do {
+                let result = try await GatewayClient(configuration: configuration).browserVaultFill(lease, login: primary.id, otp: isOtp)
+                guard vaultLease == lease else { return }
+                if isOtp {
+                    if result.filled == true {
+                        codeExpiry = start.addingTimeInterval(Double(result.remainingSeconds ?? 30))
+                        vaultErrorMessage = nil
+                    } else {
+                        vaultErrorMessage = String(localized: "browser_vault_missing_code")
+                    }
                 } else if result.filledPassword == true || result.filledUsername == true {
                     vaultNotice = result.filledPassword == true ? "browser_vault_filled" : "browser_vault_user"
+                    vaultErrorMessage = nil
                     codeExpiry = nil
+                } else {
+                    vaultErrorMessage = String(localized: "browser_vault_missing")
+                }
+            } catch {
+                if !Task.isCancelled {
+                    vaultErrorMessage = error.localizedDescription
                 }
             }
         }
@@ -234,24 +282,24 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
 
     private var museHeaderTitle: String {
         if isTakeover {
-            return String(localized: "已接管浏览器")
+            return String(localized: "由你操作中")
         }
         if status?.resolvedStatus == .needsUser {
-            return String(localized: "需要操作")
+            return String(localized: "等待你操作")
         }
         if status?.resolvedStatus == .ended {
             return String(localized: "已结束")
         }
-        return String(localized: "运行中")
+        return String(localized: "助手正在浏览")
     }
 
     private var museHeaderSubtitle: String {
         let domain = displayTitle
         if isTakeover {
-            return String(localized: "你正在控制 · \(domain)")
+            return String(localized: "已开启防截屏保护")
         }
         if status?.resolvedStatus == .needsUser {
-            return String(localized: "等待你的操作 · \(domain)")
+            return domain.isEmpty ? String(localized: "完成后自动继续") : domain
         }
         return domain
     }
@@ -292,23 +340,23 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
 
             Spacer(minLength: 4)
 
-            if status?.isManaged == true, status?.resolvedStatus != .ended {
+            if status?.isManaged == true,
+               status?.resolvedStatus != .ended,
+               !isTakeover,
+               status?.isApprovalPending != true
+            {
                 Button {
                     guard let id = store.activeConversationID, let status else { return }
                     Task { await store.stopTask(conversationID: id, target: status) }
                 } label: {
                     HStack(spacing: 4) {
-                        Image(systemName: "record.circle")
+                        Image(systemName: "stop.fill")
                             .font(.caption2.weight(.semibold))
                         Text("停止")
-                            .font(.caption.weight(.semibold))
+                            .font(.caption.weight(.medium))
                     }
-                    .foregroundStyle(mobileTheme.danger)
-                    .padding(.horizontal, 10)
-                    .frame(minHeight: 32)
-                    .background(mobileTheme.danger.opacity(0.16), in: Capsule())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(BrowserSubtleStopButtonStyle(mobileTheme: mobileTheme, darkSurface: true))
                 .disabled(store.isBusy || status?.browserSessionId?.isEmpty != false)
                 .accessibilityIdentifier("browser-takeover-stop")
             }
@@ -321,7 +369,7 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
                         if store.isBusy {
                             ProgressView().controlSize(.mini).tint(mobileTheme.onAction)
                         }
-                        Text("交还控制权")
+                        Text("交给助手")
                             .font(.caption.weight(.semibold))
                             .lineLimit(1)
                     }
@@ -341,7 +389,7 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
                         if store.isBusy {
                             ProgressView().controlSize(.mini).tint(mobileTheme.onAction)
                         }
-                        Text("接管浏览器")
+                        Text("我来操作")
                             .font(.caption.weight(.semibold))
                             .lineLimit(1)
                     }
@@ -482,7 +530,57 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
                 .frame(maxWidth: .infinity)
             }
 
-            if vaultLease != nil {
+            if status?.isManaged == true, !isEditingAddress {
+                Button {
+                    Task { await store.toggleViewportPreset() }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: store.activeViewportPreset == .mobile ? "desktopcomputer" : "iphone")
+                            .font(.caption2.weight(.semibold))
+                        Text(store.activeViewportPreset == .mobile ? "桌面版" : "手机版")
+                            .font(.caption2.weight(.semibold))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 8)
+                    .frame(minHeight: 32)
+                    .background(
+                        store.activeViewportPreset == .desktop ? mobileTheme.action.opacity(0.32) : Color.white.opacity(0.14),
+                        in: Capsule()
+                    )
+                }
+                .buttonStyle(.plain)
+                .disabled(store.isBusy)
+                .accessibilityLabel(store.activeViewportPreset == .mobile ? "切换为桌面版" : "切换为手机版")
+                .accessibilityIdentifier("browser-viewport-toggle")
+            }
+
+            if !isEditingAddress {
+                Button {
+                    toggleQuickZoom()
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "plus.magnifyingglass")
+                            .font(.caption2.weight(.semibold))
+                        Text(verbatim: zoomScale > 1.05 ? "1.5×" : "1×")
+                            .font(.caption2.weight(.semibold))
+                            .monospacedDigit()
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 8)
+                    .frame(minHeight: 32)
+                    .background(
+                        zoomScale > 1.05 ? mobileTheme.action.opacity(0.32) : Color.white.opacity(0.14),
+                        in: Capsule()
+                    )
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(zoomScale > 1.05 ? "恢复 1 倍视图" : "放大至 1.5 倍")
+                .accessibilityIdentifier("browser-zoom-toggle")
+            }
+
+            if vaultLease != nil, !isEditingAddress {
                 Button {
                     store.isKeyboardForcedOpen = false
                     showingVault = true
@@ -497,8 +595,8 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
                         }
                     }
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 10)
-                    .frame(minHeight: 34)
+                    .padding(.horizontal, 9)
+                    .frame(minHeight: 32)
                     .background(
                         preloadedVaultLogins.isEmpty ? Color.white.opacity(0.14) : mobileTheme.action,
                         in: Capsule()
@@ -594,7 +692,7 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
         if !domain.isEmpty {
             return domain
         }
-        return String(localized: "受管浏览器")
+        return String(localized: "网页画面")
     }
 
     private var displaySubtitle: String? {
@@ -627,6 +725,33 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
                 .frame(width: 7, height: 7)
                 .accessibilityLabel("运行中")
         }
+    }
+
+    private var sliderDragModeBar: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "slider.horizontal.3")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(mobileTheme.onAction)
+            Text("滑块拖拽模式")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(mobileTheme.onAction)
+            Spacer(minLength: 4)
+            Button {
+                store.isSliderDragMode = false
+            } label: {
+                Text("滑块拖拽模式 · 完成")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(mobileTheme.action)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(Color.white, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("browser-slider-mode-done")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 7)
+        .background(mobileTheme.action)
     }
 
     private func errorBanner(_ message: String) -> some View {
@@ -897,6 +1022,20 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
         }
     }
 
+    private func toggleQuickZoom() {
+        MobileMotion.perform(MobileMotion.microDuration, reduceMotion: reduceMotion) {
+            if zoomScale > 1.05 {
+                zoomScale = 1.0
+                gestureBaseZoom = 1.0
+                panOffset = .zero
+                gestureBasePan = .zero
+            } else {
+                zoomScale = 1.5
+                gestureBaseZoom = 1.5
+            }
+        }
+    }
+
     private func resetZoomAndPan() {
         MobileMotion.perform(MobileMotion.microDuration, reduceMotion: reduceMotion) {
             zoomScale = 1.0
@@ -920,7 +1059,7 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
         .accessibilityLabel(LocalizedStringKey(title))
     }
 
-    // MARK: - Privacy Shield
+    // MARK: - Privacy Shield & Background Recovery
 
     private var privacyShieldOverlay: some View {
         ZStack {
@@ -928,14 +1067,33 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
                 .fill(.ultraThinMaterial)
                 .ignoresSafeArea()
             VStack(spacing: 10) {
-                Image(systemName: "lock.shield.fill")
+                Image(systemName: store.isScreenCaptured ? "record.circle" : "lock.shield.fill")
                     .font(.largeTitle)
                     .foregroundStyle(mobileTheme.action)
-                Text(store.isAppInactive ? String(localized: "隐私保护已开启") : String(localized: "其他设备正在接管"))
-                    .font(.headline)
-                    .foregroundStyle(.white)
-                if !store.isAppInactive, let owner = status?.controlOwner, !owner.isEmpty {
-                    Text("\(owner) 正在操作此浏览器，画面已自动隐藏")
+                if store.isScreenCaptured {
+                    Text("正在录屏或投屏，画面已自动隐藏")
+                        .font(.headline)
+                        .foregroundStyle(.white)
+                        .multilineTextAlignment(.center)
+                    Text("停止录屏或投屏后，网页画面将自动恢复。")
+                        .font(.caption)
+                        .foregroundStyle(Color.white.opacity(0.75))
+                        .multilineTextAlignment(.center)
+                } else if store.isAppInactive {
+                    Text("隐私保护已开启")
+                        .font(.headline)
+                        .foregroundStyle(.white)
+                    Text("画面已自动模糊遮罩，保护账号与密码安全。")
+                        .font(.caption)
+                        .foregroundStyle(Color.white.opacity(0.75))
+                        .multilineTextAlignment(.center)
+                } else {
+                    Text("画面已自动隐藏")
+                        .font(.headline)
+                        .foregroundStyle(.white)
+                    let owner = status?.controlOwner?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    let actor = owner.isEmpty ? String(localized: "另一台设备") : owner
+                    Text("\(actor)正在操作此页面，完成后这里会自动恢复显示。")
                         .font(.caption)
                         .foregroundStyle(Color.white.opacity(0.75))
                         .multilineTextAlignment(.center)
@@ -945,19 +1103,70 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
         }
         .accessibilityIdentifier("browser-privacy-shield")
     }
+
+    private var backgroundPrivacyRecoveryOverlay: some View {
+        ZStack {
+            Rectangle()
+                .fill(.ultraThinMaterial)
+                .ignoresSafeArea()
+            VStack(spacing: 12) {
+                Image(systemName: "eye.slash")
+                    .font(.largeTitle)
+                    .foregroundStyle(mobileTheme.action)
+                Text("应用已切到后台")
+                    .font(.headline)
+                    .foregroundStyle(.white)
+                Text("系统已自动模糊画面、开启防截屏保护并暂停输入控制，防止切换应用时泄露密码。")
+                    .font(.caption)
+                    .foregroundStyle(Color.white.opacity(0.78))
+                    .multilineTextAlignment(.center)
+                Button {
+                    Task { await store.resumeFromBackgroundPrivacy() }
+                } label: {
+                    HStack(spacing: 6) {
+                        if store.isBusy {
+                            ProgressView().controlSize(.mini).tint(mobileTheme.onAction)
+                        }
+                        Text("回到前台继续操作")
+                            .font(.subheadline.weight(.semibold))
+                    }
+                    .foregroundStyle(mobileTheme.onAction)
+                    .padding(.horizontal, 18)
+                    .frame(minHeight: 42)
+                    .background(mobileTheme.action, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(store.isBusy)
+                .padding(.top, 4)
+                .accessibilityIdentifier("browser-background-recovery-button")
+            }
+            .padding(24)
+        }
+        .accessibilityIdentifier("browser-background-recovery")
+    }
+}
+
+private enum BrowserVaultSheetTab: Hashable {
+    case saved
+    case audit
 }
 
 struct BrowserVaultSheet: View {
     @Environment(\.dismiss) private var dismiss
     let lease: BrowserVaultLease
     let load: () async throws -> [BrowserVaultLogin]
+    let loadAudit: () async throws -> [BrowserVaultAuditEntry]
     let fill: (String, Bool) async throws -> BrowserVaultResult
     let save: (BrowserVaultLoginDraft) async throws -> BrowserVaultLogin
     let onSuccess: (LocalizedStringKey?, Date?) -> Void
 
+    @State private var selectedTab: BrowserVaultSheetTab = .saved
     @State private var entries: [BrowserVaultLogin]?
+    @State private var auditEntries: [BrowserVaultAuditEntry]?
+    @State private var auditLoading = false
     @State private var error: LocalizedStringKey?
     @State private var customErrorMessage: String?
+    @State private var noticeMessage: String?
     @State private var revision = 0
     @State private var pending: String?
     @State private var operation: Task<Void, Never>?
@@ -968,90 +1177,64 @@ struct BrowserVaultSheet: View {
     @State private var saveTotp = ""
     @State private var savePolicy: BrowserVaultPolicy = .ask
 
+    private var isFinancialOrigin: Bool {
+        BrowserVaultSecurity.isSensitiveFinancialOrigin(lease.origin)
+            || (entries?.contains(where: { $0.sensitiveOrigin == true }) == true)
+    }
+
+    private var allowedSavePolicies: [BrowserVaultPolicy] {
+        isFinancialOrigin
+            ? BrowserVaultPolicy.allCases.filter { $0 != .auto }
+            : BrowserVaultPolicy.allCases
+    }
+
+    private var tabOptions: [SegmentOption<BrowserVaultSheetTab>] {
+        let count = entries?.count ?? 0
+        return [
+            SegmentOption(id: .saved, title: LocalizedStringResource("已保存 (\(count))"), accessibilityID: "vault-sheet-tab-saved"),
+            SegmentOption(id: .audit, title: "使用记录", accessibilityID: "vault-sheet-tab-audit")
+        ]
+    }
+
     var body: some View {
         NavigationStack {
             List {
                 Section {
                     Label(lease.origin, systemImage: "lock.shield").font(.subheadline.weight(.medium))
                     Text("browser_vault_hint").font(.footnote).foregroundStyle(.secondary)
-                }
-                if let customErrorMessage {
-                    Text(verbatim: customErrorMessage).foregroundStyle(.red)
-                } else if let error {
-                    Text(error).foregroundStyle(.red)
-                    Button("browser_vault_retry") { revision += 1 }
-                }
-                if let entries {
-                    if entries.isEmpty {
-                        Text("browser_vault_empty").foregroundStyle(.secondary)
-                    }
-                    ForEach(entries) { entry in
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
-                                Text(verbatim: entry.label).font(.headline)
-                                Spacer()
-                                if entry.hasTotp {
-                                    Text("2FA")
-                                        .font(.caption2.weight(.semibold))
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 2)
-                                        .background(Color.blue.opacity(0.14), in: Capsule())
-                                }
+                    if !showingSaveForm {
+                        SegmentedTabs(options: tabOptions, selected: selectedTab, label: "密码本视图") { next in
+                            selectedTab = next
+                            if next == .audit, auditEntries == nil {
+                                Task { await fetchAudit() }
                             }
-                            Text(verbatim: entry.usernameHint).foregroundStyle(.secondary)
-                            HStack {
-                                Button("browser_vault_fill") { submit(entry, otp: false) }
-                                    .buttonStyle(.borderedProminent)
-                                if entry.hasTotp {
-                                    Button("browser_vault_otp") { submit(entry, otp: true) }
-                                        .buttonStyle(.bordered)
-                                }
-                                if pending == entry.id {
-                                    ProgressView()
-                                }
-                            }
-                            .controlSize(.large)
                         }
-                        .disabled(pending != nil)
                     }
+                }
 
+                if let noticeMessage {
                     Section {
-                        if showingSaveForm {
-                            TextField("备注名称（可选）", text: $saveLabel)
-                            TextField("账号 / 邮箱 / 手机号", text: $saveUsername)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                            SecureField("密码", text: $savePassword)
-                            TextField("2FA TOTP 密钥（可选）", text: $saveTotp)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                            Picker("填充策略", selection: $savePolicy) {
-                                ForEach(BrowserVaultPolicy.allCases, id: \.self) { policy in
-                                    Text(policy.displayName).tag(policy)
-                                }
-                            }
-                            HStack {
-                                Button("保存到凭据库") { submitSave() }
-                                    .buttonStyle(.borderedProminent)
-                                    .disabled(pending != nil || saveUsername.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || savePassword.isEmpty)
-                                Button("取消", role: .cancel) {
-                                    showingSaveForm = false
-                                    savePassword = ""
-                                    saveTotp = ""
-                                }
-                                .disabled(pending != nil)
-                            }
-                        } else {
-                            Button {
-                                showingSaveForm = true
-                            } label: {
-                                Label("保存当前站点登录到凭据库", systemImage: "plus.circle")
-                            }
-                            .disabled(pending != nil)
-                        }
+                        Text(verbatim: noticeMessage)
+                            .font(.footnote)
+                            .foregroundStyle(.blue)
                     }
-                } else if error == nil {
-                    Text("browser_vault_loading").redacted(reason: .placeholder)
+                }
+
+                if let customErrorMessage {
+                    Section {
+                        Text(verbatim: customErrorMessage).font(.footnote).foregroundStyle(.red)
+                    }
+                } else if let error {
+                    Section {
+                        Text(error).font(.footnote).foregroundStyle(.red)
+                        Button("browser_vault_retry") { revision += 1 }
+                    }
+                }
+
+                if selectedTab == .audit, !showingSaveForm {
+                    auditSection
+                } else {
+                    savedAccountsSections
                 }
             }
             .navigationTitle("browser_vault_title")
@@ -1071,26 +1254,234 @@ struct BrowserVaultSheet: View {
             entries = nil
             error = nil
             customErrorMessage = nil
-            do { entries = try await load() }
-            catch {
+            do {
+                let loaded = try await load()
+                entries = loaded
+                if isFinancialOrigin, savePolicy == .auto {
+                    savePolicy = .manualOnly
+                }
+            } catch {
                 if !Task.isCancelled {
                     self.error = "browser_vault_error"
                 }
             }
         }
     }
+}
 
-    private func submit(_ entry: BrowserVaultLogin, otp: Bool) {
+private extension BrowserVaultSheet {
+    @ViewBuilder
+    var savedAccountsSections: some View {
+        if let entries {
+            if !showingSaveForm {
+                if entries.isEmpty {
+                    Section {
+                        Text("browser_vault_empty").foregroundStyle(.secondary)
+                    }
+                } else {
+                    Section {
+                        ForEach(entries) { entry in
+                            accountRow(entry)
+                        }
+                    }
+                }
+            }
+
+            Section {
+                if showingSaveForm {
+                    saveAccountForm
+                } else {
+                    Button {
+                        if isFinancialOrigin {
+                            savePolicy = .manualOnly
+                        }
+                        showingSaveForm = true
+                        noticeMessage = nil
+                        customErrorMessage = nil
+                        error = nil
+                    } label: {
+                        Label("保存新账号到密码本", systemImage: "plus.circle")
+                    }
+                    .disabled(pending != nil)
+                }
+            }
+        } else if error == nil {
+            Section {
+                Text("browser_vault_loading").redacted(reason: .placeholder)
+            }
+        }
+    }
+
+    func accountRow(_ entry: BrowserVaultLogin) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Text(verbatim: entry.label).font(.headline)
+                Text((entry.policy ?? .ask).displayName)
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(Color.primary.opacity(0.07), in: Capsule())
+                Spacer(minLength: 4)
+                if entry.sensitiveOrigin == true {
+                    Text("金融保护")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.orange)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.orange.opacity(0.14), in: Capsule())
+                }
+                if entry.hasTotp {
+                    Text("2FA")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.blue)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.blue.opacity(0.14), in: Capsule())
+                }
+            }
+            Text(verbatim: entry.usernameHint).foregroundStyle(.secondary)
+            HStack {
+                Button("browser_vault_fill") { submit(entry, otp: false) }
+                    .buttonStyle(.borderedProminent)
+                if entry.hasTotp {
+                    Button("browser_vault_otp") { submit(entry, otp: true) }
+                        .buttonStyle(.bordered)
+                }
+                if pending == entry.id {
+                    ProgressView()
+                }
+            }
+            .controlSize(.large)
+        }
+        .disabled(pending != nil)
+    }
+
+    @ViewBuilder
+    var saveAccountForm: some View {
+        TextField("备注名称（选填）", text: $saveLabel)
+        TextField("账号 / 邮箱 / 手机号", text: $saveUsername)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+        SecureField("密码", text: $savePassword)
+        TextField("2FA 密钥（选填）", text: $saveTotp)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+        Picker("填充策略", selection: $savePolicy) {
+            ForEach(allowedSavePolicies, id: \.self) { policy in
+                Text(policy.displayName).tag(policy)
+            }
+        }
+        if isFinancialOrigin {
+            Label("金融网站仅支持人工接管时手动填入", systemImage: "exclamationmark.shield")
+                .font(.caption)
+                .foregroundStyle(.orange)
+        } else {
+            Text(verbatim: savePolicy.explanationHint)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        HStack(spacing: 8) {
+            Button("保存并填入") { submitSave(fillAfter: true) }
+                .buttonStyle(.borderedProminent)
+                .disabled(pending != nil || saveUsername.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || savePassword.isEmpty)
+            Button("仅保存") { submitSave(fillAfter: false) }
+                .buttonStyle(.bordered)
+                .disabled(pending != nil || saveUsername.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || savePassword.isEmpty)
+            Spacer(minLength: 4)
+            Button("取消", role: .cancel) {
+                showingSaveForm = false
+                savePassword = ""
+                saveTotp = ""
+            }
+            .disabled(pending != nil)
+        }
+    }
+
+    @ViewBuilder
+    var auditSection: some View {
+        if auditLoading {
+            Section {
+                Text("正在加载使用记录…").redacted(reason: .placeholder)
+            }
+        } else if let auditEntries, !auditEntries.isEmpty {
+            Section {
+                ForEach(auditEntries) { item in
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack {
+                            Text(verbatim: sheetAuditActionLabel(item.action))
+                                .font(.subheadline.weight(.semibold))
+                            Spacer()
+                            Text(verbatim: sheetAuditOutcomeLabel(item.outcome))
+                                .font(.caption2.weight(.medium))
+                                .foregroundStyle(item.outcome == "ok" ? Color.secondary : Color.orange)
+                        }
+                        let detailLine = [item.origin, item.detail]
+                            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                            .filter { !$0.isEmpty }
+                            .joined(separator: " · ")
+                        if !detailLine.isEmpty {
+                            Text(verbatim: detailLine)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Text(Date(timeIntervalSince1970: item.timestamp / 1000.0), style: .relative)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+        } else {
+            Section {
+                Text("暂无使用记录")
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    func fetchAudit() async {
+        auditLoading = true
+        defer { auditLoading = false }
+        do {
+            auditEntries = try await loadAudit()
+        } catch {
+            auditEntries = []
+        }
+    }
+
+    func sheetAuditActionLabel(_ action: String) -> String {
+        switch action {
+        case "fill_password": String(localized: "填入账号密码")
+        case "fill_totp": String(localized: "填入 2FA 动态码")
+        case "takeover_save", "create": String(localized: "保存新账号")
+        case "update": String(localized: "更新账号策略")
+        case "delete": String(localized: "删除账号")
+        case "import_csv": String(localized: "批量导入账号")
+        case "denied": String(localized: "已拦截填入")
+        default: action
+        }
+    }
+
+    func sheetAuditOutcomeLabel(_ outcome: String) -> String {
+        switch outcome.lowercased() {
+        case "ok", "success": String(localized: "已完成")
+        case "denied", "blocked": String(localized: "已拦截")
+        default: String(localized: "未完成")
+        }
+    }
+
+    func submit(_ entry: BrowserVaultLogin, otp: Bool) {
         guard pending == nil else { return }
         pending = entry.id
         error = nil
         customErrorMessage = nil
+        noticeMessage = nil
         operation = Task {
             defer { pending = nil }
             let auth = await BiometricAuth.authenticate(
                 reason: otp
                     ? String(localized: "验证身份以填入 \(entry.label) 的 2FA 验证码")
-                    : String(localized: "验证身份以自动填充 \(entry.label) 的账号密码")
+                    : String(localized: "验证身份以填入 \(entry.label) 的账号密码")
             )
             switch auth {
             case .authenticated:
@@ -1108,13 +1499,13 @@ struct BrowserVaultSheet: View {
                 applyFillResult(result, otp: otp, startedAt: start)
             } catch {
                 if !Task.isCancelled {
-                    self.error = "browser_vault_error"
+                    customErrorMessage = error.localizedDescription
                 }
             }
         }
     }
 
-    private func applyFillResult(_ result: BrowserVaultResult, otp: Bool, startedAt: Date) {
+    func applyFillResult(_ result: BrowserVaultResult, otp: Bool, startedAt: Date) {
         if otp {
             guard result.filled == true else {
                 error = "browser_vault_missing_code"
@@ -1130,27 +1521,37 @@ struct BrowserVaultSheet: View {
         }
     }
 
-    private func submitSave() {
+    func submitSave(fillAfter: Bool) {
         guard pending == nil else { return }
         let username = saveUsername.trimmingCharacters(in: .whitespacesAndNewlines)
         let password = savePassword
         let label = saveLabel.trimmingCharacters(in: .whitespacesAndNewlines)
         let totp = saveTotp.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !username.isEmpty, !password.isEmpty else { return }
+        let effectivePolicy: BrowserVaultPolicy = (isFinancialOrigin && savePolicy == .auto) ? .manualOnly : savePolicy
         pending = "__save__"
         error = nil
         customErrorMessage = nil
+        noticeMessage = nil
         operation = Task {
             defer { pending = nil }
-            let auth = await BiometricAuth.authenticate(reason: String(localized: "验证身份以保存 \(lease.origin) 的登录凭据"))
-            guard auth == .authenticated else { return }
+            let auth = await BiometricAuth.authenticate(reason: String(localized: "验证身份以保存 \(lease.origin) 的账号到密码本"))
+            switch auth {
+            case .authenticated:
+                break
+            case .cancelled:
+                return
+            case let .failed(reason):
+                customErrorMessage = reason
+                return
+            }
             do {
                 let created = try await save(BrowserVaultLoginDraft(
                     label: label.isEmpty ? nil : label,
                     username: username,
                     password: password,
                     totpSecret: totp.isEmpty ? nil : totp,
-                    policy: savePolicy
+                    policy: effectivePolicy
                 ))
                 guard !Task.isCancelled else { return }
                 saveLabel = ""
@@ -1159,6 +1560,20 @@ struct BrowserVaultSheet: View {
                 saveTotp = ""
                 showingSaveForm = false
                 entries = [created] + (entries ?? [])
+                if fillAfter {
+                    let start = Date()
+                    do {
+                        let result = try await fill(created.id, false)
+                        guard !Task.isCancelled else { return }
+                        applyFillResult(result, otp: false, startedAt: start)
+                    } catch {
+                        if !Task.isCancelled {
+                            customErrorMessage = String(localized: "已保存到密码本，但填入未完成：\(error.localizedDescription)")
+                        }
+                    }
+                } else {
+                    noticeMessage = String(localized: "已保存到密码本。")
+                }
             } catch {
                 if !Task.isCancelled {
                     customErrorMessage = error.localizedDescription

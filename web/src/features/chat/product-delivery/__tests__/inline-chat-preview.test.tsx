@@ -110,4 +110,22 @@ describe('InlineChatPreview', () => {
     }));
     expect(mocks.fill).toHaveBeenCalledWith('Repair this preview');
   });
+
+  it('pushes preview to the side workspace and returns inline cleanly', async () => {
+    await render();
+    const openSidepaneBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Open in side workspace"]');
+    expect(openSidepaneBtn).not.toBeNull();
+    await act(async () => {
+      openSidepaneBtn?.click();
+      await Promise.resolve();
+    });
+    expect(container.textContent).toContain('Open in side workspace');
+    const returnBtn = [...container.querySelectorAll('button')].find(b => b.textContent?.includes('Return inline'));
+    expect(returnBtn).toBeDefined();
+    await act(async () => {
+      returnBtn?.click();
+      await Promise.resolve();
+    });
+    expect(container.querySelector('iframe')).not.toBeNull();
+  });
 });

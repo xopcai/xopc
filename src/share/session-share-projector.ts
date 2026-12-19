@@ -1,4 +1,8 @@
 import { createHash } from 'node:crypto';
+import {
+  parseProductDeliveryEnvelope,
+  type ProductDeliveryEnvelope,
+} from '@xopcai/gateway-contract';
 
 import { transcriptRowsToClientHistory } from '../session/client-history.js';
 import type { TranscriptSourceEntry } from '../storage/sqlite/index.js';
@@ -36,7 +40,22 @@ export interface SessionShareProjection {
 }
 
 /** Closed public projection. Tool arguments/results and raw media references never leave this boundary. */
-export function projectSessionShare(entries: TranscriptSourceEntry[]): SessionShareProjection {
+export interface SharedUiSurfaceOverlay {
+  title?: string;
+  status?: 'active' | 'submitted' | 'closed' | 'superseded' | string;
+  closeReason?: string | null;
+  fallbackMarkdown?: string;
+  lastSubmission?: { summaryText?: string } | null;
+}
+
+export interface ProjectSessionShareOptions {
+  resolveUiSurface?: (surfaceId: string) => SharedUiSurfaceOverlay | null | undefined;
+}
+
+export function projectSessionShare(
+  entries: TranscriptSourceEntry[],
+  options?: ProjectSessionShareOptions,
+): SessionShareProjection {
   const history = transcriptRowsToClientHistory(entries.map((entry) => entry.row));
   const messages: SessionShareMessage[] = [];
   const toolActivities: SessionShareToolActivity[] = [];
@@ -78,12 +97,19 @@ export function projectSessionShare(entries: TranscriptSourceEntry[]): SessionSh
       });
     }
 
-    const hasMessage = Boolean(item.content.trim()) || messageAttachmentIds.length > 0;
+    const collectedDeliveries = item.role === 'assistant'
+      ? collectDeliveriesFromHistoryItem(item.deliveries, item.toolCalls)
+      : [];
+    const uiFallbacks = formatSharedUiSurfaceFallbacks(collectedDeliveries, options?.resolveUiSurface);
+    const combinedMarkdown = uiFallbacks.length > 0
+      ? [item.content.trim(), ...uiFallbacks].filter(Boolean).join('\n\n')
+      : item.content;
+    const hasMessage = Boolean(combinedMarkdown.trim()) || messageAttachmentIds.length > 0;
     if (hasMessage) {
       messages.push({
         id: messageId,
         role: item.role,
-        markdown: item.content,
+        markdown: combinedMarkdown,
         createdAt,
         attachmentIds: messageAttachmentIds,
       });
@@ -107,6 +133,85 @@ export function projectSessionShare(entries: TranscriptSourceEntry[]): SessionSh
 
 function attachmentId(messageId: string, uri: string): string {
   return `attachment-${createHash('sha256').update(messageId).update('\0').update(uri).digest('hex').slice(0, 24)}`;
+}
+
+function collectDeliveriesFromHistoryItem(
+  deliveries: readonly ProductDeliveryEnvelope[] | undefined,
+  toolCalls: ReadonlyArray<{ details?: unknown }> | undefined,
+): ProductDeliveryEnvelope[] {
+  const out: ProductDeliveryEnvelope[] = [...(deliveries ?? [])];
+  for (const tool of toolCalls ?? []) {
+    if (!tool.details || typeof tool.details !== 'object') continue;
+    const raw = (tool.details as { delivery?: unknown }).delivery ?? tool.details;
+    const parsed = parseProductDeliveryEnvelope(raw);
+    if (parsed) out.push(parsed);
+  }
+  return out;
+}
+
+function formatSharedUiSurfaceFallbacks(
+  deliveries: readonly ProductDeliveryEnvelope[] | undefined,
+  resolveUiSurface?: (surfaceId: string) => SharedUiSurfaceOverlay | null | undefined,
+): string[] {
+  if (!deliveries || deliveries.length === 0) return [];
+  const blocks: string[] = [];
+  const seen = new Set<string>();
+  for (const delivery of deliveries) {
+    const p = delivery.presentation;
+    if (!p) continue;
+    if (p.kind === 'a2ui_surface') {
+      const key = `a2ui:${p.surfaceId}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const overlay = resolveUiSurface?.(p.surfaceId);
+      const effectiveStatus = overlay?.status ?? p.status;
+      const effectiveCloseReason = overlay?.closeReason;
+      const statusTag = effectiveStatus === 'submitted'
+        ? ' · 已提交'
+        : effectiveStatus === 'superseded' || effectiveCloseReason === 'superseded'
+          ? ' · 已跳过'
+          : effectiveStatus === 'closed'
+            ? ' · 已关闭'
+            : '';
+      const title = (overlay?.title ?? p.title).trim() || '交互卡片';
+      const heading = `> **${title}${statusTag}**`;
+      const body = (overlay?.fallbackMarkdown ?? p.fallbackMarkdown).trim();
+      const receipt = overlay?.lastSubmission?.summaryText?.trim();
+      const parts = [heading];
+      if (body) parts.push(`>\n${quoteMarkdown(body)}`);
+      if (receipt) parts.push(`>\n> 已提交：${receipt}`);
+      blocks.push(parts.join('\n'));
+    } else if (p.kind === 'mcp_app') {
+      const key = `mcp:${p.surfaceId}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const overlay = resolveUiSurface?.(p.surfaceId);
+      const title = (overlay?.title ?? p.title).trim() || '外部工具视图';
+      const heading = `> **${title}**`;
+      const body = (overlay?.fallbackMarkdown ?? p.fallbackMarkdown).trim();
+      blocks.push(body ? `${heading}\n>\n${quoteMarkdown(body)}` : heading);
+    } else if (p.kind === 'inline_preview') {
+      const key = `preview:${p.reference.id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const title = p.reference.title?.trim() || '交互预览';
+      blocks.push(`> **${title}**\n>\n> 此互动预览在只读分享页中以快照摘要展示。`);
+    } else if (p.kind === 'inline_app') {
+      const key = `app:${p.reference.id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const title = p.reference.title?.trim() || '交互微应用';
+      blocks.push(`> **${title}**\n>\n> 此交互微应用在只读分享页中以快照摘要展示。`);
+    }
+  }
+  return blocks;
+}
+
+function quoteMarkdown(markdown: string): string {
+  return markdown
+    .split('\n')
+    .map((line) => (line.trim().length > 0 ? `> ${line}` : '>'))
+    .join('\n');
 }
 
 function parseRowNumber(id: string | undefined): number | null {

@@ -1,4 +1,4 @@
-import { CircleDot } from 'lucide-react';
+import { Square } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/cn';
@@ -29,12 +29,12 @@ export function BrowserStopButton({
       disabled={disabled}
       onClick={() => { if (!disabled) onStop(); }}
       className={cn(
-        'h-8 shrink-0 gap-1.5 rounded-lg px-2.5 text-xs font-medium text-rose-500 hover:bg-rose-500/10 hover:text-rose-500 dark:text-rose-400 dark:hover:text-rose-300',
+        'h-7 shrink-0 gap-1.5 rounded-lg px-2 text-xs font-medium text-fg-subtle hover:bg-danger-soft hover:text-danger-fg',
         compact && 'h-7 px-2',
         className,
       )}
     >
-      <CircleDot className="size-3.5 shrink-0" aria-hidden />
+      <Square className="size-2.5 shrink-0 fill-current" aria-hidden />
       <span>{stopping ? (zh ? '正在停止…' : 'Stopping…') : label}</span>
     </Button>
   );

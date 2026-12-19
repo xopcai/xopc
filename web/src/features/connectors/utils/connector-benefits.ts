@@ -36,6 +36,49 @@ export function groupConnectorsByBenefit(connectors: ConnectorDefinition[]): Rec
   }, { understand: [], act: [], reach: [] });
 }
 
+export type ConnectorFiveState = 'ready' | 'auth_expired' | 'account_missing' | 'device_offline' | 'disabled';
+
+export function connectorFiveState(instance: ConnectorInstance): ConnectorFiveState {
+  if (instance.enabled === false || instance.status === 'disabled' || instance.connectionStatus === 'disabled') {
+    return 'disabled';
+  }
+  if (
+    instance.authStatus === 'expired'
+    || instance.authStatus === 'unauthorized'
+    || instance.status === 'unauthorized'
+    || instance.connectionStatus === 'unauthorized'
+    || instance.usage.lastHealthStatus === 'unauthorized'
+  ) {
+    return 'auth_expired';
+  }
+  if (
+    instance.authStatus === 'missing'
+    || instance.status === 'not_configured'
+    || instance.usage.lastHealthStatus === 'missing_secret'
+  ) {
+    return 'account_missing';
+  }
+  if (
+    instance.status === 'failed'
+    || instance.status === 'degraded'
+    || instance.connectionStatus === 'error'
+    || instance.usage.lastHealthStatus === 'network_failed'
+    || instance.usage.lastHealthStatus === 'timeout'
+    || instance.usage.lastHealthStatus === 'startup_failed'
+    || instance.usage.lastHealthStatus === 'server_not_found'
+  ) {
+    return 'device_offline';
+  }
+  if (
+    instance.connectionStatus === 'connected'
+    || instance.status === 'connected'
+    || instance.usage.lastHealthStatus === 'ok'
+  ) {
+    return 'ready';
+  }
+  return 'account_missing';
+}
+
 export function connectorFirstValue(
   instance: ConnectorInstance,
   definition?: ConnectorDefinition,

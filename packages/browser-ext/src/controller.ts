@@ -401,7 +401,18 @@ async function execute(
       ? { x: start.x + (input.deltaX ?? 0), y: start.y + (input.deltaY ?? 0) }
       : await resolveDragPoint(input.toRef, input.toX, input.toY);
     if (!end) return fail('TARGET_NOT_FOUND', 'Drag end target could not be resolved.');
-    await updateTabOverlay(tabId, { phase: 'acting', label: 'Dragging...', x: start.x, y: start.y, ripple: true, showStop: true });
+    const fromBounds = input.fromRef
+      ? currentObs?.nodes.find((node) => node.ref === input.fromRef)?.bounds
+      : undefined;
+    await updateTabOverlay(tabId, {
+      phase: 'acting',
+      label: 'Dragging...',
+      x: start.x,
+      y: start.y,
+      ...(fromBounds && fromBounds.width > 1 && fromBounds.height > 1 ? { targetRect: fromBounds } : {}),
+      ripple: true,
+      showStop: true,
+    });
     await cdpDispatchDrag(getTabTransport(tabId), start.x, start.y, end.x, end.y, { steps: input.steps });
     await updateTabOverlay(tabId, { phase: 'acting', label: 'Dragging...', x: end.x, y: end.y, showStop: true });
     await new Promise((resolve) => setTimeout(resolve, 200));
@@ -441,9 +452,13 @@ async function execute(
   const tabId = attached?.tabId ?? await getActiveTabId(sessionId);
   const transport = getTabTransport(tabId);
   const ref = 'ref' in input ? input.ref : undefined;
-  if (ref && !current.nodes.some((node) => node.ref === ref)) {
+  const matchedNode = ref ? current.nodes.find((node) => node.ref === ref) : undefined;
+  if (ref && !matchedNode) {
     return fail('TARGET_NOT_FOUND', `Target ${ref} was not found.`);
   }
+  const cachedTargetRect = matchedNode?.bounds && matchedNode.bounds.width > 1 && matchedNode.bounds.height > 1
+    ? matchedNode.bounds
+    : undefined;
   const piercedTarget = ref ? current.cdpTargets.get(ref) : undefined;
   if (!attached) {
     void tryUpdateGroupAppearance(sessionId, 'acting');
@@ -455,10 +470,23 @@ async function execute(
       : await evaluateRef(tabId, input.ref, `(element) => {
           element.scrollIntoView({ block: 'center', inline: 'center' });
           const rect = element.getBoundingClientRect();
-          return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
-        }`) as { x: number; y: number } | null;
+          return {
+            x: rect.x + rect.width / 2,
+            y: rect.y + rect.height / 2,
+            bounds: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
+          };
+        }`) as { x: number; y: number; bounds?: { x: number; y: number; width: number; height: number } } | null;
     if (!coordinates) return fail('TARGET_NOT_FOUND', `Target ${input.ref} was not found.`);
-    await updateTabOverlay(tabId, { phase: 'acting', label: actionOverlayLabel(input), x: coordinates.x, y: coordinates.y, ripple: true, showStop: true });
+    const targetRect = ('bounds' in coordinates && coordinates.bounds) ? coordinates.bounds : cachedTargetRect;
+    await updateTabOverlay(tabId, {
+      phase: 'acting',
+      label: actionOverlayLabel(input),
+      x: coordinates.x,
+      y: coordinates.y,
+      ...(targetRect ? { targetRect } : {}),
+      ripple: true,
+      showStop: true,
+    });
     await cdp.dispatchInput(tabId, 'dispatchMouseEvent', { type: 'mouseMoved', x: coordinates.x, y: coordinates.y });
     await cdp.dispatchInput(tabId, 'dispatchMouseEvent', { type: 'mousePressed', x: coordinates.x, y: coordinates.y, button: 'left', clickCount: 1 });
     await cdp.dispatchInput(tabId, 'dispatchMouseEvent', { type: 'mouseReleased', x: coordinates.x, y: coordinates.y, button: 'left', clickCount: 1 });
@@ -468,16 +496,36 @@ async function execute(
       : await evaluateRef(tabId, input.ref, `(element) => {
           element.scrollIntoView({ block: 'center', inline: 'center' });
           const rect = element.getBoundingClientRect();
-          return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
-        }`) as { x: number; y: number } | null;
+          return {
+            x: rect.x + rect.width / 2,
+            y: rect.y + rect.height / 2,
+            bounds: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
+          };
+        }`) as { x: number; y: number; bounds?: { x: number; y: number; width: number; height: number } } | null;
     if (!coordinates) return fail('TARGET_NOT_FOUND', `Target ${input.ref} was not found.`);
-    await updateTabOverlay(tabId, { phase: 'acting', label: actionOverlayLabel(input), x: coordinates.x, y: coordinates.y, showStop: true });
+    const targetRect = ('bounds' in coordinates && coordinates.bounds) ? coordinates.bounds : cachedTargetRect;
+    await updateTabOverlay(tabId, {
+      phase: 'acting',
+      label: actionOverlayLabel(input),
+      x: coordinates.x,
+      y: coordinates.y,
+      ...(targetRect ? { targetRect } : {}),
+      showStop: true,
+    });
     await cdp.dispatchInput(tabId, 'dispatchMouseEvent', { type: 'mouseMoved', x: coordinates.x, y: coordinates.y });
   } else if (input.action === 'fill') {
     if (piercedTarget) {
       const center = await cdpResolveBackendNodeCenter(transport, piercedTarget.backendNodeId, piercedTarget.sessionId);
       if (!center) return fail('TARGET_NOT_FOUND', `Target ${input.ref} was not found.`);
-      await updateTabOverlay(tabId, { phase: 'acting', label: 'Typing...', x: center.x, y: center.y, ripple: true, showStop: true });
+      await updateTabOverlay(tabId, {
+        phase: 'acting',
+        label: 'Typing...',
+        x: center.x,
+        y: center.y,
+        ...(cachedTargetRect ? { targetRect: cachedTargetRect } : {}),
+        ripple: true,
+        showStop: true,
+      });
       await cdpDispatchMouseClick(transport, center.x, center.y, { sessionId: piercedTarget.sessionId });
       await cdpFillFocusedElement(transport, input.value, { submit: input.submit, sessionId: piercedTarget.sessionId });
     } else {
@@ -492,12 +540,21 @@ async function execute(
         return {
           x: rect.x + rect.width / 2,
           y: rect.y + rect.height / 2,
+          bounds: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
           isContentEditable: Boolean(element.isContentEditable),
           isNativeInput,
         };
-      }`) as { x: number; y: number; isContentEditable: boolean; isNativeInput: boolean } | null;
+      }`) as { x: number; y: number; bounds?: { x: number; y: number; width: number; height: number }; isContentEditable: boolean; isNativeInput: boolean } | null;
       if (!focused) return fail('TARGET_NOT_FOUND', `Target ${input.ref} was not found.`);
-      await updateTabOverlay(tabId, { phase: 'acting', label: 'Typing...', x: focused.x, y: focused.y, ripple: true, showStop: true });
+      await updateTabOverlay(tabId, {
+        phase: 'acting',
+        label: 'Typing...',
+        x: focused.x,
+        y: focused.y,
+        ...(focused.bounds ? { targetRect: focused.bounds } : {}),
+        ripple: true,
+        showStop: true,
+      });
       // Prefer genuine CDP Input.insertText so modern rich editors (GitHub Markdown, CodeMirror,
       // Slate, ProseMirror, Lexical) and controlled React forms synchronize cleanly.
       try {
@@ -518,6 +575,17 @@ async function execute(
       }
     }
   } else if (input.action === 'check') {
+    if (cachedTargetRect) {
+      await updateTabOverlay(tabId, {
+        phase: 'acting',
+        label: actionOverlayLabel(input),
+        x: cachedTargetRect.x + cachedTargetRect.width / 2,
+        y: cachedTargetRect.y + cachedTargetRect.height / 2,
+        targetRect: cachedTargetRect,
+        ripple: true,
+        showStop: true,
+      });
+    }
     const changed = await evaluateRef(tabId, input.ref, `(element, checked) => {
       if (!['checkbox', 'radio'].includes(element.type)) return false;
       if (element.checked !== checked) element.click();
@@ -525,6 +593,17 @@ async function execute(
     }`, input.checked);
     if (!changed) return fail('INVALID_INPUT', 'The checkbox could not be set to the requested state.');
   } else if (input.action === 'select') {
+    if (cachedTargetRect) {
+      await updateTabOverlay(tabId, {
+        phase: 'acting',
+        label: actionOverlayLabel(input),
+        x: cachedTargetRect.x + cachedTargetRect.width / 2,
+        y: cachedTargetRect.y + cachedTargetRect.height / 2,
+        targetRect: cachedTargetRect,
+        ripple: true,
+        showStop: true,
+      });
+    }
     const changed = await evaluateRef(tabId, input.ref, `(element, value) => {
       element.value = value;
       element.dispatchEvent(new Event('input', { bubbles: true }));

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChevronDown, ChevronRight, ChevronUp, Loader2, Pencil, ShieldAlert, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, ChevronUp, KeyRound, Loader2, Pencil, ShieldAlert, X } from 'lucide-react';
 import {
   CLARIFICATION_ANSWER_LIMIT,
   normalizeClarificationSubmission,
@@ -14,6 +14,8 @@ import { MarkdownView } from '@/features/chat/markdown/markdown-view';
 import type { ChatMessages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
 import { interaction } from '@/lib/interaction';
+import { useLocaleStore } from '@/stores/locale-store';
+import { useRightWorkspaceStore } from '@/stores/right-workspace-store';
 import { ClarificationChoice } from '../clarification/clarification-choice';
 import { ClarificationWizard } from '../clarification/clarification-wizard';
 
@@ -221,6 +223,29 @@ function ClarifyPromptBody({
       && (!prompt.approval?.allowedDecisions || prompt.approval.allowedDecisions.includes('approve_session')),
     );
     const isHighRisk = removesFiles || presentation?.riskTier === 'tier3';
+    const zh = useLocaleStore.getState().language === 'zh';
+    const rawOp = prompt.approval?.operation;
+    const isVaultFillApproval = rawOp === 'Fill saved login';
+    const isBrowserApproval = isVaultFillApproval || rawOp === 'Open website' || rawOp === 'Submit form' || rawOp === 'Upload files';
+    const browserOpTitle = isVaultFillApproval
+      ? (zh ? '确认使用密码本填入' : 'Confirm password book autofill')
+      : rawOp === 'Open website'
+        ? (zh ? '确认打开网页' : 'Confirm opening website')
+        : rawOp === 'Submit form'
+          ? (zh ? '确认提交网页表单' : 'Confirm form submission')
+          : rawOp === 'Upload files'
+            ? (zh ? '确认上传文件' : 'Confirm file upload')
+            : title;
+    const approveBtnLabel = isVaultFillApproval
+      ? (zh ? '允许本次填入' : 'Allow fill once')
+      : isBrowserApproval
+        ? (zh ? '允许这次' : 'Allow once')
+        : labels.clarifyApprove;
+    const denyBtnLabel = isVaultFillApproval
+      ? (zh ? '我自己填' : 'I will fill it')
+      : isBrowserApproval
+        ? (zh ? '取消' : 'Cancel')
+        : labels.clarifyDeny;
 
     return (
       <section
@@ -230,7 +255,8 @@ function ClarifyPromptBody({
         aria-label={labels.clarifyApprovalTitle}
         aria-busy={submitting || busy}
         className={cn(
-          'mb-3 flex max-h-[min(32rem,62dvh)] min-h-0 flex-col overflow-hidden rounded-2xl border border-edge bg-surface-overlay text-sm text-fg shadow-elevated dark:shadow-surface outline-none',
+          'mb-3 flex max-h-[min(32rem,62dvh)] min-h-0 flex-col overflow-hidden rounded-2xl border bg-surface-overlay text-sm text-fg shadow-elevated dark:shadow-surface outline-none',
+          isBrowserApproval ? 'border-warning-solid/40' : 'border-edge',
           interaction.focusRingPanel,
         )}
       >
@@ -246,12 +272,14 @@ function ClarifyPromptBody({
                     : 'bg-warning-soft text-warning-fg',
                 )}
               >
-                <ShieldAlert className="size-4" />
+                {isVaultFillApproval ? <KeyRound className="size-4" /> : <ShieldAlert className="size-4" />}
               </span>
               <div className="min-w-0">
-                <p className="text-xs font-medium text-fg-muted">{labels.clarifyApprovalTitle}</p>
+                <p className="text-xs font-medium text-fg-muted">
+                  {isBrowserApproval ? (zh ? '确认后继续' : 'Confirm to continue') : labels.clarifyApprovalTitle}
+                </p>
                 <h3 className="break-words text-[15px] font-semibold leading-snug text-fg">
-                  {title}
+                  {browserOpTitle}
                 </h3>
               </div>
             </div>
@@ -368,26 +396,29 @@ function ClarifyPromptBody({
               </button>
             ) : null}
           </div>
-          <div className="flex flex-wrap justify-end gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="primary" className="h-9 flex-1 rounded-lg px-4 text-xs font-medium sm:flex-none"
+              disabled={disabled} onClick={() => void submit({ decision: 'approve' })}>
+              {submitting || busy ? (
+                <><Loader2 aria-hidden="true" className="size-3.5 animate-spin" />{labels.clarifySubmitting}</>
+              ) : approveBtnLabel}
+            </Button>
+            <Button variant="secondary" className="h-9 flex-1 rounded-lg px-4 text-xs font-medium text-fg-muted hover:text-fg sm:flex-none"
+              disabled={disabled} onClick={() => {
+                const text = denyGuidance.trim();
+                void submit({ decision: 'deny', ...(text ? { response: { text } } : {}) });
+                if (isVaultFillApproval && prompt.conversationId) {
+                  useRightWorkspaceStore.getState().openBrowserPreview(prompt.conversationId, 'managed');
+                }
+              }}>
+              {denyBtnLabel}
+            </Button>
             {canApproveSession && rememberScope ? (
-              <Button variant="tonal" className="min-h-11 basis-full rounded-xl sm:order-1 sm:basis-auto"
+              <Button variant="tonal" className="h-9 basis-full rounded-lg text-xs font-medium sm:basis-auto"
                 disabled={disabled} title={rememberScope.label} onClick={() => void submit({ decision: 'approve_session' })}>
                 {labels.clarifyApproveForSession}
               </Button>
             ) : null}
-            <Button variant="tonal" className="min-h-11 flex-1 rounded-xl px-4 sm:flex-none"
-              disabled={disabled} onClick={() => {
-                const text = denyGuidance.trim();
-                void submit({ decision: 'deny', ...(text ? { response: { text } } : {}) });
-              }}>
-              {labels.clarifyDeny}
-            </Button>
-            <Button variant="primary" className="min-h-11 flex-1 rounded-xl px-4 sm:order-2 sm:flex-none"
-              disabled={disabled} onClick={() => void submit({ decision: 'approve' })}>
-              {submitting || busy ? (
-                <><Loader2 aria-hidden="true" className="size-3.5 animate-spin" />{labels.clarifySubmitting}</>
-              ) : labels.clarifyApprove}
-            </Button>
           </div>
         </div>
       </section>

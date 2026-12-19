@@ -128,6 +128,8 @@ export interface ManagedBrowserLiveHandle {
     ice: BrowserPreviewIce,
     callbacks: ManagedWebRtcPublisherCallbacks,
   ): Promise<ManagedWebRtcPublisherSession | undefined>;
+  /** Clears any active in-page agent overlay when a human takes over control. */
+  clearOverlay?(): Promise<void>;
   invalidateRefs(): void;
 }
 

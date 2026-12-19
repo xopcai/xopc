@@ -1,5 +1,6 @@
 import { XopcChatBlock, XopcChatRow, XopcProductDelivery } from '../model/chat';
 import { chatAnswerText, chatDeliveries } from './chatRichContent';
+import { isRichUiPresentationKind } from './chatRichUi';
 
 export const CHAT_MESSAGE_MAX_WIDTH = '84%';
 
@@ -22,7 +23,7 @@ export function chatTextBubbleWidth(text: string, minimum: number): string {
 export function chatPlainAssistantBubbleText(row: XopcChatRow): string {
   if (row.media?.length || row.refs?.length || row.outcome?.deliverables.length || row.outcome?.status === 'failed'
     || row.a2uiUpdates?.length
-    || row.deliveries?.some((delivery: XopcProductDelivery): boolean => delivery.presentation?.kind === 'a2ui_surface')
+    || row.deliveries?.some((delivery: XopcProductDelivery): boolean => isRichUiPresentationKind(delivery.presentation?.kind))
     || (!row.live && chatDeliveries(row).length) || row.blocks?.some((block: XopcChatBlock): boolean => block.kind === 'review')) return '';
   const text = chatAnswerText(row);
   return /[\r\n#`*_~[\]<>|$\\]|^(?:[-+]\s|\d+[.)]\s)/.test(text) ? '' : text;

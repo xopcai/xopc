@@ -26,7 +26,8 @@ it('omits local unauthenticated tools and recognizes declared CLI and remote con
 it.each(['connected', 'required'] as const)('routes %s accounts to plugin setup without inventing credential fields', async authorizationStatus => {
   const host = document.createElement('div'); root = createRoot(host); const onOpen = vi.fn();
   await act(async () => root!.render(<InstalledPluginConnectionRow extension={plugin({ authorizationStatus })} language="zh" onOpen={onOpen} />));
-  expect(host.textContent).toContain(authorizationStatus === 'connected' ? '已连接' : '需要授权');
+  expect(host.textContent).toContain(authorizationStatus === 'connected' ? '已就绪' : '授权已过期');
+  expect(host.textContent).toContain(authorizationStatus === 'connected' ? '查看详情' : '去续签');
   expect(host.textContent).not.toMatch(/API_KEY|stdio|xopc mcp|字段名|前缀|保存密钥/);
   expect(host.querySelectorAll('input')).toHaveLength(0);
   await act(async () => host.querySelector('button')!.click()); expect(onOpen).toHaveBeenCalledOnce();

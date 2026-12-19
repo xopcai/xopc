@@ -40,6 +40,8 @@ struct RunStreamEvent: Equatable, Sendable {
     var liveStatus: RunLiveExecutionStatus?
     var textSurface: String?
     var a2uiSurfaces: [ChatA2uiSurface] = []
+    var chatPreviews: [ChatPreviewSurface] = []
+    var mcpAppSurfaces: [ChatMcpAppSurface] = []
     var userMessage: RunStreamUserMessage?
 
     var isTerminal: Bool {

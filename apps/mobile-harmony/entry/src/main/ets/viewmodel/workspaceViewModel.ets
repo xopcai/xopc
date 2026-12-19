@@ -132,6 +132,23 @@ export class XopcWorkspaceViewModel {
     } finally { if (generation === this.generation) this.externalActionsLoading = false; }
     if (generation === this.generation) await this.loadExternalActions();
   }
+
+  async approveAllPendingExternalActions(taskId: string): Promise<void> {
+    if (taskId !== this.selected?.id || this.externalActionsLoading) return;
+    const pending = this.externalActions.filter((item: XopcTaskExternalAction) => item.status === 'pending');
+    if (pending.length === 0) return;
+    const generation = this.generation;
+    this.externalActionsLoading = true;
+    try {
+      for (const item of pending) {
+        await this.repository.decideExternalAction(taskId, item.id, true);
+      }
+    } catch (error) {
+      if (generation === this.generation) this.externalActionsError = (error as Error).message;
+      return;
+    } finally { if (generation === this.generation) this.externalActionsLoading = false; }
+    if (generation === this.generation) await this.loadExternalActions();
+  }
   private idempotency(signature: string): string {
     if (signature !== this.mutationSignature || !this.mutationId) {
       this.mutationSignature = signature; this.mutationId = this.repository.uuid();

@@ -2,6 +2,7 @@ import type { BrowserObservation } from '@xopcai/browser-control-contract';
 
 export type BrowserAssistanceCategory =
   | 'login'
+  | 'form'
   | 'captcha'
   | 'mfa'
   | 'payment'
@@ -75,16 +76,16 @@ export function detectBrowserTakeoverBarrier(observation?: BrowserObservation): 
     return {
       category: 'captcha',
       hint: 'CAPTCHA or anti-bot verification detected on this page.',
-      defaultReasonZh: '当前页面需要完成人机安全验证，请接管浏览器完成验证后交还控制权。',
-      defaultReasonEn: 'Security verification (CAPTCHA) is required on this page. Take control to complete it, then hand back.',
+      defaultReasonZh: '当前页面需要完成人机安全验证，完成后助手会自动继续。',
+      defaultReasonEn: 'Security verification is required on this page. Complete it to continue.',
     };
   }
   if (CAPTCHA_TEXT_RE.test(combined) && !hasPasswordInput && !hasQrLoginCue) {
     return {
       category: 'captcha',
       hint: 'CAPTCHA or anti-bot verification detected on this page.',
-      defaultReasonZh: '当前页面需要完成安全验证，请接管浏览器完成验证后交还控制权。',
-      defaultReasonEn: 'Security verification is required on this page. Take control to complete it, then hand back.',
+      defaultReasonZh: '当前页面需要完成安全验证，完成后助手会自动继续。',
+      defaultReasonEn: 'Security verification is required on this page. Complete it to continue.',
     };
   }
 
@@ -94,8 +95,8 @@ export function detectBrowserTakeoverBarrier(observation?: BrowserObservation): 
     return {
       category: 'payment',
       hint: 'Payment or checkout confirmation detected on this page.',
-      defaultReasonZh: '当前页面涉及支付或订单结算，请接管浏览器核对并手动确认。',
-      defaultReasonEn: 'Payment or checkout confirmation is required on this page. Take control to review and complete it.',
+      defaultReasonZh: '当前页面涉及支付或订单结算，请亲自核对并完成确认。',
+      defaultReasonEn: 'Payment or checkout confirmation is required. Review and complete it yourself.',
     };
   }
 
@@ -104,8 +105,8 @@ export function detectBrowserTakeoverBarrier(observation?: BrowserObservation): 
     return {
       category: 'mfa',
       hint: 'Multi-factor authentication or verification code prompt detected.',
-      defaultReasonZh: '当前页面需要输入二次验证或短信验证码，请接管浏览器完成验证。',
-      defaultReasonEn: 'A verification code or MFA step is required. Take control to enter it, then hand back.',
+      defaultReasonZh: '当前页面需要输入二次验证或动态验证码，完成后助手会自动继续。',
+      defaultReasonEn: 'A verification code or 2FA step is required. Complete it to continue.',
     };
   }
 
@@ -125,11 +126,11 @@ export function detectBrowserTakeoverBarrier(observation?: BrowserObservation): 
         ? 'Account login page (with QR/password sign-in) detected.'
         : 'Account login page detected.',
       defaultReasonZh: qrMention
-        ? '当前页面需要登录账号，可直接扫码登录或点击「接管浏览器」输入账号密码并完成验证。'
-        : '当前页面需要登录账号，请点击「接管浏览器」输入账号密码并完成验证。',
+        ? '需要登录账号。你可以直接扫码，或点击「去登录」手动输入，完成后会自动继续。'
+        : '需要登录账号。点击「去登录」完成后，助手会自动继续原任务。',
       defaultReasonEn: qrMention
-        ? 'Sign-in is required on this page. Scan the QR code directly or click "Take control" to sign in.'
-        : 'Sign-in is required on this page. Click "Take control" to enter your credentials and sign in.',
+        ? 'Sign-in is required. Scan the QR code directly or click "Sign in" to continue.'
+        : 'Sign-in is required. Click "Sign in" to complete it and continue automatically.',
     };
   }
 
@@ -151,6 +152,7 @@ export function inferTakeoverCategory(params: {
   if (/(?:captcha|recaptcha|hcaptcha|turnstile|cloudflare|anti-bot|滑块|拼图|人机验证|图形验证)/i.test(text)) return 'captcha';
   if (/(?:mfa|2fa|two-factor|otp|sms|verification code|passkey|二次验证|双重验证|短信验证|动态口令|手机验证码)/i.test(text)) return 'mfa';
   if (/(?:login|log in|sign in|signin|sign up|signup|account|qr|password|登录|扫码|账号|密码|注册)/i.test(text)) return 'login';
+  if (/(?:fill|form|note|remark|填写|表单|备注|补充)/i.test(text)) return 'form';
   if (/(?:confirm|approve|review|authorization|consent|确认|授权|审批|同意)/i.test(text)) return 'confirmation';
   return detectBrowserTakeoverBarrier(params.observation)?.category ?? 'other';
 }
@@ -195,37 +197,39 @@ export function formatTakeoverNotice(params: {
 
   if (isZh) {
     const headline: Record<BrowserAssistanceCategory, string> = {
-      login: '需要你在浏览器中完成登录',
-      captcha: '需要你在浏览器中完成安全验证',
-      mfa: '需要你在浏览器中完成二次验证',
-      payment: '需要你在浏览器中确认支付',
-      confirmation: '需要你在浏览器中确认操作',
-      other: '需要你接管浏览器完成一步操作',
+      login: '需要你登录账号',
+      form: '需要你补充填写内容',
+      captcha: '需要你完成安全验证',
+      mfa: '需要你完成二次验证',
+      payment: '需要你亲自确认支付',
+      confirmation: '需要你亲自确认操作',
+      other: '需要你操作当前网页',
     };
     const hostSuffix = safeHostLabel(params.url);
     const title = hostSuffix ? `${headline[category]}（${hostSuffix}）` : headline[category];
     const parts = [
       `**${title}**`,
       reason && reason !== headline[category] ? reason : undefined,
-      '我已暂停操作并保留页面。请点「接管浏览器」，完成后点「完成并交还」。请勿在聊天中发送密码或验证码。',
+      '我已暂停操作并保留页面。完成后点击「交给助手继续」，请勿在聊天中发送密码或验证码。',
     ].filter(Boolean);
     return parts.join('\n\n');
   }
 
   const headlineEn: Record<BrowserAssistanceCategory, string> = {
     login: 'Sign in to continue',
-    captcha: 'Complete security verification in the browser',
-    mfa: 'Complete multi-factor verification in the browser',
-    payment: 'Review and confirm payment in the browser',
-    confirmation: 'Confirm this action in the browser',
-    other: 'Your action is needed in the browser',
+    form: 'Complete the form to continue',
+    captcha: 'Complete security verification',
+    mfa: 'Complete 2FA verification',
+    payment: 'Review and confirm payment',
+    confirmation: 'Confirm this action',
+    other: 'Your action is needed on this page',
   };
   const hostSuffix = safeHostLabel(params.url);
   const title = hostSuffix ? `${headlineEn[category]} (${hostSuffix})` : headlineEn[category];
   const parts = [
     `**${title}**`,
     reason && reason !== headlineEn[category] ? reason : undefined,
-    'I’ve paused and kept the page open. Choose “Take control”, then “Done, hand back” when finished. Keep passwords and codes out of chat.',
+    'I’ve paused and kept the page open. When done, hand control back to continue. Keep passwords and codes out of chat.',
   ].filter(Boolean);
   return parts.join('\n\n');
 }

@@ -164,7 +164,7 @@ private fun DeviceConnectionsContent(
             DeviceConnectionRow(tool.name, tool.description, tool.icon, if (busy) null else ({ useTool(tool.id) }))
           }
         } else {
-          Text(if (zh) "允许当前 Gateway 使用" else "Allow the current Gateway to use",
+          Text(if (zh) "允许助手使用" else "Allow your assistant to use",
             style = MaterialTheme.typography.titleSmall)
           if (reported.isEmpty()) Text(if (zh) "设备连接后会在这里显示已上报的能力。" else "Reported capabilities appear here when connected.")
           reported.forEach { capability ->
@@ -176,7 +176,7 @@ private fun DeviceConnectionsContent(
               trailing = {
                 Switch(checked = capability.allowed, enabled = !busy && !failed, onCheckedChange = { onCapabilityChanged(capability.name, it, current.id) },
                   modifier = Modifier.testTag("device-grant-${capability.name}").semantics {
-                    contentDescription = if (zh) "允许 Gateway 使用${title}" else "Allow Gateway to use ${title}"
+                    contentDescription = if (zh) "允许助手使用${title}" else "Allow your assistant to use ${title}"
                   })
               })
           }

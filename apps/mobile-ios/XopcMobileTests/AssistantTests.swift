@@ -43,6 +43,37 @@ struct AssistantTests {
         #expect(failure.error?.message == "No compatible model")
     }
 
+    @Test func decodesVoiceCallPreferencesWithoutLegacyOpeningGreetingKey() throws {
+        let decoder = JSONDecoder()
+        func decodePayload(preferencesJSON: String) throws -> GatewayEnvelope<AssistantRecord> {
+            let json = """
+            {"ok":true,"payload":{"agentId":"assistant-000000000001","conversationId":"fixed","state":"ready",\
+            "displayName":"Ada","appearance":"loopi","voiceCallPreferences":\(preferencesJSON)}}
+            """
+            return try decoder.decode(GatewayEnvelope<AssistantRecord>.self, from: Data(json.utf8))
+        }
+
+        let emptyPreferences = try decodePayload(preferencesJSON: "{}")
+        #expect(emptyPreferences.isSuccessful)
+        #expect(emptyPreferences.payload?.isReady == true)
+        #expect(emptyPreferences.payload?.voiceCallPreferences?.openingGreetingEnabled == true)
+        #expect(emptyPreferences.payload?.voiceCallPreferences?.enginePreference == nil)
+
+        let modernPreferences = try decodePayload(
+            preferencesJSON: #"{"naturalModel":"boson/higgs-realtime","higgsVoice":"chloe"}"#
+        )
+        #expect(modernPreferences.isSuccessful)
+        #expect(modernPreferences.payload?.voiceCallPreferences?.openingGreetingEnabled == true)
+        #expect(modernPreferences.payload?.voiceCallPreferences?.enginePreference == nil)
+
+        let explicitFalse = try decodePayload(
+            preferencesJSON: #"{"openingGreetingEnabled":false,"enginePreference":"unknown-future-mode"}"#
+        )
+        #expect(explicitFalse.isSuccessful)
+        #expect(explicitFalse.payload?.voiceCallPreferences?.openingGreetingEnabled == false)
+        #expect(explicitFalse.payload?.voiceCallPreferences?.enginePreference == nil)
+    }
+
     @Test func decodesSelectableVoicesAndLocalizedNames() throws {
         let options = try JSONDecoder().decode([AssistantVoiceOption].self, from: Data(#"""
         [{"id":"default","name":"Default voice"},

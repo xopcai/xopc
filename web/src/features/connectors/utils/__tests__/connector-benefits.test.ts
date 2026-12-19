@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { ConnectorDefinition } from '../../connectors-api';
-import { connectorBenefitFor, connectorBenefitsFor, connectorFirstValue, groupConnectorsByBenefit } from '../connector-benefits';
+import { connectorBenefitFor, connectorBenefitsFor, connectorFirstValue, connectorFiveState, groupConnectorsByBenefit } from '../connector-benefits';
 
 function connector(overrides: Partial<ConnectorDefinition>): ConnectorDefinition {
   return {
@@ -63,5 +63,10 @@ describe('connectorBenefitFor', () => {
       benefit: 'understand', state: 'ready', availableCount: 12,
     });
     expect(connectorFirstValue({ ...instance, status: 'not_configured', connectionStatus: 'disconnected', usage: {} }, definition).state).toBe('needs_setup');
+    expect(connectorFiveState(instance)).toBe('ready');
+    expect(connectorFiveState({ ...instance, authStatus: 'expired', status: 'unauthorized', connectionStatus: 'unauthorized' })).toBe('auth_expired');
+    expect(connectorFiveState({ ...instance, authStatus: 'missing', status: 'not_configured', connectionStatus: 'disconnected', usage: {} })).toBe('account_missing');
+    expect(connectorFiveState({ ...instance, status: 'failed', connectionStatus: 'error', usage: {} })).toBe('device_offline');
+    expect(connectorFiveState({ ...instance, enabled: false, status: 'disabled' })).toBe('disabled');
   });
 });

@@ -7,7 +7,7 @@ import { deliverExternalIntake } from '@/features/chat/composer/external-intake-
 import { dispatchFillChatComposer } from '@/features/chat/composer/fill-composer-dispatch';
 import { ManagedBrowserVaultMenu } from '@/features/browser-preview/managed-browser-vault-menu';
 import { extractVaultOrigin } from '@/features/browser-preview/browser-vault-api';
-import { MuseBrowserPanelHeader } from '@/features/browser-preview/browser-panel-header';
+import { BrowserAgentRing, MuseBrowserPanelHeader } from '@/features/browser-preview/browser-panel-header';
 import { useBrowserPreviewStatus, useManagedBrowserControl } from '@/features/browser-preview/managed-browser-control';
 import { ManagedBrowserSurface } from '@/features/browser-preview/managed-browser-view';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -155,8 +155,21 @@ export function BrowserTabView({ tab, scope, active }: { tab: Tab; scope: string
         void api.stopGrant({ tabId: state.id, reason: 'user_stop' });
       }
     };
+    const onOverlayTakeover = (event: Event) => {
+      const detail = (event as CustomEvent<{ workspaceTabId?: string; tabId?: string; sessionId?: string }>).detail;
+      if (!detail) return;
+      if (detail.workspaceTabId !== tab.id && (!state?.id || detail.tabId !== state.id)) return;
+      // Non-managed grant tabs already pause control host-side in EmbeddedBrowserHost.
+      if (managedActive) {
+        void managed.changeControl('takeover');
+      }
+    };
     window.addEventListener('browser-overlay-stop', onOverlayStop);
-    return () => window.removeEventListener('browser-overlay-stop', onOverlayStop);
+    window.addEventListener('browser-overlay-takeover', onOverlayTakeover);
+    return () => {
+      window.removeEventListener('browser-overlay-stop', onOverlayStop);
+      window.removeEventListener('browser-overlay-takeover', onOverlayTakeover);
+    };
   }, [api, managed, managedActive, state?.id, tab.id]);
 
   async function handleCaptureScreenshot() {
@@ -416,6 +429,7 @@ export function BrowserTabView({ tab, scope, active }: { tab: Tab; scope: string
             onTakeover={() => { void managed.changeControl('takeover'); }}
             onHandback={() => { void managed.changeControl('handback'); }}
             onStop={() => { void managed.stopTask(); }}
+            onClose={() => useRightWorkspaceStore.getState().setOpen(false, scope)}
           />
           {managed.error ? <p role="alert" className="border-b border-edge bg-rose-500/5 px-3.5 py-1.5 text-xs text-rose-500">{managed.error}</p> : null}
         </>
@@ -426,7 +440,20 @@ export function BrowserTabView({ tab, scope, active }: { tab: Tab; scope: string
         <button type="button" className={control} aria-label={zh ? '网页前进' : 'Browser forward'} disabled={!state?.canGoForward} onClick={() => command('forward')}><ArrowRight className="size-3.5" /></button>
         <button type="button" className={control} aria-label={state?.loading ? (zh ? '停止加载网页' : 'Stop loading page') : (zh ? '刷新网页' : 'Reload page')} disabled={!state?.url && !state?.loading} onClick={() => command(state?.loading ? 'stop' : 'reload')}>{state?.loading ? <X className="size-3.5" /> : <RotateCw className="size-3.5" />}</button>
         <div className="flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-full border border-edge-subtle bg-surface-base px-2.5 focus-within:border-accent">
-          {isSecureUrl ? <Lock className="size-3 shrink-0 text-fg-subtle" aria-hidden /> : <Info className="size-3 shrink-0 text-fg-subtle" aria-hidden />}
+          {(managedActive
+            && !managedStatus?.ownControl
+            && !managedStatus?.privacyPaused
+            && !managedStatus?.approvalPending
+            && !managedStatus?.takeoverPending
+            && (managedStatus?.status === 'running'
+              || (!managedStatus && (managedState?.status === 'running' || managedState?.status === 'thinking'))))
+            || controlState?.status === 'active' ? (
+              <BrowserAgentRing />
+            ) : isSecureUrl ? (
+              <Lock className="size-3 shrink-0 text-fg-subtle" aria-hidden />
+            ) : (
+              <Info className="size-3 shrink-0 text-fg-subtle" aria-hidden />
+            )}
           <input ref={input} aria-label={zh ? '搜索或输入网址' : 'Search or enter a URL'} autoComplete="off" spellCheck={false} value={displayAddress} onFocus={() => { setEditing(true); if (state?.url) setAddress(state.url); }} onBlur={() => setEditing(false)} onChange={(event) => setAddress(event.target.value)} placeholder={zh ? '搜索或输入网址' : 'Search or enter a URL'} className="h-full min-w-0 flex-1 bg-transparent text-xs text-fg outline-none placeholder:text-fg-subtle" />
         </div>
         {!isManagedTab && api?.requestGrant && state?.url && (!controlState || controlState.status === 'idle') ? (
@@ -435,20 +462,20 @@ export function BrowserTabView({ tab, scope, active }: { tab: Tab; scope: string
               type="button"
               onClick={() => setGrantMode((m) => (m === 'act' ? 'read' : 'act'))}
               disabled={busyAction}
-              title={zh ? '切换 Agent 权限模式' : 'Toggle Agent permission mode'}
+              title={zh ? '切换助手协助范围' : 'Toggle assistant permission mode'}
               className="inline-flex h-7 items-center rounded-md border border-edge-subtle bg-surface-base px-2 text-xs text-fg-muted hover:bg-surface-hover"
             >
-              {grantMode === 'act' ? (zh ? '允许操作' : 'Act') : (zh ? '只读' : 'Read')}
+              {grantMode === 'act' ? (zh ? '允许操作' : 'Allow actions') : (zh ? '仅查看' : 'View only')}
             </button>
             <button
               type="button"
               onClick={() => void handleHandToAgent()}
               disabled={!canGrant || busyAction}
-              title={unavailableDetail ?? (zh ? '授权当前标签给本轮 Agent' : 'Hand current tab to Agent for this turn')}
+              title={unavailableDetail ?? (zh ? '让助手协助处理当前网页' : 'Let assistant help with this page')}
               className="inline-flex h-7 items-center gap-1 rounded-md bg-accent px-2 text-xs font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-40"
             >
               <Bot className="size-3" />
-              <span>{zh ? '交给 Agent' : 'Hand to Agent'}</span>
+              <span>{zh ? '开始协助' : 'Start assist'}</span>
             </button>
           </div>
         ) : null}
@@ -504,8 +531,8 @@ export function BrowserTabView({ tab, scope, active }: { tab: Tab; scope: string
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-edge bg-surface-inset px-3 py-2 text-xs">
           <span role="status">{embeddedWait.reason || (zh ? '请在此页面完成操作。' : 'Complete the required step on this page.')}</span>
           <button type="button" disabled={busyAction} onClick={() => void handleResume()}
-            className="h-7 rounded-md bg-accent px-2 font-medium text-white disabled:opacity-50">
-            {zh ? '交还给 Agent' : 'Return control to Agent'}
+            className="h-7 rounded-md bg-accent px-2.5 font-medium text-white disabled:opacity-50">
+            {zh ? '交给助手继续' : 'Hand back to assistant'}
           </button>
         </div>
       ) : controlState && controlState.status !== 'idle' ? (
@@ -514,12 +541,12 @@ export function BrowserTabView({ tab, scope, active }: { tab: Tab; scope: string
             {controlState.status === 'cross_origin_blocked' ? <ShieldAlert className="size-3.5 shrink-0 text-amber-500" /> : <Bot className="size-3.5 shrink-0 text-accent" />}
             <span className="truncate">
               {controlState.status === 'pending'
-                ? (zh ? `已授权本轮${controlState.mode === 'read' ? '只读' : '操作'} ${safeHostname(controlState.origin)}，在聊天中发送任务即可开始` : `Authorized ${controlState.mode} on ${safeHostname(controlState.origin)} — send a message to start`)
+                ? (zh ? `已允许助手${controlState.mode === 'read' ? '仅查看' : '操作'} ${safeHostname(controlState.origin)}，发送任务即可开始` : `Allowed ${controlState.mode === 'read' ? 'view-only' : 'actions'} on ${safeHostname(controlState.origin)} — send a message to start`)
                 : controlState.status === 'active'
-                  ? (zh ? `Agent 正在${controlState.mode === 'read' ? '只读观察' : '操作'} ${safeHostname(controlState.origin)}` : `Agent is ${controlState.mode === 'read' ? 'reading' : 'controlling'} ${safeHostname(controlState.origin)}`)
+                  ? (zh ? `助手正在${controlState.mode === 'read' ? '查看' : '操作'} ${safeHostname(controlState.origin)}` : `Assistant is ${controlState.mode === 'read' ? 'viewing' : 'working on'} ${safeHostname(controlState.origin)}`)
                   : controlState.status === 'cross_origin_blocked'
-                    ? (zh ? `已拦截跨站跳转至 ${safeHostname(controlState.blockedUrl)}` : `Blocked cross-origin jump to ${safeHostname(controlState.blockedUrl)}`)
-                    : (controlState.reason || (zh ? '已暂停，你可以手动操作此页面' : 'Paused — you are in control of this page'))}
+                    ? (zh ? `已拦截跨站跳转至 ${safeHostname(controlState.blockedUrl)}` : `Blocked cross-site jump to ${safeHostname(controlState.blockedUrl)}`)
+                    : (controlState.reason || (zh ? '助手已暂停，由你操作当前网页' : 'Assistant paused — you are in control'))}
             </span>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
@@ -530,9 +557,9 @@ export function BrowserTabView({ tab, scope, active }: { tab: Tab; scope: string
               </button>
             ) : null}
             {controlState.status === 'paused' || controlState.status === 'needs_user' ? (
-              <button type="button" disabled={busyAction} onClick={() => void handleResume()} className="inline-flex h-7 items-center gap-1 rounded-md bg-accent px-2 text-xs font-medium text-white hover:opacity-90">
+              <button type="button" disabled={busyAction} onClick={() => void handleResume()} className="inline-flex h-7 items-center gap-1 rounded-md bg-accent px-2.5 text-xs font-medium text-white hover:opacity-90">
                 <Play className="size-3" />
-                <span>{zh ? '继续交给 Agent' : 'Resume Agent'}</span>
+                <span>{zh ? '交给助手继续' : 'Hand back to assistant'}</span>
               </button>
             ) : null}
             {controlState.status === 'cross_origin_blocked' ? (
@@ -608,6 +635,8 @@ export function useBrowserEvents() {
       window.dispatchEvent(new CustomEvent('browser-focus-address', { detail: event.workspaceTabId }));
     } else if (event.kind === 'overlay-stop') {
       window.dispatchEvent(new CustomEvent('browser-overlay-stop', { detail: event }));
+    } else if (event.kind === 'overlay-takeover') {
+      window.dispatchEvent(new CustomEvent('browser-overlay-takeover', { detail: event }));
     } else if (event.kind === 'open-managed-tab') {
       const workspace = useRightWorkspaceStore.getState();
       const pane = workspace.panes[event.scope];

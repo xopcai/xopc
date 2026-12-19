@@ -47,6 +47,16 @@ export function UiSurfaceSidepaneHost({
         .catch(() => {
           // Leave fallback intact if lazy chunk fails to load.
         });
+    } else if (tab.surfaceKind === 'chat_preview') {
+      void import('@/features/chat/product-delivery/inline-chat-preview')
+        .then((mod) => {
+          if (!cancelled) {
+            mod.ensureChatPreviewSidepaneRendererRegistered();
+          }
+        })
+        .catch(() => {
+          // Leave fallback intact if lazy chunk fails to load.
+        });
     }
 
     return () => {
@@ -67,7 +77,7 @@ export function UiSurfaceSidepaneHost({
     );
   };
 
-  const isLazyLoadableKind = tab.surfaceKind === 'a2ui_surface' || tab.surfaceKind === 'mcp_app';
+  const isLazyLoadableKind = tab.surfaceKind === 'a2ui_surface' || tab.surfaceKind === 'mcp_app' || tab.surfaceKind === 'chat_preview';
 
   return (
     <section

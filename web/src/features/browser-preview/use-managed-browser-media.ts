@@ -23,10 +23,12 @@ export function useManagedBrowserMedia(conversationId: string, clientId: string,
   const [playing, setPlaying] = useState(false);
   const [privacy, setPrivacy] = useState(false);
   const [remoteFocus, setRemoteFocus] = useState<RemoteFocusInfo | null>(null);
+  const [reconnectSeq, setReconnectSeq] = useState(0);
   const [telemetry, setTelemetry] = useState<ManagedBrowserMediaTelemetry>({
     transport: sessionId ? 'connecting' : 'snapshot',
     quality: 'normal',
   });
+  const retryVideo = useCallback(() => setReconnectSeq(seq => seq + 1), []);
 
   useEffect(() => {
     setPlaying(false);
@@ -233,7 +235,7 @@ export function useManagedBrowserMedia(conversationId: string, clientId: string,
     const deadline = window.setTimeout(end, 6000);
     send({ type: 'view', mode: 'managed', requestId, conversationId, clientId });
     return end;
-  }, [clientId, connected, conversationId, sessionId]);
+  }, [clientId, connected, conversationId, reconnectSeq, sessionId]);
 
   const sendInput = useCallback((epoch: number, seq: number, event: Record<string, unknown>) => {
     const channel = channelRef.current;
@@ -243,5 +245,5 @@ export function useManagedBrowserMedia(conversationId: string, clientId: string,
       return true;
     } catch { return false; }
   }, []);
-  return { videoRef, playing, privacy, remoteFocus, telemetry, sendInput };
+  return { videoRef, playing, privacy, remoteFocus, telemetry, sendInput, retryVideo };
 }

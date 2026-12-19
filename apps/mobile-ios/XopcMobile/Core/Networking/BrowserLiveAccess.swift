@@ -1,3 +1,4 @@
+// swiftlint:disable file_length
 import CoreGraphics
 import Foundation
 
@@ -107,6 +108,22 @@ enum BrowserLiveRunStatus: String, Codable, Equatable, Sendable {
     case ended
 }
 
+enum BrowserAssistanceCategory: String, Codable, Equatable, Sendable {
+    case login
+    case form
+    case captcha
+    case mfa
+    case payment
+    case confirmation
+    case other
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = try container.decode(String.self)
+        self = BrowserAssistanceCategory(rawValue: raw) ?? .other
+    }
+}
+
 struct BrowserTabSummary: Codable, Equatable, Identifiable, Sendable {
     let id: String
     let title: String
@@ -134,6 +151,14 @@ struct BrowserPreviewStatus: Codable, Equatable, Sendable {
     let conversationId: String?
     let browserSessionId: String?
     let assistanceId: String?
+    let assistanceCategory: BrowserAssistanceCategory?
+    let assistanceStatus: String?
+    let approvalPending: Bool?
+    let takeoverPending: Bool?
+    let sourceDevice: String?
+    let driver: String?
+    let stopped: Bool?
+    let hasThumbnail: Bool?
     let handoffBrowser: String?
     let reason: String?
     let actionLabel: String?
@@ -159,6 +184,14 @@ struct BrowserPreviewStatus: Codable, Equatable, Sendable {
         conversationId: String? = nil,
         browserSessionId: String? = nil,
         assistanceId: String? = nil,
+        assistanceCategory: BrowserAssistanceCategory? = nil,
+        assistanceStatus: String? = nil,
+        approvalPending: Bool? = nil,
+        takeoverPending: Bool? = nil,
+        sourceDevice: String? = nil,
+        driver: String? = nil,
+        stopped: Bool? = nil,
+        hasThumbnail: Bool? = nil,
         handoffBrowser: String? = nil,
         reason: String? = nil,
         actionLabel: String? = nil,
@@ -183,6 +216,14 @@ struct BrowserPreviewStatus: Codable, Equatable, Sendable {
         self.conversationId = conversationId
         self.browserSessionId = browserSessionId
         self.assistanceId = assistanceId
+        self.assistanceCategory = assistanceCategory
+        self.assistanceStatus = assistanceStatus
+        self.approvalPending = approvalPending
+        self.takeoverPending = takeoverPending
+        self.sourceDevice = sourceDevice
+        self.driver = driver
+        self.stopped = stopped
+        self.hasThumbnail = hasThumbnail
         self.handoffBrowser = handoffBrowser
         self.reason = reason
         self.actionLabel = actionLabel
@@ -233,6 +274,47 @@ struct BrowserPreviewStatus: Codable, Equatable, Sendable {
         privacyPaused == true
     }
 
+    var isStopped: Bool {
+        stopped == true || outcome == "stopped"
+    }
+
+    var isApprovalPending: Bool {
+        approvalPending == true
+    }
+
+    var isTakeoverPending: Bool {
+        takeoverPending == true
+    }
+
+    var isResumingAssistance: Bool {
+        assistanceStatus == "queued" || assistanceStatus == "resuming"
+    }
+
+    var isChromeExtension: Bool {
+        mode == .extension || driver == "extension"
+    }
+
+    var canResumeManagedWait: Bool {
+        mode == .managed
+            && resolvedStatus == .needsUser
+            && assistanceId?.isEmpty == false
+            && !isStopped
+            && !isApprovalPending
+            && !isTakeoverPending
+            && !isPrivacyPaused
+            && !isResumingAssistance
+    }
+
+    var canResumeExtensionWait: Bool {
+        mode == .extension
+            && handoffBrowser != "embedded"
+            && resolvedStatus == .needsUser
+            && !isStopped
+            && !isApprovalPending
+            && !isTakeoverPending
+            && !isResumingAssistance
+    }
+
     var resolvedPreset: BrowserViewportPreset {
         viewport?.resolvedPreset ?? .desktop
     }
@@ -269,6 +351,14 @@ struct BrowserPreviewStatus: Codable, Equatable, Sendable {
             conversationId: conversationId,
             browserSessionId: browserSessionId,
             assistanceId: assistanceId,
+            assistanceCategory: assistanceCategory,
+            assistanceStatus: assistanceStatus,
+            approvalPending: approvalPending,
+            takeoverPending: takeoverPending,
+            sourceDevice: sourceDevice,
+            driver: driver,
+            stopped: stopped,
+            hasThumbnail: hasThumbnail,
             handoffBrowser: handoffBrowser,
             reason: reason,
             actionLabel: actionLabel,

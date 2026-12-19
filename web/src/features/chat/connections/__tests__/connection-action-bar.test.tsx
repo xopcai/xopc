@@ -186,7 +186,7 @@ describe('single connection action area', () => {
   });
   it('keeps a single current action through repeated updates and clears it when resolved', async () => {
     for (let version = 1; version < 11; version++) { mocked.state.wait!.version = version; await render(); }
-    expect(document.querySelectorAll('section[aria-label="Waiting for connection"]')).toHaveLength(1);
+    expect(document.querySelectorAll('section[aria-label="Account not connected"]')).toHaveLength(1);
     await click('Connect Gmail');
     expect(mocked.state.act).toHaveBeenCalledWith('connect', 'gmail');
     mocked.state.wait = null; await render();

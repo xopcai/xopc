@@ -112,8 +112,13 @@ extension AssistantState {
             }
             let surfaces = (message.deliveries ?? []).compactMap { $0.presentation?.a2uiSurface }
             var seenSurfaces = Set<String>()
+            let chatPreviews = (message.deliveries ?? []).compactMap { $0.presentation?.chatPreview }
+            var seenPreviews = Set<String>()
+            let mcpApps = (message.deliveries ?? []).compactMap { $0.presentation?.mcpAppSurface }
+            var seenMcpApps = Set<String>()
             guard !text.isEmpty || !attachments.isEmpty || !references.isEmpty || !receipts.isEmpty || !productResults.isEmpty
-                || !scheduleProposals.isEmpty || !surfaces.isEmpty || !resultLinks.isEmpty || !unavailableOutputs.isEmpty
+                || !scheduleProposals.isEmpty || !surfaces.isEmpty || !chatPreviews.isEmpty || !mcpApps.isEmpty
+                || !resultLinks.isEmpty || !unavailableOutputs.isEmpty
                 || message.generatedMediaIds?.isEmpty == false,
                 message.role == "user" || message.role == "assistant"
             else {
@@ -148,6 +153,8 @@ extension AssistantState {
                 productResults: productResults,
                 scheduleProposals: scheduleProposals,
                 a2uiSurfaces: surfaces.filter { seenSurfaces.insert($0.id).inserted },
+                chatPreviews: chatPreviews.filter { seenPreviews.insert($0.uniqueKey).inserted },
+                mcpAppSurfaces: mcpApps.filter { seenMcpApps.insert($0.id).inserted },
                 generatedMediaIds: message.generatedMediaIds ?? [],
                 agentReaction: message.role == "user" ? message.agentReaction : nil,
                 clientMessageID: message.role == "user" ? message.metadata?.clientMessageId : nil,

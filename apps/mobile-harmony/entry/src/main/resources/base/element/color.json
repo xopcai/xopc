@@ -22,7 +22,7 @@
     },
     {
       "name": "accent",
-      "value": "#2F5EF6"
+      "value": "#3868EA"
     },
     {
       "name": "danger",
@@ -42,7 +42,7 @@
     },
     {
       "name": "accent_soft",
-      "value": "#E8F0FF"
+      "value": "#F2F7FF"
     },
     {
       "name": "theme_default_surface_light",
@@ -66,11 +66,11 @@
     },
     {
       "name": "theme_default_accent_light",
-      "value": "#2F5EF6"
+      "value": "#3868EA"
     },
     {
       "name": "theme_default_accent_fg_light",
-      "value": "#224FE0"
+      "value": "#2256D4"
     },
     {
       "name": "theme_default_on_accent_light",
@@ -94,7 +94,7 @@
     },
     {
       "name": "theme_default_accent_soft_light",
-      "value": "#E8F0FF"
+      "value": "#F2F7FF"
     },
     {
       "name": "theme_default_active_light",
@@ -122,11 +122,11 @@
     },
     {
       "name": "theme_default_accent_dark",
-      "value": "#6F91FF"
+      "value": "#769AFF"
     },
     {
       "name": "theme_default_accent_fg_dark",
-      "value": "#A8BCFF"
+      "value": "#B0C4FF"
     },
     {
       "name": "theme_default_on_accent_dark",
@@ -542,7 +542,7 @@
     },
     {
       "name": "chat_default_action_light",
-      "value": "#224FE0"
+      "value": "#2256D4"
     },
     {
       "name": "chat_default_card_dark",
@@ -562,7 +562,7 @@
     },
     {
       "name": "chat_default_action_dark",
-      "value": "#A8BCFF"
+      "value": "#B0C4FF"
     },
     {
       "name": "chat_porcelain_card_light",

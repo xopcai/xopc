@@ -552,6 +552,8 @@ describe('PlaywrightDriver Set-of-Mark overlay & ARIA combobox select', () => {
     expect((visualObs.receipt.observation.visual?.data.length ?? 0)).toBeGreaterThan(500);
     // Ensure overlay did not leak into observed DOM nodes or textExcerpt.
     expect(visualObs.receipt.observation.textExcerpt ?? '').not.toContain('__xopc_som_overlay');
+    expect(visualObs.receipt.observation.nodes.some((n) => /停止|我来操作|Take over/i.test(n.name))).toBe(false);
+    expect(visualObs.receipt.observation.textExcerpt ?? '').not.toContain('正在选择');
 
     // 4. Autocomplete combobox fill commits matching [role="option"] automatically.
     const airportNode = visualObs.receipt.observation.nodes.find((n) => n.name.includes('Where to?'));

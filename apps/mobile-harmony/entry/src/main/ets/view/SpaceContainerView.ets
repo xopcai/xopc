@@ -65,6 +65,8 @@ export struct XopcSpaceContainerView {
   @Local refineBusy: boolean = false;
   @Local refineNotice: string = '';
   @Local pendingApproval: XopcSpacePendingApproval | null = null;
+  @Local seedBannerDismissed: boolean = false;
+  @Local seedClearing: boolean = false;
   @Local reloadToken: number = 0;
   @Local isDarkMode: boolean = false;
 
@@ -90,6 +92,8 @@ export struct XopcSpaceContainerView {
   private onSpaceChanged(): void {
     const nextKey = this.space.id + '|' + (this.space.activeReleaseId ?? '') + '|' + this.accountScope();
     if (nextKey === this.lastLoadedKey) return;
+    this.seedBannerDismissed = false;
+    this.seedClearing = false;
     void this.prepareSpaceRuntime(false);
   }
 
@@ -150,7 +154,7 @@ export struct XopcSpaceContainerView {
     const targetRelease = this.space.activeReleaseId ?? '';
     if (!targetRelease) {
       this.loading = false;
-      this.loadError = '该应用尚未发布可用版本，请先在应用中发布或通过对话微调生成。';
+      this.loadError = '这个应用还在准备中，完成后即可在手机打开。';
       return;
     }
 
@@ -191,7 +195,7 @@ export struct XopcSpaceContainerView {
         this.reloadToken++;
       } else {
         this.loading = false;
-        this.loadError = err instanceof Error ? err.message : '应用资源加载失败';
+        this.loadError = '电脑暂时离线，恢复连接后点击重试即可打开。';
       }
     }
     this.pendingCount = recordsHolder.store.pendingMutationCount(scope, this.space.extensionId);
@@ -206,7 +210,7 @@ export struct XopcSpaceContainerView {
     try {
       await spacesRepository.submitMobileRefine(this.space.id, instruction);
       this.refineText = '';
-      this.refineNotice = '已发送给 Ada 在后台改版，构建通过后可刷新预览。';
+      this.refineNotice = '已交给 Ada 在后台微调，完成后会提醒你一键切换。';
     } catch (err) {
       this.refineNotice = '提交失败：' + (err instanceof Error ? err.message : String(err));
     }
@@ -229,6 +233,20 @@ export struct XopcSpaceContainerView {
     this.conflicts = holder.store.conflicts(scope, this.space.extensionId);
     this.pendingCount = holder.store.pendingMutationCount(scope, this.space.extensionId);
     if (this.conflicts.length === 0) this.showConflicts = false;
+  }
+
+  private async clearSeedDataInline(): Promise<void> {
+    if (!this.space.id || this.seedClearing) return;
+    this.seedClearing = true;
+    try {
+      await spacesRepository.clearSpaceSeedRecords(this.space.id);
+      this.seedBannerDismissed = true;
+      this.onRefreshSpaces();
+      this.reloadToken++;
+    } catch (_err) {
+      // Keep banner visible for retry.
+    }
+    this.seedClearing = false;
   }
 
   private answerApproval(approved: boolean): void {
@@ -305,10 +323,10 @@ export struct XopcSpaceContainerView {
             if (this.isOffline || this.pendingCount > 0 || this.conflicts.length > 0) {
               Row({ space: 6 }) {
                 if (this.isOffline) {
-                  Text('离线缓存')
+                  Text('离线已保存')
                     .fontSize(11)
-                    .fontColor(this.colors.attentionForeground)
-                    .backgroundColor(this.colors.attentionFill)
+                    .fontColor(this.colors.warningForeground)
+                    .backgroundColor(this.colors.warningFill)
                     .padding({ left: 6, right: 6, top: 2, bottom: 2 })
                     .borderRadius(6)
                 }
@@ -367,6 +385,36 @@ export struct XopcSpaceContainerView {
           bottom: 8,
         })
         .alignItems(VerticalAlign.Center)
+
+        if (!this.seedBannerDismissed && (this.space.seedRecordCount ?? 0) > 0) {
+          Row({ space: 8 }) {
+            Text('当前含 ' + (this.space.seedRecordCount ?? 0).toString() + ' 条示例记录供你试用')
+              .fontSize(12)
+              .fontColor(this.colors.foreground)
+              .layoutWeight(1)
+            Button(this.seedClearing ? '清空中…' : '一键清空', { type: ButtonType.Normal })
+              .id('space-clear-seed-inline')
+              .height(28)
+              .padding({ left: 10, right: 10 })
+              .fontSize(12)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.colors.accent)
+              .backgroundColor(Color.Transparent)
+              .enabled(!this.seedClearing)
+              .onClick((): void => { void this.clearSeedDataInline(); })
+            Button('忽略', { type: ButtonType.Normal })
+              .height(28)
+              .padding({ left: 6, right: 6 })
+              .fontSize(12)
+              .fontColor(this.colors.secondary)
+              .backgroundColor(Color.Transparent)
+              .onClick((): void => { this.seedBannerDismissed = true; })
+          }
+          .width('100%')
+          .padding({ left: 14, right: 10, top: 6, bottom: 6 })
+          .backgroundColor(this.colors.accentSoft)
+          .alignItems(VerticalAlign.Center)
+        }
 
         if (this.loading) {
           Column({ space: 10 }) {
@@ -500,16 +548,16 @@ export struct XopcSpaceContainerView {
               Text('• ' + detail).fontSize(13).fontColor(this.colors.secondary).width('100%')
             }, (detail: string): string => detail)
             Row({ space: 10 }) {
-              Button('拒绝')
-                .layoutWeight(1)
-                .backgroundColor(this.colors.input)
-                .fontColor(this.colors.foreground)
-                .onClick((): void => { this.answerApproval(false); })
-              Button('确认授权')
+              Button('允许继续')
                 .layoutWeight(1)
                 .backgroundColor(this.colors.accent)
                 .fontColor(this.colors.onAccent)
                 .onClick((): void => { this.answerApproval(true); })
+              Button('取消')
+                .layoutWeight(1)
+                .backgroundColor(this.colors.input)
+                .fontColor(this.colors.foreground)
+                .onClick((): void => { this.answerApproval(false); })
             }
             .width('100%')
           }
@@ -549,16 +597,16 @@ export struct XopcSpaceContainerView {
                 .width('100%')
             }
             Row({ space: 10 }) {
-              Button('保留电脑端')
-                .layoutWeight(1)
-                .backgroundColor(this.colors.input)
-                .fontColor(this.colors.foreground)
-                .onClick((): void => { void this.resolveFirstConflict(false); })
               Button('采用手机修改')
                 .layoutWeight(1)
                 .backgroundColor(this.colors.accent)
                 .fontColor(this.colors.onAccent)
                 .onClick((): void => { void this.resolveFirstConflict(true); })
+              Button('保留电脑端')
+                .layoutWeight(1)
+                .backgroundColor(this.colors.input)
+                .fontColor(this.colors.foreground)
+                .onClick((): void => { void this.resolveFirstConflict(false); })
             }
             .width('100%')
           }

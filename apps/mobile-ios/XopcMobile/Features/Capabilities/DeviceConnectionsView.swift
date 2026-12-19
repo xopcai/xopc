@@ -221,7 +221,7 @@ extension DeviceConnectionsView {
         return CapabilityCardLabel(title: title, description: status) {
             CapabilityLogo(reference: nil, origin: configuration.baseURL, label: "", symbol: symbol)
         } trailing: {
-            Toggle(word("允许 Gateway 使用" + title, "Allow Gateway to use " + title),
+            Toggle(word("允许助手使用" + title, "Allow your assistant to use " + title),
                    isOn: Binding(get: { capability.allowed }, set: { allowed in
                        run {
                            if allowed {

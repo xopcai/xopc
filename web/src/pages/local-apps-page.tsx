@@ -217,15 +217,6 @@ export function LocalAppsPage() {
             }}
           />
           <Button
-            variant="secondary"
-            className="h-8 rounded-full px-3 text-xs"
-            disabled={importingBlueprint}
-            onClick={() => blueprintInputRef.current?.click()}
-          >
-            {importingBlueprint ? <Loader2 className="size-3.5 animate-spin" /> : <Upload className="size-3.5" />}
-            {zh ? '导入蓝图' : 'Import blueprint'}
-          </Button>
-          <Button
             variant="primary"
             className="h-8 rounded-full px-3.5 text-xs"
             onClick={() => {
@@ -235,6 +226,15 @@ export function LocalAppsPage() {
           >
             <Sparkles className="size-3.5" />
             {zh ? '新建应用' : 'New app'}
+          </Button>
+          <Button
+            variant="secondary"
+            className="h-8 rounded-full px-3 text-xs"
+            disabled={importingBlueprint}
+            onClick={() => blueprintInputRef.current?.click()}
+          >
+            {importingBlueprint ? <Loader2 className="size-3.5 animate-spin" /> : <Upload className="size-3.5" />}
+            {zh ? '导入蓝图' : 'Import blueprint'}
           </Button>
         </div>
       ),
@@ -477,7 +477,7 @@ export function LocalAppsPage() {
           type="button"
           disabled={busy}
           onClick={(e) => { e.stopPropagation(); void handleStoreUpgrade(item); }}
-          className="inline-flex h-8 min-w-[66px] shrink-0 items-center justify-center rounded-full bg-accent px-4 text-xs font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-70"
+          className="inline-flex h-8 min-w-[66px] shrink-0 items-center justify-center rounded-full bg-accent px-4 text-xs font-semibold text-on-accent transition-opacity hover:opacity-90 disabled:opacity-70"
         >
           {busy ? <Loader2 className="size-3.5 animate-spin" /> : (zh ? '更新' : 'Update')}
         </button>
@@ -607,7 +607,7 @@ export function LocalAppsPage() {
                 <button
                   type="submit"
                   disabled={creating || !idea.trim()}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-full bg-accent px-4 text-xs font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-35"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-full bg-accent px-4 text-xs font-semibold text-on-accent transition-opacity hover:opacity-90 disabled:opacity-35"
                 >
                   {creating ? <Loader2 className="size-3.5 animate-spin" /> : <ArrowUp className="size-3.5" />}
                   {zh ? '生成' : 'Build'}
@@ -1000,10 +1000,9 @@ export function LocalAppsPage() {
                   textareaRef.current?.focus();
                 }}
               >
-                {zh ? '改写提示词' : 'Edit prompt'}
+                {zh ? '调整想法' : 'Customize idea'}
               </Button>
               <div className="flex items-center gap-2">
-                <Dialog.Close asChild><Button>{zh ? '关闭' : 'Close'}</Button></Dialog.Close>
                 <Button
                   variant="primary"
                   disabled={creating || !previewTemplate}
@@ -1019,6 +1018,7 @@ export function LocalAppsPage() {
                   {creating ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />}
                   {zh ? '生成我的应用' : 'Build app'}
                 </Button>
+                <Dialog.Close asChild><Button>{zh ? '关闭' : 'Close'}</Button></Dialog.Close>
               </div>
             </div>
           </Dialog.Content>
@@ -1042,7 +1042,7 @@ export function LocalAppsPage() {
               {removingApp
                 ? (removingApp.installationState === 'installed'
                   ? (zh ? `卸载「${removingApp.name}」` : `Uninstall "${removingApp.name}"`)
-                  : (zh ? `删除草稿「${removingApp.name}」` : `Delete "${removingApp.name}"`))
+                  : (zh ? `删除「${removingApp.name}」` : `Delete "${removingApp.name}"`))
                 : ''}
             </Dialog.Title>
             <Dialog.Description className="mt-1.5 text-xs leading-5 text-fg-muted">
@@ -1060,17 +1060,6 @@ export function LocalAppsPage() {
               <span>{zh ? '同时清除该应用保存的本地数据' : 'Also delete saved local records'}</span>
             </label>
             <div className="mt-5 flex items-center justify-end gap-2">
-              <Button
-                type="button"
-                variant="ghost"
-                disabled={removeBusy}
-                onClick={() => {
-                  setRemovingApp(null);
-                  setRemoveDeleteRecords(false);
-                }}
-              >
-                {zh ? '取消' : 'Cancel'}
-              </Button>
               <button
                 type="button"
                 disabled={removeBusy}
@@ -1082,6 +1071,17 @@ export function LocalAppsPage() {
                   ? (zh ? '确认卸载' : 'Uninstall')
                   : (zh ? '确认删除' : 'Delete')}
               </button>
+              <Button
+                type="button"
+                variant="ghost"
+                disabled={removeBusy}
+                onClick={() => {
+                  setRemovingApp(null);
+                  setRemoveDeleteRecords(false);
+                }}
+              >
+                {zh ? '取消' : 'Cancel'}
+              </Button>
             </div>
           </Dialog.Content>
         </Dialog.Portal>

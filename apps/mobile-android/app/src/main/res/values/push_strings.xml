@@ -19,4 +19,5 @@
     <string name="keepalive_channel_name">Active assistant connection</string>
     <string name="keepalive_notification_title">xopc is running in the background</string>
     <string name="keepalive_notification_text">Keeping your assistant connection active</string>
+    <string name="push_browser_takeover_channel_name">Browser takeover alerts</string>
 </resources>

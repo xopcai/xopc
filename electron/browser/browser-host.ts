@@ -234,6 +234,9 @@ export class EmbeddedBrowserHost {
     this.managedExecutor.setOverlayStopHandler((wc) => {
       this.handleOverlayStopFromWebContents(wc);
     });
+    this.managedExecutor.setOverlayTakeoverHandler((wc) => {
+      this.handleOverlayTakeoverFromWebContents(wc);
+    });
     win.on('closed', () => this.dispose());
     win.webContents.on('render-process-gone', () => this.dispose());
     win.webContents.on('did-start-navigation', (_event, _url, inPlace, isMainFrame) => {
@@ -465,25 +468,47 @@ export class EmbeddedBrowserHost {
       if (tab.readOnly && tab.programmaticInputDepth === 0) {
         event.preventDefault();
         // While readOnly blocks accidental page interaction, still honor clicks on
-        // the bottom-center floating Stop pill so the user can stop the agent immediately.
+        // the bottom-center floating dock ("Take over" / "Stop") so the user can
+        // take control or stop the assistant immediately.
         const managedStatus = tab.state.managed?.status;
         if (
           mouse?.type === 'mouseDown'
-          && (managedStatus === 'running' || managedStatus === 'thinking')
+          && (managedStatus === 'running' || managedStatus === 'thinking' || managedStatus === 'needs_user')
           && typeof mouse.x === 'number'
           && typeof mouse.y === 'number'
         ) {
-          const bounds = tab.lastPresentedBounds
-            ?? (typeof tab.view.getBounds === 'function' ? tab.view.getBounds() : undefined);
-          if (
-            bounds
-            && bounds.width > 0
-            && bounds.height > 0
-            && Math.abs(mouse.x - bounds.width / 2) <= 92
-            && mouse.y >= bounds.height - 72
-            && mouse.y <= bounds.height
-          ) {
-            this.handleOverlayStopFromWebContents(wc);
+          const dockRects = this.managedExecutor.getOverlayDockRects(wc);
+          const pad = 5;
+          const hit = (rect?: { x: number; y: number; width: number; height: number }) => Boolean(
+            rect
+            && mouse.x >= rect.x - pad
+            && mouse.x <= rect.x + rect.width + pad
+            && mouse.y >= rect.y - pad
+            && mouse.y <= rect.y + rect.height + pad,
+          );
+          if (dockRects && (dockRects.stop || dockRects.takeover)) {
+            if (hit(dockRects.stop)) {
+              this.handleOverlayStopFromWebContents(wc);
+            } else if (hit(dockRects.takeover)) {
+              this.handleOverlayTakeoverFromWebContents(wc);
+            }
+          } else {
+            const bounds = tab.lastPresentedBounds
+              ?? (typeof tab.view.getBounds === 'function' ? tab.view.getBounds() : undefined);
+            if (
+              bounds
+              && bounds.width > 0
+              && bounds.height > 0
+              && mouse.y >= bounds.height - 68
+              && mouse.y <= bounds.height
+            ) {
+              const dx = mouse.x - bounds.width / 2;
+              if (dx >= 54 && dx <= 126) {
+                this.handleOverlayStopFromWebContents(wc);
+              } else if (dx >= -16 && dx < 54) {
+                this.handleOverlayTakeoverFromWebContents(wc);
+              }
+            }
           }
         }
       }
@@ -1385,7 +1410,8 @@ export class EmbeddedBrowserHost {
               ...(overlayPhase === 'needs_user' && request.reason ? { label: request.reason } : {}),
               ...(typeof request.x === 'number' ? { x: request.x } : {}),
               ...(typeof request.y === 'number' ? { y: request.y } : {}),
-              showStop: overlayPhase === 'thinking' || overlayPhase === 'acting',
+              showStop: overlayPhase === 'thinking' || overlayPhase === 'acting' || overlayPhase === 'needs_user',
+              showTakeover: overlayPhase === 'thinking' || overlayPhase === 'acting' || overlayPhase === 'needs_user',
             });
             tab.state.managed = {
               sessionId: session.sessionId,
@@ -1792,6 +1818,32 @@ export class EmbeddedBrowserHost {
         this.revokeGrantForTab(tab.state.id, 'user_stop');
         this.emit({
           kind: 'overlay-stop',
+          conversationId: tab.state.scope,
+          workspaceTabId: tab.state.workspaceTabId,
+          tabId: tab.state.id,
+        });
+      }
+      return;
+    }
+  }
+
+  private handleOverlayTakeoverFromWebContents(wc: Electron.WebContents): void {
+    for (const tab of this.tabs.values()) {
+      if (tab.contents !== wc) continue;
+      void this.managedExecutor.updateAgentOverlay(wc, { phase: 'idle' });
+      const managed = tab.state.managed;
+      if (managed) {
+        this.emit({
+          kind: 'overlay-takeover',
+          sessionId: managed.sessionId,
+          conversationId: managed.conversationId,
+          workspaceTabId: tab.state.workspaceTabId,
+          tabId: tab.state.id,
+        });
+      } else {
+        this.pauseGrantForTab(tab.state.id, 'user_takeover');
+        this.emit({
+          kind: 'overlay-takeover',
           conversationId: tab.state.scope,
           workspaceTabId: tab.state.workspaceTabId,
           tabId: tab.state.id,

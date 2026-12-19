@@ -6,11 +6,14 @@ import {
   computeContainedContentRect,
   defaultViewportForPreset,
   extractDisplayDomain,
+  isSensitiveFinancialOrigin,
   mapTouchToNormalizedViewport,
   parseBrowserLiveStatus,
   parseBrowserLiveUpdatedEvent,
   parseRemoteFocusInfo,
   snapPipCorner,
+  vaultPolicyHint,
+  vaultPolicyLabel,
 } from '../entry/src/main/ets/common/browserLiveCoordinate';
 
 describe('browserLiveCoordinate', () => {
@@ -178,5 +181,50 @@ describe('browserLiveCoordinate', () => {
     expect(topLeft).toEqual({ x: 12, y: 60 });
     const bottomRight = snapPipCorner(240, 560, 120, 240, 400, 850, 48, 34, 12);
     expect(bottomRight).toEqual({ x: 268, y: 564 });
+  });
+
+  it('parses Playbook assistance category, approval pending, and stopped status fields', () => {
+    const parsed = parseBrowserLiveStatus({
+      available: true,
+      mode: 'managed',
+      status: 'needs_user',
+      assistanceCategory: 'login',
+      assistanceStatus: 'open',
+      approvalPending: true,
+      takeoverPending: false,
+      stopped: false,
+      url: 'https://drive.beichen.cn/login',
+    });
+    expect(parsed).toBeDefined();
+    expect(parsed!.assistanceCategory).toBe('login');
+    expect(parsed!.assistanceStatus).toBe('open');
+    expect(parsed!.approvalPending).toBe(true);
+    expect(parsed!.takeoverPending).toBe(false);
+    expect(parsed!.stopped).toBe(false);
+
+    const invalid = parseBrowserLiveStatus({
+      available: true,
+      assistanceCategory: 'unknown_cat',
+      assistanceStatus: 'bogus',
+    });
+    expect(invalid?.assistanceCategory).toBeUndefined();
+    expect(invalid?.assistanceStatus).toBeUndefined();
+  });
+
+  it('identifies sensitive financial origins and resolves Password Book policy copy', () => {
+    expect(isSensitiveFinancialOrigin('https://auth.alipay.com')).toBe(true);
+    expect(isSensitiveFinancialOrigin('https://ebank.xinghe.cn')).toBe(true);
+    expect(isSensitiveFinancialOrigin('https://mybank.icbc.com.cn')).toBe(true);
+    expect(isSensitiveFinancialOrigin('https://pay.vendor.example:8443/checkout')).toBe(true);
+    expect(isSensitiveFinancialOrigin('https://drive.beichen.cn')).toBe(false);
+    expect(isSensitiveFinancialOrigin('https://github.com')).toBe(false);
+    expect(isSensitiveFinancialOrigin('')).toBe(false);
+
+    expect(vaultPolicyLabel('ask')).toBe('每次询问');
+    expect(vaultPolicyLabel('manual_only')).toBe('仅手动');
+    expect(vaultPolicyLabel('auto')).toBe('自动填');
+    expect(vaultPolicyLabel(undefined)).toBe('每次询问');
+    expect(vaultPolicyHint('manual_only')).toContain('亲自接管');
+    expect(vaultPolicyHint('auto')).toContain('自动填入');
   });
 });

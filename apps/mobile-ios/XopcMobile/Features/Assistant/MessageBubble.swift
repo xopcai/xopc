@@ -63,6 +63,7 @@ struct MessageBubble: View {
             || !message.resultLinks.isEmpty || !message.unavailableOutputs.isEmpty
             || !message.taskReceipts.isEmpty || !message.productResults.isEmpty
             || !message.scheduleProposals.isEmpty || !message.a2uiSurfaces.isEmpty
+            || !message.chatPreviews.isEmpty || !message.mcpAppSurfaces.isEmpty
         {
             messageContent
         }
@@ -76,6 +77,12 @@ struct MessageBubble: View {
                 attachments
                 ForEach(message.a2uiSurfaces) { surface in
                     ChatA2uiPanel(surface: surface, configuration: configuration)
+                }
+                ForEach(message.chatPreviews, id: \.uniqueKey) { preview in
+                    ChatPreviewPanel(preview: preview, configuration: configuration)
+                }
+                ForEach(message.mcpAppSurfaces) { app in
+                    ChatMcpAppPanel(surface: app, configuration: configuration, conversationID: conversationID)
                 }
                 ForEach(message.taskReceipts) { receipt in
                     if let url = receipt.url {
@@ -203,6 +210,7 @@ struct MessageBubble: View {
         if !message.attachments.isEmpty || !message.references.isEmpty || !message.taskReceipts.isEmpty
             || !message.resultLinks.isEmpty || !message.productResults.isEmpty
             || !message.scheduleProposals.isEmpty || !message.a2uiSurfaces.isEmpty
+            || !message.chatPreviews.isEmpty || !message.mcpAppSurfaces.isEmpty
             || !message.unavailableOutputs.isEmpty || showsPreview
         {
             return maximumWidth

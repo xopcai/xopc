@@ -103,6 +103,16 @@ struct NoteRecordingLiveBanner: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
 
+            if controller.hasPendingRetryUpload {
+                Text("当前网络波动，录音已安全存在本机；恢复网络后点击「重试保存」即可自动整理文字。")
+                    .font(.caption)
+                    .foregroundStyle(mobileTheme.warningForeground)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(mobileTheme.warningFill, in: .rect(cornerRadius: mobileTheme.corner(MobileDesignTokens.radiusXs)))
+            }
+
             if controller.hasRecoverableInterruption {
                 Text("录音被系统中断，已自动暂停。可以继续录音或完成当前片段。")
                     .font(.caption)

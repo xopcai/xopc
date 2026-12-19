@@ -240,8 +240,7 @@ struct AssistantView<Dock: View>: View {
 
     private func openBrowserLiveFromHeader() {
         guard let conversation, !conversation.isDraft, let browserLive else { return }
-        if let status = activeBrowserLiveStatus, status.resolvedStatus == .needsUser {
-            guard status.mode == .managed else { return }
+        if let status = activeBrowserLiveStatus, status.resolvedStatus == .needsUser, status.mode == .managed {
             browserLive.openTakeoverDirectly(conversationID: conversation.id, target: status)
         } else {
             browserLive.openViewer(conversationID: conversation.id, preferMiniPiP: false)
@@ -642,6 +641,9 @@ struct AssistantView<Dock: View>: View {
                             },
                             onStop: {
                                 Task { await browserLive?.stopTask(conversationID: conversation.id, target: status) }
+                            },
+                            onHandback: {
+                                Task { await browserLive?.handbackFromNeedsUser(for: conversation.id) }
                             }
                         )
                         .padding(.horizontal, 12)
@@ -1681,6 +1683,9 @@ struct AssistantView<Dock: View>: View {
                 },
                 onStop: {
                     Task { await browserLive?.stopTask(conversationID: conversation.id, target: status) }
+                },
+                onHandback: {
+                    Task { await browserLive?.handbackFromNeedsUser(for: conversation.id) }
                 }
             )
             .onGeometryChange(for: Bool.self) { proxy in
@@ -3276,6 +3281,14 @@ private extension AssistantView {
                             in: conversation,
                             using: GatewayClient(configuration: configuration)
                         )
+                    }
+                },
+                onTakeoverBrowser: {
+                    composerFocused = false
+                    if let status = activeBrowserLiveStatus, status.mode == .managed {
+                        browserLive?.openTakeoverDirectly(conversationID: conversation.id, target: status)
+                    } else {
+                        browserLive?.openViewer(conversationID: conversation.id, preferMiniPiP: false)
                     }
                 }
             )

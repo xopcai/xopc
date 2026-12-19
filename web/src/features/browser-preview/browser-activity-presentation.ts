@@ -3,8 +3,8 @@ import type { BrowserActivityDriver } from '@xopcai/gateway-contract';
 import { isChromePreviewPaused, type BrowserPreviewStatus } from './managed-browser-control';
 
 export const browserSourceLabels = {
-  desktop: ['应用内浏览器', 'In-app browser'],
-  playwright: ['应用内浏览器', 'In-app browser'],
+  desktop: ['内置浏览器', 'Built-in browser'],
+  playwright: ['内置浏览器', 'Built-in browser'],
   cdp: ['已连接的浏览器', 'Connected browser'],
   remote: ['云浏览器', 'Cloud browser'],
   device: ['另一台设备上的浏览器', 'Browser on another device'],
@@ -100,7 +100,7 @@ export function resolveMuseHeaderStatus(
   const resuming = target.assistanceStatus === 'queued' || target.assistanceStatus === 'resuming';
   if (target.privacyPaused) {
     return {
-      heading: zh ? '已暂停画面' : 'Preview paused',
+      heading: zh ? '画面已保护' : 'Preview hidden',
       subtitle: zh
         ? `${target.controlOwner || '另一台设备'} 正在操作`
         : `${target.controlOwner || 'Another device'} is in control`,
@@ -109,43 +109,43 @@ export function resolveMuseHeaderStatus(
   }
   if (target.status === 'human') {
     return {
-      heading: zh ? '你正在接管' : "You're in control",
-      subtitle: [zh ? '助手已暂停' : 'Agent paused', site].filter(Boolean).join(' · '),
+      heading: zh ? '由你操作中' : "You're in control",
+      subtitle: [zh ? '助手已暂停' : 'Assistant paused', site].filter(Boolean).join(' · '),
       tone: 'human',
     };
   }
   if (target.approvalPending) {
     return {
-      heading: zh ? '需要你确认' : 'Approval required',
-      subtitle: [zh ? '等待你的安全授权' : 'Waiting for approval', site].filter(Boolean).join(' · '),
+      heading: zh ? '等待你确认' : 'Approval required',
+      subtitle: site || (zh ? '确认后继续' : 'Confirm to continue'),
       tone: 'needs_user',
     };
   }
   if (target.takeoverPending) {
     return {
-      heading: zh ? '正在接管' : 'Taking control',
-      subtitle: [zh ? '正在交接控制权…' : 'Transferring control…', site].filter(Boolean).join(' · '),
+      heading: zh ? '正在切换控制' : 'Switching control',
+      subtitle: site || (zh ? '请稍候…' : 'One moment…'),
       tone: 'human',
     };
   }
   if (resuming) {
     return {
-      heading: zh ? '正在继续' : 'Resuming',
-      subtitle: [zh ? '已交还控制权' : 'Control returned', site].filter(Boolean).join(' · '),
+      heading: zh ? '正在继续处理' : 'Resuming',
+      subtitle: site || (zh ? '已交还给助手' : 'Handed back'),
       tone: 'running',
     };
   }
   if (target.status === 'needs_user') {
     return {
-      heading: zh ? '需要你操作' : 'Action required',
-      subtitle: [zh ? '等待你接管' : 'Waiting for you', site].filter(Boolean).join(' · '),
+      heading: zh ? '等待你操作' : 'Action needed',
+      subtitle: site || (zh ? '完成后自动继续' : 'Resumes automatically'),
       tone: 'needs_user',
     };
   }
   const liveNarration = localizeActionLabel(target.actionLabel, zh);
   return {
-    heading: zh ? '正在操作' : 'Working',
-    subtitle: [liveNarration || (zh ? '助手正在浏览' : 'Browsing'), site].filter(Boolean).join(' · '),
+    heading: zh ? '助手正在浏览' : 'Working',
+    subtitle: [liveNarration || undefined, site].filter(Boolean).join(' · ') || (zh ? '正在处理网页' : 'Browsing'),
     tone: 'running',
   };
 }
@@ -160,13 +160,17 @@ export function resolveBrowserOpenAction(
   const blocking = Boolean(target?.approvalPending || target?.takeoverPending || resuming);
   const chromePreviewPaused = isChromePreviewPaused(target);
 
-  if (needsUser && target.handoffBrowser === 'embedded') return zh ? '打开原标签' : 'Open original tab';
-  if (needsUser && target.mode === 'extension') return zh ? '在 Chrome 中继续' : 'Continue in Chrome';
-  if (needsUser && !blocking) return zh ? '接管浏览器' : 'Take control';
-  if (human) return zh ? '打开标签页' : 'Open tab';
-  if (chromePreviewPaused) return zh ? '查看操作指引' : 'View instructions';
+  if (needsUser && target.handoffBrowser === 'embedded') return zh ? '打开当前网页' : 'Open page';
+  if (needsUser && target.mode === 'extension') return zh ? '前往 Chrome' : 'Open Chrome';
+  if (needsUser && !blocking) {
+    if (target.assistanceCategory === 'login') return zh ? '去登录' : 'Sign in';
+    if (target.assistanceCategory === 'form') return zh ? '去填写' : 'Fill out';
+    return zh ? '我来操作' : 'Take over';
+  }
+  if (human) return zh ? '查看页面' : 'View page';
+  if (chromePreviewPaused) return zh ? '查看说明' : 'View details';
   if (target?.mode === 'extension') return zh ? '查看 Chrome' : 'View Chrome';
-  return zh ? '打开标签页' : 'Open tab';
+  return zh ? '查看页面' : 'View page';
 }
 
 export function isActiveBrowserPreview(

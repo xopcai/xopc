@@ -2372,6 +2372,7 @@ export struct XopcChatView {
         thumbnail: this.browserLive.inlineThumbnailConversationId === this.chat.selectedId
           ? this.browserLive.inlineThumbnailPixelMap
           : undefined,
+        quality: this.browserLive.quality,
         onOpen: (): void => {
           this.dismissComposer();
           void this.browserLive.openWatch(this.chat.selectedId);
@@ -2379,6 +2380,9 @@ export struct XopcChatView {
         onTakeover: (): void => {
           this.dismissComposer();
           void this.browserLive.startTakeover(this.chat.selectedId, this.activeBrowserStatus);
+        },
+        onHandback: (): void => {
+          void this.browserLive.resumeFromCard(this.chat.selectedId, this.activeBrowserStatus);
         },
         onStopTask: (): void => {
           void this.browserLive.stopTask(this.chat.selectedId, this.activeBrowserStatus);
@@ -3280,7 +3284,7 @@ export struct XopcChatView {
   @Builder
   browserPreviewButton() {
     if (this.activeBrowserStatus && this.activeBrowserStatus.available && this.activeBrowserStatus.status !== 'ended'
-      && !(this.activeBrowserStatus.mode === 'extension' && this.activeBrowserStatus.status === 'needs_user')) {
+      && !this.activeBrowserStatus.privacyPaused) {
       Stack({ alignContent: Alignment.TopEnd }) {
         Button({ type: ButtonType.Circle }) {
           SymbolGlyph($r('sys.symbol.desktop'))
@@ -3293,7 +3297,7 @@ export struct XopcChatView {
         .accessibilityText($r('app.string.browser_live_open'))
         .onClick((): void => {
           this.dismissComposer();
-          if (this.activeBrowserStatus?.status === 'needs_user') {
+          if (this.activeBrowserStatus?.status === 'needs_user' && this.activeBrowserStatus.mode === 'managed') {
             void this.browserLive.startTakeover(this.chat.selectedId, this.activeBrowserStatus);
           } else {
             void this.browserLive.openWatch(this.chat.selectedId);
@@ -3883,6 +3887,9 @@ export struct XopcChatView {
           onTakeover: (): void => {
             this.dismissComposer();
             void this.browserLive.startTakeover(this.chat.selectedId, this.activeBrowserStatus);
+          },
+          onHandback: (): void => {
+            void this.browserLive.resumeFromCard(this.chat.selectedId, this.activeBrowserStatus);
           },
           onStopTask: (): void => {
             void this.browserLive.stopTask(this.chat.selectedId, this.activeBrowserStatus);

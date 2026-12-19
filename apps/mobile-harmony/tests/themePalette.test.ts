@@ -59,7 +59,7 @@ describe('Harmony color schemes', () => {
     const palette = new Map(colors.color.map((item) => [item.name, item.value]));
     for (const [token, value] of Object.entries({
       surface: '#F2F4F7', panel: '#FFFFFF', input: '#E0E6EF', foreground: '#111827',
-      secondary: '#475569', tertiary: '#526074', accent: '#2F5EF6', active: '#DCE3EE', border: '#DCE2EC',
+      secondary: '#475569', tertiary: '#526074', accent: '#3868EA', active: '#DCE3EE', border: '#DCE2EC',
     })) expect(palette.get(`theme_default_${token}_light`)).toBe(value);
     expect(palette.get('chat_default_bubble_light')).toBe('#D3E0F2');
     expect(palette.get('theme_attention_fill_light')).toBe('#FFF2D2');

@@ -6,6 +6,8 @@ import ai.xopc.mobile.gateway.ConversationNarration
 import ai.xopc.mobile.gateway.LiveExecutionStatus
 import ai.xopc.mobile.gateway.RunStreamEvent
 import ai.xopc.mobile.gateway.mergeChatA2uiSurfaces
+import ai.xopc.mobile.gateway.mergeChatMcpAppSurfaces
+import ai.xopc.mobile.gateway.mergeChatPreviewSurfaces
 
 data class AssistantAmbientStatus(val emoji: String, val labelResId: Int)
 
@@ -378,7 +380,7 @@ internal fun matchesSavedHistoryReply(live: ConversationMessage, saved: Conversa
     (live.role == "assistant" && saved.role == "assistant" &&
       !live.turnId.isNullOrBlank() && live.turnId == saved.turnId &&
       live.text.isNotBlank() && saved.text.trim() == live.text.trim() &&
-      live.a2uiSurfaces.isEmpty())
+      live.a2uiSurfaces.isEmpty() && live.chatPreviews.isEmpty() && live.mcpAppSurfaces.isEmpty())
 
 internal fun retainUnsavedLiveMessages(
   liveMessages: List<ConversationMessage>,
@@ -387,6 +389,8 @@ internal fun retainUnsavedLiveMessages(
 ): List<ConversationMessage> {
   if (liveMessages.isEmpty()) return emptyList()
   val savedSurfaceIds = savedMessages.flatMap { it.a2uiSurfaces }.mapTo(hashSetOf()) { it.id }
+  val savedPreviewIds = savedMessages.flatMap { it.chatPreviews }.mapTo(hashSetOf()) { it.id }
+  val savedMcpAppIds = savedMessages.flatMap { it.mcpAppSurfaces }.mapTo(hashSetOf()) { it.surfaceId }
   val combinedTextByTurn = liveMessages
     .asSequence()
     .filter { it.role == "assistant" && !it.turnId.isNullOrBlank() && it.text.isNotBlank() }
@@ -394,10 +398,15 @@ internal fun retainUnsavedLiveMessages(
     .mapValues { (_, parts) -> parts.joinToString("\n") { it.text }.trim() }
   return liveMessages.filterNot { live ->
     val turnFinished = activeRunId == null || live.turnId != activeRunId
+    val hasRichSurface = live.a2uiSurfaces.isNotEmpty() || live.chatPreviews.isNotEmpty() || live.mcpAppSurfaces.isNotEmpty()
+    val allRichSurfacesSaved = hasRichSurface &&
+      live.a2uiSurfaces.all { it.id in savedSurfaceIds } &&
+      live.chatPreviews.all { it.id in savedPreviewIds } &&
+      live.mcpAppSurfaces.all { it.surfaceId in savedMcpAppIds }
     savedMessages.any { live.id in it.sourceIds } ||
-      (live.a2uiSurfaces.isNotEmpty() && live.a2uiSurfaces.all { it.id in savedSurfaceIds }) ||
+      allRichSurfacesSaved ||
       ((live.answerConfirmed || turnFinished) &&
-        live.role == "assistant" && !live.turnId.isNullOrBlank() && live.text.isNotBlank() && live.a2uiSurfaces.isEmpty() &&
+        live.role == "assistant" && !live.turnId.isNullOrBlank() && live.text.isNotBlank() && !hasRichSurface &&
         savedMessages.any { saved ->
           saved.role == "assistant" && saved.turnId == live.turnId &&
             (saved.text.trim() == live.text.trim() || saved.text.trim() == combinedTextByTurn[live.turnId])
@@ -416,24 +425,33 @@ internal class ChatPresentationHistory(history: List<ConversationMessage>) {
   init {
     val visible = history.filterTo(ArrayList()) { it.role != "assistant" || it.text.isNotBlank() || it.media.isNotEmpty() ||
       it.references.isNotEmpty() || it.targets.isNotEmpty() || it.generatedMediaIds.isNotEmpty() || it.outcome != null ||
-      it.scheduleProposals.isNotEmpty() || it.a2uiSurfaces.isNotEmpty() }
+      it.scheduleProposals.isNotEmpty() || it.a2uiSurfaces.isNotEmpty() || it.chatPreviews.isNotEmpty() ||
+      it.mcpAppSurfaces.isNotEmpty() }
     last = visible.removeLastOrNull()
     prefix = ensureUniqueRenderIds(visible)
   }
 
   private val prefixKeys = prefix.mapTo(hashSetOf()) { it.renderId }
   private val savedPrefixSurfaceIds = prefix.flatMap { it.a2uiSurfaces }.mapTo(hashSetOf()) { it.id }
+  private val savedPrefixPreviewIds = prefix.flatMap { it.chatPreviews }.mapTo(hashSetOf()) { it.id }
+  private val savedPrefixMcpAppIds = prefix.flatMap { it.mcpAppSurfaces }.mapTo(hashSetOf()) { it.surfaceId }
   private val savedPrefixTurnTexts = prefix.asSequence()
     .filter { it.role == "assistant" && !it.turnId.isNullOrBlank() && it.text.isNotBlank() }
     .map { it.turnId!! to it.text.trim() }
     .toHashSet()
   private val persisted = joinTail(listOfNotNull(last))
 
-  private fun isSavedInPrefix(part: ConversationMessage): Boolean =
-    (part.a2uiSurfaces.isNotEmpty() && part.a2uiSurfaces.all { it.id in savedPrefixSurfaceIds } && part.text.isBlank()) ||
+  private fun isSavedInPrefix(part: ConversationMessage): Boolean {
+    val hasRichSurface = part.a2uiSurfaces.isNotEmpty() || part.chatPreviews.isNotEmpty() || part.mcpAppSurfaces.isNotEmpty()
+    val allRichSurfacesSaved = hasRichSurface &&
+      part.a2uiSurfaces.all { it.id in savedPrefixSurfaceIds } &&
+      part.chatPreviews.all { it.id in savedPrefixPreviewIds } &&
+      part.mcpAppSurfaces.all { it.surfaceId in savedPrefixMcpAppIds }
+    return (allRichSurfacesSaved && part.text.isBlank()) ||
       (part.answerConfirmed && part.role == "assistant" && !part.turnId.isNullOrBlank() &&
-        part.text.isNotBlank() && part.a2uiSurfaces.isEmpty() &&
+        part.text.isNotBlank() && !hasRichSurface &&
         (part.turnId to part.text.trim()) in savedPrefixTurnTexts)
+  }
 
   private fun joinTail(tail: List<ConversationMessage>): List<ConversationMessage> {
     val unique = ensureUniqueRenderIds(tail, prefixKeys, prefix.size)
@@ -462,6 +480,8 @@ internal class ChatPresentationHistory(history: List<ConversationMessage>) {
           sourceIds = previous.sourceIds + part.sourceIds,
           generatedMediaIds = (previous.generatedMediaIds + part.generatedMediaIds).distinct(),
           a2uiSurfaces = mergeChatA2uiSurfaces(previous.a2uiSurfaces, part.a2uiSurfaces),
+          chatPreviews = mergeChatPreviewSurfaces(previous.chatPreviews, part.chatPreviews),
+          mcpAppSurfaces = mergeChatMcpAppSurfaces(previous.mcpAppSurfaces, part.mcpAppSurfaces),
           timestampMs = previous.timestampMs ?: part.timestampMs,
           conversationSurface = previous.conversationSurface || part.conversationSurface,
           answerConfirmed = previous.answerConfirmed && part.answerConfirmed,

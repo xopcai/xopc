@@ -41,7 +41,7 @@ describe('browser takeover detection and Muse copy', () => {
     const barrier = detectBrowserTakeoverBarrier(obs);
     expect(barrier).toBeDefined();
     expect(barrier?.category).toBe('login');
-    expect(barrier?.defaultReasonZh).toContain('扫码登录');
+    expect(barrier?.defaultReasonZh).toContain('扫码');
 
     const formatted = formatBrowserObservation(obs);
     expect(formatted).toContain('Takeover hint (login)');
@@ -101,6 +101,7 @@ describe('browser takeover detection and Muse copy', () => {
 
   it('infers categories and formats Muse-style bilingual takeover notices', () => {
     expect(inferTakeoverCategory({ reason: '请完成 12306 扫码登录' })).toBe('login');
+    expect(inferTakeoverCategory({ reason: '请填写导出用途备注' })).toBe('form');
     expect(inferTakeoverCategory({ reason: 'Please complete the slider CAPTCHA' })).toBe('captcha');
     expect(inferTakeoverCategory({ reason: 'Enter SMS 2FA code' })).toBe('mfa');
     expect(inferTakeoverCategory({ reason: 'Confirm order payment' })).toBe('payment');
@@ -111,9 +112,8 @@ describe('browser takeover detection and Muse copy', () => {
       url: 'https://kyfw.12306.cn/otn/resources/login.html',
       language: 'zh',
     });
-    expect(zhNotice).toContain('需要你在浏览器中完成登录（kyfw.12306.cn）');
-    expect(zhNotice).toContain('接管浏览器');
-    expect(zhNotice).toContain('完成并交还');
+    expect(zhNotice).toContain('需要你登录账号（kyfw.12306.cn）');
+    expect(zhNotice).toContain('交给助手继续');
     expect(zhNotice).toContain('请勿在聊天中发送密码或验证码');
 
     const enNotice = formatTakeoverNotice({
@@ -123,7 +123,6 @@ describe('browser takeover detection and Muse copy', () => {
       language: 'en',
     });
     expect(enNotice).toContain('Sign in to continue (kyfw.12306.cn)');
-    expect(enNotice).toContain('Take control');
-    expect(enNotice).toContain('Done, hand back');
+    expect(enNotice).toContain('hand control back');
   });
 });

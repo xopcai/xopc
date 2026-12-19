@@ -1,6 +1,6 @@
 import type { ChatPreviewDiagnostic, ProductReference } from '@xopcai/gateway-contract';
-import { AlertTriangle, RefreshCw, Save, Wrench } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, ArrowDownLeft, PanelRightOpen, RefreshCw, Save, Wrench } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import useSWR from 'swr';
 
@@ -19,15 +19,73 @@ import {
 } from '@/features/chat-previews/runtime';
 import { useInlinePreviewLease } from '@/features/chat/product-delivery/inline-preview-scheduler';
 import { chatProductHref } from '@/features/chat/product-preview/product-preview-route';
+import { dispatchHostEffect } from '@/features/chat/ui-surface/host-effects';
 import {
   inlineSurfaceHeaderClassName,
+  inlineSurfacePlaceholderClassName,
   inlineSurfaceShellClassName,
   readInlinePreviewHostTheme,
 } from '@/features/chat/ui-surface/inline-surface-shell';
+import {
+  registerUiSurfaceSidepaneRenderer,
+  useUiSurfaceStore,
+} from '@/features/chat/ui-surface/ui-surface-store';
 import { cn } from '@/lib/cn';
+import type { UiSurfaceTab } from '@/stores/right-workspace-store';
 import { useThemeStore } from '@/stores/theme-store';
 
 type RuntimeState = 'booting' | 'healthy' | 'failed' | 'timeout';
+
+interface RegisteredChatPreviewEntry {
+  leaseId: string;
+  reference: ProductReference;
+  sourceHash: string;
+  preferredHeight: number;
+  conversationId?: string;
+}
+
+const MAX_CHAT_PREVIEW_REGISTRY = 60;
+const chatPreviewRegistry = new Map<string, RegisteredChatPreviewEntry>();
+let chatPreviewRegistryVersion = 0;
+const chatPreviewRegistryListeners = new Set<() => void>();
+
+function notifyChatPreviewRegistry(): void {
+  chatPreviewRegistryVersion += 1;
+  for (const listener of chatPreviewRegistryListeners) {
+    listener();
+  }
+}
+
+function subscribeChatPreviewRegistry(listener: () => void): () => void {
+  chatPreviewRegistryListeners.add(listener);
+  return () => {
+    chatPreviewRegistryListeners.delete(listener);
+  };
+}
+
+function getChatPreviewRegistryVersion(): number {
+  return chatPreviewRegistryVersion;
+}
+
+function registerChatPreviewEntry(entry: RegisteredChatPreviewEntry): void {
+  const existing = chatPreviewRegistry.get(entry.reference.id);
+  const unchanged = existing
+    && existing.leaseId === entry.leaseId
+    && existing.sourceHash === entry.sourceHash
+    && existing.preferredHeight === entry.preferredHeight
+    && existing.conversationId === entry.conversationId
+    && existing.reference.title === entry.reference.title
+    && existing.reference.revision === entry.reference.revision;
+  if (unchanged) return;
+  chatPreviewRegistry.delete(entry.reference.id);
+  chatPreviewRegistry.set(entry.reference.id, entry);
+  while (chatPreviewRegistry.size > MAX_CHAT_PREVIEW_REGISTRY) {
+    const oldest = chatPreviewRegistry.keys().next().value;
+    if (oldest === undefined) break;
+    chatPreviewRegistry.delete(oldest);
+  }
+  notifyChatPreviewRegistry();
+}
 
 export function InlineChatPreview({
   leaseId,
@@ -35,12 +93,16 @@ export function InlineChatPreview({
   sourceHash,
   preferredHeight,
   language,
+  conversationId,
+  mode = 'inline',
 }: {
   leaseId: string;
   reference: ProductReference;
   sourceHash: string;
   preferredHeight: number;
   language: 'en' | 'zh';
+  conversationId?: string;
+  mode?: 'inline' | 'sidepane';
 }) {
   const navigate = useNavigate();
   const location = useLocation();
@@ -50,13 +112,55 @@ export function InlineChatPreview({
   const [diagnostics, setDiagnostics] = useState<ChatPreviewDiagnostic[]>([]);
   const [action, setAction] = useState<'fix' | 'promote' | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
-  const lease = useInlinePreviewLease(leaseId);
+  const activeDisplayMode = useUiSurfaceStore((s) => s.displayModes[reference.id] ?? 'inline');
+  const isInlinePlaceholder = mode === 'inline' && activeDisplayMode === 'sidepane';
+  const lease = useInlinePreviewLease(mode === 'sidepane' ? `sidepane:${leaseId}` : leaseId);
   const resolvedTheme = useThemeStore((s) => s.resolved);
   const colorScheme = useThemeStore((s) => s.colorScheme);
-  const height = Math.min(720, Math.max(240, preferredHeight));
+  const height = mode === 'sidepane' ? Math.max(460, Math.min(820, preferredHeight)) : Math.min(720, Math.max(240, preferredHeight));
+
+  useEffect(() => {
+    registerChatPreviewEntry({ leaseId, reference, sourceHash, preferredHeight, conversationId });
+  }, [leaseId, reference, sourceHash, preferredHeight, conversationId]);
+
+  const handleOpenSidepane = useCallback(() => {
+    registerChatPreviewEntry({ leaseId, reference, sourceHash, preferredHeight, conversationId });
+    dispatchHostEffect(
+      {
+        kind: 'set_display_mode',
+        surfaceId: reference.id,
+        mode: 'sidepane',
+        title: reference.title,
+        surfaceKind: 'chat_preview',
+      },
+      {
+        conversationId,
+        defaultSurfaceKind: 'chat_preview',
+        defaultTitle: reference.title,
+      },
+    );
+  }, [conversationId, leaseId, preferredHeight, reference, sourceHash]);
+
+  const handleReturnInline = useCallback(() => {
+    dispatchHostEffect(
+      {
+        kind: 'set_display_mode',
+        surfaceId: reference.id,
+        mode: 'inline',
+        title: reference.title,
+        surfaceKind: 'chat_preview',
+      },
+      {
+        conversationId,
+        defaultSurfaceKind: 'chat_preview',
+        defaultTitle: reference.title,
+      },
+    );
+  }, [conversationId, reference.id, reference.title]);
+
   const channel = useMemo(() => crypto.randomUUID(), [reloadKey, sourceHash, resolvedTheme, colorScheme]);
   const revisionQuery = useSWR(
-    lease.active ? ['chat-preview-revision', reference.id, sourceHash] : null,
+    !isInlinePlaceholder && (mode === 'sidepane' || lease.active) ? ['chat-preview-revision', reference.id, sourceHash] : null,
     () => getChatPreviewRevision(reference.id, sourceHash),
     { revalidateOnFocus: false, shouldRetryOnError: false },
   );
@@ -79,9 +183,10 @@ export function InlineChatPreview({
     const timeout = window.setTimeout(() => {
       setRuntimeState(current => current === 'booting' ? 'timeout' : current);
     }, 7_000);
+    const maxHeight = mode === 'sidepane' ? 820 : 720;
     const detach = attachChatPreviewChannel(iframe, channel, (message) => {
       if (message.type === 'ready') setRuntimeState('healthy');
-      if (message.type === 'resize') iframe.style.height = `${Math.min(720, Math.max(240, message.height))}px`;
+      if (message.type === 'resize') iframe.style.height = `${Math.min(maxHeight, Math.max(240, message.height))}px`;
       if (message.type === 'error') {
         setRuntimeState('failed');
         setDiagnostics(current => [...current, message.diagnostic].slice(-20));
@@ -91,7 +196,7 @@ export function InlineChatPreview({
       window.clearTimeout(timeout);
       detach();
     };
-  }, [channel, srcDoc]);
+  }, [channel, mode, srcDoc]);
 
   const retry = () => {
     setActionError(null);
@@ -108,7 +213,11 @@ export function InlineChatPreview({
         diagnostics,
         locale: language,
       });
-      dispatchFillChatComposer(guidance.prompt);
+      if (conversationId) {
+        dispatchFillChatComposer(guidance.prompt, undefined, undefined, { conversationId });
+      } else {
+        dispatchFillChatComposer(guidance.prompt);
+      }
     } catch (error) {
       setActionError(error instanceof Error ? error.message : String(error));
     } finally {
@@ -129,9 +238,31 @@ export function InlineChatPreview({
     }
   };
 
-  const shell = cn('content-block-action-scope mt-3 w-full max-w-2xl', inlineSurfaceShellClassName);
+  const shell = cn(
+    'content-block-action-scope w-full',
+    mode === 'inline' ? 'mt-3 max-w-2xl' : '',
+    inlineSurfaceShellClassName,
+  );
   const loadingLabel = language === 'zh' ? '正在加载预览' : 'Loading preview';
-  if (!lease.active) {
+
+  if (isInlinePlaceholder) {
+    return (
+      <section className={cn('mt-3 w-full max-w-2xl', inlineSurfacePlaceholderClassName)} data-inline-chat-preview={reference.id}>
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-sm font-medium text-fg">{reference.title}</p>
+          <p className="mt-0.5 text-xs text-fg-muted">
+            {language === 'zh' ? '已在右侧工作区展开' : 'Open in side workspace'}
+          </p>
+        </div>
+        <Button variant="secondary" className="h-8 shrink-0 gap-1.5 rounded-lg px-2.5 text-xs" onClick={handleReturnInline}>
+          <ArrowDownLeft className="size-3.5" aria-hidden />
+          {language === 'zh' ? '收回到对话流' : 'Return inline'}
+        </Button>
+      </section>
+    );
+  }
+
+  if (mode === 'inline' && !lease.active) {
     const queued = lease.state === 'queued';
     return (
       <section ref={lease.containerRef} className={shell} data-inline-chat-preview={reference.id}>
@@ -174,7 +305,14 @@ export function InlineChatPreview({
       ? revisionQuery.error.message
       : (language === 'zh' ? '无法加载预览' : 'Unable to load preview');
     return (
-      <section ref={lease.containerRef} className="mt-3 w-full max-w-2xl rounded-2xl border border-danger/30 bg-danger-soft p-4 text-sm text-danger-fg" role="alert">
+      <section
+        ref={lease.containerRef}
+        className={cn(
+          'w-full rounded-2xl border border-danger/30 bg-danger-soft p-4 text-sm text-danger-fg',
+          mode === 'inline' ? 'mt-3 max-w-2xl' : '',
+        )}
+        role="alert"
+      >
         <div className="flex items-center gap-2"><AlertTriangle className="size-4" />{message}</div>
       </section>
     );
@@ -208,6 +346,17 @@ export function InlineChatPreview({
             aria-label={action === 'promote' ? (language === 'zh' ? '保存中…' : 'Saving…') : (language === 'zh' ? '保存为应用' : 'Save as app')}>
             <Save className={cn('size-4', action === 'promote' && 'motion-safe:animate-pulse')} aria-hidden />
           </Button>
+          {mode === 'inline' ? (
+            <Button
+              variant="ghost"
+              className="size-8 px-0 text-fg-subtle hover:text-fg"
+              onClick={handleOpenSidepane}
+              title={language === 'zh' ? '在侧边工作区打开' : 'Open in side workspace'}
+              aria-label={language === 'zh' ? '在侧边工作区打开' : 'Open in side workspace'}
+            >
+              <PanelRightOpen className="size-4" aria-hidden />
+            </Button>
+          ) : null}
         </div>
       </header>
       <div className="relative bg-surface-panel" style={{ minHeight: height }} aria-busy={booting || undefined}>
@@ -238,3 +387,34 @@ export function InlineChatPreview({
     </section>
   );
 }
+
+function ChatPreviewSidepaneSurface({ tab, zh }: { tab: UiSurfaceTab; zh: boolean }) {
+  useSyncExternalStore(subscribeChatPreviewRegistry, getChatPreviewRegistryVersion, getChatPreviewRegistryVersion);
+  const entry = chatPreviewRegistry.get(tab.surfaceId);
+  if (!entry) {
+    return (
+      <div className="rounded-xl border border-edge bg-surface-panel p-4 text-sm text-fg-muted">
+        {zh ? '当前预览已失效，请回到对话流重新打开。' : 'Preview session expired. Reopen it from the chat stream.'}
+      </div>
+    );
+  }
+  return (
+    <InlineChatPreview
+      leaseId={entry.leaseId}
+      reference={entry.reference}
+      sourceHash={entry.sourceHash}
+      preferredHeight={entry.preferredHeight}
+      conversationId={entry.conversationId ?? tab.conversationId}
+      language={zh ? 'zh' : 'en'}
+      mode="sidepane"
+    />
+  );
+}
+
+export function ensureChatPreviewSidepaneRendererRegistered(): () => void {
+  return registerUiSurfaceSidepaneRenderer('chat_preview', ({ tab, zh }) => (
+    <ChatPreviewSidepaneSurface tab={tab} zh={zh} />
+  ));
+}
+
+ensureChatPreviewSidepaneRendererRegistered();

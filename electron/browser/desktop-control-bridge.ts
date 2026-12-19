@@ -144,23 +144,23 @@ export class DesktopEmbeddedBrowserControlBridge implements EmbeddedBrowserContr
   ): Promise<boolean> {
     const zh = getElectronShellLanguage().startsWith('zh');
     const modeLabel = mode === 'read'
-      ? (zh ? '只读观察与滚动' : 'Read-only observe & scroll')
-      : (zh ? '允许页面操作（高风险提交仍需人工确认）' : 'Allow page actions (high-impact submits still require you)');
+      ? (zh ? '仅查看页面内容' : 'View page contents only')
+      : (zh ? '允许操作页面（关键提交仍会征求你同意）' : 'Allow page actions (sensitive submits still ask you)');
     const title = zh
-      ? (isResume ? '继续交给 Agent 操作当前标签' : '授权 Agent 使用右侧标签')
-      : (isResume ? 'Continue embedded tab control' : 'Allow Agent on right-hand tab');
+      ? (isResume ? '继续由助手协助当前网页' : '确认交给助手协助当前网页')
+      : (isResume ? 'Resume assistant on this page' : 'Allow assistant on this page');
     const message = zh
-      ? `允许当前对话的 Agent 在本轮任务中访问「${origin}」？`
-      : `Allow the current conversation Agent to access “${origin}” for this turn?`;
+      ? `允许助手在本轮任务中协助处理「${origin}」？`
+      : `Allow your assistant to work with “${origin}” for this turn?`;
     const detail = zh
-      ? `权限模式：${modeLabel}\n绑定范围：仅当前标签页、当前站点与本轮任务。Agent 将看到完成任务所需的可见页面内容；你可以随时点击「我来操作」或「停止授权」接管。`
-      : `Mode: ${modeLabel}\nScope: this tab, exact origin, and this turn only. The Agent will see required visible page contents; you can take over or revoke access at any time.`;
+      ? `协助范围：${modeLabel}\n仅限当前网页与本轮任务，你可以随时点「我来操作」或「停止授权」收回控制权。`
+      : `Scope: ${modeLabel}\nLimited to this webpage and turn; you can take over or stop at any time.`;
     const answer = await dialog.showMessageBox(win, {
       type: 'question',
       title,
       message,
       detail,
-      buttons: zh ? ['取消', isResume ? '继续授权' : '允许本轮访问'] : ['Cancel', isResume ? 'Resume access' : 'Allow for this turn'],
+      buttons: zh ? ['取消', isResume ? '继续协助' : '开始协助'] : ['Cancel', isResume ? 'Resume' : 'Start assist'],
       defaultId: 1,
       cancelId: 0,
       noLink: true,

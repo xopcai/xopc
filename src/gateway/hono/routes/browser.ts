@@ -489,7 +489,7 @@ export function registerBrowserRoutes(authenticated: Hono, deps: AuthenticatedRo
     const canShowThumbnail = () => {
       const status = service.managedBrowserLive?.status(conversationId);
       return (status?.status === 'running' || status?.status === 'needs_user')
-        && !status.takeoverPending && !status.approvalPending && !status.privacyPaused;
+        && !status.takeoverPending && !status.privacyPaused;
     };
     if (thumbnail && !canShowThumbnail()) return c.body(null, 423);
     const result = await service.managedBrowserLive.waitForFrame(

@@ -465,6 +465,9 @@ export class DesktopManagedBrowserDriver implements BrowserDriver {
           }
         }
       },
+      clearOverlay: async () => {
+        await this.setOverlayStatus(sessionId, { phase: 'idle' }).catch(() => {});
+      },
       setViewportPreset: async (preset: ManagedViewportPreset): Promise<ManagedBrowserViewport> => {
         const state = this.sessions.get(sessionId);
         if (!state) throw new Error('The desktop managed browser session is closed.');

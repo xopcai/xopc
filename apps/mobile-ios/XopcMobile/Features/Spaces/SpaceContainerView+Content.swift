@@ -82,10 +82,10 @@ extension SpaceContainerView {
                         Image(systemName: "chevron.right")
                     }
                     .font(.caption.weight(.medium))
-                    .foregroundStyle(mobileTheme.onAction)
+                    .foregroundStyle(mobileTheme.warningForeground)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 8)
-                    .background(mobileTheme.action)
+                    .background(mobileTheme.warningFill)
                 }
                 .buttonStyle(.plain)
             }
@@ -103,13 +103,6 @@ extension SpaceContainerView {
                     .foregroundStyle(mobileTheme.secondary)
             }
             Spacer()
-            Button("暂不") {
-                showFirstPinPrompt = false
-            }
-            .font(.caption.weight(.medium))
-            .foregroundStyle(mobileTheme.secondary)
-            .buttonStyle(.plain)
-
             Button("固定到底栏") {
                 showFirstPinPrompt = false
                 onToggleBottomPin?()
@@ -119,6 +112,13 @@ extension SpaceContainerView {
             .padding(.horizontal, 12)
             .frame(minHeight: MobileDesignTokens.buttonHeightSm)
             .background(mobileTheme.action, in: Capsule())
+            .buttonStyle(.plain)
+
+            Button("暂不") {
+                showFirstPinPrompt = false
+            }
+            .font(.caption.weight(.medium))
+            .foregroundStyle(mobileTheme.secondary)
             .buttonStyle(.plain)
         }
         .padding(14)
@@ -156,7 +156,7 @@ extension SpaceContainerView {
                 Image(systemName: "square.stack.3d.up.slash")
                     .font(.largeTitle)
                     .foregroundStyle(mobileTheme.secondary)
-                Text(loadError ?? "该应用尚未发布可用版本")
+                Text(loadError ?? "这个应用还在准备中，完成后即可打开")
                     .font(.subheadline)
                     .foregroundStyle(mobileTheme.secondary)
                     .multilineTextAlignment(.center)

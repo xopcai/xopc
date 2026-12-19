@@ -18,16 +18,58 @@ struct BrowserVaultLease: Equatable, Sendable {
 }
 
 enum BrowserVaultPolicy: String, Codable, CaseIterable, Sendable {
-    case manualOnly = "manual_only"
     case ask
+    case manualOnly = "manual_only"
     case auto
 
     var displayName: String {
         switch self {
-        case .manualOnly: String(localized: "仅手动填充")
-        case .ask: String(localized: "填充前询问")
-        case .auto: String(localized: "允许自动填充")
+        case .manualOnly: String(localized: "仅手动")
+        case .ask: String(localized: "每次询问")
+        case .auto: String(localized: "自动填")
         }
+    }
+
+    var explanationHint: String {
+        switch self {
+        case .ask: String(localized: "以后助手填入前会先征求你的同意。")
+        case .manualOnly: String(localized: "仅在你亲自接管网页时由你点选填入。")
+        case .auto: String(localized: "助手可在此网站自动填入此账号，无需每次打扰。")
+        }
+    }
+}
+
+enum BrowserVaultSecurity {
+    private static let highRiskDomains: [String] = [
+        "alipay.com", "paypal.com", "stripe.com",
+        "icbc.com.cn", "cmbchina.com", "ccb.com", "boc.cn", "bankofchina.com",
+        "abchina.com", "bankcomm.com", "psbc.com", "cgbchina.com.cn", "spdb.com.cn",
+        "cebbank.com", "citicbank.com", "pingan.com", "unionpay.com", "95516.com",
+        "chase.com", "bankofamerica.com", "wellsfargo.com", "citi.com", "citibank.com",
+        "capitalone.com", "americanexpress.com", "hsbc.com", "barclays.co.uk",
+        "schwab.com", "fidelity.com", "vanguard.com", "interactivebrokers.com",
+        "futunn.com", "moomoo.com", "eastmoney.com",
+        "coinbase.com", "binance.com", "okx.com", "kraken.com", "wise.com", "revolut.com"
+    ]
+
+    private static let highRiskHostLabels: Set<String> = [
+        "bank", "ebank", "mybank", "netbank", "onlinebank",
+        "pay", "payment", "cashier", "wallet", "checkout",
+        "billing", "broker", "trading", "crypto"
+    ]
+
+    static func isSensitiveFinancialOrigin(_ originOrUrl: String) -> Bool {
+        let trimmed = originOrUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        let candidate = trimmed.contains("://") ? trimmed : "https://\(trimmed)"
+        guard let host = URL(string: candidate)?.host?.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".")),
+              !host.isEmpty
+        else { return false }
+        if highRiskDomains.contains(where: { host == $0 || host.hasSuffix(".\($0)") }) {
+            return true
+        }
+        let labels = host.split(separator: ".").map(String.init)
+        return labels.contains(where: { highRiskHostLabels.contains($0) })
     }
 }
 

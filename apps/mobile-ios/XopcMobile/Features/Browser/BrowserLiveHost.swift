@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// Global top-level overlay host mounted in `AppRootView` so the H.264 WebRTC `WKWebView`
 /// stays alive across chat switches and seamless Mini PiP <-> Full Watch <-> Takeover transitions.
@@ -34,6 +35,10 @@ struct BrowserLiveHost: View {
                     }
                 }
                 .frame(width: size.width, height: size.height)
+            }
+            .privacySensitive()
+            .onReceive(NotificationCenter.default.publisher(for: UIScreen.capturedDidChangeNotification)) { _ in
+                store.updateScreenCaptured(UIScreen.main.isCaptured)
             }
             .zIndex(50)
         }
@@ -187,7 +192,7 @@ struct BrowserLiveHost: View {
                     Button {
                         Task { await store.takeover() }
                     } label: {
-                        Text(needsUser ? "接管浏览器" : "接管")
+                        Text("我来操作")
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(needsUser ? mobileTheme.onAttention : mobileTheme.onAction)
                             .padding(.horizontal, 10)

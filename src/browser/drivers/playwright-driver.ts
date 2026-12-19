@@ -1,5 +1,7 @@
 import {
   browserDom,
+  buildAgentOverlayScript,
+  buildAgentOverlayVisibilityScript,
   buildQueryDomScript,
   buildWebMcpExecuteScript,
   filterNetworkEntries,
@@ -14,6 +16,7 @@ import {
   sanitizeQueryDomItems,
   sanitizeWebMcpOutput,
   WEBMCP_DISCOVER_SCRIPT,
+  type AgentOverlayTargetRect,
   type BrowserEnvironmentConfig,
   type BrowserNetworkEntry,
   type BrowserWebMcpTool,
@@ -56,6 +59,7 @@ import { createChromiumWebRtcPublisher } from '../media/chromium-webrtc-publishe
 import type {
   BrowserCreateSessionOptions,
   BrowserDriver,
+  BrowserOverlayStatus,
   ManagedWebRtcPublisherCallbacks,
   ManagedWebRtcPublisherSession,
   BrowserInteractiveInput,
@@ -318,7 +322,13 @@ const OBSERVE_PAGE_FN = `((opts) => {
       }
     }
     for (const el of Array.from(container.querySelectorAll('*'))) {
-      if (el.shadowRoot && !visitedContainers.has(el.shadowRoot)) {
+      if (
+        el.shadowRoot
+        && !visitedContainers.has(el.shadowRoot)
+        && el.id !== 'xopc-agent-overlay-host'
+        && el.id !== 'xopc-element-picker-host'
+        && !el.hasAttribute?.('data-xopc-overlay')
+      ) {
         visitedContainers.add(el.shadowRoot);
         queue.push(el.shadowRoot);
       }
@@ -814,6 +824,7 @@ export class PlaywrightDriver implements BrowserDriver {
 
   private connection: PlaywrightConnection | null = null;
   private sessions = new Map<string, SessionState>();
+  private sessionOverlayZh = new Map<string, boolean>();
   private touchCdpSessions = new WeakMap<Page, Promise<CDPSession>>();
   private observationRevision = 0;
 
@@ -1013,6 +1024,14 @@ export class PlaywrightDriver implements BrowserDriver {
         const browser = this.connection?.browser;
         if (!browser || !browser.isConnected()) return undefined;
         return createChromiumWebRtcPublisher(browser, ice, callbacks);
+      },
+      clearOverlay: async () => {
+        try {
+          const page = activePage();
+          await page.evaluate(buildAgentOverlayScript({ phase: 'idle' })).catch(() => {});
+        } catch {
+          // Session may already be closed.
+        }
       },
       dispatchInput: async (input: BrowserInteractiveInput) => {
         const page = activePage();
@@ -1239,6 +1258,7 @@ export class PlaywrightDriver implements BrowserDriver {
       await Promise.allSettled([...session.tabs.values()].map((state) => state.page.close().catch(() => {})));
     }
     this.sessions.delete(sessionId);
+    this.sessionOverlayZh.delete(sessionId);
   }
 
   private async createIsolatedContext(
@@ -1781,15 +1801,16 @@ export class PlaywrightDriver implements BrowserDriver {
       try {
       switch (input.action) {
         case 'click':
-          void this.flashHandleRipple(state.page, handle);
+          void this.flashHandleRipple(state.page, handle, this.overlayActionLabel(sessionId, 'click'));
           // A timeout can occur after dispatch (e.g. during navigation). Never replay the click.
           await handle!.click({ timeout: Math.min(8_000, this.options.actionTimeoutMs) });
           break;
         case 'click_at':
-          void this.flashActionRipple(state.page, Math.round(input.x), Math.round(input.y));
+          void this.flashActionRipple(state.page, Math.round(input.x), Math.round(input.y), undefined, this.overlayActionLabel(sessionId, 'click'));
           await state.page.mouse.click(Math.round(input.x), Math.round(input.y));
           break;
         case 'hover_at':
+          void this.flashActionRipple(state.page, Math.round(input.x), Math.round(input.y), undefined, this.overlayActionLabel(sessionId, 'hover'), false);
           await state.page.mouse.move(Math.round(input.x), Math.round(input.y));
           break;
         case 'drag': {
@@ -1831,10 +1852,12 @@ export class PlaywrightDriver implements BrowserDriver {
             return targetNotFound(input.toRef ?? 'drag destination');
           }
           const steps = Math.min(30, Math.max(4, Math.trunc(input.steps ?? 12)));
+          void this.flashActionRipple(state.page, fromPt.x, fromPt.y, undefined, this.overlayActionLabel(sessionId, 'drag'));
           await state.page.mouse.move(fromPt.x, fromPt.y);
           await state.page.mouse.down();
           await state.page.mouse.move(toPt.x, toPt.y, { steps });
           await state.page.mouse.up();
+          void this.flashActionRipple(state.page, toPt.x, toPt.y, undefined, this.overlayActionLabel(sessionId, 'drag'), false);
           break;
         }
         case 'history':
@@ -1847,10 +1870,11 @@ export class PlaywrightDriver implements BrowserDriver {
           }
           break;
         case 'hover':
+          void this.flashHandleRipple(state.page, handle, this.overlayActionLabel(sessionId, 'hover'), false);
           await handle!.hover({ timeout: this.options.actionTimeoutMs });
           break;
         case 'fill': {
-          void this.flashHandleRipple(state.page, handle);
+          void this.flashHandleRipple(state.page, handle, this.overlayActionLabel(sessionId, 'fill'));
           const isAutocompleteCombobox = await handle!.evaluate((el: any) => {
             const role = String(el?.getAttribute?.('role') || '').toLowerCase();
             const ac = String(el?.getAttribute?.('aria-autocomplete') || '').toLowerCase();
@@ -1911,11 +1935,11 @@ export class PlaywrightDriver implements BrowserDriver {
           break;
         }
         case 'check':
-          void this.flashHandleRipple(state.page, handle);
+          void this.flashHandleRipple(state.page, handle, this.overlayActionLabel(sessionId, input.checked ? 'check' : 'uncheck'));
           await handle!.setChecked(input.checked, { timeout: this.options.actionTimeoutMs });
           break;
         case 'select':
-          void this.flashHandleRipple(state.page, handle);
+          void this.flashHandleRipple(state.page, handle, this.overlayActionLabel(sessionId, 'select'));
           await this.selectControl(state, handle!, input.value, signal);
           break;
         case 'press':
@@ -2038,48 +2062,98 @@ export class PlaywrightDriver implements BrowserDriver {
     }
   }
 
-  private async flashHandleRipple(page: Page, handle: ElementHandle<any> | null | undefined): Promise<void> {
+  private overlayActionLabel(
+    sessionId: string,
+    kind: 'click' | 'hover' | 'fill' | 'check' | 'uncheck' | 'select' | 'drag',
+  ): string {
+    const zh = this.sessionOverlayZh.get(sessionId) ?? Boolean(this.options.environment?.locale?.toLowerCase().startsWith('zh'));
+    if (zh) {
+      switch (kind) {
+        case 'click': return '正在点击…';
+        case 'hover': return '正在查看…';
+        case 'fill': return '正在输入…';
+        case 'check': return '正在勾选…';
+        case 'uncheck': return '取消勾选…';
+        case 'select': return '正在选择…';
+        case 'drag': return '正在拖拽…';
+      }
+    }
+    switch (kind) {
+      case 'click': return 'Clicking...';
+      case 'hover': return 'Viewing...';
+      case 'fill': return 'Typing...';
+      case 'check': return 'Checking...';
+      case 'uncheck': return 'Unchecking...';
+      case 'select': return 'Selecting...';
+      case 'drag': return 'Dragging...';
+    }
+  }
+
+  async setOverlayStatus(sessionId: string, status: BrowserOverlayStatus, signal?: AbortSignal): Promise<void> {
+    if (signal?.aborted) return;
+    if (typeof status.label === 'string' && status.label.trim().length > 0) {
+      this.sessionOverlayZh.set(sessionId, /[\u4e00-\u9fff]/.test(status.label));
+    } else if (status.phase === 'idle') {
+      this.sessionOverlayZh.delete(sessionId);
+    }
+    const session = this.sessions.get(sessionId);
+    const state = session?.tabs.get(session.activeTabId);
+    if (!state || typeof state.page.evaluate !== 'function') return;
+    await state.page.evaluate(
+      buildAgentOverlayScript({
+        phase: status.phase,
+        ...(status.label ? { label: status.label } : {}),
+        ...(typeof status.x === 'number' ? { x: status.x } : {}),
+        ...(typeof status.y === 'number' ? { y: status.y } : {}),
+        showStop: false,
+      }),
+    ).catch(() => {});
+  }
+
+  private async flashHandleRipple(
+    page: Page,
+    handle: ElementHandle<any> | null | undefined,
+    label?: string,
+    ripple = true,
+  ): Promise<void> {
     if (!handle) return;
     try {
       const box = await handle.boundingBox();
       if (box && box.width > 0 && box.height > 0) {
-        await this.flashActionRipple(page, Math.round(box.x + box.width / 2), Math.round(box.y + box.height / 2));
+        await this.flashActionRipple(
+          page,
+          Math.round(box.x + box.width / 2),
+          Math.round(box.y + box.height / 2),
+          { x: Math.round(box.x), y: Math.round(box.y), width: Math.round(box.width), height: Math.round(box.height) },
+          label,
+          ripple,
+        );
       }
     } catch {
-      // Ignore transient ripple errors.
+      // Ignore transient overlay errors.
     }
   }
 
-  private async flashActionRipple(page: Page, x: number, y: number): Promise<void> {
-    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
-    const px = Math.round(x);
-    const py = Math.round(y);
-    await page.evaluate(`(() => {
-      const id = 'xopc-managed-action-ripple';
-      const prev = document.getElementById(id);
-      if (prev) prev.remove();
-      const host = document.createElement('div');
-      host.id = id;
-      host.setAttribute('aria-hidden', 'true');
-      host.style.cssText = 'position:fixed;inset:0;z-index:2147483647;pointer-events:none;margin:0;padding:0;';
-      const shadow = host.attachShadow({ mode: 'open' });
-      const style = document.createElement('style');
-      style.textContent = '@keyframes xopcRipple{0%{transform:translate(-50%,-50%) scale(0.45);opacity:0.92}100%{transform:translate(-50%,-50%) scale(1.75);opacity:0}}';
-      const ring = document.createElement('div');
-      ring.style.cssText = [
-        'position:fixed;',
-        'left:${px}px;',
-        'top:${py}px;',
-        'width:24px;height:24px;border-radius:9999px;',
-        'border:2px solid #2563eb;background:rgba(37,99,235,0.16);',
-        'box-shadow:0 0 0 1px rgba(255,255,255,0.75);',
-        'animation:xopcRipple 420ms cubic-bezier(0.22,1,0.36,1) forwards;',
-      ].join('');
-      shadow.appendChild(style);
-      shadow.appendChild(ring);
-      (document.documentElement || document.body)?.appendChild(host);
-      setTimeout(() => { if (host.isConnected) host.remove(); }, 460);
-    })()`).catch(() => {});
+  private async flashActionRipple(
+    page: Page,
+    x: number,
+    y: number,
+    targetRect?: AgentOverlayTargetRect,
+    label?: string,
+    ripple = true,
+  ): Promise<void> {
+    if (!Number.isFinite(x) || !Number.isFinite(y) || typeof page.evaluate !== 'function') return;
+    await page.evaluate(
+      buildAgentOverlayScript({
+        phase: 'acting',
+        ...(label ? { label } : {}),
+        x: Math.round(x),
+        y: Math.round(y),
+        ...(targetRect ? { targetRect } : {}),
+        ripple,
+        showStop: false,
+      }),
+    ).catch(() => {});
   }
 
   private async selectControl(
@@ -2302,19 +2376,28 @@ export class PlaywrightDriver implements BrowserDriver {
     const y = Math.max(0, Math.min(vp.height - 10, Math.round(clip.y)));
     const width = Math.max(10, Math.min(vp.width - x, Math.round(clip.width)));
     const height = Math.max(10, Math.min(vp.height - y, Math.round(clip.height)));
-    const data = await state.page.screenshot({
-      type: 'jpeg',
-      quality: 85,
-      fullPage: false,
-      scale: 'css',
-      clip: { x, y, width, height },
-    });
-    return {
-      mimeType: 'image/jpeg',
-      data: data.toString('base64'),
-      width,
-      height,
-    };
+    if (typeof state.page.evaluate === 'function') {
+      await state.page.evaluate(buildAgentOverlayVisibilityScript(false)).catch(() => {});
+    }
+    try {
+      const data = await state.page.screenshot({
+        type: 'jpeg',
+        quality: 85,
+        fullPage: false,
+        scale: 'css',
+        clip: { x, y, width, height },
+      });
+      return {
+        mimeType: 'image/jpeg',
+        data: data.toString('base64'),
+        width,
+        height,
+      };
+    } finally {
+      if (typeof state.page.evaluate === 'function') {
+        await state.page.evaluate(buildAgentOverlayVisibilityScript(true)).catch(() => {});
+      }
+    }
   }
 
   async mapUrls(
@@ -2495,6 +2578,9 @@ export class PlaywrightDriver implements BrowserDriver {
         return true;
       })(${JSON.stringify(somNodes)})`).catch(() => false) as boolean;
     }
+    if (typeof page.evaluate === 'function') {
+      await page.evaluate(buildAgentOverlayVisibilityScript(false)).catch(() => {});
+    }
     try {
       const data = await page.screenshot({ type: 'jpeg', quality: 70, fullPage: false, scale: 'css' });
       return {
@@ -2506,6 +2592,9 @@ export class PlaywrightDriver implements BrowserDriver {
     } finally {
       if (injectedSom && typeof page.evaluate === 'function') {
         await page.evaluate(`(() => { const el = globalThis.document && globalThis.document.getElementById('__xopc_som_overlay'); if (el) el.remove(); })()`).catch(() => {});
+      }
+      if (typeof page.evaluate === 'function') {
+        await page.evaluate(buildAgentOverlayVisibilityScript(true)).catch(() => {});
       }
     }
   }

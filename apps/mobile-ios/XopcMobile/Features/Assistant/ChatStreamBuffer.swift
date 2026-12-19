@@ -45,7 +45,7 @@ import Foundation
         }
         for message in visible where liveIDs.contains(message.id) && !message.isPending {
             guard message.role == "assistant", let turn = message.turnId, !turn.isEmpty,
-                  message.a2uiSurfaces.isEmpty else { continue }
+                  message.a2uiSurfaces.isEmpty, message.chatPreviews.isEmpty, message.mcpAppSurfaces.isEmpty else { continue }
             let trimmed = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { continue }
             let combined = combinedTextByTurn[turn]

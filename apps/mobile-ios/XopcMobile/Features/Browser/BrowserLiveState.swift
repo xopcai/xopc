@@ -43,6 +43,8 @@ final class BrowserLiveStore {
     private(set) var isBusy = false
     private(set) var errorMessage: String?
     private(set) var isAppInactive = false
+    private(set) var isScreenCaptured = UIScreen.main.isCaptured
+    private(set) var backgroundReleasedForPrivacy = false
     private(set) var webViewSessionID = UUID()
 
     var isSliderDragMode = false
@@ -64,12 +66,36 @@ final class BrowserLiveStore {
     private var snapshotPollTask: Task<Void, Never>?
     private var inlineThumbnailTask: Task<Void, Never>?
     private var inlineThumbnailConversationID: String?
+    private nonisolated(unsafe) var screenCaptureObserver: NSObjectProtocol?
 
     init(clientID: String = "ios-\(UUID().uuidString.lowercased())") {
         self.clientID = clientID
         webBridge.onEvent = { [weak self] event in
             self?.handleWebBridgeEvent(event)
         }
+        screenCaptureObserver = NotificationCenter.default.addObserver(
+            forName: UIScreen.capturedDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.updateScreenCaptured(UIScreen.main.isCaptured)
+            }
+        }
+    }
+
+    deinit {
+        if let screenCaptureObserver {
+            NotificationCenter.default.removeObserver(screenCaptureObserver)
+        }
+    }
+
+    func updateScreenCaptured(_ captured: Bool) {
+        isScreenCaptured = captured
+        if captured {
+            inlineThumbnailsByConversation.removeAll()
+        }
+        webBridge.sendPrivacy(active: shouldShowPrivacyShield)
     }
 
     var isPresented: Bool {
@@ -104,7 +130,10 @@ final class BrowserLiveStore {
     }
 
     var shouldShowPrivacyShield: Bool {
-        if isAppInactive, presentation == .takeover || ownsControlLease {
+        if isScreenCaptured, presentation != .hidden {
+            return true
+        }
+        if isAppInactive, presentation != .hidden || ownsControlLease {
             return true
         }
         if !ownsControlLease, activeStatus?.isPrivacyPaused == true || streamPhase == .privacyPaused {
@@ -221,6 +250,7 @@ final class BrowserLiveStore {
 
         activeConversationID = conversationID
         presentation = preferMiniPiP ? .miniPiP : .fullWatch
+        backgroundReleasedForPrivacy = false
         inlineThumbnailTask?.cancel()
         inlineThumbnailTask = nil
         inlineThumbnailConversationID = nil
@@ -245,6 +275,7 @@ final class BrowserLiveStore {
 
         activeConversationID = conversationID
         presentation = .takeover
+        backgroundReleasedForPrivacy = false
         inlineThumbnailTask?.cancel()
         inlineThumbnailTask = nil
         inlineThumbnailConversationID = nil
@@ -316,6 +347,7 @@ final class BrowserLiveStore {
         remoteFocus = nil
         isSliderDragMode = false
         isKeyboardForcedOpen = false
+        backgroundReleasedForPrivacy = false
         errorMessage = nil
         streamPhase = .idle
         presentation = .hidden
@@ -379,6 +411,7 @@ final class BrowserLiveStore {
                 return
             }
             inputSequence = 0
+            backgroundReleasedForPrivacy = false
             presentation = .takeover
             startControlHeartbeat(conversationID: conversationID)
             if streamPhase == .snapshot || (!snapshot.isWebRtcAvailable && snapshotPollTask == nil) {
@@ -449,6 +482,7 @@ final class BrowserLiveStore {
                 target: activeStatus
             )
             ownsControlLease = false
+            backgroundReleasedForPrivacy = false
             applyAuthoritativeStatus(snapshot, for: conversationID)
             if snapshot.available {
                 presentation = .miniPiP
@@ -459,6 +493,79 @@ final class BrowserLiveStore {
             errorMessage = error.localizedDescription
             if ownsControlLease {
                 startControlHeartbeat(conversationID: conversationID)
+            }
+        }
+    }
+
+    func handbackFromNeedsUser(for conversationId: String) async {
+        guard !conversationId.isEmpty,
+              let configuration, configuration.isUsableForNetwork,
+              let target = statusesByConversation[conversationId],
+              !isBusy
+        else { return }
+
+        if activeConversationID == conversationId, ownsControlLease, target.mode == .managed {
+            await handback()
+            return
+        }
+
+        isBusy = true
+        errorMessage = nil
+        let isActiveConversation = activeConversationID == conversationId
+        if isActiveConversation {
+            controlHeartbeatTask?.cancel()
+            controlHeartbeatTask = nil
+            isKeyboardForcedOpen = false
+            isSliderDragMode = false
+            remoteFocus = nil
+        }
+        defer { isBusy = false }
+
+        do {
+            if target.mode == .extension {
+                try await GatewayClient(configuration: configuration).handbackExtension(conversationId: conversationId)
+                await refreshStatus(for: conversationId)
+            } else {
+                let snapshot = try await GatewayClient(configuration: configuration).handbackManagedBrowser(
+                    conversationID: conversationId,
+                    clientID: clientID,
+                    epoch: nil,
+                    target: target
+                )
+                if isActiveConversation {
+                    ownsControlLease = false
+                    backgroundReleasedForPrivacy = false
+                }
+                applyAuthoritativeStatus(snapshot, for: conversationId)
+                if isActiveConversation {
+                    if snapshot.available {
+                        presentation = .miniPiP
+                    } else {
+                        closeViewer(releaseRemoteControl: false, markDismissed: false)
+                    }
+                }
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func resumeFromBackgroundPrivacy() async {
+        backgroundReleasedForPrivacy = false
+        guard let conversationID = activeConversationID else { return }
+        await refreshStatus(for: conversationID)
+        guard activeConversationID == conversationID,
+              let status = statusesByConversation[conversationID],
+              status.available,
+              status.isInteractive
+        else { return }
+        if hasControlFrame {
+            await takeover(target: status)
+        } else {
+            pendingTakeover = status
+            presentation = .takeover
+            if activeRequestID == nil, snapshotPollTask == nil {
+                startMediaSession(for: conversationID)
             }
         }
     }
@@ -560,8 +667,13 @@ final class BrowserLiveStore {
 
     func handleScenePhaseChange(_ phase: ScenePhase) {
         isAppInactive = phase != .active
+        isScreenCaptured = UIScreen.main.isCaptured
         if phase != .active {
             pendingTakeover = nil
+            inlineThumbnailTask?.cancel()
+            inlineThumbnailTask = nil
+            inlineThumbnailConversationID = nil
+            inlineThumbnailsByConversation.removeAll()
             webBridge.sendPrivacy(active: true)
             if phase == .background {
                 snapshotPollTask?.cancel()
@@ -569,12 +681,27 @@ final class BrowserLiveStore {
                 leaseRenewTask?.cancel()
                 leaseRenewTask = nil
                 if ownsControlLease {
-                    Task { await release(minimizeAfter: false) }
+                    backgroundReleasedForPrivacy = true
+                    var bgTaskID: UIBackgroundTaskIdentifier = .invalid
+                    bgTaskID = UIApplication.shared.beginBackgroundTask(withName: "xopc.browser.release") {
+                        if bgTaskID != .invalid {
+                            UIApplication.shared.endBackgroundTask(bgTaskID)
+                            bgTaskID = .invalid
+                        }
+                    }
+                    Task {
+                        defer {
+                            if bgTaskID != .invalid {
+                                UIApplication.shared.endBackgroundTask(bgTaskID)
+                                bgTaskID = .invalid
+                            }
+                        }
+                        await release(minimizeAfter: false)
+                    }
                 }
             }
         } else {
-            let remotePrivacy = !ownsControlLease && activeStatus?.isPrivacyPaused == true
-            webBridge.sendPrivacy(active: remotePrivacy)
+            webBridge.sendPrivacy(active: shouldShowPrivacyShield)
             if let activeConversationID {
                 Task {
                     await refreshStatus(for: activeConversationID)
@@ -1067,9 +1194,12 @@ final class BrowserLiveStore {
         guard observedConversationID == conversationID,
               presentation == .hidden,
               !isAppInactive,
+              !isScreenCaptured,
               let status,
               status.available,
               status.isManaged,
+              !status.isStopped,
+              !status.isTakeoverPending,
               status.resolvedStatus == .running || status.resolvedStatus == .needsUser,
               !status.isPrivacyPaused
         else {
@@ -1097,6 +1227,7 @@ final class BrowserLiveStore {
                       observedConversationID == conversationID,
                       presentation == .hidden,
                       !isAppInactive,
+                      !isScreenCaptured,
                       let configuration, configuration.isUsableForNetwork
                 else {
                     return
